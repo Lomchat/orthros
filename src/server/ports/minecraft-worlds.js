@@ -197,11 +197,15 @@ export function managerStream(port, where, res) {
  *   DELETE worlds/<id>             gone, files and all
  *   POST   worlds/<id>/play        its server started for the player's name (202, then GET until running), or
  *                                  503 { error: full | memory }, 409 { error: quota } (the account's disk)
- *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open
+ *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open — not while it
+ *                                  is open to LAN (the game pauses no world others play)
  *   POST   worlds/<id>/save { quit }      saved (save-all); quit: stopped a minute later unless joined again
  *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
  * Changes need the page's origin. `lookup(version, id, owner)`: the port of the owner's running world (the gateway's
- * question), or null. `handle(req, res, url)` answers or returns false.
+ * question), or null. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
+ * null when it cannot), `publish(version, id, owner, { gameMode, commands })` ([status, answer] of the manager's
+ * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: the
+ * world's port, or null; player null: the game's status request). `handle(req, res, url)` answers or returns false.
  */
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
@@ -265,5 +269,21 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       return status === 200 && out?.world?.state === 'running' && Number.isInteger(out.world.port) ? out.world.port : null;
     } catch { return null; }
   };
-  return { handle, lookup };
+  const control = (version) => getManifest(version)?.minecraft?.worlds?.control;
+  /** The owner's world `id` as the manager tells it, or null. */
+  const world = async (version, id, owner) => {
+    if (!control(version) || !owner || !WORLD_ID.test(id)) return null;
+    const [status, out] = await request(control(version), 'GET', null, `/worlds/${id}?owner=${encodeURIComponent(owner)}`);
+    return status === 200 ? out?.world ?? null : null;
+  };
+  const publish = async (version, id, owner, { gameMode, commands }) => {
+    if (!control(version) || !WORLD_ID.test(id)) return [404, { error: 'none' }];
+    return request(control(version), 'POST', { owner, gameMode, commands }, `/worlds/${id}/lan`);
+  };
+  const admit = async (version, id, owner, player) => {
+    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !PLAYER.test(player ?? ''))) return null;
+    const [status, out] = await request(control(version), 'POST', { owner, player }, `/worlds/${id}/admit`);
+    return status === 200 && Number.isInteger(out?.port) ? out.port : null;
+  };
+  return { handle, lookup, world, publish, admit };
 }

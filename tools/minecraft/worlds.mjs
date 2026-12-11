@@ -14,8 +14,16 @@
 //   GET  /worlds/<id>?owner=      { world } — state: stopped, starting, running, stopping, failed (+ error)
 //   POST /worlds/<id>/play { owner, player }   202 { world } (started, or running already), 503 { error: full | memory },
 //                                              409 { error: quota } (the account's worlds over its quotaMB)
-//   POST /worlds/<id>/pause { owner, paused }  its ticks frozen or not (the game's pause menu), 409 when not running
-//   POST /worlds/<id>/save { owner, quit }     saved; quit: stopped a minute later unless joined again
+//   POST /worlds/<id>/pause { owner, paused }  its ticks frozen or not (the game's pause menu), 409 when not running;
+//                                              never frozen while open to LAN
+//   POST /worlds/<id>/save { owner, quit }     saved; quit: stopped a minute later unless joined again — at once when it
+//                                              is open to LAN (its guests leave with its host, as in the game)
+//   POST /worlds/<id>/lan { owner, gameMode, commands }   opened to LAN (the game's Open to LAN, minecraft-lan.js): its
+//                                              guests get `gameMode` at each join (a new one from the start: the
+//                                              server's default mode), every player an operator with `commands`; it
+//                                              stays open while it runs, and stops once its owner has been away a minute
+//   POST /worlds/<id>/admit { owner, player }  a guest let into a world open to LAN (its name on the whitelist):
+//                                              { port }; player null: the game's status request
 //   POST /worlds/<id>/rename { owner, name }, POST /worlds/<id>/delete { owner }
 //   GET  /worlds/<id>/export?owner=            the world folder as a zip (409 busy: one export of a world at a time)
 // A world's console is its RCON on 127.0.0.1:<its port + 100> (a new password at each start).
@@ -28,6 +36,7 @@ import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalo
 import { DEFAULT_ENGINES_DIR, engineFile } from '../../src/server/ports/goldsrc.js';
 import { serverStatus } from '../../src/server/ports/minecraft.js';
 import { admission, offlineUuid, rconClient, runningFit, serverProperties, worldRequest, worldsSettings, WORLD_ID } from '../../src/server/ports/minecraft-worlds.js';
+import { LAN_GAME_MODES } from '../../src/server/ports/minecraft-lan.js';
 import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -99,6 +108,7 @@ const view = (w) => ({
   id: w.id, name: w.meta.name, created: w.meta.created, lastPlayed: w.meta.lastPlayed ?? null, version: w.meta.version, size: worldSize(w),
   gameMode: w.meta.settings.gameMode, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, cheats: w.meta.settings.cheats, type: w.meta.settings.type,
   state: w.pending ? 'starting' : w.state, ...(w.error ? { error: w.error } : {}), ...(w.child && w.state === 'running' ? { port: w.port } : {}), ...(w.progress !== undefined ? { progress: w.progress } : {}),
+  ...(w.lan ? { lan: { gameMode: w.lan.gameMode, commands: w.lan.commands } } : {}),
 });
 /** The owner's world, or a 404 thrown. */
 const own = (wid, owner) => { const w = worlds.get(wid); if (!w || typeof owner !== 'string' || w.owner !== owner) throw Object.assign(new Error('none'), { status: 404, error: 'none' }); return w; };
@@ -131,7 +141,7 @@ function launch(w, player) {
   const child = spawn(java, [`-Xms${Math.round(heap / 2)}M`, `-Xmx${heap}M`, '-XX:+UseCompactObjectHeaders', '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50',
     '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem', '-Djava.awt.headless=true', '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow',
     '-cp', classpath.join(':'), release.mainClass, '--nogui'], { cwd: w.dir, stdio: ['ignore', 'ignore', 'pipe'] });
-  Object.assign(w, { child, port, password, state: 'starting', error: null, rcon: null, players: 0, paused: false, quitAt: 0, idleSince: Date.now(), since: Date.now(), progress: 0 });
+  Object.assign(w, { child, port, password, state: 'starting', error: null, rcon: null, players: 0, paused: false, quitAt: 0, idleSince: Date.now(), since: Date.now(), progress: 0, lan: null });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
   child.on('error', (e) => { console.error(`world ${w.id}: ${e.message}`); if (child.pid === undefined) finish(e.message); });
@@ -139,7 +149,7 @@ function launch(w, player) {
   function finish(why) {
     if (w.child !== child) return;
     const failed = w.state === 'starting';
-    w.rcon?.close(); Object.assign(w, { child: null, rcon: null, port: null, players: 0, paused: false, size: null, progress: undefined });
+    w.rcon?.close(); Object.assign(w, { child: null, rcon: null, port: null, players: 0, paused: false, size: null, progress: undefined, lan: null });
     w.state = failed && !w.stopping ? 'failed' : 'stopped'; w.stopping = false;
     if (w.state === 'failed') { w.error = 'start'; console.error(`world ${w.id}: stopped while starting (${why}) ${stderr.trim().split('\n').slice(-3).join(' | ')}`); } else console.log(`world ${w.id} "${w.meta.name}" stopped (${why})`);
     writeMeta(w);
@@ -165,6 +175,8 @@ async function halt(w, why, { save = true } = {}) {
     // (an export under way turned its saving off)
     if (w.exporting) await w.rcon.command('save-on').catch(() => {});
     try { const d = /difficulty is (\w+)/i.exec(await w.rcon.command('difficulty'))?.[1]?.toLowerCase(); if (d && ['peaceful', 'easy', 'normal', 'hard'].includes(d)) w.meta.difficulty = d; } catch { /* kept */ }
+    // (open to LAN: the world's own default game mode back in its level.dat — the game's LAN mode is never the world's)
+    if (w.lan && w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`defaultgamemode ${w.meta.settings.gameMode === 'creative' ? 'creative' : 'survival'}`).catch(() => {});
     try { await w.rcon.command('stop'); } catch { /* the signal below */ }
     if (child.exitCode === null && child.signalCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 60000))]);
   }
@@ -180,8 +192,36 @@ let polling = false, ticks = 0;
 const poll = setInterval(async () => {
   if (polling) return;
   polling = true; ticks++;
-  try { for (const w of running()) if (w.state === 'starting' || ticks % 5 === 0) await probe(w); } finally { polling = false; }
+  try {
+    for (const w of running()) {
+      if (w.state === 'starting' || ticks % 5 === 0) await probe(w);
+      if (w.lan) await lanProbe(w);
+    }
+  } finally { polling = false; }
 }, 1000);
+
+/**
+ * Every second, a world open to LAN: its players (its console's `list`); a guest just in gets the world's LAN game mode
+ * — at each join, as the game forces it on a LAN world's players, a hardcore world's aside — and, with commands, made an
+ * operator (by a selector: no name looked up); the world stopped once its owner has been away QUIT_GRACE s (the game's
+ * LAN world ends with its host).
+ */
+async function lanProbe(w) {
+  if (!w.rcon || w.stopping || w.state !== 'running') return;
+  let out; try { out = await w.rcon.command('list'); } catch { return; }
+  const online = (/online:(.*)$/s.exec(out)?.[1] ?? '').split(',').map((n) => n.trim()).filter((n) => /^[A-Za-z0-9_]{3,16}$/.test(n));
+  const lan = w.lan; if (!lan) return;
+  for (const name of lan.applied) if (!online.includes(name)) lan.applied.delete(name);
+  for (const name of online) {
+    if (name === w.meta.player || lan.applied.has(name)) continue;
+    lan.applied.add(name);
+    if (w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`gamemode ${lan.gameMode} ${name}`).catch(() => {});
+    if (lan.commands) await w.rcon.command(`op @a[name=${name},limit=1]`).catch(() => {});
+  }
+  if (online.includes(w.meta.player)) lan.away = 0;
+  else if (!lan.away) lan.away = Date.now();
+  else if (Date.now() - lan.away > QUIT_GRACE * 1000) halt(w, 'its owner left it while it was open to LAN');
+}
 async function probe(w) {
   if (w.stopping) return;
   if (w.state === 'starting') {
@@ -301,7 +341,7 @@ const control = controlServer(W.control, async (req, url, res) => {
     console.log(`world ${wid} "${w.meta.name}" created for ${body.owner}`);
     return [201, { world: view(w) }];
   }
-  const m = /^\/worlds\/([0-9a-f]{12})(?:\/(play|pause|save|rename|delete|export))?$/.exec(url.pathname);
+  const m = /^\/worlds\/([0-9a-f]{12})(?:\/(play|pause|save|rename|delete|export|lan|admit))?$/.exec(url.pathname);
   if (!m) return [404, { error: 'none' }];
   const [, wid, action] = m;
   if (req.method === 'GET' && !action) return [200, { world: view(own(wid, owner)) }];
@@ -329,14 +369,47 @@ const control = controlServer(W.control, async (req, url, res) => {
     return [200, { deleted: wid }];
   }
   if (!w.child || w.state !== 'running' || !w.rcon) return [409, { error: 'stopped' }];
+  if (action === 'lan') {
+    // (the game's Open to LAN: once — its settings kept until the world stops —, its guests' game mode the server's default
+    // from now on (a new guest starts in it), commands for its owner too, its pause menu no longer freezing it)
+    if (!LAN_GAME_MODES.includes(body.gameMode) || typeof body.commands !== 'boolean') return [400, { error: 'request' }];
+    if (!w.lan) {
+      w.lan = { gameMode: body.gameMode, commands: body.commands, applied: new Set(), away: 0 };
+      if (w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`defaultgamemode ${body.gameMode}`).catch(() => {});
+      if (body.commands && !w.meta.settings.cheats) await w.rcon.command(`op @a[name=${w.meta.player},limit=1]`).catch(() => {});
+      if (w.paused) { w.paused = false; await w.rcon.command('tick unfreeze').catch(() => {}); }
+      console.log(`world ${w.id} "${w.meta.name}" open to LAN (${body.gameMode}${body.commands ? ', commands' : ''})`);
+    }
+    return [200, { world: view(w) }];
+  }
+  if (action === 'admit') {
+    // (a guest of a world open to LAN, its name checked by the Orthros server: on the whitelist — written at each start
+    // with its owner alone)
+    if (!w.lan) return [409, { error: 'closed' }];
+    const player = body.player;
+    if (player !== null && (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player))) return [400, { error: 'player' }];
+    if (player !== null && player !== w.meta.player) {
+      const file = path.join(w.dir, 'whitelist.json');
+      let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none */ }
+      if (!list.some((e) => e?.name === player)) {
+        list.push({ uuid: offlineUuid(player), name: player });
+        fs.writeFileSync(file, JSON.stringify(list, null, 2));
+        await w.rcon.command('whitelist reload').catch(() => {});
+      }
+    }
+    return [200, { port: w.port }];
+  }
   if (action === 'pause') {
-    // (the game's pause menu in single player: the world's ticks frozen while it is open)
+    // (the game's pause menu in single player: the world's ticks frozen while it is open — not a world open to LAN)
+    if (w.lan) return [200, { paused: false }];
     const paused = body.paused === true;
     await w.rcon.command(paused ? 'tick freeze' : 'tick unfreeze');
     w.paused = paused; return [200, { paused }];
   }
   // (save: its chunks written now; quit — the game's "Save and Quit to Title" —: stopped soon after, unless joined again)
   await w.rcon.command('save-all');
+  // (open to LAN: its guests leave with their host, the world stopped now — the server's "Server closed" to them)
+  if (body.quit === true && w.lan) { halt(w, 'its player saved and quit, its LAN guests with it'); return [200, { saved: true }]; }
   if (body.quit === true) { w.quitAt = Date.now(); if (w.paused) { w.paused = false; await w.rcon.command('tick unfreeze').catch(() => {}); } }
   return [200, { saved: true }];
 });
