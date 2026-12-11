@@ -7779,7 +7779,91 @@ no account of the game's publisher — single player (a signed-in player's priva
     `kinetic_weapon` for a plain spear); mobs' held items (their bedrock models keep the renderer's own placement, a
     special item flat); horses' armour and saddles and wolves' armour on the renderer's horse and wolf models, a
     strider's saddle (pigs' and camels' saddles, the happy ghast's harness and llamas' carpets are drawn: "Entity
-    models", "Mob variants"); the legacy hand renderer.
+    models", "Mob variants"); the legacy hand renderer. (Mobs' held items, mounts' armour and saddles: "What mobs
+    wear" below.)
+- **What mobs wear** as the game draws it (`src-patches/00NN-mob-equipment-layers.patch`, 2026-12-11: minecraft-renderer's
+  `three/entity/mobEquipment.ts`, `mountModels.ts`, `humanoidLayers.ts`, hooks in `entities.ts`, `mobLook.ts`,
+  `mobModels.ts`, `vanillaEntities.ts`, `vanillaModel.ts`, `armorLayers.ts`, `entityInvisibility.ts`; the game's models of
+  `tools/minecraft/entity-models.mjs`, its output's digest in `lock.json`; read in the 26.3 client jar with `javap`:
+  EquipmentLayerRenderer, SimpleEquipmentLayer, WolfArmorLayer and Crackiness, LlamaDecorLayer, WingsLayer and
+  ElytraModel, ItemInHandLayer, CustomHeadLayer, the horse, donkey, llama, wolf, strider, nautilus, copper golem, bogged
+  and parched renderers and models, AbstractHorse.tick, the jar's `equipment/*.json`):
+  - **Mounts on the game's models.** Horses, donkeys, mules, skeleton and zombie horses, llamas and trader llamas,
+    wolves and striders are drawn with the game's own models (the renderer's older OBJ horse, llama and wolf and its
+    Bedrock strider are no longer used; the donkey's and mule's OBJ textures, looked up under a version folder the
+    release lacks, 404ed), each moved as its model's `setupAnim`: AbstractEquineModel with the horse's client animations
+    of AbstractHorse.tick (eating, flag 16; rearing, flag 32; the mouth, flag 64; the tail's swish), a donkey's and a
+    mule's chests while carried, LlamaModel (its chests), WolfModel (its tail by anger and health, sitting, its head
+    tilted while it begs), StriderModel (its body turned with its head unless ridden, its bristles waving). Their coats,
+    markings, variants and collars are "Mob variants"' textures.
+  - **Equipment layers** (SimpleEquipmentLayer, EquipmentLayerRenderer): each a layer of the mob's model — its parts
+    move with the body's —, hidden until its item's texture is on: a horse's body armour (HORSE_BODY on the horse
+    model, UNDEAD_HORSE_ARMOR on skeleton and zombie horses: leather dyed — undyed `0xA06540` — under its overlay,
+    copper, iron, gold, diamond, netherite) and every equine's saddle, its reins shown only while ridden
+    (EquineSaddleModel); a wolf's armour (the armadillo scute, its overlay only once dyed, its cracks by the durability
+    left: below 0.95, 0.69, 0.32 — Crackiness.WOLF_ARMOR); a llama's carpet or a trader llama's blanket on its decor
+    layer, a baby's on its own (it was composed into the adult's OBJ texture); a strider's saddle; a nautilus' and a
+    zombie nautilus' armour and saddle. The item's asset is its `equippable` component's when the stack has one, else
+    the vanilla item's by its name (a server sends only the components that differ from the item's); the glint over
+    the layer when the item has one; adults only where the game has no baby model for the layer. From older versions:
+    a saddle from the metadata (a strider's `saddle`, a horse's flag 4, before 1.21.5), a horse's armour from its
+    chest slot and a llama's carpet from its `swag` dye (before 1.20.5).
+  - **Held items of the renderer's own humanoid models** (ItemInHandLayer): zombies, husks, drowned, skeletons, strays,
+    wither skeletons, zombified piglins, piglin brutes and armour stands (Bedrock models: the game's right arm is the
+    bone named left), piglins, zombie villagers and pillagers (OBJ models), a vindicator only while aggressive: from the
+    game's arm part — found from its pivot, moved as the mob's animations move the bone or mesh — turned −90° about X
+    and 180° about Y, (±1, 2, −10) px along, then the item model's own third-person display (a special model in 3D: the
+    shield, the trident, banners…), the main hand's item in the main arm (left-handed: Mob flag 2). The babies on the
+    game's models hold theirs by the same display, at the baby's (0, 1, −4.5); the copper golem in its arm
+    (CopperGolemModel.translateToHand: turned a quarter outward while idle, 0.55 of its size while carrying).
+  - **Wings** (WingsLayer): a player's elytra is its skin model's wings in the elytra's texture, or in its owner's cape
+    while the cape is shown, with the glint, the cape hidden meanwhile (the elytra's texture was put on the cape, both
+    drawn); zombies, skeletons, piglins and their kin and armour stands wear one too: ElytraModel (a baby's at half
+    size) at the model's root, 2 px behind, at rest, with the glint, moved each frame as the model moves from where it
+    was made (`poseWings`: in the body's pose stack, as WingsLayer draws — the death fall, sleep, Dinnerbone's and
+    Grumm's flip, the shaking turn the wings with the body).
+  - **Heads and armour of babies and invisible mobs**: a head or a block worn by a baby on the game's model is on its
+    head part (CustomHeadLayer: a skull 1.1875 times its size, a carved pumpkin at 0.625 of a block — larger than a
+    baby's 6-pixel head, as in the game); a baby's armour takes its `equippable` asset and the glint (no trim:
+    EquipmentLayerRenderer draws none on HUMANOID_BABY); an invisible mob's equipment layers, armour, held items and worn
+    head stay drawn (its baby armour, its babies' items and heads were hidden with the body). The worn armour also
+    follows the OBJ models' parts (a piglin's, a zombie villager's limbs).
+  - **The bogged and the parched** on their own models: the bogged's mushrooms (gone once sheared: BoggedModel.setupAnim,
+    metadata `sheared`) and its clothes (SkeletonClothingLayer),
+    the parched's own clothes (its model), each with its armour model set, HumanoidModel.setupAnim from its own parts'
+    rest (the parched's arms are wider apart), its bow aimed while aggressive and its arms out without one, its held
+    items, a worn head and wings.
+  - **Size**: the game's models file grows from 141.6 to 181.1 KB (16.1 to 18.5 KB gzipped); the page's JavaScript by
+    6 KB brotli (+0.07 s at 85 KB/s), the multi-threaded renderer's worker by 5 KB; nothing else on the first join — the
+    equipment textures are fetched when a mob wearing them is drawn. A first join measured on a slow link (2026-12-11:
+    two cold browser contexts started together, each throttled as `check.mjs --net 85` does — 85 KB/s, 100 ms —, both
+    joining FC2M2 from the title screen; r6 from orthros.service, this build from a dev server): r6 title screen 41.5 s,
+    world shown 73.6 s, 4475 KB over HTTP; this build 40.1 s, 70.0 s, 4449 KB — no difference beyond the run's noise
+    (one run each).
+  - **Checked** 2026-12-11 against a scratch vanilla 26.3 server (Mojang's, offline, flat, mobs summoned by RCON with
+    `NoAI`) in headless Chromium through the slot guard, the client's 26.3 path, no page error, no request outside the
+    page's origin, no texture missing: horses in enchanted diamond armour and saddle and in blue-dyed leather armour, a
+    saddled donkey and mule with chests, a zombie horse in iron armour, a saddled skeleton horse, a llama in a red
+    carpet with chests, a trader llama's blanket, a baby llama's blue carpet, a sitting wolf in red-dyed cracked armour,
+    an ashen wolf in undyed armour, a saddled strider, a nautilus in gold armour with a saddle, the copper golem's poppy
+    (in its arm: its orientation not compared with the game), a zombie with an elytra (with its glint), an iron sword and
+    a 3D shield, an armour stand posed with an elytra, a sword and a torch, a baby zombie wearing a carved pumpkin and an
+    enchanted chestplate holding a golden sword, invisible zombies (an adult's diamond helmet, leggings and boots and its
+    axe; a baby's creeper head, gold chestplate and iron boots), a piglin with a crossbow in gold armour, a zombified
+    piglin and a piglin brute with golden weapons, a drowned's 3D trident, a skeleton's, the bogged's and a parched's
+    items and armour, the bogged's mushrooms, a pillager's crossbow, a wither skeleton's sword and skull; the player's own
+    elytra with its glint in third person, the horse's reins shown once ridden; after the review (same setup): a sheared
+    bogged without its mushrooms beside an unsheared one with them, a Dinnerbone zombie's wings upside down with it, a
+    killed zombie's wings tilting with its body through the death fall (their up axis the body's at each sample). One
+    unit test (`src/mobEquipmentLayers.test.ts`: assets, dyes, cracks, older versions' slots).
+  - **Not done**: pigs' and camels' saddles keep their own layers (an invisible saddled pig's saddle is hidden, a 1.21.4
+    pig's metadata saddle not drawn); the piglins wear the humanoid armour model (the game's piglin set is wider);
+    head items on the OBJ models' heads (villagers, illagers — a raid captain's banner —, witches); the vex's, allay's,
+    fox's, witch's, panda's, dolphin's and villager's held items keep the renderer's own placement or are not drawn, an
+    evoker's and illusioner's while casting too; the bogged and the parched lose the attack swing (entity animation 0
+    moves the renderer's own rigs); a wolf shaking off water, a horse's legs slowed in water; the copper golem's
+    antenna block (BlockDecorationLayer). Not seen in a browser: the 26.1 and older versions' paths, a player's cape
+    on its elytra, the multi-threaded renderer.
 - **Players' skins** as the game draws them (`src-patches/0023-player-skins.patch`, with its minecraft-renderer change):
   a profile without a skin of its own — everyone on an offline-mode server such as FC2M2 — gets the game's default skin
   of its UUID (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of
