@@ -75,8 +75,10 @@ renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the
 definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
 server's reports), the lightmap's constants, the blocks' sound types (each block's sound events, volume and pitch, and
 the block tags its steps read: `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, from the 26.1.2 server
-jar, `lock.json` `client.blockSounds`) — facts about the game that let the client behave as it does, no file of the
-game.
+jar, `lock.json` `client.blockSounds`), the particle engine's numbers (each particle type's sprite list, from the 26.1
+client's `particles/*.json`; lifetimes, motions, sizes and colours of its particle classes; the ambient particles of
+the Nether's biomes) — facts about the game that let the client behave as it does, no file of the game (the particle
+textures are mc-assets' atlas, as the client's dependency ships it).
 
 ## Files under other terms
 
