@@ -5607,8 +5607,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   Fullscreen, Graphics API, the graphics Preset, Biome Blend, Chunk Builder, Simulation Distance, Mipmap Levels, Entity
   Distance, Cloud Distance, See-Through Leaves, Improved Transparency, Texture Filtering, Show Autosave Indicator, High
   Contrast, Background for Chat Only, Notification Time, Glint Speed and Strength, Monochrome Logo, Rotate with
-  Minecarts, High Contrast Block Outlines, Allow Cursor Changes, the friends list and Realms, Telemetry Data and Credits
-  & Attribution; a row whose option another patch adds (Menu Background Blur, Panorama Scroll Speed, Hide Splash Texts,
+  Minecarts, High Contrast Block Outlines, Allow Cursor Changes, the friends list and Realms, Telemetry Data (Credits &
+  Attribution..., the grid's last cell, opens the game's Credits & Attribution since "Credits & Attribution and the title
+  screen's last details"); a row whose option another patch adds (Menu Background Blur, Panorama Scroll Speed, Hide Splash Texts,
   Operator Items Tab) shows once that option is there. 26.3's Options has no Difficulty (its World Options screen of the
   pause menu has: "Operator tools"). Resource Packs... opens the game's Resource Packs screen ("Resource packs"),
   Language... opens the game's Language screen ("The interface's language"). Where the game has Telemetry Data...,
@@ -7017,11 +7018,73 @@ no account of the game's publisher — single player (a signed-in player's priva
     version, client-patch.js the player's choice), and nothing else: no build tag opening its authors' GitHub (a long
     press alerted the build date), no "(latest, Downloaded)" status reloading the page on a click. The title screen's
     music is the game's since "Music and the sound mixer". Not shown: Minecraft Realms and the 26.x friends button
-    (no such services here), and the copyright line ("Copyright Mojang AB. Do not distribute!": this client is not
-    Mojang's).
+    (no such services here). The copyright line and the logo's "Minceraft": "Credits & Attribution and the title
+    screen's last details" below.
   - Their options are the game's rows, where the game has them ("The Options screens"): Menu Background Blur (Video
     Settings and Accessibility Settings), Panorama Scroll Speed and Hide Splash Texts (Accessibility Settings), with the
     game's texts and tooltips — not in the client's own settings.
+- **Credits & Attribution and the title screen's last details** as the game's 26.3 (`src-patches/00NN-title-and-credits.patch`,
+  2026-12-11: the client's `src/creditsScreens.ts`, `src/react/CreditsScreen.tsx`, `WinScreen.tsx`, `MainMenu.tsx`,
+  `OptionsScreens.tsx`'s grid, `titleScreen.ts`, `appViewer.ts`, `sounds/musicSystem.ts`, `scripts/orthrosLicenses.mjs`
+  with one line of `rsbuild.config.ts`; the renderer's `three/graphicsBackendBase.ts` in its dependency patch; read in
+  the 26.3 client's classes — `TitleScreen`, `PlainTextButton`, `CreditsAndAttributionScreen`, `WinScreen`,
+  `LogoRenderer`, `Screen`, `ConnectScreen`, `LevelLoadingScreen`, `GenericMessageScreen`, `MusicManager`):
+  - **The copyright line** in the title screen's bottom right corner, the game's `title.credits` ("Copyright Mojang AB.
+    Ne pas distribuer !" in French; the owner's call, 2026-12-11, where "The title screen and the menus' backgrounds"
+    had left it out): a `PlainTextButton` 2 pixels from the right and 10 from the bottom, white with its shadow,
+    underlined under the pointer or when focused, the click's sound; it opens Credits & Attribution. It takes the place
+    of the client's own gold book of credits (beside the menu, its authors' thanks with links to other sites): their
+    thanks are now in Attribution, without the links.
+  - **Credits & Attribution** (`CreditsAndAttributionScreen`), from that line and from Options' Credits &
+    Attribution... (the grid's last cell, beside Client Settings... where the game has Telemetry Data...): its title,
+    Credits, Attribution, Licenses (210 wide, 8 apart, 30 under the header — higher when the footer would cover them),
+    Done; over the menu's background (the panorama, or the world in game, blurred). **Credits** is the game's credits
+    roll without the poem (`WinScreen(false)`, the End Poem's screen, "Death and game events"): `credits.json` alone
+    (the release's `vanilla-assets/`, nothing more fetched: not the poem's two files), three quarters of a pixel a tick
+    (Space, Ctrl and the up arrow as the poem's), over the menu's background under the credits' vignette (a luminance
+    mask: the blend the poem uses only sees its own layers), the logo first; Esc or its end goes back to Credits &
+    Attribution. While a credits roll is the screen — this one or the End Poem's — the music is the game's credits
+    music (`WinScreen.getBackgroundMusic`, `music.credits`, starting at once as a music that replaces another), and it
+    stops when the roll closes (`WinScreen.removed`: the title screen's music again after its delay) — the End Poem
+    played none before. **Attribution** and **Licenses** open two pages of Mojang's site in the game (through its
+    "open this link?" screen), about the game's own program: Orthros opens no other site and this program is another,
+    so they are screens of this client, lists between the header and the footer as the game's (its list background,
+    separators and scroll bar; only the lines in view drawn): Attribution — Minecraft (Mojang Studios, the game's files
+    under its EULA; the End Poem by Julian Gough, CC0), Minecraft Web Client (zardoy and its contributors, MIT) with
+    its authors' own thanks and contributors, Orthros (AGPL-3.0, Brigadier's code ported for the chat's command
+    suggestions), then the release's packages with their versions and licences; Licenses — the client's licence,
+    Brigadier's notice, then each package's licence file. That list is `licenses.json` beside the page, made by the
+    client's build (`scripts/orthrosLicenses.mjs`, an rsbuild plugin: the packages of the modules in the bundle — the
+    folder under the last `node_modules` of each module's path —, each one's name, version, `license` and licence file,
+    identical texts kept once), fetched only when one of the two opens; the renderer's worker bundles, built apart, are
+    not in it (their packages are the bundle's own, mostly). Their texts are Orthros' in the player's language (French:
+    `ORTHROS_TEXTS`); the licences stay as written.
+  - **The logo's "Minceraft"** (`LogoRenderer`: one logo renderer in 10,000, `textures/gui/title/minceraft.png`): the
+    title screen's — kept while the title screen is the same one, a new pick after a world, as its splash — and each
+    credits roll's (the End Poem's too, whose logo also has the game's JAVA EDITION now, not the client's WEB EDITION).
+    Its image is mc-assets' copy of the game's file (the same as the jar's), in a chunk of its own that only that one
+    title screen in 10,000 loads.
+  - **The panorama behind the status screens**: the game's `ConnectScreen`, its disconnect screens and its
+    `LevelLoadingScreen` draw the panorama (the level loading screen too, though the world exists by then); the client
+    paused its renderer under any status screen, so the panorama stood still from the click on Join. Now the menu's
+    panorama goes on spinning behind them (`appViewer.ts`: the renderer draws while the menu is shown, a status screen
+    or not), and when the world starts from it the renderer keeps it and draws it in the world's place — its faces'
+    downloads held, the world's own frames not drawn, its adaptive pacing judging nothing — until the world is shown
+    (no status screen over it any more: the renderer's `setRendering(true)`), as the game's level loading screen does;
+    a failed join's screens show it too. A respawn's or a dimension change's terrain screen (the game: its panorama, or
+    the portal's) still shows the world as it stood (the world's own renderer has no panorama then).
+  - Cost: the page's first scripts 3.7 KB larger in brotli (2.838 MB against r6's 2.834 MB: the screens' code and their
+    French); `licenses.json` (382 packages, 203 licence texts: 394 KB, 29 KB in brotli) and the "Minceraft" chunk
+    (55 KB) are never fetched by a join. Checked in a browser (SwiftShader, fr-FR, the dev server, 2026-12-11, two runs):
+    the copyright line in the bottom right corner (2 GUI pixels from the right), underlined under the pointer; Credits
+    & Attribution in French ("Crédits et attributions", Crédits, Attributions, Licences, Terminé); Attribution and
+    Licenses filled (382 packages), scrolled; the credits roll over the blurred panorama with its vignette, 4,486 lines,
+    `music.credits` playing and stopped once Esc brought Credits & Attribution back; Options' "Crédits et
+    attributions..." opening it; with `Math.random` forced to 0 the title screen's "Minceraft"; joining FC2M2 as a
+    guest, the panorama moving in every sample behind "Connexion au serveur..." (4 of 4) and, the world started,
+    behind "Chargement du terrain..." (8 of 8), then the world shown; the End Poem (its win event emitted in the page
+    only, the page closed before its respawn) as before over the end portal, 4,736 lines, now with the credits music
+    and JAVA EDITION. No outside request, no page error.
 - **Joining and leaving** as the game does (`src-patches/0030-connection-screens.patch`, 2026-12-11: `src/index.ts`,
   `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`,
   `src/react/ServersList.tsx`, `src/sounds/botSoundSystem.ts`; the renderer's `three/threeJsSound.ts` and
