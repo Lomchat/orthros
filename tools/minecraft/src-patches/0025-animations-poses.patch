@@ -1,0 +1,3254 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index d5b6e04..5788066 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1995,7 +1995,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+    })
+  
+ diff --git a/src/lighting/entity/entityLightController.ts b/src/lighting/entity/entityLightController.ts
+-index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60425b59a1 100644
++index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..988bf67ebd17fefd96cb2ccc51365630067ad0ab 100644
+ --- a/src/lighting/entity/entityLightController.ts
+ +++ b/src/lighting/entity/entityLightController.ts
+ @@ -1,6 +1,6 @@
+@@ -2026,7 +2026,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+  type TrackedRoot = {
+    meta: EntityLightMeta
+    override: EntityLightOverride
+-@@ -42,10 +44,10 @@ type TrackedRoot = {
++@@ -42,12 +44,17 @@ type TrackedRoot = {
+    lastProbe?: { x: number; y: number; z: number }
+    lastColumnRevision?: number
+    lastGlobalRevision?: number
+@@ -2037,10 +2037,17 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+ -  lastBrightness?: number
+ +  /** the light colour last applied, so a lightmap change that leaves it alone costs nothing */
+ +  lastLight?: LightColor
+++  /** a colour the light is multiplied by (entities.ts: a dying mob's red, a swelling creeper's white flash) */
+++  tint?: LightColor
+  }
+  
+++const tinted = (light: LightColor, tint: LightColor | undefined): LightColor =>
+++  tint ? { r: light.r * tint.r, g: light.g * tint.g, b: light.b * tint.b } : light
+++
+  const alignColumn = (coord: number) => Math.floor(coord / 16) * 16
+-@@ -112,36 +114,21 @@ const resolveBaseColor = (material: ColorBearingMaterial, flashing: boolean): TH
++ 
++ export function resolveEntityEyeHeight(meta: EntityLightMeta = {}): number {
++@@ -112,36 +119,21 @@ const resolveBaseColor = (material: ColorBearingMaterial, flashing: boolean): TH
+    return base
+  }
+  
+@@ -2064,19 +2071,19 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+    private readonly roots = new Map<THREE.Object3D, TrackedRoot>()
+ -  private skyLevel = 1
+ -  private lightmapParams: BlockLightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS }
+--
+++  private readonly light: LightColor = { r: 1, g: 1, b: 1 }
++ 
+ -  constructor(private readonly sampler: EntityLightSampler) {
+ -    this.skyLevel = sampler.getSkyLevel()
+ -    this.lightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS, ...sampler.getLightmapParams() }
+ -  }
+-+  private readonly light: LightColor = { r: 1, g: 1, b: 1 }
+++  constructor(private readonly sampler: EntityLightSampler) {}
+  
+ -  setSkyLevel(value: number) {
+ -    this.skyLevel = value
+ -    this.refreshAll()
+ -  }
+-+  constructor(private readonly sampler: EntityLightSampler) {}
+- 
++-
+ -  setLightmapParams(params: BlockLightmapParams) {
+ -    this.lightmapParams = { ...this.lightmapParams, ...params }
+ +  /** The lightmap changed: every tracked root takes its new colour at its last probe. */
+@@ -2084,7 +2091,24 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+      this.refreshAll()
+    }
+  
+-@@ -226,8 +213,7 @@ export class EntityLightController {
++@@ -214,6 +206,16 @@ export class EntityLightController {
++     tracked.lastProbe = undefined
++   }
++ 
+++  /** Multiplies the root's light by `tint` from its next update on (undefined: no more). */
+++  setTint(root: THREE.Object3D, tint: LightColor | undefined) {
+++    const tracked = this.roots.get(root)
+++    if (!tracked) return
+++    const old = tracked.tint
+++    if (old === tint || (old && tint && old.r === tint.r && old.g === tint.g && old.b === tint.b)) return
+++    tracked.tint = tint ? { r: tint.r, g: tint.g, b: tint.b } : undefined
+++    tracked.lastProbe = undefined
+++  }
+++
++   update(root: THREE.Object3D, worldPos: EntityLightWorldPos, sharedMaterials?: Iterable<THREE.Material>) {
++     const tracked = this.roots.get(root)
++     if (!tracked) return
++@@ -226,8 +228,7 @@ export class EntityLightController {
+      const probe = entityProbeBlock(worldPos, resolveEntityEyeHeight(tracked.meta))
+      const columnRevision = this.sampler.getColumnRevision(alignColumn(probe.x), alignColumn(probe.z))
+      const globalRevision = this.sampler.getGlobalRevision()
+@@ -2094,7 +2118,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+  
+      const unchanged =
+        tracked.lastProbe &&
+-@@ -236,25 +222,23 @@ export class EntityLightController {
++@@ -236,25 +237,23 @@ export class EntityLightController {
+        tracked.lastProbe.z === probe.z &&
+        tracked.lastColumnRevision === columnRevision &&
+        tracked.lastGlobalRevision === globalRevision &&
+@@ -2118,7 +2142,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+  
+ -    const brightness = this.computeBrightness(tracked, probe, lightingEnabled)
+ -    tracked.lastBrightness = brightness
+-+    const light = this.computeLight(tracked, probe, lightingEnabled)
+++    const light = tinted(this.computeLight(tracked, probe, lightingEnabled), tracked.tint)
+ +    tracked.lastLight = { r: light.r, g: light.g, b: light.b }
+      for (const entry of tracked.materials) {
+ -      applyBrightnessToMaterial(entry, brightness)
+@@ -2126,7 +2150,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+      }
+    }
+  
+-@@ -264,28 +248,27 @@ export class EntityLightController {
++@@ -264,28 +263,27 @@ export class EntityLightController {
+          tracked.lastProbe = undefined
+          continue
+        }
+@@ -2140,7 +2164,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+ -      }
+ -      tracked.lastSkyLevel = this.skyLevel
+ -      tracked.lastLightmapParams = this.lightmapParams
+-+      const light = this.computeLight(tracked, tracked.lastProbe, lightingEnabled)
+++      const light = tinted(this.computeLight(tracked, tracked.lastProbe, lightingEnabled), tracked.tint)
+ +      tracked.lastLightmapRevision = this.sampler.getLightmap()?.revision
+        tracked.lastLightingEnabled = lightingEnabled
+ -      tracked.lastBrightness = brightness
+@@ -2167,7 +2191,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+    }
+  
+    private discoverMaterials(root: THREE.Object3D, tracked: TrackedRoot, sharedMaterials?: Set<THREE.Material>) {
+-@@ -298,7 +281,8 @@ export class EntityLightController {
++@@ -298,7 +296,8 @@ export class EntityLightController {
+        const list = Array.isArray(raw) ? raw : [raw]
+        let replacedArray = false
+        const nextList = list.map((material, index) => {
+@@ -3936,7 +3960,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
++index b821d1897a4c4709676891643f85684014e4ff02..144d065244dc4fedb87a05048ac0488c87d65cce 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -3964,7 +3988,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,8 +72,24 @@ import {
++@@ -60,8 +72,26 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -3986,22 +4010,27 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +} from './entity/specialEntities'
+  import { LEG_ANIMATION_USER_DATA_KEY, LEG_RIG_USER_DATA_KEY, applyLegRig, createLegRig, type LegRig } from './entity/legWalkAnimation'
+ -import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+++import { MOB_RIG_USER_DATA_KEY, carriedBlockMatrix, createMobRig, type MobRig } from './entity/mobAnimation'
+++import { DEATH_TINT, applyMeshPose, creeperFrame, currentVelocity, preparePlayerPose, readLivingMeta, rootM, rootTransform, trackVelocity } from './entity/entityPoses'
+ +import { disposeObject, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+  import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+-@@ -319,8 +347,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +349,11 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+ -// todo cleanup
+ -const nametags = {}
+++/** minecraft-data's entity types of living entities (their model's root posed: applyRootPose) */
+++const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'animal', 'water_creature', 'ambient', 'passive', 'living'])
+++
+ +/** Entities drawn from their metadata rather than a model (updateEntityFromMetadata), or as lightning. */
+ +const SPECIAL_ENTITIES = new Set(['painting', 'block_display', 'item_display', 'ominous_item_spawner', 'lightning_bolt'])
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +390,13 @@ function getEntityMesh(
++@@ -362,24 +395,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -4033,7 +4062,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +409,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +414,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -4065,7 +4094,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,7 +444,11 @@ export class Entities {
++@@ -402,7 +449,11 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -4078,7 +4107,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    itemFrameMaps = {} as Record<number, Array<THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>>>
+    pendingModelOverrides = new Map<string, { parts: EntityModelOverridePart[] }>()
+    private boatPaddleScratch = createBoatPaddlePivotScratch()
+-@@ -457,7 +503,13 @@ export class Entities {
++@@ -457,9 +508,24 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -4092,8 +4121,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +      this.applyLocalPlayerSettings(true)
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+- 
+-@@ -477,7 +529,45 @@ export class Entities {
+++    // (its pose metadata, as the server tells it, and held items: entityPoses.ts)
+++    this.playerEntity.userData._living = readLivingMeta(this.playerEntity.originalEntity, this.mcData)
+++    this.playerEntity.userData._equipment = playerData.equipment
+++    this.playerEntity.userData._bedFacing = (playerData as any).bedFacing
+++    // (dead: its model tips over, red, until it respawns)
+++    const dyingSince = (playerData as any).dyingSince
+++    this.playerEntity.userData._dyingSince = typeof dyingSince === 'number' ? dyingSince : undefined
+++    this.playerEntity.userData[LEG_ANIMATION_USER_DATA_KEY] ??= createHorseHeadAnimationState()
+++    this.playerEntity.userData._since ??= performance.now()
++ 
++     // Update position and rotation
++     if (playerData.position) {
++@@ -477,7 +543,45 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -4139,16 +4179,43 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      this.worldRenderer.entityLightController?.clear()
+      for (const mesh of Object.values(this.entities)) {
+        this.worldRenderer.sceneOrigin.removeAndUntrack(mesh)
+-@@ -620,6 +710,8 @@ export class Entities {
++@@ -585,8 +689,13 @@ export class Entities {
++       }
++ 
++       const { playerObject } = entity
+++      let limbAnimation: ReturnType<typeof updateHorseHeadAnimationFrame> | undefined
++ 
++       if (playerObject?.animation) {
+++        // (the game's player model: its walk from its moves, its pose from its metadata, entityPoses.ts)
+++        const playerLimb = entity.userData[LEG_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+++        if (playerLimb) limbAnimation = updateHorseHeadAnimationFrame(playerLimb, dt)
+++        this.preparePlayerPose(entity, isPlayerEntity, limbAnimation, dt)
++         playerObject.animation.update(playerObject, dt)
++       }
++ 
++@@ -599,7 +708,6 @@ export class Entities {
++ 
++       const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
++       const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
++-      let limbAnimation: ReturnType<typeof updateHorseHeadAnimationFrame> | undefined
++       if (horseHeadRig && horseAnimation) {
++         limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
++         const pose = calculateHorseHeadPose({
++@@ -620,7 +728,12 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
++-      if (!isPlayerEntity && playerObject) {
+ +      if (!isPlayerEntity) this.animateSpecialEntity(entity, legAnimation ? (limbAnimation ??= updateHorseHeadAnimationFrame(legAnimation, dt)) : undefined, dt)
+++      if (!isPlayerEntity) this.animateMobRig(entity, legAnimation ? (limbAnimation ??= updateHorseHeadAnimationFrame(legAnimation, dt)) : undefined)
+++      this.applyRootPose(entity, isPlayerEntity)
+ +
+-       if (!isPlayerEntity && playerObject) {
+++      // (a player model's head is posed with the rest of it: animations.js)
+++      if (!isPlayerEntity && playerObject && !(playerObject.animation as any)?.handlesHead) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -668,6 +760,44 @@ export class Entities {
++ 
++@@ -668,6 +781,188 @@ export class Entities {
+      this.applyEntityLights()
+    }
+  
+@@ -4189,11 +4256,185 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +    const spinning = entity.userData._spinning as THREE.Object3D | undefined
+ +    if (spinning) spinning.rotation.y += dt
+ +  }
+++
+++  /** A player model's state for this frame (animations.js): its pose metadata, moves, held items, head. */
+++  private preparePlayerPose(entity: SceneEntity, isLocal: boolean, limb: { limbSwing: number; limbSwingAmount: number } | undefined, dt: number) {
+++    const anim = entity.playerObject?.animation as any
+++    if (!anim?.javaState) return
+++    const ud = entity.userData
+++    const ageTicks = (performance.now() - (ud._since ?? 0)) / 50
+++    if (isLocal) {
+++      const state = this.worldRenderer.playerStateReactive
+++      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+++      const world = this.worldRenderer.cameraWorldPos
+++      const feet = { x: world.x, y: world.y - state.eyeHeight, z: world.z }
+++      trackVelocity(ud, feet)
+++      const limbState = ud[LEG_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+++      if (limbState) setHorseHeadAnimationPosition(limbState, feet)
+++      // (its metadata as the server last told it; live in the page's renderer)
+++      ud._living = readLivingMeta(entity.originalEntity, this.mcData)
+++      ud._equipment = entity.originalEntity.equipment ?? ud._equipment
+++      anim._bodyYaw = rotation.yaw
+++      const session = state.itemUseSession
+++      const root = preparePlayerPose(anim, ud, {
+++        pitch: rotation.pitch,
+++        limb,
+++        dt,
+++        ageTicks,
+++        local: { sneaking: !!state.sneaking, inWater: !!state.inWater, use: session ? { hand: session.hand, action: session.action, elapsedTicks: session.elapsedTicks, status: session.status } : undefined }
+++      })
+++      ud._rootExtra = root
+++      return
+++    }
+++    anim._bodyYaw = entity.rotation.y
+++    ud._rootExtra = preparePlayerPose(anim, ud, { pitch: ud._networkHeadPitch ?? 0, limb, dt, ageTicks })
+++  }
+++
+++  /** A mob's own model animated as the game's (mobAnimation.ts). */
+++  private animateMobRig(entity: SceneEntity, walk: { limbSwing: number; limbSwingAmount: number } | undefined) {
+++    const rig = entity.userData[MOB_RIG_USER_DATA_KEY] as MobRig | undefined
+++    if (!rig || entity.visible === false) return
+++    const ud = entity.userData
+++    const living = ud._living
+++    rig.animate({
+++      ageTicks: (performance.now() - (ud._since ?? 0)) / 50,
+++      walkPos: walk?.limbSwing ?? 0,
+++      walkSpeed: walk?.limbSwingAmount ?? 0,
+++      headYRot: ud._headYRot ?? 0,
+++      headXRot: ud._headXRot ?? 0,
+++      meta: living?.meta ?? {},
+++      equipment: ud._equipment ?? [],
+++      velocityY: currentVelocity(ud).y,
+++      inWater: living ? (living.shared & 0x10) !== 0 || undefined : undefined,
+++      isBaby: !!living?.meta.baby
+++    })
+++  }
+++
+++  /** The model's root (death, sleep, swimming, flight, riptide, crouching; a creeper's swell) and its tint. */
+++  private applyRootPose(entity: SceneEntity, isLocal: boolean) {
+++    const mesh = entity.children.find(c => c.name === 'mesh')
+++    if (!mesh) return
+++    const ud = entity.userData
+++    const name = isLocal ? 'player' : (entity['realName'] ?? entity.originalEntity?.name)
+++    if (!entity.playerObject && !LIVING_TYPES.has(entity.originalEntity?.type)) return
+++    const ageTicks = (performance.now() - (ud._since ?? 0)) / 50
+++    const extra = { ageInTicks: ageTicks, xRotDeg: ((ud._headXRot ?? 0) * 180) / Math.PI, ...(entity.playerObject ? ud._rootExtra : {}) }
+++    if (isLocal) extra.bodyYaw = this.worldRenderer.cameraShake.getBaseRotation().yaw
+++    const posed = rootTransform(rootM, entity, name, extra)
+++    let scale
+++    let tint = ud._dyingSince !== undefined ? DEATH_TINT : undefined
+++    if (name === 'creeper') {
+++      const frame = creeperFrame(entity, ageTicks)
+++      scale = frame.scale
+++      tint ??= frame.tint
+++    }
+++    applyMeshPose(mesh, posed ? rootM : null, scale)
+++    this.keepNameTagsUpright(mesh, posed || !!scale)
+++    if (tint !== ud._tint) {
+++      ud._tint = tint
+++      this.worldRenderer.entityLightController?.setTint(entity, tint)
+++    }
+++  }
+++
+++  /** Name tags stay above the entity, upright, whatever its model's pose (the game draws them before the model's turns). */
+++  private keepNameTagsUpright(mesh: THREE.Object3D, posed: boolean) {
+++    for (const tag of mesh.children) {
+++      if (tag.name !== 'nametag') continue
+++      if (!posed) {
+++        if (tag.userData._poseBase) {
+++          tag.position.copy(tag.userData._poseBase)
+++          tag.userData._poseBase = undefined
+++        }
+++        continue
+++      }
+++      const base = (tag.userData._poseBase ??= tag.position.clone())
+++      // (its place as without the pose: the mesh's pose undone, its made transform applied)
+++      const rest = mesh.userData._poseRest
+++      if (!rest) continue
+++      const made = new THREE.Matrix4().compose(rest.p, rest.q, rest.s)
+++      const posed = new THREE.Matrix4().compose(mesh.position, mesh.quaternion, mesh.scale)
+++      tag.position.copy(base).applyMatrix4(made).applyMatrix4(posed.invert())
+++    }
+++  }
+++
+++  /** What the metadata says of the entity's pose: its flags, its held items, its bed, its death, a carried block. */
+++  private updatePoseFromMetadata(e: SceneEntity, mesh: THREE.Object3D, entity: SceneEntity['originalEntity']) {
+++    const ud = e.userData
+++    ud._living = readLivingMeta(entity, this.mcData)
+++    if (entity.equipment) ud._equipment = entity.equipment
+++    ud._bedFacing = (entity as any).bedFacing
+++    const dyingSince = (entity as any).dyingSince
+++    // (alive again under the same id: a player respawned)
+++    if (typeof dyingSince !== 'number' && ud._dyingSince !== undefined) ud._dyingSince = undefined
+++    if (typeof dyingSince === 'number' && ud._dyingSince === undefined) {
+++      // (a dying entity: red until removed; the hurt flash it just had stops in that red)
+++      ud._dyingSince = dyingSince
+++      // (to its end: the colour the light last gave, which the light controller keeps as the material's own)
+++      for (const tween of ud._damageTweens ?? []) (tween.end ? tween.end() : tween.stop())
+++      ud._damageTweens = undefined
+++      this.worldRenderer.entityLightController?.endFlash(e)
+++    }
+++    if (entity.name === 'enderman') {
+++      // (CarriedBlockLayer: the block in its hands)
+++      const state = ud._living.meta.carry_state
+++      const stateId = typeof state === 'number' && state > 0 ? state : undefined
+++      if (ud._carriedKey !== stateId) {
+++        ud._carriedKey = stateId
+++        for (const old of mesh.children.filter(c => c.name === 'carried_block')) {
+++          old.removeFromParent()
+++          old.traverse(c => c['additionalCleanup']?.())
+++          disposeObject(old)
+++        }
+++        const made = stateId ? this.getItemMesh({ blockState: stateId }, { 'minecraft:display_context': 'ground' }) : undefined
+++        if (made) {
+++          const holder = new THREE.Group()
+++          holder.name = 'carried_block'
+++          holder.matrixAutoUpdate = false
+++          carriedBlockMatrix(holder.matrix)
+++          made.mesh.scale.setScalar(made.isBlock ? 2 : 1)
+++          holder.add(made.mesh)
+++          holder['additionalCleanup'] = () => made.cleanup?.()
+++          mesh.add(holder)
+++          this.invalidateEntityLight(e)
+++        }
+++      }
+++    }
+++  }
+ +
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -889,7 +1019,8 @@ export class Entities {
++@@ -721,16 +1016,21 @@ export class Entities {
++         vehicleYaw: vehicleYaw!
++       })
++       entity.rotation.set(0, resolved.bodyYaw, 0)
++-      entity.traverse(child => {
++-        if (child.name !== 'head') return
++-        child.rotation.set(resolved.headPitch, resolved.headYaw, 0)
++-      })
+++      // (the model's own head, when it poses it: preparePlayerPose gave it this pitch and turn)
+++      if (!(entity.playerObject.animation as any)?.handlesHead) {
+++        entity.traverse(child => {
+++          if (child.name !== 'head') return
+++          child.rotation.set(resolved.headPitch, resolved.headYaw, 0)
+++        })
+++      }
++     } else {
++       entity.rotation.set(0, rotation.yaw, 0)
++-      entity.traverse(child => {
++-        if (child.name !== 'head') return
++-        child.rotation.set(-rotation.pitch, 0, 0)
++-      })
+++      if (!(entity.playerObject.animation as any)?.handlesHead) {
+++        entity.traverse(child => {
+++          if (child.name !== 'head') return
+++          child.rotation.set(-rotation.pitch, 0, 0)
+++        })
+++      }
++     }
++ 
++     this.syncArmorPositions(entity)
++@@ -889,7 +1189,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -4203,7 +4444,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1064,7 @@ export class Entities {
++@@ -933,9 +1234,7 @@ export class Entities {
+        return
+      }
+  
+@@ -4214,7 +4455,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1120,23 @@ export class Entities {
++@@ -991,13 +1290,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -4240,7 +4481,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1187,8 @@ export class Entities {
++@@ -1048,6 +1357,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -4249,7 +4490,34 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1195,7 +1336,8 @@ export class Entities {
++@@ -1091,11 +1402,22 @@ export class Entities {
++     anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
++   }
++ 
++-  playAnimation(entityPlayerId, animation: 'walking' | 'running' | 'oneSwing' | 'idle' | 'crouch' | 'crouchWalking' | 'riding') {
++-    const playerObject =
++-      entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : (this.getPlayerObject(entityPlayerId) ?? this.playerEntity?.playerObject)
+++  /**
+++   * A player model's movement animation or swing; a mob's swing (its model's arms: mobAnimation.ts); `event:<n>`: an
+++   * entity event (entity_status) its model plays (a sheep grazing, an iron golem's attack or flower).
+++   */
+++  playAnimation(entityPlayerId, animation: 'walking' | 'running' | 'oneSwing' | 'idle' | 'crouch' | 'crouchWalking' | 'riding' | `event:${number}`) {
+++    if (typeof animation === 'string' && animation.startsWith('event:')) {
+++      ;(this.entities[entityPlayerId]?.userData[MOB_RIG_USER_DATA_KEY] as MobRig | undefined)?.event(Number(animation.slice(6)))
+++      return
+++    }
+++    // (another entity's id is never the local player's model: a mob's swing made the player's own model swing)
+++    const playerObject = entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : this.getPlayerObject(entityPlayerId)
++ 
++-    if (!playerObject) return
+++    if (!playerObject) {
+++      if (animation === 'oneSwing') (this.entities[entityPlayerId]?.userData[MOB_RIG_USER_DATA_KEY] as MobRig | undefined)?.swing()
+++      return
+++    }
++     this.applyMovementAnimation(playerObject, animation)
++   }
++ 
++@@ -1195,7 +1517,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -4259,7 +4527,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1292,6 +1434,9 @@ export class Entities {
++@@ -1292,6 +1615,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -4269,7 +4537,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1315,7 +1460,8 @@ export class Entities {
++@@ -1308,14 +1634,16 @@ export class Entities {
++           applyPlayerNametagTransform(nametag, playerObject)
++         }
++       } else {
++-        mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, { ...overrides, customModel: entity['customModel'] })
+++        // (the head's look is posed each frame, mobAnimation.ts: not baked into the model, where its radians were taken for degrees)
+++        mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, { ...overrides, rotation: undefined, customModel: entity['customModel'] })
++       }
++       if (!mesh) return
++       mesh.name = 'mesh'
+        const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
+        if (boatMeshYawOffset != null) {
+          mesh.rotation.y = boatMeshYawOffset
+@@ -4279,7 +4556,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1338,7 +1484,15 @@ export class Entities {
++@@ -1338,7 +1666,15 @@ export class Entities {
+        this.entities[entity.id] = e
+  
+        if (isPlayerModel) {
+@@ -4296,7 +4573,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,7 +1503,14 @@ export class Entities {
++@@ -1349,7 +1685,22 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -4308,11 +4585,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +        e.userData.vanillaSince = performance.now()
+ +        e.userData[LEG_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+ +      }
+-+      const legRig = isPlayerModel || vanilla ? undefined : createLegRig(mesh, entity.name)
+++      // (the game's model animations of a mob's own model: mobAnimation.ts; a player's walk from its moves)
+++      const mobRig = isPlayerModel || vanilla ? undefined : createMobRig(mesh, entity.name, entity.id)
+++      if (mobRig) {
+++        e.userData[MOB_RIG_USER_DATA_KEY] = mobRig
+++        e.userData[LEG_ANIMATION_USER_DATA_KEY] ??= e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+++      }
+++      if (isPlayerModel) e.userData[LEG_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+++      e.userData._since = performance.now()
+++      const legRig = isPlayerModel || vanilla || mobRig?.handlesLegs ? undefined : createLegRig(mesh, entity.name)
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1491,7 +1652,9 @@ export class Entities {
++@@ -1491,7 +1842,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -4323,7 +4608,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1663,7 @@ export class Entities {
++@@ -1500,9 +1853,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -4334,7 +4619,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1677,8 @@ export class Entities {
++@@ -1516,8 +1867,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -4345,7 +4630,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1528,7 +1689,7 @@ export class Entities {
++@@ -1528,7 +1879,7 @@ export class Entities {
+              'minecraft:display_context': 'fixed'
+            })
+            if (itemMesh) {
+@@ -4354,16 +4639,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1706,8 @@ export class Entities {
++@@ -1545,6 +1896,9 @@ export class Entities {
+        }
+      }
+  
+ +    this.updateEntityFromMetadata(e, mesh!, entity)
+++    this.updatePoseFromMetadata(e, mesh!, entity)
+ +
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1723,126 @@ export class Entities {
++@@ -1560,6 +1914,126 @@ export class Entities {
+      }
+    }
+  
+@@ -4490,7 +4776,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +1894,15 @@ export class Entities {
++@@ -1611,6 +2085,24 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -4503,10 +4789,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +      e.userData._vanillaHeadYaw = THREE.MathUtils.radToDeg(turn)
+ +      if (typeof entity.pitch === 'number' && Number.isFinite(entity.pitch)) e.userData._vanillaHeadPitch = THREE.MathUtils.radToDeg(-entity.pitch)
+ +    }
+++    if (e.userData[MOB_RIG_USER_DATA_KEY]) {
+++      // (the game's netHeadYaw and headPitch, in radians: the head's turn from the body, its pitch)
+++      const body = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+++      const headYaw = (entity as any).headYaw
+++      const head = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : body
+++      e.userData._headYRot = THREE.MathUtils.euclideanModulo(body - head + Math.PI, Math.PI * 2) - Math.PI
+++      if (typeof entity.pitch === 'number' && Number.isFinite(entity.pitch)) e.userData._headXRot = -entity.pitch
+++    }
+++    if (!headRotationOnly && entity.position) trackVelocity(e.userData, entity.position)
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2013,65 @@ export class Entities {
++@@ -1721,29 +2213,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -4583,7 +4878,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2079,13 @@ export class Entities {
++@@ -1751,12 +2279,13 @@ export class Entities {
+      })
+    }
+  
+@@ -4602,7 +4897,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2095,8 @@ export class Entities {
++@@ -1766,7 +2295,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -4612,7 +4907,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2106,11 @@ export class Entities {
++@@ -1776,10 +2306,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -4626,7 +4921,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2126,6 @@ export class Entities {
++@@ -1795,12 +2326,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -4639,7 +4934,28 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1988,11 +2313,22 @@ export class Entities {
++@@ -1916,8 +2441,11 @@ export class Entities {
++ 
++   handleDamageEvent(entityId, damageAmount) {
++     const entity = this.entities[entityId]
+++    // (a dying entity is red already, until it is gone: applyRootPose)
+++    if (entity?.userData._dyingSince !== undefined) return
++     const entityMesh = entity?.children.find(c => c.name === 'mesh')
++     if (entityMesh) {
+++      const tweens = (entity.userData._damageTweens = [] as any[])
++       entityMesh.traverse(child => {
++         if (child instanceof THREE.Mesh && child.material.clone) {
++           const clonedMaterial = child.material.clone()
++@@ -1925,7 +2453,7 @@ export class Entities {
++           child.material = child.material.clone()
++           const originalColor = child.material.color.clone()
++           child.material.color.set(0xff_00_00)
++-          new TWEEN.Tween(child.material.color).to(originalColor, 500).start()
+++          tweens.push(new TWEEN.Tween(child.material.color).to(originalColor, 500).start())
++         }
++       })
++     }
++@@ -1988,11 +2516,22 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -4665,7 +4981,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2341,7 @@ export class Entities {
++@@ -2005,7 +2544,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -4674,7 +4990,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2404,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2607,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -4831,60 +5147,2320 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+      debugFlags.type = 'bedrock'
+    }
+ diff --git a/src/three/entity/animations.js b/src/three/entity/animations.js
+-index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..8445f845efa0a426ec003aa81774df1854562e94 100644
++index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..117c70e68a73f0cfc5746a1e11676f54894ae562 100644
+ --- a/src/three/entity/animations.js
+ +++ b/src/three/entity/animations.js
+-@@ -33,6 +33,8 @@ export class WalkingGeneralSwing extends PlayerAnimation {
++@@ -1,29 +1,40 @@
++ //@ts-check
+++import * as THREE from 'three'
++ import { PlayerAnimation } from 'skinview3d'
+++import { createHumanoidParts, defaultHumanoidState, setupHumanoidAnim } from './javaModelPose'
+++
+++// The player's model (skinview3d) posed as the game poses its PlayerModel (HumanoidModel.setupAnim, javaModelPose.ts):
+++// the state (walk, head, arm poses, swim, flight, swing…) is filled by entities.ts each frame (javaState), its swing
+++// started here (swingArm). The game's part (offset in pixels, y down; rotation Z then Y then X) maps to skinview3d's
+++// frame (y up, facing +z): (x, -y, -z) for offsets, (xRot, -yRot, -zRot) in ZYX order for rotations.
+++
+++/** skinview3d's parts at rest (SkinObject.resetJoints), beside the game's (HumanoidModel.createMesh) */
+++const SV_REST = {
+++  head: [0, 0, 0],
+++  rightArm: [-5, -2, 0],
+++  leftArm: [5, -2, 0],
+++  rightLeg: [-1.9, -12, -0.1],
+++  leftLeg: [1.9, -12, -0.1]
+++}
+++const JAVA_REST = {
+++  head: [0, 0, 0],
+++  rightArm: [-5, 2, 0],
+++  leftArm: [5, 2, 0],
+++  rightLeg: [-1.9, 12, 0],
+++  leftLeg: [1.9, 12, 0]
+++}
++ 
++-const clamp01 = v => Math.max(0, Math.min(1, v))
++-const mix = (a, b, t) => a + (b - a) * t
++-
++-function updateElytraRightWing(player) {
++-  const elytra = player?.elytra
++-  if (!elytra) return
++-
++-  if (typeof elytra.updateRightWing === 'function') {
++-    elytra.updateRightWing()
++-    return
++-  }
++-  if (typeof elytra.updateRightWingRotation === 'function') {
++-    elytra.updateRightWingRotation()
++-    return
++-  }
++-
++-  const left = elytra.leftWing
++-  const right = elytra.rightWing
++-  if (!left?.rotation || !right?.rotation) return
++-  if (typeof right.rotation.copy === 'function') {
++-    right.rotation.copy(left.rotation)
++-    right.rotation.z *= -1
++-  }
+++const tmpM = new THREE.Matrix4()
+++const tmpM2 = new THREE.Matrix4()
+++const tmpM3 = new THREE.Matrix4()
+++const tmpV = new THREE.Vector3()
+++
+++/** @param {THREE.Object3D} obj @param {{x:number,y:number,z:number,xRot:number,yRot:number,zRot:number}} p @param {string} key */
+++function applyPart(obj, p, key) {
+++  const sv = SV_REST[key]
+++  const j = JAVA_REST[key]
+++  obj.position.set(sv[0] + (p.x - j[0]), sv[1] - (p.y - j[1]), sv[2] - (p.z - j[2]))
+++  obj.rotation.set(p.xRot, -p.yRot, -p.zRot, 'ZYX')
++ }
++ 
++ export class WalkingGeneralSwing extends PlayerAnimation {
++@@ -33,26 +44,24 @@ export class WalkingGeneralSwing extends PlayerAnimation {
+    isMoving = true
+    isCrouched = false
+    isRiding = false
++-
+ +  /** the player's main hand is the left one (its entity data, or the Main Hand option): the swing is the left arm's */
+ +  leftHanded = false
+- 
+++
+++  /** the game's model state this frame (javaModelPose.ts HumanoidState), filled by entities.ts */
+++  javaState = defaultHumanoidState()
+++  /** the elytra's wing angles (ElytraAnimationState, interpolated) */
+++  elytra = { x: 0.2617994, y: 0, z: -0.2617994 }
+++  /** the cape's angles in degrees: lean forward/back (6 + lean / 2 + flap) and sideways (lean2 / 2) */
+++  cape = { x: 6, z: 0 }
+++  /** the head's rotation is the model's own (entities.ts leaves it alone) */
+++  handlesHead = true
+++
+++  _parts = createHumanoidParts()
+    _dt = 0
+-   _phase = 0
+-@@ -185,7 +187,7 @@ export class WalkingGeneralSwing extends PlayerAnimation {
+-     if (this._swingTime !== null) {
+-       this._swingTime += dt
+-       const p = Math.min(this._swingTime / this._swingDuration, 1)
+--      HitAnimation.animate(p, player, this.isMoving)
+-+      HitAnimation.animate(p, player, this.isMoving, this.leftHanded)
+-       if (p >= 1) this._swingTime = null
++-  _phase = 0
++-  _moveBlend = 0
++ 
++   /** @type {number | null} */
++   _swingTime = null
++-  _swingDuration = 0.25
++-
++-  /** @type {{
++-    bodyPos: any, bodyRot: any,
++-    leftArmPos: any, leftArmRot: any,
++-    rightArmPos: any, rightArmRot: any,
++-    leftLegPos: any, leftLegRot: any,
++-    rightLegPos: any, rightLegRot: any,
++-    headPos: any, headRot: any,
++-    capePos: any, capeRot: any,
++-    elytraPos: any, elytraRot: any,
++-  } | null} */
++-  _defaults = null
+++  _swingDuration = 0.3
++ 
++   update(player, delta) {
++     this._dt = delta
++@@ -69,208 +78,69 @@ export class WalkingGeneralSwing extends PlayerAnimation {
+      }
++   }
+  
+-@@ -210,20 +212,24 @@ export class WalkingGeneralSwing extends PlayerAnimation {
+- }
++-  _captureDefaults(player) {
++-    this._defaults = {
++-      bodyPos: player.skin.body.position.clone(),
++-      bodyRot: player.skin.body.rotation.clone(),
++-
++-      leftArmPos: player.skin.leftArm.position.clone(),
++-      leftArmRot: player.skin.leftArm.rotation.clone(),
++-      rightArmPos: player.skin.rightArm.position.clone(),
++-      rightArmRot: player.skin.rightArm.rotation.clone(),
++-
++-      leftLegPos: player.skin.leftLeg.position.clone(),
++-      leftLegRot: player.skin.leftLeg.rotation.clone(),
++-      rightLegPos: player.skin.rightLeg.position.clone(),
++-      rightLegRot: player.skin.rightLeg.rotation.clone(),
++-
++-      headPos: player.skin.head.position.clone(),
++-      headRot: player.skin.head.rotation.clone(),
++-
++-      capePos: player.cape.position.clone(),
++-      capeRot: player.cape.rotation.clone(),
++-
++-      elytraPos: player.elytra.position.clone(),
++-      elytraRot: player.elytra.rotation.clone()
+++  /** the swing's progress (the game's attackTime), advanced by the frame's time */
+++  _advanceSwing() {
+++    if (this._swingTime === null) return 0
+++    this._swingTime += this._dt
+++    const p = this._swingTime / this._swingDuration
+++    if (p >= 1) {
+++      this._swingTime = null
+++      return 0
++     }
++-  }
++-
++-  _applyDefaults(player) {
++-    const d = this._defaults
++-    if (!d) return
++-
++-    player.skin.body.position.copy(d.bodyPos)
++-    player.skin.body.rotation.copy(d.bodyRot)
++-
++-    player.skin.leftArm.position.copy(d.leftArmPos)
++-    player.skin.leftArm.rotation.copy(d.leftArmRot)
++-    player.skin.rightArm.position.copy(d.rightArmPos)
++-    player.skin.rightArm.rotation.copy(d.rightArmRot)
++-
++-    player.skin.leftLeg.position.copy(d.leftLegPos)
++-    player.skin.leftLeg.rotation.copy(d.leftLegRot)
++-    player.skin.rightLeg.position.copy(d.rightLegPos)
++-    player.skin.rightLeg.rotation.copy(d.rightLegRot)
++-
++-    player.skin.head.position.copy(d.headPos)
++-    player.skin.head.rotation.copy(d.headRot)
++-
++-    player.cape.position.copy(d.capePos)
++-    player.cape.rotation.copy(d.capeRot)
++-
++-    player.elytra.position.copy(d.elytraPos)
++-    player.elytra.rotation.copy(d.elytraRot)
+++    return p
++   }
+  
+- const HitAnimation = {
++   animate(player) {
++-    const dt = this._dt || 0
++-
++-    if (!this._defaults) this._captureDefaults(player)
++-    this._applyDefaults(player)
++-
++-    const targetMove = this.isRiding ? 0 : this.isMoving ? 1 : 0
++-    const kMove = Math.min(1, dt * 20)
++-    this._moveBlend += (targetMove - this._moveBlend) * kMove
++-
++-    const speed = this.isRunning ? 10 : 8
++-    this._phase += dt * speed * this._moveBlend
++-
++-    const t = this._phase + (this.isRunning ? Math.PI * 0.5 : 0)
++-    let reset = false
++-
++-    applyCrouchPose(player, this.isCrouched ? 1 : 0)
++-
++-    if (this.isRiding) {
++-      player.skin.rightArm.rotation.x -= Math.PI / 5
++-      player.skin.leftArm.rotation.x -= Math.PI / 5
++-
++-      // Vanilla HumanoidModel uses ModelPart Z→Y→X order with yRot/zRot signs as in Java.
++-      // skinview3d Y/Z axes are opposite the Java model, so ZYX plus inverted Y/Z signs
++-      // matches vanilla Rz × Ry × Rx (see BOAT_RIDING_LEG_SPREAD.md).
++-      player.skin.rightLeg.rotation.set(-1.4137167, -Math.PI / 10, -Math.PI / 40, 'ZYX')
++-      player.skin.leftLeg.rotation.set(-1.4137167, Math.PI / 10, Math.PI / 40, 'ZYX')
++-    } else {
++-      const boundary = this.isRunning ? Math.cos(t) : Math.sin(t)
++-      if (Math.abs(boundary) < 0.02) {
++-        if (this.switchAnimationCallback) {
++-          reset = true
++-        }
++-      }
++-
++-      if (this.isRunning) {
++-        player.skin.leftLeg.rotation.x += Math.cos(t + Math.PI) * 1.3 * this._moveBlend
++-        player.skin.rightLeg.rotation.x += Math.cos(t) * 1.3 * this._moveBlend
++-      } else {
++-        player.skin.leftLeg.rotation.x += Math.sin(t) * 0.5 * this._moveBlend
++-        player.skin.rightLeg.rotation.x += Math.sin(t + Math.PI) * 0.5 * this._moveBlend
++-      }
++-
++-      if (this.isRunning) {
++-        player.skin.leftArm.rotation.x += Math.cos(t) * 1.5 * this._moveBlend
++-        player.skin.rightArm.rotation.x += Math.cos(t + Math.PI) * 1.5 * this._moveBlend
++-
++-        const basicArmRotationZ = Math.PI * 0.1
++-        player.skin.leftArm.rotation.z += (Math.cos(t) * 0.1 + basicArmRotationZ) * this._moveBlend
++-        player.skin.rightArm.rotation.z += (Math.cos(t + Math.PI) * 0.1 - basicArmRotationZ) * this._moveBlend
++-      } else {
++-        player.skin.leftArm.rotation.x += Math.sin(t + Math.PI) * 0.5 * this._moveBlend
++-        player.skin.rightArm.rotation.x += Math.sin(t) * 0.5 * this._moveBlend
++-
++-        const basicArmRotationZ = Math.PI * 0.02
++-        player.skin.leftArm.rotation.z += (Math.cos(t) * 0.03 + basicArmRotationZ) * this._moveBlend
++-        player.skin.rightArm.rotation.z += (Math.cos(t + Math.PI) * 0.03 - basicArmRotationZ) * this._moveBlend
++-      }
++-    }
++-
++-    if (this._swingTime !== null) {
++-      this._swingTime += dt
++-      const p = Math.min(this._swingTime / this._swingDuration, 1)
++-      HitAnimation.animate(p, player, this.isMoving)
++-      if (p >= 1) this._swingTime = null
++-    }
++-
++-    if (this.isRunning) {
++-      player.rotation.z = Math.cos(t + Math.PI) * 0.01 * this._moveBlend
+++    const s = this.javaState
+++    s.attackTime = this._advanceSwing()
+++    s.attackArm = this.leftHanded ? 'left' : 'right'
+++    s.mainArm = this.leftHanded ? 'left' : 'right'
+++    s.isPassenger = this.isRiding
+++    s.isCrouching = s.isCrouching || this.isCrouched
+++    const p = this._parts
+++    setupHumanoidAnim(p, s)
+++
+++    const skin = player.skin
+++    applyPart(skin.head, p.head, 'head')
+++    applyPart(skin.rightArm, p.rightArm, 'rightArm')
+++    applyPart(skin.leftArm, p.leftArm, 'leftArm')
+++    applyPart(skin.rightLeg, p.rightLeg, 'rightLeg')
+++    applyPart(skin.leftLeg, p.leftLeg, 'leftLeg')
+++    // (the game's body turns about the neck, skinview3d's about its middle, 6 pixels lower)
+++    const b = p.body
+++    skin.body.rotation.set(b.xRot, -b.yRot, -b.zRot, 'ZYX')
+++    const neck = tmpV.set(b.x, -b.y, -b.z)
+++    tmpM.makeRotationFromEuler(skin.body.rotation)
+++    skin.body.position.set(0, -6, 0).applyMatrix4(tmpM).add(neck)
+++    if (player.ears) player.ears.position.y = 10
+++
+++    // the cape, on the body's back (PlayerCapeModel: the body's child at 2 pixels behind the neck)
+++    const cape = player.cape
+++    if (cape) {
+++      const a = (this.cape.x * Math.PI) / 180
+++      const c = (this.cape.z * Math.PI) / 180
+++      // (Rx(a) Rz(c) Ry(180° - c) in the game's frame: Rx(a) Rz(-c) Ry(c - 180°) in skinview3d's)
+++      tmpM2.makeRotationX(a).multiply(tmpM3.makeRotationZ(-c)).multiply(tmpM3.makeRotationY(c - Math.PI))
+++      cape.position.set(0, 0, -2).applyMatrix4(tmpM).add(neck)
+++      cape.position.y += 8
+++      cape.quaternion.setFromRotationMatrix(tmpM2.premultiply(tmpM))
++     }
++-
++-    if (this.isRunning) {
++-      const basicCapeRotationX = Math.PI * 0.3
++-      player.cape.rotation.x += (Math.sin(t * 2) * 0.1 + basicCapeRotationX) * this._moveBlend
++-    } else {
++-      const basicCapeRotationX = Math.PI * 0.06
++-      player.cape.rotation.x += (Math.sin(t / 1.5) * 0.06 + basicCapeRotationX) * this._moveBlend
++-    }
++-
++-    if (reset) {
++-      const cb = this.switchAnimationCallback
++-      this.switchAnimationCallback = null
++-      cb?.()
++-    }
++-  }
++-}
++-
++-const HitAnimation = {
+ -  animate(progress, player, isMovingOrRunning) {
+-+  animate(progress, player, isMovingOrRunning, leftHanded = false) {
+-     if (!player?.skin?.rightArm?.rotation) return
+- 
+-+    // (a left-handed player's swing: the right-handed one mirrored, x -> -x)
+-+    const main = leftHanded ? player.skin.leftArm : player.skin.rightArm
+-+    const other = leftHanded ? player.skin.rightArm : player.skin.leftArm
+-+    const side = leftHanded ? -1 : 1
+-     const swing = Math.sin(progress * Math.PI)
++-    if (!player?.skin?.rightArm?.rotation) return
++-
++-    const swing = Math.sin(progress * Math.PI)
+ -    player.skin.rightArm.rotation.x = -0.4537860552 * 2 - 2 * swing * 0.3
+-+    main.rotation.x = -0.4537860552 * 2 - 2 * swing * 0.3
+- 
+-     if (!isMovingOrRunning) {
+-       const basicArmRotationZ = 0.01 * Math.PI + 0.06
++-
++-    if (!isMovingOrRunning) {
++-      const basicArmRotationZ = 0.01 * Math.PI + 0.06
+ -      player.skin.rightArm.rotation.z = -swing * 0.403 + basicArmRotationZ
+ -      player.skin.body.rotation.y = -swing * 0.06
+ -      player.skin.leftArm.rotation.x = -swing * 0.077
+ -      player.skin.leftArm.rotation.z = -swing * 0.015 + 0.13 - 0.05
+ -      player.skin.leftArm.position.z = swing * 0.3
+ -      player.skin.leftArm.position.x = 5 - swing * 0.05
+-+      main.rotation.z = side * (-swing * 0.403 + basicArmRotationZ)
+-+      player.skin.body.rotation.y = side * -swing * 0.06
+-+      other.rotation.x = -swing * 0.077
+-+      other.rotation.z = side * (-swing * 0.015 + 0.13 - 0.05)
+-+      other.position.z = swing * 0.3
+-+      other.position.x = side * (5 - swing * 0.05)
+++    // the elytra (ElytraModel: its wings at 2 pixels behind the neck, 3 lower when crouching)
+++    const elytra = player.elytra
+++    if (elytra) {
+++      elytra.position.set(0, 8, -2)
+++      elytra.rotation.set(0, 0, 0)
+++      const left = elytra.leftWing
+++      left.position.set(5, s.isCrouching ? -3 : 0, 0)
+++      left.rotation.set(this.elytra.x, -this.elytra.y + 0.01, -this.elytra.z, 'ZYX')
+++      if (typeof elytra.updateRightWing === 'function') elytra.updateRightWing()
+++      else {
+++        elytra.rightWing.position.set(-left.position.x, left.position.y, 0)
+++        elytra.rightWing.rotation.set(left.rotation.x, -left.rotation.y, -left.rotation.z, 'ZYX')
+++      }
+++      elytra.rightWing.rotation.order = 'ZYX'
+      }
+++    // (no whole-model sway: the root's rotations are entities.ts's, javaModelPose.livingRootTransform)
+++    player.rotation.set(0, 0, 0)
+    }
+  }
++-
++-function applyCrouchPose(player, crouchBlend) {
++-  const skin = player?.skin
++-  const cape = player?.cape
++-  const elytra = player?.elytra
++-  if (!skin || !cape) return
++-
++-  const pr = clamp01(crouchBlend)
++-  const s = Math.abs(Math.sin((pr * Math.PI) / 2))
++-  if (s <= 0.000001) return
++-
++-  skin.body.rotation.x += 0.4537860552 * s
++-  skin.body.position.z += (1.3256181 - 3.4500310377) * s
++-  skin.body.position.y += -2.103677462 * s
++-
++-  cape.position.y += -1.851236166577372 * s
++-  cape.rotation.x += 0.294220265771 * s
++-  cape.position.z += (3.786619432 - 3.4500310377) * s
++-
++-  if (elytra?.position) elytra.position.copy(cape.position)
++-  if (elytra?.rotation) elytra.rotation.copy(cape.rotation)
++-  if (elytra?.rotation) elytra.rotation.x -= (10.8 * Math.PI) / 180
++-
++-  if (elytra?.leftWing?.rotation) elytra.leftWing.rotation.z = mix(0.72, 0.26179944 + 0.4582006, s)
++-  updateElytraRightWing(player)
++-
++-  skin.head.position.y += -3.618325234674 * s
++-
++-  const armZ = 0.1 * s
++-  const armPosZ = (3.618325234674 - 3.4500310377) * s
++-  const armPosY = -2.53943318 * s
++-
++-  skin.leftArm.position.z += armPosZ
++-  skin.rightArm.position.z += armPosZ
++-
++-  skin.leftArm.rotation.x += 0.410367746202 * s
++-  skin.rightArm.rotation.x += 0.410367746202 * s
++-
++-  skin.leftArm.rotation.z += armZ
++-  skin.rightArm.rotation.z += -armZ
++-
++-  skin.leftArm.position.y += armPosY
++-  skin.rightArm.position.y += armPosY
++-
++-  skin.rightLeg.position.z += -3.4500310377 * s
++-  skin.leftLeg.position.z += -3.4500310377 * s
++-}
++diff --git a/src/three/entity/entityPoses.ts b/src/three/entity/entityPoses.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..23f5e935a94a69bc3514030e6433991d87c0834b
++--- /dev/null
+++++ b/src/three/entity/entityPoses.ts
++@@ -0,0 +1,295 @@
+++//@ts-nocheck
+++// The poses of living entities as the game draws them, kept here for entities.ts: what their metadata says (Pose,
+++// shared and living flags), their movement (speed for flight, swim strokes and capes), the ticked state the game's
+++// client keeps (swim amount, elytra wings, a creeper's swell), and the model's root transform (death, sleep, swimming,
+++// elytra flight, riptide: javaModelPose.livingRootTransform) applied to the entity's mesh. Players' models are posed by
+++// animations.js from the state filled here; mobs' by mobAnimation.ts.
+++import * as THREE from 'three'
+++import {
+++  createLivingTickState,
+++  livingRootTransform,
+++  playerArmPoses,
+++  tickLiving,
+++  type LivingTickState,
+++  type RootState
+++} from './javaModelPose'
+++import { MOB_RIG_USER_DATA_KEY, creeperSwell, tickCreeperSwell, type MobRig, type SwellState } from './mobAnimation'
+++
+++const PI = Math.PI
+++const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+++
+++/** Pose (the entity's pose metadata): its numbers */
+++export const POSE = { STANDING: 0, FALL_FLYING: 1, SLEEPING: 2, SWIMMING: 3, SPIN_ATTACK: 4, CROUCHING: 5, DYING: 7, SITTING: 10 } as const
+++
+++/** LivingEntityRenderer.getFlipDegrees: the mobs that die on their back */
+++const FLIP_180 = new Set(['spider', 'cave_spider', 'endermite', 'silverfish'])
+++/** no tilt: the dragon dies in its own way */
+++const NO_DEATH_TILT = new Set(['ender_dragon'])
+++
+++/** the red of a dying entity (OverlayTexture's hurt colour over its texture, as a colour multiplier) */
+++export const DEATH_TINT = { r: 1, g: 0.55, b: 0.55 }
+++
+++export type LivingMeta = {
+++  pose: number
+++  shared: number
+++  living: number
+++  meta: Record<string, any>
+++}
+++
+++/** The entity's metadata by name, its pose and flags. */
+++export function readLivingMeta(entity: { name?: string; metadata?: any }, mcData: any): LivingMeta {
+++  const keys: string[] | undefined = mcData?.entitiesByName?.[entity.name ?? '']?.metadataKeys
+++  const meta: Record<string, any> = {}
+++  if (keys && entity.metadata) {
+++    for (const [i, key] of keys.entries()) {
+++      const value = entity.metadata[i]
+++      if (value !== undefined) meta[key] = value
+++    }
+++  }
+++  return {
+++    pose: Number(meta.pose ?? 0) || 0,
+++    shared: Number(meta.shared_flags ?? entity.metadata?.[0] ?? 0) || 0,
+++    living: Number(meta.living_entity_flags ?? 0) || 0,
+++    meta
+++  }
+++}
+++
+++export type PoseUserData = {
+++  _living?: LivingMeta
+++  _equipment?: any[]
+++  _bedFacing?: string
+++  _dyingSince?: number
+++  /** world velocity in blocks a tick, from the entity's positions */
+++  _vel?: { x: number; y: number; z: number }
+++  _velAt?: number
+++  _velPos?: { x: number; y: number; z: number }
+++  _tick?: LivingTickState & { acc: number; useSince?: number; useHand?: string }
+++  _swell?: SwellState
+++  _since?: number
+++  _headYRot?: number
+++  _headXRot?: number
+++}
+++
+++/** Velocity from the authoritative positions (updateEntityPosition), smoothed. */
+++export function trackVelocity(ud: PoseUserData, pos: { x: number; y: number; z: number }, now = performance.now()) {
+++  if (!pos || !Number.isFinite(pos.x)) return
+++  const prev = ud._velPos
+++  const at = ud._velAt
+++  ud._velPos = { x: pos.x, y: pos.y, z: pos.z }
+++  ud._velAt = now
+++  if (!prev || at === undefined) return
+++  const ticks = (now - at) / 50
+++  if (ticks <= 0.2) return
+++  const v = { x: (pos.x - prev.x) / ticks, y: (pos.y - prev.y) / ticks, z: (pos.z - prev.z) / ticks }
+++  // (a teleport is no speed)
+++  if (Math.abs(v.x) + Math.abs(v.y) + Math.abs(v.z) > 8 || ticks > 40) {
+++    ud._vel = { x: 0, y: 0, z: 0 }
+++    return
+++  }
+++  const old = ud._vel ?? v
+++  const k = ticks >= 3 ? 1 : 0.5
+++  ud._vel = { x: old.x + (v.x - old.x) * k, y: old.y + (v.y - old.y) * k, z: old.z + (v.z - old.z) * k }
+++}
+++
+++/** The velocity decays when no position came for a while (a mob standing still sends nothing). */
+++export function currentVelocity(ud: PoseUserData, now = performance.now()) {
+++  const v = ud._vel
+++  if (!v) return { x: 0, y: 0, z: 0 }
+++  if (ud._velAt !== undefined && now - ud._velAt > 250) return { x: 0, y: 0, z: 0 }
+++  return v
+++}
+++
+++/** Ticks the entity's client state at 20 Hz; returns the frame's fraction of a tick. */
+++function tickState(ud: PoseUserData, dt: number, onTick: (t: LivingTickState & { acc: number }) => void): number {
+++  const t = (ud._tick ??= Object.assign(createLivingTickState(), { acc: 0 }))
+++  t.acc += dt
+++  let n = 0
+++  while (t.acc >= 0.05 && n < 10) {
+++    t.acc -= 0.05
+++    onTick(t)
+++    n++
+++  }
+++  if (t.acc >= 0.05) t.acc = 0
+++  return t.acc / 0.05
+++}
+++
+++export type PlayerPoseInput = {
+++  /** the head's pitch (mineflayer's: positive looks up) */
+++  pitch: number
+++  /** the head's turn from the body (radians, the game's yRot sign) */
+++  headYRot?: number
+++  limb?: { limbSwing: number; limbSwingAmount: number }
+++  dt: number
+++  ageTicks: number
+++  /** the local player: its own state (sneaking, in water, item use) */
+++  local?: { sneaking: boolean; inWater: boolean; use?: { hand: 0 | 1; action: string; elapsedTicks: number; status: string } }
+++}
+++
+++/** Fills the player's model state (animations.js javaState) and returns the root's state for livingRootTransform. */
+++export function preparePlayerPose(anim: any, ud: PoseUserData, input: PlayerPoseInput): Partial<RootState> {
+++  const s = anim.javaState
+++  const lm = ud._living ?? { pose: 0, shared: 0, living: 0, meta: {} }
+++  const pose = lm.pose
+++  const vel = currentVelocity(ud)
+++  const fallFlying = pose === POSE.FALL_FLYING || (lm.shared & 0x80) !== 0
+++  const visuallySwimming = pose === POSE.SWIMMING
+++  const crouching = pose === POSE.CROUCHING || (input.local ? input.local.sneaking : false)
+++  const speed = Math.hypot(vel.x, vel.y, vel.z)
+++  const partial = tickState(ud, input.dt, t => tickLiving(t, visuallySwimming, fallFlying, crouching, vel.y, speed))
+++  const t = ud._tick!
+++  const swimAmount = t.swimAmountO + (t.swimAmount - t.swimAmountO) * partial
+++
+++  // (the item in use: the local player's own session, else the living entity flags — the server's, for the local
+++  // player too when its own session does not say —: hand active, off hand)
+++  let useActive = false
+++  let useHand: 'main' | 'off' = 'main'
+++  let ticksUsing = 0
+++  const u = input.local?.use
+++  if (u && u.status === 'active') {
+++    useActive = true
+++    useHand = u.hand === 1 ? 'off' : 'main'
+++    ticksUsing = u.elapsedTicks
+++  } else {
+++    useActive = (lm.living & 0x01) !== 0
+++    useHand = lm.living & 0x02 ? 'off' : 'main'
+++    const key = `${useActive}|${useHand}`
+++    if (t.useHand !== key) {
+++      t.useHand = key
+++      t.useSince = performance.now()
+++    }
+++    ticksUsing = useActive ? (performance.now() - (t.useSince ?? 0)) / 50 : 0
+++  }
+++  const equipment = ud._equipment ?? []
+++  const poses = playerArmPoses(equipment[0], equipment[1], anim.leftHanded ? 'left' : 'right', { hand: useHand, active: useActive }, anim._swingTime !== null)
+++
+++  s.headXRot = -(input.pitch || 0)
+++  s.headYRot = input.headYRot ?? 0
+++  s.walkPos = input.limb?.limbSwing ?? 0
+++  s.walkSpeed = input.limb?.limbSwingAmount ?? 0
+++  s.ageInTicks = input.ageTicks
+++  s.isFallFlying = fallFlying
+++  s.swimAmount = swimAmount
+++  s.isCrouching = crouching
+++  s.isUsingItem = useActive
+++  s.useItemHand = useHand
+++  s.ticksUsingItem = ticksUsing
+++  s.rightArmPose = poses.right
+++  s.leftArmPose = poses.left
+++  // (HumanoidMobRenderer: the elytra's speed slows the limbs)
+++  let speedValue = 1
+++  if (fallFlying) {
+++    speedValue = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) / 0.2
+++    speedValue *= speedValue * speedValue
+++  }
+++  s.speedValue = speedValue < 1 ? 1 : speedValue
+++
+++  anim.elytra.x = t.elytraRotXO + (t.elytraRotX - t.elytraRotXO) * partial
+++  anim.elytra.y = t.elytraRotYO + (t.elytraRotY - t.elytraRotYO) * partial
+++  anim.elytra.z = t.elytraRotZO + (t.elytraRotZ - t.elytraRotZO) * partial
+++
+++  // the cape (AvatarRenderer.extractCapeState: the cloak lags 3 ticks of movement behind)
+++  const bodyRot = PI - (anim._bodyYaw ?? 0)
+++  const sin = Math.sin(bodyRot)
+++  const cos = -Math.cos(bodyRot)
+++  const dx = -3 * vel.x
+++  const dy = -3 * vel.y
+++  const dz = -3 * vel.z
+++  const flyScale = clamp(((t.fallFlyingTicks + partial) ** 2) / 100, 0, 1)
+++  let lean = clamp((dx * sin + dz * cos) * 100 * (1 - (fallFlying ? flyScale : 0)), 0, 150)
+++  const lean2 = clamp((dx * cos - dz * sin) * 100, -20, 20)
+++  const horizontal = Math.hypot(vel.x, vel.z)
+++  const bob = Math.min(0.1, horizontal)
+++  const flap = clamp(dy * 10, -6, 32) + Math.sin((input.limb?.limbSwing ?? 0) * 0.15 * 6) * 32 * bob
+++  if (!Number.isFinite(lean)) lean = 0
+++  anim.cape.x = 6 + lean / 2 + flap
+++  anim.cape.z = lean2 / 2
+++
+++  // (AvatarRenderer.extractFlightData: the flight turned toward the movement)
+++  let flyingYRot = 0
+++  if (fallFlying) {
+++    const yaw = anim._bodyYaw ?? 0
+++    const view = { x: -Math.sin(yaw), z: -Math.cos(yaw) }
+++    const h = Math.hypot(vel.x, vel.z)
+++    if (h * h > 1e-5) {
+++      const mx = vel.x / h
+++      const mz = vel.z / h
+++      const dot = mx * view.x + mz * view.z
+++      flyingYRot = Math.sign(vel.x * view.z - vel.z * view.x) * Math.acos(Math.min(1, Math.abs(dot)))
+++    }
+++  }
+++  return {
+++    isFallFlying: fallFlying,
+++    fallFlyingTicks: t.fallFlyingTicks + partial,
+++    flyingYRot,
+++    swimAmount,
+++    isInWater: input.local ? input.local.inWater : (lm.shared & 0x10) !== 0,
+++    isVisuallySwimming: visuallySwimming,
+++    isCrouching: crouching,
+++    isAutoSpinAttack: pose === POSE.SPIN_ATTACK || (lm.living & 0x04) !== 0,
+++    sleeping: pose === POSE.SLEEPING,
+++    xRotDeg: (-(input.pitch || 0) * 180) / PI,
+++    ageInTicks: input.ageTicks
+++  }
+++}
+++
+++const rootM = new THREE.Matrix4()
+++const tmpM = new THREE.Matrix4()
+++const tmpS = new THREE.Vector3()
+++
+++/** The mesh's transform: its own (as made) under the pose's root transform, scaled (a creeper's swell). */
+++export function applyMeshPose(mesh: THREE.Object3D, root: THREE.Matrix4 | null, scale?: { x: number; y: number; z: number }) {
+++  const rest = (mesh.userData._poseRest ??= { p: mesh.position.clone(), q: mesh.quaternion.clone(), s: mesh.scale.clone() })
+++  if (!root && !scale) {
+++    if (mesh.userData._posed) {
+++      mesh.position.copy(rest.p)
+++      mesh.quaternion.copy(rest.q)
+++      mesh.scale.copy(rest.s)
+++      mesh.userData._posed = false
+++    }
+++    return
+++  }
+++  tmpS.copy(rest.s)
+++  if (scale) tmpS.multiply(scale as THREE.Vector3)
+++  tmpM.compose(rest.p, rest.q, tmpS)
+++  if (root) tmpM.premultiply(root)
+++  tmpM.decompose(mesh.position, mesh.quaternion, mesh.scale)
+++  mesh.userData._posed = true
+++}
+++
+++/** The root state common to every living entity: death, sleep (with its bed), riptide; the rest from `extra`. */
+++export function rootTransform(out: THREE.Matrix4, e: THREE.Object3D, name: string, extra: Partial<RootState>, now = Date.now()): boolean {
+++  const ud = e.userData as PoseUserData
+++  const lm = ud._living
+++  const dying = ud._dyingSince !== undefined && !NO_DEATH_TILT.has(name)
+++  const sleeping = extra.sleeping ?? lm?.pose === POSE.SLEEPING
+++  const state: RootState = {
+++    deathTime: dying ? Math.max(1, (now - ud._dyingSince!) / 50 + 1) : 0,
+++    flipDegrees: FLIP_180.has(name) ? 180 : 90,
+++    isAutoSpinAttack: extra.isAutoSpinAttack ?? (lm ? (lm.living & 0x04) !== 0 : false),
+++    xRotDeg: extra.xRotDeg ?? 0,
+++    ageInTicks: extra.ageInTicks ?? 0,
+++    sleeping,
+++    bedFacing: ud._bedFacing as any,
+++    eyeHeight: name === 'player' || name === 'mannequin' ? 1.62 : ((e as any).originalEntity?.height ?? 1.8) * 0.85,
+++    bodyYaw: e.rotation.y,
+++    scale: e.scale.x || 1,
+++    ...extra,
+++    sleeping
+++  }
+++  return livingRootTransform(out, state)
+++}
+++
+++/** A creeper's swell this frame: the model's scale, and its white flash as a light tint (undefined: none). */
+++export function creeperFrame(e: THREE.Object3D, ageTicks: number): { scale?: THREE.Vector3; tint?: { r: number; g: number; b: number } } {
+++  const ud = e.userData as PoseUserData
+++  const meta = ud._living?.meta ?? {}
+++  const s = (ud._swell ??= { swell: 0, swellO: 0, tick: -1 })
+++  tickCreeperSwell(s, ageTicks, Number(meta.swell_dir ?? -1), !!meta.is_ignited)
+++  if (s.swell === 0 && s.swellO === 0) return {}
+++  const { xz, y, white } = creeperSwell(s, ageTicks - Math.floor(ageTicks))
+++  const whiteAmount = white > 0 ? (Math.floor(white * 15) / 15) * 0.75 : 0
+++  const k = 1 + 2 * whiteAmount
+++  return { scale: new THREE.Vector3(xz, y, xz), tint: whiteAmount > 0 ? { r: k, g: k, b: k } : undefined }
+++}
+++
+++export { rootM, MOB_RIG_USER_DATA_KEY, type MobRig }
++diff --git a/src/three/entity/javaModelPose.ts b/src/three/entity/javaModelPose.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..b72e73715be43083d6da859efc02f9a321e82f70
++--- /dev/null
+++++ b/src/three/entity/javaModelPose.ts
++@@ -0,0 +1,620 @@
+++//@ts-nocheck
+++// The game's model animations (setupAnim) and living entities' root rotations (setupRotations), ported in its own
+++// vocabulary: a model part's offset (x, y, z, in pixels, y down) and rotation (xRot, yRot, zRot, applied Z then Y then X),
+++// as the game's ModelPart has them. Who draws a model maps them to its own frame: playerPose (the player's skinview3d
+++// model) and mobAnimation.ts (the renderer's mob models). Read from the game's 26.3 client (HumanoidModel, AnimationUtils,
+++// LivingEntityRenderer, AvatarRenderer, ElytraAnimationState, LivingEntity).
+++import * as THREE from 'three'
+++
+++const PI = Math.PI
+++const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+++const lerp = (t: number, a: number, b: number) => a + (b - a) * t
+++/** Mth.wrapDegrees for radians */
+++const wrapRad = (a: number) => {
+++  let r = a % (2 * PI)
+++  if (r >= PI) r -= 2 * PI
+++  if (r < -PI) r += 2 * PI
+++  return r
+++}
+++/** Mth.rotLerpRad */
+++export const rotLerpRad = (t: number, a: number, b: number) => a + t * wrapRad(b - a)
+++
+++export type JavaPart = { x: number; y: number; z: number; xRot: number; yRot: number; zRot: number }
+++export const part = (x = 0, y = 0, z = 0, xRot = 0, yRot = 0, zRot = 0): JavaPart => ({ x, y, z, xRot, yRot, zRot })
+++export const resetPart = (p: JavaPart, rest: JavaPart) => {
+++  p.x = rest.x
+++  p.y = rest.y
+++  p.z = rest.z
+++  p.xRot = rest.xRot
+++  p.yRot = rest.yRot
+++  p.zRot = rest.zRot
+++}
+++
+++export type ArmPose =
+++  | 'EMPTY'
+++  | 'ITEM'
+++  | 'BLOCK'
+++  | 'BOW_AND_ARROW'
+++  | 'THROW_TRIDENT'
+++  | 'CROSSBOW_CHARGE'
+++  | 'CROSSBOW_HOLD'
+++  | 'SPYGLASS'
+++  | 'TOOT_HORN'
+++  | 'BRUSH'
+++  | 'SPEAR'
+++
+++/** HumanoidModel.ArmPose: twoHanded, affectsOffhandPose */
+++const ARM_POSE_FLAGS: Record<ArmPose, [boolean, boolean]> = {
+++  EMPTY: [false, false],
+++  ITEM: [false, false],
+++  BLOCK: [false, false],
+++  BOW_AND_ARROW: [true, true],
+++  THROW_TRIDENT: [false, true],
+++  CROSSBOW_CHARGE: [true, true],
+++  CROSSBOW_HOLD: [true, true],
+++  SPYGLASS: [false, false],
+++  TOOT_HORN: [false, false],
+++  BRUSH: [false, false],
+++  SPEAR: [false, false]
+++}
+++
+++export type HumanoidParts = {
+++  head: JavaPart
+++  body: JavaPart
+++  rightArm: JavaPart
+++  leftArm: JavaPart
+++  rightLeg: JavaPart
+++  leftLeg: JavaPart
+++}
+++
+++/** HumanoidModel.createMesh: the parts' poses at rest */
+++export const HUMANOID_REST: Readonly<HumanoidParts> = Object.freeze({
+++  head: part(0, 0, 0),
+++  body: part(0, 0, 0),
+++  rightArm: part(-5, 2, 0),
+++  leftArm: part(5, 2, 0),
+++  rightLeg: part(-1.9, 12, 0),
+++  leftLeg: part(1.9, 12, 0)
+++})
+++
+++export const createHumanoidParts = (rest: HumanoidParts = HUMANOID_REST): HumanoidParts => ({
+++  head: { ...rest.head },
+++  body: { ...rest.body },
+++  rightArm: { ...rest.rightArm },
+++  leftArm: { ...rest.leftArm },
+++  rightLeg: { ...rest.rightLeg },
+++  leftLeg: { ...rest.leftLeg }
+++})
+++
+++/** What HumanoidModel.setupAnim reads (HumanoidRenderState), angles in radians. */
+++export type HumanoidState = {
+++  /** the head's pitch (the game's xRot: positive looks down) and its turn from the body (yRot) */
+++  headXRot: number
+++  headYRot: number
+++  walkPos: number
+++  walkSpeed: number
+++  /** 1, or the elytra flight's speed factor (≥ 1) */
+++  speedValue: number
+++  ageInTicks: number
+++  isFallFlying: boolean
+++  swimAmount: number
+++  isPassenger: boolean
+++  isCrouching: boolean
+++  mainArm: 'right' | 'left'
+++  rightArmPose: ArmPose
+++  leftArmPose: ArmPose
+++  isUsingItem: boolean
+++  useItemHand: 'main' | 'off'
+++  ticksUsingItem: number
+++  maxCrossbowChargeDuration: number
+++  /** the swing's progress, 0..1 (0: none), and its arm */
+++  attackTime: number
+++  attackArm: 'right' | 'left'
+++  ageScale: number
+++}
+++
+++export const defaultHumanoidState = (): HumanoidState => ({
+++  headXRot: 0,
+++  headYRot: 0,
+++  walkPos: 0,
+++  walkSpeed: 0,
+++  speedValue: 1,
+++  ageInTicks: 0,
+++  isFallFlying: false,
+++  swimAmount: 0,
+++  isPassenger: false,
+++  isCrouching: false,
+++  mainArm: 'right',
+++  rightArmPose: 'EMPTY',
+++  leftArmPose: 'EMPTY',
+++  isUsingItem: false,
+++  useItemHand: 'main',
+++  ticksUsingItem: 0,
+++  maxCrossbowChargeDuration: 25,
+++  attackTime: 0,
+++  attackArm: 'right',
+++  ageScale: 1
+++})
+++
+++const handArm = (hand: 'main' | 'off', mainArm: 'right' | 'left') => (hand === 'main' ? mainArm : mainArm === 'right' ? 'left' : 'right')
+++
+++/** AnimationUtils.bobModelPart */
+++export function bobModelPart(p: JavaPart, ageInTicks: number, sign: number) {
+++  p.zRot += sign * (Math.cos(ageInTicks * 0.09) * 0.05 + 0.05)
+++  p.xRot += sign * Math.sin(ageInTicks * 0.067) * 0.05
+++}
+++
+++/** AnimationUtils.bobArms */
+++export function bobArms(rightArm: JavaPart, leftArm: JavaPart, ageInTicks: number) {
+++  bobModelPart(rightArm, ageInTicks, 1)
+++  bobModelPart(leftArm, ageInTicks, -1)
+++}
+++
+++function animateCrossbowHold(rightArm: JavaPart, leftArm: JavaPart, head: JavaPart, rightHanded: boolean) {
+++  const main = rightHanded ? rightArm : leftArm
+++  const other = rightHanded ? leftArm : rightArm
+++  main.yRot = (rightHanded ? -0.3 : 0.3) + head.yRot
+++  other.yRot = (rightHanded ? 0.6 : -0.6) + head.yRot
+++  main.xRot = -PI / 2 + head.xRot + 0.1
+++  other.xRot = -1.5 + head.xRot
+++}
+++
+++function animateCrossbowCharge(rightArm: JavaPart, leftArm: JavaPart, maxDuration: number, ticksUsing: number, rightHanded: boolean) {
+++  const main = rightHanded ? rightArm : leftArm
+++  const other = rightHanded ? leftArm : rightArm
+++  main.yRot = rightHanded ? -0.8 : 0.8
+++  main.xRot = -0.97079635
+++  other.xRot = main.xRot
+++  const f = clamp(ticksUsing, 0, maxDuration) / maxDuration
+++  other.yRot = lerp(f, 0.4, 0.85) * (rightHanded ? 1 : -1)
+++  other.xRot = lerp(f, other.xRot, -PI / 2)
+++}
+++
+++/** SpearAnimations.thirdPersonHandUse, its holding pose (the charge's sway left out) */
+++function spearArm(arm: JavaPart, head: JavaPart, right: boolean, s: HumanoidState) {
+++  arm.yRot = (right ? 1 : -1) * -0.1 + head.yRot
+++  arm.xRot = -PI / 2 + head.xRot + 0.8
+++  if (s.isFallFlying || s.swimAmount > 0) arm.xRot -= 0.9599311
+++  arm.yRot = (PI / 180) * clamp((180 / PI) * arm.yRot, -60, 60)
+++  arm.xRot = (PI / 180) * clamp((180 / PI) * arm.xRot, -120, 30)
+++}
+++
+++function poseBlockingArm(p: HumanoidParts, arm: JavaPart, right: boolean) {
+++  arm.xRot = arm.xRot * 0.5 - 0.9424779 + clamp(p.head.xRot, -1.3962634, 0.43633232)
+++  arm.yRot = (right ? -30 : 30) * (PI / 180) + clamp(p.head.yRot, -0.5235988, 0.5235988)
+++}
+++
+++function poseArm(p: HumanoidParts, s: HumanoidState, right: boolean) {
+++  const arm = right ? p.rightArm : p.leftArm
+++  const pose = right ? s.rightArmPose : s.leftArmPose
+++  const side = right ? 1 : -1
+++  switch (pose) {
+++    case 'EMPTY':
+++      arm.yRot = 0
+++      break
+++    case 'BLOCK':
+++      poseBlockingArm(p, arm, right)
+++      break
+++    case 'ITEM':
+++      arm.xRot = arm.xRot * 0.5 - PI / 10
+++      arm.yRot = 0
+++      break
+++    case 'THROW_TRIDENT':
+++      arm.xRot = arm.xRot * 0.5 - PI
+++      arm.yRot = 0
+++      break
+++    case 'SPEAR':
+++      spearArm(arm, p.head, right, s)
+++      break
+++    case 'BOW_AND_ARROW':
+++      if (right) {
+++        p.rightArm.yRot = -0.1 + p.head.yRot
+++        p.leftArm.yRot = 0.1 + p.head.yRot + 0.4
+++      } else {
+++        p.rightArm.yRot = -0.1 + p.head.yRot - 0.4
+++        p.leftArm.yRot = 0.1 + p.head.yRot
+++      }
+++      p.rightArm.xRot = -PI / 2 + p.head.xRot
+++      p.leftArm.xRot = -PI / 2 + p.head.xRot
+++      break
+++    case 'CROSSBOW_CHARGE':
+++      animateCrossbowCharge(p.rightArm, p.leftArm, s.maxCrossbowChargeDuration, s.ticksUsingItem, right)
+++      break
+++    case 'CROSSBOW_HOLD':
+++      animateCrossbowHold(p.rightArm, p.leftArm, p.head, right)
+++      break
+++    case 'BRUSH':
+++      arm.xRot = arm.xRot * 0.5 - PI / 5
+++      arm.yRot = 0
+++      break
+++    case 'SPYGLASS':
+++      arm.xRot = clamp(p.head.xRot - 1.9198622 - (s.isCrouching ? 0.2617994 : 0), -2.4, 3.3)
+++      arm.yRot = p.head.yRot - side * 0.2617994
+++      break
+++    case 'TOOT_HORN':
+++      arm.xRot = clamp(p.head.xRot, -1.2, 1.2) - 1.4835298
+++      arm.yRot = p.head.yRot - side * (PI / 6)
+++      break
+++  }
+++}
+++
+++/** HumanoidModel.setupAttackAnimation (the WHACK swing) */
+++export function setupAttackAnimation(p: HumanoidParts, s: HumanoidState) {
+++  const f = s.attackTime
+++  if (!(f > 0)) return
+++  p.body.yRot = Math.sin(Math.sqrt(f) * (PI * 2)) * 0.2
+++  if (s.attackArm === 'left') p.body.yRot *= -1
+++  const k = s.ageScale
+++  p.rightArm.z = Math.sin(p.body.yRot) * 5 * k
+++  p.rightArm.x = -Math.cos(p.body.yRot) * 5 * k
+++  p.leftArm.z = -Math.sin(p.body.yRot) * 5 * k
+++  p.leftArm.x = Math.cos(p.body.yRot) * 5 * k
+++  p.rightArm.yRot += p.body.yRot
+++  p.leftArm.yRot += p.body.yRot
+++  p.leftArm.xRot += p.body.yRot
+++  const eased = 1 - (1 - f) ** 4
+++  const f6 = Math.sin(eased * PI)
+++  const f7 = Math.sin(f * PI) * -(p.head.xRot - 0.7) * 0.75
+++  const arm = s.attackArm === 'left' ? p.leftArm : p.rightArm
+++  arm.xRot -= f6 * 1.2 + f7
+++  arm.yRot += p.body.yRot * 2
+++  arm.zRot += Math.sin(f * PI) * -0.4
+++}
+++
+++const quadraticArmUpdate = (f: number) => -65 * f + f * f
+++
+++function setupSwimAnimation(p: HumanoidParts, s: HumanoidState) {
+++  const walkPos = s.walkPos
+++  const swim = s.swimAmount
+++  if (!s.isFallFlying) p.head.xRot = rotLerpRad(swim, p.head.xRot, -PI / 4)
+++  const f = walkPos % 26
+++  const swinging = s.attackTime > 0
+++  const rightSwim = s.rightArmPose === 'SPEAR' || (swinging && s.attackArm === 'right') ? 0 : swim
+++  const leftSwim = s.leftArmPose === 'SPEAR' || (swinging && s.attackArm === 'left') ? 0 : swim
+++  const { leftArm, rightArm } = p
+++  if (!s.isUsingItem) {
+++    if (f < 14) {
+++      leftArm.xRot = rotLerpRad(leftSwim, leftArm.xRot, 0)
+++      rightArm.xRot = lerp(rightSwim, rightArm.xRot, 0)
+++      leftArm.yRot = rotLerpRad(leftSwim, leftArm.yRot, PI)
+++      rightArm.yRot = lerp(rightSwim, rightArm.yRot, PI)
+++      leftArm.zRot = rotLerpRad(leftSwim, leftArm.zRot, PI + (1.8707964 * quadraticArmUpdate(f)) / quadraticArmUpdate(14))
+++      rightArm.zRot = lerp(rightSwim, rightArm.zRot, PI - (1.8707964 * quadraticArmUpdate(f)) / quadraticArmUpdate(14))
+++    } else if (f < 22) {
+++      const t = (f - 14) / 8
+++      leftArm.xRot = rotLerpRad(leftSwim, leftArm.xRot, (PI / 2) * t)
+++      rightArm.xRot = lerp(rightSwim, rightArm.xRot, (PI / 2) * t)
+++      leftArm.yRot = rotLerpRad(leftSwim, leftArm.yRot, PI)
+++      rightArm.yRot = lerp(rightSwim, rightArm.yRot, PI)
+++      leftArm.zRot = rotLerpRad(leftSwim, leftArm.zRot, 5.012389 - 1.8707964 * t)
+++      rightArm.zRot = lerp(rightSwim, rightArm.zRot, 1.2707963 + 1.8707964 * t)
+++    } else if (f < 26) {
+++      const t = (f - 22) / 4
+++      leftArm.xRot = rotLerpRad(leftSwim, leftArm.xRot, PI / 2 - (PI / 2) * t)
+++      rightArm.xRot = lerp(rightSwim, rightArm.xRot, PI / 2 - (PI / 2) * t)
+++      leftArm.yRot = rotLerpRad(leftSwim, leftArm.yRot, PI)
+++      rightArm.yRot = lerp(rightSwim, rightArm.yRot, PI)
+++      leftArm.zRot = rotLerpRad(leftSwim, leftArm.zRot, PI)
+++      rightArm.zRot = lerp(rightSwim, rightArm.zRot, PI)
+++    }
+++  }
+++  p.leftLeg.xRot = lerp(swim, p.leftLeg.xRot, 0.3 * Math.cos(walkPos * 0.33333334 + PI))
+++  p.rightLeg.xRot = lerp(swim, p.rightLeg.xRot, 0.3 * Math.cos(walkPos * 0.33333334))
+++}
+++
+++export type HumanoidHooks = {
+++  /** after the swing: zombies' raised arms, a skeleton's melee pose (ZombieModel/SkeletonModel) */
+++  attack?: (p: HumanoidParts, s: HumanoidState) => void
+++}
+++
+++/** HumanoidModel.setupAnim (parts reset to their rest pose first). */
+++export function setupHumanoidAnim(p: HumanoidParts, s: HumanoidState, rest: HumanoidParts = HUMANOID_REST, hooks: HumanoidHooks = {}) {
+++  for (const key of Object.keys(rest)) resetPart(p[key], rest[key])
+++  p.head.xRot = s.headXRot
+++  p.head.yRot = s.headYRot
+++  if (s.isFallFlying) p.head.xRot = -PI / 4
+++  const { walkPos, walkSpeed, speedValue } = s
+++  p.rightArm.xRot = (Math.cos(walkPos * 0.6662 + PI) * 2 * walkSpeed * 0.5) / speedValue
+++  p.leftArm.xRot = (Math.cos(walkPos * 0.6662) * 2 * walkSpeed * 0.5) / speedValue
+++  p.rightLeg.xRot = (Math.cos(walkPos * 0.6662) * 1.4 * walkSpeed) / speedValue
+++  p.leftLeg.xRot = (Math.cos(walkPos * 0.6662 + PI) * 1.4 * walkSpeed) / speedValue
+++  p.rightLeg.yRot = 0.005
+++  p.leftLeg.yRot = -0.005
+++  p.rightLeg.zRot = 0.005
+++  p.leftLeg.zRot = -0.005
+++  if (s.isPassenger) {
+++    p.rightArm.xRot += -0.62831855
+++    p.leftArm.xRot += -0.62831855
+++    p.rightLeg.xRot = -1.4137167
+++    p.rightLeg.yRot = 0.31415927
+++    p.rightLeg.zRot = 0.07853982
+++    p.leftLeg.xRot = -1.4137167
+++    p.leftLeg.yRot = -0.31415927
+++    p.leftLeg.zRot = -0.07853982
+++  }
+++  // (the arm in use first, else the main arm unless the other one holds a two-handed pose; the second arm only if the
+++  // first's pose leaves it alone)
+++  let first: 'right' | 'left'
+++  if (s.isUsingItem) first = handArm(s.useItemHand, s.mainArm)
+++  else {
+++    const offArm = handArm('off', s.mainArm)
+++    first = ARM_POSE_FLAGS[offArm === 'right' ? s.rightArmPose : s.leftArmPose][0] ? s.mainArm : offArm
+++  }
+++  poseArm(p, s, first === 'right')
+++  if (!ARM_POSE_FLAGS[first === 'right' ? s.rightArmPose : s.leftArmPose][1]) poseArm(p, s, first !== 'right')
+++  setupAttackAnimation(p, s)
+++  hooks.attack?.(p, s)
+++  if (s.isCrouching) {
+++    p.body.xRot = 0.5
+++    p.rightArm.xRot += 0.4
+++    p.leftArm.xRot += 0.4
+++    p.rightLeg.z += 4
+++    p.leftLeg.z += 4
+++    p.head.y += 4.2
+++    p.body.y += 3.2
+++    p.leftArm.y += 3.2
+++    p.rightArm.y += 3.2
+++  }
+++  if (s.rightArmPose !== 'SPYGLASS') bobModelPart(p.rightArm, s.ageInTicks, 1)
+++  if (s.leftArmPose !== 'SPYGLASS') bobModelPart(p.leftArm, s.ageInTicks, -1)
+++  if (s.swimAmount > 0) setupSwimAnimation(p, s)
+++}
+++
+++/** AnimationUtils.animateZombieArms (ZombieModel.setupAttackAnimation, after the swing) */
+++export function animateZombieArms(p: HumanoidParts, s: HumanoidState, isAggressive: boolean, isBaby = false, mainHandEmpty = true) {
+++  if (s.rightArmPose === 'SPEAR' || s.leftArmPose === 'SPEAR') return
+++  const raised = !isBaby || mainHandEmpty
+++  const base = raised ? -PI / (isAggressive ? 1.5 : 2.25) : 0
+++  const f7 = (raised ? 1 : -1) * Math.sin(s.attackTime * PI)
+++  const f8 = Math.sin((1 - (1 - s.attackTime) * (1 - s.attackTime)) * PI)
+++  const xRot = base + f7 * 1.2 - f8 * 0.4
+++  const yRot = 0.1 - f7 * 0.6
+++  if (s.rightArmPose !== 'THROW_TRIDENT') {
+++    p.rightArm.xRot = xRot
+++    p.rightArm.yRot = raised ? -yRot : yRot
+++    p.rightArm.zRot = 0
+++  }
+++  if (s.leftArmPose !== 'THROW_TRIDENT') {
+++    p.leftArm.xRot = xRot
+++    p.leftArm.yRot = raised ? yRot : -yRot
+++    p.leftArm.zRot = 0
+++  }
+++}
+++
+++/** SkeletonModel.setupAnim: an aggressive skeleton without a bow fights with its arms out */
+++export function skeletonMeleeArms(p: HumanoidParts, s: HumanoidState) {
+++  const f = s.attackTime
+++  const f1 = Math.sin(f * PI)
+++  const f2 = Math.sin((1 - (1 - f) * (1 - f)) * PI)
+++  p.rightArm.zRot = 0
+++  p.leftArm.zRot = 0
+++  p.rightArm.yRot = -(0.1 - f1 * 0.6)
+++  p.leftArm.yRot = 0.1 - f1 * 0.6
+++  p.rightArm.xRot = -PI / 2
+++  p.leftArm.xRot = -PI / 2
+++  p.rightArm.xRot -= f1 * 1.2 - f2 * 0.4
+++  p.leftArm.xRot -= f1 * 1.2 - f2 * 0.4
+++  bobArms(p.rightArm, p.leftArm, s.ageInTicks)
+++}
+++
+++// ---- item → arm pose (AvatarRenderer.getArmPose, HumanoidMobRenderer)
+++
+++/** ItemUseAnimation of an item, by its name (the game's items: their consumable / use components' defaults) */
+++export function itemUseAnimation(name: string | undefined): 'BLOCK' | 'BOW' | 'TRIDENT' | 'CROSSBOW' | 'SPYGLASS' | 'TOOT_HORN' | 'BRUSH' | 'SPEAR' | 'EAT' | 'DRINK' | 'NONE' {
+++  if (!name) return 'NONE'
+++  const n = name.replace(/^minecraft:/, '')
+++  if (n === 'shield') return 'BLOCK'
+++  if (n === 'bow') return 'BOW'
+++  if (n === 'trident') return 'TRIDENT'
+++  if (n === 'crossbow') return 'CROSSBOW'
+++  if (n === 'spyglass') return 'SPYGLASS'
+++  if (n === 'goat_horn') return 'TOOT_HORN'
+++  if (n === 'brush') return 'BRUSH'
+++  if (n.endsWith('_spear')) return 'SPEAR'
+++  if (n === 'potion' || n === 'milk_bucket' || n === 'honey_bottle' || n === 'ominous_bottle') return 'DRINK'
+++  return 'NONE'
+++}
+++
+++const USE_POSE: Record<string, ArmPose> = {
+++  BLOCK: 'BLOCK',
+++  BOW: 'BOW_AND_ARROW',
+++  TRIDENT: 'THROW_TRIDENT',
+++  CROSSBOW: 'CROSSBOW_CHARGE',
+++  SPYGLASS: 'SPYGLASS',
+++  TOOT_HORN: 'TOOT_HORN',
+++  BRUSH: 'BRUSH',
+++  SPEAR: 'SPEAR'
+++}
+++
+++type ItemLike = { name?: string; components?: Array<{ type?: string; data?: any }>; nbt?: any } | null | undefined
+++
+++/** CrossbowItem.isCharged: its charged_projectiles component (1.20.5+) or NBT (older) holds a projectile */
+++export function crossbowCharged(item: ItemLike): boolean {
+++  if (!item) return false
+++  const comp = item.components?.find?.(c => c?.type === 'charged_projectiles')
+++  if (comp) {
+++    const data = comp.data
+++    const list = Array.isArray(data) ? data : (data?.projectiles ?? data?.items ?? data?.value)
+++    return Array.isArray(list) ? list.length > 0 : !!data
+++  }
+++  const nbt = item.nbt?.value
+++  if (nbt?.Charged) return !!nbt.Charged.value
+++  const projectiles = nbt?.ChargedProjectiles?.value?.value
+++  return Array.isArray(projectiles) && projectiles.length > 0
+++}
+++
+++/** AvatarRenderer.getArmPose(avatar, item, hand) */
+++function armPoseForItem(item: ItemLike, hand: 'main' | 'off', use: { hand: 'main' | 'off'; active: boolean }, swinging: boolean): ArmPose {
+++  if (!item?.name || item.name === 'air') return 'EMPTY'
+++  if (!swinging && item.name === 'crossbow' && crossbowCharged(item)) return 'CROSSBOW_HOLD'
+++  if (use.active && use.hand === hand) {
+++    const pose = USE_POSE[itemUseAnimation(item.name)]
+++    if (pose) return pose
+++  }
+++  if (item.name.endsWith('_spear')) return 'SPEAR'
+++  return 'ITEM'
+++}
+++
+++/** AvatarRenderer.getArmPose(avatar, arm): both arms' poses from the held items and the use in progress */
+++export function playerArmPoses(
+++  mainItem: ItemLike,
+++  offItem: ItemLike,
+++  mainArm: 'right' | 'left',
+++  use: { hand: 'main' | 'off'; active: boolean },
+++  swinging: boolean
+++): { right: ArmPose; left: ArmPose } {
+++  const main = armPoseForItem(mainItem, 'main', use, swinging)
+++  let off = armPoseForItem(offItem, 'off', use, swinging)
+++  if (ARM_POSE_FLAGS[main][0]) off = offItem?.name && offItem.name !== 'air' ? 'ITEM' : 'EMPTY'
+++  return mainArm === 'right' ? { right: main, left: off } : { right: off, left: main }
+++}
+++
+++// ---- ticked state (the entity's client tick)
+++
+++/** WalkAnimationState, LivingEntity swim amount and ElytraAnimationState: advanced once per tick (20 Hz). */
+++export type LivingTickState = {
+++  swimAmount: number
+++  swimAmountO: number
+++  elytraRotX: number
+++  elytraRotY: number
+++  elytraRotZ: number
+++  elytraRotXO: number
+++  elytraRotYO: number
+++  elytraRotZO: number
+++  fallFlyingTicks: number
+++}
+++
+++export const createLivingTickState = (): LivingTickState => ({
+++  swimAmount: 0,
+++  swimAmountO: 0,
+++  elytraRotX: 0.2617994,
+++  elytraRotY: 0,
+++  elytraRotZ: -0.2617994,
+++  elytraRotXO: 0.2617994,
+++  elytraRotYO: 0,
+++  elytraRotZO: -0.2617994,
+++  fallFlyingTicks: 0
+++})
+++
+++/** One tick: LivingEntity.updateSwimAmount, ElytraAnimationState.tick, the fall-flying ticks. */
+++export function tickLiving(t: LivingTickState, visuallySwimming: boolean, fallFlying: boolean, crouching: boolean, velocityY: number, speed: number) {
+++  t.swimAmountO = t.swimAmount
+++  t.swimAmount = visuallySwimming ? Math.min(1, t.swimAmount + 0.09) : Math.max(0, t.swimAmount - 0.09)
+++  t.elytraRotXO = t.elytraRotX
+++  t.elytraRotYO = t.elytraRotY
+++  t.elytraRotZO = t.elytraRotZ
+++  let x: number
+++  let y: number
+++  let z: number
+++  if (fallFlying) {
+++    let f = 1
+++    if (velocityY < 0) {
+++      const ny = speed > 0 ? velocityY / speed : -1
+++      f = 1 - Math.pow(-ny, 1.5)
+++    }
+++    x = lerp(f, 0.2617994, 0.34906584)
+++    z = lerp(f, -0.2617994, -PI / 2)
+++    y = 0
+++  } else if (crouching) {
+++    x = 0.6981317
+++    z = -PI / 4
+++    y = 0.08726646
+++  } else {
+++    x = 0.2617994
+++    z = -0.2617994
+++    y = 0
+++  }
+++  t.elytraRotX += (x - t.elytraRotX) * 0.3
+++  t.elytraRotY += (y - t.elytraRotY) * 0.3
+++  t.elytraRotZ += (z - t.elytraRotZ) * 0.3
+++  t.fallFlyingTicks = fallFlying ? t.fallFlyingTicks + 1 : 0
+++}
+++
+++// ---- the root's rotations (LivingEntityRenderer / AvatarRenderer.setupRotations)
+++
+++export type RootState = {
+++  /** ticks since death began (LivingEntity.deathTime with the frame's fraction), 0: alive */
+++  deathTime: number
+++  /** LivingEntityRenderer.getFlipDegrees: 90, 180 for spiders, endermites and silverfish */
+++  flipDegrees: number
+++  isAutoSpinAttack: boolean
+++  /** the entity's pitch in degrees (xRot: positive looks down) */
+++  xRotDeg: number
+++  ageInTicks: number
+++  sleeping: boolean
+++  /** BedBlock facing of the bed slept in (getBedOrientation) */
+++  bedFacing?: 'north' | 'south' | 'east' | 'west'
+++  /** the standing eye height (the sleeper is moved along the bed by it, less 0.1) */
+++  eyeHeight: number
+++  /** the entity's body yaw in the renderer's frame (its group's rotation.y), undone for a sleeper */
+++  bodyYaw: number
+++  /** the entity's scale (babies: 0.5) */
+++  scale: number
+++  /** avatars only */
+++  isFallFlying?: boolean
+++  fallFlyingTicks?: number
+++  /** AvatarRenderer.extractFlightData: the flight's turn toward the movement */
+++  flyingYRot?: number
+++  swimAmount?: number
+++  isInWater?: boolean
+++  isVisuallySwimming?: boolean
+++  isCrouching?: boolean
+++}
+++
+++const SLEEP_ROT: Record<string, number> = { south: 90, west: 0, north: 270, east: 180 }
+++const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] }
+++const tmpM = new THREE.Matrix4()
+++const DEG = PI / 180
+++
+++/**
+++ * The model's transform within the entity's frame (feet at the origin, turned by its body yaw; the renderer's
+++ * frame: x east, y up, z south, a model facing -z), from the game's setupRotations after its body yaw. Identity when
+++ * nothing applies (returns false).
+++ */
+++export function livingRootTransform(out: THREE.Matrix4, s: RootState): boolean {
+++  out.identity()
+++  let posed = false
+++  if (s.sleeping) {
+++    // (no body yaw: the bed's direction; moved along the bed, then the model laid down)
+++    out.makeRotationY(-s.bodyYaw)
+++    if (s.bedFacing) {
+++      const [sx, sz] = STEP[s.bedFacing]
+++      const d = (s.eyeHeight - 0.1) / (s.scale || 1)
+++      out.multiply(tmpM.makeTranslation(-sx * d, 0, -sz * d))
+++    }
+++    // (YP(bed's angle), else YP(bodyRot): the renderer's yaw is 180° - bodyRot)
+++    out.multiply(tmpM.makeRotationY(s.bedFacing ? SLEEP_ROT[s.bedFacing] * DEG : PI - s.bodyYaw))
+++    posed = true
+++  }
+++  if (s.deathTime > 0) {
+++    let f = Math.sqrt(((s.deathTime - 1) / 20) * 1.6)
+++    if (!(f <= 1)) f = 1
+++    out.multiply(tmpM.makeRotationZ(f * s.flipDegrees * DEG))
+++    posed = true
+++  } else if (s.isAutoSpinAttack) {
+++    out.multiply(tmpM.makeRotationX((-90 - s.xRotDeg) * DEG))
+++    out.multiply(tmpM.makeRotationY(s.ageInTicks * -75 * DEG))
+++    posed = true
+++  } else if (s.sleeping) {
+++    out.multiply(tmpM.makeRotationZ(s.flipDegrees * DEG))
+++    out.multiply(tmpM.makeRotationY(270 * DEG))
+++  }
+++  if (s.isFallFlying) {
+++    const t = s.fallFlyingTicks ?? 0
+++    const scale = clamp((t * t) / 100, 0, 1)
+++    if (!s.isAutoSpinAttack) out.multiply(tmpM.makeRotationX(scale * (-90 - s.xRotDeg) * DEG))
+++    if (s.flyingYRot) out.multiply(tmpM.makeRotationY(s.flyingYRot))
+++    posed = true
+++  } else if ((s.swimAmount ?? 0) > 0) {
+++    const target = s.isInWater ? -90 - s.xRotDeg : -90
+++    out.multiply(tmpM.makeRotationX(lerp(s.swimAmount!, 0, target) * DEG))
+++    if (s.isVisuallySwimming) out.multiply(tmpM.makeTranslation(0, -1, 0.3))
+++    posed = true
+++  }
+++  if (s.isCrouching) {
+++    // (AvatarRenderer.getRenderOffset: 2 pixels down)
+++    out.premultiply(tmpM.makeTranslation(0, -2 / 16, 0))
+++    posed = true
+++  }
+++  return posed
+++}
++diff --git a/src/three/entity/mobAnimation.ts b/src/three/entity/mobAnimation.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..ec11715a8a3dbbba7e77280ce69e071c1830af41
++--- /dev/null
+++++ b/src/three/entity/mobAnimation.ts
++@@ -0,0 +1,1006 @@
+++//@ts-nocheck
+++// The mobs' model animations as the game sets them up each frame (their models' setupAnim, javaModelPose.ts), on the
+++// renderer's own mob models: its OBJ models (parts as named groups of meshes, in the game's rendered frame: x to the
+++// mob's right, y up, z backward, in blocks) and its Bedrock-geometry models (bones; their frame is the same but the
+++// geometry is the game's mirrored: a part is the bone found at the game's part's place). A part is moved from the pose
+++// its geometry was made in to the pose the game gives it, about its pivot. Read from the game's 26.3 client: the models
+++// (SpiderModel, CreeperModel, EndermanModel, ChickenModel, IronGolemModel, SheepModel, VillagerModel, WolfModel,
+++// GhastModel, BlazeModel, SquidModel, BatModel (its older model, the renderer's), PhantomModel, BeeModel, VexModel,
+++// AllayModel, ParrotModel, fish models) and their renderers.
+++import * as THREE from 'three'
+++import {
+++  animateZombieArms,
+++  createHumanoidParts,
+++  defaultHumanoidState,
+++  HUMANOID_REST,
+++  part,
+++  resetPart,
+++  setupHumanoidAnim,
+++  skeletonMeleeArms,
+++  type ArmPose,
+++  type HumanoidParts,
+++  type JavaPart
+++} from './javaModelPose'
+++
+++export const MOB_RIG_USER_DATA_KEY = '_mobRig'
+++
+++const PI = Math.PI
+++const DEG = PI / 180
+++const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+++/** Mth.triangleWave */
+++const triangleWave = (f: number, period: number) => (Math.abs((f % period) - period * 0.5) - period * 0.25) / (period * 0.25)
+++
+++// ---- parts: a model's piece moved from its made pose to the game's
+++
+++/** The game's rotation (Z, then Y, then X, in its frame) in the rendered frame: Rz(z) Ry(-y) Rx(-x). */
+++export function renderedRotation(out: THREE.Matrix4, xRot: number, yRot: number, zRot: number): THREE.Matrix4 {
+++  out.makeRotationZ(zRot)
+++  if (yRot) out.multiply(tmpR.makeRotationY(-yRot))
+++  if (xRot) out.multiply(tmpR.makeRotationX(-xRot))
+++  return out
+++}
+++const tmpR = new THREE.Matrix4()
+++const tmpA = new THREE.Matrix4()
+++const tmpB = new THREE.Matrix4()
+++const tmpD = new THREE.Matrix4()
+++const tmpV = new THREE.Vector3()
+++
+++type Handle = {
+++  /** the game's pose this geometry was made in */
+++  rest: JavaPart
+++  apply: (p: JavaPart) => void
+++  /** back to the made pose */
+++  reset: () => void
+++  posed: boolean
+++}
+++
+++/** The deformation moving a part from `rest` to `p` about `pivot` (rendered frame, in `unit`s per pixel). */
+++function deformation(out: THREE.Matrix4, p: JavaPart, rest: JavaPart, madeRotationInverse: THREE.Matrix4, pivot: THREE.Vector3, unit: number) {
+++  renderedRotation(tmpA, p.xRot, p.yRot, p.zRot).multiply(madeRotationInverse)
+++  // (offsets: the game's x and y are the rendered frame's -x and -y)
+++  const dx = -(p.x - rest.x) * unit
+++  const dy = -(p.y - rest.y) * unit
+++  const dz = (p.z - rest.z) * unit
+++  out.makeTranslation(pivot.x + dx, pivot.y + dy, pivot.z + dz).multiply(tmpA).multiply(tmpB.makeTranslation(-pivot.x, -pivot.y, -pivot.z))
+++  return out
+++}
+++
+++/** OBJ groups (every mesh named so, under `root`), their pivot in the rendered frame in pixels */
+++function objHandle(root: THREE.Object3D, names: string[], pivotPx: [number, number, number], rest: JavaPart): Handle | undefined {
+++  const meshes: THREE.Object3D[] = []
+++  root.traverse(c => {
+++    if (c !== root && names.includes(c.name) && (c as THREE.Mesh).isMesh) meshes.push(c)
+++  })
+++  if (!meshes.length) return
+++  const rests = meshes.map(m => m.matrix.compose(m.position, m.quaternion, m.scale).clone())
+++  const pivot = new THREE.Vector3(pivotPx[0] / 16, pivotPx[1] / 16, pivotPx[2] / 16)
+++  const madeInverse = renderedRotation(new THREE.Matrix4(), rest.xRot, rest.yRot, rest.zRot).invert()
+++  const handle: Handle = {
+++    rest,
+++    posed: false,
+++    apply(p) {
+++      deformation(tmpD, p, rest, madeInverse, pivot, 1 / 16)
+++      for (const [i, m] of meshes.entries()) tmpA.multiplyMatrices(tmpD, rests[i]).decompose(m.position, m.quaternion, m.scale)
+++      handle.posed = true
+++    },
+++    reset() {
+++      if (!handle.posed) return
+++      for (const [i, m] of meshes.entries()) rests[i].decompose(m.position, m.quaternion, m.scale)
+++      handle.posed = false
+++    }
+++  }
+++  return handle
+++}
+++
+++/**
+++ * Bedrock bones (one per skinned mesh of the model: its layers), parented with absolute pivots (legWalkAnimation.ts).
+++ * `radial`: the pose's xRot swings the part out from the model's middle, whatever way its geometry was made turned (a
+++ * squid's tentacles).
+++ */
+++function boneHandle(bones: THREE.Bone[], rest: JavaPart, radial = false): Handle | undefined {
+++  if (!bones.length) return
+++  // (several bones moved as one part — a rabbit's ears and nose, not its head's children —: about the first one's pivot)
+++  const sharedPivot = bones[0].position.clone()
+++  const entries = bones.map(bone => {
+++    const skinned = findSkinned(bone)
+++    skinned?.updateWorldMatrix(true, true)
+++    const meshInverse = skinned ? skinned.matrixWorld.clone().invert() : new THREE.Matrix4()
+++    const parent = bone.parent instanceof THREE.Bone ? meshInverse.clone().multiply(bone.parent.matrixWorld) : new THREE.Matrix4()
+++    return {
+++      bone,
+++      pivot: radial ? bone.position.clone() : sharedPivot,
+++      parent,
+++      parentInverse: parent.clone().invert(),
+++      restLocal: bone.matrix.compose(bone.position, bone.quaternion, bone.scale).clone(),
+++      // (the geometry was made turned by the bone's own rotation, EntityMesh.addCube)
+++      madeInverse: new THREE.Matrix4().makeRotationFromQuaternion(bone.quaternion).invert()
+++    }
+++  })
+++  const handle: Handle = {
+++    rest,
+++    posed: false,
+++    apply(p) {
+++      for (const e of entries) {
+++        if (radial) {
+++          // (a part hanging down, swung toward its outside: about the horizontal axis across it)
+++          tmpV.set(-e.pivot.z, 0, e.pivot.x)
+++          if (tmpV.lengthSq() < 1e-6) tmpV.set(1, 0, 0)
+++          tmpV.normalize()
+++          tmpD.makeTranslation(e.pivot.x, e.pivot.y, e.pivot.z)
+++            .multiply(tmpA.makeRotationAxis(tmpV, p.xRot))
+++            .multiply(tmpB.makeTranslation(-e.pivot.x, -e.pivot.y, -e.pivot.z))
+++        } else deformation(tmpD, p, rest, e.madeInverse, e.pivot, 1)
+++        tmpA.copy(e.parentInverse).multiply(tmpD).multiply(e.parent).multiply(e.restLocal)
+++        tmpA.decompose(e.bone.position, e.bone.quaternion, e.bone.scale)
+++      }
+++      handle.posed = true
+++    },
+++    reset() {
+++      if (!handle.posed) return
+++      for (const e of entries) e.restLocal.decompose(e.bone.position, e.bone.quaternion, e.bone.scale)
+++      handle.posed = false
+++    }
+++  }
+++  return handle
+++}
+++
+++function findSkinned(o: THREE.Object3D): THREE.SkinnedMesh | undefined {
+++  for (let c: THREE.Object3D | null = o; c; c = c.parent) if ((c as THREE.SkinnedMesh).isSkinnedMesh) return c as THREE.SkinnedMesh
+++}
+++
+++/** every bone of the model named `name` (case-insensitive), one per layer */
+++function bonesNamed(root: THREE.Object3D, name: string): THREE.Bone[] {
+++  const want = `bone_${name}`.toLowerCase()
+++  const out: THREE.Bone[] = []
+++  root.traverse(c => {
+++    if ((c as THREE.Bone).isBone && c.name.toLowerCase() === want) out.push(c as THREE.Bone)
+++  })
+++  return out
+++}
+++
+++const isObjModel = (root: THREE.Object3D) => {
+++  let skinned = false
+++  root.traverse(c => {
+++    if ((c as THREE.SkinnedMesh).isSkinnedMesh) skinned = true
+++  })
+++  return !skinned
+++}
+++
+++// ---- the rig
+++
+++export type MobAnimContext = {
+++  ageTicks: number
+++  walkPos: number
+++  walkSpeed: number
+++  /** the head's turn from the body and its pitch, radians (the game's yRot and xRot: positive looks down) */
+++  headYRot: number
+++  headXRot: number
+++  meta: Record<string, any>
+++  equipment: Array<{ name?: string } | null | undefined>
+++  /** the mob's vertical speed (blocks a tick, from its positions): flying, falling */
+++  velocityY: number
+++  inWater?: boolean
+++  isBaby?: boolean
+++}
+++
+++type PartSpec = { obj?: string[]; pivot?: [number, number, number]; bone?: string | string[]; rest?: JavaPart; radial?: boolean }
+++
+++type MobSpec = {
+++  /** the parts, by the game's names */
+++  parts: Record<string, PartSpec>
+++  /** setupAnim: sets the parts' poses (each starts at its rest pose) */
+++  animate?: (rig: MobRig, c: MobAnimContext) => void
+++  /** its legs are posed here (no legWalkAnimation rig) */
+++  legs?: boolean
+++  /** the swing's length in ticks (the mob's attack swing, entity animation 0) */
+++  swingTicks?: number
+++}
+++
+++export class MobRig {
+++  handles: Record<string, Handle> = {}
+++  pose: Record<string, JavaPart> = {}
+++  /** the attack swing's start (ms), entity animation 0 */
+++  swingStart = -Infinity
+++  swingTicks = 6
+++  /** entity events (entity_status) by number: when they came (ms) */
+++  events: Record<number, number> = {}
+++  /** per-mob ticked state */
+++  data: Record<string, any> = {}
+++  lastTick = -1
+++
+++  constructor(
+++    public name: string,
+++    public spec: MobSpec
+++  ) {
+++    this.swingTicks = spec.swingTicks ?? 6
+++  }
+++
+++  get handlesLegs() {
+++    return !!this.spec.legs
+++  }
+++
+++  /** the swing's progress 0..1 (0: none) */
+++  attackTime(now = performance.now()) {
+++    const t = (now - this.swingStart) / 50 / this.swingTicks
+++    return t >= 0 && t < 1 ? t : 0
+++  }
+++
+++  swing() {
+++    const now = performance.now()
+++    // (LivingEntity.swing: started again only past half of the swing)
+++    if (this.attackTime(now) >= 0.5 || this.attackTime(now) === 0) this.swingStart = now
+++  }
+++
+++  event(status: number) {
+++    this.events[status] = performance.now()
+++  }
+++
+++  /** ticks since the event came (Infinity: never) */
+++  sinceEvent(status: number, now = performance.now()) {
+++    const at = this.events[status]
+++    return at === undefined ? Infinity : (now - at) / 50
+++  }
+++
+++  animate(c: MobAnimContext) {
+++    for (const [name, h] of Object.entries(this.handles)) resetPart((this.pose[name] ??= part()), h.rest)
+++    if (this.spec.animate) this.spec.animate(this, c)
+++    else headLook(this, c)
+++    for (const [name, h] of Object.entries(this.handles)) {
+++      const p = this.pose[name]
+++      const r = h.rest
+++      if (p.x === r.x && p.y === r.y && p.z === r.z && p.xRot === r.xRot && p.yRot === r.yRot && p.zRot === r.zRot) h.reset()
+++      else h.apply(p)
+++    }
+++  }
+++
+++  reset() {
+++    for (const h of Object.values(this.handles)) h.reset()
+++  }
+++}
+++
+++function headLook(rig: MobRig, c: MobAnimContext) {
+++  const head = rig.pose.head
+++  if (!head) return
+++  head.yRot = c.headYRot
+++  head.xRot = c.headXRot
+++}
+++
+++// ---- humanoid mobs (HumanoidModel and its subclasses)
+++
+++const HUMANOID_PARTS = ['head', 'body', 'rightArm', 'leftArm', 'rightLeg', 'leftLeg'] as const
+++
+++/** a held item's arm pose (HumanoidMobRenderer: ITEM when it holds one) */
+++const holds = (item: { name?: string } | null | undefined) => !!item?.name && item.name !== 'air'
+++
+++function humanoid(rig: MobRig, c: MobAnimContext, opts: { hooks?: (p: HumanoidParts, s: any) => void; arms?: (s: any) => void } = {}) {
+++  const s = (rig.data.humanoidState ??= defaultHumanoidState())
+++  const p: HumanoidParts = (rig.data.humanoidParts ??= createHumanoidParts())
+++  const flags = Number(c.meta.mob_flags ?? 0)
+++  s.headXRot = c.headXRot
+++  s.headYRot = c.headYRot
+++  s.walkPos = c.walkPos
+++  s.walkSpeed = c.walkSpeed
+++  s.ageInTicks = c.ageTicks
+++  s.mainArm = flags & 0x02 ? 'left' : 'right'
+++  s.attackTime = rig.attackTime()
+++  s.attackArm = s.mainArm
+++  const main = c.equipment?.[0]
+++  const off = c.equipment?.[1]
+++  const mainPose: ArmPose = holds(main) ? 'ITEM' : 'EMPTY'
+++  const offPose: ArmPose = holds(off) ? 'ITEM' : 'EMPTY'
+++  s.rightArmPose = s.mainArm === 'right' ? mainPose : offPose
+++  s.leftArmPose = s.mainArm === 'right' ? offPose : mainPose
+++  s.isBaby = !!c.isBaby
+++  opts.arms?.(s)
+++  setupHumanoidAnim(p, s, HUMANOID_REST, { attack: opts.hooks ? (pp, ss) => opts.hooks!(pp, ss) : undefined })
+++  for (const k of HUMANOID_PARTS) if (rig.pose[k]) Object.assign(rig.pose[k], p[k])
+++  return { p, s, flags }
+++}
+++
+++const zombieLike: MobSpec['animate'] = (rig, c) => {
+++  humanoid(rig, c, {
+++    hooks: (p, s) => animateZombieArms(p, s, (Number(c.meta.mob_flags ?? 0) & 0x04) !== 0, !!c.isBaby, !holds(c.equipment?.[0]))
+++  })
+++}
+++
+++const skeletonLike: MobSpec['animate'] = (rig, c) => {
+++  const aggressive = (Number(c.meta.mob_flags ?? 0) & 0x04) !== 0
+++  const bow = c.equipment?.[0]?.name === 'bow'
+++  humanoid(rig, c, {
+++    // (AbstractSkeletonRenderer: aiming its bow while aggressive)
+++    arms: s => {
+++      if (aggressive && bow) {
+++        if (s.mainArm === 'right') s.rightArmPose = 'BOW_AND_ARROW'
+++        else s.leftArmPose = 'BOW_AND_ARROW'
+++      }
+++    }
+++  })
+++  if (aggressive && !bow) {
+++    const p = rig.data.humanoidParts as HumanoidParts
+++    skeletonMeleeArms(p, rig.data.humanoidState)
+++    for (const k of ['rightArm', 'leftArm'] as const) if (rig.pose[k]) Object.assign(rig.pose[k], p[k])
+++  }
+++}
+++
+++const humanoidBones = (mirror = true): Record<string, PartSpec> => ({
+++  head: { bone: 'head', rest: { ...HUMANOID_REST.head } },
+++  // (the Bedrock models are the game's mirrored: its right arm is the bone named left)
+++  rightArm: { bone: mirror ? 'leftArm' : 'rightArm', rest: { ...HUMANOID_REST.rightArm } },
+++  leftArm: { bone: mirror ? 'rightArm' : 'leftArm', rest: { ...HUMANOID_REST.leftArm } },
+++  rightLeg: { bone: mirror ? 'leftLeg' : 'rightLeg', rest: { ...HUMANOID_REST.rightLeg } },
+++  leftLeg: { bone: mirror ? 'rightLeg' : 'leftLeg', rest: { ...HUMANOID_REST.leftLeg } }
+++})
+++
+++const humanoidObj = (names: { head: string[]; rightArm: string; leftArm: string; rightLeg: string; leftLeg: string }, headPivot: [number, number, number] = [0, 24, 0]): Record<string, PartSpec> => ({
+++  head: { obj: names.head, pivot: headPivot, rest: { ...HUMANOID_REST.head } },
+++  rightArm: { obj: [names.rightArm], pivot: [5, 22, 0], rest: { ...HUMANOID_REST.rightArm } },
+++  leftArm: { obj: [names.leftArm], pivot: [-5, 22, 0], rest: { ...HUMANOID_REST.leftArm } },
+++  rightLeg: { obj: [names.rightLeg], pivot: [2, 12, 0], rest: { ...HUMANOID_REST.rightLeg } },
+++  leftLeg: { obj: [names.leftLeg], pivot: [-2, 12, 0], rest: { ...HUMANOID_REST.leftLeg } }
+++})
+++
+++// ---- per mob
+++
+++const SPIDER_LEGS = [
+++  // name, OBJ group, bedrock bone, pivot (rendered px), rest yRot, rest zRot, which wave (0..3), sign
+++  ['right_hind_leg', 'leg0', 'leg1', [4, 9, 2], 0.7853982, -0.7853982, 0, 1],
+++  ['left_hind_leg', 'leg1', 'leg0', [-4, 9, 2], -0.7853982, 0.7853982, 0, -1],
+++  ['right_middle_hind_leg', 'leg2', 'leg3', [4, 9, 1], 0.3926991, -0.58119464, 1, 1],
+++  ['left_middle_hind_leg', 'leg3', 'leg2', [-4, 9, 1], -0.3926991, 0.58119464, 1, -1],
+++  ['right_middle_front_leg', 'leg4', 'leg5', [4, 9, 0], -0.3926991, -0.58119464, 2, 1],
+++  ['left_middle_front_leg', 'leg5', 'leg4', [-4, 9, 0], 0.3926991, 0.58119464, 2, -1],
+++  ['right_front_leg', 'leg6', 'leg7', [4, 9, -1], -0.7853982, -0.7853982, 3, 1],
+++  ['left_front_leg', 'leg7', 'leg6', [-4, 9, -1], 0.7853982, 0.7853982, 3, -1]
+++] as const
+++
+++const spiderParts = (bedrock: boolean): Record<string, PartSpec> => {
+++  const parts: Record<string, PartSpec> = { head: bedrock ? { bone: 'head' } : { obj: ['head'], pivot: [0, 9, -3] } }
+++  for (const [name, obj, bone, pivot, y, z] of SPIDER_LEGS) {
+++    // (the OBJ model was made in the game's rest pose; the Bedrock one with its legs straight out)
+++    parts[name] = bedrock ? { bone, rest: part(0, 0, 0) } : { obj: [obj], pivot: pivot as any, rest: part(0, 0, 0, 0, y, z) }
+++  }
+++  return parts
+++}
+++
+++/** SpiderModel.setupAnim */
+++const spiderAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const w = c.walkPos * 0.6662
+++  const v = c.walkSpeed
+++  const yw = [0, PI, PI / 2, 4.712389].map(o => -(Math.cos(w * 2 + o) * 0.4) * v)
+++  const zw = [0, PI, PI / 2, 4.712389].map(o => Math.abs(Math.sin(w + o) * 0.4) * v)
+++  for (const [name, , , , y, z, wave, sign] of SPIDER_LEGS) {
+++    const p = rig.pose[name]
+++    if (!p) continue
+++    p.yRot = y + sign * yw[wave]
+++    p.zRot = z + sign * zw[wave]
+++  }
+++}
+++
+++/** CreeperModel.setupAnim (its legs: legWalkAnimation; its swell: entities.ts, creeperSwell) */
+++const creeperParts: Record<string, PartSpec> = { head: { obj: ['Head'], pivot: [0, 18, 0] } }
+++
+++/** EndermanModel.setupAnim */
+++const endermanAnimate: MobSpec['animate'] = (rig, c) => {
+++  const { p } = humanoid(rig, c)
+++  for (const k of ['rightArm', 'leftArm', 'rightLeg', 'leftLeg'] as const) p[k].xRot = clamp(p[k].xRot * 0.5, -0.4, 0.4)
+++  if (c.meta.carry_state) {
+++    p.rightArm.xRot = -0.5
+++    p.leftArm.xRot = -0.5
+++    p.rightArm.zRot = 0.05
+++    p.leftArm.zRot = -0.05
+++  }
+++  for (const k of HUMANOID_PARTS) if (rig.pose[k]) Object.assign(rig.pose[k], p[k])
+++  // (creepy: the head 5 pixels up, its jaw where it was)
+++  if (c.meta.creepy && rig.pose.head) rig.pose.head.y -= 5
+++}
+++
+++const endermanParts: Record<string, PartSpec> = {
+++  head: { obj: ['Head'], pivot: [0, 38.5, 0], rest: part() },
+++  rightArm: { obj: ['RightArm'], pivot: [5, 36, 0], rest: part(-5, 2, 0) },
+++  leftArm: { obj: ['LeftArm'], pivot: [-5, 36, 0], rest: part(5, 2, 0) },
+++  rightLeg: { obj: ['RightLeg'], pivot: [2, 26, 0], rest: part(-1.9, 12, 0) },
+++  leftLeg: { obj: ['LeftLeg'], pivot: [-2, 26, 0], rest: part(1.9, 12, 0) }
+++}
+++
+++/** ChickenModel.setupAnim: the wings flap while it is off the ground (Chicken.aiStep's flap) */
+++const chickenAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const f = tickFlap(rig, c)
+++  if (rig.pose.left_wing) rig.pose.left_wing.zRot = -f
+++  if (rig.pose.right_wing) rig.pose.right_wing.zRot = f
+++}
+++
+++/** VexModel / AllayModel wings: beating (VexModel.setupAnim's wing angles) */
+++const vexAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const f = 1.0995574 + Math.cos(c.ageTicks * 45.836624 * DEG) * DEG * 16.2
+++  const r = rig.pose.right_wing
+++  const l = rig.pose.left_wing
+++  if (r) {
+++    r.yRot = f
+++    r.xRot = 0.47123888
+++    r.zRot = 0.47123888
+++  }
+++  if (l) {
+++    l.yRot = -f
+++    l.xRot = 0.47123888
+++    l.zRot = -0.47123888
+++  }
+++}
+++
+++/** AllayModel.setupAnim: wings beating as it flies (its keyframe-free part) */
+++const allayAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const f = c.ageTicks * 20 * DEG + c.walkPos
+++  const r = rig.pose.right_wing
+++  const l = rig.pose.left_wing
+++  const beat = Math.cos(f) * PI * 0.15
+++  if (r) {
+++    r.xRot = 0.43633232
+++    r.yRot = -0.61086524 + beat
+++  }
+++  if (l) {
+++    l.xRot = 0.43633232
+++    l.yRot = 0.61086524 - beat
+++  }
+++}
+++
+++/** ParrotModel.prepare + setupAnim: FLYING (off the ground), STANDING, SITTING (TamableAnimal flags 0x01) */
+++const parrotAnimate: MobSpec['animate'] = (rig, c) => {
+++  const flapAngle = tickFlap(rig, c)
+++  const sitting = (Number(c.meta.flags ?? 0) & 0x01) !== 0
+++  const flying = !sitting && !onGroundGuess(c)
+++  const set = (name: string, f: (p: JavaPart) => void) => rig.pose[name] && f(rig.pose[name])
+++  if (flying) for (const leg of ['left_leg', 'right_leg']) set(leg, p => (p.xRot += 0.6981317))
+++  if (sitting) {
+++    for (const name of ['head', 'tail', 'body', 'left_wing', 'right_wing', 'left_leg', 'right_leg']) set(name, p => (p.y += 1.9))
+++    set('tail', p => (p.xRot += PI / 6))
+++    set('left_wing', p => (p.zRot = -0.0873))
+++    set('right_wing', p => (p.zRot = 0.0873))
+++    for (const leg of ['left_leg', 'right_leg']) set(leg, p => (p.xRot += PI / 2))
+++  }
+++  headLook(rig, c)
+++  if (sitting) return
+++  if (!flying) {
+++    set('left_leg', p => (p.xRot += Math.cos(c.walkPos * 0.6662) * 1.4 * c.walkSpeed))
+++    set('right_leg', p => (p.xRot += Math.cos(c.walkPos * 0.6662 + PI) * 1.4 * c.walkSpeed))
+++  }
+++  const f4 = flapAngle * 0.3
+++  set('head', p => (p.y += f4))
+++  set('tail', p => {
+++    p.xRot += Math.cos(c.walkPos * 0.6662) * 0.3 * c.walkSpeed
+++    p.y += f4
+++  })
+++  set('body', p => (p.y += f4))
+++  set('left_wing', p => {
+++    p.zRot = -0.0873 - flapAngle
+++    p.y += f4
+++  })
+++  set('right_wing', p => {
+++    p.zRot = 0.0873 + flapAngle
+++    p.y += f4
+++  })
+++  for (const leg of ['left_leg', 'right_leg']) set(leg, p => (p.y += f4))
+++}
+++
+++/** off the ground, as far as its moves tell: rising or falling */
+++const onGroundGuess = (c: MobAnimContext) => Math.abs(c.velocityY) < 0.01
+++
+++/** Chicken / Parrot aiStep's flapping, ticked: (sin(flap) + 1) × flapSpeed */
+++function tickFlap(rig: MobRig, c: MobAnimContext) {
+++  const d = rig.data
+++  const tick = Math.floor(c.ageTicks)
+++  d.flap ??= 0
+++  d.flapSpeed ??= 0
+++  d.flapping ??= 1
+++  d.tick ??= tick
+++  for (let n = 0; d.tick < tick && n < 40; n++) {
+++    d.tick++
+++    const onGround = onGroundGuess(c)
+++    d.flapSpeed = clamp(d.flapSpeed + (onGround ? -1 : 4) * 0.3, 0, 1)
+++    if (!onGround && d.flapping < 1) d.flapping = 1
+++    d.flapping *= 0.9
+++    d.flap += d.flapping * 2
+++  }
+++  d.tick = tick
+++  return (Math.sin(d.flap) + 1) * d.flapSpeed
+++}
+++
+++/** BatModel (the renderer's older bat): its wings beat */
+++const batAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const f = Math.cos(c.ageTicks * 74.48451 * DEG) * PI * 0.25
+++  // (physical sides: the Bedrock bat's rightWing is on the bat's left)
+++  if (rig.pose.right_wing) rig.pose.right_wing.yRot = f
+++  if (rig.pose.left_wing) rig.pose.left_wing.yRot = -f
+++  if (rig.pose.right_wing_tip) rig.pose.right_wing_tip.yRot = f * 0.5
+++  if (rig.pose.left_wing_tip) rig.pose.left_wing_tip.yRot = -f * 0.5
+++}
+++
+++/** PhantomModel.setupAnim: wings and tail (its flap time is its id × 3 ahead: PhantomRenderState) */
+++const phantomAnimate: MobSpec['animate'] = (rig, c) => {
+++  const f = (c.ageTicks + (rig.data.flapOffset ?? 0)) * 7.448451 * DEG
+++  const w = Math.cos(f) * 16 * DEG
+++  for (const [name, sign] of [
+++    ['left_wing_base', 1],
+++    ['left_wing_tip', 1],
+++    ['right_wing_base', -1],
+++    ['right_wing_tip', -1]
+++  ] as const) {
+++    const p = rig.pose[name]
+++    if (p) p.zRot = sign * w
+++  }
+++  const t = -(5 + Math.cos(f * 2) * 5) * DEG
+++  if (rig.pose.tail_base) rig.pose.tail_base.xRot = t
+++  if (rig.pose.tail_tip) rig.pose.tail_tip.xRot = t
+++}
+++
+++/** BeeModel: flying, its wings beat */
+++const beeAnimate: MobSpec['animate'] = (rig, c) => {
+++  const flying = Math.abs(c.velocityY) > 0.005 || c.walkSpeed < 0.01
+++  const r = rig.pose.right_wing
+++  const l = rig.pose.left_wing
+++  if (flying && r && l) {
+++    const f = c.ageTicks * 120.32113 * DEG
+++    r.zRot = Math.cos(f) * PI * 0.15
+++    l.zRot = -r.zRot
+++  }
+++}
+++
+++/** SquidModel: its tentacles open and close (Squid.aiStep's tentacle movement, as a steady stroke): their angle out */
+++const squidAnimate: MobSpec['animate'] = (rig, c) => {
+++  const angle = Math.abs(Math.sin(c.ageTicks * 0.15)) * PI * 0.25
+++  for (let i = 1; i <= 8; i++) {
+++    const p = rig.pose[`tentacle${i}`]
+++    if (p) p.xRot = angle
+++  }
+++}
+++
+++/** GhastModel.animateTentacles */
+++const ghastAnimate: MobSpec['animate'] = (rig, c) => {
+++  for (let i = 0; i < 9; i++) {
+++    const p = rig.pose[`tentacle${i}`]
+++    if (p) p.xRot = 0.2 * Math.sin(c.ageTicks * 0.3 + i) + 0.4
+++  }
+++}
+++
+++/** BlazeModel.setupAnim: the rods turn round it, bobbing */
+++const blazeAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const a = c.ageTicks
+++  const place = (i: number, x: number, y: number, z: number) => {
+++    const p = rig.pose[`rod${i}`]
+++    if (!p) return
+++    p.x = x
+++    p.y = y
+++    p.z = z
+++  }
+++  let f = a * PI * -0.1
+++  for (let i = 0; i < 4; i++) {
+++    place(i, Math.cos(f) * 9, -2 + Math.cos((i * 2 + a) * 0.25), Math.sin(f) * 9)
+++    f++
+++  }
+++  f = PI / 4 + a * PI * 0.03
+++  for (let i = 4; i < 8; i++) {
+++    place(i, Math.cos(f) * 7, 2 + Math.cos((i * 2 + a) * 0.25), Math.sin(f) * 7)
+++    f++
+++  }
+++  f = 0.47123894 + a * PI * -0.05
+++  for (let i = 8; i < 12; i++) {
+++    place(i, Math.cos(f) * 5, 11 + Math.cos((i * 1.5 + a) * 0.5), Math.sin(f) * 5)
+++    f++
+++  }
+++}
+++
+++/** The blaze's rods at the game's places at age 0 (their OBJ groups were made there, their offsets measured from it) */
+++const blazeParts = (): Record<string, PartSpec> => {
+++  const parts: Record<string, PartSpec> = { head: { obj: ['Head'], pivot: [0, 24, 0] } }
+++  const a = 0
+++  let f = a * PI * -0.1
+++  const rest = (i: number, x: number, y: number, z: number) => {
+++    parts[`rod${i}`] = { obj: [`upperBodyParts${i}`], pivot: [0, 0, 0], rest: part(x, y, z) }
+++  }
+++  for (let i = 0; i < 4; i++) rest(i, Math.cos(f + i) * 9, -2 + Math.cos(i * 2 * 0.25), Math.sin(f + i) * 9)
+++  f = PI / 4
+++  for (let i = 4; i < 8; i++) rest(i, Math.cos(f + i - 4) * 7, 2 + Math.cos(i * 2 * 0.25), Math.sin(f + i - 4) * 7)
+++  f = 0.47123894
+++  for (let i = 8; i < 12; i++) rest(i, Math.cos(f + i - 8) * 5, 11 + Math.cos(i * 1.5 * 0.5), Math.sin(f + i - 8) * 5)
+++  return parts
+++}
+++
+++/** IronGolemModel.setupAnim with its attack (entity event 4) and flower (11, 34) */
+++const ironGolemAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const tw = triangleWave(c.walkPos, 13)
+++  if (rig.pose.right_leg) rig.pose.right_leg.xRot = -1.5 * tw * c.walkSpeed
+++  if (rig.pose.left_leg) rig.pose.left_leg.xRot = 1.5 * tw * c.walkSpeed
+++  const now = performance.now()
+++  const attack = rig.sinceEvent(4, now)
+++  const flowerAt = rig.sinceEvent(11, now)
+++  const flowerGone = rig.sinceEvent(34, now)
+++  const r = rig.pose.right_arm
+++  const l = rig.pose.left_arm
+++  if (!r || !l) return
+++  if (attack < 10) {
+++    // (attackAnimationTick: 10 down to 0)
+++    const x = -2 + 1.5 * triangleWave(10 - attack, 10)
+++    r.xRot = x
+++    l.xRot = x
+++  } else if (flowerAt < 400 && flowerAt < flowerGone) {
+++    r.xRot = -0.8 + 0.025 * triangleWave(400 - flowerAt, 70)
+++    l.xRot = 0
+++  } else {
+++    r.xRot = (-0.2 + 1.5 * tw) * c.walkSpeed
+++    l.xRot = (-0.2 - 1.5 * tw) * c.walkSpeed
+++  }
+++}
+++
+++/** SheepModel: grazing (entity event 10: 40 ticks; Sheep.getHeadEatPositionScale / getHeadEatAngleScale) */
+++const sheepAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const head = rig.pose.head
+++  if (!head) return
+++  const since = rig.sinceEvent(10)
+++  if (since >= 40) return
+++  const tick = 40 - since
+++  const pos = tick >= 4 && tick <= 36 ? 1 : tick < 4 ? tick / 4 : -(tick - 40) / 4
+++  let angle: number
+++  if (tick > 4 && tick <= 36) {
+++    const f = (tick - 4) / 32
+++    angle = PI / 5 + 0.21991149 * Math.sin(f * 28.7)
+++  } else angle = PI / 5
+++  head.y += pos * 9 * (c.isBaby ? 0.5 : 1)
+++  head.xRot = angle
+++}
+++
+++/** VillagerModel: an unhappy villager shakes its head (unhappy_counter) */
+++const villagerAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const head = rig.pose.head
+++  if (head && Number(c.meta.unhappy_counter ?? 0) > 0) {
+++    head.zRot = 0.3 * Math.sin(0.45 * c.ageTicks)
+++    head.xRot = 0.4
+++  }
+++}
+++
+++/** WolfModel / AdultWolfModel.setupAnim: tail (Wolf.getTailAngle), walking legs, sitting (TamableAnimal flags 0x01) */
+++const wolfAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const flags = Number(c.meta.flags ?? 0)
+++  const sitting = (flags & 0x01) !== 0
+++  const s = c.isBaby ? 0.5 : 1
+++  const set = (name: string, f: (p: JavaPart) => void) => rig.pose[name] && f(rig.pose[name])
+++  // (its anger is a time of the world's clock the renderer does not keep: the calm tail)
+++  set('tail', p => (p.yRot = Math.cos(c.walkPos * 0.6662) * 1.4 * c.walkSpeed))
+++  if (sitting) {
+++    set('body', p => {
+++      p.y += 4 * s
+++      p.z -= 2 * s
+++      p.xRot = PI / 4
+++    })
+++    set('tail', p => {
+++      p.y += 9 * s
+++      p.z -= 2 * s
+++    })
+++    for (const leg of ['right_hind_leg', 'left_hind_leg'])
+++      set(leg, p => {
+++        p.y += 6.7 * s
+++        p.z -= 5 * s
+++        p.xRot = 4.712389
+++      })
+++    set('right_front_leg', p => {
+++      p.xRot = 5.811947
+++      p.x += 0.01 * s
+++      p.y += 1 * s
+++    })
+++    set('left_front_leg', p => {
+++      p.xRot = 5.811947
+++      p.x -= 0.01 * s
+++      p.y += 1 * s
+++    })
+++    set('upper_body', p => {
+++      p.y += 2
+++      p.xRot = 1.2566371
+++      p.yRot = 0
+++    })
+++  } else {
+++    for (const [leg, phase] of [
+++      ['right_hind_leg', 0],
+++      ['left_hind_leg', PI],
+++      ['right_front_leg', PI],
+++      ['left_front_leg', 0]
+++    ] as const)
+++      set(leg, p => (p.xRot = Math.cos(c.walkPos * 0.6662 + phase) * 1.4 * c.walkSpeed))
+++  }
+++  // (tame: lower as it is hurt, out of 40 health)
+++  const tame = (flags & 0x04) !== 0
+++  const health = Number(c.meta.health ?? 40)
+++  set('tail', p => (p.xRot = tame ? (0.55 - ((40 - health) / 40) * 0.4) * PI : 0.62831855))
+++}
+++
+++/** the renderer's wolf model sits one pixel to the left of the game's: its pivots moved with it */
+++const wolfParts: Record<string, PartSpec> = {
+++  head: { obj: ['head'], pivot: [2, 10.5, -7] },
+++  body: { obj: ['body'], pivot: [1, 10, 2], rest: part(0, 14, 2, PI / 2) },
+++  upper_body: { obj: ['upperBody'], pivot: [2, 10, -3], rest: part(-1, 14, -3, PI / 2) },
+++  tail: { obj: ['tail'], pivot: [2, 12, 8], rest: part(-1, 12, 8, 0.62831855) },
+++  right_hind_leg: { obj: ['leg0'], pivot: [3.5, 8, 7], rest: part(-2.5, 16, 7) },
+++  left_hind_leg: { obj: ['leg1'], pivot: [0.5, 8, 7], rest: part(0.5, 16, 7) },
+++  right_front_leg: { obj: ['leg2'], pivot: [3.5, 8, -4], rest: part(-2.5, 16, -4) },
+++  left_front_leg: { obj: ['leg3'], pivot: [0.5, 8, -4], rest: part(0.5, 16, -4) }
+++}
+++
+++/** AdultFelineModel.setupAnim (cats and ocelots): walking legs and tail, sitting (TamableAnimal flags 0x01) */
+++const catAnimate: MobSpec['animate'] = (rig, c) => {
+++  headLook(rig, c)
+++  const sitting = (Number(c.meta.flags ?? 0) & 0x01) !== 0
+++  const s = c.isBaby ? 0.5 : 1
+++  const set = (name: string, f: (p: JavaPart) => void) => rig.pose[name] && f(rig.pose[name])
+++  if (!sitting) {
+++    const w = c.walkPos * 0.6662
+++    const v = c.walkSpeed
+++    set('left_hind_leg', p => (p.xRot = Math.cos(w) * v))
+++    set('right_hind_leg', p => (p.xRot = Math.cos(w + PI) * v))
+++    set('left_front_leg', p => (p.xRot = Math.cos(w + PI) * v))
+++    set('right_front_leg', p => (p.xRot = Math.cos(w) * v))
+++    set('tail2', p => (p.xRot = 1.7278761 + (PI / 4) * Math.cos(c.walkPos) * v))
+++    return
+++  }
+++  set('body', p => {
+++    p.xRot = PI / 4
+++    p.y += -4 * s
+++    p.z += 5 * s
+++  })
+++  set('head', p => {
+++    p.y += -3.3 * s
+++    p.z += 1 * s
+++  })
+++  set('tail1', p => {
+++    p.y += 8 * s
+++    p.z += -2 * s
+++    p.xRot = 1.7278761
+++  })
+++  set('tail2', p => {
+++    p.y += 2 * s
+++    p.z += -0.8 * s
+++    p.xRot = 2.670354
+++  })
+++  for (const leg of ['left_front_leg', 'right_front_leg'])
+++    set(leg, p => {
+++      p.xRot = -0.15707964
+++      p.y += 2 * s
+++      p.z -= 2 * s
+++    })
+++  for (const leg of ['left_hind_leg', 'right_hind_leg'])
+++    set(leg, p => {
+++      p.xRot = -PI / 2
+++      p.y += 3 * s
+++      p.z -= 4 * s
+++    })
+++}
+++
+++/** the renderer's cat is the game's older, unscaled model: its pivots */
+++const catParts: Record<string, PartSpec> = {
+++  head: { obj: ['head'], pivot: [0, 9, -9], rest: part(0, 15, -9) },
+++  body: { obj: ['body'], pivot: [0, 12, -10], rest: part(0, 12, -10, PI / 2) },
+++  tail1: { obj: ['tail1'], pivot: [0, 9, 8], rest: part(0, 15, 8, 0.9) },
+++  tail2: { obj: ['tail2'], pivot: [0, 4, 14], rest: part(0, 20, 14, 1.7278761) },
+++  right_front_leg: { obj: ['frontLegR'], pivot: [1.2, 10, -5], rest: part(-1.2, 14.1, -5) },
+++  left_front_leg: { obj: ['frontLegL'], pivot: [-1.2, 10, -5], rest: part(1.2, 14.1, -5) },
+++  right_hind_leg: { obj: ['backLegR'], pivot: [1.1, 6, 5], rest: part(-1.1, 18, 5) },
+++  left_hind_leg: { obj: ['backLegL'], pivot: [-1.1, 6, 5], rest: part(1.1, 18, 5) }
+++}
+++
+++/** Fish: the tail swings (CodModel, SalmonModel, TropicalFishModel: faster out of water) */
+++const fishAnimate: MobSpec['animate'] = (rig, c) => {
+++  const f = c.inWater === false ? 1.5 : 1
+++  const t = rig.pose.tail
+++  if (t) t.yRot = -f * 0.45 * Math.sin(0.6 * c.ageTicks)
+++}
+++
+++/** OBJ heads (rendered px pivots, from the game's models moved onto the renderer's): the head's groups */
+++const OBJ_HEADS: Record<string, [string[], [number, number, number]]> = {
+++  allay: [['head'], [0, 4, 0]],
+++  blaze: [['Head'], [0, 24, 0]],
+++  cat: [['head'], [0, 9, -9]],
+++  chicken: [['head', 'comb', 'beak'], [0, 9, -4]],
+++  creeper: [['Head'], [0, 18, 0]],
+++  fox: [['head'], [1, 8, -4]],
+++  goat: [['Head', 'HeadMain'], [-1, 10, 0]],
+++  guardian: [['head', 'eye', 'tailpart0', 'tailpart1', 'tailpart2', ...Array.from({ length: 12 }, (_, i) => `spikepart${i}`)], [0, 24, 0]],
+++  llama: [['head'], [0, 17, -6]],
+++  parrot: [['head', 'head2', 'beak1', 'beak2', 'feather'], [0, 8.3, -2.8]],
+++  piglin: [['head', 'leftear', 'rightear'], [0, 24, 0]],
+++  pillager: [['head', 'nose'], [0, 24, 0]],
+++  sniffer: [['head', 'left_ear', 'right_ear', 'nose', 'lower_beak'], [0, 13.5, -19.4]],
+++  spider: [['head'], [0, 9, -3]],
+++  turtle: [['head'], [0, 5, -10]],
+++  vex: [['head'], [0, 4, 0]],
+++  villager: [['head', 'helmet', 'brim', 'nose'], [0, 24, 0]],
+++  warden: [['head', 'right_tendril', 'left_tendril'], [0, 34, 0]],
+++  witch: [['head', 'nose', 'hat', 'hat2', 'hat3', 'hat4'], [0, 24, 0]],
+++  wolf: [['head'], [2, 10.5, -7]],
+++  zombie_villager: [['Head', 'brim'], [0, 24, 0]]
+++}
+++
+++/** mobs whose model does not turn its head toward its look */
+++const NO_HEAD_LOOK = new Set(['armor_stand', 'phantom', 'squid', 'glow_squid', 'slime', 'magma_cube', 'shulker', 'ghast', 'wither', 'ender_dragon', 'cod', 'salmon', 'tropical_fish', 'pufferfish', 'dolphin', 'frog', 'axolotl', 'tadpole', 'bat', 'bee', 'endermite', 'silverfish'])
+++
+++/** The model the renderer gives a mob (EntityMesh's temporaryMappings): the spec's key */
+++const MODEL_OF: Record<string, string> = {
+++  husk: 'zombie',
+++  giant: 'zombie',
+++  drowned: 'zombie',
+++  bogged: 'stray',
+++  parched: 'skeleton',
+++  glow_squid: 'squid',
+++  ocelot: 'cat',
+++  trader_llama: 'llama',
+++  illusioner: 'vindicator'
+++}
+++
+++function specFor(name: string, obj: boolean): MobSpec | undefined {
+++  const model = MODEL_OF[name] ?? name
+++  const zombieFamily = ['zombie', 'husk', 'drowned', 'giant', 'zombified_piglin']
+++  const skeletonFamily = ['skeleton', 'stray', 'wither_skeleton', 'bogged', 'parched']
+++  if (!obj && zombieFamily.includes(name)) {
+++    // (the zombified piglin's Bedrock model names its arms in lower case)
+++    const parts = name === 'zombified_piglin' ? { ...humanoidBones(), rightArm: { bone: 'leftarm', rest: { ...HUMANOID_REST.rightArm } }, leftArm: { bone: 'rightarm', rest: { ...HUMANOID_REST.leftArm } }, rightLeg: { bone: 'leftleg', rest: { ...HUMANOID_REST.rightLeg } }, leftLeg: { bone: 'rightleg', rest: { ...HUMANOID_REST.leftLeg } } } : humanoidBones()
+++    return { parts, animate: zombieLike, legs: true }
+++  }
+++  if (!obj && skeletonFamily.includes(name)) return { parts: humanoidBones(), animate: skeletonLike, legs: true }
+++  if (!obj && name === 'piglin_brute')
+++    return { parts: { head: { bone: 'head', rest: part() }, rightArm: { bone: 'leftarm', rest: { ...HUMANOID_REST.rightArm } }, leftArm: { bone: 'rightarm', rest: { ...HUMANOID_REST.leftArm } }, rightLeg: { bone: 'leftleg', rest: { ...HUMANOID_REST.rightLeg } }, leftLeg: { bone: 'rightleg', rest: { ...HUMANOID_REST.leftLeg } } }, animate: (r, c) => humanoid(r, c), legs: true }
+++  if (obj && name === 'zombie_villager')
+++    return { parts: humanoidObj({ head: ['Head', 'brim'], rightArm: 'RightArm', leftArm: 'LeftArm', rightLeg: 'RightLeg', leftLeg: 'LeftLeg' }), animate: zombieLike, legs: true }
+++  if (obj && name === 'piglin')
+++    return { parts: humanoidObj({ head: ['head', 'leftear', 'rightear'], rightArm: 'RightArm', leftArm: 'LeftArm', rightLeg: 'RightLeg', leftLeg: 'LeftLeg' }), animate: (r, c) => humanoid(r, c), legs: true }
+++  if (obj && name === 'pillager')
+++    return { parts: { ...humanoidObj({ head: ['head', 'nose'], rightArm: 'RightArm', leftArm: 'LeftArm', rightLeg: 'RightLeg', leftLeg: 'LeftLeg' }), rightArm: { obj: ['RightArm'], pivot: [5, 21.4, 0], rest: { ...HUMANOID_REST.rightArm } }, leftArm: { obj: ['LeftArm'], pivot: [-5, 21.4, 0], rest: { ...HUMANOID_REST.leftArm } } }, animate: (r, c) => humanoid(r, c), legs: true }
+++  if (obj && name === 'enderman') return { parts: endermanParts, animate: endermanAnimate, legs: true }
+++  if (model === 'spider' || name === 'cave_spider') return { parts: spiderParts(!obj), animate: spiderAnimate, legs: true }
+++  if (obj && name === 'creeper') return { parts: creeperParts }
+++  if (obj && name === 'chicken')
+++    return { parts: { head: { obj: OBJ_HEADS.chicken[0], pivot: OBJ_HEADS.chicken[1] }, right_wing: { obj: ['wing0'], pivot: [4, 11, 0] }, left_wing: { obj: ['wing1'], pivot: [-4, 11, 0] } }, animate: chickenAnimate }
+++  if (obj && name === 'vex')
+++    return { parts: { head: { obj: ['head'], pivot: [0, 4, 0] }, right_wing: { obj: ['rightWing'], pivot: [0.5, 5.5, 1] }, left_wing: { obj: ['leftWing'], pivot: [-0.5, 5.5, 1] } }, animate: vexAnimate }
+++  if (obj && name === 'allay')
+++    return { parts: { head: { obj: ['head'], pivot: [0, 4, 0] }, right_wing: { obj: ['right_wing'], pivot: [0.5, 4, 1] }, left_wing: { obj: ['left_wing'], pivot: [-0.5, 4, 1] } }, animate: allayAnimate }
+++  if (obj && name === 'parrot')
+++    return { parts: { head: { obj: OBJ_HEADS.parrot[0], pivot: OBJ_HEADS.parrot[1] }, left_wing: { obj: ['wing0'], pivot: [-1.5, 7.06, -2.76], rest: part(0, 0, 0, -0.6981, -PI, 0) }, right_wing: { obj: ['wing1'], pivot: [1.5, 7.06, -2.76], rest: part(0, 0, 0, -0.6981, -PI, 0) } }, animate: parrotAnimate }
+++  if (obj && name === 'ghast') {
+++    const parts: Record<string, PartSpec> = {}
+++    for (let i = 0; i < 9; i++) parts[`tentacle${i}`] = { obj: [`tentacles_${i}`], pivot: 'top' as any }
+++    return { parts, animate: ghastAnimate }
+++  }
+++  if (obj && name === 'blaze') return { parts: blazeParts(), animate: blazeAnimate }
+++  if (obj && model === 'wolf') return { parts: wolfParts, animate: wolfAnimate, legs: true }
+++  if (obj && model === 'cat') return { parts: catParts, animate: catAnimate, legs: true }
+++  if (obj && name === 'villager') return { parts: { head: { obj: OBJ_HEADS.villager[0], pivot: OBJ_HEADS.villager[1] } }, animate: villagerAnimate }
+++  if (!obj && name === 'iron_golem')
+++    return {
+++      parts: { head: { bone: 'head' }, right_arm: { bone: 'arm1', rest: part() }, left_arm: { bone: 'arm0', rest: part() }, right_leg: { bone: 'leg1', rest: part() }, left_leg: { bone: 'leg0', rest: part() } },
+++      animate: ironGolemAnimate,
+++      legs: true
+++    }
+++  if (!obj && name === 'sheep') return { parts: { head: { bone: 'head' } }, animate: sheepAnimate }
+++  if (!obj && model === 'squid') {
+++    const parts: Record<string, PartSpec> = {}
+++    for (let i = 1; i <= 8; i++) parts[`tentacle${i}`] = { bone: `tentacle${i}`, rest: part(), radial: true }
+++    return { parts, animate: squidAnimate }
+++  }
+++  if (!obj && name === 'bat')
+++    return {
+++      parts: { head: { bone: 'head' }, right_wing: { bone: 'leftWing', rest: part() }, left_wing: { bone: 'rightWing', rest: part() }, right_wing_tip: { bone: 'leftWingTip', rest: part() }, left_wing_tip: { bone: 'rightWingTip', rest: part() } },
+++      animate: batAnimate
+++    }
+++  if (!obj && name === 'phantom')
+++    return {
+++      parts: {
+++        left_wing_base: { bone: 'wing1', rest: part() },
+++        left_wing_tip: { bone: 'wingtip1', rest: part() },
+++        right_wing_base: { bone: 'wing0', rest: part() },
+++        right_wing_tip: { bone: 'wingtip0', rest: part() },
+++        tail_base: { bone: 'tail', rest: part() },
+++        tail_tip: { bone: 'tailtip', rest: part() }
+++      },
+++      animate: phantomAnimate
+++    }
+++  if (!obj && name === 'bee') return { parts: { right_wing: { bone: 'leftwing_bone', rest: part() }, left_wing: { bone: 'rightwing_bone', rest: part() } }, animate: beeAnimate }
+++  if (obj && name === 'cod') return { parts: { tail: { obj: ['tailfin'], pivot: [0, 2, 7] } }, animate: fishAnimate }
+++  if (!obj && (name === 'salmon' || name === 'tropical_fish')) return { parts: { tail: { bone: name === 'salmon' ? 'body_back' : 'tailfin', rest: part() } }, animate: fishAnimate }
+++  // (RabbitModel turns its ears and nose with its head)
+++  if (!obj && name === 'rabbit') return { parts: { head: { bone: ['head', 'earRight', 'earLeft', 'nose'] } } }
+++  // (every other mob: its head follows its look)
+++  if (NO_HEAD_LOOK.has(name) || NO_HEAD_LOOK.has(model)) return
+++  if (obj) {
+++    const head = OBJ_HEADS[model] ?? OBJ_HEADS[name]
+++    return head ? { parts: { head: { obj: head[0], pivot: head[1] } } } : undefined
+++  }
+++  return { parts: { head: { bone: 'head' } } }
+++}
+++
+++/** Ghast tentacles hang from their top: the pivot at the top of the group's box */
+++function topPivot(root: THREE.Object3D, names: string[]): [number, number, number] | undefined {
+++  const box = new THREE.Box3()
+++  root.traverse(c => {
+++    if (names.includes(c.name) && (c as THREE.Mesh).isMesh) {
+++      const g = (c as THREE.Mesh).geometry
+++      g.computeBoundingBox()
+++      box.union(g.boundingBox!)
+++    }
+++  })
+++  if (box.isEmpty()) return
+++  return [((box.min.x + box.max.x) / 2) * 16, box.max.y * 16, ((box.min.z + box.max.z) / 2) * 16]
+++}
+++
+++/**
+++ * The rig of a mob's model (the mesh's root, as EntityMesh made it) for `name`, or undefined when nothing of it moves
+++ * (its legs: legWalkAnimation.ts).
+++ */
+++export function createMobRig(root: THREE.Object3D, name: string, entityId?: number): MobRig | undefined {
+++  const obj = isObjModel(root)
+++  const spec = specFor(name, obj)
+++  if (!spec) return
+++  const rig = new MobRig(name, spec)
+++  for (const [partName, ps] of Object.entries(spec.parts)) {
+++    const rest = ps.rest ?? part()
+++    let handle: Handle | undefined
+++    if (obj && ps.obj) {
+++      const pivot = (ps.pivot as any) === 'top' ? topPivot(root, ps.obj) : ps.pivot
+++      if (pivot) handle = objHandle(root, ps.obj, pivot, rest)
+++    } else if (!obj && ps.bone) handle = boneHandle([ps.bone].flat().flatMap(b => bonesNamed(root, b)), rest, ps.radial)
+++    if (handle) rig.handles[partName] = handle
+++  }
+++  if (!Object.keys(rig.handles).length) return
+++  if (name === 'phantom') rig.data.flapOffset = (entityId ?? 0) * 3
+++  return rig
+++}
+++
+++// ---- creeper swell (CreeperRenderer.scale, getWhiteOverlayProgress)
+++
+++export type SwellState = { swell: number; swellO: number; tick: number }
+++
+++/** Creeper.tick on the client: the swell follows swell_dir (ignited: up), 0..30 */
+++export function tickCreeperSwell(s: SwellState, ageTicks: number, swellDir: number, ignited: boolean) {
+++  const tick = Math.floor(ageTicks)
+++  if (s.tick < 0) s.tick = tick
+++  while (s.tick < tick) {
+++    s.tick++
+++    s.swellO = s.swell
+++    const dir = ignited ? 1 : swellDir
+++    s.swell = clamp(s.swell + dir, 0, 30)
+++  }
+++}
+++
+++/** the model's scale (x/z and y) and its white flash (0: none) */
+++export function creeperSwell(s: SwellState, partial: number): { xz: number; y: number; white: number } {
+++  const swelling = (s.swellO + (s.swell - s.swellO) * partial) / 28
+++  const wobble = 1 + Math.sin(swelling * 100) * swelling * 0.01
+++  let f = clamp(swelling, 0, 1)
+++  f *= f
+++  f *= f
+++  const xz = (1 + f * 0.4) * wobble
+++  const y = (1 + f * 0.1) / wobble
+++  const white = Math.floor(swelling * 10) % 2 === 0 ? 0 : clamp(swelling, 0.5, 1)
+++  return { xz, y, white }
+++}
+++
+++// ---- the block an enderman carries (CarriedBlockLayer)
+++
+++/** Where the carried block goes in the mob's frame (feet at the origin, facing -z), a unit block centred at the origin */
+++export function carriedBlockMatrix(out: THREE.Matrix4): THREE.Matrix4 {
+++  // (the layer's pose in the model's frame: y down, then the model's flip to the entity's frame)
+++  const m = new THREE.Matrix4()
+++  m.makeTranslation(0, 1.501, 0)
+++    .multiply(new THREE.Matrix4().makeScale(-1, -1, 1))
+++    .multiply(new THREE.Matrix4().makeTranslation(0, 0.6875, -0.75))
+++    .multiply(new THREE.Matrix4().makeRotationX(20 * DEG))
+++    .multiply(new THREE.Matrix4().makeRotationY(45 * DEG))
+++    .multiply(new THREE.Matrix4().makeTranslation(0.25, 0.1875, 0.25))
+++    .multiply(new THREE.Matrix4().makeScale(-0.5, -0.5, 0.5))
+++    .multiply(new THREE.Matrix4().makeRotationY(90 * DEG))
+++    .multiply(new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5))
+++  return out.copy(m)
+++}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 81b969f..1db662d 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -15,6 +15,7 @@ import { options } from './optionsStorage'
+ import { watchOptionsAfterWorldViewInit } from './watchOptions'
+ import { updateLightRemeshBlockKey } from './mineflayer/updateLightRemeshKey'
+ import { buildEntityRenderHints } from './boatRenderHints'
++import { DEATH_FALLBACK_MS, forwardModelEvents, showsDeath, updateBedFacing } from './entityPoseEvents'
+ 
+ // do not import this. Use global appViewer instead (without window prefix).
+ export const appViewer = new AppViewer()
+@@ -110,6 +111,9 @@ const pendingUpdateLightRelight = new Set<string>()
+ const connectAppWorldViewToBot = () => {
+   const entitiesObjectData = new Map<string, number>()
+   const deadEntities = new Set<number>()
++  // (a dying entity tips over until the server removes it, as the game draws it: when it died, Date.now())
++  const dyingEntities = new Map<number, number>()
++  forwardModelEvents()
+   bot._client.prependListener('spawn_entity', (data) => {
+     if (data.objectData && data.entityId !== undefined) {
+       entitiesObjectData.set(data.entityId, data.objectData)
+@@ -120,6 +124,7 @@ const connectAppWorldViewToBot = () => {
+     if (!e) return
+     if (e === bot.entity) {
+       if (name === 'entity') {
++        updateBedFacing(e)
+         appViewer.worldView?.emit('playerEntity', e)
+       }
+       return
+@@ -127,6 +132,8 @@ const connectAppWorldViewToBot = () => {
+     if (!e.name) return // mineflayer received update for not spawned entity
+     if (deadEntities.has(e.id)) return
+     e.objectData = entitiesObjectData.get(e.id)
++    if (name === 'entity') updateBedFacing(e)
++    if (dyingEntities.has(e.id)) eventMetadata = { ...eventMetadata, dyingSince: dyingEntities.get(e.id) }
+     const renderHints = buildEntityRenderHints(e, {
+       localVehicle: bot.vehicle,
+       localBoatStatus: bot._boatPhysics?.getStatus?.() ?? null,
+@@ -177,6 +184,9 @@ const connectAppWorldViewToBot = () => {
+ 
+   const eventListeners = {
+     entitySpawn (e: any) {
++      // (an id dead or dying, back: a new entity — the game reuses a respawned player's id)
++      deadEntities.delete(e.id)
++      if (dyingEntities.delete(e.id)) appViewer.worldView?.emit('entity', { id: e.id, delete: true })
+       if (e.name === 'item_frame' || e.name === 'glow_item_frame') {
+         e.position.translate(0.5, 0.5, 0.5)
+       }
+@@ -198,13 +208,32 @@ const connectAppWorldViewToBot = () => {
+       queuePassengerVehicleRefresh(vehicle)
+     },
+     entityDead (e: any) {
+-      if (e === bot.entity) return
+-      if (deadEntities.has(e.id)) return
+-      deadEntities.add(e.id)
+-      appViewer.worldView?.emit('entity', { id: e.id, delete: true })
++      if (e === bot.entity) {
++        // (its own model in third person tips over too, until it respawns)
++        e.dyingSince = Date.now()
++        appViewer.worldView?.emit('playerEntity', e)
++        return
++      }
++      if (deadEntities.has(e.id) || dyingEntities.has(e.id)) return
++      if (!showsDeath(e)) {
++        deadEntities.add(e.id)
++        appViewer.worldView?.emit('entity', { id: e.id, delete: true })
++        return
++      }
++      // (it tips over and stays red until removed — after 20 ticks in the game —, else until the fallback)
++      const since = Date.now()
++      dyingEntities.set(e.id, since)
++      emitEntity(e)
++      setTimeout(() => {
++        if (dyingEntities.get(e.id) !== since) return
++        dyingEntities.delete(e.id)
++        deadEntities.add(e.id)
++        appViewer.worldView?.emit('entity', { id: e.id, delete: true })
++      }, DEATH_FALLBACK_MS)
+     },
+     entityGone (e: any) {
+       deadEntities.delete(e.id)
++      dyingEntities.delete(e.id)
+       appViewer.worldView?.emit('entity', { id: e.id, delete: true })
+     },
+     chunkColumnLoad (pos: Vec3) {
+@@ -247,6 +276,7 @@ const connectAppWorldViewToBot = () => {
+     },
+     respawn () {
+       void appViewer.worldView?.updatePosition(bot.entity.position, true)
++      delete (bot.entity as any).dyingSince
+       appViewer.worldView?.emit('playerEntity', bot.entity)
+       appViewer.worldView?.emit('onWorldSwitch')
+     },
+diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
+new file mode 100644
+index 0000000..3aba14e
+--- /dev/null
++++ b/src/entityPoseEvents.ts
+@@ -0,0 +1,43 @@
++// What the renderer's entity models need beyond an entity's own data (minecraft-renderer's entityPoses.ts and
++// mobAnimation.ts): the bed a sleeper lies in, the entity events its model plays, and how long a dying entity is kept.
++import { Vec3 } from 'vec3'
++import type { Entity } from 'prismarine-entity'
++import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++
++/** The entity events a model plays (LivingEntity.handleEntityEvent): 4 an iron golem's, ravager's, hoglin's or
++ * zoglin's attack, 10 a sheep grazing, 11 an iron golem holding out a flower, 34 putting it away. */
++const MODEL_EVENTS = new Set([4, 10, 11, 34])
++
++/** How long a dying entity is drawn if the server never removes it (the game removes it after 20 ticks). */
++export const DEATH_FALLBACK_MS = 2000
++
++/** Whether an entity tips over when it dies (a living one; not the dragon, not an armor stand) */
++export const showsDeath = (e: Entity) => {
++  if (!e.name || e.name === 'ender_dragon' || e.name === 'armor_stand') return false
++  const type = bot.registry.entitiesByName[e.name]?.type ?? e.type
++  return type !== 'other' && type !== 'projectile' && type !== 'orb' && type !== 'global'
++}
++
++/**
++ * The facing of the bed a sleeping entity lies in (LivingEntity.getBedOrientation: the bed block at its sleeping_pos),
++ * kept on the entity as bedFacing for the renderer.
++ */
++export function updateBedFacing (e: Entity & { bedFacing?: string }) {
++  const index = bot.registry.entitiesByName[e.name ?? '']?.metadataKeys?.indexOf('sleeping_pos') ?? -1
++  const pos = index >= 0 ? (e.metadata?.[index] as unknown as { x: number, y: number, z: number } | undefined) : undefined
++  if (!pos || typeof pos.x !== 'number') {
++    e.bedFacing = undefined
++    return
++  }
++  const block = bot.blockAt(new Vec3(pos.x, pos.y, pos.z))
++  const facing = block?.name.endsWith('_bed') ? block.getProperties().facing : undefined
++  e.bedFacing = typeof facing === 'string' ? facing : undefined
++}
++
++/** The entity events models play, handed to the renderer (its playEntityAnimation, `event:<n>`). */
++export function forwardModelEvents () {
++  bot._client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
++    if (!MODEL_EVENTS.has(packet.entityStatus)) return
++    void getThreeJsRendererMethods()?.playEntityAnimation(packet.entityId, `event:${packet.entityStatus}` as any)
++  })
++}
