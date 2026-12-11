@@ -5011,7 +5011,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   recording now. These defaults are made in the sources, not in the client's config ("The client as served"). Not done:
   the wheel over a bundle (it now does nothing over a slot).
 - **Joining and leaving** as the game does (src-patch connection-screens, 2026-12-11: `src/index.ts`,
-  `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`). The
+  `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`,
+  `src/react/ServersList.tsx`, `src/sounds/botSoundSystem.ts`; the renderer's `three/threeJsSound.ts` and
+  `lib/worldrendererCommon.ts` in its dependency patch). The
   screens say what the game's say, from its language table (`gameText`): "Connexion au serveur..." (ConnectScreen,
   through the client's own preparation — game data, textures — which the installed game has already), "Entrée dans le
   monde..." through the configuration, then "Chargement du terrain..." once the world's login came; a plain bar (no
@@ -5033,22 +5035,25 @@ no account of the game's publisher — single player (a signed-in player's priva
   own error screen, whose Reconnect (a reload) is what recovers a local server that failed. Leaving (the pause screen's
   Disconnect, the death screen's Title Screen) and that button go back to the menus without reloading the page (single
   player's own server still reloads: its world, files and workers are the page's): the server list after a server, the
-  title screen after a world. The menus come back at once, the session's world reset before their background starts;
-  the session's bot and client are torn down in the next task, once the in-game interface has unmounted (its
-  components' cleanups use them, `bot.off`, `bot._client.removeListener`: torn down first, a cleanup threw and took the
-  whole interface down, the server list blank — what the browser check found after a kick, 2026-12-11): the
-  connection's own end first (its keep-alive timer would otherwise throw into the next session), then its listeners
-  removed and its client inert. A late error or kick of a session already over (cancelled, left) is only logged: the
-  menus stay. A server row's Join takes no focus on press: focusing selected its row, and the selected row above it
-  (the first, selected as the list opens — once a server is joined, the client saves it there again, a second row
-  showing its address) lost its line of actions, so the row moved up under the pointer and the click was lost (the
-  browser check's rejoin after a disconnect, 2026-12-11). Timeouts: the game's read timeout (30 s without any data,
-  decided a second later so messages a stalled page queued come first) and a server's keep-alive missing for 45 s (it
-  was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de connexion expiré", not
-  an error the client reports); a hidden or covered tab keeps its connection by default (Stay Connected In Background
-  on: the client's silent sound keeps the browser from slowing the tab's timers; server connections only, not single
-  player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the client dropped those over 2 MiB).
-  No "Loading world chunks" toast by default (Options > Loading Messages).
+  title screen after a world. The menus come back at once, the session's world reset before their background starts.
+  The session's connection ends there too: its own end first (its keep-alive timer would otherwise throw into the next
+  session), its listeners removed (nothing it still receives reaches the world just reset) and its client inert
+  (`on`/`off`/`removeListener` do nothing); the page's `bot` is cleared in the next task, once the in-game interface
+  has unmounted — its components' cleanups read it (`bot.off`): cleared first, a cleanup threw and took the whole
+  interface down, the server list blank (what the browser check found after a kick, 2026-12-11). What the left world
+  still had in flight is dropped: a sound loaded after the leave (the client's sound system checks the world is still
+  there; the renderer's, that its listener is), a section to mesh with no mesher worker (the renderer: both threw on
+  FC2M2, where sounds and block changes keep coming). A late error or kick of a session already over (cancelled, left)
+  is only logged: the menus stay. A server row's Join takes no focus on press: focusing selected its row, and the
+  selected row above it (the first, selected as the list opens — once a server is joined, the client saves it there
+  again, a second row showing its address) lost its line of actions, so the row moved up under the pointer and the
+  click was lost (the browser check's rejoin after a disconnect, 2026-12-11). Timeouts: the game's read timeout (30 s
+  without any data, decided a second later so messages a stalled page queued come first) and a server's keep-alive
+  missing for 45 s (it was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de
+  connexion expiré", not an error the client reports); a hidden or covered tab keeps its connection by default (Stay
+  Connected In Background on: the client's silent sound keeps the browser from slowing the tab's timers; server
+  connections only, not single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the
+  client dropped those over 2 MiB). No "Loading world chunks" toast by default (Options > Loading Messages).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
