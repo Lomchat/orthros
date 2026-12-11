@@ -5591,6 +5591,28 @@ no account of the game's publisher — single player (a signed-in player's priva
   the server's. Not done: `hide_message` (FC2M2 never sends it), the Command Suggestions switch in the chat settings,
   entity tags and block/item tags in local suggestions (the server's answer is not asked for them), block entities'
   `{` after a block id.
+- **The tab list and the scoreboards** as the game's (src-patch tab-list-scoreboard, 2026-12-11; checked against the
+  26.3 client's `PlayerTabOverlay`, `Hud` and `ClientPacketListener`, the classes read with `javap`). The list (Tab):
+  the players the server lists (`update_listed`), 80 at most, in the game's order (list order high first, spectators
+  last, team name, name ignoring case), in columns of 20 rows at most; each one's tab list name when the server sent
+  one, else the team's prefix, name and suffix in the team's colour (`PlayerTeam.formatNameForTeam`), spectators in
+  italics at 0x90 alpha; the ping as the game's five bars (`icon/ping_*` sprites of the bundled textures: 5 under
+  150 ms, unknown below 0); the `list` objective's score in its number format (yellow by default, none for a player
+  without a score) or hearts (`hud/heart/*`, blinking after a change, "N hp" when they would not fit); faces only where
+  the game draws them (single player or a private world, an online-mode server); the header and footer in the game's
+  font, wrapped at the screen less 50 pixels; the game's 50 % black box and faint rows, sizes in GUI pixels. In single
+  player or a private world it shows only with another listed player or a list objective. The sidebar: the objective
+  of the player's team colour (`sidebar.team.<colour>`) before `sidebar`, its title as its whole component, at most
+  15 rows (holders starting with `#` hidden) by score then name ignoring case, each row's display name (1.20.3+) or
+  holder formatted for its team, the score in its own number format, else the objective's (blank, styled, fixed),
+  else red; no text shadow, the game's 40 %/30 % backgrounds and place (1 pixel from the right, a third of the rows
+  below the middle). A display slot set to no objective (or one the client lacks) is emptied, and so is every slot
+  of a removed objective (mineflayer kept them). The client's version data puts `player_info`'s bits 6 and 7 back on
+  `update_list_order` and `update_hat` (minecraft-data names them the other way round from 1.21.4 to 26.1: a player
+  hiding the hat layer came as list order 1 and jumped to the top of everyone's list). `belowNameLine(holder)`
+  (`src/mineflayer/scoreboardCompat.ts`) gives the game's line under a name tag (`Entity.belowNameDisplay`) for the
+  renderer. Checked on a scratch vanilla 26.1.2 server with two protocol players and RCON. Not done: the below-name
+  line drawn under name tags (the renderer's), upside-down faces (Dinnerbone, Grumm).
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the
