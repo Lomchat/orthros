@@ -73,8 +73,8 @@ with the client and its dependencies (mc-assets, the client's sources), as its u
 `tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099): the
 renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and biome
 definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
-server's reports), the lightmap's constants — facts about the game that let the client behave as it does, no file of
-the game.
+server's reports), the lightmap's constants, the entity types' eye heights of the hitboxes (F3 + B: the 26.1 client
+jar's `EntityType`) — facts about the game that let the client behave as it does, no file of the game.
 
 ## Files under other terms
 
