@@ -5247,6 +5247,59 @@ no account of the game's publisher — single player (a signed-in player's priva
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
+- **Particles** as the game makes them (2026-12-11, the particles client patch: a minecraft-renderer module
+  `src/three/modules/particles.ts` with its test, the client's `src/particles/`; the game's code read in the 26.1 client,
+  net.minecraft.client.particle, ClientLevel, ClientPacketListener, LevelEventHandler and the entities' and blocks'
+  particle methods). The client drew only block breaking, mining and eating fragments: no particle a server sends, no
+  critical hit, heart, explosion, firework, smoke of a torch. The renderer's particle engine is the game's
+  ParticleEngine: every 26.1 particle type with its provider's behaviour (lifetime, gravity, friction, size over age,
+  sprites animated by age — mc-assets' particle atlas, the sprite lists of the game's `particles/*.json` —, colours,
+  roll, the camera-facing or fixed quads of shrieks and vibrations), ticked 20 times a second and drawn between ticks
+  where it moves, collisions with the blocks' collision boxes (the app's world: a particle whose fall is stopped stays
+  where it landed, as in the game), lit by the light of its block through the world's lightmap — or its own: flames,
+  lava, sparks, portals —, fogged as the blocks, in four instanced draws (the particle atlas' opaque and translucent
+  layers, block and item fragments); 16384 at most, the oldest dropped first. A spawn is the game's `addParticle`:
+  not made farther than 32 blocks or under the Particles option (Video settings, World: All, Decreased — one in three
+  dropped —, Minimal — none but those shown always, one in ten —), unless its type or the server overrides the limiter.
+  Fed by: the server's particles packet (its count and spread, every data: dust and transition colours, block states,
+  items, effect colours, vibrations, trails…; the older versions' packets too); critical and magic critical hits
+  (animate 4 and 5: 16 a tick around the entity for 3 ticks); entity events — death poof (60) and spawn poof (20),
+  hearts of love (18), taming and trusting (6/7, 40/41), villagers' hearts, anger, joy and sweat, a dolphin's, a
+  witch's magic, a totem of undying (35: its particles for 30 ticks), a rocket's explosion (17: the game's firework
+  starter — small and large balls, stars, creepers, bursts, trails, twinkles, fade colours, the flash, the blast,
+  large blast and twinkle sounds, near or far, late with distance), broken equipment's fragments, a fox's meal,
+  teleports' portal trails, honey, drowning bubbles, a snowball's or an egg's end, a ravager's roar —; level events —
+  bone meal (around the block for grass, nylium, moss, else in it), dispenser smoke, splash and lingering potions
+  (the bottle's fragments and 100 swirls of its colour), an eye of ender's end, a spawner's flames, dragon's breath,
+  evaporated water, lava fizz, a torch burning out, end portal frames, bees' and turtles' growth, a mace's smash,
+  electric sparks, waxing, scraping, sculk charges and shrieks, eggs cracking, cobwebs —; explosions (the packet's
+  particle and up to 512 of its blocks' particles, at All); what entities give off each tick (crit arrows' trail,
+  tipped arrows' colour, a rocket's sparks, their effects' swirls, a sprinting entity's dust); the blocks around the
+  camera (the game's animateTick: 667 blocks drawn at random within 16 blocks and 667 within 32 each tick — torches,
+  fire, campfires' embers, lava pops, drips through the ceiling under water and lava, specks under water, portals,
+  ender chests, enchanting tables' letters, end rods, candles, furnaces, brewing stands, redstone wire, torches, ore,
+  repeaters and levers, respawn anchors, crying obsidian, wet sponges, spore blossoms, mycelium, falling blocks' dust,
+  wither roses, fireflies at night, sculk sensors, dried ghasts, bubble columns, beehives, falling leaves of each kind
+  with their biome's colour and rain dripping through them —, and the Nether biomes' ash and spores); lit campfires'
+  smoke columns, seen from any distance, from their block entities in the chunks and the block changes. Breaking and
+  mining fragments go through the engine too when it runs (lit, colliding). Also: another player's off-hand swing
+  (animate 3, mineflayer's `entitySwingOffHand`: the arm opposite the main one), and an entity's status 2 no longer read
+  as damage from 1.19.4 (a spear's kinetic hit since 1.21.11: damage comes in `damage_event`). Not done: the elder
+  guardian's curse face, block markers (barrier and light in creative), the item pick-up flight, the pointed
+  dripstone's drips, end gateways' and trial spawners' and vaults' particles, other mobs' own ones (blaze smoke,
+  enderman portals, slimes' landing…), the spyglass hiding nearby swirls, the cloud particle's pull to a player below;
+  sounds of these events are the sound packages'. Checked 2026-12-11 with a dev build on a scratch official vanilla
+  26.1.2 server (RCON, flat world; FC2M2 not used), headless Chromium/SwiftShader through the slot guard, twice: the
+  renderer's count after `/particle` flame and dust (230-261), block, large smoke and hearts (166-220), a torch, a
+  campfire and lava (40-44: smoke, flames, the campfire's smoke column), a cow's death poof, a large-ball firework with
+  trail and fade (about 2800), a TNT's explosion (about 3400-3700), a splash potion (175-217), a broken block (150), a
+  totem of undying (157); screenshots in `/tmp/orthros-scratch/mcdev/particles/shots/`; no request outside the site
+  (the sprint dust, the older versions' packets, the entity data read by key name and the world's column cache came
+  after these two runs: type-checked and built, not seen in a browser);
+  the one page error, "The source image could not be decoded.", an entity texture's (seen on builds without this
+  patch too). Cost: 4000 end rods, 0.92 ms a tick (20 a second) and 0.55 ms a frame to fill the instances (Node on this
+  server's CPU, the engine alone); in the browser, SwiftShader's frame time went from 67-83 to 83-100 ms (median) with
+  them — its fill rate; not measured on a GPU, nor the p99 over minutes on the owner's machine.
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,

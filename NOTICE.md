@@ -73,8 +73,10 @@ with the client and its dependencies (mc-assets, the client's sources), as its u
 `tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099): the
 renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and biome
 definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
-server's reports), the lightmap's constants — facts about the game that let the client behave as it does, no file of
-the game.
+server's reports), the lightmap's constants, the particle engine's numbers (each particle type's sprite list, from the
+26.1 client's `particles/*.json`; lifetimes, motions, sizes and colours of its particle classes; the ambient particles of
+the Nether's biomes) — facts about the game that let the client behave as it does, no file of the game (the particle
+textures are mc-assets' atlas, as the client's dependency ships it).
 
 ## Files under other terms
 
