@@ -7347,10 +7347,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   (and its test), `src/blockEntities.ts`, `src/react/SignEditor.tsx`, `SignEditorProvider.tsx`, hooks in
   `src/mineflayer/itemModelContext.ts` and `src/react/inventory/sharedConnectorSetup.ts`, the editor's pictures copied
   by `rsbuild.config.ts`; its minecraft-renderer change — `three/bannerItems.ts`, `three/signEffects.ts`,
-  `bannerRenderer.ts`, `blockEntityAnimations.ts`, `mesher-shared/blockEntityParts.ts`, `signTextureCache.ts`,
-  `sign-renderer/`, `chunkMeshManager.ts`, `appShared.ts`, `specialItems.ts`, two calls in `worldRendererThree.ts` —;
+  `bannerRenderer.ts`, `blockEntityAnimations.ts` (and its test), `mesher-shared/blockEntityParts.ts`,
+  `signTextureCache.ts`, `sign-renderer/`, `chunkMeshManager.ts`, `appShared.ts`, `specialItems.ts`, three calls in
+  `worldRendererThree.ts` —;
   read in the 26.3 client jar: BannerRenderer and BannerFlagModel, ShieldSpecialRenderer, `Lighting` and
-  `shaders/include/light.glsl`, SignRenderer, SignEditScreen and HangingSignEditScreen, GuiBannerResultRenderer).
+  `shaders/include/light.glsl`, AbstractSignRenderer, SignEditScreen and HangingSignEditScreen, GuiBannerResultRenderer).
   - *Patterned banners and shields as items* (BannerSpecialRenderer, ShieldSpecialRenderer →
     BannerRenderer.submitPatterns): in the hand (first and third person), on the ground, in item frames and shelves,
     worn on a head (a pillager captain's ominous banner), with the stack's `banner_patterns` (a registry id — the
@@ -7364,23 +7365,28 @@ no account of the game's publisher — single player (a signed-in player's priva
     model and a shield without patterns nor base colour its no-pattern texture, as in the game. The ominous banner is a
     white banner with its eight layers (`Raid.getOminousBannerInstance`), drawn so.
   - *Their inventory icons*: the same model and texture under the model's gui display transform (item/template_banner,
-    item/shield), orthographic, 16 pixels a block as the game draws a 3D item in a slot (64 pixels here), its faces
+    item/shield), orthographic, at the slot's resolution as the game draws a 3D item there (16 pixels × the GUI scale ×
+    the device's pixel ratio, at most 128; one icon per look and size), its faces
     shaded by the GUI's flat item lighting (gui_light front: `ITEMS_FLAT`, min(1, 0.6 × both lights + 0.4)); until it is
     drawn (its textures loading) the plain icon shows and the slot asks again at the next tick.
   - *Banners sway* (BannerRenderer: each flag turned about its top edge by (−0.0125 + 0.01 cos(2π t)) π, t =
     (floorMod(x·7 + y·9 + z·13 + gameTime, 100) + partial tick) / 100: between −0.45° and −4.05°, its bottom out from
     the pole or wall, neighbours out of phase): the cloth of the block's model is meshed with the animated parts
     (`blockEntityParts.ts` kind `banner`: its pivot on the pole's axis 88/3 pixels up, a pixel off the wall for a wall
-    banner; a standing banner's 22.5° element turns applied to its pivot and axis) and turned every frame, one upload a
-    section, the patterns' planes in a `flag` group turned with it; the level's game time from the app (`bot.time.age`,
-    the item model context's `gameTime`), followed by the local ticks between the server's updates. Not counted as a
-    moving part for the sun shadows (they are not drawn again for flags that never stop).
+    banner; a standing banner's 22.5° element turns applied to its pivot and axis) and turned every frame, after the
+    frame's culling and only in the sections drawn (a flag out of view or too far is left as it was and catches up when
+    it shows), one upload range a section, the patterns' planes in a `flag` group turned with it; the level's game time
+    counted on by the local ticks as ClientLevel.tickTime does, set again from the app's (`bot.time.age`, the item model
+    context's `gameTime`) when the server's time update — every 20 ticks — brings a new value more than 2 ticks off the
+    count. Not counted as a moving part for the sun shadows (they are not drawn again for flags that never stop).
   - *Backs*: a wall banner's patterns on its back too, and a wall sign's back text (against the wall, seen through
     glass), as the game draws both sides of every flag and sign.
   - *Sign text*: obfuscated text as random glyphs of the same width (FontSet#getRandomGlyph: the default font's Latin
     glyphs by advance, spaces kept), its texture drawn again 20 times a second while a sign using it is within 32 blocks
     (the game draws it every frame; a sign texture is ~650 KB to upload); glow ink's outline only within 16 blocks of
-    the camera, or for black text, or through a spyglass (SignRenderer.isOutlineVisible) — a side with both textures
+    the camera entity — the player, or the entity spectated: its position (the feet, the camera's eye height below its
+    point) to the sign block's centre —, or for black text, or through a spyglass in first person
+    (AbstractSignRenderer.isOutlineVisible) — a side with both textures
     shows the one that applies; every sign drawn again when the player's language changes (`textComponentsChanged`, the
     texture cache keyed by it).
   - *The editor*: the game's pictures `textures/gui/signs/<wood>.png` (24 × 26 at 3.9, a wall sign's 12 rows) and
@@ -7404,13 +7410,21 @@ no account of the game's publisher — single player (a signed-in player's priva
   and not 22 blocks away; a translated sign drawn again when the language went from French to English; the hanging
   sign's editor with its chains, "Salut" typed shown on the world's sign before Done and held by the server after it;
   the standing sign's editor (its post) and the wall sign's (the board alone). No request outside the site, no error but
-  an older one (`textures/1.16.4/entity/horse/horse_zombie.png`, a zombie horse).
+  an older one (`textures/1.16.4/entity/horse/horse_zombie.png`, a zombie horse). After the review, two more runs (the
+  same setup): the sway's game time read every frame for 3 s — never going back, 20 ticks a second, 24.61 ticks over
+  1231 ms while the server's time came in steps of 20 (ages 1359, 1379, 1399, 1419), where it had moved in 20-tick
+  jumps with a 3-tick sawtooth between them; the banners' section out of view (the player two sections away, facing
+  away) left unswayed with no upload range queued, swayed again as soon as the player turned to it; the red glow-inked
+  sign outlined with the player's feet 15.975 blocks level from its centre (the eyes would be past 16) and not at 16.05;
+  the patterned icons 32 × 32 pixels in 32-pixel slots at GUI scale 2 (1280 × 720) and 48 × 48 in 48-pixel slots at
+  GUI scale 3 (a 1920 × 1080 window: 1280 × 720 allows 2 at most), sharp. The renderer's test
+  (`three/blockEntityAnimations.test.ts`) keeps the sway's time steady between the server's updates and a section not
+  drawn untouched.
   Not done: a torch put beside a sign in a closed box at night was not seen lighting it — nor the blocks around it, nor
   the renderer's light cache (block light 0 for 25 s): the light update did not reach the client in that run, so the
   signs' and banners' relight is unverified (their light is the mesher's, sent with every remesh of their section, a
   light update's too: they are lit with their blocks); player heads still take no block light (an entity material lit by
-  the scene's lights); the icons drawn at 16 × GUI scale × device pixels were built but not seen in a browser (the run's
-  64-pixel icons were blurred by the slot's downscale); the creative inventory's and recipe lists' ominous banner
+  the scene's lights); the creative inventory's and recipe lists' ominous banner
   (`enrichItemStackLazily`, resolved once) shows the plain icon the first time; Space Squid (single player) and the 26.1
   private worlds were not run (the same code; their pattern registry the login packet's or the server's).
 - **Block entities that move, and the other players' cracks** (`src-patches/0071-block-entity-animations.patch`,

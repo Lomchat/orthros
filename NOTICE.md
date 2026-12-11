@@ -124,7 +124,7 @@ about the game that let the client behave as it does, no file of the game:
 - the banners' sway (`BannerRenderer`, `BannerFlagModel`), the banner and shield items' patterns
   (`BannerRenderer.submitPatterns`, `ShieldSpecialRenderer`) and the GUI's flat item lighting they are shown with
   (`Lighting`'s `ITEMS_FLAT` directions, `shaders/include/light.glsl`), the signs' glow outline distance
-  (`SignRenderer.isOutlineVisible`) and the sign editors' pictures' places (`SignEditScreen`, `HangingSignEditScreen`),
+  (`AbstractSignRenderer.isOutlineVisible`) and the sign editors' pictures' places (`SignEditScreen`, `HangingSignEditScreen`),
   read in the 26.3 client (the banners-shields-signs patch of wave 4; the pattern masks and the editors'
   `textures/gui/signs` and `hanging_signs` pictures it draws are mc-assets', as the client's dependency ships them).
 
