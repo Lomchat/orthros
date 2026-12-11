@@ -5531,6 +5531,50 @@ no account of the game's publisher — single player (a signed-in player's priva
   French (FRENCH, part of RESULT) when the release has this layer (`window.translateText`) and the game's French; a
   release before it is checked without (FRENCH: not in this release). Left in English: the keybindings' names (the package keybinds-screen), the client's
   developer rows (packet logging, debug), its mods page, Microsoft sign-in and VR screens.
+- **Advancements, statistics and toasts** as the game has them (the advancements-stats src-patch, 2026-12-11; read in
+  the 26.3 client jar, which Mojang no longer obfuscates). The client keeps the player's advancements as the game's
+  client does (`src/advancementsTree.ts`: ClientAdvancements, AdvancementTree, AdvancementProgress — an advancement is
+  in the tree once its parent is, removing one removes what hangs from it, done when each criteria group has one
+  criterion obtained) and every statistics reply since the player joined (the server sends only what changed since its
+  last reply, and mineflayer's creative.js asks too); `src/advancements.ts` reads the packets and sends the game's.
+  - The **Advancements** screen (the game's key, L, rebindable — `general.advancements` —, and the pause menu's row
+    under Back to Game, "Progrès | Statistiques", as the game's): 26.3's AdvancementsScreen in the interface's pixels —
+    the 252 × 140 window, the tabs (8 above, 8 below, 5 on each side; drawn when there are two or more; a root without
+    a background has none, as in 26.3), the tab's tiled background, the connectors (black outline, then white), the
+    task, goal and challenge frames obtained or not, the icons (the inventory's item renderer), drag and wheel within
+    the tree's bounds, the hovered advancement's box (title, "n/m", description in its frame's colour, the rest
+    dimmed), hidden advancements only once done, the empty screen ("Il semble qu'il n'y ait pas grand-chose ici...")
+    when there is no tab — a new player's, as in the game: the server shows nothing until a first advancement. It opens
+    on the first tab, as 26.3 does, tells the server the tab shown (`advancement_tab` opened_tab) and its closing
+    (closed_screen), follows `select_advancement_tab`; L or Done closes it. A data pack's own background texture (a
+    resource pack's) is drawn as the missing texture.
+  - **Toasts** (`src/react/Toasts.tsx`, ToastManager): five slots of 32 pixels at the top right, over the screens, none
+    with the interface hidden (F1); each slides in and out in 600 ms with ui.toast.in / ui.toast.out. The advancement
+    toast (5 s): "Progrès réalisé !", "Objectif atteint !" (yellow) or "Défi accompli !" (#FF88FF, with
+    ui.toast.challenge_complete), its title and icon; a title of two lines shows the header for 1.5 s, then the title.
+    As in the game, one comes for an advancement done in an update that is neither the login's (reset) nor silent
+    (`showAdvancements`), whose display has show_toast. `addToast` takes the other kinds (the recipe book's…).
+  - The **Statistics** screen (the pause menu): 26.3's StatsScreen — asks the server (request_stats), "Récupération des
+    statistiques..." until its reply, then the tab bar General / Items / Mobs (a tab with nothing inactive, "Aucune
+    statistique n'a été trouvée." over it) and Done. General: every custom statistic, by its name in the player's
+    language, formatted as the game (StatFormatter: integers, tenths, cm / m / km, s / min / h / d / y); Items: the items
+    with a statistic, six columns (mined — a block's —, broken, crafted, used, picked up, dropped), sorted by a click on
+    a column's header (down, up, none), the item's name over its icon; Mobs: "Vous en avez tué N" / "Cette créature ne
+    vous a jamais tué".
+  - The tables (`src/statsRegistry.ts`) are generated from Mojang's 26.1.2 server by `tools/minecraft/StatsRegistry.java`
+    (Java's source launcher over the installed server's class path, see its header): the custom statistics' registry
+    order (their ids on the wire) and formatters, and the blocks and items whose counterpart has another name
+    (Block#asItem, BlockItem#getBlock: wall torches, crops, seeds…). Only 26.1's custom statistics are known: on the
+    older versions offered, General is empty (Items and Mobs read the version's own ids from minecraft-data). The
+    pictures are Mojang's sprites as the client's mc-assets dependency carries them (identical to 26.3's), bundled.
+  - Single player in the page (Space Squid) has no advancements and never answers the statistics request (the screen
+    waits, as the game's would); the private worlds (Mojang's server) have both. Checked 2026-12-11 in a browser slot
+    (dev build): on a scratch vanilla 26.1.2 server, advancements granted over RCON gave the three kinds of toast, the
+    tabs, tree and hover boxes as above, Statistics' three tabs and sorting; on FC2M2 (Paper 26.3) as a guest that only
+    looked, the empty Advancements screen and Statistics; no request outside the site. Not done: the Notification Time
+    option (toasts' display time), resource packs' versions of these sprites, the toasts' volume (non-positional client
+    sounds still ignore their variant's volume), the recipe and tutorial toasts, the icons' enchantment glint, keyboard
+    navigation of the tabs and a selected row in the lists.
 - **The interface**: what the client adds to the game's is gone (`src-patches/0015-strip-non-vanilla-ui.patch`,
   2026-12-10), its options kept for whoever wants them back: its status icons at the top left (chunks loading, files,
   errors, a weak connection: `disabledUiParts` `['indicators']` by default, Options > Game Indicators), the clock and
