@@ -86,6 +86,17 @@ export const FIXES = {
     entity.type = 'optvarint';
     return protocol;
   },
+  // ClientboundMoveEntityPacket.Rot (26.3): the entity's id, onGround, then its yRot and xRot bytes — 26.1.2 and 26.2
+  // write onGround last —, as 26.3's PosRot and Pos do (their onGround before their delta); the data kept the old order:
+  // a mob turning without moving read as yaw 0 (its onGround byte) and its yaw as its pitch
+  'entity-look-on-ground': (protocol) => {
+    const t = packetType(protocol, 'play', 'toClient', 'entity_look');
+    const names = t[1].map((f) => f.name).join(',');
+    if (names === 'entityId,onGround,yaw,pitch') return protocol;
+    if (names !== 'entityId,yaw,pitch,onGround') throw new Error(`entity_look: fields ${names}`);
+    t[1] = [t[1][0], t[1][3], t[1][1], t[1][2]];
+    return protocol;
+  },
 };
 // (minecraft-data PR #1354: from 26.3 ClientboundAnimatePacket keeps wake up, critical hit and magic critical hit, as 0,
 // 1 and 2 — 2, 4 and 5 before —, the arm swings in ClientboundSwingAnimationPacket)

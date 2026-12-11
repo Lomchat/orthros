@@ -7733,6 +7733,65 @@ no account of the game's publisher — single player (a signed-in player's priva
     the eye heights not in the tethers' table (0.85 × the height), the below-name number format (1.20.3+) and
     `translate` parts in a prefix (the renderer's text drawing has no translations), the leash of a happy ghast's
     harness held taut, the rod's line while the hand swings.
+- **Leads and beams where the game attaches them** (`src-patches/00NN-leads-and-beams.patch`, 2026-12-11; the
+  renderer's `three/entity/tetherPoints.ts`, `entityTethers.ts` and its hook in `entities.ts`; the client's
+  `src/entities.ts` and `src/mineflayer/entityPrediction.ts`; mineflayer-mouse's `getEntityScale`;
+  `tools/minecraft/entity-models.mjs` and `DumpModelLayers.java --dimensions`). The Entity details'
+  leads, lines and beams, attached by the 26.3 client's own code (`javap`: `Leashable`, `EntityRenderer.extractRenderState`,
+  `LeashFeatureRenderer`, `Player`/`AbstractVillager`/`LeashFenceKnotEntity.getRopeHoldPosition`, `FishingHookRenderer`,
+  `GuardianRenderer`, `EndCrystalRenderer`, `EnderDragonRenderer`):
+  - **Eye heights** from the game's own table: `entity-models.mjs` reads the registries' sizes from the client jar
+    (`EntityType.getDimensions`, the sizes an entity class defines for itself — `BABY_DIMENSIONS`, a sitting camel's, a
+    digging sniffer's, a small or marker armour stand's —, `LivingEntity`'s sleeping size, `Avatar.POSES`) into
+    `vanillaModels.json`'s `entityDimensions` (5.5 kB, 1.4 kB brotli; the first join's bundle +2.5 kB brotli with the
+    code). An entity's eye height is that size's, scaled as its box is (`entityDimensions.ts`: babies, poses, the scale
+    attribute, a slime's size): a zombie's 1.74, a villager's 1.62, a rabbit's 0.59, a crouching player's 1.27 (the table
+    had 1.62, 0.85 × the height elsewhere).
+  - **Leads**: the leashed entity's own `getLeashOffset` (a pig's, a wolf's, a rabbit's or a strider's at 0.6 of the
+    eyes; a llama's 0.75 of them half its width ahead; a boat's or a raft's at 0.88 of its height, 0.64 of its width
+    ahead; the golems', a bee's, a fox's, an allay's, an ocelot's, a parrot's; a camel's from its body, standing or
+    sitting; a happy ghast's at its feet), turned by its body's yaw; the holder's `getRopeHoldPosition` (a player's main
+    hand by its pose — standing, crouching, swimming, flying with an elytra or a riptide —, a fence knot's centre — the
+    client keeps the spawn packet's block corner: half a block off —, a villager's or a wandering trader's hands, else 0.7
+    of the eyes); **quad leads**: a horse, a donkey, a mule, a camel, a sniffer or a boat held by a happy ghast hangs from
+    four taut leads, its four corners (`getQuadLeashOffsets`) to the ghast's (`getQuadLeashHolderOffsets`); the light of
+    both ends' eye blocks, whole levels between (a burning entity's block light 15).
+  - **Fishing lines**: a player's hand by its pose and scale (its crouching eyes, the arm by the rod's hand: the other
+    one when the main hand holds something else, or nothing); in first person from the tip of the rod as the client
+    draws it, its swing with it (`FishingHookRenderer`'s near-plane point and swing turn when the rod is not drawn).
+    One's own box, which leads and lines start from, is its pose's at once times its scale, as the game's (the camera's
+    eye height only eases toward it): the client puts the scale on the player's entity for the renderer.
+  - **The scale attribute** is read (mineflayer-mouse's `getEntityScale`, the client's one reader: a player's camera eye
+    height and reach, every entity's box, the leads): under the packet's key `generic.scale` too, which servers send and
+    which the client's data names right on 26.1 and 26.3 (its rebuilt attribute key mapper, `makeOptimizedMcData.mjs`);
+    it read only `minecraft:scale` or `scale`, so a scaled mob's box, a scaled player's camera eye and reach stayed at
+    the normal size (the movement physics already read it: the player's own box was scaled).
+  - **Beams**: a guardian's to the middle of the target's box as it is now (a crouching player's lower); the dragon's
+    healing beam 2 above the dragon and the crystal, to the crystal's glass at its own bob (`submitCrystalBeams`, as the
+    crystal's own beam). The tethers free their materials and textures with them.
+  - **Hovering happy ghasts and what a lead holds** are no longer predicted by the client (mineflayer's entity physics,
+    `src/mineflayer/entityPrediction.ts`, moved there from `src/entities.ts`): a happy ghast was drawn fallen to the
+    ground, its leads with it, and a boat it lifts sank. The prediction of what the server steers, and the fall of what
+    never falls, are dropped on every event that makes them again (`syncEntity`'s: equipment, effects and crouching too —
+    a harnessed ghast's harness comes after its spawn and data), and from the bot's start (`inject_allowed`, after the
+    plugins): registered when the world had loaded, an entity there at the join (a hovering happy ghast, a text display,
+    an end crystal) had already fallen, for good.
+  - Found, not changed here: 26.3's rotation-only entity packet (`ClientboundMoveEntityPacket.Rot`) writes onGround
+    before the yaw and pitch (26.1.2 and 26.2 after them); the vendored 26.3 `protocol.json` has the old order, so a mob
+    turning without moving reads as yaw 0 and its yaw as its pitch. `minecraft-data.mjs` has the fix
+    (`entity-look-on-ground`), not yet in the lock's `fixes`: it needs the data rebuilt.
+  - Checked (2026-12-11) in a browser (SwiftShader) through the slot guard, dev server on 8439 and a scratch vanilla 26.3
+    server (flat world, RCON), each lead's ends read from the drawn geometry and compared with the game's formulas on
+    the server's positions: a horse and a llama on the player's lead (to its right hand, 0.8 up, 0.07 ahead), a boat on
+    a fence knot (its centre, 0.2 up), a happy ghast holding a boat and a horse (eight taut leads, corner to corner — on
+    the client's positions and yaws: the server turned the horse to the ghast's yaw, the misread rotation packet above
+    did not bring it; the ghast and the boat where the server has them), a
+    fishing line in first person through a swing and in third person (eyes + (0.35, -0.45, 0.8)), a guardian attacking
+    the player (its server's `attack_target`), the dragon's beam from a crystal: 22 checks of 22, every end within 0.01
+    block, no page error, no outside request. In first person the line follows the rod as last drawn: a frame late (the hand is drawn
+    after the world). After the review's fixes, a second check (4 of 4, no page error, no outside request): a harnessed
+    happy ghast there before the join and one given its harness while seen both hover where the server has them (they
+    were drawn 6 blocks down), and at scale 2 the player's camera eye is 3.24 and a horse's lead ends at its hand 2.6 up.
 - **Animations and poses** (`src-patches/0052-animations-poses.patch`, 2026-12-11). The renderer's mobs were stiff
   (two or four legs swinging, heads never turning, a killed mob gone at once) and players only walked, crouched and
   swung. Now they move as the game's models' `setupAnim` and its renderers' `setupRotations` move them, read in the

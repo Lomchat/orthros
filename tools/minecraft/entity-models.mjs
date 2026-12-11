@@ -8,10 +8,12 @@
 // 0065-native-26-3.patch; the keyframe-animated mobs, keyframe-animations; the mounts, their equipment layers, the
 // elytra's wings, the bogged and the parched, the mob-equipment-layers patch): each model's texture size and part tree,
 // its cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
-// bakeJavaCube), which this script checks against the game's own baked polygons for every cube. And every keyframe
-// animation of the client (AnimationDefinition: each class of net.minecraft.client.animation.definitions, every field)
-// as the renderer's vanillaAnimations.json, a file of its own: the page loads it once the world shows (a chunk of its
-// own, minecraft-renderer's loadVanillaAnimations), not with the first download.
+// bakeJavaCube), which this script checks against the game's own baked polygons for every cube. Also the entity sizes
+// and eye heights the renderer attaches leads, fishing lines and beams by (entityDimensions below; the renderer's
+// tetherPoints.ts, leads-and-beams). And every keyframe animation of the client (AnimationDefinition: each class of
+// net.minecraft.client.animation.definitions, every field) as the renderer's vanillaAnimations.json, a file of its own:
+// the page loads it once the world shows (a chunk of its own, minecraft-renderer's loadVanillaAnimations), not with the
+// first download.
 // Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
 // jar is in Git): its outputs for the locked version, the same bytes at each run, are checked against lock.json
 // client.entityModels.output.sha256 and client.entityModels.animations.sha256 — the renderer's patch is written against
@@ -249,10 +251,23 @@ function java() {
   return fs.existsSync(jdk25) ? jdk25 : 'java'
 }
 
+/**
+ * DumpModelLayers.java's output for those arguments, run in a folder of its own, removed after: the game's code sets up its
+ * logging, which writes logs/ (latest.log, the older ones gzipped) in the current folder — the builder's, often the
+ * repository's.
+ */
+function runDumper(cp, args) {
+  const cwd = fs.mkdtempSync(path.join(cache, 'dumper-'))
+  try {
+    return execFileSync(java(), ['-cp', cp.files.join(':'), path.join(here, 'DumpModelLayers.java'), ...args],
+      { cwd, maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+}
+
 function dump(cp, layers) {
-  const text = execFileSync(java(), ['-cp', cp.files.join(':'), path.join(here, 'DumpModelLayers.java'), ...layers],
-    { maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
-  return JSON.parse(text)
+  return JSON.parse(runDumper(cp, layers))
 }
 
 /**
@@ -332,6 +347,43 @@ function checkAnimations(cp, written) {
   }
   if (problems.length) throw new Error(`the animations written do not play as the game's:\n${problems.slice(0, 20).join('\n')}`)
   console.error(`${Object.keys(theirs).length} keyframe animations played as the game plays them`)
+}
+
+/**
+ * The entity sizes the renderer attaches leads, fishing lines and beams by (minecraft-renderer's tetherPoints.ts: eye
+ * heights), read from the game's registries (DumpModelLayers.java --dimensions), each [width, height, eye height] (and
+ * true: a fixed size, the scale attribute not applied), numbers to a ten-thousandth: "types", the types whose eye height
+ * is not the game's default 0.85 of their height (EntityDimensions.defaultEyeHeight); "own", the sizes a type's class
+ * defines for itself (a baby's, a sitting camel's, a digging sniffer's, a small or marker armour stand's…); "sleeping",
+ * LivingEntity's sleeping size, which every living type has; "avatarPoses", a player's by pose (Avatar.POSES).
+ */
+function entityDimensions(cp) {
+  const text = runDumper(cp, ['--dimensions'])
+  // (the game's bootstrap logs on stdout: the table is the line after its mark)
+  const line = text.split('\n').find(l => l.startsWith('@@dimensions'))
+  if (!line) throw new Error('DumpModelLayers.java --dimensions wrote no table')
+  const all = JSON.parse(line.slice('@@dimensions'.length))
+  const size = d => [...d.slice(0, 3).map(r), ...(d[3] ? [true] : [])]
+  const f = Math.fround
+  const types = {}
+  for (const [name, d] of Object.entries(all.types)) if (f(f(0.85) * f(d[1])) !== f(d[2])) types[name] = size(d)
+  const own = {}
+  let sleeping
+  for (const [name, fields] of Object.entries(all.own)) {
+    const kept = {}
+    for (const [field, d] of Object.entries(fields)) {
+      if (field === 'SLEEPING_DIMENSIONS') sleeping = size(d)
+      // (a player's STANDING_DIMENSIONS is its type's)
+      else if (JSON.stringify(d) !== JSON.stringify(all.types[name])) kept[field] = size(d)
+    }
+    if (Object.keys(kept).length) own[name] = kept
+  }
+  const avatarPoses = Object.fromEntries(Object.entries(all.avatarPoses).map(([pose, d]) => [pose, size(d)]))
+  // (what the renderer reads: a type of its own eye height, a baby's size, a player's crouching)
+  if (JSON.stringify(avatarPoses.STANDING) !== '[0.6,1.8,1.62]' || !avatarPoses.CROUCHING || !sleeping || !own.cow?.BABY_DIMENSIONS || !types.guardian) {
+    throw new Error(`${version}: the entity sizes are not where entity-models.mjs reads them (DumpModelLayers.java --dimensions)`)
+  }
+  return { types, own, sleeping, avatarPoses }
 }
 
 // The game's baking of a cube (ModelPart.Cube and Polygon): its polygons, each four vertices [x, y, z, u, v] in the
@@ -443,7 +495,7 @@ async function main() {
     process.exit(1)
   }
   const about = `entity models and paintings of Minecraft ${version}'s client (client.jar SHA-1 ${cp.clientSha1}): tools/minecraft/entity-models.mjs`
-  const text = `${JSON.stringify({ about, version, models, paintings: paintings(cp.files[0]) })}\n`
+  const text = `${JSON.stringify({ about, version, models, paintings: paintings(cp.files[0]), entityDimensions: entityDimensions(cp) })}\n`
   if (out) fs.writeFileSync(out, text)
   else process.stdout.write(text)
   console.error(`${Object.keys(models).length} models, ${text.length} bytes, every cube baked as the game does`)
