@@ -90,7 +90,7 @@
       "output": {
         "file": "generated/vanillaModels.json",
         "rendererFile": "src/three/entity/vanillaModels.json",
-        "sha256": "6f23924759801c3354f79f2bd0a818a804fdb867ce2df8a8f8d3bad67e3ca6b6"
+        "sha256": "40eeedc589cfec474f534f1ccf3c56f91ae3657187ff338279c419d7948cb8b2"
       },
       "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patch, src-patches/0020-entity-models.patch, is written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
     },
@@ -121,7 +121,7 @@
     },
     "clientVersions": "1.8 to 26.1 (v2.4.0 added 26.1); a newer server is joined through ViaVersion + ViaBackwards on the server",
     "vanillaAssets": {
-      "about": "Mojang's files a build of ours draws text with and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets. install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too)",
+      "about": "Mojang's files a build of ours reads and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets; the texts of the win screen (WinScreen: the End Poem, its closing words, the credits). install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (vanilla-assets.mjs; the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too, but for the credits, which change with each release: their digest in 26.1's jar, then in 26.3's)",
       "version": "26.1",
       "jar": {
         "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
@@ -134,7 +134,10 @@
         "minecraft/font/illageralt.json": "0777e6c671145f5d78f001d479716f02feec1630eae6cdae657712ecd48e9616",
         "minecraft/font/include/space.json": "f87f46eca8c1731f0452ca539035ebdfbc52be3024fc74a910721832496d1ee1",
         "minecraft/textures/font/ascii_sga.png": "2234312cd30c9c19e0a6cfeed885b060e7f8589402ee4353304b3b7967d79e0d",
-        "minecraft/textures/font/asciillager.png": "4ed05e542361e862cae4c09f58061cbb4e5e536241efef2861376057a4fa1df5"
+        "minecraft/textures/font/asciillager.png": "4ed05e542361e862cae4c09f58061cbb4e5e536241efef2861376057a4fa1df5",
+        "minecraft/texts/end.txt": "672f9e20c6d0067b3b8ae8828c64b1007204f6ea2a653cd50b96da0a2a5d6e7d",
+        "minecraft/texts/postcredits.txt": "7263145a94588055a9f8d2c8b72d418bbf345f766cb51fa440195f6f821a11aa",
+        "minecraft/texts/credits.json": ["2b37c794ea9fbfc6e2d9ee45c5ac0e66aeedc44e28f30c90b08e431194ad99d0", "b8ca9e4c6c471b3b3dc3d7c5467572a37330346c2a1dc8ebdef985413ffd18f9"]
       }
     },
     "patches": "tools/minecraft/patches.json",
