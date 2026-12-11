@@ -7918,14 +7918,21 @@ no account of the game's publisher — single player (a signed-in player's priva
     after 26.1.2's data version: the game itself asks for a backup before them, `selectWorld.backupQuestion.file_fixing_required`),
     its chunks as they load (DataFixers) —; the loading screen says the game's "Création de la sauvegarde", then "Mise à
     niveau des fichiers du monde", then "Préparation de la zone d'apparition". Every chunk is not upgraded at once (the
-    game does not either: that is Optimize World, below) — a big world's start stays short. The copies are out of the
+    game does not either: that is Optimize World, below) — a big world's start stays short. One copy per state of the
+    world: a start that failed or was given up (its level.dat not saved since: the same `DataVersion` and `LastPlayed`
+    as its `upgrade` copy's, recorded in `backups`) makes none again; a copy half-written when the manager stopped
+    (`backups/*.part`) is deleted at its next start. The copies are out of the
     account's quota (its worlds alone are counted for `quota`), in its margin: an upgrade whose copy would take the
     account's worlds and copies past 1.5 × its quota is refused (409 `room`: "Votre compte n'a plus la place…"; the world
     stays as it was). A world of a newer release than the server's (the manifest's server taken back) is not started
     (409 `newer`, the game's "Rétrograder un monde vers une version antérieure n'est pas pris en charge"). Select World
     shows a world's version as the game does (its level.dat's `Version.Name`), an older one in italics, a newer one in
-    red (LevelSummary.createInfo); each world joins with its server's version (the manager's `clientVersion`), so a
-    manager still on the older server after the manifest's change is joined as that server's version. Checked
+    red (LevelSummary.createInfo); a world never played shows the server's version (it is made at its first start). Each
+    world joins with the version of the server its manager runs (`clientVersion` in each world's view and in the list,
+    which the Orthros server passes on — the manifest's only from a manager that does not give it —; an open-to-LAN
+    world's guests the same), so a manager with this code still on the older server after the manifest's change is
+    joined as that server's version — not a manager from before it (2026-12-11): its list has no `clientVersion`, the
+    manifest's is taken (see "A new server version" below for the order). Checked
     2026-12-11 on a scratch manager: a 26.1.2 world (7 diamonds and 13 copper ingots held, the advancement "Âge de
     pierre", a diamond block and a lodestone placed, the player an operator) played again on 26.3: copied (6.7 MB in
     0.3 s), its files upgraded, ready in 10.1 s, joined as 26.3: all of it kept, a 26.3 biome (`sulfur_caves`) found by
@@ -7940,12 +7947,21 @@ no account of the game's publisher — single player (a signed-in player's priva
     server's log: "Optimisation du monde "<name>"", the status ("Comptage des chunks...", "Mise à jour de tous les
     chunks...", "Finalisation..."), the total, the bar (one colour, the overworld's: the log gives one count for all
     dimensions, not each one's, nor the upgraded and skipped chunks apart — "Chunks mis à jour" and "Chunks ignorés" are
-    left out), its percentage and "done / total"; back to the world list once done, as the game's. Cancel leaves the
+    left out), its percentage and "done / total"; back to the world list once done, as the game's. Done only when the
+    upgrader logged its end ("World optimization finished after …"): when it fails ("Error upgrading world" — the
+    server then starts all the same, as the game's `Main.forceUpgrade` leaves its loop) the screen says the game's
+    "Échec ! :(" and stays until Cancel (back to the world list, as the game's); the same when the world's view has no optimization any more (its
+    manager restarted meanwhile) or the world is gone. Cancel leaves the
     screen but not the optimization: the dedicated server's upgrader cannot be stopped midway without a risk to the
     world (`--forceUpgrade` runs to its end), so it ends by itself — the world says `busy` (409) to Play until then.
     This browser's worlds have no Optimize World (Space Squid has no upgrader). Checked 2026-12-11 on a scratch manager:
     the world above, running, optimized with a copy and its cache erased — stopped, copied (7.4 MB), 1849 chunks counted
-    and upgraded, ready again and stopped in 14.5 s.
+    and upgraded, ready again and stopped in 14.5 s; again after the review's fixes: the stages `backup` (kept while the
+    running world stops), `optimize`, then done (1849 / 1849, 13.6 s), and a stand-in server whose upgrader fails (its
+    log as 26.3's `Main.forceUpgrade` and `WorldUpgrader` write it: "Error upgrading world", no end line, the server
+    started all the same) — `optimizeWorld.stage.failed` from that line on, state `failed` once stopped (it was `done`
+    before the fix). An older world's start given up during its upgrade (the manager stopped) then played again: no
+    second copy (`--report`: "its copy made already"), upgraded and ready in 11.2 s.
   - **As close to the game's single player as a dedicated server goes** (`serverProperties`): the world's settings from
     the game's own world creation (name, game mode — survival, hardcore, creative —, difficulty, commands, world type —
     default, superflat, large biomes, amplified, single biome (`minecraft:single_biome_surface`: plains) —, seed,
@@ -7988,12 +8004,17 @@ no account of the game's publisher — single player (a signed-in player's priva
     version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service /etc/systemd/system/`, `systemctl
     daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then the Orthros server restarted (it
     reads the new manifest field). **A new server version** (as 26.1.2 → 26.3, 2026-12-11): `tools/backup.sh snapshot -m
-    "<why>"` first (the worlds' state), `node tools/minecraft/install-server.mjs` (the new `server`), the manifest's
-    `worlds.server` and `worlds.clientVersion` changed (`minecraft-server-26.3`, `26.3`), the Orthros server restarted
-    with a client release that has this change (`src/orthrosWorlds.ts`: the world's own `clientVersion`), then — nobody
-    in a world: `GET 127.0.0.1:<control>/worlds?owner=…` is per account, the manager's log and `systemctl status` say
-    which JVMs run — the manager restarted (`systemctl restart orthros-minecraft@minecraft-survie`: its worlds stopped,
-    saved; it says at its start how many are of an older version). Each world is then copied and upgraded at its next
+    "<why>"` first (the worlds' state), `node tools/minecraft/install-server.mjs` (the new `server`); then — nobody in a
+    world: `GET 127.0.0.1:<control>/worlds?owner=…` is per account, the manager's log and `systemctl status` say which
+    JVMs run — the manager stopped (`systemctl stop orthros-minecraft@minecraft-survie`: its worlds stopped, saved; the
+    page says meanwhile that Orthros' worlds cannot be reached), the manifest's `worlds.server` and
+    `worlds.clientVersion` changed (`minecraft-server-26.3`, `26.3`), and the manager started again at once (`systemctl
+    start …`: it says at its start its server and how many worlds are of an older version); only then the Orthros
+    server restarted with the new client release. In that order a client always joins with the version of the server
+    that runs the world: the Orthros server reads the manifest again at each catalog refresh, and a manager from before
+    2026-12-11 gives no `clientVersion` of its own — the list's is then the manifest's, so a manifest changed while the
+    old manager still runs the older server would have every join refused (the client speaking the new protocol). Once
+    the manager gives it (this code), the order no longer matters. Each world is then copied and upgraded at its next
     start, not before.
   - **Not there**: importing a browser world (its zip upload); the world's icon (the integrated server's screenshot);
     the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le dossier
@@ -8021,9 +8042,15 @@ no account of the game's publisher — single player (a signed-in player's priva
     browser runs, French, SwiftShader): the list "Mode Survie, Commandes, Version : 26.1.2", the version in italics;
     Load World copied it, the loading screen said "Mise à niveau des fichiers du monde" then the spawn's progress, the
     client joined as 26.3 in 17.6-18.5 s, the world drawn, the 7 diamonds and 13 copper ingots in the hotbar, no page
-    error, no request outside the site. Not seen in a browser: the run stopped at the pause menu (one `showModal` the
-    game closed at once — `check-worlds.mjs` now asks again), so Optimize World's two screens were checked through the
-    manager's answers only (above).
+    error, no request outside the site. Those runs stopped at the pause menu (one `showModal` the game closed at once —
+    `check-worlds.mjs` now asks again). After the review's fixes, the same scratch setup: `check-worlds.mjs --restart`
+    passed (created and joined as 26.3 in 16.8 s, played again after its server stopped in 13.4 s, the block dug and the
+    one placed kept; Optimize World's question — "Optimisation du monde", its warning, "Effacer les données mises en
+    cache", the three buttons — then, "Je sais ce que je fais !", its progress straight to "Comptage des chunks..." with
+    no copy's screen, done in 12.7 s, the list back with "Version : 26.3"; no request outside the site); then the
+    account's 26.1.2 world on a manager whose server's upgrader fails (the stand-in above): "Sauvegarder et optimiser"
+    showed "Création de la sauvegarde", then "Total de chunks : 1849", the bar and "369 / 1849", then "Échec ! :("
+    kept, at 43 % and "801 / 1849", its Cancel back to the world list (the version still "26.1.2" in italics).
 - **The world screens** as the game's (`src-patches/0073-sp-world-screens.patch`, 2026-12-11; read in the 26.1 client's
   CreateWorldScreen, WorldCreationUiState, SelectWorldScreen, WorldSelectionList, LevelSummary, EditWorldScreen and
   ConfirmScreen), for this browser's worlds and the private worlds alike.

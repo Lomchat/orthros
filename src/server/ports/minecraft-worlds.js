@@ -127,14 +127,16 @@ export function readNbt(buf) {
 }
 
 /**
- * The game's version of a world from its level.dat (gzipped NBT, as the game writes it): { dataVersion, name } — its
- * Data.DataVersion, the version a world's data is in (DataFixers upgrade anything older when they read it), and
- * Data.Version.Name, the release it was last played on (the game's world list shows it) —, or null when it has none.
+ * The game's version of a world from its level.dat (gzipped NBT, as the game writes it): { dataVersion, name,
+ * lastPlayed } — its Data.DataVersion, the version a world's data is in (DataFixers upgrade anything older when they
+ * read it), Data.Version.Name, the release it was last played on (the game's world list shows it), and Data.LastPlayed
+ * (ms, written at each save: null without it) —, or null when it has none.
  */
 export function levelDatVersion(gz) {
   const data = readNbt(zlib.gunzipSync(gz)).Data;
   if (!isObject(data) || !Number.isInteger(data.DataVersion)) return null;
-  return { dataVersion: data.DataVersion, name: typeof data.Version?.Name === 'string' ? data.Version.Name : null };
+  return { dataVersion: data.DataVersion, name: typeof data.Version?.Name === 'string' ? data.Version.Name : null,
+    lastPlayed: typeof data.LastPlayed === 'bigint' ? Number(data.LastPlayed) : null };
 }
 
 /**
@@ -158,8 +160,10 @@ export const UPGRADE_STATUS = {
  * Where a world's server is in its start, from its log (logs/latest.log of this start): { stage, progress, optimize }
  * — stage 'upgrade' while the game's file fixer upgrades an older world's files (its "Upgrading progress: N%"),
  * 'optimize' while --forceUpgrade upgrades every chunk (`optimize`: { status — the game's key —, done, total, percent,
- * finished }: its "N% completed (done / total chunks)..."), 'spawn' while it prepares the spawn area ("Preparing spawn
- * area: N%"), null before any of them; `progress` the stage's percentage.
+ * finished, failed }: its "N% completed (done / total chunks)..."; `finished` once the upgrader has logged its end, which
+ * it does only when it went through — its failure is "Error upgrading world", after which the server starts all the
+ * same —), 'spawn' while it prepares the spawn area ("Preparing spawn area: N%"), null before any of them; `progress`
+ * the stage's percentage.
  */
 export function serverLogProgress(log) {
   let stage = null, progress = 0, optimize;
@@ -169,7 +173,13 @@ export function serverLogProgress(log) {
     let m;
     if (/^Starting upgrade for world /.test(text)) { stage = 'upgrade'; progress = 0; }
     else if (stage === 'upgrade' && (m = /^Upgrading progress: (\d+)%$/.exec(text))) progress = Number(m[1]);
-    else if (text === 'Forcing world upgrade!') { stage = 'optimize'; progress = 0; optimize = { status: 'optimizeWorld.stage.counting', done: 0, total: 0, percent: 0, finished: false }; }
+    else if (text === 'Forcing world upgrade!') { stage = 'optimize'; progress = 0; optimize = { status: 'optimizeWorld.stage.counting', done: 0, total: 0, percent: 0, finished: false, failed: false }; }
+    else if ((m = /^Preparing spawn area: (\d+)%$/.exec(text))) { stage = 'spawn'; progress = Number(m[1]); }
+    // (a failed upgrader's later lines change nothing)
+    else if (optimize?.failed) continue;
+    // (WorldUpgrader's thread died — its uncaught exception's handler: status FAILED, finished —; --forceUpgrade's loop
+    // leaves without logging that status)
+    else if (optimize && (text === 'Error upgrading world' || text === 'Failed! :(')) Object.assign(optimize, { failed: true, status: 'optimizeWorld.stage.failed' });
     else if (stage === 'optimize' && Object.hasOwn(UPGRADE_STATUS, text)) optimize.status = UPGRADE_STATUS[text];
     else if (stage === 'optimize' && (m = /^(\d+)% completed \((\d+) \/ (\d+) chunks\)\.\.\.$/.exec(text))) {
       Object.assign(optimize, { percent: Number(m[1]), done: Number(m[2]), total: Number(m[3]) });
@@ -179,7 +189,6 @@ export function serverLogProgress(log) {
       Object.assign(optimize, { finished: true, status: 'optimizeWorld.stage.finished', done: optimize.total, percent: 100 });
       progress = 100;
     }
-    else if ((m = /^Preparing spawn area: (\d+)%$/.exec(text))) { stage = 'spawn'; progress = Number(m[1]); }
   }
   return { stage, progress, ...(optimize ? { optimize } : {}) };
 }
@@ -329,7 +338,9 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       req.on('end', () => { let v = null; try { v = body ? JSON.parse(body) : {}; } catch { send(400, { error: 'json' }); return; } then(v); });
     };
     if (req.method === 'GET') {
-      if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: w.clientVersion } : out), () => send(503, { error: 'offline' }));
+      // (the version its worlds join with: the one of the server its manager runs — the manifest's only from a manager
+      // that does not say, while the manifest may already name the next one)
+      if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: out?.clientVersion ?? w.clientVersion } : out), () => send(503, { error: 'offline' }));
       else if (action === 'export') stream(w.control, `/worlds/${id}/export?${q}`, res).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); else res.destroy(); });
       else if (!action) ask('GET', `/worlds/${id}?${q}`);
       else send(405, { error: 'method' });

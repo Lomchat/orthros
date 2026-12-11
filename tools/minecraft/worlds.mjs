@@ -13,7 +13,7 @@
 // quota, within its margin up to QUOTA_STOP times it — refused, 409 room, when the margin cannot hold it); a world of
 // a newer release is not started (409 newer).
 // The Orthros server lists, creates and plays them over HTTP on 127.0.0.1:<minecraft.worlds.control>, for an account:
-//   GET  /worlds?owner=           { worlds: [world], usage: { bytes, quota }, maxWorlds, running, maxRunning }
+//   GET  /worlds?owner=           { worlds: [world], usage: { bytes, quota }, maxWorlds, running, maxRunning, clientVersion }
 //   POST /worlds { owner, world } 201 { world } (worldRequest's settings)
 //   GET  /worlds/<id>?owner=      { world } — state: stopped, starting, running, stopping, failed (+ error), optimizing;
 //                                 while it starts its `stage` (backup: its copy; upgrade: an older world's files
@@ -124,6 +124,8 @@ for (const o of fs.existsSync(root) ? fs.readdirSync(root) : []) {
     const dir = path.join(root, o, wid);
     if (!WORLD_ID.test(wid)) { if (/\.deleted-\d+$/.test(wid) && !args.includes('--report')) fs.rmSync(dir, { recursive: true, force: true }); continue; }
     try { const meta = readMeta(dir), w = { id: wid, owner: meta.owner, dir, meta, state: 'stopped', child: null, size: null }; w.level = readLevel(w); worlds.set(wid, w); } catch (e) { console.error(`${dir}: ${e.message}`); }
+    // (a copy left half-written by a manager stopped while it zipped: not a copy, and not counted in the margin)
+    if (!args.includes('--report')) for (const f of (() => { try { return fs.readdirSync(path.join(dir, 'backups')); } catch { return []; } })()) if (f.endsWith('.part')) fs.rmSync(path.join(dir, 'backups', f), { force: true });
   }
 }
 const older = [...worlds.values()].filter((w) => w.level && w.level.dataVersion < release.dataVersion).length;
@@ -140,9 +142,9 @@ const running = () => [...worlds.values()].filter((w) => w.child);
 const availableMB = () => Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? 0) / 1024;
 
 const view = (w) => ({
-  // (its version: the release its data was last saved by, as the game's world list shows it — the one it was made on
-  // until its level.dat is read)
-  id: w.id, name: w.meta.name, created: w.meta.created, lastPlayed: w.meta.lastPlayed ?? null, version: w.level?.name ?? w.meta.version, size: worldSize(w),
+  // (its version: the release its data was last saved by, as the game's world list shows it — a world never played is
+  // made by this server at its first start: this server's)
+  id: w.id, name: w.meta.name, created: w.meta.created, lastPlayed: w.meta.lastPlayed ?? null, version: w.level ? w.level.name ?? w.meta.version : release.version, size: worldSize(w),
   gameMode: w.meta.settings.gameMode, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, cheats: w.meta.settings.cheats, type: w.meta.settings.type,
   // (what the game's Re-Create takes: the seed its server made — the one asked for until it started —, structures, bonus chest)
   seed: w.meta.seed ?? (w.meta.settings.seed || null), structures: w.meta.settings.structures !== false, bonusChest: !!w.meta.settings.bonusChest,
@@ -182,13 +184,15 @@ async function makeBackup(w, reason) {
   if (code !== 0) { fs.rmSync(part, { force: true }); throw Object.assign(new Error(`backup: zip ${code}`), { error: 'backup' }); }
   fs.renameSync(part, file);
   const bytes = fs.statSync(file).size;
-  (w.meta.backups ??= []).push({ file: `${BACKUPS}/${name}`, at: Date.now(), reason, version: level?.name ?? null, dataVersion: level?.dataVersion ?? null, bytes });
+  (w.meta.backups ??= []).push({ file: `${BACKUPS}/${name}`, at: Date.now(), reason, version: level?.name ?? null, dataVersion: level?.dataVersion ?? null, lastPlayed: level?.lastPlayed ?? null, bytes });
   writeMeta(w);
   console.log(`world ${w.id} "${w.meta.name}": copied (${reason}, ${level?.name ?? '?'}) into ${BACKUPS}/${name}, ${(bytes / 1048576).toFixed(1)} MB in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 }
 if (args.includes('--report')) {
   for (const w of worlds.values()) {
-    const status = !w.level ? 'never played' : w.level.dataVersion < release.dataVersion ? `older: copied, then upgraded at its next start${backupRoom(w) ? '' : ' — NO ROOM for its copy: refused (409 room)'}` : w.level.dataVersion > release.dataVersion ? 'NEWER: not started (409 newer)' : 'current';
+    const c = versionCheck(w);
+    const status = !w.level ? 'never played' : c.error === 'newer' ? 'NEWER: not started (409 newer)' : c.error === 'room' ? 'older — NO ROOM for its copy: refused (409 room)'
+      : c.upgrade ? `older: ${c.upgradeCopy ? 'copied, then' : 'its copy made already,'} upgraded at its next start` : 'current';
     console.log(`${w.id} ${w.owner} "${w.meta.name}": ${w.level?.name ?? w.meta.version} (data ${w.level?.dataVersion ?? '-'}), ${(worldSize(w) / 1048576).toFixed(1)} MB — ${status}`);
   }
   process.exit(0);
@@ -243,16 +247,21 @@ function launch(w, player, { upgrade = false, optimize = null } = {}) {
   function finish(why) {
     if (w.child !== child) return;
     const failed = w.state === 'starting';
-    w.rcon?.close(); Object.assign(w, { child: null, rcon: null, port: null, players: 0, paused: false, size: null, progress: undefined, lan: null, stage: null });
+    // (another turn of the world under way — a play or an optimization that stopped this server first —: its stage and
+    // progress are that turn's)
+    const next = w.pending || (w.optimizing && !optimize);
+    w.rcon?.close(); Object.assign(w, { child: null, rcon: null, port: null, players: 0, paused: false, size: null, lan: null, ...(next ? {} : { progress: undefined, stage: null }) });
     w.state = failed && !w.stopping ? 'failed' : 'stopped'; w.stopping = false;
     // (the release its data is in now: this server's once it has loaded it)
     w.level = readLevel(w);
     if (w.state === 'failed') { w.error = 'start'; console.error(`world ${w.id}: stopped while starting (${why}) ${stderr.trim().split('\n').slice(-3).join(' | ')}`); } else console.log(`world ${w.id} "${w.meta.name}" stopped (${why})`);
-    // (an optimization ends with its own server — not the one stopped for it —: done once it had started, every chunk
-    // upgraded before that, else failed)
+    // (an optimization ends with its own server — not the one stopped for it —: done once it had started after its
+    // upgrader logged its end — every chunk gone through —, else failed: an upgrader that failed lets the server start
+    // all the same, the game's "Failed! :(")
     if (optimize && w.optimizing) {
       w.optimizing = false;
-      Object.assign(w.optimize, w.optimize.ready ? { state: 'done', status: 'optimizeWorld.stage.finished', percent: 100 } : { state: 'failed', status: 'optimizeWorld.stage.failed' });
+      const last = progressOf(w)?.optimize; if (last) Object.assign(w.optimize, last);
+      Object.assign(w.optimize, w.optimize.ready && w.optimize.finished && !w.optimize.failed ? { state: 'done', status: 'optimizeWorld.stage.finished', percent: 100 } : { state: 'failed', status: 'optimizeWorld.stage.failed' });
       console.log(`world ${w.id} "${w.meta.name}": optimization ${w.optimize.state} (${w.optimize.done} / ${w.optimize.total} chunks)`);
     }
     writeMeta(w);
@@ -353,7 +362,7 @@ async function probe(w) {
     w.level = readLevel(w);
     console.log(`world ${w.id} "${w.meta.name}" running on ${w.port} (${((Date.now() - w.since) / 1000).toFixed(1)} s)`);
     // (an optimization: every chunk upgraded before its world loaded — stopped now, saved)
-    if (w.optimizing) { w.optimize.ready = true; halt(w, 'optimized'); return; }
+    if (w.optimizing) { w.optimize.ready = true; halt(w, w.optimize.failed ? 'its upgrader failed' : 'optimized'); return; }
     if (!w.meta.started) { w.meta.started = Date.now(); writeMeta(w); }
     // (its seed as its server made it — a blank or a word seed is its number only there —, kept for the game's
     // Re-Create: its console's `seed`, "Seed: [<n>]", once)
@@ -389,17 +398,22 @@ async function probe(w) {
 const room = (minus) => admission({ running: running().length - minus, maxRunning: MAX_RUNNING, availableMB: availableMB(), heapMB: W.heapMB, floorMB: FLOOR_MB });
 
 /**
- * How a stopped world's data compares with this server's release, for a start: { level, upgrade } — `upgrade` when it
- * is of an older release (copied first, then upgraded by this server) —, or { error }: 'newer' (a world of a newer
- * release: the game refuses a downgrade's risk here, nothing started), 'room' (no room for its copy).
+ * How a stopped world's data compares with this server's release, for a start: { level, upgrade, upgradeCopy } —
+ * `upgrade` when it is of an older release (upgraded by this server), `upgradeCopy` when it has no copy of that data
+ * yet (made first) —, or { error }: 'newer' (a world of a newer release: the game refuses a downgrade's risk here,
+ * nothing started), 'room' (no room for its copy).
  */
 function versionCheck(w, { copy = false } = {}) {
   const level = w.child ? null : readLevel(w);
   if (level && level.dataVersion > release.dataVersion) return { error: 'newer', level };
   const upgrade = !!level && level.dataVersion < release.dataVersion;
+  // (one copy of an older world's data before its upgrade: a start that failed or was given up — its level.dat not
+  // saved since, the same release and last play — makes none again, the margin not filled by copies of one state)
+  const upgradeCopy = upgrade && !(w.meta.backups ?? []).some((b) => b.reason === 'upgrade' && b.dataVersion === level.dataVersion
+    && (b.lastPlayed ?? null) === (level.lastPlayed ?? null) && fs.existsSync(path.join(w.dir, b.file)));
   // (a copy of a world that has a folder — a running one has —: its room in the account's margin)
-  if ((upgrade || (copy && (level || w.child))) && !backupRoom(w)) return { error: 'room', level };
-  return { level, upgrade };
+  if ((upgradeCopy || (copy && (level || w.child))) && !backupRoom(w)) return { error: 'room', level };
+  return { level, upgrade, upgradeCopy };
 }
 
 /**
@@ -431,14 +445,14 @@ async function play(w, player) {
   if (w.pending || (w.child && !w.stopping && w.meta.player === player)) return [w.state === 'running' && !w.pending ? 200 : 202, { world: view(w) }];
   // (an account over its disk quota plays none of its worlds until it frees room: a played world grows)
   if (usage(w.owner) >= QUOTA) return [409, { error: 'quota' }];
-  const { error, upgrade } = versionCheck(w);
+  const { error, upgrade, upgradeCopy } = versionCheck(w);
   if (error) { console.log(`world ${w.id}: not started (${error})`); return [409, { error }]; }
   // (one of an account's worlds at a time: the game runs one; another of its own stopped first, saved)
   const others = running().filter((o) => o.owner === w.owner && o !== w);
   const why = room(others.length + (w.child ? 1 : 0));
   if (why) { console.log(`world ${w.id}: not started (${why})`); return [503, { error: why }]; }
   w.pending = true; w.error = null; w.progress = 0; w.optimize = undefined;
-  startTurn(w, { others, copy: upgrade, reason: 'upgrade', why: 'its player changed names', start: () => launch(w, player, { upgrade }), failed: () => {} });
+  startTurn(w, { others, copy: upgradeCopy, reason: 'upgrade', why: 'its player changed names', start: () => launch(w, player, { upgrade }), failed: () => {} });
   return [202, { world: view(w) }];
 }
 
@@ -450,18 +464,18 @@ async function play(w, player) {
  */
 function optimizeWorld(w, { backup, eraseCache }) {
   if (w.pending || w.optimizing || w.exporting) return [409, { error: 'busy' }];
-  const { error, level, upgrade } = versionCheck(w, { copy: backup });
+  const { error, level, upgrade, upgradeCopy } = versionCheck(w, { copy: backup });
   if (error) return [409, { error }];
   if (!w.child && !level) { w.optimize = { state: 'done', status: 'optimizeWorld.stage.finished', done: 0, total: 0, percent: 100 }; return [200, { world: view(w) }]; }
   const others = running().filter((o) => o.owner === w.owner && o !== w);
   const why = room(others.length + (w.child ? 1 : 0));
   if (why) return [503, { error: why }];
-  const copy = backup || upgrade;
+  const copy = backup || upgradeCopy;
   w.pending = true; w.optimizing = true; w.error = null; w.progress = 0; w.stage = copy ? 'backup' : 'optimize';
   w.optimize = { state: 'running', status: 'optimizeWorld.stage.counting', done: 0, total: 0, percent: 0 };
   console.log(`world ${w.id} "${w.meta.name}": optimization asked (${copy ? 'copied first' : 'no copy'}${eraseCache ? ', cached data erased' : ''})`);
   startTurn(w, {
-    others, copy, reason: upgrade ? 'upgrade' : 'optimize', why: 'its owner optimizes it',
+    others, copy, reason: upgradeCopy ? 'upgrade' : 'optimize', why: 'its owner optimizes it',
     start: () => launch(w, w.meta.player, { upgrade, optimize: { eraseCache: eraseCache === true } }),
     failed: () => { if (w.optimizing) { w.optimizing = false; Object.assign(w.optimize, { state: 'failed', status: 'optimizeWorld.stage.failed' }); } },
   });
@@ -511,7 +525,7 @@ const control = controlServer(W.control, async (req, url, res) => {
   if (url.pathname === '/worlds' && req.method === 'GET') {
     if (!owner) return [400, { error: 'owner' }];
     const mine = [...worlds.values()].filter((w) => w.owner === owner).map(view).sort((a, b) => (b.lastPlayed ?? b.created) - (a.lastPlayed ?? a.created));
-    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: QUOTA }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: MAX_RUNNING }];
+    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: QUOTA }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: MAX_RUNNING, clientVersion: W.clientVersion }];
   }
   if (url.pathname === '/worlds' && req.method === 'POST') {
     const body = await readJson(req, 4096), checked = worldRequest(body?.world);
