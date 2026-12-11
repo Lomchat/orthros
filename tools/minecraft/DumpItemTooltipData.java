@@ -1,6 +1,12 @@
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
+import net.minecraft.commands.Commands;
+import net.minecraft.server.WorldLoader;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.util.Util;
+import net.minecraft.world.level.WorldDataConfiguration;
 
 /**
  * What the game's item tooltips are made from that is built into its code rather than sent to the client, as JSON on
@@ -9,8 +15,10 @@ import java.util.*;
  * the mob effects (registry order) with their category and the attribute modifiers each applies (an amplifier's amount
  * at amplifiers 0 and 1), the attributes (registry order: an attribute_modifiers entry names its attribute by that
  * index) with their sentiment, the dye colours' firework colours, the equipment slot groups' order, the player's base
- * attack damage and speed. tools/minecraft/item-tooltip-data.mjs runs it and writes the client's table from it.
- * Run: java -cp <server jar>:<its libraries> DumpItemTooltipData.java (Java 25+).
+ * attack damage and speed; each item's default value of the data components named as arguments (a spear's attack_range,
+ * kinetic_weapon, piercing_weapon…), field by field. tools/minecraft/item-tooltip-data.mjs runs it and writes the client's
+ * table from it.
+ * Run: java -cp <server jar>:<its libraries> DumpItemTooltipData.java [<component>…] (Java 25+).
  */
 public class DumpItemTooltipData {
   static Object call(Object o, String name, Object... args) throws Exception {
@@ -64,6 +72,42 @@ public class DumpItemTooltipData {
   static String keyOf(Object registry, Object value) throws Exception {
     Object id = call(registry, "getKey", value);
     return String.valueOf(call(id, "getPath"));
+  }
+
+  /**
+   * A component's value as JSON, field by field in its record's order (its network form's order): a record → an array of
+   * its fields, an Optional → its value or null, a holder → its value, an enum → its serialized name, an identifier → its
+   * string, a number or a boolean as such.
+   */
+  static String value(Object v) throws Exception {
+    if (v == null) return "null";
+    if (v instanceof Optional<?> o) return o.isPresent() ? value(o.get()) : "null";
+    if (v instanceof Boolean || v instanceof Integer || v instanceof Long) return v.toString();
+    if (v instanceof Float f) return num(f);
+    if (v instanceof Double d) return num(d);
+    if (v instanceof String s) return q(s);
+    if (v instanceof Enum<?> e) {
+      try {
+        return q(call(e, "getSerializedName"));
+      } catch (NoSuchMethodException none) {
+        return q(e.name().toLowerCase(Locale.ROOT));
+      }
+    }
+    if (Class.forName("net.minecraft.core.Holder").isInstance(v)) return value(call(v, "value"));
+    if (v instanceof Record r) {
+      StringBuilder sb = new StringBuilder("[");
+      boolean first = true;
+      for (java.lang.reflect.RecordComponent c : r.getClass().getRecordComponents()) {
+        if (!first) sb.append(',');
+        first = false;
+        Method accessor = c.getAccessor();
+        accessor.setAccessible(true);
+        sb.append(value(accessor.invoke(r)));
+      }
+      return sb.append(']').toString();
+    }
+    if (v.getClass().getName().endsWith(".Identifier") || v.getClass().getName().endsWith(".ResourceLocation")) return q(v);
+    throw new IllegalArgumentException("no JSON form for " + v.getClass());
   }
 
   public static void main(String[] args) throws Exception {
@@ -164,7 +208,45 @@ public class DumpItemTooltipData {
       .append(num((Double) call(supplier, "getBaseValue", staticField(attrs, "ATTACK_SPEED"))))
       .append("},\"baseModifierIds\":[")
       .append(q(staticField("net.minecraft.world.item.Item", "BASE_ATTACK_DAMAGE_ID"))).append(',')
-      .append(q(staticField("net.minecraft.world.item.Item", "BASE_ATTACK_SPEED_ID"))).append("]}");
+      .append(q(staticField("net.minecraft.world.item.Item", "BASE_ATTACK_SPEED_ID"))).append("]");
+
+    // ---- each item's default value of the components named in args (those of them this version has), field by field:
+    // {component: {item: value}}; the client acts on them (a spear's reach, stab, charge, swing, use) and a server never
+    // sends a stack's defaults
+    Object componentTypes = staticField(reg, "DATA_COMPONENT_TYPE"), items = staticField(reg, "ITEM");
+    if (args.length > 0) {
+      // (the items' components are bound to the registries once the vanilla data pack is loaded, as a dedicated server
+      // loads a world's: DumpCreativeTabs.java)
+      WorldLoader.PackConfig packConfig = new WorldLoader.PackConfig(ServerPacksSource.createVanillaTrustedRepository(), WorldDataConfiguration.DEFAULT, false, true);
+      WorldLoader.InitConfig init = new WorldLoader.InitConfig(packConfig, Commands.CommandSelection.DEDICATED, LevelBasedPermissionSet.GAMEMASTER);
+      Util.blockUntilDone(executor -> WorldLoader.load(init,
+        context -> new WorldLoader.DataLoadOutput<Void>(null, context.datapackDimensions()),
+        (resources, serverResources, layers, cookie) -> {
+          serverResources.updateComponentsAndStaticRegistryTags();
+          resources.close();
+          return null;
+        }, Util.backgroundExecutor(), executor)).get();
+    }
+    sb.append(",\"componentDefaults\":{");
+    first = true;
+    for (String name : args) {
+      Object type = null;
+      for (Object t : (Iterable<?>) componentTypes) if (keyOf(componentTypes, t).equals(name)) type = t;
+      if (type == null) continue;
+      if (!first) sb.append(',');
+      first = false;
+      sb.append(q(name)).append(":{");
+      boolean f2 = true;
+      for (Object item : (Iterable<?>) items) {
+        Object v = call(call(item, "components"), "get", type);
+        if (v == null) continue;
+        if (!f2) sb.append(',');
+        f2 = false;
+        sb.append(q(keyOf(items, item))).append(':').append(value(v));
+      }
+      sb.append('}');
+    }
+    sb.append("}}");
     out.println(sb);
   }
 }
