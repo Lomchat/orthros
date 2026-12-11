@@ -67,6 +67,7 @@ against the digests of `tools/minecraft/lock.json`, and keep it on the machine t
 | The bitmap fonts of text components (`font/alt.json`, `font/illageralt.json`, `font/include/space.json`, `textures/font/ascii_sga.png`, `textures/font/asciillager.png`); the win screen's texts (`texts/end.txt`, the End Poem by Julian Gough, which he dedicated to the public domain (CC0) in 2022; `texts/postcredits.txt`; `texts/credits.json`, the game's credits) | the 26.1 client jar, or 26.3's (`vanillaAssets`), `tools/minecraft/install-engine.mjs` with `vanilla-assets.mjs` | a client release's `app/vanilla-assets/` | served to its players |
 | Entity models: model layers (the elder guardian's among them, for its curse; the mobs' variant and baby models and the babies' armour; 26.3's sulfur cube and cushion), keyframe animations, paintings' sizes | read from the 26.3 client jar and its libraries at each client build (`entityModels`), `tools/minecraft/entity-models.mjs` with `DumpModelLayers.java` | the build tree's `generated/vanillaModels.json`, bundled into a client release | served to its players |
 | The dedicated server `server.jar` 26.1.2 and the libraries it bundles (closed source) | piston-data (`server`), `tools/minecraft/install-server.mjs` | `data/engines/minecraft-server-26.1.2/` | run on the Orthros machine for the private worlds (`tools/minecraft/worlds.mjs`), each world's `eula.txt` accepting the EULA; never served |
+| The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`client.creativeTabs.versions`), `tools/minecraft/creative-tabs.mjs` | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/creative-tabs/`) | its own classes run on the Orthros machine to read the creative inventory's tabs (below); never served |
 
 The client's own build also reads a client jar for its worldgen data (its upstream's build step, kept in the build's
 cache). The textures, default player skins, map decoration sprites and the Mojangles font that the client bundles come
@@ -94,6 +95,11 @@ about the game that let the client behave as it does, no file of the game:
   (`0037-particles.patch`; the particle textures are mc-assets' atlas, as the client's dependency ships it);
 - the statistics' tables (the custom statistics and their formatters, the blocks and items whose counterpart has another
   name), read from the 26.1.2 server by `tools/minecraft/StatsRegistry.java` (`0049-advancements-stats.patch`);
+- the creative inventory's tabs (each tab's place, name key and icon, its items in order with the data components the
+  game gives them, the registries' orders those components name), built by the 26.3 and 26.1.2 servers' own
+  `CreativeModeTabs` over their vanilla data packs, read by `tools/minecraft/creative-tabs.mjs` with
+  `DumpCreativeTabs.java`, checked by `lock.json` `client.creativeTabs` (the creative-inventory patch:
+  `src/react/inventory/creativeTabs/`);
 - the dyes' sign text and pattern colours and the default font's character advances, read from the 26.3 client jar's
   glyph sheets for the signs' line widths (`0050-signs-banners.patch`);
 - the entities' shadow radii (the 26.3 client's renderer registrations: `0051-entity-render-details.patch`), the models'

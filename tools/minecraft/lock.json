@@ -130,6 +130,23 @@
       "from": "the server jar of `server` (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
       "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
     },
+    "creativeTabs": {
+      "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
+      "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (the creative-inventory src-patch), one chunk each, loaded when the creative inventory first opens",
+      "about": "the creative inventory's tabs — their place, background, name key and icon, their items in order with the data components the game gives them (each potion, splash and lingering potion and tipped arrow, enchanted books of every level, goat horns, paintings, fireworks, light levels, ominous bottles, suspicious stews, the ominous banner, the test blocks) and the items each gives the search tab —, and the registries those components name entries of (potions, mob effects; enchantments, paintings, goat horns and banner patterns as the vanilla data pack orders them, the server's own registry_data taking precedence); one table per version the client speaks natively, the nearest one (filtered to the items the version has) for the others; no player's browser fetches anything from Mojang",
+      "versions": {
+        "26.3": {
+          "server": { "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar", "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c", "size": 62294556, "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json (downloads.server)" },
+          "javaMajor": 25,
+          "sha256": "5fe48e6b4bd9856d53d8a36f1d1f36448fa39de95869279f6a597011d7a99b80"
+        },
+        "26.1": {
+          "server": "installed",
+          "note": "the server of `server` (26.1.2, its installed release: install-server.mjs)",
+          "sha256": "99eb146aec8dee04d8954d30e195a9d9865107756b5d7b60e3f60ba8e7314671"
+        }
+      }
+    },
     "minecraftData": {
       "about": "the client's minecraft-data with the versions after its newest (26.1) up to the shared servers' (26.3): 26.2 and 26.3 from minecraft-data's open pull requests (#1300 the 26.3 data, #1301 and #1345 its protocol fixes and generated data, #1348 the attribute ids in registry order — its commit below holds them all, and 26.2), each file checked by its SHA-256, with #1353's player_info fix (for 26.2 too: #1350), 26.3's spectator_action entity as 26.2's (an optvarint: OPTIONAL_VAR_INT) and #1354's feature, each checked against the game's classes (minecraft-data.mjs FIXES); made by tools/minecraft/minecraft-data.mjs build on the build's machine, kept in the builds' cache, checked by output.sha256, installed by the client's lockfile as a file: dependency (lib.sh mc_minecraft_data puts it in the tree's vendor/; its sha512 is the lockfile's integrity) — never fetched by players' browsers",
       "checked": "2026-12-11, minecraft-data.mjs check against the vanilla servers' reports (26.2 server.jar SHA-1 823e2250d24b3ddac457a60c92a6a941943fcd6a, 26.3 33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c; the packet names through 26.1.2's, 97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51): every block and block state, item, entity, sound event, particle and attribute id, every packet id of every state and direction, every item component type",
