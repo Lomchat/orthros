@@ -6050,11 +6050,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   named colours as their sRGB values with vanilla's quarter-colour shadow, bold as a second copy one pixel right,
   obfuscated text cycling random glyphs of the same width, hover tooltips in vanilla's box at the pointer (show_text;
   show_item's name in its rarity's colour, enchantments, lore — its own tooltip beside the inventory's; show_entity
-  only with the advanced tooltips, F3 + H: "Chat and books details"; gone when the chat closes), `run_command` sent as
-  the player's version does it (1.21.6+: a signed command — msg, me, say… — offered for the chat instead, a command the
-  game cannot read or that needs elevated permissions asked first, read with the server's command tree as
-  `ClientPacketListener.verifyCommand` reads it; 1.19.1–1.21.5: only a value with its `/`, a command with a message
-  argument refused; before: the value as if typed in the chat), `open_url` (http/https only) after vanilla's link confirmation, shift-click inserting
+  only with the advanced tooltips, F3 + H; gone when the chat closes), `run_command` sent as the player's version does
+  it (1.21.6+: read with the server's command tree as `ClientPacketListener.verifyCommand` reads it, "Chat and books
+  details"; 1.19.1–1.21.5: only a value with its `/`, one that signs a message refused (`SignableCommand`); before: the
+  value as if typed in the chat), `open_url` (http/https only) after vanilla's link confirmation, shift-click inserting
   an `insertion`; those screens' texts in the player's language, vanilla's en_us for a key its version lacks. The reader
   stops at 32 Ki characters or 65 536 components (an argument repeated at every level would double the work at each).
   The bitmap fonts a component can name (`minecraft:alt`, the enchanting table's galactic alphabet;
@@ -6147,8 +6146,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     next time — Open Chat on any draft, Open Command only on a command's (else on `/`) —, grey and italic until edited,
     Backspace clearing it whole; a line sent, a blank line, or Esc with the option off drops it; a chat closed any other
     way (another screen, death, the bed's wake-up, a disconnection) keeps its line whatever the option, as the game's
-    `ExitReason.INTERRUPTED`; a screen opened over the chat (a click's confirmation) gives it back as it was. Restoring a
-    draft only fills the input: nothing is sent. Enter on an empty line closes the chat, as the game's.
+    `ExitReason.INTERRUPTED`; a screen opened over the chat (a click's confirmation) gives it back as it was. Restoring
+    a draft only fills the input: nothing is sent. Enter on an empty line closes the chat, as the game's.
   - **A line the Chat setting refuses** (Commands Only: chat lines and commands with a message argument — `/msg`, `/me`,
     `/say`…; Hidden: commands too) gets the game's red line under the input, after the usage
     (`chat_screen.messages_not_allowed`, `chat_screen.commands_not_allowed`), and Enter does nothing
@@ -6164,12 +6163,15 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **A clicked `run_command`** (1.21.6+) is read as `ClientPacketListener.verifyCommand` reads it, with the server's
     command tree, twice — as the game's client may (restricted nodes included), then without the nodes the server marks
     restricted (`allows_restricted`) nor selectors: a command that cannot be read asks first
-    (`multiplayer.confirm_command.parse_errors`), one with a message argument is offered for the chat
+    (`multiplayer.confirm_command.parse_errors`), one that signs a message is offered for the chat
     (`signature_required`), one that needs elevated permissions asks (`permissions_required`), the rest runs at once;
-    without a tree (Space Squid) the command's name decides as before. 1.19.1–1.21.5: a command with a message argument
-    (from the tree) is refused.
-  - **show_entity hovers** with the advanced tooltips (F3 + H), as the game's `EntityTooltipInfo`: the entity's name, then
-    "Type: …" (`gui.entity_tooltip.type`, the type's name in the player's language), then its UUID; none without them.
+    without a tree (Space Squid) the command's name decides as before. 1.19.1–1.21.5: one that signs a message (from the
+    tree) is refused. What a command signs is read as the game's `SignableCommand` reads it: the message arguments of
+    the command and of the commands it redirects to, but not past a redirect back to the root — `execute … run say hi`
+    signs nothing (1.21.6+: `permissions_required`, `execute` being restricted; 1.19.1–1.21.5: sent), while the Chat
+    setting's Commands Only, as the game's `CommandSuggestions`, refuses it.
+  - **show_entity hovers** with the advanced tooltips (F3 + H), as the game's `EntityTooltipInfo`: the name, then
+    "Type: …" (`gui.entity_tooltip.type`, the type's name in the player's language), then the UUID; none without them.
   - **A written book's links** (`BookViewScreen.handleClickEvent`): `change_page` turns to its page (clamped; a lectern
     asks the server for it, button 100 + page), `run_command` closes the book (a lectern's window too) and runs as
     above, a suggested command does nothing there, the others act as in the chat. A pre-1.20.5 page that is a JSON
@@ -6185,10 +6187,12 @@ no account of the game's publisher — single player (a signed-in player's priva
     the option off; Commands Only's line under the input, Enter leaving the chat open, a `/msg` refused too; `#` and `*`
     first after `/clear @s `; the toast drawn (late before the stack fix). Checked without a browser: the tags'
     suggestions and the command checks on the server's real tree (a Node run of `commandTree.ts` against the server's
-    answers), the show_entity lines (a scratch vitest). Not checked in a browser: the toast at the join after the fix, the
-    tags in the page (the tag store is now read when asked: read when the module loaded, it was empty), the show_entity
-    tooltip, a clicked command's confirmation and the book's links. Unit test: `src/react/commandTree.test.ts` (a
-    clicked command checked as `verifyCommand` checks it, an item predicate's tags).
+    answers; as an operator `give @s diamond`, `execute run say hi` and `execute as @s run me …` ask for permissions,
+    `me`, `msg` and `tell` sign, `help` and `trigger` run at once), the show_entity lines (a scratch vitest). Not
+    checked in a browser: the toast at the join after the fix, the tags in the page (the tag store is now read when
+    asked: read when the module loaded, it was empty), the show_entity tooltip, a clicked command's confirmation and the
+    book's links. Unit test: `src/react/commandTree.test.ts` (a clicked command checked as `verifyCommand` checks it,
+    what `execute … run` signs and what Commands Only refuses, an item predicate's tags).
   - Not done: block entities' `{` after a block tag; the narrator's toasts (`src/narrator.ts`) and the resource pack
     download's toast (`ServerPackPrompt.tsx`, a 160 × 32 copy of its own) could use the system toast module.
 - **The tab list and the scoreboards** as the game's (`src-patches/0056-tab-list-scoreboard.patch`, 2026-12-11; checked
