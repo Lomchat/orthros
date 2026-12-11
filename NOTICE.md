@@ -120,7 +120,14 @@ about the game that let the client behave as it does, no file of the game:
   head: the 26.3 client jar's `models/item`), the first-person use poses' constants (`FirstPersonHandsAndItemsRenderer`,
   `SpearAnimations`), the shield's model (`ShieldModel`) and the armour's sizes (`HumanoidModel.createArmorMeshSet` and
   `createBaseArmorMesh`), read in the 26.3 client (`0072-held-items-armour.patch`; the armour trims' textures and
-  palettes it draws are mc-assets', as the client's dependency ships them).
+  palettes it draws are mc-assets', as the client's dependency ships them);
+- what mobs wear: the equipment assets' layers (the 26.3 client jar's `equipment/*.json`: their textures, dyes and undyed
+  colours by layer type), the wolf armour's cracks (`Crackiness`), the mounts' and humanoids' layers
+  (`SimpleEquipmentLayer`, `WolfArmorLayer`, `LlamaDecorLayer`, `WingsLayer` and `ElytraModel`, `ItemInHandLayer`,
+  `CustomHeadLayer`, `CopperGolemModel.translateToHand`), the horses', llamas', wolves' and striders' `setupAnim`
+  (`AbstractEquineModel`, `EquineSaddleModel`, `LlamaModel`, `WolfModel`, `StriderModel`) with the horse's client
+  animations (`AbstractHorse.tick`), read in the 26.3 client (the mob-equipment-layers patch; its models are the game's
+  own, read at each build as above).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it

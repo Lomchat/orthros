@@ -5,7 +5,8 @@
 // paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
 // of minecraft-renderer's patch, src-patches/0020-entity-models.patch; the elder guardian's for its curse,
 // 0032-death-and-game-events.patch; the mobs' variant and baby models, 0040-mob-variants.patch; 26.3's mobs,
-// 0065-native-26-3.patch): each model's texture size and part tree, its cubes as the game defines them; the renderer
+// 0065-native-26-3.patch; the mounts, their equipment layers, the elytra's wings, the bogged and the parched, the
+// mob-equipment-layers patch): each model's texture size and part tree, its cubes as the game defines them; the renderer
 // bakes them the way the game does (bakeCube below, the same code as its bakeJavaCube), which this script checks
 // against the game's own baked polygons for every cube.
 // Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
@@ -141,7 +142,44 @@ export const MODELS = {
   cushion: { layer: 'cushion#main', texture: 'textures/entity/cushion/white_cushion.png' },
   // (the block entities' models the renderer draws over their block — minecraft-renderer's blockEntityOverlays.ts: the
   // enchanting table's and the lectern's book)
-  book: { layer: 'book#main', texture: 'textures/entity/enchantment/enchanting_table_book.png' }
+  book: { layer: 'book#main', texture: 'textures/entity/enchantment/enchanting_table_book.png' },
+  // (mobs with what they wear — minecraft-renderer's mobEquipment.ts and mountModels.ts —: the mounts on the game's models
+  // with their equipment layers (SimpleEquipmentLayer: body armour and saddles; WolfArmorLayer; LlamaDecorLayer), the
+  // elytra's wings (WingsLayer), the bogged and the parched with their own model — the bogged's mushrooms, the parched's
+  // clothes — and their armour model set; each equipment layer's texture is the item's, chosen by the renderer)
+  horse: { layer: 'horse#main', texture: 'textures/entity/horse/horse_brown.png' },
+  horse_armor: { layer: 'horse_armor#main', texture: 'textures/entity/equipment/horse_body/iron.png' },
+  horse_saddle: { layer: 'horse#saddle', texture: 'textures/entity/equipment/horse_saddle/saddle.png' },
+  donkey: { layer: 'donkey#main', texture: 'textures/entity/horse/donkey.png' },
+  donkey_saddle: { layer: 'donkey#saddle', texture: 'textures/entity/equipment/donkey_saddle/saddle.png' },
+  mule: { layer: 'mule#main', texture: 'textures/entity/horse/mule.png' },
+  mule_saddle: { layer: 'mule#saddle', texture: 'textures/entity/equipment/mule_saddle/saddle.png' },
+  skeleton_horse: { layer: 'skeleton_horse#main', texture: 'textures/entity/horse/horse_skeleton.png' },
+  skeleton_horse_saddle: { layer: 'skeleton_horse#saddle', texture: 'textures/entity/equipment/skeleton_horse_saddle/saddle.png' },
+  zombie_horse: { layer: 'zombie_horse#main', texture: 'textures/entity/horse/horse_zombie.png' },
+  zombie_horse_saddle: { layer: 'zombie_horse#saddle', texture: 'textures/entity/equipment/zombie_horse_saddle/saddle.png' },
+  undead_horse_armor: { layer: 'undead_horse_armor#main', texture: 'textures/entity/equipment/horse_body/iron.png' },
+  llama: { layer: 'llama#main', texture: 'textures/entity/llama/llama_creamy.png' },
+  llama_decor: { layer: 'llama#decor', texture: 'textures/entity/equipment/llama_body/trader_llama.png' },
+  wolf: { layer: 'wolf#main', texture: 'textures/entity/wolf/wolf.png' },
+  wolf_armor: { layer: 'wolf_armor#main', texture: 'textures/entity/equipment/wolf_body/armadillo_scute.png' },
+  strider: { layer: 'strider#main', texture: 'textures/entity/strider/strider.png' },
+  strider_saddle: { layer: 'strider#saddle', texture: 'textures/entity/equipment/strider_saddle/saddle.png' },
+  nautilus_saddle: { layer: 'nautilus#saddle', texture: 'textures/entity/equipment/nautilus_saddle/saddle.png' },
+  nautilus_armor: { layer: 'nautilus_armor#main', texture: 'textures/entity/equipment/nautilus_body/iron.png' },
+  elytra: { layer: 'elytra#main', texture: 'textures/entity/equipment/wings/elytra.png' },
+  elytra_baby: { layer: 'elytra_baby#main', texture: 'textures/entity/equipment/wings/elytra.png' },
+  bogged: { layer: 'bogged#main', texture: 'textures/entity/skeleton/bogged.png' },
+  bogged_outer: { layer: 'bogged#outer', texture: 'textures/entity/skeleton/bogged_overlay.png' },
+  bogged_helmet: { layer: 'bogged#helmet', texture: 'textures/entity/equipment/humanoid/iron.png' },
+  bogged_chestplate: { layer: 'bogged#chestplate', texture: 'textures/entity/equipment/humanoid/iron.png' },
+  bogged_leggings: { layer: 'bogged#leggings', texture: 'textures/entity/equipment/humanoid_leggings/iron.png' },
+  bogged_boots: { layer: 'bogged#boots', texture: 'textures/entity/equipment/humanoid/iron.png' },
+  parched: { layer: 'parched#main', texture: 'textures/entity/skeleton/parched.png' },
+  parched_helmet: { layer: 'parched#helmet', texture: 'textures/entity/equipment/humanoid/iron.png' },
+  parched_chestplate: { layer: 'parched#chestplate', texture: 'textures/entity/equipment/humanoid/iron.png' },
+  parched_leggings: { layer: 'parched#leggings', texture: 'textures/entity/equipment/humanoid_leggings/iron.png' },
+  parched_boots: { layer: 'parched#boots', texture: 'textures/entity/equipment/humanoid/iron.png' }
 }
 
 // The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above
