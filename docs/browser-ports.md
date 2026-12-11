@@ -5412,7 +5412,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     the host's channel waits beyond), a guest that takes in less than its host sends dropped past 8 MB, a host that
     stops answering pings for 90 s closed; the world closes with the page's channel.
   Checked: `tests/minecraft-lan.test.js` (the version's players only, a name of their own, both kinds of world, one world
-  a host); in a browser (2026-12-11, dev server, SwiftShader, `/tmp/orthros-scratch/mcdev/open-to-lan/lan-browser.mjs`):
+  a host); in a browser (2026-12-11, dev server, SwiftShader, the script `tools/minecraft/check-lan.mjs` is made from:
+  `tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url <server>`):
   a guest of the site creates a flat world, Game Menu > Open to LAN (the screen as above, Creative), Start LAN World:
   "Local game hosted with the code [T9QDH3]" 9 s later; a second player, in French, sees "Monde en réseau local" /
   "<host> - world" in Multiplayer and joins: in the world 14 s after the code was given (its page's load included), in
