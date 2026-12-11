@@ -20,10 +20,11 @@
 // - its interface's scale at most the largest that fits the window, as the game's own automatic scale (320 × 240
 //   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window;
 // - Orthros' parameters of its address (?username=&mcVersion=&b=, play.js) kept across the client's own reloads of its
-//   page: its pause screen's Disconnect, single player's Save and Quit and the death screen strip its address's query
+//   page: single player's Save and Quit and its death screen's Title Screen strip its address's query
 //   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
-//   (location.search = …): the reloaded client had no name — joining asked for one in a browser prompt, and the gateway
-//   refused any other spelling — and its servers lost the chosen version;
+//   (location.search = …) — leaving a server or a private world no longer reloads (src-patch connection-screens) —:
+//   the reloaded client had no name — joining asked for one in a browser prompt, and the gateway refused any other
+//   spelling — and its servers lost the chosen version;
 // - single player played with that name too (the client's localUsername setting, from the address: its default name
 //   'wanderer' was every single player's);
 // - the game's language by default (its config's defaultLanguage, while the player chose none in its Options): the
