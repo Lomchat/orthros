@@ -5677,8 +5677,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     with the other entity models, `elder_guardian` in `entity-models.mjs`) sweeps past the camera over 30 ticks,
     translucent (0.05 + 0.5 sin πf), in a WebGL canvas of its own let go at the end;
   - entity event 35 for the player (a totem): the item that saved it (either hand's with `death_protection`, else a
-    totem) swirls in front of the camera over 40 ticks, as `renderItemActivationAnimation` (a flat sprite under the
-    page's perspective; hidden with the interface, F1);
+    totem) swirls in front of the camera over 40 ticks, as `renderItemActivationAnimation` (its 3D item model since
+    "Camera and HUD details"; hidden with the interface, F1);
   - their sounds and particles are "The player's own sounds"' and "Particles"', the credits' music "Music and the
     sound mixer"'.
   Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (fr-FR): death by a zombie ("… s'est fait tuer par
@@ -7281,17 +7281,17 @@ no account of the game's publisher — single player (a signed-in player's priva
   language) in white and the time left in grey (00:45, 01:02:03, `effect.duration.infinite` ∞), a name cut short shown
   whole in a tooltip; with 32 to 119 pixels the icon alone, its name and time in a tooltip. While the inventory shows
   them the HUD does not (`Screen.showsActiveEffects`). The effects are kept from the server's packets
-  (`src/react/mobEffects.ts`: `entity_effect` with its flags, `remove_entity_effect`) from the bot's creation on,
-  counted down between the server's updates at the local player's tick rate (`set_ticking_state`: the server's when it
-  is slower than 20 per second, 20 when it is frozen — the game never freezes a player —, held while this browser's
-  world is paused: the player's clock of "The game's clock"; the time shown is read at the server's rate, as
-  `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
+  (`src/mineflayer/playerEffects.ts`, their one store: `entity_effect` with its flags, `remove_entity_effect`) from the
+  bot's creation on, counted down between the server's updates at the local player's tick rate (`set_ticking_state`:
+  the server's when it is slower than 20 per second, 20 when it is frozen — the game never freezes a player —, held
+  while this browser's world is paused: the player's clock of "The game's clock"; the time shown is read at the
+  server's rate, as `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
   player then — mineflayer's `bot.entity.effects` too, which its physics and digging read, so an effect a player died
   with no longer stays —; the server sends those kept right after (`PlayerList.respawn`, `ServerPlayer.teleport`).
   mineflayer leaves `bot.entity` out of `bot.entities` at a dimension change (its world switch) and the player's later
-  packets go to another entity of the same id: the player's effects are then kept on `bot.entity` by `mobEffects.ts`,
-  with mineflayer's `entityEffect` / `entityEffectEnd` events (the lightmap's night vision, the hearts) — the player's
-  attributes and metadata still go to that other entity (a mineflayer fix for another change). Space Squid (the single
+  packets go to another entity of the same id: the player's effects are then kept on `bot.entity` by
+  `playerEffects.ts`, with mineflayer's `entityEffect` / `entityEffectEnd` events (its physics and digging read them) —
+  the player's attributes and metadata still go to that other entity (a mineflayer fix for another change). Space Squid (the single
   player, `@zardoy/flying-squid` patch) does what the game's server does: the effects' flags of each version (the icon
   shown; a boolean in the byte of 1.9 to 1.20.4 was the ambient bit, `flags` of 1.20.5+ was left empty, so no icon
   showed), the active effects sent again after a change of world, none left after death. In creative the creative
@@ -7492,11 +7492,90 @@ no account of the game's publisher — single player (a signed-in player's priva
   (the shared tracker; its first clock, a plain 50 ms timer, lost ticks on the busy page: 0.77), the water vision 0.48
   after about 4 s in water with the water fog ending at 96 × it, and a survival trip through a Nether portal keeps the
   intensity at 1 through the dimension change (the overlay full on arrival, `block.portal.trigger` played once). Not
-  done: the camera's fluid and the in-wall test at the eyes in third person (not at the pulled-back camera); camera
-  overlays of other equippable items (only the carved pumpkin's, the one texture bundled); open containers closed in a
-  portal; Space Squid sets no ticks_frozen (no frost in single player). The world border's warning factor is "The world
-  border and what the player bumps into"', frozen hearts "The player's bars"'; `block.portal.trigger` is played here
-  only.
+  done: Space Squid sets no ticks_frozen (no frost in single player). The camera's fluid in third person, any
+  equippable's overlay, the screens a portal closes, the layers' order and the one store of the effects are "Camera and
+  HUD details"'. The world border's warning factor is "The world border and what the player bumps into"', frozen
+  hearts "The player's bars"'; `block.portal.trigger` is played here only.
+- **Camera and HUD details** (`src-patches/00NN-camera-and-hud-leftovers.patch`, 2026-12-11: the client's
+  `src/gameCamera.ts`, `src/equipmentOverlays.ts`, `src/portalScreens.ts`, `src/react/cameraLayers.ts`,
+  `src/react/cameraOverlayTextures.ts`, `src/react/overlayScene.ts`, and `src/water.ts`, `src/worldBorder.ts`,
+  `src/mineflayer/playerEffects.ts`, `src/react/CameraOverlays.tsx`, `FireRenderer.tsx`, `GameEventOverlays.tsx`,
+  `DeathScreenProvider.tsx`, `LocatorBar.tsx`, `hudBarsState.ts`; read in the 26.3 client: `Hud.extractCameraOverlays`,
+  `LocalPlayer.handlePortalTransitionEffect`, `Screen.isAllowedInPortal`, `Camera.alignWithEntity`, `getMaxZoom` and
+  `getFluidInCamera`, `LevelExtractor.extractPlayerState`, `ScreenEffectRenderer`, `GameRenderer.render3dHud`,
+  `Lighting`, the `entity` and `item` shaders, `ElderGuardianParticleGroup`, `DeathScreen`, `Gui.setScreen`,
+  `MobEffectInstance.tickClient`):
+  - **what is worn's camera overlays**: for each equipment slot in the game's order (main hand, off hand, feet, legs,
+    chest, head), the item whose `equippable` component names that slot and has a `camera_overlay` draws
+    `textures/<path>.png` of its namespace over the whole screen in first person (not through a spyglass) — any item
+    a server or data pack gives one, the carved pumpkin by default (its stack's patch can remove it). The texture is
+    found as the game's texture manager does: the resource packs in use first (their `.mcmeta` blur), else the game's
+    own (the client's `misc/` overlays, the block and item atlases), else the game's missing texture (#F800F8 and
+    black) stretched over the screen. Updated as the equipment changes, riding or dead too. The component's slot is
+    read by its network id (`EquipmentSlot.STREAM_CODEC`: main hand 0, feet 1, legs 2, chest 3, head 4, off hand 5,
+    body 6, saddle 7): minecraft-data's mapper names the ids in the enum's order in every version it has (1.21.2 to
+    26.3: a head piece's 4 reads `chest`), so `equipmentOverlays.ts` `equippableSlot` maps its names back (taking the
+    version's data as it is if it ever names 4 `head`);
+  - **a Nether portal closes the screen** each tick the player stands in one (`handlePortalTransitionEffect`) unless it
+    is allowed there (`isAllowedInPortal`: a screen that pauses — the Game Menu and every menu from it —, the chat, the
+    death and win screens): a container's (the inventory, a chest, the creative inventory: its menu closed with it), a
+    lectern, a sign being edited (its lines sent), the social interactions, a server dialog that does not pause or the
+    wait for its answer;
+  - **the game's camera** (`gameCamera.ts`): the camera's entity (`Minecraft.getCameraEntity`: the entity a spectator
+    looks through, else the player) at its eyes; in third person pulled back by `getMaxZoom` — the camera_distance
+    attribute (4) × the scale attribute, the larger of the player's and a living vehicle's, short of a block met by any
+    of 8 rays from 0.1 around the eyes (collision shapes: grass does not stop it) —, turned round in front view. The
+    camera's fluid (the fog) is tested there, the eyes' tests (water vision, the in-wall and underwater overlays) stay
+    at the eyes as in the game. The locator bar reads the same camera (8 rays now, the attribute and the scale), and,
+    with the world border's warning, the camera's entity: a spectated entity's distances, its own waypoint left out,
+    its nearness to the border;
+  - **the layers' order** (`cameraLayers.ts`): over the world and under the interface, in the game's order — the
+    elder guardian's appearance (a particle of the world), the block the eyes are in, the water, the fire, the item
+    activation (the screen effects, with the interface hidden too but the last), then the HUD's camera overlays.
+    Before, the fire and the totem were over the pumpkin, the portal and the frost. The fire is the game's
+    (`submitFire`): two 1×1 quads of the animated `fire_1`, mirrored, at 0.9 alpha, half a block before the camera,
+    0.24 to each side, 0.3 down and turned 10°, under the HUD's 70° projection (before: the top of `fire_0`/`fire_1`
+    in a band at the bottom). The section culling ignores the portal's and Nausea's warp as the game's does (its cull
+    frustum has no warp): unchanged;
+  - **one store of the player's effects** (`playerEffects.ts`): the HUD's icons, the inventory's list, the hearts
+    (poison, wither, regeneration, hunger: `hudBarsState.ts` read mineflayer's events into a set of its own), the fog,
+    the warp and the lightmap read the same effects, counted down and blended on one clock at the player's tick rate
+    (the HUD's countdown and the view's tracker were two copies of the same packets with two clocks). The duration is
+    counted down before the blend each tick, as `MobEffectInstance.tickClient`;
+  - **the totem's activation** is its 3D item model (the sprite extruded a pixel deep, the item's `fixed` display —
+    item/generated's turn of 180° —), lit by `Lighting.Entry.ITEMS_3D` with the game's `minecraft_mix_light`, under
+    the HUD's projection; **the elder guardian's appearance** is lit as the game's entities are (`entity_translucent`:
+    the level's two lights, which turn with the camera — the model is posed in its space —, both faces lit, the
+    texture's alpha under 0.1 cut out), its texture taken once loaded (the first curse of a page drew it without);
+    both in a WebGL context of their own while they last, the texture's colours as they are (no colour conversion);
+  - **the death screen's quirk**: Respawn in the quit confirmation asks for the respawn, then the game, the player still
+    dead until the server answers, opens a new death screen without a cause, its buttons waiting 20 ticks again
+    (`Gui.setScreen(null)` for a dead player).
+  Checked 2026-12-11 on a dev build against a scratch vanilla 26.3 server (the builds' cached jar) set over RCON, one
+  guest (fr-FR, SwiftShader; `check.mjs` kept in the package's scratch, runs 4 and 5 — the three before stopped at the
+  menu's button, the whitelist the 26.3 server turns on, the scratch pool built under the world's floor): a diamond
+  helmet with `camera_overlay` misc/powder_snow_outline and a stick with block/dirt in the main hand show the dirt
+  then the frost over it, a carved pumpkin its blur, one without its equippable nothing, an unknown texture the missing
+  one (16×16); in third person, eyes in the air and the pulled-back camera under water, the camera's fluid is water
+  (null in first person); a chest's screen closes, its menu with it, a second after stepping into a portal; a totem's
+  activation is drawn in its WebGL layer and let go after; the elder guardian's appearance in the world layer (the
+  packet emitted in the page); Respawn in the quit confirmation (the request held back 2.5 s by the check) shows a
+  death screen without its cause, Respawn inactive, closed by the respawn; spectating an armour stand by the border
+  (the player at the centre) gives a warning of 0.78, none once the stand is at the centre; the layers in the order
+  above; no page error, no request outside the site. The first join takes 2.1 KB more (brotli). Unit tests:
+  `src/mineflayer/playerEffects.test.ts` (the store's blends, countdown, a new player) and
+  `src/equipmentOverlays.test.ts` (the slot ids, the pumpkin's default and its removal).
+  Not done: the vignette is still drawn by the renderer's final pass, under the page's in-wall, water, fire and totem
+  layers (the game draws it with the HUD, over them: the in-wall overlay at a tenth of its brightness and the water at
+  0.1 hide the difference; moving it into the page would need a blend layer over the canvas and the renderer's pass
+  off); an item activation whose item is a block shows the totem; a glint on the activated item; a camera overlay of a
+  texture outside the resource packs, the `misc/` overlays and the atlases shows the missing texture; the third-person
+  camera drawn by the renderer keeps its own collision (a 0.25 sphere), the tests use the game's 8 rays; the
+  renderer's worn armour (`three/entity/armorLayers.ts` `armorAssetOf`) still reads minecraft-data's slot names as
+  they are (a custom equippable's armour model on the wrong slot) — the fix belongs in the data itself
+  (`tools/minecraft/minecraft-data.mjs`, every version from 1.21.2); the totem lit by `ITEMS_3D` faces the camera at
+  about half brightness (0.51 for the face toward it), as read in the game's classes, not compared with the game
+  running.
 - **Liquids and block tints** (`src-patches/0022-mesher-liquids-tints.patch`: both meshers — the JS one and the
   WebAssembly one's JS half — from one module each, the renderer's `src/mesher-shared/liquidGeometry.ts` and
   `blockColors.ts`, as vanilla 26.1 builds them, read from its own classes): water and lava have vanilla's corner
