@@ -5247,6 +5247,41 @@ no account of the game's publisher — single player (a signed-in player's priva
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
+- **Closed captions** (2026-12-11, src-patch closed-captions): the game's subtitles of its sounds, as its
+  `SubtitleOverlay`. The option is the game's Closed Captions (`options.showSubtitles`, "Sous-titres" in French, off),
+  a row of the settings' Audio tab (the game also has it in Accessibility, a screen the client has not). The subtitle of
+  each sound event is its `subtitle` in 26.1's `sounds.json`, a language key; many events share one: every step sound's
+  is `subtitles.block.generic.footsteps`. `sounds.mjs map` writes them into `sounds.js` (`allSoundsSubtitles`: 1804
+  events, 8 KB brotli, the key without its `subtitles.`, '' for `subtitles.<event>`); 26.1's are used for every client
+  version. A resource pack's `sounds.json` gives its own events their subtitle, and one it replaces (`replace`) its own,
+  as the game registers them. The text is the player's language through `gameText`: the release's `fr_fr.json`, else
+  minecraft-data's English; a key the game's files lack shows as the key, as in the game
+  (`subtitles.entity.baby_chicken.hurt` in 26.1). Every sound the client plays (`playGeneralSound`: the server's, by id
+  or by name, at an entity, and the client's own steps, hurt, swimming, block breaking) tells the overlay before any
+  volume is read: a muted sound is captioned too, master volume 0 included, as the game tells its listeners first.
+  A sound without a place, such as the player's own, is captioned where the player is, as the game plays it at its
+  entity. An event the client does not play (unknown, or without a sound) is not captioned.
+  The overlay (`src/react/SubtitlesOverlay.tsx`, `src/sounds/subtitles.ts`) is drawn in GUI pixels, the game's
+  measurements. It has one 10 px line per subtitle, the oldest at the bottom: the first line's bottom is 30 px above the
+  screen's, the box 1 px from its right edge, black at 80 %. All lines are as wide as the widest text plus 9 px a side
+  for the arrows, and the text is centred. A sound played again refreshes its line and adds its new place; a line lasts
+  3 s after its place's last play. The place used is the one closest to the camera: its age fades the text from white to
+  the game's 75/255 grey (a CSS animation, no render per frame). A line is shown only while that place is within the
+  sound's reach, max(volume, 1) × its attenuation distance. When the sound is not in front of the camera (cosine with
+  the look direction ≤ 0.5), a '<' or '>' at the box's edge shows its side, from the camera's right vector; the camera's
+  direction is reversed in the third person from the front. The lines follow the camera at 20 updates a second. They are
+  hidden with the rest of the HUD (F1), and `disabledUiParts` `subtitles` turns them off. Not done: the game's
+  Notification Time (accessibility, the 3 s multiplier) and Text Background Opacity, which the client has not; the
+  camera's place in the third person (the player's eyes are used, the direction is right); older versions' own subtitle
+  keys for events 26.1 renamed (1.12.2's `entity.zombie_pigman.*` show nothing); jukebox songs, which the client does
+  not play. Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with
+  sounds given to the client as the server's packets: "Grognement de zombie >" behind and to the right, "Cliquetis de
+  squelette" with '<' behind and to the left, "Sifflement de Creeper" in front without an arrow. A sound played twice
+  stays one line, and a sound played at master volume 0 is captioned ("Zombie blessé"). A bell 4 blocks to the right
+  reads "Cloche qui sonne >" and fades from white through grey; an anvil 40 blocks away (reach 16) is not captioned.
+  Lines leave after 3 s, and with the option off nothing is drawn. The server's own sounds were captioned too: sheep, a
+  happy ghast, a zombie, a wandering trader, blocks breaking, the player's own steps ("Bruits de pas", no arrow) and
+  hurt. No request left the site.
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,

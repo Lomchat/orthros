@@ -21,8 +21,9 @@
 //     the tree's minecraft-data (checked against the vanilla 26.1 server's registries report: id − 1 is the protocol id
 //     for all 1902 sound events), their variants from the version's sounds.json, an event that names another (`type:
 //     event`) replaced by that event's variants as the game resolves it (its volume and pitch multiplied, the weights
-//     the named event's) —, the older versions' own files (allSoundsVersionedMap) and the pack's address on this site
-//     (allSoundsMeta.baseUrl: /ports/minecraft/<manifest>/sounds/<id>/, src/server/ports/minecraft.js soundPackFile).
+//     the named event's) —, the older versions' own files (allSoundsVersionedMap), the pack's address on this site
+//     (allSoundsMeta.baseUrl: /ports/minecraft/<manifest>/sounds/<id>/, src/server/ports/minecraft.js soundPackFile) and
+//     each event's subtitle (allSoundsSubtitles: the closed captions' language key, sounds.json `subtitle`).
 // A variant is written `volume;file;weight;attenuation distance[;pitch]` (the client's soundMapFormat.ts).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -93,7 +94,22 @@ export function versionMap(events, registry) {
 export const olderFiles = (latest, older) => Object.keys(older).filter((p) => p.startsWith(SOUNDS) && p.endsWith('.ogg') && !latest[p])
   .map((p) => p.slice(SOUNDS.length, -4)).sort();
 
-/** The client's sounds.js: the upstream maps, the pack's version's, the older versions' files, the pack's address. */
+/**
+ * Each sound event's subtitle, the closed captions' text (sounds.json `subtitle`: the language key the game shows when it
+ * plays the event — its own, never the key of an event it names —; many events share one, every step sound's is
+ * subtitles.block.generic.footsteps): { event: key without its `subtitles.` }, '' for `subtitles.<event>` itself.
+ */
+export function subtitlesOf(events) {
+  const out = {};
+  for (const [name, event] of Object.entries(events).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const key = event?.subtitle;
+    if (typeof key !== 'string' || !key) continue;
+    out[name] = key === `subtitles.${name}` ? '' : key.replace(/^subtitles\./, '');
+  }
+  return out;
+}
+
+/** The client's sounds.js: the upstream maps, the pack's version's, the older versions' files, the pack's address, subtitles. */
 export function soundsScript({ upstream, pack, events, registry }) {
   const maps = { ...upstream.allSoundsMap, [pack.version]: versionMap(events, registry) };
   // (oldest first: the client takes the oldest version folder at or above its own that has the file)
@@ -101,7 +117,9 @@ export function soundsScript({ upstream, pack, events, registry }) {
   return `// The web client's sound map (tools/minecraft/sounds.mjs map): ${Object.keys(maps).length} versions, ${pack.version}'s from Mojang's sounds.json; files from ${pack.id}, on this site\n`
     + `window.allSoundsMap = ${JSON.stringify(maps)};\n`
     + `window.allSoundsVersionedMap = ${JSON.stringify(versioned)};\n`
-    + `window.allSoundsMeta = { format: "ogg", baseUrl: ${baseUrlCode(pack.id)} };\n`;
+    + `window.allSoundsMeta = { format: "ogg", baseUrl: ${baseUrlCode(pack.id)} };\n`
+    // (the closed captions' keys, the pack version's for every version — the client's soundsMap.ts subtitleOf)
+    + `window.allSoundsSubtitles = ${JSON.stringify(subtitlesOf(events))};\n`;
 }
 
 // ---------------------------------------------------------------- Mojang's metadata and files
