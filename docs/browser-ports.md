@@ -5427,7 +5427,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   "Local game hosted with the code [T9QDH3]" 9 s later; a second player, in French, sees "Monde en réseau local" /
   "<host> - world" in Multiplayer and joins: in the world 14 s after the code was given (its page's load included), in
   creative, each in the other's player list; no request outside the site. (That run showed the guest's name
-  lowercased: fixed since, checked on Space Squid in Node — not in a browser.)
+  lowercased: fixed since.) Again on the final build, twice (load ~30): the guest's name kept its case
+  ("LanGuest7h6c" in both lists), the code 5-7 s after the host was in its world (its screen included), the guest in
+  the world 12-15 s after the code (its page's load included); the world not in
+  the guest's servers list nor its history — only in the client's `lastConnectOptions`, its development reconnect
+  aid, which every join writes. The second run's guest had no player list yet 3 s after spawning: the check now waits
+  up to 20 s for both lists.
   The client's own sharing is gone: its "Copy Join Link", QR and share buttons, `/share` and `/close`, the `?connectPeer=`
   join links and their peer-to-peer join (Trystero over its authors' relay `wss://p2p.mcraft.fun`, with Google's and
   Cloudflare's STUN servers) — nothing of it is in the bundle. Not done: a list of chosen players (any player of the

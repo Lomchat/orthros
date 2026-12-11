@@ -2,7 +2,8 @@
 // world kind: a host — a guest of the site, so the client's own single player — creates a flat world, opens it to LAN
 // from the Game Menu with the other players' game mode set to Creative and reads the code the chat gives; a second
 // player (another browser context, in French) finds the world in Multiplayer ("Monde en réseau local") and joins it; both
-// see each other, the guest in creative, with the name they chose. The requests either page made outside the site are
+// see each other, the guest in creative, with the name they chose; the world is not saved to the guest's servers list or
+// its history (its client storage, localStorage or cookies: SAVED false). The requests either page made outside the site are
 // listed (EXTERNAL: none expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
 // The site's guests must reach the version (a dev server, or the machine's own loopback port of a server with libraries).
 //   tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url http://127.0.0.1:8386
@@ -73,14 +74,27 @@ try {
   await row.dblclick();
   await spawned(guest);
   step('guest in the host\'s world');
-  await guest.page.waitForTimeout(3000);
   const state = (p) => p.page.evaluate(() => { const b = document.getElementById('game').contentWindow.bot; return { mode: b.game.gameMode, players: Object.keys(b.players) }; });
-  const [g, h] = [await state(guest), await state(host)];
+  // (each in the other's player list: up to 20 s — a loaded machine's guest had none yet 3 s after spawning)
+  let g, h;
+  for (let i = 0; i < 20; i++) {
+    await guest.page.waitForTimeout(1000);
+    [g, h] = [await state(guest), await state(host)];
+    if (g.players.includes(hostName) && h.players.includes(guestName)) break;
+  }
   console.log('GUEST', JSON.stringify(g), 'HOST', JSON.stringify(h));
+  // (the game saves no LAN world — its code lasts one session —: not in the client's servers list nor its history, in
+  // its localStorage or its cookies; any other entry naming the world is listed)
+  const naming = await guest.frame.evaluate((needle) => [
+    ...Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]),
+    ...document.cookie.split(';').map((c) => c.trim().split('=')).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]),
+  ].filter(([, v]) => String(v).toLowerCase().includes(needle)).map(([k, v]) => [k, String(v).slice(0, 200)]), `lan-${code?.toLowerCase()}`);
+  const saved = naming.some(([k]) => /(^|:)(serversList|serversHistory|serverConnectionHistory)$/.test(k));
+  console.log('SAVED', saved, JSON.stringify(naming));
   await guest.page.screenshot({ path: `${out}/4-guest-joined.png` });
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  const ok = !!code && g.mode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && external.size === 0;
+  const ok = !!code && g.mode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && external.size === 0;
   console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
 } catch (e) {
   console.log(`RESULT fail: ${e.message}`);
