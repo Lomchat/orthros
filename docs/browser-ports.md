@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4808,9 +4808,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   `can_break` allows and a placement predicted on what its `can_place_on` allows (the plugin's `adventurePlaceAllowed`
   setting; `src/mineflayer/blockPredicate.ts`: block ids, block tags from the server's `tags` packet, state properties;
   a predicate on block entity data matches nothing here), the block's outline shown in adventure only where one of them
-  allows (`shouldRenderBlockOutline`). The middle click picks what is targeted ("Pick Block", below). Not done: the
-  spear's own attack range (`attack_range`), the ender dragon's parts (its whole box is targeted). (The tooltip's can
-  break / can place lines: "Item tooltips and names".)
+  allows (`shouldRenderBlockOutline`). The middle click picks what is targeted ("Pick Block", below). The held item's
+  own `attack_range` (a spear's) picks first: "Spears and the 26.x weapon components". Not done: the ender dragon's
+  parts (its whole box is targeted). (The tooltip's can break / can place lines: "Item tooltips and names".)
 - **Pick Block** (the middle button; with Ctrl, ⌘ on macOS, the block's data) as the game does it
   (`src-patches/0027-pick-block.patch`, 2026-12-11, `src/mineflayer/pickBlock.ts`; read in the 26.1.2 server's classes).
   It replaced a pick that wrote the targeted block into the held slot with `set_creative_slot` in every game mode: a
@@ -5017,6 +5017,76 @@ no account of the game's publisher — single player (a signed-in player's priva
   covered by the client's unit tests (`combat.test.ts`) only: the test players spawned apart; the mouse patch's swings
   (bedrock held then a mob under the cursor, a block out of reach, adventure) by a Node check of the patched package
   with a stand-in bot.
+- **Spears and the 26.x weapon components** (`src-patches/00NN-spears-and-default-components.patch`, 2026-12-11, with
+  its mineflayer-mouse and minecraft-renderer changes; read in the 26.3 client jar with javap: `Minecraft.startAttack`
+  and `continueAttack`, `MultiPlayerGameMode.piercingAttack`, `Player.cannotAttackWithItem`,
+  `LocalPlayer.raycastHitResult`, `AttackRange`, `ProjectileUtil.getHitEntitiesAlong` and `getManyEntityHitResult`,
+  `PiercingWeapon`, `KineticWeapon`, `Item.use` and `getUseAnimation`, `ItemStack.onUseTick`,
+  `LivingEntity.onKineticHit`; the server's `handlePlayerAction` and `handleAttack`). A server sends a stack's components
+  only where they differ from its item's, so a plain spear carried none of its `attack_range`, `kinetic_weapon`,
+  `piercing_weapon`, `swing_animation` (26.3: `attack_animation`), `minimum_attack_charge` and `use_effects`: its left
+  click sent an entity attack, which the server drops for a piercing weapon (`handleAttack`), so a spear never hit; it
+  reached 3 blocks, dug blocks, swung for 6 ticks and was not raised on Use.
+  - **The defaults** are the game's: `tools/minecraft/item-tooltip-data.mjs` also writes each item's default value of
+    those components in `itemTooltipData.ts` (`ITEM_COMPONENT_DEFAULTS`, and `ITEM_COMPONENT_BASE`, the value the other
+    items share: the whack of 6 ticks, `UseEffects.DEFAULT`; an item without a component that has a base is written
+    with `null`, none, not given the base). `DumpItemTooltipData.java` reads them whole, field by
+    field, from the items once bound to the vanilla data pack (`WorldLoader`, as `DumpCreativeTabs.java` does); the tool
+    puts them in the shape a stack carrying one has in the client, field by field against the client tree's
+    minecraft-data `SlotComponent` types of that version (a type or a field count that does not match stops the run).
+    The seven spears' values are the same in 26.1.2 and 26.3 (the same dump compared on the 26.3 server; only the name
+    `attack_animation` and 26.3's `interact_animation` differ). `src/mineflayer/itemDefaults.ts`
+    `effectiveComponent(stack, name)` is `ItemStack.get`: the stack's own, none when the stack removes it, else the
+    item's default, 26.3's `attack_animation` being 26.1's `swing_animation`; it gives the table to the renderer too
+    (`setItemComponentDefaults`, read by its `itemComponent`: `useAnimationOf` — a `kinetic_weapon` makes a SPEAR use,
+    as `Item.getUseAnimation` — and `swingTypeOf`). The main bundle grows by 10 KB, 1.7 KB gzipped (the table 7 KB,
+    0.8 KB): about 20 ms of a first join at 85 KB/s, measured on the files, not in a browser.
+  - **The attack button** (`src/mineflayer/itemAttack.ts`, through mineflayer-mouse's new settings `itemAttack` and
+    `itemAttackRange`): below the held item's minimum charge (a spear's 1, a full attack strength:
+    `bot.cannotAttackWithItem` in `combat.ts`, which keeps the strength) a press does nothing, not even a swing; a
+    piercing weapon stabs instead of attacking an entity or digging — the player action STAB (7, 8 from 26.3), the attack
+    strength restarted (`Player.onAttack`), the arm's stab for its `attack_animation`'s 13 to 23 ticks, the weapon's
+    attack sound (`item.spear.attack`, the wooden spear's own) —, and the server hits what lies along its range. Held,
+    the button digs nothing (`blockBreaking.ts`: `continueAttack` returns for a piercing weapon), nor misses. While an
+    item is in use (any: a spear charging, food, a shield), the button does nothing — no attack, stab or digging —, as
+    `Minecraft.handleKeybinds` drops its clicks while `LocalPlayer.isUsingItem` (the server's STAB does not check it).
+  - **Reach** (`reach.js` `pickAlongAttackRange`, `LocalPlayer.raycastHitResult`): the active item's `attack_range`
+    picks first — along the look from its minimum reach to its maximum (2 to 4.5 for a spear, 2 to 6.5 in creative; the
+    player's own motion along the look added), each box grown by its margin (0.125) unless a block hides its centre,
+    the nearest hit; a block before the minimum reach or in the way is the target within the block range; nothing
+    there, the usual pick (an entity within 2 blocks is found that way, unless a block is behind it within the
+    spear's reach, as in the game). The right click uses an entity so picked only within the entity interaction range
+    (`Minecraft.startUseItem`: `Player.isWithinEntityInteractionRange(entity, 0)`, its box from the eye, 3 blocks, 5 in
+    creative; `useItemHands.ts`): farther, no `use_entity` — a villager does not trade, a horse is not mounted —, the
+    held item is used (the spear raised).
+  - **The charge** (`kinetic_weapon`): the weapon's use sound as its use starts (`Item.use`: `item.spear.use`); on the
+    server's kinetic hit (entity event 2, `KineticWeapon.damageEntities`) the weapon's hit sound at the entity that hit
+    (at most every 10 ticks; the player's own use, another's held item in its used hand) and, for the player, the
+    first-person dip (`SpearAnimations.hitFeedbackAmount`, the renderer's item model context `kineticHitTicks`). The
+    damage, knockback and dismount are the server's alone (`ItemStack.onUseTick` runs `damageEntities` on the server
+    only). The raise (`SpearAnimations.firstPersonUse`) and the use's full speed with sprinting allowed
+    (`movementWhileUsing.ts`) now come from the defaults; the trident's raise and shake were already drawn.
+  - **Tests**: `combat.test.ts` (a plain iron spear: refused below full strength, then STAB 7 — 8 with 26.3's ids —,
+    no attack, the strength restarted; nothing while an item is in use), `blockBreaking.test.ts` (a stone spear held at
+    a block: one STAB, nothing dug), `targeting.test.ts` (a plain spear's reach: 4.3 and 4.6 hit, 4.7 not, creative 6.5,
+    a block behind a close mob), `useItemHands.test.ts` (a right click at a mob picked 4 blocks off: the spear raised,
+    no `use_entity`).
+  - **Checked** (headless, a scratch vanilla 26.3 server, the client's 26.3 path, a guest holding a plain iron spear —
+    no component on its stack; two runs): a husk 3.8 blocks away is targeted with the spear, not with an iron sword; a
+    press two ticks after taking the spear sends nothing; at full strength STAB (8) goes out, no attack packet, the arm
+    stabs (its matrix turns and comes back) and the husk loses 2.94 health (3 less its armour: the server's own hit,
+    beyond the bare hand's 3 blocks); held at the ground, one STAB and nothing dug; on Use the spear is raised (the
+    first-person matrix leaves the plain item arm) with `item.spear.use`, `item.spear.attack` on each stab; sprinting
+    into a husk 8.5 blocks off while charging, the server's kinetic hit takes 5.9 health and its entity event 2 for the
+    player plays `item.spear.hit` and starts the dip; a trident on Use is raised and shakes. No page error, no request to
+    another host. Not seen in a browser: the riptide spin (the run's trident in the rain was not launched: the rain had
+    just started), the 26.1 path (its STAB id 7 is in the unit tests), single player (no spears in Space Squid's
+    1.21.4), FC2M2.
+  - **Not done:** the interaction swing (`interact_animation`, 26.3: a right click's swing) is still drawn with the
+    attack animation's type and length (the renderer's swing has one type, the held item's); an item with an
+    `attack_range` but no piercing weapon (none in the game) still attacks an entity closer than its minimum reach
+    (`AttackRange.isInRange` in `startAttack`); another player's or a mob's kinetic hit is heard with the item of the hand
+    its living entity flags say it uses, else its main hand's.
 - **Breaking a block** goes as in the game's client (`src-patches/0029-mining-progress.patch`, 2026-12-11;
   `src/mineflayer/blockBreaking.ts`, MultiPlayerGameMode's start/continue/stopDestroyBlock): the progress grows each
   tick by that tick's own rate (the game's `getDestroyProgress`, summed in single precision), so a jump (5× slower in
@@ -5212,8 +5282,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     (`@nxg-org/mineflayer-physics-util`'s dependency patch) reads `bot.itemUseMovement`
     (`src/mineflayer/plugins/itemUseMovement.ts`): the player's own use session (`LocalPlayer.isUsingItem`, any held
     use — food, a bow, a shield, a spyglass, a goat horn, a trident, a brush, a bundle, an eye of ender — until its
-    release, the server's end or entity event 9) and the used stack's `use_effects` (its component, else the spears'
-    default — full speed, sprinting allowed —, else `UseEffects.DEFAULT`: 0.2, no sprint; `movementWhileUsing.ts`). The
+    release, the server's end or entity event 9) and the used stack's `use_effects` (its component, else its item's
+    default — the game's, dumped: a spear's full speed with sprinting allowed, "Spears and the 26.x weapon components"
+    —, else `UseEffects.DEFAULT`: 0.2, no sprint; `movementWhileUsing.ts`). The
     multiplier scales the input itself, before its length is capped, so a diagonal walk is slowed as vanilla's (0.2 ×
     0.98 × √2 of a free diagonal walk, the physics had 0.2). No sprint starts while an item is used (unless its
     `use_effects` allow it); a sprint already going on goes on (`shouldStopRunSprinting` does not look at the item; the
@@ -7775,8 +7846,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     (the same +Z sense). Not seen: the riptide spin, the brush, bundles, goat horns and spears, glints on special items,
     single player (Space Squid 1.21.4), the multi-threaded renderer.
   - **Not done:** patterns on shields and banner items (a player head item has its profile's skin since wave 4:
-    "Players' skins"); the vanilla spears' use pose (the server sends a stack's components only where they differ from its item's: no
-    `kinetic_weapon` for a plain spear); mobs' held items (their bedrock models keep the renderer's own placement, a
+    "Players' skins"); (the vanilla spears' use pose, without the `kinetic_weapon` the server never sends: done since,
+    "Spears and the 26.x weapon components"); mobs' held items (their bedrock models keep the renderer's own placement, a
     special item flat); horses' armour and saddles and wolves' armour on the renderer's horse and wolf models, a
     strider's saddle (pigs' and camels' saddles, the happy ghast's harness and llamas' carpets are drawn: "Entity
     models", "Mob variants"); the legacy hand renderer. (Mobs' held items, mounts' armour and saddles: "What mobs

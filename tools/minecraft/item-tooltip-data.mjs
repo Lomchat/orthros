@@ -12,11 +12,17 @@
 //   modifiers), the attributes' sentiment, the dyes' firework colours, the slot groups' order, the player's base attack
 //   damage and speed — DumpItemTooltipData.java, by reflection on the server's own registries;
 // - the language keys the game renames when it loads a language (assets/minecraft/lang/deprecated.json "renamed": a
-//   smithing template's and a banner pattern's names, a shulker box's contents lines…).
+//   smithing template's and a banner pattern's names, a shulker box's contents lines…);
+// - each item's default value of the components the client acts on (COMBAT_COMPONENTS: a spear's reach, stab, charge,
+//   swing and use), whole — DumpItemTooltipData.java reads them field by field from the items once bound to the vanilla
+//   data pack's registries — and put in the shape a stack that carries one has in the client (the protocol's: the
+//   client tree's minecraft-data SlotComponent types for that version, field by field in the same order; a field or a
+//   type that does not match stops the run).
 // Run once per game version the client speaks (the tables are that version's; nothing of them is fetched by players):
 //   node tools/minecraft/item-tooltip-data.mjs --out <client tree>/src/react/inventory/itemTooltipData.ts
 //     [--version <v>: the server of that version, 26.1.2 by default — the client's table's] [--server-dir
 //     <data/engines/minecraft-server-…>] [--java <java 25+>]
+//     [--protocol <minecraft-data protocol.json of the server's version; else the client tree's, found from --out>]
 // Its scratch (the reports) goes to /tmp/orthros-scratch/mcbuild/cache/item-tooltip-data/, removed at the end.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,12 +40,60 @@ const pin = [lock.server, ...(lock.server.earlier ?? [])].find(s => s.version ==
 if (!pin && !args.includes('--server-dir')) { console.error(`lock.json server: no release of ${version} (server, server.earlier)`); process.exit(2) }
 const serverDir = opt('--server-dir', path.join(dataDir, 'engines', pin?.id ?? ''))
 const out = opt('--out')
-if (!out) { console.error('usage: item-tooltip-data.mjs --out <file> [--server-dir <dir>] [--java <java>]'); process.exit(2) }
+if (!out) { console.error('usage: item-tooltip-data.mjs --out <file> [--version <v>] [--server-dir <dir>] [--java <java>] [--protocol <protocol.json>]'); process.exit(2) }
 const release = JSON.parse(fs.readFileSync(path.join(serverDir, 'release.json'), 'utf8'))
 const java = opt('--java', process.env.ORTHROS_JAVA ?? [`/usr/lib/jvm/java-${release.javaMajor}-openjdk-amd64/bin/java`].find(j => fs.existsSync(j)) ?? 'java')
 const classpath = release.classpath.map(c => path.join(serverDir, c)).join(':')
 const serverJar = release.classpath.map(c => path.join(serverDir, c)).find(c => /\/versions\/[^/]+\/server-[^/]+\.jar$/.test(c))
 const scratch = '/tmp/orthros-scratch/mcbuild/cache/item-tooltip-data'
+/** The default components the client acts on (a spear's: attack reach, stab, charge, swing, use); 26.3 split
+ * swing_animation into attack_animation and interact_animation (a version has the names it has) */
+const COMBAT_COMPONENTS = ['attack_range', 'kinetic_weapon', 'piercing_weapon', 'swing_animation', 'attack_animation',
+  'interact_animation', 'minimum_attack_charge', 'use_effects']
+
+/** minecraft-data's protocol of the server's version (its SlotComponent types: the shape a stack's component has) */
+const protocolPath = () => {
+  const given = opt('--protocol')
+  if (given) return given
+  const data = path.join(path.resolve(out, '../../../..'), 'node_modules/minecraft-data/minecraft-data/data')
+  const paths = JSON.parse(fs.readFileSync(path.join(data, 'dataPaths.json'), 'utf8')).pc
+  const version = [release.version, release.version.split('.').slice(0, 2).join('.')].find(v => paths[v]?.protocol)
+  if (!version) throw new Error(`minecraft-data in ${data} has no protocol for ${release.version} (--protocol)`)
+  return path.join(data, paths[version].protocol, 'protocol.json')
+}
+
+/**
+ * A component's value as the game's dump gives it (a record: its fields in order; an Optional: null when empty; a
+ * holder: its value; an enum: its name) in the shape the protocol's type `type` gives a stack's component: a container's
+ * fields by name, in order; an option left out when empty; a registry holder's inline form; a mapper's name.
+ */
+const protocolShape = (types, value, type, where) => {
+  const fail = (why) => { throw new Error(`${where}: ${why} (${JSON.stringify(value)} as ${JSON.stringify(type)})`) }
+  if (typeof type === 'string') {
+    if (types[type] !== undefined && types[type] !== 'native') return protocolShape(types, value, types[type], `${where} ${type}`)
+    if (['f32', 'f64'].includes(type)) return typeof value === 'number' ? value : fail('not a number')
+    if (['varint', 'i32', 'i16', 'i8', 'u8', 'varlong', 'i64'].includes(type)) return Number.isInteger(value) ? value : fail('not an integer')
+    if (type === 'bool') return typeof value === 'boolean' ? value : fail('not a boolean')
+    if (type === 'string') return typeof value === 'string' ? value : fail('not a string')
+    fail('an unknown type')
+  }
+  const [kind, spec] = type
+  if (kind === 'container') {
+    if (!Array.isArray(value) || value.length !== spec.length) fail(`not ${spec.length} fields`)
+    const shaped = {}
+    spec.forEach((field, i) => {
+      if (!field.name) fail('an anonymous field')
+      const v = protocolShape(types, value[i], field.type, `${where}.${field.name}`)
+      if (v !== undefined) shaped[field.name] = v
+    })
+    return shaped
+  }
+  if (kind === 'pstring') return typeof value === 'string' ? value : fail('not a string')
+  if (kind === 'option') return value === null ? undefined : protocolShape(types, value, spec, where)
+  if (kind === 'mapper') return Object.values(spec.mappings).includes(value) ? value : fail('not one of its names')
+  if (kind === 'registryEntryHolder') return { [spec.otherwise.name]: protocolShape(types, value, spec.otherwise.type, where) }
+  fail('an unhandled type')
+}
 
 fs.rmSync(scratch, { recursive: true, force: true })
 fs.mkdirSync(scratch, { recursive: true })
@@ -47,8 +101,9 @@ try {
   // ---- the game's own: reports, registries, language renames
   execFileSync(java, ['-Xmx1500m', '-cp', classpath, 'net.minecraft.data.Main', '--reports', '--output', scratch],
     { cwd: scratch, stdio: ['ignore', 'ignore', 'inherit'] })
-  const dump = JSON.parse(execFileSync(java, ['-Xmx1g', '-cp', classpath, path.join(here, 'DumpItemTooltipData.java')],
-    { cwd: scratch, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }))
+  // (the last line: loading the data pack logs on stdout before it)
+  const dump = JSON.parse(execFileSync(java, ['-Xmx1g', '-cp', classpath, path.join(here, 'DumpItemTooltipData.java'), ...COMBAT_COMPONENTS],
+    { cwd: scratch, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n').at(-1))
   const deprecated = JSON.parse(execFileSync('unzip', ['-p', serverJar, 'assets/minecraft/lang/deprecated.json'], { encoding: 'utf8' }))
 
   const itemsDir = path.join(scratch, 'reports/minecraft/components/item')
@@ -87,6 +142,29 @@ try {
     if (!extra) continue
     if (!groups.has(extra)) groups.set(extra, [])
     groups.get(extra).push(name)
+  }
+
+  // ---- the default components the client acts on, in the protocol's shape: the value most items share (their base),
+  // each item's other one, and null for an item without the component when there is a base (else it would get the base)
+  const protocolTypes = JSON.parse(fs.readFileSync(protocolPath(), 'utf8')).types
+  const slotComponents = protocolTypes.SlotComponent?.[1]?.find?.(field => field.name === 'data')?.type?.[1]?.fields
+  if (!slotComponents) throw new Error('the protocol has no SlotComponent data switch')
+  const componentBase = {}
+  const componentDefaults = {}
+  for (const [component, byItem] of Object.entries(dump.componentDefaults)) {
+    if (!slotComponents[component]) throw new Error(`the protocol has no component ${component}`)
+    const shaped = Object.fromEntries(Object.entries(byItem).map(([item, v]) => [item, protocolShape(protocolTypes, v, slotComponents[component], `${item} ${component}`)]))
+    const counts = new Map()
+    for (const v of Object.values(shaped)) counts.set(JSON.stringify(v), (counts.get(JSON.stringify(v)) ?? 0) + 1)
+    const [common, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? []
+    const base = count > Object.keys(items).length / 2 ? common : undefined
+    if (base !== undefined) componentBase[component] = JSON.parse(base)
+    for (const [item, v] of Object.entries(shaped)) {
+      if (JSON.stringify(v) !== base) (componentDefaults[item] ??= {})[component] = v
+    }
+    if (base !== undefined) {
+      for (const item of Object.keys(items)) if (!(item in shaped)) (componentDefaults[item] ??= {})[component] = null
+    }
   }
 
   const json = v => JSON.stringify(v)
@@ -144,9 +222,20 @@ try {
     '/** The language keys the game renames as it loads a language (lang/deprecated.json renamed): from → to */',
     `export const RENAMED_KEYS: Record<string, string> = ${json(deprecated.renamed)}`,
     '',
+    '/**',
+    ' * Each item\'s default value of the components the client acts on, in the shape a stack carrying one has (the',
+    ' * protocol\'s), where it is not the value the other items share (ITEM_COMPONENT_BASE; absent there: none; null: this',
+    ' * item has none):',
+    ` * ${COMBAT_COMPONENTS.filter(c => dump.componentDefaults[c]).join(', ')}`,
+    ' */',
+    'export const ITEM_COMPONENT_DEFAULTS: Record<string, Record<string, any>> = {',
+    ...Object.entries(componentDefaults).sort(([a], [b]) => a.localeCompare(b)).map(([name, d]) => `  ${name}: ${json(d)},`),
+    '}',
+    `export const ITEM_COMPONENT_BASE: Record<string, any> = ${json(componentBase)}`,
+    '',
   ]
   fs.writeFileSync(out, lines.join('\n'))
-  console.log(`${out}: ${Object.keys(defaults).length} items with defaults, ${dump.potions.length} potions, ${dump.effects.length} effects, ${Object.keys(deprecated.renamed).length} renamed keys`)
+  console.log(`${out}: ${Object.keys(defaults).length} items with defaults, ${dump.potions.length} potions, ${dump.effects.length} effects, ${Object.keys(deprecated.renamed).length} renamed keys, ${Object.keys(componentDefaults).length} items with their own combat components`)
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true })
 }
