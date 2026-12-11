@@ -6332,9 +6332,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   follows. The locale goes to the server in the game's form (`fr_fr`, where the client sent `fr-FR`), from the
   configuration state's Client Information on (the protocol library sent `en_us` there; `webFeatures.ts`); a change in
   Options applies at once and is sent. The interface's font is the game's, Mojangles (the client's own copy), for its
-  `minecraft` family too (both inlined in the CSS: no text drawn before the font; each family is used alone somewhere
-  and one `@font-face` has one name, so the 72 KB font is in the sheet twice — brotli sends it once, the sheet is 46 KB
-  on the wire against 52.6 KB with Minecraftia, and the page parses 87 KB more): Minecraftia, its former face, has no é,
+  `minecraft` family too (each family is used alone somewhere and one `@font-face` has one name: both name one font
+  file, `static/font/mojangles.<hash>.ttf`, 18 KB on the wire, which `index.html` preloads with its scripts — "Single
+  player's code, the title screen's music and the fonts on a slow link" below; until then the 72 KB font was inlined
+  in the sheet twice, which brotli sent once but the page parsed twice): Minecraftia, its former face, has no é,
   è, É, À, Ê, Œ or ’, which then came from a system font in the middle of a word; Mojangles has every character of the
   French file but four arrows.
 - **The interface's language** (`src-patches/0031-french-interface.patch`, 2026-12-11): the client's own screens in the
@@ -6653,7 +6654,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **A join's downloads first** (`src/slowLinkStartup.ts`): while a join loads (from Join to the world shown) no music
     track starts streaming, and a track whose file still takes more than 5 s to download at the pace it came (the title
     screen's: a few MB) stops as the join starts — on a fast link it is all there within a second and plays on, as in
-    the game. The sound map (`sounds.js`, 99 KB) is loaded once the world shows (nothing plays before), unless the title
+    the game (held and taken up after the world since, and on a slow link only: "Single player's code, the title
+    screen's music and the fonts on a slow link" below). The sound map (`sounds.js`, 99 KB) is loaded once the world shows (nothing plays before), unless the title
     screen's music did. The voice rooms' library (livekit, 120 KB on the wire) loads when a room is joined, no longer
     with the page.
   - **Ahead on the title screen**: once it has been up a second, the idle link brings, one file at a time and at low
@@ -6690,14 +6692,80 @@ no account of the game's publisher — single player (a signed-in player's priva
   the world shown at 72.4 s, 4.3 MB over HTTP before it; what `index.html` loads before the title screen, its scripts
   and styles each brotli-compressed at quality 11, 2.93 MB (r5 2.96, this patch alone 2.84: the other packages add 82
   KB). Not
-  done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still hold the single player's
-  code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression), which many modules import;
-  splitting it out is a refactor of its own. (2) The terrain screen still takes 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s):
+  done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still held the single player's
+  code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression) — split out since, the next
+  item. (2) The terrain screen still takes 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s):
   the player's column reaches the renderer 0.3 s after the spawn, but the renderer's light and mesh pipeline gives its
   sections their first mesh only once ~0.4 MB more of the area streamed in (what it waits for there was not
   investigated): the renderer's own work, for a package of its own. Under CDP throttling the game's WebSocket got
   20-30 KB/s meanwhile (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints,
   per guest, when its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES).
+- **Single player's code, the title screen's music and the fonts on a slow link**
+  (`src-patches/00NN-slow-link-bundle-and-music.patch`, 2026-12-11: the client's `src/localServerLoader.ts`,
+  `src/localServerCode.ts`, `src/worldgen/datapackState.ts`, `src/index.ts`, `src/createLocalServer.ts`,
+  `src/worldgen/datapack.ts`, `src/react/PauseScreen.tsx`, `src/react/CreateWorld.tsx`, `src/react/Select.tsx`,
+  `src/worldDrop/droppedWorld.ts`, `src/slowLinkStartup.ts`, `src/basicSounds.ts`, `src/sounds/musicSystem.ts`,
+  `src/styles.css`, `rsbuild.config.ts`; Orthros' `tools/minecraft/lib.sh` `mc_check_dist`, `src/server/server.js`'s
+  font types). What `index.html` loads before the title screen, brotli at quality 11: 2.92 MB in r6, 2.54 MB now
+  (scripts 2.83 → 2.51 MB, style sheets 91 → 21 KB, plus the font's 18 KB).
+  - **Single player's server is a chunk of its own** (`localServerLoader.ts` loads `localServerCode.ts`): Space Squid,
+    minecraft-worldgen, the Anvil format, the YAML parser and the code that runs them (`createLocalServer.ts`,
+    `flyingSquidEvents.ts`, `worldgen/`) — 1.3 MB of script, 0.33 MB on the wire, that a join to a server never ran. It
+    loads when the world list or the world creation screen opens, when a world of this browser is opened any other way
+    (a link, a dropped world: `connect` asks for it beside the game data and waits for it under "Démarrage du serveur
+    local"), and on a fast link (from 1 MB/s, below) once the title screen's loading ahead is over, when the page is
+    idle; never for a server's join nor for the guest of a world opened to LAN (the features Space Squid lacks, which
+    that guest needs, are in the loader). What tied it to the first download: `index.ts`'s imports (the server's start,
+    `flyingSquidEvents`, the world generator's benchmark `?worldgenPerf`), the pause screen's list of a world's folders
+    (saving a world kept in memory: read from the chunk, there then) and the world creation screen's data pack row
+    (its state now in `worldgen/datapackState.ts`; its code — adm-zip — with the chunk, whose IndexedDB read and HEAD
+    request for `gendata-ext.zip` no longer run at the page's start). The world generator's workers share one of its
+    files. There is no copy of the client's code in the browser (no service worker): offline, single player was not
+    reachable before either. `mc_check_dist` (`build.sh`, `dev.sh build`) fails a build whose scripts loaded with the
+    page hold `createMCServer`: a static import would put the 0.33 MB back silently.
+  - **Loaded when used**: react-select (the world creation screen's version field, 79 KB, 22 KB on the wire:
+    `Select.tsx` draws nothing until it came) and the YAML parser (a dropped world's warp files).
+  - **The fonts are files**: Mojangles once (`static/font/`, 72 → 18 KB in brotli), named by both `@font-face` rules
+    and preloaded by `index.html` beside its scripts (its text never drawn in another face first); the icons' font is
+    no longer inlined as both WOFF2 and WOFF (60 KB of base64): the browser takes the WOFF2 (19 KB) when an icon shows
+    (`output.dataUriLimit.font` 0; single-file builds inline everything as before). A style sheet names them from its
+    own folder (`tools.cssExtract` `publicPath: 'auto'`): with the page's relative `assetPrefix` they were
+    `./static/font/…` read from `static/css/` — the icons' TTF fallback had that broken address in r6, never asked
+    for. `server.js` sends `.woff2` and `.woff` as fonts.
+  - **The title screen's music on a slow link** (`slowLinkStartup.ts`): the link's rate is measured from the page's own
+    downloads (Resource Timing: the bytes of the files that came over the network, over the time some were coming in;
+    else `navigator.connection`). Below 1 MB/s the title screen's music (its sound map, then its track) starts only once
+    the link is idle — the title screen's loading ahead over, or a world shown —; a fast link keeps the game's timing.
+    On a slow link, a track whose file still takes more than 5 s to download when a join starts no longer stops: its
+    download is held (the audio element lets the file go, its position kept, silent) and taken up from there once the
+    world shows or the join ended (`StreamHandle.holdDownload`, `resumeDownload`) — the track goes on into the world,
+    as the game's does; on a fast link it plays on. What is left is read from the buffered range at the playing
+    position: Chrome reads an Ogg file's end first (its duration), so the last range always said the file was all there
+    and no track ever gave way (r6's "stops as the join starts" never fired). The link's rate decides, not the pace the
+    track came at: with enough of it ahead the browser waits before asking for more, and on a fast link a track 6 s
+    into its play looked 2 minutes from done (held through a join in the second run below, hence the rule).
+  Measured (cold cache, a browser context each in one browser, CDP throttling with 100 ms of latency, SwiftShader,
+  the dev release with the install's brotli copies against r6 on orthros.service's loopback port, FC2M2 at 26.3, a
+  `Check…` guest joining from the title screen at once; `/tmp/orthros-scratch/mcdev/slow-link-bundle-and-music/
+  measure.mjs`, two runs): at 85 KB/s the title screen at 35.9-36.1 s (r6 42.7), the world shown at 65.1-65.5 s (r6
+  73.4), 4.0-4.1 MB over HTTP before it (r6 4.4), no music track nor single player's file before it (r6 none either:
+  no track had started before the click); one request for the font (the preload's), the icons' WOFF2 only. At 3.9
+  MB/s with 6-10 s on the title screen first: the title screen at 4.6-5.0 s (r6 5.9), single player's four files
+  asked for 2.6 s after it (the loading ahead over) and in 0.25 s, the world shown 5.0-5.5 s after the click (r6 5.7).
+  Single player at 400 KB/s (a slow link: nothing ahead): its four files asked for at the click on Singleplayer
+  (0.33 MB, in 2.5 s), the world (1.21.4, Space Squid, its generator in workers) shown 22.7-25.2 s after the click,
+  its music after it. At 150 KB/s, the title screen's music let start (`forceStartMusic`: it waited for the loading
+  ahead, 13 s after the title screen) and Join 2.5 s after its request: the track's request ended at the join (held),
+  taken up at its position (`Range: bytes=327680-`) 0.3 s after the world showed, the same track then playing in the
+  world; no page error in any run. The fast-link rule of the held track came after these runs (not
+  run again in a browser). Not done: the single player
+  screens themselves (the world list, creation and edition, ~70 KB of script, ~20 KB on the wire: imported by
+  `reactUi.tsx`, `index.ts` and the title screen, files many packages change); the resource packs screen (~25 KB,
+  ~13 KB on the wire, half of it its sprites in base64: five modules import it, three of them shared); minecraft-protocol's server half (node-rsa: ~70
+  KB, ~18 KB on the wire — its index requires it, so only an alias of the package with a late-bound `createServer`
+  would split it); deepslate's world generator (~63 KB, ~15 KB on the wire), which the renderer's `guiRenderer.ts`
+  imports whole from deepslate's index (a renderer patch; marking deepslate free of side effects would risk what its
+  modules register as they load).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
