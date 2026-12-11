@@ -6699,12 +6699,49 @@ no account of the game's publisher — single player (a signed-in player's priva
   KB). Not
   done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still hold the single player's
   code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression), which many modules import;
-  splitting it out is a refactor of its own. (2) The terrain screen still takes 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s):
-  the player's column reaches the renderer 0.3 s after the spawn, but the renderer's light and mesh pipeline gives its
-  sections their first mesh only once ~0.4 MB more of the area streamed in (what it waits for there was not
-  investigated): the renderer's own work, for a package of its own. Under CDP throttling the game's WebSocket got
-  20-30 KB/s meanwhile (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints,
-  per guest, when its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES).
+  splitting it out is a refactor of its own. (2) The terrain screen then still took 13 s at 85 KB/s (2.5-4 s at 3.9
+  MB/s): the renderer's mesher came only once the world started — the next bullet, since
+  `src-patches/00NN-first-terrain-meshing.patch`. Under CDP throttling the game's WebSocket got 20-30 KB/s meanwhile
+  (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints, per guest, when its
+  world showed (SHOWN), the bytes its page took over HTTP until then (BYTES) and how long its terrain screen stayed
+  after its world's start (TERRAIN: the client's "bot spawned" and "Loading terrain: <reason>" logs).
+- **The terrain screen's renderer part** (`src-patches/00NN-first-terrain-meshing.patch`, 2026-12-11: the client's
+  `src/core/mesherWorkerPreload.ts`, `src/index.ts`, `src/slowLinkStartup.ts`; the renderer's `lib/mesherWorkerPool.ts`,
+  `lib/worldrendererCommon.ts` and `wasm-mesher/worker/mesherWasm.ts` in its dependency patch, its worker bundles rebuilt
+  by the build). A first join profiled (a Chrome performance trace, and the page's own events: its HTTP requests, the
+  game's WebSocket bytes, the renderer's worker messages; a cold browser context at 85 KB/s and at 3.9 MB/s, FC2M2 on
+  26.3): of the 12.9 s from the player's spawn to the world shown at 85 KB/s, 11.3 s were the WASM mesher's worker
+  script (`mesherWasm.js`, 5 MB, 416 KB in brotli) downloading — the renderer starts its workers when the world starts,
+  at the first position, so that download shared the link with the first chunks —, while the join's "Loading mesher"
+  step had checked `mesher.js`, the JavaScript mesher the renderer does not use (172 KB in brotli, for nothing). At 3.9
+  MB/s, of 2.15 s, the worker's script ran 0.63 s, its WebAssembly took ~0.2 s more, the camera's column waited for the
+  renderer's 200 ms batch of columns and, in the worker, behind every column received before it (17 ms each). The game
+  has its renderer installed and running before a level loads; now:
+  - the join loads the renderer's own mesher (its `rendererMesher` option: the WASM one by default) along with the game
+    data, starts its workers (the mesher's own count) and connects once they answer: the renderer takes them
+    (`mesherWorkerPool.ts`: a worker started ahead has had nothing but pings), so the world's first chunk finds them
+    running; the title screen's loading ahead fetches that mesher too (not mesher.js);
+  - the worker starts its WebAssembly as it starts (its data's `mesherData` waits for that same start), not when its
+    data comes;
+  - the column holding the camera skips the renderer's 200 ms batch (the columns pending are added with it, in their
+    order), and the worker meshes it on its next turn rather than at its next poll (50 ms). The worker already meshed
+    the nearest columns first (as the game's `SectionRenderDispatcher` sorts by distance); nothing else is reordered,
+    so the farther columns keep their turn once the screen closes.
+  What the first join loads before the world shows is 172 KB lighter (mesher.js; the WASM mesher was always loaded
+  before it showed); the mesher's 416 KB come before the connection instead of after the spawn, so at 85 KB/s the
+  world's start comes 3.6 s later and the screen closes 11 s sooner. Measured 2026-12-11 (one cold run each, dev
+  server, SwiftShader capped at 4 cores, FC2M2 on 26.3, an immediate Join), before → after: at 85 KB/s from the camera's
+  column received to the screen closing 11.8 → 0.53 s, from the spawn 12.0 → 0.79 s, the world shown 28.4 → 20.7 s
+  after Join (the page polled, after the first frame); at 3.9 MB/s 1.9 → 0.9 s, 2.15 → 1.24 s, 4.9 → 3.9 s; the frame
+  times after the join no worse (p50 133 → 83 ms and 200 → 150 ms under SwiftShader: the shared machine's noise); single
+  player (`?sp=1`, Space Squid 1.21.4) took the started worker too and showed its world. That browser run had the
+  camera column's batch skip, not yet the worker's early WebAssembly and next-turn meshing: those two were checked in
+  Node only, the built `mesherWasm.js` driven as the renderer drives it (a 26.3 column meshed, no error, the binary
+  fetched at the worker's start rather than at its data; with the renderer's messages sent at once, its data waits for
+  that start). The screen closes, as the game's rule says (`src/levelLoad.ts`), with the camera's column meshed alone if
+  its neighbours have not come yet: they are meshed as they come. Not done: the first frame after the screen is the
+  renderer's own work (its shaders compiled, every section uploaded: 0.8 s under SwiftShader), not measured on a GPU;
+  `lightOwnerWorker.js` (client light, 15 KB) still comes when the world starts (it does not hold the first mesh).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,

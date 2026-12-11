@@ -15,6 +15,9 @@
 // --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection. Each guest's
 // world shown (the loading screen closed: SHOWN) and the bytes its page took over HTTP until then (BYTES: the client's
 // files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
+// Each guest's terrain screen ("Chargement du terrain...", the client's levelLoad.ts): the time from its world's start
+// (the player's first position: the client's "bot spawned" log) to that screen closing, and why it closed (TERRAIN) —
+// the renderer's part of a join (first-terrain-meshing: 12.9 s at 85 KB/s before, the WASM mesher fetched only then).
 // Its guests are not signed in: on a site whose libraries are invite-only (the live one) run it from the machine against
 // the server's own loopback port (--url http://127.0.0.1:8095 for orthros.service), a local request without
 // X-Forwarded-For reading every game; through the public front it would find the version in no library.
@@ -89,6 +92,13 @@ try {
     }
     // (the bytes it took over HTTP — body and headers as they came, compressed —, until its world showed)
     page.bytes = 0;
+    // (the terrain screen: the client's logs at its world's start and when the screen closes)
+    page.terrain = {};
+    page.on('console', (m) => {
+      const text = m.text();
+      if (text.startsWith('bot spawned')) page.terrain.start ??= Date.now();
+      else if (text.startsWith('Loading terrain: ') && !page.terrain.closed) page.terrain.closed = [Date.now(), text.slice(17)];
+    });
     page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) page.bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
     page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
     page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
@@ -165,6 +175,10 @@ try {
   const shown = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 60000, polling: 100 }).then(() => { p.shown = at(); return true; }, () => false)));
   console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${at()} s`);
   for (const p of pages) console.log(`BYTES ${Math.round(p.bytes / 1024)} KB over HTTP before its world showed (${p.shown ?? 'not shown'} s)`);
+  for (const p of pages) {
+    const { start, closed } = p.terrain;
+    console.log(`TERRAIN ${start && closed ? `${closed[0] - start} ms from the world's start to the terrain screen closing (${closed[1]})` : 'not measured'}`);
+  }
   await new Promise((r) => setTimeout(r, seconds * 1000));
   // (with the release's French interface: the first guest's pause screen, then back to the game)
   let frenchOk = true;
