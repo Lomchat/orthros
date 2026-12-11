@@ -5178,14 +5178,20 @@ no account of the game's publisher — single player (a signed-in player's priva
     trident, spear, spyglass, goat horn, brush, any held item; swimming and crawling (the swim amount over 11 ticks, the
     body along the view under water, the strokes), elytra flight (the body along the view and turned toward the
     movement, the wings spread by `ElytraAnimationState`), sleeping (laid on the bed by its facing — the client reads
-    the bed at `sleeping_pos`, `entityPoseEvents.ts` —, moved 1.52 toward its foot), riptide's spin; the cape follows
-    the movement (`extractCapeState`).
+    the bed at `sleeping_pos`, `entityPoseEvents.ts` —, moved 1.52 toward its foot), riptide's spin; in a boat, the
+    body along the boat and the head turned from it toward the view (`Boat.clampRotation`'s 105°; one's own head stayed
+    straight); the cape follows the movement (`extractCapeState`). One's own off-hand item is on one's own entity (the
+    server sends a player none of its own equipment and the client copied only the armour and the held item:
+    `entityPoseEvents.ts` copies the off-hand slot), so a shield raised or a bow drawn in the off hand poses the arm,
+    and the item is drawn.
   - **Mobs** (their models' `setupAnim`): the head toward its look on every mob whose model turns it (the head's turn
     was baked once at spawn, radians read as degrees: no more); spiders on eight legs; zombies (and husks, drowned,
     zombified piglins, zombie villagers) with their arms out, raised higher when aggressive, their swing; skeletons
     aiming their bow while aggressive, fighting with their arms without one; an enderman's arms and legs, its block
     (`CarriedBlockLayer`) and its open jaw while angry; the wings of chickens and parrots (flapping off the ground),
-    bats, phantoms, bees, vexes and allays; squid and ghast tentacles; a blaze's rods turning; wolves' and cats' tails
+    bats, phantoms, vexes and allays; a bee's wings beating and its legs hanging back unless it rests on the ground,
+    still (`BeeRenderer`) — the ground as each entity's last move says (its on-ground flag, which mineflayer keeps for
+    the player only: `entityPoseEvents.ts` keeps it on the entity), else its rise or fall —; squid and ghast tentacles; a blaze's rods turning; wolves' and cats' tails
     and their sitting pose (tamable flag), parrots sitting; an iron golem's walk, attack (entity event 4) and flower
     (11, 34); a sheep grazing (10); an unhappy villager shaking its head; fish tails; a creeper swelling (its size and
     white flash, `CreeperRenderer`). A mob's swing (entity animation 0) made the player's own model swing: no more.
@@ -5205,10 +5211,15 @@ no account of the game's publisher — single player (a signed-in player's priva
     back to its colours a second later; B hurt in a wall then not red while gliding and asleep; a skeleton aiming and
     zombies with their arms out at night, an iron golem attacking a zombie, a sitting cat, an enderman with its block,
     an ignited creeper swollen, a chicken, a sheep, a bat, a parrot, a phantom, a blaze), and its own model in third
-    person drawing a bow: each as above, no page error. Its cost in the page with 24 mobs walking around (the shared
-    server's loaded CPU): 0.9 ms a frame — the mobs' rigs 0.7, the roots 0.14, the players' state 0.04 — of the
-    entities' 1.5 ms. Not seen: crawling, riptide, the crossbow, trident, spear, spyglass, horn and brush poses, capes
-    (no cape on the server), the multi-threaded renderer (its worker bundle is built from the same sources). Not done: a
+    person drawing a bow: each as above, no page error. Then, on the same server: its own model in a boat in third
+    person, the view turned 0.8 from the boat (the body along the boat, the head turned 0.8 with the view's pitch); a
+    shield put in its off hand (on its entity, drawn in its left hand); a bee on the ground with `OnGround` set (wings
+    and legs still) and a bee hovering still in the air (wings beating, legs back). Its cost in the page with 24 mobs
+    walking around (the shared server's loaded CPU): 0.9 ms a frame — the mobs' rigs 0.7, the roots 0.14, the players'
+    state 0.04 — of the entities' 1.5 ms. Not seen: crawling, riptide, the crossbow, trident, spear, spyglass, horn and
+    brush poses, one's own shield raised (a right click with a sword in the main hand uses the sword: mineflayer-mouse
+    takes any item that is not a block for usable, where the game falls back to the off hand), capes (no cape on the
+    server), the multi-threaded renderer (its worker bundle is built from the same sources). Not done: a
     player's body turning behind its head (the renderer turns the whole model with the head), the game's keyframe
     animations of the frog, warden, sniffer, goat and armadillo-era mobs the renderer draws with its own models,
     illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking, foxes,

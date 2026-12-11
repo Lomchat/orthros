@@ -1,8 +1,20 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index d5b6e04..4c6093a 100644
+index d5b6e04..49f73b7 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
-@@ -1995,7 +1995,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
+@@ -1,3 +1,11 @@
++diff --git a/node_modules/.vitest/results.json b/node_modules/.vitest/results.json
++new file mode 100644
++index 0000000000000000000000000000000000000000..09242b4b30f8b21860b9f93656ca658ae69ea51a
++--- /dev/null
+++++ b/node_modules/.vitest/results.json
++@@ -0,0 +1 @@
+++{"version":"0.34.6","results":[[":src/three/entity/animations.test.ts",{"duration":271,"failed":false}],[":src/three/entity/horseEntityScale.test.ts",{"duration":192,"failed":false}],[":src/three/entity/entityHeadPose.test.ts",{"duration":39,"failed":false}],[":src/three/entity/boatPaddleAnimation.test.ts",{"duration":111,"failed":false}],[":src/three/entity/boatModelRotation.test.ts",{"duration":74,"failed":false}],[":src/three/entity/boatPassengerRotation.test.ts",{"duration":38,"failed":false}],[":src/three/entity/boatRenderSetup.test.ts",{"duration":112,"failed":false}],[":src/three/entity/horseHeadAnimation.test.ts",{"duration":276,"failed":false}],[":src/three/entity/localVehicleRendering.integration.test.ts",{"duration":111,"failed":false}],[":src/three/entity/minecartLocalPassengerRendering.test.ts",{"duration":67,"failed":false}],[":src/three/entity/legWalkAnimation.test.ts",{"duration":281,"failed":false}],[":src/three/entity/localHorseCameraYawLock.test.ts",{"duration":14,"failed":false}],[":src/three/entity/horsePassengerRendering.test.ts",{"duration":229,"failed":false}],[":src/three/entity/interpolationPolicy.test.ts",{"duration":110,"failed":false}],[":src/three/entity/vehiclePassengerProduction.test.ts",{"duration":16,"failed":false}],[":src/three/entity/networkHeadPitchRendering.test.ts",{"duration":408,"failed":false}],[":src/three/entity/remoteBoatPassengerRotation.integration.test.ts",{"duration":82,"failed":false}],[":src/lighting/versioning/pendingSectionFlush.test.ts",{"duration":43,"failed":false}],[":src/lighting/debug/clientLightTrace.test.ts",{"duration":36,"failed":false}],[":src/lib/skyEnvironment.test.ts",{"duration":12,"failed":false}],[":src/lighting/versioning/clientLightVersions.test.ts",{"duration":16,"failed":false}],[":src/three/adaptivePacing.test.ts",{"duration":393,"failed":false}],[":src/lib/sectionTrace.test.ts",{"duration":76,"failed":false}],[":src/mesher-shared/modelsGeometryCommon.test.ts",{"duration":19,"failed":false}],[":src/worldView/columnLoadQueue.test.ts",{"duration":158,"failed":false}],[":src/lighting/entity/entityLightController.test.ts",{"duration":50,"failed":false}],[":src/lighting/cache/rendererLightCache.test.ts",{"duration":1444,"failed":false}],[":src/graphicsBackend/rendererDefaultOptions.test.ts",{"duration":79,"failed":false}],[":src/wasm-mesher/worker/mesherWasm.ownerLightSync.test.ts",{"duration":24124,"failed":false}],[":src/lighting/tables/lightTablesRuntime.test.ts",{"duration":1587,"failed":false}],[":src/wasm-mesher/worker/mesherWasmLightMerge.test.ts",{"duration":390,"failed":false}],[":src/wasm-mesher/worker/mesherWasmOwnerLight.test.ts",{"duration":255,"failed":false}],[":src/three/blockAnimations.test.ts",{"duration":3077,"failed":false}],[":src/lib/workerSyncOps.test.ts",{"duration":360,"failed":false}],[":src/three/tests/clouds.test.ts",{"duration":3310,"failed":false}],[":src/wasm-mesher/tests/mesherWasmConversionCache.test.ts",{"duration":19,"failed":false}],[":src/three/tests/globalLegacyBuffer.test.ts",{"duration":3051,"failed":false}],[":src/three/tests/sectionOcclusionCull.test.ts",{"duration":118,"failed":false}],[":src/three/tests/sectionOcclusionGraph.test.ts",{"duration":93,"failed":false}],[":src/lighting/owner/clientLightOwner.test.ts",{"duration":3818,"failed":false}],[":src/wasm-mesher/worker/sentGeometry.test.ts",{"duration":17,"failed":false}],[":src/three/tests/sectionFade.test.ts",{"duration":114,"failed":true}],[":src/three/tests/cloudGeometry.test.ts",{"duration":13,"failed":false}],[":src/three/tests/blockEffects.test.ts",{"duration":38,"failed":false}],[":src/three/tests/smoothTimeOfDay.test.ts",{"duration":111,"failed":false}],[":src/three/tests/postProcessing.test.ts",{"duration":39,"failed":false}],[":src/three/tests/cubeMultiDraw.test.ts",{"duration":40,"failed":false}],[":src/three/tests/sunShadows.test.ts",{"duration":115,"failed":false}],[":src/three/tests/globalBlockBuffer.test.ts",{"duration":1643,"failed":false}],[":src/lighting/owner/lightOwnerHost.test.ts",{"duration":4461,"failed":false}],[":src/lighting/coordinator/clientLightCoordinator.test.ts",{"duration":24,"failed":false}],[":src/mesher-shared/mcDataWorkerShim.test.ts",{"duration":4292,"failed":false}],[":src/wasm-mesher/tests/mesherWasmNeighborhood.test.ts",{"duration":326,"failed":false}],[":src/three/tests/cubeDrawSpans.test.ts",{"duration":86,"failed":false}],[":src/wasm-mesher/tests/shaderCubeUvParity.test.ts",{"duration":412,"failed":true}],[":src/wasm-mesher/tests/cameraCollisionBlockCache.test.ts",{"duration":1736,"failed":false}],[":src/wasm-mesher/tests/mesherWasmColumnTickSelect.test.ts",{"duration":71,"failed":false}],[":src/three/tests/legacySectionCull.test.ts",{"duration":22,"failed":false}],[":src/three/tests/signTextureCache.test.ts",{"duration":10,"failed":false}],[":src/three/adaptiveResolution.test.ts",{"duration":13,"failed":false}],[":src/three/tests/legacyMultiDraw.test.ts",{"duration":20,"failed":false}],[":src/lib/worldrendererCommon.removeColumn.test.ts",{"duration":1586,"failed":false}],[":src/lib/worldrendererCommon.reconfigure.test.ts",{"duration":1674,"failed":false}],[":src/lib/worldrendererCommon.lightOwner.test.ts",{"duration":4444,"failed":false}],[":src/three/itemMeshCache.test.ts",{"duration":93,"failed":false}],[":src/mesher-shared/foliageSway.test.ts",{"duration":11,"failed":false}],[":src/mesher-shared/tests/visGraph.test.ts",{"duration":25,"failed":false}],[":src/three/handScene.test.ts",{"duration":11,"failed":false}],[":src/lighting/lightingDebugInfo.test.ts",{"duration":2609,"failed":false}],[":src/worldView/worldView.serverUnload.test.ts",{"duration":20,"failed":false}],[":src/worldView/worldView.columnOrder.test.ts",{"duration":24,"failed":false}],[":src/lib/lightmap.test.ts",{"duration":20,"failed":false}],[":src/lib/mesherResultQueue.test.ts",{"duration":20,"failed":false}],[":src/mesher-shared/tests/faceOcclusion.test.ts",{"duration":2900,"failed":false}],[":src/three/holdingBlockEatTransform.test.ts",{"duration":10,"failed":false}],[":src/lighting/owner/updateLight1171OwnerPath.test.ts",{"duration":70,"failed":true}],[":src/three/tests/threeJsSound.test.ts",{"duration":10,"failed":false}],[":src/three/tests/positionalAudioAttenuation.test.ts",{"duration":9,"failed":false}],[":src/wasm-mesher/tests/crossColumnCulling.test.ts",{"duration":0,"failed":true}],[":src/lib/buildWorkerMcDataIndexes.test.ts",{"duration":22,"failed":false}],[":src/lib/rangeSkippedSections.test.ts",{"duration":10,"failed":false}],[":src/worldView/worldView.lightRemesh.test.ts",{"duration":70,"failed":false}],[":src/worldView/worldView.geometryReload.test.ts",{"duration":125,"failed":false}],[":src/worldView/worldView.biomeArrival.test.ts",{"duration":38,"failed":false}],[":src/resourcesManager/resourcesManager.worker.test.ts",{"duration":1504,"failed":false}],[":src/graphicsBackend/rendererOptionsSync.test.ts",{"duration":96,"failed":false}],[":src/wasm-mesher/tests/sectionVisibilityFromWorld.test.ts",{"duration":3719,"failed":false}],[":src/wasm-mesher/tests/cullingRegression.test.ts",{"duration":10798,"failed":false}],[":src/three/tests/pr3PerFrameCpuCuts.test.ts",{"duration":689,"failed":false}],[":src/wasm-mesher/tests/blockModelOverride.test.ts",{"duration":4483,"failed":true}],[":src/wasm-mesher/tests/blendEmissionOrder.test.ts",{"duration":4152,"failed":false}],[":src/three/tests/blockEntityReuse.test.ts",{"duration":195,"failed":false}],[":src/worldView/worldView.staticBiomeIds.test.ts",{"duration":4092,"failed":false}],[":src/three/frameLimiter.test.ts",{"duration":80,"failed":false}],[":src/mesher-shared/worldLighting.test.ts",{"duration":3943,"failed":false}],[":src/lib/bindAbortableListener.test.ts",{"duration":19,"failed":false}],[":src/three/holdingBlockItemUsed.test.ts",{"duration":87,"failed":false}],[":src/wasm-mesher/tests/shaderCubeInstances.test.ts",{"duration":1891,"failed":true}],[":src/lib/guiAtlasGeneration.test.ts",{"duration":5,"failed":false}],[":src/graphicsBackend/gpuTier.test.ts",{"duration":25,"failed":false}],[":src/three/vignetteMath.test.ts",{"duration":5,"failed":false}],[":src/lib/utils/sortIndicesByKeyDesc.test.ts",{"duration":196,"failed":false}],[":src/bundler/bundlePrepare.test.ts",{"duration":111,"failed":false}],[":src/worldView/worldView.viewDistanceLimit.test.ts",{"duration":8,"failed":false}],[":src/lighting/debug/clientLightProbe.test.ts",{"duration":7,"failed":false}],[":src/worldView/worldViewWorkerBridge.test.ts",{"duration":6,"failed":false}],[":src/lib/columnSectionStates.test.ts",{"duration":7291,"failed":false}],[":src/sign-renderer/tests.test.ts",{"duration":9,"failed":false}],[":src/wasm-mesher/wasmBinaryUrl.test.ts",{"duration":152,"failed":false}],[":src/three/skyboxFog.test.ts",{"duration":25,"failed":false}],[":src/wasm-mesher/tests/plantNextToSolidLight.test.ts",{"duration":7376,"failed":true}],[":src/lib/blockEntityLighting.test.ts",{"duration":79,"failed":false}],[":src/wasm-mesher/tests/ladderInShaftLight.test.ts",{"duration":6612,"failed":false}],[":src/wasm-mesher/tests/splitColumnWasmOutput.test.ts",{"duration":3269,"failed":false}],[":src/wasm-mesher/tests/foliageSwayTags.test.ts",{"duration":3361,"failed":false}],[":src/wasm-mesher/tests/heightmapParity.test.ts",{"duration":2706,"failed":false}],[":src/lib/blockEntityLightRegistry.test.ts",{"duration":12,"failed":false}],[":src/three/holdingBlockItemIdentity.test.ts",{"duration":192,"failed":false}],[":src/lib/mesherMcDataSupply.test.ts",{"duration":87,"failed":false}],[":src/mesher-shared/blockEntityMetadata.test.ts",{"duration":7,"failed":false}],[":src/lib/webglLifecycle.test.ts",{"duration":4,"failed":false}],[":src/lib/workerMessageSanitize.test.ts",{"duration":6,"failed":false}],[":src/resourcesManager/blockAnimationsTransfer.test.ts",{"duration":73,"failed":false}],[":src/three/shaderWarmup.test.ts",{"duration":218,"failed":true}],[":src/lib/createPlayerObject.test.ts",{"duration":22,"failed":false}],[":src/wasm-mesher/tests/mesherWasmTopologyPostCache.test.ts",{"duration":163,"failed":false}],[":src/mesher-shared/tests/liquidQuadInvariant.test.ts",{"duration":5068,"failed":false}],[":src/wasm-mesher/tests/geometryIndices.test.ts",{"duration":2252,"failed":false}],[":src/wasm-mesher/tests/mesherWasmTickParseCache.test.ts",{"duration":7,"failed":false}],[":src/mesher-legacy/test/tests.test.ts",{"duration":10860,"failed":false}],[":src/wasm-mesher/tests/mesherLightDependencies.test.ts",{"duration":115,"failed":false}],[":src/wasm-mesher/tests/mesherWasmTickSchedule.test.ts",{"duration":235,"failed":false}],[":src/wasm-mesher/tests/mesherWasmRequestTracker.test.ts",{"duration":14,"failed":false}],[":src/three/tests/waterFog.test.ts",{"duration":8,"failed":false}],[":src/wasm-mesher/worker/clientLightDarkPublication.probe.test.ts",{"duration":129,"failed":false}],[":src/wasm-mesher/worker/mesherWasmLightDirty.test.ts",{"duration":126,"failed":false}],[":src/wasm-mesher/tests/mesherWasmChunkBuffer.test.ts",{"duration":63,"failed":false}],[":src/three/modules/rain.test.ts",{"duration":1371,"failed":false}],[":src/wasm-mesher/tests/sectionRaycastAabb.test.ts",{"duration":6,"failed":false}],[":src/wasm-mesher/tests/thirdPersonVoxelRaycast.test.ts",{"duration":10,"failed":false}],[":src/wasm-mesher/tests/globalPaletteBits.test.ts",{"duration":813,"failed":false}],[":src/three/tests/sectionOcclusionLifecycle.test.ts",{"duration":1555,"failed":false}],[":src/three/tests/chunkMeshManagerLegacy.test.ts",{"duration":532,"failed":true}]]}
++\ No newline at end of file
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..502cee48ef3a6270cf8d0b267f4daa55c07e21e3 100644
+ --- a/src/graphicsBackend/config.ts
+@@ -1995,7 +2003,7 @@ index b456e6fe16951615b516ac48d1fa8690c46bee33..07ec1e61b381963e95d9b24dfd1af9bd
     })
   
  diff --git a/src/lighting/entity/entityLightController.ts b/src/lighting/entity/entityLightController.ts
@@ -11,7 +23,7 @@ index d5b6e04..4c6093a 100644
  --- a/src/lighting/entity/entityLightController.ts
  +++ b/src/lighting/entity/entityLightController.ts
  @@ -1,6 +1,6 @@
-@@ -2026,7 +2026,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2026,7 +2034,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
   type TrackedRoot = {
     meta: EntityLightMeta
     override: EntityLightOverride
@@ -20,7 +32,7 @@ index d5b6e04..4c6093a 100644
     lastProbe?: { x: number; y: number; z: number }
     lastColumnRevision?: number
     lastGlobalRevision?: number
-@@ -2037,10 +2037,17 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2037,10 +2045,17 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
  -  lastBrightness?: number
  +  /** the light colour last applied, so a lightmap change that leaves it alone costs nothing */
  +  lastLight?: LightColor
@@ -39,7 +51,7 @@ index d5b6e04..4c6093a 100644
     return base
   }
   
-@@ -2064,19 +2071,19 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2064,19 +2079,19 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
     private readonly roots = new Map<THREE.Object3D, TrackedRoot>()
  -  private skyLevel = 1
  -  private lightmapParams: BlockLightmapParams = { ...DEFAULT_LIGHTMAP_PARAMS }
@@ -63,7 +75,7 @@ index d5b6e04..4c6093a 100644
  -  setLightmapParams(params: BlockLightmapParams) {
  -    this.lightmapParams = { ...this.lightmapParams, ...params }
  +  /** The lightmap changed: every tracked root takes its new colour at its last probe. */
-@@ -2084,7 +2091,24 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2084,7 +2099,24 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
       this.refreshAll()
     }
   
@@ -89,7 +101,7 @@ index d5b6e04..4c6093a 100644
       const probe = entityProbeBlock(worldPos, resolveEntityEyeHeight(tracked.meta))
       const columnRevision = this.sampler.getColumnRevision(alignColumn(probe.x), alignColumn(probe.z))
       const globalRevision = this.sampler.getGlobalRevision()
-@@ -2094,7 +2118,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2094,7 +2126,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
   
       const unchanged =
         tracked.lastProbe &&
@@ -98,7 +110,7 @@ index d5b6e04..4c6093a 100644
         tracked.lastProbe.z === probe.z &&
         tracked.lastColumnRevision === columnRevision &&
         tracked.lastGlobalRevision === globalRevision &&
-@@ -2118,7 +2142,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2118,7 +2150,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
   
  -    const brightness = this.computeBrightness(tracked, probe, lightingEnabled)
  -    tracked.lastBrightness = brightness
@@ -107,7 +119,7 @@ index d5b6e04..4c6093a 100644
  +    tracked.lastLight = { r: light.r, g: light.g, b: light.b }
       for (const entry of tracked.materials) {
  -      applyBrightnessToMaterial(entry, brightness)
-@@ -2126,7 +2150,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2126,7 +2158,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
       }
     }
   
@@ -116,7 +128,7 @@ index d5b6e04..4c6093a 100644
           tracked.lastProbe = undefined
           continue
         }
-@@ -2140,7 +2164,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2140,7 +2172,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
  -      }
  -      tracked.lastSkyLevel = this.skyLevel
  -      tracked.lastLightmapParams = this.lightmapParams
@@ -125,7 +137,7 @@ index d5b6e04..4c6093a 100644
  +      tracked.lastLightmapRevision = this.sampler.getLightmap()?.revision
         tracked.lastLightingEnabled = lightingEnabled
  -      tracked.lastBrightness = brightness
-@@ -2167,7 +2191,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
+@@ -2167,7 +2199,7 @@ index c9641ba36f8b42cbc04dedd1e71ae3b7b6597e27..493a396b0540e5285fc373e283358f60
     }
   
     private discoverMaterials(root: THREE.Object3D, tracked: TrackedRoot, sharedMaterials?: Set<THREE.Material>) {
@@ -134,16 +146,16 @@ index d5b6e04..4c6093a 100644
         const list = Array.isArray(raw) ? raw : [raw]
         let replacedArray = false
         const nextList = list.map((material, index) => {
-@@ -3936,7 +3960,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+@@ -3936,7 +3968,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
         const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
         const group = new THREE.Group()
  diff --git a/src/three/entities.ts b/src/three/entities.ts
 -index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
-+index b821d1897a4c4709676891643f85684014e4ff02..66a679a630da46b2372026eafaed8c991c93864f 100644
++index b821d1897a4c4709676891643f85684014e4ff02..921b92bbe4b2699966d4da5999ebc1b139d0915f 100644
  --- a/src/three/entities.ts
  +++ b/src/three/entities.ts
  @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
-@@ -3964,7 +3988,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -3964,7 +3996,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   import { createItemMesh } from './itemMesh'
   import * as Entity from './entity/EntityMesh'
   import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
@@ -152,7 +164,7 @@ index d5b6e04..4c6093a 100644
     type HorseHeadRig
   } from './entity/horseHeadAnimation'
   import { WalkingGeneralSwing } from './entity/animations'
-@@ -3986,22 +4010,30 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -3986,22 +4018,30 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
  +} from './entity/specialEntities'
   import { LEG_ANIMATION_USER_DATA_KEY, LEG_RIG_USER_DATA_KEY, applyLegRig, createLegRig, type LegRig } from './entity/legWalkAnimation'
  -import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
@@ -185,7 +197,7 @@ index d5b6e04..4c6093a 100644
       }
     }
   
-@@ -4033,7 +4065,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4033,7 +4073,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   }
   
   type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
@@ -194,7 +206,7 @@ index d5b6e04..4c6093a 100644
     originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
   }
   
-@@ -4065,7 +4097,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4065,7 +4105,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   export class Entities {
     entities = {} as Record<string, SceneEntity>
     playerEntity: SceneEntity | null = null // Special entity for the player in third person
@@ -203,7 +215,7 @@ index d5b6e04..4c6093a 100644
     onSkinUpdate: () => void
     clock = new THREE.Timer()
     currentlyRendering = true
-@@ -4078,7 +4110,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4078,7 +4118,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
     itemFrameMaps = {} as Record<number, Array<THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>>>
     pendingModelOverrides = new Map<string, { parts: EntityModelOverridePart[] }>()
     private boatPaddleScratch = createBoatPaddlePivotScratch()
@@ -212,7 +224,7 @@ index d5b6e04..4c6093a 100644
         this.playerEntity = group
         this.syncSceneAttachment(group)
   
-@@ -4092,8 +4124,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4092,8 +4132,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
  +      this.applyLocalPlayerSettings(true)
       }
       this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
@@ -234,7 +246,7 @@ index d5b6e04..4c6093a 100644
       this.invalidateEntityLight(this.playerEntity)
     }
   
-@@ -4139,16 +4182,43 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4139,16 +4190,43 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       this.worldRenderer.entityLightController?.clear()
       for (const mesh of Object.values(this.entities)) {
         this.worldRenderer.sceneOrigin.removeAndUntrack(mesh)
@@ -277,11 +289,11 @@ index d5b6e04..4c6093a 100644
         }
 -@@ -668,6 +760,44 @@ export class Entities {
 + 
-+@@ -668,6 +784,191 @@ export class Entities {
++@@ -668,6 +784,195 @@ export class Entities {
       this.applyEntityLights()
     }
   
-@@ -4189,11 +4259,188 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4189,11 +4267,230 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
  +    const spinning = entity.userData._spinning as THREE.Object3D | undefined
  +    if (spinning) spinning.rotation.y += dt
  +  }
@@ -303,10 +315,13 @@ index d5b6e04..4c6093a 100644
 ++      // (its metadata as the server last told it; live in the page's renderer)
 ++      ud._living = readLivingMeta(entity.originalEntity, this.mcData)
 ++      ud._equipment = entity.originalEntity.equipment ?? ud._equipment
-++      anim._bodyYaw = rotation.yaw
+++      // (in a boat the body keeps the boat's yaw, the head turns from it: Boat.clampRotation)
+++      const boat = this.localBoatPassengerRotation(entity)
+++      anim._bodyYaw = boat ? boat.bodyYaw : rotation.yaw
 ++      const session = state.itemUseSession
 ++      const root = preparePlayerPose(anim, ud, {
 ++        pitch: rotation.pitch,
+++        headYRot: boat ? -boat.headYaw : 0,
 ++        limb,
 ++        dt,
 ++        ageTicks,
@@ -334,6 +349,7 @@ index d5b6e04..4c6093a 100644
 ++      meta: living?.meta ?? {},
 ++      equipment: ud._equipment ?? [],
 ++      velocityY: currentVelocity(ud).y,
+++      onGround: ud._onGround,
 ++      inWater: living ? (living.shared & 0x10) !== 0 || undefined : undefined,
 ++      isBaby: !!living?.meta.baby
 ++    })
@@ -437,9 +453,31 @@ index d5b6e04..4c6093a 100644
       processRemoteBoatPassengerRotations({
         entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
 -@@ -889,7 +1019,8 @@ export class Entities {
-+@@ -721,16 +1022,21 @@ export class Entities {
-+         vehicleYaw: vehicleYaw!
-+       })
++@@ -701,41 +1006,40 @@ export class Entities {
++     if (!entity?.visible || !entity.playerObject) return
++ 
++     const rotation = this.worldRenderer.cameraShake.getBaseRotation()
++-    const isAnchoredPassenger = entity.userData._passengerVehicleId != null || entity.userData._boatPassengerVehicleId != null
++-    const anchoredVehicleId = entity.userData._passengerVehicleId ?? entity.userData._boatPassengerVehicleId
++-    const vehicle = anchoredVehicleId != null ? this.entities[anchoredVehicleId] : undefined
++-    const vehicleName = vehicle?.['realName'] ?? vehicle?.originalEntity.name
++-    const vehicleYaw = vehicle?.rotation.y
++-
++-    if (
++-      shouldApplyBoatPassengerThirdPersonRotation({
++-        isThirdPerson: true,
++-        isAnchoredPassenger,
++-        vehicleName,
++-        vehicleYaw
++-      })
++-    ) {
++-      const resolved = resolveBoatPassengerThirdPersonRotation({
++-        cameraYaw: rotation.yaw,
++-        cameraPitch: rotation.pitch,
++-        vehicleYaw: vehicleYaw!
++-      })
+++    const resolved = this.localBoatPassengerRotation(entity)
+++    if (resolved) {
 +       entity.rotation.set(0, resolved.bodyYaw, 0)
 +-      entity.traverse(child => {
 +-        if (child.name !== 'head') return
@@ -467,43 +505,59 @@ index d5b6e04..4c6093a 100644
 +     }
 + 
 +     this.syncArmorPositions(entity)
-+@@ -889,7 +1195,8 @@ export class Entities {
++   }
++ 
+++  /** The local player's body and head turn while a boat's passenger (undefined: not in a boat). */
+++  private localBoatPassengerRotation(entity: SceneEntity) {
+++    const anchoredVehicleId = entity.userData._passengerVehicleId ?? entity.userData._boatPassengerVehicleId
+++    const vehicle = anchoredVehicleId != null ? this.entities[anchoredVehicleId] : undefined
+++    const vehicleName = vehicle?.['realName'] ?? vehicle?.originalEntity.name
+++    const vehicleYaw = vehicle?.rotation.y
+++    if (!shouldApplyBoatPassengerThirdPersonRotation({ isThirdPerson: true, isAnchoredPassenger: anchoredVehicleId != null, vehicleName, vehicleYaw })) return
+++    const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+++    return resolveBoatPassengerThirdPersonRotation({ cameraYaw: rotation.yaw, cameraPitch: rotation.pitch, vehicleYaw: vehicleYaw! })
+++  }
+++
++   private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
++     if (this.playerEntity?.originalEntity.id === passengerId) {
++       return this.playerEntity
++@@ -889,7 +1193,8 @@ export class Entities {
       skinUrl: string | true,
       capeUrl: string | true | undefined = undefined
     ) {
-@@ -4203,7 +4450,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4203,7 +4500,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       if (isCustomSkin) {
         this.loadedSkinEntityIds.add(String(entityId))
       }
 -@@ -933,9 +1064,7 @@ export class Entities {
-+@@ -933,9 +1240,7 @@ export class Entities {
++@@ -933,9 +1238,7 @@ export class Entities {
         return
       }
   
-@@ -4214,7 +4461,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4214,7 +4511,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
       void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
         if (capeUrl) {
 -@@ -991,13 +1120,23 @@ export class Entities {
-+@@ -991,13 +1296,23 @@ export class Entities {
++@@ -991,13 +1294,23 @@ export class Entities {
           skinTexture = new THREE.CanvasTexture(canvas)
           skinCanvas = canvas
         }
-@@ -4240,7 +4487,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4240,7 +4537,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
         configurePlayerSkinMaterials(playerObject)
   
         let earsCanvas: OffscreenCanvas | undefined
 -@@ -1048,6 +1187,8 @@ export class Entities {
-+@@ -1048,6 +1363,8 @@ export class Entities {
++@@ -1048,6 +1361,8 @@ export class Entities {
         if (!playerObject.backEquipment) {
           playerObject.backEquipment = 'cape'
         }
-@@ -4249,7 +4496,34 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4249,7 +4546,34 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       } catch (error) {
         console.error('Error loading cape:', error)
       }
 -@@ -1195,7 +1336,8 @@ export class Entities {
-+@@ -1091,11 +1408,22 @@ export class Entities {
++@@ -1091,11 +1406,22 @@ export class Entities {
 +     anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
 +   }
 + 
@@ -530,25 +584,25 @@ index d5b6e04..4c6093a 100644
 +     this.applyMovementAnimation(playerObject, animation)
 +   }
 + 
-+@@ -1195,7 +1523,8 @@ export class Entities {
++@@ -1195,7 +1521,8 @@ export class Entities {
     }
   
     update(entity: SceneEntity['originalEntity'], overrides) {
-@@ -4259,7 +4533,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4259,7 +4583,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       if (entity.name === 'zombie_villager' || entity.name === 'husk') {
         overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
       }
 -@@ -1292,6 +1434,9 @@ export class Entities {
-+@@ -1292,6 +1621,9 @@ export class Entities {
++@@ -1292,6 +1619,9 @@ export class Entities {
               }
             }
           }
-@@ -4269,7 +4543,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4269,7 +4593,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
         } else if (isPlayerModel) {
           const wrapper = new THREE.Group()
           const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
 -@@ -1315,7 +1460,8 @@ export class Entities {
-+@@ -1308,14 +1640,16 @@ export class Entities {
++@@ -1308,14 +1638,16 @@ export class Entities {
 +           applyPlayerNametagTransform(nametag, playerObject)
 +         }
 +       } else {
@@ -561,25 +615,25 @@ index d5b6e04..4c6093a 100644
         const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
         if (boatMeshYawOffset != null) {
           mesh.rotation.y = boatMeshYawOffset
-@@ -4279,7 +4562,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4279,7 +4612,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
         }
         // set initial position so there are no weird jumps update after
         const pos = entity.pos ?? entity.position
 -@@ -1338,7 +1484,15 @@ export class Entities {
-+@@ -1338,7 +1672,15 @@ export class Entities {
++@@ -1338,7 +1670,15 @@ export class Entities {
         this.entities[entity.id] = e
   
         if (isPlayerModel) {
-@@ -4296,7 +4579,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4296,7 +4629,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
         }
         this.setDebugMode(this.debugMode, group)
         this.syncSceneAttachment(group)
 -@@ -1349,7 +1503,14 @@ export class Entities {
-+@@ -1349,7 +1691,22 @@ export class Entities {
++@@ -1349,7 +1689,22 @@ export class Entities {
           e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
           e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
         }
-@@ -4308,11 +4591,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4308,11 +4641,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
  +        e.userData.vanillaSince = performance.now()
  +        e.userData[LEG_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
  +      }
@@ -597,43 +651,43 @@ index d5b6e04..4c6093a 100644
           e.userData[LEG_RIG_USER_DATA_KEY] = legRig
           e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
 -@@ -1491,7 +1652,9 @@ export class Entities {
-+@@ -1491,7 +1848,9 @@ export class Entities {
++@@ -1491,7 +1846,9 @@ export class Entities {
         // todo! fix errors in mc-data (no entities data prior 1.18.2)
         const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
         mesh!.scale.set(1, 1, 1)
-@@ -4323,7 +4614,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4323,7 +4664,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   
         e.rotation.x = -entity.pitch
         e.children
 -@@ -1500,9 +1663,7 @@ export class Entities {
-+@@ -1500,9 +1859,7 @@ export class Entities {
++@@ -1500,9 +1857,7 @@ export class Entities {
               disposeObject(c)
               const existingMapNumber = parseInt(c.name.split('_')[1], 10)
               this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
-@@ -4334,7 +4625,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4334,7 +4675,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
               return true
             } else if (c.name === 'item') {
               disposeObject(c)
 -@@ -1516,8 +1677,8 @@ export class Entities {
-+@@ -1516,8 +1873,8 @@ export class Entities {
++@@ -1516,8 +1871,8 @@ export class Entities {
           // Get rotation from metadata, default to 0 if not present
           // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
           const rotation = (itemFrameMeta.rotation as any as number) ?? 0
-@@ -4345,7 +4636,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4345,7 +4686,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
             // TODO: Use proper larger item frame model when a map exists
             mesh!.scale.set(16 / 12, 16 / 12, 1)
             // Handle map rotation (4 possibilities, 90° increments)
 -@@ -1528,7 +1689,7 @@ export class Entities {
-+@@ -1528,7 +1885,7 @@ export class Entities {
++@@ -1528,7 +1883,7 @@ export class Entities {
               'minecraft:display_context': 'fixed'
             })
             if (itemMesh) {
-@@ -4354,16 +4645,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4354,16 +4695,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
               if (itemMesh.isBlock) {
                 itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
               } else {
 -@@ -1545,6 +1706,8 @@ export class Entities {
-+@@ -1545,6 +1902,9 @@ export class Entities {
++@@ -1545,6 +1900,9 @@ export class Entities {
         }
       }
   
@@ -644,20 +698,20 @@ index d5b6e04..4c6093a 100644
         e.username = entity.username
       }
 -@@ -1560,6 +1723,126 @@ export class Entities {
-+@@ -1560,6 +1920,126 @@ export class Entities {
++@@ -1560,6 +1918,126 @@ export class Entities {
       }
     }
   
-@@ -4490,7 +4782,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4490,7 +4832,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
     applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
       if (entity.renderHints) {
         const hints = entity.renderHints as EntityRenderHints
 -@@ -1611,6 +1894,15 @@ export class Entities {
-+@@ -1611,6 +2091,24 @@ export class Entities {
++@@ -1611,6 +2089,25 @@ export class Entities {
         e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
         e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
       }
-@@ -4503,10 +4795,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4503,10 +4845,20 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
  +      e.userData._vanillaHeadYaw = THREE.MathUtils.radToDeg(turn)
  +      if (typeof entity.pitch === 'number' && Number.isFinite(entity.pitch)) e.userData._vanillaHeadPitch = THREE.MathUtils.radToDeg(-entity.pitch)
  +    }
@@ -668,58 +722,59 @@ index d5b6e04..4c6093a 100644
 ++      const head = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : body
 ++      e.userData._headYRot = THREE.MathUtils.euclideanModulo(body - head + Math.PI, Math.PI * 2) - Math.PI
 ++      if (typeof entity.pitch === 'number' && Number.isFinite(entity.pitch)) e.userData._headXRot = -entity.pitch
+++      if (typeof (entity as any).onGround === 'boolean') e.userData._onGround = (entity as any).onGround
 ++    }
 ++    if (!headRotationOnly && entity.position) trackVelocity(e.userData, entity.position)
       const cameraSynced = usesCameraSyncedVehiclePosition(entity)
       if (entity.position) {
         if (cameraSynced) {
 -@@ -1721,29 +2013,65 @@ export class Entities {
-+@@ -1721,29 +2219,65 @@ export class Entities {
++@@ -1721,29 +2218,65 @@ export class Entities {
       delete this.currentSkinUrls[entity.id.toString()]
     }
   
-@@ -4583,7 +4884,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4583,7 +4935,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       entity.traverse(c => {
         if (c.name === 'nametag') {
           c.visible = showNameTag
 -@@ -1751,12 +2079,13 @@ export class Entities {
-+@@ -1751,12 +2285,13 @@ export class Entities {
++@@ -1751,12 +2284,13 @@ export class Entities {
       })
     }
   
-@@ -4602,7 +4903,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4602,7 +4954,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       const parameters = {
         transparent: true,
         alphaTest: 0.1
 -@@ -1766,7 +2095,8 @@ export class Entities {
-+@@ -1766,7 +2301,8 @@ export class Entities {
++@@ -1766,7 +2300,8 @@ export class Entities {
       }
       const material = new THREE.MeshLambertMaterial(parameters)
   
-@@ -4612,7 +4913,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4612,7 +4964,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   
       mapMesh.rotation.set(0, Math.PI, 0)
       entityMesh.add(mapMesh)
 -@@ -1776,10 +2106,11 @@ export class Entities {
-+@@ -1776,10 +2312,11 @@ export class Entities {
++@@ -1776,10 +2311,11 @@ export class Entities {
           isInvisible = false
         }
       })
-@@ -4626,7 +4927,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4626,7 +4978,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       }
       // Apply 90° increment rotation for maps (0-3)
       mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
 -@@ -1795,12 +2126,6 @@ export class Entities {
-+@@ -1795,12 +2332,6 @@ export class Entities {
++@@ -1795,12 +2331,6 @@ export class Entities {
       this.itemFrameMaps[mapNumber].push(mapMesh)
     }
   
-@@ -4639,7 +4940,50 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4639,7 +4991,50 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
     addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
       const bedrockParentName = `bone_${hand}item`
       const itemName = `custom_item_${hand}`
 -@@ -1988,11 +2313,22 @@ export class Entities {
-+@@ -1914,33 +2445,16 @@ export class Entities {
++@@ -1914,33 +2444,16 @@ export class Entities {
 +     apply(this.playerEntity)
 +   }
 + 
@@ -762,29 +817,29 @@ index d5b6e04..4c6093a 100644
 +   }
 + 
 +   raycastSceneDebug() {
-+@@ -1988,11 +2502,22 @@ export class Entities {
++@@ -1988,11 +2501,22 @@ export class Entities {
     }
   
     private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
-@@ -4665,7 +5009,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4665,7 +5060,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
       addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
       addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
 -@@ -2005,7 +2341,7 @@ export class Entities {
-+@@ -2005,7 +2530,7 @@ export class Entities {
++@@ -2005,7 +2529,7 @@ export class Entities {
         if (playerObject.backEquipment === 'elytra') {
           void this.loadAndApplyCape(entity.id, elytraTexture)
         }
-@@ -4674,7 +5018,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4674,7 +5069,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
           playerObject.cape.visible = false
         }
       }
 -@@ -2068,31 +2404,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
-+@@ -2068,31 +2593,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2592,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
     const isPlayerHead = slotType === 'head' && item.name === 'player_head'
     if (isPlayerHead) {
       removeArmorModel(entityMesh, slotType)
-@@ -4831,60 +5175,2326 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
+@@ -4831,60 +5226,2471 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ef2cae5d815139b24f4686e754e65c34
       debugFlags.type = 'bedrock'
     }
  diff --git a/src/three/entity/animations.js b/src/three/entity/animations.js
@@ -1195,6 +1250,129 @@ index d5b6e04..4c6093a 100644
 +-  skin.rightLeg.position.z += -3.4500310377 * s
 +-  skin.leftLeg.position.z += -3.4500310377 * s
 +-}
++diff --git a/src/three/entity/animations.test.ts b/src/three/entity/animations.test.ts
++index 4a3bc573fa5ac36a49946a58c9e8662f7358da41..6e00d45be0f49906c9711ca803168aa327069fcd 100644
++--- a/src/three/entity/animations.test.ts
+++++ b/src/three/entity/animations.test.ts
++@@ -71,7 +71,6 @@ function expectRidingLegPose(playerObject: PlayerObjectType) {
++ test('riding sets ZYX leg rotations with inverted Y/Z signs for skinview3d axes', () => {
++   const playerObject = makePlayerObject()
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++ 
++   runAnimationFrame(animation, playerObject)
++@@ -92,7 +91,6 @@ test('riding leg rotation matrix matches vanilla after Y/Z axis conversion', ()
++ test('animated riding legs match expected rotation matrices', () => {
++   const playerObject = makePlayerObject()
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++   runAnimationFrame(animation, playerObject)
++ 
++@@ -106,37 +104,23 @@ test('animated riding legs match expected rotation matrices', () => {
++   expectMatrixNear(leftRot, makeSkinviewRidingLegMatrix(-SKINVIEW_RIDING_LEG_Y, -SKINVIEW_RIDING_LEG_Z))
++ })
++ 
++-test('riding applies arm X delta relative to defaults', () => {
+++test('riding raises both arms by PI / 5 (HumanoidModel.setupAnim), without the old Z spread', () => {
++   const playerObject = makePlayerObject()
++-  const defaults = captureRotations(playerObject)
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++ 
++   runAnimationFrame(animation, playerObject)
++ 
++-  expect(playerObject.skin.rightArm.rotation.x).toBeCloseTo(defaults.rightArm.x - RIDING_ARM_DELTA)
++-  expect(playerObject.skin.leftArm.rotation.x).toBeCloseTo(defaults.leftArm.x - RIDING_ARM_DELTA)
++-})
++-
++-test('riding does not apply old arm Z spread', () => {
++-  const playerObject = makePlayerObject()
++-  const defaults = captureRotations(playerObject)
++-  const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++-  animation.isRiding = true
++-
++-  runAnimationFrame(animation, playerObject)
++-
++-  expect(playerObject.skin.leftArm.rotation.z).toBeCloseTo(defaults.leftArm.z)
++-  expect(playerObject.skin.rightArm.rotation.z).toBeCloseTo(defaults.rightArm.z)
+++  // (at age 0 the arms' bob adds nothing to their X turn and 0.1 to their Z turn, outward)
+++  expect(playerObject.skin.rightArm.rotation.x).toBeCloseTo(-RIDING_ARM_DELTA)
+++  expect(playerObject.skin.leftArm.rotation.x).toBeCloseTo(-RIDING_ARM_DELTA)
+++  expect(playerObject.skin.rightArm.rotation.z).toBeCloseTo(-0.1)
+++  expect(playerObject.skin.leftArm.rotation.z).toBeCloseTo(0.1)
++ })
++ 
++ test('idle to riding to idle restores limb rotations including order', () => {
++   const playerObject = makePlayerObject()
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++-  const defaults = captureRotations(playerObject)
++ 
++   animation.isMoving = false
++   runAnimationFrame(animation, playerObject)
++@@ -151,28 +135,17 @@ test('idle to riding to idle restores limb rotations including order', () => {
++   runAnimationFrame(animation, playerObject)
++   const restored = captureRotations(playerObject)
++ 
++-  expect(restored.leftArm.x).toBeCloseTo(idleRotations.leftArm.x)
++-  expect(restored.leftArm.y).toBeCloseTo(idleRotations.leftArm.y)
++-  expect(restored.leftArm.z).toBeCloseTo(idleRotations.leftArm.z)
++-  expect(restored.leftArm.order).toBe(idleRotations.leftArm.order)
++-  expect(restored.rightArm.x).toBeCloseTo(idleRotations.rightArm.x)
++-  expect(restored.rightArm.y).toBeCloseTo(idleRotations.rightArm.y)
++-  expect(restored.rightArm.z).toBeCloseTo(idleRotations.rightArm.z)
++-  expect(restored.rightArm.order).toBe(idleRotations.rightArm.order)
++-  expect(restored.leftLeg.x).toBeCloseTo(defaults.leftLeg.x)
++-  expect(restored.leftLeg.y).toBeCloseTo(defaults.leftLeg.y)
++-  expect(restored.leftLeg.z).toBeCloseTo(defaults.leftLeg.z)
++-  expect(restored.leftLeg.order).toBe(defaults.leftLeg.order)
++-  expect(restored.rightLeg.x).toBeCloseTo(defaults.rightLeg.x)
++-  expect(restored.rightLeg.y).toBeCloseTo(defaults.rightLeg.y)
++-  expect(restored.rightLeg.z).toBeCloseTo(defaults.rightLeg.z)
++-  expect(restored.rightLeg.order).toBe(defaults.rightLeg.order)
+++  for (const limb of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const) {
+++    expect(restored[limb].x).toBeCloseTo(idleRotations[limb].x)
+++    expect(restored[limb].y).toBeCloseTo(idleRotations[limb].y)
+++    expect(restored[limb].z).toBeCloseTo(idleRotations[limb].z)
+++    expect(restored[limb].order).toBe(idleRotations[limb].order)
+++  }
++ })
++ 
++ test('multiple riding frames do not accumulate angles', () => {
++   const playerObject = makePlayerObject()
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++ 
++   runAnimationFrame(animation, playerObject)
++@@ -198,7 +171,6 @@ test('multiple riding frames do not accumulate angles', () => {
++ test('oneSwing during riding keeps isRiding enabled', () => {
++   const playerObject = makePlayerObject()
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++ 
++   animation.swingArm()
++@@ -210,7 +182,6 @@ test('oneSwing during riding keeps isRiding enabled', () => {
++ test('oneSwing during riding keeps legs in riding pose', () => {
++   const playerObject = makePlayerObject()
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++ 
++   animation.swingArm()
++@@ -227,7 +198,6 @@ test('leg armor attached to legs follows riding Y/Z rotations', () => {
++   playerObject.skin.rightLeg.add(rightLegArmor)
++ 
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   animation.isRiding = true
++   runAnimationFrame(animation, playerObject)
++ 
 +diff --git a/src/three/entity/entityPoses.ts b/src/three/entity/entityPoses.ts
 +new file mode 100644
 +index 0000000000000000000000000000000000000000..3db23df129e566ef59f42bdb1809e137fd87bddf
@@ -1504,7 +1682,7 @@ index d5b6e04..4c6093a 100644
 ++export { rootM, MOB_RIG_USER_DATA_KEY, type MobRig }
 +diff --git a/src/three/entity/javaModelPose.ts b/src/three/entity/javaModelPose.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..b72e73715be43083d6da859efc02f9a321e82f70
++index 0000000000000000000000000000000000000000..809ae5bec6059d4afd39b6194325d56f7adaaa4c
 +--- /dev/null
 ++++ b/src/three/entity/javaModelPose.ts
 +@@ -0,0 +1,620 @@
@@ -1776,7 +1954,6 @@ index d5b6e04..4c6093a 100644
 ++function setupSwimAnimation(p: HumanoidParts, s: HumanoidState) {
 ++  const walkPos = s.walkPos
 ++  const swim = s.swimAmount
-++  if (!s.isFallFlying) p.head.xRot = rotLerpRad(swim, p.head.xRot, -PI / 4)
 ++  const f = walkPos % 26
 ++  const swinging = s.attackTime > 0
 ++  const rightSwim = s.rightArmPose === 'SPEAR' || (swinging && s.attackArm === 'right') ? 0 : swim
@@ -1823,6 +2000,7 @@ index d5b6e04..4c6093a 100644
 ++  p.head.xRot = s.headXRot
 ++  p.head.yRot = s.headYRot
 ++  if (s.isFallFlying) p.head.xRot = -PI / 4
+++  else if (s.swimAmount > 0) p.head.xRot = rotLerpRad(s.swimAmount, p.head.xRot, -PI / 4)
 ++  const { walkPos, walkSpeed, speedValue } = s
 ++  p.rightArm.xRot = (Math.cos(walkPos * 0.6662 + PI) * 2 * walkSpeed * 0.5) / speedValue
 ++  p.leftArm.xRot = (Math.cos(walkPos * 0.6662) * 2 * walkSpeed * 0.5) / speedValue
@@ -2130,10 +2308,10 @@ index d5b6e04..4c6093a 100644
 ++}
 +diff --git a/src/three/entity/mobAnimation.ts b/src/three/entity/mobAnimation.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..ec11715a8a3dbbba7e77280ce69e071c1830af41
++index 0000000000000000000000000000000000000000..9e735c7d2dea515cea373469a6650ebb97a52e28
 +--- /dev/null
 ++++ b/src/three/entity/mobAnimation.ts
-+@@ -0,0 +1,1006 @@
++@@ -0,0 +1,1016 @@
 ++//@ts-nocheck
 ++// The mobs' model animations as the game sets them up each frame (their models' setupAnim, javaModelPose.ts), on the
 ++// renderer's own mob models: its OBJ models (parts as named groups of meshes, in the game's rendered frame: x to the
@@ -2315,6 +2493,8 @@ index d5b6e04..4c6093a 100644
 ++  equipment: Array<{ name?: string } | null | undefined>
 ++  /** the mob's vertical speed (blocks a tick, from its positions): flying, falling */
 ++  velocityY: number
+++  /** on the ground, as its last move said (undefined: unknown) */
+++  onGround?: boolean
 ++  inWater?: boolean
 ++  isBaby?: boolean
 ++}
@@ -2620,8 +2800,8 @@ index d5b6e04..4c6093a 100644
 ++  for (const leg of ['left_leg', 'right_leg']) set(leg, p => (p.y += f4))
 ++}
 ++
-++/** off the ground, as far as its moves tell: rising or falling */
-++const onGroundGuess = (c: MobAnimContext) => Math.abs(c.velocityY) < 0.01
+++/** on the ground: as its last move said, else as far as its moves tell (neither rising nor falling) */
+++const onGroundGuess = (c: MobAnimContext) => c.onGround ?? Math.abs(c.velocityY) < 0.01
 ++
 ++/** Chicken / Parrot aiStep's flapping, ticked: (sin(flap) + 1) × flapSpeed */
 ++function tickFlap(rig: MobRig, c: MobAnimContext) {
@@ -2672,16 +2852,19 @@ index d5b6e04..4c6093a 100644
 ++  if (rig.pose.tail_tip) rig.pose.tail_tip.xRot = t
 ++}
 ++
-++/** BeeModel: flying, its wings beat */
+++/** BeeModel: unless it rests (on the ground, still), its wings beat and its legs hang back */
 ++const beeAnimate: MobSpec['animate'] = (rig, c) => {
-++  const flying = Math.abs(c.velocityY) > 0.005 || c.walkSpeed < 0.01
+++  // (BeeRenderer: on the ground and not moving)
+++  const resting = c.onGround !== false && Math.abs(c.velocityY) < 0.005 && c.walkSpeed < 0.01
+++  if (resting) return
 ++  const r = rig.pose.right_wing
 ++  const l = rig.pose.left_wing
-++  if (flying && r && l) {
+++  if (r && l) {
 ++    const f = c.ageTicks * 120.32113 * DEG
 ++    r.zRot = Math.cos(f) * PI * 0.15
 ++    l.zRot = -r.zRot
 ++  }
+++  for (const leg of ['front_leg', 'mid_leg', 'back_leg']) if (rig.pose[leg]) rig.pose[leg].xRot = PI / 4
 ++}
 ++
 ++/** SquidModel: its tentacles open and close (Squid.aiStep's tentacle movement, as a steady stroke): their angle out */
@@ -3043,7 +3226,12 @@ index d5b6e04..4c6093a 100644
 ++      },
 ++      animate: phantomAnimate
 ++    }
-++  if (!obj && name === 'bee') return { parts: { right_wing: { bone: 'leftwing_bone', rest: part() }, left_wing: { bone: 'rightwing_bone', rest: part() } }, animate: beeAnimate }
+++  if (!obj && name === 'bee')
+++    return {
+++      parts: { right_wing: { bone: 'leftwing_bone', rest: part() }, left_wing: { bone: 'rightwing_bone', rest: part() }, front_leg: { bone: 'leg_front', rest: part() }, mid_leg: { bone: 'leg_mid', rest: part() }, back_leg: { bone: 'leg_back', rest: part() } },
+++      animate: beeAnimate,
+++      legs: true
+++    }
 ++  if (obj && name === 'cod') return { parts: { tail: { obj: ['tailfin'], pivot: [0, 2, 7] } }, animate: fishAnimate }
 ++  if (!obj && (name === 'salmon' || name === 'tropical_fish')) return { parts: { tail: { bone: name === 'salmon' ? 'body_back' : 'tailfin', rest: part() } }, animate: fishAnimate }
 ++  // (RabbitModel turns its ears and nose with its head)
@@ -3140,18 +3328,30 @@ index d5b6e04..4c6093a 100644
 ++    .multiply(new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5))
 ++  return out.copy(m)
 ++}
++diff --git a/src/three/entity/networkHeadPitchRendering.test.ts b/src/three/entity/networkHeadPitchRendering.test.ts
++index b222831b4d85a052dc5c5d9a2571389a6bc01ae1..959647271de81bd6189710c1f925f29f0b0b475a 100644
++--- a/src/three/entity/networkHeadPitchRendering.test.ts
+++++ b/src/three/entity/networkHeadPitchRendering.test.ts
++@@ -16,7 +16,6 @@ function makePlayerObject(): PlayerObjectType {
++ 
++ function simulateAnimationFrames(playerObject: PlayerObjectType, userData: NetworkHeadRotationState, frames: number, dt = 0.05) {
++   const animation = new WalkingGeneralSwing()
++-  animation._captureDefaults(playerObject)
++   for (let i = 0; i < frames; i++) {
++     animation.update(playerObject, dt)
++     applyNetworkHeadPitch(playerObject, userData)
  diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
 diff --git a/src/appViewer.ts b/src/appViewer.ts
-index 81b969f..1db662d 100644
+index 81b969f..03ab068 100644
 --- a/src/appViewer.ts
 +++ b/src/appViewer.ts
 @@ -15,6 +15,7 @@ import { options } from './optionsStorage'
  import { watchOptionsAfterWorldViewInit } from './watchOptions'
  import { updateLightRemeshBlockKey } from './mineflayer/updateLightRemeshKey'
  import { buildEntityRenderHints } from './boatRenderHints'
-+import { DEATH_FALLBACK_MS, forwardModelEvents, showsDeath, updateBedFacing } from './entityPoseEvents'
++import { DEATH_FALLBACK_MS, connectEntityPoses, showsDeath, updateBedFacing } from './entityPoseEvents'
  
  // do not import this. Use global appViewer instead (without window prefix).
  export const appViewer = new AppViewer()
@@ -3161,7 +3361,7 @@ index 81b969f..1db662d 100644
    const deadEntities = new Set<number>()
 +  // (a dying entity tips over until the server removes it, as the game draws it: when it died, Date.now())
 +  const dyingEntities = new Map<number, number>()
-+  forwardModelEvents()
++  connectEntityPoses()
    bot._client.prependListener('spawn_entity', (data) => {
      if (data.objectData && data.entityId !== undefined) {
        entitiesObjectData.set(data.entityId, data.objectData)
@@ -3239,12 +3439,13 @@ index 81b969f..1db662d 100644
      },
 diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
 new file mode 100644
-index 0000000..3aba14e
+index 0000000..344e7f0
 --- /dev/null
 +++ b/src/entityPoseEvents.ts
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,85 @@
 +// What the renderer's entity models need beyond an entity's own data (minecraft-renderer's entityPoses.ts and
-+// mobAnimation.ts): the bed a sleeper lies in, the entity events its model plays, and how long a dying entity is kept.
++// mobAnimation.ts): the bed a sleeper lies in, the entity events its model plays, whether it stands on the ground, the
++// player's own off-hand item, and how long a dying entity is kept.
 +import { Vec3 } from 'vec3'
 +import type { Entity } from 'prismarine-entity'
 +import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
@@ -3280,9 +3481,50 @@ index 0000000..3aba14e
 +}
 +
 +/** The entity events models play, handed to the renderer (its playEntityAnimation, `event:<n>`). */
-+export function forwardModelEvents () {
++function forwardModelEvents () {
 +  bot._client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
 +    if (!MODEL_EVENTS.has(packet.entityStatus)) return
 +    void getThreeJsRendererMethods()?.playEntityAnimation(packet.entityId, `event:${packet.entityStatus}` as any)
 +  })
++}
++
++/** The packets moving an entity, each with its on-ground flag */
++const MOVE_PACKETS = ['rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position', 'entity_teleport']
++
++/**
++ * Whether an entity stands on the ground, as its last move said (the game's onGround; mineflayer keeps it only for the
++ * player itself), kept on the entity as onGround before mineflayer reports the move: a bee rests its wings on the
++ * ground only (BeeRenderer).
++ */
++function trackOnGround () {
++  for (const name of MOVE_PACKETS) {
++    bot._client.prependListener(name, (packet: { entityId: number, onGround?: boolean }) => {
++      const e = bot.entities[packet.entityId]
++      if (e && e !== bot.entity && typeof packet.onGround === 'boolean') e.onGround = packet.onGround
++    })
++  }
++}
++
++/** The player's own off-hand slot (the inventory window's 45) */
++const OFF_HAND_SLOT = 45
++
++/**
++ * The item in the player's own off hand, on its entity (equipment[1]): the server sends no equipment of the player to
++ * itself and the client copies only its armour and held item there. Its model in third person needs it for the off
++ * hand's pose (a shield raised, a bow or crossbow used in the off hand) and to draw the item.
++ */
++function syncOwnOffHand () {
++  bot.inventory.on('updateSlot', (slot: number) => {
++    if (slot !== OFF_HAND_SLOT || !bot.entity) return
++    bot.entity.equipment[1] = bot.inventory.slots[OFF_HAND_SLOT]!
++    appViewer.worldView?.emit('playerEntity', bot.entity)
++  })
++  if (bot.entity) bot.entity.equipment[1] = bot.inventory.slots[OFF_HAND_SLOT]!
++}
++
++/** What the renderer's models need from the connection, set up once the world starts. */
++export function connectEntityPoses () {
++  forwardModelEvents()
++  trackOnGround()
++  syncOwnOffHand()
 +}
