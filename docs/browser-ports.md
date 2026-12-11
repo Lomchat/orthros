@@ -7851,10 +7851,58 @@ no account of the game's publisher — single player (a signed-in player's priva
   the page, not hardcore, no pearls; the Game Menu: 0 ticks and a zombie unmoved for 2 s, ticking again once closed;
   `/mv tp nether` stored four `DIM-1/region/r.*.mca` files; the client's look for `gendata-ext.zip` answered 404, no
   page error). Not done: items and mobs through portals, item stacks merging on the ground, the game's other windows'
-  own rules (furnace, anvil…), F3+Esc, a "saving" indicator; an effect's
-  remaining time shown by the client keeps counting during a pause (the server's is held); its 60 s autosave writes only
-  the player's file, which a load then replaces with `level.dat`'s (saved at the pause and at Save and Quit): a tab
-  closed without either can bring an older inventory back.
+  own rules (furnace, anvil…), F3+Esc; an effect's remaining time shown by the client keeps counting during a pause (the
+  server's is held). Its saves, the "Saving world" indicator and Save and Quit: "Saving and leaving a browser world".
+- **Saving and leaving a browser world** as the game's single player does (`src-patches/00NN-squid-session-and-autosave.patch`,
+  2026-12-11: the client's `src/localWorldSession.ts`, `src/react/SavingIndicator.tsx`, dependency patches of
+  `@zardoy/flying-squid`, minecraft-renderer and mcraft-fun-mineflayer; read in the 26.3 client jar with javap:
+  `MinecraftServer` tickServer, autoSave, computeNextAutosaveInterval and saveEverything, `IntegratedServer.tickServer`,
+  `Hud` tickAutosaveIndicator and extractSavingIndicator, `Minecraft.disconnectWithSavingScreen`, `LevelLoadingScreen`,
+  `WorldOpenFlows`, `CreateWorldScreen`, `VideoSettingsScreen`):
+  - *Saves*: Space Squid's `saveEverything` (`modules/world.js`) writes level.dat, then the single player's own player in
+    it, every player, the portals, the players' stores and every world's changed chunks, one save at a time (the client
+    wrote level.dat twice at once). The game's autosave every 6000 ticks of the server (5 minutes; a paused game counts
+    none), and saves at the pause (as before), on /save, as the page is hidden or closed (`visibilitychange`,
+    `pagehide`: best effort, a closing page does not wait) and at Save and Quit. The client's 2 s autosave option and
+    Space Squid's own 60 s clock save are gone. Between saves the world's changed chunks are still written every second
+    (prismarine-world) and now its players a second after them or after an inventory change — the browser's stand-in
+    for the save the game makes as its window closes: a page closed without leaving the world brings back a block mined
+    and its item in the inventory together (the player's file was written every 60 s, and a load took level.dat's older
+    copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
+    after its writes; each world's flushes now run one after the other). A player still logging in, or a LAN guest
+    leaving during its join, is not saved (its inventory was written empty).
+  - *The indicator*: "Saving world" ("Sauvegarde du monde...") at the bottom right while a save runs — 5 GUI pixels from
+    the right, its 9-pixel line 5 above the bottom, white with its shadow, its alpha going a fifth of the way to 1 each
+    tick (50 ms) while saving and back to 0 after, over the screens too (the pause saves). Its option Autosave Indicator
+    (`showAutosaveIndicator`, on) is in Video Settings > Preferences, where 26.3 has it. No backdrop (Background for Chat
+    Only, the game's default, is not an option of this client yet).
+  - *Save and Quit to Title*, and the death screen's Title Screen, no longer reload the page (`connectionExits.leave`
+    takes the world's `stop`): the game's "Saving world" screen while the server pauses, saves and quits — its players
+    let go, its timers and its world generator's workers stopped (each world left a worker pool running), its last
+    chunks written —, then the title screen; another world opens in the same page. Space Squid's quit never ended (an
+    in-memory connection ends at once, before its end was awaited; the client's `LocalServer.close` never said closed).
+    What kept a left world in memory is let go of: Space Squid's list of every server it started (`modules/log.js`), the
+    packet viewer plugin's timer and exit hook (mcraft-fun-mineflayer), the renderer's entity listeners on its resources
+    manager, the session's own listeners (index.ts `sessionDisposers`), the in-memory connection's ends; the stopped
+    server's and the bot's chunks are emptied, since a few references to them remain (the last bot's controls, the
+    first bot's mouse getter, errors' stacks). A message the renderer had queued for its workers is dropped once they
+    are gone (it threw after each quit).
+  - *The loading screen* of a browser world says the game's texts in the vanilla layout (a plain bar, no percentage, step
+    or client details: `src/loadingProgress.ts`, AppStatusProvider): "Préparation de la création du monde..." for a
+    world made now, "Lecture des données du monde..." otherwise, "Préparation des ressources..." while the world
+    generator gets ready, then "Chargement du terrain..." (26.3's `LevelLoadingScreen` says `multiplayer.downloadingTerrain`;
+    "Preparing spawn area" goes only to its server's log) — from the start, what the client loads first included.
+  - *Persistent storage* is asked when a world kept in the browser opens: play.js's `window.orthrosStorage` (the shared
+    `storage-persist.js`), the browser's own `persist()` outside Orthros.
+  - Checked by `squid-check.mjs` (the autosave after its ticks and none while paused; a page closed after a change, both
+    back; the server's quit ending at once) and in a browser (2026-12-11, SwiftShader, dev server, four runs): a world
+    created in 18 s, its loading screen "Préparation de la création du monde..." then "Chargement du terrain..."; the
+    autosave said at the bottom right (10 CSS px at GUI scale 2), until 1.4 s after it ended; the page closed after two
+    changes, the world opened again with both; three Save and Quit in the same page, each "Sauvegarde du monde..." then
+    the title screen without a reload, 5 workers in the world and 0 after each; storage persistence asked (headless
+    Chromium refuses it). Not done: the LevelLoadingScreen's chunk map; the JS heap after each quit still grows by about
+    8 MB in headless Chromium under DevTools (126, 135, 142 MB), though its snapshot after the third quit holds 16 chunk
+    columns in all (not the left worlds).
 - **Single player survival** (`src-patches/0063-squid-survival-basics.patch`: the dependency patch of
   `@zardoy/flying-squid` — its new `modules/food.js`, `death.js`, `breath.js`, `lib/damageTypes.js`,
   `lib/vanillaText.js` and changes to its other modules —, read in the 26.1 server's FoodData, Player, ServerPlayer,
