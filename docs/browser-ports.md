@@ -4954,7 +4954,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   reached 3 blocks, dug blocks, swung for 6 ticks and was not raised on Use.
   - **The defaults** are the game's: `tools/minecraft/item-tooltip-data.mjs` also writes each item's default value of
     those components in `itemTooltipData.ts` (`ITEM_COMPONENT_DEFAULTS`, and `ITEM_COMPONENT_BASE`, the value the other
-    items share: the whack of 6 ticks, `UseEffects.DEFAULT`). `DumpItemTooltipData.java` reads them whole, field by
+    items share: the whack of 6 ticks, `UseEffects.DEFAULT`; an item without a component that has a base is written
+    with `null`, none, not given the base). `DumpItemTooltipData.java` reads them whole, field by
     field, from the items once bound to the vanilla data pack (`WorldLoader`, as `DumpCreativeTabs.java` does); the tool
     puts them in the shape a stack carrying one has in the client, field by field against the client tree's
     minecraft-data `SlotComponent` types of that version (a type or a field count that does not match stops the run).
@@ -4971,13 +4972,18 @@ no account of the game's publisher — single player (a signed-in player's priva
     piercing weapon stabs instead of attacking an entity or digging — the player action STAB (7, 8 from 26.3), the attack
     strength restarted (`Player.onAttack`), the arm's stab for its `attack_animation`'s 13 to 23 ticks, the weapon's
     attack sound (`item.spear.attack`, the wooden spear's own) —, and the server hits what lies along its range. Held,
-    the button digs nothing (`blockBreaking.ts`: `continueAttack` returns for a piercing weapon), nor misses.
+    the button digs nothing (`blockBreaking.ts`: `continueAttack` returns for a piercing weapon), nor misses. While an
+    item is in use (any: a spear charging, food, a shield), the button does nothing — no attack, stab or digging —, as
+    `Minecraft.handleKeybinds` drops its clicks while `LocalPlayer.isUsingItem` (the server's STAB does not check it).
   - **Reach** (`reach.js` `pickAlongAttackRange`, `LocalPlayer.raycastHitResult`): the active item's `attack_range`
     picks first — along the look from its minimum reach to its maximum (2 to 4.5 for a spear, 2 to 6.5 in creative; the
     player's own motion along the look added), each box grown by its margin (0.125) unless a block hides its centre,
     the nearest hit; a block before the minimum reach or in the way is the target within the block range; nothing
     there, the usual pick (an entity within 2 blocks is found that way, unless a block is behind it within the
-    spear's reach, as in the game).
+    spear's reach, as in the game). The right click uses an entity so picked only within the entity interaction range
+    (`Minecraft.startUseItem`: `Player.isWithinEntityInteractionRange(entity, 0)`, its box from the eye, 3 blocks, 5 in
+    creative; `useItemHands.ts`): farther, no `use_entity` — a villager does not trade, a horse is not mounted —, the
+    held item is used (the spear raised).
   - **The charge** (`kinetic_weapon`): the weapon's use sound as its use starts (`Item.use`: `item.spear.use`); on the
     server's kinetic hit (entity event 2, `KineticWeapon.damageEntities`) the weapon's hit sound at the entity that hit
     (at most every 10 ticks; the player's own use, another's held item in its used hand) and, for the player, the
@@ -4986,8 +4992,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     only). The raise (`SpearAnimations.firstPersonUse`) and the use's full speed with sprinting allowed
     (`movementWhileUsing.ts`) now come from the defaults; the trident's raise and shake were already drawn.
   - **Tests**: `combat.test.ts` (a plain iron spear: refused below full strength, then STAB 7 — 8 with 26.3's ids —,
-    no attack, the strength restarted), `blockBreaking.test.ts` (a stone spear held at a block: one STAB, nothing dug),
-    `targeting.test.ts` (a plain spear's reach: 4.3 and 4.6 hit, 4.7 not, creative 6.5, a block behind a close mob).
+    no attack, the strength restarted; nothing while an item is in use), `blockBreaking.test.ts` (a stone spear held at
+    a block: one STAB, nothing dug), `targeting.test.ts` (a plain spear's reach: 4.3 and 4.6 hit, 4.7 not, creative 6.5,
+    a block behind a close mob), `useItemHands.test.ts` (a right click at a mob picked 4 blocks off: the spear raised,
+    no `use_entity`).
   - **Checked** (headless, a scratch vanilla 26.3 server, the client's 26.3 path, a guest holding a plain iron spear —
     no component on its stack; two runs): a husk 3.8 blocks away is targeted with the spear, not with an iron sword; a
     press two ticks after taking the spear sends nothing; at full strength STAB (8) goes out, no attack packet, the arm

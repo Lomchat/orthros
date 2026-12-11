@@ -141,7 +141,7 @@ try {
   }
 
   // ---- the default components the client acts on, in the protocol's shape: the value most items share (their base),
-  // and each item's other one
+  // each item's other one, and null for an item without the component when there is a base (else it would get the base)
   const protocolTypes = JSON.parse(fs.readFileSync(protocolPath(), 'utf8')).types
   const slotComponents = protocolTypes.SlotComponent?.[1]?.find?.(field => field.name === 'data')?.type?.[1]?.fields
   if (!slotComponents) throw new Error('the protocol has no SlotComponent data switch')
@@ -157,6 +157,9 @@ try {
     if (base !== undefined) componentBase[component] = JSON.parse(base)
     for (const [item, v] of Object.entries(shaped)) {
       if (JSON.stringify(v) !== base) (componentDefaults[item] ??= {})[component] = v
+    }
+    if (base !== undefined) {
+      for (const item of Object.keys(items)) if (!(item in shaped)) (componentDefaults[item] ??= {})[component] = null
     }
   }
 
@@ -217,7 +220,8 @@ try {
     '',
     '/**',
     ' * Each item\'s default value of the components the client acts on, in the shape a stack carrying one has (the',
-    ' * protocol\'s), where it is not the value every other item has (ITEM_COMPONENT_BASE; absent there: none):',
+    ' * protocol\'s), where it is not the value the other items share (ITEM_COMPONENT_BASE; absent there: none; null: this',
+    ' * item has none):',
     ` * ${COMBAT_COMPONENTS.filter(c => dump.componentDefaults[c]).join(', ')}`,
     ' */',
     'export const ITEM_COMPONENT_DEFAULTS: Record<string, Record<string, any>> = {',
