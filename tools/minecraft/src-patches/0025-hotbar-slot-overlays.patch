@@ -1,0 +1,1810 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 756ae8f..589b48d 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -1,3 +1,85 @@
++diff --git a/src/components/InventoryWindow/HotbarExtras.tsx b/src/components/InventoryWindow/HotbarExtras.tsx
++index ea5b9db3d1d3be520e09e8d4377e594de2033543..6824825c1743977e0101eab3cb32f330890e1b33 100644
++--- a/src/components/InventoryWindow/HotbarExtras.tsx
+++++ b/src/components/InventoryWindow/HotbarExtras.tsx
++@@ -9,6 +9,8 @@ interface HotbarExtrasProps {
++   showOffhand: boolean
++   container: boolean
++   offhandItem: ItemStack | null
+++  /** The player's main hand is the left one: the off hand's slot on the right of the strip. */
+++  leftHanded?: boolean
++ }
++ 
++ /** Renders a sprite from the widgets.png using the same inner-div+transform approach as InventoryBackground */
++@@ -75,7 +77,7 @@ function WidgetSprite({
++  *   - Offhand slot left of the strip (when showOffhand)
++  *   - Open-inventory button right of the strip (when container)
++  */
++-export function HotbarExtras({ showOffhand, container, offhandItem }: HotbarExtrasProps) {
+++export function HotbarExtras({ showOffhand, container, offhandItem, leftHanded = false }: HotbarExtrasProps) {
++   const { playerState, sendAction } = useInventoryContext()
++   const { scale } = useScale()
++   const textures = useTextures()
++@@ -86,8 +88,11 @@ export function HotbarExtras({ showOffhand, container, offhandItem }: HotbarExtr
++   // Sprite regions within widgets.png (native pixels):
++   //   Hotbar strip : [0, 0, 182, 22]
++   //   Active box   : [0, 22, 24, 24]
++-  //   Offhand box  : [24, 22, 24, 24]
+++  //   Offhand box  : [24, 22, 29, 24] left of the strip, [53, 22, 29, 24] right of it
++   const GAP = 2
+++  // (Gui.extractItemHotbar: the off hand's frame only while it holds an item, 29 × 24 one pixel above the strip, at -29
+++  // with its item at -26, or right of the strip at 182 with its item at 192 when the main hand is the left one)
+++  const offhandShown = showOffhand && !!offhandItem
++ 
++   return (
++     <>
++@@ -106,30 +111,30 @@ export function HotbarExtras({ showOffhand, container, offhandItem }: HotbarExtr
++         }}
++       />
++ 
++-      {/* ── Offhand slot (left of hotbar) ── */}
++-      {showOffhand && (
+++      {/* ── Offhand slot (left of hotbar, right of it for a left main hand) ── */}
+++      {offhandShown && (
++         <div
++           className="mc-inv-hotbar-offhand"
++           style={{
++             position: 'absolute',
++-            left: -(24 + GAP) * scale,
+++            left: (leftHanded ? 182 : -29) * scale,
++             top: -1 * scale,
++-            width: 24 * scale,
+++            width: 29 * scale,
++             height: 24 * scale,
++             pointerEvents: 'auto',
++           }}
++         >
++           <WidgetSprite
++             url={hotbarUrl}
++-            srcX={24}
+++            srcX={leftHanded ? 53 : 24}
++             srcY={22}
++-            srcW={24}
+++            srcW={29}
++             srcH={24}
++             scale={scale}
++             style={{ left: 0, top: 0 }}
++           />
++           {/* Item at slot 45 (offhand) */}
++-          <div style={{ position: 'absolute', top: 4 * scale, left: 3 * scale }}>
+++          <div style={{ position: 'absolute', top: 4 * scale, left: (leftHanded ? 10 : 3) * scale }}>
++             <Slot index={45} item={offhandItem} size={16 * scale} noBackground disableFocusSwap />
++           </div>
++         </div>
++@@ -142,7 +147,7 @@ export function HotbarExtras({ showOffhand, container, offhandItem }: HotbarExtr
++           title="Open inventory"
++           style={{
++             position: 'absolute',
++-            left: (182 + GAP) * scale,
+++            left: (182 + (offhandShown && leftHanded ? 29 : 0) + GAP) * scale,
++             top: -1 * scale,
++             width: 24 * scale,
++             height: 24 * scale,
+ diff --git a/src/components/InventoryWindow/InventoryBackground.tsx b/src/components/InventoryWindow/InventoryBackground.tsx
+ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..5099ef5512381a68372f1b8a47da831069451b95 100644
+ --- a/src/components/InventoryWindow/InventoryBackground.tsx
+@@ -11,11 +93,31 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..5099ef5512381a68372f1b8a47da8310
+          </div>
+        )}
+  
++diff --git a/src/components/InventoryWindow/InventoryWindow.tsx b/src/components/InventoryWindow/InventoryWindow.tsx
++index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..77b448d44501d0a9c881bc3a82129bd4a16d6005 100644
++--- a/src/components/InventoryWindow/InventoryWindow.tsx
+++++ b/src/components/InventoryWindow/InventoryWindow.tsx
++@@ -158,6 +158,7 @@ export function InventoryWindow({
++             showOffhand={Boolean(effectiveProperties.showOffhand)}
++             container={Boolean(effectiveProperties.container)}
++             offhandItem={resolveItem(45)}
+++            leftHanded={Boolean(effectiveProperties.leftHanded)}
++           />
++         )}
++       </InventoryBackground>
+ diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
+-index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4eb3f6058a 100644
++index 2715871dc3e81de209a261a679d115bf4684b47d..3450699651b7e762c7e50e41b8a713673c10c137 100644
+ --- a/src/components/ItemCanvas/ItemCanvas.tsx
+ +++ b/src/components/ItemCanvas/ItemCanvas.tsx
+-@@ -16,11 +16,15 @@ interface ItemCanvasProps {
++@@ -4,6 +4,7 @@ import { useTextures } from '../../context/TextureContext'
++ import { useScale } from '../../context/ScaleContext'
++ import { useDataUrl, isTextureFailed } from '../../cache/textureCache'
++ import { renderBlockIcon } from '../../cache/blockRenderer'
+++import { useItemCooldownRows } from '../../itemCooldown'
++ 
++ interface ItemCanvasProps {
++   item: ItemStack
++@@ -16,11 +17,15 @@ interface ItemCanvasProps {
+    style?: React.CSSProperties
+  }
+  
+@@ -35,22 +137,148 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4e
+  }
+  
+  /** Resolve item texture source: direct override, block render, or URL lookup. */
+-@@ -202,8 +206,8 @@ export const ItemCanvas = memo(function ItemCanvas({
++@@ -142,15 +147,22 @@ export const ItemCanvas = memo(function ItemCanvas({
++ 
++   const { src, failed, loading } = useItemTextureSrc(item)
++ 
+++  // (a bundle's bar is its fullness, BundleItem.isBarVisible / getBarWidth / getBarColor: shown when not empty, the
+++  // game's ARGB.colorFromFloat(1, 0.44, 0.53, 1), full 1, 0.33, 0.33)
+++  const bundleBar = !noDurability && item.bundle && item.bundle.items.length > 0 ? item.bundle : undefined
++   const hasDurability =
++     !noDurability &&
+++    !item.bundle &&
++     item.durability !== undefined &&
++     item.maxDurability !== undefined &&
++     item.durability < item.maxDurability
++ 
++-  const barColor = hasDurability
+++  const barColor = bundleBar
+++    ? (bundleBar.full ? '#ff5454' : '#7087ff')
+++    : hasDurability
++     ? getDurabilityColor(item.durability!, item.maxDurability!)
++     : '#55ff55'
+++  const cooldownRows = useItemCooldownRows(item)
++ 
++   // Font size for count: ~38% of slot size, min 7px, shadow offset = 1 scaled pixel
++   const countFontSize = Math.max(7, Math.round(renderSize * 0.5))
++@@ -194,7 +206,7 @@ export const ItemCanvas = memo(function ItemCanvas({
++       ) : null /* still loading — render nothing (slot stays empty) */}
++ 
++       {/* Durability bar — vanilla layout: x=2, y=13 in 16×16 item area */}
++-      {hasDurability && (() => {
+++      {(hasDurability || bundleBar) && (() => {
++         // Derive mcPx from renderSize so the bar always fits the container,
++         // even at fractional scales where contentSize ≠ 16 * round(scale).
++         const mcPx = Math.max(1, Math.floor(renderSize / 16))
++@@ -202,8 +214,8 @@ export const ItemCanvas = memo(function ItemCanvas({
+          const bgBottom = mcPx
+          const bgWidth = 13 * mcPx
+          const bgHeight = 2 * mcPx
+ -        const ratio = item.durability! / item.maxDurability!
+ -        const fillWidth = Math.round(13 * ratio) * mcPx
+ +        // (the game's Item.getBarWidth: round(13 - damage * 13 / max))
+-+        const fillWidth = Math.round(13 - (item.maxDurability! - item.durability!) * 13 / item.maxDurability!) * mcPx
+++        const fillWidth = (bundleBar ? bundleBar.barWidth : Math.round(13 - (item.maxDurability! - item.durability!) * 13 / item.maxDurability!)) * mcPx
+          const fillHeight = mcPx
+          const fillBottom = 2 * mcPx
+          return (
++@@ -230,6 +242,20 @@ export const ItemCanvas = memo(function ItemCanvas({
++         )
++       })()}
++ 
+++      {/* Cooldown — GuiGraphics.renderItemCooldown: white at alpha 127 over the item and its bar, under the count, from
+++          row floor(16 * (1 - f)) to the bottom */}
+++      {cooldownRows > 0 && (
+++        <div className="mc-inv-item-cooldown" style={{
+++          position: 'absolute',
+++          left: 0,
+++          bottom: 0,
+++          width: '100%',
+++          height: `${cooldownRows * 100 / 16}%`,
+++          background: 'rgba(255, 255, 255, 0.498)',
+++          pointerEvents: 'none',
+++        }} />
+++      )}
+++
++       {/* Item count */}
++       {!noCount && item.count > 1 && (
++         <span className="mc-inv-item-count" style={{
+ diff --git a/src/components/Slot/Slot.tsx b/src/components/Slot/Slot.tsx
+-index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63a7da4675 100644
++index 8a5e2305badd7964a539e6b056af50f457613469..b4d8ed5973c48abdeb9368ac43ed1083ab85b1f1 100644
+ --- a/src/components/Slot/Slot.tsx
+ +++ b/src/components/Slot/Slot.tsx
+-@@ -262,30 +262,7 @@ export function Slot({
++@@ -6,7 +6,9 @@ import { ItemCanvas } from '../ItemCanvas'
++ import { Tooltip } from '../Tooltip'
++ import { ItemTooltipBody } from '../Tooltip/ItemTooltipBody'
++ import tooltipStyles from '../Tooltip/Tooltip.module.css'
+++import { bundleItemsToShow } from '../Tooltip/BundleTooltip'
++ import { useMobile } from '../../hooks/useMobile'
+++import { slotWheelSteps } from '../../slotWheel'
++ import styles from './Slot.module.css'
++ 
++ /** Hotbar HUD long-press: first threshold drops one item; hold longer for whole stack. */
++@@ -130,11 +132,32 @@ export function Slot({
++   const isFocused = !disableFocusSwap && focusedSlot === index
++   const showPKeyNumber = !disableFocusSwap && pKeyActive && index >= 0 && index <= 99
++ 
+++  // (BundleMouseActions, 1.21.2+: the wheel over a bundle picks the item a right click takes out — highlighted in its
+++  // tooltip —, the server told; leaving the slot or a shift-click sets it back to none. A new stack from the server has
+++  // none)
+++  const selectableBundle = item?.bundle?.selectable ? item.bundle : undefined
+++  const bundleKey = selectableBundle ? selectableBundle.items.map((i) => `${i.type}:${i.count}`).join() : ''
+++  const [bundleSelected, setBundleSelected] = useState(-1)
+++  const bundleSelectedRef = useRef(-1)
+++  useEffect(() => {
+++    bundleSelectedRef.current = -1
+++    setBundleSelected(-1)
+++  }, [bundleKey])
+++  const selectBundleItem = useCallback((itemIndex: number) => {
+++    bundleSelectedRef.current = itemIndex
+++    setBundleSelected(itemIndex)
+++    sendAction({ type: 'bundle-select', slotIndex: index, itemIndex })
+++  }, [sendAction, index])
+++
++   // Keyboard number key while hovering (disabled on hotbar HUD)
+++  // (a swap over a bundle sets its pick back to none first: BundleMouseActions.onSlotClicked, ClickType.SWAP)
+++  const selectableBundleRef = useRef(selectableBundle)
+++  selectableBundleRef.current = selectableBundle
++   useEffect(() => {
++     if (!isHovered || activeNumberKey === null || isMobile || disableFocusSwap) return
+++    if (selectableBundleRef.current) selectBundleItem(-1)
++     sendAction({ type: 'hotbar-swap', slotIndex: index, hotbarSlot: activeNumberKey })
++-  }, [activeNumberKey, isHovered, index, sendAction, isMobile, disableFocusSwap])
+++  }, [activeNumberKey, isHovered, index, sendAction, isMobile, disableFocusSwap, selectBundleItem])
++ 
++   const handleMouseEnter = useCallback((e: React.MouseEvent) => {
++     if (isMobile) return
++@@ -147,7 +170,9 @@ export function Slot({
++     if (isMobile) return
++     setHoveredSlot(null)
++     setShowTooltip(false)
++-  }, [isMobile, setHoveredSlot])
+++    // (onStopHovering: sent whatever was picked)
+++    if (selectableBundle) selectBundleItem(-1)
+++  }, [isMobile, setHoveredSlot, selectableBundle, selectBundleItem])
++ 
++   const handleMouseDown = useCallback(
++     (e: React.MouseEvent) => {
++@@ -213,6 +238,7 @@ export function Slot({
++       lastClickTimeRef.current = now
++ 
++       const mode = e.shiftKey ? 'shift' : 'normal'
+++      if (selectableBundle && mode === 'shift') selectBundleItem(-1)
++ 
++       if (disableFocusSwap && !onClickOverride) {
++         if (button === 'middle') {
++@@ -240,7 +266,7 @@ export function Slot({
++       }
++       if (isDragging) endDrag()
++     },
++-    [isMobile, disabled, disableFocusSwap, isDragging, dragSlots.length, sendAction, index, endDrag, onClickOverride, resultSlot, heldItem, item, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, dragEndedRef],
+++    [isMobile, disabled, disableFocusSwap, isDragging, dragSlots.length, sendAction, index, endDrag, onClickOverride, resultSlot, heldItem, item, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, dragEndedRef, selectableBundle, selectBundleItem],
++   )
++ 
++   const handleDoubleClick = useCallback(
++@@ -262,30 +288,20 @@ export function Slot({
+      e.preventDefault()
+    }, [])
+  
+@@ -78,10 +306,43 @@ index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63
+ -    el.addEventListener('wheel', handleWheel, { passive: false })
+ -    return () => el.removeEventListener('wheel', handleWheel)
+ -  }, [handleWheel])
+-+  // (no wheel on a slot: the game's scroll wheel moves no items — over a bundle it picks the item to take out, not done here)
+++  // (no wheel on a slot: the game's scroll wheel moves no items — over a bundle it picks the item to take out:
+++  // ScrollWheelHandler.getNextScrollWheelSelection, one item per event, down the next, round from the last to the first,
+++  // from none down the first and up the last, among the items its tooltip shows)
+++  const handleWheel = useCallback((e: React.WheelEvent) => {
+++    if (!selectableBundle || isMobile) return
+++    const count = bundleItemsToShow(selectableBundle.items.length)
+++    if (count === 0) return
+++    const steps = slotWheelSteps(e.nativeEvent)
+++    if (!steps) return
+++    let next = Math.max(-1, bundleSelectedRef.current + Math.sign(steps))
+++    while (next < 0) next += count
+++    while (next >= count) next -= count
+++    if (next !== bundleSelectedRef.current) selectBundleItem(next)
+++  }, [selectableBundle, isMobile, selectBundleItem])
+  
+    const handleTouchStart = useCallback(
+      (e: React.TouchEvent) => {
++@@ -462,6 +478,7 @@ export function Slot({
++       onMouseUp={handleMouseUp}
++       onDoubleClick={handleDoubleClick}
++       onContextMenu={handleContextMenu}
+++      onWheel={handleWheel}
++       onTouchStart={handleTouchStart}
++       onTouchMove={handleTouchMove}
++       onTouchEnd={handleTouchEnd}
++@@ -552,8 +569,9 @@ export function Slot({
++         </>
++       )}
++ 
++-      {item && showTooltip && !mobileMenuOpen && !heldItem && (
++-        <Tooltip item={item} visible />
+++      {/* (a bundle's tooltip shows with an item carried too: ClientBundleTooltip.showTooltipWithItemInHand) */}
+++      {item && showTooltip && !mobileMenuOpen && (!heldItem || selectableBundle) && (
+++        <Tooltip item={item} visible bundleSelected={bundleSelected} />
++       )}
++ 
++       {isMobile && mobileMenuOpen && item && (
+ diff --git a/src/components/Text/MessageFormatted.tsx b/src/components/Text/MessageFormatted.tsx
+ index 89bde3e804fd3681ee7bcee65fce9655387399ea..bca11b0fdbc0af3d32b0868676b2c3ab0aa124e2 100644
+ --- a/src/components/Text/MessageFormatted.tsx
+@@ -180,14 +441,236 @@ index 5f6504ddf95c42947476ec0416af4f404b49d877..1d790b26b6c394d5e8c6b4e681705ad7
+ +  const parts = parseSectionCodes(text).map(part => ({ ...part, color: part.color ?? fallbackColor }))
+ +  return <MessageFormatted parts={parts} className={className} formatOptions={{ doShadow: shadow }} />
+  }
++diff --git a/src/components/Tooltip/BundleTooltip.tsx b/src/components/Tooltip/BundleTooltip.tsx
++new file mode 100644
++index 0000000000000000000000000000000000000000..ea05f81cef79193001dcdba7c27dbd9ae13ff3bb
++--- /dev/null
+++++ b/src/components/Tooltip/BundleTooltip.tsx
++@@ -0,0 +1,211 @@
+++import React from 'react'
+++import type { ItemStack } from '../../types'
+++import { useScale } from '../../context/ScaleContext'
+++import { useTextures } from '../../context/TextureContext'
+++import { ItemCanvas } from '../ItemCanvas'
+++import { MessageFormattedString } from '../Text/MessageFormattedString'
+++import styles from './Tooltip.module.css'
+++
+++// The game's bundle tooltip (ClientBundleTooltip, 1.21.2+), in GUI pixels: a grid of 24-pixel cells, four wide, filled
+++// from the bottom right leftwards then upwards with the items still shown (the last put in at the top), "+N" in the
+++// bottom right cell for the items not shown; under it the progress bar, 96 × 13, its fill 94 × the weight. An empty
+++// bundle: its description, then the bar with "Empty".
+++
+++const SPRITES = '1.21.11/textures/gui/sprites/container/bundle/'
+++
+++/** BundleContents.getNumberOfItemsToShow: the items drawn (and the ones the wheel picks from), the rest counted. */
+++export function bundleItemsToShow(size: number): number {
+++  const most = size > 12 ? 11 : 12
+++  const rest = size % 4
+++  return Math.min(size, most - (rest === 0 ? 0 : 4 - rest))
+++}
+++
+++/** The game's text shadow (a quarter of the colour, one GUI pixel down and right). */
+++const shadow = (px: number, color = '#3f3f3f') => `${px}px ${px}px 0 ${color}`
+++
+++/**
+++ * A nine-sliced sprite (`spriteSize` square, its .mcmeta's) drawn `width` × `height` as GuiGraphics.blitNineSlicedSprite:
+++ * each border at most half the size drawn, none under 2 pixels — the sprite's centre then from its first pixel (its
+++ * tiling's start) —, so a 1-pixel fill is the sprite's first column, not its border squeezed in.
+++ */
+++function NineSlice({ url, border, spriteSize, width, height, scale, style }: {
+++  url: string
+++  border: number
+++  spriteSize: number
+++  width: number
+++  height: number
+++  scale: number
+++  style?: React.CSSProperties
+++}) {
+++  const axis = (size: number) => {
+++    const edge = Math.min(border, Math.floor(size / 2))
+++    return { edge, start: edge, end: edge > 0 ? edge : spriteSize - size }
+++  }
+++  const x = axis(width)
+++  const y = axis(height)
+++  return (
+++    <div style={{
+++      position: 'absolute',
+++      boxSizing: 'border-box',
+++      width: width * scale,
+++      height: height * scale,
+++      borderStyle: 'solid',
+++      borderWidth: `${y.edge * scale}px ${x.edge * scale}px`,
+++      borderImage: `url("${url}") ${y.start} ${x.end} ${y.end} ${x.start} fill stretch`,
+++      imageRendering: 'pixelated',
+++      pointerEvents: 'none',
+++      ...style,
+++    }} />
+++  )
+++}
+++
+++function ProgressBar({ bundle, label, top, scale }: {
+++  bundle: NonNullable<ItemStack['bundle']>
+++  label: string | undefined
+++  top: number
+++  scale: number
+++}) {
+++  const textures = useTextures()
+++  const sprite = (name: string) => textures.getGuiTextureUrl(`${SPRITES}${name}.png`)
+++  return (
+++    <>
+++      {bundle.progress > 0 && (
+++        <NineSlice
+++          url={sprite(bundle.full ? 'bundle_progressbar_full' : 'bundle_progressbar_fill')}
+++          border={2}
+++          spriteSize={6}
+++          width={bundle.progress}
+++          height={13}
+++          scale={scale}
+++          style={{ left: scale, top: top * scale }}
+++        />
+++      )}
+++      <NineSlice url={sprite('bundle_progressbar_border')} border={2} spriteSize={12} width={96} height={13} scale={scale} style={{ left: 0, top: top * scale }} />
+++      {label && (
+++        <div style={{
+++          position: 'absolute',
+++          left: 0,
+++          top: (top + 3) * scale,
+++          width: 96 * scale,
+++          lineHeight: `${9 * scale}px`,
+++          textAlign: 'center',
+++          color: '#ffffff',
+++          textShadow: shadow(scale),
+++          whiteSpace: 'nowrap',
+++          pointerEvents: 'none',
+++        }}>{label}</div>
+++      )}
+++    </>
+++  )
+++}
+++
+++/** The bundle's part of its tooltip; `selected` the item the wheel picked (-1: none). */
+++export function BundleTooltip({ item, selected = -1, nameColor }: {
+++  item: ItemStack
+++  selected?: number
+++  nameColor: (item: ItemStack) => string
+++}) {
+++  const bundle = item.bundle!
+++  const { scale } = useScale()
+++  const textures = useTextures()
+++  const sprite = (name: string) => textures.getGuiTextureUrl(`${SPRITES}${name}.png`)
+++  const size = bundle.items.length
+++
+++  if (size === 0) {
+++    return (
+++      <div className="mc-inv-bundle-tooltip" style={{ position: 'relative', width: 96 * scale, alignSelf: 'center', margin: `${2 * scale}px 0` }}>
+++        <div style={{ width: 96 * scale, color: '#aaaaaa', lineHeight: `${9 * scale}px`, whiteSpace: 'normal', overflowWrap: 'break-word' }}>
+++          {bundle.emptyDescription ?? 'Can hold a mixed stack of items'}
+++        </div>
+++        <div style={{ position: 'relative', height: (4 + 13 + 4) * scale }}>
+++          <ProgressBar bundle={bundle} label={bundle.emptyLabel ?? 'Empty'} top={4} scale={scale} />
+++        </div>
+++      </div>
+++    )
+++  }
+++
+++  const surplus = size > 12
+++  const shown = bundle.items.slice(0, bundleItemsToShow(size))
+++  const rows = Math.ceil(Math.min(12, size) / 4)
+++  const hidden = bundle.items.slice(shown.length).reduce((sum, i) => sum + i.count, 0)
+++  const cells: React.ReactNode[] = []
+++  let k = 1
+++  for (let row = 1; row <= rows; row++) {
+++    for (let col = 1; col <= 4; col++) {
+++      const left = (96 - col * 24) * scale
+++      const top = (rows - row) * 24 * scale
+++      if (surplus && row * col === 1) {
+++        cells.push(
+++          <div key="surplus" style={{
+++            position: 'absolute',
+++            left,
+++            top: top + 10 * scale,
+++            width: 24 * scale,
+++            lineHeight: `${9 * scale}px`,
+++            textAlign: 'center',
+++            color: '#ffffff',
+++            textShadow: shadow(scale),
+++            pointerEvents: 'none',
+++          }}>+{hidden}</div>,
+++        )
+++      } else if (shown.length >= k) {
+++        const index = shown.length - k
+++        const child = shown[index]
+++        const isSelected = index === selected
+++        cells.push(
+++          <div key={index} style={{ position: 'absolute', left, top, width: 24 * scale, height: 24 * scale, pointerEvents: 'none' }}>
+++            <img
+++              src={sprite(isSelected ? 'slot_highlight_back' : 'slot_background')}
+++              alt=""
+++              aria-hidden
+++              draggable={false}
+++              style={{ position: 'absolute', left: 0, top: 0, width: 24 * scale, height: 24 * scale, imageRendering: 'pixelated' }}
+++            />
+++            <ItemCanvas item={child} size={16 * scale} style={{ position: 'absolute', left: 4 * scale, top: 4 * scale }} />
+++            {isSelected && (
+++              <img
+++                src={sprite('slot_highlight_front')}
+++                alt=""
+++                aria-hidden
+++                draggable={false}
+++                style={{ position: 'absolute', left: 0, top: 0, width: 24 * scale, height: 24 * scale, imageRendering: 'pixelated' }}
+++              />
+++            )}
+++          </div>,
+++        )
+++        k++
+++      }
+++    }
+++  }
+++
+++  const selectedItem = selected >= 0 && selected < size ? bundle.items[selected] : undefined
+++  const selectedColor = selectedItem ? nameColor(selectedItem) : undefined
+++
+++  return (
+++    <>
+++      <div className="mc-inv-bundle-tooltip" style={{ position: 'relative', width: 96 * scale, height: (rows * 24 + 13 + 8) * scale, alignSelf: 'center', marginTop: 2 * scale }}>
+++        {cells}
+++        <ProgressBar bundle={bundle} label={bundle.full ? (bundle.fullLabel ?? 'Full') : undefined} top={rows * 24 + 4} scale={scale} />
+++      </div>
+++      {/* (the picked item's name in a tooltip of its own, centred above: ClientBundleTooltip.extractSelectedItemTooltip) */}
+++      {selectedItem && (
+++        <div
+++          className={['mc-inv-bundle-selected', styles.tooltip].join(' ')}
+++          style={{
+++            position: 'absolute',
+++            left: '50%',
+++            bottom: `calc(100% + ${scale}px)`,
+++            transform: 'translateX(-50%)',
+++            padding: Math.round(3 * scale),
+++            width: 'max-content',
+++            pointerEvents: 'none',
+++          }}
+++        >
+++          <div className={styles.name} style={{ color: selectedColor, fontStyle: selectedItem.customName ? 'italic' : undefined }}>
+++            <MessageFormattedString text={selectedItem.displayName ?? selectedItem.name ?? ''} fallbackColor={selectedColor} />
+++          </div>
+++        </div>
+++      )}
+++    </>
+++  )
+++}
+ diff --git a/src/components/Tooltip/ItemTooltipBody.tsx b/src/components/Tooltip/ItemTooltipBody.tsx
+-index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc747fa1df 100644
++index c7f1e3477667a66c445f462b1021b39558965c4d..c376d2cbdf254d69522fb0179692775b8d04a506 100644
+ --- a/src/components/Tooltip/ItemTooltipBody.tsx
+ +++ b/src/components/Tooltip/ItemTooltipBody.tsx
+-@@ -3,8 +3,18 @@ import type { ItemStack } from '../../types'
++@@ -1,10 +1,21 @@
++ import React from 'react'
++ import type { ItemStack } from '../../types'
+  import { MessageFormattedString } from '../Text/MessageFormattedString'
+++import { BundleTooltip } from './BundleTooltip'
+  import styles from './Tooltip.module.css'
+  
++-function getRarityColor(item: ItemStack): string {
++-  if (item.enchantments && item.enchantments.length > 0) return '#8080ff'
+ +// (the game's rarity colours: white, yellow, aqua, light purple)
+ +const RARITY_COLORS: Record<NonNullable<ItemStack['rarity']>, string> = {
+ +  common: '#ffffff',
+@@ -196,23 +679,29 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc
+ +  epic: '#ff55ff',
+ +}
+ +
+- function getRarityColor(item: ItemStack): string {
+--  if (item.enchantments && item.enchantments.length > 0) return '#8080ff'
+++export function getRarityColor(item: ItemStack): string {
+ +  if (item.rarity) return RARITY_COLORS[item.rarity] ?? '#ffffff'
+ +  // (no rarity given: an enchanted item is raised to rare, as the game does for a common one)
+ +  if (item.enchantments && item.enchantments.length > 0) return RARITY_COLORS.rare
+    return '#ffffff'
+  }
+  
+-@@ -19,6 +29,7 @@ export function getItemTooltipDisplayName(item: ItemStack): string {
++@@ -17,8 +28,12 @@ export function getItemTooltipDisplayName(item: ItemStack): string {
++   return item.displayName ?? (item.name ? item.name.replace(/_/g, ' ') : `Item #${item.type}`)
++ }
+  
+- /** Item name, enchantments, lore, durability, and type id — shared by desktop tooltip and mobile menu. */
+- export function ItemTooltipBody({ item }: { item: ItemStack }) {
++-/** Item name, enchantments, lore, durability, and type id — shared by desktop tooltip and mobile menu. */
++-export function ItemTooltipBody({ item }: { item: ItemStack }) {
+++/**
+++ * Item name, enchantments, lore, durability, and type id — shared by desktop tooltip and mobile menu. A bundle's contents
+++ * come after the name, as the game puts a tooltip's image (`bundleSelected`: the item the wheel picked).
+++ */
+++export function ItemTooltipBody({ item, bundleSelected }: { item: ItemStack; bundleSelected?: number }) {
+ +  if (item.hideTooltip) return null
+    const nameColor = getRarityColor(item)
+    const hasDurability =
+      item.durability !== undefined &&
+-@@ -27,7 +38,7 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++@@ -27,18 +42,20 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
+  
+    return (
+      <>
+@@ -221,7 +710,11 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc
+          <MessageFormattedString
+            text={getItemTooltipDisplayName(item)}
+            fallbackColor={nameColor}
+-@@ -37,8 +48,8 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++         />
++       </div>
++ 
+++      {item.bundle && !item.bundle.hidden && <BundleTooltip item={item} selected={bundleSelected} nameColor={getRarityColor} />}
+++
+        {item.enchantments && item.enchantments.length > 0 && (
+          <div className={styles.section}>
+            {item.enchantments.map((e, i) => (
+@@ -232,7 +725,7 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc
+              </div>
+            ))}
+          </div>
+-@@ -54,16 +65,24 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++@@ -54,16 +71,24 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
+          </div>
+        )}
+  
+@@ -309,10 +802,23 @@ index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..d15c0272e42a8a22ded532c622c5c7d3
+  
+  .typeId {
+ diff --git a/src/components/Tooltip/Tooltip.tsx b/src/components/Tooltip/Tooltip.tsx
+-index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f102ed9a66 100644
++index 43a528252f535f5137d2efd7b37f833bb31c78ee..79e12dba6b0e74ffb430fbc7d6dd7c0ace47678e 100644
+ --- a/src/components/Tooltip/Tooltip.tsx
+ +++ b/src/components/Tooltip/Tooltip.tsx
+-@@ -51,7 +51,7 @@ export function Tooltip({ item, visible }: TooltipProps) {
++@@ -9,9 +9,11 @@ import styles from './Tooltip.module.css'
++ interface TooltipProps {
++   item: ItemStack
++   visible: boolean
+++  /** A bundle's item picked with the wheel (-1: none). */
+++  bundleSelected?: number
++ }
++ 
++-export function Tooltip({ item, visible }: TooltipProps) {
+++export function Tooltip({ item, visible, bundleSelected }: TooltipProps) {
++   const { scale } = useScale()
++   const ref = useRef<HTMLDivElement>(null)
++ 
++@@ -51,7 +53,7 @@ export function Tooltip({ item, visible }: TooltipProps) {
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible, item, scale])
+  
+@@ -321,16 +827,91 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+  
+    const fs = Math.round(8 * scale)
+    const pad = Math.round(3 * scale)
++@@ -75,7 +77,7 @@ export function Tooltip({ item, visible }: TooltipProps) {
++         pointerEvents: 'none',
++       }}
++     >
++-      <ItemTooltipBody item={item} />
+++      <ItemTooltipBody item={item} bundleSelected={bundleSelected} />
++     </div>
++   )
++ 
++diff --git a/src/connector/mineflayer.ts b/src/connector/mineflayer.ts
++index 64b1e49c90f2e573040b430b4b1cb252eec40be3..e95d96fa04779911a4129ee1875bcdcd534974d1 100644
++--- a/src/connector/mineflayer.ts
+++++ b/src/connector/mineflayer.ts
++@@ -639,6 +639,17 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++           return
++         }
++   
+++        // (BundleMouseActions.toggleSelectedBundleItem: the slot as the open menu numbers it, as window_click's)
+++        if (action.type === 'bundle-select') {
+++          if (ext._client) {
+++            const packet = { slotId: action.slotIndex, selectedItemIndex: action.itemIndex }
+++            logPacketWrite('select_bundle_item', packet)
+++            ext._client.write('select_bundle_item', packet)
+++          }
+++          logActionEvent('connector.action.success', action)
+++          return
+++        }
+++
++         const win = bot.currentWindow
++   
++         if (action.type === 'trade' && win) {
++diff --git a/src/generated/localTextures.ts b/src/generated/localTextures.ts
++index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..fd95eecd81574e75447168642d185b3772eff4d3 100644
++--- a/src/generated/localTextures.ts
+++++ b/src/generated/localTextures.ts
++@@ -26,6 +26,12 @@ import _gui_container_crafter from 'mc-assets/dist/other-textures/latest/gui/con
++ import _gui_container_creative_inventory_tab_items from 'mc-assets/dist/other-textures/latest/gui/container/creative_inventory/tab_items.png'
++ import _gui_widgets from 'mc-assets/dist/other-textures/1.15/gui/widgets.png'
++ import _gui_sprites_container_anvil_text_field from 'mc-assets/dist/other-textures/latest/gui/sprites/container/anvil/text_field.png'
+++import _gui_sprites_container_bundle_slot_background from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/slot_background.png'
+++import _gui_sprites_container_bundle_slot_highlight_back from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/slot_highlight_back.png'
+++import _gui_sprites_container_bundle_slot_highlight_front from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/slot_highlight_front.png'
+++import _gui_sprites_container_bundle_bundle_progressbar_border from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/bundle_progressbar_border.png'
+++import _gui_sprites_container_bundle_bundle_progressbar_fill from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/bundle_progressbar_fill.png'
+++import _gui_sprites_container_bundle_bundle_progressbar_full from 'mc-assets/dist/other-textures/latest/gui/sprites/container/bundle/bundle_progressbar_full.png'
++ import _gui_sprites_container_anvil_text_field_disabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/anvil/text_field_disabled.png'
++ import _gui_sprites_container_furnace_lit_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/furnace/lit_progress.png'
++ import _gui_sprites_container_furnace_burn_progress from 'mc-assets/dist/other-textures/latest/gui/sprites/container/furnace/burn_progress.png'
++@@ -87,6 +93,12 @@ export const bundledTextureMap: Record<string, string | undefined> = {
++   '1.21.11/textures/gui/container/creative_inventory/tab_items.png': _gui_container_creative_inventory_tab_items,
++   '1.15/textures/gui/widgets.png': _gui_widgets,
++   '1.21.11/textures/gui/sprites/container/anvil/text_field.png': _gui_sprites_container_anvil_text_field,
+++  '1.21.11/textures/gui/sprites/container/bundle/slot_background.png': _gui_sprites_container_bundle_slot_background,
+++  '1.21.11/textures/gui/sprites/container/bundle/slot_highlight_back.png': _gui_sprites_container_bundle_slot_highlight_back,
+++  '1.21.11/textures/gui/sprites/container/bundle/slot_highlight_front.png': _gui_sprites_container_bundle_slot_highlight_front,
+++  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_border.png': _gui_sprites_container_bundle_bundle_progressbar_border,
+++  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_fill.png': _gui_sprites_container_bundle_bundle_progressbar_fill,
+++  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_full.png': _gui_sprites_container_bundle_bundle_progressbar_full,
++   '1.21.11/textures/gui/sprites/container/anvil/text_field_disabled.png': _gui_sprites_container_anvil_text_field_disabled,
++   '1.21.11/textures/gui/sprites/container/furnace/lit_progress.png': _gui_sprites_container_furnace_lit_progress,
++   '1.21.11/textures/gui/sprites/container/furnace/burn_progress.png': _gui_sprites_container_furnace_burn_progress,
++@@ -149,6 +161,12 @@ export const allTexturePaths: readonly string[] = [
++   'gui/container/creative_inventory/tab_items.png',
++   'gui/widgets.png',
++   'gui/sprites/container/anvil/text_field.png',
+++  'gui/sprites/container/bundle/slot_background.png',
+++  'gui/sprites/container/bundle/slot_highlight_back.png',
+++  'gui/sprites/container/bundle/slot_highlight_front.png',
+++  'gui/sprites/container/bundle/bundle_progressbar_border.png',
+++  'gui/sprites/container/bundle/bundle_progressbar_fill.png',
+++  'gui/sprites/container/bundle/bundle_progressbar_full.png',
++   'gui/sprites/container/anvil/text_field_disabled.png',
++   'gui/sprites/container/furnace/lit_progress.png',
++   'gui/sprites/container/furnace/burn_progress.png',
+ diff --git a/src/hooks/useKeyboardShortcuts.ts b/src/hooks/useKeyboardShortcuts.ts
+-index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d7f0c8f41 100644
++index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..72108ffd97f26a5c58b8564690b6db7af608cd05 100644
+ --- a/src/hooks/useKeyboardShortcuts.ts
+ +++ b/src/hooks/useKeyboardShortcuts.ts
+-@@ -10,13 +10,9 @@ export function useKeyboardShortcuts(enabled = true) {
++@@ -10,13 +10,10 @@ export function useKeyboardShortcuts(enabled = true) {
+      setPKeyActive,
+      focusedSlot,
+      setFocusedSlot,
+ -    pKeyDigit,
+      setPKeyDigit,
+++    getSlot,
+    } = useInventoryContext()
+  
+ -  const pKeyDigitRef = useRef(pKeyDigit)
+@@ -339,7 +920,7 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+    useEffect(() => {
+      if (!enabled) return
+  
+-@@ -24,50 +20,18 @@ export function useKeyboardShortcuts(enabled = true) {
++@@ -24,50 +21,20 @@ export function useKeyboardShortcuts(enabled = true) {
+        // Ignore when typing in inputs
+        if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return
+  
+@@ -390,17 +971,149 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+  
+ +      // F over a slot: swapped with the off-hand, as the game's swap-hands key in a container screen (button 40)
+ +      if (!pKeyActive && e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey && hoveredSlot !== null && hoveredSlot >= 0) {
+++        // (a bundle's pick set back to none first: BundleMouseActions.onSlotClicked, ClickType.SWAP)
+++        if (getSlot(hoveredSlot)?.item?.bundle?.selectable) sendAction({ type: 'bundle-select', slotIndex: hoveredSlot, itemIndex: -1 })
+ +        sendAction({ type: 'hotbar-swap', slotIndex: hoveredSlot, hotbarSlot: 40 })
+ +      }
+ +
+        // Q to drop
+        if (e.code === 'KeyQ') {
+          if (hoveredSlot !== null) {
++@@ -92,5 +59,5 @@ export function useKeyboardShortcuts(enabled = true) {
++       window.removeEventListener('keydown', handleKeyDown)
++       window.removeEventListener('keyup', handleKeyUp)
++     }
++-  }, [enabled, hoveredSlot, sendAction, setActiveNumberKey, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, setPKeyDigit])
+++  }, [enabled, hoveredSlot, sendAction, setActiveNumberKey, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, setPKeyDigit, getSlot])
++ }
++diff --git a/src/itemCooldown.ts b/src/itemCooldown.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..410a76cea6e111362adbea1135d9f1d9d2cdb18e
++--- /dev/null
+++++ b/src/itemCooldown.ts
++@@ -0,0 +1,77 @@
+++import { useEffect, useState } from 'react'
+++import type { ItemStack } from './types'
+++
+++/**
+++ * Where the slots read the item cooldowns (the game's ItemCooldowns: an ender pearl thrown, a shield disabled…), given
+++ * by the integration (the game client keeps them from the server's set_cooldown packets).
+++ */
+++export interface ItemCooldownSource {
+++  /** The part of the group's cooldown still to run now, 1 to 0 (0: none). */
+++  remaining(group: string): number
+++  /** Called when a cooldown starts, or ends before its time (the server's 0, a respawn); returns the unsubscribe. */
+++  subscribe(listener: () => void): () => void
+++}
+++
+++let source: ItemCooldownSource | null = null
+++const sourceListeners = new Set<() => void>()
+++
+++/** The cooldowns the slots show (null: none); a new one (another player, another session) replaces it everywhere. */
+++export function setItemCooldownSource(next: ItemCooldownSource | null): void {
+++  source = next
+++  for (const listener of sourceListeners) listener()
+++}
+++
+++/** The item's cooldown group: its own (the integration's, from its use_cooldown component), else its id. */
+++export function itemCooldownGroup(item: ItemStack | null | undefined): string | undefined {
+++  if (!item) return undefined
+++  if (item.cooldownGroup) return item.cooldownGroup
+++  if (!item.name) return undefined
+++  return item.name.includes(':') ? item.name : `minecraft:${item.name}`
+++}
+++
+++/**
+++ * The rows of the item's 16 covered by its cooldown (GuiGraphics.renderItemCooldown: from floor(16 * (1 - f)) to the
+++ * bottom, f the part still to run), 0 without one; the component is drawn again each frame while it runs, only when
+++ * the rows change.
+++ */
+++export function useItemCooldownRows(item: ItemStack | null | undefined): number {
+++  const group = itemCooldownGroup(item)
+++  const [current, setCurrent] = useState(() => source)
+++  const rowsOf = (from: ItemCooldownSource | null) => {
+++    const f = group && from ? from.remaining(group) : 0
+++    return f > 0 ? 16 - Math.floor(16 * (1 - f)) : 0
+++  }
+++  const [rows, setRows] = useState(() => rowsOf(current))
+++  useEffect(() => {
+++    const onSource = () => setCurrent(source)
+++    sourceListeners.add(onSource)
+++    onSource()
+++    return () => {
+++      sourceListeners.delete(onSource)
+++    }
+++  }, [])
+++  useEffect(() => {
+++    if (!group || !current) {
+++      setRows(0)
+++      return
+++    }
+++    let frame = 0
+++    const update = () => {
+++      frame = 0
+++      const next = rowsOf(current)
+++      setRows(next)
+++      if (next > 0) frame = requestAnimationFrame(update)
+++    }
+++    update()
+++    const unsubscribe = current.subscribe(() => {
+++      if (frame) cancelAnimationFrame(frame)
+++      update()
+++    })
+++    return () => {
+++      if (frame) cancelAnimationFrame(frame)
+++      unsubscribe()
+++    }
+++    // eslint-disable-next-line react-hooks/exhaustive-deps
+++  }, [group, current])
+++  return rows
+++}
++diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
++index 174f4eccb422d5ffcad64222d581213af48a1652..de053c26ebaba4b46c6e86434570ba55e109a9f2 100644
++--- a/src/registry/inventories.ts
+++++ b/src/registry/inventories.ts
++@@ -742,6 +742,13 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++  * Format: versioned mc-assets path, e.g. "1.21.11/textures/gui/sprites/container/anvil/text_field.png"
++  */
++ export const registryExtraTextures: string[] = [
+++  // Bundle tooltip sprites (BundleTooltip: its slots and progress bar)
+++  '1.21.11/textures/gui/sprites/container/bundle/slot_background.png',
+++  '1.21.11/textures/gui/sprites/container/bundle/slot_highlight_back.png',
+++  '1.21.11/textures/gui/sprites/container/bundle/slot_highlight_front.png',
+++  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_border.png',
+++  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_fill.png',
+++  '1.21.11/textures/gui/sprites/container/bundle/bundle_progressbar_full.png',
++   // Anvil rename input field sprites (used by AnvilInput component)
++   '1.21.11/textures/gui/sprites/container/anvil/text_field.png',
++   '1.21.11/textures/gui/sprites/container/anvil/text_field_disabled.png',
++diff --git a/src/slotWheel.ts b/src/slotWheel.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..3690d25ed38e7d335a8ea9fd205a7be8f6731a25
++--- /dev/null
+++++ b/src/slotWheel.ts
++@@ -0,0 +1,16 @@
+++/**
+++ * The wheel's steps over a slot (a bundle's item picked: BundleMouseActions), down positive, 0 for none yet. By default
+++ * one per event; the integration may give the game's own (Scroll Sensitivity, Discrete Scrolling, a touchpad's small
+++ * moves added up: MouseHandler.onScroll, ScrollWheelHandler).
+++ */
+++export type SlotWheelSteps = (e: WheelEvent) => number
+++
+++let steps: SlotWheelSteps = (e) => Math.sign(e.deltaY !== 0 ? e.deltaY : -e.deltaX)
+++
+++export function setSlotWheelSteps(next: SlotWheelSteps): void {
+++  steps = next
+++}
+++
+++export function slotWheelSteps(e: WheelEvent): number {
+++  return steps(e)
+++}
+ diff --git a/src/types.ts b/src/types.ts
+-index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac749a4be7a 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..539b94f983ccdc7a71f437f972dde926f70be89c 100644
+ --- a/src/types.ts
+ +++ b/src/types.ts
+-@@ -27,10 +27,25 @@ export interface ItemStack {
++@@ -27,10 +27,46 @@ export interface ItemStack {
+    metadata?: number
+    nbt?: Record<string, unknown>
+    displayName?: string
+@@ -424,6 +1137,36 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac7
+ +  extraLines?: Array<{ text: string; color?: string }>
+ +  /** No tooltip at all (the game's tooltip_display hide_tooltip). */
+ +  hideTooltip?: boolean
+++  /** The item's cooldown group when it is not its id (its use_cooldown component's cooldown_group: itemCooldown.ts). */
+++  cooldownGroup?: string
+++  /**
+++   * A bundle's contents (its bundle_contents component) as the game shows them: `items` first the last put in;
+++   * `barWidth` the slot's bar (BundleItem.getBarWidth: 1 + 12 × the weight, at most 13; drawn when not empty),
+++   * `progress` the tooltip's bar (94 × the weight, at most 94), `full` when the weight reaches 1; `selectable` when the
+++   * wheel picks the item to take out (1.21.2+: select_bundle_item); `hidden` when the tooltip leaves its contents out
+++   * (tooltip_display); the tooltip's texts in the player's language (the game's item.minecraft.bundle.empty, .full and
+++   * .empty.description).
+++   */
+++  bundle?: {
+++    items: ItemStack[]
+++    barWidth: number
+++    progress: number
+++    full: boolean
+++    selectable?: boolean
+++    hidden?: boolean
+++    emptyLabel?: string
+++    fullLabel?: string
+++    emptyDescription?: string
+++  }
+    /**
+     * Override texture lookup key. When set, this path is used instead of the item `name`
+     * to resolve the item texture. Useful for custom resource packs or items that share a
++@@ -94,6 +130,8 @@ export type InventoryAction =
++   | { type: 'hotbar-select'; slotIndex: number }
++   /** Emitted by the Hotbar "open inventory" button; integrations (e.g. mineflayer) handle this. */
++   | { type: 'open-inventory' }
+++  /** The item of the bundle in the slot that a right click takes out (-1: none, the first): select_bundle_item. */
+++  | { type: 'bundle-select'; slotIndex: number; itemIndex: number }
++ 
++ export interface InventoryWindowState {
++   windowId: number
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 752ceec..78d0c79 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -89,6 +89,40 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..ff11a7fd29dc8ca516c8ad83912ef61c
+        } else {
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
++diff --git a/lib/plugins/inventory.js b/lib/plugins/inventory.js
++index deecd08e8be85bd0de50ce0ec4da108cfacdedae..c4e26e72b6eb465a14e2f75600ebefe6edaaa6d8 100644
++--- a/lib/plugins/inventory.js
+++++ b/lib/plugins/inventory.js
++@@ -96,14 +96,24 @@ function inject (bot, { hideErrors }) {
++     bot.usingHeldItem = false
++   })
++ 
+++  // (a cooldown starting for an item in hand: since 1.21.2 the packet names a group — the item's use_cooldown
+++  // cooldown_group, else its id: ItemCooldowns.getCooldownGroup —, before an item id; 0 ticks ends one, starts none.
+++  // It ends consume()'s wait — a chorus fruit eaten —, not the item's use: the game's client only records it
+++  // (ClientPacketListener.handleItemCooldown), a goat horn sounds on with its cooldown running)
++   bot._client.on('set_cooldown', (packet) => {
++-    if (bot.heldItem && bot.heldItem.type !== packet.itemID) return
++-    if (!eatingTask.done) {
++-      eatingTask.finish()
++-    }
++-    bot.usingHeldItem = false
+++    if (!packet.cooldownTicks || eatingTask.done) return
+++    const hands = [bot.heldItem, bot.inventory.slots[45]].filter(Boolean)
+++    if (hands.length > 0 && !hands.some((item) => cooldownApplies(item, packet))) return
+++    eatingTask.finish()
++   })
++ 
+++  function cooldownApplies (item, packet) {
+++    if (packet.cooldownGroup === undefined) return item.type === packet.itemID
+++    const useCooldown = item.components?.find((c) => c.type === 'use_cooldown' || c.type === 'minecraft:use_cooldown')?.data
+++    const id = (name) => (name.includes(':') ? name : `minecraft:${name}`)
+++    return id(useCooldown?.cooldownGroup ?? item.name) === id(packet.cooldownGroup)
+++  }
+++
++   async function consume () {
++     if (!eatingTask.done) {
++       eatingTask.cancel(new Error('Consuming cancelled due to calling bot.consume() again'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda94092228 100644
+ --- a/lib/plugins/physics.js
+diff --git a/src/index.ts b/src/index.ts
+index 4ab4304..4fa16ec 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -21,6 +21,7 @@ import './mineflayer/plugins'
+ import './app/progressControllers'
+ import './app/gamepadCursor'
+ import './mineflayer/combat'
++import './mineflayer/itemCooldowns'
+ import { getServerInfo } from './mineflayer/mc-protocol'
+ import { followServerGamePhysics } from './mineflayer/newerServerPhysics'
+ import { onGameLoad } from './inventoryWindows'
+diff --git a/src/mineflayer/itemCooldowns.test.ts b/src/mineflayer/itemCooldowns.test.ts
+new file mode 100644
+index 0000000..becaa07
+--- /dev/null
++++ b/src/mineflayer/itemCooldowns.test.ts
+@@ -0,0 +1,90 @@
++// Item cooldowns: the overlay's fraction must follow the server's set_cooldown (by group since 1.21.2), Use Item must
++// stay refused only while an item cools down — a mistake here would block every use, or none —, and a cooldown must
++// not cut short a use the server goes on with (a goat horn released for every player).
++import { EventEmitter } from 'events'
++import { test, expect, vi } from 'vitest'
++
++test('cooldowns by group, their end, and the use of an item cooling down', async () => {
++  (globalThis as any).customEvents = { on () {} }
++  const { default: itemCooldownsPlugin, ItemCooldownTracker, cooldownGroupOf } = await import('./itemCooldowns')
++
++  let now = 1000
++  const tracker = new ItemCooldownTracker(() => now)
++  tracker.set('minecraft:ender_pearl', 20)
++  now += 500
++  expect(tracker.remaining('ender_pearl')).toBeCloseTo(0.5)
++  expect(tracker.isOnCooldown({ name: 'ender_pearl' })).toBe(true)
++  // (an item's own group: use_cooldown's cooldown_group)
++  expect(cooldownGroupOf({ name: 'ender_pearl', components: [{ type: 'use_cooldown', data: { seconds: 2, cooldownGroup: 'pack:wands' } }] })).toBe('pack:wands')
++  tracker.set('ender_pearl', 0)
++  expect(tracker.remaining('minecraft:ender_pearl')).toBe(0)
++  tracker.set('chorus_fruit', 20)
++  now += 1000
++  expect(tracker.isOnCooldown({ name: 'chorus_fruit' })).toBe(false)
++
++  // the plugin on a bot: the main hand's pearl cooling down sends use_item without starting its use, then the off hand
++  const client = new EventEmitter()
++  const startUsingItem = vi.fn()
++  const pearl = { name: 'ender_pearl', type: 1 }
++  const shield = { name: 'shield', type: 2 }
++  const bot: any = new EventEmitter()
++  Object.assign(bot, {
++    _client: client,
++    version: '1.21.4',
++    game: { gameMode: 'survival' },
++    registry: { items: {}, entitiesByName: { player: { metadataKeys: ['shared_flags', 'air_supply', 'custom_name', 'custom_name_visible', 'silent', 'no_gravity', 'pose', 'ticks_frozen', 'living_entity_flags'] } } },
++    inventory: { slots: { 45: shield } },
++    usingHeldItem: false,
++    activateItem: vi.fn(() => { bot.usingHeldItem = true }),
++    supportFeature: () => false,
++    loadPlugin: (plugin: any) => plugin(bot),
++    mouse: { itemBeingUsed: null, startUsingItem, stopUsingItem: vi.fn() },
++  })
++  itemCooldownsPlugin(bot)
++  bot.emit('login')
++  bot.mouse.startUsingItem(pearl, false)
++  expect(startUsingItem).toHaveBeenCalledWith(pearl, false)
++  client.emit('set_cooldown', { cooldownGroup: 'minecraft:ender_pearl', cooldownTicks: 20 })
++  startUsingItem.mockClear()
++  bot.mouse.startUsingItem(pearl, false)
++  expect(bot.activateItem).toHaveBeenCalledWith(false)
++  expect(bot.usingHeldItem).toBe(false)
++  expect(startUsingItem.mock.calls).toEqual([[shield, true]])
++  // (a respawn: a new player, no cooldown)
++  client.emit('respawn', {})
++  startUsingItem.mockClear()
++  bot.mouse.startUsingItem(pearl, false)
++  expect(startUsingItem.mock.calls).toEqual([[pearl, false]])
++
++  // a cooldown starting on the item in use ends that use only with the server's, and without a release packet: a goat
++  // horn goes on sounding (its entity data says it is used), a shield an axe disables stops, a thrown pearl too (the
++  // server never used it: no entity data, what it last said)
++  vi.useFakeTimers()
++  try {
++    bot.entity = { id: 7, metadata: [] }
++    const stopped = vi.fn()
++    bot.on('stopUsingItem', stopped)
++    const horn = { name: 'goat_horn', type: 3 }
++    bot.mouse.itemBeingUsed = { item: horn, isOffhand: false }
++    client.emit('set_cooldown', { cooldownGroup: 'minecraft:goat_horn', cooldownTicks: 140 })
++    client.emit('entity_metadata', { entityId: 7, metadata: [{ key: 8, value: 1 }] })
++    vi.advanceTimersByTime(1000)
++    expect(bot.mouse.itemBeingUsed?.item).toBe(horn)
++
++    bot.mouse.itemBeingUsed = { item: shield, isOffhand: true }
++    client.emit('set_cooldown', { cooldownGroup: 'minecraft:shield', cooldownTicks: 100 })
++    client.emit('entity_metadata', { entityId: 7, metadata: [{ key: 8, value: 0 }] })
++    expect(bot.mouse.itemBeingUsed).toBe(null)
++    expect(stopped).toHaveBeenCalledWith(shield, 45, true)
++
++    bot.entity.metadata[8] = 0
++    bot.mouse.itemBeingUsed = { item: pearl, isOffhand: false }
++    client.emit('set_cooldown', { cooldownGroup: 'minecraft:ender_pearl', cooldownTicks: 20 })
++    expect(bot.mouse.itemBeingUsed?.item).toBe(pearl)
++    vi.advanceTimersByTime(250)
++    expect(bot.mouse.itemBeingUsed).toBe(null)
++    expect(bot.mouse.stopUsingItem).not.toHaveBeenCalled()
++  } finally {
++    vi.useRealTimers()
++  }
++})
+diff --git a/src/mineflayer/itemCooldowns.ts b/src/mineflayer/itemCooldowns.ts
+new file mode 100644
+index 0000000..89d5742
+--- /dev/null
++++ b/src/mineflayer/itemCooldowns.ts
+@@ -0,0 +1,182 @@
++import type { Bot } from 'mineflayer'
++import { setItemCooldownSource } from 'minecraft-inventory/src/itemCooldown'
++import { isItemActivatable } from 'mineflayer-mouse/dist/itemActivatable'
++
++// Orthros: the item cooldowns as the game's client keeps them (ItemCooldowns, ClientPacketListener.handleItemCooldown).
++// The server's set_cooldown names a group — since 1.21.2 an item's use_cooldown cooldown_group, else its id; an item id
++// before — and its length in ticks, 0 ending it before its time; counted from its arrival. A new player (a respawn,
++// another dimension) has none. Shown over the slots (minecraft-inventory's ItemCanvas reads this tracker), and an item
++// cooling down is not used (MultiPlayerGameMode.useItem: use_item still sent, the use not started, the other hand next).
++
++type ItemLike = { name: string, components?: Array<{ type: string, data?: any }> }
++
++const TICK_MS = 50
++const id = (name: string) => (name.includes(':') ? name : `minecraft:${name}`)
++
++/** The item's cooldown group (ItemCooldowns.getCooldownGroup): its use_cooldown component's group, else its id. */
++export const cooldownGroupOf = (item: ItemLike): string => {
++  const useCooldown = item.components?.find(c => c.type === 'use_cooldown' || c.type === 'minecraft:use_cooldown')?.data
++  return id(useCooldown?.cooldownGroup ?? item.name)
++}
++
++/** The cooldowns of one player, by group. */
++export class ItemCooldownTracker {
++  private readonly cooldowns = new Map<string, { start: number, end: number }>()
++  private readonly listeners = new Set<() => void>()
++
++  constructor (private readonly now: () => number = () => performance.now()) {}
++
++  /** A cooldown of `ticks` from now for the group (ItemCooldowns.addCooldown), or its end when 0 (removeCooldown). */
++  set (group: string, ticks: number) {
++    const key = id(group)
++    if (ticks > 0) {
++      const start = this.now()
++      this.cooldowns.set(key, { start, end: start + ticks * TICK_MS })
++    } else if (!this.cooldowns.delete(key)) {
++      return
++    }
++    this.changed()
++  }
++
++  /** None left (a new player). */
++  clear () {
++    if (this.cooldowns.size === 0) return
++    this.cooldowns.clear()
++    this.changed()
++  }
++
++  /** The part of the group's cooldown still to run, 1 to 0 (ItemCooldowns.getCooldownPercent). */
++  remaining (group: string): number {
++    const key = id(group)
++    const cooldown = this.cooldowns.get(key)
++    if (!cooldown) return 0
++    const f = (cooldown.end - this.now()) / (cooldown.end - cooldown.start)
++    if (f > 0) return Math.min(1, f)
++    // (ItemCooldowns.tick: over)
++    this.cooldowns.delete(key)
++    return 0
++  }
++
++  isOnCooldown (item: ItemLike | null | undefined): boolean {
++    return !!item && this.remaining(cooldownGroupOf(item)) > 0
++  }
++
++  subscribe (listener: () => void): () => void {
++    this.listeners.add(listener)
++    return () => { this.listeners.delete(listener) }
++  }
++
++  private changed () {
++    for (const listener of this.listeners) listener()
++  }
++}
++
++declare module 'mineflayer' {
++  interface Bot {
++    itemCooldowns: ItemCooldownTracker
++  }
++}
++
++/**
++ * Use Item on an item cooling down, as the game's client does: use_item sent all the same, its use not started (no
++ * animation, no slowdown), the off hand's item tried next when the main hand's was refused (Minecraft.startUseItem's loop
++ * over the hands; mineflayer-mouse picks the off hand only when the main one holds a block). Wraps mineflayer-mouse's
++ * startUsingItem after the other plugins (the app's wrappers inside it).
++ */
++const refuseUseOnCooldown = (bot: Bot) => {
++  const mouse = (bot as any).mouse
++  if (!mouse?.startUsingItem || mouse.orthrosCooldownGate) return
++  mouse.orthrosCooldownGate = true
++  const startUsingItem = mouse.startUsingItem.bind(mouse)
++  mouse.startUsingItem = (item: any, isOffhand: boolean) => {
++    if (mouse.itemBeingUsed || bot.game?.gameMode === 'spectator' || !bot.itemCooldowns.isOnCooldown(item)) {
++      return startUsingItem(item, isOffhand)
++    }
++    bot.activateItem(isOffhand)
++    bot.usingHeldItem = false
++    const offhand = bot.inventory.slots[45]
++    if (!isOffhand && offhand && !bot.supportFeature('doesntHaveOffHandSlot') && isItemActivatable(bot.version, offhand)) {
++      mouse.startUsingItem(offhand, true)
++    }
++  }
++}
++
++/** The living entity flags' index in a player's entity data (LivingEntity.DATA_LIVING_ENTITY_FLAGS, bit 1: an item in
++ * use), from the version's data, else as the game numbered it from 1.9 */
++const livingFlagsKey = (bot: Bot): number => {
++  const keys: string[] | undefined = (bot.registry as any).entitiesByName?.player?.metadataKeys
++  const key = keys?.indexOf('living_entity_flags') ?? -1
++  if (key >= 0) return key
++  const since = (version: string) => !!(bot.registry as any).version?.['>=']?.(version)
++  return since('1.17') ? 8 : since('1.14') ? 7 : since('1.10') ? 6 : 5
++}
++
++// (the server sends its entity data at the end of the tick the cooldown started in: what it last said this long after)
++const SERVER_USE_WAIT_MS = 4 * TICK_MS
++
++/**
++ * A cooldown starting on the item being used does not end that use (ClientPacketListener.handleItemCooldown only
++ * records it): the server's end does, the game's client stopping when its own entity data says the server is not using
++ * an item (LocalPlayer.onSyncedDataUpdated), without a packet. So the next entity data after it — or, none coming, what
++ * the server last said — tells whether the use goes on (a goat horn sounds: started in the cooldown's own tick) or is
++ * over (a shield an axe disabled, a chorus fruit eaten; a pearl or a wind charge, never used on the server, that
++ * mineflayer-mouse holds "in use" while Use is held). With Use held it is used again once the cooldown has run.
++ */
++const followServerUse = (bot: Bot) => {
++  let pending: { item: unknown, timer: ReturnType<typeof setTimeout> } | undefined
++  const settle = (serverUsing: boolean) => {
++    if (!pending) return
++    clearTimeout(pending.timer)
++    const { item } = pending
++    pending = undefined
++    const mouse = (bot as any).mouse
++    const used = mouse?.itemBeingUsed
++    if (serverUsing || used?.item !== item) return
++    // (mineflayer-mouse's stopUsingItem without its release packet: LocalPlayer.stopUsingItem)
++    bot.emit('stopUsingItem' as any, used.item, used.isOffhand ? 45 : bot.quickBarSlot, used.isOffhand)
++    mouse.itemBeingUsed = null
++    bot.usingHeldItem = false
++  }
++  const usingFlag = (flags: unknown) => typeof flags === 'number' && (flags & 1) !== 0
++
++  bot._client.on('entity_metadata', (packet: { entityId: number, metadata: Array<{ key: number, value: unknown }> }) => {
++    if (!pending || packet.entityId !== bot.entity?.id) return
++    const key = livingFlagsKey(bot)
++    const flags = packet.metadata.find(entry => entry.key === key)
++    if (flags) settle(usingFlag(flags.value))
++  })
++  bot._client.on('respawn', () => {
++    if (pending) clearTimeout(pending.timer)
++    pending = undefined
++  })
++
++  return (group: string) => {
++    const used = (bot as any).mouse?.itemBeingUsed
++    if (pending || !used?.item || cooldownGroupOf(used.item) !== id(group)) return
++    pending = {
++      item: used.item,
++      timer: setTimeout(() => settle(usingFlag((bot.entity as any)?.metadata?.[livingFlagsKey(bot)])), SERVER_USE_WAIT_MS),
++    }
++  }
++}
++
++export default function itemCooldownsPlugin (bot: Bot) {
++  const cooldowns = new ItemCooldownTracker()
++  bot.itemCooldowns = cooldowns
++  setItemCooldownSource(cooldowns)
++  const cooldownOfItemInUse = followServerUse(bot)
++
++  bot._client.on('set_cooldown', (packet: { cooldownGroup?: string, itemID?: number, cooldownTicks: number }) => {
++    const group = packet.cooldownGroup ?? bot.registry.items[packet.itemID!]?.name
++    if (!group) return
++    cooldowns.set(group, packet.cooldownTicks)
++    if (packet.cooldownTicks > 0) cooldownOfItemInUse(group)
++  })
++  bot._client.on('respawn', () => cooldowns.clear())
++
++  bot.once('login', () => refuseUseOnCooldown(bot))
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  bot.loadPlugin(itemCooldownsPlugin)
++})
+diff --git a/src/react/Crosshair.tsx b/src/react/Crosshair.tsx
+index 82d9ef1..6d8b0c0 100644
+--- a/src/react/Crosshair.tsx
++++ b/src/react/Crosshair.tsx
+@@ -38,7 +38,7 @@ export default () => {
+   const { perspective, gameMode } = useSnapshot(appViewer.playerState.reactive)
+   const { showUI } = useSnapshot(miscUiState)
+   const hasModals = useSnapshot(activeModalStack).length > 0
+-  const { attackIndicator, disabledUiParts } = useSnapshot(options)
++  const { attackIndicator, disabledUiParts, mainHand } = useSnapshot(options)
+   const { scale: strength, full, spectatorTarget } = useSnapshot(attackIndicatorState)
+   const scale = useAppScale()
+   const gui = useGuiSize(scale)
+@@ -73,9 +73,11 @@ export default () => {
+   let hotbarIndicator: React.ReactNode = null
+   if (attackIndicator === 'hotbar' && strength < 1 && gameMode !== 'spectator' && !disabledUiParts.includes('hotbar')) {
+     // vanilla: 18×18 at (w / 2 + 91 + 6, h - 20), its sword filling up from the bottom; under an open screen, as the
+-    // hotbar (HotbarRenderApp's layer goes under #ui-root then)
++    // hotbar (HotbarRenderApp's layer goes under #ui-root then); left of the hotbar, at w / 2 - 91 - 22, for a left main
++    // hand (whose off hand's frame is on the right)
+     const progress = Math.floor(strength * 19)
+-    hotbarIndicator = <div className='hotbar-attack-indicator' style={{ left: (Math.floor(gui.width / 2) + 97) * scale, transform: `scale(${scale})`, zIndex: hasModals ? 1 : 8 }}>
++    const indicatorLeft = mainHand === 'left' ? Math.floor(gui.width / 2) - 113 : Math.floor(gui.width / 2) + 97
++    hotbarIndicator = <div className='hotbar-attack-indicator' style={{ left: indicatorLeft * scale, transform: `scale(${scale})`, zIndex: hasModals ? 1 : 8 }}>
+       <Sprite x={0} y={0} u={0} v={94} width={18} height={18} />
+       <Sprite x={0} y={18 - progress} u={18} v={112 - progress} width={18} height={progress} />
+     </div>
+diff --git a/src/react/HeldItemName.tsx b/src/react/HeldItemName.tsx
+new file mode 100644
+index 0000000..41a9d54
+--- /dev/null
++++ b/src/react/HeldItemName.tsx
+@@ -0,0 +1,86 @@
++import { useEffect, useRef, useState } from 'react'
++import { getItemNameRaw } from '../mineflayer/items'
++import { getItemTooltipDetails } from './inventory/itemComponents'
++import MessageFormattedString from './MessageFormattedString'
++
++// Orthros: the held item's name above the hotbar as the game shows it (Hud.tick, Hud.extractSelectedItemName). Shown
++// again when the selected stack becomes another item or gets another name — not when its durability or another
++// component changes, nor for an identical stack in another slot —, and from an empty hand; gone at once for an empty
++// hand. 40 ticks: opaque for 30, then fading over the last 10 (alpha = timer × 256 / 10). In its rarity's colour (an
++// enchanted item's raised), italic when renamed; its line ends 50 pixels above the bottom (drawn at height − 59), 14
++// lower where the player cannot be hurt (creative; a spectator has no hotbar).
++
++const SHOW_MS = 2000
++const RARITY_COLORS = { common: 'white', uncommon: 'yellow', rare: 'aqua', epic: 'light_purple' } as const
++
++type Shown = { key: string, message: Record<string, any> }
++
++/** What tells two held items' names apart: the item and its hover name (Hud.tick: ItemStack.is and getHoverName). */
++export const heldItemNameKey = (item: { type: number } | null | undefined, name: unknown) => (item ? `${item.type}|${JSON.stringify(name ?? '')}` : '')
++
++export default function HeldItemName () {
++  const [shown, setShown] = useState<Shown | null>(null)
++  const [creative, setCreative] = useState(bot.game?.gameMode === 'creative')
++  const lastKey = useRef('')
++  const element = useRef<HTMLDivElement>(null)
++
++  useEffect(() => {
++    const update = () => {
++      const item = bot.inventory.slots[bot.quickBarSlot + 36]
++      const name = item ? getItemNameRaw(item, appViewer.resourcesManager) || item.displayName : ''
++      const key = heldItemNameKey(item, name)
++      if (key === lastKey.current) return
++      lastKey.current = key
++      if (!item) {
++        setShown(null)
++        return
++      }
++      const { rarity, customName } = getItemTooltipDetails(item as any, item, {
++        registry: bot.registry,
++        language: (globalThis as any).loadedData?.language,
++      })
++      setShown({
++        key: `${key}|${performance.now()}`,
++        message: { text: '', color: RARITY_COLORS[rarity] ?? 'white', italic: customName || undefined, extra: [name] },
++      })
++    }
++    const onGame = () => setCreative(bot.game?.gameMode === 'creative')
++    update()
++    bot.on('heldItemChanged' as any, update)
++    bot.on('game', onGame)
++    return () => {
++      bot.off('heldItemChanged' as any, update)
++      bot.off('game', onGame)
++    }
++  }, [])
++
++  useEffect(() => {
++    if (!shown) return
++    const fade = element.current?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0.1 }], { duration: SHOW_MS, easing: 'linear', fill: 'forwards' })
++    const timer = setTimeout(() => setShown(current => (current === shown ? null : current)), SHOW_MS)
++    return () => {
++      fade?.cancel()
++      clearTimeout(timer)
++    }
++  }, [shown])
++
++  if (!shown) return null
++  return (
++    <div
++      key={shown.key}
++      ref={element}
++      className='item-display-name'
++      style={{
++        position: 'fixed',
++        bottom: `calc(env(safe-area-inset-bottom) + ${creative ? 36 : 50}px)`,
++        left: 0,
++        right: 0,
++        fontSize: 10,
++        textAlign: 'center',
++        pointerEvents: 'none',
++      }}
++    >
++      <MessageFormattedString message={shown.message} />
++    </div>
++  )
++}
+diff --git a/src/react/HotbarRenderApp.tsx b/src/react/HotbarRenderApp.tsx
+index 6db4280..0a32d14 100644
+--- a/src/react/HotbarRenderApp.tsx
++++ b/src/react/HotbarRenderApp.tsx
+@@ -1,5 +1,4 @@
+ import { useEffect, useMemo, useState } from 'react'
+-import { motion, AnimatePresence } from 'framer-motion'
+ import { createPortal } from 'react-dom'
+ import { useSnapshot } from 'valtio'
+ import {
+@@ -12,78 +11,22 @@ import {
+ } from 'minecraft-inventory/src'
+ import { activeModalStack, miscUiState } from '../globalState'
+ import { useAppScale } from '../scaleInterface'
+-import { getItemNameRaw } from '../mineflayer/items'
+ import { openPlayerInventory } from '../inventoryWindows'
+-import MessageFormattedString from './MessageFormattedString'
++import { options } from '../optionsStorage'
+ import SharedHudVars from './SharedHudVars'
++import HeldItemName from './HeldItemName'
++import { useHotbarPickupPop } from './hotbarPickupPop'
+ import { textureConfig, buildItemMapper, clearInventoryCaches } from './inventory/sharedConnectorSetup'
+ 
+ export const BASE_HOTBAR_HEIGHT = 25
+ 
+-const ItemName = ({ itemKey }: { itemKey: string }) => {
+-  const [show, setShow] = useState(false)
+-  const [itemName, setItemName] = useState<Record<string, any> | string>('')
+-
+-  const duration = 0.3
+-
+-  const defaultStyle: React.CSSProperties = {
+-    position: 'fixed',
+-    bottom: `calc(env(safe-area-inset-bottom) + ${bot ? bot.game.gameMode === 'creative' ? '40px' : '50px' : '50px'})`,
+-    left: 0,
+-    right: 0,
+-    fontSize: 10,
+-    textAlign: 'center',
+-    pointerEvents: 'none',
+-  }
+-
+-  useEffect(() => {
+-    const item = bot.heldItem
+-    if (item) {
+-      const customDisplay = getItemNameRaw(item, appViewer.resourcesManager)
+-      if (customDisplay) {
+-        setItemName(customDisplay)
+-      } else {
+-        setItemName(item.displayName)
+-      }
+-    } else {
+-      setItemName('')
+-    }
+-    setShow(true)
+-    const id = setTimeout(() => {
+-      setShow(false)
+-    }, 1500)
+-    return () => {
+-      setShow(false)
+-      clearTimeout(id)
+-    }
+-  }, [itemKey])
+-
+-  return (
+-    <AnimatePresence>
+-      {show && (
+-        <SharedHudVars>
+-          <motion.div
+-            initial={{ opacity: 0 }}
+-            animate={{ opacity: 1 }}
+-            exit={{ opacity: 0 }}
+-            transition={{ duration }}
+-            style={defaultStyle}
+-            className='item-display-name'
+-          >
+-            <MessageFormattedString message={itemName} />
+-          </motion.div>
+-        </SharedHudVars>
+-      )}
+-    </AnimatePresence>
+-  )
+-}
+-
+ const HotbarInner = () => {
+-  const [itemKey, setItemKey] = useState('')
+   const [textureVersion, setTextureVersion] = useState(0)
+   const hasModals = useSnapshot(activeModalStack).length
+   const { currentTouch, appConfig } = useSnapshot(miscUiState)
++  const { mainHand } = useSnapshot(options)
+   const appScale = useAppScale()
++  useHotbarPickupPop()
+ 
+   const supportsOffhand = !bot.supportFeature('doesntHaveOffHandSlot')
+   const isMobile = currentTouch && !appConfig?.disabledCommands?.includes('general.inventory')
+@@ -105,18 +48,6 @@ const HotbarInner = () => {
+ 
+   useEffect(() => {
+     // (the slot keys and the mouse wheel: controls.ts — they work while this is not shown, F1)
+-    const heldItemChanged = () => {
+-      if (!bot.inventory.slots?.[bot.quickBarSlot + 36]) {
+-        setItemKey('')
+-        return
+-      }
+-      const item = bot.inventory.slots[bot.quickBarSlot + 36]!
+-      const itemNbt = item.nbt ? JSON.stringify(item.nbt) : ''
+-      setItemKey(`${item.name}_split_${item.type}_split_${item.metadata}_split_${itemNbt}_split_${JSON.stringify(item['components'] ?? [])}`)
+-    }
+-    heldItemChanged() // initial call
+-    bot.on('heldItemChanged' as any, heldItemChanged)
+-
+     const refresh = () => {
+       clearInventoryCaches()
+       setTextureVersion(v => v + 1)
+@@ -125,14 +56,13 @@ const HotbarInner = () => {
+     appViewer.resourcesManager.on('assetsInventoryReady', refresh)
+ 
+     return () => {
+-      bot.off('heldItemChanged' as any, heldItemChanged)
+       appViewer.resourcesManager.off('assetsTexturesUpdated', refresh)
+       appViewer.resourcesManager.off('assetsInventoryReady', refresh)
+     }
+   }, [])
+ 
+   return <SharedHudVars>
+-    <ItemName itemKey={itemKey} />
++    <HeldItemName />
+     <Portal>
+       <div
+         className='hotbar-fullscreen-container'
+@@ -162,6 +92,8 @@ const HotbarInner = () => {
+                   type="hotbar"
+                   properties={{
+                     showOffhand: supportsOffhand ? 1 : 0,
++                    // (the off hand's frame on the right for a left main hand: Options > Skin Customization > Main Hand)
++                    leftHanded: mainHand === 'left' ? 1 : 0,
+                     container: isMobile ? 1 : 0,
+                   }}
+                 />
+diff --git a/src/react/hotbarPickupPop.ts b/src/react/hotbarPickupPop.ts
+new file mode 100644
+index 0000000..68d2fb0
+--- /dev/null
++++ b/src/react/hotbarPickupPop.ts
+@@ -0,0 +1,75 @@
++import { useEffect } from 'react'
++
++// Orthros: a hotbar stack that grows "pops", as in the game. ClientPacketListener.handleContainerSetSlot: a set_slot of
++// the player's inventory (window 0) into a hotbar or off-hand slot (36-45, InventoryMenu.isHotbarSlot) whose item is
++// not empty, where the slot was empty or held fewer, sets the new stack's pop time to 5 ticks (one less each tick);
++// Hud.extractSlot draws that item squashed about its point (8, 12), f the pop time left: 1/g wide and (g + 1)/2 high,
++// g = 1 + f/5 — the item only, not its count, bar or cooldown. (An icon drawn later than the packet — a block's, made
++// on a canvas first — pops from when it shows.)
++
++const POP_TICKS = 5
++const TICK_MS = 50
++/** (an icon not shown by then: no pop) */
++const SHOW_WITHIN_MS = 1000
++
++/** The item's scale [x, y] with `f` ticks of its pop left. */
++export const popScale = (f: number): [number, number] => {
++  const g = 1 + Math.max(0, f) / 5
++  return [1 / g, (g + 1) / 2]
++}
++
++/** A protocol slot's count (0 for none: 1.20.5+'s 0 count, 1.13-1.20.4's present false, an item id -1 before). */
++const countOf = (item: any): number => (!item || item.present === false || item.blockId === -1 ? 0 : Number(item.itemCount ?? 0))
++
++/** The pops of the hotbar's items, while the hotbar is shown. */
++export function useHotbarPickupPop () {
++  useEffect(() => {
++    const pops = new Map<number, { start: number, shown: boolean }>()
++    let frame = 0
++    const itemImage = (slot: number) => document.querySelector<HTMLElement>(`.hotbar-fullscreen-container .hotbar [data-slot="${slot}"] .mc-inv-item-image`)
++    const draw = () => {
++      frame = 0
++      const now = performance.now()
++      for (const [slot, pop] of pops) {
++        const image = itemImage(slot)
++        if (!pop.shown) {
++          if (!image) {
++            if (now - pop.start > SHOW_WITHIN_MS) pops.delete(slot)
++            continue
++          }
++          pop.shown = true
++          if (now - pop.start > TICK_MS) pop.start = now
++        }
++        const f = POP_TICKS - (now - pop.start) / TICK_MS
++        if (f <= 0 || !image) {
++          pops.delete(slot)
++          if (image) image.style.transform = ''
++          continue
++        }
++        const [x, y] = popScale(f)
++        image.style.transformOrigin = '50% 75%'
++        image.style.transform = `scale(${x}, ${y})`
++      }
++      if (pops.size > 0) frame = requestAnimationFrame(draw)
++    }
++    // (before mineflayer's own handler: the slot as it was, local changes included, as the game compares)
++    const onSetSlot = (packet: { windowId: number, slot: number, item: any }) => {
++      if (packet.windowId !== 0 || packet.slot < 36 || packet.slot > 45) return
++      const count = countOf(packet.item)
++      if (count === 0) return
++      const before = bot.inventory.slots[packet.slot]
++      if (before && before.count >= count) return
++      pops.set(packet.slot, { start: performance.now(), shown: false })
++      if (!frame) frame = requestAnimationFrame(draw)
++    }
++    bot._client.prependListener('set_slot', onSetSlot)
++    return () => {
++      bot._client.off('set_slot', onSetSlot)
++      if (frame) cancelAnimationFrame(frame)
++      for (const slot of pops.keys()) {
++        const image = itemImage(slot)
++        if (image) image.style.transform = ''
++      }
++    }
++  }, [])
++}
+diff --git a/src/react/inventory/bundleContents.test.ts b/src/react/inventory/bundleContents.test.ts
+new file mode 100644
+index 0000000..e413957
+--- /dev/null
++++ b/src/react/inventory/bundleContents.test.ts
+@@ -0,0 +1,35 @@
++// A bundle's fullness (the slot's bar, the tooltip's progress bar, full or not) is the game's exact fraction arithmetic
++// over its contents, read from two protocol shapes (26.1's ItemStackTemplate, 1.20.5-1.21.4's Slot); the wheel picks
++// among the items the tooltip shows.
++import { test, expect, vi } from 'vitest'
++import PrismarineRegistry from 'prismarine-registry'
++import { bundleItemsToShow } from 'minecraft-inventory/src/components/Tooltip/BundleTooltip'
++
++vi.mock('../../optionsStorage', () => ({ options: { mouseWheelSensitivity: 1, discreteMouseScroll: false } }))
++
++test('bundle weight, bars and items shown', async () => {
++  const { getBundleDetails } = await import('./bundleContents')
++  const registry: any = PrismarineRegistry('26.1')
++  const id = (name: string) => registry.itemsByName[name].id
++  const mapItem = (raw: any) => ({ type: raw.type, count: raw.count })
++  const context = { registry, mapItem }
++
++  // 32 dirt (32/64) + 4 ender pearls (4/16) + an empty bundle inside (1/16): 13/16
++  const stack = (name: string, count: number, components: any[] = []) => ({ itemId: id(name), itemCount: count, components, removeComponents: [] })
++  const bundle = { type: id('bundle'), count: 1, components: [{ type: 'bundle_contents', data: { contents: [stack('dirt', 32), stack('ender_pearl', 4), stack('red_bundle', 1)] } }] }
++  const details = getBundleDetails(bundle, 'bundle', context)!
++  expect(details.items.map(i => i.count)).toEqual([32, 4, 1])
++  expect([details.barWidth, details.progress, details.full, details.selectable]).toEqual([1 + Math.trunc(13 * 12 / 16), Math.trunc(13 * 94 / 16), false, true])
++
++  // full (64 dirt in 1.21.4's Slot shape, a max_stack_size of its own counted); an empty bundle has no component at all
++  const full = { type: id('bundle'), count: 1, components: [{ type: 'bundle_contents', data: { contents: [{ itemCount: 48, itemId: id('dirt'), components: [], removeComponents: [] }, stack('stick', 4, [{ type: 'max_stack_size', data: 16 }])] } }] }
++  expect(getBundleDetails(full, 'bundle', context)).toMatchObject({ barWidth: 13, progress: 94, full: true })
++  expect(getBundleDetails({ type: id('blue_bundle'), count: 1 }, 'blue_bundle', context)).toMatchObject({ items: [], progress: 0, full: false })
++  // only bundles (another item given the component has no bar nor grid); before 1.20.5 the contents are NBT, not read:
++  // nothing rather than an empty bundle
++  expect(getBundleDetails({ type: id('dirt'), count: 1, components: bundle.components }, 'dirt', context)).toBeUndefined()
++  expect(getBundleDetails({ type: id('bundle'), count: 1 }, 'bundle', { registry: PrismarineRegistry('1.20.4'), mapItem })).toBeUndefined()
++
++  // BundleContents.getNumberOfItemsToShow: all up to 12, then fewer so that the "+N" cell ends the bottom row
++  expect([1, 5, 12, 13, 14, 16, 30].map(bundleItemsToShow)).toEqual([1, 5, 12, 8, 9, 11, 9])
++})
+diff --git a/src/react/inventory/bundleContents.ts b/src/react/inventory/bundleContents.ts
+new file mode 100644
+index 0000000..6744854
+--- /dev/null
++++ b/src/react/inventory/bundleContents.ts
+@@ -0,0 +1,105 @@
++import type { ItemStack } from 'minecraft-inventory/src/types'
++import { setSlotWheelSteps } from 'minecraft-inventory/src/slotWheel'
++import { createWheelAccumulator } from '../../vanillaInput'
++import { options } from '../../optionsStorage'
++import { translateKey } from './itemComponents'
++
++// Orthros: a bundle as the game shows it (1.20.5+ components; an older one keeps its contents in NBT, not read: shown
++// as any item). Its contents (bundle_contents: the items, the last put in first; a bundle without the component — the
++// server leaves out a default — is empty), its weight (BundleContents.computeContentWeight: each stack's count / its
++// max stack size, a stack with contents of its own their weight + 1/16, a beehive with bees 1 — exact fractions, as the
++// game's), which gives the slot's bar (BundleItem.getBarWidth: 1 + 12 × weight, at most 13) and the tooltip's progress
++// bar (ClientBundleTooltip: 94 × weight); full at 1. From 1.21.2 the wheel over it picks the item a right click takes
++// out (select_bundle_item), with the game's wheel. Only the bundles have these (BundleItem, BundleMouseActions.matches),
++// not another item given a bundle_contents component.
++
++type Component = { type: string, data?: any }
++type RawItem = { type: number, count: number, components?: Component[], removedComponents?: Array<{ type: string } | string> }
++type Fraction = [number, number]
++
++/** The game's bundles (the minecraft:bundles item tag: the bundle and its 16 colours). */
++export const isBundleItem = (name: string | undefined) => !!name && /^([a-z_]+_)?bundle$/.test(name)
++
++const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
++const fraction = (n: number, d: number): Fraction => {
++  const g = gcd(Math.abs(n), Math.abs(d)) || 1
++  return [n / g, d / g]
++}
++const add = ([a, b]: Fraction, [c, d]: Fraction) => fraction(a * d + c * b, b * d)
++/** Mth.mulAndTruncate */
++const mulAndTruncate = ([n, d]: Fraction, k: number) => Math.trunc(n * k / d)
++
++const componentOf = (components: Component[] | undefined, type: string) => components?.find(c => c.type === type || c.type === `minecraft:${type}`)
++const removed = (raw: RawItem, type: string) => (raw.removedComponents ?? []).some(c => String(typeof c === 'string' ? c : c?.type).replace(/^minecraft:/, '') === type)
++
++/** The stacks of a bundle_contents component (26.1's ItemStackTemplate, 1.20.5-1.21.4's Slot) as raw items. */
++const contentsOf = (raw: RawItem, name: string | undefined, registry: any): RawItem[] | undefined => {
++  const component = componentOf(raw.components, 'bundle_contents')
++  if (!component) return isBundleItem(name) && !removed(raw, 'bundle_contents') && !!registry?.version?.['>=']?.('1.20.5') ? [] : undefined
++  const list: any[] = Array.isArray(component.data?.contents) ? component.data.contents : Array.isArray(component.data) ? component.data : []
++  return list
++    .filter(stack => stack && (stack.itemCount ?? stack.count ?? 0) > 0 && (stack.itemId ?? stack.type) !== undefined)
++    .map(stack => ({
++      type: stack.itemId ?? stack.type,
++      count: stack.itemCount ?? stack.count,
++      components: stack.components ?? [],
++      removedComponents: stack.removeComponents ?? stack.removedComponents ?? [],
++    }))
++}
++
++/** A stack's weight in a bundle (BundleContents.getWeight), times its count. */
++const stackWeight = (raw: RawItem, registry: any): Fraction => {
++  const name: string | undefined = registry?.items?.[raw.type]?.name
++  const contents = contentsOf(raw, name, registry)
++  let each: Fraction
++  if (contents) {
++    each = add(contentsWeight(contents, registry), [1, 16])
++  } else if ((componentOf(raw.components, 'bees')?.data ?? []).length > 0) {
++    each = [1, 1]
++  } else {
++    const own = componentOf(raw.components, 'max_stack_size')?.data
++    const max = typeof own === 'number' && own > 0 ? own : (registry?.items?.[raw.type]?.stackSize ?? 64)
++    each = [1, max]
++  }
++  return fraction(each[0] * raw.count, each[1])
++}
++
++const contentsWeight = (contents: RawItem[], registry: any): Fraction => contents.reduce<Fraction>((sum, raw) => add(sum, stackWeight(raw, registry)), [0, 1])
++
++/** Whether the tooltip shows the bundle's contents (tooltip_display, 1.21.5+: its hidden component types). */
++const contentsShown = (raw: RawItem, registry: any) => {
++  const hiddenIds: any[] = componentOf(raw.components, 'tooltip_display')?.data?.hiddenComponents ?? []
++  const typeNames = registry?.protocol?.types?.SlotComponentType?.[1]?.mappings as Record<string, string> | undefined
++  return !hiddenIds.some(hiddenId => String(typeof hiddenId === 'string' ? hiddenId : typeNames?.[hiddenId]).replace(/^minecraft:/, '') === 'bundle_contents')
++}
++
++/**
++ * The `bundle` field of an item stack (minecraft-inventory's ItemStack) for a bundle, undefined for any other item;
++ * `mapItem` maps its contents' stacks as the slots' (textures, names, durability…).
++ */
++export function getBundleDetails (raw: RawItem, name: string | undefined, context: {
++  registry: any
++  language?: Record<string, string>
++  mapItem: (raw: RawItem) => ItemStack | null
++}): ItemStack['bundle'] {
++  const { registry, language } = context
++  const contents = isBundleItem(name) ? contentsOf(raw, name, registry) : undefined
++  if (!contents) return undefined
++  const weight = contentsWeight(contents, registry)
++  return {
++    items: contents.map(child => context.mapItem(child)).filter((item): item is ItemStack => !!item),
++    barWidth: Math.min(1 + mulAndTruncate(weight, 12), 13),
++    progress: Math.min(Math.max(mulAndTruncate(weight, 94), 0), 94),
++    full: weight[0] >= weight[1],
++    selectable: !!registry?.version?.['>=']?.('1.21.2'),
++    hidden: !contentsShown(raw, registry),
++    emptyLabel: translateKey(language, 'item.minecraft.bundle.empty', [], 'Empty'),
++    fullLabel: translateKey(language, 'item.minecraft.bundle.full', [], 'Full'),
++    emptyDescription: translateKey(language, 'item.minecraft.bundle.empty.description', [], 'Can hold a mixed stack of items'),
++  }
++}
++
++// (the wheel over a bundle in a screen: the game's, as the hotbar's — Scroll Sensitivity, Discrete Scrolling, a
++// touchpad's small moves added up —, with its own sum, as BundleMouseActions has its own ScrollWheelHandler)
++const bundleWheel = createWheelAccumulator(/Macintosh|Mac OS X/.test(navigator.userAgent))
++setSlotWheelSteps((e) => bundleWheel(e, options.mouseWheelSensitivity, options.discreteMouseScroll))
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index 41a8b2c..ccc3fc6 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -8,6 +8,8 @@ import { formatMessage } from '../../chatUtils'
+ import { inventoryBundledConfig } from './inventoryTexturesConfig'
+ import { options } from '../../optionsStorage'
+ import { getItemTooltipDetails } from './itemComponents'
++import { getBundleDetails } from './bundleContents'
++import { cooldownGroupOf } from '../../mineflayer/itemCooldowns'
+ 
+ // ----- Atlas sprite extraction (for item textures with resource pack support) -----
+ 
+@@ -150,7 +152,7 @@ export function enrichItemStackLazily (item: ItemStack & { name?: string; nbt?:
+ export function buildItemMapper (version: string) {
+   const PrismarineItem = PItem(version)
+ 
+-  return (raw: { type: number; count: number; metadata?: number; nbt?: unknown; components?: any[] },
++  const mapItem = (raw: { type: number; count: number; metadata?: number; nbt?: unknown; components?: any[] },
+     mapped: ItemStack): ItemStack => {
+     try {
+       const slot = new PrismarineItem(raw.type, raw.count, raw.metadata ?? 0) as Item & RenderItem
+@@ -183,11 +185,19 @@ export function buildItemMapper (version: string) {
+           advanced: options.advancedItemTooltips,
+           creative: bot.game?.gameMode === 'creative',
+         }),
++        // (the cooldown shown over it: its use_cooldown group, else its id; a bundle's contents, mapped as the slots)
++        cooldownGroup: cooldownGroupOf(slot),
++        bundle: getBundleDetails(raw as any, slot.name, {
++          registry: bot.registry,
++          language: (globalThis as any).loadedData?.language,
++          mapItem: child => mapItem(child, { type: child.type, count: child.count, debugKey: String(child.type) }),
++        }),
+       }
+     } catch {
+       return mapped
+     }
+   }
++  return mapItem
+ }
+ 
+ // ----- Texture config – delegates GUI lookups to inventoryBundledConfig -----
