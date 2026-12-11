@@ -149,11 +149,17 @@ mc_container() { # <tree> <step>...
 }
 
 # What a build must have made: the page, its sound map (with the sound pack's version, its files on this site), the
-# renderer's worker bundles.
+# renderer's worker bundles; and single player's server (Space Squid, its `createMCServer`) out of the scripts the page
+# loads first — a chunk of its own, loaded when single player opens (the client's src/localServerLoader.ts): ~0.33 MB on
+# the wire before the title screen, 4 s of an 85 KB/s link, that a static import of it would silently put back.
 mc_check_dist() { # <dist>
   for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
     [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
   done
   grep -qF "\"sounds/$(mc_lock sounds.id)/\"" "$1/sounds.js" && grep -qF "\"$(mc_lock sounds.version)\":{" "$1/sounds.js" ||
     { echo "$1/sounds.js is not the sound map of the sound pack (tools/minecraft/sounds.mjs map)" >&2; return 1; }
+  for _mc_f in $(grep -o '<script[^>]* src="[^"]*"' "$1/index.html" | sed 's/.* src="//; s/"$//; s/^\.\///' | grep '^static/js/'); do
+    ! grep -qF createMCServer "$1/$_mc_f" ||
+      { echo "$1/$_mc_f, loaded with the page, holds single player's server: it belongs in its chunk (localServerLoader.ts)" >&2; return 1; }
+  done
 }
