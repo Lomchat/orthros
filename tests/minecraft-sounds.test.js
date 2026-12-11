@@ -3,7 +3,7 @@
 // files as the game does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { olderFiles, soundsScript, versionMap } from '../tools/minecraft/sounds.mjs';
+import { olderFiles, soundsScript, subtitlesOf, versionMap } from '../tools/minecraft/sounds.mjs';
 
 test('the sound map: protocol ids from minecraft-data whichever its first id, events named by others resolved as the game does', () => {
   const events = {
@@ -37,4 +37,9 @@ test('the sound map: protocol ids from minecraft-data whichever its first id, ev
   assert.deepEqual(Object.keys(window.allSoundsMap), ['1.8', '1.21.4', '26.1']);
   assert.deepEqual(Object.keys(window.allSoundsVersionedMap), ['1.12.2', '1.21.4']);
   assert.deepEqual(window.allSoundsMeta, { format: 'ogg', baseUrl: '/ports/minecraft/minecraft-survie/sounds/minecraft-sounds-26.1/' });
+  // (the closed captions: each event's own subtitle key, without its `subtitles.` — '' for `subtitles.<event>`, which the
+  // client's soundsMap.ts subtitleOf reads back)
+  assert.deepEqual(subtitlesOf({ ...events, 'block.stone.step': { subtitle: 'subtitles.block.generic.footsteps' }, 'entity.zombie.ambient': { subtitle: 'subtitles.entity.zombie.ambient' } }),
+    { 'block.stone.step': 'block.generic.footsteps', 'entity.zombie.ambient': '' });
+  assert.match(soundsScript({ upstream: { allSoundsMap: {} }, pack, events, registry: [{ id: 1, name: 'block.stone.step' }] }), /^window\.allSoundsSubtitles = \{\};$/m);
 });
