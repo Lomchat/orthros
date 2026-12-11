@@ -7770,8 +7770,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     the same random. Every player hears the variant every other player hears. The seed comes in every form a packet
     gives it (protodef's `[high, low]`, a bigint, digits), also for a sound given by name (`/playsound`: mineflayer's
     `soundEffectHeard`, the packet's seed kept beside its source). The client's own sounds stay unseeded. A resource
-    pack's entries are drawn by their weights too. Unit test: `src/sounds/soundRandom.test.ts` (java.util.Random's own
-    picks for six seeds).
+    pack's entries are drawn by their weights too (an event's entry by that event's total). Space Squid (single player,
+    and its LAN guests) sends a random seed with each sound, one for every player who hears it, as the game's
+    `Level.playSound` (`threadSafeRandom.nextLong()`; its dependency patch: it sent 0, every play of an event the same
+    file). Unit test: `src/sounds/soundRandom.test.ts` (java.util.Random's own picks for six seeds).
   - **Sounds that follow their entity** (`entityBoundSounds.ts`, EntityBoundSoundInstance): an `entity_sound_effect` —
     a Riptide launch with its player, another player's goat horn, a goat's ram — plays through the soundscape's lasting
     sounds at the entity's feet every tick, and stops once the entity is removed from the world (a respawn replaces the
@@ -7785,18 +7787,22 @@ no account of the game's publisher — single player (a signed-in player's priva
     those its constructor does not place — a guardian's beam, the elytra —), a looped one again every 10 ticks while its
     volume is above 0 (SoundEngine.tickInGameSound): "Bourdonnement d'abeille", "Wagonnet qui roule"… A sound that ends by
     itself starts once its file is there wherever it is (heard as it comes in range), unless its volume is 0 then. The
-    elytra's wind is at the player (attenuated: heard from the camera), a ride's sounds at the mount without
-    attenuation, as the game's instances. A stopped loop (`stop_sound`, a source's volume) is not started again by its
-    owner. A jukebox's disc does not start while the Jukebox/Note Blocks slider (or the master volume) is at 0.
+    elytra's wind is at the player (attenuated: heard from the camera), a ride's sounds at the mount and following it
+    without attenuation (RidingEntitySoundInstance's tick places it, except while it is the other medium's sound — the
+    underwater one above water, or the reverse —, held at its lowest volume), as the game's instances. A stopped loop
+    (`stop_sound`, a source's volume) is not started again by its owner. A jukebox's disc does not start while the Jukebox/Note Blocks slider (or the master volume) is at 0.
   - **The camera is the listener** (`soundListener.ts`): the renderer's audio listener rides its camera, and what
     measures from the listener reads the camera's place and look from its world matrix — the closed captions' reach and
     arrows (behind the player in the third person, reversed in the front view), the rain's columns and sounds
-    (WeatherEffectRenderer.tickRainParticles: around the camera), the music's biome and the lasting sounds' range.
+    (WeatherEffectRenderer.tickRainParticles: around the camera), the music's biome and the lasting sounds' range (the
+    player's eyes until the renderer has placed its camera, after a world change too).
   - **Credits music**: while the End Poem shows (`gameEventsState.winScreen`), `music.credits` replaces the track at full
     volume (WinScreen.getBackgroundMusic); closing it stops it, the next track after the situation's delay
     (WinScreen.removed).
   - Kept apart from 26.3 on purpose: a source turned down to 0 stops its sounds (26.3 leaves them playing silently, so a
-    disc or a track comes back when the slider goes up): stopping spares a slow link a stream nobody hears.
+    disc or a track comes back when the slider goes up): stopping spares a slow link a stream nobody hears. The lasting
+    sounds that end by themselves (a sound bound to its entity, the sniffer's digging, the underwater additions) end the
+    same way, as the client's other one-off sounds.
   - Checked 2026-12-11 in a browser (a dev build, French guest, a scratch vanilla 26.3 server, flat, RCON; one run):
     twelve `/playsound` seeds (`entity.zombie.ambient`, `entity.parrot.imitate.zombie`) drew the variants java.util.Random
     draws for them, the parrot's after its entry's draw (`say2 say3 say1 say1 say1 say2`, `say2 say3 say3 say1 say2
@@ -7808,7 +7814,11 @@ no account of the game's publisher — single player (a signed-in player's priva
     music while the End Poem showed, stopped when it closed (next delay 21586 ticks); the player's goat horn
     (`item.goat_horn.sound.3`, "feel") following the player across a teleport; two kinetic hits in a tick heard once
     ("Impact de lance"); a cure at the zombie villager's eyes (y + 1.74, hostile; "Zombie-villageois qui s'agite"); no
-    page error, no outside request.
+    page error, no outside request. Space Squid's seeds, the same day: in a browser single player (a new superflat
+    world, French guest), 14 sounds of its own (`serv.playSound`, `player.playSound`) came with 14 different seeds, and
+    ten `entity.zombie.ambient` drew `say1 say3 say2 say2 say2 say1 say1 say1 say2 say2`, java.util.Random's picks for
+    their seeds; a Node run of the tree's Space Squid (joined in memory as `squid-check.mjs` does) likewise, its
+    packet serialized and parsed by the protocol as a LAN guest's connection gets it, the seed unchanged.
     Not checked in a browser: a real Riptide or another player's horn (the same path as the injected entity sound), the
     rain's centre (8 rain sounds in 8 s: too few to tell the camera's 4 blocks), the lasting sounds' captions every 10
     ticks (a minecart, bees, the elytra).
