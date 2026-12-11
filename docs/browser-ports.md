@@ -9758,7 +9758,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   who switched tabs — Chrome started directly in a window (none of Playwright's switches that turn background throttling
   off) and driven over CDP without Playwright's focus emulation (`connectOverCDP` `noDefaults`: a page it emulates stays
   "visible") —; the guest must stay on the server's list (read every 15 s), connected, its page really hidden (HIDDEN:
-  its visibility changes, the longest gap of a 1-second timer, the keep-alives answered, its audio contexts).
+  its visibility changes, the longest gap of a 1-second timer, the keep-alives received — mineflayer answers each —, its
+  audio contexts).
   2026-12-10, SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s
   and 100 ms a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed
   again. The inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative;
@@ -9775,9 +9776,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     Chrome under Xvfb, real keys by xdotool; four runs, the last two re-checking what the first ones' script got
     wrong):
     - 26.2/26.3 content: the creative inventory's search finds 26.3's items by their French names — Cinabre and its
-      variants, Soufre and its variants, the Œuf d'apparition de cube de soufre, the 16 Coussins, the Peuplier set —; a
-      summoned sulfur cube drawn; 26.3-only sounds played from the 26.3 pack (`block.sulfur.place` and
-      `block.cinnabar.place` by `/playsound`, the small sulfur cube's jump and squish).
+      variants, Soufre and its variants, the Oeuf d'apparition de cube de soufre (the game's fr_fr spelling), the 16
+      Coussins, the Peuplier set —; a summoned sulfur cube drawn; 26.3-only sounds played from the 26.3 pack
+      (`block.sulfur.place` and `block.cinnabar.place` by `/playsound`, the small sulfur cube's jump and squish).
     - The recipe book (survival, every recipe given): four tabs bounced as the book opened on the new recipes; the
       search "chêne" kept 5 collections, "minecraft:oak" 5, "autre:oak" none, "minecraft:" a full page.
     - Use poses (first person, and third for the spear and the trident): the trident raised in the rain, then
@@ -9816,7 +9817,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   - *FC2M2* (Paper 26.3) as Check guests, no command: `check.mjs --players 1 --net 85` from a cold cache joined and
     spawned at 64.3 s, the world shown at 73.6 s, 4449 KB over HTTP before it (r6's own measurement above: 59.3 s,
     72.4 s, 4.3 MB), French ok, no outside request. `check.mjs --hidden 10`: the tab hidden behind another for 10
-    minutes, the guest on the server's list at every poll and after, never disconnected, 588 keep-alives answered
+    minutes, the guest on the server's list at every poll and after, never disconnected, 588 keep-alives received
     meanwhile; the page's 1-second timer kept its pace (median 1000 ms, longest 1002: no intensive throttling, as for
     an audible tab — the client's silent keep-awake sound, its audio contexts running). The guest was killed by a
     spider meanwhile, as an idle player is.
@@ -9831,7 +9832,7 @@ no account of the game's publisher — single player (a signed-in player's priva
     WebSocket before the world showed (`check.mjs`'s numbers above are at that distance too). At a computer's 10
     (`--distance 10`, the server's 8), a superflat area came whole before the spawn (213 KB) and left the link nothing
     to carry; on real terrain (`--terrain`) the 30 s after the spawn carried 724 KB in 67 chunk batches of 1.4 columns
-    on average (94 columns; the game's WebSocket got ~24 KB/s of the 85 under CDP throttling), 3 keep-alives answered
+    on average (94 columns; the game's WebSocket got ~24 KB/s of the 85 under CDP throttling), 3 keep-alives received
     within the 15 s, no time-out: the game's batches paced by the client's answers, as in the game. That terrain run
     then stopped on the check's own `/give`, whose answer came behind the chunks after the 2 s it waited (it now waits
     up to 15 s), not on the client. One 404 in the page's console in each run, not identified (the dev server logs no
