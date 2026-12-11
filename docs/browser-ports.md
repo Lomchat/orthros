@@ -5039,13 +5039,16 @@ no account of the game's publisher — single player (a signed-in player's priva
   whole interface down, the server list blank — what the browser check found after a kick, 2026-12-11): the
   connection's own end first (its keep-alive timer would otherwise throw into the next session), then its listeners
   removed and its client inert. A late error or kick of a session already over (cancelled, left) is only logged: the
-  menus stay. Timeouts: the game's read timeout (30 s without any data, decided a second later so messages a stalled
-  page queued come first) and a server's keep-alive missing for 45 s (it was 240 s: a dead connection stayed on screen
-  for 4 minutes; its end is the game's "Délai de connexion expiré", not an error the client reports); a hidden or
-  covered tab keeps its connection by default (Stay Connected In Background on: the client's silent sound keeps the
-  browser from slowing the tab's timers; server connections only, not single player's). A server's packet may be up to
-  8 MiB uncompressed, the game's limit (the client dropped those over 2 MiB). No "Loading world chunks" toast by default
-  (Options > Loading Messages).
+  menus stay. A server row's Join takes no focus on press: focusing selected its row, and the selected row above it
+  (the first, selected as the list opens — once a server is joined, the client saves it there again, a second row
+  showing its address) lost its line of actions, so the row moved up under the pointer and the click was lost (the
+  browser check's rejoin after a disconnect, 2026-12-11). Timeouts: the game's read timeout (30 s without any data,
+  decided a second later so messages a stalled page queued come first) and a server's keep-alive missing for 45 s (it
+  was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de connexion expiré", not
+  an error the client reports); a hidden or covered tab keeps its connection by default (Stay Connected In Background
+  on: the client's silent sound keeps the browser from slowing the tab's timers; server connections only, not single
+  player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the client dropped those over 2 MiB).
+  No "Loading world chunks" toast by default (Options > Loading Messages).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
