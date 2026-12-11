@@ -4931,9 +4931,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     `ItemCanvas`; drawn again only when the rows change). Use Item on an item cooling down sends use_item but starts no
     use, and the off hand's item is tried next (Minecraft.startUseItem's loop over the hands: a pearl cooling down in the
     main hand raises the off hand's shield; it wraps mineflayer-mouse's `startUsingItem` at login, outside the app's
-    own wrappers); a cooldown starting for the item being used ends its use (a shield an axe disables, then raised again
-    once it has run if Use is held). Mineflayer's own set_cooldown handler compared an item id the 1.21.2+ packet no
-    longer has, so it never ended a use: it now matches the group, in either hand, and ignores a cooldown's end.
+    own wrappers). A cooldown starting for the item being used does not end that use (the game's
+    `handleItemCooldown` only records it): the server's end does, without a packet, as `LocalPlayer.onSyncedDataUpdated`
+    — the player's own living entity flags in the next entity data, or 4 ticks later what the server last said —, so a
+    goat horn sounds on, while a shield an axe disables, a pearl or a wind charge (never used on the server) stop, raised
+    again once the cooldown has run if Use is held. Mineflayer's own set_cooldown handler compared an item id the 1.21.2+
+    packet no longer has: it now matches the group, in either hand, ignores a cooldown's end, and ends only
+    `consume()`'s wait, not the item's use.
   - **The off hand's frame** only while it holds an item: the game's 29 × 24 sprite one pixel above the strip at −29
     (its item at −26), on the right at 182 (item at 192) for a left main hand (Options > Skin Customization > Main
     Hand); the hotbar attack indicator then moves to the left (w / 2 − 91 − 22).
@@ -4943,10 +4947,12 @@ no account of the game's publisher — single player (a signed-in player's priva
     #7087ff, #ff5454 when full; the tooltip's image after the name (4 cells wide, filled from the bottom right leftwards
     then upwards, the last put in on top, "+N" in the bottom right cell for what `getNumberOfItemsToShow` leaves out,
     the progress bar 94 × weight with the game's sprites — mc-assets' `container/bundle/*`, bundled —, "Vide" / "Plein",
-    an empty bundle's description), hidden by `tooltip_display`; shown with an item carried too. From 1.21.2 the wheel
+    an empty bundle's description; a fill under 4 pixels drawn with its borders clamped as the game's nine-slice), hidden
+    by `tooltip_display`; shown with an item carried too. Only the bundles have these (the game's `BundleItem`), not an
+    item given a `bundle_contents` component, whose weight inside a bundle still counts it. From 1.21.2 the wheel
     over a bundle in a screen picks the item a right click takes out (one per event, round, with the game's wheel:
     Scroll Sensitivity, Discrete Scrolling, a touchpad's moves added up), told by select_bundle_item, its name in a small
-    tooltip above; leaving the slot or a shift-click sends −1, as the game does.
+    tooltip above; leaving the slot, a shift-click or a swap (a number key, F) over it sends −1, as the game does.
   - **The pickup pop** (`src/react/hotbarPickupPop.ts`): a set_slot of window 0 into slots 36–45 whose stack is new or
     larger (compared before mineflayer applies it, local changes included) squashes the item's icon — not its count or
     bars — 1/g wide and (g + 1)/2 high about (8, 12), g = 1 + f/5 over 5 ticks; an icon drawn after the packet (a
@@ -4961,12 +4967,17 @@ no account of the game's publisher — single player (a signed-in player's priva
     overlay over its slot, the pearl used once, then the off hand's shield raised, the overlay gone after 1 s; the
     bundle's bar 10/13 at 3/4 in #7087ff, its tooltip's two cells, the wheel's select_bundle_item 0 then 1 with
     "Perle de l'Ender" above, a right click taking the 4 pearls out (the server's set_slot and set_cursor_item), −1
-    on leaving the slot; no page error, no request outside the site. Not done: guests' browser single player (Space
-    Squid) sends no cooldown; the client predicts no cooldown before the server's packet (the overlay starts a round
-    trip late); bundles' NBT form before 1.20.5 and the older tooltip of 1.17–1.21.1 (the 1.21.2 one is drawn for
-    every version with components); the Notification Time accessibility option (the name's 2 s scaled by it); the
-    carried item after a right click on a bundle is the client's own guess (the whole bundle) until set_cursor_item is
-    applied (the inventory's fidelity, not this).
+    on leaving the slot; no page error, no request outside the site. Then, after the review: a goat horn with Use held
+    still used 1.5 s into its cooldown (no release sent, the server's flags still set) and released at Use's end, the
+    pearl with Use held still falling through to the off hand's shield (its one release is mineflayer-mouse ending its
+    own "use" of the pearl when the held stack's count changes, as before: the game's client never uses a pearl), a
+    bundle with one dirt's progress fill 1 GUI pixel wide, a number key over a bundle with a pick sending −1 before its
+    swap. Not done: guests' browser single player (Space Squid) sends no cooldown; the client predicts no cooldown
+    before the server's packet (the overlay starts a round trip late); bundles' NBT form before 1.20.5 (such a bundle
+    shows as any item) and the older tooltip of 1.17–1.21.1 (the 1.21.2 one is drawn for every version with
+    components); the Notification Time accessibility option (the name's 2 s scaled by it); the carried item after a
+    right click on a bundle is the client's own guess (the whole bundle) until set_cursor_item is applied (the
+    inventory's fidelity, not this).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
