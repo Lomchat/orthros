@@ -4948,6 +4948,31 @@ no account of the game's publisher — single player (a signed-in player's priva
   on a mount shows vanilla's hint in the action bar (`mount.onboard` with the sneak key). Not done: the enchanting
   table's galactic words on its buttons, obfuscated and bold text on signs, team names side by side with their prefix
   and suffix (mineflayer's structure kept), resource packs' lang and font files.
+- **What a server says about itself** beyond its world, handled as the game's client does (2026-12-11, read in 26.1's
+  ClientCommonPacketListenerImpl, DialogScreen and their kinds; the client's `src/serverIntegration.ts`,
+  `src/serverDialogs.ts`, `src/react/ServerDialogScreen.tsx`, and minecraft-protocol's patch). **Cookies**
+  (`store_cookie`; `cookie_request` in the login, configuration and play states) kept for the connection and the one a
+  transfer opens, nowhere else. **Transfers** (`/transfer`): to a server of the version only (its address, or its
+  `public` name and port, from `status`), the page reloading to join it as the client's own Reconnect does (a second
+  connection in the same page lost the in-game interface), with the game's TRANSFER intention and the cookies — the
+  gateway lets that opening through under the players' names check, the target accepts it only with
+  `accepts-transfers=true` —; any other host ends the connection with the game's "Connection failed while transferring
+  to the server" and Orthros' reason (mineflayer's `velocity.js` no longer leaves the player frozen: the connection
+  ends). **Server links** (`server_links`): the pause menu's "Server Links..." (the `minecraft:server_links` dialog),
+  each link opened after the game's link confirmation, and the disconnect screen's "Report To Server" after a protocol
+  error (its bug report link). **Dialogs** (`show_dialog` in configuration and play, a `minecraft:dialog` registry id or
+  the dialog itself; `clear_dialog`; the registry's `quick_actions` and `pause_screen_additions` tags): notice,
+  confirmation, multi_action, server_links and dialog_list with their bodies (plain messages, items) and inputs (text,
+  multiline text, boolean, single option, number range), their actions (open_url confirmed, run_command through the
+  chat's command rules, suggest_command, copy_to_clipboard, show_dialog, custom and the dynamic templates, written as
+  the game writes `custom_click_action` — a length-prefixed optional tag, not minecraft-data's definition, which a server
+  reads as a broken packet), `can_close_with_escape`, `after_action` (the "Waiting for Server" screen) and `pause` (a
+  private world paused), the warning button and its "Note about custom screens"; the pause menu's additions and the
+  Quick Actions key (G, `key.quickActions`); chat texts' `show_dialog` and `custom` click events. **The code of conduct**
+  (configuration) is shown before joining — "Acknowledge" or "Disconnect", "Do not notify again for this Code of
+  Conduct" kept per server address and text hash in this browser — instead of minecraft-protocol accepting it unseen.
+  Not done: dialog item bodies' components beyond the item's own look, `custom_report_details` (nothing to show
+  without the game's crash reports).
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the
@@ -5434,7 +5459,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   in the account's name on any device. `reserved` names (the servers' operators) only the Orthros account of the same
   name may take. The gateway reads the client's handshake and login start before anything reaches a server: a status
   request passes, a login only with a name this player holds (exact spelling), else the client gets the game's own login
-  refusal ("This name is not yours…", in the page's language) and the server sees nothing. A guest's name moves to their
+  refusal ("This name is not yours…", in the page's language) and the server sees nothing. A transfer's connection (the
+  game's TRANSFER intention, 3: a server's `transfer` packet sent the client to another server) is a login all the same,
+  under the same check; the client follows a transfer only to a server of its version (its address or its `public`
+  name and port, from `status`), any other host refused with the game's "Connection failed while transferring to the
+  server", and the target accepts it only with `accepts-transfers=true` (FC2M2: false). A guest's name moves to their
   account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a server
   directly with a regular game client (its port opened to the internet) are not covered: the owner chose to keep it open
   as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare relays
