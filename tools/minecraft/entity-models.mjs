@@ -132,7 +132,12 @@ export const MODELS = {
   piglin_baby_helmet: { layer: 'piglin_baby#helmet', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
   piglin_baby_chestplate: { layer: 'piglin_baby#chestplate', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
   piglin_baby_leggings: { layer: 'piglin_baby#leggings', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
-  piglin_baby_boots: { layer: 'piglin_baby#boots', texture: 'textures/entity/equipment/humanoid_baby/iron.png' }
+  piglin_baby_boots: { layer: 'piglin_baby#boots', texture: 'textures/entity/equipment/humanoid_baby/iron.png' },
+  sulfur_cube: { layer: 'sulfur_cube#main', texture: 'textures/entity/sulfur_cube/sulfur_cube_outer.png' },
+  sulfur_cube_inner: { layer: 'sulfur_cube#inner', texture: 'textures/entity/sulfur_cube/sulfur_cube_inner.png' },
+  sulfur_cube_small: { layer: 'sulfur_cube_small#main', texture: 'textures/entity/sulfur_cube/sulfur_cube_outer_small.png' },
+  sulfur_cube_small_inner: { layer: 'sulfur_cube_small#inner', texture: 'textures/entity/sulfur_cube/sulfur_cube_inner_small.png' },
+  cushion: { layer: 'cushion#main', texture: 'textures/entity/cushion/white_cushion.png' }
 }
 
 // The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above

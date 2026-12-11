@@ -95,7 +95,10 @@ function render(available) {
   const input = h('input', { id: 'mcName', type: 'text', maxLength: 16, autocomplete: 'nickname', spellcheck: false, placeholder: S.namePlaceholder,
     value: mine ?? stored('name') ?? (NAME.test(account ?? '') ? account : '') });
   const select = h('select', { id: 'mcVersion' }, versions.map((v, i) => h('option', { value: v, textContent: v + (i === 0 ? S.latest : '') })));
-  select.value = versions.includes(stored('version')) ? stored('version') : versions[0];
+  // (the version a player chose among the older ones is kept; the newest is not: a newer one first in the manifest — a new
+  // release of the game the client speaks — reaches every player who had kept the default)
+  const chosen = stored('clientVersion');
+  select.value = versions.includes(chosen) ? chosen : versions[0];
   const error = h('div', { className: 'error', role: 'alert' });
   const field = h('div', { className: 'field' }, h('label', { htmlFor: 'mcName', textContent: S.name }), input,
     h('label', { htmlFor: 'mcVersion', textContent: S.version }), select);
@@ -121,7 +124,7 @@ async function enter(name, version, error, controls) {
   } catch (e) {
     session.state = 'ready'; controls.forEach((c) => { c.disabled = false; }); error.textContent = e.shown ? e.message : S.failed + e.message; return;
   }
-  store('name', name); store('version', version);
+  store('name', name); store('clientVersion', version === man.minecraft.clientVersions[0] ? '' : version);
   session.name = name; session.version = version;
   shell.showProgress(true); shell.step('client', 'active'); shell.progress(10, S.loadingClient);
   // (the client's page, under its release — app/<release>/: its files' addresses new with each release —: the name it

@@ -6,14 +6,17 @@
 # a scratch engines folder holding that build. Everything under /tmp/orthros-scratch/mcdev/<name>/.
 #   sh tools/minecraft/dev.sh new <name>          the tree at mcdev/<name>/tree (a git repository: commit there, diff there)
 #   sh tools/minecraft/dev.sh build <name>        its dependency patches declared and installed, the game's entity models
-#                                                 made (lib.sh mc_entity_models), pnpm build, the renderer's
+#                                                 made (lib.sh mc_entity_models), the client's minecraft-data put in
+#                                                 vendor/ (lib.sh mc_minecraft_data), pnpm build, the renderer's
 #                                                 workers rebuilt if it is patched (or ORTHROS_MC_RENDERER_WORKERS=rebuild),
 #                                                 the output checked (~1 min; waits for the build lock)
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
 #                                                 the game's languages and vanilla assets (lock.json vanillaAssets) when
-#                                                 the builds' caches have them (else the live release's vanilla-assets/)
+#                                                 the builds' caches have them (else the live release's vanilla-assets/);
+#                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered) and
+#                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
@@ -104,6 +107,7 @@ case $cmd in
     mc_sounds_map "$tree" "$data/engines"
     mc_renderer_scripts "$tree" "$data/engines"
     mc_entity_models "$tree"
+    mc_minecraft_data "$tree"
     baseline_lock
     # (the version data the client's build keeps in generated/ is made again only when missing or for another
     # minecraft-data (rsbuild.config.ts): made by another scripts/makeOptimizedMcData.mjs than the tree's — the build
@@ -150,10 +154,15 @@ case $cmd in
     done
     [ -e "$dir/engines/$pack" ] || echo "the sound pack $pack is not installed: no game sounds (node tools/minecraft/sounds.mjs install --engines-dir <dir>, then ORTHROS_MC_SOUNDS_ENGINES=<dir>)" >&2
     command cp -f "$data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
+    # (ORTHROS_MC_CLIENT_VERSIONS=26.3,26.1 — the versions the page offers, the first by default —, ORTHROS_MC_SERVER_PORT —
+    # the servers' first one on a scratch server of that port —: a check of a client version or of a server of its own)
     python3 - "$data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'
-import json, sys
+import json, os, sys
 m = json.load(open(sys.argv[1], encoding='utf-8'))
-m['versions'][0]['minecraft']['engine'] = 'minecraft-web-client-dev'
+mc = m['versions'][0]['minecraft']
+mc['engine'] = 'minecraft-web-client-dev'
+if os.environ.get('ORTHROS_MC_CLIENT_VERSIONS'): mc['clientVersions'] = os.environ['ORTHROS_MC_CLIENT_VERSIONS'].split(',')
+if os.environ.get('ORTHROS_MC_SERVER_PORT'): mc['servers'][0]['port'] = int(os.environ['ORTHROS_MC_SERVER_PORT'])
 open(sys.argv[2], 'w', encoding='utf-8').write(json.dumps(m, indent=2, ensure_ascii=False))
 PY
     cd "$root"

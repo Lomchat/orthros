@@ -37,7 +37,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
 | `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, entity models' and biome colours' jars — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs` and `check-worlds.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
-| `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
+| `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources) | no |
 
 The engines stay out of Git like the games: the repository is public, the engine, wrapper and SDK-derived modules
@@ -4503,7 +4503,7 @@ no account of the game's publisher — single player (a signed-in player's priva
 "minecraft": {
   "engine": "minecraft-web-client-3.3.0",
   "servers": [{ "id": "fc2m2", "name": "FC2M2", "port": 25565, "description": "Survie · 26.3", "public": "fc2m2.minecraft.chalco.website" }],
-  "clientVersions": ["26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
+  "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.1.2", "clientVersion": "26.1", "control": 25580, "ports": [25581, 25588],
     "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
@@ -4514,7 +4514,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   mineflayer, flying-squid for its single player: no game code), its release's self-host build installed by
   `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
   with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
-  protocols from 1.8 to 26.1; its single player runs 1.21.4. Since release r3 Orthros builds it from its sources with
+  protocols from 1.8 to 26.3 (26.2 and 26.3 since `0025-native-26-3.patch`: "26.2 and 26.3 natively"); its single player
+  runs 1.21.4. Since release r3 Orthros builds it from its sources with
   its patches (below); r1-r2 were the upstream archive with `tools/minecraft/patches.json` (regular expressions on the
   built code) applied at the install. Release r4 (`minecraft-web-client-3.3.0-orthros-r4`, 2026-12-10) brings it as
   close to the game's own client as the owner asked: what it plays, draws, sounds and says is the game's, read in the
@@ -4615,14 +4616,62 @@ no account of the game's publisher — single player (a signed-in player's priva
   / P 20 / P 22 / R 20 — none on a browser's first join, with either. Since `0004-sound-core.patch` that renderer is no
   longer offered (it plays no sound from a place in the world): a player who chose it gets the default one.
 - **The versions offered** (Options > Default Version, worlds, servers' list) end at the newest the client has both data
-  and protocol for, 26.1 with 26.1.1 and 26.1.2 (`src-patches/0001-supported-versions.patch`): minecraft-data lists the
-  protocols of 26.2 and 26.3 without their data, and choosing them failed with a TypeError; a version without data now
-  stops with "Version … is not supported". The list is in ascending order, as its callers expect (the newest last:
+  and protocol for (`src-patches/0001-supported-versions.patch`): 26.1 with 26.1.1 and 26.1.2 until r4 — minecraft-data
+  listed the protocols of 26.2 and 26.3 without their data, and choosing them failed with a TypeError; a version without
+  data now stops with "Version … is not supported" —, 26.3 since `0025-native-26-3.patch` gave the client their data. The list is in ascending order, as its callers expect (the newest last:
   `latest` and a world's version are compared with it — the protocol table lists 26.1.2, 26.1.1, 26.1, so a 26.1.2 world
   was taken for a newer one and loaded as 26.1); Default Version shows "Latest (26.1.2)", 26.1.2, 26.1.1, 26.1,
   1.21.11…, and Create World offers each minor's newest patch (1.16.5, 1.20.6 where it offered 1.16.4, 1.20.5). A world
   joined as 26.1.2 stays undrawn ("Do not have data for 26.1.2": the renderer's workers have no data under that name,
   seen on a private world, which therefore joins as 26.1).
+- **26.2 and 26.3 natively** (`src-patches/0025-native-26-3.patch`, 2026-12-11): the client speaks FC2M2's own
+  version, so ViaVersion and ViaBackwards are out of its path — sulfur, cinnabar, poplar, the sulfur caves and the
+  dappled forest, the sulfur cube and the cushion, their items in creative and their sounds (the sound pack
+  `minecraft-sounds-26.3`) are the game's, no longer stand-ins; `/viaversion list` shows the player under `[26.3]`.
+  - **Data**: minecraft-data has 26.2 and 26.3 only in open pull requests. `tools/minecraft/minecraft-data.mjs build`
+    makes the package the client installs: the published 3.117.0 (npm, its sha512) with each version's files from the
+    pull requests' commit (#1300, #1301, #1345, #1348: `lock.json` `minecraftData`, each file by its SHA-256), their
+    `dataPaths` entries and the features 26.3 needs (`playerActionHasChangeDestroyDirection`, `swingUsesPunchPacket`,
+    `teleportConfirmHasPosition`, and Orthros' `animateWithoutSwings`: #1354), the player list's action order and
+    `listed` field fixed (#1350, #1353), packed the same bytes every time (`3.117.0-orthros.1`, its SHA-256 in the lock).
+    `minecraft-data.mjs check <version> --reports <dir> --base-reports <dir>` compares it with the vanilla server's
+    reports (`minecraft-data.mjs reports <server jar> <dir>`: its data generator): every block and state, item, entity,
+    sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical
+    (2026-12-11). The client's `package.json` overrides minecraft-data with `file:vendor/<it>` (the lockfile's integrity
+    its sha512): `lib.sh mc_minecraft_data` puts it in the build tree's `vendor/` from `data/engines/src/` (where
+    `install-engine.mjs` keeps it), else the builds' cache, else builds it. Its 26.2 and 26.3 add 0.3 MB to the
+    client's version data (`mc-data.*.js`, 3.2 → 3.5 MB).
+  - **Protocol** (the libraries' dependency patches, each read in the 26.3 server's classes): minecraft-protocol
+    speaks 26.2 and 26.3 (`entityDelta`: an entity's move as one delta or as steps, `VecDelta`; an unsigned `lpVec3`
+    scale); prismarine-chunk reads and writes the light masks as byte arrays from 26.3 (`ByteBufCodecs.BIT_SET`, both
+    `map_chunk` and `update_light`; the renderer's own WebAssembly parser of `map_chunk` reads them right as it is:
+    blocks and light identical to prismarine-chunk's on 12 chunks of a 26.3 server); mineflayer: the player action ids
+    shifted by 26.3's `CHANGE_DESTROY_DIRECTION` (digging, drop, release, swap hands: also the client's own,
+    `src/mineflayer/playerActionIds.ts`), the attack button's swing as `punch` (no swing packet any more: the server
+    animates it for the others, `swing_animation`, and sends the puncher none), `teleport_confirm` with the
+    position and rotation (no position packet after it, as `handleMovePlayer`; only the newest teleport answered),
+    entity moves by steps, `sync_entity_position` stepped, the animation ids without the swings, the particles'
+    speeds; the bed's 26.2 bounce for a 26.2+ client.
+  - **Entity models** (`entity-models.mjs`: their layers from the 26.3 client jar; the renderer's patch): the sulfur
+    cube as `SulfurCubeRenderer` draws it — its inner cube under the translucent outer one, the small model for a baby,
+    its size, and the block it holds (its body slot) in place of the inner cube —, and the cushion in its colour
+    (`CushionRenderer`). Not drawn: its squish and its fuse's swell, a head it wears.
+  - **The page** keeps a player's choice of an older version only (`clientVersion` in the browser, empty for the
+    newest): a newer first version in the manifest reaches everyone else at once.
+  - **Not done**: the movement attributes 26.2 added (`air_drag_modifier`, `friction_modifier`, `bounciness`: their
+    defaults change nothing; a server that sets them is not predicted), `name_tag_distance`, the falling blocks'
+    transient block (`add_transient_block`: the block arrives with its own update), the server's post effects; single
+    player stays 1.21.4 (Space Squid) and private worlds 26.1.2.
+  - **Install** (integrator): `tools/backup.sh snapshot -m "minecraft 26.3"`; a release built with this patch
+    (`build.sh`: it installs the minecraft-data archive in `data/engines/src/` and the sound pack
+    `minecraft-sounds-26.3` — the files the 26.1 pack has linked from it); the version's manifest: its engine, and
+    `"clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"]`, then the Orthros server restarted.
+  - **Checked** 2026-12-11: two mineflayer bots of the patched libraries on a scratch Paper 26.3 (ViaVersion beside it)
+    — teleports, teams, particles, the new blocks and the sulfur cube, digging, placing, attacks and swings seen by the
+    other, respawn, walking with the server agreeing to the position —, no decoding error; in the browser (SwiftShader),
+    a guest on that server: native 26.3, the new blocks drawn with their textures, sulfur cubes (one holding a gold
+    block) and a cushion with the game's models, no page error, no outside request; then two guests on FC2M2 at 26.3,
+    each seeing the other.
 - **Default options** as the game's (`src-patches/0007-vanilla-defaults.patch`, 2026-12-10; a player's own settings are
   kept — the client stores only values that differ from its defaults, so everyone else gets the new ones at once): the
   renderer's Vanilla visual preset (no swaying plants, colour grading — which would tint over the lightmap — or sun
@@ -6595,7 +6644,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   4915 files, 422 MB on disk, identical objects hard-linked; each version's JSON pinned by its SHA-1 (piston-meta), its
   asset index by the SHA-1 the lock and the JSON give, each object by its index's (resources.download.minecraft.net). A
   file Mojang only re-encoded since (all of them, around 1.20.5) is 26.1's for every version. Its `release.json` says
-  what it holds; an installed pack is never changed (new sounds: a new id).
+  what it holds; an installed pack is never changed (new sounds: a new id). Since `0025-native-26-3.patch` it is
+  `minecraft-sounds-26.3` (26.3's files, 26.2 and 26.1 among the older versions; the maps of 26.2 and 26.1 made from
+  their own `sounds.json`, `lock.json` `sounds.maps`: a version's sound ids are its own — 26.3's start at 0 in
+  minecraft-data, 26.1's at 1; each checked against its server's registries report); `sounds.mjs install` links the
+  files an installed pack beside it already has (same path, same SHA-1) and downloads the rest.
   `/ports/minecraft/<manifest>/sounds/<pack>/<path>.ogg` serves its files (`soundPackFile`, cached for good; the
   version's library rules as its page), Chrome decodes the Ogg Vorbis itself. The map's 26.1 version (`sounds.mjs map`,
   "Built from its sources"): each sound event's protocol id from the client's minecraft-data (`pc/26.1/sounds.json`, id
@@ -7034,7 +7087,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service /etc/systemd/system/`, `systemctl
     daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then the Orthros server restarted (it
     reads the new manifest field).
-  - **Not there**: content of 26.2 and 26.3 (the client speaks 26.1 at most); Open to LAN (friends in a private world);
+  - **Not there**: content of 26.2 and 26.3 (the worlds' server is 26.1.2, joined as 26.1: a 26.3 dedicated server
+    and `clientVersion` 26.3 would bring it); Open to LAN (friends in a private world);
     importing a browser world (its zip upload); the world's icon (the integrated server's screenshot); the network is
     needed (no offline play in these worlds) and every action has the link's latency.
   - **Check**: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest>
@@ -7185,8 +7239,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   routes by the name typed (Velocity's forced hosts).
 - **The servers** are not Orthros': FC2M2 is `/srv/minecraft_servers/server_pc` (Paper 26.3, unit
   `minecraft-pc.service`, ViaVersion + ViaBackwards so that every offered client version joins, console by RCON
-  `./rcon.py`). A newer server than the client (26.3 against 26.1) shows the blocks and items added since with their
-  nearest older look.
+  `./rcon.py`). A newer server than the client's version (26.3 against 26.1, before `0025-native-26-3.patch`, or an
+  older version a player chose) shows the blocks, items and mobs added since with ViaBackwards' stand-ins, their nearest
+  older look. Keep FC2M2 on 26.3 until the client speaks 26.4 ("26.2 and 26.3 natively": the same steps for 26.4), or a
+  third ViaBackwards step comes back.
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's

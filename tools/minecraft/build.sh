@@ -12,7 +12,9 @@
 #             (lock.json sounds: Mojang's sounds.json of the client's newest version, its files on this site); the game's
 #             entity models in generated/vanillaModels.json, read from its client jar on this machine (Java 25; lock.json
 #             entityModels, lib.sh mc_entity_models); with a renderer patch, its worker bundles rebuilt from the patched
-#             sources (renderer-workers.mjs, lock.json renderer)
+#             sources (renderer-workers.mjs, lock.json renderer); the client's minecraft-data with the newer versions
+#             (lock.json minecraftData, made by minecraft-data.mjs, in vendor/: lib.sh mc_minecraft_data; kept by the
+#             install in data/engines/src/, where the next builds take it)
 #   work:     /tmp/orthros-scratch/mcbuild/work (or --work <dir>) — the patched tree and its node_modules, kept between
 #             builds (a fresh tree each build, node_modules, the pnpm store and the tools' caches reused); the network is
 #             used by pnpm install and the client's own build steps (the game's jar for its worldgen data). It is erased
@@ -84,6 +86,7 @@ if [ -d "$keep" ]; then command mv -f "$keep" "$work/node_modules"; fi
 mc_sounds_map "$work" "$data/engines" "$engines"
 mc_renderer_scripts "$work" "$data/engines" "$engines"
 mc_entity_models "$work"
+mc_minecraft_data "$work"
 # ---- install and build, as its own release workflow does (.github/workflows/build-zip.yml), capped in memory
 mc_container "$work" deps install sounds build workers
 mc_check_dist "$work/dist"
@@ -93,7 +96,7 @@ git_ diff --cached --quiet || git_ commit -q -m "Dependency patches declared (to
 echo "built: $work/dist"
 [ -n "$install" ] || exit 0
 renderer_tgz=$(mc_renderer_archive "$data/engines" "$engines")
-set -- --sources "$tarball" --renderer-sources "$renderer_tgz" --lang-cache "$base/cache/lang"
+set -- --sources "$tarball" --renderer-sources "$renderer_tgz" --minecraft-data "$work/vendor/$(mc_lock minecraftData.output.file)" --lang-cache "$base/cache/lang"
 # (the game's languages: the servers' own ViaBackwards jar when it is the lock's — no download —, else lang.mjs takes
 # the lock's release from its cache or GitHub; Mojang's files from the same cache, by their digests)
 vbjar=${ORTHROS_MC_VIABACKWARDS_JAR:-/srv/minecraft_servers/server_pc/plugins/ViaBackwards-$(mc_lock languages.viaBackwards.version).jar}
