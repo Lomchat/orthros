@@ -6028,19 +6028,26 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **The panorama** behind the title screen and every menu outside a world (the renderer's classic menu background,
     the default now — `MENU_BACKGROUND_OPTION_DEFAULTS`: the client's floating glass blocks, "V2", stay one choice away
     in Options > Graphics > Menu, and the block data and textures they loaded are no longer read for the title screen;
-    the game data a join reads is still fetched from it, as before, so that a join does not wait for it): the game's
-    26.3 faces (its asset index's `textures/gui/title/background/panorama_0..5.png`, 4.7 MB of PNG — the client jar has
-    one-pixel stand-ins —, 0.5 MB as WebP quality 75: `tools/minecraft/panorama.mjs`, lock.json `panorama`, put in a
-    release's `app/vanilla-assets/` by install-engine.mjs and dev.sh serve; a release without them shows the client's
-    own 1.13 one) in one cube map in the game's face order, upside down in it as the game's 1.20 table of quads shows
-    them; the game's camera (85° vertical, the window's aspect, tilted 10° down: `rotationX(π) · rotateX(10°) ·
-    rotateY(−spin)`); its spin, 0.1° a tick in real time (2° a second, whatever the frame rate) times Panorama Scroll
-    Speed (Accessibility, 0-100 %: `menuBackgroundPanoramaSpeed`), kept across the menus of the page; its fade-in from
-    black over 1 s the first time only. Its overlay (`panorama_overlay.png`) is fully transparent since 1.20.5: not
-    drawn; the client's squids and Christmas panorama are gone. Checked against a reference drawn from the faces with
-    the 1.20 table and the captured matrix (mean difference 3/255, the WebP's), and the spin measured at 2.00°/s. The
-    faces are fetched at a low priority, held when a connection starts (its screens hide the menu) and taken up again
-    if it fails back to the menus.
+    the game data a join reads is still fetched from it, as before, so that a join does not wait for it — once the
+    client's page has loaded: asked for before, its chunk held the page's load, and the Orthros page's loader over the
+    title screen, until it was in (at 85 KB/s, the title screen not clickable 30 s after it showed) —, and the menu
+    starts once it is in, as the glass blocks did: the panorama's faces never share a slow link with it): the game's
+    26.3 faces (its asset index's `textures/gui/title/background/panorama_0..5.png`, 4.7 MB of PNG — the client jar
+    has one-pixel stand-ins —, 0.5 MB as WebP quality 75: `tools/minecraft/panorama.mjs`, lock.json `panorama`, put in
+    a release's `app/vanilla-assets/` by install-engine.mjs and dev.sh serve; a release without them — HTTP 404 —
+    shows the client's own 1.13 one) in one cube map in the game's face order, upside down in it as the game's 1.20
+    table of quads shows them; the game's camera (85° vertical, the window's aspect, tilted 10° down: `rotationX(π) ·
+    rotateX(10°) · rotateY(−spin)`); its spin, 0.1° a tick in real time (2° a second, whatever the frame rate) times
+    Panorama Scroll Speed (Accessibility, 0-100 %: `menuBackgroundPanoramaSpeed`), kept across the menus of the page;
+    its fade-in from black over 1 s the first time only. Its overlay (`panorama_overlay.png`) is fully transparent
+    since 1.20.5: not drawn; the client's squids and Christmas panorama are gone. Checked against a reference drawn
+    from the faces with the 1.20 table and the captured matrix (mean difference 3/255, the WebP's), and the spin
+    measured at 2.00°/s. The faces are fetched at a low priority, held when a connection starts (its screens hide the
+    menu; a menu not started yet then starts when the menus show again) and taken up again if it fails back to the
+    menus; a failed download (the link, not a missing file) is tried again after 5, 20 and 80 s and whenever the menus
+    show again — never the old panorama for it. A first visit at 85 KB/s + 100 ms (cold cache, FC2M2 joined from the
+    title screen at once, the release with its brotli copies): the title at 41.6 s, in the world at 114.9 s, 9.2 MiB
+    of HTTP before, no face (r5: 42.5 s, 115.8 s, 9.2 MiB).
   - **Menu backgrounds** (`.backdrop`, every screen's, and `.dirt-bg`, the world list's, the world creation's: the old
     dirt gone): what is behind — the panorama, or the world — blurred as the game blurs it (Menu Background Blur r,
     0-10, 5 by default: three horizontal and vertical box blurs of 2r + 1 window pixels, a Gaussian of √(r(r + 1))
