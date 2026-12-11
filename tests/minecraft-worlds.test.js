@@ -24,6 +24,8 @@ test('a world\'s server: loopback only, its owner\'s name only, the game\'s sing
   assert.equal(offlineUuid('Steve_42'), 'fab7127a-3f71-352a-8315-b11bad816c86');
   assert.deepEqual(worldRequest({ name: 'x', gameMode: 'creative' }).world, { name: 'x', seed: '', type: 'normal', gameMode: 'creative', difficulty: 'normal', cheats: true, structures: true, bonusChest: false });
   assert.equal(worldRequest({ name: ' ' }).error, 'worldName'); assert.equal(worldRequest({ name: 'x', type: 'debug_all_block_states' }).error, 'type');
+  // (Create World's Single Biome: the game's preset of the same name — plains, its customizer aside)
+  assert.match(serverProperties(worldRequest({ name: 'x', type: 'single_biome_surface' }).world, { port: 1, rconPort: 2, rconPassword: 'x' }), /^level-type=minecraft\\:single_biome_surface$/m);
   // (at most maxRunning JVMs, none that would leave the machine under its floor, nor more than the unit's MemoryMax holds:
   // the kernel would kill one, its player's last minutes lost)
   assert.equal(admission({ running: 4, maxRunning: 4, availableMB: 64000, heapMB: 1280 }), 'full');

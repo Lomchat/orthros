@@ -20,7 +20,7 @@ export const WORLD_ID = /^[0-9a-f]{12}$/;
 /** A player's name as the game takes it in offline mode (minecraft.js NAME). */
 const PLAYER = /^[A-Za-z0-9_]{3,16}$/;
 /** The world types the game's own world creation offers (its `level-type`), the debug one aside. */
-export const WORLD_TYPES = { normal: 'minecraft:normal', flat: 'minecraft:flat', large_biomes: 'minecraft:large_biomes', amplified: 'minecraft:amplified' };
+export const WORLD_TYPES = { normal: 'minecraft:normal', flat: 'minecraft:flat', large_biomes: 'minecraft:large_biomes', amplified: 'minecraft:amplified', single_biome_surface: 'minecraft:single_biome_surface' };
 export const GAME_MODES = ['survival', 'hardcore', 'creative'];
 export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'];
 /** The most worlds running at once a manifest may ask for (one JVM each: ~1.5 GB of the shared machine). */

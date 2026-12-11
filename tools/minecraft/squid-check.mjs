@@ -10,7 +10,9 @@
 // sprinting drains the food bar and a full one heals, eating bread, a potion of regeneration
 // and a poisonous one, a death (the death message, the inventory on the ground, nothing kept) and keep_inventory, the
 // rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
-// stands, a chest spills), air under water. It fails on a tree without Orthros' patch of Space Squid.
+// stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
+// in level.dat, read back over the client's defaults; its bonus chest). It fails on a tree without Orthros' patch of
+// Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
@@ -275,6 +277,7 @@ async function main() {
   assert.equal(contents(), before, 'the inventory is the same after the world is loaded again');
   await stop();
   await survival();
+  await worldSettings();
 }
 
 /** Survival in a Normal world: hunger, food, potions, an explosion, death, rules, weather, time. */
@@ -428,6 +431,33 @@ async function survival() {
   await command('gamerule advance_time true');
   await until('the day goes on once the rule is set again', () => serv.time > t, 2500);
   assert.equal(player.food, 13, 'the food level, saved');
+  await stop();
+}
+
+/** A world as Create World makes it: its mode, commands and difficulty in level.dat, read back over the client's defaults; its bonus chest. */
+async function worldSettings() {
+  const world = path.join(scratch, 'settings');
+  let { serv, bot, player, stop } = await start(world, { gameMode: 1, difficulty: 1, 'everybody-op': false, bonusChest: true });
+  assert.equal(player.op, false, 'a world made without commands: no operator');
+  // (the game's bonus chest: in the spawn chunk, its loot table, a torch on each side of it on flat ground)
+  const spawn = await serv.getSpawnPoint(serv.overworld), { Vec3 } = req('vec3');
+  const cx = Math.floor(spawn.x / 16), cz = Math.floor(spawn.z / 16);
+  let chest;
+  await until('the bonus chest', async () => {
+    const column = await serv.overworld.getColumn(cx, cz);
+    for (let i = 0; i < 16 * 16 * 16 && !chest; i++) if (column.getBlock(new Vec3(i & 15, i >> 8, (i >> 4) & 15)).name === 'chest') chest = new Vec3(cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15));
+    return chest;
+  });
+  await until('its torches', async () => (await Promise.all([[0, -1], [0, 1], [-1, 0], [1, 0]].map(([x, z]) => serv.overworld.getBlock(chest.offset(x, 0, z))))).every((b) => b.name === 'torch'));
+  assert.equal((await serv.containers.entityAt(serv.overworld, chest))?.LootTable?.value, 'minecraft:chests/spawn_bonus_chest');
+  await serv.writeLevelDat();
+  await stop();
+  const { gunzipSync } = await import('node:zlib'), nbt = req('prismarine-nbt');
+  const level = nbt.simplify(nbt.parseUncompressed(gunzipSync(fs.readFileSync(path.join(world, 'level.dat'))))).Data;
+  assert.deepEqual([level.GameType, level.allowCommands, level.Difficulty, level.MapFeatures], [1, 0, 1, 1], 'level.dat: the world\'s mode, commands, difficulty, structures');
+  // (loaded again as the client loads a saved world: its defaults — survival, everybody-op, Peaceful — under the world's own)
+  ({ serv, bot, player, stop } = await start(world));
+  assert.deepEqual([serv.gameMode, player.op, serv.difficulty], [1, false, 1], 'the world\'s settings read back');
   await stop();
 }
 
