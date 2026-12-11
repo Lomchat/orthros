@@ -5001,6 +5001,43 @@ no account of the game's publisher — single player (a signed-in player's priva
   in the action bar, a bow in the hand not drawn; at night the in-bed screen, a chat line sent with it staying open, the
   fade, the morning closing it; Leave Bed with a line typed (the chat left open with it); Esc. Not done: the lying pose
   and the camera at the bed.
+- **Death and game events** as the game shows them (client `src/react/DeathScreen*.tsx`, `src/gameEvents.ts`,
+  `src/react/WinScreen.tsx`, `src/react/GameEventOverlays.tsx`, a mineflayer `game.js` change; 2026-12-11, read in the
+  26.3 client's `DeathScreen`, `ConfirmScreen`, `WinScreen`, `ClientPacketListener`, `ScreenEffectRenderer` and
+  `ElderGuardianParticle`):
+  - the death screen opens on the server's death message with its cause (an NBT component since 1.20.3: the client's
+    `JSON.parse` of it showed none), else on a health of 0 without one; "Score : N" (the entity data's `score`; Space
+    Squid, which has none, its experience points) with N in yellow; the title at twice the size, the cause at y 85, the
+    score at y 100, the two 200×20 buttons at height/4 + 72 and + 96, inactive for 20 ticks; vanilla's gradient
+    (0x60500000 to 0xA0803030); Esc does nothing; hardcore: "Game over !" and "Devenir spectateur" (the same respawn
+    request: the server makes the player a spectator);
+  - "Menu principal" asks "Voulez-vous vraiment quitter ?" outside hardcore (Menu principal / Ressusciter, inactive
+    for 20 ticks; Esc then answers Ressusciter, as `ConfirmScreen`), and leaves as the pause menu's quit does;
+  - an immediate respawn (the `immediate_respawn` game rule: the login's flag, then game event 11, kept by mineflayer as
+    `bot.game.enableRespawnScreen`) respawns at once, no screen;
+  - game event 0: "Vous n'avez pas de lit ou d'ancre de réapparition chargée, ou le bloc a été obstrué" in the chat;
+  - leaving the End the first time (game event 4; from 1.21 the server sends it with 0, only to a player who has not
+    seen the credits, and the game shows them whatever the value — before, 1 showed them and 0 respawned at once):
+    mineflayer no longer respawns by itself when the client listens (`winGame`, then `bot.respawnAfterWin()`), and the
+    win screen scrolls the End Poem (the player's name in it, the obfuscated words of the game's seeded lengths), the
+    credits and the closing words over the end portal's shader (`rendertype_end_portal.fsh`, 15 layers, WebGL 2)
+    under the credits' vignette, half a pixel a tick; Space ×5, each Ctrl with it +15, the up arrow back, Esc leaves;
+    at its end or on leaving the player is put back in the world. Its texts are the game's own files, taken from the
+    client jar at install into `app/vanilla-assets/minecraft/texts/` (`lock.json` `vanillaAssets`: `end.txt` and
+    `postcredits.txt`, the same in 26.1 and 26.3; `credits.json`, 26.1's or 26.3's, whichever jar the install reads; a
+    file missing is left out);
+  - game event 10, the elder guardian's curse: the game's elder guardian model (its layer read from the client jar
+    with the other entity models, `elder_guardian` in `entity-models.mjs`) sweeps past the camera over 30 ticks,
+    translucent (0.05 + 0.5 sin πf), in a WebGL canvas of its own let go at the end;
+  - entity event 35 for the player (a totem): the item that saved it (either hand's with `death_protection`, else a
+    totem) swirls in front of the camera over 40 ticks, as `renderItemActivationAnimation` (a flat sprite under the
+    page's perspective; hidden with the interface, F1);
+  - their sounds and particles are the sound and particle systems' (other packages), the credits' music the music's.
+  Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (fr-FR): death by a zombie ("… s'est fait tuer par
+  un(e) Zombie", "Score : 7" in yellow, buttons inactive then active, Esc ignored, the confirmation and its Esc
+  respawning), the immediate respawn without a screen, a totem's activation, the curse, the no-bed line, the win screen
+  (poem, 4,736 lines with the credits); the server's win event without a browser, a bot of the patched mineflayer
+  entering an end portal in the End: `winGame`, no respawn until `respawnAfterWin`, then back in the overworld.
 - **Items**: an item's lore, which the client wrote as raw JSON after the item's name, is under the name in the
   inventory's tooltip, purple and italic as in the game (`src-patches/0002-item-lore-under-name.patch`:
   `getItemLoreLines` fills the tooltip's `lore` lines from the `lore` component, else the NBT's `display.Lore`). Items'
@@ -5090,9 +5127,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   stops at 32 Ki characters or 65 536 components (an argument repeated at every level would double the work at each).
   The bitmap fonts a component can name (`minecraft:alt`, the enchanting table's galactic alphabet;
   `minecraft:illageralt`) are drawn from the game's own font files, which `install-engine.mjs` takes from the official
-  client jar of 26.1 (`lock.json` `vanillaAssets`: the jar's SHA-1, each file's SHA-256; `--client-jar` for another jar
-  with the same files: `build.sh` gives the one its worldgen step cached) into `app/vanilla-assets/`, served by Orthros
-  only; without them (a `dev.sh serve` build) that text is drawn in the default font. Container titles keep their
+  client jar of 26.1 (`lock.json` `vanillaAssets`: the jar's SHA-1, each file's SHA-256 — or the list of the jars' own
+  for a file that differs between them; `--client-jar` for another jar with the same files: `build.sh` gives the one
+  its worldgen step cached) into `app/vanilla-assets/` (`vanilla-assets.mjs`), served by Orthros only; `dev.sh serve`
+  puts them in its dev release from that cached jar too (without it, that text is drawn in the default font). Container titles keep their
   colours (minecraft-inventory patch: `§#rrggbb`, the title's #404040 for its uncoloured runs, no shadow), and getting
   on a mount shows vanilla's hint in the action bar (`mount.onboard` with the sneak key). Not done: the enchanting
   table's galactic words on its buttons, obfuscated and bold text on signs, team names side by side with their prefix
@@ -5700,7 +5738,8 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
-  players), its language files (a release's `app/lang/`), the bitmap fonts of text components (`app/vanilla-assets/`),
+  players), its language files (a release's `app/lang/`), the bitmap fonts of text components and the win screen's
+  texts (`app/vanilla-assets/`),
   the entity models read from its client jar at each build (in the release's bundles), and the dedicated server of
   private worlds (`data/engines/minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
   game's values read in its classes and data (biome colours, map colours, default rarities and enchantment tags, the

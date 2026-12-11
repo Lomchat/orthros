@@ -55,7 +55,10 @@ export const MODELS = {
   end_crystal: { layer: 'end_crystal#main', texture: 'textures/entity/end_crystal/end_crystal.png' },
   boat_chest: { layer: 'chest_boat/oak#main', texture: 'textures/entity/chest_boat/oak.png', only: ['chest_bottom', 'chest_lid', 'chest_lock'] },
   raft: { layer: 'boat/bamboo#main', texture: 'textures/entity/boat/bamboo.png' },
-  chest_raft: { layer: 'chest_boat/bamboo#main', texture: 'textures/entity/chest_boat/bamboo.png' }
+  chest_raft: { layer: 'chest_boat/bamboo#main', texture: 'textures/entity/chest_boat/bamboo.png' },
+  // (the elder guardian's curse: the model the game sweeps past the camera, ElderGuardianParticle — the client's
+  // gameEvents/ElderGuardianOverlay; the mob itself is still the renderer's own model)
+  elder_guardian: { layer: 'elder_guardian#main', texture: 'textures/entity/guardian/guardian_elder.png' }
 }
 
 // The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above
