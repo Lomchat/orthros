@@ -5857,36 +5857,38 @@ no account of the game's publisher — single player (a signed-in player's priva
   integrated server, `InWorldGameRulesScreen`; the client's `src/opTools.ts`, `src/opToolsProtocol.ts` and
   `src/react/{CommandBlockScreen,StructureBlockScreen,TestBlockScreens,GameRulesScreen,OperatorScreens}.tsx`). A
   game-master block's screen opens where its use takes the click (`useItemHands.ts` calls `openGameMasterBlock`, the
-  minecart's interaction `openMinecartCommandBlock`), when the player may use those blocks as the game decides it
-  (`Player.canUseGameMasterBlocks`: creative and the game master permission, the server's entity statuses 24-28) and
-  the connection has the packet; otherwise the click goes on to the held item, as for anyone else. Command block: its
-  command (32 500 characters), the previous output and its O/X toggle, Mode (Chain, Repeat, Impulse), Conditional and
-  Always Active / Needs Redstone, all off until the block's data comes from the server, which sends it as the block is
-  used; command block minecart: its command from its metadata. Structure block: Save, Load, Corner (Data with Alt held)
-  and each mode's fields, SAVE / LOAD / DETECT, mirror and rotation; its packet is written by hand
-  (`structureBlockPacketBytes`), as the game writes it — minecraft-data's 26.1 and 26.3 definitions have its seed as a
-  varint and its flags as a four-value mapper (a unit test reads the bytes back with minecraft-protocol). Jigsaw block:
-  pool, name, target, final state, priorities with their tooltips, the joint type for a jigsaw facing up or down,
-  Levels, Keep Jigsaws and Generate. Test block (mode and message) and test instance block (the test's id, its
+  minecart's interaction `openMinecartCommandBlock`, through `src/mineflayer/gameMasterUse.ts`, which `opTools.ts` fills
+  in at load: `useItemHands.ts` imports nothing of the page, so `useItemHands.test.ts` still runs in Node), when the
+  player may use those blocks as the game decides it (`Player.canUseGameMasterBlocks`: creative and the game master
+  permission, the server's entity statuses 24-28) and the connection has the packet; otherwise the click goes on to the
+  held item, as for anyone else. Command block: its command (32 500 characters), the previous output and its O/X toggle,
+  Mode (Chain, Repeat, Impulse), Conditional and Always Active / Needs Redstone, all off until the block's data comes
+  from the server, which sends it as the block is used; command block minecart: its command from its metadata. Structure
+  block: Save, Load, Corner (Data with Alt held) and each mode's fields, SAVE / LOAD / DETECT, mirror and rotation; its
+  packet is written by hand (`structureBlockPacketBytes`, with `serverDialogs.ts`' `varInt` and `mcString` and
+  `serverIntegration.ts`' `serverboundId`), as the game writes it — minecraft-data's 26.1 and 26.3 definitions have its
+  seed as a varint and its flags as a four-value mapper (a unit test reads the bytes back with minecraft-protocol).
+  Jigsaw block: pool, name, target, final state, priorities with their tooltips, the joint type for a jigsaw facing up
+  or down, Levels, Keep Jigsaws and Generate. Test block (mode and message) and test instance block (the test's id, its
   description from the server — INIT, then QUERY as it is typed —, size, rotation, entities, Reset and Load, Save
   Structure, Load and Run). The Game Menu on a server the client speaks 26.1 or later with has 26.3's row [Options...]
-  [World Options...], Player Reporting going to its icon (`pause_menu/player_reporting`) in the row above; World
-  Options: Difficulty with its lock (Apply Changes asks "Lock World Difficulty" first) and Edit Game Rules..., inactive
-  with the game's tooltips without the permission; Edit Game Rules: "Retrieving game rules...", then the rules the game
-  knows (`GAME_RULES`, read from 26.1.2's and 26.3's `GameRules`: the same 59) among those the server sends, by
-  category as the game sorts them, a search box (name, id, category, description), each rule's tooltip (id,
-  description, default), ON/OFF or a number in red when out of range (Done off), Done sending the rules changed,
-  Cancel or Esc with changes asking "Game Rule Changes" first. Both close when the permission is lost. Every text is
-  the game's (`fr_fr`). Checked 2026-12-11 in a headless browser (fr-FR) on a scratch vanilla 26.1.2 server (command
-  blocks on) behind a dev Orthros server, as an op in creative, what the server stored read back over RCON: a command
-  block made chain and conditional with its command ("Commande définie : …"), a minecart's command, a structure block's
-  name and position in Save mode then Load mode with integrity 0.5, seed -5 and rotation 180, a jigsaw's name, a test
-  block's mode and message, a test instance block's status ("Aucun test"), difficulty Easy to Normal, keep_inventory on
-  and random_tick_speed 7, then deop closing World Options and leaving Edit Game Rules and the command block screen
-  shut. Not done: command suggestions in the command field (the chat's controller is the chat's), the structure
-  block's client-side preview (its bounding box drawn by the renderer), Restrictions... (26.3's chat restrictions), the
-  single player's World Options (this browser's world speaks 1.21.4: no game rule packets; the private worlds keep Open
-  to LAN in that place), and buttons' long texts scrolling (cut at their edges).
+  [World Options...], Player Reporting going to its icon (`pause_menu/player_reporting`), centred in the row above;
+  World Options: Difficulty with its lock (Apply Changes asks "Lock World Difficulty" first) and Edit Game Rules...,
+  inactive with the game's tooltips without the permission; Edit Game Rules: "Retrieving game rules...", then the rules
+  the game knows (`GAME_RULES`, read from 26.1.2's and 26.3's `GameRules`: the same 59) among those the server sends, by
+  category as the game sorts them, a search box (name, id, category, description), each rule's tooltip (id, description,
+  default), ON/OFF or a number in red when out of range (Done off), Done sending the rules changed, Cancel or Esc with
+  changes asking "Game Rule Changes" first. Both close when the permission is lost. Every text is the game's (`fr_fr`).
+  Checked 2026-12-11 in a headless browser (fr-FR) on a scratch vanilla 26.1.2 server (command blocks on) behind a dev
+  Orthros server, as an op in creative, what the server stored read back over RCON: a command block made chain and
+  conditional with its command ("Commande définie : …"), a minecart's command, a structure block's name and position in
+  Save mode then Load mode with integrity 0.5, seed -5 and rotation 180, a jigsaw's name, a test block's mode and
+  message, a test instance block's status ("Aucun test"), difficulty Easy to Normal, keep_inventory on and
+  random_tick_speed 7, then deop closing World Options and leaving Edit Game Rules and the command block screen shut.
+  Not done: command suggestions in the command field (the chat's controller is the chat's), the structure block's
+  client-side preview (its bounding box drawn by the renderer), Restrictions... (26.3's chat restrictions), the single
+  player's World Options (this browser's world speaks 1.21.4: no game rule packets; the private worlds keep Open to LAN
+  in that place), and buttons' long texts scrolling (cut at their edges).
 - **What a server says about itself** beyond its world, handled as the game's client does
   (`src-patches/0064-server-integration.patch`, 2026-12-11, read in 26.1's ClientCommonPacketListenerImpl, DialogScreen
   and their kinds; the client's `src/serverIntegration.ts`, `src/serverDialogs.ts`, `src/react/ServerDialogScreen.tsx`,
