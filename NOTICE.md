@@ -44,7 +44,7 @@ upstream notices in its `notices/` folder.
 | librw | aap, Orthros' fork [Lomchat/librw](https://github.com/Lomchat/librw) | MIT | Vice City's renderer |
 | minecraft-web-client | [zardoy/minecraft-web-client](https://github.com/zardoy/minecraft-web-client) | MIT | Minecraft (`minecraft`) |
 | minecraft-renderer | [zardoy/minecraft-renderer](https://github.com/zardoy/minecraft-renderer) | MIT | the Minecraft client's renderer (its worker bundles rebuilt with Orthros' patch) |
-| The Minecraft client's other dependencies Orthros patches (mineflayer, mineflayer-mouse, minecraft-protocol, prismarine-*, minecraft-inventory, `@zardoy/flying-squid`, `@nxg-org/mineflayer-physics-util`, browserfs…) | the client's `pnpm-lock.yaml` | their own (each package's licence file) | the Minecraft client, its single player |
+| The Minecraft client's other dependencies Orthros patches (mineflayer, mineflayer-mouse, minecraft-protocol, prismarine-*, minecraft-inventory, mc-assets, `@zardoy/flying-squid`, `@nxg-org/mineflayer-physics-util`, browserfs…) | the client's `pnpm-lock.yaml` | their own (each package's licence file) | the Minecraft client, its single player |
 | Emscripten ports linked into the builds: SDL2, mpg123; OpenAL Soft headers | | zlib, LGPL-2.1, LGPL-2.0 | the ports' WebAssembly builds |
 
 The source of an engine build an Orthros server serves is its pinned upstream source, plus the patches and the build
@@ -73,7 +73,8 @@ with the client and its dependencies (mc-assets, the client's sources), as its u
 `tools/minecraft/src-patches/` carry tables of values read in the game's classes and data (DECISIONS.md D099): the
 renderer's biome colours computed by `tools/minecraft/biome-colors.mjs` from the 26.1 client jar's colormaps and biome
 definitions and the 26.3 server's biomes, the map colours, items' default rarities and enchantment tags (from the 26.1
-server's reports), the lightmap's constants, the blocks' sound types (each block's sound events, volume and pitch, and
+server's reports), the potions' effects, the mob effects' colours and the items with a default enchantment glint (the
+26.1.2 server's registries and item components reports, its `MobEffects`), the lightmap's constants, the blocks' sound types (each block's sound events, volume and pitch, and
 the block tags its steps read: `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, from the 26.1.2 server
 jar, `lock.json` `client.blockSounds`), the particle engine's numbers (each particle type's sprite list, from the 26.1
 client's `particles/*.json`; lifetimes, motions, sizes and colours of its particle classes; the ambient particles of

@@ -5121,8 +5121,58 @@ no account of the game's publisher — single player (a signed-in player's priva
   of the game shipped, nothing fetched. Checked 2026-12-10 in single player (1.21.4, the dev build in a browser slot):
   an Efficiency V pickaxe digs stone in 100 ms (300 without, 7.5 s by hand with an Aqua Affinity helmet), a real dig in
   survival with both completes, the damaged pickaxe's bar is #fff800 at 761/1561, the tooltips as above (a book's curse
-  given last listed first, a book's enchantments with `showInTooltip` false and an Unbreakable false left out). Not
-  done: the enchantment glint.
+  given last listed first, a book's enchantments with `showInTooltip` false and an Unbreakable false left out).
+  Items' looks (`src-patches/0025-icon-glint-tints.patch`, 2026-12-11), one implementation for the inventory's icons
+  and the items drawn in the world, in minecraft-renderer's patch: the **enchantment glint** (`lib/itemLook.ts`
+  `hasGlint`: `ItemStack.hasFoil` — the `enchantment_glint_override` component, else a lodestone compass
+  (`CompassItem.isFoil`) or a non-empty `enchantments`; the default-glint items of the 26.1 server's item components
+  report, unless the patch removes the override) drawn as the
+  game's glint pipeline (`three/glint.ts`): the same geometry again with `enchanted_glint_item.png` (worn armour:
+  `enchanted_glint_armor.png`), its coordinates moved by `TextureTransform.setupGlintTexturing` (one texture in x every
+  27.5 s and in y every 7.5 s at the default Glint Speed 0.5, turned 10°, scale 8 over item atlas coordinates — a 16-pixel sprite of a
+  1024-pixel atlas: 0.125 of it per item —, 0.16 over an armour texture), its colour times Glint Strength (0.75) added
+  squared (blend SRC_COLOR, ONE) only where the item is: on held, dropped and framed items and on
+  each layer of worn armour (one shader for the session, a mask per object); in the inventory, the hotbar and the
+  cursor, minecraft-inventory's `ItemCanvas` draws the same texture (squared and dimmed once by the client,
+  `src/react/inventory/itemIconLook.ts`) over the icon, masked by it, added (`mix-blend-mode: plus-lighter`), turned
+  and scrolling in phase with every other glint. **Per-stack tints** (`lib/itemLook.ts` `stackTintColor`, the item
+  model's tint sources: `potion_contents` — its custom colour, else its potion's and custom effects' colours weighted
+  by amplifier + 1, as `PotionContents.getColorOptional`, from the 26.1 registries' potion and mob effect ids and
+  `MobEffects`' colours —, `dyed_color`, `firework_explosion`, `map_color`, `custom_model_data`; the NBT before 1.20.5)
+  and armour trims (the paletted permutations the game makes at load: `trims/items/*_trim` with
+  `color_palettes/<material>`, from mc-assets' files): `lib/itemIcon.ts` draws the model's layers multiplied by their
+  tints — the inventory's icon when the stack's colours are its own (a healing potion red, dyed leather, a firework
+  star, a trim), every 3D item with more than one layer or a tint (a held potion is its bottle and its colour), worn
+  leather in its `dyed_color` (else the game's undyed #a06540). **Item model properties** (`lib/itemModelProperties.ts`,
+  read by mc-assets' item definitions through a patch: a property given as a function of the model node reading it):
+  the compass toward the level's spawn (`set_default_spawn_position`'s global position), a lodestone or the last death
+  location, spinning elsewhere, its needle wobbling as `CompassAngleState`; the clock from the sun's angle in the
+  overworld, spinning elsewhere (`Time`); `charge_type` and `crossbow/pull` (use ticks over 1.25 s less Quick
+  Charge's 0.25 s a level); `fishing_rod/cast` (the player's bobber); `broken`, `damaged`, `damage`, `count`,
+  `has_component`, `trim_material` (the server's `trim_material` registry), `block_state`, `custom_model_data`,
+  `local_time`, `main_hand`; `using_item` and `use_duration` by the stack's hand, so the hotbar's bow is drawn while
+  drawn, as the game's. The client mirrors what they read each tick (`src/mineflayer/itemModelContext.ts`, into the
+  renderer's player state, not tracked). The properties that change while an item is shown (`compass`, `time`,
+  `local_time`, `context_dimension`, `using_item`, `use_duration`, `crossbow/pull`, `fishing_rod/cast`:
+  `LIVE_ITEM_MODEL_PROPERTIES`) are followed wherever the item is drawn: an icon in the inventory, the hotbar or the
+  cursor is drawn again when its model changes (`ItemStack.liveTexture`); the first-person hand resolves its model again
+  each tick and changes its mesh without the swap animation (the held item's identity, which plays it, leaves these
+  properties out, as `ItemStack.matches` holds); items in frames, on the ground, in display entities and in other
+  entities' hands are resolved again each tick and their mesh takes the new model in place (`three/liveItems.ts`). A
+  compass another holder has points as `CompassAngleState` does from that holder (`ItemOwner`): from a frame's position
+  and visual yaw (its facing and the item's rotation, `ItemFrame.getVisualRotationYInDegrees`), from a dropped item's
+  spin, from another entity's yaw, without the local player's wobble; a spinning needle's phase from the holder's
+  entity id. Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2 server (items given with
+  components): the glint on the enchanted sword and book only, moving (the potion's icon still), in the hotbar and the
+  inventory; the healing potion red, the leather cap blue, the firework star purple, the iron chestplate's gold trim;
+  the compass turning with the player, the clock from noon to midnight; the held sword's pixels moving with its glint;
+  the armour stand's blue cap; then the compass held in first person changing its model as the player turns, with no
+  swap animation (also when the server sends its slot again), a framed compass pointing up to a spawn north of its
+  south-facing frame then right when the spawn moved east, a framed clock from noon to midnight, the lodestone compass's
+  glint; unit test `src/react/inventory/itemIconLook.test.ts` (with the lodestone compass's
+  glint, a held compass's identity whichever way it points, a framed compass from its frame). Not done: the glint on
+  elytras and shields, the fog's fade of the glint, the trims on worn armour, the trims of a 3D item drawn before the
+  trim palettes loaded (drawn without them until it is drawn again).
 - **Trading** with a villager or a wandering trader as in the game (src-patch villager-trading, 2026-12-11; read in the
   26.3 client jar's `MerchantScreen`, `MerchantMenu`, `MerchantContainer`, `MerchantResultSlot`, `MerchantOffer`,
   `ClientSideMerchant` and `VillagerData`). The screen showed no offer: the server's trade list was read only by
