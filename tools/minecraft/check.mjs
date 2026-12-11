@@ -3,10 +3,12 @@
 // client loads in the page's frame on its main menu, Multiplayer shows the version's first server, Join, and
 // the server then counts them online; a name reserved by the manifest (minecraft.reserved) is refused on the page. The
 // requests the client made outside the site are listed (EXTERNAL): it should need none. The guests' browsers are French
-// (fr-FR): when the release has the game's French (its config's supportedLanguages), the first guest's interface must
-// be in it (FRENCH, part of RESULT) — the title screen's buttons, its Options screen, the pause screen —, the game's own
-// texts where it has them (menu.singleplayer "Solo", menu.game "Menu du jeu"…: uiLanguage.ts). Evidence (screenshots)
-// under /tmp/orthros-scratch/minecraft-check-<manifest>/.
+// (fr-FR): when the release has its interface in the game's French — a language layer of its own (the client's
+// window.translateText, src-patch french-interface: uiLanguage.ts) and the game's French (its config's
+// supportedLanguages) —, the first guest's interface must be in it (FRENCH, part of RESULT) — the title screen's buttons,
+// its Options screen, the pause screen —, the game's own texts where it has them (menu.singleplayer "Solo", menu.game
+// "Menu du jeu"…); a release before it is checked without (FRENCH: not in this release). Evidence (screenshots) under
+// /tmp/orthros-scratch/minecraft-check-<manifest>/.
 // Start it through the browser slot guard:
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
 //     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
@@ -55,24 +57,36 @@ try {
   };
   /** The client's frame in the page. */
   const clientFrame = async (page) => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); };
+  /**
+   * Whether the client in `frame` has its interface in French: a language layer of its own (window.translateText, which
+   * releases before the src-patch french-interface lack) and the game's French among its languages.
+   */
+  const frenchInterface = (frame) => frame.evaluate(() => typeof window.translateText === 'function'
+    && (window.miscUiState?.appConfig?.supportedLanguages ?? []).some((l) => String(l).startsWith('fr_fr')));
   /** The texts of the client's interface the French check reads: the title screen's buttons and its Options screen. */
   const french = {};
+  let hasFrench = false;
   const menuTexts = async (page, frame) => {
     const text = async (selector) => (await frame.locator(selector).first().textContent({ timeout: 30000 }))?.trim();
-    french.menu = [await text('[data-test-id="singleplayer-button"]'), await text('[data-test-id="servers-screen-button"]')];
-    await page.screenshot({ path: `${root}/menu.png` });
-    await frame.locator('[data-test-id="options-button"]').click({ timeout: 10000 });
-    await frame.locator('.settings-screen').first().waitFor({ timeout: 10000 });
-    french.options = (await frame.locator('.settings-screen').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12);
-    await page.screenshot({ path: `${root}/options.png` });
-    await frame.locator('body').press('Escape');
+    try {
+      french.menu = [await text('[data-test-id="singleplayer-button"]'), await text('[data-test-id="servers-screen-button"]')];
+      await page.screenshot({ path: `${root}/menu.png` });
+      await frame.locator('[data-test-id="options-button"]').click({ timeout: 10000 });
+      await frame.locator('.settings-screen').first().waitFor({ timeout: 10000 });
+      french.options = (await frame.locator('.settings-screen').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12);
+      await page.screenshot({ path: `${root}/options.png` });
+    } catch (err) {
+      // (a failed French check, not a failed join: back to the title screen, the guest goes on)
+      french.error = err.message.split('\n')[0];
+    }
+    if (await frame.locator('.settings-screen').count()) await frame.locator('body').press('Escape');
     await frame.locator('[data-test-id="servers-screen-button"]').waitFor({ timeout: 10000 });
   };
   /** From the client's main menu, its multiplayer list, then Join on the version's first server (the list's last Join). */
   const join = async (page, readTexts) => {
     const frame = await clientFrame(page);
     await frame.locator('[data-test-id="servers-screen-button"]').first().waitFor({ timeout: 90000 });
-    if (readTexts) await menuTexts(page, frame);
+    if (readTexts && (hasFrench = await frenchInterface(frame))) await menuTexts(page, frame);
     await frame.locator('[data-test-id="servers-screen-button"]').first().click({ timeout: 30000 });
     await frame.getByText(/^(Join|Rejoindre)$/).last().click({ timeout: 30000 });
   };
@@ -98,20 +112,22 @@ try {
   const spawned = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.bot?.entity?.position, null, { timeout: 60000 }).then(() => true, () => false)));
   console.log(`SPAWNED ${spawned.filter(Boolean).length} / ${players} at ${at()} s`);
   await new Promise((r) => setTimeout(r, seconds * 1000));
-  // (the first guest's pause screen, then back to the game; whether its release has the game's French)
+  // (with the release's French interface: the first guest's pause screen, then back to the game)
   let frenchOk = true;
-  if (spawned[0]) {
+  if (!hasFrench) console.log('FRENCH not in this release');
+  else if (spawned[0]) {
     const frame = await clientFrame(pages[0]);
-    const hasFrench = await frame.evaluate(() => (window.miscUiState?.appConfig?.supportedLanguages ?? []).some((l) => String(l).startsWith('fr_fr')));
-    await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
-    await frame.locator('.screen-title').first().waitFor({ timeout: 10000 });
-    french.pause = (await frame.locator('.screen-content').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4);
-    await pages[0].screenshot({ path: `${root}/pause.png` });
-    await frame.locator('body').press('Escape');
+    try {
+      await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
+      await frame.locator('.screen-title').first().waitFor({ timeout: 10000 });
+      french.pause = (await frame.locator('.screen-content').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4);
+      await pages[0].screenshot({ path: `${root}/pause.png` });
+      await frame.locator('body').press('Escape');
+    } catch (err) { french.error ??= err.message.split('\n')[0]; }
     // (the game's French: Solo, Multijoueur; the settings' own texts — a tab, a row —; Menu du jeu, Reprendre la partie)
     const has = (list, ...texts) => texts.every((t) => list?.includes(t));
-    frenchOk = !hasFrench || (has(french.menu, 'Solo', 'Multijoueur') && has(french.options, 'Rapide') && has(french.pause, 'Menu du jeu', 'Reprendre la partie'));
-    console.log(`FRENCH ${hasFrench ? (frenchOk ? 'ok' : 'FAIL') : 'not in this release'} ${JSON.stringify(french)}`);
+    frenchOk = has(french.menu, 'Solo', 'Multijoueur') && has(french.options, 'Rapide') && has(french.pause, 'Menu du jeu', 'Reprendre la partie');
+    console.log(`FRENCH ${frenchOk ? 'ok' : 'FAIL'} ${JSON.stringify(french)}`);
   }
   for (const [i, p] of pages.entries()) {
     const state = await p.evaluate(() => { const w = document.getElementById('game').contentWindow; return { pos: w.bot?.entity?.position && Object.values(w.bot.entity.position).map((v) => Math.round(v)), players: w.bot && Object.keys(w.bot.players ?? {}), version: w.bot?.version, fps: document.querySelector('#tbPerf .fps')?.textContent }; });

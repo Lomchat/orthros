@@ -4995,8 +4995,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   Singleplayer → `menu.singleplayer` "Solo", Done → `gui.done` "Terminé", Render Distance → `options.renderDistance`),
   the game's spelling; a text only this client has is Orthros' translation (`ORTHROS_TEXTS.fr`, written as the game's
   French writes: vous, a space before : ! ?, the game's words); texts made of parts (a server's kick reason under the
-  game's "Connexion perdue", "Pack de ressources : Oui", "Préparation de la zone d'apparition : 40 %") by rules. In
-  English the client's texts stay its own, but where the game's text is written in the source by its key (the title
+  game's "Connexion perdue", "Pack de ressources : Oui", "Proxy : 127.0.0.1", "Préparation de la zone d'apparition :
+  40 %") by rules. The private worlds' screens (`src/orthrosWorlds.ts`) go through it too: their game texts by key,
+  Orthros' own (tabs, refusals) in its table — one layer, one form of address. A button sized for an English label
+  grows with a longer one (the server list's Join, "Rejoindre"). In English the client's texts stay its own, but where the game's text is written in the source by its key (the title
   screen's Singleplayer, Multiplayer and Options..., the world creation's Game Mode and World Type, books' labels:
   `uiText(key, english)`). A language change redraws the interface at once (`gameLanguageState`, `gameLanguageState.ts`:
   React's whole tree drawn again, nothing mounted again — the chat keeps its lines —; a Button translates its texts
@@ -5011,7 +5013,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   The owner's layout of the world creation (the game mode on the screen itself, no "Save Type: Java") is in the source
   now; client-patch.js's renaming and opening by English texts stay for the releases before, a no-op for these.
   `tools/minecraft/check.mjs` (a French browser) checks the title screen, the Options screen and the pause screen in
-  French (FRENCH, part of RESULT). Left in English: the keybindings' names (the package keybinds-screen), the client's
+  French (FRENCH, part of RESULT) when the release has this layer (`window.translateText`) and the game's French; a
+  release before it is checked without (FRENCH: not in this release). Left in English: the keybindings' names (the package keybinds-screen), the client's
   developer rows (packet logging, debug), its mods page, Microsoft sign-in and VR screens.
 - **The interface**: what the client adds to the game's is gone (`src-patches/0015-strip-non-vanilla-ui.patch`,
   2026-12-10), its options kept for whoever wants them back: its status icons at the top left (chunks loading, files,
