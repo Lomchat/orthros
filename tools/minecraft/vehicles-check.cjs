@@ -6,12 +6,14 @@
 // a harnessed happy ghast, a strider on lava with a warped fungus on a stick and a tamed nautilus underwater; the bot
 // drives each with its keys (charged jumps and dashes too, the pig's boost, a /tp of the driven horse); after each drive
 // the vehicle's position on the server must be the client's and the server's log must say no "moved wrongly" / "moved
-// too quickly". Never against a live server (it summons, fills and teleports).
+// too quickly". Never against a live server (it summons, fills, kills entities and teleports): it refuses the live
+// servers' ports (FC2M2's, the private worlds') and a server folder or log outside /tmp/orthros-scratch/.
 //   node tools/minecraft/vehicles-check.cjs --tree /tmp/orthros-scratch/mcdev/<name>/tree
 //     --server-dir /tmp/orthros-scratch/mcdev/<name>/server [--port 25920] [--rcon 25921] [test…]
 //   tests: horse boat ice pig camel ghast strider nautilus (all by default). Exit 0 when all pass.
-//   --running <its log> --rcon-password <p>: a scratch server already running (a copy of FC2M2's Paper with its
-//   ViaVersion and ViaBackwards, say: its world flat, offline, RCON on), not started nor stopped here.
+//   --running <its log> --rcon-password <p>: a scratch server already running, its folder under /tmp/orthros-scratch/
+//   (a copy of FC2M2's Paper with its ViaVersion and ViaBackwards, say: its world flat, offline, RCON on), not started
+//   nor stopped here.
 // The physics-util of the tree is compiled into <tree>/.orthros-deps/pu-dist (its package has no build: the client bundles
 // its sources); the server (heap 1.5 GB) is started for the check and stopped after it.
 const Module = require('module')
@@ -31,6 +33,14 @@ const optionNames = new Set(['--tree', '--server-dir', '--port', '--rcon', '--ru
 const only = args.filter((a, i) => !a.startsWith('--') && !optionNames.has(args[i - 1]))
 if (!TREE || (!SERVER_DIR && !RUNNING_LOG)) {
   console.error('usage: vehicles-check.cjs --tree <dev tree> --server-dir <scratch dir> [--port 25920] [--rcon 25921] [test…]')
+  process.exit(2)
+}
+// (never a live server: FC2M2 25565 and its RCON 25575, the private worlds' manager 25580-25588 and 25681-25688)
+const livePort = (p) => p === 25565 || p === 25575 || (p >= 25580 && p <= 25588) || (p >= 25681 && p <= 25688)
+const SCRATCH = '/tmp/orthros-scratch/'
+const inScratch = (p) => path.resolve(p).startsWith(SCRATCH)
+if (livePort(PORT) || livePort(RCON_PORT) || (SERVER_DIR && !inScratch(SERVER_DIR)) || (RUNNING_LOG && !inScratch(RUNNING_LOG))) {
+  console.error(`vehicles-check: a scratch server only (ports other than the live servers', its folder or log under ${SCRATCH})`)
   process.exit(2)
 }
 const ENGINE = '/srv/orthros/data/engines/minecraft-server-26.1.2'
@@ -132,7 +142,7 @@ async function startServer () {
 
 async function main () {
   const { java, log } = RUNNING_LOG ? { java: null, log: RUNNING_LOG } : await startServer()
-  const rcon = await rconConnect(RCON_PORT, RCON_PASSWORD)
+  let rcon
   const results = []
   const report = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`) }
   const warnings = () => {
@@ -142,6 +152,8 @@ async function main () {
   const cmd = (c) => rcon.command(c)
   let bot
   try {
+    // (inside the try: the scratch server is stopped whatever fails)
+    rcon = await rconConnect(RCON_PORT, RCON_PASSWORD)
     bot = mineflayer.createBot({ host: '127.0.0.1', port: PORT, username: 'CheckVehicles', version: '26.1', auth: 'offline' })
     bot.on('error', (err) => console.error('bot error', err))
     bot.on('kicked', (reason) => console.error('kicked', JSON.stringify(reason)))
@@ -279,7 +291,8 @@ async function main () {
     }
     if (want('camel')) {
       const at = await nextArea('minecraft:sand')
-      await cmd(`summon minecraft:camel ${at.x} ${at.y} ${at.z} {Tame:1b,equipment:{saddle:{id:"minecraft:saddle",count:1}}}`)
+      // (wild: a camel takes a saddle untamed, Camel.isTamed being always true)
+      await cmd(`summon minecraft:camel ${at.x} ${at.y} ${at.z} {equipment:{saddle:{id:"minecraft:saddle",count:1}}}`)
       await ticks(10)
       await mount('@e[type=camel,limit=1]')
       bot.look(Math.PI, 0, true)
@@ -330,13 +343,13 @@ async function main () {
     }
   } finally {
     bot?.quit()
-    await cmd('kill @e[type=!player]').catch(() => {})
+    if (rcon) await cmd('kill @e[type=!player]').catch(() => {})
     if (java) {
-      await cmd('stop').catch(() => {})
+      if (rcon) await cmd('stop').catch(() => {})
       for (let i = 0; i < 60 && java.exitCode == null; i++) await sleep(500)
       if (java.exitCode == null) java.kill()
     }
-    rcon.close()
+    rcon?.close()
   }
   console.log(`RESULTS ${results.filter(Boolean).length}/${results.length} passed`)
   process.exit(results.length && results.every(Boolean) ? 0 : 1)

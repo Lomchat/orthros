@@ -4796,7 +4796,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   its yaw catching up 8 % a tick) and saddled nautiluses (swimming where the rider looks, 0.0325 × speed in water, a dash
   of 1.2 × charge × speed, 40-tick cooldown) — the vanilla travel of each (friction-influenced ground speed, air, water
   with the horses' floating, lava, the step height at least a block), the saddle counted only where the game counts it
-  (the 1.21.5+ saddle slot; an adult; a tamed horse, camel or nautilus; never a llama). The rider sits where
+  (the 1.21.5+ saddle slot, each class's canUseSlot: a tamed adult horse, donkey or mule, any skeleton or zombie horse,
+  an adult camel or camel husk, tamed or not — Camel.isTamed is always true —, an adult pig or strider, a tamed adult
+  nautilus; never a llama); a horse that is not rearing lets go of the stand sliding its rider's jump allowed
+  (AbstractHorse.tick), so a rearing horse stops under its rider again. The rider sits where
   Entity.positionRider puts it (1.20.2+): the 26.1 passenger attachment of each vehicle (horse 1.44375, donkey 1.1125,
   pig 0.86875…, a camel's two seats, a happy ghast's four, the boats' two and a chest boat's 0.15 forward) less the
   player's own 0.6. `vehicle_move` carries the vehicle's ground flag (1.21.2+); a passenger of a vehicle it does not drive
@@ -4806,22 +4809,26 @@ no account of the game's publisher — single player (a signed-in player's priva
   driven (the client gave up its local physics after 3 corrections a second). The rider's sprint goes after the
   vehicle's move, only where the vehicle can sprint (a camel); `stop_riding_jump` is never sent (the 26.1 client does
   not). The renderer draws the driven mount under the camera less the rider's seat (`localVehicleSeatOffset`), its yaw the
-  rider's where the game sets it so; riding a mount that can jump, the jump bar (the game's `hud/jump_bar_*` sprites:
+  rider's where the game sets it so (a camel sitting or standing up keeps its own: Camel.getRiddenRotation); a pig's or
+  strider's boost of no time (never synced) is no boost; riding a mount that can jump, the jump bar (the game's `hud/jump_bar_*` sprites:
   charge, or the cooldown) takes the experience bar's place, as Gui's JUMPABLE_VEHICLE bar. Unit tests:
   `vehiclePhysics.test.ts` (a boat's 0.4 blocks a tick on water and 2 on ice, a horse's walk and full jump, a pig with
-  and without boost, a camel's dash and cooldown). Checked without a browser by `node tools/minecraft/vehicles-check.cjs
+  and without boost, a wild camel's dash and cooldown). Checked without a browser by `node tools/minecraft/vehicles-check.cjs
   --tree <client tree> --server-dir <scratch folder>` (the tree's patched mineflayer and physics-util as a 26.1 client of
   a scratch vanilla 26.1.2 server it starts and stops, 1.5 GB of heap; 90 s; `--running <log> --rcon-password <p>` for a
-  server already running), 15/15, every vehicle's server position equal to the client's after the drive and no "moved
+  scratch server already running; it refuses the live servers' ports and a folder or log outside
+  `/tmp/orthros-scratch/`), 15/15, every vehicle's server position equal to the client's after the drive and no "moved
   wrongly" or "moved too quickly": a horse (0.3 speed: 0.648 block a tick; a full charge 3.97 blocks up with 0.8 jump
   strength; taken back after a /tp of it), a boat on water (15.3 blocks in 55 ticks, turning), a chest boat on packed
-  ice (46.6 blocks), a pig (boost synced), a sitting camel stood up, walked and dashed (13.8 blocks), a happy ghast flown
-  up, a strider on lava, a tamed nautilus underwater; the same 15/15 on a scratch copy of FC2M2's Paper 26.3 with its
-  ViaVersion and ViaBackwards 5.12.3 (the client speaking 26.1 through them), no warning in its log. In the page
+  ice (46.6 blocks), a pig (boost synced), a wild sitting camel stood up, walked and dashed (10.8 blocks on an 86 %
+  charge), a happy ghast flown up, a strider on lava, a tamed nautilus underwater; the same 15/15 (a tamed camel then)
+  on a scratch copy of FC2M2's Paper 26.3 with its ViaVersion and ViaBackwards 5.12.3 (the client speaking 26.1 through
+  them), no warning in its log. In the page
   (Chromium, the dev build, real keys, the scratch vanilla server through the dev Orthros server's gateway): W drives a
   horse (19.4 blocks, server position equal) and a boat (15.9), Space charges the jump bar (127 of 182 pixels after
   400 ms) and jumps (2.4 blocks released after some 15 ticks: the charge falls back to 0.8 after its 10th tick, as the
-  game's), Shift leaves the horse, no "moved wrongly", no page error. Not
+  game's), Shift leaves the horse, no "moved wrongly", no page error; a wild camel (no Tame tag) walks with W (8.2
+  blocks) and dashes with a charged Space (14.7), its server position equal, the jump bar shown, no warning. Not
   done: the mount's hearts in the food bar's place (Gui.extractVehicleHealth), the mount's inventory key (window-types),
   boats' bubble columns, Space Squid single player (no riding at all).
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
