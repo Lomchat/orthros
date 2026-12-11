@@ -1,0 +1,1410 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index f8ecc97..3a46f4b 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -584,6 +584,41 @@ index 0000000000000000000000000000000000000000..c11071ae2a35a17acaa8ba2521509f3e
+ +    });
+ +};
+ +exports.server = server;
++diff --git a/dist/lib/modules/buckets.js b/dist/lib/modules/buckets.js
++index 83232ce2c8b92b59cd7602ad01623839696eb950..99ea67cae8396e42e7904e15d2df10319773169a 100644
++--- a/dist/lib/modules/buckets.js
+++++ b/dist/lib/modules/buckets.js
++@@ -30,8 +30,10 @@ const server = function (serv) {
++     const FLUIDS = ['water', 'lava'];
++     const kindOf = (block) => FLUIDS.find(k => isFluid(block, k));
++     const getBlock = (world, p) => world.sync.getBlock(p);
++-    const sound = (world, p, name) => { try {
++-        serv.playSound(name, world, p.offset(0.5, 0.5, 0.5));
+++    // (Orthros) a bucket's fill and empty sounds to everyone but its user, whose client plays them as it uses the bucket
+++    // (BucketItem.playEmptySound and Player.playSound: level.playSound(player, ...)); the lava's hiss to all
+++    const sound = (world, p, name, user) => { try {
+++        serv.playSound(name, world, p.offset(0.5, 0.5, 0.5), user ? { blacklist: [user] } : undefined);
++     }
++     catch { } };
++     /** first fluid source (`sources`) or solid block along the look ray, with the free cell in front of it */
++@@ -96,7 +98,7 @@ const server = function (serv) {
++                 return;
++             await serv.setBlock(world, hit.cell, 0);
++             swap(player, slot, `${kind}_bucket`);
++-            sound(world, hit.cell, kind === 'lava' ? 'item.bucket.fill_lava' : 'item.bucket.fill');
+++            sound(world, hit.cell, kind === 'lava' ? 'item.bucket.fill_lava' : 'item.bucket.fill', player);
++         });
++         // ---------------------------------------------------------------- full buckets: pour
++         for (const kind of FLUIDS) {
++@@ -132,7 +134,7 @@ const server = function (serv) {
++                 }
++                 else {
++                     await serv.setBlock(world, target, stateOf(kind));
++-                    sound(world, target, kind === 'lava' ? 'item.bucket.empty_lava' : 'item.bucket.empty');
+++                    sound(world, target, kind === 'lava' ? 'item.bucket.empty_lava' : 'item.bucket.empty', player);
++                     for (const d of NEIGHBOURS) {
++                         const p = target.plus(d);
++                         const nb = getBlock(world, p);
+ diff --git a/dist/lib/modules/chat.js b/dist/lib/modules/chat.js
+ index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..15ab150d3a155375163ac26160d6ac23a7c629be 100644
+ --- a/dist/lib/modules/chat.js
+@@ -1281,10 +1316,10 @@ index 0000000000000000000000000000000000000000..691771e40038ff6ae7591334ba07143d
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/digging.js b/dist/lib/modules/digging.js
+-index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..1489cbfbcae0cd28b114d36e3bb765f10fd451c5 100644
++index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fcbee93141 100644
+ --- a/dist/lib/modules/digging.js
+ +++ b/dist/lib/modules/digging.js
+-@@ -2,6 +2,7 @@
++@@ -2,10 +2,26 @@
+  Object.defineProperty(exports, "__esModule", { value: true });
+  exports.player = void 0;
+  const vec3_1 = require("vec3");
+@@ -1292,7 +1327,27 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..1489cbfbcae0cd28b114d36e3bb765f1
+  const player = function (player, serv, { version }) {
+      const mcData = serv.mcData;
+      function cancelDig({ position, block }) {
+-@@ -13,7 +14,7 @@ const player = function (player, serv, { version }) {
++-        player.sendBlock(position, block.type);
+++        // (Orthros: the block's state, not its id)
+++        player.sendBlock(position, block.stateId ?? block.type);
+++    }
+++    // (Orthros) a dig's start, abort or finish acknowledged whatever came of it, once its block changes are sent, as the
+++    // game's server does (ServerGamePacketListenerImpl.handlePlayerAction: ackBlockChangesUpTo): the client keeps the
+++    // block it predicted (a creative dig's air) and the server's updates of that block aside until then
+++    function acknowledgeDig(sequenceId, location, block, status, successful) {
+++        if (serv.supportFeature('acknowledgePlayerDigging')) {
+++            player._client.write('acknowledge_player_digging', {
+++                sequenceId, // 1.19
+++                location,
+++                block,
+++                status,
+++                successful
+++            });
+++        }
++     }
++     player._client.on('block_dig', ({ location, status, face, sequence }) => {
++         if (status === 3 || status === 4) {
++@@ -13,7 +29,7 @@ const player = function (player, serv, { version }) {
+              if (!heldItem || heldItem.type === -1)
+                  return;
+              const count = (status === 4) ? 1 : heldItem.count;
+@@ -1301,7 +1356,7 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..1489cbfbcae0cd28b114d36e3bb765f1
+              player.behavior('item_drop', {
+                  blockDropPosition: player.position,
+                  blockDropWorld: player.world,
+-@@ -24,12 +25,13 @@ const player = function (player, serv, { version }) {
++@@ -24,12 +40,13 @@ const player = function (player, serv, { version }) {
+                  blockDropPickup: 500,
+                  blockDropDeath: 60 * 5 * 1000
+              }, async (data) => {
+@@ -1320,7 +1375,31 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..1489cbfbcae0cd28b114d36e3bb765f1
+                  }
+              });
+          }
+-@@ -226,11 +228,14 @@ const player = function (player, serv, { version }) {
++@@ -54,6 +71,7 @@ const player = function (player, serv, { version }) {
++             const columnBlock = player.world.getLoadedColumnAt(pos);
++             if (!columnFaced || !columnBlock) {
++                 console.warn(`[Digging] Column not loaded for player ${player.username} at ${pos}`);
+++                acknowledgeDig(sequence, pos, 0, status, false);
++                 return;
++             }
++             const facedBlock = columnFaced.getBlock(new vec3_1.Vec3(facedPos.x & 15, facedPos.y, facedPos.z & 15));
++@@ -66,11 +84,13 @@ const player = function (player, serv, { version }) {
++                 block = columnBlock.getBlock(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15));
++             }
++             currentlyDugBlock = block;
++-            if (currentlyDugBlock.type === 0)
+++            if (currentlyDugBlock.type === 0) {
+++                acknowledgeDig(sequence, pos, 0, status, false);
++                 return;
+++            }
++             if (status === 0) {
++                 if (player.gameMode === 1) {
++-                    creativeDigging(pos);
+++                    creativeDigging(pos, sequence);
++                 }
++                 else {
++                     startDigging(pos, sequence);
++@@ -226,11 +246,14 @@ const player = function (player, serv, { version }) {
+                  // a tool loses one point per block (swords two), none for blocks that break instantly
+                  if ((currentlyDugBlock.hardness ?? 1) > 0)
+                      player.damageHeldItem(/sword$/.test(player.inventory.slots[36 + player.heldItemSlot]?.name ?? '') ? 2 : 1);
+@@ -1336,6 +1415,40 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..1489cbfbcae0cd28b114d36e3bb765f1
+                      drops.forEach(drop => dropBlock(drop));
+                  }
+                  if (serv.supportFeature('acknowledgePlayerDigging')) {
++@@ -242,7 +265,10 @@ const player = function (player, serv, { version }) {
++                         successful: true
++                     });
++                 }
++-            }, cancelDig);
+++            }, (data) => {
+++                cancelDig(data);
+++                acknowledgeDig(sequenceId, location, data.block.stateId, 2, false);
+++            });
++         }
++         else {
++             player._client.write('block_change', {
++@@ -270,7 +296,7 @@ const player = function (player, serv, { version }) {
++             deathTime: blockDropDeath
++         });
++     }
++-    function creativeDigging(location) {
+++    function creativeDigging(location, sequenceId) {
++         player.behavior('dug', {
++             position: location,
++             block: currentlyDugBlock,
++@@ -291,7 +317,11 @@ const player = function (player, serv, { version }) {
++             }
++             if (data.dropBlock)
++                 dropBlock(data);
++-        }, cancelDig);
+++            acknowledgeDig(sequenceId, location, 0, 0, true);
+++        }, (data) => {
+++            cancelDig(data);
+++            acknowledgeDig(sequenceId, location, data.block.stateId, 0, false);
+++        });
++     }
++ };
++ exports.player = player;
+ diff --git a/dist/lib/modules/effects.js b/dist/lib/modules/effects.js
+ index 390a6157f69b160ab42553993a0f46bfbcbf5ad4..4b6f9acf7e1e8152bdb96db1775b98d938d37d58 100644
+ --- a/dist/lib/modules/effects.js
+@@ -3686,10 +3799,57 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+          if (tickN % 100 === 0) {
+              for (const mob of Object.values(serv.entities)) {
+ diff --git a/dist/lib/modules/placeBlock.js b/dist/lib/modules/placeBlock.js
+-index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c1ec9698e9339fbb0103b3a962f5c876f0f890a5 100644
++index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9c60869ef 100644
+ --- a/dist/lib/modules/placeBlock.js
+ +++ b/dist/lib/modules/placeBlock.js
+-@@ -239,8 +239,10 @@ const player = function (player, serv, { version }) {
++@@ -145,11 +145,12 @@ const server = (serv, { version }) => {
++                 const newBlock = serv.PrismarineBlock.fromProperties(block.type, props, block.biome.id);
++                 player.setBlock(block.position, newBlock.stateId);
++             };
++-            toggleDoorState(block.position);
+++            const toggled = [toggleDoorState(block.position)];
++             if (block.getProperties().half) {
++-                toggleDoorState(block.position.offset(0, block.getProperties().half === 'upper' ? -1 : 1, 0));
+++                toggled.push(toggleDoorState(block.position.offset(0, block.getProperties().half === 'upper' ? -1 : 1, 0)));
++             }
++-            return true;
+++            // (Orthros: the use is acknowledged once its blocks are sent)
+++            return Promise.all(toggled).then(() => true);
++         });
++     }
++     const commandBlocks = blocks.filter(b => b.name.endsWith('command_block')).map((b) => b.name);
++@@ -171,7 +172,29 @@ const player = function (player, serv, { version }) {
++     const mcData = serv.mcData;
++     const blocks = mcData.blocks;
++     let lastPlace = 0;
++-    player._client.on('block_place', async ({ direction, location, cursorY, hand = 0 }) => {
+++    // (Orthros) each use acknowledged as the game's server does (1.19+: ServerGamePacketListenerImpl.ackBlockChangesUpTo,
+++    // its sequence once its block changes are sent): the client keeps the blocks it predicted for it until then
+++    const acknowledge = (sequence) => {
+++        if (typeof sequence === 'number' && sequence > 0 && serv.supportFeature('acknowledgePlayerDigging'))
+++            player._client.write('acknowledge_player_digging', { sequenceId: sequence });
+++    };
+++    player._client.on('block_place', async (packet) => {
+++        try {
+++            await placeBlock(packet);
+++        }
+++        finally {
+++            acknowledge(packet.sequence);
+++        }
+++    });
+++    player._client.on('use_item', async (packet) => {
+++        try {
+++            await useItem(packet);
+++        }
+++        finally {
+++            acknowledge(packet.sequence);
+++        }
+++    });
+++    const placeBlock = async ({ direction, location, cursorY, hand = 0 }) => {
++         if (hand !== 0)
++             return; // todo-low implement offhand
++         if (Date.now() - lastPlace < 15)
++@@ -239,8 +262,10 @@ const player = function (player, serv, { version }) {
+          }
+          player.emit('blockPlaced', blocks[id]);
+          const sound = 'dig.' + soundGroupOf(blocks[id]);
+@@ -3701,15 +3861,18 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c1ec9698e9339fbb0103b3a962f5c876
+          });
+          if (player.gameMode === 0) {
+              heldItem.count--;
+-@@ -254,11 +256,12 @@ const player = function (player, serv, { version }) {
++@@ -253,12 +278,13 @@ const player = function (player, serv, { version }) {
++         }
+          const stateId = serv.supportFeature('theFlattening') ? (blocks[id].minStateId + data) : (id << 4 | data);
+          player.setBlock(placedPosition, stateId);
+-     });
++-    });
+ -    let lastItemUse = 0;
++-    player._client.on('use_item', async ({ hand = 0, rotation }) => {
++-        if (Date.now() - lastItemUse < 15)
+++    };
+ +    // (a repeat dropped by hand: the client sends use_item for the main hand, then the off hand, in the same tick)
+ +    const lastItemUse = [0, 0];
+-     player._client.on('use_item', async ({ hand = 0, rotation }) => {
+--        if (Date.now() - lastItemUse < 15)
+++    const useItem = async ({ hand = 0, rotation }) => {
+ +        if (Date.now() - lastItemUse[hand === 1 ? 1 : 0] < 15)
+              return;
+ -        lastItemUse = Date.now();
+@@ -3717,6 +3880,19 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c1ec9698e9339fbb0103b3a962f5c876
+          // the click carries the look direction (1.21.2+): it can arrive before the look packet of the same tick, buckets / pearls aim with it
+          if (typeof rotation?.x === 'number' && typeof rotation?.y === 'number') {
+              const toByte = (f) => { let b = Math.floor((f % 360) * 256 / 360); if (b < -128)
++@@ -273,9 +299,10 @@ const player = function (player, serv, { version }) {
++             return;
++         const handler = serv.itemUseHandlers.get(heldItem.type);
++         if (handler) {
++-            handler({ item: heldItem, slot: hand === 0 ? player.heldItemSlot : 45, player });
+++            // (Orthros: awaited, so that the use's acknowledgement follows its block changes — a bucket's)
+++            await handler({ item: heldItem, slot: hand === 0 ? player.heldItemSlot : 45, player });
++         }
++-    });
+++    };
++ };
++ exports.player = player;
++ const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+ index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1cea15cd87 100644
+ --- a/dist/lib/modules/playerLogin.js
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 8a9c14e..72b991f 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -96,6 +96,45 @@ index 0000000000000000000000000000000000000000..a0e3b3d0d4e53763b39225d5b84e6d72
+ +    stab: 7 + shift
+ +  }
+ +}
++diff --git a/lib/plugins/blocks.js b/lib/plugins/blocks.js
++index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0ef06a6125 100644
++--- a/lib/plugins/blocks.js
+++++ b/lib/plugins/blocks.js
++@@ -258,6 +258,14 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
++     if (painting) deletePainting(painting)
++   }
++ 
+++  // (Orthros) the server's state of a block: a block the client predicted for an action not yet acknowledged keeps its
+++  // prediction, the server's state kept aside until the acknowledgement (ClientLevel.setServerVerifiedBlockState; the
+++  // client's store: bot._blockStatePredictions, src/mineflayer/blockStatePrediction.ts)
+++  function serverBlockState (point, stateId) {
+++    if (bot._blockStatePredictions?.serverUpdate(point, stateId)) return
+++    updateBlockState(point, stateId)
+++  }
+++
++   bot._client.on('update_light', (packet) => {
++     let column = bot.world.getColumn(packet.chunkX, packet.chunkZ)
++     if (!column) {
++@@ -392,16 +400,16 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
++       pt = pt.scale(16).offset(blockX, blockY, blockZ)
++ 
++       if (bot.supportFeature('usesMultiblockSingleLong')) {
++-        updateBlockState(pt, record >> 12)
+++        serverBlockState(pt, record >> 12)
++       } else {
++-        updateBlockState(pt, record.blockId)
+++        serverBlockState(pt, record.blockId)
++       }
++     }
++   })
++ 
++   bot._client.on('block_change', (packet) => {
++     const pt = new Vec3(packet.location.x, packet.location.y, packet.location.z)
++-    updateBlockState(pt, packet.type)
+++    serverBlockState(pt, packet.type)
++   })
++ 
++   bot._client.on('explosion', (packet) => {
+ diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
+ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2bfff419d 100644
+ --- a/lib/plugins/digging.js
+diff --git a/src/mineflayer/blockStatePrediction.test.ts b/src/mineflayer/blockStatePrediction.test.ts
+new file mode 100644
+index 0000000..7af5363
+--- /dev/null
++++ b/src/mineflayer/blockStatePrediction.test.ts
+@@ -0,0 +1,30 @@
++import { describe, expect, test } from 'vitest'
++import { BlockStatePredictions } from './blockStatePrediction'
++
++// The predicted blocks' store (BlockStatePredictionHandler): an acknowledgement ends only the actions up to its sequence,
++// each with the server's last state of its block; a block predicted again keeps its first server state.
++describe('BlockStatePredictions', () => {
++  test('an acknowledgement rolls back only its own actions, to the server state', () => {
++    const store = new BlockStatePredictions()
++    const door = { x: 1, y: 64, z: 0 }
++    const log = { x: 5, y: 64, z: 0 }
++    store.currentSequence = 1
++    store.retain(door, 100, { x: 0, y: 64, z: 0 })
++    store.currentSequence = 2
++    store.retain(log, 200, { x: 0, y: 64, z: 0 })
++    // (the door predicted again by action 3: its server state is still the first one)
++    store.currentSequence = 3
++    store.retain(door, 101, null)
++    // the server's update of the log is kept aside; an unpredicted block goes to the world
++    expect(store.serverUpdate(log, 201)).toBe(true)
++    expect(store.serverUpdate({ x: 9, y: 9, z: 9 }, 7)).toBe(false)
++
++    expect(store.endUpTo(2)).toEqual([{ pos: expect.objectContaining(log), stateId: 201, playerPos: expect.objectContaining({ x: 0, y: 64, z: 0 }) }])
++    expect(store.size).toBe(1)
++    // (a teleport since: the player is not moved back)
++    store.onTeleport()
++    expect(store.endUpTo(3)).toEqual([{ pos: expect.objectContaining(door), stateId: 100, playerPos: null }])
++    expect(store.size).toBe(0)
++    expect(store.serverUpdate(door, 102)).toBe(false)
++  })
++})
+diff --git a/src/mineflayer/blockStatePrediction.ts b/src/mineflayer/blockStatePrediction.ts
+new file mode 100644
+index 0000000..4cbad6c
+--- /dev/null
++++ b/src/mineflayer/blockStatePrediction.ts
+@@ -0,0 +1,165 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++
++/**
++ * (Orthros) The blocks the client predicts, as the game's client keeps them (BlockStatePredictionHandler, 26.3; 1.19+):
++ * each action that may change blocks — a use on a block (use_item_on), an item's use (use_item), a dig's start or finish
++ * (block_dig) — carries a sequence number; a block the client changes for it is shown at once and its server state kept
++ * aside with that number (ClientLevel.setBlock while predicting: retainKnownServerState). Until the server acknowledges
++ * the action (block_changed_ack — acknowledge_player_digging's sequenceId), the server's updates of that block only
++ * replace the state kept aside (setServerVerifiedBlockState); at the acknowledgement the block takes the server's state
++ * if it differs — a refused or different action rolls back — and the player, if that block now holds it, goes back where
++ * it was when it predicted (syncBlockState; not after a teleport). Before 1.19 there is no acknowledgement: a prediction
++ * is set and the server's next update replaces it, as those versions' clients did.
++ *
++ * mineflayer's side (patches/mineflayer@8.0.0.patch, lib/plugins/blocks.js): block_change and multi_block_change go
++ * through bot._blockStatePredictions.serverUpdate first. Its own prediction, the block a dig breaks (digging.js:
++ * bot._updateBlockState), and this client's (predictBlockState: a use, a placement) are recorded here.
++ */
++
++type Point = { x: number, y: number, z: number }
++type Kept = { pos: Vec3, sequence: number, stateId: number, playerPos: Vec3 | null }
++export type Rollback = { pos: Vec3, stateId: number, playerPos: Vec3 | null }
++
++const key = (pos: Point) => `${pos.x},${pos.y},${pos.z}`
++
++/** The store of predicted blocks (BlockStatePredictionHandler): their server states, by position */
++export class BlockStatePredictions {
++  /** the sequence of the last action sent (startPredicting's currentSequenceNr) */
++  currentSequence = 0
++  private readonly kept = new Map<string, Kept>()
++  private lastTeleportSequence = -1
++
++  get size () {
++    return this.kept.size
++  }
++
++  /** retainKnownServerState: a block set by the current action, its state before (the server's) kept unless already kept */
++  retain (pos: Point, serverStateId: number, playerPos: Point | null | undefined) {
++    const known = this.kept.get(key(pos))
++    if (known) {
++      known.sequence = this.currentSequence
++      return
++    }
++    this.kept.set(key(pos), {
++      pos: new Vec3(pos.x, pos.y, pos.z),
++      sequence: this.currentSequence,
++      stateId: serverStateId,
++      playerPos: playerPos ? new Vec3(playerPos.x, playerPos.y, playerPos.z) : null,
++    })
++  }
++
++  /** updateKnownServerState: the server's update of a predicted block kept aside (true), else false (the world takes it) */
++  serverUpdate (pos: Point, stateId: number): boolean {
++    const known = this.kept.get(key(pos))
++    if (!known) return false
++    known.stateId = stateId
++    return true
++  }
++
++  /** endPredictionsUpTo: the blocks of the actions acknowledged, with their server state; the player's position at the
++   * prediction, unless a teleport came since (null) */
++  endUpTo (sequence: number): Rollback[] {
++    const ended: Rollback[] = []
++    for (const [k, known] of this.kept) {
++      if (known.sequence > sequence) continue
++      this.kept.delete(k)
++      ended.push({ pos: known.pos, stateId: known.stateId, playerPos: this.lastTeleportSequence < sequence ? known.playerPos : null })
++    }
++    return ended
++  }
++
++  /** onTeleport: the server moved the player — an acknowledgement of an earlier action no longer moves it back */
++  onTeleport () {
++    this.lastTeleportSequence = this.currentSequence
++  }
++
++  /** a new level (another dimension): nothing of the old one */
++  clear () {
++    this.kept.clear()
++  }
++}
++
++type PredictionBot = Bot & {
++  _nextSequence?: () => number
++  _updateBlockState?: (point: Vec3, stateId: number) => void
++  _blockStatePredictions?: { serverUpdate: (point: Point, stateId: number) => boolean }
++  _predictBlockState?: (point: Vec3, stateId: number) => void
++}
++
++/** Whether the player's box (its position, width and height) meets a block's collision boxes (Entity.isColliding) */
++const collides = (bot: Bot, pos: Vec3, block: Block | null) => {
++  const entity = bot.entity as (Bot['entity'] & { width?: number, height?: number }) | undefined
++  if (!entity?.position || !block?.shapes?.length) return false
++  const half = (entity.width ?? 0.6) / 2
++  const height = entity.height ?? 1.8
++  const { x, y, z } = entity.position
++  return block.shapes.some(([x1, y1, z1, x2, y2, z2]) => x - half < pos.x + x2 && x + half > pos.x + x1
++    && y < pos.y + y2 && y + height > pos.y + y1 && z - half < pos.z + z2 && z + half > pos.z + z1)
++}
++
++const stores = new WeakMap<Bot, BlockStatePredictions>()
++
++/** The predictions of this bot's world (installed by installBlockStatePredictions) */
++export const blockStatePredictions = (bot: Bot) => stores.get(bot)
++
++/**
++ * A block the client predicts for the action just sent (ClientLevel.setBlock while predicting): shown at once, its server
++ * state kept until that action's acknowledgement. Not installed (a test's bot): the world set, nothing kept.
++ */
++export function predictBlockState (bot: Bot, pos: Vec3, stateId: number) {
++  const b = bot as PredictionBot
++  if (b._predictBlockState) b._predictBlockState(pos, stateId)
++  else if (b._updateBlockState) b._updateBlockState(pos, stateId)
++  else (bot.world as any)?.setBlockStateId?.(pos, stateId)
++}
++
++export function installBlockStatePredictions (bot: Bot) {
++  const b = bot as PredictionBot
++  if (stores.has(bot) || !b._updateBlockState) return
++  const store = new BlockStatePredictions()
++  stores.set(bot, store)
++  // (1.19+: the actions carry their sequence and the server acknowledges them)
++  const acknowledged = versionToNumber(bot.version) >= versionToNumber('1.19')
++  const set = b._updateBlockState.bind(bot)
++
++  const next = b._nextSequence
++  if (next) {
++    b._nextSequence = () => {
++      store.currentSequence = next()
++      return store.currentSequence
++    }
++  }
++
++  const predict = (point: Vec3, stateId: number) => {
++    const pos = point.floored()
++    const before = bot.world.getBlock(pos) as Block | null
++    // (no chunk there, or the same state: Level.setBlock changes nothing, keeps nothing)
++    if (!before || before.stateId === stateId) return
++    set(pos, stateId)
++    if (acknowledged) store.retain(pos, before.stateId, bot.entity?.position)
++  }
++  b._predictBlockState = predict
++  // (mineflayer's own: the block a finished dig breaks)
++  b._updateBlockState = predict
++  b._blockStatePredictions = { serverUpdate: (point, stateId) => acknowledged && store.serverUpdate(point, stateId) }
++
++  const roll = (ended: Rollback[]) => {
++    for (const { pos, stateId, playerPos } of ended) {
++      const shown = bot.world.getBlock(pos) as Block | null
++      if (!shown || shown.stateId === stateId) continue
++      set(pos, stateId)
++      if (playerPos && collides(bot, pos, bot.world.getBlock(pos) as Block | null)) bot.entity.position.set(playerPos.x, playerPos.y, playerPos.z)
++    }
++  }
++  // (no timer: as the game's client, a prediction lasts until its acknowledgement — every server acknowledges each action,
++  // Space Squid too with Orthros' patch — however long chunks or a stalled page delay it)
++  bot._client.on('acknowledge_player_digging', (packet: { sequenceId?: number }) => {
++    if (typeof packet.sequenceId === 'number') roll(store.endUpTo(packet.sequenceId))
++  })
++  // (a teleport: syncBlockState no longer moves the player back; another level: a new store)
++  bot.on('forcedMove', () => store.onTeleport())
++  bot.on('worldSwitch' as any, () => store.clear())
++}
+diff --git a/src/mineflayer/blockUsePrediction.ts b/src/mineflayer/blockUsePrediction.ts
+new file mode 100644
+index 0000000..0286ce1
+--- /dev/null
++++ b/src/mineflayer/blockUsePrediction.ts
+@@ -0,0 +1,682 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import type { Item } from 'prismarine-item'
++import PrismarineBlock from 'prismarine-block'
++import PrismarineItem from 'prismarine-item'
++import nbt from 'prismarine-nbt'
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import type { SoundCategory } from '../sounds/soundMixer'
++import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
++import { predictBlockState } from './blockStatePrediction'
++import { FACES, horizontalDirection, isReplaceable, type Dir } from './placementPrediction'
++import type { UseResult } from './useItemHands'
++
++/**
++ * (Orthros) A use of a block or of an item on a block, as the game's client runs it before its packet goes
++ * (MultiPlayerGameMode.performUseItemOn and useItem, 26.3): the block's new state shown at once (blockStatePrediction.ts
++ * keeps the server's until the action is acknowledged, then rolls back what the server did not do) and the sound the game
++ * plays for its own player — a server sends that sound to everyone else (level.playSound(player, …)), so without this the
++ * player who opens a door hears nothing and sees it open one round trip late:
++ * - the block's own use: doors, trapdoors (when a hand opens them: not iron), fence gates (turned to face the way the
++ *   player looks), buttons (pressed; a pressed one takes the click without a swing), levers (their spark only: the server
++ *   pulls them and sends their click to all), comparators (their mode, with their click), repeaters (their delay), cakes
++ *   (a bite, a candle put on), lit candles put out by an empty hand, campfires doused by a shovel (douses_campfires);
++ * - the item's use on the block: the block transformers (axes strip, scrape and wax off, hoes till, shovels flatten:
++ *   the server's own minecraft:block_transformer registry on 26.3, its registry_data; else the 26.3 tables), honeycomb's
++ *   waxing, flint and steel and fire charges lighting campfires and candles or setting fire where fire stays;
++ * - the item's own use: buckets filling (a source, a waterlogged block, powder snow) and emptying (a source placed,
++ *   a block waterlogged — its state the server's —, water boiling away in the Nether).
++ * The tables (useTables.json: tools/minecraft/use-tables.mjs, from the game's 26.3 server) are a chunk of their own loaded
++ * once a world shows; until then nothing is predicted (useItemHands.ts' own tables decide the click as before).
++ * Space Squid (single player, a LAN world: miscUiState.flyingSquid) does only some of these uses: there only those are
++ * predicted — doors, trapdoors and fence gates opened (a gate not turned), fire set by flint and steel, a water or lava
++ * source taken or poured — and the others left to the click as before (no sound, nothing shown and taken back).
++ * Each predict* returns undefined when it has nothing to say, else the result and the effect to apply once the action's
++ * packet has its sequence (use_item_on is sent first; use_item after the decision).
++ */
++
++type Hand = 0 | 1
++type CursorBlock = Block & { face: number, intersect: Vec3 }
++export type PredictedUse = { result: UseResult, apply?: () => void }
++type Props = Record<string, string>
++type State = { name: string, props: Props }
++
++type Transform = {
++  block_state_provider: unknown
++  sound?: string | { sound_id: string }
++  particle?: string
++  disallowed_faces?: string[]
++  transform_type?: string
++}
++type Tables = {
++  version: string
++  transformers: Record<string, Transform[]>
++  providers: Record<string, unknown>
++  items: Record<string, string>
++  buckets: Record<string, [fluid: string, emptySound: string, mob: boolean]>
++  solidBuckets: Record<string, [block: string, placeSound: string]>
++  waxables: Record<string, string>
++  doors: Record<string, [open: string, close: string, byHand: boolean]>
++  trapdoors: Record<string, [open: string, close: string, byHand: boolean]>
++  buttons: Record<string, [on: string, off: string]>
++  fenceGates: Record<string, [open: string, close: string]>
++  pickups: Record<string, string>
++  flammable: string[]
++  tags: { block: Record<string, string[]>, item: Record<string, string[]> }
++}
++
++let tables: (Tables & { burns: Set<string> }) | undefined
++let loading: Promise<void> | undefined
++/** The tables' chunk, fetched once (a world shown, or the first use) */
++export const loadUseTables = async () => {
++  loading ??= import('./useTables.json').then(module => {
++    const table = ((module).default ?? module) as Tables
++    tables = { ...table, burns: new Set(table.flammable) }
++  }).catch(err => {
++    loading = undefined
++    console.warn('Use tables not loaded', err)
++  })
++  return loading
++}
++
++/** The server's block transformers and block state providers (registry_data, 26.3+), in its order */
++type ServerRegistries = { transformers?: Array<{ key: string, value?: Transform[] }>, providers?: Map<string, unknown> }
++const serverByBot = new WeakMap<Bot, ServerRegistries>()
++
++const strip = (s: unknown) => (typeof s === 'string' ? s.replace(/^(#?)minecraft:/, '$1') : s)
++const stripDeep = (v: unknown): unknown => (Array.isArray(v) ? v.map(stripDeep)
++  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [strip(k) as string, stripDeep(x)])) : strip(v))
++
++export function installBlockUsePrediction (bot: Bot) {
++  if (serverByBot.has(bot)) return
++  const server: ServerRegistries = {}
++  serverByBot.set(bot, server)
++  bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
++    const id = strip(String(packet?.id ?? ''))
++    if ((id !== 'block_transformer' && id !== 'block_state_provider') || !Array.isArray(packet.entries)) return
++    // (an entry's data, unless of a pack the client said it knows: none — the table's then)
++    const entries = packet.entries.map(entry => ({ key: strip(String(entry.key)) as string, value: entry.value ? stripDeep(nbt.simplify(entry.value)) as any : undefined }))
++    if (id === 'block_transformer') server.transformers = entries
++    else server.providers = new Map(entries.map(entry => [entry.key, entry.value]))
++  })
++  // (not on the first join's way: a little after the world shows)
++  bot.once('spawn', () => {
++    setTimeout(async () => loadUseTables(), 3000)
++  })
++}
++
++// ---------- states ----------
++
++const nameOf = (s: unknown) => String(strip(s))
++const propsOf = (block: Block): Props => Object.fromEntries(Object.entries(block.getProperties() as Record<string, unknown>).map(([k, v]) => [k, String(v)]))
++const center = (pos: Vec3) => pos.offset(0.5, 0.5, 0.5)
++
++/** A state's id from its block and properties (the block's defaults for the others); undefined: no such block or value */
++const stateIdOf = (bot: Bot, { name, props }: State): number | undefined => {
++  const data = bot.registry.blocksByName[name] as any
++  if (!data) return undefined
++  const states = data.states as Array<{ name: string, type: string, num_values: number, values?: string[] }> | undefined
++  if (!states?.length) return data.defaultState ?? data.minStateId
++  const defaults = PrismarineBlock(bot.version).fromStateId(data.defaultState, 0).getProperties() as Record<string, unknown>
++  let id = 0
++  let offset = 1
++  for (let i = states.length - 1; i >= 0; i--) {
++    const state = states[i]
++    const value = String(state.name in props ? props[state.name] : defaults[state.name])
++    const index = state.type === 'bool' ? (value === 'true' ? 0 : value === 'false' ? 1 : -1)
++      : state.values ? state.values.indexOf(value) : Number(value)
++    if (!(index >= 0 && index < state.num_values)) return undefined
++    id += offset * index
++    offset *= state.num_values
++  }
++  return data.minStateId + id
++}
++
++const withProps = (block: Block, changes: Props): State => ({ name: block.name, props: { ...propsOf(block), ...changes } })
++
++/** BlockState.withPropertiesOf: `state` with every property of `from` its block also has */
++const withPropertiesOf = (bot: Bot, state: State, from: Block): State => {
++  const own = (bot.registry.blocksByName[state.name] as any)?.states as Array<{ name: string }> | undefined
++  const old = propsOf(from)
++  const props = { ...state.props }
++  for (const { name } of own ?? []) if (name in old) props[name] = old[name]
++  return { name: state.name, props }
++}
++
++/** Sets the predicted state (and keeps the server's: blockStatePrediction.ts) */
++const setState = (bot: Bot, pos: Vec3, state: State) => {
++  const id = stateIdOf(bot, state)
++  if (id !== undefined) predictBlockState(bot, pos, id)
++}
++
++const blockAt = (bot: Bot, pos: Vec3) => bot.world.getBlock(pos) as Block | null
++const isAir = (bot: Bot, block: Block | null) => !block || (blockHasTag(bot, 'air', block) ?? tables?.tags.block.air.includes(block.name) ?? /^(air|cave_air|void_air)$/.test(block.name))
++/** a block tag: the server's, else the table's */
++const inBlockTag = (bot: Bot, tag: string, block: Block | null) => !!block && (blockHasTag(bot, tag, block) ?? !!tables?.tags.block[tag]?.includes(block.name))
++const inItemTag = (bot: Bot, tag: string, item: Item | null) => !!item && (itemHasTag(bot, tag, item) ?? !!tables?.tags.item[tag]?.includes(item.name))
++const mayBuild = (bot: Bot) => bot.game.gameMode !== 'adventure' && bot.game.gameMode !== 'spectator'
++const sneaking = (bot: Bot) => bot.getControlState('sneak')
++const component = (item: Item | null | undefined, name: string) => (item as any)?.componentMap?.get(name)?.data
++/** Space Squid's world (single player, a LAN world), which does only some of the uses: see above (the app's miscUiState,
++ * through window: globalState.ts is the page's, not a test's) */
++const onSquid = () => !!(globalThis as { miscUiState?: { flyingSquid?: boolean } }).miscUiState?.flyingSquid
++const { random } = Math
++/** The tables, else undefined and their chunk asked for (the next use predicts) */
++const loaded = () => {
++  if (!tables) void loadUseTables()
++  return tables
++}
++
++// ---------- what the player hears and sees at once ----------
++
++/** level.playSound(player, …) on the client: heard by this player only (the server sends it to the others) */
++const playSound = (bot: Bot, sound: string, at: Vec3, volume: number, pitch: number, category: SoundCategory = 'block') => {
++  bot.emit('soundEffectHeard' as any, sound, at, volume, pitch, category)
++}
++
++/** level.levelEvent(player, …) on the client: the client's own level event (its sound and particles) */
++const levelEvent = (bot: Bot, event: number, pos: Vec3, data = 0) => {
++  bot._client.emit('world_event', { effectId: event, location: { x: pos.x, y: pos.y, z: pos.z }, data, global: false })
++}
++
++const particle = (type: string, x: number, y: number, z: number, xd: number, yd: number, zd: number, data?: Record<string, unknown>, always = false) => {
++  void import('../particles').then(({ addParticle }) => addParticle(type, x, y, z, xd, yd, zd, data as any, always, always))
++}
++
++const DIRECTIONS: Record<Dir, [number, number, number]> = {
++  down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0],
++}
++const OPPOSITE: Record<Dir, Dir> = { down: 'up', up: 'down', north: 'south', south: 'north', west: 'east', east: 'west' }
++const relative = (pos: Vec3, dir: Dir) => pos.offset(...DIRECTIONS[dir])
++
++// ---------- the block transformers (BlockTransformer.transformBlock) ----------
++
++/** BlockPredicate.test: true / false, undefined for a kind this client does not know (no prediction then) */
++const testPredicate = (bot: Bot, predicate: any, pos: Vec3): boolean | undefined => {
++  const type = nameOf(predicate?.type)
++  const at = () => {
++    const [x, y, z] = (predicate.offset ?? [0, 0, 0]) as number[]
++    return blockAt(bot, pos.offset(x, y, z))
++  }
++  switch (type) {
++    case 'true': return true
++    case 'all_of': {
++      let unknown = false
++      for (const p of predicate.predicates as any[]) {
++        const r = testPredicate(bot, p, pos)
++        if (r === false) return false
++        if (r === undefined) unknown = true
++      }
++      return unknown ? undefined : true
++    }
++    case 'any_of': {
++      let unknown = false
++      for (const p of predicate.predicates as any[]) {
++        const r = testPredicate(bot, p, pos)
++        if (r) return true
++        if (r === undefined) unknown = true
++      }
++      return unknown ? undefined : false
++    }
++    case 'not': {
++      const r = testPredicate(bot, predicate.predicate, pos)
++      return r === undefined ? undefined : !r
++    }
++    case 'matching_blocks': {
++      const block = at()
++      if (!block) return false
++      const blocks = (Array.isArray(predicate.blocks) ? predicate.blocks : [predicate.blocks]).map(nameOf)
++      return blocks.some((b: string) => (b.startsWith('#') ? inBlockTag(bot, b.slice(1), block) : b === block.name))
++    }
++    case 'matching_block_tag': {
++      const block = at()
++      const tag = nameOf(predicate.tag).replace(/^#/, '')
++      return tag === 'air' ? isAir(bot, block) : inBlockTag(bot, tag, block)
++    }
++    case 'replaceable': return isReplaceable(bot, at())
++    default: return undefined
++  }
++}
++
++/** BlockStateProvider.getOptionalState: a state, null (none), undefined (a kind this client does not know) */
++const provideState = (bot: Bot, provider: any, pos: Vec3, depth = 0): State | null | undefined => {
++  if (depth > 8 || provider === undefined || provider === null) return undefined
++  if (typeof provider === 'string') {
++    const key = nameOf(provider)
++    return provideState(bot, serverByBot.get(bot)?.providers?.get(key) ?? tables?.providers[key], pos, depth + 1)
++  }
++  // (a plain block state: BlockState.FULL_CODEC)
++  if (!provider.type && (provider.id || provider.Name)) {
++    const props = (provider.properties ?? provider.Properties ?? {}) as Record<string, unknown>
++    return { name: nameOf(provider.id ?? provider.Name), props: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, String(v)])) }
++  }
++  switch (nameOf(provider.type)) {
++    case 'simple_state_provider': return provideState(bot, provider.state, pos, depth + 1)
++    case 'rule_based': {
++      for (const rule of provider.rules ?? []) {
++        const matches = testPredicate(bot, rule.if_true, pos)
++        if (matches === undefined) return undefined
++        if (!matches) continue
++        const state = provideState(bot, rule.then, pos, depth + 1)
++        if (state !== null) return state
++      }
++      return provider.fallback === undefined ? null : provideState(bot, provider.fallback, pos, depth + 1)
++    }
++    case 'copy_properties': {
++      const source = provideState(bot, provider.source, pos, depth + 1)
++      const old = blockAt(bot, pos)
++      return source && old ? withPropertiesOf(bot, source, old) : source
++    }
++    default: return undefined
++  }
++}
++
++const TRANSFORM_PARTICLES: Record<string, number> = { scrape: 3005, wax_on: 3003, wax_off: 3004 }
++const soundName = (sound: Transform['sound']) => (typeof sound === 'string' ? nameOf(sound) : sound?.sound_id ? nameOf(sound.sound_id) : undefined)
++
++/** The other half of a double chest (ChestBlock.getConnectedBlockPos) */
++const connectedChest = (pos: Vec3, props: Props) => {
++  const facing = props.facing as Dir
++  if (!facing || !props.type || props.type === 'single') return undefined
++  // (left: the half whose neighbour is clockwise of its facing)
++  const clockwise: Partial<Record<Dir, Dir>> = { north: 'east', east: 'south', south: 'west', west: 'north' }
++  const counter: Partial<Record<Dir, Dir>> = { north: 'west', west: 'south', south: 'east', east: 'north' }
++  const side = props.type === 'left' ? clockwise[facing] : counter[facing]
++  return side ? relative(pos, side) : undefined
++}
++
++/** The item's block transformer: its stack's block_transformer component (26.3: the server's registry id), else its
++ * default (the table's items), the server's entry of that name first */
++const transformerOf = (bot: Bot, item: Item): Transform[] | undefined => {
++  const server = serverByBot.get(bot)
++  const id = component(item, 'block_transformer')
++  if (typeof id === 'number') return server?.transformers?.[id]?.value
++  const key = tables?.items[item.name]
++  if (!key) return undefined
++  return server?.transformers?.find(entry => entry.key === key)?.value ?? tables?.transformers[key]
++}
++
++const transform = (bot: Bot, transformer: Transform[], hand: Hand, block: CursorBlock): PredictedUse | undefined => {
++  // (BlockTransformer.playerHasBlockingItemUseIntent: a shield in the off hand goes up instead)
++  const off = bot.inventory.slots[45]
++  if (hand === 0 && (off?.name === 'shield' || component(off, 'blocks_attacks') !== undefined) && !sneaking(bot)) return { result: 'pass' }
++  const pos = block.position
++  const face = FACES[block.face]
++  for (const data of transformer) {
++    if ((data.disallowed_faces ?? []).map(nameOf).includes(face)) continue
++    const state = provideState(bot, data.block_state_provider, pos)
++    if (state === undefined) return undefined
++    if (!state) continue
++    return {
++      result: 'success',
++      apply () {
++        const old = blockAt(bot, pos)
++        setState(bot, pos, state)
++        const sound = soundName(data.sound)
++        if (sound && sound !== 'intentionally_empty') playSound(bot, sound, center(pos), 1, 1)
++        const event = TRANSFORM_PARTICLES[nameOf(data.particle ?? 'none')]
++        if (!event) return
++        levelEvent(bot, event, pos)
++        const other = nameOf(data.transform_type ?? '') === 'copper_chest' && old ? connectedChest(pos, propsOf(old)) : undefined
++        if (other) levelEvent(bot, event, other)
++      },
++    }
++  }
++  return { result: 'pass' }
++}
++
++// ---------- fire (BaseFireBlock) ----------
++
++const canBurn = (block: Block | null) => !!block && block.getProperties().waterlogged !== true && !!tables?.burns.has(block.name)
++
++/** isFaceSturdy(UP), roughly: a collision box covering the whole top face */
++const sturdyTop = (block: Block | null) => !!block?.shapes?.some(([x1, , z1, x2, y2, z2]) => x1 <= 0 && z1 <= 0 && x2 >= 1 && z2 >= 1 && y2 >= 1)
++
++/** Where flint and steel or a fire charge sets fire: the fire's state, 'fail' (none), undefined (unsure: a portal frame) */
++const fireAt = (bot: Bot, pos: Vec3): State | 'fail' | undefined => {
++  const at = blockAt(bot, pos)
++  if (!at || !isAir(bot, at)) return 'fail'
++  const below = blockAt(bot, relative(pos, 'down'))
++  // (SoulFireBlock on its base blocks; else FireBlock.getStateForPlacement)
++  if (inBlockTag(bot, 'soul_fire_base_blocks', below)) return { name: 'soul_fire', props: {} }
++  const sides = (['north', 'east', 'south', 'west', 'up'] as Dir[])
++  const props: Props = {}
++  if (!canBurn(below) && !sturdyTop(below)) for (const side of sides) props[side] = String(canBurn(blockAt(bot, relative(pos, side))))
++  const survives = sturdyTop(below) || (Object.keys(DIRECTIONS)).some(d => canBurn(blockAt(bot, relative(pos, d))))
++  if (survives) return { name: 'fire', props }
++  // (BaseFireBlock.isPortal: next to a frame, a portal may light — the server's)
++  const nearFrame = (Object.keys(DIRECTIONS)).some(d => blockAt(bot, relative(pos, d))?.name === 'obsidian')
++  return nearFrame ? undefined : 'fail'
++}
++
++const lightable = (bot: Bot, block: Block) => {
++  const props = block.getProperties() as Record<string, unknown>
++  if (props.lit !== false) return false
++  if (inBlockTag(bot, 'campfires', block) || inBlockTag(bot, 'candles', block)) return props.waterlogged === false
++  return inBlockTag(bot, 'candle_cakes', block)
++}
++
++const lightOrSetFire = (bot: Bot, item: Item, block: CursorBlock): PredictedUse | undefined => {
++  const flint = item.name === 'flint_and_steel'
++  // (flint and steel: its sound for its user; a fire charge's: the server's, to all)
++  const flintSound = (at: Vec3) => flint && playSound(bot, 'item.flintandsteel.use', center(at), 1, random() * 0.4 + 0.8)
++  if (lightable(bot, block)) {
++    // (Space Squid lights nothing)
++    if (onSquid()) return undefined
++    return { result: 'success', apply () { flintSound(block.position); setState(bot, block.position, withProps(block, { lit: 'true' })) } }
++  }
++  const pos = relative(block.position, FACES[block.face])
++  const fire = fireAt(bot, pos)
++  if (fire === 'fail') return { result: 'fail' }
++  if (!fire) return { result: 'success' }
++  return { result: 'success', apply () { flintSound(pos); setState(bot, pos, fire) } }
++}
++
++// ---------- the block's use with the hand's item (BlockBehaviour.useItemOn) ----------
++
++/** CampfireBlock.useItemOn's douse, CandleBlock's and CandleCakeBlock's putting out, CakeBlock's candle; 'empty-hand' and
++ * the rest: useItemHands.ts' table */
++export function predictedBlockUseItemOn (bot: Bot, block: CursorBlock, item: Item | null): PredictedUse | undefined {
++  // (Space Squid: none of these)
++  if (!loaded() || onSquid()) return undefined
++  const props = block.getProperties() as Record<string, unknown>
++  const pos = block.position
++  if (inBlockTag(bot, 'campfires', block) && props.lit === true && inItemTag(bot, 'douses_campfires', item)) {
++    return {
++      result: 'success',
++      apply () {
++        setState(bot, pos, withProps(block, { lit: 'false' }))
++        // (CampfireBlock.douse on the client: its smoke; the extinguish sound is the server's level event 1009, to all)
++        for (let i = 0; i < 20; i++) {
++          const side = () => (random() < 0.5 ? 1 : -1)
++          particle(props.signal_fire ? 'campfire_signal_smoke' : 'campfire_cosy_smoke', pos.x + 0.5 + random() / 3 * side(), pos.y + random() + random(), pos.z + 0.5 + random() / 3 * side(), 0, 0.07, 0, undefined, true)
++          particle('smoke', pos.x + 0.5 + random() / 4 * side(), pos.y + 0.4, pos.z + 0.5 + random() / 4 * side(), 0, 0.005, 0)
++        }
++      },
++    }
++  }
++  if (!item && props.lit === true && ((inBlockTag(bot, 'candles', block) && mayBuild(bot)) || (inBlockTag(bot, 'candle_cakes', block) && block.intersect.y - pos.y > 0.5))) {
++    return { result: 'success', apply: () => setState(bot, pos, withProps(block, { lit: 'false' })) }
++  }
++  if (block.name === 'cake' && Number(props.bites) === 0 && item && (itemHasTag(bot, 'candles', item) ?? /(^|_)candle$/.test(item.name))) {
++    const cake = `${item.name}_cake`
++    if (bot.registry.blocksByName[cake]) return { result: 'success', apply: () => setState(bot, pos, { name: cake, props: {} }) }
++  }
++  return undefined
++}
++
++// ---------- the block's own use (BlockBehaviour.useWithoutItem, the main hand) ----------
++
++export function predictedBlockUse (bot: Bot, block: CursorBlock, canEat: () => boolean): PredictedUse | undefined {
++  const table = loaded()
++  if (!table) return undefined
++  const { name } = block
++  const pos = block.position
++  const props = propsOf(block)
++  const openSound = (sounds: [string, string, ...unknown[]], open: boolean) => playSound(bot, open ? sounds[0] : sounds[1], center(pos), 1, random() * 0.1 + 0.9)
++  const door = table.doors[name]
++  if (door) {
++    if (!door[2]) return { result: 'pass' }
++    return {
++      result: 'success',
++      apply () {
++        const open = props.open !== 'true'
++        setState(bot, pos, withProps(block, { open: String(open) }))
++        // (the other half follows, DoorBlock.updateShape)
++        const otherPos = relative(pos, props.half === 'lower' ? 'up' : 'down')
++        const other = blockAt(bot, otherPos)
++        if (other?.name === name && other.getProperties().half !== props.half) setState(bot, otherPos, withProps(other, { open: String(open) }))
++        openSound(door, open)
++      },
++    }
++  }
++  const trapdoor = table.trapdoors[name]
++  if (trapdoor) {
++    if (!trapdoor[2]) return { result: 'pass' }
++    return {
++      result: 'success',
++      apply () {
++        const open = props.open !== 'true'
++        setState(bot, pos, withProps(block, { open: String(open) }))
++        openSound(trapdoor, open)
++      },
++    }
++  }
++  const gate = table.fenceGates[name]
++  if (gate) {
++    return {
++      result: 'success',
++      apply () {
++        const open = props.open !== 'true'
++        const changes: Props = { open: String(open) }
++        // (opened: towards where the player looks, FenceGateBlock.useWithoutItem; Space Squid only opens it)
++        const facing = horizontalDirection(bot)
++        if (open && props.facing === OPPOSITE[facing] && !onSquid()) changes.facing = facing
++        setState(bot, pos, withProps(block, changes))
++        openSound(gate, open)
++      },
++    }
++  }
++  // (Space Squid: none of the others)
++  if (onSquid()) return undefined
++  const button = table.buttons[name]
++  if (button) {
++    if (props.powered === 'true') return { result: 'consume' }
++    return {
++      result: 'success',
++      apply () {
++        setState(bot, pos, withProps(block, { powered: 'true' }))
++        playSound(bot, button[0], center(pos), 1, 1)
++      },
++    }
++  }
++  if (name === 'lever') {
++    return {
++      result: 'success',
++      apply () {
++        // (LeverBlock on the client: the spark of a lever turned on; its state and click are the server's)
++        if (props.powered === 'true') return
++        const facing = props.facing as Dir
++        const connected: Dir = props.face === 'ceiling' ? 'down' : props.face === 'floor' ? 'up' : facing
++        const [ax, ay, az] = DIRECTIONS[OPPOSITE[facing]]
++        const [cx, cy, cz] = DIRECTIONS[OPPOSITE[connected]]
++        particle('dust', pos.x + 0.5 + 0.1 * ax + 0.2 * cx, pos.y + 0.5 + 0.1 * ay + 0.2 * cy, pos.z + 0.5 + 0.1 * az + 0.2 * cz, 0, 0, 0, { color: 0xff_00_00, scale: 1 })
++      },
++    }
++  }
++  if (name === 'comparator') {
++    if (!mayBuild(bot)) return { result: 'pass' }
++    return {
++      result: 'success',
++      apply () {
++        const mode = props.mode === 'compare' ? 'subtract' : 'compare'
++        playSound(bot, 'block.comparator.click', center(pos), 0.3, mode === 'subtract' ? 0.55 : 0.5)
++        setState(bot, pos, withProps(block, { mode }))
++      },
++    }
++  }
++  if (name === 'repeater') {
++    if (!mayBuild(bot)) return { result: 'pass' }
++    return { result: 'success', apply: () => setState(bot, pos, withProps(block, { delay: String(Number(props.delay) % 4 + 1) })) }
++  }
++  if (name === 'cake') {
++    // (CakeBlock.eat on the client: a bite, the last one leaves air)
++    if (!canEat()) return undefined
++    const bites = Number(props.bites)
++    return { result: 'success', apply: () => setState(bot, pos, bites < 6 ? withProps(block, { bites: String(bites + 1) }) : { name: 'air', props: {} }) }
++  }
++  return undefined
++}
++
++// ---------- the item's use on the block (Item.useOn) ----------
++
++export function predictedItemUseOn (bot: Bot, item: Item, hand: Hand, block: CursorBlock): PredictedUse | undefined {
++  const table = loaded()
++  if (!table) return undefined
++  // (ItemStack.useOn in adventure: only where the item's can_place_on allows — useItemHands.ts' predictUseOn passes)
++  if (bot.game.gameMode === 'adventure' && !itemAllowsBlock(bot, item, 'can_place_on', block)) return undefined
++  // (Space Squid: only flint and steel's fire, below)
++  if (onSquid() && item.name !== 'flint_and_steel') return undefined
++  const transformer = transformerOf(bot, item)
++  if (transformer) return transform(bot, transformer, hand, block)
++  if (item.name === 'honeycomb') {
++    const waxed = table.waxables[block.name]
++    if (!waxed) return { result: 'pass' }
++    const pos = block.position
++    return {
++      result: 'success',
++      apply () {
++        setState(bot, pos, withPropertiesOf(bot, { name: waxed, props: {} }, block))
++        // (HoneycombItem.useOn: level event 3003 — before 26.3 it also plays the sound —, from 26.3 the sound played apart)
++        const ownSound = versionToNumber(bot.version) >= versionToNumber('26.3')
++        levelEvent(bot, 3003, pos)
++        if (ownSound) playSound(bot, 'item.honeycomb.wax_on', center(pos), 1, 1)
++        const other = /(^|_)chest$/.test(block.name) ? connectedChest(pos, propsOf(block)) : undefined
++        if (other) {
++          levelEvent(bot, 3003, other)
++          if (ownSound) playSound(bot, 'item.honeycomb.wax_on', center(pos), 1, 1)
++        }
++      },
++    }
++  }
++  if (item.name === 'flint_and_steel' || item.name === 'fire_charge') return lightOrSetFire(bot, item, block)
++  return undefined
++}
++
++// ---------- the item's own use (Item.use): buckets ----------
++
++/** The LiquidBlockContainers without a waterlogged property (SeagrassBlock, TallSeagrassBlock, KelpBlock, KelpPlantBlock) */
++const UNDERWATER_PLANTS = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant'])
++
++/** canBeReplaced(Fluid): a replaceable block, or one that is not solid (BlockBehaviour.isSolid, roughly: its collision
++ * box's mean size under 0.73 and lower than a block) */
++const fluidMayReplace = (bot: Bot, block: Block) => {
++  if (isReplaceable(bot, block)) return true
++  const shapes = block.shapes ?? []
++  if (!shapes.length) return true
++  const min = [0, 1, 2].map(i => Math.min(...shapes.map(s => s[i])))
++  const max = [3, 4, 5].map(i => Math.max(...shapes.map(s => s[i])))
++  const size = [0, 1, 2].map(i => max[i] - min[i])
++  return (size[0] + size[1] + size[2]) / 3 < 0.729_166_666_666_666_6 && size[1] < 1
++}
++
++/** Whether water boils away here (the dimension's water_evaporates attribute; ultrawarm before) */
++const waterEvaporates = (bot: Bot) => {
++  const game = bot.game as any
++  const type = game.dimensionTypes?.get?.(game.dimension)
++  const attributes = type?.attributes ?? {}
++  const flag = attributes['minecraft:gameplay/water_evaporates'] ?? attributes['gameplay/water_evaporates'] ?? type?.ultrawarm
++  if (flag !== undefined) return !!flag
++  return String(game.dimension ?? '').endsWith('the_nether')
++}
++
++/** ItemUtils.createFilledResult and BucketItem.getEmptySuccessItem on the client: the hand's bucket becomes `to` at once
++ * (one of a stack: the stack less one, the filled bucket the server's to put in the inventory); in creative it stays */
++const transformHand = (bot: Bot, hand: Hand, to: string) => {
++  if (bot.game.gameMode === 'creative') return
++  const slot = hand === 0 ? bot.inventory.hotbarStart + bot.quickBarSlot : 45
++  const held = bot.inventory.slots[slot]
++  const id = bot.registry.itemsByName[to]?.id
++  if (!held || id === undefined) return
++  if (held.count > 1) {
++    held.count -= 1
++    bot.inventory.updateSlot(slot, held)
++    return
++  }
++  const Item = PrismarineItem(bot.version)
++  bot.inventory.updateSlot(slot, new Item(id, 1))
++}
++
++/** BucketItem.use for this hand's bucket: the block its ray meets (a source fluid on the way for an empty bucket —
++ * `fluid` —, else the block aimed at), the hand's bucket filled or emptied */
++export function predictedBucketUse (bot: Bot, item: Item, hand: Hand, cursorBlock: CursorBlock | null, fluid: () => Block | null): PredictedUse | undefined {
++  const table = loaded()
++  if (!table) return undefined
++  const filled = table.buckets[item.name]
++  if (item.name !== 'bucket' && !filled) return undefined
++  // (Space Squid: a water or lava source taken or poured, nothing else)
++  const squid = onSquid()
++  if (squid && item.name !== 'bucket' && item.name !== 'water_bucket' && item.name !== 'lava_bucket') return undefined
++  if (item.name === 'bucket') {
++    const target = fluid() ?? cursorBlock
++    if (!target) return squid ? undefined : { result: 'pass' }
++    if (!mayBuild(bot) && !itemAllowsBlock(bot, item, 'can_place_on', target)) return { result: 'fail' }
++    const props = target.getProperties() as Record<string, unknown>
++    const pos = target.position
++    let after: State | undefined
++    let sound = table.pickups[target.name]
++    if ((target.name === 'water' || target.name === 'lava') && Number(props.level) !== 0) return { result: 'fail' }
++    if (squid && target.name !== 'water' && target.name !== 'lava') return undefined
++    if (sound) { after = { name: 'air', props: {} } } else if (props.waterlogged === true) {
++      sound = table.pickups.waterlogged
++      after = withProps(target, { waterlogged: 'false' })
++    } else { return { result: 'fail' } }
++    // (the bucket it fills: the solid one of that block, else its fluid's — water for a waterlogged block)
++    const fluidName = target.name === 'lava' ? 'lava' : 'water'
++    const taken = Object.entries(table.solidBuckets).find(([, [block]]) => block === target.name)?.[0]
++      ?? Object.entries(table.buckets).find(([, [content, , mob]]) => content === fluidName && !mob)?.[0]
++    return {
++      result: 'success',
++      apply () {
++        setState(bot, pos, after)
++        // (Player.playSound: at the player, its own source)
++        if (sound) playSound(bot, sound, bot.entity.position.clone(), 1, 1, 'player')
++        if (taken) transformHand(bot, hand, taken)
++      },
++    }
++  }
++  const [content, emptySound, mob] = filled
++  if (!cursorBlock) return squid ? undefined : { result: 'pass' }
++  const face = FACES[cursorBlock.face]
++  const next = relative(cursorBlock.position, face)
++  if (!mayBuild(bot) && !itemAllowsBlock(bot, item, 'can_place_on', cursorBlock)) return { result: 'fail' }
++  const water = content === 'water'
++  /** a LiquidBlockContainer: a waterloggable block (SimpleWaterloggedBlock), seagrass, kelp */
++  const container = (block: Block | null) => !!block && ('waterlogged' in (block.getProperties() as object) || UNDERWATER_PLANTS.has(block.name))
++  /** LiquidBlockContainer.canPlaceLiquid: water into a waterloggable block — not a double slab (SlabBlock), a barrier only in
++   * creative (BarrierBlock) —, never into seagrass or kelp */
++  const canPlaceLiquid = (block: Block) => water && 'waterlogged' in (block.getProperties() as object)
++    && !(block.getProperties().type === 'double' && block.name.endsWith('_slab'))
++    && (block.name !== 'barrier' || bot.game.gameMode === 'creative')
++  const placeAt = container(cursorBlock) && water ? cursorBlock.position : next
++  const source: State = { name: content, props: { level: '0' } }
++  type Emptying = { apply: () => void, placed: boolean }
++  // BucketItem.emptyContents (the clicked block's neighbour tried when the fluid cannot go in)
++  const empty = (pos: Vec3, first: boolean): Emptying | undefined => {
++    const block = blockAt(bot, pos)
++    if (!block) return undefined
++    const mayReplace = fluidMayReplace(bot, block)
++    const placeLiquid = mayReplace || (container(block) && canPlaceLiquid(block))
++    const inside = isAir(bot, block) || (placeLiquid && (!sneaking(bot) || !first))
++    if (!inside) return first ? empty(next, false) : undefined
++    const at = center(pos)
++    const emptied = () => playSound(bot, emptySound, at, 1, 1, mob ? 'neutral' : 'block')
++    if (water && waterEvaporates(bot)) return { apply: () => playSound(bot, 'block.fire.extinguish', at, 0.5, 2.6 + (random() - random()) * 0.8), placed: false }
++    // (waterlogged by the server, or nothing: LiquidBlockContainer.placeLiquid; the client plays the sound)
++    if (container(block) && water) return { apply: emptied, placed: false }
++    const wasSource = (block.name === 'water' || block.name === 'lava' || block.getProperties().waterlogged === true) && Number(block.getProperties().level ?? 0) === 0
++    if (block.name === content && wasSource) return { apply: emptied, placed: false }
++    return {
++      apply () {
++        setState(bot, pos, source)
++        emptied()
++      },
++      placed: true,
++    }
++  }
++  const emptying = empty(placeAt, true)
++  // (Space Squid: only a source poured where there was none)
++  if (squid && !emptying?.placed) return undefined
++  if (!emptying) return { result: 'fail' }
++  return {
++    result: 'success',
++    apply () {
++      emptying.apply()
++      transformHand(bot, hand, 'bucket')
++    },
++  }
++}
++
++/** The place sound of a solid bucket's block (SolidBucketItem.getPlaceSound: powder snow's bucket), else undefined */
++export const solidBucketPlaceSound = (itemName: string) => tables?.solidBuckets[itemName]?.[1]
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index 69e568c..0c1bdfc 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -14,6 +14,8 @@ import { interactWithEntity } from './entityInteract'
+ import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
+ import { axisOf, FACES, isReplaceable, type Dir } from './placementPrediction'
+ import { tridentUseRefused } from './plugins/riptide'
++import { installBlockStatePredictions, predictBlockState } from './blockStatePrediction'
++import { installBlockUsePrediction, predictedBlockUse, predictedBlockUseItemOn, predictedBucketUse, predictedItemUseOn } from './blockUsePrediction'
+ 
+ /**
+  * The right click as vanilla's (Minecraft.startUseItem and MultiPlayerGameMode, 26.1): every 4 ticks while the button is
+@@ -513,13 +515,16 @@ function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: Curs
+   const item = handItem(bot, hand)
+   if (!item) return 'pass'
+   const cooling = onCooldown(bot, item, mouse.tick)
+-  const use = cooling ? { result: 'pass' as const } : predictItemUse(bot, item, cursorBlock)
++  // (a bucket's fill or emptying shown and heard at once: blockUsePrediction.ts, once use_item has its sequence)
++  const bucket = cooling ? undefined : predictedBucketUse(bot, item, hand, cursorBlock, () => fluidOnRay(bot, true, cursorBlock))
++  const use: ItemUse = cooling ? { result: 'pass' as const } : bucket ? { result: bucket.result } : predictItemUse(bot, item, cursorBlock)
+   const offhand = hand === 1
+   if (use.lasts && (use.result === 'consume' || use.result === 'success')) {
+     // (the plugin's: use_item, then the use held until the button is released)
+     mouse.startUsingItem(item, offhand)
+   } else {
+     bot.activateItem(offhand)
++    bucket?.apply?.()
+     if (use.result === 'consume' || use.result === 'success') {
+       // (an instant use: started and ended for the screens — a book's editor — and the hand's pose, nothing held)
+       bot.emit('startUsingItem', item, handSlot(bot, hand), offhand, 0)
+@@ -550,12 +555,27 @@ export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
+       // MultiPlayerGameMode.performUseItemOn: a spectator's click is taken (CONSUME)
+       if (spectator) return
+       let result: UseResult | 'place' = 'pass'
++      // (what the use does to the world and sounds like, at once: blockUsePrediction.ts, where it knows the block or item)
++      let effect: (() => void) | undefined
+       // (sneaking with something in a hand: the block's own use is skipped)
+       if (!(sneaking(bot) && (bot.heldItem || bot.inventory.slots[45]))) {
+-        const onBlock = blockUseItemOn(bot, block, item)
+-        result = onBlock === 'empty-hand' ? (hand === 0 ? blockUseWithoutItem(bot, block) : 'pass') : onBlock
++        const predicted = predictedBlockUseItemOn(bot, block, item)
++        const onBlock = predicted ? predicted.result : blockUseItemOn(bot, block, item)
++        effect = predicted?.apply
++        if (onBlock === 'empty-hand' && hand === 0) {
++          const own = predictedBlockUse(bot, block, () => canEatFood('cake', bot.food ?? undefined, { isCreative: creative(bot) }))
++          result = own ? own.result : blockUseWithoutItem(bot, block)
++          effect = own?.apply
++        } else {
++          result = onBlock === 'empty-hand' ? 'pass' : onBlock
++        }
+       }
+-      if (result === 'pass' && item && !onCooldown(bot, item, mouse.tick)) result = predictUseOn(bot, item, hand, block)
++      if (result === 'pass' && item && !onCooldown(bot, item, mouse.tick)) {
++        const predicted = predictedItemUseOn(bot, item, hand, block)
++        result = predicted ? predicted.result : predictUseOn(bot, item, hand, block)
++        effect = predicted?.apply
++      }
++      if (result === 'success' || result === 'consume') effect?.()
+       if (result === 'place') {
+         // (the main hand's block shown at once: mineflayer-mouse's prediction, its state from placementPrediction.ts)
+         if (hand === 0) showPlacement(bot, mouse, block)
+@@ -592,7 +612,16 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock) {
+   const handler = settings.blockPlacePredictionHandler ?? null
+   const checkEntities = settings.blockPlacePredictionCheckEntities ?? true
+   const adventure = settings.adventurePlaceAllowed ?? null
+-  const placed = botTryPlaceBlockPrediction(bot, block, block.face, delta, enabled, delay, handler, checkEntities, adventure)
++  // (the block shown as a prediction of this use_item_on — blockStatePrediction.ts keeps the server's until its
++  // acknowledgement —, not by the plugin; with a delay set, the plugin's as before)
++  let shown: Block | undefined
++  const keep = (predicted: Block) => {
++    const own = handler ? handler(predicted) : undefined
++    if (own !== null) shown = own ?? predicted
++    return own
++  }
++  const placed = botTryPlaceBlockPrediction(bot, block, block.face, delta, enabled && delay > 0, delay, keep, checkEntities, adventure)
++  if (placed && enabled && !delay && shown?.position) predictBlockState(bot, shown.position, shown.stateId)
+   if (placed) bot.emit('mouseBlockPlaced', block, directionToVector[block.face], delta, false, true)
+ }
+ 
+@@ -605,6 +634,9 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock) {
+ export function vanillaUseItem (bot: Bot, completeUse?: () => void) {
+   const mouse = bot.mouse as unknown as MouseInternals
+   trackCooldowns(bot, mouse)
++  // (the predicted blocks kept until the server's acknowledgement, the uses' predictions)
++  installBlockStatePredictions(bot)
++  installBlockUsePrediction(bot)
+ 
+   mouse.updatePlaceInteract = (cursorBlock: Block | null) => {
+     startUseItem(bot, mouse, cursorBlock ? { block: cursorBlock as CursorBlock } : null)
+diff --git a/src/mineflayer/useTables.json b/src/mineflayer/useTables.json
+new file mode 100644
+index 0000000..ba4a3d5
+--- /dev/null
++++ b/src/mineflayer/useTables.json
+@@ -0,0 +1 @@
++{"version":"26.3","transformers":{"axe":[{"block_state_provider":{"rules":[{"if_true":{"blocks":"oak_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_oak_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"oak_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_oak_log"},"type":"copy_properties"}},{"if_true":{"blocks":"dark_oak_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_dark_oak_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"dark_oak_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_dark_oak_log"},"type":"copy_properties"}},{"if_true":{"blocks":"pale_oak_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_pale_oak_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"pale_oak_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_pale_oak_log"},"type":"copy_properties"}},{"if_true":{"blocks":"poplar_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_poplar_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"poplar_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_poplar_log"},"type":"copy_properties"}},{"if_true":{"blocks":"acacia_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_acacia_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"acacia_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_acacia_log"},"type":"copy_properties"}},{"if_true":{"blocks":"cherry_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_cherry_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"cherry_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_cherry_log"},"type":"copy_properties"}},{"if_true":{"blocks":"birch_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_birch_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"birch_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_birch_log"},"type":"copy_properties"}},{"if_true":{"blocks":"jungle_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_jungle_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"jungle_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_jungle_log"},"type":"copy_properties"}},{"if_true":{"blocks":"spruce_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_spruce_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"spruce_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_spruce_log"},"type":"copy_properties"}},{"if_true":{"blocks":"warped_stem","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_warped_stem"},"type":"copy_properties"}},{"if_true":{"blocks":"warped_hyphae","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_warped_hyphae"},"type":"copy_properties"}},{"if_true":{"blocks":"crimson_stem","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_crimson_stem"},"type":"copy_properties"}},{"if_true":{"blocks":"crimson_hyphae","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_crimson_hyphae"},"type":"copy_properties"}},{"if_true":{"blocks":"mangrove_wood","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_mangrove_wood"},"type":"copy_properties"}},{"if_true":{"blocks":"mangrove_log","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_mangrove_log"},"type":"copy_properties"}},{"if_true":{"blocks":"bamboo_block","type":"matching_blocks"},"then":{"source":{"properties":{"axis":"y"},"id":"stripped_bamboo_block"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.strip","item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"exposed_copper","type":"matching_blocks"},"then":{"source":{"id":"copper_block"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper","type":"matching_blocks"},"then":{"source":{"id":"exposed_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper","type":"matching_blocks"},"then":{"source":{"id":"weathered_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"exposed_cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"weathered_cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"exposed_chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"weathered_chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"exposed_cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"weathered_cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"exposed_cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"weathered_cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"exposed_copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"weathered_copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"exposed_copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"weathered_copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"exposed_copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"weathered_copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"exposed_copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"weathered_copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"exposed_copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"weathered_copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"exposed_copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"weathered_copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"exposed_lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"weathered_lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"exposed_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"copper_chain"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"exposed_copper_chain"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"weathered_copper_chain"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.scrape","particle":"scrape","item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"exposed_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"copper_chest"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"exposed_copper_chest"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"weathered_copper_chest"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.scrape","particle":"scrape","update_from_neighbors":false,"transform_type":"copper_chest","item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"exposed_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"copper_door"},"type":"copy_properties"}},{"if_true":{"blocks":"weathered_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"exposed_copper_door"},"type":"copy_properties"}},{"if_true":{"blocks":"oxidized_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"weathered_copper_door"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.scrape","particle":"scrape","update_from_neighbors":false,"item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"waxed_copper_block","type":"matching_blocks"},"then":{"source":{"id":"copper_block"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper","type":"matching_blocks"},"then":{"source":{"id":"exposed_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper","type":"matching_blocks"},"then":{"source":{"id":"weathered_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper","type":"matching_blocks"},"then":{"source":{"id":"oxidized_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"exposed_cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"weathered_cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_cut_copper","type":"matching_blocks"},"then":{"source":{"id":"oxidized_cut_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"exposed_cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"weathered_cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_cut_copper_slab","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"bottom"},"id":"oxidized_cut_copper_slab"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"exposed_cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"weathered_cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_cut_copper_stairs","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","shape":"straight","half":"bottom","facing":"north"},"id":"oxidized_cut_copper_stairs"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"exposed_chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"weathered_chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_chiseled_copper","type":"matching_blocks"},"then":{"source":{"id":"oxidized_chiseled_copper"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"exposed_copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"weathered_copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_trapdoor","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","open":"false","half":"bottom","facing":"north"},"id":"oxidized_copper_trapdoor"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"exposed_copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"weathered_copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_bars","type":"matching_blocks"},"then":{"source":{"properties":{"west":"false","waterlogged":"false","south":"false","north":"false","east":"false"},"id":"oxidized_copper_bars"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"exposed_copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"weathered_copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_grate","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false"},"id":"oxidized_copper_grate"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"exposed_copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"weathered_copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_bulb","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","lit":"false"},"id":"oxidized_copper_bulb"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"exposed_copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"weathered_copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_golem_statue","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","facing":"north","copper_golem_pose":"standing"},"id":"oxidized_copper_golem_statue"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"exposed_lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"weathered_lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_lightning_rod","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","powered":"false","facing":"up"},"id":"oxidized_lightning_rod"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"exposed_copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"weathered_copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_lantern","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","hanging":"false"},"id":"oxidized_copper_lantern"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"copper_chain"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"exposed_copper_chain"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"weathered_copper_chain"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_chain","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","axis":"y"},"id":"oxidized_copper_chain"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.wax_off","particle":"wax_off","item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"waxed_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"copper_chest"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"exposed_copper_chest"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"weathered_copper_chest"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_chest","type":"matching_blocks"},"then":{"source":{"properties":{"waterlogged":"false","type":"single","facing":"north"},"id":"oxidized_copper_chest"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.wax_off","particle":"wax_off","update_from_neighbors":false,"transform_type":"copper_chest","item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"waxed_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"copper_door"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_exposed_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"exposed_copper_door"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_weathered_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"weathered_copper_door"},"type":"copy_properties"}},{"if_true":{"blocks":"waxed_oxidized_copper_door","type":"matching_blocks"},"then":{"source":{"properties":{"powered":"false","open":"false","hinge":"left","half":"lower","facing":"north"},"id":"oxidized_copper_door"},"type":"copy_properties"}}],"type":"rule_based"},"sound":"item.axe.wax_off","particle":"wax_off","update_from_neighbors":false,"item_damage_per_use":1}],"hoe":[{"block_state_provider":{"rules":[{"if_true":{"predicates":[{"tag":"turns_into_farmland","type":"matching_block_tag"},{"offset":[0,1,0],"tag":"air","type":"matching_block_tag"}],"type":"all_of"},"then":{"properties":{"moisture":"0"},"id":"farmland"}},{"if_true":{"predicates":[{"blocks":"coarse_dirt","type":"matching_blocks"},{"offset":[0,1,0],"tag":"air","type":"matching_block_tag"}],"type":"all_of"},"then":{"id":"dirt"}}],"type":"rule_based"},"sound":"item.hoe.till","disallowed_faces":["down"],"item_damage_per_use":1},{"block_state_provider":{"rules":[{"if_true":{"blocks":"rooted_dirt","type":"matching_blocks"},"then":{"id":"dirt"}}],"type":"rule_based"},"sound":"item.hoe.till","loot":"till/rooted_dirt","drop_strategy":"clicked_face","item_damage_per_use":1}],"shovel":[{"block_state_provider":{"rules":[{"if_true":{"predicates":[{"tag":"turns_into_dirt_path","type":"matching_block_tag"},{"offset":[0,1,0],"tag":"air","type":"matching_block_tag"}],"type":"all_of"},"then":{"id":"dirt_path"}}],"type":"rule_based"},"sound":"item.shovel.flatten","disallowed_faces":["down"],"item_damage_per_use":1}]},"providers":{},"items":{"wooden_shovel":"shovel","wooden_axe":"axe","wooden_hoe":"hoe","copper_shovel":"shovel","copper_axe":"axe","copper_hoe":"hoe","stone_shovel":"shovel","stone_axe":"axe","stone_hoe":"hoe","golden_shovel":"shovel","golden_axe":"axe","golden_hoe":"hoe","iron_shovel":"shovel","iron_axe":"axe","iron_hoe":"hoe","diamond_shovel":"shovel","diamond_axe":"axe","diamond_hoe":"hoe","netherite_shovel":"shovel","netherite_axe":"axe","netherite_hoe":"hoe"},"buckets":{"water_bucket":["water","item.bucket.empty",false],"lava_bucket":["lava","item.bucket.empty_lava",false],"pufferfish_bucket":["water","item.bucket.empty_fish",true],"salmon_bucket":["water","item.bucket.empty_fish",true],"cod_bucket":["water","item.bucket.empty_fish",true],"tropical_fish_bucket":["water","item.bucket.empty_fish",true],"axolotl_bucket":["water","item.bucket.empty_axolotl",true],"tadpole_bucket":["water","item.bucket.empty_tadpole",true]},"solidBuckets":{"powder_snow_bucket":["powder_snow","item.bucket.empty_powder_snow"]},"waxables":{"chiseled_copper":"waxed_chiseled_copper","copper_bars":"waxed_copper_bars","copper_block":"waxed_copper_block","copper_bulb":"waxed_copper_bulb","copper_chain":"waxed_copper_chain","copper_chest":"waxed_copper_chest","copper_door":"waxed_copper_door","copper_golem_statue":"waxed_copper_golem_statue","copper_grate":"waxed_copper_grate","copper_lantern":"waxed_copper_lantern","copper_trapdoor":"waxed_copper_trapdoor","cut_copper":"waxed_cut_copper","cut_copper_slab":"waxed_cut_copper_slab","cut_copper_stairs":"waxed_cut_copper_stairs","exposed_chiseled_copper":"waxed_exposed_chiseled_copper","exposed_copper":"waxed_exposed_copper","exposed_copper_bars":"waxed_exposed_copper_bars","exposed_copper_bulb":"waxed_exposed_copper_bulb","exposed_copper_chain":"waxed_exposed_copper_chain","exposed_copper_chest":"waxed_exposed_copper_chest","exposed_copper_door":"waxed_exposed_copper_door","exposed_copper_golem_statue":"waxed_exposed_copper_golem_statue","exposed_copper_grate":"waxed_exposed_copper_grate","exposed_copper_lantern":"waxed_exposed_copper_lantern","exposed_copper_trapdoor":"waxed_exposed_copper_trapdoor","exposed_cut_copper":"waxed_exposed_cut_copper","exposed_cut_copper_slab":"waxed_exposed_cut_copper_slab","exposed_cut_copper_stairs":"waxed_exposed_cut_copper_stairs","exposed_lightning_rod":"waxed_exposed_lightning_rod","lightning_rod":"waxed_lightning_rod","oxidized_chiseled_copper":"waxed_oxidized_chiseled_copper","oxidized_copper":"waxed_oxidized_copper","oxidized_copper_bars":"waxed_oxidized_copper_bars","oxidized_copper_bulb":"waxed_oxidized_copper_bulb","oxidized_copper_chain":"waxed_oxidized_copper_chain","oxidized_copper_chest":"waxed_oxidized_copper_chest","oxidized_copper_door":"waxed_oxidized_copper_door","oxidized_copper_golem_statue":"waxed_oxidized_copper_golem_statue","oxidized_copper_grate":"waxed_oxidized_copper_grate","oxidized_copper_lantern":"waxed_oxidized_copper_lantern","oxidized_copper_trapdoor":"waxed_oxidized_copper_trapdoor","oxidized_cut_copper":"waxed_oxidized_cut_copper","oxidized_cut_copper_slab":"waxed_oxidized_cut_copper_slab","oxidized_cut_copper_stairs":"waxed_oxidized_cut_copper_stairs","oxidized_lightning_rod":"waxed_oxidized_lightning_rod","weathered_chiseled_copper":"waxed_weathered_chiseled_copper","weathered_copper":"waxed_weathered_copper","weathered_copper_bars":"waxed_weathered_copper_bars","weathered_copper_bulb":"waxed_weathered_copper_bulb","weathered_copper_chain":"waxed_weathered_copper_chain","weathered_copper_chest":"waxed_weathered_copper_chest","weathered_copper_door":"waxed_weathered_copper_door","weathered_copper_golem_statue":"waxed_weathered_copper_golem_statue","weathered_copper_grate":"waxed_weathered_copper_grate","weathered_copper_lantern":"waxed_weathered_copper_lantern","weathered_copper_trapdoor":"waxed_weathered_copper_trapdoor","weathered_cut_copper":"waxed_weathered_cut_copper","weathered_cut_copper_slab":"waxed_weathered_cut_copper_slab","weathered_cut_copper_stairs":"waxed_weathered_cut_copper_stairs","weathered_lightning_rod":"waxed_weathered_lightning_rod"},"doors":{"oak_door":["block.wooden_door.open","block.wooden_door.close",true],"iron_door":["block.iron_door.open","block.iron_door.close",false],"spruce_door":["block.wooden_door.open","block.wooden_door.close",true],"birch_door":["block.wooden_door.open","block.wooden_door.close",true],"jungle_door":["block.wooden_door.open","block.wooden_door.close",true],"acacia_door":["block.wooden_door.open","block.wooden_door.close",true],"cherry_door":["block.cherry_wood_door.open","block.cherry_wood_door.close",true],"dark_oak_door":["block.wooden_door.open","block.wooden_door.close",true],"pale_oak_door":["block.wooden_door.open","block.wooden_door.close",true],"mangrove_door":["block.wooden_door.open","block.wooden_door.close",true],"poplar_door":["block.wooden_door.open","block.wooden_door.close",true],"bamboo_door":["block.bamboo_wood_door.open","block.bamboo_wood_door.close",true],"crimson_door":["block.nether_wood_door.open","block.nether_wood_door.close",true],"warped_door":["block.nether_wood_door.open","block.nether_wood_door.close",true],"copper_door":["block.copper_door.open","block.copper_door.close",true],"exposed_copper_door":["block.copper_door.open","block.copper_door.close",true],"weathered_copper_door":["block.copper_door.open","block.copper_door.close",true],"oxidized_copper_door":["block.copper_door.open","block.copper_door.close",true],"waxed_copper_door":["block.copper_door.open","block.copper_door.close",true],"waxed_exposed_copper_door":["block.copper_door.open","block.copper_door.close",true],"waxed_weathered_copper_door":["block.copper_door.open","block.copper_door.close",true],"waxed_oxidized_copper_door":["block.copper_door.open","block.copper_door.close",true]},"trapdoors":{"oak_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"spruce_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"birch_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"jungle_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"acacia_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"cherry_trapdoor":["block.cherry_wood_trapdoor.open","block.cherry_wood_trapdoor.close",true],"dark_oak_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"pale_oak_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"mangrove_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"poplar_trapdoor":["block.wooden_trapdoor.open","block.wooden_trapdoor.close",true],"bamboo_trapdoor":["block.bamboo_wood_trapdoor.open","block.bamboo_wood_trapdoor.close",true],"iron_trapdoor":["block.iron_trapdoor.open","block.iron_trapdoor.close",false],"crimson_trapdoor":["block.nether_wood_trapdoor.open","block.nether_wood_trapdoor.close",true],"warped_trapdoor":["block.nether_wood_trapdoor.open","block.nether_wood_trapdoor.close",true],"copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"exposed_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"weathered_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"oxidized_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"waxed_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"waxed_exposed_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"waxed_weathered_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true],"waxed_oxidized_copper_trapdoor":["block.copper_trapdoor.open","block.copper_trapdoor.close",true]},"buttons":{"stone_button":["block.stone_button.click_on","block.stone_button.click_off"],"oak_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"spruce_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"birch_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"jungle_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"acacia_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"cherry_button":["block.cherry_wood_button.click_on","block.cherry_wood_button.click_off"],"dark_oak_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"pale_oak_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"mangrove_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"poplar_button":["block.wooden_button.click_on","block.wooden_button.click_off"],"bamboo_button":["block.bamboo_wood_button.click_on","block.bamboo_wood_button.click_off"],"crimson_button":["block.nether_wood_button.click_on","block.nether_wood_button.click_off"],"warped_button":["block.nether_wood_button.click_on","block.nether_wood_button.click_off"],"polished_blackstone_button":["block.stone_button.click_on","block.stone_button.click_off"]},"fenceGates":{"oak_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"spruce_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"birch_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"jungle_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"acacia_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"cherry_fence_gate":["block.cherry_wood_fence_gate.open","block.cherry_wood_fence_gate.close"],"dark_oak_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"pale_oak_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"mangrove_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"poplar_fence_gate":["block.fence_gate.open","block.fence_gate.close"],"bamboo_fence_gate":["block.bamboo_wood_fence_gate.open","block.bamboo_wood_fence_gate.close"],"crimson_fence_gate":["block.nether_wood_fence_gate.open","block.nether_wood_fence_gate.close"],"warped_fence_gate":["block.nether_wood_fence_gate.open","block.nether_wood_fence_gate.close"]},"pickups":{"water":"item.bucket.fill","lava":"item.bucket.fill_lava","bubble_column":"item.bucket.fill","powder_snow":"item.bucket.fill_powder_snow","waterlogged":"item.bucket.fill"},"flammable":["oak_planks","spruce_planks","birch_planks","jungle_planks","acacia_planks","cherry_planks","dark_oak_planks","pale_oak_wood","pale_oak_planks","mangrove_planks","poplar_planks","bamboo_planks","bamboo_mosaic","oak_log","spruce_log","birch_log","jungle_log","acacia_log","cherry_log","dark_oak_log","pale_oak_log","mangrove_log","poplar_log","mangrove_roots","bamboo_block","stripped_spruce_log","stripped_birch_log","stripped_jungle_log","stripped_acacia_log","stripped_cherry_log","stripped_dark_oak_log","stripped_pale_oak_log","stripped_oak_log","stripped_mangrove_log","stripped_poplar_log","stripped_bamboo_block","oak_wood","spruce_wood","birch_wood","jungle_wood","acacia_wood","cherry_wood","dark_oak_wood","mangrove_wood","poplar_wood","stripped_oak_wood","stripped_spruce_wood","stripped_birch_wood","stripped_jungle_wood","stripped_acacia_wood","stripped_cherry_wood","stripped_dark_oak_wood","stripped_pale_oak_wood","stripped_mangrove_wood","stripped_poplar_wood","oak_leaves","spruce_leaves","birch_leaves","jungle_leaves","acacia_leaves","cherry_leaves","dark_oak_leaves","pale_oak_leaves","mangrove_leaves","red_poplar_leaves","orange_poplar_leaves","yellow_poplar_leaves","azalea_leaves","flowering_azalea_leaves","straw_bed","short_grass","fern","dead_bush","bush","red_shrub","short_dry_grass","tall_dry_grass","white_wool","orange_wool","magenta_wool","light_blue_wool","yellow_wool","lime_wool","pink_wool","gray_wool","light_gray_wool","cyan_wool","purple_wool","blue_wool","brown_wool","green_wool","red_wool","black_wool","white_wool_stairs","orange_wool_stairs","magenta_wool_stairs","light_blue_wool_stairs","yellow_wool_stairs","lime_wool_stairs","pink_wool_stairs","gray_wool_stairs","light_gray_wool_stairs","cyan_wool_stairs","purple_wool_stairs","blue_wool_stairs","brown_wool_stairs","green_wool_stairs","red_wool_stairs","black_wool_stairs","white_wool_slab","orange_wool_slab","magenta_wool_slab","light_blue_wool_slab","yellow_wool_slab","lime_wool_slab","pink_wool_slab","gray_wool_slab","light_gray_wool_slab","cyan_wool_slab","purple_wool_slab","blue_wool_slab","brown_wool_slab","green_wool_slab","red_wool_slab","black_wool_slab","dandelion","golden_dandelion","torchflower","poppy","blue_orchid","allium","azure_bluet","red_tulip","orange_tulip","white_tulip","pink_tulip","oxeye_daisy","cornflower","wither_rose","lily_of_the_valley","tnt","bookshelf","acacia_shelf","bamboo_shelf","birch_shelf","cherry_shelf","dark_oak_shelf","jungle_shelf","mangrove_shelf","oak_shelf","pale_oak_shelf","poplar_shelf","spruce_shelf","oak_stairs","cactus_flower","oak_fence","vine","glow_lichen","oak_fence_gate","spruce_stairs","birch_stairs","jungle_stairs","acacia_stairs","cherry_stairs","dark_oak_stairs","pale_oak_stairs","mangrove_stairs","poplar_stairs","bamboo_stairs","bamboo_mosaic_stairs","hay_block","white_carpet","orange_carpet","magenta_carpet","light_blue_carpet","yellow_carpet","lime_carpet","pink_carpet","gray_carpet","light_gray_carpet","cyan_carpet","purple_carpet","blue_carpet","brown_carpet","green_carpet","red_carpet","black_carpet","coal_block","sunflower","lilac","rose_bush","peony","tall_grass","large_fern","oak_slab","spruce_slab","birch_slab","jungle_slab","acacia_slab","cherry_slab","dark_oak_slab","pale_oak_slab","mangrove_slab","poplar_slab","bamboo_slab","bamboo_mosaic_slab","spruce_fence_gate","birch_fence_gate","jungle_fence_gate","acacia_fence_gate","cherry_fence_gate","dark_oak_fence_gate","pale_oak_fence_gate","mangrove_fence_gate","poplar_fence_gate","bamboo_fence_gate","spruce_fence","birch_fence","jungle_fence","acacia_fence","cherry_fence","dark_oak_fence","pale_oak_fence","mangrove_fence","poplar_fence","bamboo_fence","pitcher_plant","dried_kelp_block","bamboo","scaffolding","lectern","sweet_berry_bush","composter","target","bee_nest","beehive","cave_vines","cave_vines_plant","spore_blossom","azalea","flowering_azalea","pink_petals","wildflowers","leaf_litter","big_dripleaf","big_dripleaf_stem","small_dripleaf","hanging_roots","pale_moss_block","pale_moss_carpet","pale_hanging_moss","open_eyeblossom","closed_eyeblossom","firefly_bush"],"tags":{"block":{"air":["air","void_air","cave_air"],"turns_into_farmland":["grass_block","dirt_path","dirt"],"turns_into_dirt_path":["grass_block","dirt","podzol","coarse_dirt","mycelium","rooted_dirt"],"soul_fire_base_blocks":["soul_sand","soul_soil"],"candles":["candle","white_candle","orange_candle","magenta_candle","light_blue_candle","yellow_candle","lime_candle","pink_candle","gray_candle","light_gray_candle","cyan_candle","purple_candle","blue_candle","brown_candle","green_candle","red_candle","black_candle"],"candle_cakes":["candle_cake","white_candle_cake","orange_candle_cake","magenta_candle_cake","light_blue_candle_cake","yellow_candle_cake","lime_candle_cake","pink_candle_cake","gray_candle_cake","light_gray_candle_cake","cyan_candle_cake","purple_candle_cake","blue_candle_cake","brown_candle_cake","green_candle_cake","red_candle_cake","black_candle_cake"],"campfires":["campfire","soul_campfire"]},"item":{"douses_campfires":["diamond_shovel","stone_shovel","golden_shovel","netherite_shovel","wooden_shovel","iron_shovel","copper_shovel"]}}}
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+index 2fe8659..2e6e42a 100644
+--- a/src/sounds/gameplaySounds.ts
++++ b/src/sounds/gameplaySounds.ts
+@@ -10,6 +10,8 @@ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { itemToBlockRemaps } from 'mineflayer-mouse/dist/itemBlocksStatic'
++import { placedBlockName } from '../mineflayer/useItemHands'
++import { solidBucketPlaceSound } from '../mineflayer/blockUsePrediction'
+ import type { SoundMap } from './soundsMap'
+ import { isAirBlock, type BlockSoundCategory } from './blockSounds'
+ import { FallSoundTracker, StepSoundTracker, type BlockAt, type FallState, type MovementSound, type StepBlock } from './stepSounds'
+@@ -154,15 +156,22 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+     }
+   })
+ 
+-  // placing a block: the placed block's place sound, (v + 1) / 2 and p × 0.8, at its centre
++  // placing a block: the placed block's place sound, (v + 1) / 2 and p × 0.8, at its centre (an item placing a block of
++  // another name — seeds, a powder snow bucket — that block's; a solid bucket its own sound, SolidBucketItem.getPlaceSound)
+   bot.on('mouseBlockPlaced', (cursorBlock, direction, _delta, offhand) => {
+     const held = offhand ? bot.inventory.slots[45] : bot.heldItem
+-    const blockName = held && bot.registry.blocksByName[itemToBlockRemaps[held.name] ?? held.name]?.name
++    const blockName = held && (placedBlockName(bot as any, held) ?? bot.registry.blocksByName[itemToBlockRemaps[held.name] ?? held.name]?.name)
+     if (!blockName || !cursorBlock?.position || !direction) return
+     const pos = cursorBlock.shapes?.length === 0 ? cursorBlock.position : cursorBlock.position.plus(direction)
+     // (the block the placement predicted; else the item's)
+     const predicted = bot.world.getBlock(pos)
+     const placed = predicted && !isAirBlock(predicted.name) && predicted.name !== cursorBlock.name ? predicted : { name: blockName }
++    const own = solidBucketPlaceSound(held.name)
++    if (own) {
++      const type = soundMap.blockSound(placed.name, 'place', (placed as StepBlock).getProperties?.())
++      void play(own, pos.offset(0.5, 0.5, 0.5), ((type?.volume ?? 1) + 1) / 2, (type?.pitch ?? 1) * 0.8, 'block')
++      return
++    }
+     playBlock(placed, 'place', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 2, p => p * 0.8, 'block')
+   })
+ 
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+index 6ff7575..5d9ccee 100644
+--- a/src/sounds/levelEventSounds.ts
++++ b/src/sounds/levelEventSounds.ts
+@@ -25,6 +25,8 @@ export interface LevelEventContext {
+   random?: () => number
+   /** the version's door, trapdoor and gate events (1005-1008, 1011-1014, 1036, 1037: sounds from 1.20 on) and 1003 */
+   legacy?: boolean
++  /** 26.3 and later: 3003 (waxing) is its particles only, the honeycomb plays its sound apart (HoneycombItem.useOn) */
++  waxEventSilent?: boolean
+   /** the block of a block state id (3008: the brushed block's) */
+   blockOfState?: (stateId: number) => string | undefined
+   /** whether the block at the event is waterlogged (3007: a waterlogged shrieker is silent) */
+@@ -109,7 +111,7 @@ export const levelEventSound = (event: number, data: number, context: LevelEvent
+     case 2006: return data === 1 ? at('entity.dragon_fireball.explode', 1, slight()) : undefined
+     case 3000: return at('block.end_gateway.spawn', 10, around() * 0.7)
+     case 3001: return at('entity.ender_dragon.growl', 64, 0.8 + random() * 0.3)
+-    case 3003: return at('item.honeycomb.wax_on', 1, 1)
++    case 3003: return context.waxEventSilent ? undefined : at('item.honeycomb.wax_on', 1, 1)
+     case 3006: {
+       // (sculk charge: data >> 6 its charge, a chance to be heard growing with it; 0, the charge popping)
+       const count = data >> 6
+@@ -178,20 +180,8 @@ const listenerPosition = (): Vec3 | undefined => {
+ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, soundOf: (packet: any) => { key: string } | undefined) => {
+   const jukeboxes = createJukeboxes(soundMap)
+   const legacy = versionToNumber(bot.version) < versionToNumber('1.20')
+-
+-  // (honeycomb: the game's server sends its 3003 to everyone but the player who waxes — whose client plays it as it
+-  // predicts the use —; a block within this player's reach turning into its waxed form while it holds honeycomb, with no
+-  // 3003 for it, is its own waxing)
+-  const waxedByOthers = new Map<string, number>()
+-  bot.on('blockUpdate', (oldBlock, newBlock) => {
+-    if (!oldBlock || !newBlock || newBlock.name !== `waxed_${oldBlock.name}` || !bot.entity) return
+-    if (![bot.heldItem, bot.inventory.slots[45]].some(item => item?.name === 'honeycomb')) return
+-    if (bot.entity.position.distanceTo(newBlock.position) > 6) return
+-    const at = newBlock.position.clone()
+-    setTimeout(() => {
+-      if (Date.now() - (waxedByOthers.get(String(at)) ?? 0) > 1000) void play('item.honeycomb.wax_on', at.offset(0.5, 0.5, 0.5), 1, 1, 'block')
+-    }, 100)
+-  })
++  // (the player's own waxing: its client's event, mineflayer/blockUsePrediction.ts — the server sends 3003 to the others)
++  const waxEventSilent = versionToNumber(bot.version) >= versionToNumber('26.3')
+ 
+   bot._client.on('world_event', ({ effectId, location, data, global }: { effectId: number, location: { x: number, y: number, z: number }, data: number, global: boolean }) => {
+     const block = new Vec3(location.x, location.y, location.z)
+@@ -209,9 +199,9 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+     }
+     if (effectId === 1010) return jukeboxes.onPlay(data, block)
+     if (effectId === 1011 && !legacy) return jukeboxes.onStop(block)
+-    if (effectId === 3003) waxedByOthers.set(String(block), Date.now())
+     const sound = levelEventSound(effectId, data, {
+       legacy,
++      waxEventSilent,
+       blockOfState: stateId => loadedData.blocksByStateId[stateId]?.name,
+       waterlogged: () => (bot.world.getBlock(block) as any)?.getProperties?.().waterlogged === true
+     })

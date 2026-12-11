@@ -1,0 +1,1445 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index b5fbecf..10c0aa2 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -11546,7 +11546,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa05597c1839dc 100644
++index b821d1897a4c4709676891643f85684014e4ff02..bd4c5d7b1d7b5026b02749005ecff90277239588 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -11578,7 +11578,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,13 +74,65 @@ import {
++@@ -60,13 +74,66 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -11638,6 +11638,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +import { FIRE_IMMUNE_ENTITIES, faceFlames, setEntityFlames } from './entity/entityFlames'
+ +import { EntityShadows, entityShadowOf, type ShadowCaster } from './entity/entityShadows'
+ +import { EntityTethers, type TetherEntity, type TetherFrame } from './entity/entityTethers'
+++import { avatarBox } from './entity/tetherPoints'
+ +import { animateItemLook, buildItemCluster, renderedItemCopies, type ItemLook } from './entity/itemEntityLook'
+ +import type { GlowingEntity } from './entityOutline'
+ +import { lightBrightness, rawLightAtEyes } from './vignetteMath'
+@@ -11646,7 +11647,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +149,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +150,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -11656,7 +11657,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -151,6 +220,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++@@ -151,6 +221,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
+  /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
+  export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
+  
+@@ -11670,7 +11671,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  /**
+   * Draws a small speaker glyph centered at the origin of the current transform.
+   * `size` is the glyph's bounding box (both width and height).
+-@@ -202,6 +278,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +279,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -11680,7 +11681,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +288,7 @@ function getUsernameTexture(
++@@ -209,6 +289,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -11688,7 +11689,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +297,12 @@ function getUsernameTexture(
++@@ -217,10 +298,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -11704,7 +11705,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +318,7 @@ function getUsernameTexture(
++@@ -236,7 +319,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -11713,7 +11714,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +347,45 @@ function getUsernameTexture(
++@@ -265,17 +348,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -11762,7 +11763,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +429,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +430,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -11814,7 +11815,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +513,13 @@ function getEntityMesh(
++@@ -362,24 +514,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -11846,7 +11847,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +532,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +533,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -11878,7 +11879,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +567,77 @@ export class Entities {
++@@ -402,10 +568,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -11957,7 +11958,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +689,25 @@ export class Entities {
++@@ -457,9 +690,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -11984,7 +11985,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +725,57 @@ export class Entities {
++@@ -477,15 +726,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -12043,7 +12044,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +795,46 @@ export class Entities {
++@@ -505,20 +796,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -12099,7 +12100,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,10 +877,16 @@ export class Entities {
++@@ -561,10 +878,16 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -12119,7 +12120,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      const botPos = this.worldRenderer.viewerChunkPosition
+      const VISIBLE_DISTANCE = 10 * 10
+  
+-@@ -572,6 +894,12 @@ export class Entities {
++@@ -572,6 +895,12 @@ export class Entities {
+        if (!entity) continue
+  
+        const isPlayerEntity = entityIdRaw === 'player_entity'
+@@ -12132,7 +12133,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,8 +913,13 @@ export class Entities {
++@@ -585,8 +914,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -12146,7 +12147,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +932,6 @@ export class Entities {
++@@ -599,7 +933,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -12154,7 +12155,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +952,14 @@ export class Entities {
++@@ -620,7 +953,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -12170,7 +12171,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -664,8 +1003,270 @@ export class Entities {
++@@ -664,8 +1004,270 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -12442,7 +12443,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1302,40 @@ export class Entities {
++@@ -701,41 +1303,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -12510,7 +12511,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1353,8 @@ export class Entities {
++@@ -753,7 +1354,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -12520,7 +12521,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      })
+    }
+  
+-@@ -771,72 +1372,12 @@ export class Entities {
++@@ -771,72 +1373,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -12598,7 +12599,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1404,8 @@ export class Entities {
++@@ -863,13 +1405,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -12614,7 +12615,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1425,8 @@ export class Entities {
++@@ -889,7 +1426,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -12624,7 +12625,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1470,7 @@ export class Entities {
++@@ -933,9 +1471,7 @@ export class Entities {
+        return
+      }
+  
+@@ -12635,7 +12636,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1488,12 @@ export class Entities {
++@@ -953,8 +1489,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -12650,7 +12651,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1530,23 @@ export class Entities {
++@@ -991,13 +1531,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -12676,7 +12677,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1589,24 @@ export class Entities {
++@@ -1040,14 +1590,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -12703,7 +12704,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1624,14 @@ export class Entities {
++@@ -1065,14 +1625,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -12721,7 +12722,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+        return
+      }
+  
+-@@ -1091,11 +1650,28 @@ export class Entities {
++@@ -1091,11 +1651,28 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -12754,7 +12755,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1120,7 +1696,21 @@ export class Entities {
++@@ -1120,7 +1697,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -12777,7 +12778,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1726,22 @@ export class Entities {
++@@ -1136,14 +1727,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -12802,7 +12803,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      }
+  
+      // Render proper 3D model for items
+-@@ -1163,9 +1761,17 @@ export class Entities {
++@@ -1163,9 +1762,17 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -12821,7 +12822,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1779,48 @@ export class Entities {
++@@ -1173,17 +1780,48 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -12873,7 +12874,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +1832,8 @@ export class Entities {
++@@ -1195,7 +1833,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -12883,7 +12884,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1841,12 @@ export class Entities {
++@@ -1203,6 +1842,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -12896,7 +12897,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1882,14 @@ export class Entities {
++@@ -1238,8 +1883,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -12913,7 +12914,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1909,9 @@ export class Entities {
++@@ -1259,7 +1910,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -12924,7 +12925,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1280,7 +1932,7 @@ export class Entities {
++@@ -1280,7 +1933,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -12933,7 +12934,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+                }
+              }
+  
+-@@ -1292,53 +1944,54 @@ export class Entities {
++@@ -1292,53 +1945,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -13010,7 +13011,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2002,36 @@ export class Entities {
++@@ -1349,16 +2003,36 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -13048,7 +13049,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +2042,24 @@ export class Entities {
++@@ -1369,24 +2043,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -13085,7 +13086,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +2076,7 @@ export class Entities {
++@@ -1403,6 +2077,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -13093,7 +13094,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2165,9 @@ export class Entities {
++@@ -1491,7 +2166,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -13104,7 +13105,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2176,7 @@ export class Entities {
++@@ -1500,9 +2177,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -13115,7 +13116,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2190,8 @@ export class Entities {
++@@ -1516,8 +2191,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -13126,7 +13127,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,26 +2199,32 @@ export class Entities {
++@@ -1525,26 +2200,32 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -13172,7 +13173,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2240,162 @@ export class Entities {
++@@ -1560,6 +2241,162 @@ export class Entities {
+      }
+    }
+  
+@@ -13335,7 +13336,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2441,37 @@ export class Entities {
++@@ -1605,12 +2442,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -13373,7 +13374,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2481,8 @@ export class Entities {
++@@ -1620,7 +2482,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -13383,7 +13384,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2497,14 @@ export class Entities {
++@@ -1635,13 +2498,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -13399,7 +13400,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1663,6 +2526,7 @@ export class Entities {
++@@ -1663,6 +2527,7 @@ export class Entities {
+          e.rotation.y = currentYaw + dy
+        } else {
+          e.userData._rotTween = new TWEEN.Tween(e.rotation).to({ y: currentYaw + dy }, rotationTweenDuration).start()
+@@ -13407,7 +13408,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+        }
+      }
+  
+-@@ -1721,29 +2585,67 @@ export class Entities {
++@@ -1721,29 +2586,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -13486,7 +13487,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2653,425 @@ export class Entities {
++@@ -1751,12 +2654,443 @@ export class Entities {
+      })
+    }
+  
+@@ -13748,7 +13749,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +        const world = wr.sceneOrigin.getWorldPosition(e)
+ +        if (world) casters.push({ x: world.x, y: world.y, z: world.z, radius: shadow.radius, strength: shadow.strength })
+ +      }
+-+    }
++     }
+ +
+ +    if (wr.worldRendererConfig.entityShadows !== false && casters.length > 0) {
+ +      this.shadows ??= new EntityShadows(wr.scene)
+@@ -13804,6 +13805,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +      if (!world) return undefined
+ +      const flags = Number(e.userData._flags ?? 0)
+ +      const settings = e.playerObject ? this.playerModelSettings(latest, e === this.playerEntity) : undefined
+++      const since = e.userData.vanillaSince ?? e.userData._since
+ +      return {
+ +        id: latest.id,
+ +        name: latest.name,
+@@ -13813,10 +13815,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +        height: latest.height ?? 1.8,
+ +        crouching: (flags & 0x02) !== 0,
+ +        meta: metaOf(latest),
+++        pitch: e.userData._networkHeadPitch ?? latest.pitch,
+++        velocity: currentVelocity(e.userData),
+ +        leftHanded: settings?.leftHanded,
+-+        mainHandItem: e === this.playerEntity ? this.worldRenderer.playerStateReactive.heldItemMain?.name : latest.equipment?.[0]?.name,
+++        // (null: an empty main hand; undefined: not known)
+++        mainHandItem: e === this.playerEntity ? (this.worldRenderer.playerStateReactive.heldItemMain?.name ?? null) : Array.isArray(latest.equipment) ? (latest.equipment[0]?.name ?? null) : undefined,
+ +        objectData: latest.objectData,
+ +        leashHolderId: latest.leashHolderId,
+++        burning: !!e.userData._burning,
+++        ageTicks: since === undefined ? undefined : (now - since) / 50,
+ +        object: e
+ +      }
+ +    }
+@@ -13837,7 +13844,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +        continue
+ +      }
+ +      involved.push(e)
+-     }
+++    }
+ +    if (involved.length === 0) {
+ +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+ +      return
+@@ -13862,20 +13869,32 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +      const eyeHeight = this.worldRenderer.playerStateReactive.eyeHeight || 1.62
+ +      const feet = { x: eye.x, y: eye.y - eyeHeight, z: eye.z }
+ +      const firstPerson = !wr.playerStateUtils.isThirdPerson()
+-+      if (t) local = { ...t, pos: feet, yaw: wr.cameraShake.getBaseRotation().yaw, crouching: !!this.worldRenderer.playerStateReactive.sneaking, firstPerson, rodTip: firstPerson ? this.firstPersonRodTip() : undefined }
+-+    }
+++      const rotation = wr.cameraShake.getBaseRotation()
+++      const sneaking = !!this.worldRenderer.playerStateReactive.sneaking
+++      // (its pose as its camera has it: crouching at once, swimming or flying as the server says; its box that pose's, scaled)
+++      const pose = sneaking ? 5 : Number(t?.meta.pose ?? 0) === 5 ? 0 : Number(t?.meta.pose ?? 0)
+++      const box = avatarBox(pose, (localPlayer.originalEntity as { scale?: number }).scale)
+++      if (t) local = { ...t, pos: feet, yaw: rotation.yaw, pitch: rotation.pitch, ...box, meta: { ...t.meta, pose }, crouching: sneaking, firstPerson, rodTip: firstPerson ? this.firstPersonRodTip() : undefined }
+++    }
+++    const held = [wr.holdingBlock, wr.holdingBlockLeft].find(h => (h as any)?.lastHeldItem?.name === 'fishing_rod') as any
+ +    this.tethers.update({
+ +      entities,
+ +      local,
+ +      camera: wr.camera,
+ +      eye: wr.cameraWorldPos,
+++      swing: held?.swingAnimator?.getSwingProgress?.() ?? 0,
+++      fov: wr.displayOptions.inWorldRenderingConfig.fov,
+ +      now,
+ +      toScene: p => new THREE.Vector3(wr.sceneOrigin.toSceneX(p.x), wr.sceneOrigin.toSceneY(p.y), wr.sceneOrigin.toSceneZ(p.z)),
+-+      light: (x, y, z) => {
+++      lightLevel: (x, y, z) => {
+++        // (unknown — not loaded, out of the world —: the light cache's own fallback, no block light under the open sky)
+++        const sample = wr.rendererLightCache.getRawLight(x, y, z)
+++        return sample ?? { block: 0, sky: 15 }
+++      },
+++      lightColor: (block, sky) => {
+ +        const lightmap = wr.lightmap
+ +        if (!lightmap || wr.worldRendererConfig.enableLighting === false) return WHITE_LIGHT
+-+        const sample = wr.rendererLightCache.getLight(x, y, z)
+-+        return lightmap.sample(sample.block, sample.sky, { r: 1, g: 1, b: 1 })
+++        return lightmap.sample(block / 15, sky / 15, { r: 1, g: 1, b: 1 })
+ +      }
+ +    })
+ +  }
+@@ -13909,7 +13928,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+ +
+ +  private emptyTetherFrame(now: number): TetherFrame {
+ +    const wr = this.worldRenderer
+-+    return { entities: new Map(), camera: wr.camera, eye: wr.cameraWorldPos, now, toScene: () => new THREE.Vector3(), light: () => WHITE_LIGHT }
+++    return { entities: new Map(), camera: wr.camera, eye: wr.cameraWorldPos, now, toScene: () => new THREE.Vector3(), lightLevel: () => ({ block: 15, sky: 15 }), lightColor: () => WHITE_LIGHT }
+ +  }
+ +
+ +  addMapModel(entityMesh: THREE.Object3D, mapNumber: number, rotation: number) {
+@@ -13917,7 +13936,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3081,8 @@ export class Entities {
++@@ -1766,7 +3100,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -13927,7 +13946,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3092,11 @@ export class Entities {
++@@ -1776,10 +3111,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -13941,7 +13960,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,19 +3112,21 @@ export class Entities {
++@@ -1795,19 +3131,21 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -13971,7 +13990,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3141,58 @@ export class Entities {
++@@ -1822,11 +3160,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -14032,7 +14051,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3280,16 @@ export class Entities {
++@@ -1914,33 +3299,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -14075,7 +14094,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,27 +3337,107 @@ export class Entities {
++@@ -1988,27 +3356,107 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -14196,7 +14215,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..678ec2891d83c356d51959b98bfa0559
+    }
+  }
+  
+-@@ -2058,103 +3487,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3506,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -16340,41 +16359,36 @@ index 0000000000000000000000000000000000000000..62c835533aa41124944f6542d5ba5142
+ +}
+ diff --git a/src/three/entity/entityTethers.ts b/src/three/entity/entityTethers.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a36ab85f9
++index 0000000000000000000000000000000000000000..17a1cf1f45ed70552aff54f8c050896b2dae80da
+ --- /dev/null
+ +++ b/src/three/entity/entityTethers.ts
+-@@ -0,0 +1,516 @@
++@@ -0,0 +1,472 @@
+ +//@ts-nocheck
+ +// What the game draws between two entities: a fishing line from the rod's hand to its bobber (FishingHookRenderer), a lead
+ +// from a leashed mob to who holds it — a player's hand, a fence's knot, another mob — (LeashFeatureRenderer), a guardian's
+ +// beam to its target while it charges (GuardianRenderer), and the ender dragon's healing beam from the nearest end crystal
+ +// (EnderDragonRenderer, EnderDragon.checkCrystals; a crystal's own beam to its beam_target is drawn by entities.ts). Each frame,
+-+// after the entities are moved, every line and beam is rebuilt from their positions (world coordinates, then the scene's).
+++// after the entities are moved, every line and beam is rebuilt from their positions (world coordinates, then the scene's);
+++// where they attach to an entity is the game's (tetherPoints.ts).
+ +import * as THREE from 'three'
+ +import { loadTexture } from '../threeJsUtils'
+ +import { createCrystalBeam, updateCrystalBeam } from './specialEntities'
+ +import { endCrystalY } from './vanillaEntities'
+-+
+-+type Vec = { x: number; y: number; z: number }
+++import { type AttachEntity, type Vec, eyeHeightOf, leadsOf, positionOf, rodHandFirstPerson, rodHandThirdPerson, ropeHoldPosition } from './tetherPoints'
+ +
+ +/** An entity as the tethers see it: where it is (world, interpolated), how it is turned, its size and metadata by name. */
+-+export type TetherEntity = {
+++export type TetherEntity = AttachEntity & {
+ +  id: number
+-+  name: string
+-+  pos: Vec
+-+  /** the scene group's yaw (three.js: the model faces -z turned by it) */
+-+  yaw: number
+-+  width: number
+-+  height: number
+ +  /** sneaking (shared flags 0x02) */
+ +  crouching: boolean
+-+  meta: Record<string, any>
+-+  /** a player's main arm is the left one */
+-+  leftHanded?: boolean
+-+  /** the item in its main hand */
+-+  mainHandItem?: string
+++  /** the item in its main hand: null when it is empty, undefined when unknown */
+++  mainHandItem?: string | null
+ +  objectData?: number
+ +  leashHolderId?: number | null
+++  /** burning: its block light is 15 (EntityRenderer.getBlockLightLevel) */
+++  burning?: boolean
+++  /** its age in ticks as the client counts it (an end crystal's bob) */
+++  ageTicks?: number
+ +  object: THREE.Object3D
+ +}
+ +
+@@ -16386,101 +16400,39 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +  camera: THREE.PerspectiveCamera
+ +  /** the local player's eyes (world) */
+ +  eye: Vec
+++  /** the local player's swing (0..1, its first-person hand's) and the FOV option (degrees) */
+++  swing?: number
+++  fov?: number
+ +  now: number
+ +  toScene: (p: Vec) => THREE.Vector3
+-+  /** the lightmap's colour at a block (white without light data) */
+-+  light: (x: number, y: number, z: number) => { r: number; g: number; b: number }
+-+}
+-+
+-+/** The game's eye heights where they are not 0.85 × the height (EntityType.Builder.eyeHeight). */
+-+const EYE_HEIGHT: Record<string, number> = {
+-+  player: 1.62,
+-+  mannequin: 1.62,
+-+  guardian: 0.425,
+-+  elder_guardian: 0.99875,
+-+  armor_stand: 1.7775,
+-+  cat: 0.35,
+-+  ocelot: 0.35,
+-+  fox: 0.4,
+-+  wolf: 0.68,
+-+  axolotl: 0.2751,
+-+  armadillo: 0.26,
+-+  salmon: 0.26,
+-+  tropical_fish: 0.26,
+-+  cod: 0.195,
+-+  pufferfish: 0.455,
+-+  spider: 0.65,
+-+  cave_spider: 0.45,
+-+  bee: 0.3,
+-+  allay: 0.36,
+-+  chicken: 0.644,
+-+  cow: 1.3,
+-+  pig: 0.765,
+-+  sheep: 1.235,
+-+  goat: 1.105,
+-+  horse: 1.52,
+-+  donkey: 1.425,
+-+  mule: 1.52,
+-+  llama: 1.7765,
+-+  trader_llama: 1.7765,
+-+  camel: 2.275,
+-+  sniffer: 1.05,
+-+  frog: 0.425,
+-+  rabbit: 0.425,
+-+  parrot: 0.54,
+-+  happy_ghast: 2.6
+-+}
+-+export const eyeHeightOf = (name: string, height: number) => EYE_HEIGHT[name] ?? height * 0.85
+-+
+-+/** A point of an entity's frame (x right, y up, z backwards — the model faces -z) in the world. */
+-+const fromLocal = (e: { pos: Vec; yaw: number }, x: number, y: number, z: number): Vec => {
+-+  const c = Math.cos(e.yaw)
+-+  const s = Math.sin(e.yaw)
+-+  return { x: e.pos.x + c * x + s * z, y: e.pos.y + y, z: e.pos.z - s * x + c * z }
+++  /** the block and sky light levels (0..15) at a block (15 and 15 without light data) */
+++  lightLevel: (x: number, y: number, z: number) => { block: number; sky: number }
+++  /** the lightmap's colour of two light levels (white without one) */
+++  lightColor: (block: number, sky: number) => { r: number; g: number; b: number }
+ +}
+ +
+-+/** The arm holding the rod: the main arm when the rod is in the main hand, else the other (FishingHookRenderer.getHoldingArm). */
+-+const rodSide = (e: TetherEntity) => (e.leftHanded ? -1 : 1) * (e.mainHandItem && e.mainHandItem !== 'fishing_rod' ? -1 : 1)
+++/** The arm holding the rod (FishingHookRenderer.getHoldingArm): the main arm when the rod is in the main hand, else the
+++ * other; 1 the right one. A player whose main hand is not known holds it in its main hand. */
+++const rodSide = (e: TetherEntity) => (e.leftHanded ? -1 : 1) * (e.mainHandItem !== undefined && e.mainHandItem !== 'fishing_rod' ? -1 : 1)
+ +
+-+/** FishingHookRenderer.getPlayerHandPos: the rod's tip as the line starts from it. */
+++/** FishingHookRenderer.getPlayerHandPos: where the line starts. */
+ +function rodHand(owner: TetherEntity, frame: TetherFrame, firstPerson: boolean): Vec {
+ +  const side = rodSide(owner)
+-+  // (the client draws its held items its own way: the line from the tip of the rod as it is drawn)
+-+  if (firstPerson && frame.local?.rodTip) return frame.local.rodTip
+-+  if (firstPerson) {
+-+    // (the camera's near plane point (side × 0.525, -0.1), scaled by 960 / fov, from the eyes)
+-+    const camera = frame.camera
+-+    const e = camera.matrixWorld.elements
+-+    const right = new THREE.Vector3(e[0], e[1], e[2]).normalize()
+-+    const up = new THREE.Vector3(e[4], e[5], e[6]).normalize()
+-+    const forward = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize()
+-+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * 0.05
+-+    const halfWidth = halfHeight * camera.aspect
+-+    const scale = 960 / camera.fov
+-+    const v = forward
+-+      .multiplyScalar(0.05)
+-+      .addScaledVector(up, halfHeight * -0.1)
+-+      .addScaledVector(right, halfWidth * side * 0.525)
+-+      .multiplyScalar(scale)
+-+    return { x: frame.eye.x + v.x, y: frame.eye.y + v.y, z: frame.eye.z + v.z }
+-+  }
+-+  const eye = eyeHeightOf(owner.name, owner.height)
+-+  return fromLocal(owner, side * 0.35, eye - 0.45 + (owner.crouching ? -0.1875 : 0), -0.8)
+-+}
+-+
+-+/** Entity.getRopeHoldPosition: a player's hand (Player), a knot's centre, else 0.7 of its eye height. */
+-+function ropeHold(holder: TetherEntity): Vec {
+-+  if (holder.name === 'player' || holder.name === 'mannequin') {
+-+    const side = holder.leftHanded ? -1 : 1
+-+    const height = holder.crouching ? 1.5 : holder.height
+-+    return fromLocal(holder, side * 0.22, height - 1, holder.crouching ? 0.2 : -0.07)
+-+  }
+-+  if (holder.name === 'leash_knot') return { x: holder.pos.x, y: holder.pos.y + 0.2, z: holder.pos.z }
+-+  return { x: holder.pos.x, y: holder.pos.y + eyeHeightOf(holder.name, holder.height) * 0.7, z: holder.pos.z }
+-+}
+-+
+-+/** Leashable.getLeashOffset: the eyes' height, 0.4 of the width ahead. */
+-+const leashStart = (e: TetherEntity): Vec => fromLocal(e, 0, eyeHeightOf(e.name, e.height), -e.width * 0.4)
+++  if (!firstPerson) return rodHandThirdPerson(owner, side)
+++  // (the client draws its held items its own way: the line from the tip of the rod as it is drawn, its swing included)
+++  if (frame.local?.rodTip) return frame.local.rodTip
+++  const e = frame.camera.matrixWorld.elements
+++  const right = new THREE.Vector3(e[0], e[1], e[2]).normalize()
+++  const up = new THREE.Vector3(e[4], e[5], e[6]).normalize()
+++  const forward = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize()
+++  return rodHandFirstPerson(frame.eye, side, frame.fov ?? frame.camera.fov, frame.camera.aspect, frame.swing ?? 0, forward, up, right)
+++}
+++
+++/** An entity's eyes (Entity.getEyePosition), whose block lights its end of a lead. */
+++const eyePosition = (e: TetherEntity): Vec => {
+++  const pos = positionOf(e)
+++  return { x: pos.x, y: pos.y + eyeHeightOf(e), z: pos.z }
+++}
+ +
+ +/** The guardian's attack duration (Guardian.getAttackDuration: 80 ticks, 60 for an elder). */
+ +const attackDuration = (name: string) => (name === 'elder_guardian' ? 60 : 80)
+@@ -16606,21 +16558,34 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +    this.lines.commit(n)
+ +  }
+ +
+++  /** Each lead's light levels at its two ends (EntityRenderer.extractRenderState: the blocks of the two entities' eyes). */
+++  private leadLight(frame: TetherFrame, e: TetherEntity) {
+++    const eye = eyePosition(e)
+++    const light = frame.lightLevel(Math.floor(eye.x), Math.floor(eye.y), Math.floor(eye.z))
+++    return { block: e.burning ? 15 : light.block, sky: light.sky }
+++  }
+++
+ +  private updateLeads(frame: TetherFrame) {
+-+    const leashed = [...frame.entities.values()].filter(e => e.leashHolderId !== undefined && e.leashHolderId !== null)
+++    const leads: Array<{ start: Vec; end: Vec; slack: boolean; from: { block: number; sky: number }; to: { block: number; sky: number } }> = []
+++    for (const e of frame.entities.values()) {
+++      if (e.leashHolderId === undefined || e.leashHolderId === null) continue
+++      const holder = this.entity(frame, e.leashHolderId)
+++      if (!holder) continue
+++      // (the local player's hand is the game's Player.getRopeHoldPosition in first person too: no camera point)
+++      const from = this.leadLight(frame, e)
+++      const to = this.leadLight(frame, holder)
+++      for (const lead of leadsOf(e, holder, ropeHoldPosition(holder))) leads.push({ ...lead, from, to })
+++    }
+ +    // (two strips of 25 vertex pairs each, one triangle strip in the game)
+ +    const perLead = 100
+-+    this.leads.reserve(leashed.length * perLead, leashed.length * (perLead - 2) * 3)
+++    this.leads.reserve(leads.length * perLead, leads.length * (perLead - 2) * 3)
+ +    let v = 0
+ +    let idx = 0
+ +    const positions = this.leads.positions
+ +    const colors = this.leads.colors
+ +    const indices = this.leads.indices!
+-+    for (const e of leashed) {
+-+      const holder = this.entity(frame, e.leashHolderId)
+-+      if (!holder) continue
+-+      const start = leashStart(e)
+-+      const end = holder === frame.local && frame.local.firstPerson ? ropeHoldFirstPerson(frame) : ropeHold(holder)
+++    for (const { start, end, slack, from, to } of leads) {
+++      // (LeashFeatureRenderer: 0.05 wide across the lead's horizontal direction)
+ +      const f = end.x - start.x
+ +      const g = end.y - start.y
+ +      const h = end.z - start.z
+@@ -16628,17 +16593,14 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +      const half = (0.05 / 2) / horizontal
+ +      const dx = h * half
+ +      const dz = f * half
+-+      const lightStart = frame.light(Math.floor(start.x), Math.floor(e.pos.y + eyeHeightOf(e.name, e.height)), Math.floor(start.z))
+-+      const lightEnd = frame.light(Math.floor(end.x), Math.floor(end.y), Math.floor(end.z))
+ +      const first = v
+ +      const pair = (index: number, yOffset: number, reverse: boolean) => {
+ +        const t = index / 24
+ +        const shade = index % 2 === (reverse ? 1 : 0) ? 0.7 : 1
+-+        // (slack: the rope hangs, lowest near its lower end)
+-+        const y = g > 0 ? g * t * t : g - g * (1 - t) * (1 - t)
+-+        const lr = lightStart.r + (lightEnd.r - lightStart.r) * t
+-+        const lg = lightStart.g + (lightEnd.g - lightStart.g) * t
+-+        const lb = lightStart.b + (lightEnd.b - lightStart.b) * t
+++        // (slack: the rope hangs, lowest near its lower end; a happy ghast's four are taut)
+++        const y = slack ? (g > 0 ? g * t * t : g - g * (1 - t) * (1 - t)) : g * t
+++        // (the light levels from one end to the other, whole levels as the game packs them)
+++        const light = frame.lightColor(Math.trunc(from.block + (to.block - from.block) * t), Math.trunc(from.sky + (to.sky - from.sky) * t))
+ +        for (const [ox, oy, oz] of [
+ +          [-dx, yOffset, dz],
+ +          [dx, 0.05 - yOffset, -dz]
+@@ -16647,9 +16609,9 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +          positions[v * 3] = s.x
+ +          positions[v * 3 + 1] = s.y
+ +          positions[v * 3 + 2] = s.z
+-+          colors[v * 3] = 0.5 * shade * lr
+-+          colors[v * 3 + 1] = 0.4 * shade * lg
+-+          colors[v * 3 + 2] = 0.3 * shade * lb
+++          colors[v * 3] = 0.5 * shade * light.r
+++          colors[v * 3 + 1] = 0.4 * shade * light.g
+++          colors[v * 3 + 2] = 0.3 * shade * light.b
+ +          v++
+ +        }
+ +      }
+@@ -16733,10 +16695,10 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +    const scale = attackTime / duration
+ +    const g = attackTime
+ +    const h = (g * 0.5) % 1
+-+    const eyeY = eyeHeightOf(guardian.name, guardian.height)
+-+    const from = { x: guardian.pos.x, y: guardian.pos.y + eyeY, z: guardian.pos.z }
+-+    const targetHeight = target === frame.local ? 1.8 : target.height
+-+    const to = { x: target.pos.x, y: target.pos.y + targetHeight * 0.5, z: target.pos.z }
+++    // (GuardianRenderer.extractRenderState: from its eyes to the middle of the target's box as it is now — a crouching or
+++    // swimming player's lower)
+++    const from = eyePosition(guardian)
+++    const to = { x: target.pos.x, y: target.pos.y + target.height * 0.5, z: target.pos.z }
+ +    const dir = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z)
+ +    const length = dir.length() + 1
+ +    dir.normalize()
+@@ -16832,10 +16794,11 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +        state.beam.visible = false
+ +        continue
+ +      }
+-+      // (EnderDragonRenderer: from the dragon to the crystal's position raised by EndCrystalRenderer.getY, its bob)
+-+      const ageTicks = frame.now / 50
+-+      const from = frame.toScene(dragon.pos)
+-+      const to = frame.toScene({ x: crystal.pos.x, y: crystal.pos.y + endCrystalY(ageTicks), z: crystal.pos.z })
+++      // (EnderDragonRenderer: beamOffset is the crystal's position raised by EndCrystalRenderer.getY — its bob, the crystal's
+++      // own age, as its glass — and submitCrystalBeams draws it 2 higher at both ends, as the crystal's own beam is drawn)
+++      const ageTicks = dragon.ageTicks ?? frame.now / 50
+++      const from = frame.toScene({ x: dragon.pos.x, y: dragon.pos.y + 2, z: dragon.pos.z })
+++      const to = frame.toScene({ x: crystal.pos.x, y: crystal.pos.y + 2 + endCrystalY(crystal.ageTicks ?? ageTicks), z: crystal.pos.z })
+ +      updateCrystalBeam(state.beam, from, to, ageTicks)
+ +      state.beam.updateMatrix()
+ +      state.beam.visible = true
+@@ -16844,22 +16807,34 @@ index 0000000000000000000000000000000000000000..603d4d4ff14cb90f29398f3914029a3a
+ +      if (seen.has(id)) continue
+ +      state.beam.removeFromParent()
+ +      state.beam.geometry.dispose()
+++      const material = state.beam.material as THREE.MeshBasicMaterial
+++      material.map?.dispose()
+++      material.dispose()
+ +      this.dragonBeams.delete(id)
+ +    }
+ +  }
+ +
+ +  dispose() {
+ +    this.group.removeFromParent()
+-+    this.group.traverse(c => (c as THREE.Mesh).geometry?.dispose())
+++    // (the lines', leads' and beams' geometries and materials — each dragon beam has its own texture copy —, the guardian
+++    // beam's texture)
+++    this.group.traverse(c => {
+++      const mesh = c as THREE.Mesh
+++      mesh.geometry?.dispose()
+++      const material = mesh.material as THREE.MeshBasicMaterial | undefined
+++      if (material && material !== this.beamMaterial) {
+++        if (mesh.name === 'dragon_beam') material.map?.dispose()
+++        material.dispose()
+++      }
+++    })
+++    this.beamMaterial?.dispose()
+++    this.beamTexture?.dispose()
+++    this.beamMaterial = undefined
+++    this.beamTexture = undefined
+ +    this.guardianBeams.clear()
+ +    this.dragonBeams.clear()
+ +  }
+ +}
+-+
+-+/** The local player's rope hand seen in first person: as the game, its Player.getRopeHoldPosition from its feet (no camera point). */
+-+function ropeHoldFirstPerson(frame: TetherFrame): Vec {
+-+  return ropeHold(frame.local!)
+-+}
+ diff --git a/src/three/entity/humanoidLayers.ts b/src/three/entity/humanoidLayers.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..f2612c772d710a84bdd54d2a39e6764801527d93
+@@ -22202,6 +22177,297 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
+ +  mesh.name = 'fallback_box'
+ +  return mesh
+ +}
++diff --git a/src/three/entity/tetherPoints.ts b/src/three/entity/tetherPoints.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..5cdc9776cd64c2973ab66f191284d2c01fc48632
++--- /dev/null
+++++ b/src/three/entity/tetherPoints.ts
++@@ -0,0 +1,285 @@
+++//@ts-nocheck
+++// Where the game attaches a lead, a fishing line or a beam to an entity (26.3's client, read with javap): its eye height
+++// (Entity.getEyeHeight: the size in effect — EntityType's, a baby's own, a pose's — from the game's own table, which
+++// Orthros' tools/minecraft/entity-models.mjs reads from its client jar into vanillaModels.json's entityDimensions), the
+++// lead's start on the leashed entity (Leashable.getLeashOffset and its overrides; the four corners of a quad leash,
+++// Leashable.getQuadLeashOffsets), its end on the holder (Entity.getRopeHoldPosition and its overrides; a happy ghast's four
+++// corners, Entity.getQuadLeashHolderOffsets), and the hand a fishing line starts from (FishingHookRenderer.getPlayerHandPos).
+++// Offsets are the game's: x to the entity's left, y up, z ahead, turned by its body yaw (Vec3.yRot(-yBodyRot)).
+++import vanillaModels from './vanillaModels.json'
+++import { isBoatEntityName } from './boatModelRotation'
+++
+++export type Vec = { x: number; y: number; z: number }
+++
+++/** An entity as its attachment points need it: where it is (world), how it is turned, its size and metadata by name. */
+++export type AttachEntity = {
+++  name: string
+++  pos: Vec
+++  /** the scene group's yaw (three.js: the model faces -z turned by it), the game's body yaw */
+++  yaw: number
+++  /** its box as the game sizes it now (baby, pose, scale: the client's entityDimensions.ts) */
+++  width: number
+++  height: number
+++  meta: Record<string, any>
+++  /** the head's pitch, mineflayer's (positive looks up) */
+++  pitch?: number
+++  /** blocks a tick */
+++  velocity?: Vec
+++  /** a player's main arm is the left one */
+++  leftHanded?: boolean
+++}
+++
+++type Size = [number, number, number, boolean?]
+++type Dimensions = {
+++  types?: Record<string, Size>
+++  own?: Record<string, Record<string, Size>>
+++  sleeping?: Size
+++  avatarPoses?: Record<string, Size>
+++}
+++const DIMS: Dimensions = (vanillaModels as any).entityDimensions ?? {}
+++
+++/** net.minecraft.world.entity.Pose, by id */
+++const POSE_NAMES = ['STANDING', 'FALL_FLYING', 'SLEEPING', 'SWIMMING', 'SPIN_ATTACK', 'CROUCHING', 'LONG_JUMPING', 'DYING', 'CROAKING',
+++  'USING_TONGUE', 'SITTING', 'ROARING', 'SNIFFING', 'EMERGING', 'DIGGING', 'SLIDING', 'SHOOTING', 'INHALING']
+++const POSE = { FALL_FLYING: 1, SLEEPING: 2, SWIMMING: 3, SPIN_ATTACK: 4, CROUCHING: 5, SITTING: 10 } as const
+++const STANDING_AVATAR: Size = [0.6, 1.8, 1.62]
+++const SNIFFER_DIGGING = 5
+++
+++const poseOf = (e: AttachEntity) => Number(e.meta?.pose ?? 0) || 0
+++const isAvatar = (name: string) => name === 'player' || name === 'mannequin'
+++const isCamel = (name: string) => name === 'camel' || name === 'camel_husk'
+++
+++/** The size the game gives the entity now, before its scale (LivingEntity.getDefaultDimensions and its overrides). */
+++function sizeOf(e: AttachEntity): Size | undefined {
+++  const name = e.name
+++  const pose = poseOf(e)
+++  if (isAvatar(name)) return DIMS.avatarPoses?.[POSE_NAMES[pose]] ?? DIMS.avatarPoses?.STANDING ?? STANDING_AVATAR
+++  if (pose === POSE.SLEEPING && DIMS.sleeping) return DIMS.sleeping
+++  const own = DIMS.own?.[name]
+++  const baby = e.meta?.baby === true
+++  if (own) {
+++    if (isCamel(name) && pose === POSE.SITTING) return own[baby ? 'BABY_SITTING_DIMENSIONS' : 'ADULT_SITTING_DIMENSIONS']
+++    if (name === 'sniffer' && Number(e.meta?.state) === SNIFFER_DIGGING) return own.DIGGING_DIMENSIONS
+++    if (name === 'armor_stand') {
+++      const flags = Number(e.meta?.client_flags ?? 0)
+++      if (flags & 0x10) return own.MARKER_DIMENSIONS
+++      if (flags & 0x01) return own.BABY_DIMENSIONS
+++      return DIMS.types?.[name]
+++    }
+++    if (baby) return own.BABY_DIMENSIONS ?? own.BABY_STANDING_DIMENSIONS ?? DIMS.types?.[name]
+++  }
+++  // (a baby without a size of its own is the adult at half its size: the same proportions)
+++  return DIMS.types?.[name]
+++}
+++
+++/** Entity.getEyeHeight: the eye height of that size, scaled as the entity's box is (the game's default: 0.85 of the height). */
+++export function eyeHeightOf(e: AttachEntity): number {
+++  const size = sizeOf(e)
+++  if (!size) return e.height * 0.85
+++  return size[1] > 0 ? (e.height * size[2]) / size[1] : size[2]
+++}
+++
+++/** The scale of a player's box (the scale attribute), from its height and its pose's. */
+++function avatarScale(e: AttachEntity) {
+++  const size = sizeOf(e)!
+++  return size[1] > 0 && e.height > 0 && !size[3] ? e.height / size[1] : 1
+++}
+++
+++/**
+++ * The local player's box (mineflayer sizes its entity without the scale): its pose's (Avatar.POSES), times its scale (the
+++ * scale attribute, which the client puts on its entity) but for the fixed ones (sleeping, dying). The game's box changes with
+++ * the pose at once; the camera's eye height only eases toward it (Camera.tick), so it is not read here.
+++ */
+++export function avatarBox(pose: number, scale = 1): { width: number; height: number } {
+++  const size = DIMS.avatarPoses?.[POSE_NAMES[pose]] ?? DIMS.avatarPoses?.STANDING ?? STANDING_AVATAR
+++  const s = size[3] || !(scale > 0) ? 1 : scale
+++  return { width: size[0] * s, height: size[1] * s }
+++}
+++
+++/** The entity's offset (the game's: x left, y up, z ahead) turned by its body yaw, from `origin` (its position). */
+++export function fromVanilla(e: { pos: Vec; yaw: number }, x: number, y: number, z: number, origin: Vec = e.pos): Vec {
+++  // (the scene's yaw θ is π − the game's yaw: the game's left is the model's -x, its front the model's -z)
+++  const c = Math.cos(e.yaw)
+++  const s = Math.sin(e.yaw)
+++  return { x: origin.x - c * x - s * z, y: origin.y + y, z: origin.z + s * x - c * z }
+++}
+++
+++const xRot = (v: Vec, a: number): Vec => ({ x: v.x, y: v.y * Math.cos(a) + v.z * Math.sin(a), z: v.z * Math.cos(a) - v.y * Math.sin(a) })
+++const yRot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) + v.z * Math.sin(a), y: v.y, z: v.z * Math.cos(a) - v.x * Math.sin(a) })
+++const zRot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) + v.y * Math.sin(a), y: v.y * Math.cos(a) - v.x * Math.sin(a), z: v.z })
+++
+++// ------------------------------------------------------------------------------------------------- leashed entities
+++
+++/** Leashable.getLeashOffset's overrides of the form (0, a × eye height, b × width) */
+++const LEASH_EYE_WIDTH: Record<string, [number, number]> = {
+++  pig: [0.6, 0.4],
+++  strider: [0.6, 0.4],
+++  wolf: [0.6, 0.4],
+++  rabbit: [0.6, 0.4],
+++  llama: [0.75, 0.5],
+++  trader_llama: [0.75, 0.5],
+++  iron_golem: [0.875, 0.4],
+++  snow_golem: [0.75, 0.4],
+++  copper_golem: [0.75, 0],
+++  bee: [0.5, 0.2],
+++  fox: [0.55, 0.4],
+++  allay: [0.6, 0.1],
+++  ocelot: [0.5, 0.4],
+++  parrot: [0.5, 0.4]
+++}
+++
+++/** Leashable.getLeashOffset (the game's offset, unturned): the eyes, 0.4 of the width ahead, unless the type has its own. */
+++export function leashOffset(e: AttachEntity): Vec {
+++  const name = e.name
+++  if (isBoatEntityName(name)) return { x: 0, y: 0.88 * e.height, z: 0.64 * e.width }
+++  if (name === 'happy_ghast') return { x: 0, y: 0, z: 0 }
+++  if (name === 'sulfur_cube') return { x: 0, y: e.height / 2, z: 0 }
+++  if (isCamel(name)) {
+++    // (Camel.getLeashOffset: getBodyAnchorAnimationYOffset at rest — standing or sitting, not between —, 0.56 of the width)
+++    const age = e.meta?.baby === true ? 0.5 : 1
+++    const sitting = poseOf(e) === POSE.SITTING || Number(e.meta?.last_pose_change_tick ?? 0) < 0
+++    return { x: 0, y: e.height - (age === 0.5 ? 0.09375 : 0.375) + (sitting ? 0.2 * age : 0) - 0.2 * age, z: 0.56 * e.width }
+++  }
+++  const [eye, width] = LEASH_EYE_WIDTH[name] ?? [1, 0.4]
+++  return { x: 0, y: eye * eyeHeightOf(e), z: width * e.width }
+++}
+++
+++/** Leashable.createQuadLeashOffsets(entity, a, b, c, d): four corners (x across, z along, y up), as fractions of its box. */
+++function quadCorners(e: AttachEntity, [a, b, c, d]: [number, number, number, number]): Vec[] {
+++  const w = e.width
+++  const y = d * e.height
+++  return [
+++    { x: -c * w, y, z: b * w + a * w },
+++    { x: -c * w, y, z: -b * w + a * w },
+++    { x: c * w, y, z: -b * w + a * w },
+++    { x: c * w, y, z: b * w + a * w }
+++  ]
+++}
+++
+++const HORSE_QUAD: [number, number, number, number] = [0.04, 0.52, 0.23, 0.87]
+++const CHESTED_QUAD: [number, number, number, number] = [0.04, 0.41, 0.18, 0.73]
+++/** Leashable.supportQuadLeash's types and their getQuadLeashOffsets (llamas are chested horses without a quad leash) */
+++const QUAD_LEASHED: Record<string, [number, number, number, number]> = {
+++  horse: HORSE_QUAD,
+++  skeleton_horse: HORSE_QUAD,
+++  zombie_horse: CHESTED_QUAD,
+++  donkey: CHESTED_QUAD,
+++  mule: CHESTED_QUAD,
+++  camel: [0.02, 0.48, 0.25, 0.82],
+++  camel_husk: [0.02, 0.48, 0.25, 0.82],
+++  sniffer: [-0.01, 0.63, 0.38, 1.15]
+++}
+++const BOAT_QUAD: [number, number, number, number] = [0, 0.64, 0.382, 0.88]
+++/** Entity.supportQuadLeashAsHolder's types and their getQuadLeashHolderOffsets (the ghast's are Entity's) */
+++const QUAD_HOLDERS: Record<string, [number, number, number, number]> = {
+++  happy_ghast: [-0.03125, 0.4375, 0.46875, 0.03125],
+++  ghast: [0, 0.5, 0.5, 0]
+++}
+++
+++/** One lead as the game draws it (EntityRenderState.LeashState): from the leashed entity to its holder, sagging or taut. */
+++export type Lead = { start: Vec; end: Vec; slack: boolean }
+++
+++/**
+++ * EntityRenderer.extractRenderState's leads: four taut ones from the corners of a horse, a camel, a sniffer or a boat to the
+++ * corners of the happy ghast that holds it, else one from its leash offset to the holder's rope hold position.
+++ */
+++export function leadsOf(leashed: AttachEntity, holder: AttachEntity, holdPosition: Vec): Lead[] {
+++  const quad = isBoatEntityName(leashed.name) ? BOAT_QUAD : QUAD_LEASHED[leashed.name]
+++  const holderQuad = QUAD_HOLDERS[holder.name]
+++  if (quad && holderQuad) {
+++    const from = quadCorners(leashed, quad)
+++    const to = quadCorners(holder, holderQuad)
+++    return from.map((p, i) => ({
+++      start: fromVanilla(leashed, p.x, p.y, p.z),
+++      end: fromVanilla(holder, to[i]!.x, to[i]!.y, to[i]!.z),
+++      slack: false
+++    }))
+++  }
+++  const o = leashOffset(leashed)
+++  return [{ start: fromVanilla(leashed, o.x, o.y, o.z), end: holdPosition, slack: true }]
+++}
+++
+++// ------------------------------------------------------------------------------------------------- holders
+++
+++/**
+++ * Where the game has the entity: a fence knot at its block's centre, 0.375 up (LeashFenceKnotEntity.recalculateBoundingBox,
+++ * which the game's client runs on the spawn packet's block position — mineflayer keeps that position, the block's corner).
+++ */
+++export function positionOf(e: { name: string; pos: Vec }): Vec {
+++  if (e.name !== 'leash_knot') return e.pos
+++  return { x: Math.floor(e.pos.x) + 0.5, y: Math.floor(e.pos.y) + 0.375, z: Math.floor(e.pos.z) + 0.5 }
+++}
+++
+++/** Entity.getRopeHoldPosition and its overrides: a player's hand, a knot's centre, a villager's hands, else 0.7 of its eyes. */
+++export function ropeHoldPosition(holder: AttachEntity): Vec {
+++  const name = holder.name
+++  if (name === 'player') return playerRopeHold(holder)
+++  if (name === 'leash_knot') {
+++    const knot = positionOf(holder)
+++    return { x: knot.x, y: knot.y + 0.2, z: knot.z }
+++  }
+++  // (AbstractVillager: a villager's or a wandering trader's crossed arms)
+++  if (name === 'villager' || name === 'wandering_trader') return fromVanilla(holder, 0, holder.height - 1, 0.2)
+++  return { x: holder.pos.x, y: holder.pos.y + eyeHeightOf(holder) * 0.7, z: holder.pos.z }
+++}
+++
+++/** Player.getRopeHoldPosition: the main hand, by its pose — flying with an elytra or a riptide, swimming, or standing. */
+++function playerRopeHold(p: AttachEntity): Vec {
+++  const side = 0.22 * (p.leftHanded ? 1 : -1)
+++  const xRotation = -(p.pitch ?? 0)
+++  const pose = poseOf(p)
+++  const shared = Number(p.meta?.shared_flags ?? 0)
+++  const living = Number(p.meta?.living_entity_flags ?? 0)
+++  if (pose === POSE.FALL_FLYING || pose === POSE.SPIN_ATTACK || (shared & 0x80) !== 0 || (living & 0x04) !== 0) {
+++    // (its roll: the angle from where it looks to where it goes, horizontally)
+++    const v = p.velocity ?? { x: 0, y: 0, z: 0 }
+++    const look = { x: -Math.sin(p.yaw), z: -Math.cos(p.yaw) }
+++    const moving = v.x * v.x + v.z * v.z
+++    let roll = 0
+++    if (moving > 0) {
+++      const cos = Math.max(-1, Math.min(1, (v.x * look.x + v.z * look.z) / Math.sqrt(moving)))
+++      roll = Math.sign(v.x * look.z - v.z * look.x) * Math.acos(cos)
+++    }
+++    const o = xRot(zRot({ x: side, y: -0.11, z: 0.85 }, -roll), -xRotation)
+++    return fromVanilla(p, o.x, o.y, o.z)
+++  }
+++  if (pose === POSE.SWIMMING) {
+++    const o = xRot({ x: side, y: 0.2, z: -0.15 }, -xRotation)
+++    return fromVanilla(p, o.x, o.y, o.z)
+++  }
+++  return fromVanilla(p, side, p.height - 1, pose === POSE.CROUCHING ? -0.2 : 0.07)
+++}
+++
+++// ------------------------------------------------------------------------------------------------- fishing lines
+++
+++/**
+++ * FishingHookRenderer.getPlayerHandPos seen from outside (third person, or another player): 0.35 to the side of the arm
+++ * holding the rod (`side`: 1 the right one), 0.8 ahead, 0.45 under the eyes (0.1875 lower crouching), the player's scale.
+++ */
+++export function rodHandThirdPerson(owner: AttachEntity, side: number): Vec {
+++  const scale = avatarScale(owner)
+++  const crouch = poseOf(owner) === POSE.CROUCHING ? -0.1875 : 0
+++  return fromVanilla(owner, -side * 0.35 * scale, eyeHeightOf(owner) + crouch - 0.45 * scale, 0.8 * scale)
+++}
+++
+++/**
+++ * FishingHookRenderer.getPlayerHandPos in first person: the point (side × 0.525, -0.1) of the camera's near plane, times
+++ * 960 / the FOV option, turned by the swing (sin(√swing × π): half of it around the world's y axis, -0.7 of it around its
+++ * x axis), from the eyes. `forward`, `up`, `right`: the camera's unit axes; `aspect`: the view's width / height.
+++ */
+++export function rodHandFirstPerson(eye: Vec, side: number, fovDegrees: number, aspect: number, swing: number, forward: Vec, up: Vec, right: Vec): Vec {
+++  const near = 0.05
+++  const halfHeight = Math.tan((fovDegrees * Math.PI) / 180 / 2) * near
+++  const halfWidth = halfHeight * aspect
+++  const scale = 960 / fovDegrees
+++  const a = halfHeight * -0.1
+++  const b = halfWidth * side * 0.525
+++  let v: Vec = {
+++    x: (forward.x * near + up.x * a + right.x * b) * scale,
+++    y: (forward.y * near + up.y * a + right.y * b) * scale,
+++    z: (forward.z * near + up.z * a + right.z * b) * scale
+++  }
+++  const f = Math.sin(Math.sqrt(Math.max(0, swing)) * Math.PI)
+++  v = xRot(yRot(v, f * 0.5), -f * 0.7)
+++  return { x: eye.x + v.x, y: eye.y + v.y, z: eye.z + v.z }
+++}
+ diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..e2f9810bf9de1c74cefbb1e1f183f3c5dbcfbdc2
+diff --git a/patches/mineflayer-mouse.patch b/patches/mineflayer-mouse.patch
+index 81eb45e..ea4d37c 100644
+--- a/patches/mineflayer-mouse.patch
++++ b/patches/mineflayer-mouse.patch
+@@ -651,10 +651,10 @@ index 0000000000000000000000000000000000000000..ed19e5bdcfcd6da498589d1013a8c074
+ +}): PickResult;
+ diff --git a/dist/reach.js b/dist/reach.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e32ba700d219ce3024bdcbe1eee498fe8570983b
++index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110b679c5af
+ --- /dev/null
+ +++ b/dist/reach.js
+-@@ -0,0 +1,368 @@
++@@ -0,0 +1,369 @@
+ +"use strict";
+ +// What the crosshair targets, as vanilla's GameRenderer.pick: one ray from the eye (the pose's eye height, scaled), the
+ +// block under it within block_interaction_range, the nearest pickable entity before that block within
+@@ -710,11 +710,12 @@ index 0000000000000000000000000000000000000000..e32ba700d219ce3024bdcbe1eee498fe
+ +    return undefined;
+ +}
+ +/**
+-+ * The scale attribute (LivingEntity.getScale, clamped to [0.0625, 16]). Read only under its registry id or bare name: the 26.1 packet
+-+ * key mapper of minecraft-data gives 'generic.scale' to another attribute's id (movement_speed), its own id maps elsewhere.
+++ * The scale attribute (LivingEntity.getScale, clamped to [0.0625, 16]), under its registry id, its bare name or the packet's key
+++ * 'generic.scale' (the client's data rebuilds the attribute key mapper of 1.21 on in the registry's order, makeOptimizedMcData.mjs:
+++ * minecraft-data's own 26.1 mapper gave 'generic.scale' to the movement speed).
+ + */
+ +function getEntityScale(entity) {
+-+    const attribute = findAttribute(entity, 'scale', ['minecraft:', '']);
+++    const attribute = findAttribute(entity, 'scale', ['minecraft:', 'generic.', '']);
+ +    if (!attribute)
+ +        return 1;
+ +    const value = (0, attributes_1.calculateAttribute)(attribute);
+diff --git a/src/entities.ts b/src/entities.ts
+index d7e1b65..49994c7 100644
+--- a/src/entities.ts
++++ b/src/entities.ts
+@@ -7,6 +7,7 @@ import { subscribeKey } from 'valtio/utils'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { Team } from 'mineflayer'
+ import { getPlayerStateUtils } from 'minecraft-renderer/src'
++import { getEntityScale } from 'mineflayer-mouse/dist/reach'
+ import { defaultSkinForUuid, profileTextureUrl } from 'minecraft-renderer/src/lib/utils/skins'
+ import { options, watchValue } from './optionsStorage'
+ import { gameAdditionalState, miscUiState } from './globalState'
+@@ -14,6 +15,7 @@ import { applySkinCustomization, ownDefaultSkinUrl, ownUuid } from './skinCustom
+ import { EntityStatus } from './mineflayer/entityStatus'
+ import { playerSwingDurationMs } from './mineflayer/attackStrength'
+ import './entityRenderDetails'
++import './mineflayer/entityPrediction'
+ import {
+   applyEntityMovementAnimation,
+   clearLocalPlayerAnimationCache,
+@@ -177,6 +179,19 @@ customEvents.on('gameLoaded', () => {
+     bot.entity.equipment[0] = item
+     appViewer.worldView?.emit('playerEntity', bot.entity)
+   })
++  // (Orthros) the player's scale (its scale attribute) on its entity, for the renderer (its leads, its fishing line): its entity
++  // handed again when it changes
++  const handScale = () => {
++    const own = bot.entity as Entity & { scale?: number }
++    const scale = getEntityScale(own)
++    if (own.scale === scale) return
++    own.scale = scale
++    appViewer.worldView?.emit('playerEntity', own)
++  }
++  handScale()
++  bot.on('entityAttributes', (e) => {
++    if (e === bot.entity) handScale()
++  })
+ 
+   bot._client.on('damage_event', (data) => {
+     const { entityId, sourceTypeId: damage } = data
+@@ -228,25 +243,6 @@ customEvents.on('gameLoaded', () => {
+     bot.tracker.stopTrackingEntity(entity, true)
+   })
+ 
+-  // mineflayer predicts every non-player entity (gravity, water) between server packets. Things the server steers itself must not be predicted: a hovering blaze, the ender
+-  // dragon, end crystals, arrows, fireballs, ender pearls and eyes of ender would fall (the server sends small relative moves, so the error also never goes away).
+-  const serverSteered = /^(blaze|ghast|phantom|bat|allay|vex|bee|parrot|ender_dragon|end_crystal|eye_of_ender|ender_pearl|arrow|spectral_arrow|trident|small_fireball|fireball|dragon_fireball|wither_skull|firework_rocket|llama_spit|shulker_bullet|snowball|egg|potion|experience_bottle|eye_of_ender_signal|thrown_enderpearl|ender_crystal|ender_dragon_part)$/
+-  const dropPrediction = (e: Entity) => {
+-    if (e.name && serverSteered.test(e.name)) bot.entityPhysics?.contexts.delete(e.id)
+-  }
+-  // registered after the plugin's own listeners, which (re)create the prediction context
+-  for (const event of ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate'] as const) bot.on(event, dropPrediction)
+-  // Nor what the game's own client never moves (their tick moves nothing: displays, paintings and item frames, markers,
+-  // interactions, the ominous item spawner…), nor the wind charges (flown like the fireballs above, without gravity), nor
+-  // anything with NoGravity: a display, a painting or an item summoned above the ground was drawn on the ground.
+-  const notFalling = /^(block_display|item_display|text_display|interaction|marker|painting|item_frame|glow_item_frame|leash_knot|ominous_item_spawner|area_effect_cloud|lightning_bolt|evoker_fangs|wind_charge|breeze_wind_charge)$/
+-  const dropFallPrediction = (e: Entity) => {
+-    if (!e.name) return
+-    const noGravity = bot.registry.entitiesByName[e.name]?.metadataKeys?.indexOf('no_gravity') ?? -1
+-    if (notFalling.test(e.name) || (noGravity >= 0 && (e.metadata?.[noGravity] as unknown) === true)) bot.entityPhysics?.contexts.delete(e.id)
+-  }
+-  for (const event of ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate'] as const) bot.on(event, dropFallPrediction)
+-
+   bot.on('entityMoved', (e) => {
+     checkEntityData(e)
+     if (appViewer.playerState.reactive.cameraSpectatingEntity === e.id) {
+diff --git a/src/mineflayer/entityPrediction.ts b/src/mineflayer/entityPrediction.ts
+new file mode 100644
+index 0000000..9e674d0
+--- /dev/null
++++ b/src/mineflayer/entityPrediction.ts
+@@ -0,0 +1,33 @@
++import type { Entity } from 'prismarine-entity'
++
++// mineflayer predicts every non-player entity (gravity, water) between server packets. Things the server steers itself must not be predicted: a hovering blaze, the ender
++// dragon, end crystals, arrows, fireballs, ender pearls and eyes of ender would fall (the server sends small relative moves, so the error also never goes away).
++// (Orthros) Nor a happy ghast (it hovers: it was drawn on the ground, its leads with it), nor what a lead holds: the server
++// pulls it (Leashable.tickLeash: a happy ghast lifts a boat), the game's client only follows the server's positions.
++const serverSteered = /^(blaze|ghast|happy_ghast|phantom|bat|allay|vex|bee|parrot|ender_dragon|end_crystal|eye_of_ender|ender_pearl|arrow|spectral_arrow|trident|small_fireball|fireball|dragon_fireball|wither_skull|firework_rocket|llama_spit|shulker_bullet|snowball|egg|potion|experience_bottle|eye_of_ender_signal|thrown_enderpearl|ender_crystal|ender_dragon_part)$/
++// Nor what the game's own client never moves (their tick moves nothing: displays, paintings and item frames, markers,
++// interactions, the ominous item spawner…), nor the wind charges (flown like the fireballs above, without gravity), nor
++// anything with NoGravity: a display, a painting or an item summoned above the ground was drawn on the ground.
++const notFalling = /^(block_display|item_display|text_display|interaction|marker|painting|item_frame|glow_item_frame|leash_knot|ominous_item_spawner|area_effect_cloud|lightning_bolt|evoker_fangs|wind_charge|breeze_wind_charge)$/
++// (Orthros) every event the plugin's syncEntity makes the prediction again on: an equipment change too — a happy ghast's
++// harness comes after its spawn and data, a horse's saddle, armour
++const SYNCED = ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate', 'entityEquip', 'entityEffect', 'entityEffectEnd', 'entityCrouch', 'entityUncrouch'] as const
++
++// (Orthros) registered once mineflayer's plugins are in (at inject_allowed, after the version is known): after the plugin's own
++// listeners, which (re)create the prediction context, and before the first entity — registered when the world had loaded, an
++// entity there before (a hovering happy ghast, a text display, an end crystal by the spawn) had already fallen, for good
++customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
++  const dropPrediction = (e: Entity) => {
++    const leashHolder = (e as { leashHolderId?: number | null }).leashHolderId
++    if ((e.name && serverSteered.test(e.name)) || (leashHolder !== undefined && leashHolder !== null)) bot.entityPhysics?.contexts.delete(e.id)
++  }
++  const dropFallPrediction = (e: Entity) => {
++    if (!e.name) return
++    const noGravity = bot.registry.entitiesByName[e.name]?.metadataKeys?.indexOf('no_gravity') ?? -1
++    if (notFalling.test(e.name) || (noGravity >= 0 && (e.metadata?.[noGravity] as unknown) === true)) bot.entityPhysics?.contexts.delete(e.id)
++  }
++  for (const event of SYNCED) {
++    bot.on(event, dropPrediction)
++    bot.on(event, dropFallPrediction)
++  }
++}))

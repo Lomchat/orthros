@@ -1,0 +1,1159 @@
+diff --git a/src/bookContent.ts b/src/bookContent.ts
+index 990be21..d1cee4b 100644
+--- a/src/bookContent.ts
++++ b/src/bookContent.ts
+@@ -19,11 +19,14 @@ export interface BookContent {
+ /** Typed NBT ({ type, value }) as plain values; anything else as it is. */
+ const plain = (value: any) => (value && typeof value === 'object' && 'type' in value && 'value' in value ? nbt.simplify(value) : value)
+ 
+-/** A written page before 1.20.5: JSON text (or SNBT), else the string itself. */
++/** A written page before 1.20.5: JSON text (or SNBT), else the string itself (a JSON number, boolean or null too, as
++ * Component.Serializer leaves them: the page's text). */
+ const parseOldPage = (page: unknown) => {
+   if (typeof page !== 'string') return page ?? ''
+   try {
+-    return JSON.parse(page)
++    const parsed = JSON.parse(page)
++    if (parsed && typeof parsed === 'object') return parsed
++    return typeof parsed === 'string' ? parsed : page
+   } catch {}
+   try {
+     return mojangson.simplify(mojangson.parse(page))
+diff --git a/src/chatDisplay.ts b/src/chatDisplay.ts
+index be78cc5..c01512b 100644
+--- a/src/chatDisplay.ts
++++ b/src/chatDisplay.ts
+@@ -7,15 +7,15 @@
+ // - Chat Delay: players' messages queued and shown one every so many seconds, the queue's line under the chat;
+ // - the server's deletion of a signed message (hide_message): its line becomes the grey "deleted" marker, never before
+ //   3 s on screen;
+-// - the "Chat messages can't be verified" notice on joining a server that does not enforce secure chat.
++// - the "Chat messages can't be verified" system toast on joining a server that does not enforce secure chat.
+ import { subscribeKey } from 'valtio/utils'
+ import { options } from './optionsStorage'
+ import { miscUiState } from './globalState'
+ import { lastConnectOptions } from './appStatus'
+ import { gameText } from './gameLanguage'
+ import { currentServerWorld } from './orthrosWorlds'
+-import { showNotification } from './react/NotificationProvider'
+ import { gameTicks, unpausedClock } from './gameClock'
++import { addOrUpdateSystemToast } from './react/SystemToast'
+ 
+ /** where a chat line comes from (vanilla's GuiMessageSource) */
+ export type ChatSource = 'player' | 'systemServer' | 'systemClient'
+@@ -236,8 +236,11 @@ export const showUnverifiedChatNotice = () => {
+   const client = bot._client as { seenInsecureChatWarning?: boolean }
+   if (enforcesSecureChat.get(bot) || client.seenInsecureChatWarning) return
+   client.seenInsecureChatWarning = true
+-  showNotification(
++  // (SystemToastId.UNSECURE_SERVER_WARNING: 10 s)
++  addOrUpdateSystemToast(
++    'unsecureServerWarning',
+     gameText('multiplayer.unsecureserver.toast.title', 'Chat messages can\'t be verified'),
+     gameText('multiplayer.unsecureserver.toast', 'Messages sent on this server may be modified and might not reflect the original message'),
++    10_000,
+   )
+ }
+diff --git a/src/chatDraft.ts b/src/chatDraft.ts
+new file mode 100644
+index 0000000..510976e
+--- /dev/null
++++ b/src/chatDraft.ts
+@@ -0,0 +1,98 @@
++// (Orthros) Save Unsent Chats, as 26.3's chat keeps a draft (ChatComponent.Draft and ChatMethod, ChatScreen.ExitReason;
++// the Chat Settings' option options.chat.drafts, off by default):
++// - Open Chat (T) opens on the draft, whatever it is; Open Command (/) only on a command's (ChatMethod.isDraftRestorable),
++//   else on "/". Another opener's text (a suggested command, the bed's wake-up) is never a draft;
++// - a draft shows grey and italic until it is edited; Backspace on it clears the whole line (ChatScreen.keyPressed);
++// - when the chat closes (ChatScreen.removed): a blank line, or a line sent (Enter), drops the draft; closed by Esc
++//   (onClose) it is kept only with Save Unsent Chats on; closed by anything else (another screen over it, death, the bed's
++//   wake-up, a disconnection) it is kept. A draft restored and closed unchanged stays as it was;
++// - a screen opened over the chat (a click's confirmation) leaves it as the game's screen change does, and when the chat
++//   shows again it is the same screen: its line as it was, a draft only if it still was one.
++// Restoring a draft only fills the input: nothing is ever sent by it.
++import { activeModalStack } from './globalState'
++import { options } from './optionsStorage'
++import './react/chatDraft.css'
++
++type ChatMethod = 'message' | 'command'
++export type ChatExitReason = 'intentional' | 'interrupted' | 'done'
++
++/** the game's draft (ChatComponent.latestDraft): kept for the page's life, as the game keeps it for the session */
++const state: { latest?: { text: string, method: ChatMethod }, shown: boolean } = { shown: false }
++
++/** ChatComponent.createScreen: the line the chat opens with, for the text its opener asked ("" Open Chat, "/" Open Command) */
++const openingLine = (requested: string) => {
++  const method: ChatMethod | undefined = requested === '' ? 'message' : requested === '/' ? 'command' : undefined
++  const draft = state.latest
++  if (method && draft && (method === 'message' || draft.method === 'command')) return { text: draft.text, isDraft: true }
++  return { text: requested, isDraft: false }
++}
++
++/** ChatScreen.removed: what the closed chat leaves (StringUtils.isBlank: whitespace only is blank) */
++const removed = (text: string, isDraft: boolean, reason: ChatExitReason) => {
++  const discard = reason === 'done' || (reason === 'intentional' && !options.saveChatDrafts)
++  if (discard || !text.trim()) state.latest = undefined
++  else if (!isDraft) state.latest = { text, method: text.startsWith('/') ? 'command' : 'message' }
++}
++
++/** whether the chat shows a draft, not yet edited (the bed's wake-up then closes the chat instead of keeping it open) */
++export const chatShowsDraft = () => state.shown
++
++/** the open chat's draft and how it is left (Chat.tsx): one for the chat */
++export class ChatDraftSession {
++  private reason: ChatExitReason = 'interrupted'
++  private removeEscListener: (() => void) | undefined
++  /** the line of the chat when another screen opened over it (its screen stays under it in the screens' stack) */
++  private covered: { text: string, isDraft: boolean, screen: unknown } | undefined
++
++  constructor (private readonly onShownChange: (shown: boolean) => void) {}
++
++  get isDraft () {
++    return state.shown
++  }
++
++  /** the chat opened: its line put in the input by setValue (requested: the opener's text), then shown as a draft if it is one */
++  open (requested: string, setValue: (text: string) => void) {
++    this.reason = 'interrupted'
++    // (the same screen shown again — not a chat opened anew after it was closed under the other screen)
++    const same = this.covered && requested === '' && this.covered.screen === activeModalStack.at(-1)
++    const line = same ? { text: this.covered!.text, isDraft: this.covered!.isDraft } : openingLine(requested)
++    this.covered = undefined
++    setValue(line.text)
++    this.setShown(line.isDraft)
++    // (Esc on the chat itself — not on its suggestions list, which takes it first — is the screen's onClose; the bed's
++    // screen wakes the player instead)
++    this.removeEscListener?.()
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code === 'Escape' && activeModalStack.at(-1)?.reactType === 'chat') this.reason = 'intentional'
++    }
++    document.addEventListener('keydown', onKey)
++    this.removeEscListener = () => document.removeEventListener('keydown', onKey)
++  }
++
++  /** ChatScreen.onEdited: the line changed */
++  edited () {
++    this.setShown(false)
++  }
++
++  /** how the chat is being left: its close button or Esc ('intentional'), a line sent ('done') */
++  exit (reason: ChatExitReason) {
++    this.reason = reason
++  }
++
++  /** the chat closed with this line in its input */
++  close (text: string) {
++    this.removeEscListener?.()
++    this.removeEscListener = undefined
++    const isDraft = state.shown
++    removed(text, isDraft, this.reason)
++    const screen = activeModalStack.find(modal => modal.reactType === 'chat' || modal.reactType === 'bed')
++    this.covered = screen ? { text, isDraft, screen } : undefined
++    this.setShown(false)
++  }
++
++  private setShown (shown: boolean) {
++    if (state.shown === shown) return
++    state.shown = shown
++    this.onShownChange(shown)
++  }
++}
+diff --git a/src/debugScreen.ts b/src/debugScreen.ts
+index 535d774..ee3174c 100644
+--- a/src/debugScreen.ts
++++ b/src/debugScreen.ts
+@@ -67,6 +67,12 @@ const tagEntriesByRegistry = new Map<string, Map<string, number[]>>()
+ /** A tag's entries as the server sent them, in its order (undefined: the server sent no such tag) */
+ export const tagEntries = (registry: string, tag: string): number[] | undefined => tagEntriesByRegistry.get(namespaced(registry))?.get(namespaced(tag.replace(/^#/, '')))
+ 
++/** A registry's tag names the server sent (minecraft:logs, …; undefined: it sent none for that registry) — the chat's suggestions */
++export const tagNames = (registry: string): string[] | undefined => {
++  const tags = tagEntriesByRegistry.get(namespaced(registry))
++  return tags && [...tags.keys()]
++}
++
+ const storeTags = (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
+   for (const { tagType, tags } of packet.tags ?? []) {
+     tagEntriesByRegistry.set(namespaced(tagType), new Map(tags.map(({ tagName, entries }) => [namespaced(tagName), [...entries]])))
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index e755b4b..f40ed99 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -76,6 +76,8 @@ export const defaultOptions = {
+   chatLineSpacing: 0,
+   chatDelay: 0,
+   onlyShowSecureChat: false,
++  // (the game's Chat Settings: Save Unsent Chats, 26.3 — the chat's draft, chatDraft.ts)
++  saveChatDrafts: false,
+   // (the game's Chat Settings: Hide Matched Names — a hidden player's system messages found by their name, socialInteractions.ts)
+   hideMatchedNames: true,
+   messagesLimit: 100,
+@@ -450,6 +452,7 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   chatHeight: { text: 'Focused Height', min: 20, max: 180, unit: 'px' },
+   chatHeightUnfocused: { text: 'Unfocused Height', min: 20, max: 180, unit: 'px' },
+   onlyShowSecureChat: { text: 'Only Show Secure Chat' },
++  saveChatDrafts: { text: 'Save Unsent Chats' },
+   showSubtitles: { text: 'Closed Captions', tooltip: 'Enables captions for sounds played in the game.' },
+   saveLoginPassword: {
+     possibleValues: ['prompt', 'always', 'never']
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 62fc14f..34633f4 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -375,6 +375,7 @@ const chatSettingsItems: OptionItem[] = [
+   // (the game's Chat Settings option: the debug screen as with a server's reduced debug info, debugScreen.ts)
+   gameOptionItem({ option: 'reducedDebugInfo' }, ['options.reducedDebugInfo', 'Reduced Debug Info']),
+   gameOptionItem({ option: 'onlyShowSecureChat' }, ['options.onlyShowSecureChat', 'Only Show Secure Chat'], ['options.onlyShowSecureChat.tooltip', 'Only display messages from other players that can be verified to have been sent by that player, and have not been modified.']),
++  gameOptionItem({ option: 'saveChatDrafts' }, ['options.chat.drafts', 'Save Unsent Chats'], ['options.chat.drafts.tooltip', 'Unsent messages will be saved and can be sent the next time chat is opened.']),
+ ]
+ 
+ const holdOrToggle = (): Array<[string, string]> => [['hold', gameOptionText('options.key.hold', 'Hold')], ['toggle', gameOptionText('options.key.toggle', 'Toggle')]]
+diff --git a/src/react/BedTime.tsx b/src/react/BedTime.tsx
+index 210a83d..b7f95d8 100644
+--- a/src/react/BedTime.tsx
++++ b/src/react/BedTime.tsx
+@@ -1,6 +1,7 @@
+ import { useEffect } from 'react'
+ import { proxy, subscribe, useSnapshot } from 'valtio'
+ import { activeModalStack, hideModal, miscUiState, showModal } from '../globalState'
++import { chatShowsDraft } from '../chatDraft'
+ import Button from './Button'
+ import { chatInputValueGlobal } from './Chat'
+ import { useIsModalActive } from './utilsApp'
+@@ -57,7 +58,8 @@ customEvents.on('mineflayerBotCreated', () => {
+   const wokeUp = () => {
+     if (!bedOpen()) return
+     const onTop = activeModalStack.at(-1)?.reactType === 'bed'
+-    const typed = onTop ? (document.getElementById('chatinput') as HTMLInputElement | null)?.value ?? '' : ''
++    // (a draft not yet edited: the chat closes, the draft kept — chatDraft.ts)
++    const typed = onTop && !chatShowsDraft() ? (document.getElementById('chatinput') as HTMLInputElement | null)?.value ?? '' : ''
+     hideModal({ reactType: 'bed' }, undefined, { force: true })
+     if (typed) {
+       chatInputValueGlobal.value = typed
+diff --git a/src/react/BookScreen.tsx b/src/react/BookScreen.tsx
+index 432a303..9bd50bc 100644
+--- a/src/react/BookScreen.tsx
++++ b/src/react/BookScreen.tsx
+@@ -8,9 +8,11 @@ import pageForward from 'mc-assets/dist/other-textures/latest/gui/sprites/widget
+ import pageForwardHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_forward_highlighted.png'
+ import pageBackward from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_backward.png'
+ import pageBackwardHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_backward_highlighted.png'
+-import { translateText } from '../chatUtils'
++import { MessageClickEvent, translateText } from '../chatUtils'
++import { hideCurrentModal } from '../globalState'
+ import Button from './Button'
+ import MessageFormattedString from './MessageFormattedString'
++import { runClickEvent, runCommand } from './MessageFormatted'
+ import styles from './BookScreen.module.css'
+ 
+ /** The game's limits of a book and quill (WritableBookContent): 100 pages of 1024 characters; a title of 15 (BookSignScreen). */
+@@ -66,10 +68,10 @@ export interface BookScreenProps {
+   controls?: React.ReactNode
+ }
+ 
+-/** The page's text: the book's text area is 114 pixels wide, 14 lines of 9 pixels. */
+-const PageText = ({ page }: { page: string | Record<string, any> | undefined }) => {
++/** The page's text: the book's text area is 114 pixels wide, 14 lines of 9 pixels. Its clicks: the book's own. */
++const PageText = ({ page, onClickEvent }: { page: string | Record<string, any> | undefined, onClickEvent: (event: MessageClickEvent) => void }) => {
+   return <div className={styles.text}>
+-    {page !== undefined && page !== '' && <MessageFormattedString message={page as any} fallbackColor='black' formatOptions={{ doShadow: false }} />}
++    {page !== undefined && page !== '' && <MessageFormattedString message={page as any} fallbackColor='black' formatOptions={{ doShadow: false, onClickEvent }} />}
+   </div>
+ }
+ 
+@@ -96,6 +98,27 @@ export default ({ pages: initialPages, editable = false, page: controlledPage, o
+   const back = () => {
+     if (current > 0) goTo(current - 1)
+   }
++  // (BookViewScreen.forcePage: a page of the book, clamped — a lectern's asks the server, LecternScreen)
++  const forcePage = (page: number) => {
++    if (controlledPage !== undefined) {
++      if (page !== current) onPageChange?.(page)
++      return
++    }
++    const next = Math.min(Math.max(page, 0), count - 1)
++    if (next !== current) goTo(next)
++  }
++  // (BookViewScreen.handleClickEvent: change_page turns to its page, run_command closes the book and runs it, the others
++  // as anywhere — a suggested command has no input here)
++  const onClickEvent = (event: MessageClickEvent) => {
++    if (event.action === 'change_page') {
++      if (/^[+-]?\d+$/.test(event.value.trim())) forcePage(Number.parseInt(event.value, 10) - 1)
++    } else if (event.action === 'run_command') {
++      hideCurrentModal()
++      void runCommand(event.value)
++    } else if (event.action !== 'suggest_command') {
++      runClickEvent(event)
++    }
++  }
+   const forward = () => {
+     if (current < pages.length - 1) {
+       goTo(current + 1)
+@@ -188,7 +211,7 @@ export default ({ pages: initialPages, editable = false, page: controlledPage, o
+           onKeyDown={typingKey}
+           onContextMenu={e => e.stopPropagation()}
+         />
+-        : <PageText page={pages[current]} />}
++        : <PageText page={pages[current]} onClickEvent={onClickEvent} />}
+       {current > 0 && <PageButton forward={false} onClick={back} />}
+       {(current < pages.length - 1 || (editable && pages.length < BOOK_MAX_PAGES)) && <PageButton forward onClick={forward} />}
+     </div>
+diff --git a/src/react/Chat.tsx b/src/react/Chat.tsx
+index 3714a27..1eb66e6 100644
+--- a/src/react/Chat.tsx
++++ b/src/react/Chat.tsx
+@@ -1,9 +1,10 @@
+ import { proxy, subscribe, useSnapshot } from 'valtio'
+-import { useEffect, useMemo, useRef, useState } from 'react'
++import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+ import { isStringAllowed, MessageFormatPart } from '../chatUtils'
+ import { lastConnectOptions } from '../appStatus'
+ import { runAuthFlow } from '../core/authModal'
+ import { CHAT_TAGS, type ChatSource, type ChatTag } from '../chatDisplay'
++import { ChatDraftSession } from '../chatDraft'
+ import { clientClock, followClientClock } from '../gameClock'
+ import { MessagePart } from './MessageFormatted'
+ import './Chat.css'
+@@ -46,16 +47,21 @@ const MessageLine = ({ message, currentPlayerName, chatOpened }: { message: Mess
+   const [faded, setFaded] = useState(() => age() >= FADE_END_MS)
+   const fades = !chatOpened && !window.debugStopChatFade
+ 
+-  // (its fade from where its age is, each time the chat closes)
+-  useEffect(() => {
++  // (its fade from where its age is, each time the chat closes — set before the page is drawn, and placed on the page's
++  // timeline from that moment: the fade starts exactly when it should, not a frame later, when the animation is first
++  // drawn)
++  useLayoutEffect(() => {
+     if (!fades) return
+     const left = FADE_END_MS - age()
++    const placedAt = performance.now()
+     setFaded(left <= 0)
+     if (left <= 0 || !line.current) return
+     const fade = line.current.animate(FADE_KEYFRAMES, { duration: FADE_END_MS, fill: 'both' })
+     fade.currentTime = FADE_END_MS - left
+     fade.onfinish = () => setFaded(true)
+     const unfollow = followClientClock(fade)
++    // (a clock held — the game paused —: held where it is until it runs again)
++    if (fade.playbackRate > 0) fade.startTime = placedAt - (FADE_END_MS - left) / fade.playbackRate
+     return () => {
+       unfollow()
+       fade.cancel()
+@@ -179,6 +185,13 @@ const ChatBase = ({
+   const commandHistoryRef = useRef(sendHistoryRef.current.filter((msg: string) => msg.startsWith('/')))
+   // (vanilla's suggestions, usage and colours of the line; the server's answers when it sent no command tree)
+   const commandSuggestions = useCommandSuggestions(() => chatInput.current, () => onMainInputChange(), fetchCompletionItems && (async (completeValue, fullValue, explicit) => fetchCompletionItems(explicit ? 'explicit' : 'implicit', completeValue, fullValue)))
++  // (Save Unsent Chats: the draft the chat opens on, how it is left — chatDraft.ts; its look a class set on the input as the
++  // command colours' is, which a className React rewrites would drop)
++  const [draftShown, setDraftShown] = useState(false)
++  const draft = useMemo(() => new ChatDraftSession(setDraftShown), [])
++  useLayoutEffect(() => {
++    chatInput.current?.classList.toggle('chat-input-draft', draftShown)
++  })
+ 
+   const { scrollToBottom, isAtBottom, wasAtBottom, currentlyAtBottom } = useScrollBehavior(chatMessages, { messages, opened })
+   const [rightNowAtBottom, setRightNowAtBottom] = useState(false)
+@@ -326,7 +339,7 @@ const ChatBase = ({
+ 
+   useEffect(() => {
+     if (opened) {
+-      updateInputValue(chatInputValueGlobal.value)
++      draft.open(chatInputValueGlobal.value, updateInputValue)
+       chatInputValueGlobal.value = ''
+       // (as vanilla's chat screen opens: no list until the line is edited)
+       commandSuggestions.reset()
+@@ -360,6 +373,7 @@ const ChatBase = ({
+       return () => {
+         window.removeEventListener('keydown', handleKeyDown)
+         unsubscribeValtio()
++        draft.close(chatInput.current?.value ?? '')
+       }
+     }
+   }, [opened])
+@@ -390,6 +404,7 @@ const ChatBase = ({
+   }, [opened])
+ 
+   const onMainInputChange = () => {
++    draft.edited()
+     const inputValue = chatInput.current.value
+     const match = /^\/(login|register|changepassword|unregister)( |$)/i.exec(inputValue)
+     setAutoFillHint(match ? (match[1].toLowerCase() as 'login' | 'register' | 'changepassword' | 'unregister') : null)
+@@ -578,7 +593,10 @@ const ChatBase = ({
+           <>
+             <Button
+               icon={pixelartIcons.close}
+-              onClick={() => onClose?.()}
++              onClick={() => {
++                draft.exit('intentional')
++                onClose?.()
++              }}
+               style={{
+                 width: 20,
+                 flexShrink: 0,
+@@ -648,16 +666,24 @@ const ChatBase = ({
+           <form onSubmit={async (e) => {
+             e.preventDefault()
+             const message = chatInput.current.value
++            // (a line the Chat setting refuses is not sent and the chat stays open, the reason under the input — vanilla's
++            // CommandSuggestions.hasAllowedInput)
++            if (!commandSuggestions.hasAllowedInput()) return
+             if (message) {
+               setSendHistory([...sendHistoryRef.current, message])
+               if (stayOpenOnSend) {
+                 updateInputValue('')
+               } else {
++                draft.exit('done')
+                 onClose?.()
+               }
+               await sendMessage?.(message)
+               // Always scroll to bottom after sending a message
+               scrollToBottom()
++            } else if (!stayOpenOnSend) {
++              // (Enter on an empty line closes the chat, as the game's)
++              draft.exit('done')
++              onClose?.()
+             }
+           }}
+           >
+@@ -697,6 +723,12 @@ const ChatBase = ({
+                   e.stopPropagation()
+                   return
+                 }
++                // (Backspace on a draft not yet edited clears the line — ChatScreen.keyPressed)
++                if (e.code === 'Backspace' && draft.isDraft) {
++                  e.preventDefault()
++                  updateInputValue('')
++                  return
++                }
+                 if (e.code === 'ArrowUp') {
+                   if (e.altKey) {
+                     handleCommandArrowUp()
+diff --git a/src/react/CommandSuggestions.tsx b/src/react/CommandSuggestions.tsx
+index 7c5e29f..dccd109 100644
+--- a/src/react/CommandSuggestions.tsx
++++ b/src/react/CommandSuggestions.tsx
+@@ -119,8 +119,9 @@ export const ChatInputOverlay = ({ controller, getInput }: { controller: Command
+ }
+ 
+ const usageParts = (line: UsageLine): MessageFormatPart[] => {
+-  if (typeof line.text === 'string') return [{ text: line.text, color: line.error ? 'white' : 'gray' }]
+-  return formatMessage({ ...gameTextComponent(line.text), color: 'white' })
++  if (typeof line.text === 'string') return [{ text: line.text, color: line.color ?? (line.error ? 'white' : 'gray') }]
++  // (the Chat setting's refusal in its own red)
++  return formatMessage({ ...gameTextComponent(line.text), color: line.color ?? 'white' })
+ }
+ 
+ /** the list of suggestions, else the usage lines, above the input (below it on touch screens) */
+diff --git a/src/react/MessageFormatted.tsx b/src/react/MessageFormatted.tsx
+index f390f83..5be147f 100644
+--- a/src/react/MessageFormatted.tsx
++++ b/src/react/MessageFormatted.tsx
+@@ -12,9 +12,11 @@ import { showAutoFillLoginModal } from './AutoFillLoginModal'
+ import { findServerPassword } from './serversStorage'
+ import { BitmapText, ObfuscatedText, useBitmapFont } from './textGlyphs'
+ import { hoverTooltipLines, TextHoverTooltip } from './TextHoverTooltip'
++import { commandSignsArguments, verifyCommand } from './commandSuggestionsController'
+ 
+-// commands whose arguments vanilla signs (a message in the player's name): a click never runs them, it offers to copy
+-// them to the chat (ClientPacketListener: multiplayer.confirm_command.signature_required)
++// (without the server's command tree — a server that sends none: the commands below by their names) commands whose
++// arguments vanilla signs (a message in the player's name): a click never runs them, it offers to copy them to the chat
++// (ClientPacketListener: multiplayer.confirm_command.signature_required)
+ const SIGNED_COMMANDS = new Set(['msg', 'tell', 'w', 'me', 'say', 'teammsg', 'tm'])
+ // vanilla's commands that need a permission level (all but help, list, trigger, random and the signed ones): vanilla asks
+ // before a click runs them (multiplayer.confirm_command.permissions_required). A server's own commands (plugins) run at
+@@ -27,6 +29,7 @@ const EN_US = {
+   'multiplayer.confirm_command.title': 'Confirm Command Execution',
+   'multiplayer.confirm_command.permissions_required': 'You are trying to execute a command that requires elevated permissions.\nThis might negatively affect your game.\nAre you sure?\nCommand: %s',
+   'multiplayer.confirm_command.signature_required': 'You are trying to execute a command that will send chat messages using your name.\nIt can only be run from the chat screen.\nCommand: %s',
++  'multiplayer.confirm_command.parse_errors': 'You are trying to execute an unrecognized or invalid command.\nAre you sure?\nCommand: %s',
+   'multiplayer.confirm_command.run_command': 'Run Command',
+   'multiplayer.confirm_command.suggest_command': 'Copy to Chat Screen',
+   'chat.link.confirm': 'Are you sure you want to open the following website?',
+@@ -51,9 +54,11 @@ const versionAtLeast = (version: string) => !!(globalThis as any).loadedData?.is
+ 
+ /**
+  * run_command as the player's version runs it: from 1.21.6 as the player's command, its / optional, with vanilla's
+- * confirmations (ClientPacketListener#sendUnattendedCommand); from 1.19.1 only a value written with its /, and never a
+- * command that signs its arguments (refused, without a screen); before, the value sent as if typed in the chat. The
+- * characters chat cannot carry (§, controls) are left out, as vanilla's SharedConstants.filterText does.
++ * confirmations (ClientPacketListener#sendUnattendedCommand: verifyCommand reads it with the server's command tree — one
++ * it cannot read, one that signs a message, one that needs elevated permissions are confirmed first); from 1.19.1 only a
++ * value written with its /, and never a command that signs its arguments (refused, without a screen); before, the value
++ * sent as if typed in the chat. The characters chat cannot carry (§, controls) are left out, as vanilla's
++ * SharedConstants.filterText does.
+  */
+ export const runCommand = async (value: string) => {
+   const text = [...value].filter(isAllowedChatCharacter).join('')
+@@ -66,14 +71,20 @@ export const runCommand = async (value: string) => {
+   const command = text.replace(/^\//, '')
+   if (!command) return
+   const root = command.trim().split(/\s/, 1)[0].toLowerCase().replace(/^minecraft:/, '')
+-  if (SIGNED_COMMANDS.has(root)) {
++  const check = confirmations ? verifyCommand(command) : undefined
++  const signs = confirmations ? (check ? check === 'signatureRequired' : SIGNED_COMMANDS.has(root)) : commandSignsArguments(command) ?? SIGNED_COMMANDS.has(root)
++  if (signs) {
+     if (confirmations && await confirmCommand('multiplayer.confirm_command.signature_required', command, tr('multiplayer.confirm_command.suggest_command'))) {
+       chatInputValueGlobal.value = `/${command}`
+     }
+     return
+   }
+-  if (confirmations && ELEVATED_COMMANDS.has(root)
+-    && !await confirmCommand('multiplayer.confirm_command.permissions_required', command, tr('multiplayer.confirm_command.run_command'))) return
++  if (confirmations) {
++    const confirm: keyof typeof EN_US | undefined = check
++      ? (check === 'parseErrors' ? 'multiplayer.confirm_command.parse_errors' : check === 'permissionsRequired' ? 'multiplayer.confirm_command.permissions_required' : undefined)
++      : (ELEVATED_COMMANDS.has(root) ? 'multiplayer.confirm_command.permissions_required' : undefined)
++    if (confirm && !await confirmCommand(confirm, command, tr('multiplayer.confirm_command.run_command'))) return
++  }
+   bot.chat(`/${command}`)
+ }
+ 
+@@ -133,6 +144,9 @@ const clickAction = (clickEvent: MessageClickEvent | undefined): (() => void) |
+   }
+ }
+ 
++/** a click event as the chat runs it (a screen that handles some of them itself — a book — passes the others here) */
++export const runClickEvent = (clickEvent: MessageClickEvent) => clickAction(clickEvent)?.()
++
+ const openAutoFillLogin = async (mode: 'login' | 'register' | 'changepassword' | 'unregister') => {
+   const serverIp = lastConnectOptions.value?.server
+   const username = (globalThis as any).bot?.username as string | undefined
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 4f82bc9..a342093 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -389,7 +389,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       bool('invertMouseY', ['options.invertMouseY', 'Invert Mouse Y']),
+     )],
+   },
+-  // ChatOptionsScreen (Save Unsent Chats: the client keeps no drafts)
++  // ChatOptionsScreen
+   chat: {
+     title: ['options.chat.title', 'Chat Settings'],
+     rows: () => [small(
+@@ -414,6 +414,10 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       bool('onlyShowSecureChat', ['options.onlyShowSecureChat', 'Only Show Secure Chat'], {
+         tooltip: optionTooltip(['options.onlyShowSecureChat.tooltip', 'Only display messages from other players that can be verified to have been sent by that player, and have not been modified.']),
+       }),
++      // (26.3: the chat's draft, chatDraft.ts)
++      bool('saveChatDrafts', ['options.chat.drafts', 'Save Unsent Chats'], {
++        tooltip: optionTooltip(['options.chat.drafts.tooltip', 'Unsent messages will be saved and can be sent the next time chat is opened.']),
++      }),
+     )],
+   },
+   // AccessibilityOptionsScreen: the Narrator and Controls... first, then its options that this client has (not:
+diff --git a/src/react/SystemToast.tsx b/src/react/SystemToast.tsx
+new file mode 100644
+index 0000000..13bddfa
+--- /dev/null
++++ b/src/react/SystemToast.tsx
+@@ -0,0 +1,81 @@
++// The game's system toast (SystemToast, 26.3) in the toasts' stack (Toasts.tsx): its title in yellow, its message in
++// white under it, both without shadow and cut into lines of at most 200 pixels; as wide as its widest line (160 at
++// least) plus 30, 20 pixels high plus 12 a line (a title alone sits at y 12, else the title at 7 and the message under
++// it), the text 18 pixels in; its toast/system sprite nine-sliced (its mcmeta's borders: top 30, right 4, bottom 4, left
++// 17, each at most half the toast). It stays for its id's time (5 s, 10 s for some: SystemToastId) from when it was
++// last changed; one toast per id, adding it again while it is there changes it (SystemToast.addOrUpdate).
++import toastSystemPng from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/system.png'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { addToast, getToast, type Toast } from './Toasts'
++import { splitLines, textWidth } from './guiText'
++import { GuiLine, NineSlice } from './guiDraw'
++
++const BORDER = { top: 30, right: 4, bottom: 4, left: 17 }
++const LINE_WIDTH = 200
++const TITLE_COLOR = '#FFFF00'
++const MESSAGE_COLOR = '#FFFFFF'
++
++type SystemToastState = Toast & {
++  titleLines: MessageFormatPart[][]
++  messageLines: MessageFormatPart[][]
++  displayMs: number
++  lastChanged: number
++  changed: boolean
++}
++
++/** a text component, or a plain text */
++type Text = string | Record<string, any>
++
++const lines = (text: Text | undefined) => (text === undefined || text === '' ? [] : splitLines(formatMessage(typeof text === 'string' ? { text } : text), LINE_WIDTH))
++
++const layout = (toast: SystemToastState, title: Text, message: Text | undefined) => {
++  toast.titleLines = lines(title)
++  toast.messageLines = lines(message)
++  const widest = Math.max(...[...toast.titleLines, ...toast.messageLines].map(textWidth), Number.NEGATIVE_INFINITY)
++  toast.width = Math.max(160, Number.isFinite(widest) ? widest : LINE_WIDTH) + 30
++  toast.height = 20 + (toast.titleLines.length - 1) * 12 + Math.max(toast.messageLines.length, 1) * 12
++}
++
++const SystemToastView = ({ toast }: { toast: SystemToastState }) => {
++  const width = toast.width!
++  const height = toast.height!
++  const border: [number, number, number, number] = [
++    Math.min(BORDER.top, Math.trunc(height / 2)), Math.min(BORDER.right, Math.trunc(width / 2)),
++    Math.min(BORDER.bottom, Math.trunc(height / 2)), Math.min(BORDER.left, Math.trunc(width / 2)),
++  ]
++  const titleTop = toast.messageLines.length ? 7 : 12
++  return <div style={{ position: 'relative', width, height, imageRendering: 'pixelated' }}>
++    <NineSlice url={toastSystemPng} x={0} y={0} width={width} height={height} border={border} />
++    {toast.titleLines.map((line, i) => <GuiLine key={`t${i}`} parts={line} x={18} y={titleTop + i * 12} color={TITLE_COLOR} shadow={false} />)}
++    {toast.messageLines.map((line, i) => <GuiLine key={`m${i}`} parts={line} x={18} y={7 + toast.titleLines.length * 12 + i * 12} color={MESSAGE_COLOR} shadow={false} />)}
++  </div>
++}
++
++/** SystemToast.addOrUpdate: the toast of this id shown, or the one there changed (its time starts again) */
++export const addOrUpdateSystemToast = (id: string, title: Text, message?: Text, displayMs = 5000) => {
++  const existing = getToast('system', id) as SystemToastState | undefined
++  if (existing) {
++    layout(existing, title, message)
++    existing.changed = true
++    return
++  }
++  const toast: SystemToastState = {
++    kind: 'system',
++    token: id,
++    titleLines: [],
++    messageLines: [],
++    displayMs,
++    lastChanged: 0,
++    changed: false,
++    wantedVisibility (fullyVisibleMs) {
++      if (toast.changed) {
++        toast.lastChanged = fullyVisibleMs
++        toast.changed = false
++      }
++      return fullyVisibleMs - toast.lastChanged < toast.displayMs ? 'show' : 'hide'
++    },
++    render: () => <SystemToastView toast={toast} />,
++  }
++  layout(toast, title, message)
++  addToast(toast)
++}
+diff --git a/src/react/TextHoverTooltip.tsx b/src/react/TextHoverTooltip.tsx
+index 1c08268..370da67 100644
+--- a/src/react/TextHoverTooltip.tsx
++++ b/src/react/TextHoverTooltip.tsx
+@@ -1,12 +1,13 @@
+ // Vanilla's tooltips of text components (GuiGraphics: a component's hover event, drawn at the pointer while the chat is
+ // open): show_text's text, wrapped at max(half the screen, 200) pixels; show_item's item tooltip (its name in its
+ // rarity's colour, italic when renamed, its enchantments, its lore; none when its tooltip is hidden); show_entity's lines
+-// only with advanced tooltips (F3+H), which this client has not: none. Placed as DefaultTooltipPositioner places it: 12
++// only with advanced tooltips (F3+H): its name, its type, its UUID. Placed as DefaultTooltipPositioner places it: 12
+ // pixels right of and above the pointer, on its left when it would leave the screen. Its box is vanilla's: #100010 at
+ // 94 %, a purple gradient frame, the text 3 pixels inside (MessageFormatted.css).
+ import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
+ import { createPortal } from 'react-dom'
+ import { formatMessage, MessageFormatPart, MessageHoverEvent } from '../chatUtils'
++import { options } from '../optionsStorage'
+ 
+ const global = globalThis as any
+ 
+@@ -84,6 +85,29 @@ const itemLines = (item: { id: string, components?: Record<string, any>, tag?: a
+   return lines
+ }
+ 
++/** an entity's name in a show_entity: a text component (a JSON text in the pre-1.16 form's SNBT) */
++const entityName = (name: unknown) => {
++  if (typeof name !== 'string' || !/^\s*[[{"]/.test(name)) return name
++  try {
++    return JSON.parse(name)
++  } catch {
++    return name
++  }
++}
++
++/** show_entity's lines (HoverEvent.EntityTooltipInfo.getTooltipLines): its name if it has one, "Type: …", its UUID */
++const entityLines = (entity: { type?: unknown, id?: unknown, name?: unknown }) => {
++  if (typeof entity.type !== 'string' || typeof entity.id !== 'string' || !entity.type) return undefined
++  const colon = entity.type.indexOf(':')
++  const [namespace, path] = colon < 0 ? ['minecraft', entity.type] : [entity.type.slice(0, colon), entity.type.slice(colon + 1)]
++  const lines: MessageFormatPart[][] = []
++  const name = entityName(entity.name)
++  if (name !== undefined && name !== null) lines.push(formatMessage(name))
++  const type = { translate: `entity.${namespace}.${path}`, fallback: global.loadedData?.entitiesByName?.[path]?.displayName ?? `entity.${namespace}.${path}` }
++  lines.push(formatMessage({ translate: 'gui.entity_tooltip.type', fallback: 'Type: %s', with: [type] }), formatMessage({ text: entity.id }))
++  return lines
++}
++
+ /** the lines of a hover event's tooltip, or undefined when vanilla shows none */
+ export const hoverTooltipLines = (hoverEvent: MessageHoverEvent | undefined): MessageFormatPart[][] | undefined => {
+   try {
+@@ -92,6 +116,8 @@ export const hoverTooltipLines = (hoverEvent: MessageHoverEvent | undefined): Me
+       return lines.some(line => line.length) ? lines : undefined
+     }
+     if (hoverEvent?.action === 'show_item' && hoverEvent.value?.id) return itemLines(hoverEvent.value)
++    // (an entity: only with the advanced tooltips, F3+H — GuiGraphics' hover effect)
++    if (hoverEvent?.action === 'show_entity' && hoverEvent.value && options.advancedItemTooltips) return entityLines(hoverEvent.value)
+   } catch (err) {
+     console.warn('text component hover', err)
+   }
+diff --git a/src/react/Toasts.tsx b/src/react/Toasts.tsx
+index c56af76..0294ffb 100644
+--- a/src/react/Toasts.tsx
++++ b/src/react/Toasts.tsx
+@@ -206,6 +206,9 @@ export default () => {
+   const [, rerender] = useReducer((n: number) => n + 1, 0)
+   useEffect(() => {
+     changeListeners.add(rerender)
++    // (toasts added before the stack was there to hear it — by the effects of the in-game interface mounted with it, the
++    // unverified-chat toast at the join: shown now)
++    if (queued.length || visible.length) rerender()
+     return () => {
+       changeListeners.delete(rerender)
+     }
+diff --git a/src/react/chatDraft.css b/src/react/chatDraft.css
+new file mode 100644
+index 0000000..e541c49
+--- /dev/null
++++ b/src/react/chatDraft.css
+@@ -0,0 +1,12 @@
++/* (Save Unsent Chats: chatDraft.ts) a draft shows as the game shows it until it is edited: grey (ChatFormatting.GRAY,
++   its shadow a quarter of it) and italic, over the command's colours (ChatScreen's formatter comes first) */
++#chatinput.chat-input-draft,
++#chatinput.chat-input-draft.chat-input-colored {
++  color: #AAAAAA;
++  font-style: oblique 14deg;
++  text-shadow: 1px 1px 0 #2A2A2A;
++}
++
++#chatinput.chat-input-draft ~ .chat-input-overlay {
++  display: none;
++}
+diff --git a/src/react/commandSuggestionsController.ts b/src/react/commandSuggestionsController.ts
+index cfbc209..6c0918e 100644
+--- a/src/react/commandSuggestionsController.ts
++++ b/src/react/commandSuggestionsController.ts
+@@ -8,10 +8,11 @@
+ import { proxy } from 'valtio'
+ import { options } from '../optionsStorage'
+ import { getCursorEntity } from '../mineflayer/cursorEntity'
++import { tagEntries, tagNames } from '../debugScreen'
+ import {
+   applySuggestion, CommandSyntaxError, CommandTree, emptySuggestions, errors, formatCommandText, GameText,
+-  getParseException, PacketNode, ParseResults, Suggestion, Suggestions, SuggestionSource, SuggestionsBuilder,
+-  suggestMatching, TextCoordinates, TextRun, Tooltip
++  getParseException, hasMessageArguments, isValidCommand, PacketNode, ParseResults, Suggestion, Suggestions,
++  SuggestionSource, SuggestionsBuilder, suggestMatching, TextCoordinates, TextRun, Tooltip
+ } from './commandTree'
+ 
+ // --- What the client knows from the server ---
+@@ -120,6 +121,14 @@ export const suggestionSource: SuggestionSource = {
+   levels: () => server.levels,
+   registry: registryIds,
+   blockProperties,
++  // (the server's tags: its tags packet, kept by debugScreen.ts — read when asked: that module may load after this one)
++  tags: (registry: string) => tagNames(registry),
++  blockTagHasProperties (tag: string) {
++    const blocks = (globalThis as any).loadedData?.blocks
++    const ids = tagEntries('minecraft:block', tag)
++    if (!blocks || !ids) return undefined
++    return ids.some(id => blocks[id]?.states?.length)
++  },
+   /** customSuggestion: the server's suggestions (tab_complete with its own transaction id; a new one replaces the last) */
+   async askServer (input: string) {
+     if (server.pending?.input === input) return server.pending.promise
+@@ -196,10 +205,44 @@ customEvents.on('mineflayerBotCreated', () => {
+ 
+ export const hasCommandTree = () => !!server.tree
+ 
++/** what the Chat setting lets the player send (ChatAbilities: Shown all, Commands Only commands, Hidden nothing) */
++const canSendMessages = () => options.chatVisibility === 'shown'
++const canSendCommands = () => options.chatVisibility !== 'hidden'
++
++const COMMANDS_NOT_ALLOWED: UsageLine = { text: { key: 'chat_screen.commands_not_allowed', fallback: 'Sending commands is not allowed' }, error: true, color: 'red' }
++const MESSAGES_NOT_ALLOWED: UsageLine = { text: { key: 'chat_screen.messages_not_allowed', fallback: 'Sending chat messages is not allowed' }, error: true, color: 'red' }
++
++/** ClientPacketListener's restrictedSuggestionsProvider: no permissions (no restricted node, no selector) */
++const restrictedSource: SuggestionSource = { ...suggestionSource, allowSelectors: () => false }
++
++/** a command's text as the game reads it: the line's / and the command after it */
++const commandLine = (command: string) => `/${command}`
++
++/**
++ * ClientPacketListener.verifyCommand, for a command a click runs (1.21.6+): undefined when the server sent no command
++ * tree, else whether it cannot be read, signs a message, needs elevated permissions, or runs as it is
++ */
++export const verifyCommand = (command: string): 'parseErrors' | 'signatureRequired' | 'permissionsRequired' | 'noIssues' | undefined => {
++  const { tree } = server
++  if (!tree) return undefined
++  const parse = tree.parse(commandLine(command), suggestionSource)
++  if (!isValidCommand(parse)) return 'parseErrors'
++  if (hasMessageArguments(parse, true)) return 'signatureRequired'
++  if (!isValidCommand(tree.parse(commandLine(command), restrictedSource, true))) return 'permissionsRequired'
++  return 'noIssues'
++}
++
++/** SignableCommand.hasSignableArguments of the command (1.19.1 to 1.21.5's refusal): undefined without a command tree */
++export const commandSignsArguments = (command: string) => {
++  const { tree } = server
++  return tree ? hasMessageArguments(tree.parse(commandLine(command), suggestionSource), true) : undefined
++}
++
+ // --- The chat screen's suggestions (CommandSuggestions, SuggestionsList) ---
+ 
+-/** a line under the input: a usage in grey, or why the command cannot be read (white, as vanilla draws it) */
+-export type UsageLine = { text: string | GameText, error: boolean }
++/** a line under the input: a usage in grey, or why the command cannot be read (white, as vanilla draws it); the Chat
++ * setting's refusal in its own colour (red) */
++export type UsageLine = { text: string | GameText, error: boolean, color?: string }
+ 
+ export type SuggestionsListView = {
+   items: Suggestion[]
+@@ -247,6 +290,9 @@ export class CommandSuggestionsController {
+   private list: (SuggestionsListView & { original: string, tabCycles: boolean }) | undefined
+   private allowSuggestions = false
+   private keepSuggestions = false
++  // (the line is a command, a message — a chat line or a command with a message argument: currentParseIsCommand/IsMessage)
++  private parseIsCommand = false
++  private parseIsMessage = false
+   private readonly fallbackCache = new Map<string, Promise<string[]>>()
+   private readonly listeners = new Set<() => void>()
+ 
+@@ -322,9 +368,12 @@ export class CommandSuggestionsController {
+     }
+     this.view = { ...this.view, usage: [] }
+     const { cursor } = this
++    this.parseIsCommand = text.startsWith('/')
++    this.parseIsMessage = false
+     if (text.startsWith('/')) {
+       const { tree } = server
+       if (tree) this.parse ??= { text, results: tree.parse(text, suggestionSource), tree }
++      this.parseIsMessage = !!this.parse && hasMessageArguments(this.parse.results)
+       if (cursor >= 1 && (!this.list || !this.keepSuggestions)) {
+         const suggestions = this.parse
+           ? this.parse.tree.getCompletionSuggestions(this.parse.results, cursor, suggestionSource)
+@@ -338,6 +387,8 @@ export class CommandSuggestionsController {
+       this.pendingId++
+       this.pending = undefined
+       this.pendingResult = suggestMatching(names, new SuggestionsBuilder(typed, lastWordIndex(typed)))
++      this.parseIsMessage = true
++      if (!canSendMessages()) this.view = { ...this.view, usage: [MESSAGES_NOT_ALLOWED], usageStart: 0 }
+     } else {
+       this.pendingId++
+       this.pending = undefined
+@@ -418,12 +469,30 @@ export class CommandSuggestionsController {
+         }
+       } catch {}
+     }
++    // (what the Chat setting refuses, after the usage)
++    if (this.parseIsCommand && !canSendCommands()) usage.push(COMMANDS_NOT_ALLOWED)
++    if (this.parseIsMessage && !canSendMessages()) usage.push(MESSAGES_NOT_ALLOWED)
+     this.view = { ...this.view, usage, usageStart }
+     this.list = undefined
+     if (this.allowSuggestions && options.autoRequestCompletions) this.showSuggestions()
+     else this.notify()
+   }
+ 
++  /** CommandSuggestions.hasAllowedInput: whether the Chat setting lets the line be sent (Enter does nothing otherwise) */
++  hasAllowedInput () {
++    this.updateFlagsIfStale()
++    return !(this.parseIsMessage && !canSendMessages()) && !(this.parseIsCommand && !canSendCommands())
++  }
++
++  // (the line changed without an edit the controller saw: its kind read again)
++  private updateFlagsIfStale () {
++    const text = this.getInput()?.value ?? ''
++    if (this.parse && this.parse.text === text) return
++    const { tree } = server
++    this.parseIsCommand = text.startsWith('/')
++    this.parseIsMessage = this.parseIsCommand ? !!tree && hasMessageArguments(tree.parse(text, suggestionSource)) : !!text.trim()
++  }
++
+   /** CommandSuggestions.showSuggestions */
+   showSuggestions () {
+     const suggestions = this.pendingResult
+diff --git a/src/react/commandTree.test.ts b/src/react/commandTree.test.ts
+index 51eacea..4679667 100644
+--- a/src/react/commandTree.test.ts
++++ b/src/react/commandTree.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from 'vitest'
+-import { CommandTree, emptySuggestions, formatCommandText, getParseException, PacketNode, SuggestionSource, suggestMatching, SuggestionsBuilder } from './commandTree'
++import { CommandTree, emptySuggestions, formatCommandText, getParseException, hasMessageArguments, isValidCommand, PacketNode, SuggestionSource, suggestMatching, SuggestionsBuilder } from './commandTree'
+ 
+ // a server's tree as declare_commands brings it: give, gamemode, teleport and its alias tp (a redirect)
+ const node = (type: number, children: number[], extra?: PacketNode['extraNodeData'], more: { executable?: boolean, redirect?: number } = {}): PacketNode => ({
+@@ -99,4 +99,47 @@ describe('command tree (vanilla Brigadier on the client)', () => {
+     // (plain chat: names from the start of a word, or of a part after _)
+     expect(suggestMatching(['Steve', 'Alex_2'], new SuggestionsBuilder('hi 2', 3)).list.map(s => s.text)).toEqual(['Alex_2'])
+   })
++
++  test('a clicked command checked as ClientPacketListener.verifyCommand checks it; the server\'s tags suggested', async () => {
++    // (1.21.6+: give is marked restricted by the server, say signs its message, trigger is any player's; execute's run
++    // redirects to the root, w to say's node)
++    const restricted = (more: Partial<Record<string, number>>) => ({ command_node_type: 1, has_command: 0, has_redirect_node: 0, has_custom_suggestions: 0, ...more })
++    const checked = new CommandTree({
++      rootIndex: 0,
++      nodes: [
++        node(0, [1, 4, 6, 8, 10, 12]),
++        { flags: restricted({ allows_restricted: 1 }), children: [2], extraNodeData: { name: 'give' } },
++        node(2, [3], { name: 'targets', parser: 'minecraft:entity', properties: { onlyAllowPlayers: 1, onlyAllowEntities: 0 } }),
++        node(2, [], { name: 'item', parser: 'minecraft:item_stack' }, { executable: true }),
++        node(1, [5], { name: 'say' }),
++        node(2, [], { name: 'message', parser: 'minecraft:message' }, { executable: true }),
++        node(1, [7], { name: 'trigger' }),
++        node(2, [], { name: 'objective', parser: 'minecraft:objective' }, { executable: true }),
++        node(1, [9], { name: 'clear' }),
++        node(2, [], { name: 'item', parser: 'minecraft:item_predicate' }, { executable: true }),
++        node(1, [11], { name: 'execute' }),
++        node(1, [], { name: 'run' }, { redirect: 0 }),
++        node(1, [], { name: 'w' }, { redirect: 4 }),
++      ],
++    })
++    const valid = (line: string, restrictedParse = false) => isValidCommand(checked.parse(line, source, restrictedParse))
++    // (no issues: read whole by the player's own permissions too)
++    expect([valid('/trigger quests'), valid('/trigger quests', true), hasMessageArguments(checked.parse('/trigger quests', source))]).toEqual([true, true, false])
++    // (a restricted node: valid for the game, not without permissions - permissions_required)
++    expect([valid('/give @p diamond'), valid('/give @p diamond', true)]).toEqual([true, false])
++    // (a message argument: signature_required; an unknown or incomplete command: parse_errors)
++    expect(hasMessageArguments(checked.parse('/say hello', source))).toBe(true)
++    // (what the game signs stops at a redirect to the root - SignableCommand.of - and follows any other; the Chat
++    // setting's refusal follows both - CommandSuggestions.hasMessageArguments)
++    const run = checked.parse('/execute run say hi', source)
++    expect([valid('/execute run say hi'), hasMessageArguments(run, true), hasMessageArguments(run)]).toEqual([true, false, true])
++    expect(hasMessageArguments(checked.parse('/w hi', source), true)).toBe(true)
++    expect([valid('/foo'), valid('/give @p')]).toEqual([false, false])
++    // (the item predicate: #, * and items, then after # the server's item tags; an unknown tag is an error)
++    const withTags = { ...source, tags: (registry: string) => (registry === 'minecraft:item' ? ['minecraft:logs', 'minecraft:planks'] : undefined) }
++    const at = async (line: string) => (await checked.getCompletionSuggestions(checked.parse(line, withTags), line.length, withTags)).list.map(s => s.text)
++    expect(await at('/clear ')).toEqual(['#', '*', 'minecraft:diamond', 'minecraft:diamond_sword', 'minecraft:stone'])
++    expect(await at('/clear #lo')).toEqual(['minecraft:logs'])
++    expect(getParseException(checked.parse('/clear #minecraft:leaves', withTags))!.text.key).toBe('arguments.item.tag.unknown')
++  })
+ })
+diff --git a/src/react/commandTree.ts b/src/react/commandTree.ts
+index 668ab04..d2cf9de 100644
+--- a/src/react/commandTree.ts
++++ b/src/react/commandTree.ts
+@@ -102,6 +102,8 @@ export const errors = {
+   blockTagDisallowed: exception('argument.block.tag.disallowed', 'Tags aren\'t allowed here; only actual blocks are'),
+   unknownItem: exception('argument.item.id.invalid', 'Unknown item \'%s\''),
+   itemTagDisallowed: exception('argument.item.tag.disallowed', 'Tags aren\'t allowed here; only actual items are'),
++  unknownBlockTag: exception('arguments.block.tag.unknown', 'Unknown block tag \'%s\''),
++  unknownItemTag: exception('arguments.item.tag.unknown', 'Unknown item tag \'%s\''),
+   unknownParticle: exception('particle.notFound', 'Unknown particle: %s'),
+   expectedCompound: exception('argument.nbt.expected.compound', 'Expected compound tag'),
+   expectedNbtValue: exception('argument.nbt.expected.value', 'Expected value'),
+@@ -405,14 +407,20 @@ export interface SuggestionSource {
+   registry (name: string): string[] | undefined
+   /** a block's state properties */
+   blockProperties (id: string): Array<{ name: string, values: string[] }> | undefined
++  /** the tags the server sent for a registry (its tags packet: minecraft:logs, …), undefined when it sent none for it */
++  tags? (registry: string): string[] | undefined
++  /** whether a block of this block tag has state properties (undefined: not known) */
++  blockTagHasProperties? (tag: string): boolean | undefined
+   /** the server's suggestions for a command typed up to the cursor (vanilla's customSuggestion) */
+   askServer (input: string): Promise<Suggestions>
+ }
+ 
+ const registry = (source: SuggestionSource | undefined, name: string) => source?.registry(name)
++const serverTags = (source: SuggestionSource | undefined, name: string) => source?.tags?.(name)
+ 
+-/** the context a parse runs in: what the client knows, when it is given (a test may leave it out) */
+-type ParseEnv = { source?: SuggestionSource }
++/** the context a parse runs in: what the client knows, when it is given (a test may leave it out); restricted: without the
++ * nodes the server marks as needing elevated permissions (ClientPacketListener's restrictedSuggestionsProvider) */
++type ParseEnv = { source?: SuggestionSource, restricted?: boolean }
+ 
+ /** the context suggestions are made in: the command typed up to the cursor */
+ export type SuggestionContext = { input: string, source: SuggestionSource }
+@@ -876,8 +884,14 @@ export class EntitySelectorParser {
+       case 'type': {
+         this.suggestions = builder => {
+           const ids = registry(this.source, 'minecraft:entity_type') ?? []
++          // (the server's entity type tags: #… and !#…)
++          const typeTags = serverTags(this.source, 'minecraft:entity_type') ?? []
+           suggestResource(ids, builder, '!')
+-          if (!this.typeLimited) suggestResource(ids, builder)
++          suggestResource(typeTags, builder, '!#')
++          if (!this.typeLimited) {
++            suggestResource(ids, builder)
++            suggestResource(typeTags, builder, '#')
++          }
+         }
+         const start = reader.cursor
+         const inverted = this.inverted()
+@@ -1025,16 +1039,32 @@ const blockStateArgument = (allowTags: boolean): ArgumentType => {
+     const start = reader.cursor
+     const blocks = registry(env.source, 'minecraft:block')
+     state.at = start
++    // (a block predicate: the server's block tags too, #minecraft:logs — suggestBlockIdOrTag)
++    const blockTags = (builder: SuggestionsBuilder, source: SuggestionSource) => {
++      if (allowTags) suggestResource(serverTags(source, 'minecraft:block') ?? [], builder, '#')
++    }
+     state.suggest = (builder, source) => {
++      blockTags(builder, source)
+       suggestResource(registry(source, 'minecraft:block') ?? [], builder)
+     }
+     let properties: Array<{ name: string, values: string[] }> | undefined
+     let id: string
+     if (reader.canRead() && reader.peek() === '#') {
+       if (!allowTags) throw errors.blockTagDisallowed.withContext(reader)
++      state.suggest = blockTags
+       reader.skip()
+-      readIdentifier(reader)
+-      state.suggest = () => {}
++      const tag = readIdentifier(reader)
++      // (a tag the server did not send — readTag)
++      const known = serverTags(env.source, 'minecraft:block')
++      if (known && !known.includes(tag)) {
++        reader.cursor = start
++        throw errors.unknownBlockTag.withContext(reader, tag)
++      }
++      state.at = reader.cursor
++      // (suggestOpenVaryingProperties: [ when a block of the tag has properties)
++      state.suggest = (builder, source) => {
++        if (builder.remaining === '' && source.blockTagHasProperties?.(tag)) builder.suggest('[')
++      }
+     } else {
+       id = readIdentifier(reader)
+       if (!isKnownId(blocks, id)) {
+@@ -1141,7 +1171,13 @@ const itemArgument = (allowTags: boolean): ArgumentType => ({
+     } else if (reader.canRead() && reader.peek() === '#') {
+       if (!allowTags) throw errors.itemTagDisallowed.withContext(reader)
+       reader.skip()
+-      readIdentifier(reader)
++      const tag = readIdentifier(reader)
++      // (a tag the server did not send)
++      const known = serverTags(env.source, 'minecraft:item')
++      if (known && !known.includes(tag)) {
++        reader.cursor = start
++        throw errors.unknownItemTag.withContext(reader, tag)
++      }
+     } else {
+       const id = readIdentifier(reader)
+       if (!isKnownId(registry(env.source, 'minecraft:item'), id)) {
+@@ -1156,31 +1192,42 @@ const itemArgument = (allowTags: boolean): ArgumentType => ({
+     // (the components between brackets: the server knows them)
+     if (/[[{]/.test(builder.remaining)) return 'server'
+     const items = registry(context.source, 'minecraft:item') ?? []
+-    const reader = new StringReader(builder.input, builder.start)
++    // (an item predicate, as the game's grammar suggests it: #, * and the items, then after # the server's item tags)
++    const typedTag = allowTags && builder.remaining.startsWith('#')
++    const known = typedTag ? serverTags(context.source, 'minecraft:item') ?? [] : items
++    const reader = new StringReader(builder.input, builder.start + (typedTag ? 1 : 0))
+     let id: string | undefined
+     try {
+       id = readIdentifier(reader)
+     } catch {}
+-    // (an item typed whole: its components may follow; else the items that match - ItemParser's suggestions)
+-    if (id && items.includes(id)) {
+-      const offset = builder.createOffset(reader.cursor)
++    // (an item or tag typed whole: its components may follow; else the items that match - ItemParser's suggestions)
++    if ((id && known.includes(id)) || (allowTags && builder.remaining === '*')) {
++      const offset = builder.createOffset(allowTags && builder.remaining === '*' ? builder.start + 1 : reader.cursor)
+       if (!offset.remaining) offset.suggest('[')
+       return offset.build()
+     }
++    if (typedTag) return suggestResource(known, builder.createOffset(builder.start + 1))
++    if (allowTags) for (const literal of ['#', '*']) if (literal.startsWith(builder.remaining)) builder.suggest(literal)
+     return suggestResource(items, builder)
+   },
+ })
+ 
+ // resources (ResourceArgument, ResourceKeyArgument, ResourceOrTagArgument, ResourceOrIdArgument, …)
+ 
+-const resourceArgument = (props: any, tags: boolean, validate: boolean): ArgumentType => {
++const resourceArgument = (props: any, tags: boolean, validate: boolean, validateTags = false): ArgumentType => {
+   const registryName = typeof props?.registry === 'string' ? props.registry : undefined
+   return {
+     parse (reader, env) {
+       const start = reader.cursor
+       if (tags && reader.canRead() && reader.peek() === '#') {
+         reader.skip()
+-        readIdentifier(reader)
++        const tag = readIdentifier(reader)
++        // (ResourceOrTagArgument: a tag of the client's registry — the server's tags of it)
++        const known = validateTags && registryName ? serverTags(env.source, registryName) : undefined
++        if (known && !known.includes(tag)) {
++          reader.cursor = start
++          throw new CommandSyntaxError('argument.resource_tag.not_found', { key: 'argument.resource_tag.not_found', fallback: 'Can\'t find tag \'%s\' of type \'%s\'', args: [tag, registryName] }, reader.string, reader.cursor)
++        }
+         return
+       }
+       // (an inline value - a loot table, a dialog written out: the server reads it)
+@@ -1197,6 +1244,8 @@ const resourceArgument = (props: any, tags: boolean, validate: boolean): Argumen
+     listSuggestions (context, builder) {
+       const ids = registryName ? registry(context.source, registryName) : undefined
+       if (!ids) return 'server'
++      // (ElementSuggestionType.ALL: the registry's tags, #…, then its elements)
++      if (tags) suggestResource(serverTags(context.source, registryName) ?? [], builder, '#')
+       return suggestResource(ids, builder)
+     },
+   }
+@@ -1415,7 +1464,7 @@ const ARGUMENT_TYPES: Record<string, (props: any) => ArgumentType> = {
+   'minecraft:dimension': () => dimensionArgument,
+   'minecraft:gamemode': () => enumArgument(GAME_MODES, errors.invalidGameMode),
+   'minecraft:time': timeArgument,
+-  'minecraft:resource_or_tag': props => resourceArgument(props, true, false),
++  'minecraft:resource_or_tag': props => resourceArgument(props, true, false, true),
+   'minecraft:resource_or_tag_key': props => resourceArgument(props, true, false),
+   'minecraft:resource': props => resourceArgument(props, false, true),
+   'minecraft:resource_key': props => resourceArgument(props, false, false),
+@@ -1449,6 +1498,8 @@ export type CommandNode = {
+   type?: ArgumentType
+   /** a custom suggestion provider (minecraft:ask_server, …) */
+   suggestionType?: string
++  /** 1.21.6+: the server marks it as needing elevated permissions (a click's command asks first) */
++  restricted?: boolean
+ }
+ 
+ const usageText = (node: CommandNode) => (node.kind === 'argument' ? `<${node.name}>` : node.name)
+@@ -1482,6 +1533,7 @@ export class CommandTree {
+         arguments: [],
+         executable: !!flag(p.flags, 'has_command', 2),
+       }
++      if (flag(p.flags, 'allows_restricted', 5)) node.restricted = true
+       if (kind === 'argument') {
+         node.parser = String(p.extraNodeData?.parser ?? '')
+         node.type = argumentType(node.parser, p.extraNodeData?.properties)
+@@ -1549,6 +1601,8 @@ export class CommandTree {
+     let potentials: ParseResults[] | undefined
+     const { cursor } = originalReader
+     for (const child of this.relevantNodes(node, originalReader)) {
++      // (CommandNode.canUse)
++      if (env.restricted && child.restricted) continue
+       const context = contextSoFar.copy()
+       const reader = StringReader.from(originalReader)
+       try {
+@@ -1592,11 +1646,11 @@ export class CommandTree {
+     return { context: contextSoFar, reader: originalReader, exceptions: errorsMap ?? new Map() }
+   }
+ 
+-  /** CommandDispatcher.parse: a command line (its / included), parsed from after the / */
+-  parse (command: string, source?: SuggestionSource): ParseResults {
++  /** CommandDispatcher.parse: a command line (its / included), parsed from after the / (restricted: ParseEnv's) */
++  parse (command: string, source?: SuggestionSource, restricted = false): ParseResults {
+     const reader = new StringReader(command)
+     if (reader.canRead() && reader.peek() === '/') reader.skip()
+-    return this.parseNodes(this.root, reader, new ContextBuilder(this.root, reader.cursor), { source })
++    return this.parseNodes(this.root, reader, new ContextBuilder(this.root, reader.cursor), { source, restricted })
+   }
+ 
+   /** CommandDispatcher.getCompletionSuggestions */
+@@ -1728,6 +1782,25 @@ export class ContextBuilder {
+ 
+ export type ParseResults = { context: ContextBuilder, reader: StringReader, exceptions: Map<CommandNode, CommandSyntaxError> }
+ 
++/** ClientPacketListener.isValidCommand: read whole, without errors, up to a node that runs */
++export const isValidCommand = (parse: ParseResults) => !parse.reader.canRead() && !parse.exceptions.size && parse.context.getLastChild().command
++
++/**
++ * a message argument (minecraft:message) was read, in the command or a command it redirects to
++ * (ArgumentVisitor.visitArguments). stopAtRoot: SignableCommand.of's walk (what the game signs, hasSignableArguments),
++ * which stops at a redirect back to the root (`execute … run`: the command run there is not signed); without it,
++ * CommandSuggestions.hasMessageArguments' walk (what the Chat setting's Commands Only refuses), which follows it
++ */
++export const hasMessageArguments = (parse: ParseResults, stopAtRoot = false) => {
++  const { context: first } = parse
++  const contexts: ContextBuilder[] = []
++  for (let context: ContextBuilder | undefined = first; context; context = context.child) {
++    if (stopAtRoot && context !== first && context.rootNode === first.rootNode) break
++    contexts.push(context)
++  }
++  return contexts.some(context => context.nodes.some(({ node }) => node.kind === 'argument' && node.parser === 'minecraft:message' && context.arguments.has(node.name)))
++}
++
+ /** Commands.getParseException: why the line stops being read */
+ export const getParseException = (parse: ParseResults): CommandSyntaxError | undefined => {
+   if (!parse.reader.canRead()) return undefined

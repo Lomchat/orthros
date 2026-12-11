@@ -1,0 +1,1471 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 647a02f..c512cac 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -3894,7 +3894,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9
+  exports.player = player;
+  const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1cea15cd87 100644
++index ea8296e321214717226e9649dad33841ddd1de14..2af6e3a05c62a4267ac5fdd24380179ef4a1e1b7 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+ @@ -45,6 +45,7 @@ const playerDat = __importStar(require("../playerDat"));
+@@ -3905,7 +3905,31 @@ index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1c
+  const server = function (serv, options) {
+      serv.players ??= [];
+      serv.uuidToPlayer = {};
+-@@ -294,7 +295,8 @@ const player = async function (player, serv, settings) {
++@@ -72,7 +73,23 @@ const server = function (serv, options) {
++                 client.write('select_known_packs', { packs: [] });
++             }
++         });
+++        keepConfigurationSettings(client);
++     });
+++    // (Orthros) the client information of the configuration phase kept for the player it becomes, as the game's
+++    // server keeps it (ServerConfigurationPacketListenerImpl.handleClientInformation, then the player's
+++    // clientInformation): the game's client sends it there once, and in play only when one of its options changes
+++    function keepConfigurationSettings(client) {
+++        if (client.keepsConfigurationSettings)
+++            return;
+++        client.keepsConfigurationSettings = true;
+++        client.on('settings', (packet) => {
+++            if (client.state === 'configuration')
+++                client.configurationSettings = packet;
+++        });
+++    }
+++    // (a connection made before these modules listened — the browser's own world: its in-memory channel connects as the
+++    // server starts to listen — seen at its login, still before its configuration phase)
+++    serv._server.on('login', keepConfigurationSettings);
++     const patchClient = (client, player) => {
++         client.oldAddListener ??= client.on.bind(client);
++         client.patchedAddListener = (name, ...args) => {
++@@ -294,7 +311,8 @@ const player = async function (player, serv, settings) {
+              ...serv.mcData.loginPacket, // for new fields
+              ...(worldState ? { worldState } : {}),
+              entityId: player.id,
+@@ -3915,7 +3939,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1c
+              gameMode: player.gameMode,
+              previousGameMode: player.prevGameMode,
+              worldNames: Object.values(serv.dimensionNames),
+-@@ -311,9 +313,10 @@ const player = async function (player, serv, settings) {
++@@ -311,9 +329,10 @@ const player = async function (player, serv, settings) {
+              viewDistance,
+              simulationDistance: viewDistance,
+              portalCooldown: 0,
+@@ -3928,7 +3952,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1c
+              isDebug: false,
+              isFlat: settings.generation?.name === 'superflat',
+              enforcesSecureChat: serv._server.options?.enforcesSecureChat
+-@@ -430,7 +433,8 @@ const player = async function (player, serv, settings) {
++@@ -430,7 +449,8 @@ const player = async function (player, serv, settings) {
+          });
+      }
+      function announceJoin() {
+@@ -3938,7 +3962,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..2975dd465b9f55710687cd368ce68a1c
+          player.emit('connected');
+      }
+      player.waitPlayerLogin = () => {
+-@@ -495,6 +499,8 @@ const player = async function (player, serv, settings) {
++@@ -495,6 +515,8 @@ const player = async function (player, serv, settings) {
+          player.sendSelfPosition(false);
+          player.sendAbilities();
+          sendWorldInfo();
+@@ -4482,6 +4506,28 @@ index e397c5e9b7d9fbc55193560177b6eb61e750ef76..fbc9933c231f92b2c82702f75630b066
+          const speedMultiplier = 1 + (amplifier + 1) * 0.2;
+          speedLimit *= speedMultiplier * speedMultiplier; // Square it since we're comparing squared distances
+          mode = `speed ${amplifier}`;
++diff --git a/dist/lib/modules/settings.js b/dist/lib/modules/settings.js
++index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..636732a117fb5ba6fbc04069f1362904c4357e94 100644
++--- a/dist/lib/modules/settings.js
+++++ b/dist/lib/modules/settings.js
++@@ -63,12 +63,16 @@ const server = function (serv, settings) {
++     };
++ };
++ exports.server = server;
++-const player = function (player, serv) {
+++const player = function (player, serv, settings) {
++     player.gameMode = serv.gameMode;
++     player.prevGameMode = player.gameMode;
++     player.findSpawnPoint = async () => {
++         player.spawnPoint ??= await serv.getSpawnPoint(player.world);
++     };
+++    // (Orthros) the view distance of the client information the configuration phase brought (playerLogin.js), else the
+++    // server's own: a client that sends none in play — the game's — got no chunk past its first ones (view undefined:
+++    // sendRestMap's spiral was empty)
+++    player.view ??= player._client.configurationSettings?.viewDistance ?? settings?.['view-distance'] ?? 8;
++     player._client.on('settings', ({ viewDistance }) => {
++         player.view = viewDistance;
++         player.sendRestMap();
+ diff --git a/dist/lib/modules/sound.js b/dist/lib/modules/sound.js
+ index d2aeca9be37ed63846694298c1570d22d19cb66c..cd11bcac639091d2397b4f4f8be4dcb51ecc7e6b 100644
+ --- a/dist/lib/modules/sound.js
+diff --git a/patches/mcraft-fun-mineflayer.patch b/patches/mcraft-fun-mineflayer.patch
+index fb3359c..190f7de 100644
+--- a/patches/mcraft-fun-mineflayer.patch
++++ b/patches/mcraft-fun-mineflayer.patch
+@@ -1,29 +1,30 @@
+ diff --git a/build/server.js b/build/server.js
+-index 05106660b9b2202dcc5597f49d48125cdc0791c6..436138f9612e10dd61469ee7fde3a1a147b9089e 100644
++index 05106660b9b2202dcc5597f49d48125cdc0791c6..c2ef4b814009dfc1c15b774792cce1f632dc8607 100644
+ --- a/build/server.js
+ +++ b/build/server.js
+-@@ -292,12 +292,14 @@ const createMineflayerPluginServer = (bot, options) => {
++@@ -292,12 +292,15 @@ const createMineflayerPluginServer = (bot, options) => {
+                  httpsServer.close();
+          }
+      });
+ -    (0, exit_hook_1.default)(() => {
+ +    // (Orthros) let go of with the bot: its module's list kept this plugin, the bot and its world with it, after the session
+++    // (the hook's set kept every bot of a page that plays several sessions)
+ +    const forgetExitHook = (0, exit_hook_1.default)(() => {
+          tcpServer?.close();
+          wsServer?.close();
+          if (httpsServer)
+              httpsServer.close();
+      });
+-+    bot.once('end', () => forgetExitHook());
+++    bot.once('end', () => forgetExitHook?.());
+      const lils = {};
+      // Add storage for UI definitions
+      const uiDefinitions = new Map();
+-@@ -380,6 +382,10 @@ const createMineflayerPluginServer = (bot, options) => {
++@@ -380,6 +383,10 @@ const createMineflayerPluginServer = (bot, options) => {
+      abortController.signal.addEventListener('abort', () => {
+          clearInterval(interval);
+      });
+ +    // (Orthros) stopped with the bot: its timer kept the bot — and its world — in memory after the session, a world
+-+    // left without reloading the page stayed there
+++    // left without reloading the page stayed there (a page that plays several sessions without reloading kept every one)
+ +    // (a reason of its own: an error made here would keep the stack's functions, the session's, as long as the signal lives)
+ +    bot.once('end', () => abortController.abort('bot ended'));
+      customChannel.receivedProcessor = (packet) => {
+diff --git a/patches/minecraft-protocol@1.68.0.patch b/patches/minecraft-protocol@1.68.0.patch
+index de6f96d..330476c 100644
+--- a/patches/minecraft-protocol@1.68.0.patch
++++ b/patches/minecraft-protocol@1.68.0.patch
+@@ -74,10 +74,38 @@ index 63cc2bd9615100bd2fd63dfe14c094aa6b8cd1c9..36df57d1196af9761d920fa285ac48f8
+  
+        function onJoinServerResponse (err) {
+ diff --git a/src/client/play.js b/src/client/play.js
+-index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..e0a43638374be2b7092140680bd42ff797e7aa1a 100644
++index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..861e9d8a89df8170d0bea5116e86680fb6f27a2e 100644
+ --- a/src/client/play.js
+ +++ b/src/client/play.js
+-@@ -76,7 +76,9 @@ module.exports = function (client, options) {
++@@ -53,6 +53,18 @@ module.exports = function (client, options) {
++         client.write('configuration_acknowledged', {})
++       }
++       client.state = states.CONFIGURATION
+++      // (Orthros: the game opens the configuration phase of the login with its brand, then its client information —
+++      // ClientHandshakePacketListenerImpl.handleLoginFinished —, and sends neither when a server starts the configuration
+++      // again from play: the server keeps them. options.brand: mineflayer's, which then leaves its own in play out)
+++      if (finishCb && options.brand) {
+++        const name = Buffer.from(String(options.brand), 'utf8')
+++        const length = []
+++        for (let n = name.length; ; n >>>= 7) {
+++          if (n < 0x80) { length.push(n); break }
+++          length.push((n & 0x7f) | 0x80)
+++        }
+++        client.write('custom_payload', { channel: 'minecraft:brand', data: Buffer.concat([Buffer.from(length), name]) })
+++      }
++       // Mirror the vanilla client, which sends Client Information during the
++       // configuration phase. Some servers (e.g. Hypixel) wait for it before
++       // sending finish_configuration and will close the socket otherwise.
++@@ -61,7 +73,7 @@ module.exports = function (client, options) {
++       // the play state (e.g. mineflayer on its 'login' event) still takes
++       // precedence there, exactly as the vanilla client re-sends settings. (#3623)
++       const clientSettings = options.clientSettings || {}
++-      client.write('settings', {
+++      if (finishCb) client.write('settings', {
++         locale: clientSettings.locale ?? 'en_us',
++         viewDistance: clientSettings.viewDistance ?? 10,
++         chatFlags: clientSettings.chatFlags ?? 0,
++@@ -76,7 +88,9 @@ module.exports = function (client, options) {
+          client.write('select_known_packs', { packs: [] })
+        })
+        client.once('code_of_conduct', () => {
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index bc6ade8..4551042 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,3 +1,41 @@
++diff --git a/src/graphicsBackend/appViewer.ts b/src/graphicsBackend/appViewer.ts
++index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2504f671b 100644
++--- a/src/graphicsBackend/appViewer.ts
+++++ b/src/graphicsBackend/appViewer.ts
++@@ -78,6 +78,16 @@ export class AppViewer {
++   // Renderer state
++   rendererState: RendererReactiveState
++   private unsubscribeViewDistanceLimit: (() => void) | undefined
+++  /**
+++   * (Orthros) The render distance limit's subscription of the world shown ended — at the next world, and when the backend
+++   * disconnects with its state cleaned (the world left): read in a function of its own, so the listener's context never
+++   * holds the one before it (each world left kept its view, and through it its bot's columns, in a chain of them)
+++   */
+++  private stopViewDistanceLimit() {
+++    const unsubscribe = this.unsubscribeViewDistanceLimit
+++    this.unsubscribeViewDistanceLimit = undefined
+++    unsubscribe?.()
+++  }
++   nonReactiveState: NonReactiveState
++ 
++   // World ready promise
++@@ -234,7 +244,7 @@ export class AppViewer {
++     // adaptive pacing (renderer, maybe in the render worker) lowers / restores the render distance through rendererState
++     const worldView = this.worldView
++     const rendererState = this.rendererState
++-    this.unsubscribeViewDistanceLimit?.()
+++    this.stopViewDistanceLimit()
++     this.unsubscribeViewDistanceLimit = subscribeKey(rendererState.world, 'viewDistanceLimit', limit => {
++       if (this.worldView === worldView) worldView.setViewDistanceLimit(limit)
++     })
++@@ -278,6 +288,7 @@ export class AppViewer {
++    */
++   disconnectBackend(cleanState = false): void {
++     if (cleanState) {
+++      this.stopViewDistanceLimit()
++       this.currentState = undefined
++       this.currentDisplay = null
++       this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..3967ceb2f3f213875349760bfcb835d30a957e1b 100644
+ --- a/src/graphicsBackend/config.ts
+@@ -4562,7 +4600,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a70252649846 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437def9a7e656 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -4593,7 +4631,51 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+    worldSizeParams = { minY: 0, worldHeight: 256 }
+    /** Block columns for third-person voxel DDA (renderer thread). */
+    cameraCollisionBlockCache: CameraCollisionBlockCache
+-@@ -677,6 +676,11 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -627,7 +626,24 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++     if (initial) {
++       callback(this.playerStateReactive[key])
++     }
++-    return subscribeKey(this.playerStateReactive, key, callback)
+++    return this.untilDestroyed(subscribeKey(this.playerStateReactive, key, callback))
+++  }
+++
+++  /**
+++   * (Orthros) A subscription to the page's reactive state — the player state and the rendering config outlive their world
+++   * renderer: the page plays several worlds without reloading —, removed when this renderer is destroyed (each left world
+++   * kept its renderer, its world and their buffers for good, through the listeners its callers did not keep); the
+++   * unsubscribe returned also forgets it here, for a caller that ends it earlier and subscribes again (entities.ts's
+++   * local player, made again at each skin)
+++   */
+++  private untilDestroyed(unsubscribe: () => void) {
+++    const { signal } = this.abortController
+++    const end = () => {
+++      signal.removeEventListener('abort', end)
+++      unsubscribe()
+++    }
+++    signal.addEventListener('abort', end, { once: true })
+++    return end
++   }
++ 
++   onReactiveConfigUpdated<T extends keyof typeof this.worldRendererConfig>(
++@@ -639,14 +655,14 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++       callback(this.worldRendererConfig[key])
++     }
++     if ((key as any) === '*') {
++-      return subscribe(this.worldRendererConfig, callback as any)
+++      return this.untilDestroyed(subscribe(this.worldRendererConfig, callback as any))
++     }
++-    return subscribeKey(this.worldRendererConfig, key, callback)
+++    return this.untilDestroyed(subscribeKey(this.worldRendererConfig, key, callback))
++   }
++ 
++   onReactiveDebugUpdated<T extends keyof typeof this.reactiveDebugParams>(key: T, callback: (value: (typeof this.reactiveDebugParams)[T]) => void) {
++     callback(this.reactiveDebugParams[key])
++-    subscribeKey(this.reactiveDebugParams, key, callback)
+++    this.untilDestroyed(subscribeKey(this.reactiveDebugParams, key, callback))
++   }
++ 
++   watchReactivePlayerState() {
++@@ -677,6 +693,11 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          setSkinsConfig({ apiEnabled: value })
+        })
+      )
+@@ -4605,7 +4687,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+      this.valtioUnsubs.push(
+        this.onReactiveConfigUpdated(
+          'enableClientLight',
+-@@ -980,7 +984,7 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -980,7 +1001,7 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+      this.updateChunksStats()
+    }
+  
+@@ -4614,7 +4696,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+  
+    abstract handleWorkerMessage(data: WorkerReceive): void
+  
+-@@ -999,9 +1003,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -999,9 +1020,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    moonPhaseUpdated?(phase: number): void
+  
+@@ -4624,7 +4706,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+    biomeUpdated?(biome: any): void
+  
+    biomeReset?(): void
+-@@ -1091,8 +1092,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1091,8 +1109,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+    }
+  
+    getMesherConfig(): MesherConfig {
+@@ -4635,7 +4717,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+      return {
+        version: this.version,
+        enableLighting: this.worldRendererConfig.enableLighting,
+-@@ -1112,9 +1113,13 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1112,9 +1130,13 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+      }
+    }
+  
+@@ -4649,7 +4731,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+      this.logWorkerWork('# mcData sent')
+    }
+  
+-@@ -1358,6 +1363,15 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1358,6 +1380,15 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    lightUpdate(chunkX: number, chunkZ: number) {}
+  
+@@ -4665,7 +4747,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+    connect(worldView: WorldViewWorker) {
+      const worldEmitter = worldView
+      const signal = this.abortController.signal
+-@@ -1422,6 +1436,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1422,6 +1453,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.rendererLightCache.setWorldBounds(worldConfig.minY, worldConfig.worldHeight)
+          this.queuedChunks.add(`${x},${z}`)
+          pendingColumns.push({ args: [x, z, chunk, isLightUpdate], incarnation: this.columnIncarnationFor(`${x},${z}`) })
+@@ -4678,7 +4760,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+          addColumnsTimer ??= setTimeout(addPendingColumns, this.worldRendererConfig.addChunksBatchWaitTime)
+        },
+        signal
+-@@ -1450,6 +1470,33 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1450,6 +1487,33 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        'blockUpdate',
+        ({ pos, stateId }) => {
+          this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
+@@ -4712,7 +4794,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+        },
+        signal
+      )
+-@@ -1532,14 +1579,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1532,14 +1596,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.timeUpdated?.(timeOfDay)
+  
+          this.timeOfTheDay = timeOfDay
+@@ -4727,7 +4809,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+        },
+        signal
+      )
+-@@ -1570,6 +1609,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1570,6 +1626,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        },
+        signal
+      )
+@@ -4744,7 +4826,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+    }
+  
+    setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
+-@@ -1889,6 +1938,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1889,6 +1955,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    /** Dispatch dirty message to worker without throttle (original logic) */
+    private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
+@@ -4755,7 +4837,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+      this.reactiveState.world.mesherWork = true
+      const CHUNK_SIZE = 16
+      const sectionHeight = this.getSectionHeight()
+-@@ -1960,6 +2013,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1960,6 +2030,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        for (const workerIndex in this.toWorkerMessagesQueue) {
+          const worker = this.workers[Number(workerIndex)]
+          const messages = this.toWorkerMessagesQueue[workerIndex]
+@@ -4764,7 +4846,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a702
+          worker.postMessage(messages)
+          if (!this.mesherLogger.active) continue
+          for (const message of messages) {
+-@@ -2072,7 +2127,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
++@@ -2072,7 +2144,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
+      const blob = new Blob([workerCode], { type: 'text/javascript' })
+      worker = new Worker(window.URL.createObjectURL(blob))
+    } else {
+@@ -11432,6 +11514,35 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bc91f6d486983bb0d7af85575c3e4ca2
+      return group
+    }
+  }
++diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
++index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213dec08e04d 100644
++--- a/src/three/documentRenderer.ts
+++++ b/src/three/documentRenderer.ts
++@@ -353,8 +353,16 @@ export class DocumentRenderer {
++     }
++ 
++     window.addEventListener('resize', handleResize, { passive: true })
+++    // (Orthros: removed at dispose — each backend left it on the window, its document renderer and the world renderer it
+++    // drew with them: the page plays several worlds without reloading)
+++    this.removeResizeListener = () => {
+++      clearTimeout(resizeTimeout)
+++      window.removeEventListener('resize', handleResize)
+++    }
++   }
++ 
+++  private removeResizeListener: (() => void) | undefined
+++
++   /** pixel ratio at full resolution: the device ratio after the `maxPixelRatio` cap */
++   basePixelRatio(): number {
++     // WebGL1 has issues with high pixel ratio
++@@ -586,6 +594,7 @@ export class DocumentRenderer {
++       clearTimeout(this.timeoutId)
++     }
++     clearInterval(this.fpsInterval)
+++    this.removeResizeListener?.()
++     this.stats?.dispose()
++     releaseWebGLRenderer(this.renderer)
++   }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+ index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a4838e684e1b 100644
+ --- a/src/three/entities.ts
+@@ -23369,7 +23480,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..37ecc8cba2244f43750b0009ec78a76fefa190d0 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3bfc8a0602fe5cd59ddb9b8402f9de3211f89c42 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
+@@ -23459,6 +23570,17 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..37ecc8cba2244f43750b0009ec78a76f
+      async loadGeometryExport(exportData: any) {
+        // Import dynamically to avoid circular dependencies
+        const { applyWorldGeometryExport } = await import('./worldGeometryExport')
++@@ -336,6 +383,10 @@ export const createGraphicsBackendBase = () => {
++     if (worldRenderer) {
++       worldRenderer.destroy()
++       worldRenderer = null
+++      // (Orthros: the page's copy gone with it — a world left stayed in memory, with its renderer, until the next one)
+++      frameTimingCollector = null
+++      ;(globalThis as any).world = undefined
+++      ;(globalThis as any).frameTimingCollector = undefined
++     }
++   }
++ 
+ diff --git a/src/three/hand.ts b/src/three/hand.ts
+ index 793da3ce09445335532d499a9dd30fdbd72b2553..1629b10531c56ccea2b7db3cec89d8c17f90d311 100644
+ --- a/src/three/hand.ts
+@@ -33791,7 +33913,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f70f5ad4d 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbce6cb70aa 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -9,6 +9,7 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
+@@ -34063,7 +34185,25 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1552,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +977,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++     if (this.debugOverlayAdded) return
++     this.debugOverlayAdded = true
++     const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
++-    setInterval(() => {
+++    // (Orthros: stopped with the renderer — each world left kept it running every 200 ms, its renderer with it)
+++    const interval = setInterval(() => {
++       pane.setVisibility(this.displayAdvancedStats)
++       if (this.displayAdvancedStats) {
++         const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
++@@ -932,6 +1017,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++         this.backendInfoReport = text
++       }
++     }, 200)
+++    this.abortController.signal.addEventListener('abort', () => clearInterval(interval), { once: true })
++   }
++ 
++   /**
++@@ -1468,11 +1554,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -34103,7 +34243,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1646,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1648,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -34113,7 +34253,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1662,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1664,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -34152,7 +34292,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,11 +1757,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1759,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -34167,7 +34307,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+      }
+      return info
+    }
+-@@ -1644,43 +1778,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +1780,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -34211,7 +34351,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +1799,37 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1801,37 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -34249,7 +34389,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1794,15 +1916,20 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1794,15 +1918,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.pendingSectionUpdates.clear()
+      this.pendingSectionBufferStartTimes.clear()
+      this.chunkMeshManager.dispose()
+@@ -34257,6 +34397,10 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..a2a54776831179da25bb4ae1d8cdb53f
+ +    this.blockEntityOverlays.dispose()
+ +    this.cursorBlock.cracks.dispose()
+      this.blockAnimations?.dispose()
+++    // (Orthros: the hands too — their watch of the page's player state, the skin's hand, held each world renderer left,
+++    // its world view and bot with it)
+++    this.holdingBlock?.dispose()
+++    this.holdingBlockLeft?.dispose()
+      this.disposeModules()
+      this.blockEffects.dispose()
+      this.postProcessing.dispose()
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 72b991f..123a4cb 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -724,7 +724,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..8b3708bfce0894eea1e369921808f206
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
+ diff --git a/lib/plugins/game.js b/lib/plugins/game.js
+-index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..3ec36f1e61c5985c2f89a18bdd0f76c9ea1bd283 100644
++index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..49b0ae23ee82d2f3bfadb2dc7e70f0c9aabefe37 100644
+ --- a/lib/plugins/game.js
+ +++ b/lib/plugins/game.js
+ @@ -29,7 +29,6 @@ function inject (bot, options) {
+@@ -754,7 +754,17 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..3ec36f1e61c5985c2f89a18bdd0f76c9
+      if (packet.viewDistance) {
+        bot.game.serverViewDistance = packet.viewDistance
+      }
+-@@ -124,16 +126,27 @@ function inject (bot, options) {
++@@ -112,6 +114,9 @@ function inject (bot, options) {
++     bot.emit('game')
++ 
++     // varint length-prefixed string as data
+++    // (Orthros: from 1.20.2 the game sends its brand at the start of the configuration phase, before its client
+++    // information — minecraft-protocol does, with options.brand —, never in play)
+++    if (bot.supportFeature('hasConfigurationState')) return
++     bot._client.writeChannel(brandChannel, options.brand)
++   })
++ 
++@@ -124,16 +129,27 @@ function inject (bot, options) {
+    function writePerformRespawn () {
+      bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
+    }
+@@ -783,6 +793,22 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..3ec36f1e61c5985c2f89a18bdd0f76c9
+      if ((packet.reason === 3) || (packet.reason === 'change_game_mode')) {
+        bot.game.gameMode = parseGameMode(packet.gameMode)
+        bot.emit('game')
++diff --git a/lib/plugins/health.js b/lib/plugins/health.js
++index 7555cfbd6d3a6ed17d0781c767308e85ce2df28a..4619cffe11414f4ed8d81ea23164016a19d573ca 100644
++--- a/lib/plugins/health.js
+++++ b/lib/plugins/health.js
++@@ -9,8 +9,10 @@ function inject (bot, options) {
++ 
++   // 1.21.4+ servers ignore block and item interactions until the client has
++   // sent player_loaded (or 60 ticks have passed)
+++  // (Orthros: a client that sends it itself when its level loading screen closes, as the game does — its
+++  // ClientPacketListener, after the login and every respawn — passes sendPlayerLoaded: false)
++   function spawn () {
++-    if (bot.supportFeature('sendsPlayerLoadedPacket')) bot._client.write('player_loaded', {})
+++    if (bot.supportFeature('sendsPlayerLoadedPacket') && options.sendPlayerLoaded !== false) bot._client.write('player_loaded', {})
++     bot.emit('spawn')
++   }
++ 
+ diff --git a/lib/plugins/inventory.js b/lib/plugins/inventory.js
+ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a788775500c60 100644
+ --- a/lib/plugins/inventory.js
+@@ -850,7 +876,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
+        if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
+          toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+-index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa75abf7f39 100644
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..c4b4fd183b2635d902cd82f8fcf947a52e4cd406 100644
+ --- a/lib/plugins/physics.js
+ +++ b/lib/plugins/physics.js
+ @@ -34,8 +34,10 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
+@@ -1500,16 +1526,20 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+          }
+        } else if (!onVehicle) {
+          ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
+-@@ -1175,7 +1383,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1175,7 +1383,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        bot.emit('entityPhysicsTick')
+      }
+  
+ -    if (shouldUsePhysics) updatePosition(now)
+-+    if (shouldUsePhysics && !answeredTeleport) {
+++    // (Orthros: the game's LocalPlayer sends nothing of its own — input, look, position — until its client has loaded
+++    // after the login or a respawn, LocalPlayer.sendChanges returning while ClientPacketListener.hasClientLoaded is false;
+++    // the client sets bot.clientLoaded when it holds its player — tick_end still goes, as the game's Minecraft.tick sends it)
+++    const sendsChanges = bot.clientLoaded !== false
+++    if (shouldUsePhysics && !answeredTeleport && sendsChanges) {
+ +      updatePosition(now)
+ +    } else if (shouldUsePhysics) {
+ +      // (its tick_end below all the same)
+-+    } else if (bot.vehicle && bot.supportFeature('newPlayerInputPacket') && !bot.inConfigurationPhase) {
+++    } else if (bot.vehicle && bot.supportFeature('newPlayerInputPacket') && !bot.inConfigurationPhase && sendsChanges) {
+ +      // A passenger whose vehicle moves without local physics (a horse, a pig, a boat's back seat…): no updatePosition,
+ +      // but vanilla's LocalPlayer#tick still sends its input each tick it changes — its shift is how the server lets the
+ +      // passenger off (Player#rideTick).
+@@ -1518,7 +1548,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+  
+      // move this afterward to sync inputs.
+      if (bot.physicsEnabled && shouldUsePhysics) {
+-@@ -1298,6 +1515,34 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1298,6 +1519,34 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
+    }
+  
+@@ -1553,7 +1583,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+    function isEntityRemoved () {
+      if (bot.isAlive === true) deadTicks = 0
+      if (bot.isAlive === false && deadTicks <= 20) deadTicks++
+-@@ -1324,43 +1569,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1324,43 +1573,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      // elytra entity_action not to trail behind a movement packet.
+      tryStartPendingElytraFly(isJumpRisingEdge)
+  
+@@ -1611,7 +1641,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+  
+      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
+      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
+-@@ -1377,7 +1604,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1377,7 +1608,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
+  
+@@ -1619,7 +1649,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+      const onBoat = bot.vehicle?.name === 'boat'
+      const boatController = onVehicle && isBoatController()
+      const horseController = onVehicle && isHorseController()
+-@@ -1419,11 +1645,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1419,11 +1649,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          if (horseTickPacketsReady) {
+            sendControlledHorsePackets()
+          }
+@@ -1637,7 +1667,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+      }
+  
+      if (lookUpdated) {
+-@@ -1699,13 +1930,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1699,13 +1934,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    }
+  
+    bot.setControlState = (control, state) => {
+@@ -1658,7 +1688,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+      if (control === 'jump' && isElytraTakeoffControlActive()) return
+      if (controlState[control] === state) return
+  
+-@@ -1832,8 +2069,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1832,8 +2073,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    function flushReplies () {
+      clearTimeout(replyTimer)
+      replyTimer = null
+@@ -1675,7 +1705,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+    }
+  
+    bot._replyOnNextTick = (reply) => {
+-@@ -1918,10 +2161,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1918,10 +2165,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
+      const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
+      reply.teleport = true
+@@ -1703,7 +1733,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+      if (bot.supportFeature('teleportUsesOwnPacket')) {
+        bot._client.write('teleport_confirm', { teleportId })
+      }
+-@@ -1994,7 +2254,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1994,7 +2258,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      respawnReply = null
+    }
+    bot.on('mount', () => {
+@@ -1714,7 +1744,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..8d6ebf58ac1464dd755a4474da9abaa7
+        isBoatController() ||
+        isHorseController() ||
+        needsLegacyBoatPackets() ||
+-@@ -2113,8 +2376,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2113,8 +2380,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    bot._horsePhysics = {
+      getCtx () { return horseCtx },
+@@ -1782,6 +1812,21 @@ index 4c917c5749dba9ae4650224ef82b0ec0b0483af7..594a73f6f88ecf2930ec191d6de3a901
+    })
+  
+    function acceptResourcePack () {
++diff --git a/lib/plugins/settings.js b/lib/plugins/settings.js
++index 3ffb735be075d226cddf4b2003071d1142f8c8ee..cc8acf02b162659145a97d919984b1867d86f346 100644
++--- a/lib/plugins/settings.js
+++++ b/lib/plugins/settings.js
++@@ -93,6 +93,10 @@ function inject (bot, options) {
++   }
++ 
++   bot._client.on('login', () => {
+++    // (Orthros: from 1.20.2 the game sends its client information once, at the start of the configuration phase —
+++    // minecraft-protocol's clientSettings —, then in play only when the player changes an option: a client whose
+++    // configuration's carries the player's options passes settingsAtLogin: false)
+++    if (options.settingsAtLogin === false && bot.supportFeature('hasConfigurationState')) return
++     setSettings({})
++   })
++ 
+ diff --git a/lib/plugins/team.js b/lib/plugins/team.js
+ index 57872d758da5084fdaca25a1a5146d8ce79df007..6b8b132087c49af1d03c4c9cfd71cd58f5198272 100644
+ --- a/lib/plugins/team.js
+diff --git a/src/chatDisplay.ts b/src/chatDisplay.ts
+index c05a8ca..84fa2e7 100644
+--- a/src/chatDisplay.ts
++++ b/src/chatDisplay.ts
+@@ -222,13 +222,17 @@ const noticeShown = new WeakSet<object>()
+ 
+ /**
+  * Vanilla's toast on joining a server whose chat cannot be verified (ClientPacketListener.handleLogin): once a
+- * connection, on a server (not the player's own world, not a replay) that does not enforce secure chat.
++ * connection, on a server (not the player's own world, not a replay) that does not enforce secure chat — and not on a
++ * transfer's from a connection that showed it (the game's TransferState.seenInsecureChatWarning: the client's
++ * `seenInsecureChatWarning`, carried by serverIntegration.ts).
+  */
+ export const showUnverifiedChatNotice = () => {
+   if (typeof bot === 'undefined' || !bot || noticeShown.has(bot)) return
+   noticeShown.add(bot)
+   if (!bot.supportFeature?.('signedChat') || isOwnWorld() || lastConnectOptions.value?.worldStateFileContents) return
+-  if (enforcesSecureChat.get(bot)) return
++  const client = bot._client as { seenInsecureChatWarning?: boolean }
++  if (enforcesSecureChat.get(bot) || client.seenInsecureChatWarning) return
++  client.seenInsecureChatWarning = true
+   showNotification(
+     gameText('multiplayer.unsecureserver.toast.title', 'Chat messages can\'t be verified'),
+     gameText('multiplayer.unsecureserver.toast', 'Messages sent on this server may be modified and might not reflect the original message'),
+diff --git a/src/clientInformation.ts b/src/clientInformation.ts
+new file mode 100644
+index 0000000..4376caa
+--- /dev/null
++++ b/src/clientInformation.ts
+@@ -0,0 +1,72 @@
++// (Orthros) The client information, as the game sends it (ServerboundClientInformationPacket, Options.buildPlayerInformation
++// of the 26.3 client): the player's language, render distance, Chat (Shown, Commands Only, Hidden) and its Colors, the
++// skin parts shown, the main hand, text filtering (an account's, never for this client's players), Allow Server Listings
++// and Particles. The game sends it once at the start of a connection's configuration phase, after its brand
++// (ClientHandshakePacketListenerImpl.handleLoginFinished: minecraft-protocol's clientSettings and Orthros' patch of it),
++// then in play only when the player changes one of these options (Options.broadcastOptions: skinCustomization.ts,
++// chatDisplay.ts, gameLanguage.ts, utils.ts setRenderDistance, Allow Server Listings and Particles below) — before 1.20.2,
++// which has no configuration phase, at the login (mineflayer's settings plugin). Before, the configuration's carried
++// minecraft-protocol's defaults (en_us, 10 chunks, every chat message, all skin parts, the right hand, all particles)
++// and mineflayer sent the player's again at the login, its language 'en_US'. Allow Server Listings: a server lists the
++// player in its status' sample only when it is set.
++import { subscribeKey } from 'valtio/utils'
++import { options } from './optionsStorage'
++import { miscUiState } from './globalState'
++import { gameLocale } from './gameLanguage'
++import { skinPartsBits } from './skinCustomization'
++
++/** ChatVisiblity's ids: FULL, SYSTEM, HIDDEN */
++const CHAT_FLAGS = { shown: 0, commandsOnly: 1, hidden: 2 } as const
++
++/** the packet's fields, as minecraft-protocol writes them (`settings`, both phases) */
++export const clientInformation = (viewDistance: number) => ({
++  locale: gameLocale(),
++  viewDistance,
++  chatFlags: CHAT_FLAGS[options.chatVisibility] ?? 0,
++  chatColors: !!options.chatColors,
++  skinParts: skinPartsBits(),
++  // (HumanoidArm: LEFT 0, RIGHT 1)
++  mainHand: options.mainHand === 'left' ? 0 : 1,
++  enableTextFiltering: false,
++  enableServerListing: !!options.allowServerListing,
++  particleStatus: options.particles ?? 'all',
++})
++
++/**
++ * createBot's options: the configuration phase's client information from the player's options (`viewDistance`: the
++ * render distance asked, as createBot's), and none at the login. Every server reads it there, the browser's own world
++ * and its LAN guests' too (Space Squid keeps the configuration's for the player, as the game's server does: its
++ * dependency patch)
++ */
++export const botClientInformation = (viewDistance: number) => ({
++  clientSettings: clientInformation(viewDistance),
++  settingsAtLogin: false,
++})
++
++// (mineflayer's own copy, which its setSettings sends in play — the skin and chat options are passed to createBot —:
++// its settings plugin makes it when the plugins load — inject_allowed, after the bot's creation on a server —, its
++// language 'en_US', its server listings true — `|| true` — and its particles 'all' whatever the player's)
++const applyToBot = () => {
++  const settings = (globalThis as any).bot?.settings
++  if (!settings) return
++  settings.locale = gameLocale()
++  settings.enableServerListing = !!options.allowServerListing
++  settings.particleStatus = options.particles ?? 'all'
++}
++customEvents.on('mineflayerBotCreated', () => {
++  applyToBot()
++  // (after mineflayer's plugin loader, which listens from createBot on)
++  bot.once('inject_allowed', applyToBot)
++})
++for (const option of ['allowServerListing', 'particles'] as const) {
++  subscribeKey(options, option, () => {
++    applyToBot()
++    const { bot } = globalThis as any
++    if (!miscUiState.gameLoaded || typeof bot?.setSettings !== 'function') return
++    try {
++      bot.setSettings({})
++    } catch (err) {
++      console.warn(`${option} not sent:`, err)
++    }
++  })
++}
+diff --git a/src/connect.ts b/src/connect.ts
+index d1ac8f1..12b537f 100644
+--- a/src/connect.ts
++++ b/src/connect.ts
+@@ -10,6 +10,12 @@ import { AuthenticatedAccount } from './react/serversStorage'
+ import { UserError } from './mineflayer/userError'
+ import { loadGameLanguage, localizeData } from './gameLanguage'
+ 
++/**
++ * (Orthros) What a transfer carries to the connection it opens, as the game's TransferState: the cookies of the one it
++ * left, whether that one showed its "Chat messages can't be verified" notice (the players seen are not kept)
++ */
++export type TransferState = { cookies: Map<string, Buffer>, seenInsecureChatWarning: boolean }
++
+ export type ConnectOptions = {
+   server?: string
+   singleplayer?: any
+@@ -33,6 +39,9 @@ export type ConnectOptions = {
+   /** Will enable local replay server */
+   worldStateFileContents?: string
+ 
++  /** (Orthros) a transfer's connection: what the game's TransferState carries to it (serverIntegration.ts) */
++  transfer?: TransferState
++
+   connectEvents?: {
+     serverCreated?: () => void
+     // connect: () => void;
+diff --git a/src/index.ts b/src/index.ts
+index 205517a..1f1a2db 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -101,7 +101,8 @@ import { appQueryParams, appQueryParamsArray } from './appParams'
+ import { playerState } from './mineflayer/playerState'
+ import { botSkinSettings } from './skinCustomization'
+ import { botChatSettings } from './chatDisplay'
+-import { botListingSettings } from './vanillaOptions'
++import { botClientInformation } from './clientInformation'
++import { botPlayerLoadedOptions, notifyPlayerLoaded } from './playerLoaded'
+ import { states } from 'minecraft-protocol'
+ import { initMotionTracking } from './react/uiMotion'
+ import { UserError } from './mineflayer/userError'
+@@ -358,6 +359,16 @@ export async function connect (connectOptions: ConnectOptions) {
+         }
+         cleanFs()
+         for (const dispose of sessionDisposers.splice(0)) dispose()
++        // (Orthros: the session's options gone with it — a status shown before the next connection, a private world's
++        // "Preparing spawn area", is shown as before the first; a transfer's next options stay)
++        if (lastConnectOptions.value === connectOptions) {
++          lastConnectOptions.value = null
++          lastConnectOptions.hadWorldLoaded = false
++        }
++        // (and what the debug registries kept of it: the players' entities — the player's own holds the bot, its world —,
++        // the renderer's held item)
++        window.debugEntityMetadata = undefined
++        window.holdingBlock = undefined
+       },
+       date: Date.now(),
+       wasConnected: miscUiState.hadConnected
+@@ -390,7 +401,11 @@ export async function connect (connectOptions: ConnectOptions) {
+       appStatusState.showReconnect = true
+       return
+     }
+-    setLoadingScreenStatus(pastLogin ? gameText('disconnect.lost', 'Connection Lost') : gameText('connect.failed', 'Failed to connect to the server'), true, undefined, undefined, reason)
++    // (a transfer's connection that failed: the game's TRANSFER_CONNECT_FAILED — ClientHandshakePacketListenerImpl)
++    const failedTitle = connectOptions.transfer
++      ? gameText('connect.failed.transfer', 'Connection failed while transferring to the server')
++      : gameText('connect.failed', 'Failed to connect to the server')
++    setLoadingScreenStatus(pastLogin ? gameText('disconnect.lost', 'Connection Lost') : failedTitle, true, undefined, undefined, reason)
+     appStatusState.disconnectScreen = toTitleScreen() ? 'title' : 'servers'
+   }
+   /** Vanilla's Cancel (ConnectScreen): the connection abandoned, the server list again. */
+@@ -841,8 +856,11 @@ export async function connect (connectOptions: ConnectOptions) {
+       ...botSkinSettings(),
+       // (Chat Settings: Chat — Shown, Commands Only, Hidden — and Colors, in the client information)
+       ...botChatSettings(),
+-      // (Online: Allow Server Listings, in the configuration phase's client information too)
+-      ...botListingSettings(),
++      // (the client information of the configuration phase from the player's options: language, render distance, chat,
++      // skin, hand, Allow Server Listings, particles)
++      ...botClientInformation(renderDistance),
++      // (player_loaded sent when the level loading screen closes, not at the first health: playerLoaded.ts)
++      ...botPlayerLoadedOptions(),
+       // (Orthros: a server's keep-alive missing for 45 s ends the connection, as a server ends a client that answers none
+       // for 30 s — "Timed out"; with the game's read timeout below. 240 s kept a dead connection on screen for 4 minutes)
+       checkTimeoutInterval: 45 * 1000,
+@@ -1234,6 +1252,8 @@ export async function connect (connectOptions: ConnectOptions) {
+       progress.end()
+       setLoadingScreenStatus(undefined)
+       hideCurrentScreens()
++      // (Orthros: the level loading screen closed — the player loaded, as the game tells the server then)
++      notifyPlayerLoaded()
+     } catch (err) {
+       handleError(err, 'World load error')
+     }
+@@ -1268,6 +1288,7 @@ export async function connect (connectOptions: ConnectOptions) {
+       await waitForLevel(level, () => ended || id !== terrainWait)
+       if (ended || id !== terrainWait || appStatusState.isError) return
+       console.log(`Loading terrain after a respawn: ${Math.round(performance.now() - start)} ms, ${level.reason}`)
++      notifyPlayerLoaded()
+       setLoadingScreenStatus(undefined)
+     })()
+   })
+diff --git a/src/mineflayer/cameraShake.ts b/src/mineflayer/cameraShake.ts
+index 1a622f4..d7df554 100644
+--- a/src/mineflayer/cameraShake.ts
++++ b/src/mineflayer/cameraShake.ts
+@@ -1,13 +1,14 @@
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { options } from '../optionsStorage'
+ 
+-customEvents.on('mineflayerBotCreated', () => {
+-  // vanilla's hurt state: each of hurt_animation (with the side of the hit), damage_event and a health drop sets it
+-  // again, so a hit that comes as all three tilts the camera once
+-  customEvents.on('hurtAnimation', (yaw) => {
+-    getThreeJsRendererMethods()?.shakeFromDamage(yaw, options.damageTiltStrength / 100)
+-  })
++// vanilla's hurt state: each of hurt_animation (with the side of the hit), damage_event and a health drop sets it
++// again, so a hit that comes as all three tilts the camera once (listened to once for the page: a page plays several
++// sessions without reloading)
++customEvents.on('hurtAnimation', (yaw) => {
++  getThreeJsRendererMethods()?.shakeFromDamage(yaw, options.damageTiltStrength / 100)
++})
+ 
++customEvents.on('mineflayerBotCreated', () => {
+   bot._client.on('hurt_animation', ({ entityId, yaw }) => {
+     if (entityId === bot.entity.id) {
+       customEvents.emit('hurtAnimation', yaw)
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index 1366b12..a7258ac 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -43,6 +43,8 @@ export type NewServerWorld = { name: string, seed: string, type: string, gameMod
+ 
+ /** The Orthros version (its manifest) whose client this page is: /ports/minecraft/<manifest>/app/… */
+ export const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
++/** A private world's address, as the gateway opens it for its owner. */
++export const serverWorldAddress = (id: string) => `w-${id}.${manifestId}:443`
+ const api = `/api/minecraft/${encodeURIComponent(manifestId)}/worlds`
+ 
+ export const serverWorldsState = proxy({
+@@ -199,9 +201,10 @@ export const saveServerWorld = async () => {
+ let playing = false
+ /**
+  * A world played: its server started by Orthros (the loading screen follows it: the game's "Preparing spawn area"),
+- * then joined as a server, through Orthros' gateway, at the world's address.
++ * then joined as a server, through Orthros' gateway, at the world's address (`transfer`: a transfer's connection to it,
++ * serverIntegration.ts).
+  */
+-export const playServerWorld = async (world: { id: string, name: string }) => {
++export const playServerWorld = async (world: { id: string, name: string }, transfer?: ConnectOptions['transfer']) => {
+   if (playing) return
+   playing = true
+   try {
+@@ -230,12 +233,13 @@ export const playServerWorld = async (world: { id: string, name: string }) => {
+     setLoadingScreenStatus(tr('connecting'))
+     const connectOptions: ConnectOptions = {
+       username: getCurrentUsername() || '',
+-      server: `w-${world.id}.${manifestId}:443`,
++      server: serverWorldAddress(world.id),
+       proxy: getConnectProxy(),
+       // (the version its server speaks, as Orthros' manager runs it — the list's while it says none)
+       botVersion: out.world?.clientVersion || serverWorldsState.clientVersion || undefined,
+       ignoreQs: true,
+       saveServerToHistory: false,
++      ...transfer ? { transfer } : {},
+     }
+     window.dispatchEvent(new CustomEvent('connect', { detail: connectOptions }))
+   } catch (err) {
+diff --git a/src/playerLoaded.test.ts b/src/playerLoaded.test.ts
+new file mode 100644
+index 0000000..34e88bf
+--- /dev/null
++++ b/src/playerLoaded.test.ts
+@@ -0,0 +1,71 @@
++import { EventEmitter } from 'node:events'
++import { afterEach, expect, test, vi } from 'vitest'
++
++vi.hoisted(() => {
++  const g = globalThis as Record<string, any>
++  const { EventEmitter } = require('node:events')
++  g.customEvents = new EventEmitter()
++})
++vi.mock('./globalState', () => ({ miscUiState: { gameLoaded: false } }))
++
++// What a regression would break: the player frozen for good (the physics or the movement packets held at the login or a
++// respawn and never given back), or player_loaded never sent — the server ignores the player's moves and actions until it comes (at most 60
++// ticks) — or sent at the first health again, before the terrain is there.
++
++const newBot = (feature = true) => {
++  const bot = new EventEmitter() as EventEmitter & Record<string, any>
++  bot._client = new EventEmitter()
++  bot._client.write = vi.fn()
++  bot.supportFeature = (name: string) => feature && name === 'sendsPlayerLoadedPacket'
++  bot.physicsEnabled = true
++  ;(globalThis as Record<string, any>).bot = bot
++  customEvents.emit('mineflayerBotCreated')
++  return bot
++}
++const sent = (bot: Record<string, any>) => bot._client.write.mock.calls.filter(([name]) => name === 'player_loaded').length
++
++afterEach(() => {
++  vi.useRealTimers()
++})
++
++test('the login and a respawn hold the player until the loading screen closes, then player_loaded once', async () => {
++  const { notifyPlayerLoaded } = await import('./playerLoaded')
++  const bot = newBot()
++  bot._client.emit('login', {})
++  // (mineflayer's physics sends no input, look or position while clientLoaded is false)
++  expect([bot.physicsEnabled, bot.clientLoaded]).toEqual([false, false])
++  expect(sent(bot)).toBe(0)
++  notifyPlayerLoaded()
++  expect([bot.physicsEnabled, bot.clientLoaded]).toEqual([true, true])
++  expect(sent(bot)).toBe(1)
++  notifyPlayerLoaded()
++  expect(sent(bot)).toBe(1)
++
++  bot._client.emit('respawn', {})
++  expect(bot.physicsEnabled).toBe(false)
++  notifyPlayerLoaded()
++  expect([bot.physicsEnabled, sent(bot)]).toEqual([true, 2])
++})
++
++test('no screen closing: given back after the game\'s 30 s; nothing once the session is over; nothing before 1.21.4', async () => {
++  vi.useFakeTimers()
++  const { notifyPlayerLoaded } = await import('./playerLoaded')
++  const bot = newBot()
++  bot._client.emit('respawn', {})
++  vi.advanceTimersByTime(29_000)
++  expect(bot.physicsEnabled).toBe(false)
++  vi.advanceTimersByTime(3000)
++  expect([bot.physicsEnabled, sent(bot)]).toEqual([true, 1])
++
++  bot._client.emit('respawn', {})
++  bot.emit('end')
++  vi.advanceTimersByTime(60_000)
++  notifyPlayerLoaded()
++  expect(sent(bot)).toBe(1)
++
++  const old = newBot(false)
++  old._client.emit('login', {})
++  expect(old.physicsEnabled).toBe(true)
++  notifyPlayerLoaded()
++  expect(sent(old)).toBe(0)
++})
+diff --git a/src/playerLoaded.ts b/src/playerLoaded.ts
+new file mode 100644
+index 0000000..977adc8
+--- /dev/null
++++ b/src/playerLoaded.ts
+@@ -0,0 +1,87 @@
++// (Orthros) The game's "player loaded", from 1.21.4 (26.3's ClientPacketListener — clientLoaded, notifyPlayerLoaded —
++// and LocalPlayer): its login and every respawn leave the player not loaded — the local player does not tick: no physics
++// (bot.physicsEnabled held off), no input, look or position sent (bot.clientLoaded, which mineflayer's physics reads: its
++// dependency patch; tick_end still goes, as the game's) — until the level loading screen may close
++// (LevelLoadTracker.isLevelReady: levelLoad.ts, index.ts), when it sends ServerboundPlayerLoadedPacket, once. Until then
++// the server ignores the player's moves, actions and attacks, and nothing hurts them — at most 60 ticks after the login
++// or the respawn (its own fallback, ServerGamePacketListenerImpl.clientLoadedTimeoutTimer). mineflayer sent it at the
++// first health above 0, before the terrain was there: off (botPlayerLoadedOptions).
++import { miscUiState } from './globalState'
++import { LEVEL_LOAD_TIMEOUT_MS, trackLevelLoad } from './levelLoad'
++
++type Loading = {
++  loaded: boolean
++  /** the physics this module turned off, turned on again at the notification */
++  physicsHeld: boolean
++  /** the latest login or respawn */
++  serial: number
++  /** the 30 s fallback of the latest */
++  timer?: ReturnType<typeof setTimeout>
++}
++const loadings = new WeakMap<object, Loading>()
++
++/** createBot's options: mineflayer's own player_loaded off */
++export const botPlayerLoadedOptions = () => ({ sendPlayerLoaded: false })
++
++const notify = (bot: any) => {
++  const loading = loadings.get(bot)
++  if (!loading || loading.loaded) return
++  loading.loaded = true
++  clearTimeout(loading.timer)
++  if (loading.physicsHeld) {
++    loading.physicsHeld = false
++    bot.physicsEnabled = true
++  }
++  try {
++    bot._client.write('player_loaded', {})
++  } catch (err) {
++    console.warn('player_loaded not sent:', err)
++  }
++}
++
++/** The level loading screen closed (index.ts: the world's first display, after a respawn): the player loaded. */
++export const notifyPlayerLoaded = () => {
++  const { bot } = globalThis as any
++  if (bot) notify(bot)
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  const thisBot = bot as any
++  const loading: Loading = { loaded: true, physicsHeld: false, serial: 0 }
++  loadings.set(thisBot, loading)
++  // (ClientPacketListener.hasClientLoaded, for mineflayer's physics: LocalPlayer.sendChanges sends nothing before)
++  Object.defineProperty(thisBot, 'clientLoaded', { get: () => loading.loaded, configurable: true })
++  const unload = () => {
++    if (!thisBot.supportFeature?.('sendsPlayerLoadedPacket')) return
++    const serial = ++loading.serial
++    loading.loaded = false
++    if (!loading.physicsHeld && thisBot.physicsEnabled) {
++      thisBot.physicsEnabled = false
++      loading.physicsHeld = true
++    }
++    // (the game's tracker gives up 30 s after the login or the respawn: so does this, whatever the screens did)
++    clearTimeout(loading.timer)
++    loading.timer = setTimeout(() => {
++      if (loading.serial === serial) notify(thisBot)
++    }, LEVEL_LOAD_TIMEOUT_MS + 1000)
++  }
++  // (before mineflayer's own handlers, which start the client's screens)
++  thisBot._client.prependListener('login', unload)
++  thisBot._client.prependListener('respawn', unload)
++  // (a login after the first — a server that configured the connection again, as a proxy switching servers does —: the
++  // client shows no loading screen for it; the player is loaded when the game's would close)
++  thisBot._client.on('login', () => {
++    if (!miscUiState.gameLoaded || loading.loaded) return
++    const serial = loading.serial
++    const level = trackLevelLoad(thisBot)
++    void level.wait(() => loading.serial !== serial || loading.loaded).then(() => {
++      if (loading.serial === serial) notify(thisBot)
++    })
++  })
++  // (the session over: nothing more to send)
++  thisBot.once('end', () => {
++    loading.loaded = true
++    loading.serial++
++    clearTimeout(loading.timer)
++  })
++})
+diff --git a/src/react/AppStatus.tsx b/src/react/AppStatus.tsx
+index 4b8f53d..f81d27d 100644
+--- a/src/react/AppStatus.tsx
++++ b/src/react/AppStatus.tsx
+@@ -37,6 +37,11 @@ const AppStatusBase = ({
+   const [loadingDotIndex, setLoadingDotIndex] = useState(0)
+   const { hadWorldLoaded } = lastConnectOptions
+ 
++  const stalled = !vanilla && !!progress && stalledSeconds !== undefined
++  useEffect(() => {
++    if (stalled) console.warn(`Loading screen: no progress for ${stalledSeconds} s (${progress?.label ?? ''}${progress?.step ? `, ${progress.step}` : ''})`)
++  }, [stalled])
++
+   useEffect(() => {
+     const statusRunner = async () => {
+       const timer = async (ms) => new Promise((resolve) => { setTimeout(resolve, ms) })
+@@ -107,13 +112,9 @@ const AppStatusBase = ({
+                 <span>{Math.round((progress?.value ?? 0) * 100)}%</span>
+               </div>}
+               {/* positioned under the bar, out of the layout: the loading screen stays centred as before */}
+-              {!vanilla && progress && (progress.step || stalledSeconds !== undefined) && <div className={styles.progressExtra}>
+-                {progress.step && <div className={styles.progressStep}>{progress.step}</div>}
+-                {stalledSeconds !== undefined && <div className={styles.progressStall}>
+-                  <span>No progress for {stalledSeconds} s</span>
+-                  {/* reloads and joins again with the same connection options */}
+-                  <Button style={{ minWidth: 70, width: 'auto' }} onClick={() => (onReconnect ? onReconnect() : window.location.reload())}>Reconnect</Button>
+-                </div>}
++              {/* (Orthros: no "No progress for N s" line with its Reconnect — the game has none: a stall goes to the console) */}
++              {!vanilla && progress?.step && <div className={styles.progressExtra}>
++                <div className={styles.progressStep}>{progress.step}</div>
+               </div>}
+             </div>}
+             <p className={vanilla ? styles.reason : styles.description}>{description}</p>
+diff --git a/src/serverIntegration.ts b/src/serverIntegration.ts
+index 72eebb9..8ba89b1 100644
+--- a/src/serverIntegration.ts
++++ b/src/serverIntegration.ts
+@@ -1,14 +1,15 @@
+ // Orthros: what a server tells the client about itself beyond its world, handled as vanilla 26.1 handles it
+ // (ClientCommonPacketListenerImpl and its configuration and play listeners, read in the game's classes):
+ // - cookies (store_cookie; cookie_request in the login, configuration and play states): kept in memory for the
+-//   connection and carried to the one a transfer opens, as the game's TransferState carries them (across the page's
+-//   reload in this tab's sessionStorage, read back and removed as it starts); written nowhere else;
+-// - transfer: the connection left and a new one opened with the game's TRANSFER intention (minecraft-protocol's patch:
+-//   client.transferIntent), through Orthros' gateway — to a server of this version only, named by its address or its
+-//   public one; any other host is refused with the game's connect.failed.transfer (the gateway reaches nothing else).
+-//   The new connection starts as the client's own Reconnect does (the page reloaded: a connection opened again in
+-//   the same page leaves the in-game interface's unmount with no bot — HotbarRenderApp — and the page's interface
+-//   gone); mineflayer's velocity.js, which stops the player's physics on a transfer, has no say: the connection ends;
++//   connection and carried to the one a transfer opens, as the game's TransferState carries them; written nowhere else;
++// - transfer: the connection left at once and a new one opened in the same page, as the game does
++//   (ClientCommonPacketListenerImpl handleTransfer: no screen of the session's own, the connecting screen at once, the
++//   menus it came from under it), with the game's TRANSFER intention (minecraft-protocol's patch: client.transferIntent)
++//   and its TransferState in the new connection's options (`transfer`), through Orthros' gateway — to a server of this
++//   version only, named by its address or its public one, or to one of the player's own private worlds (its address,
++//   `w-<id>.<manifest>`: started first, as its Play button does); any other host is refused with the game's
++//   connect.failed.transfer screen (the gateway reaches nothing else). mineflayer's velocity.js, which stops the
++//   player's physics on a transfer, has no say: the connection ends;
+ // - server_links: kept for the pause menu's dialog button (the server_links dialog) and the game's "Report To Server"
+ //   after a connection lost to a client error (its bug_report link);
+ // - dialogs: show_dialog and clear_dialog, the minecraft:dialog registry (registry_data) and its quick_actions and
+@@ -24,11 +25,12 @@ import { proxy, ref } from 'valtio'
+ import { subscribeKey } from 'valtio/utils'
+ import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from './globalState'
+ import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
+-import { reconnectReload } from './react/AppStatusProvider'
++import { appStatusState } from './react/AppStatusProvider'
+ import { gameText } from './gameLanguage'
+ import { getAppLanguage } from './optionsStorage'
+-import { manifestId } from './orthrosWorlds'
+-import type { ConnectOptions } from './connect'
++import { currentServerWorld, listServerWorlds, manifestId, playServerWorld, serverWorldAddress } from './orthrosWorlds'
++import { connectionExits } from './connectionExits'
++import type { ConnectOptions, TransferState } from './connect'
+ import {
+   ClickAction, customClickActionPacket, Dialog, javaHash, KNOWN_LINKS, listOf, ns, parseDialog, plainNbt, TextComponent, textOf, toTag, untrustedUri
+ } from './serverDialogs'
+@@ -69,19 +71,6 @@ let cookies = new Map<string, Buffer>()
+ let registry: Array<{ key: string, value: any, dialog?: Dialog | null }> = []
+ let tags: Record<string, number[]> = {}
+ let serial = 0
+-/** a transfer being followed: the connection it opens, its cookies — from the page that left for it (its reload) */
+-const TRANSFER_STORAGE = 'orthros-mc-transfer'
+-let pendingTransfer: null | { server: string, cookies: Map<string, Buffer> } = (() => {
+-  try {
+-    const kept = JSON.parse(sessionStorage.getItem(TRANSFER_STORAGE) ?? 'null')
+-    sessionStorage.removeItem(TRANSFER_STORAGE)
+-    // (the client's own reconnect options are used within 2 minutes: index.ts)
+-    if (!kept || typeof kept.server !== 'string' || typeof kept.at !== 'number' || Date.now() - kept.at >= 2 * 60_000) return null
+-    return { server: kept.server, cookies: new Map((kept.cookies ?? []).map(([key, value]: [string, string]) => [key, Buffer.from(value, 'base64')])) }
+-  } catch {
+-    return null
+-  }
+-})()
+ 
+ const registryEntry = (index: number) => {
+   const entry = registry[index]
+@@ -309,12 +298,23 @@ const versionServerAt = async (host: string, port: number) => {
+   return undefined
+ }
+ 
++/** a transfer's destination as one of the player's own private worlds it names (its address's host), or undefined */
++const ownWorldAt = async (host: string) => {
++  const m = /^w-([\da-f]{12})\.(.+?)\.?$/.exec(host.toLowerCase())
++  if (!m || m[2] !== manifestId.toLowerCase()) return undefined
++  const { worlds } = await listServerWorlds()
++  return worlds?.find(world => world.id === m[1])
++}
++
+ /**
+- * transfer (ClientCommonPacketListenerImpl#handleTransfer): this connection left, then one to the destination with the
+- * game's TRANSFER intention and this connection's cookies — the destination server decides (a server without
+- * accepts-transfers refuses it: "This server does not accept transfers") —, through Orthros' gateway: a server of this
+- * version only. The game's connecting screen while the page reloads to open it, as the client's Reconnect does (index.ts
+- * reads its options back); this connection closes with the page.
++ * transfer (ClientCommonPacketListenerImpl#handleTransfer): this connection left at once — what its server still says
++ * shows nothing —, the connecting screen while Orthros looks the destination up, then a connection to it with the game's
++ * TRANSFER intention and what its TransferState carries (the connection's options' `transfer`: this connection's cookies,
++ * its "Chat messages can't be verified" seen) — the destination server decides (a server without accepts-transfers
++ * refuses it: "This server does not accept transfers") —, through Orthros' gateway: a server of this version (its client
++ * version: the server list's), or a private world of the player's. In the same page, as the game: this session left as
++ * its Disconnect leaves it (index.ts). A destination Orthros does not reach: the game's screen of a transfer that failed
++ * (ConnectScreen's TRANSFER_CONNECT_FAILED), back to where the session came from.
+  */
+ const transfer = async (packet: { host: string, port: number }) => {
+   const current = client
+@@ -323,37 +323,46 @@ const transfer = async (packet: { host: string, port: number }) => {
+   const options = lastConnectOptions.value
+   const target = `${packet.host}:${packet.port}`
+   const failed = gameText('connect.failed.transfer', 'Connection failed while transferring to the server')
++  const leave = connectionExits.leave
+   // (single player: the game's "Cannot transfer to server from singleplayer" — the connection ends rather than the
+   // player stopped by velocity.js)
+-  if (!options?.server || options.singleplayer) {
++  if (!options?.server || options.singleplayer || !leave) {
+     endSession(failed)
+     return
+   }
+-  const address = await versionServerAt(String(packet.host), Number(packet.port)).catch(() => undefined)
+-  if (current !== client) return
++  const state: TransferState = { cookies: new Map(cookies), seenInsecureChatWarning: !!current.seenInsecureChatWarning }
++  const toTitle = !!currentServerWorld()
++  leave()
++  setLoadingScreenStatus(gameText('connect.connecting', 'Connecting to the server...'))
++  const world = await ownWorldAt(String(packet.host)).catch(() => undefined)
++  const address = world ? serverWorldAddress(world.id) : await versionServerAt(String(packet.host), Number(packet.port)).catch(() => undefined)
++  // (the player started another connection meanwhile: it stays)
++  if (lastConnectOptions.value) return
+   if (!address) {
+-    endSession(`${failed}\n\n${orthrosText('transferElsewhere', target)}`)
++    setLoadingScreenStatus(failed, true, undefined, undefined, { text: orthrosText('transferElsewhere', target) })
++    appStatusState.disconnectScreen = toTitle ? 'title' : 'servers'
+     return
+   }
+-  try {
+-    sessionStorage.setItem(TRANSFER_STORAGE, JSON.stringify({ server: address, at: Date.now(), cookies: [...cookies].map(([key, value]) => [key, value.toString('base64')]) }))
+-  } catch { }
+-  // (a screen over the game first: the page then leaves without the client's "the game is running" confirmation)
+-  setLoadingScreenStatus(gameText('connect.connecting', 'Connecting to the server...'))
+-  const next: ConnectOptions = { ...options, server: address, saveServerToHistory: false }
+-  lastConnectOptions.value = next
+-  reconnectReload()
++  if (world) {
++    void playServerWorld(world, state)
++    return
++  }
++  const version = miscUiState.appConfig?.promoteServers?.find(server => server.ip === address)?.version
++  const next: ConnectOptions = { ...options, server: address, botVersion: version ?? options.botVersion, saveServerToHistory: false, transfer: state }
++  window.dispatchEvent(new CustomEvent('connect', { detail: next }))
+ }
+ 
+ // ---------------------------------------------------------------- the connection's packets
+ customEvents.on('mineflayerBotCreated', () => {
+   client = bot._client as any
+   const thisClient = client
+-  // (a transfer's connection: its TRANSFER intention, the cookies of the one it came from)
+-  const transferred = pendingTransfer && lastConnectOptions.value?.server === pendingTransfer.server ? pendingTransfer : null
+-  pendingTransfer = null
+-  cookies = transferred ? transferred.cookies : new Map()
++  // (a transfer's connection — its options' TransferState, given by transfer() to that very connection —: its TRANSFER
++  // intention, the cookies of the one it came from)
++  const transferred = lastConnectOptions.value?.transfer
++  cookies = transferred?.cookies instanceof Map ? new Map(transferred.cookies) : new Map()
+   if (transferred) thisClient.transferIntent = true
++  // (its "Chat messages can't be verified" not shown again: chatDisplay.ts)
++  if (transferred?.seenInsecureChatWarning) thisClient.seenInsecureChatWarning = true
+   // (minecraft-protocol's patch: the code of conduct is answered by the player)
+   thisClient.showsCodeOfConduct = true
+   registry = []
+@@ -445,7 +454,11 @@ customEvents.on('mineflayerBotCreated', () => {
+     syncServerModals()
+   }
+   bot.on('kicked', closeScreens)
+-  bot.on('end', closeScreens)
++  bot.on('end', () => {
++    closeScreens()
++    // (the connection not kept once over: the page goes back to its menus, its world freed)
++    if (client === thisClient) client = undefined
++  })
+ })
+ 
+ /** a chat click event the chat itself does not run (MessageFormatted): show_dialog and custom, as the game runs them from the chat screen */
+diff --git a/src/vanillaOptions.ts b/src/vanillaOptions.ts
+index f6bdc06..fd63216 100644
+--- a/src/vanillaOptions.ts
++++ b/src/vanillaOptions.ts
+@@ -1,11 +1,9 @@
+ // (Orthros) The values of the game's Options screens (OptionsScreen and its sub-screens of the 26.3 client:
+ // react/OptionsScreens.tsx), where an option of the client stands for one of the game's with another scale, and the
+ // options those screens add: Max Framerate (10-260 fps by tens, 260 Unlimited), the sliders the game squares (FOV
+-// Effects, Darkness Pulsing) and Allow Server Listings (GUI Scale's Auto: scaleInterface.ts). Also Orthros' French for
+-// the few texts of these screens that are not the game's.
+-import { subscribeKey } from 'valtio/utils'
++// Effects, Darkness Pulsing) and Allow Server Listings (sent in the client information: clientInformation.ts; GUI Scale's
++// Auto: scaleInterface.ts). Also Orthros' French for the few texts of these screens that are not the game's.
+ import { options } from './optionsStorage'
+-import { miscUiState } from './globalState'
+ import { ORTHROS_TEXTS } from './uiLanguageTexts'
+ 
+ // ---------------------------------------------------------------- Max Framerate
+@@ -30,35 +28,6 @@ export const squaredPosition = (percent: number) => Math.round(Math.sqrt(Math.ma
+ /** A squared option's value in percent (two decimals) for a slider position (0-100). */
+ export const squaredValue = (position: number) => Math.round((position / 100) ** 2 * 10_000) / 100
+ 
+-// ---------------------------------------------------------------- Allow Server Listings
+-// (the client information's allowsListing: a server lists the player in its status' sample only when it is set. The game
+-// sends it in the configuration phase — minecraft-protocol's clientSettings, true unless given: botListingSettings —, then
+-// again in play, where mineflayer always sends true — its option is `|| true` —: its setting is put on the bot once its
+-// settings plugin has made them, when the plugins load — inject_allowed, after the bot's creation on a server —, before
+-// the login sends them)
+-/** createBot's options: the player's Allow Server Listings in the configuration phase's client information */
+-export const botListingSettings = () => ({ clientSettings: { enableServerListing: options.allowServerListing } })
+-
+-const applyServerListing = () => {
+-  const settings = (globalThis as any).bot?.settings
+-  if (settings) settings.enableServerListing = options.allowServerListing
+-}
+-customEvents.on('mineflayerBotCreated', () => {
+-  applyServerListing()
+-  // (after mineflayer's plugin loader, which listens from createBot on)
+-  bot.once('inject_allowed', applyServerListing)
+-})
+-subscribeKey(options, 'allowServerListing', () => {
+-  applyServerListing()
+-  const { bot } = globalThis as any
+-  if (!miscUiState.gameLoaded || typeof bot?.setSettings !== 'function') return
+-  try {
+-    bot.setSettings({})
+-  } catch (err) {
+-    console.warn('server listing not sent:', err)
+-  }
+-})
+-
+ // ---------------------------------------------------------------- Orthros' own texts of these screens
+ /** The client's own settings (its tabbed screen), a button of the game's Options screen. */
+ export const CLIENT_SETTINGS_BUTTON = 'Client Settings...'
+diff --git a/src/watchOptions.ts b/src/watchOptions.ts
+index fa0271b..895bac0 100644
+--- a/src/watchOptions.ts
++++ b/src/watchOptions.ts
+@@ -97,8 +97,11 @@ export const watchOptionsAfterViewerInit = () => {
+ }
+ 
+ export const watchOptionsAfterWorldViewInit = (worldView: WorldView) => {
+-  watchValue(options, o => {
++  const unwatch = watchValue(options, o => {
+     if (!worldView) return
+     applyRendererWorldViewOptions(appViewer, worldView, o)
+   })
++  // (Orthros: not past its world — the page plays several without reloading: each world left kept its view, the bot and
++  // its columns through this watch of the page's options)
++  worldView.once('end', unwatch)
+ }

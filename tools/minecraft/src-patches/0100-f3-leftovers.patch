@@ -1,0 +1,2183 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index c512cac..ae5b845 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -4507,10 +4507,10 @@ index e397c5e9b7d9fbc55193560177b6eb61e750ef76..fbc9933c231f92b2c82702f75630b066
+          speedLimit *= speedMultiplier * speedMultiplier; // Square it since we're comparing squared distances
+          mode = `speed ${amplifier}`;
+ diff --git a/dist/lib/modules/settings.js b/dist/lib/modules/settings.js
+-index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..636732a117fb5ba6fbc04069f1362904c4357e94 100644
++index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..adad06747ddf20fbc62391fd54bd0bf7e0fdedb9 100644
+ --- a/dist/lib/modules/settings.js
+ +++ b/dist/lib/modules/settings.js
+-@@ -63,12 +63,16 @@ const server = function (serv, settings) {
++@@ -63,15 +63,24 @@ const server = function (serv, settings) {
+      };
+  };
+  exports.server = server;
+@@ -4528,6 +4528,14 @@ index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..636732a117fb5ba6fbc04069f1362904
+      player._client.on('settings', ({ viewDistance }) => {
+          player.view = viewDistance;
+          player.sendRestMap();
++     });
+++    // (Orthros) ServerCommonPacketListenerImpl.handlePingRequest: a ping request answered at once with its id (1.20.2 on;
+++    // the debug screen's ping chart, F3 + 3)
+++    player._client.on('ping_request', ({ id }) => {
+++        player._client.write('ping_response', { id });
+++    });
++ };
++ exports.player = player;
+ diff --git a/dist/lib/modules/sound.js b/dist/lib/modules/sound.js
+ index d2aeca9be37ed63846694298c1570d22d19cb66c..cd11bcac639091d2397b4f4f8be4dcb51ecc7e6b 100644
+ --- a/dist/lib/modules/sound.js
+diff --git a/src/connectionExits.ts b/src/connectionExits.ts
+index 6938f6d..ab5e97a 100644
+--- a/src/connectionExits.ts
++++ b/src/connectionExits.ts
+@@ -15,4 +15,6 @@ export const connectionExits = {
+    * once it is done.
+    */
+   leave: undefined as undefined | ((stop?: () => Promise<void>) => void | Promise<void>),
++  /** (F3 + C held: debugKeyActions.ts) the session ended by a crash of the game: the client's error screen with its description */
++  crash: undefined as undefined | ((description: string) => void),
+ }
+diff --git a/src/controls.ts b/src/controls.ts
+index 6e77db6..f25f3aa 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -52,6 +52,7 @@ import {
+   closeGameModeSwitcher, copyLocation, copyRecreateCommand, debugFeedback, debugKeys, debugScreenHooks, debugScreenState, hasGameModePermission,
+   nextSwitcherMode, openGameModeSwitcher, requestGameMode, showOnlyReducedInfo, toggleDebugEntry, toggleSpectator
+ } from './debugScreen'
++import { extraDebugKeybinds } from './debugKeyActions'
+ import { socialInteractionsKey } from './socialInteractions'
+ import { openQuickActions } from './serverIntegration'
+ import { handleSavedHotbarKey, setHotbarActivator } from './savedHotbars'
+@@ -153,6 +154,13 @@ export const contro = new ControMax({
+       dumpVersion: ['KeyV'],
+       switchGameMode: ['F4'],
+       debugOptions: ['F6'],
++      crash: ['KeyC'],
++      profiling: ['KeyL'],
++      dumpDynamicTextures: ['KeyS'],
++      profilingChart: ['Digit1'],
++      fpsCharts: ['Digit2'],
++      networkCharts: ['Digit3'],
++      lightmapTexture: ['Digit4'],
+     },
+     ui: {
+       toggleFullscreen: ['F11', undefined, { preventDefault: true }],
+@@ -966,9 +974,7 @@ const toggleDebugDrawing = (entry: string, onKey: string, offKey: string) => {
+ 
+ /**
+  * The game's debug keys (F3 + key: KeyboardHandler.handleDebugKeys, 26.1's default bindings), then the client's own tools
+- * (no key: the F3 long press menu). An action returning false did not take the key: it reaches the game. The game's keys
+- * without an equivalent here (L profiling, S texture dump, 1-4 charts) are taken and do nothing, as they never reach the
+- * game there either.
++ * (no key: the F3 long press menu). An action returning false did not take the key: it reaches the game.
+  */
+ export const f3Keybinds: Array<{
+   key?: string,
+@@ -1055,7 +1061,8 @@ export const f3Keybinds: Array<{
+       ]) displayClientChat(line)
+     },
+   },
+-  ...['KeyL', 'KeyS', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].map(key => ({ key, action () {} })),
++  // (F3 + L profiling, F3 + S the textures saved, F3 + 1-4 the charts; F3 + C held, the crash: debugKeyActions.ts)
++  ...extraDebugKeybinds(contro),
+   {
+     // (the game mode switcher: opens, then each press selects the next mode; F3's release applies it)
+     key: 'F4',
+diff --git a/src/debugCharts.ts b/src/debugCharts.ts
+new file mode 100644
+index 0000000..9931fb4
+--- /dev/null
++++ b/src/debugCharts.ts
+@@ -0,0 +1,273 @@
++// (Orthros) The debug screen's charts as Minecraft: Java Edition 26.3 keeps them (DebugScreenOverlay): F3 + 1 the
++// profiler's pie chart, F3 + 2 the frame times (and the single player server's tick times, or a dedicated server's for
++// an operator: its debug samples), F3 + 3 the network (the bytes received each tick and the ping, ServerboundPingRequest
++// each tick while it shows), F3 + 4 the lightmap. Each opens the overlay; the frame charts, the network charts and the
++// lightmap exclude each other, the pie chart goes with any. The samples are kept all the time, as the game keeps them
++// (the last 240). This module is the part the page loads at once: the profiler (debugProfiler.ts) and the charts'
++// drawing (react/DebugCharts.tsx, debugChartsFormat.ts) are loaded the first time they are wanted.
++
++import { proxy } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { miscUiState } from './globalState'
++import { beforeRenderFrame } from './beforeRenderFrame'
++import { DEBUG_ENTRY_DISPLAYS } from './debugScreenEntries'
++
++/** LocalSampleLogger's capacity (SampleStorage): the last 240 samples */
++export const SAMPLE_CAPACITY = 240
++
++/** LocalSampleLogger: samples of one or more dimensions, the oldest first */
++export class SampleLog {
++  private readonly data: Float64Array
++  private start = 0
++  private count = 0
++
++  constructor (readonly dimensions = 1, readonly capacity = SAMPLE_CAPACITY) {
++    this.data = new Float64Array(capacity * dimensions)
++  }
++
++  logSample (value: number) {
++    this.logFullSample([value])
++  }
++
++  /** a sample's dimensions in order (the TPS chart's: the full tick, its server method, its tasks, its idle time) */
++  logFullSample (values: ArrayLike<number>) {
++    const slot = this.count < this.capacity ? (this.start + this.count) % this.capacity : this.start
++    if (this.count < this.capacity) this.count++
++    else this.start = (this.start + 1) % this.capacity
++    for (let d = 0; d < this.dimensions; d++) this.data[slot * this.dimensions + d] = Number(values[d] ?? 0)
++  }
++
++  size () {
++    return this.count
++  }
++
++  /** the index-th sample (0: the oldest kept), its dimension */
++  get (index: number, dimension = 0) {
++    return this.data[((this.start + index) % this.capacity) * this.dimensions + dimension]
++  }
++
++  reset () {
++    this.start = 0
++    this.count = 0
++  }
++}
++
++export const debugChartsState = proxy({
++  /** F3 + 1: the profiler's pie chart */
++  profiler: false,
++  /** F3 + 2: frame times (and tick times) */
++  fps: false,
++  /** F3 + 3: bandwidth and ping */
++  network: false,
++  /** F3 + 4: the lightmap */
++  lightmap: false,
++})
++
++/** the charts' samples: frame time (ms), the server's ticks (ms: full, server method, tasks, idle), ping (ms), bytes a tick */
++export const debugSamples = {
++  frames: new SampleLog(),
++  ticks: new SampleLog(4),
++  ping: new SampleLog(),
++  bandwidth: new SampleLog(),
++}
++
++// ---------------------------------------------------------------- the profiler, loaded when first wanted
++
++type Profiler = typeof import('./debugProfiler')
++let profiler: Profiler | undefined
++let profilerLoading: Promise<Profiler> | undefined
++
++/** the profiler module (F3 + 1, F3 + L, the gpu_utilization entry), loaded the first time */
++export const loadProfiler = async () => {
++  profilerLoading ??= import('./debugProfiler').then(module => {
++    profiler = module
++    return module
++  }, err => {
++    profilerLoading = undefined
++    throw err
++  })
++  return profilerLoading
++}
++
++/** the profiler if it is loaded */
++export const loadedProfiler = () => profiler
++
++/** the profiler's measure of the browser's single player server's ticks (integratedServer), set once it is loaded */
++export const serverTickProfile = { measure: undefined as undefined | (<T>(run: () => T) => T) }
++
++// (the gpu_utilization entry is the profiler's: shown, it loads it — the profiler then displays it)
++let gpuEntryAsked = false
++DEBUG_ENTRY_DISPLAYS.gpu_utilization = () => {
++  if (!gpuEntryAsked) {
++    gpuEntryAsked = true
++    void loadProfiler().catch(err => console.error('the profiler could not be loaded', err))
++  }
++  return undefined
++}
++
++// (the charts' state, their samples and the profiler's, for the console and the checks)
++;(window as any).debugCharts = {
++  state: debugChartsState,
++  samples: debugSamples,
++  get pieChart () { return profiler?.pieChart },
++  isProfiling: () => !!profiler?.isProfiling(),
++}
++
++/** whether the overlay shows the charts (they are part of it) */
++export const chartsShown = (chart: 'profiler' | 'fps' | 'network' | 'lightmap') => miscUiState.showDebugHud && debugChartsState[chart]
++
++// ---------------------------------------------------------------- the keys (DebugScreenOverlay.toggle*)
++
++const showOverlay = () => {
++  miscUiState.showDebugHud = true
++}
++
++export const toggleProfilerChart = () => {
++  debugChartsState.profiler = !miscUiState.showDebugHud || !debugChartsState.profiler
++  if (debugChartsState.profiler) showOverlay()
++}
++
++export const toggleFpsCharts = () => {
++  debugChartsState.fps = !miscUiState.showDebugHud || !debugChartsState.fps
++  if (debugChartsState.fps) {
++    showOverlay()
++    debugChartsState.network = false
++    debugChartsState.lightmap = false
++  }
++}
++
++export const toggleNetworkCharts = () => {
++  debugChartsState.network = !miscUiState.showDebugHud || !debugChartsState.network
++  if (debugChartsState.network) {
++    showOverlay()
++    debugChartsState.fps = false
++    debugChartsState.lightmap = false
++  }
++}
++
++export const toggleLightmapTexture = () => {
++  debugChartsState.lightmap = !miscUiState.showDebugHud || !debugChartsState.lightmap
++  if (debugChartsState.lightmap) {
++    showOverlay()
++    debugChartsState.fps = false
++    debugChartsState.network = false
++  }
++}
++
++// (the pie chart's profiler runs only while the pie chart shows: loaded the first time)
++const syncPieChart = () => {
++  const wanted = chartsShown('profiler') && miscUiState.gameLoaded
++  if (wanted && !profiler) {
++    void loadProfiler().then(syncPieChart, err => console.error('the profiler could not be loaded', err))
++    return
++  }
++  profiler?.setPieChartEnabled(wanted)
++}
++subscribeKey(debugChartsState, 'profiler', syncPieChart)
++subscribeKey(miscUiState, 'showDebugHud', syncPieChart)
++subscribeKey(miscUiState, 'gameLoaded', syncPieChart)
++
++// ---------------------------------------------------------------- the samples
++
++/** the frames the renderer draws (its frame times, the game's frame time logger), once per renderer */
++beforeRenderFrame.push(() => {
++  const renderer = (globalThis as any).documentRenderer
++  if (!renderer || renderer.__orthrosFrameTimes || !Array.isArray(renderer.onRender)) return
++  renderer.__orthrosFrameTimes = true
++  let last = 0
++  renderer.onRender.push(() => {
++    const now = performance.now()
++    if (last && miscUiState.gameLoaded) debugSamples.frames.logSample(now - last)
++    last = now
++  })
++})
++
++/**
++ * The browser's single player server's ticks (the game's integrated server: a thread of its own there, here on the
++ * page's), timed for the TPS chart (TpsDebugDimensions: the full tick, its server method, its scheduled tasks — none
++ * apart here —, its idle time) and measured by the profiler while it runs
++ */
++const timeLocalServerTicks = () => {
++  const server = (globalThis as any).localServer
++  if (!miscUiState.singleplayer || !server || server.__orthrosTickSamples) return
++  server.__orthrosTickSamples = true
++  const { emit } = server
++  let lastStart = 0
++  let lastDuration = 0
++  server.emit = function (event: string, ...args: unknown[]) {
++    if (event !== 'tick') return emit.call(this, event, ...args)
++    const start = performance.now()
++    if (lastStart) {
++      const full = start - lastStart
++      debugSamples.ticks.logFullSample([full, lastDuration, 0, Math.max(0, full - lastDuration)])
++    }
++    lastStart = start
++    const run = () => emit.call(this, event, ...args)
++    try {
++      return serverTickProfile.measure ? serverTickProfile.measure(run) : run()
++    } finally {
++      lastDuration = performance.now() - start
++    }
++  }
++}
++
++/** a packet the protocol of this version has (the server would not understand another) */
++const canSend = (name: string) => !!(bot?.registry as any)?.protocol?.play?.toServer?.types?.[`packet_${name}`]
++
++customEvents.on('mineflayerBotCreated', () => {
++  for (const log of Object.values(debugSamples)) log.reset()
++  const client = bot._client as any
++  client.on('login', () => timeLocalServerTicks())
++  // (BandwidthDebugMonitor: the bytes the connection received, a sample each client tick)
++  let received = 0
++  let counted: unknown
++  const countBytes = () => {
++    const { socket } = client
++    if (!socket || socket === counted || typeof socket.on !== 'function') return
++    counted = socket
++    socket.on('data', (chunk: { length?: number, byteLength?: number }) => {
++      received += chunk?.length ?? chunk?.byteLength ?? 0
++    })
++  }
++  countBytes()
++  // (PingDebugMonitor: a ping request each tick while the network charts show — the time sent as its id —, its pong
++  // the sample; DebugSampleSubscriber: the dedicated server's tick times asked for while the frame charts show)
++  const pings = new Set<number>()
++  let subscribedAt = 0
++  let subscribed = false
++  const subscription = (on: boolean) => {
++    if (canSend('debug_subscription_request')) {
++      if (on === subscribed) return
++      client.write('debug_subscription_request', { subscriptions: on ? ['DedicatedServerTickTime'] : [] })
++      subscribed = on
++    } else if (on && canSend('debug_sample_subscription') && Date.now() - subscribedAt > 5000) {
++      client.write('debug_sample_subscription', { type: 0 })
++      subscribedAt = Date.now()
++    }
++  }
++  bot.on('physicsTick', () => {
++    countBytes()
++    if (!miscUiState.singleplayer) debugSamples.bandwidth.logSample(received)
++    received = 0
++    const integrated = miscUiState.singleplayer && !!(globalThis as any).localServer
++    if (chartsShown('network') && versionToNumber(bot.version) >= versionToNumber('1.20.2') && canSend('ping_request')) {
++      const now = Date.now()
++      // (pongs that never came — a server that answers none —: the oldest forgotten)
++      if (pings.size >= 100) pings.delete(pings.values().next().value)
++      pings.add(now)
++      client.write('ping_request', { id: BigInt(now) })
++    }
++    if (!integrated) subscription(chartsShown('fps'))
++  })
++  client.on('ping_response', ({ id }: { id: unknown }) => {
++    const sent = Number(id)
++    if (!pings.delete(sent)) return
++    debugSamples.ping.logSample(Date.now() - sent)
++  })
++  // (ClientboundDebugSamplePacket: TICK_TIME, nanoseconds)
++  client.on('debug_sample', ({ sample, type }: { sample: unknown[], type: unknown }) => {
++    if (type !== 0 && type !== 'tick_time' || !Array.isArray(sample)) return
++    debugSamples.ticks.logFullSample(sample.map(value => Number(value) / 1e6))
++  })
++})
+diff --git a/src/debugChartsFormat.ts b/src/debugChartsFormat.ts
+new file mode 100644
+index 0000000..f800de4
+--- /dev/null
++++ b/src/debugChartsFormat.ts
+@@ -0,0 +1,278 @@
++// (Orthros) The debug screen's charts and profiler as Minecraft: Java Edition 26.3 has them, their pure part: each
++// chart's scale, colours and labels (AbstractDebugChart and FpsDebugChart, TpsDebugChart, PingDebugChart,
++// BandwidthDebugChart), the pie chart's text layout (ProfilerPieChart), the profiler's results (FilledProfileResults: the
++// pie chart's lines and profiling.txt). Loaded with the charts' drawing (react/DebugCharts.tsx) and the profiler
++// (debugProfiler.ts), on their first use; the samples are debugCharts.ts'. Times are in milliseconds here (the game's
++// samples are nanoseconds).
++
++import { SAMPLE_CAPACITY, type SampleLog } from './debugCharts'
++
++/** AbstractDebugChart.CHART_HEIGHT */
++export const CHART_HEIGHT = 60
++/** the charts' and the pie chart's background (0x90505050), their text (0xE0E0E0) */
++export const CHART_BACKGROUND = 0x90_50_50_50
++export const CHART_TEXT = 0xFF_E0_E0_E0
++
++// ---------------------------------------------------------------- the charts
++
++/** Mth.lerpInt, as ARGB.lerp does it on each channel */
++const lerpInt = (delta: number, start: number, end: number) => start + Math.floor(delta * (end - start))
++
++/** ARGB.lerp */
++export const lerpArgb = (delta: number, from: number, to: number) => {
++  const channel = (color: number, shift: number) => (color >>> shift) & 0xFF
++  return ((lerpInt(delta, channel(from, 24), channel(to, 24)) << 24)
++    | (lerpInt(delta, channel(from, 16), channel(to, 16)) << 16)
++    | (lerpInt(delta, channel(from, 8), channel(to, 8)) << 8)
++    | lerpInt(delta, channel(from, 0), channel(to, 0))) >>> 0
++}
++
++/** ARGB.multiply: each channel times the other's, over 255 */
++export const multiplyArgb = (a: number, b: number) => {
++  const channel = (shift: number) => Math.floor(((a >>> shift) & 0xFF) * ((b >>> shift) & 0xFF) / 255) << shift
++  return (channel(24) | channel(16) | channel(8) | channel(0)) >>> 0
++}
++
++/** AbstractDebugChart.getSampleColor: from the low colour to the middle one, then to the high one */
++export const sampleColor = (value: number, min: number, minColor: number, mid: number, midColor: number, max: number, maxColor: number) => {
++  const v = Math.min(Math.max(value, min), max)
++  return v < mid ? lerpArgb((v - min) / (mid - min), minColor, midColor) : lerpArgb((v - mid) / (max - mid), midColor, maxColor)
++}
++
++const GREEN = 0xFF_00_FF_00
++const YELLOW = 0xFF_FF_FF_00
++const RED = 0xFF_FF_00_00
++/** BandwidthDebugChart's colours */
++const CYAN = 0xFF_00_FF_FF
++const LAVENDER = 0xFF_A0_A0_FF
++/** TpsDebugChart's colours: the server's tick method, its scheduled tasks, the rest of the tick */
++export const TPS_TICK_COLOR = 0xFF_99_11_11
++export const TPS_TASK_COLOR = 0xFF_BA_99_5F
++export const TPS_OTHER_COLOR = 0xFF_5F_0E_8C
++
++/** String.format("%d ms", Math.round(ms)) */
++export const msLabel = (ms: number) => `${Math.round(ms)} ms`
++
++/** FpsDebugChart: 60 pixels are 33.3 ms (30 FPS), green to red from 0 to 56 ms */
++export const fpsChart = {
++  height: (ms: number) => Math.round(ms * CHART_HEIGHT / (1000 / 30)),
++  color: (ms: number) => sampleColor(ms, 0, GREEN, 28, YELLOW, 56, RED),
++}
++
++/** TpsDebugChart: 60 pixels are one tick's time (50 ms at 20 TPS) */
++export const tpsChart = {
++  height: (ms: number, msPerTick: number) => Math.round(ms * CHART_HEIGHT / msPerTick),
++  /** "%.1f tps" */
++  label: (msPerTick: number) => `${(1000 / msPerTick).toFixed(1)} tps`,
++}
++
++/** PingDebugChart: 60 pixels are 500 ms, green to red from 0 to 500 ms */
++export const pingChart = {
++  height: (ms: number) => Math.round(ms * CHART_HEIGHT / 500),
++  color: (ms: number) => sampleColor(ms, 0, GREEN, 250, YELLOW, 500, RED),
++}
++
++/** BandwidthDebugChart.toDisplayStringInternal: B/s, KiB/s, MiB/s */
++export const bandwidthLabel = (bytesPerSecond: number) => {
++  if (bytesPerSecond >= 1_048_576) return `${(bytesPerSecond / 1_048_576).toFixed(1)} MiB/s`
++  return bytesPerSecond >= 1024 ? `${(bytesPerSecond / 1024).toFixed(1)} KiB/s` : `${Math.floor(bytesPerSecond)} B/s`
++}
++
++/** BandwidthDebugChart: a sample is the bytes received in a tick; logarithmic, 60 pixels are 1 MiB/s */
++export const bandwidthChart = {
++  heightOfRate: (bytesPerSecond: number) => Math.round(Math.log(bytesPerSecond + 1) * CHART_HEIGHT / Math.log(1_048_576)),
++  height: (bytesPerTick: number) => bandwidthChart.heightOfRate(bytesPerTick * 20),
++  color: (bytesPerTick: number) => sampleColor(bytesPerTick * 20, 0, CYAN, 8192, LAVENDER, 10_485_760, RED),
++  label: (bytesPerTick: number) => bandwidthLabel(bytesPerTick * 20),
++  /** the labelled lines: 64 B/s, 1 KiB/s, 16 KiB/s (the top one, 1 MiB/s, is labelled without a line) */
++  lines: [64, 1024, 16_384],
++}
++
++/** AbstractDebugChart.getWidth: its samples and its borders, at most half the screen */
++export const chartWidth = (maxWidth: number, capacity = SAMPLE_CAPACITY) => Math.min(capacity + 2, maxWidth)
++
++/** AbstractDebugChart.drawChart: which samples show in a chart that wide (the oldest that fit dropped), and min/avg/max */
++export const chartWindow = (log: SampleLog, width: number, aggregate: (index: number) => number = i => log.get(i)) => {
++  const first = Math.max(0, log.capacity - (width - 2))
++  const shown = Math.max(0, log.size() - first)
++  let min = Infinity
++  let max = -Infinity
++  let sum = 0
++  for (let i = 0; i < shown; i++) {
++    const value = aggregate(first + i)
++    min = Math.min(min, value)
++    max = Math.max(max, value)
++    sum += value
++  }
++  return { first, shown, min, max, avg: shown ? sum / shown : 0 }
++}
++
++// ---------------------------------------------------------------- the pie chart's layout
++
++/** ProfilerPieChart: the pie's radius, its panel's width (centred 140 pixels from the right), its margin */
++export const PIE_RADIUS = 105
++export const PIE_WIDTH = 260
++export const PIE_MARGIN = 5
++/** the pie chart's bottom offset (DebugScreenOverlay: 10, above the bottom charts while they show — getFullHeight) */
++export const pieBottomOffset = (bottomCharts: boolean) => (bottomCharts ? CHART_HEIGHT + 9 : 10)
++
++/** ProfilerPieChart's PERCENTAGE_FORMAT ("##0.00") */
++export const percentText = (value: number) => `${value.toFixed(2)}%`
++
++/**
++ * ProfilerPieChart.splitNodeName: a section's path cut at its dots into lines, the first at most `firstWidth` wide, the
++ * next `nextWidth` (a part too wide alone is a line of its own)
++ */
++export const splitNodeName = (name: string, firstWidth: number, nextWidth: number, width: (text: string) => number) => {
++  const parts = name.split('.')
++  const lines: string[] = []
++  let current = ''
++  for (let i = 0; i < parts.length;) {
++    const part = (i === 0 ? '' : '.') + parts[i]
++    const candidate = current + part
++    if (width(candidate) > (lines.length ? nextWidth : firstWidth)) {
++      if (current) {
++        lines.push(current)
++        current = ''
++        continue
++      }
++      lines.push(part)
++      i++
++      continue
++    }
++    current = candidate
++    i++
++  }
++  if (current) lines.push(current)
++  return lines
++}
++
++// ---------------------------------------------------------------- the profiler's results
++
++/** the profiler's path separator (ProfilerFiller.ROOT path parts joined by \u001e) */
++export const PATH_SEPARATOR = '\u001E'
++
++/** one section's totals: its time (ms) and how many times it ran */
++export type ProfileEntry = { duration: number, count: number }
++
++/** ResultField: a section's share of its parent and of the whole, its runs */
++export type ResultField = { name: string, percentage: number, globalPercentage: number, count: number }
++
++/** Java's String.hashCode */
++const javaHash = (text: string) => {
++  let hash = 0
++  // (UTF-16 units, kept to 32 bits as Java's int)
++  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.codePointAt(i)!) & 0xFF_FF_FF_FF
++  return hash
++}
++
++/** ResultField.getColor: the name's hash, never too dark (RGB) */
++export const resultColor = (name: string) => ((javaHash(name) & 0xAA_AA_AA) + 0x44_44_44) & 0xFF_FF_FF
++
++/** ProfileResults.demanglePath: the separators as dots */
++export const demanglePath = (path: string) => path.replaceAll(PATH_SEPARATOR, '.')
++
++/** ResultField.compareTo: the larger share first, then the names in reverse order */
++const compareFields = (a: ResultField, b: ResultField) => {
++  if (b.percentage < a.percentage) return -1
++  if (b.percentage > a.percentage) return 1
++  return b.name < a.name ? -1 : b.name > a.name ? 1 : 0
++}
++
++const isDirectChild = (parentPrefix: string, path: string) => path.length > parentPrefix.length && path.startsWith(parentPrefix) && !path.slice(parentPrefix.length).includes(PATH_SEPARATOR)
++
++/** FilledProfileResults: the sections' totals over a time span and a tick span */
++export class ProfileResults {
++  constructor (
++    readonly entries: ReadonlyMap<string, ProfileEntry>,
++    /** the span's length, ms */
++    readonly timeSpan: number,
++    /** the client ticks in it */
++    readonly tickSpan: number,
++  ) {}
++
++  private entry (path: string): ProfileEntry {
++    return this.entries.get(path) ?? { duration: 0, count: 0 }
++  }
++
++  /**
++   * getTimes: the section itself first (100 %), then its children, the larger first, the time none of them took as
++   * "unspecified"
++   */
++  getTimes (path: string): ResultField[] {
++    let rootTime = this.entry('root').duration
++    const { duration: ownTime, count: ownCount } = this.entry(path)
++    const prefix = path ? path + PATH_SEPARATOR : ''
++    const children = [...this.entries.keys()].filter(key => isDirectChild(prefix, key))
++    let total = 0
++    for (const key of children) total += this.entry(key).duration
++    const childrenTime = total
++    if (total < ownTime) total = ownTime
++    if (rootTime < total) rootTime = total
++    const list: ResultField[] = children.map(key => {
++      const { duration, count } = this.entry(key)
++      return { name: key.slice(prefix.length), percentage: total ? duration * 100 / total : 0, globalPercentage: rootTime ? duration * 100 / rootTime : 0, count }
++    })
++    if (total > childrenTime) {
++      list.push({ name: 'unspecified', percentage: (total - childrenTime) * 100 / total, globalPercentage: rootTime ? (total - childrenTime) * 100 / rootTime : 0, count: ownCount })
++    }
++    list.sort(compareFields)
++    list.unshift({ name: path, percentage: 100, globalPercentage: rootTime ? total * 100 / rootTime : 0, count: ownCount })
++    return list
++  }
++
++  /** "[%02d] " and the tree's indentation */
++  private static indent (depth: number) {
++    return `[${String(depth).padStart(2, '0')}] ${'|   '.repeat(depth)}`
++  }
++
++  private appendSections (depth: number, path: string, lines: string[]) {
++    const list = this.getTimes(path)
++    if (list.length < 3) return
++    for (const field of list.slice(1)) {
++      const perTick = this.tickSpan ? field.count / this.tickSpan : 0
++      lines.push(`${ProfileResults.indent(depth)}${field.name}(${field.count}/${perTick.toFixed(0)}) - ${field.percentage.toFixed(2)}%/${field.globalPercentage.toFixed(2)}%`)
++      if (field.name !== 'unspecified') this.appendSections(depth + 1, path + PATH_SEPARATOR + field.name, lines)
++    }
++  }
++
++  /** FilledProfileResults.getProfilerResults: profiling.txt */
++  text (version: string, comment: string) {
++    const ticksPerSecond = this.timeSpan ? this.tickSpan / (this.timeSpan / 1000) : 0
++    const lines = [
++      '---- Minecraft Profiler Results ----',
++      `// ${comment}`,
++      '',
++      `Version: ${version}`,
++      `Time span: ${Math.floor(this.timeSpan)} ms`,
++      `Tick span: ${this.tickSpan} ticks`,
++      `// This is approximately ${ticksPerSecond.toFixed(2)} ticks per second. It should be 20 ticks per second`,
++      '',
++      '--- BEGIN PROFILE DUMP ---',
++      '',
++    ]
++    this.appendSections(0, 'root', lines)
++    lines.push('--- END PROFILE DUMP ---', '', '')
++    return lines.join('\n')
++  }
++}
++
++/** FilledProfileResults.getComment: the game's own (it picks one by the time) */
++const PROFILER_COMMENTS = [
++  'I\'d Rather Be Surfing',
++  'Shiny numbers!',
++  'Am I not running fast enough? :(',
++  'I\'m working as hard as I can!',
++  'Will I ever be good enough for you? :(',
++  'Speedy. Zoooooom!',
++  'Hello world',
++  '40% better than a crash report.',
++  'Now with extra numbers',
++  'Now with less numbers',
++  'Now with the same numbers',
++  'You should add flames to things, it makes them go faster!',
++  'Do you feel the need for... optimization?',
++  '*cracks redstone whip*',
++  'Maybe if you treated it better then it\'ll have more motivation to work faster! Poor server.',
++]
++export const profilerComment = (nanos: number) => PROFILER_COMMENTS[Math.floor(Math.abs(nanos)) % PROFILER_COMMENTS.length]
+diff --git a/src/debugExtraEntries.ts b/src/debugExtraEntries.ts
+new file mode 100644
+index 0000000..46336e5
+--- /dev/null
++++ b/src/debugExtraEntries.ts
+@@ -0,0 +1,177 @@
++// (Orthros) The debug screen's entries of Minecraft: Java Edition 26.3 the client had not (F3 + F6): chunk_render_stats
++// (LevelExtractor.sectionStatistics), heightmap (DebugEntryHeightmap), local_difficulty (DebugEntryLocalDifficulty),
++// particle_render_stats (ParticleEngine.countParticles), sound_mood (DebugEntrySoundMood); gpu_utilization is the
++// profiler's (debugProfiler.ts). Loaded the first time one shows (debugScreenEntries.ts).
++
++import { Vec3 } from 'vec3'
++import { miscUiState } from './globalState'
++import { type DebugEntryOutput, fixed, fluidStateOf } from './debugScreenFormat'
++import { clientHeightmaps } from './debugScreenEntries'
++
++const blockPosition = () => bot.entity.position.floored()
++
++/**
++ * The renderer's sections as LevelExtractor.sectionStatistics counts them: the ones drawn this frame (in view, not
++ * hidden by smart culling), the view area's (the render distance's square times the world's height in sections), the
++ * ones waiting for a mesher (pC: compile), the meshers free (aB); meshed and not yet in the scene (the report's metrics)
++ */
++export const chunkRenderStats = () => {
++  const { world } = globalThis as any
++  const manager = world?.chunkMeshManager
++  if (!world || !manager) return undefined
++  const drawn = new Set<string>()
++  for (const { key } of manager._visibleSectionSpans ?? []) drawn.add(key)
++  for (const section of manager.activeSections?.values?.() ?? []) {
++    if (section?.mesh?.visible && section.sectionKey) drawn.add(section.sectionKey)
++  }
++  const viewDistance = Math.max(0, Number(world.viewDistance) || 0)
++  const side = viewDistance * 2 + 1
++  const toBatch = world.sectionsWaiting?.size ?? 0
++  return {
++    rendered: drawn.size,
++    total: side * side * Math.ceil((world.worldSizeParams?.worldHeight ?? 384) / 16),
++    viewDistance,
++    smartCull: world.worldRendererConfig?.smartCull === true,
++    toBatch,
++    toUpload: (world.messageQueue?.length ?? 0) + (world.pendingSectionUpdates?.size ?? 0),
++    freeBuffers: Math.max(0, (world.workers?.length ?? 0) - toBatch),
++  }
++}
++
++/** Heightmap.Types in their order, DebugEntryHeightmap's short names, and what each counts */
++const HEIGHTMAPS = [
++  ['WORLD_SURFACE_WG', 'SW'], ['WORLD_SURFACE', 'S'], ['OCEAN_FLOOR_WG', 'OW'], ['OCEAN_FLOOR', 'O'], ['MOTION_BLOCKING', 'M'], ['MOTION_BLOCKING_NO_LEAVES', 'ML'],
++] as const
++/** the types a server keeps after generation (Usage other than WORLDGEN) */
++const SERVER_HEIGHTMAPS = new Set(['WORLD_SURFACE', 'OCEAN_FLOOR', 'MOTION_BLOCKING', 'MOTION_BLOCKING_NO_LEAVES'])
++/**
++ * a column's heights by type (Heightmap.Types' predicates on the client's blocks), as LevelChunk.getHeight gives them: the
++ * top block counted (the heightmap's first free block less one), the bottom less one where none is
++ */
++const columnHeights = (x: number, z: number, types: ReadonlySet<string>) => {
++  const { minY = 0, height = 256 } = bot.game as { minY?: number, height?: number }
++  const top = minY + height
++  const heights: Record<string, number> = {}
++  const left = new Set(types)
++  const at = new Vec3(x, 0, z)
++  for (let y = top - 1; y >= minY && left.size; y--) {
++    at.y = y
++    const data = (bot.registry.blocksByStateId as any)[bot.world.getBlockStateId(at) ?? 0]
++    if (!data || data.name === 'air' || data.name === 'cave_air' || data.name === 'void_air') continue
++    // (BlockStateBase.blocksMotion: a collision box, not cobweb nor bamboo sapling)
++    const blocksMotion = data.boundingBox === 'block' && data.name !== 'cobweb' && data.name !== 'bamboo_sapling'
++    const fluid = blocksMotion ? false : fluidStateOf(bot.world.getBlock(at)).name !== 'minecraft:empty'
++    const counts: Record<string, boolean> = {
++      WORLD_SURFACE_WG: true,
++      WORLD_SURFACE: true,
++      OCEAN_FLOOR_WG: blocksMotion,
++      OCEAN_FLOOR: blocksMotion,
++      MOTION_BLOCKING: blocksMotion || fluid,
++      MOTION_BLOCKING_NO_LEAVES: (blocksMotion || fluid) && !data.name.endsWith('_leaves'),
++    }
++    for (const type of left) {
++      if (!counts[type]) continue
++      heights[type] = y
++      left.delete(type)
++    }
++  }
++  for (const type of left) heights[type] = minY - 1
++  return heights
++}
++
++/** The browser's single player server's level (the game's integrated server): the entries of a server's own data */
++const localServerLevel = () => miscUiState.singleplayer && !!(globalThis as any).localServer
++
++const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const
++type Difficulty = typeof DIFFICULTIES[number]
++
++/** DimensionType.MOON_BRIGHTNESS_PER_PHASE by the moon's phase (the day's number modulo 8) */
++const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75]
++const moonBrightness = (dayTime: number) => MOON_BRIGHTNESS[((Math.floor(dayTime / 24_000) % 8) + 8) % 8]
++
++const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
++const f = Math.fround
++
++/** DifficultyInstance: the effective difficulty (calculateDifficulty) and the special multiplier, in Java's floats */
++const localDifficulty = (difficulty: Difficulty, dayTime: number, inhabitedTime: number, moon: number) => {
++  let effective = 0
++  if (difficulty !== 'peaceful') {
++    const hard = difficulty === 'hard'
++    let value = f(0.75)
++    const time = f(clamp(f((f(dayTime) - 72_000) / 1_440_000), 0, 1) * 0.25)
++    value = f(value + time)
++    let chunk = f(clamp(f(f(inhabitedTime) / 3_600_000), 0, 1) * (hard ? 1 : 0.75))
++    chunk = f(chunk + clamp(f(moon * 0.25), 0, time))
++    if (difficulty === 'easy') chunk = f(chunk * 0.5)
++    value = f(value + chunk)
++    effective = f(DIFFICULTIES.indexOf(difficulty) * value)
++  }
++  const special = effective < 2 ? 0 : effective > 4 ? 1 : (effective - 2) / 2
++  return { effective, special }
++}
++
++/** the game's sound channels: the usual pools of its sound engine (static, streaming), the browser's having none */
++const STATIC_CHANNELS = 247
++const STREAMING_CHANNELS = 8
++
++/** what plays now: the world's sounds and the client's own (static), music (streaming) */
++const soundCounts = () => {
++  const { appViewer } = globalThis as any
++  let playing = appViewer?.backend?.soundSystem?.activeSounds?.size ?? 0
++  let streaming = 0
++  for (const sound of (globalThis as any).activeSounds ?? []) {
++    if (sound?.tag?.category === 'music') streaming++
++    else playing++
++  }
++  playing += (globalThis as any).soundscape?.loops?.()?.length ?? 0
++  return { playing, streaming }
++}
++
++/** the particle groups ParticleEngine has made in this world (they stay once made, empty or not) */
++const particleGroups = { singleQuads: false }
++customEvents.on('mineflayerBotCreated', () => {
++  particleGroups.singleQuads = false
++})
++
++/** the entries' displays (by the game's id), as DebugScreenEntry.display */
++export const EXTRA_ENTRY_DISPLAYS: Record<string, () => DebugEntryOutput | undefined> = {
++  chunk_render_stats () {
++    const stats = chunkRenderStats()
++    if (!stats) return undefined
++    const zeros = (n: number, width: number) => String(n).padStart(width, '0')
++    return { lines: [`C: ${stats.rendered}/${stats.total} ${stats.smartCull ? '(s) ' : ''}D: ${stats.viewDistance}, pC: ${zeros(stats.toBatch, 3)}, aB: ${zeros(stats.freeBuffers, 2)}`] }
++  },
++  heightmap () {
++    const pos = blockPosition()
++    if (!bot.world.getColumnAt(pos)) return undefined
++    // (CH: the client's chunk, the types the server sends; SH: the server's, of the browser's single player server — its
++    // blocks are these —, else unknown)
++    const server = localServerLevel()
++    const heights = columnHeights(pos.x, pos.z, new Set([...clientHeightmaps, ...server ? SERVER_HEIGHTMAPS : []]))
++    const line = (prefix: string, types: ReadonlySet<string>, known: boolean) => prefix + HEIGHTMAPS.filter(([type]) => types.has(type)).map(([type, name]) => ` ${name}: ${known ? heights[type] : '??'}`).join('')
++    return { groups: [['heightmaps', [line('CH', clientHeightmaps, true), line('SH', SERVER_HEIGHTMAPS, server)]]] }
++  },
++  local_difficulty () {
++    // (the server's level's: the browser's single player server — which keeps no chunk's inhabited time: none)
++    const difficulty = DIFFICULTIES.find(d => d === bot.game.difficulty)
++    const { y } = blockPosition()
++    const { minY = 0, height = 256 } = bot.game as { minY?: number, height?: number }
++    if (!localServerLevel() || !difficulty || y < minY || y >= minY + height) return undefined
++    const dayTime = Number(bot.time?.time ?? 0)
++    const { effective, special } = localDifficulty(difficulty, dayTime, 0, moonBrightness(dayTime))
++    return { lines: [`Local Difficulty: ${fixed(effective, 2)} // ${fixed(special, 2)}`] }
++  },
++  sound_mood () {
++    const { playing, streaming } = soundCounts()
++    const mood = Number((globalThis as any).soundscape?.ambient?.()?.moodiness ?? 0)
++    return { lines: [`Sounds: ${playing}/${STATIC_CHANNELS} + ${streaming}/${STREAMING_CHANNELS} (Mood ${Math.round(mood * 100)}%)`] }
++  },
++  particle_render_stats () {
++    const particles = (globalThis as any).world?.getModule?.('particles')?.particles
++    if (!Array.isArray(particles)) return undefined
++    // (ParticleEngine.countParticles: each render type's group the world has had — "<shorthand> <count> " —, then the
++    // total; the client's particles are all single quads)
++    if (particles.length) particleGroups.singleQuads = true
++    return { lines: [`P: ${particleGroups.singleQuads ? `SQ ${particles.length} ` : ''}T${particles.length}`] }
++  },
++}
+diff --git a/src/debugKeyActions.ts b/src/debugKeyActions.ts
+new file mode 100644
+index 0000000..b997438
+--- /dev/null
++++ b/src/debugKeyActions.ts
+@@ -0,0 +1,146 @@
++// (Orthros) The game's debug keys the client had not (KeyboardHandler.handleDebugKeys of Minecraft: Java Edition 26.3):
++// F3 + L profiling (debugProfiler.ts), F3 + S the dynamic textures saved (debugTextureDump.ts), F3 + 1/2/3/4 the
++// profiler, frame and network charts and the lightmap (debugCharts.ts), the debug crash (F3 + C held 10 seconds: the
++// world saved, then the game's "Manually triggered debug crash", here the client's error screen), and the digits that
++// browse the profiler's pie chart. Each key is the player's own binding (controls.ts 'debug.*'). What a key does beyond
++// a chart's state (the profiler, the files saved as downloads: a recording's report, the textures' archive) is loaded
++// the first time it is pressed.
++
++import type { ControMax } from 'contro-max/build/controMax'
++import { isGameActive } from './globalState'
++import { connectionExits } from './connectionExits'
++import { saveServer } from './flyingSquidUtils'
++import { boundKeyName } from './vanillaKeys'
++import { debugFeedback, debugKeys } from './debugScreen'
++import {
++  chartsShown, loadProfiler, loadedProfiler, toggleFpsCharts, toggleLightmapTexture, toggleNetworkCharts, toggleProfilerChart
++} from './debugCharts'
++
++type Contro = ControMax<any, any, any, any>
++
++// ---------------------------------------------------------------- F3 + C held: the debug crash
++
++/** KeyboardHandler's debug crash: when the keys went down, when it last said so, how many times */
++const crash = { time: 0, reportedTime: 0, reportedCount: 0, timer: undefined as ReturnType<typeof setInterval> | undefined, saving: false }
++/** the keyboard's keys held (the crash looks at the keys themselves, as the game does) */
++const held = new Set<string>()
++
++const isHeld = (contro: Contro, command: string) => {
++  const [group, name] = command.split('.')
++  const keys: unknown[] = contro.userConfig?.[group]?.[name]?.keys ?? contro.inputSchema.commands[group]?.[name]?.keys ?? []
++  return keys.some(key => typeof key === 'string' && (held.has(key) || held.has(key.slice(key.lastIndexOf('+') + 1))))
++}
++
++const stopCrashTimer = () => {
++  crash.time = 0
++  clearInterval(crash.timer)
++  crash.timer = undefined
++}
++
++/**
++ * Minecraft.emergencySaveAndCrash: the world saved first — the browser's single player server's (emergencySave:
++ * IntegratedServer.halt saves it), a private world's on Orthros' server (as leaving it saves it) —, then the crash
++ */
++const crashGame = async () => {
++  if (crash.saving) return
++  crash.saving = true
++  try {
++    // (10 s at most for Space Squid's: a save that never ends must not keep the crash away; a private world's has its own)
++    await Promise.race([saveServer(), new Promise(resolve => { setTimeout(resolve, 10_000) })])
++    await import('./orthrosWorlds').then(async ({ saveServerWorld }) => saveServerWorld())
++  } catch (err) {
++    console.error('the debug crash: the world could not be saved', err)
++  } finally {
++    crash.saving = false
++  }
++  connectionExits.crash?.('Manually triggered debug crash')
++}
++
++/** KeyboardHandler.tick: once a second "held down", then "crashing in", and after 10 seconds the crash */
++const crashTick = (contro: Contro) => {
++  const now = Date.now()
++  const left = 10_000 - (now - crash.time)
++  if (left < 0) {
++    stopCrashTimer()
++    held.clear()
++    void crashGame()
++    return
++  }
++  if (now - crash.reportedTime < 1000) return
++  if (crash.reportedCount === 0) {
++    debugFeedback('debug.crash.message.rebindable', [boundKeyName(contro, 'debug.modifier'), boundKeyName(contro, 'debug.crash')])
++  } else {
++    debugFeedback('debug.crash.warning', [Math.ceil(left / 1000)], 'red')
++  }
++  crash.reportedTime = now
++  crash.reportedCount++
++}
++
++const watchCrashKeys = (contro: Contro) => {
++  const check = () => {
++    const down = isHeld(contro, 'debug.crash') && isHeld(contro, 'debug.modifier')
++    if (crash.time) {
++      if (!down) stopCrashTimer()
++    } else if (down && isGameActive(false) && !crash.saving) {
++      debugKeys.comboUsed = true
++      crash.time = Date.now()
++      crash.reportedTime = crash.time
++      crash.reportedCount = 0
++      crash.timer = setInterval(() => crashTick(contro), 50)
++    }
++  }
++  // (a key by its code and without its side, as contro-max reads bindings: Control for ControlLeft)
++  const codes = (e: KeyboardEvent) => [e.code, /^(.+?)(Left|Right)$/.exec(e.code)?.[1]].filter((code): code is string => !!code)
++  window.addEventListener('keydown', e => {
++    for (const code of codes(e)) held.add(code)
++    check()
++  }, { capture: true })
++  window.addEventListener('keyup', e => {
++    for (const code of codes(e)) held.delete(code)
++    check()
++  }, { capture: true })
++  window.addEventListener('blur', () => {
++    held.clear()
++    check()
++  })
++}
++
++// ---------------------------------------------------------------- the keys
++
++/**
++ * The debug keys this module does, as controls.ts f3Keybinds lists them (their default key: vanillaKeys.ts maps it to the
++ * player's binding), and the crash's and the pie chart's keys watched.
++ */
++export const extraDebugKeybinds = (contro: Contro) => {
++  watchCrashKeys(contro)
++  // (the pie chart's digits: with it shown — the profiler loaded — and the debug modifier not held, as the game's — the
++  // hotbar takes them too)
++  window.addEventListener('keydown', e => {
++    const digit = /^Digit(\d)$/.exec(e.code)?.[1]
++    const profiler = loadedProfiler()
++    if (digit === undefined || e.repeat || debugKeys.modifierDown || !chartsShown('profiler') || !profiler?.pieChart.results || !isGameActive(true)) return
++    profiler.pieChartKeyPress(Number(digit))
++  })
++  return [
++    {
++      key: 'KeyL',
++      action () {
++        void loadProfiler().then(({ PROFILING_SECONDS, toggleProfiling }) => {
++          if (!toggleProfiling()) return
++          debugFeedback('debug.profiling.start.rebindable', [PROFILING_SECONDS, boundKeyName(contro, 'debug.modifier'), boundKeyName(contro, 'debug.profiling')])
++        }).catch(err => console.error('the profiler could not be loaded', err))
++      },
++    },
++    {
++      key: 'KeyS',
++      action () {
++        void import('./debugTextureDump').then(async ({ dumpDynamicTextures }) => dumpDynamicTextures())
++          .catch(err => console.error('dumping the dynamic textures failed', err))
++      },
++    },
++    { key: 'Digit1', action: () => toggleProfilerChart() },
++    { key: 'Digit2', action: () => toggleFpsCharts() },
++    { key: 'Digit3', action: () => toggleNetworkCharts() },
++    { key: 'Digit4', action: () => toggleLightmapTexture() },
++  ]
++}
+diff --git a/src/debugProfiler.ts b/src/debugProfiler.ts
+new file mode 100644
+index 0000000..14fe521
+--- /dev/null
++++ b/src/debugProfiler.ts
+@@ -0,0 +1,419 @@
++// (Orthros) The game's profiler as the browser can have it (ActiveProfiler; the pie chart's ContinuousProfiler, F3 + 1;
++// the recording of Minecraft.debugClientMetricsStart, F3 + L). The root is the page's frame, from one animation frame to
++// the next; in it the time the game spends is measured by section: the renderer's frame (gameRenderer), the client's
++// ticks (tick: mineflayer's physics tick, from its start to its listeners' end), the server's packets and what they set
++// off (scheduledExecutables, the game's section for the tasks its network thread hands over), the browser's single
++// player server (integratedServer: a thread of its own in the game, here on the page's); what none of them took is
++// unspecified (the browser's own work, garbage collection, the wait for the display). Nothing is measured unless the
++// pie chart shows or a recording runs. The GPU's share of the time (the gpu_utilization entry) comes from WebGL's
++// timer queries, where the browser has them. Loaded the first time it is wanted (debugCharts.ts loadProfiler: the pie
++// chart, F3 + L, the gpu_utilization entry): it then measures the session running and the next ones.
++
++import JSZip from 'jszip'
++import { miscUiState } from './globalState'
++import { watchUnloadForCleanup } from './gameUnload'
++import { options } from './optionsStorage'
++import { lastConnectOptions } from './appStatus'
++import { fsState } from './loadSave'
++import { beforeRenderFrame } from './beforeRenderFrame'
++import { debugFeedback, debugNetStats, isDebugEntryShown } from './debugScreen'
++import { DEBUG_ENTRY_DISPLAYS } from './debugScreenEntries'
++import { chunkRenderStats } from './debugExtraEntries'
++import { serverTickProfile } from './debugCharts'
++import { PATH_SEPARATOR, ProfileResults, profilerComment, type ProfileEntry } from './debugChartsFormat'
++
++type Collector = { entries: Map<string, ProfileEntry>, start: number, ticks: number }
++
++const collectors = new Set<Collector>()
++/** the sections open now, innermost last */
++const stack: Array<{ path: string, start: number }> = []
++let lastFrame = 0
++
++export const profilerActive = () => collectors.size > 0
++
++const newCollector = (): Collector => ({ entries: new Map(), start: performance.now(), ticks: 0 })
++
++/** a section's time to the collectors that were running when it began */
++const record = (path: string, start: number, end: number, count = 1) => {
++  const duration = end - start
++  for (const collector of collectors) {
++    if (collector.start > start) continue
++    const entry = collector.entries.get(path)
++    if (entry) {
++      entry.duration += duration
++      entry.count += count
++    } else {
++      collector.entries.set(path, { duration, count })
++    }
++  }
++}
++
++/** ProfilerFiller.push: a section opened inside the one open now (false: nothing measured) */
++const push = (name: string) => {
++  if (!collectors.size) return false
++  stack.push({ path: (stack.at(-1)?.path ?? 'root') + PATH_SEPARATOR + name, start: performance.now() })
++  return true
++}
++
++const pop = () => {
++  const section = stack.pop()
++  if (section) record(section.path, section.start, performance.now())
++}
++
++const openSection = (name: string) => stack.some(section => section.path.endsWith(PATH_SEPARATOR + name))
++
++/** a call measured as a section, unless one of that name is open (a call within itself) */
++const measure = <T>(name: string, run: () => T): T => {
++  if (!collectors.size || openSection(name) || !push(name)) return run()
++  try {
++    return run()
++  } finally {
++    pop()
++  }
++}
++
++// ---------------------------------------------------------------- what is measured
++
++/** the renderer's frame (DocumentRenderer.frameRender: the world, its effects, the hand), once per renderer */
++const watchRenderer = () => {
++  const renderer = (globalThis as any).documentRenderer
++  if (!renderer || renderer.__orthrosProfiled) return
++  renderer.__orthrosProfiled = true
++  const { frameRender } = renderer
++  renderer.frameRender = function (...args: unknown[]) {
++    const timed = gpuTimer.begin()
++    try {
++      return measure('gameRenderer', () => frameRender.apply(this, args))
++    } finally {
++      if (timed) gpuTimer.end()
++    }
++  }
++}
++
++/** the page's frame: the root's time and runs, the GPU's results */
++beforeRenderFrame.push(() => {
++  const now = performance.now()
++  watchRenderer()
++  gpuTimer.poll(now)
++  if (collectors.size && lastFrame) {
++    for (const collector of collectors) {
++      const entry = collector.entries.get('root') ?? { duration: 0, count: 0 }
++      entry.duration += now - Math.max(lastFrame, collector.start)
++      entry.count++
++      collector.entries.set('root', entry)
++    }
++  }
++  lastFrame = now
++  // (a section left open — a tick whose end never came — closes with its frame)
++  while (stack.length) pop()
++  rotatePieChart(now)
++})
++
++/** a session's bot measured: its ticks and the server's packets (once) */
++const watchBot = (botNow: typeof bot) => {
++  if (!botNow || (botNow as any).__orthrosProfiled) return
++  ;(botNow as any).__orthrosProfiled = true
++  // (the client's tick: mineflayer's physics tick, from its start to the end of its listeners; one that ends without its
++  // listeners — physics off — closes once its timer's task is over)
++  const emit = botNow.emit as (this: unknown, event: string | symbol, ...args: unknown[]) => boolean
++  botNow.emit = function (this: unknown, event: string | symbol, ...args: unknown[]) {
++    if (event === 'physicsTickBegin' && collectors.size) {
++      if (stack.at(-1)?.path.endsWith(`${PATH_SEPARATOR}tick`)) pop()
++      for (const collector of collectors) collector.ticks++
++      if (push('tick')) {
++        const opened = stack.at(-1)
++        queueMicrotask(() => {
++          if (stack.at(-1) === opened) pop()
++        })
++      }
++      return emit.call(this, event, ...args)
++    }
++    if (event !== 'physicsTick') return emit.call(this, event, ...args)
++    try {
++      return emit.call(this, event, ...args)
++    } finally {
++      if (stack.at(-1)?.path.endsWith(`${PATH_SEPARATOR}tick`)) pop()
++    }
++  } as typeof botNow.emit
++  // (the server's packets and what they set off: the client's events, but its own writes)
++  const client = botNow._client as any
++  const clientEmit = client.emit
++  client.emit = function (event: string, ...args: unknown[]) {
++    if (!collectors.size || event === 'writePacket') return clientEmit.call(this, event, ...args)
++    return measure('scheduledExecutables', () => clientEmit.call(this, event, ...args))
++  }
++}
++customEvents.on('mineflayerBotCreated', () => {
++  stack.length = 0
++  watchBot(bot)
++})
++// (the session running when it is first loaded)
++if ((globalThis as any).bot) watchBot((globalThis as any).bot)
++
++// (the browser's single player server's ticks, timed by debugCharts.ts: their time, integratedServer)
++serverTickProfile.measure = <T>(run: () => T) => measure('integratedServer', run)
++
++// ---------------------------------------------------------------- the GPU's time
++
++/** EXT_disjoint_timer_query_webgl2 around the renderer's frames while the GPU's share is wanted: busy time over 1 s */
++const gpuTimer = {
++  wanted: () => false,
++  gl: undefined as WebGL2RenderingContext | undefined,
++  ext: undefined as any,
++  active: false,
++  pending: [] as WebGLQuery[],
++  busyMs: 0,
++  windowStart: 0,
++  /** the last second's GPU time over its length, %: undefined while not measured */
++  utilization: undefined as number | undefined,
++  begin () {
++    if (this.active || !this.wanted()) return false
++    const gl = (globalThis as any).renderer?.getContext?.() as WebGL2RenderingContext | undefined
++    if (!gl || typeof gl.createQuery !== 'function') return false
++    if (gl !== this.gl) {
++      this.gl = gl
++      this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
++      this.pending = []
++    }
++    if (!this.ext) return false
++    const query = gl.createQuery()
++    if (!query) return false
++    gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query)
++    this.pending.push(query)
++    this.active = true
++    return true
++  },
++  end () {
++    this.gl?.endQuery(this.ext.TIME_ELAPSED_EXT)
++    this.active = false
++  },
++  poll (now: number) {
++    const { gl, ext } = this
++    const wanted = this.wanted()
++    if (!wanted) {
++      this.utilization = undefined
++      this.windowStart = 0
++    }
++    if (!gl || !ext || (!wanted && !this.pending.length)) return
++    const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT)
++    while (this.pending.length && !this.active) {
++      const query = this.pending[0]
++      if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break
++      if (!disjoint) this.busyMs += gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6
++      gl.deleteQuery(query)
++      this.pending.shift()
++    }
++    if (!wanted) return
++    if (!this.windowStart) {
++      this.windowStart = now
++      this.busyMs = 0
++    } else if (now - this.windowStart >= 1000) {
++      this.utilization = this.busyMs * 100 / (now - this.windowStart)
++      this.windowStart = now
++      this.busyMs = 0
++    }
++  },
++}
++
++// (the gpu_utilization entry: measured while it shows or a recording runs; nothing shown where the browser cannot tell)
++gpuTimer.wanted = () => isDebugEntryShown('gpu_utilization') || !!recording.current
++DEBUG_ENTRY_DISPLAYS.gpu_utilization = () => {
++  const gpu = gpuTimer.utilization
++  if (gpu === undefined) return undefined
++  return { lines: [`GPU: ${gpu > 100 ? '§c100%' : `${Math.round(gpu)}%`}`] }
++}
++
++// ---------------------------------------------------------------- the pie chart (F3 + 1)
++
++/** the pie chart's results (ProfilerPieChart.setPieChartResults: the last whole second), its path in the tree */
++export const pieChart = {
++  results: undefined as ProfileResults | undefined,
++  path: 'root',
++  collector: undefined as Collector | undefined,
++}
++
++/** (at a frame's boundary, so that no section is cut in two) the pie chart's second over: its results, the next one */
++const rotatePieChart = (now: number) => {
++  const { collector } = pieChart
++  if (!collector || now - collector.start < 1000) return
++  pieChart.results = new ProfileResults(collector.entries, now - collector.start, collector.ticks)
++  collectors.delete(collector)
++  pieChart.collector = newCollector()
++  collectors.add(pieChart.collector)
++}
++
++export const setPieChartEnabled = (enabled: boolean) => {
++  if (enabled === !!pieChart.collector) return
++  if (enabled) {
++    pieChart.collector = newCollector()
++    collectors.add(pieChart.collector)
++  } else {
++    collectors.delete(pieChart.collector!)
++    pieChart.collector = undefined
++    pieChart.results = undefined
++    pieChart.path = 'root'
++  }
++}
++
++/** ProfilerPieChart.profilerPieChartKeyPress: 0 the parent section, 1-9 that child (not "unspecified") */
++export const pieChartKeyPress = (digit: number) => {
++  const list = pieChart.results?.getTimes(pieChart.path)
++  if (!list?.length) return
++  const [self, ...children] = list
++  if (digit === 0) {
++    const at = pieChart.path.lastIndexOf(PATH_SEPARATOR)
++    if (self.name && at >= 0) pieChart.path = pieChart.path.slice(0, at)
++  } else if (digit - 1 < children.length && children[digit - 1].name !== 'unspecified') {
++    pieChart.path = `${pieChart.path}${pieChart.path ? PATH_SEPARATOR : ''}${children[digit - 1].name}`
++  }
++}
++
++// ---------------------------------------------------------------- the recording (F3 + L)
++
++const RECORDING_SECONDS = 10
++
++type MetricsRow = { tick: number, values: Record<string, number> }
++const recording = {
++  current: undefined as undefined | { collector: Collector, timer: ReturnType<typeof setTimeout>, rows: MetricsRow[], onTick: () => void, date: Date },
++}
++
++export const isProfiling = () => !!recording.current
++
++/** Util.getFilenameFormattedDateTime: yyyy-MM-dd_HH.mm.ss */
++const fileStamp = (date: Date) => {
++  const pad = (n: number) => String(n).padStart(2, '0')
++  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}.${pad(date.getMinutes())}.${pad(date.getSeconds())}`
++}
++
++/** the world's or the server's name in a file's name (Minecraft.archiveProfilingReport) */
++const sessionName = () => {
++  const options = lastConnectOptions.value
++  const name = miscUiState.singleplayer ? fsState.inMemorySavePath.split('/').findLast(Boolean) ?? 'world' : options?.server ?? 'unknown'
++  return name.replaceAll(/[^\w.-]+/g, '_') || 'unknown'
++}
++
++/** Each client tick's metrics (the game's samplers, by its categories: MetricsPersister's metrics/<category>.csv) */
++const sampleMetrics = (): Record<string, number> => {
++  const values: Record<string, number> = {}
++  const stats = chunkRenderStats()
++  if (stats) {
++    values['chunk rendering/totalChunks'] = stats.total
++    values['chunk rendering/renderedChunks'] = stats.rendered
++    values['chunk rendering/lastViewDistance'] = stats.viewDistance
++    values['chunk rendering dispatching/toUpload'] = stats.toUpload
++    values['chunk rendering dispatching/freeBufferCount'] = stats.freeBuffers
++    values['chunk rendering dispatching/toBatchCount'] = stats.toBatch
++  }
++  const { memory } = (performance as any)
++  if (memory) values['memory/heap MiB'] = memory.usedJSHeapSize / 1_048_576
++  if (miscUiState.singleplayer) values['ticking/integratedServerTickTime'] = debugNetStats.localTickMs
++  if (gpuTimer.utilization !== undefined) values['gpu/gpuUtilization'] = gpuTimer.utilization
++  return values
++}
++
++const metricsFiles = (rows: MetricsRow[]) => {
++  const byCategory = new Map<string, string[]>()
++  for (const row of rows) {
++    for (const key of Object.keys(row.values)) {
++      const [category, sampler] = key.split('/')
++      const samplers = byCategory.get(category) ?? []
++      if (!samplers.includes(sampler)) samplers.push(sampler)
++      byCategory.set(category, samplers)
++    }
++  }
++  const files: Array<[string, string]> = []
++  for (const [category, samplers] of byCategory) {
++    const lines = [['@tick', ...samplers].join(',')]
++    for (const row of rows) lines.push([row.tick, ...samplers.map(s => row.values[`${category}/${s}`] ?? '')].join(','))
++    files.push([`client/metrics/${category}.csv`, `${lines.join('\n')}\n`])
++  }
++  return files
++}
++
++/** SystemReport: what the browser tells of the machine */
++const systemReport = () => {
++  const gl = (globalThis as any).renderer?.getContext?.() as WebGL2RenderingContext | undefined
++  const info = gl?.getExtension('WEBGL_debug_renderer_info')
++  const lines = [
++    '-- System Details --',
++    'Details:',
++    `\tMinecraft Version: ${bot?.version ?? '?'}`,
++    `\tClient: ${process.env.RELEASE_TAG ?? 'minecraft-web-client'}`,
++    `\tBrowser: ${navigator.userAgent}`,
++    `\tCPUs: ${navigator.hardwareConcurrency ?? '?'}`,
++  ]
++  const { memory } = (performance as any)
++  if (memory) lines.push(`\tJavaScript heap: ${Math.round(memory.usedJSHeapSize / 1_048_576)} MiB used, ${Math.round(memory.jsHeapSizeLimit / 1_048_576)} MiB max`)
++  if (gl) {
++    lines.push(
++      `\tGraphics card: ${String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))}`,
++      `\tGraphics card vendor: ${String(gl.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : gl.VENDOR))}`,
++      `\tGraphics version: ${String(gl.getParameter(gl.VERSION))}`,
++    )
++  }
++  lines.push(`\tWindow size: ${window.innerWidth}x${window.innerHeight}`, `\tRender distance: ${options.renderDistance}`)
++  return `${lines.join('\n')}\n`
++}
++
++/** The recording's report saved (one file, a download): the chat says where, as the game does */
++const saveRecording = async (current: NonNullable<typeof recording.current>) => {
++  const { collector, rows, date } = current
++  const results = new ProfileResults(collector.entries, performance.now() - collector.start, collector.ticks)
++  const version = bot?.version ?? '?'
++  const name = `${fileStamp(date)}-${sessionName()}-${version}.zip`
++  try {
++    const zip = new JSZip()
++    zip.file('system.txt', systemReport())
++    zip.file('client/profiling.txt', results.text(version, profilerComment(performance.now() * 1e6)))
++    for (const [path, text] of metricsFiles(rows)) zip.file(path, text)
++    const blob = await zip.generateAsync({ type: 'blob' })
++    const link = document.createElement('a')
++    link.href = URL.createObjectURL(blob)
++    link.download = name
++    link.click()
++    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
++    if (bot?._client) debugFeedback('debug.profiling.stop', [{ text: name, underlined: true }])
++  } catch (err) {
++    console.error('profiling: the report could not be saved', err)
++  }
++}
++
++/**
++ * F3 + L (Minecraft.debugClientMetricsStart): a recording starts for 10 seconds (true), or the one running stops early and
++ * is saved (false).
++ */
++export const toggleProfiling = () => {
++  if (recording.current) {
++    stopProfiling()
++    return false
++  }
++  const collector = newCollector()
++  const rows: MetricsRow[] = []
++  const onTick = () => {
++    rows.push({ tick: collector.ticks, values: sampleMetrics() })
++  }
++  bot.on('physicsTick', onTick)
++  collectors.add(collector)
++  const current = { collector, rows, onTick, date: new Date(), timer: setTimeout(stopProfiling, RECORDING_SECONDS * 1000) }
++  recording.current = current
++  // (a recording of a session left ends with it, unsaved: no world to report on)
++  watchUnloadForCleanup(() => {
++    if (recording.current !== current) return
++    recording.current = undefined
++    clearTimeout(current.timer)
++    collectors.delete(current.collector)
++  })
++  return true
++}
++
++export const stopProfiling = () => {
++  const { current } = recording
++  if (!current) return
++  recording.current = undefined
++  clearTimeout(current.timer)
++  collectors.delete(current.collector)
++  bot?.removeListener('physicsTick', current.onTick)
++  void saveRecording(current)
++}
++
++export const PROFILING_SECONDS = RECORDING_SECONDS
+diff --git a/src/debugScreen.ts b/src/debugScreen.ts
+index ee3174c..6b4369f 100644
+--- a/src/debugScreen.ts
++++ b/src/debugScreen.ts
+@@ -27,7 +27,8 @@ export const gameModeOf = (value: unknown): GameMode | null => {
+ }
+ 
+ export const debugScreenState = proxy<{
+-  serverReducedDebugInfo: boolean, permissionLevel: number, previousGameMode: GameMode | null, switcher: GameMode | null, chatCleared: number
++  serverReducedDebugInfo: boolean, permissionLevel: number, previousGameMode: GameMode | null, switcher: GameMode | null, chatCleared: number,
++  switcherMouseFree: boolean
+ }>({
+   /** reduced debug info as the server sets it: the login's flag, then entity statuses 22 (on) and 23 (off) */
+   serverReducedDebugInfo: false,
+@@ -39,8 +40,13 @@ export const debugScreenState = proxy<{
+   switcher: null as GameMode | null,
+   /** bumped by F3 + D: the chat clears its messages (ChatComponent.clearMessages(false): the sent history is kept) */
+   chatCleared: 0,
++  /** the switcher, a screen of the game, freed the mouse: its slots take the mouse's hover (GameModeSwitcher.tsx) */
++  switcherMouseFree: false,
+ })
+ 
++/** the pointer lock the switcher let go of, its loss not yet seen (no pause, the switcher stays: decidePointerLockLoss) */
++let switcherUnlockPending = false
++
+ /** The network and server figures of the tps entry (not reactive: read by the overlay as it draws) */
+ export const debugNetStats = {
+   sent: 0,
+@@ -207,6 +213,12 @@ export const openGameModeSwitcher = () => {
+     debugScreenState.switcher = nextSwitcherMode(debugScreenState.switcher)
+   } else if (hasGameModePermission()) {
+     debugScreenState.switcher = switcherDefaultMode()
++    // (a screen of the game: the mouse freed while it shows, its slots selected by the mouse's hover — Minecraft.setScreen)
++    if (document.pointerLockElement) {
++      switcherUnlockPending = true
++      debugScreenState.switcherMouseFree = true
++      document.exitPointerLock?.()
++    }
+   } else {
+     debugFeedback('debug.gamemodes.error')
+   }
+@@ -217,6 +229,12 @@ export const closeGameModeSwitcher = (apply: boolean) => {
+   const selected = debugScreenState.switcher
+   debugScreenState.switcher = null
+   if (apply && selected && bot && selected !== bot.game.gameMode && hasGameModePermission()) requestGameMode(selected)
++  // (the mouse the switcher freed taken back, as the game grabs it again — not by a window that lost the focus)
++  if (debugScreenState.switcherMouseFree) {
++    debugScreenState.switcherMouseFree = false
++    switcherUnlockPending = false
++    if (document.hasFocus()) void import('./utils').then(async ({ pointerLock }) => pointerLock.requestPointerLock())
++  }
+ }
+ 
+ // ----- copied commands (F3 + C, F3 + I) -----
+@@ -325,6 +343,11 @@ const decidePointerLockLoss = (): boolean => {
+   // (Esc closes the game mode switcher, a screen there, without a change: back to the game, as from any screen — no
+   // pause, F3 still held or not)
+   if (debugScreenState.switcher) {
++    // (the switcher's own freeing of the mouse: it stays open)
++    if (switcherUnlockPending) {
++      switcherUnlockPending = false
++      return true
++    }
+     closeGameModeSwitcher(false)
+     return true
+   }
+@@ -407,6 +430,7 @@ customEvents.on('mineflayerBotCreated', () => {
+   debugScreenState.permissionLevel = 0
+   debugScreenState.previousGameMode = null
+   debugScreenState.switcher = null
++  debugScreenState.switcherMouseFree = false
+   debugKeys.modifierDown = false
+   debugKeys.comboUsed = false
+   for (const key of ['sent', 'received', 'averageSent', 'averageReceived', 'localTickMs'] as const) debugNetStats[key] = 0
+diff --git a/src/debugScreenEntries.ts b/src/debugScreenEntries.ts
+index 4a359d0..6509c2e 100644
+--- a/src/debugScreenEntries.ts
++++ b/src/debugScreenEntries.ts
+@@ -113,6 +113,21 @@ const getGpuInfo = () => {
+ const position = () => bot.entity.position
+ const blockPosition = () => position().floored()
+ 
++/** the types the server sends with its chunks (sendToClient), as its last chunk had them */
++export const clientHeightmaps = new Set<string>(['WORLD_SURFACE', 'MOTION_BLOCKING'])
++customEvents.on('mineflayerBotCreated', () => {
++  clientHeightmaps.clear()
++  clientHeightmaps.add('WORLD_SURFACE').add('MOTION_BLOCKING')
++  // (1.21.5 on: a list of typed heightmaps; before, an NBT compound by type name)
++  bot._client.on('map_chunk', ({ heightmaps }: any) => {
++    const types: unknown[] = Array.isArray(heightmaps) ? heightmaps.map(h => h?.type) : Object.keys(heightmaps?.value ?? {})
++    const names = types.filter((type): type is string => typeof type === 'string').map(type => type.toUpperCase())
++    if (!names.length || (names.length === clientHeightmaps.size && names.every(name => clientHeightmaps.has(name)))) return
++    clientHeightmaps.clear()
++    for (const name of names) clientHeightmaps.add(name)
++  })
++})
++
+ type EntryDisplay = (pick: () => ReturnType<typeof pickTargets>) => DebugEntryOutput | undefined
+ 
+ /** Each entry's display (by the game's id), as DebugScreenEntry.display */
+@@ -229,6 +244,20 @@ export const DEBUG_ENTRY_DISPLAYS: Record<string, EntryDisplay> = {
+   },
+ }
+ 
++// (Orthros) the entries debugExtraEntries.ts displays, loaded the first time one shows
++const extraEntries = { displays: undefined as undefined | Record<string, () => DebugEntryOutput | undefined>, asked: false }
++for (const id of ['chunk_render_stats', 'heightmap', 'local_difficulty', 'particle_render_stats', 'sound_mood']) {
++  DEBUG_ENTRY_DISPLAYS[id] = () => {
++    if (!extraEntries.asked) {
++      extraEntries.asked = true
++      void import('./debugExtraEntries').then(module => {
++        extraEntries.displays = module.EXTRA_ENTRY_DISPLAYS
++      }, err => console.error('the debug entries could not be loaded', err))
++    }
++    return extraEntries.displays?.[id]?.()
++  }
++}
++
+ /** The outputs of the given entries, in the game's order (their ids sorted), the picks made once */
+ export const debugEntryOutputs = (ids: string[]): DebugEntryOutput[] => {
+   let picked: ReturnType<typeof pickTargets> | undefined
+diff --git a/src/debugScreenFormat.ts b/src/debugScreenFormat.ts
+index 0e53baf..5c41913 100644
+--- a/src/debugScreenFormat.ts
++++ b/src/debugScreenFormat.ts
+@@ -13,12 +13,16 @@ export const DEBUG_ENTRIES: Record<string, { category: 'text' | 'renderer', allo
+   '3d_crosshair': { category: 'renderer' },
+   biome: { category: 'text' },
+   chunk_borders: { category: 'renderer' },
++  chunk_render_stats: { category: 'text', allowedInReducedInfo: true },
+   day_count: { category: 'text' },
+   entity_hitboxes: { category: 'renderer' },
+   entity_render_stats: { category: 'text', allowedInReducedInfo: true },
+   fps: { category: 'text', allowedInReducedInfo: true },
+   game_version: { category: 'text', allowedInReducedInfo: true },
++  gpu_utilization: { category: 'text', allowedInReducedInfo: true },
++  heightmap: { category: 'text' },
+   light_levels: { category: 'text' },
++  local_difficulty: { category: 'text' },
+   looking_at_block_state: { category: 'text' },
+   looking_at_block_tags: { category: 'text' },
+   looking_at_entity: { category: 'text' },
+@@ -26,9 +30,11 @@ export const DEBUG_ENTRIES: Record<string, { category: 'text' | 'renderer', allo
+   looking_at_fluid_state: { category: 'text' },
+   looking_at_fluid_tags: { category: 'text' },
+   memory: { category: 'text', allowedInReducedInfo: true },
++  particle_render_stats: { category: 'text' },
+   player_position: { category: 'text' },
+   player_section_position: { category: 'text', allowedInReducedInfo: true },
+   simple_performance_impactors: { category: 'text', allowedInReducedInfo: true },
++  sound_mood: { category: 'text' },
+   system_specs: { category: 'text', allowedInReducedInfo: true },
+   tps: { category: 'text', allowedInReducedInfo: true },
+ }
+diff --git a/src/debugTextureDump.ts b/src/debugTextureDump.ts
+new file mode 100644
+index 0000000..0df75a2
+--- /dev/null
++++ b/src/debugTextureDump.ts
+@@ -0,0 +1,74 @@
++// (Orthros) F3 + S (KeyboardHandler.handleDebugKeys of Minecraft: Java Edition 26.3): the dynamic textures saved
++// (TextureManager.dumpAllSheets: each atlas as PNG and its sprites' list), one archive saved as a download. Loaded the
++// first time the key is pressed (debugKeyActions.ts).
++
++import JSZip from 'jszip'
++import { debugFeedback } from './debugScreen'
++
++/** a file saved by the browser (a download) under that name */
++const saveFile = (blob: Blob, name: string) => {
++  const link = document.createElement('a')
++  link.href = URL.createObjectURL(blob)
++  link.download = name
++  link.click()
++  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
++}
++
++/** Util.getFilenameFormattedDateTime */
++const fileStamp = (date = new Date()) => {
++  const pad = (n: number) => String(n).padStart(2, '0')
++  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}.${pad(date.getMinutes())}.${pad(date.getSeconds())}`
++}
++
++// ---------------------------------------------------------------- F3 + S
++
++type AtlasJson = { width: number, height: number, suSv?: number, textures: Record<string, { u: number, v: number, su?: number, sv?: number }> }
++
++/** the client's atlases (blocks — with the entities' textures —, items, the item icons it renders, particles) */
++const dynamicTextures = (): Array<[id: string, image: CanvasImageSource | undefined, json: AtlasJson | undefined]> => {
++  const resources = (globalThis as any).appViewer?.resourcesManager?.currentResources
++  const particles = (globalThis as any).world?.getModule?.('particles')
++  return [
++    ['minecraft:textures/atlas/blocks.png', resources?.blocksAtlasImage, resources?.blocksAtlasJson],
++    ['minecraft:textures/atlas/items.png', resources?.itemsAtlasImage, resources?.itemsAtlasJson],
++    ['minecraft:textures/atlas/gui.png', resources?.guiAtlas?.image, resources?.guiAtlas?.json],
++    ['minecraft:textures/atlas/particles.png', particles?.particleTexture?.image, particles?.atlasJson],
++  ]
++}
++
++/** ResourceLocation.toDebugFileName */
++const debugFileName = (id: string) => id.replaceAll('/', '_').replaceAll(':', '_')
++
++const toPng = async (image: CanvasImageSource) => {
++  const { width, height } = image as { width: number, height: number }
++  const canvas = document.createElement('canvas')
++  canvas.width = width
++  canvas.height = height
++  canvas.getContext('2d')!.drawImage(image, 0, 0)
++  return new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/png') })
++}
++
++/** TextureAtlas.dumpSpriteNames: "<sprite>\tx=..\ty=..\tw=..\th=..", sorted */
++const spriteList = (json: AtlasJson) => {
++  const { width, height } = json
++  return Object.entries(json.textures)
++    .map(([name, t]) => [name.includes(':') ? name : `minecraft:${name}`, t] as const)
++    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
++    .map(([name, t]) => `${name}\tx=${Math.round(t.u * width)}\ty=${Math.round(t.v * height)}\tw=${Math.round((t.su ?? json.suSv ?? 0) * width)}\th=${Math.round((t.sv ?? json.suSv ?? 0) * height)}\n`)
++    .join('')
++}
++
++/** F3 + S: every atlas as <name>_0.png with its sprites' list <name>.txt, in one archive saved */
++export const dumpDynamicTextures = async () => {
++  const zip = new JSZip()
++  for (const [id, image, json] of dynamicTextures()) {
++    if (!image || !(image as { width?: number }).width) continue
++    const name = debugFileName(id)
++    const png = await toPng(image)
++    if (png) zip.file(`${name}_0.png`, png)
++    if (json?.textures) zip.file(`${name}.txt`, spriteList(json))
++  }
++  const name = `${fileStamp()}-dynamic-textures.zip`
++  saveFile(await zip.generateAsync({ type: 'blob' }), name)
++  if (bot?._client) debugFeedback('debug.dump_dynamic_textures', [{ text: name, underlined: true }])
++}
+diff --git a/src/index.ts b/src/index.ts
+index 1f1a2db..8c74609 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -302,6 +302,7 @@ export async function connect (connectOptions: ConnectOptions) {
+     if (ended) return
+     if (connectionExits.cancel === cancelConnection) connectionExits.cancel = undefined
+     if (connectionExits.leave === leaveSession) connectionExits.leave = undefined
++    if (connectionExits.crash === crashSession) connectionExits.crash = undefined
+     appStatusState.cancellable = false
+     loadingTimerState.loading = false
+     const { alwaysReconnect } = appQueryParams
+@@ -456,6 +457,20 @@ export async function connect (connectOptions: ConnectOptions) {
+     if (isCypress()) throw new Error(`disconnected: ${endReason}`)
+   }
+   connectionExits.leave = leaveSession
++  /**
++   * The game's debug crash (F3 + C held: debugKeyActions.ts, the world saved first): the session over, its description on
++   * the client's error screen, the browser's single player server stopped (IntegratedServer.halt)
++   */
++  const crashSession = (description: string) => {
++    if (ended) return
++    const server = singleplayer ? localServer : undefined
++    for (let i = activeModalStack.length - 1; i >= 0; i--) hideModal(activeModalStack[i], undefined, { restorePrevious: false })
++    setLoadingScreenStatus(description, true)
++    appStatusState.showReconnect = true
++    handleSessionEnd(true)
++    void Promise.resolve(server?.quit()).catch(() => {})
++  }
++  connectionExits.crash = crashSession
+   if (connectOptions.server && !singleplayer && !currentServerWorld()) {
+     connectionExits.cancel = cancelConnection
+     appStatusState.cancellable = true
+diff --git a/src/react/DebugCharts.tsx b/src/react/DebugCharts.tsx
+new file mode 100644
+index 0000000..fccad24
+--- /dev/null
++++ b/src/react/DebugCharts.tsx
+@@ -0,0 +1,332 @@
++// Orthros: the debug screen's charts (debugCharts.ts), drawn as Minecraft: Java Edition 26.3's DebugScreenOverlay draws
++// them; a chunk of its own, loaded the first time one shows (DebugChartsMount.tsx).
++import { useEffect, useRef } from 'react'
++import { miscUiState } from '../globalState'
++import { options } from '../optionsStorage'
++import { debugNetStats } from '../debugScreen'
++import { type SampleLog, debugChartsState, debugSamples, loadedProfiler } from '../debugCharts'
++import {
++  CHART_BACKGROUND, CHART_HEIGHT, CHART_TEXT, PIE_MARGIN, PIE_RADIUS, PIE_WIDTH, TPS_OTHER_COLOR, TPS_TASK_COLOR, TPS_TICK_COLOR,
++  bandwidthChart, bandwidthLabel, chartWidth, chartWindow, demanglePath, fpsChart, msLabel, multiplyArgb, percentText, pieBottomOffset,
++  pingChart, resultColor, splitNodeName, tpsChart
++} from '../debugChartsFormat'
++
++/** a text the charts show: where (GUI pixels), its colour, how it is anchored; `box`: drawStringWithShade (on the dark
++ *  box, no shadow), else drawString (with its shadow) */
++type Label = { text: string, x: number, y: number, color: number, anchor?: 'left' | 'center' | 'right', box?: boolean }
++
++const css = (argb: number) => `rgba(${(argb >>> 16) & 0xFF},${(argb >>> 8) & 0xFF},${argb & 0xFF},${((argb >>> 24) & 0xFF) / 255})`
++const WHITE = 0xFF_FF_FF_FF
++
++/** the labels' font (the debug lines': DebugOverlay.module.css), to measure them */
++const LABEL_FONT = '10px minecraft, mojangles, monospace'
++
++class ChartPainter {
++  readonly labels: Label[] = []
++  constructor (readonly ctx: CanvasRenderingContext2D, readonly height: number) {}
++
++  /** Font.width: a label's width in GUI pixels */
++  textWidth (text: string) {
++    this.ctx.font = LABEL_FONT
++    return Math.ceil(this.ctx.measureText(text).width)
++  }
++
++  fill (x1: number, y1: number, x2: number, y2: number, argb: number) {
++    if (x2 <= x1 || y2 <= y1) return
++    this.ctx.fillStyle = css(argb)
++    this.ctx.fillRect(x1, y1, x2 - x1, y2 - y1)
++  }
++
++  /** GuiGraphics.hLine / vLine */
++  hLine (x1: number, x2: number, y: number, argb: number) {
++    this.fill(x1, y, x2 + 1, y + 1, argb)
++  }
++
++  vLine (x: number, y1: number, y2: number, argb: number) {
++    this.fill(x, y1 + 1, x + 1, y2, argb)
++  }
++
++  /** AbstractDebugChart.drawChart: the background, a bar a sample (the newest at the right once full), the frame, min/avg/max */
++  chart (x: number, width: number, log: SampleLog, bar: (px: number, index: number) => void, label: (value: number) => string, aggregate?: (index: number) => number) {
++    const h = this.height
++    this.fill(x, h - CHART_HEIGHT, x + width, h, CHART_BACKGROUND)
++    const { first, shown, min, max, avg } = chartWindow(log, width, aggregate)
++    for (let o = 0; o < shown; o++) bar(x + o + 1, first + o)
++    this.hLine(x, x + width - 1, h - CHART_HEIGHT, WHITE)
++    this.hLine(x, x + width - 1, h - 1, WHITE)
++    this.vLine(x, h - CHART_HEIGHT, h, WHITE)
++    this.vLine(x + width - 1, h - CHART_HEIGHT, h, WHITE)
++    if (shown > 0) {
++      const y = h - CHART_HEIGHT - 9
++      this.labels.push(
++        { text: `${label(min)} min`, x: x + 2, y, color: CHART_TEXT },
++        { text: `${label(avg)} avg`, x: x + width / 2, y, color: CHART_TEXT, anchor: 'center' },
++        { text: `${label(max)} max`, x: x + width - 2, y, color: CHART_TEXT, anchor: 'right' },
++      )
++    }
++  }
++
++  /** a sample's bar (`below`: on top of the bars under it), at most the chart's height: a spike stays in its chart */
++  bar (px: number, barHeight: number, argb: number, below = 0) {
++    const top = Math.max(this.height - CHART_HEIGHT, this.height - below - Math.max(0, barHeight))
++    this.fill(px, top, px + 1, this.height - below, argb)
++  }
++
++  boxLabel (text: string, x: number, y: number) {
++    this.labels.push({ text, x, y, color: CHART_TEXT, box: true })
++  }
++}
++
++/** FpsDebugChart: the frame times, the 30 and 60 fps marks, the frame limit's line */
++const drawFps = (p: ChartPainter, x: number, width: number) => {
++  const log = debugSamples.frames
++  p.chart(x, width, log, (px, i) => {
++    const ms = log.get(i)
++    p.bar(px, fpsChart.height(ms), fpsChart.color(ms))
++  }, msLabel)
++  const h = p.height
++  p.boxLabel('30 fps', x + 1, h - CHART_HEIGHT + 1)
++  p.boxLabel('60 fps', x + 1, h - 30 + 1)
++  p.hLine(x, x + width - 1, h - 30, WHITE)
++  const limit = Number(options.frameLimit) || 0
++  if (limit > 0 && limit <= 250) p.hLine(x, x + width - 1, h - fpsChart.height(1000 / limit) - 1, 0xFF_00_FF_FF)
++}
++
++/** TpsDebugChart: each tick's server method, its tasks and the rest, stacked; the tick rate */
++const drawTps = (p: ChartPainter, x: number, width: number) => {
++  const log = debugSamples.ticks
++  const msPerTick = 1000 / (debugNetStats.tickRate || 20)
++  const height = (ms: number) => tpsChart.height(Math.max(0, ms), msPerTick)
++  p.chart(x, width, log, (px, i) => {
++    const tick = height(log.get(i, 1))
++    const tasks = height(log.get(i, 2))
++    const other = height(log.get(i, 0) - log.get(i, 3) - log.get(i, 1) - log.get(i, 2))
++    p.bar(px, tick, TPS_TICK_COLOR)
++    p.bar(px, tasks, TPS_TASK_COLOR, tick)
++    p.bar(px, other, TPS_OTHER_COLOR, tick + tasks)
++  }, msLabel, i => log.get(i, 0) - log.get(i, 3))
++  p.boxLabel(tpsChart.label(msPerTick), x + 1, p.height - CHART_HEIGHT + 1)
++}
++
++/** PingDebugChart */
++const drawPing = (p: ChartPainter, x: number, width: number) => {
++  const log = debugSamples.ping
++  p.chart(x, width, log, (px, i) => {
++    const ms = log.get(i)
++    p.bar(px, pingChart.height(ms), pingChart.color(ms))
++  }, msLabel)
++  p.boxLabel('500 ms', x + 1, p.height - CHART_HEIGHT + 1)
++}
++
++/** BandwidthDebugChart: logarithmic, its marks at 64 B/s, 1 KiB/s and 16 KiB/s, 1 MiB/s at the top */
++const drawBandwidth = (p: ChartPainter, x: number, width: number) => {
++  const log = debugSamples.bandwidth
++  p.chart(x, width, log, (px, i) => {
++    const bytes = log.get(i)
++    p.bar(px, bandwidthChart.height(bytes), bandwidthChart.color(bytes))
++  }, bandwidthChart.label)
++  for (const rate of bandwidthChart.lines) {
++    const y = p.height - bandwidthChart.heightOfRate(rate)
++    p.boxLabel(bandwidthLabel(rate), x + 1, y + 1)
++    p.hLine(x, x + width - 1, y, WHITE)
++  }
++  p.boxLabel(bandwidthLabel(1_048_576), x + 1, p.height - bandwidthChart.heightOfRate(1_048_576) + 1)
++}
++
++/**
++ * ProfilerPieChart: the sections of the path shown, as a pie (its top, its front side darker) and as lines, in a panel
++ * 260 pixels wide, 10 pixels from the right, `bottomOffset` from the bottom; the path's name cut at its dots into lines
++ */
++const drawPieChart = (p: ChartPainter, guiWidth: number, bottomOffset: number) => {
++  const pieChart = loadedProfiler()?.pieChart
++  const results = pieChart?.results
++  if (!pieChart || !results) return
++  const [self, ...children] = results.getTimes(pieChart.path)
++  const cx = guiWidth - PIE_WIDTH / 2 - 10
++  const left = cx - PIE_WIDTH / 2
++  const right = cx + PIE_WIDTH / 2
++  const bottom = p.height - bottomOffset - PIE_MARGIN
++  const top = bottom - children.length * 9
++  const cy = top - 62 - PIE_MARGIN
++  const selfPercent = percentText(self.globalPercentage)
++  const selfPercentWidth = p.textWidth(selfPercent)
++  const indexWidth = p.textWidth('[0]')
++  const nameWidth = right - selfPercentWidth - PIE_MARGIN - left - indexWidth
++  const name = demanglePath(self.name)
++  const nameLines = splitNodeName(name, nameWidth, nameWidth - 10, text => p.textWidth(text))
++  const titleY = cy - 62 - (nameLines.length - 1) * 9
++  p.fill(left - PIE_MARGIN, titleY - PIE_MARGIN, right + PIE_MARGIN, bottom + PIE_MARGIN, CHART_BACKGROUND)
++  // (GuiProfilerChartRenderer: each section a fan from the centre, its side — where it faces the viewer — 10 pixels
++  // deep, its colour times 0xFF808080)
++  const { ctx } = p
++  let done = 0
++  for (const field of children) {
++    const steps = Math.floor(field.percentage / 4) + 1
++    const color = 0xFF_00_00_00 | resultColor(field.name)
++    const from = done
++    const angle = (l: number) => (from + field.percentage * l / steps) * Math.PI * 2 / 100
++    ctx.fillStyle = css(color)
++    ctx.beginPath()
++    ctx.moveTo(cx, cy)
++    for (let l = steps; l >= 0; l--) ctx.lineTo(cx + Math.sin(angle(l)) * PIE_RADIUS, cy + Math.cos(angle(l)) * PIE_RADIUS * 0.5)
++    ctx.closePath()
++    ctx.fill()
++    ctx.fillStyle = css(multiplyArgb(color, 0xFF_80_80_80))
++    for (let l = steps; l > 0; l--) {
++      const g = Math.sin(angle(l)) * PIE_RADIUS
++      const h = Math.cos(angle(l)) * PIE_RADIUS * 0.5
++      const n = Math.sin(angle(l - 1)) * PIE_RADIUS
++      const o = Math.cos(angle(l - 1)) * PIE_RADIUS * 0.5
++      if ((h + o) / 2 < 0) continue
++      ctx.beginPath()
++      ctx.moveTo(cx + g, cy + h)
++      ctx.lineTo(cx + g, cy + h + 10)
++      ctx.lineTo(cx + n, cy + o + 10)
++      ctx.lineTo(cx + n, cy + o)
++      ctx.closePath()
++      ctx.fill()
++    }
++    done += field.percentage
++  }
++  // (the path's name: "[0] " but for the root and the unspecified part; its next lines indented)
++  const prefix = name === 'unspecified' || name === 'root' ? '' : '[0] '
++  p.labels.push(
++    { text: prefix + (nameLines[0] ?? ''), x: left, y: titleY, color: WHITE },
++    ...nameLines.slice(1).map((line, i) => ({ text: line, x: left + 10 + indexWidth, y: titleY + (i + 1) * 9, color: WHITE })),
++    { text: selfPercent, x: right, y: titleY, color: WHITE, anchor: 'right' as const },
++  )
++  for (const [s, field] of children.entries()) {
++    const y = top + s * 9
++    const color = 0xFF_00_00_00 | resultColor(field.name)
++    p.labels.push(
++      { text: `${field.name === 'unspecified' ? '[?]' : `[${s + 1}]`} ${field.name}`, x: left, y, color },
++      { text: percentText(field.percentage), x: right - 50, y, color, anchor: 'right' },
++      { text: percentText(field.globalPercentage), x: right, y, color, anchor: 'right' },
++    )
++  }
++}
++
++/** the lightmap's size on the screen (DebugScreenOverlay: 64 pixels, 2 from the bottom right corner, in a black frame) */
++const LIGHTMAP_SIZE = 64
++
++/**
++ * The lightmap the world is lit by (F3 + 4): the renderer's 16 × 16 table (lib/lightmap.ts: a row by sky light), block
++ * light across, sky light up (the game's blit: v from 1 to 0)
++ */
++const lightmapCanvas = { canvas: undefined as HTMLCanvasElement | undefined, revision: -1, data: undefined as Uint8Array | undefined }
++const drawLightmap = (p: ChartPainter, guiWidth: number) => {
++  const lightmap = (globalThis as any).world?.lightmap
++  if (!lightmap?.data) return
++  const cache = lightmapCanvas
++  if (!cache.canvas) {
++    cache.canvas = document.createElement('canvas')
++    cache.canvas.width = 16
++    cache.canvas.height = 16
++  }
++  if (cache.revision !== lightmap.revision || cache.data !== lightmap.data) {
++    cache.revision = lightmap.revision
++    cache.data = lightmap.data
++    const image = new ImageData(16, 16)
++    image.data.set(lightmap.data)
++    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255
++    cache.canvas.getContext('2d')!.putImageData(image, 0, 0)
++  }
++  const x = guiWidth - LIGHTMAP_SIZE - 2
++  const y = p.height - LIGHTMAP_SIZE - 2
++  p.fill(x - 1, y - 1, x + LIGHTMAP_SIZE + 1, y + LIGHTMAP_SIZE + 1, 0xFF_00_00_00)
++  const { ctx } = p
++  ctx.save()
++  ctx.imageSmoothingEnabled = false
++  ctx.translate(x, y + LIGHTMAP_SIZE)
++  ctx.scale(1, -1)
++  ctx.drawImage(cache.canvas, 0, 0, LIGHTMAP_SIZE, LIGHTMAP_SIZE)
++  ctx.restore()
++}
++
++/** the labels as text the way the debug lines are (DebugOverlay.module.css): 9-pixel lines of the game's font */
++const renderLabels = (container: HTMLDivElement, labels: Label[]) => {
++  container.replaceChildren(...labels.map(label => {
++    const span = document.createElement('span')
++    span.textContent = label.text
++    const { style } = span
++    style.position = 'absolute'
++    style.left = `${label.x}px`
++    style.top = `${label.y}px`
++    style.height = '9px'
++    style.lineHeight = '9px'
++    style.fontSize = '10px'
++    style.whiteSpace = 'pre'
++    style.color = css(label.color)
++    if (label.anchor === 'center') style.transform = 'translateX(-50%)'
++    if (label.anchor === 'right') style.transform = 'translateX(-100%)'
++    if (label.box) {
++      style.background = css(CHART_BACKGROUND)
++      style.padding = '1px 1px 0'
++      style.height = '8px'
++    } else {
++      style.textShadow = `1px 1px 0 ${css(0xFF_00_00_00 | ((label.color >>> 2) & 0x3F_3F_3F))}`
++    }
++    return span
++  }))
++}
++
++/**
++ * The debug screen's charts (DebugScreenOverlay.extractRenderState, debugCharts.ts): the frame times at the bottom left
++ * with the single player server's — or an operator's dedicated server's — tick times at the bottom right (F3 + 2), or
++ * the bandwidth (multiplayer) and the ping (F3 + 3), or the lightmap at the bottom right (F3 + 4); the profiler's pie
++ * chart at the bottom right above them (F3 + 1). Drawn every frame, in GUI pixels; their texts follow ten times a second.
++ */
++export default () => {
++  const root = useRef<HTMLDivElement>(null)
++  const canvasRef = useRef<HTMLCanvasElement>(null)
++  const labelsRef = useRef<HTMLDivElement>(null)
++
++  useEffect(() => {
++    let frame = 0
++    let labelsAt = 0
++    const draw = () => {
++      frame = requestAnimationFrame(draw)
++      const canvas = canvasRef.current
++      const box = root.current
++      if (!canvas || !box) return
++      const width = box.clientWidth
++      const height = box.clientHeight
++      if (canvas.width !== width || canvas.height !== height) {
++        canvas.width = width
++        canvas.height = height
++      }
++      const ctx = canvas.getContext('2d')
++      if (!ctx) return
++      ctx.clearRect(0, 0, width, height)
++      const painter = new ChartPainter(ctx, height)
++      const half = Math.floor(width / 2)
++      const integrated = miscUiState.singleplayer && !!(globalThis as any).localServer
++      let bottomCharts = false
++      if (debugChartsState.fps) {
++        bottomCharts = true
++        drawFps(painter, 0, chartWidth(half))
++        if (debugSamples.ticks.size() > 0) drawTps(painter, width - chartWidth(half), chartWidth(half))
++      }
++      if (debugChartsState.network) {
++        bottomCharts = true
++        if (!integrated) drawBandwidth(painter, 0, chartWidth(half))
++        drawPing(painter, width - chartWidth(half), chartWidth(half))
++      }
++      if (debugChartsState.lightmap) drawLightmap(painter, width)
++      if (debugChartsState.profiler) drawPieChart(painter, width, pieBottomOffset(bottomCharts))
++      const now = performance.now()
++      if (labelsRef.current && now - labelsAt >= 100) {
++        labelsAt = now
++        renderLabels(labelsRef.current, painter.labels)
++      }
++    }
++    draw()
++    return () => cancelAnimationFrame(frame)
++  }, [])
++
++  // (with the debug lines, after them: drawn over them, as the game draws its charts after its lines)
++  return <div ref={root} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' }}>
++    <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', imageRendering: 'pixelated' }} />
++    <div ref={labelsRef} style={{ position: 'absolute', inset: 0 }} />
++  </div>
++}
+diff --git a/src/react/DebugChartsMount.tsx b/src/react/DebugChartsMount.tsx
+new file mode 100644
+index 0000000..e05e189
+--- /dev/null
++++ b/src/react/DebugChartsMount.tsx
+@@ -0,0 +1,17 @@
++// Orthros: the debug screen's charts (DebugCharts.tsx, a chunk of its own loaded the first time one shows) while the
++// overlay shows one (F3 + 1-4: debugCharts.ts).
++import { lazy, Suspense } from 'react'
++import { useSnapshot } from 'valtio'
++import { miscUiState } from '../globalState'
++import { debugChartsState } from '../debugCharts'
++
++const DebugCharts = lazy(async () => import('./DebugCharts'))
++
++export default () => {
++  const { showDebugHud, gameLoaded } = useSnapshot(miscUiState)
++  const charts = useSnapshot(debugChartsState)
++  if (!showDebugHud || !gameLoaded || !(charts.profiler || charts.fps || charts.network || charts.lightmap)) return null
++  return <Suspense fallback={null}>
++    <DebugCharts />
++  </Suspense>
++}
+diff --git a/src/react/DebugOverlay.tsx b/src/react/DebugOverlay.tsx
+index 5b565f7..c049fbd 100644
+--- a/src/react/DebugOverlay.tsx
++++ b/src/react/DebugOverlay.tsx
+@@ -7,10 +7,13 @@ import { isDebugEntryShown, useDebugEntriesState } from '../debugScreen'
+ import { DEBUG_ENTRIES, layoutDebugLines } from '../debugScreenFormat'
+ import { DEBUG_ENTRY_DISPLAYS, debugEntryOutputs } from '../debugScreenEntries'
+ import { currentServerWorld, pauseServerWorld } from '../orthrosWorlds'
++import { debugChartsState } from '../debugCharts'
++import { boundKeyName, isKeyBound } from '../vanillaKeys'
+ import styles from './DebugOverlay.module.css'
+ import { withInjectableUi } from './extendableSystem'
+ import GameModeSwitcher from './GameModeSwitcher'
+ import DebugOptionsScreen from './DebugOptionsScreen'
++import DebugChartsMount from './DebugChartsMount'
+ import { useIsModalActive } from './utilsApp'
+ 
+ /** The § formatting the debug lines use (underline, green and red values): a line as styled runs */
+@@ -46,6 +49,7 @@ const DebugOverlayBase = () => {
+   window.packetsCountByNamePerSec = packetsCountByNamePerSec
+   window.packetsCountByName = packetsCountByName
+   const { showDebugHud, currentTouch } = useSnapshot(miscUiState)
++  const charts = useSnapshot(debugChartsState)
+   // (the entries' statuses and reduced debug info)
+   useDebugEntriesState()
+   const [, setRefresh] = useState(0)
+@@ -89,13 +93,18 @@ const DebugOverlayBase = () => {
+   let left: string[] = []
+   let right: string[] = []
+   if (shown.length) {
+-    const modifier = 'F3'
+     const integrated = miscUiState.singleplayer && !!(globalThis as any).localServer
+-    // (DebugScreenOverlay: the charts' keys and states — no chart is drawn here: all hidden —, the Debug Options key)
++    // (DebugScreenOverlay: the charts' keys — the player's bindings — and states, the Debug Options key)
++    const contro = (window as any).controMax
++    const key = (command: string) => (contro ? boundKeyName(contro, command) : '')
++    // (formatKeybind: the modifier left out while it has no key)
++    const modifier = contro && isKeyBound(contro, 'debug.modifier') ? `${key('debug.modifier')}+` : ''
++    const combo = (command: string) => `[${modifier}${key(command)}]`
++    const state = (shown: boolean) => (shown ? 'visible' : 'hidden')
+     const footer = showDebugHud ? [
+-      `Debug charts: [${modifier}+1] Profiler hidden; [${modifier}+2] ${integrated ? 'FPS + TPS' : 'FPS'} hidden;`,
+-      `[${modifier}+3] ${integrated ? 'Ping' : 'Bandwidth + Ping'} hidden; [${modifier}+4] Lightmap hidden`,
+-      `To edit: press [${modifier}+F6]`,
++      `Debug charts: ${combo('debug.profilingChart')} Profiler ${state(charts.profiler)}; ${combo('debug.fpsCharts')} ${integrated ? 'fps + tps' : 'fps'} ${state(charts.fps)};`,
++      `${combo('debug.networkCharts')} ${integrated ? 'Ping' : 'Bandwidth + Ping'} ${state(charts.network)}; ${combo('debug.lightmapTexture')} Lightmap ${state(charts.lightmap)}`,
++      `To edit: press ${combo('debug.debugOptions')}`,
+     ] : null
+     ;({ left, right } = layoutDebugLines(debugEntryOutputs(shown.filter(id => DEBUG_ENTRY_DISPLAYS[id])), footer))
+   }
+@@ -109,6 +118,7 @@ const DebugOverlayBase = () => {
+     {right.length > 0 && <div className={`debug-right-side ${styles['debug-right-side']}`} style={{ top }}>
+       {right.map((line, i) => (line ? <p key={i}><FormattedLine text={line} /></p> : <div key={i} className={styles.empty} />))}
+     </div>}
++    <DebugChartsMount />
+     <GameModeSwitcher />
+     <DebugOptionsScreen />
+     <PausedWithoutMenu />
+diff --git a/src/react/GameModeSwitcher.tsx b/src/react/GameModeSwitcher.tsx
+index cee3845..bea51f8 100644
+--- a/src/react/GameModeSwitcher.tsx
++++ b/src/react/GameModeSwitcher.tsx
+@@ -40,10 +40,38 @@ const textShadow = '1px 1px 0 #3f3f3f'
+ /**
+  * The game's game mode switcher (F3 + F4, GameModeSwitcherScreen): its panel centred, the selected mode's name above the
+  * four slots, "F4 Next" below; F4 selects the next mode and releasing F3 applies it (controls.ts, debugScreen.ts).
+- * Drawn in GUI pixels (#ui-root is scaled to the GUI).
++ * Drawn in GUI pixels (#ui-root is scaled to the GUI). The mouse it freed selects the slot it hovers, once it moved from
++ * where it was when the switcher opened (GameModeSwitcherScreen.render: firstMouseX, firstMouseY); its clicks do nothing.
+  */
+ export default () => {
+-  const { switcher } = useSnapshot(debugScreenState)
++  const { switcher, switcherMouseFree } = useSnapshot(debugScreenState)
++  // (the page's own mouse events, whatever lies over the switcher: the slot under the mouse by its place on the screen)
++  useEffect(() => {
++    if (!switcherMouseFree) return
++    let first: { x: number, y: number } | undefined
++    const onMove = (e: MouseEvent) => {
++      first ??= { x: e.clientX, y: e.clientY }
++      if (first.x === e.clientX && first.y === e.clientY) return
++      for (const slot of document.querySelectorAll<HTMLElement>('[data-game-mode]')) {
++        const rect = slot.getBoundingClientRect()
++        if (e.clientX < rect.left || e.clientX >= rect.right || e.clientY < rect.top || e.clientY >= rect.bottom) continue
++        const icon = ICONS.find(icon => icon.mode === slot.dataset.gameMode)
++        if (icon && debugScreenState.switcher && debugScreenState.switcher !== icon.mode) debugScreenState.switcher = icon.mode
++      }
++    }
++    const swallow = (e: Event) => {
++      e.preventDefault()
++      e.stopPropagation()
++    }
++    // (not the release of a button held as it opened: the key mappings get it — the game releases them as a screen opens)
++    const swallowed = ['mousedown', 'click', 'contextmenu'] as const
++    window.addEventListener('mousemove', onMove, { capture: true })
++    for (const type of swallowed) window.addEventListener(type, swallow, { capture: true })
++    return () => {
++      window.removeEventListener('mousemove', onMove, { capture: true })
++      for (const type of swallowed) window.removeEventListener(type, swallow, { capture: true })
++    }
++  }, [switcherMouseFree])
+   if (!switcher) return null
+   const selected = ICONS.find(icon => icon.mode === switcher) ?? ICONS[0]
+   const [before, after] = gameText('debug.gamemodes.select_next', '%s Next').split('%s')
+@@ -62,7 +90,7 @@ export default () => {
+       {gameText(selected.key, selected.fallback)}
+     </div>
+     {ICONS.map((icon, i) => (
+-      <div key={icon.mode} style={{ position: 'absolute', left: `calc(50% - ${Math.floor(allSlotsWidth / 2)}px + ${i * 31}px)`, top: 'calc(50% - 31px)', width: 26, height: 26 }}>
++      <div key={icon.mode} data-game-mode={icon.mode} style={{ position: 'absolute', left: `calc(50% - ${Math.floor(allSlotsWidth / 2)}px + ${i * 31}px)`, top: 'calc(50% - 31px)', width: 26, height: 26 }}>
+         <img src={slotSprite} alt='' style={{ position: 'absolute', inset: 0, width: 26, height: 26, imageRendering: 'pixelated' }} />
+         <ItemIcon name={icon.item} />
+         {icon.mode === switcher && <img src={selectionSprite} alt='' style={{ position: 'absolute', inset: 0, width: 26, height: 26, imageRendering: 'pixelated' }} />}
+diff --git a/src/vanillaKeys.ts b/src/vanillaKeys.ts
+index 7c0c3fe..5deb8e0 100644
+--- a/src/vanillaKeys.ts
++++ b/src/vanillaKeys.ts
+@@ -82,6 +82,12 @@ const DEBUG_COMBO_COMMANDS: Record<string, string> = {
+   KeyV: 'debug.dumpVersion',
+   F4: 'debug.switchGameMode',
+   F6: 'debug.debugOptions',
++  KeyL: 'debug.profiling',
++  KeyS: 'debug.dumpDynamicTextures',
++  Digit1: 'debug.profilingChart',
++  Digit2: 'debug.fpsCharts',
++  Digit3: 'debug.networkCharts',
++  Digit4: 'debug.lightmapTexture',
+ }
+ 
+ /** the game's Debug Modifier Key held (F3 unless the player chose another) */
+@@ -113,6 +119,12 @@ export const debugComboLabel = (contro: Contro, key: string) => {
+   return `${name(effectiveKeys(contro, 'debug.modifier')[0])} + ${name(debugComboKey(contro, key)[0])}`
+ }
+ 
++/** (Orthros) the key a command is bound to, as the game names it (KeyMapping.getTranslatedKeyMessage) */
++export const boundKeyName = (contro: Contro, command: string) => bindingNameNow(effectiveKeys(contro, command)[0], gameText) || gameText('key.keyboard.unknown', 'Not Bound')
++
++/** (Orthros) whether a command has a key (KeyMapping.isUnbound) */
++export const isKeyBound = (contro: Contro, command: string) => effectiveKeys(contro, command).length > 0
++
+ // ---------------------------------------------------------------- the game's other mappings
+ /** what the key mappings hold down (Highlight Players: the renderer outlines players while it is held in spectator) */
+ export const vanillaKeyState = proxy({

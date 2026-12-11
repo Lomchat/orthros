@@ -1,0 +1,1553 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index a363e11..28ab780 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -2782,10 +2782,38 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+        <button className={[styles.mobileBtn, styles.mobileBtnDanger].join(' ')} {...touchBtn(onDropAll)}>Drop All</button>
+      </div>
+ diff --git a/src/components/Text/MessageFormatted.tsx b/src/components/Text/MessageFormatted.tsx
+-index 89bde3e804fd3681ee7bcee65fce9655387399ea..bca11b0fdbc0af3d32b0868676b2c3ab0aa124e2 100644
++index 89bde3e804fd3681ee7bcee65fce9655387399ea..1aab80afb08d12b27365786f5fb42e62ccb46042 100644
+ --- a/src/components/Text/MessageFormatted.tsx
+ +++ b/src/components/Text/MessageFormatted.tsx
+-@@ -53,23 +53,24 @@ export function parseInlineStyle (style: string): Record<string, any> {
++@@ -1,8 +1,25 @@
++-import { ComponentProps } from 'react'
+++import { ComponentProps, ComponentType } from 'react'
++ import { MessageFormatOptions, MessageFormatPart } from './chatUtils'
++ import './MessageFormatted.css'
++ 
++-export const MessagePart = ({ part, formatOptions, ...props }: { part: MessageFormatPart, formatOptions?: MessageFormatOptions } & Pick<ComponentProps<'span'>, 'style' | 'className' | 'children'>) => {
+++type MessagePartProps = { part: MessageFormatPart, formatOptions?: MessageFormatOptions } & Pick<ComponentProps<'span'>, 'style' | 'className' | 'children'>
+++
+++/**
+++ * (Orthros) The app's own renderer of a run of text, when it gives one: the game's bold (a second copy a pixel to the
+++ * right, a pixel wider a character), obfuscated text (random characters of the same width, changed every tick) and
+++ * fonts, instead of this file's font-weight and blur. Set once by the app (setTextPartRenderer).
+++ */
+++let partRenderer: ComponentType<MessagePartProps> | undefined
+++export const setTextPartRenderer = (renderer: ComponentType<MessagePartProps> | undefined) => {
+++  partRenderer = renderer
+++}
+++
+++export const MessagePart = (props: MessagePartProps) => {
+++  const Renderer = partRenderer
+++  return Renderer ? <Renderer {...props} /> : <OwnMessagePart {...props} />
+++}
+++
+++const OwnMessagePart = ({ part, formatOptions, ...props }: MessagePartProps) => {
++ 
++   const { color: _color, italic, bold, underlined, strikethrough, text, clickEvent, hoverEvent, obfuscated } = part
++   const color = _color ?? 'white'
++@@ -53,23 +70,24 @@ export function parseInlineStyle (style: string): Record<string, any> {
+    return obj
+  }
+  
+@@ -4681,7 +4709,7 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..665a008ac34b8e5e165d4a3bcbefb1d2
+ +  }, [enabled, hoveredSlot, heldItem, sendAction, setActiveNumberKey, pKeyActive, setPKeyActive, focusedSlot, setFocusedSlot, setPKeyDigit, getSlot])
+  }
+ diff --git a/src/index.tsx b/src/index.tsx
+-index faed0827345d4f2446d64d81aa0ecbda2ed78e3b..f969f4ac8434018cc4f91c76bec373424bfe76b6 100644
++index faed0827345d4f2446d64d81aa0ecbda2ed78e3b..bfea99f0f5623293f1e26892acb8893e1485012d 100644
+ --- a/src/index.tsx
+ +++ b/src/index.tsx
+ @@ -2,7 +2,8 @@ export { InventoryGUI } from './InventoryGUI'
+@@ -4694,6 +4722,15 @@ index faed0827345d4f2446d64d81aa0ecbda2ed78e3b..f969f4ac8434018cc4f91c76bec37342
+  export { ScaleProvider, useScale } from './context/ScaleContext'
+  export { TextureProvider, useTextures, defaultTextureConfig } from './context/TextureContext'
+  
++@@ -24,7 +25,7 @@ export { RecipeInventoryView } from './components/RecipeGuide'
++ 
++ // Text components
++ export { MessageFormattedString } from './components/Text/MessageFormattedString'
++-export { default as MessageFormatted, MessagePart } from './components/Text/MessageFormatted'
+++export { default as MessageFormatted, MessagePart, setTextPartRenderer } from './components/Text/MessageFormatted'
++ 
++ // Programmatic mount (no React needed)
++ export { mountInventory } from './mount'
+ @@ -36,6 +37,8 @@ export { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+  
+  // Utilities
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index bf8db5f..bc6ade8 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -7364,7 +7364,7 @@ index 0000000000000000000000000000000000000000..f324ab90c4d5fb4fb9f86172a5ac71d5
+ +  return glyphs?.length ? glyphs[Math.floor(random() * glyphs.length)]! : char
+ +}
+ diff --git a/src/sign-renderer/index.ts b/src/sign-renderer/index.ts
+-index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b79205871 100644
++index 3a03d9b3a364c846f61b3ac62bea145315908600..b14b2e97cd5eca4241d00fc3a1ef2b489bc7c527 100644
+ --- a/src/sign-renderer/index.ts
+ +++ b/src/sign-renderer/index.ts
+ @@ -1,6 +1,16 @@
+@@ -7408,7 +7408,7 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+  type JsonEncodedType = string | null | Record<string, any>
+  
+  const parseSafe = (text: string, task: string) => {
+-@@ -54,42 +60,184 @@ const LEGACY_COLORS = {
++@@ -54,42 +60,202 @@ const LEGACY_COLORS = {
+    white: '#FFFFFF'
+  }
+  
+@@ -7486,7 +7486,7 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+ +    messages: [blockEntity.Text1, blockEntity.Text2, blockEntity.Text3, blockEntity.Text4] as unknown[],
+ +    color: blockEntity.Color ?? 'black',
+ +    glowing: !!blockEntity.GlowingText
+-   }
+++  }
+ +}
+ +
+ +type Formatting = {
+@@ -7497,19 +7497,12 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+ +  strikethrough?: boolean
+ +  obfuscated?: boolean
+ +}
+- 
+--  const canvas = canvasCreator(16 * factor, heightOffset * factor)
+++
+ +export type TextPart = Formatting & { text: string }
+- 
+--  const _ctx = canvas.getContext('2d')!
+++
+ +type Message = ChatMessage &
+ +  Formatting & { text?: string; translate?: string; fallback?: string; with?: Message[]; keybind?: string; selector?: string; extra?: Message[] }
+- 
+--  ctxHook(_ctx)
+--  const defaultColor = ('front_text' in blockEntity ? blockEntity.front_text.color : blockEntity.Color) || 'black'
+--  for (const [lineNum, text] of texts.slice(0, 4).entries()) {
+--    if (text === 'null') continue
+--    renderComponent(text, PrismarineChat, canvas, fontSize, defaultColor, fontSize * (lineNum + 1) + (isHanging ? 0 : -8))
+++
+ +/**
+ + * Orthros: the client's reader of text components — the chat's (its chatUtils formatMessage: styles inherited as vanilla's,
+ + * translations in the player's language, keybinds named after the player's keys, § codes) —, so that the text of signs and
+@@ -7578,11 +7571,11 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+ +    }
+ +    for (const child of component.extra ?? []) walk(child, style, depth + 1)
+    }
+--  return canvas
+ +  walk(message, {}, 0)
+ +  return parts
+ +}
+-+
++ 
++-  const canvas = canvasCreator(16 * factor, heightOffset * factor)
+ +/**
+ + * a text as the game stores it (a JSON string — `jsonStrings`: a sign's line before 1.21.5, an entity's name before
+ + * 1.20.3 —, a component since: a string then is plain text), undefined when there is none. A JSON string that does not
+@@ -7598,7 +7591,8 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+ +  if (parsed === null || parsed === undefined || (typeof parsed !== 'object' && typeof parsed !== 'string' && typeof parsed !== 'number')) return undefined
+ +  return parsed
+ +}
+-+
++ 
++-  const _ctx = canvas.getContext('2d')!
+ +/** a component's styled parts: by the client's reader, else prismarine-chat's */
+ +const readParts = (component: unknown, PrismarineChat: typeof ChatMessage): TextPart[] => {
+ +  try {
+@@ -7620,10 +7614,34 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+ +  return readParts(component, PrismarineChat)
+ +    .map(part => part.text)
+ +    .join('')
+++}
++ 
++-  ctxHook(_ctx)
++-  const defaultColor = ('front_text' in blockEntity ? blockEntity.front_text.color : blockEntity.Color) || 'black'
++-  for (const [lineNum, text] of texts.slice(0, 4).entries()) {
++-    if (text === 'null') continue
++-    renderComponent(text, PrismarineChat, canvas, fontSize, defaultColor, fontSize * (lineNum + 1) + (isHanging ? 0 : -8))
+++/**
+++ * Orthros: the width of each line of a text component as renderComponent draws it, `measure` giving a text's width in the
+++ * regular font and `pixel` one pixel of the game's font: a bold character one pixel wider (Font#width, the bold glyph's
+++ * second copy) — what a name tag's plate is measured from.
+++ */
+++export const componentLineWidths = (text: unknown, PrismarineChat: typeof ChatMessage, measure: (text: string) => number, pixel: number, jsonStrings = true): number[] => {
+++  const component = parseComponent(text, jsonStrings)
+++  if (component === undefined) return []
+++  const widths = [0]
+++  for (const part of readParts(component, PrismarineChat)) {
+++    for (const [i, line] of part.text.split('\n').entries()) {
+++      if (i > 0) widths.push(0)
+++      if (line) widths[widths.length - 1] += measure(line) + (part.bold ? [...line].length * pixel : 0)
+++    }
++   }
++-  return canvas
+++  return widths
+  }
+  
+  export const renderComponent = (
+-@@ -98,31 +246,20 @@ export const renderComponent = (
++@@ -98,31 +264,20 @@ export const renderComponent = (
+    canvas: OffscreenCanvas,
+    fontSize: number,
+    defaultColor: string,
+@@ -7660,8 +7678,16 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+    const toRenderCanvas: Array<{
+      fontStyle: string
+      fillStyle: string
+-@@ -133,43 +270,16 @@ export const renderComponent = (
++@@ -130,69 +285,61 @@ export const renderComponent = (
++     strikeStyle: boolean
++     offset: number
++     text: string
+++    bold: boolean
+++    width: number
+    }> = []
+++  // (Orthros: bold as the game draws it — each glyph again a pixel to the right, a pixel wider —, not the canvas' bold font)
+++  const pixel = fontSize / 10
+++  const partWidth = (text: string, bold: boolean | undefined) => ctx.measureText(text).width + (bold ? [...text].length * pixel : 0)
+    let visibleFormatting = false
+    let plainText = ''
+ +  let allText = ''
+@@ -7702,11 +7728,25 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+        textRendered = text.trim() !== ''
+      }
+      plainText += text
++-    textWidths[textOffset] = ctx.measureText(plainText).width
+ +    allText += text
+-     textWidths[textOffset] = ctx.measureText(plainText).width
+++    const width = partWidth(text, formatting.bold)
+++    textWidths[textOffset] = (textWidths[textOffset] ?? 0) + width
+      let color = formatting.color ?? defaultColor
+      if (!color.startsWith('#')) {
+-@@ -185,10 +295,21 @@ export const renderComponent = (
++       color = LEGACY_COLORS[color.toLowerCase()] || color
++     }
++     toRenderCanvas.push({
++-      fontStyle: `${formatting.bold ? 'bold' : ''} ${formatting.italic ? 'italic' : ''}`,
+++      fontStyle: formatting.italic ? 'italic' : '',
++       fillStyle: color,
++       underlineStyle: formatting.underlined ?? false,
++       strikeStyle: formatting.strikethrough ?? false,
++       offset: textOffset,
++-      text
+++      text,
+++      bold: !!formatting.bold,
+++      width
+      })
+    }
+  
+@@ -7730,7 +7770,50 @@ index 3a03d9b3a364c846f61b3ac62bea145315908600..948fda00005d5f83cccc063bf07db86b
+  
+    let renderedWidth = 0
+    let previousOffsetY = 0
+-@@ -224,3 +345,165 @@ export const renderComponent = (
++-  for (const { fillStyle, fontStyle, underlineStyle, strikeStyle, offset: offsetY, text } of toRenderCanvas) {
+++  for (const { fillStyle, fontStyle, underlineStyle, strikeStyle, offset: offsetY, text, bold, width } of toRenderCanvas) {
++     if (previousOffsetY !== offsetY) {
++       renderedWidth = 0
++     }
++@@ -200,15 +347,24 @@ export const renderComponent = (
++     ctx.fillStyle = fillStyle
++     ctx.textRendering = 'optimizeLegibility'
++     ctx.font = `${fontStyle} ${fontSize}px mojangles`
++-    const textWidth = textWidths[offsetY] ?? ctx.measureText(text).width
+++    const textWidth = textWidths[offsetY] ?? width
++     const offsetX = (canvas.width - textWidth) / 2 + renderedWidth
++-    ctx.fillText(text, offsetX, offsetY)
+++    if (bold) {
+++      let charX = offsetX
+++      for (const char of text) {
+++        ctx.fillText(char, charX, offsetY)
+++        ctx.fillText(char, charX + pixel, offsetY)
+++        charX += ctx.measureText(char).width + pixel
+++      }
+++    } else {
+++      ctx.fillText(text, offsetX, offsetY)
+++    }
++     if (strikeStyle) {
++       ctx.lineWidth = fontSize / 8
++       ctx.strokeStyle = fillStyle
++       ctx.beginPath()
++       ctx.moveTo(offsetX, offsetY - ctx.lineWidth * 2.5)
++-      ctx.lineTo(offsetX + ctx.measureText(text).width, offsetY - ctx.lineWidth * 2.5)
+++      ctx.lineTo(offsetX + width, offsetY - ctx.lineWidth * 2.5)
++       ctx.stroke()
++     }
++     if (underlineStyle) {
++@@ -216,11 +372,173 @@ export const renderComponent = (
++       ctx.strokeStyle = fillStyle
++       ctx.beginPath()
++       ctx.moveTo(offsetX, offsetY + ctx.lineWidth)
++-      ctx.lineTo(offsetX + ctx.measureText(text).width, offsetY + ctx.lineWidth)
+++      ctx.lineTo(offsetX + width, offsetY + ctx.lineWidth)
++       ctx.stroke()
++     }
++-    renderedWidth += ctx.measureText(text).width
+++    renderedWidth += width
++   }
+  
+    return textRendered
+  }
+@@ -11350,7 +11433,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bc91f6d486983bb0d7af85575c3e4ca2
+    }
+  }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b47523a37b 100644
++index b821d1897a4c4709676891643f85684014e4ff02..f0e24a0068ab48b519189a6f8bb5a4838e684e1b 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -11373,7 +11456,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+ +  skinModelType,
+ +  stevePngUrl
+ +} from '../lib/utils/skins'
+-+import { componentPlainText, renderComponent } from '../sign-renderer'
+++import { componentLineWidths, componentPlainText, renderComponent } from '../sign-renderer'
+ +import { createCanvas, versionToNumber } from '../lib/utils'
+ +import { bindAbortableEmitterListener } from '../lib/bindAbortableListener'
+  import { configurePlayerSkinMaterials, PlayerObjectType } from '../lib/createPlayerObject'
+@@ -11478,17 +11561,23 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,7 +290,8 @@ function getUsernameTexture(
++@@ -217,10 +290,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+ -  const plainLines = String(typeof username === 'string' ? username : new PrismarineChat(username).toString()).split('\n')
+-+  // (Orthros: measured from the text drawn — the same reader as renderComponent's: language, keybinds, § codes)
+++  // (Orthros: measured from the text drawn — the same reader as renderComponent's: language, keybinds, § codes; a bold
+++  // character a pixel wider, as drawn)
+ +  const plainLines = componentPlainText(username, PrismarineChat, jsonStrings).split('\n')
+    let textWidth = 0
+-   for (const line of plainLines) {
+-     const width = measureCtx.measureText(line).width + padding * 2
+-@@ -236,7 +310,7 @@ function getUsernameTexture(
++-  for (const line of plainLines) {
++-    const width = measureCtx.measureText(line).width + padding * 2
+++  for (const line of componentLineWidths(username, PrismarineChat, text => measureCtx.measureText(text).width, fontSize / 10, jsonStrings)) {
+++    const width = line + padding * 2
++     if (width > textWidth) textWidth = width
++   }
++ 
++@@ -236,7 +311,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -11497,7 +11586,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +339,45 @@ function getUsernameTexture(
++@@ -265,17 +340,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -11546,7 +11635,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +421,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +422,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -11598,7 +11687,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +505,13 @@ function getEntityMesh(
++@@ -362,24 +506,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -11630,7 +11719,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +524,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +525,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -11662,7 +11751,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +559,26 @@ export class Entities {
++@@ -402,10 +560,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -11690,7 +11779,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +630,25 @@ export class Entities {
++@@ -457,9 +631,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -11717,7 +11806,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +666,57 @@ export class Entities {
++@@ -477,15 +667,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -11776,7 +11865,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +736,46 @@ export class Entities {
++@@ -505,20 +737,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -11832,7 +11921,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,7 +818,11 @@ export class Entities {
++@@ -561,7 +819,11 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -11845,7 +11934,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+      this.clock.update(performance.now())
+      const dt = Math.min(this.clock.getDelta(), 1 / 30)
+-@@ -585,8 +846,13 @@ export class Entities {
++@@ -585,8 +847,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -11859,7 +11948,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +865,6 @@ export class Entities {
++@@ -599,7 +866,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -11867,7 +11956,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +885,14 @@ export class Entities {
++@@ -620,7 +886,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -11883,7 +11972,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -665,7 +937,269 @@ export class Entities {
++@@ -665,7 +938,269 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -12153,7 +12242,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1235,40 @@ export class Entities {
++@@ -701,41 +1236,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -12221,7 +12310,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1286,8 @@ export class Entities {
++@@ -753,7 +1287,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -12231,7 +12320,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      })
+    }
+  
+-@@ -771,72 +1305,12 @@ export class Entities {
++@@ -771,72 +1306,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -12309,7 +12398,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1337,8 @@ export class Entities {
++@@ -863,13 +1338,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -12325,7 +12414,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1358,8 @@ export class Entities {
++@@ -889,7 +1359,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -12335,7 +12424,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1403,7 @@ export class Entities {
++@@ -933,9 +1404,7 @@ export class Entities {
+        return
+      }
+  
+@@ -12346,7 +12435,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1421,12 @@ export class Entities {
++@@ -953,8 +1422,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -12361,7 +12450,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1463,23 @@ export class Entities {
++@@ -991,13 +1464,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -12387,7 +12476,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1522,24 @@ export class Entities {
++@@ -1040,14 +1523,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -12414,7 +12503,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1557,14 @@ export class Entities {
++@@ -1065,14 +1558,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -12432,7 +12521,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+        return
+      }
+  
+-@@ -1091,11 +1583,28 @@ export class Entities {
++@@ -1091,11 +1584,28 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -12465,7 +12554,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1120,7 +1629,21 @@ export class Entities {
++@@ -1120,7 +1630,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -12488,7 +12577,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1659,22 @@ export class Entities {
++@@ -1136,14 +1660,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -12513,7 +12602,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      }
+  
+      // Render proper 3D model for items
+-@@ -1163,9 +1694,17 @@ export class Entities {
++@@ -1163,9 +1695,17 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -12532,7 +12621,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1712,48 @@ export class Entities {
++@@ -1173,17 +1713,48 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -12584,7 +12673,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +1765,8 @@ export class Entities {
++@@ -1195,7 +1766,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -12594,7 +12683,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1774,12 @@ export class Entities {
++@@ -1203,6 +1775,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -12607,7 +12696,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1815,14 @@ export class Entities {
++@@ -1238,8 +1816,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -12624,7 +12713,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1842,9 @@ export class Entities {
++@@ -1259,7 +1843,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -12635,7 +12724,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,53 +1877,54 @@ export class Entities {
++@@ -1292,53 +1878,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -12712,7 +12801,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1935,35 @@ export class Entities {
++@@ -1349,16 +1936,35 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -12749,7 +12838,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1974,24 @@ export class Entities {
++@@ -1369,24 +1975,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -12786,7 +12875,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +2008,7 @@ export class Entities {
++@@ -1403,6 +2009,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -12794,7 +12883,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2097,9 @@ export class Entities {
++@@ -1491,7 +2098,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -12805,7 +12894,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2108,7 @@ export class Entities {
++@@ -1500,9 +2109,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -12816,7 +12905,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2122,8 @@ export class Entities {
++@@ -1516,8 +2123,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -12827,7 +12916,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,26 +2131,32 @@ export class Entities {
++@@ -1525,26 +2132,32 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -12873,7 +12962,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2172,162 @@ export class Entities {
++@@ -1560,6 +2173,162 @@ export class Entities {
+      }
+    }
+  
+@@ -13036,7 +13125,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2373,37 @@ export class Entities {
++@@ -1605,12 +2374,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -13074,7 +13163,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2514,67 @@ export class Entities {
++@@ -1721,29 +2515,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -13153,7 +13242,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2582,425 @@ export class Entities {
++@@ -1751,12 +2583,425 @@ export class Entities {
+      })
+    }
+  
+@@ -13584,7 +13673,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3010,8 @@ export class Entities {
++@@ -1766,7 +3011,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -13594,7 +13683,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3021,11 @@ export class Entities {
++@@ -1776,10 +3022,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -13608,7 +13697,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,19 +3041,21 @@ export class Entities {
++@@ -1795,19 +3042,21 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -13638,7 +13727,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3070,58 @@ export class Entities {
++@@ -1822,11 +3071,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -13699,7 +13788,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3209,16 @@ export class Entities {
++@@ -1914,33 +3210,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -13742,7 +13831,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,27 +3266,107 @@ export class Entities {
++@@ -1988,27 +3267,107 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -13863,7 +13952,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..e31d969c0f85185e7ecbb54abcca12b4
+    }
+  }
+  
+-@@ -2058,103 +3416,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3417,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 2a58fa8..e755b4b 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -172,6 +172,9 @@ export const defaultOptions = {
+   remoteContentNotSameOrigin: false as boolean | string[],
+   packetsRecordingAutoStart: false,
+   language: 'auto',
++  /** (Orthros) the game's Force Unicode Font and Japanese Glyph Variants (Language > Font Settings: gameFont.ts), the latter on by default where the system's language is Japanese, as the game's */
++  forceUnicodeFont: false,
++  japaneseGlyphVariants: typeof navigator !== 'undefined' && /^ja\b/i.test(navigator.language ?? ''),
+   preciseMouseInput: false,
+   // todo ui setting, maybe enable by default?
+   /** keep the loading screen (with its progress bar) until the chunks around the player are loaded; 'sp-only' = only in singleplayer */
+diff --git a/src/gameFont.ts b/src/gameFont.ts
+new file mode 100644
+index 0000000..14bfe6c
+--- /dev/null
++++ b/src/gameFont.ts
+@@ -0,0 +1,158 @@
++// Orthros: the game's own font for every text the client draws — its screens, the chat, the inventory, and the name
++// tags and signs it draws on canvases — instead of Mojangles alone (the client's built-in font, styles.css: it has 250
++// characters, and some advances other than the game's: the space, f, k, l, (, ), *). Orthros' install makes the game's
++// default font into TrueType fonts in the release's fonts/ folder (tools/minecraft/fonts.mjs: the game's font chain, the
++// space, the bitmap sheets and GNU Unifont, each glyph as the game draws it, one font pixel 0.1em as Mojangles'); this
++// module adds them as font faces of the families the client's text is drawn with (mojangles, minecraft). Faces added by
++// script come before the stylesheet's (Mojangles), and each says which characters it has (unicode-range), so that:
++// - the default font (default.ttf: the space and the sheets' Latin, punctuation and arrows — what the game's English and
++//   French texts use) is loaded first, then put in use whole: until then the text stays in Mojangles, never invisible;
++// - the rest of the sheets (Greek, Cyrillic, symbols…) and Unifont (every other character, in slices of a few blocks)
++//   are fetched by the browser only when a text has one of their characters — the game draws a character its sheets
++//   lack from Unifont, as these do;
++// - Force Unicode Font (options.forceUnicodeFont: the game's font/uniform.json) draws everything from Unifont but the
++//   space, its Latin loaded before the switch; Japanese Glyph Variants (options.japaneseGlyphVariants) puts Unifont's
++//   Japanese variants of the CJK characters before the others, as the game's font/include/unifont.json does.
++// A release without fonts/ (the upstream build, an install before them) keeps Mojangles. gameFontState.generation changes
++// with the faces in use: what measures text (react/guiText.ts, textGlyphs.tsx) measures it again.
++import { proxy } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import { options } from './optionsStorage'
++
++/** the families the client draws the game's text with (styles.css: Mojangles under both names) */
++const FAMILIES = ['mojangles', 'minecraft']
++
++/** fonts/fonts.json: each font's characters (a unicode-range), Unifont's slices by their first and last 256-character block */
++type FontsManifest = { default: string, space: string, sheets: string[], unifont: Array<[number, number]>, jp: Array<[number, number]> }
++
++/** the game's font in use: there (the release has it), and a number that changes with the faces in use */
++export const gameFontState = proxy({ available: false, generation: 0 })
++
++type Range = [number, number]
++const parseRanges = (text: string): Range[] => text.split(',').filter(Boolean).map(part => {
++  const [from, to = from] = part.trim().replace(/^U\+/i, '').split('-')
++  return [Number.parseInt(from, 16), Number.parseInt(to, 16)]
++})
++const hex = (n: number) => n.toString(16).toUpperCase()
++const rangeText = (ranges: Range[]) => ranges.map(([a, b]) => (a === b ? `U+${hex(a)}` : `U+${hex(a)}-${hex(b)}`)).join(',')
++
++/** `ranges` without the code points of `minus` (both sorted or not) */
++export const subtractRanges = (ranges: Range[], minus: Range[]): Range[] => {
++  const cut = [...minus].sort((a, b) => a[0] - b[0])
++  const out: Range[] = []
++  for (const [start, end] of ranges) {
++    let from = start
++    for (const [a, b] of cut) {
++      if (b < from || a > end) continue
++      if (a > from) out.push([from, a - 1])
++      from = Math.max(from, b + 1)
++      if (from > end) break
++    }
++    if (from <= end) out.push([from, end])
++  }
++  return out
++}
++
++const fontUrl = (file: string) => new URL(`fonts/${file}`, document.baseURI).href
++
++let manifest: Promise<FontsManifest | null> | undefined
++const loadManifest = async () => {
++  manifest ??= fetch(fontUrl('fonts.json'))
++    .then(async res => (res.ok ? res.json() as Promise<FontsManifest> : null))
++    .catch(err => {
++      console.warn('The game\'s font not loaded (Mojangles instead):', err)
++      return null
++    })
++  return manifest
++}
++
++/** a font's bytes, fetched once (a face drawn at once is made of them, for each family) */
++const bytes = new Map<string, Promise<ArrayBuffer>>()
++const fontBytes = async (file: string) => {
++  let got = bytes.get(file)
++  if (!got) {
++    got = fetch(fontUrl(file)).then(async res => {
++      if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`)
++      return res.arrayBuffer()
++    })
++    bytes.set(file, got)
++    got.catch(() => bytes.delete(file))
++  }
++  return got
++}
++
++/**
++ * a face, made once for its family, file and characters (kept, loaded, for the next time it is in use): one drawn at once
++ * (`first`) from the font's bytes, fetched once for both families; the others by their address, fetched by the browser
++ * when a text has one of their characters
++ */
++const faces = new Map<string, FontFace>()
++const faceOf = async (family: string, file: string, ranges: string, first: boolean) => {
++  const key = `${family}|${file}|${ranges}|${first}`
++  let face = faces.get(key)
++  if (!face) {
++    face = first ? new FontFace(family, await fontBytes(file), { unicodeRange: ranges }) : new FontFace(family, `url(${fontUrl(file)})`, { unicodeRange: ranges })
++    faces.set(key, face)
++  }
++  return face
++}
++
++type Wanted = { file: string, ranges: Range[], first?: boolean }
++/**
++ * The fonts of a mode, the last one first in use (FontFaceSet: a face added later comes before): Unifont's slices, its
++ * Japanese variants, the sheets' slices, the base — the characters each one leaves to Unifont taken out of Unifont's.
++ * `first`: loaded before the mode is put in use (the text the page shows at once: the base, Force Unicode's Latin).
++ */
++const wantedFonts = (m: FontsManifest, uniform: boolean, jp: boolean): Wanted[] => {
++  const space = parseRanges(m.space)
++  const before = uniform ? space : [...parseRanges(m.default), ...m.sheets.flatMap(parseRanges)]
++  const blocks = (list: Array<[number, number]>, prefix: string): Wanted[] => list.map(([from, to], i) => ({
++    file: `${prefix}-${i}.ttf`,
++    ranges: subtractRanges([[from * 256, to * 256 + 255]], before),
++    // (Force Unicode Font's Latin, punctuation and arrows: loaded before the switch, as the base is)
++    first: uniform && (from <= 1 || (from <= 0x21 && to >= 0x20)),
++  }))
++  return [
++    ...blocks(m.unifont, 'unifont'),
++    ...jp ? blocks(m.jp, 'unifont-jp') : [],
++    ...uniform ? [] : m.sheets.map((ranges, i) => ({ file: `sheets-${i}.ttf`, ranges: parseRanges(ranges) })),
++    { file: uniform ? 'space.ttf' : 'default.ttf', ranges: parseRanges(uniform ? m.space : m.default), first: true },
++  ].filter(font => font.ranges.length > 0)
++}
++
++let inUse: FontFace[] = []
++let applying = Promise.resolve()
++/** the faces of the options' mode put in use (calls one after the other; a font that cannot be had leaves the ones in use) */
++const applyFonts = async () => {
++  const m = await loadManifest()
++  if (!m || typeof FontFace === 'undefined') return
++  gameFontState.available = true
++  const wanted = wantedFonts(m, !!options.forceUnicodeFont, !!options.japaneseGlyphVariants)
++  let next: FontFace[]
++  try {
++    next = await Promise.all(wanted.flatMap(font => FAMILIES.map(async family => {
++      const face = await faceOf(family, font.file, rangeText(font.ranges), !!font.first)
++      if (font.first) await face.load()
++      return face
++    })))
++  } catch (err) {
++    console.warn('The game\'s font not loaded, the one in use kept:', err)
++    return
++  }
++  // (in their order: the set's later faces come first)
++  for (const face of inUse) document.fonts.delete(face)
++  for (const face of next) document.fonts.add(face)
++  inUse = next
++  gameFontState.generation++
++}
++const queueFonts = () => {
++  applying = applying.then(applyFonts).catch(err => console.warn('The game\'s font:', err))
++}
++
++if (typeof document !== 'undefined' && document.fonts) {
++  queueFonts()
++  subscribeKey(options, 'forceUnicodeFont', queueFonts)
++  subscribeKey(options, 'japaneseGlyphVariants', queueFonts)
++  // (a slice the browser fetched for a text: what was measured before it came is measured again)
++  document.fonts.addEventListener('loadingdone', () => { gameFontState.generation++ })
++}
+diff --git a/src/gameLanguage.ts b/src/gameLanguage.ts
+index 3122366..eb0d9b7 100644
+--- a/src/gameLanguage.ts
++++ b/src/gameLanguage.ts
+@@ -14,6 +14,9 @@ import { getAppLanguage, options } from './optionsStorage'
+ import { onDataRestored } from './shims/minecraftData'
+ import { current, gameLanguageState, type Texts } from './gameLanguageState'
+ import { applyRenamedKeys } from './gameLanguageRenames'
++// (the game's own font, which draws the game's texts: its faces added as the page starts)
++import './gameFont'
++import { packLanguagesChanged, packLanguagesRevision, readPackTexts } from './packLanguages'
+ 
+ /** The region of a bare language, as the game names its files (fr → fr_fr, en → en_us). */
+ const MAIN_REGION: Record<string, string> = { en: 'us', ja: 'jp', ko: 'kr', zh: 'cn', pt: 'br', uk: 'ua', sv: 'se', cs: 'cz', da: 'dk', el: 'gr', he: 'il', hi: 'in', ar: 'sa', fa: 'ir', nb: 'no', nn: 'no', et: 'ee', vi: 'vn', ms: 'my', ga: 'ie', cy: 'gb', ca: 'es', gl: 'es', eu: 'es', sl: 'si' }
+@@ -56,7 +59,9 @@ const fetchTexts = async (locale: string) => {
+   if (locale === 'en_us') return null
+   let texts = tables.get(locale)
+   if (!texts) {
+-    texts = fetch(new URL(`lang/${locale}.json`, document.baseURI).href)
++    // (a request that stalls is given up after a minute — the next join asks again —; a join waits for it 5 s at most:
++    // loadGameLanguage)
++    texts = fetch(new URL(`lang/${locale}.json`, document.baseURI).href, { signal: AbortSignal.timeout(60_000) })
+       .then(async res => {
+         if (res.status === 404) return null
+         if (!res.ok) throw new Error(`HTTP ${res.status}`)
+@@ -81,10 +86,12 @@ export { gameLanguageState, gameText } from './gameLanguageState'
+ // ---------------------------------------------------------------- a version's data in that language
+ type DataParts = { language?: Texts, items?: any[], blocks?: any[], entities?: any[], effects?: any[], enchantments?: any[], biomes?: any[] }
+ 
+-/** What each object's English was before it was first changed, and the locale each is in now (an entry's own: versions'
+- * data may share entries). */
++/** What each object's English was before it was first changed, and the texts each is in now (an entry's own: versions'
++ * data may share entries) — their locale, with the resource packs' revision when packs have texts. */
+ const english = new WeakMap<object, any>()
+ const inLocale = new WeakMap<object, string>()
++/** the texts in use: their locale, and the packs' revision when packs gave some (localize's key) */
++let textsKey = 'en_us'
+ 
+ const snakeCase = (name: string) => name.replaceAll(/[A-Z]/g, letter => `_${letter.toLowerCase()}`).replace(/^_/, '')
+ /** The game's keys of an entry's name, the first found used (an item: its own key, else its block's — as a block item's). */
+@@ -99,7 +106,7 @@ const NAME_KEYS: Record<Exclude<keyof DataParts, 'language'>, (name: string) =>
+   biomes: name => [`biome.minecraft.${name}`],
+ }
+ 
+-/** A version's data (its parts: minecraft-data's or the restored source's) in `locale`, in place; English kept to go back. */
++/** A version's data (its parts: minecraft-data's or the restored source's) in `locale` (textsKey), in place; English kept to go back. */
+ const localize = (parts: DataParts, locale: string, texts: Texts | null) => {
+   const { language } = parts
+   if (language && (inLocale.get(language) ?? 'en_us') !== locale) {
+@@ -135,22 +142,34 @@ const localizeSafely = (parts: DataParts, locale: string, texts: Texts | null) =
+ /** minecraft-data's object of a version (window.loadedData, bot.registry: the same arrays and language) in the current language. */
+ export const localizeData = (data: any) => {
+   if (!data) return
+-  localizeSafely({ language: data.language, items: data.itemsArray, blocks: data.blocksArray, entities: data.entitiesArray, effects: data.effectsArray, enchantments: data.enchantmentsArray, biomes: data.biomesArray }, current.locale, current.texts)
++  localizeSafely({ language: data.language, items: data.itemsArray, blocks: data.blocksArray, entities: data.entitiesArray, effects: data.effectsArray, enchantments: data.enchantmentsArray, biomes: data.biomesArray }, textsKey, current.texts)
+ }
+ 
+ // (each version's data as the client restores it, before minecraft-data indexes it: in the language loaded then)
+-onDataRestored(data => localizeSafely(data, current.locale, current.texts))
++onDataRestored(data => localizeSafely(data, textsKey, current.texts))
+ 
+-/** The player's language loaded (its texts fetched once), then the data in use in it; the server told of a change. */
++/**
++ * The player's language loaded (its texts fetched once), with the resource packs' language files over the game's as the
++ * game's ClientLanguage lays them (the game's English, the packs' en_us, the game's language, the packs' — the lowest
++ * pack first: packLanguages.ts), then the data in use in it; the server told of a change.
++ */
++let appliedPacks = 0
++let releaseTexts: Texts | null = null
+ const applyGameLanguage = async () => {
+   const locale = gameLocale()
+-  if (locale === current.locale && (locale === 'en_us' || current.texts)) return
+-  const texts = await fetchTexts(locale)
++  const packs = packLanguagesRevision()
++  if (locale === current.locale && packs === appliedPacks && (locale === 'en_us' || releaseTexts)) return
++  const [texts, packTexts] = await Promise.all([fetchTexts(locale), readPackTexts(locale)])
+   // (asked again meanwhile: the latest wins)
+-  if (gameLocale() !== locale) return applyGameLanguage()
+-  const changed = current.locale !== (texts ? locale : 'en_us')
+-  current.locale = texts ? locale : 'en_us'
+-  current.texts = texts
++  if (gameLocale() !== locale || packLanguagesRevision() !== packs) return applyGameLanguage()
++  const inUse = texts ? locale : 'en_us'
++  const key = packTexts ? `${inUse}#${packs}` : inUse
++  const changed = key !== textsKey
++  appliedPacks = packs
++  releaseTexts = texts
++  current.locale = inUse
++  current.texts = packTexts ? { ...packTexts.en, ...texts, ...texts ? packTexts.local : {} } : texts
++  textsKey = key
+   if (!changed) return
+   const bot = (globalThis as any).bot
+   for (const data of new Set([(globalThis as any).loadedData, bot?.registry])) localizeData(data)
+@@ -160,15 +179,36 @@ const applyGameLanguage = async () => {
+     if (named?.displayName) item.displayName = named.displayName
+   }
+   gameLanguageState.locale = current.locale
++  gameLanguageState.revision++
+   if (bot?.settings && typeof bot.setSettings === 'function' && bot.settings.locale !== gameLocale()) bot.setSettings({ locale: gameLocale() })
+ }
+ 
+-/** `applyGameLanguage`, which never rejects: a language that cannot be had leaves the game in English, never stops it. */
+-export const loadGameLanguage = () => applyGameLanguage().catch(err => {
+-  console.warn('Game language not applied, English kept:', err)
+-}).finally(() => {
+-  if (miscUiState.appConfig) gameLanguageState.settled = true
+-})
++/** How long a join (loadMinecraftData) waits for the language: a stalled request never holds it up (Orthros). */
++const LANGUAGE_WAIT_MS = 5000
++
++/**
++ * `applyGameLanguage`, which never rejects: a language that cannot be had leaves the game in English, never stops it.
++ * Settles at the latest LANGUAGE_WAIT_MS after: the game goes on in English meanwhile, and the language is applied to
++ * the data in use when its texts come.
++ */
++export const loadGameLanguage = async () => {
++  const applied = applyGameLanguage().catch(err => {
++    console.warn('Game language not applied, English kept:', err)
++  }).finally(() => {
++    if (miscUiState.appConfig) gameLanguageState.settled = true
++  })
++  let timer: ReturnType<typeof setTimeout> | undefined
++  const waited = new Promise<void>(resolve => { timer = setTimeout(resolve, LANGUAGE_WAIT_MS) })
++  await Promise.race([applied, waited])
++  clearTimeout(timer)
++}
+ 
+ subscribeKey(options, 'language', () => { void loadGameLanguage() })
+ subscribeKey(miscUiState, 'appConfig', () => { void loadGameLanguage() })
++// (the resource packs in use changed: their language files read again — resourcePack.ts, imported late, not in a cycle)
++void import('./resourcePack').then(({ resourcePackState }) => {
++  subscribeKey(resourcePackState, 'revision', () => {
++    packLanguagesChanged()
++    void loadGameLanguage()
++  })
++})
+diff --git a/src/gameLanguageChoice.ts b/src/gameLanguageChoice.ts
+index 5d32cd5..0fcfeff 100644
+--- a/src/gameLanguageChoice.ts
++++ b/src/gameLanguageChoice.ts
+@@ -1,17 +1,11 @@
+-// Orthros: the game's Language screen — from the title screen's globe button and the settings' Language row —: the
+-// languages the release has (config supportedLanguages), each by its own name as the game lists it ("Français (France)"),
+-// the one in use marked; the choice applies at once, the interface and the game's texts with it (gameLanguage.ts).
+-import { gameLocale, shippedLanguages } from './gameLanguage'
+-import { options } from './optionsStorage'
+-import { showOptionsModal } from './react/SelectOption'
+-import { uiText } from './uiLanguage'
++// Orthros: the game's Language screen — from the title screen's globe button, the Options' Language... and the settings'
++// Language row —: react/LanguageScreen.tsx, the languages the release has (config supportedLanguages), each by its own
++// name as the game lists it ("Français (France)"), the one in use chosen; Done applies the choice at once, the interface
++// and the game's texts with it (gameLanguage.ts). Its Font Settings... are the game's (OptionsScreens.tsx, gameFont.ts).
++import { showModal } from './globalState'
++import { shippedLanguages } from './gameLanguage'
+ 
+ export const chooseGameLanguage = async () => {
+-  const languages = shippedLanguages()
+-  if (languages.length === 0) return
+-  const names = languages.map(([, name]) => name)
+-  const inUse = languages.findIndex(([code]) => code === gameLocale())
+-  const picked = await showOptionsModal(uiText('options.language.title', 'Language'), names, { hoveredOptionIndex: inUse })
+-  const choice = languages.find(([, name]) => name === picked)
+-  if (choice) options.language = choice[0]
++  if (shippedLanguages().length === 0) return
++  showModal({ reactType: 'options-language' })
+ }
+diff --git a/src/gameLanguageState.ts b/src/gameLanguageState.ts
+index 3f8652d..693da6b 100644
+--- a/src/gameLanguageState.ts
++++ b/src/gameLanguageState.ts
+@@ -10,9 +10,10 @@ export const current = { locale: 'en_us', texts: null as Texts | null }
+ 
+ /**
+  * The language in use for what follows it as it changes — the client's interface (uiLanguage.ts) —: its locale, and
+- * whether the first choice of it is made (`settled`: the page's configuration read and its texts loaded, or not had).
++ * whether the first choice of it is made (`settled`: the page's configuration read and its texts loaded, or not had);
++ * `revision` changes with its texts (a resource pack's language files: gameLanguage.ts, packLanguages.ts).
+  */
+-export const gameLanguageState = proxy({ locale: 'en_us', settled: false })
++export const gameLanguageState = proxy({ locale: 'en_us', settled: false, revision: 0 })
+ 
+ /** A text of the game in the player's language (the built-in English, else `fallback`). */
+ export const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? current.texts?.[key] ?? fallback
+diff --git a/src/packLanguages.ts b/src/packLanguages.ts
+new file mode 100644
+index 0000000..238ec16
+--- /dev/null
++++ b/src/packLanguages.ts
+@@ -0,0 +1,57 @@
++// Orthros: the resource packs' language files, as the game's ClientLanguage reads them: in each pack in use (the
++// lowest first — resourcePackStack.ts —) every namespace's lang/en_us.json, then the same for the player's language, each
++// file's texts over the ones before (a pack renames an item, a block, a subtitle…). gameLanguage.ts lays them over the
++// game's own: the game's English, the packs' English, the game's language, the packs'. A file that does not parse, or
++// a text that is not a string, is left out (the game logs it and goes on). The old .lang files (packs before 1.13) are
++// not read, as the game no longer reads them.
++import { join } from 'path'
++import fs from 'fs'
++import { stackLayers } from './resourcePackStack'
++
++type Texts = Record<string, string>
++
++let revision = 0
++/** a number that changes with the packs in use (gameLanguage.ts reads their texts again) */
++export const packLanguagesRevision = () => revision
++export const packLanguagesChanged = () => {
++  revision++
++}
++
++/** a language's texts in the packs in use (`code`: en_us, fr_fr…), the lowest pack first, each namespace in turn */
++const readLanguage = async (code: string) => {
++  const texts: Texts = {}
++  for (const layer of [...stackLayers()].reverse()) {
++    let namespaces: string[]
++    try {
++      // eslint-disable-next-line no-await-in-loop
++      namespaces = await fs.promises.readdir(join(layer.base, 'assets'))
++    } catch {
++      continue
++    }
++    for (const namespace of [...namespaces].sort()) {
++      const file = join(layer.base, 'assets', namespace, 'lang', `${code}.json`)
++      try {
++        // eslint-disable-next-line no-await-in-loop
++        const table = JSON.parse(await fs.promises.readFile(file, 'utf8'))
++        if (!table || typeof table !== 'object' || Array.isArray(table)) throw new Error('not a table of texts')
++        for (const [key, text] of Object.entries(table)) if (typeof text === 'string') texts[key] = text
++      } catch (err: any) {
++        if (err?.code !== 'ENOENT') console.warn(`resource pack ${layer.id}: ${namespace}/lang/${code}.json not read`, err)
++      }
++    }
++  }
++  return texts
++}
++
++/** the packs' texts of English and of `locale`, null when the packs in use have none (or there are none) */
++export const readPackTexts = async (locale: string): Promise<{ en: Texts, local: Texts } | null> => {
++  if (stackLayers().length === 0) return null
++  try {
++    const en = await readLanguage('en_us')
++    const local = locale === 'en_us' ? {} : await readLanguage(locale)
++    return Object.keys(en).length > 0 || Object.keys(local).length > 0 ? { en, local } : null
++  } catch (err) {
++    console.warn('The resource packs\' texts not read:', err)
++    return null
++  }
++}
+diff --git a/src/react/LanguageScreen.tsx b/src/react/LanguageScreen.tsx
+new file mode 100644
+index 0000000..db9a66a
+--- /dev/null
++++ b/src/react/LanguageScreen.tsx
+@@ -0,0 +1,136 @@
++// (Orthros) The game's Language screen as the 26.3 client draws it (LanguageSelectScreen, read in the game's classes): its
++// title and search box in a 36-pixel header, the list of the languages the release has (config supportedLanguages:
++// gameLanguage.ts) each by its own name centred on an 18-pixel row, the one chosen framed; in the 53-pixel footer the
++// warning that translations may not be accurate, Font Settings... (the game's FontOptionsScreen: Force Unicode Font and
++// Japanese Glyph Variants, OptionsScreens.tsx's font page; shown when the release has the game's font, gameFont.ts) and
++// Done. A click chooses a language, a double click or Enter chooses it and closes the screen; Done applies the choice
++// (options.language: the game's texts and the interface follow at once), Escape leaves it as it was.
++import { useEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import listBackground from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
++import inworldListBackground from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import headerSeparator from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparator from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import inworldHeaderSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
++import inworldFooterSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
++import textFieldPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field.png'
++import textFieldHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png'
++import { hideCurrentModal, miscUiState, showModal } from '../globalState'
++import { options } from '../optionsStorage'
++import { gameLocale, shippedLanguages } from '../gameLanguage'
++import { gameFontState } from '../gameFont'
++import { uiText, useUiLanguage } from '../uiLanguage'
++import { useAppScale } from '../scaleInterface'
++import Button from './Button'
++import { GuiLine, fill, tiled, useScreenSize } from './guiDraw'
++import { textWidth } from './guiText'
++import './optionsScreens.css'
++
++const HEADER = 12 + 9 + 15
++const FOOTER = 53
++const ITEM_HEIGHT = 18
++const ROW_WIDTH = 220 + 50
++
++const Centred = ({ value, width, y, color }: { value: string, width: number, y: number, color?: string }) => {
++  const parts = [{ text: value }]
++  return <GuiLine parts={parts} x={Math.trunc((width - textWidth(parts)) / 2)} y={y} color={color} />
++}
++
++export default () => {
++  useUiLanguage()
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const { available: fontSettings } = useSnapshot(gameFontState)
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  const languages = shippedLanguages().sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
++  const [selected, setSelected] = useState(gameLocale)
++  const [query, setQuery] = useState('')
++  const [searchFocused, setSearchFocused] = useState(true)
++  const [listFocused, setListFocused] = useState(false)
++  const lastClick = useRef({ code: '', time: 0 })
++  const search = useRef<HTMLInputElement>(null)
++  const shown = languages.filter(([, name]) => !query || name.toLowerCase().includes(query.toLowerCase()))
++
++  /** LanguageSelectScreen#onDone: the language chosen in use (when it is another), back to the screen before */
++  const done = () => {
++    if (selected && selected !== gameLocale() && languages.some(([code]) => code === selected)) options.language = selected
++    hideCurrentModal()
++  }
++
++  useEffect(() => {
++    search.current?.focus()
++  }, [])
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return
++      e.preventDefault()
++      done()
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  })
++
++  const listHeight = Math.max(0, height - HEADER - FOOTER)
++  const rowLeft = Math.trunc(width / 2) - ROW_WIDTH / 2
++  const footerTop = height - FOOTER + Math.trunc((FOOTER - (9 + 8 + 20)) / 2)
++  const buttonsLeft = Math.trunc(width / 2) - (fontSettings ? 154 : 75)
++
++  return <>
++    <div className='backdrop' />
++    <div className='mc-options-screen' data-options-page='language'>
++      <Centred value={uiText('options.language.title', 'Language')} width={width} y={4} />
++      <input
++        ref={search}
++        style={{ position: 'absolute', left: Math.trunc(width / 2) - 100, top: 4 + 9 + 4, width: 200, height: 15, boxSizing: 'border-box', padding: '0 0 0 3px', borderStyle: 'solid', borderWidth: 1, borderImageSlice: '1 fill', borderImageSource: `url(${searchFocused ? textFieldHighlightedPng : textFieldPng})`, background: 'none', outline: 'none', font: 'inherit', fontFamily: 'mojangles, minecraft, monospace', fontSize: 10, color: '#E0E0E0', caretColor: 'white', textShadow: '1px 1px 0 #383838' }}
++        value={query}
++        spellCheck={false}
++        autoComplete='off'
++        aria-label={uiText('gui.language.search', 'Search...')}
++        onChange={(e) => setQuery(e.target.value)}
++        onFocus={() => setSearchFocused(true)}
++        onBlur={() => setSearchFocused(false)}
++      />
++      {!query && !searchFocused && <GuiLine parts={[{ text: uiText('gui.language.search', 'Search...') }]} x={Math.trunc(width / 2) - 100 + 4} y={4 + 9 + 4 + 4} color='#555555' />}
++      {tiled(gameLoaded ? inworldListBackground : listBackground, 0, HEADER, width, listHeight, 32, 32)}
++      <div className='mc-options-list' style={{ top: HEADER, height: listHeight }} role='listbox' aria-label={uiText('options.language.title', 'Language')}>
++        <div style={{ position: 'relative', height: 4 + shown.length * ITEM_HEIGHT + 4 }}>
++          {shown.map(([code, name], i) => {
++            const top = 4 + i * ITEM_HEIGHT
++            const isSelected = code === selected
++            return <div
++              key={code}
++              role='option'
++              aria-selected={isSelected}
++              style={{ position: 'absolute', left: rowLeft, top: top - 2, width: ROW_WIDTH, height: ITEM_HEIGHT }}
++              onMouseDown={(e) => {
++                e.preventDefault()
++                search.current?.blur()
++                setListFocused(true)
++                setSelected(code)
++                // (a second click on it soon after: AbstractSelectionList's double click, the screen's onDone)
++                const now = Date.now()
++                if (lastClick.current.code === code && now - lastClick.current.time < 250) done()
++                lastClick.current = { code, time: now }
++              }}
++            >
++              {isSelected && <>
++                {fill(0, 0, ROW_WIDTH, ITEM_HEIGHT, listFocused ? '#FFFFFF' : '#808080')}
++                {fill(1, 1, ROW_WIDTH - 1, ITEM_HEIGHT - 1, '#000000')}
++              </>}
++              <Centred value={name} width={ROW_WIDTH} y={2 + 3} />
++            </div>
++          })}
++        </div>
++      </div>
++      {tiled(gameLoaded ? inworldHeaderSeparator : headerSeparator, 0, HEADER - 2, width, 2, 32, 2)}
++      {tiled(gameLoaded ? inworldFooterSeparator : footerSeparator, 0, height - FOOTER, width, 2, 32, 2)}
++      <Centred value={uiText('options.languageAccuracyWarning', '(Language translations may not be 100%% accurate)')} width={width} y={footerTop} color='#BABABA' />
++      {fontSettings && <div className='mc-options-widget' style={{ left: buttonsLeft, top: footerTop + 9 + 8, width: 150 }}>
++        <Button noTranslate data-setting='font' style={{ width: 150 }} onClick={() => showModal({ reactType: 'options-font' })}>{uiText('options.font', 'Font Settings...')}</Button>
++      </div>}
++      <div className='mc-options-widget' style={{ left: buttonsLeft + (fontSettings ? 158 : 0), top: footerTop + 9 + 8, width: 150 }}>
++        <Button noTranslate data-setting='done' style={{ width: 150 }} onClick={done}>{uiText('gui.done', 'Done')}</Button>
++      </div>
++    </div>
++  </>
++}
+diff --git a/src/react/OptionsRenderApp.tsx b/src/react/OptionsRenderApp.tsx
+index 54379d6..92be96d 100644
+--- a/src/react/OptionsRenderApp.tsx
++++ b/src/react/OptionsRenderApp.tsx
+@@ -3,6 +3,7 @@ import { activeModalStack, hideCurrentModal } from '../globalState'
+ import { OptionsGroupType } from '../optionsGuiScheme'
+ import SettingsScreen from './settings/SettingsScreen'
+ import OptionsScreens, { CLIENT_SETTINGS_PAGE, optionsPageOf } from './OptionsScreens'
++import LanguageScreen from './LanguageScreen'
+ import { useIsModalActive } from './utilsApp'
+ 
+ export default () => {
+@@ -15,6 +16,8 @@ export default () => {
+   const group = stack[index].reactType.slice('options-'.length)
+   const active = index === stack.length - 1
+ 
++  // (Orthros) the game's Language screen (LanguageScreen.tsx: gameLanguageChoice.ts opens it), shown while on top
++  if (group === 'language') return active ? <LanguageScreen /> : null
+   // (Orthros) the game's Options screen and its pages (OptionsScreens.tsx), shown while on top, as the game's screens
+   const page = optionsPageOf(group)
+   if (page) return active ? <OptionsScreens key={page} page={page} /> : null
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 683fe66..4f82bc9 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -20,6 +20,7 @@ import accessibilityIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/
+ import { hideCurrentModal, miscUiState, showModal } from '../globalState'
+ import { disabledSettings, options } from '../optionsStorage'
+ import { chooseGameLanguage } from '../gameLanguageChoice'
++import { gameFontState } from '../gameFont'
+ import { translateUi, uiText, useUiLanguage } from '../uiLanguage'
+ import { maxGuiScale, useAppScale } from '../scaleInterface'
+ import { goFullscreen } from '../utils'
+@@ -38,7 +39,7 @@ import { openResourcePacksScreen } from './ResourcePacksScreen'
+ import './optionsScreens.css'
+ 
+ // ---------------------------------------------------------------- the pages
+-export const OPTIONS_PAGES = ['main', 'online', 'skin', 'sounds', 'video', 'controls', 'mouse', 'chat', 'accessibility'] as const
++export const OPTIONS_PAGES = ['main', 'online', 'skin', 'sounds', 'video', 'controls', 'mouse', 'chat', 'accessibility', 'font'] as const
+ export type OptionsPage = typeof OPTIONS_PAGES[number]
+ /** the client's settings screen (its tabs), a page of the game's Options here (OptionsRenderApp.tsx) */
+ export const CLIENT_SETTINGS_PAGE = 'client'
+@@ -461,6 +462,16 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       ),
+     ],
+   },
++  // FontOptionsScreen (the Language screen's Font Settings...: react/LanguageScreen.tsx): the game's font in use, gameFont.ts
++  font: {
++    title: ['options.font.title', 'Font Settings'],
++    rows: () => [small(
++      bool('forceUnicodeFont', ['options.forceUnicodeFont', 'Force Unicode Font']),
++      bool('japaneseGlyphVariants', ['options.japaneseGlyphVariants', 'Japanese Glyph Variants'], {
++        tooltip: optionTooltip(['options.japaneseGlyphVariants.tooltip', 'Uses Japanese variants of CJK characters in the default font.']),
++      }),
++    )],
++  },
+ }
+ 
+ /** GUI Scale as its button shows it: the chosen one, at most the largest that fits */
+@@ -770,6 +781,8 @@ export default ({ page }: { page: OptionsPage }) => {
+   useSnapshot(miscUiState)
+   useSnapshot(disabledSettings)
+   useUiLanguage()
++  // (and when the game's font in use changes: the texts' widths are its)
++  useSnapshot(gameFontState)
+   const scale = useAppScale()
+   const [width, height] = useScreenSize(scale)
+   const [, redraw] = useState(0)
+diff --git a/src/react/guiText.ts b/src/react/guiText.ts
+index 6328f8d..9b48cf3 100644
+--- a/src/react/guiText.ts
++++ b/src/react/guiText.ts
+@@ -3,20 +3,27 @@
+ // limit, else before the character that passes it; a line break always). The font is the interface's (Mojangles, the
+ // game's default font, inlined in the client's styles): one of its pixels is 0.1em.
+ import type { MessageFormatPart } from '../chatUtils'
++import { gameFontState } from '../gameFont'
+ 
+ const advances = new Map<string, number>()
+ let context: CanvasRenderingContext2D | null | undefined
++let measuredIn = -1
+ 
+ /** a character's advance in the game's font, in the interface's pixels */
+ export const charAdvance = (char: string, bold = false) => {
++  // (measured again in the faces in use: the game's font once it came — gameFont.ts —, Force Unicode Font)
++  if (measuredIn !== gameFontState.generation) {
++    advances.clear()
++    measuredIn = gameFontState.generation
++  }
+   let advance = advances.get(char)
+   if (advance === undefined) {
+     context ??= typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+     if (!context) return 6 + (bold ? 1 : 0)
+     context.font = '100px mojangles'
+     advance = Math.round(context.measureText(char).width / 10)
+-    // (kept once the font is there: measured before, it is another font's)
+-    if (document.fonts?.check('10px mojangles')) advances.set(char, advance)
++    // (kept once the font of this character is there: measured before, it is another font's)
++    if (document.fonts?.check('10px mojangles', char)) advances.set(char, advance)
+   }
+   return advance + (bold ? 1 : 0)
+ }
+diff --git a/src/react/inventory/containerScreens.tsx b/src/react/inventory/containerScreens.tsx
+index c1b4b73..efc6d4f 100644
+--- a/src/react/inventory/containerScreens.tsx
++++ b/src/react/inventory/containerScreens.tsx
+@@ -4,7 +4,9 @@
+ // language: uiLanguage.ts uiKeyText; the windows' data the server sent before a screen's connector was made, which the
+ // library's connector starts from: windowTypes.ts windowData, win.containerData.)
+ import type { EnchantmentNameResolver, FontTextRenderer } from 'minecraft-inventory/src'
++import { setTextPartRenderer } from 'minecraft-inventory/src'
+ import { BitmapText, bitmapFontFailed, headByWidth, useBitmapFont } from '../textGlyphs'
++import { MessagePart } from '../MessageFormatted'
+ import { enchantmentLine } from './itemComponents'
+ 
+ const FontText = ({ text, font: id, color, maxWidth }: { text: string, font: string, color: string, maxWidth?: number }) => {
+@@ -29,3 +31,8 @@ export const enchantmentClueName: EnchantmentNameResolver = (id, level = 1) => {
+   const { text, curse } = enchantmentLine(registry, (globalThis as any).loadedData?.language, id, level)
+   return curse ? `§c${text}` : text
+ }
++
++// (the library's runs of text — item names, lore, titles — drawn as the client draws the game's text: bold a second copy
++// a pixel to the right, obfuscated characters changing every tick, the game's fonts — MessageFormatted.tsx)
++// (read when drawn, not when this module is: no import order to depend on)
++setTextPartRenderer((props: any) => <MessagePart {...props} />)
+diff --git a/src/react/textGlyphs.tsx b/src/react/textGlyphs.tsx
+index 494186c..511189b 100644
+--- a/src/react/textGlyphs.tsx
++++ b/src/react/textGlyphs.tsx
+@@ -7,6 +7,7 @@
+ // pixel to the right (advance + 1), the shadow a copy one pixel down and right, underline and strikethrough one-pixel
+ // lines. One pixel of the font is 0.1em (the default font's: 'A' is 6 pixels wide, 0.6em).
+ import { useEffect, useReducer, useState } from 'react'
++import { gameFontState } from '../gameFont'
+ 
+ // ---- one ticker for every obfuscated run on screen (stopped while there is none)
+ 
+@@ -34,9 +35,10 @@ const pick = <T,>(list: readonly T[]) => list[Math.floor(Math.random() * list.le
+ // ---- obfuscated text in the default font: the characters grouped by advance, measured once in that font
+ 
+ const CANDIDATES = [...Array.from({ length: 94 }, (_, i) => String.fromCodePoint(33 + i)), ...Array.from({ length: 64 }, (_, i) => String.fromCodePoint(0xC0 + i)).filter(c => c !== '×' && c !== '÷')]
+-let defaultWidths: { widthOf: Map<string, number>, byWidth: Map<number, string[]> } | undefined
++let defaultWidths: { widthOf: Map<string, number>, byWidth: Map<number, string[]>, generation: number } | undefined
+ const measureDefaultFont = () => {
+-  if (defaultWidths) return defaultWidths
++  // (measured again when the faces in use change: the game's font once it came, Force Unicode Font — gameFont.ts)
++  if (defaultWidths?.generation === gameFontState.generation) return defaultWidths
+   if (typeof document === 'undefined') return undefined
+   if (!document.fonts?.check('10px mojangles')) {
+     void document.fonts?.load('10px mojangles')
+@@ -52,7 +54,7 @@ const measureDefaultFont = () => {
+     widthOf.set(char, width)
+     byWidth.set(width, [...byWidth.get(width) ?? [], char])
+   }
+-  defaultWidths = { widthOf, byWidth }
++  defaultWidths = { widthOf, byWidth, generation: gameFontState.generation }
+   return defaultWidths
+ }
+ 
+diff --git a/src/scaleInterface.ts b/src/scaleInterface.ts
+index 319ae20..ffa2fb0 100644
+--- a/src/scaleInterface.ts
++++ b/src/scaleInterface.ts
+@@ -20,12 +20,15 @@ export const maxGuiScale = () => Math.max(1, Math.min(Math.floor(window.innerWid
+ // overrode the player's choice, and gave scales the interface did not fit in
+ const setScale = () => {
+   const max = maxGuiScale()
+-  currentScaling.scale = options.guiScale > 0 ? Math.min(Math.round(options.guiScale), max) : max
++  const scale = options.guiScale > 0 ? Math.min(Math.round(options.guiScale), max) : max
++  // (the game's Force Unicode Font makes it even: Unifont's half pixels whole ones — Window.calculateScale)
++  currentScaling.scale = options.forceUnicodeFont && scale % 2 === 1 ? scale + 1 : scale
+ }
+ 
+ 
+ setScale()
+ subscribeKey(options, 'guiScale', setScale)
++subscribeKey(options, 'forceUnicodeFont', setScale)
+ watchValue(currentScaling, (c) => {
+   document.documentElement.style.setProperty('--guiScale', String(c.scale))
+   document.documentElement.style.setProperty('--scale', String(c.scale))
+diff --git a/src/uiLanguage.ts b/src/uiLanguage.ts
+index 8a4fa86..f3b6463 100644
+--- a/src/uiLanguage.ts
++++ b/src/uiLanguage.ts
+@@ -73,8 +73,12 @@ export const translateUi = <T>(text: T): T => {
+ }
+ Object.assign(globalThis, { translateText: translateUi })
+ 
+-/** The interface's language (a locale): a component calling it is drawn again when it changes. */
+-export const useUiLanguage = () => useSnapshot(gameLanguageState).locale
++/** The interface's language (a locale): a component calling it is drawn again when it changes, or its texts do (a resource pack's). */
++export const useUiLanguage = () => {
++  const state = useSnapshot(gameLanguageState)
++  void state.revision
++  return state.locale
++}
+ 
+ const shownTexts = new WeakMap<Text, { source: string, shown: string }>()
+ /**

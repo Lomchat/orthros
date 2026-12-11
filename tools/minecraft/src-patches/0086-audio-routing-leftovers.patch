@@ -1,0 +1,1355 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 3a46f4b..647a02f 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -4482,6 +4482,49 @@ index e397c5e9b7d9fbc55193560177b6eb61e750ef76..fbc9933c231f92b2c82702f75630b066
+          const speedMultiplier = 1 + (amplifier + 1) * 0.2;
+          speedLimit *= speedMultiplier * speedMultiplier; // Square it since we're comparing squared distances
+          mode = `speed ${amplifier}`;
++diff --git a/dist/lib/modules/sound.js b/dist/lib/modules/sound.js
++index d2aeca9be37ed63846694298c1570d22d19cb66c..cd11bcac639091d2397b4f4f8be4dcb51ecc7e6b 100644
++--- a/dist/lib/modules/sound.js
+++++ b/dist/lib/modules/sound.js
++@@ -28,6 +28,12 @@ function resourceSoundName(name, flattening) {
++         return `block.${flattening ? 'note_block' : 'note'}.${NOTE_INSTRUMENT[note[1]] ?? note[1]}`;
++     return name;
++ }
+++/**
+++ * A sound's seed, the protocol's i64 as [high, low]: random, one per sound and the same for every player who hears it
+++ * (the game's Level.playSound: threadSafeRandom.nextLong()). The clients draw the sound's variant with it (a fixed seed
+++ * would give every play of an event the same file).
+++ */
+++const soundSeed = () => [(Math.random() * 0x100000000) | 0, (Math.random() * 0x100000000) | 0];
++ const server = function (serv) {
++     // what the sound packets of this version look like (protocol schema of minecraft-data)
++     const toClient = serv.mcData?.protocol?.play?.toClient?.types ?? {};
++@@ -62,6 +68,7 @@ const server = function (serv) {
++                 };
++             });
++         }
+++        const seed = soundSeed();
++         players.filter(player => blacklist.indexOf(player) === -1)
++             .forEach(player => {
++             // fixed point, 1/8 block (positions are in blocks; the old 1/32 scaling put every sound near 0 0 0)
++@@ -79,7 +86,7 @@ const server = function (serv) {
++                     z,
++                     volume,
++                     pitch: packetPitch,
++-                    seed: 0
+++                    seed
++                 });
++             }
++             else {
++@@ -92,7 +99,7 @@ const server = function (serv) {
++                     z,
++                     volume,
++                     pitch: packetPitch,
++-                    seed: 0
+++                    seed
++                 });
++             }
++         });
+ diff --git a/dist/lib/modules/spawn.js b/dist/lib/modules/spawn.js
+ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..80cc28290f974cfb499327b526b5bd75991b0351 100644
+ --- a/dist/lib/modules/spawn.js
+diff --git a/src/mineflayer/weather.ts b/src/mineflayer/weather.ts
+index 7a3ad08..85fdd2d 100644
+--- a/src/mineflayer/weather.ts
++++ b/src/mineflayer/weather.ts
+@@ -12,6 +12,7 @@ import { biomePrecipitationAt, type ClimateBiome } from 'minecraft-renderer/src/
+ import { Vec3 } from 'vec3'
+ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
++import { listenerPosition } from '../sounds/soundListener'
+ 
+ /**
+  * The client side of the weather (the renderer draws it: minecraft-renderer modules/rain.ts, skyboxRenderer.ts):
+@@ -375,10 +376,12 @@ customEvents.on('mineflayerBotCreated', () => {
+   const tickRainParticles = (rainLevel: number) => {
+     const seed = tickSeed(ticks)
+     random.setSeedLong(Number(BigInt.asIntN(32, seed >> 32n)), Number(BigInt.asIntN(32, seed)))
++    // (around the camera — in third person behind the player —, as the game's: its sounds heard from there)
+     const eye = bot.entity.position
+-    const camX = Math.floor(eye.x)
+-    const camY = Math.floor(eye.y + ((bot.entity as any).eyeHeight ?? 1.62))
+-    const camZ = Math.floor(eye.z)
++    const camera = listenerPosition() ?? { x: eye.x, y: eye.y + ((bot.entity as any).eyeHeight ?? 1.62), z: eye.z }
++    const camX = Math.floor(camera.x)
++    const camY = Math.floor(camera.y)
++    const camZ = Math.floor(camera.z)
+     const radius = Math.min(10, Math.max(3, Math.round(options.weatherRadius ?? DEFAULT_WEATHER_RADIUS)))
+     const diameter = 2 * radius + 1
+     const attempts = rainParticleAttempts(radius, rainLevel, false)
+diff --git a/src/react/SubtitlesOverlay.tsx b/src/react/SubtitlesOverlay.tsx
+index d4aff67..bd2b682 100644
+--- a/src/react/SubtitlesOverlay.tsx
++++ b/src/react/SubtitlesOverlay.tsx
+@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import { options } from '../optionsStorage'
+ import { gameText } from '../gameLanguage'
+-import { clearSubtitles, onSubtitle, SUBTITLE_MS, subtitleLines, type SubtitleLine } from '../sounds/subtitles'
++import { clearSubtitles, LOOPING_FULL_BRIGHTNESS_MS, onSubtitle, SUBTITLE_MS, subtitleLines, type SubtitleLine } from '../sounds/subtitles'
+ import './SubtitlesOverlay.css'
+ 
+ // Orthros: the game's closed captions (sounds/subtitles.ts), drawn as its SubtitleOverlay: at the bottom right, one line
+@@ -59,7 +59,12 @@ export default () => {
+   return <div className='subtitles-overlay'>
+     {lines.map(line => {
+       const id = `${line.key} ${line.time}`
+-      return <div key={id} className='subtitles-line' style={{ animationDelay: `-${ages.current.get(id) ?? 0}ms` }}>
++      const age = ages.current.get(id) ?? 0
++      // (a lasting sound's line: white for its first 0.5 s, then the fade over the rest of the 3 s)
++      const fade = line.looping
++        ? { animationDuration: `${SUBTITLE_MS - LOOPING_FULL_BRIGHTNESS_MS}ms`, animationDelay: `${LOOPING_FULL_BRIGHTNESS_MS - age}ms`, animationFillMode: 'both' as const }
++        : { animationDelay: `-${age}ms` }
++      return <div key={id} className='subtitles-line' style={fade}>
+         {line.arrow === '<' && <span className='subtitles-arrow subtitles-arrow-left'>{'<'}</span>}
+         {gameText(line.key, line.key)}
+         {line.arrow === '>' && <span className='subtitles-arrow subtitles-arrow-right'>{'>'}</span>}
+diff --git a/src/react/inventory/itemTooltipLines.ts b/src/react/inventory/itemTooltipLines.ts
+index 019bd4b..223f7e7 100644
+--- a/src/react/inventory/itemTooltipLines.ts
++++ b/src/react/inventory/itemTooltipLines.ts
+@@ -69,7 +69,7 @@ export const registryEntries = (registry: any, name: string): RegistryEntries =>
+ }
+ 
+ /** A registry entry a component names: { <id>: index } (registryEntryHolder), its data inline ({ data }), or its key */
+-const holderEntry = (registry: any, name: string, holder: any, idField: string): { key?: string, value?: any } | undefined => {
++export const holderEntry = (registry: any, name: string, holder: any, idField: string): { key?: string, value?: any } | undefined => {
+   if (holder === undefined || holder === null) return undefined
+   if (typeof holder === 'string') {
+     const key = holder.includes(':') ? holder : `minecraft:${holder}`
+@@ -84,7 +84,7 @@ const holderEntry = (registry: any, name: string, holder: any, idField: string):
+  * (Orthros, creative inventory) The holder of a component that is either an EitherHolder ({ hasHolder, <field> }: 1.21.5
+  * to 1.21.11, and the defaults above) or the holder itself (before 1.21.5 and from 26.1: scripts/holderComponents.mjs)
+  */
+-const eitherHolder = (component: any, field: string) => (component && typeof component === 'object' && 'hasHolder' in component ? component[field] : component)
++export const eitherHolder = (component: any, field: string) => (component && typeof component === 'object' && 'hasHolder' in component ? component[field] : component)
+ 
+ // ---------------------------------------------------------------- language
+ // (the game's renamed keys are applied to it as it loads: gameLanguageRenames.ts)
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 60a37e5..fb069d9 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -18,6 +18,9 @@ import { startSoundscape } from './soundscape'
+ import { categoryVolume, entitySoundCategory, type SoundCategory, soundCategoryOf } from './soundMixer'
+ import { registerWeatherSounds } from './weatherSounds'
+ import { soundSubtitle } from './subtitles'
++import { seededSoundRandom } from './soundRandom'
++import { type EntityBoundSounds, entityIsSilent } from './entityBoundSounds'
++import { registerEntityEventSounds } from './entityEventSounds'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -68,8 +71,14 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   void updateResourcePack()
+ 
+   const ownHeard = new Map<string, number>()
+-  /** `category`: the sound's source (the server's, else the game's for that sound): its volume slider, stop_sound's */
+-  const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'master') => {
++  /** (the soundscape's sounds that follow their entity, once it runs) */
++  const soundscape: { bound?: EntityBoundSounds } = {}
++  /**
++   * `category`: the sound's source (the server's, else the game's for that sound): its volume slider, stop_sound's.
++   * `extra.seed`: a server's sound's seed — its variant drawn as every player's (soundRandom.ts) —; `extra.entity`: the
++   * entity it follows (EntityBoundSoundInstance: entityBoundSounds.ts), `position` its place at the start
++   */
++  const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'master', extra: { seed?: unknown, entity?: any } = {}) => {
+     const soundKey = soundKeyOf(soundName)
+     // (its closed caption, before any volume is looked at: the game captions a muted sound too)
+     if (soundMap) soundSubtitle(soundMap, soundKey, position, volume)
+@@ -78,7 +87,18 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+       if (Date.now() - (ownHeard.get(soundKey) ?? 0) < 1000) return
+       ownHeard.set(soundKey, Date.now())
+     }
+-    const soundData = await soundMap.getSoundUrl(soundKey, volume)
++    const random = extra.seed === undefined ? undefined : seededSoundRandom(extra.seed)
++    if (extra.entity && soundscape.bound && position) {
++      // (mixed, muted and stopped as the soundscape's lasting sounds)
++      soundscape.bound.play(soundKey, extra.entity, volume, pitch ?? 1, category, random)
++      if (getDistance(bot.entity.position, position) < 4 * 16) {
++        lastPlayedSounds.lastServerPlayed[soundKey] ??= { count: 0, last: 0 }
++        lastPlayedSounds.lastServerPlayed[soundKey].count++
++        lastPlayedSounds.lastServerPlayed[soundKey].last = Date.now()
++      }
++      return
++    }
++    const soundData = await soundMap.getSoundUrl(soundKey, volume, 0, random)
+     // (Orthros: the world left meanwhile — the menus now come back without a reload —: nothing more of it)
+     if (!soundData || !miscUiState.gameLoaded) return
+ 
+@@ -118,18 +138,21 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     }
+   }
+ 
+-  /** a sound the client plays itself: `category` the game's source of it (most are the player's own) */
+-  const playHardcodedSound = async (soundKey: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'player') => {
+-    await playGeneralSound(soundKey, position, volume, pitch, category)
++  /** a sound the client plays itself: `category` the game's source of it (most are the player's own); `extra` playGeneralSound's */
++  const playHardcodedSound = async (soundKey: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'player', extra?: { seed?: unknown, entity?: any }) => {
++    await playGeneralSound(soundKey, position, volume, pitch, category, extra)
+   }
+ 
+-  // (the source of the sound packet mineflayer reads now, for its soundEffectHeard, which does not give it)
++  // (the source and seed of the sound packet mineflayer reads now, for its soundEffectHeard, which does not give them)
+   let packetCategory: SoundCategory | undefined
++  let packetSeed: unknown
+   const packetHeard = (packet: any) => {
+     packetCategory = soundCategoryOf(packet.soundCategory)
++    packetSeed = packet.seed
+   }
+   const packetDone = () => {
+     packetCategory = undefined
++    packetSeed = undefined
+   }
+   for (const packetName of ['named_sound_effect', 'sound_effect'] as const) {
+     bot._client.prependListener(packetName, packetHeard)
+@@ -143,11 +166,14 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     // (a server's, its packet's source; else the client's own: the source its emitter gives — a book's page, a firework —,
+     // else the player's: eating, drinking)
+     const category = source ?? packetCategory ?? 'player'
++    // (a server's: its seed draws the variant; the client's own: none)
++    const seed = packetSeed
+     packetCategory = undefined
++    packetSeed = undefined
+     if (/^https?:/.test(soundKeyOf(soundId))) {
+       return
+     }
+-    await playHardcodedSound(soundId, position, volume, pitch, category)
++    await playHardcodedSound(soundId, position, volume, pitch, category, { seed })
+   })
+ 
+   /**
+@@ -171,17 +197,17 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     const sound = packetSound(packet)
+     // (one given inline: mineflayer's soundEffectHeard plays it)
+     if (!sound || sound.inline) return
+-    await playGeneralSound(sound.key, new Vec3(packet.x / 8, packet.y / 8, packet.z / 8), packet.volume, packet.pitch, soundCategoryOf(packet.soundCategory))
++    await playGeneralSound(sound.key, new Vec3(packet.x / 8, packet.y / 8, packet.z / 8), packet.volume, packet.pitch, soundCategoryOf(packet.soundCategory), { seed: (packet as { seed?: unknown }).seed })
+   })
+ 
+-  // (a sound an entity makes, where it is: a thrown trident, a goat's horn, a plugin's; an entity this client does not
+-  // know is not heard, as in the game)
++  // (a sound an entity makes, following it while it plays (EntityBoundSoundInstance): a Riptide launch, a goat's horn, a
++  // plugin's; an entity this client does not know is not heard, nor a silent one, as in the game)
+   const entitySoundRaw = versionToNumber(bot.version) >= versionToNumber('1.19.3') && versionToNumber(bot.version) < versionToNumber('1.20.5')
+   bot._client.on('entity_sound_effect', async (packet) => {
+     const sound = packetSound(packet, entitySoundRaw)
+-    const entity = bot.entities[packet.entityId]
+-    if (!sound || /^https?:/.test(soundKeyOf(sound.key)) || !entity?.position) return
+-    await playGeneralSound(sound.key, entity.position.clone(), packet.volume, packet.pitch, soundCategoryOf(packet.soundCategory))
++    const entity = packet.entityId === bot.entity?.id ? bot.entity : bot.entities[packet.entityId]
++    if (!sound || /^https?:/.test(soundKeyOf(sound.key)) || !entity?.position || entityIsSilent(entity)) return
++    await playGeneralSound(sound.key, entity.position.clone(), packet.volume, packet.pitch, soundCategoryOf(packet.soundCategory), { seed: (packet as { seed?: unknown }).seed, entity })
+   })
+ 
+   // (Orthros: a block's break sound as the game's level event 2001: its sound type's, (v + 1) / 2 and p × 0.8, at the
+@@ -229,6 +255,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     })
+     // (Orthros: the other level events' sounds, jukeboxes and explosions)
+     registerLevelEventSounds(playHardcodedSound, soundMap!, packetSound)
++    // (entity events' sounds — a zombie villager's cure, a spear's kinetic hit — and the player's goat horn)
++    registerEntityEventSounds(playHardcodedSound, soundMap!)
+ 
+     // the block that is dug comes with the event: the block under the cursor ray is not it for thin blocks like snow layers (they were silent)
+     let diggingBlock: Block | null = null
+@@ -257,8 +285,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   }
+ 
+   registerEvents()
+-  // (the client's own ambient, block and entity sounds)
+-  startSoundscape(soundMap, playGeneralSound)
++  // (the client's own ambient, block and entity sounds; the sounds that follow their entity)
++  soundscape.bound = startSoundscape(soundMap, playGeneralSound)
+ 
+   // (the common sounds' files fetched ahead, a little after the world's first chunks, one at a time: their first play is
+   // not late on a slow link)
+diff --git a/src/sounds/entityBoundSounds.ts b/src/sounds/entityBoundSounds.ts
+new file mode 100644
+index 0000000..9399c0b
+--- /dev/null
++++ b/src/sounds/entityBoundSounds.ts
+@@ -0,0 +1,66 @@
++import type { SoundLoop, SoundLoops } from './soundLoops'
++import type { SoundRandom } from './soundRandom'
++
++/**
++ * Sounds that follow their entity, as the game's EntityBoundSoundInstance: a server's entity_sound_effect (a Riptide
++ * launch with its player, another player's goat horn, a goat's ram…) and the client's own (the player's goat horn, a
++ * spear's kinetic hit at its wielder: ClientLevel.playLocalSound(Entity…)) — at the entity's feet every tick, played
++ * through the soundscape's lasting sounds (soundLoops.ts: its place, mixer and stop_sound followed), stopped once the
++ * entity is removed from the world or goes silent (canPlaySound); a silent entity's are not played at all.
++ */
++
++/** the 'silent' entity data flag (Entity.isSilent) */
++export const entityIsSilent = (entity: any) => {
++  const keys: string[] | undefined = (globalThis as any).bot?.registry?.entitiesByName?.[entity?.name]?.metadataKeys
++  const index = keys?.indexOf('silent') ?? -1
++  return index >= 0 && entity?.metadata?.[index] === true
++}
++
++/** whether the client no longer has the entity (Entity.isRemoved): gone from the world, or the player replaced (a respawn) */
++const isRemoved = (entity: any) => {
++  const { bot } = globalThis as any
++  if (entity?.isValid === false) return true
++  if (entity === bot?.entity) return false
++  return bot?.entities?.[entity?.id] !== entity
++}
++
++export class EntityBoundSounds {
++  private readonly bound = new Set<{ loop: SoundLoop, entity: any }>()
++
++  constructor (private readonly loops: SoundLoops) {}
++
++  /**
++   * One sound following `entity` (its variant drawn with `random`: a server's seed); its start is captioned by the
++   * caller (the game's other sounds' path). False when not played (a silent entity).
++   */
++  play (key: string, entity: any, volume: number, pitch: number, category: string, random?: SoundRandom) {
++    if (!entity?.position || entityIsSilent(entity)) return false
++    const loop = this.loops.start(key, { once: true, category, volume, pitch, position: entity.position, random, subtitle: false })
++    if (!loop.stopped) this.bound.add({ loop, entity })
++    return true
++  }
++
++  /** each tick, before the sounds are updated: their entities' places */
++  tick () {
++    for (const sound of this.bound) {
++      if (!sound.loop.stopped && (isRemoved(sound.entity) || entityIsSilent(sound.entity))) sound.loop.stop()
++      if (sound.loop.stopped) {
++        this.bound.delete(sound)
++        continue
++      }
++      sound.loop.setPosition(sound.entity.position)
++    }
++  }
++
++  /** a new player (respawn): the old one's sounds end with it */
++  resetPlayer (oldPlayer: any) {
++    for (const sound of this.bound) {
++      if (sound.entity === oldPlayer) sound.loop.stop()
++    }
++  }
++
++  stopAll () {
++    for (const sound of this.bound) sound.loop.stop()
++    this.bound.clear()
++  }
++}
+diff --git a/src/sounds/entityEventSounds.ts b/src/sounds/entityEventSounds.ts
+new file mode 100644
+index 0000000..a0d7b9f
+--- /dev/null
++++ b/src/sounds/entityEventSounds.ts
+@@ -0,0 +1,117 @@
++import * as nbt from 'prismarine-nbt'
++import type { Vec3 } from 'vec3'
++import { eitherHolder, holderEntry, registryEntries } from '../react/inventory/itemTooltipLines'
++import { entitySoundCategory, type SoundCategory } from './soundMixer'
++import { entityIsSilent } from './entityBoundSounds'
++import { soundKeyOf, type SoundMap } from './soundsMap'
++
++/**
++ * (Orthros) Sounds the game's client plays itself for an entity's event or its own player's item, with no sound packet
++ * from the server:
++ * - entity event 16 of a zombie villager, its cure starting (ZombieVillager.handleEntityEvent): entity.zombie_villager.cure
++ *   at its eyes, volume 1-2, pitch 0.3-1.0, unless the entity is silent;
++ * - entity event 2 (1.21.11+), a kinetic weapon's hit (LivingEntity.onKineticHit): at most once in 10 ticks per entity,
++ *   the hit sound of the kinetic_weapon component of the item the entity is using (its stack's, else the spears' own),
++ *   following the entity (ClientLevel.playLocalSound(Entity…));
++ * - the player's own goat horn when its use starts (InstrumentItem.use: the server leaves the player out of the sound it
++ *   sends to the others): its instrument's sound, volume range / 16, the record source, following the player.
++ */
++
++type Play = (key: string, position?: Vec3, volume?: number, pitch?: number, category?: SoundCategory, extra?: { entity?: any }) => unknown
++
++/** the game's goat horns (data/minecraft/instrument): each one's sound is item.goat_horn.sound.<its index> */
++const GOAT_HORNS = ['ponder', 'sing', 'seek', 'feel', 'admire', 'call', 'yearn', 'dream']
++/** the goat horn's default instrument (Items.GOAT_HORN) */
++const DEFAULT_INSTRUMENT = 'minecraft:ponder_goat_horn'
++/** a kinetic hit is not heard again within this many ticks of the last one (LivingEntity.onKineticHit) */
++const KINETIC_HIT_TICKS = 10
++
++const strip = (name: unknown) => String(name).replace(/^minecraft:/, '')
++
++/** an entity data field by its name (the version's entity data keys) */
++const meta = (entity: any, field: string) => {
++  const index: number = bot.registry.entitiesByName?.[entity?.name]?.metadataKeys?.indexOf(field) ?? -1
++  return index >= 0 ? entity.metadata?.[index] : undefined
++}
++
++/** a component the stack has (the server's; undefined: the item's default, or removed) */
++const componentOf = (item: any, type: string) => item?.componentMap?.get?.(type)?.data ?? item?.components?.find((c: any) => strip(c?.type) === type)?.data
++const removedComponent = (item: any, type: string) => !!item?.removedComponents?.some((c: any) => strip(typeof c === 'string' ? c : c?.type) === type)
++
++/** a component's sound (ItemSoundHolder: the registry's id, or the event inline; a registry entry's name, or { sound_id }) */
++const soundOfHolder = (holder: any, soundMap: SoundMap): string | undefined => {
++  if (holder === undefined || holder === null) return undefined
++  if (typeof holder === 'string') return soundKeyOf(holder)
++  if (typeof holder.soundId === 'number') return soundMap.soundsIdToName[holder.soundId]
++  const name = holder.data?.soundName ?? holder.soundName ?? holder.sound_id
++  return typeof name === 'string' ? soundKeyOf(name) : undefined
++}
++
++/** LivingEntity.useItem: the item the entity is using (the player's own use; another's from its entity data's flags) */
++const usedItem = (entity: any) => {
++  if (entity === bot.entity) return (bot as any).mouse?.itemBeingUsed?.item
++  const flags = Number(meta(entity, 'living_entity_flags') ?? 0)
++  if (!(flags & 1)) return undefined
++  return entity.equipment?.[flags & 2 ? 1 : 0]
++}
++
++/** KineticWeapon.hitSound of the item (its stack's component, else its default: the spears') */
++export const kineticHitSound = (item: any, soundMap: SoundMap): string | undefined => {
++  if (!item?.name || removedComponent(item, 'kinetic_weapon')) return undefined
++  const component = componentOf(item, 'kinetic_weapon')
++  if (component) return soundOfHolder(component.hitSound ?? component.hit_sound, soundMap)
++  if (item.name === 'wooden_spear') return 'item.spear_wood.hit'
++  return item.name.endsWith('_spear') ? 'item.spear.hit' : undefined
++}
++
++/** The instrument of a goat horn: its sound event and range (its component — or before 1.20.5 its NBT —, else the default) */
++export const instrumentSound = (item: any, soundMap: SoundMap): { sound: string, range: number } | undefined => {
++  const component = componentOf(item, 'instrument')
++  let entry = component === undefined ? undefined : holderEntry(bot.registry, 'instrument', eitherHolder(component, 'data'), 'instrumentId')
++  if (component === undefined) {
++    const tag = item?.nbt ? nbt.simplify(item.nbt) : undefined
++    const key = typeof tag?.instrument === 'string' ? (tag.instrument.includes(':') ? tag.instrument : `minecraft:${tag.instrument}`) : DEFAULT_INSTRUMENT
++    entry = registryEntries(bot.registry, 'instrument').find(e => e.key === key) ?? { key }
++  }
++  const value = entry?.value
++  const horn = GOAT_HORNS.indexOf(/^(?:minecraft:)?(\w+)_goat_horn$/.exec(entry?.key ?? '')?.[1] ?? '')
++  const sound = soundOfHolder(value?.sound_event ?? value?.soundEvent, soundMap) ?? (horn >= 0 ? `item.goat_horn.sound.${horn}` : undefined)
++  const range = Number(value?.range ?? 256)
++  return sound ? { sound, range: Number.isFinite(range) ? range : 256 } : undefined
++}
++
++export const registerEntityEventSounds = (play: Play, soundMap: SoundMap) => {
++  const kineticHits = bot.registry.version['>=']('1.21.11')
++  let ticks = 0
++  const lastKineticHit = new Map<number, number>()
++  bot.on('physicsTick', () => {
++    ticks++
++  })
++  bot.on('entityGone', (entity: any) => {
++    lastKineticHit.delete(entity?.id)
++  })
++
++  bot._client.on('entity_status', ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => {
++    const entity = entityId === bot.entity?.id ? bot.entity : bot.entities[entityId]
++    if (!entity?.position) return
++    if (entityStatus === 16 && entity.name === 'zombie_villager') {
++      if (entityIsSilent(entity)) return
++      // (at its eyes: an adult's 1.74, a baby's 0.93)
++      const eyeHeight = (meta(entity, 'baby') ?? meta(entity, 'is_baby')) === true ? 0.93 : 1.74
++      void play('entity.zombie_villager.cure', entity.position.offset(0, eyeHeight, 0), 1 + Math.random(), Math.random() * 0.7 + 0.3, entitySoundCategory(entity))
++    } else if (entityStatus === 2 && kineticHits) {
++      const last = lastKineticHit.get(entityId)
++      if (last !== undefined && ticks - last <= KINETIC_HIT_TICKS) return
++      lastKineticHit.set(entityId, ticks)
++      const sound = kineticHitSound(usedItem(entity), soundMap)
++      if (sound) void play(sound, entity.position.clone(), 1, 1, entitySoundCategory(entity), { entity })
++    }
++  })
++
++  // (the player's goat horn: its use started — not on cooldown —, heard by the player at once)
++  bot.on('startUsingItem' as any, (item: any, _slot: number, _offhand: boolean, duration: number) => {
++    if (item?.name !== 'goat_horn' || duration === 0 || !bot.entity?.position) return
++    const instrument = instrumentSound(item, soundMap)
++    if (instrument) void play(instrument.sound, bot.entity.position.clone(), instrument.range / 16, 1, 'record', { entity: bot.entity })
++  })
++}
+diff --git a/src/sounds/entityLoopSounds.ts b/src/sounds/entityLoopSounds.ts
+index b33ab56..26b749b 100644
+--- a/src/sounds/entityLoopSounds.ts
++++ b/src/sounds/entityLoopSounds.ts
+@@ -106,10 +106,10 @@ export class EntityLoopSounds {
+   onSpawn (entity: any) {
+     if (!entity?.name || entity === bot.entity || this.tracked.has(entity.id)) return
+     if (isMinecart(entity.name)) {
+-      this.tracked.set(entity.id, { entity, kind: 'minecart', pitch: 0, loop: this.loops.start('entity.minecart.riding', { category: 'neutral', volume: 0 }) })
++      this.tracked.set(entity.id, { entity, kind: 'minecart', pitch: 0, loop: this.loops.start('entity.minecart.riding', { category: 'neutral', volume: 0, position: entity.position }) })
+     } else if (entity.name === 'bee') {
+       const angry = this.beeAngry(entity)
+-      this.tracked.set(entity.id, { entity, kind: 'bee', pitch: 0, angry, loop: this.startBee(angry) })
++      this.tracked.set(entity.id, { entity, kind: 'bee', pitch: 0, angry, loop: this.startBee(angry, entity) })
+     }
+   }
+ 
+@@ -158,8 +158,8 @@ export class EntityLoopSounds {
+     return Number(this.meta(entity, 'remaining_anger_time') ?? this.meta(entity, 'anger_time') ?? 0) > 0
+   }
+ 
+-  private startBee (angry: boolean) {
+-    return this.loops.start(angry ? 'entity.bee.loop_aggressive' : 'entity.bee.loop', { category: 'neutral', volume: 0 })
++  private startBee (angry: boolean, entity: any) {
++    return this.loops.start(angry ? 'entity.bee.loop_aggressive' : 'entity.bee.loop', { category: 'neutral', volume: 0, position: entity.position })
+   }
+ 
+   tick () {
+@@ -196,8 +196,7 @@ export class EntityLoopSounds {
+             // (the other loop takes over)
+             loop.stop()
+             tracked.angry = angry
+-            tracked.loop = this.startBee(angry)
+-            tracked.loop.setPosition(entity.position)
++            tracked.loop = this.startBee(angry, entity)
+             break
+           }
+           const speed = this.motion.speed(entity, true)
+@@ -256,8 +255,9 @@ export class EntityLoopSounds {
+       const sounds = RIDING_SOUNDS.find(ride => ride.match(name))?.sounds ?? []
+       this.riding = {
+         vehicle,
++        // (at the mount and following it, heard at any distance: RidingEntitySoundInstance's constructor and tick)
+         loops: sounds.map(({ key, underwater, max, amplifier }) => ({
+-          loop: this.loops.start(key, { relative: true, category: name === 'zombie_nautilus' ? 'hostile' : 'neutral', volume: 0 }),
++          loop: this.loops.start(key, { attenuation: 'none', category: name === 'zombie_nautilus' ? 'hostile' : 'neutral', volume: 0, position: vehicle.position }),
+           underwater,
+           min: 0,
+           max,
+@@ -272,8 +272,14 @@ export class EntityLoopSounds {
+       : this.isUnderwaterAt(vehicle.position.x, vehicle.position.y + (vehicle.height ?? 1) * 0.85, vehicle.position.z)
+     const speed = this.motion.speed(vehicle, minecart)
+     for (const sound of this.riding.loops) {
+-      const moving = sound.underwater === underwater && speed >= 0.01
+-      sound.loop.volume = moving ? sound.amplifier * clampedLerp(speed, sound.min, sound.max) : sound.min
++      // (RidingEntitySoundInstance.tick: the sound of the other medium at its lowest volume, left where it was; the
++      // other one's volume from the speed, then its place set to the mount's)
++      if (sound.underwater !== underwater) {
++        sound.loop.volume = sound.min
++        continue
++      }
++      sound.loop.volume = speed >= 0.01 ? sound.amplifier * clampedLerp(speed, sound.min, sound.max) : sound.min
++      sound.loop.setPosition(vehicle.position)
+     }
+   }
+ 
+@@ -281,7 +287,8 @@ export class EntityLoopSounds {
+     // (the player's elytra opening: vanilla's synced flag turning on)
+     const flying = !!bot.entity?.elytraFlying
+     if (flying && !this.wasFlying && !this.elytra) {
+-      this.elytra = { loop: this.loops.start('item.elytra.flying', { relative: true, category: 'players', volume: 0 }), time: 0 }
++      // (at the player's feet, attenuated: ElytraOnPlayerSoundInstance — heard from the camera, behind it in third person)
++      this.elytra = { loop: this.loops.start('item.elytra.flying', { category: 'players', volume: 0.1 }), time: 0 }
+     }
+     this.wasFlying = flying
+     const { elytra } = this
+@@ -292,6 +299,7 @@ export class EntityLoopSounds {
+       this.elytra = undefined
+       return
+     }
++    elytra.loop.setPosition(bot.entity.position)
+     const v = bot.entity.velocity
+     const speedSquared = v ? v.x * v.x + v.y * v.y + v.z * v.z : 0
+     let volume = speedSquared >= 1e-7 ? clamp(speedSquared / 4, 0, 1) : 0
+diff --git a/src/sounds/jukebox.ts b/src/sounds/jukebox.ts
+index 85533a2..82a3ab2 100644
+--- a/src/sounds/jukebox.ts
++++ b/src/sounds/jukebox.ts
+@@ -4,6 +4,7 @@ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { options } from '../optionsStorage'
+ import { watchUnloadForCleanup } from '../gameUnload'
+ import { soundKeyOf, type SoundMap } from './soundsMap'
++import { categoryVolume } from './soundMixer'
+ 
+ // (Orthros) Jukeboxes, as the game's client plays them (LevelEventHandler.playJukeboxSong / stopJukeboxSong): level
+ // event 1010 starts a song at a jukebox — the one already playing there stopped —, shows "Now Playing: <song>" over the
+@@ -64,7 +65,8 @@ export const createJukeboxes = (soundMap: SoundMap) => {
+   const play = async (song: JukeboxSong, pos: Vec3) => {
+     stop(pos)
+     ;(bot as any).emit('actionBar', { translate: 'record.nowPlaying', with: [song.description] }, true)
+-    if (!options.volume || options.mutedSounds.includes(song.sound)) return
++    // (silent when it starts — the master or the Jukebox/Note Blocks slider at 0 —: not started, as the game's SoundEngine.play)
++    if (!options.volume || !categoryVolume('record') || options.mutedSounds.includes(song.sound)) return
+     const entry: { stop?: () => void, stopped?: boolean } = {}
+     playing.set(keyOf(pos), entry)
+     const sound = await soundMap.getSoundUrl(song.sound, 4)
+diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
+index cbb0414..281e870 100644
+--- a/src/sounds/musicSystem.ts
++++ b/src/sounds/musicSystem.ts
+@@ -11,8 +11,10 @@ import { options } from '../optionsStorage'
+ import { audioUnlocked, playStream, type StreamHandle } from '../basicSounds'
+ import { gameText } from '../gameLanguage'
+ import { joinLoading, streamYieldsToJoin } from '../slowLinkStartup'
++import { gameEventsState } from '../gameEvents'
+ import { createSoundMap, type SoundMap } from './soundsMap'
+-import { backgroundMusicAt, MusicManager, musicVolumeAt, selectMusic, type Music, type MusicFrequency, type MusicPlayer, type MusicSituation } from './musicManager'
++import { backgroundMusicAt, MUSICS, MusicManager, musicVolumeAt, selectMusic, type Music, type MusicFrequency, type MusicPlayer, type MusicSituation } from './musicManager'
++import { listenerPosition } from './soundListener'
+ 
+ /** The track playing: its title's language key (its file's path: music.game.swamp.aerie) and its title; since when its toast shows */
+ export const nowPlaying = proxy({ key: '', title: '', toastSince: 0 })
+@@ -121,10 +123,11 @@ class StreamedMusic implements MusicPlayer<Track> {
+ 
+ // ---------------------------------------------------------------- the situation
+ const biomeCache = { key: '', biome: undefined as any }
+-/** the biome (the server's registry element: its name and attributes) at the camera */
++/** the biome (the server's registry element: its name and attributes) at the camera (in third person, behind the player) */
+ const biomeAtCamera = (bot: any) => {
+   const eyeHeight = (globalThis as any).appViewer?.playerState?.reactive?.eyeHeight ?? 1.62
+-  const pos = bot.entity.position.offset(0, eyeHeight, 0).floored()
++  const camera = listenerPosition()
++  const pos = (camera ? bot.entity.position.clone().set(camera.x, camera.y, camera.z) : bot.entity.position.offset(0, eyeHeight, 0)).floored()
+   const key = `${bot.game?.dimension}:${pos.x},${pos.y},${pos.z}`
+   if (key !== biomeCache.key) {
+     biomeCache.key = key
+@@ -148,8 +151,10 @@ const currentSituation = (): { music: Music | undefined, volume: number, canStar
+     return { music: selectMusic({ inWorld: false }), volume: 1, canStart: !bot && !joinLoading() }
+   }
+   try {
+-    const biome = biomeAtCamera(bot)
+     const dimension = bot.game?.dimension as string | undefined
++    // (a screen with its own music first, at full volume: the End Poem's credits music — WinScreen.getBackgroundMusic)
++    if (gameEventsState.winScreen) return { music: MUSICS.credits, volume: 1, canStart: true, dimension }
++    const biome = biomeAtCamera(bot)
+     const situation: MusicSituation = {
+       inWorld: true,
+       dimension,
+@@ -195,6 +200,10 @@ subscribeKey(options, 'musicFrequency', frequency => {
+ subscribeKey(options, 'musicToast', toast => {
+   if (toast !== 'pauseMenuAndToast') nowPlaying.toastSince = 0
+ })
++// (the End Poem closed: its credits music stopped, the next track after the situation's delay — WinScreen.removed)
++subscribeKey(gameEventsState, 'winScreen', shown => {
++  if (!shown && manager.currentMusic?.sound === MUSICS.credits.sound) manager.stopPlaying(currentSituation().music)
++})
+ 
+ export const musicSystem = {
+   manager,
+diff --git a/src/sounds/soundListener.ts b/src/sounds/soundListener.ts
+new file mode 100644
+index 0000000..134cc41
+--- /dev/null
++++ b/src/sounds/soundListener.ts
+@@ -0,0 +1,71 @@
++// (Orthros) The game's sound listener: the camera (SoundEngine.updateSource(Camera): its place, its forward and up
++// vectors) — at the player's eyes in first person, up to 4 blocks behind it in third person, in front of it looking back
++// in the front view. The renderer's three.js audio listener rides its camera (ThreeJsSound.initAudioListener), so the
++// world's sounds are heard from there; what measures from the listener as the game does reads it here: the closed
++// captions' reach and arrows (SubtitleOverlay), the rain's columns (WeatherEffectRenderer.tickRainParticles), the music's
++// biome (the camera's attribute probe) and the lasting sounds' range. (No three.js import: the camera's world matrix is
++// read as it is.)
++
++interface Vec { x: number, y: number, z: number }
++export interface ListenerTransform {
++  /** where the camera is, in world coordinates */
++  position: Vec
++  /** where it looks (a unit vector) */
++  forward: Vec
++  /** its up, square to forward */
++  up: Vec
++  /** forward × up: its right (ListenerTransform.right) */
++  right: Vec
++}
++
++const cross = (a: Vec, b: Vec): Vec => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x })
++const normalized = (x: number, y: number, z: number): Vec => {
++  const length = Math.hypot(x, y, z) || 1
++  return { x: x / length, y: y / length, z: z / length }
++}
++
++/** The camera from the player's eyes and look (no renderer yet): the third person's place is the renderer's */
++const eyeTransform = (): ListenerTransform | undefined => {
++  const entity = (globalThis as any).bot?.entity
++  if (!entity?.position) return undefined
++  const reactive = (globalThis as any).appViewer?.playerState?.reactive
++  const { yaw = 0, pitch = 0 } = entity
++  // (mineflayer's yaw: 0 facing north, -z; the front view looks back at the player: its forward reversed, its up the same)
++  const back = reactive?.perspective === 'third_person_front' ? -1 : 1
++  const forward = { x: -Math.sin(yaw) * Math.cos(pitch) * back, y: Math.sin(pitch) * back, z: -Math.cos(yaw) * Math.cos(pitch) * back }
++  const up = { x: Math.sin(yaw) * Math.sin(pitch), y: Math.cos(pitch), z: Math.cos(yaw) * Math.sin(pitch) }
++  return {
++    position: { x: entity.position.x, y: entity.position.y + (reactive?.eyeHeight ?? 1.62), z: entity.position.z },
++    forward,
++    up,
++    right: cross(forward, up)
++  }
++}
++
++/** The game's listener now: the renderer's camera, else the player's eyes; undefined before the player exists */
++export const listenerTransform = (): ListenerTransform | undefined => {
++  const worldRenderer = (globalThis as any).appViewer?.backend?.soundSystem?.worldRenderer
++  const camera = worldRenderer?.camera
++  const origin = worldRenderer?.sceneOrigin
++  const placed = worldRenderer?.cameraWorldPos
++  // (a camera not placed yet — a new scene's, 0 0 0 until the renderer's first camera update —: the eyes)
++  if (!camera?.updateWorldMatrix || !origin || !placed || (placed.x === 0 && placed.y === 0 && placed.z === 0)) return eyeTransform()
++  camera.updateWorldMatrix(true, false)
++  const e: ArrayLike<number> = camera.matrixWorld.elements
++  let position: Vec
++  if ((worldRenderer.playerStateReactive?.perspective ?? 'first_person') === 'first_person') {
++    // (the eyes: the camera's own small offsets — the walk's bobbing — are the view's, not the listener's)
++    const { x, y, z } = placed
++    position = { x, y, z }
++  } else {
++    // (the camera moved back along its look, in the scene's floating coordinates)
++    position = { x: origin.toWorldX(e[12]), y: origin.toWorldY(e[13]), z: origin.toWorldZ(e[14]) }
++  }
++  // (a three.js camera looks down its -z axis, its up its y axis: the world matrix's third and second columns)
++  const forward = normalized(-e[8], -e[9], -e[10])
++  const up = normalized(e[4], e[5], e[6])
++  return { position, forward, up, right: cross(forward, up) }
++}
++
++/** The listener's place now (the camera's, else the player's eyes) */
++export const listenerPosition = (): Vec | undefined => listenerTransform()?.position
+diff --git a/src/sounds/soundLoops.ts b/src/sounds/soundLoops.ts
+index 8a9ac9c..75f015b 100644
+--- a/src/sounds/soundLoops.ts
++++ b/src/sounds/soundLoops.ts
+@@ -4,14 +4,22 @@ import { soundFileUrl } from '../basicSounds'
+ import { options } from '../optionsStorage'
+ import { soundKeyOf, type SoundMap } from './soundsMap'
+ import { panningModel, soundCategoryOf, soundGain } from './soundMixer'
++import type { SoundRandom } from './soundRandom'
++import { listenerPosition } from './soundListener'
++import { soundSubtitle } from './subtitles'
+ 
+ /**
+  * The game's sounds that last and change while they play (vanilla's tickable sound instances: a biome's loop that fades,
+- * a minecart that rolls faster, a bee that buzzes where it flies…): the owner sets volume, pitch and place every tick,
+- * the sound follows. Played through the renderer's audio listener, as its one-shot sounds (attenuation, panning, the
+- * floating scene origin), their files from the same cache. A sound is a decoded buffer looped without a gap; its audio
+- * nodes exist only while it can be heard (in range, volume above 0): a bee farm or a minecart line far away costs
+- * nothing.
++ * a minecart that rolls faster, a bee that buzzes where it flies, a sound that follows its entity…): the owner sets
++ * volume, pitch and place every tick, the sound follows. Played through the renderer's audio listener, as its one-shot
++ * sounds (attenuation, panning, the floating scene origin), their files from the same cache. A looped sound is a
++ * decoded buffer looped without a gap; its audio nodes exist only while it can be heard (in range of the listener — the
++ * camera, soundListener.ts —, volume above 0): a bee farm or a minecart line far away costs nothing. A sound that ends
++ * by itself starts once its file is there, wherever it is (heard as it comes in range), unless its volume is 0 then
++ * (SoundEngine.play: not started), and ends if its source is turned down to 0 (the client's other sounds' rule, not the
++ * game's). Each tells the closed captions when it starts (where it was at its start: 0 0 0
++ * for those the game starts before their first tick), a looped one again every 10 ticks while its volume is above 0
++ * (SoundEngine.tickInGameSound).
+  */
+ export interface LoopOptions {
+   /** heard at the listener (vanilla's relative sounds, or one at the player) — no direction, no distance */
+@@ -24,6 +32,14 @@ export interface LoopOptions {
+   category?: string
+   /** the volume it starts at (vanilla's attenuation range is set from it) */
+   volume?: number
++  /** its pitch at its start */
++  pitch?: number
++  /** where it is at its start (the game's instance's place when it is played: 0 0 0 unless its constructor sets it) */
++  position?: { x: number, y: number, z: number }
++  /** what its variant is drawn with (a server's sound: its seed's — soundRandom.ts) */
++  random?: SoundRandom
++  /** false: its start is not captioned here (its player did it) */
++  subtitle?: boolean
+ }
+ 
+ export class SoundLoop {
+@@ -44,6 +60,8 @@ export class SoundLoop {
+     this.once = opts.once ?? false
+     this.category = opts.category ?? 'master'
+     this.volume = opts.volume ?? 1
++    this.pitch = opts.pitch ?? 1
++    if (opts.position) this.setPosition(opts.position)
+   }
+ 
+   setPosition (pos: { x: number, y: number, z: number }) {
+@@ -68,6 +86,10 @@ interface Playing {
+   /** a once-sound: started (it is not started again) */
+   started: boolean
+   requestedAt: number
++  /** what draws its variant */
++  random?: SoundRandom
++  /** its start, for the closed captions (undefined once told, or not to tell) */
++  startCaption?: { x: number, y: number, z: number, volume: number }
+ }
+ 
+ /** a sound that ends by itself and whose file comes later than this is not played (as the game's other sounds) */
+@@ -76,12 +98,16 @@ const LATE_ONCE_MS = 1500
+ const BUFFER_KEEP_MS = 30_000
+ /** a sound in range plus this margin keeps its audio nodes (no restart on the edge of its range) */
+ const RANGE_MARGIN = 4
++/** a looped sound's caption is told again every this many ticks while it can be heard (LOOPING_SOUND_SUBTITLE_INTERVAL_TICKS) */
++const LOOP_CAPTION_TICKS = 10
+ 
+ const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max)
+ 
+ export class SoundLoops {
+   private readonly playing = new Set<Playing>()
+   private readonly buffers = new Map<string, { buffer: Promise<AudioBuffer | undefined>, users: number, release?: ReturnType<typeof setTimeout> }>()
++  /** the sound engine's ticks (its looped sounds' captions every 10) */
++  private ticks = 0
+ 
+   constructor (private readonly soundMap: SoundMap) {}
+ 
+@@ -92,14 +118,27 @@ export class SoundLoops {
+       loop.stopped = true
+       return loop
+     }
+-    const entry: Playing = { loop, maxDistance: 0, started: false, requestedAt: Date.now() }
++    const entry: Playing = {
++      loop,
++      maxDistance: 0,
++      started: false,
++      requestedAt: Date.now(),
++      random: opts.random,
++      startCaption: opts.subtitle === false ? undefined : { x: loop.x, y: loop.y, z: loop.z, volume: loop.volume }
++    }
+     this.playing.add(entry)
+     void this.load(entry)
+     return loop
+   }
+ 
++  /** the closed captions told of a sound (SoundEngine.notifyListeners): its reach is unlimited at the listener or without attenuation */
++  private caption (entry: Playing, at: { x: number, y: number, z: number }, volume: number) {
++    const { loop } = entry
++    soundSubtitle(this.soundMap, loop.key, at, volume * (entry.variant?.volume ?? 1), { unlimited: loop.relative || loop.attenuation === 'none', looping: !loop.once })
++  }
++
+   private async load (entry: Playing) {
+-    const data = await this.soundMap.getSoundUrl(entry.loop.key)
++    const data = await this.soundMap.getSoundUrl(entry.loop.key, 1, 0, entry.random)
+     if (!data || entry.loop.stopped) {
+       entry.loop.stopped = true
+       return
+@@ -158,20 +197,34 @@ export class SoundLoops {
+ 
+   /** Every sound brought to its owner's volume, pitch and place: called once a tick, after the owners' ticks */
+   update () {
++    this.ticks++
+     const listenerNode = listener()
+-    const camera = bot?.entity?.position
++    // (the listener: the camera — in third person behind the player)
++    const camera = listenerPosition()
++    const captionTick = this.ticks % LOOP_CAPTION_TICKS === 0
+     for (const entry of this.playing) {
+       const { loop } = entry
++      // (its start told to the closed captions once its sound is known, before any volume is looked at: SoundEngine.play)
++      if (entry.startCaption && entry.variant) {
++        this.caption(entry, entry.startCaption, entry.startCaption.volume)
++        entry.startCaption = undefined
++      }
+       if (loop.stopped) {
+         this.end(entry)
+         continue
+       }
+-      if (!entry.variant || !entry.buffer || !listenerNode) {
++      if (!entry.variant) {
+         if (loop.once && Date.now() - entry.requestedAt > LATE_ONCE_MS) loop.stopped = true
+         continue
+       }
+       const gain = clamp(loop.volume * entry.variant.volume, 0, 1) * this.categoryVolume(loop.category)
+       const pitch = clamp(loop.pitch * entry.variant.pitch, 0.5, 2)
++      // (a looped sound that can be heard: its caption again, where it is now)
++      if (!loop.once && captionTick && gain > 0) this.caption(entry, loop, loop.volume)
++      if (!entry.buffer || !listenerNode) {
++        if (loop.once && Date.now() - entry.requestedAt > LATE_ONCE_MS) loop.stopped = true
++        continue
++      }
+       let audible = gain > 0
+       if (audible && !loop.relative && loop.attenuation === 'linear' && camera) {
+         const dx = loop.x - camera.x
+@@ -181,16 +234,22 @@ export class SoundLoops {
+         audible = dx * dx + dy * dy + dz * dz < range * range
+       }
+       if (loop.once) {
+-        // (a sound that ends by itself plays out — or is cut by its owner —, its volume followed)
++        // (a sound that ends by itself plays out — or is cut by its owner —, its volume followed; at volume 0 when it
++        // would start it is not started, as the game's; out of range it starts all the same: heard as it comes closer)
+         if (!entry.started) {
+-          if (!audible && Date.now() - entry.requestedAt > LATE_ONCE_MS) {
++          if (gain <= 0) {
+             loop.stopped = true
+             continue
+           }
+-          if (!audible) continue
+           entry.started = true
+           this.play(entry, listenerNode, gain, pitch)
+         } else if (entry.audio) {
++          // (its source turned down to 0 ends it, as the client's other sounds: threeJsSound.ts changeVolume)
++          if (this.categoryVolume(loop.category) <= 0) {
++            loop.stop()
++            this.end(entry)
++            continue
++          }
+           this.follow(entry, gain, pitch)
+         }
+         continue
+diff --git a/src/sounds/soundMapFormat.ts b/src/sounds/soundMapFormat.ts
+index 3662007..2ca93c5 100644
+--- a/src/sounds/soundMapFormat.ts
++++ b/src/sounds/soundMapFormat.ts
+@@ -7,11 +7,16 @@ export interface SoundEntry {
+   attenuationDistance: number
+   /** the variant's own pitch (sounds.json `pitch`), multiplied into the played one */
+   pitch: number
++  /**
++   * (Orthros) a variant of another event this one names (sounds.json `type: event`): the indexes of the entries it came
++   * through, this event's first — the game draws that entry, then a variant of the named event (soundRandom.ts pickVariant)
++   */
++  via?: number[]
+ }
+ 
+-/** `volume;file;weight[;attenuation distance[;pitch]]` */
++/** `volume;file;weight[;attenuation distance[;pitch[;via: entry indexes, '>' between them]]]` */
+ export function parseSoundMapVariant (packed: string): SoundEntry {
+-  const [volume, name, weight, attenuationDistance, pitch] = packed.split(';')
++  const [volume, name, weight, attenuationDistance, pitch, via] = packed.split(';')
+   if (isNaN(Number(volume))) throw new Error('volume is not a number')
+   if (isNaN(Number(weight))) throw new TypeError('weight is not a number')
+   if (attenuationDistance !== undefined && attenuationDistance !== '' && isNaN(Number(attenuationDistance))) {
+@@ -25,6 +30,7 @@ export function parseSoundMapVariant (packed: string): SoundEntry {
+     attenuationDistance: attenuationDistance !== undefined && attenuationDistance !== ''
+       ? Number(attenuationDistance)
+       : DEFAULT_ATTENUATION_DISTANCE,
+-    pitch: pitch !== undefined && pitch !== '' ? Number(pitch) : 1
++    pitch: pitch !== undefined && pitch !== '' ? Number(pitch) : 1,
++    ...via ? { via: via.split('>').map(Number) } : {}
+   }
+ }
+diff --git a/src/sounds/soundRandom.test.ts b/src/sounds/soundRandom.test.ts
+new file mode 100644
+index 0000000..52ccc72
+--- /dev/null
++++ b/src/sounds/soundRandom.test.ts
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from 'vitest'
++import { parseSoundMapVariant } from './soundMapFormat'
++import { pickVariant, seededSoundRandom } from './soundRandom'
++
++// A server's sound comes with a seed and every client draws its variant with java.util.Random of that seed: a wrong port
++// plays another variant than every other player hears, silently. The expected picks are java.util.Random's own (Java 21,
++// WeighedSoundEvents.getSound's loop over a1 (1), a2 (2), an event named in the list — b1 (1), b2 (3), b3 (1) — and a3 (3)).
++describe('seeded sound variants', () => {
++  // (the map as sounds.mjs writes it: the named event's variants marked with the entry, index 2, they came through)
++  const variants = ['1;x/a1;1;16', '1;x/a2;2;16', '1;x/b1;1;16;;2', '1;x/b2;3;16;;2', '1;x/b3;1;16;;2', '1;x/a3;3;16'].map(parseSoundMapVariant)
++  const file = (seed: unknown) => pickVariant(variants, seededSoundRandom(seed))?.file
++
++  it('draws the variant java.util.Random draws for the seed, in every form a packet gives it', () => {
++    const expected: Array<[bigint, string]> = [
++      [0n, 'x/a1'],
++      [-1n, 'x/b1'],
++      [42n, 'x/b2'],
++      [7n, 'x/a2'],
++      [1_234_567_890_123_456_789n, 'x/a3'],
++      [-6_457_938_171_839_185_223n, 'x/b2'],
++    ]
++    for (const [seed, pick] of expected) {
++      // (protodef's i64: its high and low 32 bits)
++      expect(file([Number(BigInt.asIntN(32, seed >> 32n)), Number(BigInt.asIntN(32, seed))])).toBe(pick)
++      expect(file(seed)).toBe(pick)
++      expect(file(seed.toString())).toBe(pick)
++    }
++  })
++
++  it('draws a plain bound as java.util.Random does (power of two and not)', () => {
++    // (new Random(9007199254740993L): nextInt(4) 2, nextInt(3) 1, nextInt(1000) 847)
++    const random = seededSoundRandom(9_007_199_254_740_993n)
++    expect([random.nextInt(4), random.nextInt(3), random.nextInt(1000)]).toEqual([2, 1, 847])
++  })
++})
+diff --git a/src/sounds/soundRandom.ts b/src/sounds/soundRandom.ts
+new file mode 100644
+index 0000000..14c7d63
+--- /dev/null
++++ b/src/sounds/soundRandom.ts
+@@ -0,0 +1,65 @@
++// (Orthros) The random a sound is played with, as the game's: a server's sound (sound_effect, entity_sound_effect) comes
++// with a seed, and the client plays it with RandomSource.create(seed) — java.util.Random's generator (LegacyRandomSource,
++// the renderer's JavaRandom) —, which WeighedSoundEvents.getSound draws the variant with: every player hears the same one.
++// The client's own sounds draw from an unseeded random.
++import { JavaRandom } from 'minecraft-renderer/src/lib/weather'
++
++/** What a variant is drawn with (RandomSource.nextInt) */
++export interface SoundRandom {
++  /** an integer from 0 (included) to `bound` (excluded) */
++  nextInt (bound: number): number
++}
++
++/** the game's unseeded random (SoundInstance.createUnseededRandom) */
++export const unseededSoundRandom: SoundRandom = { nextInt: bound => Math.floor(Math.random() * bound) }
++
++/**
++ * A packet's seed (the protocol's i64: protodef's [high, low] — an array, or a plain one once passed between threads —,
++ * a bigint, a safe integer or its digits) as its high and low 32 bits; undefined for anything else
++ */
++export const seedHalves = (seed: unknown): [high: number, low: number] | undefined => {
++  if (Array.isArray(seed) && seed.length === 2 && seed.every(half => Number.isInteger(Number(half)))) return [Math.trunc(Number(seed[0])), Math.trunc(Number(seed[1]))]
++  let long: bigint | undefined
++  try {
++    if (typeof seed === 'bigint') long = seed
++    else if (typeof seed === 'number' && Number.isSafeInteger(seed)) long = BigInt(seed)
++    else if (typeof seed === 'string' && /^-?\d+$/.test(seed)) long = BigInt(seed)
++  } catch {}
++  if (long === undefined) return undefined
++  return [Number(BigInt.asIntN(32, long >> 32n)), Number(BigInt.asIntN(32, long))]
++}
++
++/** RandomSource.create(seed) for a packet's seed; the unseeded random when it has none */
++export const seededSoundRandom = (seed: unknown): SoundRandom => {
++  const halves = seedHalves(seed)
++  if (!halves) return unseededSoundRandom
++  const random = new JavaRandom().setSeedLong(halves[0], halves[1])
++  return { nextInt: bound => random.nextInt(bound) }
++}
++
++/**
++ * WeighedSoundEvents.getSound: an entry drawn by its weight — a file, or another event it names (its variants, marked
++ * `via` in the map, one entry weighing their total), whose variant is then drawn the same way with the same random —;
++ * undefined when nothing weighs (the game's empty sound: nothing played)
++ */
++export const pickVariant = <T extends { weight: number, via?: number[] }>(variants: readonly T[], random: SoundRandom, depth = 0): T | undefined => {
++  const entries: Array<{ via?: number, weight: number, variants: T[] }> = []
++  for (const variant of variants) {
++    const via = variant.via?.[depth]
++    const last = entries.at(-1)
++    if (via !== undefined && last?.via === via) {
++      last.variants.push(variant)
++      last.weight += variant.weight
++    } else {
++      entries.push({ via, weight: variant.weight, variants: [variant] })
++    }
++  }
++  const total = entries.reduce((sum, entry) => sum + entry.weight, 0)
++  if (!entries.length || total <= 0) return undefined
++  let index = random.nextInt(total)
++  for (const entry of entries) {
++    index -= entry.weight
++    if (index < 0) return entry.via === undefined ? entry.variants[0] : pickVariant(entry.variants, random, depth + 1)
++  }
++  return undefined
++}
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index 469946a..c2be52f 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -8,6 +8,7 @@ import { computeEffectiveVolume, DEFAULT_ATTENUATION_DISTANCE } from './soundAtt
+ import { parseSoundMapVariant, type SoundEntry } from './soundMapFormat'
+ import { getEmbeddedSoundUrl } from './embeddedSounds'
+ import { blockSoundType, NO_SOUND, type BlockSoundCategory } from './blockSounds'
++import { pickVariant, type SoundRandom, unseededSoundRandom } from './soundRandom'
+ 
+ interface SoundMeta {
+   format: string
+@@ -78,8 +79,9 @@ export const packSoundFile = (name: unknown, format: string): string | undefined
+ /**
+  * Variants of the maps that stand for another sound event (sounds.json `type: event`: a map keeps its name as the file,
+  * no folder in it) replaced by that event's variants, as the game resolves them: the named event counts with its total
+- * weight in the draw, its variant's volume and pitch multiplied by the entry's. A name that resolves to nothing is left out
+- * (the game draws it with no weight).
++ * weight in the draw, its variant's volume and pitch multiplied by the entry's, marked with the entry (`via`: the game
++ * draws the entry, then the variant — soundRandom.ts pickVariant). A name that resolves to nothing is left out (the game
++ * draws it with no weight).
+  */
+ export function resolveEventReferences (soundsPerName: Record<string, SoundEntry[]>) {
+   const isReference = (entry: SoundEntry) => !entry.file.includes('/')
+@@ -90,13 +92,13 @@ export function resolveEventReferences (soundsPerName: Record<string, SoundEntry
+     if (seen.has(name)) return []
+     seen.add(name)
+     const out = [] as SoundEntry[]
+-    for (const entry of soundsPerName[name] ?? []) {
++    for (const [index, entry] of (soundsPerName[name] ?? []).entries()) {
+       if (!isReference(entry)) {
+         out.push(entry)
+         continue
+       }
+       for (const variant of resolve(soundKeyOf(entry.file), seen)) {
+-        out.push({ ...variant, volume: variant.volume * entry.volume, pitch: variant.pitch * entry.pitch })
++        out.push({ ...variant, volume: variant.volume * entry.volume, pitch: variant.pitch * entry.pitch, via: [index, ...variant.via ?? []] })
+       }
+     }
+     seen.delete(name)
+@@ -196,7 +198,11 @@ export class SoundMap {
+     await scan(soundsBasePath)
+   }
+ 
+-  async getSoundUrl (soundName: string, volume = 1, depth = 0): Promise<{ url: string; volume: number; attenuationDistance: number; pitch: number; timeout?: number } | undefined> {
++  /**
++   * The variant of a sound event to play: drawn by its weight with `random` (a server's sound: its seed's — soundRandom.ts
++   * —, else unseeded), its file's address, its volume (× `volume`), attenuation distance and pitch
++   */
++  async getSoundUrl (soundName: string, volume = 1, depth = 0, random: SoundRandom = unseededSoundRandom): Promise<{ url: string; volume: number; attenuationDistance: number; pitch: number; timeout?: number } | undefined> {
+     const soundKey = soundKeyOf(soundName)
+     const effectiveVolume = (soundEntryVolume: number) => computeEffectiveVolume(soundEntryVolume, volume)
+ 
+@@ -205,18 +211,32 @@ export class SoundMap {
+       const rpSound = this.activeResourcePackSoundsJson[soundKey]
+       // (Orthros) an entry that names no file a pack can hold — an address, no resource location — is none, as the game
+       // drops it: the event's other entries; none left, nothing when it replaces the game's event, else the game's
+-      const sounds = (Array.isArray(rpSound?.sounds) ? rpSound.sounds : []).filter(s => (typeof s === 'string' ? packSoundFile(s, 'ogg') : s?.type === 'event' || packSoundFile(s?.name, 'ogg')))
+-      if (!sounds.length && rpSound?.replace) return undefined
+-      // Pick a random sound from the resource pack
+-      const picked = sounds[Math.floor(Math.random() * sounds.length)]
+-      const sound = typeof picked === 'string' ? { name: picked } as ResourcePackSoundEntry : picked
++      // (an entry drawn by its weight, as the game's: a file's own, an event's the total of that event's — the pack's, else
++      // the game's)
++      const entriesOf = (event: ResourcePackSound | undefined) => {
++        const listed = event?.sounds
++        return (Array.isArray(listed) ? listed : [])
++          .filter(s => (typeof s === 'string' ? packSoundFile(s, 'ogg') : s?.type === 'event' || packSoundFile(s?.name, 'ogg')))
++          .map(entry => (typeof entry === 'string' ? { name: entry } as ResourcePackSoundEntry : entry))
++      }
++      const entries = entriesOf(rpSound)
++      if (!entries.length && rpSound?.replace) return undefined
++      const fileWeight = (entry: ResourcePackSoundEntry) => Math.max(Math.trunc((entry as { weight?: number }).weight ?? 1), 0)
++      const eventWeight = (name: string, nesting = 0): number => {
++        const key = soundKeyOf(name)
++        const pack = this.activeResourcePackSoundsJson?.[key]
++        if (!pack) return (this.soundsPerName[key] ?? []).reduce((sum, v) => sum + v.weight, 0)
++        // (an event it names in turn weighs that one's total, as far as the sound itself is followed)
++        return nesting >= 8 ? 0 : entriesOf(pack).reduce((sum, entry) => sum + (entry.type === 'event' ? eventWeight(entry.name, nesting + 1) : fileWeight(entry)), 0)
++      }
++      const sound = pickVariant(entries.map(entry => ({ entry, weight: entry.type === 'event' ? eventWeight(entry.name) : fileWeight(entry) })), random)?.entry
+       const soundVolume = sound?.volume ?? 1
+       const attenuationDistance = sound?.attenuation_distance ?? DEFAULT_ATTENUATION_DISTANCE
+       const pitch = sound?.pitch ?? 1
+ 
+       // (an entry that is another sound event: that event's sound, this entry's volume and pitch multiplied in)
+       if (sound?.type === 'event' && depth < 8) {
+-        const named = await this.getSoundUrl(sound.name, volume * soundVolume, depth + 1)
++        const named = await this.getSoundUrl(sound.name, volume * soundVolume, depth + 1, random)
+         if (named) return { ...named, pitch: named.pitch * pitch }
+       } else if (sound && this.activeResourcePackBasePath) {
+         const tryFormat = async (format: string) => {
+@@ -250,13 +270,9 @@ export class SoundMap {
+     const sounds = this.soundsPerName[soundKey]
+     if (!sounds?.length) return undefined
+ 
+-    // Pick a random sound based on weights
+-    const totalWeight = sounds.reduce((sum, s) => sum + s.weight, 0)
+-    let random = Math.random() * totalWeight
+-    const sound = sounds.find(s => {
+-      random -= s.weight
+-      return random <= 0
+-    }) ?? sounds[0]
++    // (WeighedSoundEvents.getSound: by the variants' weights — an event it names drawn first as one —; none weighs: silent)
++    const sound = pickVariant(sounds, random)
++    if (!sound) return undefined
+ 
+     const embeddedUrl = getEmbeddedSoundUrl(sound.file)
+     if (embeddedUrl) {
+diff --git a/src/sounds/soundscape.ts b/src/sounds/soundscape.ts
+index 6e8348a..6af6b8a 100644
+--- a/src/sounds/soundscape.ts
++++ b/src/sounds/soundscape.ts
+@@ -5,24 +5,28 @@ import { SoundLoops } from './soundLoops'
+ import { AmbientSounds, type PlaySound } from './ambientSounds'
+ import { BlockAmbientSounds } from './blockAmbientSounds'
+ import { EntityLoopSounds } from './entityLoopSounds'
++import { EntityBoundSounds } from './entityBoundSounds'
+ import { stopSoundMatch } from './soundMixer'
+ 
+ /**
+  * The client's own soundscape, ticked with the game (20 times a second): ambient sounds (biome loops, mood, underwater,
+- * bubble columns), blocks' idle sounds, entities' looping sounds. One-shot sounds go through the game's sound player
+- * (`play`: the server's sounds' path — muting, files, subtitles), lasting ones through SoundLoops.
+- * window.soundscape: its state and its cost (milliseconds of main thread per tick).
++ * bubble columns), blocks' idle sounds, entities' looping sounds, sounds that follow their entity. One-shot sounds go
++ * through the game's sound player (`play`: the server's sounds' path — muting, files, subtitles), lasting ones through
++ * SoundLoops. window.soundscape: its state and its cost (milliseconds of main thread per tick). Returns what plays a
++ * sound bound to an entity (entityBoundSounds.ts), undefined when it could not start.
+  */
+-export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
++export const startSoundscape = (soundMap: SoundMap, play: PlaySound): EntityBoundSounds | undefined => {
+   let loops: SoundLoops
+   let blocks: BlockAmbientSounds
+   let ambient: AmbientSounds
+   let entities: EntityLoopSounds
++  let bound: EntityBoundSounds
+   try {
+     loops = new SoundLoops(soundMap)
+     blocks = new BlockAmbientSounds(play)
+     ambient = new AmbientSounds(loops, play, (x, y, z) => blocks.bubbleColumnAt(x, y, z))
+     entities = new EntityLoopSounds(loops, (x, y, z) => blocks.isWaterAt(Math.floor(x), Math.floor(y), Math.floor(z)))
++    bound = new EntityBoundSounds(loops)
+   } catch (err) {
+     // (the game's other sounds play all the same)
+     console.warn('Soundscape not started:', err)
+@@ -49,6 +53,7 @@ export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
+     guarded('ambient', () => ambient.tick())
+     guarded('blocks', () => blocks.tick())
+     guarded('entities', () => entities.tick())
++    guarded('bound', () => bound.tick())
+     guarded('loops', () => loops.update())
+     const ms = performance.now() - start
+     stats.ticks++
+@@ -61,7 +66,11 @@ export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
+     ambient.reset()
+     blocks.reset()
+     entities.resetPlayer()
+-    if (bot.game?.dimension !== dimension) entities.stopAll()
++    bound.resetPlayer(bot.entity)
++    if (bot.game?.dimension !== dimension) {
++      entities.stopAll()
++      bound.stopAll()
++    }
+     dimension = bot.game?.dimension
+   }
+   const onSpawn = (entity: any) => guarded('entities', () => entities.onSpawn(entity))
+@@ -101,6 +110,8 @@ export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
+     bot._client.removeListener('stop_sound', onStopSound)
+     unsubscribeWater()
+     entities.stopAll()
++    bound.stopAll()
+     loops.destroy()
+   })
++  return bound
+ }
+diff --git a/src/sounds/subtitles.ts b/src/sounds/subtitles.ts
+index efcca90..7aaf7ee 100644
+--- a/src/sounds/subtitles.ts
++++ b/src/sounds/subtitles.ts
+@@ -2,16 +2,22 @@
+ // options.showSubtitles, off by default). While the option is on, every sound the game plays tells it its subtitle — the
+ // sound event's sounds.json `subtitle`, a language key (SoundMap.subtitleOf) — before any volume is looked at: a muted
+ // sound, master volume 0 included, is captioned all the same (SoundEngine.play tells its listeners first). The sound's
+-// subtitle is one line: played again, the line is refreshed, the new place added to those it was heard at. A line lasts
+-// 3 s after its place's last play (the closest place to the listener: its age fades the text from white to grey);
+-// it is shown while that place is within the sound's reach (max(volume, 1) × its attenuation distance) and, when the
+-// sound is not in front of the camera (the cosine with the look direction ≤ 0.5), with a '<' or '>' on its side.
+-// src/react/SubtitlesOverlay.tsx draws the lines.
++// subtitle is one line: played again, the line is refreshed, the new place added to those it was heard at; a line keeps
++// its place in the list and the reach of the sound that made it first (the game never drops a line). A place lasts 3 s
++// after its last play; the line is shown for its most recent place within the sound's reach (max(volume, 1) × its
++// attenuation distance; any distance for a sound without attenuation or at the listener), whose age fades the text from
++// white to grey — a lasting sound's line (soundLoops.ts: told again every 10 ticks while it can be heard) stays white
++// for its first 0.5 s —, and, when the sound is not in front of the camera (the cosine with the look direction ≤ 0.5),
++// with a '<' or '>' on its side. The listener is the camera (soundListener.ts): in third person the arrows are the
++// camera's, reversed in the front view. src/react/SubtitlesOverlay.tsx draws the lines.
+ import { options } from '../optionsStorage'
+ import type { SoundMap } from './soundsMap'
++import { listenerTransform } from './soundListener'
+ 
+ /** the game's 3000 ms (× Notification Time, 1 by default: the client has no such option) */
+ export const SUBTITLE_MS = 3000
++/** a lasting sound's line stays white this long (LOOPING_DISPLAY_FULL_BRIGHTNESS_TIME) */
++export const LOOPING_FULL_BRIGHTNESS_MS = 500
+ 
+ interface PlayedAt { x: number, y: number, z: number, time: number }
+ interface Subtitle {
+@@ -20,10 +26,20 @@ interface Subtitle {
+   /** how far it is heard: infinite for a sound without attenuation */
+   range: number
+   playedAt: PlayedAt[]
++  /** made by a lasting sound (it stays white 0.5 s before it fades) */
++  looping: boolean
+ }
+ 
+-/** a line of the overlay: its key, its arrow, the time of the place it is shown for (its fade) */
+-export interface SubtitleLine { key: string, arrow: '' | '<' | '>', time: number }
++/** a line of the overlay: its key, its arrow, the time of the place it is shown for (its fade), a lasting sound's */
++export interface SubtitleLine { key: string, arrow: '' | '<' | '>', time: number, looping: boolean }
++
++/** What a sound tells the overlay besides its place and volume (SoundEngine.notifyListeners) */
++export interface SubtitleSound {
++  /** heard at any distance: a sound without attenuation, or at the listener (SoundEngine.getRange) */
++  unlimited?: boolean
++  /** a lasting sound (SoundInstance.isLooping) */
++  looping?: boolean
++}
+ 
+ /** the lines, oldest first (drawn at the bottom) */
+ const subtitles: Subtitle[] = []
+@@ -44,9 +60,9 @@ export const clearSubtitles = () => {
+ /**
+  * A sound the game plays (botSoundSystem.ts playGeneralSound): its subtitle shown, if it has one and the option is on.
+  * `position`: where it is played; a sound of the client's own player without one (its steps, its hurt sound) is where
+- * the player is, as the game plays them at its entity.
++ * the player is, as the game plays them at its entity. `sound`: a sound heard at any distance, a lasting one.
+  */
+-export const soundSubtitle = (soundMap: SoundMap, soundKey: string, position: { x: number, y: number, z: number } | undefined, volume: number) => {
++export const soundSubtitle = (soundMap: SoundMap, soundKey: string, position: { x: number, y: number, z: number } | undefined, volume: number, sound: SubtitleSound = {}) => {
+   if (!options.showSubtitles) return
+   const subtitle = soundMap.subtitleOf(soundKey)
+   const at = position ?? bot?.entity?.position
+@@ -57,56 +73,57 @@ export const soundSubtitle = (soundMap: SoundMap, soundKey: string, position: {
+     line.playedAt = line.playedAt.filter(p => p.x !== played.x || p.y !== played.y || p.z !== played.z)
+     line.playedAt.push(played)
+   } else {
+-    subtitles.push({ key: subtitle.key, range: Math.max(volume, 1) * subtitle.attenuationDistance, playedAt: [played] })
++    subtitles.push({
++      key: subtitle.key,
++      range: sound.unlimited ? Infinity : Math.max(volume, 1) * subtitle.attenuationDistance,
++      playedAt: [played],
++      looping: !!sound.looping
++    })
+   }
+   for (const listener of listeners) listener()
+ }
+ 
+-/** The camera as the game's sound listener has it: its place, its look direction, its right (horizontal). */
+-const listenerTransform = () => {
+-  const { entity } = bot
+-  if (!entity?.position) return
+-  const { yaw, pitch } = entity
+-  const reactive = appViewer?.playerState?.reactive
+-  const position = { x: entity.position.x, y: entity.position.y + (reactive?.eyeHeight ?? 1.62), z: entity.position.z }
+-  // (mineflayer's yaw: 0 facing north, -z; the camera of the third person from the front looks back at the player)
+-  const back = reactive?.perspective === 'third_person_front' ? -1 : 1
+-  const forward = { x: -Math.sin(yaw) * Math.cos(pitch) * back, y: Math.sin(pitch) * back, z: -Math.cos(yaw) * Math.cos(pitch) * back }
+-  const right = { x: Math.cos(yaw) * back, y: 0, z: -Math.sin(yaw) * back }
+-  return { position, forward, right }
++/**
++ * Subtitle.getBestSubtitleCandidate: its only place, else its most recent place within its reach of the camera (the
++ * farthest of those played at once)
++ */
++const bestPlace = (subtitle: Subtitle, camera: { x: number, y: number, z: number }): { place: PlayedAt, distance: number } | undefined => {
++  const distanceOf = (p: PlayedAt) => Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z)
++  if (subtitle.playedAt.length === 1) return { place: subtitle.playedAt[0], distance: distanceOf(subtitle.playedAt[0]) }
++  let best: { place: PlayedAt, distance: number } | undefined
++  for (const place of subtitle.playedAt) {
++    const distance = distanceOf(place)
++    if (distance >= subtitle.range) continue
++    if (!best || place.time > best.place.time || (place.time === best.place.time && distance > best.distance)) best = { place, distance }
++  }
++  return best
+ }
+ 
+-/** The overlay's lines now (old places dropped, lines without one removed), oldest first. */
++/** The overlay's lines now (old places dropped; a line without one is not shown, its place in the list kept), oldest first. */
+ export const subtitleLines = (now = Date.now()): SubtitleLine[] => {
+-  for (let i = subtitles.length - 1; i >= 0; i--) {
+-    subtitles[i].playedAt = subtitles[i].playedAt.filter(p => now - p.time <= SUBTITLE_MS)
+-    if (!subtitles[i].playedAt.length) subtitles.splice(i, 1)
++  let any = false
++  for (const subtitle of subtitles) {
++    subtitle.playedAt = subtitle.playedAt.filter(p => now - p.time <= SUBTITLE_MS)
++    any ||= subtitle.playedAt.length > 0
+   }
+-  const camera = subtitles.length ? listenerTransform() : undefined
++  const camera = any ? listenerTransform() : undefined
+   if (!camera) return []
+   const lines = [] as SubtitleLine[]
+   for (const subtitle of subtitles) {
+-    let closest: PlayedAt | undefined
+-    let closestDistance = Infinity
+-    for (const p of subtitle.playedAt) {
+-      const distance = Math.hypot(p.x - camera.position.x, p.y - camera.position.y, p.z - camera.position.z)
+-      if (distance < closestDistance) {
+-        closest = p
+-        closestDistance = distance
+-      }
+-    }
+-    if (!closest || (Number.isFinite(subtitle.range) && closestDistance >= subtitle.range)) continue
++    const best = subtitle.playedAt.length ? bestPlace(subtitle, camera.position) : undefined
++    // (Subtitle.isAudibleFrom: any distance for a sound without reach, else its place within it)
++    if (!best || best.distance >= subtitle.range) continue
+     // (the game's Vec3.normalize: a sound at the camera has no direction, so no arrow)
+     let arrow: SubtitleLine['arrow'] = ''
+-    if (closestDistance >= 1e-5) {
+-      const dx = (closest.x - camera.position.x) / closestDistance
+-      const dy = (closest.y - camera.position.y) / closestDistance
+-      const dz = (closest.z - camera.position.z) / closestDistance
++    if (best.distance >= 1e-5) {
++      const dx = (best.place.x - camera.position.x) / best.distance
++      const dy = (best.place.y - camera.position.y) / best.distance
++      const dz = (best.place.z - camera.position.z) / best.distance
+       const inView = camera.forward.x * dx + camera.forward.y * dy + camera.forward.z * dz > 0.5
+-      const rightDot = camera.right.x * dx + camera.right.z * dz
++      const rightDot = camera.right.x * dx + camera.right.y * dy + camera.right.z * dz
+       if (!inView) arrow = rightDot > 0 ? '>' : rightDot < 0 ? '<' : ''
+     }
+-    lines.push({ key: subtitle.key, arrow, time: closest.time })
++    lines.push({ key: subtitle.key, arrow, time: best.place.time, looping: subtitle.looping })
+   }
+   return lines
+ }

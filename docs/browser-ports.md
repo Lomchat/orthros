@@ -7200,9 +7200,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   both go at the login as the game then sent them. Space Squid — the browser's own world and its Open to LAN guests —
   keeps the configuration phase's client information for the player, as the game's server does (its dependency patch:
   the view distance it sends each player the chunks of, else the world's own; it read only play's, and a LAN guest that
-  sends it only in the configuration got no chunk past the first square around its spawn). **`player_loaded`** (from
-  1.21.4) is sent when the level loading screen closes — after the world's login and after every respawn (death, portal,
-  dimension change), as the game's ClientPacketListener does — instead of at the first health packet, before any terrain
+  sends it only in the configuration got no chunk past the first square around its spawn). The browser's own player's
+  is kept from its login, before that phase: its in-memory connection is made as the world starts listening, before
+  Space Squid's modules are there (without it, found at the r7 integration, the world's own 2 chunks instead of the
+  player's render distance). **`player_loaded`** (from 1.21.4) is sent when the level loading screen closes — after
+  the world's login and after every respawn (death, portal, dimension change), as the game's ClientPacketListener
+  does — instead of at the first health packet, before any terrain
   was there. The server ignores the player's moves, actions and attacks until it comes and nothing hurts them, at most
   60 ticks after the login or the respawn (its own fallback: the player is not left invulnerable longer than with the
   game, and no longer vulnerable on a loading screen). Until then the player does not tick, as the game's local player:
@@ -7252,7 +7255,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   the list; a `/transfer` to the server's public name followed in the same page, TRANSFER intention, version 26.3;
   `lastConnectOptions` null after leaving; no page error. On a browser world opened to LAN
   (`tools/minecraft/check-lan.mjs`, its VIEW line): Space Squid's view of the guest 3 — its render distance, from its
-  configuration phase; the host's 2 —, the guest sent 49 chunks, past the world's first 25.
+  configuration phase; the host's 2 then, the world's own, before the fix of its login above —, the guest sent 49
+  chunks, past the world's first 25.
 - **The multiplayer screen** as the game's (`src-patches/0077-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
   client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
   ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,

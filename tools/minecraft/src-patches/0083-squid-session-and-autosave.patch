@@ -1,0 +1,1522 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index d0e2d08..f8ecc97 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -3205,11 +3205,50 @@ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..afa53ddbcba1373db111c05e5d5a50ba
+          }
+      };
+  };
++diff --git a/dist/lib/modules/log.js b/dist/lib/modules/log.js
++index 2a6859b84d1ae04cff553f27af8013d790bdd670..5696c776422df2b768556cafda32eb151977d122 100644
++--- a/dist/lib/modules/log.js
+++++ b/dist/lib/modules/log.js
++@@ -69,6 +69,13 @@ if (isInNode) {
++ }
++ const server = function (serv, settings) {
++     _servers.push(serv);
+++    // (Orthros) out of the list once it quits: the list kept every server the page had started — the web client's
+++    // worlds left without a reload stayed in memory, each with its world
+++    serv.cleanupFunctions.push(() => {
+++        const at = _servers.indexOf(serv);
+++        if (at >= 0)
+++            _servers.splice(at, 1);
+++    });
++     // Keep a rolling buffer of recent logs and errors for debug HTTP endpoints
++     serv._logBuffer ??= [];
++     serv._errorBuffer ??= [];
+ diff --git a/dist/lib/modules/logout.js b/dist/lib/modules/logout.js
+-index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..8573985b089f1283c9a2390c991d725bdb98c287 100644
++index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..872ce893a8ee2020d0b99a82b02a6ff9daab8169 100644
+ --- a/dist/lib/modules/logout.js
+ +++ b/dist/lib/modules/logout.js
+-@@ -32,7 +32,8 @@ const player = function (player, serv, { worldFolder }) {
++@@ -15,12 +15,17 @@ const server = function (serv) {
++                 serv.err('[quit] Error in cleanup function: ' + err);
++             }
++         });
++-        await Promise.all(serv.players.map((player) => {
+++        // (Orthros) each player's leaving awaited from before it is kicked, over a copy of the list (a player leaving is
+++        // taken out of it): an in-memory connection — the web client's own single player — ends at once, its
+++        // 'disconnected' came before it was awaited and the quit never ended
+++        await Promise.all([...serv.players].map((player) => {
+++            const gone = (0, once_1.default)(player, 'disconnected');
++             player.kick(reason);
++-            return (0, once_1.default)(player, 'disconnected');
+++            return gone;
++         }));
+++        const closed = (0, once_1.default)(serv._server, 'close');
++         serv._server.close();
++-        await (0, once_1.default)(serv._server, 'close');
+++        await closed;
++     };
++ };
++ exports.server = server;
++@@ -32,7 +37,8 @@ const player = function (player, serv, { worldFolder }) {
+          if (!player.disconnected) {
+              player._unloadAllChunks?.();
+              if (player.username) {
+@@ -3219,6 +3258,18 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..8573985b089f1283c9a2390c991d725b
+                  player.bridge.player_info({
+                      action: {
+                          remove_player: true,
++@@ -52,7 +58,10 @@ const player = function (player, serv, { worldFolder }) {
++             delete serv.uuidToPlayer[player.uuid];
++             player.disconnected = true;
++         }
++-        player.save?.();
+++        // (Orthros) not a player who left before being in the world (world.js inWorld): its data not all read yet,
+++        // saving it wrote it empty — a LAN guest leaving during its join lost its inventory
+++        if (player.inWorld)
+++            player.save?.();
++     });
++ };
++ exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526480f03e8 100644
+ --- a/dist/lib/modules/mobs.js
+@@ -4776,7 +4827,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f9402623e47 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a36490504ebaa 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -73,16 +73,29 @@ const server = async function (serv, options) {
+@@ -4871,8 +4922,57 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f94
+          }
+          catch (err) {
+              seed = newSeed;
+-@@ -228,6 +267,14 @@ const server = async function (serv, options) {
++@@ -205,6 +244,45 @@ const server = async function (serv, options) {
++             pending.set(key, promise);
++             return promise;
++         };
+++        serializeSaves(world);
+++    };
+++    /**
+++     * (Orthros) A world's changed chunks written one batch at a time, the batch taken out of the queue before it is
+++     * written. prismarine-world's `saveNow` emptied the queue after its writes: a chunk changed again while they ran (a
+++     * block placed during the second's flush) was dropped from the queue unsaved, and the change was lost when the page
+++     * closed; two flushes at once (its interval and a save of the whole game) wrote the same region file together. A
+++     * column waiting to be unloaded stays while it has changes to write.
+++     */
+++    const serializeSaves = (world) => {
+++        if (!world.storageProvider)
+++            return;
+++        let chain = Promise.resolve();
+++        world.saveNow = function () {
+++            const run = chain.then(async () => {
+++                if (this.savingQueue.size === 0)
+++                    return;
+++                const batch = [...this.savingQueue.entries()];
+++                this.savingQueue.clear();
+++                await Promise.all(batch.map(async ([key, { chunkX, chunkZ }]) => {
+++                    const column = this.columns[key];
+++                    if (!column)
+++                        return;
+++                    try {
+++                        await this.storageProvider.save(chunkX, chunkZ, column);
+++                    }
+++                    catch (e) {
+++                        serv.warn?.(`Could not save chunk ${key}: ${e?.message}`);
+++                    }
+++                }));
+++                for (const [key, { chunkX, chunkZ }] of this.unloadQueue.entries()) {
+++                    if (!this.savingQueue.has(key))
+++                        this.forceUnloadColumn(key, chunkX, chunkZ);
+++                }
+++                this.emit('doneSaving');
+++            });
+++            chain = run.catch(() => { });
+++            return run;
+++        };
++     };
++     const generationModule = generations_1.default[generation.name] ? generations_1.default[generation.name] : require(generation.name);
++     const genOpts = generation.options;
++@@ -226,8 +304,17 @@ const server = async function (serv, options) {
++     serv.overworld.generatorName = generation.name;
++     serv.overworld.strongholds = originalGenerator.strongholds;
+      serv.overworld.spawnPosition = originalGenerator.spawnPosition;
+++    serv.overworld.disposeGenerator = originalGenerator?.dispose;
+      patchWorld(serv.overworld);
+      dedupeGetColumn(serv.overworld);
+ +    if (newWorld && options.bonusChest) {
+@@ -4886,7 +4986,148 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f94
+      // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
+      const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
+      const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
+-@@ -637,17 +684,73 @@ const server = async function (serv, options) {
++@@ -518,6 +605,9 @@ const server = async function (serv, options) {
++     serv.savePlayersSingleplayer = async () => {
++         if (!worldFolder)
++             return;
+++        // (Orthros) only players in the world: one still logging in has no inventory yet, and saving it then wrote it empty
+++        if (!serv.players[0]?.inWorld)
+++            return;
++         const savedData = await serv.players[0].save();
++         // if we ever support level.dat saving this function needs to be changed i guess
++         const levelDatContent = await fs_1.default.promises.readFile(worldFolder + '/level.dat');
++@@ -526,7 +616,7 @@ const server = async function (serv, options) {
++         parsed.value.Data.value.Player = savedData;
++         const newDataCompressed = await (0, node_gzip_1.gzip)(prismarine_nbt_1.default.writeUncompressed(parsed));
++         await fs_1.default.promises.writeFile(worldFolder + '/level.dat', newDataCompressed);
++-        await Promise.all(serv.players.slice(1).map(async (player) => player.save()));
+++        await Promise.all(serv.players.slice(1).filter(player => player.inWorld).map(async (player) => player.save()));
++     };
++     // serv.commands.add({
++     //   base: 'data',
++@@ -599,55 +689,169 @@ const server = async function (serv, options) {
++         setTimeout(() => { serv.writeLevelDat().catch((e) => serv.warn(`Could not write level.dat: ${e.message}`)); });
++     }
++     console.log('worlds init done');
++-    // Periodic autosave: world and all players
++-    const autosaveMs = options.savingInterval === false ? 0 : (typeof options.savingInterval === 'number' ? options.savingInterval : 60_000);
++-    if (autosaveMs > 0 && options.worldFolder) {
++-        let lastBroadcastTs = 0;
++-        const doAutosave = async () => {
++-            try {
++-                // Save level.dat if needed
++-                await serv.writeLevelDat();
++-                await serv.savePortals?.();
++-                // Save worlds if backend supports it
++-                // prismarine-world saves chunks automatically when constructed with anvil; here we ensure flush via stop/start
++-                // Save players
++-                await Promise.allSettled(serv.players.map(p => p.save()));
++-                // Also flush JSON player stores if the database module is loaded
++-                await serv.saveAllPlayerDataToDisk?.();
++-                // Broadcast a single "Server saved" message (no spam more than once per interval)
++-                const now = Date.now();
++-                if (now - lastBroadcastTs > autosaveMs - 10_000 && options.broadcastSaves) {
++-                    serv.broadcast('§7[autosave] Server saved');
++-                    lastBroadcastTs = now;
++-                }
+++    // ---------------------------------------------------------------- (Orthros) the game's saves
+++    // What the game's server writes when it saves (MinecraftServer.saveEverything): level.dat — the single player's own
+++    // player in it —, every player's data, every world's changed chunks; here also the portals and the players' stores.
+++    // `serv.isSaving` while it runs, and 'saving' (true, then false): the client's "Saving world" indicator
+++    // (MinecraftServer.isCurrentlySaving). One write of level.dat and the players at a time: a save asked while another
+++    // waits is that one; a background flush of the players is skipped while a save is to come.
+++    serv.isSaving = false;
+++    let writing = Promise.resolve();
+++    const inTurn = (fn) => {
+++        const run = writing.then(fn);
+++        writing = run.catch(() => { });
+++        return run;
+++    };
+++    let nextSave;
+++    let nextSaveWithPlayers = false;
+++    let nextPlayers;
+++    /** the whole game saved (`players` false: not the players — the client's noSave) */
+++    serv.saveEverything = ({ players = true } = {}) => {
+++        nextSaveWithPlayers ||= players;
+++        nextSave ??= inTurn(async () => {
+++            const withPlayers = nextSaveWithPlayers;
+++            nextSave = undefined;
+++            nextSaveWithPlayers = false;
+++            serv.isSaving = true;
+++            serv.emit('saving', true);
+++            // (each part even when one before failed — the chunks above all —, the first failure said at the end)
+++            let failure;
+++            const part = async (fn) => { try {
+++                await fn();
++             }
++             catch (e) {
++-                serv.warn('Autosave failed: ' + e?.message);
++-            }
++-        };
++-        serv.setInterval(doAutosave, autosaveMs);
++-    }
+++                failure ??= e;
+++            } };
+++            await part(() => serv.writeLevelDat());
+++            // (after level.dat: its player is read from it and written back into it)
+++            if (withPlayers)
+++                await part(() => serv.savePlayersSingleplayer());
+++            await part(() => serv.savePortals?.());
+++            await part(() => serv.saveAllPlayerDataToDisk?.());
+++            await part(() => Promise.all(Object.values(serv.worlds).map(async (world) => world.saveNow?.())));
+++            serv.isSaving = false;
+++            serv.emit('saving', false);
+++            if (failure)
+++                throw failure;
+++        });
+++        return nextSave;
+++    };
+++    /**
+++     * The players' data written again a second after a world's changed chunks were (prismarine-world writes them every
+++     * second) or a player's inventory changed: a page closed without leaving the world keeps what it saved together — a
+++     * block mined and its item in the inventory, not one without the other. The browser's stand-in for the save the game
+++     * makes as its window closes; not the game's save (no indicator).
+++     */
+++    let flushTimer;
+++    // (a plain timer, cleared as the server quits: the timer manager keeps every timeout it made)
+++    serv.cleanupFunctions.push(() => { clearTimeout(flushTimer); flushTimer = -1; });
+++    serv.flushPlayersSoon = () => {
+++        if (flushTimer || !worldFolder)
+++            return;
+++        flushTimer = setTimeout(() => {
+++            flushTimer = undefined;
+++            if (serv.isSaving || nextSave || nextPlayers || !serv.players.length)
+++                return;
+++            nextPlayers = inTurn(async () => {
+++                nextPlayers = undefined;
+++                await serv.savePlayersSingleplayer();
+++            }).catch((e) => serv.warn(`Could not save the players: ${e?.message}`));
+++        }, 1000);
+++    };
+++    const watchFlushes = (world) => { world.on?.('doneSaving', () => { if (!serv.isSaving) serv.flushPlayersSoon(); }); };
+++    for (const world of Object.values(serv.worlds))
+++        watchFlushes(world);
+++    serv.on('worldCreated', watchFlushes);
+++    // The game's autosave (MinecraftServer.tickServer, autoSave): every 6000 ticks — 5 minutes at 20 a second, its
+++    // computeNextAutosaveInterval —, counted in the server's ticks, so a paused game counts none. Off with
+++    // `options.autosave` false or 0, else that many ticks.
+++    serv.autosaveInterval = options.autosave === false ? 0 : (typeof options.autosave === 'number' ? options.autosave : 6000);
+++    serv.ticksUntilAutosave = serv.autosaveInterval;
+++    serv.on('tick', () => {
+++        if (!worldFolder || serv.autosaveInterval <= 0 || --serv.ticksUntilAutosave > 0)
+++            return;
+++        serv.ticksUntilAutosave = serv.autosaveInterval;
+++        serv.saveEverything().catch((e) => serv.warn(`Autosave failed: ${e?.message}`));
+++    });
++     return () => {
++         for (const world of Object.values(serv.worlds)) {
++             // world.throwOnReadWrite = true
++             world.stopSaving();
++             // chunks changed since the last interval (a chest edited just before closing) are written too
++             void world.saveNow?.().catch(() => { });
+++            // (Orthros) its generator's workers stopped: a world left without reloading the page leaves none running
+++            Promise.resolve().then(() => world.disposeGenerator?.()).catch(() => { });
++         }
+      };
+  };
+  exports.server = server;
+@@ -4961,7 +5202,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f94
+              if (original === 'customized')
+                  return 'customized';
+              return original;
+-@@ -664,9 +767,23 @@ const levelDatWriter = (serv, options) => {
++@@ -664,9 +868,23 @@ const levelDatWriter = (serv, options) => {
+              //   }
+              // },
+              LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
+@@ -4986,7 +5227,20 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f94
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -886,6 +1003,15 @@ const player = function (player, serv, settings) {
++@@ -685,6 +903,12 @@ const player = function (player, serv, settings) {
++     player.save = async () => {
++         return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), serv.supportFeature('theFlattening'), settings.useInMemoryStorage ?? true);
++     };
+++    // (Orthros) in the world once spawned: its inventory and the rest of its data are there, the game's saves write it;
+++    // a change of its inventory written a second later (serv.flushPlayersSoon)
+++    player.once('spawned', () => {
+++        player.inWorld = true;
+++        player.inventory?.on?.('updateSlot', () => serv.flushPlayersSoon?.());
+++    });
++     player._unloadChunk = (chunkX, chunkZ) => {
++         serv._unloadPlayerChunk(chunkX, chunkZ, player);
++         if (serv.supportFeature('unloadChunkByEmptyChunk')) {
++@@ -886,6 +1110,15 @@ const player = function (player, serv, settings) {
+              angle: 0,
+          });
+      };
+@@ -5002,7 +5256,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..05df27a2ea6d53a174952c2376869f94
+      player._unloadAllChunks = () => {
+          Object.keys(player.loadedChunks)
+              .map((key) => key.split(',').map(a => parseInt(a)))
+-@@ -917,11 +1043,14 @@ const player = function (player, serv, settings) {
++@@ -917,11 +1150,14 @@ const player = function (player, serv, settings) {
+                  isFlat: false,
+                  copyMetadata: true
+              });
+diff --git a/patches/mcraft-fun-mineflayer.patch b/patches/mcraft-fun-mineflayer.patch
+new file mode 100644
+index 0000000..fb3359c
+--- /dev/null
++++ b/patches/mcraft-fun-mineflayer.patch
+@@ -0,0 +1,31 @@
++diff --git a/build/server.js b/build/server.js
++index 05106660b9b2202dcc5597f49d48125cdc0791c6..436138f9612e10dd61469ee7fde3a1a147b9089e 100644
++--- a/build/server.js
+++++ b/build/server.js
++@@ -292,12 +292,14 @@ const createMineflayerPluginServer = (bot, options) => {
++                 httpsServer.close();
++         }
++     });
++-    (0, exit_hook_1.default)(() => {
+++    // (Orthros) let go of with the bot: its module's list kept this plugin, the bot and its world with it, after the session
+++    const forgetExitHook = (0, exit_hook_1.default)(() => {
++         tcpServer?.close();
++         wsServer?.close();
++         if (httpsServer)
++             httpsServer.close();
++     });
+++    bot.once('end', () => forgetExitHook());
++     const lils = {};
++     // Add storage for UI definitions
++     const uiDefinitions = new Map();
++@@ -380,6 +382,10 @@ const createMineflayerPluginServer = (bot, options) => {
++     abortController.signal.addEventListener('abort', () => {
++         clearInterval(interval);
++     });
+++    // (Orthros) stopped with the bot: its timer kept the bot — and its world — in memory after the session, a world
+++    // left without reloading the page stayed there
+++    // (a reason of its own: an error made here would keep the stack's functions, the session's, as long as the signal lives)
+++    bot.once('end', () => abortController.abort('bot ended'));
++     customChannel.receivedProcessor = (packet) => {
++         if (packet.type === 'eval') {
++             if (options.allowEval) {
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index f99b0d5..9843d0d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -3847,7 +3847,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..cbdd2445124fe2669ce45fdb188002fa3ac01542 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..5c0afc8e5169d1207350a08c0a18a70252649846 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -4040,7 +4040,16 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..cbdd2445124fe2669ce45fdb188002fa
+      this.reactiveState.world.mesherWork = true
+      const CHUNK_SIZE = 16
+      const sectionHeight = this.getSectionHeight()
+-@@ -2072,7 +2125,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
++@@ -1960,6 +2013,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++       for (const workerIndex in this.toWorkerMessagesQueue) {
++         const worker = this.workers[Number(workerIndex)]
++         const messages = this.toWorkerMessagesQueue[workerIndex]
+++        // (Orthros: the workers gone meanwhile — the world left —: nothing to send)
+++        if (!worker) continue
++         worker.postMessage(messages)
++         if (!this.mesherLogger.active) continue
++         for (const message of messages) {
++@@ -2072,7 +2127,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
+      const blob = new Blob([workerCode], { type: 'text/javascript' })
+      worker = new Worker(window.URL.createObjectURL(blob))
+    } else {
+@@ -9803,10 +9812,10 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8f9d1ae46bf69995fc86302fc5e05932
+      this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
+      group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5eb0327d4d 100644
++index b821d1897a4c4709676891643f85684014e4ff02..6d60e5f77e3cf22b103ccc903ff3048c4f643f90 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+-@@ -12,11 +12,24 @@ import { snakeCase } from 'change-case'
++@@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+  import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
+  import { Team } from 'mineflayer'
+  import PrismarineChatLoader from 'prismarine-chat'
+@@ -9828,13 +9837,14 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+ +} from '../lib/utils/skins'
+ +import { componentPlainText, renderComponent } from '../sign-renderer'
+ +import { createCanvas, versionToNumber } from '../lib/utils'
+++import { bindAbortableEmitterListener } from '../lib/bindAbortableListener'
+  import { configurePlayerSkinMaterials, PlayerObjectType } from '../lib/createPlayerObject'
+  import { getBlockMeshFromModel } from './holdingBlock'
+ +import { getItemMapId, MAP_IMAGE_EXTENT } from './heldMap'
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,13 +73,63 @@ import {
++@@ -60,13 +74,63 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -9900,7 +9910,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +146,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +147,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -9910,7 +9920,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -202,6 +268,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +269,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -9920,7 +9930,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +278,7 @@ function getUsernameTexture(
++@@ -209,6 +279,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -9928,7 +9938,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,7 +287,8 @@ function getUsernameTexture(
++@@ -217,7 +288,8 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -9938,7 +9948,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    let textWidth = 0
+    for (const line of plainLines) {
+      const width = measureCtx.measureText(line).width + padding * 2
+-@@ -236,7 +307,7 @@ function getUsernameTexture(
++@@ -236,7 +308,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -9947,7 +9957,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +336,45 @@ function getUsernameTexture(
++@@ -265,17 +337,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -9996,7 +10006,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +418,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +419,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -10048,7 +10058,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +502,13 @@ function getEntityMesh(
++@@ -362,24 +503,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -10080,7 +10090,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +521,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +522,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -10112,7 +10122,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +556,26 @@ export class Entities {
++@@ -402,10 +557,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -10140,7 +10150,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +627,25 @@ export class Entities {
++@@ -457,9 +628,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -10167,7 +10177,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +663,57 @@ export class Entities {
++@@ -477,15 +664,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -10226,8 +10236,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -509,16 +737,39 @@ export class Entities {
+-     this.worldRenderer.resourcesManager.on('assetsInventoryReady', () => this.reloadEntities())
++@@ -505,20 +734,46 @@ export class Entities {
++   }
++ 
++   watchResourcesUpdates() {
++-    this.worldRenderer.resourcesManager.on('assetsTexturesUpdated', () => this.reloadEntities())
++-    this.worldRenderer.resourcesManager.on('assetsInventoryReady', () => this.reloadEntities())
+++    // (Orthros: until the world renderer is destroyed — the resources manager outlives it, and its listeners kept every
+++    // world left without reloading the page, with its entities, in memory)
+++    const { signal } = this.worldRenderer.abortController
+++    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsTexturesUpdated', () => this.reloadEntities(), signal)
+++    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsInventoryReady', () => this.reloadEntities(), signal)
+    }
+  
+ +  /** (Orthros) 'basic': the game's hitboxes (F3 + B, entityHitbox.ts) on every entity, the local player's model included */
+@@ -10273,7 +10292,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,7 +812,11 @@ export class Entities {
++@@ -561,7 +816,11 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -10286,7 +10305,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+      this.clock.update(performance.now())
+      const dt = Math.min(this.clock.getDelta(), 1 / 30)
+-@@ -585,8 +840,13 @@ export class Entities {
++@@ -585,8 +844,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -10300,7 +10319,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +859,6 @@ export class Entities {
++@@ -599,7 +863,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -10308,7 +10327,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +879,13 @@ export class Entities {
++@@ -620,7 +883,13 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -10323,7 +10342,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -665,7 +930,269 @@ export class Entities {
++@@ -665,7 +934,269 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -10593,7 +10612,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1228,40 @@ export class Entities {
++@@ -701,41 +1232,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -10661,7 +10680,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1279,8 @@ export class Entities {
++@@ -753,7 +1283,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -10671,7 +10690,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      })
+    }
+  
+-@@ -771,72 +1298,12 @@ export class Entities {
++@@ -771,72 +1302,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -10749,7 +10768,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1330,8 @@ export class Entities {
++@@ -863,13 +1334,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -10765,7 +10784,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1351,8 @@ export class Entities {
++@@ -889,7 +1355,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -10775,7 +10794,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1396,7 @@ export class Entities {
++@@ -933,9 +1400,7 @@ export class Entities {
+        return
+      }
+  
+@@ -10786,7 +10805,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1452,23 @@ export class Entities {
++@@ -991,13 +1456,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -10812,7 +10831,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1519,8 @@ export class Entities {
++@@ -1048,6 +1523,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -10821,7 +10840,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1538,14 @@ export class Entities {
++@@ -1065,14 +1542,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -10839,7 +10858,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+        return
+      }
+  
+-@@ -1091,11 +1564,26 @@ export class Entities {
++@@ -1091,11 +1568,26 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -10870,7 +10889,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1120,7 +1608,21 @@ export class Entities {
++@@ -1120,7 +1612,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -10893,7 +10912,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1638,22 @@ export class Entities {
++@@ -1136,14 +1642,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -10918,7 +10937,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      }
+  
+      // Render proper 3D model for items
+-@@ -1163,9 +1673,17 @@ export class Entities {
++@@ -1163,9 +1677,17 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -10937,7 +10956,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1691,48 @@ export class Entities {
++@@ -1173,17 +1695,48 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -10989,7 +11008,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +1744,8 @@ export class Entities {
++@@ -1195,7 +1748,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -10999,7 +11018,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1753,12 @@ export class Entities {
++@@ -1203,6 +1757,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -11012,7 +11031,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1794,14 @@ export class Entities {
++@@ -1238,8 +1798,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -11029,7 +11048,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1821,9 @@ export class Entities {
++@@ -1259,7 +1825,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -11040,7 +11059,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,53 +1856,52 @@ export class Entities {
++@@ -1292,53 +1860,52 @@ export class Entities {
+              }
+            }
+          }
+@@ -11115,7 +11134,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1912,35 @@ export class Entities {
++@@ -1349,16 +1916,35 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -11152,7 +11171,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1951,24 @@ export class Entities {
++@@ -1369,24 +1955,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -11189,7 +11208,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +1985,7 @@ export class Entities {
++@@ -1403,6 +1989,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -11197,7 +11216,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2074,9 @@ export class Entities {
++@@ -1491,7 +2078,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -11208,7 +11227,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2085,7 @@ export class Entities {
++@@ -1500,9 +2089,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -11219,7 +11238,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2099,8 @@ export class Entities {
++@@ -1516,8 +2103,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -11230,7 +11249,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,26 +2108,32 @@ export class Entities {
++@@ -1525,26 +2112,32 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -11276,7 +11295,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2149,162 @@ export class Entities {
++@@ -1560,6 +2153,162 @@ export class Entities {
+      }
+    }
+  
+@@ -11439,7 +11458,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2350,35 @@ export class Entities {
++@@ -1605,12 +2354,35 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -11475,7 +11494,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2489,67 @@ export class Entities {
++@@ -1721,29 +2493,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -11554,7 +11573,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2557,425 @@ export class Entities {
++@@ -1751,12 +2561,425 @@ export class Entities {
+      })
+    }
+  
+@@ -11985,7 +12004,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2985,8 @@ export class Entities {
++@@ -1766,7 +2989,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -11995,7 +12014,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2996,11 @@ export class Entities {
++@@ -1776,10 +3000,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -12009,7 +12028,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,19 +3016,18 @@ export class Entities {
++@@ -1795,19 +3020,18 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -12036,7 +12055,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1825,8 +3045,43 @@ export class Entities {
++@@ -1825,8 +3049,43 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -12081,7 +12100,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3169,16 @@ export class Entities {
++@@ -1914,33 +3173,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -12124,7 +12143,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,15 +3226,46 @@ export class Entities {
++@@ -1988,15 +3230,46 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -12174,7 +12193,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+  
+      // Update player-specific equipment
+      if (isPlayer && entityMesh.playerObject) {
+-@@ -2005,7 +3274,7 @@ export class Entities {
++@@ -2005,7 +3278,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -12183,7 +12202,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..2bcb1a96b56ea54f83b5447ccdfe2d5e
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2058,103 +3327,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3331,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+diff --git a/src/connectionExits.ts b/src/connectionExits.ts
+index 688e6bd..6938f6d 100644
+--- a/src/connectionExits.ts
++++ b/src/connectionExits.ts
+@@ -10,7 +10,9 @@ export const connectionExits = {
+   cancel: undefined as undefined | (() => void),
+   /**
+    * The session left as the game leaves it, without reloading the page: back to the server list after a server, to
+-   * the title screen after a world or from the death screen. None while no session runs.
++   * the title screen after a world or from the death screen. None while no session runs. `stop`: what ends the world
++   * itself, the session over meanwhile (a world of this browser: its server stopped, localWorldSession.ts) — the menus
++   * once it is done.
+    */
+-  leave: undefined as undefined | (() => void),
++  leave: undefined as undefined | ((stop?: () => Promise<void>) => void | Promise<void>),
+ }
+diff --git a/src/customServer.ts b/src/customServer.ts
+index 972636f..4d3512d 100644
+--- a/src/customServer.ts
++++ b/src/customServer.ts
+@@ -16,5 +16,9 @@ export class LocalServer extends EventEmitter.EventEmitter {
+     this.emit('connection', new CustomChannelClient(true, this.version))
+   }
+ 
+-  close () { }
++  // (Orthros: closed as a server's socket closes, after the call — Space Squid's quit waits for 'close': it never came,
++  // and leaving a world of this browser had to reload the page)
++  close () {
++    setTimeout(() => this.emit('close'))
++  }
+ }
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 219ef75..2a58fa8 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -210,7 +210,9 @@ export const defaultOptions = {
+   // antiAliasing: false,
+   topRightTimeDisplay: 'never' as 'only-fullscreen' | 'always' | 'never',
+ 
+-  singleplayerAutoSave: false,
++  /** the game's Autosave Indicator (Video Settings, its options.txt name): "Saving world" at the bottom right while a
++   * world of this browser saves (SavingIndicator.tsx) */
++  showAutosaveIndicator: true,
+   alwaysBackupWorldBeforeLoading: undefined as boolean | undefined | null,
+   alwaysShowMobileControls: false,
+   /** Never enable touch controls, even if the device reports a touchscreen (e.g. laptops with mouse & keyboard). */
+diff --git a/src/flyingSquidEvents.ts b/src/flyingSquidEvents.ts
+index fff92cb..93e334f 100644
+--- a/src/flyingSquidEvents.ts
++++ b/src/flyingSquidEvents.ts
+@@ -1,14 +1,15 @@
+-import { saveServer } from './flyingSquidUtils'
+-import { watchUnloadForCleanup } from './gameUnload'
+ import { showModal } from './globalState'
+-import { options } from './optionsStorage'
+ import { chatInputValueGlobal } from './react/Chat'
+ import { showNotification } from './react/NotificationProvider'
+ import singleplayerPause from './singleplayerPause'
+ import { installLocalServerPick } from './mineflayer/pickBlock'
++import { startLocalWorldSession } from './localWorldSession'
+ 
+ export default () => {
+   singleplayerPause()
++  // (Orthros: saved as the game's single player saves — every 5 minutes played, its "Saving world" indicator —, kept by
++  // the browser, left without a reload: localWorldSession.ts. Not the client's 2 s autosave option)
++  startLocalWorldSession(localServer)
+   // (Pick Block's packets, handled as the game's server does)
+   installLocalServerPick(localServer)
+   localServer!.on('warpsLoaded', () => {
+@@ -18,15 +19,4 @@ export default () => {
+       showModal({ reactType: 'chat' })
+     })
+   })
+-
+-  if (options.singleplayerAutoSave) {
+-    const autoSaveInterval = setInterval(() => {
+-      if (options.singleplayerAutoSave) {
+-        void saveServer(true)
+-      }
+-    }, 2000)
+-    watchUnloadForCleanup(() => {
+-      clearInterval(autoSaveInterval)
+-    })
+-  }
+ }
+diff --git a/src/flyingSquidUtils.ts b/src/flyingSquidUtils.ts
+index 4863ce6..6043b24 100644
+--- a/src/flyingSquidUtils.ts
++++ b/src/flyingSquidUtils.ts
+@@ -25,14 +25,15 @@ export async function savePlayers (autoSave: boolean) {
+   await localServer.savePlayersSingleplayer()
+ }
+ 
+-// todo flying squid should expose save function instead
++/**
++ * The world of this browser saved (Orthros: the game's save — Space Squid's saveEverything, Orthros' patch: level.dat
++ * then its player in it, every player, every world's changed chunks, one save at a time —, its "Saving world" indicator
++ * while it runs: localWorldSession.ts). `autoSave`: not the players with the page's ?noSave=true.
++ */
+ export const saveServer = async (autoSave = true) => {
+   if (!localServer || fsState.isReadonly) return
+-  // todo
+-  console.time('save server')
+-  const worlds = [(localServer as any).overworld] as Array<import('prismarine-world').world.World>
+-  await Promise.all([localServer.writeLevelDat(), savePlayers(autoSave), ...worlds.map(async world => world.saveNow())])
+-  console.timeEnd('save server')
++  const players = !(autoSave && new URL(location.href).searchParams.get('noSave') === 'true')
++  await (localServer as any).saveEverything({ players })
+ }
+ export const disconnect = async () => {
+   // Orthros: leaving a private world (Orthros' server of the game) saves it, as the game's single player does (imported
+@@ -40,13 +41,15 @@ export const disconnect = async () => {
+   // nothing there may keep the player from leaving)
+   await import('./orthrosWorlds').then(async ({ saveServerWorld }) => saveServerWorld()).catch(() => {})
+   if (localServer) {
+-    await saveServer()
+-    void localServer.quit() // todo investigate we should await
++    // Orthros: a world of this browser is left as the game's single player leaves it, without reloading the page: its
++    // "Saving world" screen while its server saves and stops, then the title screen (localWorldSession.ts; imported when
++    // needed, as orthrosWorlds above)
++    await import('./localWorldSession').then(async ({ leaveLocalWorld }) => leaveLocalWorld())
++    return
+   } else if (connectionExits.leave) {
+     // Orthros: a server (or a private world) is left as the game leaves it, without reloading the page: the server list
+-    // again, the title screen after a world or from the death screen (index.ts). Single player's own server still
+-    // reloads the page: its world, files and workers are the page's
+-    connectionExits.leave()
++    // again, the title screen after a world or from the death screen (index.ts)
++    void connectionExits.leave()
+     return
+   }
+   window.history.replaceState({}, '', `${window.location.pathname}`) // remove qs
+diff --git a/src/index.ts b/src/index.ts
+index 6d88b3d..205517a 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -285,8 +285,17 @@ export async function connect (connectOptions: ConnectOptions) {
+       waitForChunks: options.waitForChunksRender !== false
+     })
+   }
++  // (Orthros: a world of this browser says the game's texts from the start, what the client loads first included; a
++  // world made now — Create World names it — its "Preparing for world creation..." first)
++  if (singleplayer) startSingleplayerLoadingProgress({ waitForChunks: shouldWaitForChunks(true), newWorld: connectOptions.serverOverrides?.levelName !== undefined })
+ 
+   let ended = false
++  /**
++   * (Orthros) What the session left on the page's own emitters and stores, undone at its cleanup: one closure of this
++   * connect() kept there kept all its scope — its bot, and with it the world — once the session was over (a world left
++   * without a reload: another world in memory each time)
++   */
++  const sessionDisposers: Array<() => void> = []
+   let bot!: typeof __type_bot
+   const handleSessionEnd = (wasKicked = false) => {
+     if (ended) return
+@@ -348,6 +357,7 @@ export async function connect (connectOptions: ConnectOptions) {
+           })
+         }
+         cleanFs()
++        for (const dispose of sessionDisposers.splice(0)) dispose()
+       },
+       date: Date.now(),
+       wasConnected: miscUiState.hadConnected
+@@ -392,12 +402,16 @@ export async function connect (connectOptions: ConnectOptions) {
+     setLoadingScreenStatus(undefined)
+     returnToMenus(toTitleScreen())
+   }
+-  /** The pause screen's Disconnect, the death screen's Title Screen (flyingSquidUtils disconnect): left without a reload. */
+-  const leaveSession = () => {
++  /**
++   * The pause screen's Disconnect, the death screen's Title Screen (flyingSquidUtils disconnect): left without a reload
++   * — a world of this browser once `stop` has saved and stopped its server (localWorldSession.ts).
++   */
++  const leaveSession = async (stop?: () => Promise<void>) => {
+     if (ended) return
+     const toTitle = toTitleScreen() || activeModalStack.some(m => m.reactType === 'death-screen')
+     console.log('Left the session')
+     handleSessionEnd(true)
++    await stop?.().catch(err => console.error('Stopping the world', err))
+     setLoadingScreenStatus(undefined)
+     resetStateAfterDisconnect()
+     returnToMenus(toTitle)
+@@ -644,7 +658,6 @@ export async function connect (connectOptions: ConnectOptions) {
+         console.log('Server plugins placed')
+       }
+ 
+-      startSingleplayerLoadingProgress({ waitForChunks: shouldWaitForChunks(true) })
+       localServer = window.localServer = window.server = startLocalServer(serverOptions)
+       connectOptions?.connectEvents?.serverCreated?.()
+       // todo need just to call quit if started
+@@ -981,6 +994,7 @@ export async function connect (connectOptions: ConnectOptions) {
+ 
+   /** (Orthros) the level loading screen's tracker, from the world's login (levelLoad.ts) */
+   let levelLoad: LevelLoad | undefined
++  sessionDisposers.push(() => { levelLoad = undefined })
+   bot.once('login', () => {
+     levelLoad = trackLevelLoad(bot)
+     // (Orthros: the world's login — the game's level loading screen, without Cancel)
+@@ -1034,6 +1048,8 @@ export async function connect (connectOptions: ConnectOptions) {
+           reportLoadingStage('chunks', loaded / total, `${loaded} / ${total}`)
+         }
+       })
++      // (the world left before all its chunks came: not followed any more)
++      sessionDisposers.push(unsub)
+     })
+   }
+ 
+@@ -1261,8 +1277,7 @@ export async function connect (connectOptions: ConnectOptions) {
+   }
+ 
+   if (!connectOptions.ignoreQs || process.env.NODE_ENV === 'development') {
+-    // todo cleanup
+-    customEvents.on('gameLoaded', () => {
++    const runQueryCommands = () => {
+       const commands = appQueryParamsArray.command ?? []
+       for (let command of commands) {
+         if (!command.startsWith('/')) command = `/${command}`
+@@ -1271,7 +1286,9 @@ export async function connect (connectOptions: ConnectOptions) {
+           bot.chat(command)
+         }
+       }
+-    })
++    }
++    customEvents.on('gameLoaded', runQueryCommands)
++    sessionDisposers.push(() => customEvents.off('gameLoaded', runQueryCommands))
+   }
+ }
+ 
+diff --git a/src/loadingProgress.ts b/src/loadingProgress.ts
+index 69a27a4..7cb22a8 100644
+--- a/src/loadingProgress.ts
++++ b/src/loadingProgress.ts
+@@ -7,16 +7,22 @@ import { subscribeWorldgenStartup, WorldgenStartupSummary } from './worldgen/wor
+ // Weights follow the time the stages take on a slow phone (iPhone XR, dev build, one worldgen worker): ~2 s server, ~2 s download, ~0.5 s generator,
+ // ~7 s warm-up, 3-7 s spawn terrain, ~10 s renderer, ~30 s chunks. `expectedMs` is about half of the typical duration (a stage without a signal is at 63 % after it,
+ // ~86 % after the typical duration), so the stage rarely ends with a big jump. Stages end on real events, a faster device just passes them quicker.
+-const SINGLEPLAYER_STAGES: LoadingStageDef[] = [
+-  { id: 'server', label: 'Starting local server', weight: 3, expectedMs: 1200 },
+-  { id: 'download', label: 'Downloading world generator', weight: 4, expectedMs: 800 },
+-  { id: 'generator', label: 'Preparing world generator', weight: 2, expectedMs: 400 },
+-  { id: 'warmup', label: 'Warming up world generator', weight: 13, expectedMs: 3500 },
+-  { id: 'spawn', label: 'Generating spawn terrain', weight: 10, expectedMs: 3000 },
+-  { id: 'join', label: 'Joining the world', weight: 2, expectedMs: 600 },
+-  { id: 'viewer', label: 'Starting renderer', weight: 18, expectedMs: 6000 },
+-  { id: 'chunks', label: 'Loading chunks', weight: 50, expectedMs: 15_000 }
++// Orthros: each stage says what the game's own screens say as its single player opens a world (`key`, its language's
++// text; `label`, its English): "Reading world data..." (WorldOpenFlows) — "Preparing for world creation..." for a world
++// made now (CreateWorldScreen) — while the world's server starts, "Preparing resources..." while its world generator (the
++// game's worldgen data) is fetched and made ready, then "Loading terrain..." (LevelLoadingScreen) until the world shows.
++const SINGLEPLAYER_STAGES: Array<LoadingStageDef & { key: string }> = [
++  { id: 'server', label: 'Reading world data...', key: 'selectWorld.data_read', weight: 3, expectedMs: 1200 },
++  { id: 'download', label: 'Preparing resources...', key: 'selectWorld.resource_load', weight: 4, expectedMs: 800 },
++  { id: 'generator', label: 'Preparing resources...', key: 'selectWorld.resource_load', weight: 2, expectedMs: 400 },
++  { id: 'warmup', label: 'Preparing resources...', key: 'selectWorld.resource_load', weight: 13, expectedMs: 3500 },
++  { id: 'spawn', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 10, expectedMs: 3000 },
++  { id: 'join', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 2, expectedMs: 600 },
++  { id: 'viewer', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 18, expectedMs: 6000 },
++  { id: 'chunks', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 50, expectedMs: 15_000 }
+ ]
++/** a world made now: its first stage is the game's "Preparing for world creation..." */
++const CREATING_WORLD = { label: 'Preparing for world creation...', key: 'createWorld.preparing' }
+ 
+ // Joining a server. Weights follow one join of wss://play.mcraft.fun (1.17.1) in desktop Chrome with the CPU 6x slower: game data 1.7 s, server ping 2.4 s,
+ // textures 1.3 s, connect + login + join 0.6 s together. Stages that cannot happen for a connection (no proxy for wss:// servers, a fixed version, no Microsoft account) are left out
+@@ -138,9 +144,12 @@ const start = (stages: LoadingStageDef[], firstStage: string) => {
+   ticker = setInterval(refresh, 100)
+ }
+ 
+-/** @param waitForChunks the loading screen stays until the chunks around the player are loaded (otherwise it ends right after the renderer started) */
+-export const startSingleplayerLoadingProgress = ({ waitForChunks }: { waitForChunks: boolean }) => {
+-  start(SINGLEPLAYER_STAGES.filter(stage => waitForChunks || stage.id !== 'chunks'), 'server')
++/**
++ * @param waitForChunks the loading screen stays until the chunks around the player are loaded (otherwise it ends right after the renderer started)
++ * @param newWorld (Orthros) a world made now (Create New World)
++ */
++export const startSingleplayerLoadingProgress = ({ waitForChunks, newWorld = false }: { waitForChunks: boolean, newWorld?: boolean }) => {
++  start(SINGLEPLAYER_STAGES.filter(stage => waitForChunks || stage.id !== 'chunks').map(stage => (newWorld && stage.id === 'server' ? { ...stage, ...CREATING_WORLD } : stage)), 'server')
+   unsubscribeWorldgen = subscribeWorldgenStartup(onWorldgenStartup)
+ }
+ 
+diff --git a/src/localWorldSession.ts b/src/localWorldSession.ts
+new file mode 100644
+index 0000000..e33ba54
+--- /dev/null
++++ b/src/localWorldSession.ts
+@@ -0,0 +1,126 @@
++// (Orthros) A world of this browser (the client's single player, Space Squid) kept and left as the game's single player
++// keeps and leaves its world:
++// - saved as the game saves (Space Squid's saveEverything, Orthros' patch of it): every 6000 ticks of its server — 5
++//   minutes played, a paused game counting none (MinecraftServer.tickServer) —, as the game pauses (singleplayerPause.ts),
++//   on /save, as the page is hidden or closed (globalDomListeners.ts, pagehide below: best effort — a page closing does
++//   not wait —) and as the player leaves; besides, Space Squid writes the world's changed chunks every second and its
++//   players a second after them or after their inventory changes, the browser's stand-in for the save the game makes as
++//   its window closes;
++// - "Saving world" at the bottom right while a save runs (SavingIndicator.tsx, its option Autosave Indicator);
++// - left without reloading the page (Save and Quit to Title, the death screen's Title Screen: flyingSquidUtils
++//   disconnect): the game's "Saving world" screen while its server saves and stops — its players let go, its timers and
++//   its generator's workers stopped, its last chunks written —, then the title screen (Minecraft.disconnectWithSavingScreen);
++// - kept by the browser: its storage asked to be persistent (never evicted when the disk runs short) when a world kept
++//   in it opens — Orthros' page's pageStorage (storage-persist.js), the browser's own call outside Orthros.
++import { setLoadingScreenStatus } from './appStatus'
++import { connectionExits } from './connectionExits'
++import { saveServer } from './flyingSquidUtils'
++import { gameText } from './gameLanguageState'
++import { fsState } from './loadSave'
++import { worldSaving } from './react/SavingIndicator'
++import { resetWorldgenStartup } from './worldgen/workerProgress'
++
++/** how long the world's server may take to stop before the menus come back anyway */
++const STOP_TIMEOUT_MS = 10_000
++
++const within = async (promise: Promise<unknown> | undefined, ms: number) => {
++  let timer: ReturnType<typeof setTimeout> | undefined
++  await Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms) })]).finally(() => clearTimeout(timer))
++}
++
++/** The world's storage asked to be persistent, once a page (Orthros' page asks for itself and for its frame: same origin). */
++let persistAsked = false
++const askPersistentStorage = () => {
++  if (persistAsked) return
++  persistAsked = true
++  const host = (() => { try { return window.parent === window ? undefined : (window.parent as any).orthrosStorage } catch { return undefined } })()
++  const asking = typeof host?.ask === 'function' ? host.ask() : navigator.storage?.persisted?.().then(async on => on || navigator.storage.persist())
++  void Promise.resolve(asking).catch(() => {})
++}
++
++/** A world's server just started (flyingSquidEvents.ts): its saves followed, its storage kept. */
++export const startLocalWorldSession = (server: any) => {
++  if (!server) return
++  worldSaving.active = false
++  worldSaving.leaving = false
++  server.on?.('saving', (on: boolean) => {
++    if (localServer === server) worldSaving.active = on
++  })
++  // (a world opened read only — a zip, a folder without write access —: nothing is written, no autosave said)
++  if (fsState.isReadonly) server.autosaveInterval = 0
++  // (?noSave=true: the client's autosaves leave the players' data as it is — Space Squid's own too)
++  if (new URL(location.href).searchParams.get('noSave') === 'true' && typeof server.saveEverything === 'function') {
++    const save = server.saveEverything
++    server.saveEverything = (opts: { players?: boolean } = {}) => save({ ...opts, players: opts.players === true })
++  }
++  if (String(server.options?.worldFolder ?? '').startsWith('/data/') && !fsState.isReadonly) askPersistentStorage()
++}
++
++let leaving: Promise<void> | undefined
++
++/**
++ * Save and Quit to Title (the death screen's Title Screen too): the game's "Saving world" screen (GenericMessageScreen)
++ * while the world's server saves and stops, then the title screen — the page not reloaded.
++ */
++export const leaveLocalWorld = async () => {
++  leaving ??= (async () => {
++    // (a variable let go of at the end: the stacks of the errors made meanwhile — an abort's — keep this function's
++    // scope, and with it the world, as long as they live)
++    let server = localServer as any
++    if (!server) return
++    setLoadingScreenStatus(gameText('menu.savingLevel', 'Saving world'), false, true)
++    worldSaving.leaving = true
++    // (nothing moves once it is saved, as the game's server halts: its ticks, the player's own physics)
++    server.pause?.()
++    const player = (globalThis as any).bot
++    if (player) {
++      player.physicsEnabled = false
++      player.clearControlStates?.()
++    }
++    try {
++      await saveServer(false)
++    } catch (err) {
++      console.error('Saving the world as it is left', err)
++    }
++    const stop = async () => {
++      // (its players let go, its timers and its generator's workers stopped: Space Squid's quit; then its last chunks)
++      await within(server.quit?.('Server closed'), STOP_TIMEOUT_MS)
++      await within(Promise.all(Object.values(server.worlds ?? {}).map(async (world: any) => world.saveNow?.())), STOP_TIMEOUT_MS)
++      // (the in-memory connection's ends let go of: they held the server and the bot until the next world)
++      const channel = (window as any).serverDataChannel
++      if (channel) channel.emitServer = channel.emitClient = () => {}
++      // (its chunks and entities let go of too: something of the page that still reaches the stopped server — an
++      // error's stack made while it stopped — then keeps an empty world, not the whole one)
++      for (const world of Object.values(server.worlds ?? {}) as any[]) world.columns = {}
++      server.entities = {}
++      server = undefined
++    }
++    if (connectionExits.leave) {
++      await connectionExits.leave(stop)
++    } else {
++      await stop()
++      location.reload()
++      return
++    }
++    // (the bot's copy of the world let go of as well, the session over: kept by the same kind of reference, it kept its
++    // chunks)
++    if (player?.world?.async) player.world.async.columns = {}
++    // (the next world starts afresh: its generator's workers, the files' state of this one)
++    resetWorldgenStartup()
++    fsState.isReadonly = false
++    fsState.syncFs = false
++    fsState.inMemorySave = false
++    fsState.remoteBackend = false
++    fsState.inMemorySavePath = ''
++  })().finally(() => {
++    leaving = undefined
++    worldSaving.active = false
++    worldSaving.leaving = false
++  })
++  return leaving
++}
++
++// (a page closed, or kept aside by the browser, with a world open: saved as it goes, as far as the page lets it)
++window.addEventListener('pagehide', () => {
++  if (localServer && !leaving) void saveServer().catch(() => {})
++})
+diff --git a/src/react/AppStatusProvider.tsx b/src/react/AppStatusProvider.tsx
+index beac109..85c92eb 100644
+--- a/src/react/AppStatusProvider.tsx
++++ b/src/react/AppStatusProvider.tsx
+@@ -98,9 +98,9 @@ const AppStatusProviderBase = () => {
+ 
+   const usingState = (isOpen ? currentState : lastState.current) as typeof currentState
+   const { isError, lastStatus, maybeRecoverable, status, hideDots, descriptionHint, loadingChunksData, loadingChunksDataPlayerChunk, minecraftJsonMessage, showReconnect, disconnectScreen, cancellable } = usingState
+-  // (Orthros: a server's connecting and terrain screens and every disconnect screen are the game's: a plain bar, no
+-  // client details)
+-  const vanilla = !!disconnectScreen || (!isError && !!lastConnectOptions.value && !lastConnectOptions.value.singleplayer)
++  // (Orthros: a server's connecting and terrain screens, a world of this browser's loading and "Saving world" screens and
++  // every disconnect screen are the game's: a plain bar, no client details)
++  const vanilla = !!disconnectScreen || (!isError && !!lastConnectOptions.value)
+   // the step reporter's message (e.g. "Downloading Minecraft data - (mc-data)") is more precise than the bar's stage label
+   const progressStep = loadingProgress.active && status && status !== loadingProgress.label ? status : undefined
+   const stalledSeconds = useLoadingStall(`${loadingProgress.label}|${loadingProgress.detail}|${status}`, isOpen && !isError && loadingProgress.active)
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 16d6bbc..683fe66 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -258,7 +258,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+   // VideoSettingsScreen: Display, Quality & Performance, Preferences. Left out, the browser doing it or the client
+   // having none of it: Fullscreen Resolution, VSync, Reduce fps when, Exclusive Fullscreen, Graphics API, the Preset,
+   // Biome Blend, Chunk Builder, Simulation Distance, Mipmap Levels, Entity Distance, Cloud Distance, See-Through Leaves,
+-  // Improved Transparency, Texture Filtering, Anisotropic Filtering, Show Autosave Indicator
++  // Improved Transparency, Texture Filtering, Anisotropic Filtering
+   video: {
+     title: ['options.videoTitle', 'Video Settings'],
+     rows: () => [
+@@ -324,6 +324,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       ),
+       header('options.video.preferences.header', 'Preferences'),
+       small(
++        bool('showAutosaveIndicator', ['options.autosaveIndicator', 'Autosave Indicator']),
+         bool('vignette', ['options.vignette', 'Show Vignette'], {
+           tooltip: optionTooltip(['options.vignette.tooltip', 'This is a subtle texture over the game screen used for reducing brightness towards the edges of the screen and warning about the world border.']),
+         }),
+diff --git a/src/react/SavingIndicator.tsx b/src/react/SavingIndicator.tsx
+new file mode 100644
+index 0000000..c0e1c67
+--- /dev/null
++++ b/src/react/SavingIndicator.tsx
+@@ -0,0 +1,70 @@
++// (Orthros) The game's autosave indicator (Hud.extractSavingIndicator, 26.3): "Saving world" (menu.savingLevel) at the
++// bottom right — 5 GUI pixels from the right edge, its 9-pixel line 5 above the bottom —, white with its shadow, while a
++// world of this browser saves (MinecraftServer.isCurrentlySaving: Space Squid's saveEverything, localWorldSession.ts).
++// It comes and goes as the game's: each client tick (50 ms, paused or not) its alpha goes a fifth of the way to 1 while
++// a save runs, to 0 once none does (Hud.tickAutosaveIndicator), the text drawn while that alpha is above 0 — over the
++// screens too (the pause menu saves the world). Its option: Autosave Indicator (Video Settings, on by default).
++import { useEffect, useState } from 'react'
++import { proxy, useSnapshot } from 'valtio'
++import { options } from '../optionsStorage'
++import { miscUiState } from '../globalState'
++import { uiText } from '../uiLanguage'
++
++/** a world of this browser is being saved (`active`), or left — its "Saving world" screen says it then (`leaving`) */
++export const worldSaving = proxy({ active: false, leaving: false })
++
++/** the client's tick */
++const TICK_MS = 50
++
++export default () => {
++  const { active, leaving } = useSnapshot(worldSaving)
++  const { showAutosaveIndicator } = useSnapshot(options)
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const [value, setValue] = useState(0)
++  const running = active || value > 0
++  useEffect(() => {
++    if (!running) return
++    // (the ticks the time gone by holds, as the game's timer counts them — at most 10 at once —, however late the page's
++    // timer comes: a save keeps the page busy)
++    let last = performance.now()
++    const timer = setInterval(() => {
++      const now = performance.now()
++      const ticks = Math.min(10, Math.floor((now - last) / TICK_MS))
++      if (!ticks) return
++      last += ticks * TICK_MS
++      if (now - last > TICK_MS) last = now
++      // (Mth.lerp(0.2, value, saving ? 1 : 0) each tick; nothing left once it would draw nothing)
++      setValue(v => {
++        const target = worldSaving.active ? 1 : 0
++        const next = target + (v - target) * 0.8 ** ticks
++        return Math.floor(255 * next) > 0 ? next : 0
++      })
++    }, TICK_MS)
++    return () => clearInterval(timer)
++  }, [running])
++
++  const alpha = Math.floor(255 * Math.min(Math.max(value, 0), 1))
++  if (!showAutosaveIndicator || !gameLoaded || leaving || alpha <= 0) return null
++  return <div
++    aria-hidden
++    style={{
++      position: 'absolute',
++      right: 5,
++      bottom: 5,
++      height: 9,
++      lineHeight: '9px',
++      zIndex: 30,
++      color: 'white',
++      textShadow: '1px 1px 0 rgb(63, 63, 63)',
++      fontFamily: 'mojangles, minecraft, monospace',
++      fontSize: 10,
++      whiteSpace: 'nowrap',
++      pointerEvents: 'none',
++      // (between two ticks, as the game draws it at the frame's partial tick)
++      opacity: alpha / 255,
++      transition: `opacity ${TICK_MS}ms linear`,
++    }}
++  >
++    {uiText('menu.savingLevel', 'Saving world')}
++  </div>
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 2149439..361ec87 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -39,6 +39,7 @@ import OpenToLanScreen from './react/OpenToLanScreen'
+ import OperatorScreens from './react/OperatorScreens'
+ import SoundMuffler from './react/SoundMuffler'
+ import NowPlayingToast from './react/NowPlayingToast'
++import SavingIndicator from './react/SavingIndicator'
+ import TouchControls from './react/TouchControls'
+ import widgets from './react/widgets'
+ import { useIsModalActive, useIsWidgetActive } from './react/utilsApp'
+@@ -294,6 +295,8 @@ const AppBase = () => {
+             <NotificationProvider />
+             {/* the game's Music Toast: the title screen's music too */}
+             <NowPlayingToast />
++            {/* (the game's autosave indicator: over the pause screen too) */}
++            <SavingIndicator />
+             <ModsPage />
+             <SelectOption />
+             {/* (the game's resource packs screen; a server's pack question: over the loading screen too) */}
+diff --git a/src/worldgen/workerProgress.ts b/src/worldgen/workerProgress.ts
+index 0cd4d12..85ff39b 100644
+--- a/src/worldgen/workerProgress.ts
++++ b/src/worldgen/workerProgress.ts
+@@ -45,6 +45,14 @@ export const applyWorkerMessage = (state: WorkerStartState, message: any): Worke
+ 
+ const states: WorkerStartState[] = []
+ const listeners = new Set<(summary: WorldgenStartupSummary) => void>()
++/** (Orthros) the workers of the world played now: a world left without a reload has its own stopped, the next one's count alone */
++let generation = 0
++
++/** (Orthros) the workers so far forgotten: their world was left (localWorldSession.ts), they are stopped */
++export const resetWorldgenStartup = () => {
++  generation++
++  states.length = 0
++}
+ 
+ export const subscribeWorldgenStartup = (listener: (summary: WorldgenStartupSummary) => void) => {
+   listeners.add(listener)
+@@ -59,8 +67,10 @@ const emit = () => {
+ /** call for every worker the factory creates */
+ export const observeWorldgenWorker = (worker: Pick<Worker, 'addEventListener'>) => {
+   const index = states.push({ stage: 'download' }) - 1
++  const of = generation
+   emit()
+   worker.addEventListener('message', event => {
++    if (of !== generation) return
+     const next = applyWorkerMessage(states[index], (event).data)
+     if (next === states[index]) return
+     states[index] = next

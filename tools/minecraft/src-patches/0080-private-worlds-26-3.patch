@@ -1,0 +1,432 @@
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index ddcad90..1366b12 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -5,6 +5,7 @@
+ // account (a guest), or when Orthros cannot run one now, the client's own single player in this browser stays.
+ import { proxy } from 'valtio'
+ import { formatText, translateUi, uiText } from './uiLanguage'
++import { ORTHROS_TEXTS } from './uiLanguageTexts'
+ import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
+ import { getConnectProxy, getCurrentUsername } from './react/ServersList'
+ import type { ConnectOptions } from './connect'
+@@ -24,11 +25,20 @@ export type ServerWorld = {
+   seed?: string | null
+   structures?: boolean
+   bonusChest?: boolean
+-  state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
++  state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'optimizing'
+   error?: string
+   progress?: number
++  /** the client version that joins it (its server's protocol); its data's release against that server's */
++  clientVersion?: string
++  versionStatus?: 'older' | 'newer'
++  /** while it starts: its copy made (backup), an older world's files upgraded (upgrade), an optimization (optimize) */
++  stage?: 'backup' | 'upgrade' | 'optimize'
++  /** the game's Optimize World on Orthros' server (optimizeServerWorld): its status (the game's key) and chunks */
++  optimize?: ServerWorldOptimization
+ }
+ 
++export type ServerWorldOptimization = { state: 'running' | 'done' | 'failed', status: string, done: number, total: number, percent: number }
++
+ export type NewServerWorld = { name: string, seed: string, type: string, gameMode: string, difficulty: string, cheats: boolean, structures: boolean, bonusChest: boolean }
+ 
+ /** The Orthros version (its manifest) whose client this page is: /ports/minecraft/<manifest>/app/… */
+@@ -54,10 +64,13 @@ const EN = {
+   deleteQuestion: 'Are you sure you want to delete this world?', deleteWarning: "'%s' will be lost forever! (A long time!)", rename: 'World Name',
+   'mode.survival': 'Survival Mode', 'mode.hardcore': 'Hardcore Mode', 'mode.creative': 'Creative Mode', version: 'Version:',
+   returnToMenu: 'Save and Quit to Title', savingLevel: 'Saving world', preparing: 'Preparing spawn area: %s%%', connecting: 'Connecting to the server...',
++  backingUp: 'Creating Backup', upgrading: 'Upgrading World Files',
+   'error.full': 'Too many worlds are being played on Orthros right now: try again in a few minutes, or play in this browser.',
+   'error.memory': "Orthros' server is short of memory right now: try again in a few minutes, or play in this browser.",
+   'error.start': "The world's server could not start.", 'error.offline': "Orthros' worlds cannot be reached right now: play in this browser meanwhile.",
+   'error.many': 'Your account keeps as many worlds as it may: delete one first.', 'error.quota': 'Your worlds fill the space of your account: delete one first.',
++  'error.room': 'Your account has no room left for a copy of this world, made before it is upgraded or optimized: delete a world first.',
++  'error.newer': 'Downgrading a world is not supported', 'error.busy': 'This world is being optimized or saved: try again once it is done.', 'error.backup': 'Backup failed',
+   'error.name': 'Choose your name on the Orthros page first.', 'error.worldName': 'This world name cannot be used: at most 64 characters, no control characters.', 'error.wait': 'Too many tries: wait a moment.', 'error.signin': 'Sign in to Orthros to keep your worlds there.',
+ }
+ /**
+@@ -77,7 +90,13 @@ const GAME_KEYS: Partial<Record<keyof typeof EN, string>> = {
+   deleteQuestion: 'selectWorld.deleteQuestion', deleteWarning: 'selectWorld.deleteWarning', rename: 'selectWorld.enterName',
+   'mode.survival': 'gameMode.survival', 'mode.hardcore': 'gameMode.hardcore', 'mode.creative': 'gameMode.creative', version: 'selectWorld.version',
+   returnToMenu: 'menu.returnToMenu', savingLevel: 'menu.savingLevel', preparing: 'menu.preparingSpawn', connecting: 'connect.connecting',
++  backingUp: 'selectWorld.waitingForBackup.title', upgrading: 'upgradeWorld.title', 'error.newer': 'selectWorld.backupQuestion.downgrade', 'error.backup': 'selectWorld.edit.backupFailed',
+ }
++// (Orthros' own refusals of a world's upgrade or optimization, in French)
++Object.assign(ORTHROS_TEXTS.fr ??= {}, {
++  [EN['error.room']]: "Votre compte n'a plus la place de garder une copie de ce monde, faite avant sa mise à niveau ou son optimisation : supprimez d'abord un monde.",
++  [EN['error.busy']]: "Ce monde est en cours d'optimisation ou d'enregistrement : réessayez une fois l'opération terminée.",
++})
+ /** A text of these screens in the player's language, formatted as the game's (Java's String.format): `%s` is `arg`, `%%` a percent sign. */
+ export const tr = (key: keyof typeof EN, arg?: string | number) => {
+   const game = GAME_KEYS[key]
+@@ -147,6 +166,22 @@ export const exportServerWorld = (id: string) => {
+   a.click()
+ }
+ 
++/**
++ * The game's Optimize World of a private world: its server run once by Orthros to upgrade every chunk (`backup`: a copy
++ * of the world kept first; `eraseCache`: the game's Erase Cached Data) — the world stopped, saved, first if it runs.
++ * Its progress: serverWorld(id).optimize until it is done or failed.
++ */
++export const optimizeServerWorld = async (id: string, backup: boolean, eraseCache: boolean) => call('POST', `/${id}/optimize`, { backup, eraseCache })
++/** A private world as Orthros tells it now (its state, its optimization), or null with the reason: `error`. */
++export const serverWorld = async (id: string): Promise<{ world: ServerWorld | null, error?: string }> => {
++  try {
++    const out = await call('GET', `/${id}`)
++    return out.status === 200 && out.world ? { world: out.world } : { world: null, error: out.error ?? `HTTP ${out.status}` }
++  } catch {
++    return { world: null, error: 'offline' }
++  }
++}
++
+ /** The game's pause menu, in a private world: its ticks frozen while it is open, as single player pauses. */
+ export const pauseServerWorld = (id: string, paused: boolean) => {
+   void call('POST', `/${id}/pause`, { paused }).catch(() => {})
+@@ -173,11 +208,20 @@ export const playServerWorld = async (world: { id: string, name: string }) => {
+     setLoadingScreenStatus(tr('preparing', 0))
+     let out = await call('POST', `/${world.id}/play`)
+     if (out.status !== 200 && out.status !== 202) throw new Error(errorText(out.error))
+-    // (its server's start: a few seconds, longer on a world's first start)
+-    const until = Date.now() + 5 * 60_000
++    // (its server's start: a few seconds, longer on a world's first start or an older world's upgrade — given up 5 min
++    // after its last progress, as Orthros' manager gives it up)
++    let until = 0
++    let seen = ''
+     while (out.world?.state !== 'running') {
++      const now = `${out.world?.stage} ${out.world?.progress}`
++      if (now !== seen) {
++        seen = now
++        until = Date.now() + 5 * 60_000
++      }
+       if (out.world?.state === 'failed' || out.world?.error || out.status >= 400 || Date.now() > until) throw new Error(errorText(out.world?.error ?? out.error ?? 'start'))
+-      setLoadingScreenStatus(tr('preparing', out.world?.progress ?? 0))
++      // (a world of an older release: copied, then its files upgraded by its server — the game's own screens' titles)
++      const stage = out.world?.stage
++      setLoadingScreenStatus(stage === 'backup' ? tr('backingUp') : stage === 'upgrade' ? tr('upgrading') : tr('preparing', out.world?.progress ?? 0))
+       // eslint-disable-next-line no-await-in-loop
+       await new Promise(resolve => { setTimeout(resolve, 1000) })
+       // eslint-disable-next-line no-await-in-loop
+@@ -188,7 +232,8 @@ export const playServerWorld = async (world: { id: string, name: string }) => {
+       username: getCurrentUsername() || '',
+       server: `w-${world.id}.${manifestId}:443`,
+       proxy: getConnectProxy(),
+-      botVersion: serverWorldsState.clientVersion || undefined,
++      // (the version its server speaks, as Orthros' manager runs it — the list's while it says none)
++      botVersion: out.world?.clientVersion || serverWorldsState.clientVersion || undefined,
+       ignoreQs: true,
+       saveServerToHistory: false,
+     }
+diff --git a/src/react/EditWorld.tsx b/src/react/EditWorld.tsx
+index e2f16a8..e27f8b3 100644
+--- a/src/react/EditWorld.tsx
++++ b/src/react/EditWorld.tsx
+@@ -2,8 +2,8 @@
+ // and the private worlds on Orthros' server alike:
+ // - Edit World (EditWorldScreen): World Name, Reset Icon (active while the world has one), Make Backup (the world as a
+ //   zip — this browser's also into a folder of the player's disk, where the browser can —, named as the game names its
+-//   backups: <date>_<folder>.zip), Save (inactive while the name is blank) and Cancel; what a browser cannot do (open a
+-//   folder, optimize the world) is left out;
++//   backups: <date>_<folder>.zip), Optimize World (a private world's only: OptimizeWorld.tsx), Save (inactive while the
++//   name is blank) and Cancel; what a browser cannot do (open a folder) is left out;
+ // - the deletion's question (ConfirmScreen): "Are you sure you want to delete this world?", "'<name>' will be lost
+ //   forever! (A long time!)", Delete / Cancel — in place of the browser's confirm().
+ // A failure stays on its screen, in red (the reason Orthros' server gave, else the game's own failure text: its toasts'
+@@ -28,6 +28,8 @@ export type EditedWorld = {
+   resetIcon?: () => Promise<void>
+   /** false: the player gave it up (the export's choice cancelled), Edit World stays */
+   backup: () => Promise<boolean | void>
++  /** the game's Optimize World (its question, then its progress: OptimizeWorld.tsx) — a private world's only */
++  optimize?: () => void
+ }
+ 
+ type Pending =
+@@ -130,6 +132,7 @@ const EditWorldScreen = ({ world }: { world: EditedWorld }) => {
+       >{uiText('selectWorld.edit.resetIcon', 'Reset Icon')}
+       </Button>
+       <Button noTranslate style={{ width: 200 }} disabled={busy} onClick={() => { void run(world.backup, true, ['selectWorld.edit.backupFailed', 'Backup failed']) }}>{uiText('selectWorld.edit.backup', 'Make Backup')}</Button>
++      {world.optimize && <Button noTranslate style={{ width: 200 }} disabled={busy} onClick={world.optimize}>{uiText('selectWorld.edit.optimize', 'Optimize World')}</Button>}
+       {errorLine(error)}
+       <div style={{ display: 'flex', gap: 4, marginTop: 15 }}>
+         <Button noTranslate style={{ width: 98 }} disabled={!name.trim() || busy} onClick={save}>{uiText('selectWorld.edit.save', 'Save')}</Button>
+diff --git a/src/react/OptimizeWorld.tsx b/src/react/OptimizeWorld.tsx
+new file mode 100644
+index 0000000..46e4df7
+--- /dev/null
++++ b/src/react/OptimizeWorld.tsx
+@@ -0,0 +1,205 @@
++// Orthros: the game's Optimize World (Edit World's button, EditWorldScreen) for a private world on Orthros' server —
++// this browser's worlds have none: the client's own single player has no world upgrader. Two of the game's screens:
++// - its question (BackupConfirmScreen with the optimization's texts): "Optimize World", the warning, Erase Cached Data,
++//   "Create Backup and Optimize" (a copy of the world kept by Orthros first), "I Know What I'm Doing!" and Cancel (back
++//   to Edit World);
++// - its progress (OptimizeWorldScreen, and the game's waiting screen while the backup is made): the upgrader's status,
++//   its chunks counted and the bar, from what Orthros' server reports of the game's own dedicated server doing it
++//   (--forceUpgrade); once done, back to the world list, as the game's.
++// The game's Cancel stops its upgrader; the dedicated server's cannot be stopped midway without risk to the world: here
++// Cancel leaves the screen, and the optimization ends by itself on Orthros' server (the world cannot be played until).
++import { useEffect, useRef, useState } from 'react'
++import { proxy, ref, useSnapshot } from 'valtio'
++import { hideModal, showModal } from '../globalState'
++import { uiText } from '../uiLanguage'
++import { gameLanguageState } from '../gameLanguageState'
++import type { ServerWorldOptimization } from '../orthrosWorlds'
++import { ScreenDirtBg } from './Screen'
++import Button from './Button'
++import McCheckbox from './worldDrop/McCheckbox'
++import { useIsModalActive } from './utilsApp'
++
++/** where an optimization is: its progress, the copy under way (`stage` backup), the world's state (`reason`: why it failed, for the player) */
++export type OptimizeProgress = { optimize?: ServerWorldOptimization, stage?: string, state?: string, reason?: string }
++
++export type OptimizedWorld = {
++  name: string
++  /** the optimization asked of Orthros: where it starts from once started, else { error } (the refusal's text for the player) */
++  start: (backup: boolean, eraseCache: boolean) => Promise<OptimizeProgress & { error?: string }>
++  /** where it is now, or { error } (the reason, for the player) — `gone`: the world is no more */
++  poll: () => Promise<Polled>
++}
++type Polled = OptimizeProgress & { error?: string, gone?: boolean }
++
++const state = proxy({ world: null as OptimizedWorld | null, first: null as OptimizeProgress | null })
++
++/** Optimize World for a world of the list (Edit World's button): the game's question first. */
++export const openOptimizeWorld = (world: OptimizedWorld) => {
++  state.world = ref(world)
++  showModal({ reactType: 'optimize-world-confirm' })
++}
++
++// the game's colours (OptimizeWorldScreen, BackupConfirmScreen): its grey text, the bar's frame, the overworld's
++// segment — the server reports one count for all dimensions —, the checkbox's label
++const GREY = '#a0a0a0'
++const BAR = '#336622'
++const text = (style = {}) => ({ fontSize: 10, color: 'white', textShadow: '1px 1px #3f3f3f', textAlign: 'center' as const, ...style })
++
++const ConfirmScreen = ({ world }: { world: OptimizedWorld }) => {
++  const [eraseCache, setEraseCache] = useState(false)
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState('')
++  const go = (backup: boolean) => {
++    if (busy) return
++    setBusy(true)
++    setError('')
++    void world.start(backup, eraseCache).then(({ error, optimize, stage }) => {
++      if (error) {
++        setError(error)
++        return
++      }
++      // (the progress screen starts where Orthros' answer says — its copy first only when one is made)
++      state.first = ref({ optimize, stage: stage ?? (backup ? 'backup' : undefined) })
++      hideModal({ reactType: 'optimize-world-confirm' })
++      showModal({ reactType: 'optimize-world' })
++    }).finally(() => setBusy(false))
++  }
++  return <>
++    <ScreenDirtBg />
++    {/* (BackupConfirmScreen: its title at 50, its message from 70, 50 pixels narrower than the screen, then the
++        checkbox and the buttons under it) */}
++    <div className='fullscreen' style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', paddingTop: 50 }}>
++      <div className='screen-title' style={{ marginBottom: 0 }}>{uiText('optimizeWorld.confirm.title', 'Optimize World')}</div>
++      <div style={text({ marginTop: 10, maxWidth: 'calc(100% - 50px)' })}>
++        {uiText('optimizeWorld.confirm.description', 'This will attempt to optimize your world by making sure all data is stored in the most recent game format. This can take a very long time, depending on your world. Once done, your world may play faster but will no longer be compatible with older versions of the game. Are you sure you wish to proceed?')}
++      </div>
++      <div style={{ marginTop: 15, color: '#e0e0e0' }}>
++        <McCheckbox checked={eraseCache} disabled={busy} label={uiText('selectWorld.backupEraseCache', 'Erase Cached Data')} onChange={setEraseCache} />
++      </div>
++      {error && <div style={text({ marginTop: 4, color: '#ff5555', textShadow: '1px 1px #3f1515', maxWidth: 'calc(100% - 50px)' })}>{error}</div>}
++      <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
++        <Button noTranslate style={{ width: 150 }} disabled={busy} onClick={() => go(true)}>{uiText('optimizeWorld.confirm.proceed', 'Create Backup and Optimize')}</Button>
++        <Button noTranslate style={{ width: 150 }} disabled={busy} onClick={() => go(false)}>{uiText('selectWorld.backupJoinSkipButton', 'I Know What I\'m Doing!')}</Button>
++      </div>
++      <Button noTranslate style={{ width: 150, marginTop: 4 }} disabled={busy} onClick={() => hideModal({ reactType: 'optimize-world-confirm' })}>{uiText('gui.cancel', 'Cancel')}</Button>
++    </div>
++  </>
++}
++
++const ProgressScreen = ({ world }: { world: OptimizedWorld }) => {
++  const [optimize, setOptimize] = useState<ServerWorldOptimization | null>(state.first?.optimize ?? null)
++  const [stage, setStage] = useState<string | undefined>(state.first?.stage)
++  const [error, setError] = useState('')
++  const left = useRef(false)
++  // (back to the world list, as the game's once its upgrader has finished — Edit World closed too)
++  const close = () => {
++    left.current = true
++    hideModal({ reactType: 'optimize-world' })
++    hideModal({ reactType: 'edit-world' })
++  }
++  useEffect(() => {
++    let timer: ReturnType<typeof setTimeout> | undefined
++    // (it has ended without going through: the game's "Failed! :(", the screen kept until its Cancel — back to the
++    // world list, as the game's callback)
++    const giveUp = (why = '') => {
++      setOptimize(o => ({ done: 0, total: 0, percent: 0, ...o, state: 'failed', status: 'optimizeWorld.stage.failed' }))
++      setStage(undefined)
++      setError(why)
++    }
++    const tick = async () => {
++      const now = await world.poll().catch((): Polled => ({ error: '' }))
++      if (left.current) return
++      if (now.gone) {
++        giveUp(now.error)
++        return
++      }
++      if (now.error === undefined) {
++        setError('')
++        if (now.optimize) {
++          setOptimize(now.optimize)
++          setStage(now.stage)
++          if (now.optimize.state === 'done') {
++            close()
++            return
++          }
++          if (now.optimize.state === 'failed') {
++            setError(now.reason ?? '')
++            return
++          }
++        } else if (now.state !== 'optimizing' && now.state !== 'starting') {
++          // (Orthros no longer tells of it — its worlds' manager restarted meanwhile —: not known to have gone through)
++          giveUp()
++          return
++        }
++      } else if (now.error) {
++        // (Orthros out of reach for a moment: asked again)
++        setError(now.error)
++      }
++      timer = setTimeout(tick, 1000)
++    }
++    void tick()
++    return () => {
++      left.current = true
++      clearTimeout(timer)
++    }
++  }, [world])
++  const failed = optimize?.state === 'failed'
++  // (the game's waiting screen while the backup is made: GenericWaitingScreen with EditWorldScreen's texts)
++  if (stage === 'backup' && !failed) {
++    return <>
++      <ScreenDirtBg />
++      <div className='fullscreen' style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
++        <div className='screen-title' style={{ marginBottom: 0 }}>{uiText('selectWorld.waitingForBackup.title', 'Creating Backup')}</div>
++        <div style={text({ color: GREY, maxWidth: 'calc(100% - 50px)' })}>{uiText('selectWorld.waitingForBackup.message', 'Depending on the size of your world, this may take a while. Please do not close the game or shut off your device.')}</div>
++      </div>
++    </>
++  }
++  const status = failed ? 'optimizeWorld.stage.failed' : optimize?.status ?? 'optimizeWorld.stage.counting'
++  const fallback: Record<string, string> = {
++    'optimizeWorld.stage.counting': 'Counting chunks...', 'optimizeWorld.stage.failed': 'Failed! :(', 'optimizeWorld.stage.finished': 'Finishing up...',
++    'optimizeWorld.stage.upgrading.chunks': 'Upgrading all chunks...', 'optimizeWorld.stage.upgrading.entities': 'Upgrading all entities...',
++    'optimizeWorld.stage.upgrading.poi': 'Upgrading all points of interest...', 'optimizeWorld.stage.finished.chunks': 'Finishing up upgrading chunks...',
++    'optimizeWorld.stage.finished.entities': 'Finishing up upgrading entities...', 'optimizeWorld.stage.finished.poi': 'Finishing up upgrading points of interest...',
++  }
++  const total = optimize?.total ?? 0
++  return <>
++    <ScreenDirtBg />
++    {/* (OptimizeWorldScreen: its title at 20; its totals at 40 on the bar's left; the status over the bar — 300 wide,
++        at a quarter of the screen + 100 —, its percentage in it, the counter under it; Cancel at a quarter + 150) */}
++    <div className='fullscreen' style={{ display: 'block' }}>
++      <div className='screen-title' style={{ position: 'absolute', top: 20, left: 0, right: 0 }}>{uiText('optimizeWorld.title', 'Optimizing World \'%s\'', world.name)}</div>
++      {total > 0 && <div style={text({ position: 'absolute', top: 40, left: 'calc(50% - 150px)', color: GREY, textAlign: 'left' })}>{uiText('optimizeWorld.info.total', 'Total chunks: %s', total)}</div>}
++      <div style={text({ position: 'absolute', top: 'calc(25% + 89px)', left: 0, right: 0, color: GREY })}>{uiText(status, fallback[status] ?? status)}</div>
++      {total > 0 && <>
++        <div style={{ position: 'absolute', top: 'calc(25% + 99px)', left: 'calc(50% - 151px)', width: 302, height: 12, background: 'black' }}>
++          <div style={{ position: 'absolute', top: 1, left: 1, height: 10, width: Math.floor(Math.min(1, (optimize?.done ?? 0) / total) * 300), background: BAR }} />
++        </div>
++        <div style={text({ position: 'absolute', top: 'calc(25% + 101px)', left: 0, right: 0, color: GREY })}>{uiText('optimizeWorld.progress.percentage', '%s%%', optimize?.percent ?? 0)}</div>
++        <div style={text({ position: 'absolute', top: 'calc(25% + 120px)', left: 0, right: 0, color: GREY })}>{uiText('optimizeWorld.progress.counter', '%s / %s', optimize?.done ?? 0, total)}</div>
++      </>}
++      {error && <div style={text({ position: 'absolute', top: 'calc(25% + 134px)', left: 25, right: 25, color: '#ff5555', textShadow: '1px 1px #3f1515' })}>{error}</div>}
++      <Button noTranslate style={{ position: 'absolute', top: 'calc(25% + 150px)', left: 'calc(50% - 100px)', width: 200 }} onClick={close}>{uiText('gui.cancel', 'Cancel')}</Button>
++    </div>
++  </>
++}
++
++/** The question and the progress, each while its modal is the top one; its world forgotten once both are closed. */
++export const OptimizeWorldScreens = () => {
++  const confirming = useIsModalActive('optimize-world-confirm')
++  const optimizing = useIsModalActive('optimize-world')
++  const confirmOpen = useIsModalActive('optimize-world-confirm', true)
++  const progressOpen = useIsModalActive('optimize-world', true)
++  const { world } = useSnapshot(state)
++  // (drawn again when the language changes)
++  useSnapshot(gameLanguageState)
++  useEffect(() => {
++    if (!confirmOpen && !progressOpen) {
++      state.world = null
++      state.first = null
++    }
++  }, [confirmOpen, progressOpen])
++  if (!world) return null
++  if (confirming) return <ConfirmScreen world={world as OptimizedWorld} />
++  if (optimizing) return <ProgressScreen world={world as OptimizedWorld} />
++  return null
++}
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index 08df0f0..d260c05 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -16,7 +16,8 @@ import { showOptionsModal } from './SelectOption'
+ import Input from './Input'
+ import { prefillCreatingWorld } from './CreateWorld'
+ import { WorldActionError, WorldEditScreens, backupName, confirmDeleteWorld, openEditWorld } from './EditWorld'
+-import { deleteServerWorld, errorText, exportServerWorld, listServerWorlds, playServerWorld, renameServerWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
++import { OptimizeWorldScreens, openOptimizeWorld } from './OptimizeWorld'
++import { deleteServerWorld, errorText, exportServerWorld, listServerWorlds, optimizeServerWorld, playServerWorld, renameServerWorld, serverWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
+ 
+ const worldsProxy = proxy({
+   value: null as null | WorldProps[],
+@@ -60,10 +61,14 @@ const LOCAL_WORLDS_FLAG = 'hasLocalWorlds'
+ // Orthros: a world of this browser gets its icon at its first play, as in the game (worldScreens.ts)
+ watchWorldIcons(() => !fsState.isReadonly)
+ 
+-/** The game's third line of a world (LevelSummary.createInfo): its mode — Hardcore in red —, commands, version. */
+-const WorldInfo = ({ gameMode, hardcore, commands, version }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string }) => {
++/**
++ * The game's third line of a world (LevelSummary.createInfo): its mode — Hardcore in red —, commands, version — a
++ * private world's of an older release (upgraded at its next start, after a copy) in italics, of a newer one in red.
++ */
++const WorldInfo = ({ gameMode, hardcore, commands, version, versionStatus }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string, versionStatus?: 'older' | 'newer' }) => {
+   const { mode, rest } = worldInfoParts({ gameMode, hardcore, commands, version })
+-  return <>{hardcore ? <span style={{ color: '#ff0000' }}>{mode}</span> : mode}{rest}</>
++  const cut = versionStatus && version ? rest.lastIndexOf(version) : -1
++  return <>{hardcore ? <span style={{ color: '#ff0000' }}>{mode}</span> : mode}{cut < 0 ? rest : <>{rest.slice(0, cut)}<span style={versionStatus === 'newer' ? { color: '#ff5555' } : { fontStyle: 'italic' }}>{version}</span></>}</>
+ }
+ 
+ /** what Re-Create of a private world starts from (its settings as Orthros keeps them; its seed once its server told it) */
+@@ -136,7 +141,7 @@ export const readWorlds = (abortController: AbortController) => {
+           // (as the game's list: "<name> (<date>)" — a private world's folder is Orthros' —, then its mode, commands, version)
+           descriptionLines: [
+             worldDateLine(world.name, world.lastPlayed ?? world.created),
+-            <WorldInfo key='info' gameMode={world.gameMode === 'hardcore' ? 'survival' : world.gameMode} hardcore={world.gameMode === 'hardcore'} commands={world.cheats} version={world.version} />,
++            <WorldInfo key='info' gameMode={world.gameMode === 'hardcore' ? 'survival' : world.gameMode} hardcore={world.gameMode === 'hardcore'} commands={world.cheats} version={world.version} versionStatus={world.versionStatus} />,
+           ],
+         }))
+         return
+@@ -231,6 +236,7 @@ export default () => {
+   return <>
+     {active && <Inner />}
+     <WorldEditScreens />
++    <OptimizeWorldScreens />
+   </>
+ }
+ 
+@@ -341,6 +347,20 @@ const Inner = () => {
+             async backup () {
+               exportServerWorld(world.id)
+             },
++            // (the game's Optimize World, run by Orthros on the world's server: OptimizeWorld.tsx)
++            optimize () {
++              openOptimizeWorld({
++                name: world.name,
++                async start (backup, eraseCache) {
++                  const out = await optimizeServerWorld(world.id, backup, eraseCache).catch(() => ({ error: 'offline', world: undefined }))
++                  return out.error ? { error: errorText(out.error) } : { optimize: out.world?.optimize, stage: out.world?.stage, state: out.world?.state }
++                },
++                async poll () {
++                  const { world: now, error } = await serverWorld(world.id)
++                  return now ? { optimize: now.optimize, stage: now.stage, state: now.state, reason: now.error ? errorText(now.error) : undefined } : { error: errorText(error), gone: error === 'none' }
++                },
++              })
++            },
+           })
+         }
+         if (action === 'recreate') {

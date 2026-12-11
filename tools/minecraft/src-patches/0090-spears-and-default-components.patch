@@ -1,0 +1,1196 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 0961761..4e9480d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1983,10 +1983,10 @@ index 0000000000000000000000000000000000000000..502066d4b68059f7a709cfeef9b52ce7
+ +  `${hasGlint(item) ? 'g' : ''}${(tints ?? []).map(tint => stackTintColor(tint, item)?.toString(16) ?? '').join(',')}`
+ diff --git a/src/lib/itemModelProperties.ts b/src/lib/itemModelProperties.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..968924b11223b746f3f9782139e40f5f8e568ba5
++index 0000000000000000000000000000000000000000..4833aed7521b49f50561867f48423a43295061aa
+ --- /dev/null
+ +++ b/src/lib/itemModelProperties.ts
+-@@ -0,0 +1,342 @@
++@@ -0,0 +1,345 @@
+ +//@ts-nocheck
+ +// (Orthros) The values item models read (their item definitions' properties, resolved by mc-assets' getItemDefinition) as
+ +// the game computes them for a stack held or shown by the local player (net.minecraft.client.renderer.item.properties of
+@@ -2035,6 +2035,9 @@ index 0000000000000000000000000000000000000000..968924b11223b746f3f9782139e40f5f
+ +  /** the hand of the item in use (LivingEntity.getUsedItemHand), and the ticks it has been used (getTicksUsingItem) */
+ +  usingHand?: 0 | 1
+ +  useTicks: number
+++  /** (Orthros) whole ticks since the player's last kinetic hit feedback (a spear's charge hit: entity event 2,
+++   * LivingEntity.getTicksSinceLastKineticHitFeedback); undefined: none */
+++  kineticHitTicks?: number
+ +  /** an enchantment's name by its id (the server's enchantment registry) */
+ +  enchantmentName?: (id: number) => string | undefined
+ +  needle: Wobbler
+@@ -2331,10 +2334,10 @@ index 0000000000000000000000000000000000000000..968924b11223b746f3f9782139e40f5f
+ +}
+ diff --git a/src/lib/itemUseAnimation.ts b/src/lib/itemUseAnimation.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..0864d4ca1b84367bd693ff194a07b28080b2de1d
++index 0000000000000000000000000000000000000000..85193a6042d4ba58c7c2b8e02e530865c3e6363b
+ --- /dev/null
+ +++ b/src/lib/itemUseAnimation.ts
+-@@ -0,0 +1,56 @@
++@@ -0,0 +1,76 @@
+ +//@ts-nocheck
+ +// (Orthros) What an item does while used (Item.getUseAnimation of the 26.x game: its consumable component's animation;
+ +// else BLOCK with a blocks_attacks component; else its item's own — bow, crossbow, trident, spyglass, goat horn, brush,
+@@ -2343,16 +2346,33 @@ index 0000000000000000000000000000000000000000..0864d4ca1b84367bd693ff194a07b280
+ +import type { UseAnimation } from '../three/handUsePose'
+ +import { itemUseAnimation } from '../three/entity/javaModelPose'
+ +
+-+type ItemLike = { name?: string; components?: Array<{ type?: string; data?: any }>; componentMap?: Map<string, { data?: any }> } | null | undefined
+++type ItemLike = {
+++  name?: string
+++  components?: Array<{ type?: string; data?: any }>
+++  componentMap?: Map<string, { data?: any }>
+++  removedComponents?: Array<{ type?: string } | string>
+++} | null | undefined
+ +
+ +const bare = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
+ +
+-+/** A component's data, by its type, from a prismarine item (componentMap, else components). */
+-+export const itemComponent = (item: ItemLike, type: string): any => {
+++/** (Orthros) The game's default value of an item's component, which a server never sends with a stack (the app's table of
+++ * the game's defaults: a spear's kinetic_weapon, attack_animation…), by the item's name without namespace and the
+++ * component's type */
+++let componentDefault: ((itemName: string, type: string) => any) | undefined
+++export const setItemComponentDefaults = (resolve: typeof componentDefault) => {
+++  componentDefault = resolve
+++}
+++
+++/** A component's data, by its type, from a prismarine item (componentMap, else components), else (not removed by the
+++ * stack) its item's default (setItemComponentDefaults). */
+++export const itemComponent = (item: ItemLike, type: string, withDefault = true): any => {
+ +  if (!item) return undefined
+ +  const fromMap = item.componentMap?.get?.(type)
+ +  if (fromMap) return fromMap.data ?? fromMap
+-+  return item.components?.find?.(c => c?.type === type)?.data
+++  const listed = item.components?.find?.(c => c?.type === type)
+++  if (listed || !withDefault) return listed?.data
+++  if (item.removedComponents?.some(c => bare(typeof c === 'string' ? c : c?.type) === type)) return undefined
+++  return componentDefault?.(bare(item.name), type)
+ +}
+ +
+ +/** ItemUseAnimation by its id (BY_ID) or name; the protocol's data names id 5 (the trident's) `spear`, as before 1.21.11. */
+@@ -2371,6 +2391,7 @@ index 0000000000000000000000000000000000000000..0864d4ca1b84367bd693ff194a07b280
+ +  const fromComponent = consumable ? animationOf(consumable.animation) : undefined
+ +  if (fromComponent) return fromComponent
+ +  if (itemComponent(item, 'blocks_attacks')) return 'BLOCK'
+++  if (itemComponent(item, 'kinetic_weapon')) return 'SPEAR'
+ +  const name = bare(item?.name)
+ +  if (name === 'bundle' || name.endsWith('_bundle')) return 'BUNDLE'
+ +  if (name === 'goat_horn') return 'TOOT_HORN'
+@@ -2384,7 +2405,9 @@ index 0000000000000000000000000000000000000000..0864d4ca1b84367bd693ff194a07b280
+ +/** The swing an attack with this stack plays (attack_animation's type — 26.1's swing_animation —: whack by default, a
+ + * spear's stab). */
+ +export function swingTypeOf(item: ItemLike): 'none' | 'whack' | 'stab' {
+-+  const type = bare((itemComponent(item, 'attack_animation') ?? itemComponent(item, 'swing_animation'))?.type)
+++  // (the stack's own, under its version's name, else its item's default)
+++  const own = itemComponent(item, 'attack_animation', false) ?? itemComponent(item, 'swing_animation', false)
+++  const type = bare((own ?? itemComponent(item, 'attack_animation') ?? itemComponent(item, 'swing_animation'))?.type)
+ +  if (type === 'none' || type === 'whack' || type === 'stab') return type
+ +  return bare(item?.name).endsWith('_spear') ? 'stab' : 'whack'
+ +}
+@@ -23359,7 +23382,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
+ +  paper.matrixWorldNeedsUpdate = true
+ +}
+ diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
+-index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c88db9c7b5 100644
++index 320744b1f410a772063e7ae80188ce9caeef377c..5abca896aa65c157a80a10bf210e2f93ffdf679a 100644
+ --- a/src/three/holdingBlock.ts
+ +++ b/src/three/holdingBlock.ts
+ @@ -7,6 +7,7 @@ import { BlockModel } from 'mc-assets'
+@@ -23493,7 +23516,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c8
+      }
+  
+      if (eatTransform) {
+-@@ -486,18 +530,106 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -486,18 +530,107 @@ export default class HoldingBlock implements IHoldingBlock {
+    }
+  
+    lastItemModelName: string | undefined
+@@ -23565,7 +23588,8 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c8
+ +      leftArm: this.offHand !== (state.mainHand === 'left'),
+ +      swing,
+ +      swingType,
+-+      equip: this.equipProgress
+++      equip: this.equipProgress,
+++      hitFeedbackTicks: context?.kineticHitTicks === undefined ? undefined : context.kineticHitTicks + partial
+ +    }
+ +    return itemArmMatrix(useState)
+ +  }
+@@ -23602,7 +23626,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c8
+          false,
+          this.lastItemModelName
+        )
+-@@ -517,27 +649,8 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -517,27 +650,8 @@ export default class HoldingBlock implements IHoldingBlock {
+      }
+      if (!blockInner) return
+  
+@@ -23632,7 +23656,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c8
+  
+      blockInner.name = 'holdingBlock'
+  
+-@@ -547,6 +660,17 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -547,6 +661,17 @@ export default class HoldingBlock implements IHoldingBlock {
+    async replaceItemModel(handItem?: HandItemBlock): Promise<void> {
+      // if switch animation is in progress, do not replace the item
+      if (this.blockSwapAnimation?.switcher.isTransitioning) return
+@@ -23650,7 +23674,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c8
+  
+      if (!handItem) {
+        this.holdingBlock?.removeFromParent()
+-@@ -874,15 +998,14 @@ class HandIdleAnimator {
++@@ -874,15 +999,14 @@ class HandIdleAnimator {
+  }
+  
+  class HandSwingAnimator {
+@@ -23670,7 +23694,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c8
+      animationStage: 0
+    }
+  
+-@@ -895,54 +1018,28 @@ class HandSwingAnimator {
++@@ -895,54 +1019,28 @@ class HandSwingAnimator {
+    }
+  
+    update() {
+diff --git a/patches/mineflayer-mouse.patch b/patches/mineflayer-mouse.patch
+index 3880844..81eb45e 100644
+--- a/patches/mineflayer-mouse.patch
++++ b/patches/mineflayer-mouse.patch
+@@ -306,7 +306,7 @@ index 6f0e08edc4a02175ec5861d39e969fb82ea50582..7934c035a376bfc200558bdc811628f5
+ +    return (0, reach_1.pickTarget)(bot, maxDistance === undefined ? {} : { block: maxDistance, entity: maxDistance }).entity;
+  }
+ diff --git a/dist/mouse.d.ts b/dist/mouse.d.ts
+-index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..c3397131869e7f28afe7e337f6d036552c15674b 100644
++index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..481476d64ac9f005e0ecf104b617f55459e78796 100644
+ --- a/dist/mouse.d.ts
+ +++ b/dist/mouse.d.ts
+ @@ -2,7 +2,7 @@ import { Bot } from 'mineflayer';
+@@ -327,7 +327,22 @@ index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..c3397131869e7f28afe7e337f6d03655
+      blockInteractionHandlers?: Record<string, BlockInteractionHandler>;
+      noBreakPositiveUpdate?: boolean;
+      /** @default true */
+-@@ -73,6 +75,9 @@ export declare class MouseManager {
++@@ -36,6 +38,14 @@ export interface BotPluginSettings {
++      * @default false
++      */
++     allowInAirMining?: boolean;
+++    /**
+++     * (Orthros) The held item's own rule for the attack button, asked each update while it is down (`pressed`: a new press
+++     * outside the miss delay): 'item' — the item takes the button (its own attack done on a press, nothing while held: no
+++     * entity attack, no digging), 'refused' — this press does nothing; undefined — the usual attack and digging.
+++     */
+++    itemAttack?: (pressed: boolean) => 'item' | 'refused' | undefined;
+++    /** (Orthros) The active item's attack_range component (vanilla LocalPlayer.raycastHitResult), or null */
+++    itemAttackRange?: () => import('./reach').AttackRange | null;
++ }
++ export interface CursorState {
++     cursorBlock: Block | null;
++@@ -73,6 +83,9 @@ export declare class MouseManager {
+      debugLastStopReason: string;
+      brokenBlocks: Block[];
+      lastSwing: number;
+@@ -337,16 +352,18 @@ index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..c3397131869e7f28afe7e337f6d03655
+      itemBeingUsed: ItemUseState | null;
+      swingTimeout: any;
+      private blockHandlers;
+-@@ -86,6 +91,8 @@ export declare class MouseManager {
++@@ -86,6 +99,10 @@ export declare class MouseManager {
+      update(): void;
+      getCursorState(): CursorState;
+      private getCachedRaycastEntity;
+ +    /** what the crosshair targets (reach.js pickTarget), computed again only when the tick, the look or the position changed */
+ +    getCachedPick(): import('./reach').PickResult;
+++    /** (Orthros) the held item's rule for the attack button this update (settings.itemAttack) */
+++    itemAttack: 'item' | 'refused' | undefined;
+      placeBlock(cursorBlock: Block, direction: Vec3, delta: Vec3, offhand: boolean, forceLook?: 'ignore' | 'lookAt' | 'lookAtForce', doClientSwing?: boolean): Promise<void>;
+      private updatePlaceInteract;
+      getCustomBreakTime(block: Block): number | undefined;
+-@@ -123,6 +130,8 @@ declare module 'mineflayer' {
++@@ -123,6 +140,8 @@ declare module 'mineflayer' {
+      interface BotEvents {
+          'botArmSwingStart': (hand: 'right' | 'left') => void;
+          'botArmSwingEnd': (hand: 'right' | 'left') => void;
+@@ -356,7 +373,7 @@ index 61d70c36bb1f31e7d53253b6ae46e8af52d624ac..c3397131869e7f28afe7e337f6d03655
+          'startDigging': (block: Block) => void;
+          'goingToSleep': (block: Block) => void;
+ diff --git a/dist/mouse.js b/dist/mouse.js
+-index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103d583f220 100644
++index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..4942d6f349ff00ce7b5a73210e613f70fa877790 100644
+ --- a/dist/mouse.js
+ +++ b/dist/mouse.js
+ @@ -8,7 +8,7 @@ exports.inject = inject;
+@@ -368,18 +385,20 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+  const blockPlacePrediction_1 = require("./blockPlacePrediction");
+  const itemActivatable_1 = require("./itemActivatable");
+  const itemBlocksStatic_1 = require("./itemBlocksStatic");
+-@@ -106,6 +106,10 @@ class MouseManager {
++@@ -106,6 +106,12 @@ class MouseManager {
+      debugLastStopReason = 'none';
+      brokenBlocks = [];
+      lastSwing = 0;
+ +    /** vanilla Minecraft.missTime: ticks during which an attack does nothing after a swing at air (outside creative) */
+ +    missTime = 0;
+++    /** (Orthros) the held item's rule for the attack button this update (settings.itemAttack) */
+++    itemAttack = undefined;
+ +    /** the tick of the last swing at a block that does not break (one swing a tick, as vanilla's continueAttack) */
+ +    lastSwingTick = -1;
+      itemBeingUsed = null;
+      swingTimeout = null;
+      // todo clear when got a packet from server
+-@@ -142,6 +146,7 @@ class MouseManager {
++@@ -142,6 +148,7 @@ class MouseManager {
+          this.debugLastStopReason = reason;
+          this.currentDigTime = null;
+          if (!tempStopping) {
+@@ -387,7 +406,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+              this.bot.emit('botArmSwingEnd', 'right');
+          }
+      }
+-@@ -150,6 +155,11 @@ class MouseManager {
++@@ -150,6 +157,11 @@ class MouseManager {
+              this.tick++;
+              if (this.rightClickDelay < 4)
+                  this.rightClickDelay++;
+@@ -399,7 +418,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+              this.update();
+          });
+          this.bot.on('end', () => {
+-@@ -180,17 +190,12 @@ class MouseManager {
++@@ -180,17 +192,12 @@ class MouseManager {
+          });
+          this.bot.on('entitySwingArm', (entity) => {
+              if (this.bot.entity && entity.id === this.bot.entity.id) {
+@@ -420,7 +439,20 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+              }
+          });
+          //@ts-ignore
+-@@ -273,11 +278,20 @@ class MouseManager {
++@@ -267,17 +274,33 @@ class MouseManager {
++     update() {
++         this.beforeUpdateChecks();
++         const { cursorBlock, cursorBlockDiggable, cursorChanged, cursorPositionChanged, entity } = this.getCursorState();
+++        // (Orthros) the held item's own rule for the attack button (vanilla Minecraft.startAttack before its hit-result switch,
+++        // and continueAttack): settings.itemAttack(pressed: a press outside the miss delay) — 'item': the item takes the
+++        // button (a piercing weapon: its stab on a press, nothing while held), 'refused': this press does nothing
+++        // (Player.cannotAttackWithItem: below its minimum attack charge); else the usual attack and digging
+++        this.itemAttack = this.buttons[0] && this.settings.itemAttack ? this.settings.itemAttack(!this.lastButtons[0] && this.missTime <= 0) : undefined;
+++        if (this.itemAttack === 'item' && this.breakStartTime !== undefined)
+++            this.stopDiggingCompletely('item attack');
++         // Handle item deactivation
++         if (this.itemBeingUsed && !this.buttons[2]) {
++             this.stopUsingItem();
+          }
+          // Handle entity interactions
+          if (entity) {
+@@ -435,7 +467,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+                  this.bot.emit('botArmSwingEnd', 'right');
+ -                this.bot.attack(entity); // already swings to servers
+ +            }
+-+            if (this.buttons[0] && !this.lastButtons[0]) {
+++            if (this.buttons[0] && !this.lastButtons[0] && !this.itemAttack) {
+ +                // Left click - attack (vanilla startAttack: nothing during the miss delay)
+ +                if (this.missTime <= 0) {
+ +                    this.bot.emit('botArmSwingStart', 'right');
+@@ -445,7 +477,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+              }
+              else if (this.buttons[2] && !this.lastButtons[2]) {
+                  // Right click - interact
+-@@ -309,9 +323,11 @@ class MouseManager {
++@@ -309,9 +332,11 @@ class MouseManager {
+      getCursorState() {
+          const inSpectator = this.bot.game.gameMode === 'spectator';
+          const inAdventure = this.bot.game.gameMode === 'adventure';
+@@ -459,7 +491,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+          if (entity) {
+              cursorBlock = null;
+              if (this.breakStartTime !== undefined) {
+-@@ -342,12 +358,22 @@ class MouseManager {
++@@ -342,12 +367,24 @@ class MouseManager {
+      getCachedRaycastEntity() {
+          if (!this.bot.entity)
+              return null;
+@@ -479,16 +511,18 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+ +            return { entity: null, entityPos: null, block: null };
+ +        const { x, y, z } = self.position;
+ +        const cache = this.entityRaycastCache;
+-+        if (cache && cache.tick === this.tick && cache.yaw === self.yaw && cache.pitch === self.pitch && cache.x === x && cache.y === y && cache.z === z) {
+++        // (Orthros) the active item's attack_range component (a spear's reach): settings.itemAttackRange
+++        const attackRange = this.settings.itemAttackRange?.() ?? null;
+++        if (cache && cache.tick === this.tick && cache.yaw === self.yaw && cache.pitch === self.pitch && cache.x === x && cache.y === y && cache.z === z && cache.attackRange === attackRange) {
+ +            return cache.pick;
+ +        }
+-+        const pick = (0, reach_1.pickTarget)(this.bot);
+-+        this.entityRaycastCache = { tick: this.tick, yaw: self.yaw, pitch: self.pitch, x, y, z, entity: pick.entity, pick };
+++        const pick = (0, reach_1.pickTarget)(this.bot, { attackRange });
+++        this.entityRaycastCache = { tick: this.tick, yaw: self.yaw, pitch: self.pitch, x, y, z, attackRange, entity: pick.entity, pick };
+ +        return pick;
+      }
+      async placeBlock(cursorBlock, direction, delta, offhand, forceLook = 'ignore', doClientSwing = true) {
+          const handToPlaceWith = offhand ? 1 : 0;
+-@@ -459,7 +485,7 @@ class MouseManager {
++@@ -459,7 +496,7 @@ class MouseManager {
+                  const faceNum = cursorBlock['face'];
+                  const direction = blockPlacePrediction_1.directionToVector[faceNum];
+                  // TODO support offhand prediction
+@@ -497,7 +531,18 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+                  if (blockPlacementPredicted) {
+                      this.bot.emit('mouseBlockPlaced', cursorBlock, direction, delta, false, true);
+                  }
+-@@ -569,6 +595,9 @@ class MouseManager {
++@@ -543,8 +580,8 @@ class MouseManager {
++         const canStartBreak = canStartBreakMining(this.bot, onGround, this.settings.allowInAirMining);
++         this.prevOnGround ??= onGround; // todo this should be fixed in mineflayer to involve correct calculations when this changes as this is very important when mining straight down
++         this.updateBreakingBlockState(cursorBlockDiggable);
++-        // Start break
++-        if (this.buttons[0]) {
+++        // Start break (not when the held item takes the attack button: itemAttack)
+++        if (this.buttons[0] && !this.itemAttack) {
++             this.maybeStartBreaking(cursorBlock, cursorBlockDiggable, cursorChanged, cursorPositionChanged, canStartBreak, onGround);
++         }
++         this.prevOnGround = onGround;
++@@ -569,6 +606,9 @@ class MouseManager {
+          }
+      }
+      maybeStartBreaking(cursorBlock, cursorBlockDiggable, cursorChanged, cursorPositionChanged, canStartBreak, onGround) {
+@@ -507,7 +552,7 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+          const justStartingNewBreak = !this.lastButtons[0];
+          // Allow resume when stopped and still on a diggable block (e.g. server restored block at same position)
+          const stoppedWithBlock = this.breakStartTime === undefined && !!cursorBlockDiggable;
+-@@ -582,11 +611,31 @@ class MouseManager {
++@@ -582,11 +622,31 @@ class MouseManager {
+                  this.startBreaking(cursorBlockDiggable);
+              }
+          }
+@@ -544,10 +589,10 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..eb44632fd1b26c15204f37b776933103
+      setConfigFromPacket(packet) {
+ diff --git a/dist/reach.d.ts b/dist/reach.d.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..65c888980ee095e0a7845e32e790394e435fecbe
++index 0000000000000000000000000000000000000000..ed19e5bdcfcd6da498589d1013a8c0748c3aebce
+ --- /dev/null
+ +++ b/dist/reach.d.ts
+-@@ -0,0 +1,45 @@
++@@ -0,0 +1,56 @@
+ +import { Bot } from 'mineflayer';
+ +import { Entity } from 'prismarine-entity';
+ +import { Block } from 'prismarine-block';
+@@ -589,16 +634,27 @@ index 0000000000000000000000000000000000000000..65c888980ee095e0a7845e32e790394e
+ +    pos: Vec3;
+ +    distance: number;
+ +} | null;
+++/** An attack_range component as a stack carries it (the protocol's fields) */
+++export interface AttackRange {
+++    minRange?: number;
+++    maxRange?: number;
+++    minCreativeRange?: number;
+++    maxCreativeRange?: number;
+++    hitboxMargin?: number;
+++    mobFactor?: number;
+++}
+++export declare function pickAlongAttackRange(bot: Bot, eye: Vec3, dir: Vec3, attackRange: AttackRange): PickResult;
+ +export declare function pickTarget(bot: Bot, ranges?: {
+ +    block?: number;
+ +    entity?: number;
+++    attackRange?: AttackRange | null;
+ +}): PickResult;
+ diff --git a/dist/reach.js b/dist/reach.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..602d6ef37f2e200c50d2aa63ef536774ecd09cad
++index 0000000000000000000000000000000000000000..e32ba700d219ce3024bdcbe1eee498fe8570983b
+ --- /dev/null
+ +++ b/dist/reach.js
+-@@ -0,0 +1,249 @@
++@@ -0,0 +1,368 @@
+ +"use strict";
+ +// What the crosshair targets, as vanilla's GameRenderer.pick: one ray from the eye (the pose's eye height, scaled), the
+ +// block under it within block_interaction_range, the nearest pickable entity before that block within
+@@ -618,6 +674,7 @@ index 0000000000000000000000000000000000000000..602d6ef37f2e200c50d2aa63ef536774
+ +exports.getViewDirection = getViewDirection;
+ +exports.isEntityPickable = isEntityPickable;
+ +exports.pickEntity = pickEntity;
+++exports.pickAlongAttackRange = pickAlongAttackRange;
+ +exports.pickTarget = pickTarget;
+ +const vec3_1 = require("vec3");
+ +const minecraft_data_1 = __importDefault(require("minecraft-data"));
+@@ -822,9 +879,119 @@ index 0000000000000000000000000000000000000000..602d6ef37f2e200c50d2aa63ef536774
+ +    }
+ +    return result;
+ +}
+++/** AABB.clip: where the segment from→to enters the box (a face ahead of `from`, as AABB.getDirection), null when it does not
+++ * (nor from inside it) */
+++function clipAabb(box, from, to) {
+++    const start = [from.x, from.y, from.z];
+++    const delta = [to.x - from.x, to.y - from.y, to.z - from.z];
+++    let scale = 1;
+++    let hit = false;
+++    for (let axis = 0; axis < 3; axis++) {
+++        const d = delta[axis];
+++        if (Math.abs(d) <= 1e-7)
+++            continue;
+++        const plane = d > 0 ? box[axis] : box[axis + 3];
+++        const t = (plane - start[axis]) / d;
+++        if (!(t > 0 && t < scale))
+++            continue;
+++        const b = (axis + 1) % 3;
+++        const c = (axis + 2) % 3;
+++        const pb = start[b] + t * delta[b];
+++        const pc = start[c] + t * delta[c];
+++        if (box[b] - 1e-7 < pb && pb < box[b + 3] + 1e-7 && box[c] - 1e-7 < pc && pc < box[c + 3] + 1e-7) {
+++            scale = t;
+++            hit = true;
+++        }
+++    }
+++    return hit ? new vec3_1.Vec3(start[0] + delta[0] * scale, start[1] + delta[1] * scale, start[2] + delta[2] * scale) : null;
+++}
+++/** The block the segment from→to hits first (Level.clip): { block, point } or null */
+++function clipBlocks(bot, from, to) {
+++    const delta = to.minus(from);
+++    const length = delta.norm();
+++    if (!(length > 0))
+++        return null;
+++    const block = bot.world.raycast(from, delta.scaled(1 / length), length);
+++    return block?.intersect && from.distanceTo(block.intersect) <= length ? { block, point: block.intersect } : null;
+++}
+++/**
+++ * AttackRange.getClosesetHit for the held item's attack_range component (a spear's): ProjectileUtil.getHitEntitiesAlong —
+++ * the entities along the look from its minimum reach to its maximum (creative: its creative ones; the player's motion
+++ * along the look added), their boxes grown by its hitbox margin as long as no block hides their centre — the nearest
+++ * entity hit, else the block in the way (before the minimum reach: the block). { entity, entityPos, block }, all null for
+++ * a miss.
+++ */
+++function pickAlongAttackRange(bot, eye, dir, attackRange) {
+++    const creative = bot.game?.gameMode === 'creative';
+++    const minRange = Number((creative ? attackRange.minCreativeRange : attackRange.minRange) ?? 0);
+++    const maxRange = Number((creative ? attackRange.maxCreativeRange : attackRange.maxRange) ?? 3);
+++    const margin = Number(attackRange.hitboxMargin ?? 0.3);
+++    const velocity = bot.entity.velocity;
+++    const along = velocity ? velocity.x * dir.x + velocity.y * dir.y + velocity.z * dir.z : 0;
+++    const from = eye.plus(dir.scaled(minRange));
+++    let to = eye.plus(dir.scaled(maxRange + Math.max(0, along)));
+++    const blockHit = clipBlocks(bot, eye, to);
+++    if (blockHit) {
+++        to = blockHit.point;
+++        if (eye.distanceSquared(to) < eye.distanceSquared(from))
+++            return { entity: null, entityPos: null, block: blockHit.block };
+++    }
+++    // (Level.getEntities over AABB.ofSize(from, margin).expandTowards(to - from).inflate(1))
+++    const area = [
+++        Math.min(from.x, to.x) - margin / 2 - 1, Math.min(from.y, to.y) - margin / 2 - 1, Math.min(from.z, to.z) - margin / 2 - 1,
+++        Math.max(from.x, to.x) + margin / 2 + 1, Math.max(from.y, to.y) + margin / 2 + 1, Math.max(from.z, to.z) + margin / 2 + 1
+++    ];
+++    const data = bot.registry ?? (0, minecraft_data_1.default)(bot.version);
+++    let result = null;
+++    let nearest = Infinity;
+++    for (const entity of Object.values(bot.entities)) {
+++        if (entity === bot.entity || !entity.position)
+++            continue;
+++        const width = entity.width ?? 0;
+++        const height = entity.height ?? 0;
+++        if (!(width > 0) && !(height > 0))
+++            continue;
+++        const { x, y, z } = entity.position;
+++        const box = [x - width / 2, y, z - width / 2, x + width / 2, y + height, z + width / 2];
+++        if (box[3] < area[0] || box[0] > area[3] || box[4] < area[1] || box[1] > area[4] || box[5] < area[2] || box[2] > area[5])
+++            continue;
+++        if (!isEntityPickable(bot, entity, data))
+++            continue;
+++        let point = null;
+++        if (from.x >= box[0] && from.x < box[3] && from.y >= box[1] && from.y < box[4] && from.z >= box[2] && from.z < box[5]) {
+++            point = from.clone();
+++        }
+++        else {
+++            point = clipAabb(box, from, to);
+++            if (!point && margin > 0) {
+++                const grown = clipAabb([box[0] - margin, box[1] - margin, box[2] - margin, box[3] + margin, box[4] + margin, box[5] + margin], from, to);
+++                if (grown) {
+++                    // (the box's centre, or the block between it and the grown box's hit)
+++                    let centre = new vec3_1.Vec3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2);
+++                    const hidden = clipBlocks(bot, grown, centre);
+++                    if (hidden)
+++                        centre = hidden.point;
+++                    point = clipAabb(box, grown, centre);
+++                }
+++            }
+++        }
+++        if (!point)
+++            continue;
+++        const distanceSq = eye.distanceSquared(point);
+++        if (distanceSq < nearest) {
+++            nearest = distanceSq;
+++            result = { entity, entityPos: point, block: null };
+++        }
+++    }
+++    if (result)
+++        return result;
+++    return { entity: null, entityPos: null, block: blockHit?.block ?? null };
+++}
+ +/**
+-+ * GameRenderer.pick: { entity, entityPos (the hit point), block (with face and intersect, as bot.blockAtCursor) }, at most one of
+-+ * entity and block set. `ranges` overrides the interaction ranges.
+++ * GameRenderer.pick (LocalPlayer.raycastHitResult): { entity, entityPos (the hit point), block (with face and intersect, as
+++ * bot.blockAtCursor) }, at most one of entity and block set. `ranges` overrides the interaction ranges; `ranges.attackRange`:
+++ * the active item's attack_range component (pickAlongAttackRange first, its block only within the block range; else, or on
+++ * a miss, the usual pick).
+ + */
+ +function pickTarget(bot, ranges = {}) {
+ +    const empty = { entity: null, entityPos: null, block: null };
+@@ -835,6 +1002,14 @@ index 0000000000000000000000000000000000000000..602d6ef37f2e200c50d2aa63ef536774
+ +    const pickRange = Math.max(blockRange, entityRange);
+ +    const eye = getBotEyePosition(bot);
+ +    const dir = getViewDirection(bot.entity).normalize();
+++    if (ranges.attackRange) {
+++        const hit = pickAlongAttackRange(bot, eye, dir, ranges.attackRange);
+++        if (hit.entity)
+++            return hit;
+++        // (LocalPlayer.filterHitResult: a block beyond the block range is a miss)
+++        if (hit.block && eye.distanceTo(hit.block.intersect) < blockRange)
+++            return hit;
+++    }
+ +    const block = bot.world.raycast(eye, dir, pickRange);
+ +    const blockDistance = block?.intersect ? eye.distanceTo(block.intersect) : null;
+ +    const reach = blockDistance ?? pickRange;
+diff --git a/src/mineflayer/attackStrength.ts b/src/mineflayer/attackStrength.ts
+index cf5c235..364f68b 100644
+--- a/src/mineflayer/attackStrength.ts
++++ b/src/mineflayer/attackStrength.ts
+@@ -1,4 +1,5 @@
+ import { proxy } from 'valtio'
++import { effectiveComponent } from './itemDefaults'
+ 
+ /** An attribute as mineflayer keeps it (entities.js updateAttributes): the base value and the modifiers the server sent */
+ export type SyncedAttribute = {
+@@ -69,14 +70,15 @@ export const swingDurationTicks = (effects: Array<{ name: string, amplifier: num
+   return Math.max(1, ticks)
+ }
+ 
+-/** The local player's swing duration (swingDurationTicks), in milliseconds */
++/** The local player's swing duration (swingDurationTicks), in milliseconds: its held item's attack animation (26.1:
++ * swing_animation), the stack's own or its item's default (a spear's stab) */
+ export const playerSwingDurationMs = (): number => {
+   const effects = Object.values(bot.entity?.effects ?? {}).map(effect => ({
+     name: bot.registry.effects[effect.id]?.name ?? '',
+     amplifier: effect.amplifier,
+   }))
+-  const swingAnimation = (bot.heldItem as { componentMap?: Map<string, { data?: { duration?: number } }> } | null)?.componentMap?.get('swing_animation')
+-  return swingDurationTicks(effects, swingAnimation?.data?.duration ?? 6) * 50
++  const swingAnimation = effectiveComponent(bot.heldItem as any, 'attack_animation') as { duration?: number } | undefined
++  return swingDurationTicks(effects, swingAnimation?.duration ?? 6) * 50
+ }
+ 
+ /** What the HUD draws of the attack strength (vanilla Gui.renderCrosshair and the hotbar's attack indicator), set every tick */
+diff --git a/src/mineflayer/blockBreaking.test.ts b/src/mineflayer/blockBreaking.test.ts
+index f050aef..f30dbde 100644
+--- a/src/mineflayer/blockBreaking.test.ts
++++ b/src/mineflayer/blockBreaking.test.ts
+@@ -1,5 +1,5 @@
+ import { EventEmitter } from 'node:events'
+-import { expect, test } from 'vitest'
++import { expect, test, vi } from 'vitest'
+ import { Vec3 } from 'vec3'
+ import minecraftData from 'minecraft-data'
+ import PrismarineBlock from 'prismarine-block'
+@@ -8,6 +8,10 @@ import { inject } from 'mineflayer-mouse/dist/mouse'
+ import digging from 'mineflayer/lib/plugins/digging'
+ import entities from 'mineflayer/lib/plugins/entities'
+ import { isEyeInWater, vanillaBlockBreaking } from './blockBreaking'
++import itemAttack from './itemAttack'
++
++// (itemAttack.ts' sounds' source: the mixer reads the page's options)
++vi.mock('../sounds/soundMixer', () => ({ entitySoundCategory: () => 'neutral' }))
+ 
+ // Vanilla block breaking (blockBreaking.ts, mineflayer's manual dig, prismarine-block's digProgress): what a regression would
+ // break is mining itself — a dig starting over at each jump (the bug this replaced), a finish the server refuses as too early,
+@@ -147,3 +151,15 @@ test('eyes in water: under the water surface of their block, as each version tes
+   blocks.set(new Vec3(0, 65, 0).toString(), at('oak_stairs', new Vec3(0, 65, 0), { waterlogged: false }))
+   expect(isEyeInWater(bot('26.1'), eye(65.85))).toBe(false)
+ })
++
++test('a plain spear held at a block stabs and digs nothing (Minecraft.continueAttack: a piercing weapon)', () => {
++  const { bot, written } = makeBot()
++  ;(globalThis as Record<string, unknown>).bot = bot
++  bot.heldItem = new Item(registry.itemsByName.stone_spear.id, 1)
++  itemAttack(bot)
++  bot.leftClickStart()
++  for (let i = 0; i < 10; i++) bot.emit('physicsTick')
++  bot.leftClickEnd()
++  // (the player action STAB, 7 before 26.3; no START_DESTROY_BLOCK)
++  expect(written.map(packet => packet.status)).toEqual([7])
++})
+diff --git a/src/mineflayer/blockBreaking.ts b/src/mineflayer/blockBreaking.ts
+index cee53f1..91ab8a1 100644
+--- a/src/mineflayer/blockBreaking.ts
++++ b/src/mineflayer/blockBreaking.ts
+@@ -101,6 +101,8 @@ type Mouse = {
+   tick: number
+   missTime: number
+   lastSwingTick: number
++  /** the held item's own rule for the attack button this update (itemAttack.ts: a spear's stab) */
++  itemAttack?: 'item' | 'refused'
+   breakStartTime: number | undefined
+   currentDigTime: number | null
+   prevBreakState: number | null
+@@ -285,6 +287,12 @@ export function vanillaBlockBreaking (bot: Bot) {
+       if (mouse.lastButtons[0] || isDestroying()) mouse.stopDiggingCompletely('user stopped')
+       return
+     }
++    // the held item takes the attack button (a piercing weapon stabs: continueAttack digs nothing), or refuses this press
++    // (Player.cannotAttackWithItem: startAttack does nothing, continueAttack goes on the next tick)
++    if (mouse.itemAttack) {
++      if (mouse.itemAttack === 'item' && isDestroying()) mouse.stopDiggingCompletely('item attack')
++      return
++    }
+     if (!cursorBlockDiggable) {
+       // a block that does not break or that the mode may not break, air, out of reach: the dig stops — the arm's swing too,
+       // unless at a block that does not break, where mineflayer-mouse swings it each tick — and mineflayer-mouse's press
+diff --git a/src/mineflayer/combat.test.ts b/src/mineflayer/combat.test.ts
+index 82da31b..690df2e 100644
+--- a/src/mineflayer/combat.test.ts
++++ b/src/mineflayer/combat.test.ts
+@@ -9,6 +9,8 @@ const { contro } = vi.hoisted(() => {
+   return { contro: new EventEmitter() }
+ })
+ vi.mock('../controls', () => ({ contro }))
++// (itemAttack.ts' sounds' source: the mixer reads the page's options)
++vi.mock('../sounds/soundMixer', () => ({ entitySoundCategory: () => 'neutral' }))
+ 
+ /** What combat.ts uses of mineflayer's bot */
+ type MockBot = EventEmitter & {
+@@ -96,3 +98,79 @@ describe('sprint hits', () => {
+     expect(bot.attacked).toHaveLength(3)
+   })
+ })
++
++describe('a plain spear (the server sends none of its default components: itemDefaults.ts)', () => {
++  test('a press stabs at full attack strength only: the STAB action, no attack, the strength restarted', async () => {
++    const { Vec3 } = await import('vec3')
++    const minecraftData = (await import('minecraft-data')).default
++    const PrismarineItem = (await import('prismarine-item')).default
++    const { MouseManager } = await import('mineflayer-mouse/dist/mouse')
++    const itemAttack = (await import('./itemAttack')).default
++    const registry = minecraftData('26.1')
++    newBot()
++    const written: Array<[string, any]> = []
++    const sounds: string[] = []
++    let shift = false
++    const stub = Object.assign(bot, {
++      version: '26.1',
++      registry,
++      heldItem: new (PrismarineItem('26.1'))(registry.itemsByName.iron_spear.id, 1),
++      entities: {} as Record<number, unknown>,
++      players: {},
++      inventory: { slots: [] },
++      supportFeature: (feature: string) => feature === 'hasAttackCooldown' || (shift && feature === 'playerActionHasChangeDestroyDirection'),
++      digTime: () => 1000,
++      canDigBlock: () => true,
++      stopDigging () {},
++      swingArm: vi.fn(),
++      getControlState: () => false,
++      world: { raycast: (): unknown => null, getBlock: () => null },
++    }) as any
++    // (the spear's base modifier: 1.05 attacks a second, a full strength in 19 ticks)
++    Object.assign(stub.entity, {
++      position: new Vec3(0.5, 64, 0.5),
++      yaw: 0,
++      pitch: 0,
++      onGround: true,
++      attributes: { 'minecraft:attack_speed': { value: 4, modifiers: [{ amount: -2.947_368_383_407_592_8, operation: 0 }] } },
++    })
++    stub._client.write = (name: string, data: unknown) => written.push([name, data])
++    stub.on('soundEffectHeard', (sound: string) => sounds.push(sound))
++    stub.entities[2] = { id: 2, name: 'zombie', type: 'hostile', width: 0.6, height: 1.95, position: new Vec3(0.5, 64, -1.5), metadata: [] }
++    stub.mouse = new MouseManager(stub, {})
++    itemAttack(stub)
++    const press = () => {
++      stub.mouse.buttons[0] = true
++      stub.mouse.update()
++      stub.mouse.buttons[0] = false
++      stub.mouse.update()
++    }
++
++    // (Player.cannotAttackWithItem: its minimum_attack_charge 1 not reached — no packet, no swing; the spear just taken in
++    // hand, the strength restarted)
++    stub.emit('physicsTick')
++    press()
++    expect(written).toEqual([])
++    expect(stub.swingArm).not.toHaveBeenCalled()
++    for (let i = 0; i < 19; i++) stub.emit('physicsTick')
++    press()
++    expect(written).toEqual([['block_dig', { status: 7, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: 0 }]])
++    expect(stub.attacked).toEqual([])
++    expect(stub.swingArm).toHaveBeenCalledTimes(1)
++    expect(sounds).toEqual(['item.spear.attack'])
++    // the attack strength restarted: the next press does nothing until full again; 26.3's STAB is 8
++    press()
++    expect(written).toHaveLength(1)
++    shift = true
++    for (let i = 0; i < 19; i++) stub.emit('physicsTick')
++    press()
++    expect(written[1]).toEqual(['block_dig', expect.objectContaining({ status: 8 })])
++    // an item in use (the spear charged, the use button held) takes the attack button: no stab at full strength
++    for (let i = 0; i < 19; i++) stub.emit('physicsTick')
++    stub.mouse.itemBeingUsed = { item: stub.heldItem, isOffhand: false, name: 'iron_spear' }
++    stub.mouse.buttons[2] = stub.mouse.lastButtons[2] = true
++    press()
++    expect(written).toHaveLength(2)
++    expect(stub.attacked).toEqual([])
++  })
++})
+diff --git a/src/mineflayer/combat.ts b/src/mineflayer/combat.ts
+index ec8a5b7..a21b5bb 100644
+--- a/src/mineflayer/combat.ts
++++ b/src/mineflayer/combat.ts
+@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer'
+ import type { Entity } from 'prismarine-entity'
+ import { contro } from '../controls'
+ import { attackIndicatorState, attackStrengthDelay, attackStrengthScale, attributeValue, findAttribute } from './attackStrength'
++import { effectiveComponent, type ComponentItem } from './itemDefaults'
+ 
+ /**
+  * Combat as vanilla's client plays it: the attack strength (Player.attackStrengthTicker) and its HUD state, the attacker's
+@@ -85,6 +86,14 @@ const combatPlugin = (bot: Bot) => {
+     if (attackIndicatorState.spectatorTarget !== spectatorTarget) attackIndicatorState.spectatorTarget = spectatorTarget
+   })
+ 
++  // vanilla Player.cannotAttackWithItem: the item's minimum_attack_charge (none: 0; a spear's: 1) above the attack strength
++  // `tolerance` ticks later (not capped at 1); read by itemAttack.ts (Minecraft.startAttack)
++  ;(bot as Bot & { cannotAttackWithItem?: (item: unknown, tolerance: number) => boolean }).cannotAttackWithItem = (item, tolerance) => {
++    const required = Number(effectiveComponent(item as ComponentItem, 'minimum_attack_charge') ?? 0)
++    if (Number.isNaN(required) || required <= 0 || !hasAttackCooldown()) return false
++    return (ticker + tolerance) / attackStrengthDelay(bot.entity?.attributes as any) < required
++  }
++
+   // vanilla Minecraft.startAttack: a swing at air restarts the attack strength; so does a new player (respawn, dimension change)
+   bot.on('botAttackMiss', () => {
+     ticker = 0
+diff --git a/src/mineflayer/itemAttack.ts b/src/mineflayer/itemAttack.ts
+new file mode 100644
+index 0000000..ed1a234
+--- /dev/null
++++ b/src/mineflayer/itemAttack.ts
+@@ -0,0 +1,126 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import type { Item } from 'prismarine-item'
++import type { ItemModelContext } from 'minecraft-renderer/src/lib/itemModelProperties'
++import { entitySoundCategory } from '../sounds/soundMixer'
++import { componentSoundName, effectiveComponent } from './itemDefaults'
++import { playerActionId } from './playerActionIds'
++
++/**
++ * (Orthros) What the held item makes of the attack button, of the target and of its use, as the 26.x game's client does
++ * from its data components — their defaults included, which a server never sends (itemDefaults.ts: a plain spear's):
++ * - an item in use (any) takes the button: no attack, stab or digging while it lasts (Minecraft.handleKeybinds);
++ * - Player.cannotAttackWithItem: below the item's minimum_attack_charge (a spear's: 1, a full attack strength) a press does
++ *   nothing, not even a swing (Minecraft.startAttack);
++ * - a piercing_weapon stabs instead of attacking an entity or digging (MultiPlayerGameMode.piercingAttack): the player
++ *   action STAB — the server hits what lies along the weapon's attack range —, the attack strength restarts
++ *   (Player.onAttack), the arm stabs (the item's attack_animation), the weapon's attack sound; the button held does
++ *   nothing more (Minecraft.continueAttack);
++ * - the active item's attack_range picks the target (LocalPlayer.raycastHitResult: mineflayer-mouse's reach.js);
++ * - a kinetic_weapon's use sound as its use starts (Item.use), its hit sound and the first-person dip on a charge hit
++ *   (entity event 2: LivingEntity.onKineticHit, at most every 10 ticks).
++ * The hooks are mineflayer-mouse's settings itemAttack and itemAttackRange (patches/mineflayer-mouse.patch).
++ */
++
++type ItemLike = Item | null | undefined
++
++/** A sound of the item's (a component's holder) at an entity, its source the entity's (Entity.getSoundSource) */
++const playSoundAt = (bot: Bot, holder: any, entity: Entity) => {
++  const sound = componentSoundName(holder)
++  if (!sound || !entity?.position) return
++  const category = entity === bot.entity ? 'player' : entitySoundCategory(entity as any)
++  bot.emit('soundEffectHeard' as any, sound, entity.position.clone(), 1, 1, category)
++}
++
++/** The item the player holds in use (mineflayer-mouse's held use: LivingEntity.isUsingItem), or null */
++const usedItem = (bot: Bot): ItemLike => {
++  const used = (bot.mouse as unknown as { itemBeingUsed?: { isOffhand: boolean } | null }).itemBeingUsed
++  if (!used) return null
++  return used.isOffhand ? bot.inventory.slots[45] : bot.heldItem
++}
++
++/** LivingEntity.getActiveItem: none in spectator, the item in use, else the main hand's */
++const activeItem = (bot: Bot): ItemLike => {
++  if (bot.game?.gameMode === 'spectator') return null
++  return usedItem(bot) ?? bot.heldItem
++}
++
++/** What the game's item models (and the first-person hand) read of the player (the renderer's player state) */
++const itemModelContext = () => (globalThis as any).appViewer?.playerState?.reactive?.itemModelContext as ItemModelContext | undefined
++
++export default function itemAttack (bot: Bot) {
++  const mouse = bot.mouse as unknown as { settings: Record<string, unknown>, itemBeingUsed?: unknown }
++  // (Player.cannotAttackWithItem: combat.ts, which keeps the attack strength)
++  const cannotAttackWithItem = (item: ItemLike, tolerance: number): boolean => !!(bot as any).cannotAttackWithItem?.(item, tolerance)
++
++  // (MultiPlayerGameMode.piercingAttack)
++  const stab = (item: Item) => {
++    const piercing = effectiveComponent(item, 'piercing_weapon')
++    bot._client.write('block_dig', { status: playerActionId('stab'), location: { x: 0, y: 0, z: 0 }, face: 0, sequence: 0 })
++    bot.emit('attackStrengthReset' as any)
++    // (LocalPlayer.swing: the swing packet before 26.3; since, none — mineflayer's swingArm knows — the server swings us
++    // for the others)
++    bot.swingArm('right')
++    bot.emit('botArmSwingStart', 'right')
++    bot.emit('botArmSwingEnd', 'right')
++    playSoundAt(bot, piercing?.sound, bot.entity)
++  }
++
++  mouse.settings.itemAttack = (pressed: boolean) => {
++    if (bot.game.gameMode === 'spectator') return undefined
++    // an item in use takes the button, whatever it is: no attack, no stab, no digging (Minecraft.handleKeybinds drops the
++    // attack's clicks while LocalPlayer.isUsingItem, continueAttack does nothing)
++    if (mouse.itemBeingUsed) return 'item'
++    const item = bot.heldItem
++    const piercing = !!item && effectiveComponent(item, 'piercing_weapon') !== undefined
++    if (!pressed) return piercing ? 'item' : undefined
++    if (cannotAttackWithItem(item, 0)) return 'refused'
++    if (!piercing) return undefined
++    stab(item)
++    return 'item'
++  }
++  mouse.settings.itemAttackRange = () => effectiveComponent(activeItem(bot), 'attack_range') ?? null
++
++  // Item.use of a kinetic weapon: its use sound (a blocking item blocks instead)
++  bot.on('startUsingItem' as any, (item: ItemLike, _slot: number, _isOffhand: boolean, duration: number) => {
++    if (!item || duration === 0) return
++    const kinetic = effectiveComponent(item, 'kinetic_weapon')
++    if (kinetic && effectiveComponent(item, 'blocks_attacks') === undefined) playSoundAt(bot, kinetic.sound, bot.entity)
++  })
++
++  // entity event 2 (KineticWeapon.damageEntities hit something): LivingEntity.onKineticHit — at most every 10 ticks, the
++  // used kinetic weapon's hit sound; the player's own: the first-person dip (itemModelContext.kineticHitTicks)
++  let ticks = 0
++  const lastHit = new Map<number, number>()
++  bot.on('physicsTick', () => {
++    ticks++
++    const ctx = itemModelContext()
++    if (ctx?.kineticHitTicks !== undefined) ctx.kineticHitTicks = ctx.kineticHitTicks >= 20 ? undefined : ctx.kineticHitTicks + 1
++  })
++  bot._client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
++    if (packet.entityStatus !== 2 || !bot.registry.version['>=']('1.21.11')) return
++    const entity = bot.entities[packet.entityId]
++    if (!entity) return
++    if (ticks - (lastHit.get(entity.id) ?? -Infinity) <= 10) return
++    let used: ItemLike
++    if (entity === bot.entity) {
++      used = usedItem(bot)
++    } else {
++      // (another's used hand: its living entity flags — using, the off hand —, else its main hand)
++      const keys = (bot.registry.entitiesByName[entity.name ?? ''] as { metadataKeys?: string[] } | undefined)?.metadataKeys
++      const flagsIndex = keys?.indexOf('living_entity_flags') ?? -1
++      const flags = flagsIndex >= 0 ? Number(entity.metadata?.[flagsIndex] ?? 0) : 0
++      used = (flags & 3) === 3 ? (entity.equipment?.[1] as ItemLike) : (entity.equipment?.[0] as ItemLike) ?? (entity.heldItem as ItemLike)
++    }
++    // (the 10 ticks start again whatever the item in use: lastKineticHitFeedbackTime)
++    lastHit.set(entity.id, ticks)
++    const kinetic = effectiveComponent(used, 'kinetic_weapon')
++    if (!kinetic) return
++    playSoundAt(bot, kinetic.hitSound, entity)
++    const ctx = itemModelContext()
++    if (entity === bot.entity && ctx) ctx.kineticHitTicks = 0
++  })
++  bot.on('entityGone', (entity: Entity) => {
++    lastHit.delete(entity.id)
++  })
++}
+diff --git a/src/mineflayer/itemDefaults.ts b/src/mineflayer/itemDefaults.ts
+new file mode 100644
+index 0000000..61cec53
+--- /dev/null
++++ b/src/mineflayer/itemDefaults.ts
+@@ -0,0 +1,68 @@
++import { setItemComponentDefaults } from 'minecraft-renderer/src/lib/itemUseAnimation'
++import { ITEM_COMPONENT_BASE, ITEM_COMPONENT_DEFAULTS } from '../react/inventory/itemTooltipData'
++
++/**
++ * (Orthros) A stack's components as the game reads them (ItemStack.get: the stack's own, else its item's default): a server
++ * sends a stack's components only where they differ from its item's, so a plain spear carries no attack_range,
++ * kinetic_weapon, piercing_weapon, swing_animation, minimum_attack_charge or use_effects. The defaults are the game's own,
++ * dumped from its jar (tools/minecraft/item-tooltip-data.mjs: ITEM_COMPONENT_DEFAULTS, in the shape a stack carrying one
++ * has). Also given to the renderer (its itemComponent: a spear's raise and stab).
++ */
++export type ComponentItem = {
++  name?: string | null
++  componentMap?: Map<string, { data?: any }>
++  components?: Array<{ type?: string, data?: any }>
++  removedComponents?: Array<{ type?: string } | string>
++} | null | undefined
++
++/** 26.3 renamed swing_animation attack_animation (and added interact_animation): a stack has the name of its version */
++const SAME_COMPONENT: Record<string, string> = { attack_animation: 'swing_animation', swing_animation: 'attack_animation' }
++
++const bare = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
++
++/** The item's default value of a component (none: undefined — the table's null: an item without the base's) */
++export const defaultComponent = (itemName: string | null | undefined, type: string): any => {
++  const own = ITEM_COMPONENT_DEFAULTS[bare(itemName)]
++  for (const name of [type, SAME_COMPONENT[type]]) {
++    if (!name) continue
++    if (own?.[name] !== undefined) return own[name] ?? undefined
++    if (ITEM_COMPONENT_BASE[name] !== undefined) return ITEM_COMPONENT_BASE[name]
++  }
++  return undefined
++}
++
++const ownComponent = (item: ComponentItem, type: string): { found: boolean, data?: any } => {
++  const fromMap = item?.componentMap?.get?.(type)
++  if (fromMap) return { found: true, data: fromMap.data ?? {} }
++  const listed = item?.components?.find?.(c => bare(c?.type) === type)
++  if (listed) return { found: true, data: listed.data ?? {} }
++  return { found: false }
++}
++
++const removed = (item: ComponentItem, type: string) => !!item?.removedComponents?.some(c => bare(typeof c === 'string' ? c : c?.type) === type)
++
++/** ItemStack.get: the stack's own component, else (not removed by the stack) its item's default; none: undefined */
++export const effectiveComponent = (item: ComponentItem, type: string): any => {
++  if (!item?.name) return undefined
++  for (const name of [type, SAME_COMPONENT[type]]) {
++    if (!name) continue
++    const own = ownComponent(item, name)
++    if (own.found) return own.data
++    if (removed(item, name)) return undefined
++  }
++  return defaultComponent(item.name, type)
++}
++
++/** A sound holder of a component (its registry id, or the sound itself): the sound's name without its namespace */
++export const componentSoundName = (holder: { soundId?: number, data?: { soundName?: string } } | null | undefined): string | undefined => {
++  if (!holder) return undefined
++  if (holder.data?.soundName) return bare(holder.data.soundName)
++  if (typeof holder.soundId === 'number') {
++    const sound = (globalThis as any).bot?.registry?.sounds?.[holder.soundId]
++    return sound?.name ? bare(sound.name) : undefined
++  }
++  return undefined
++}
++
++// (the renderer's itemComponent falls back on them: the first-person spear raise, its stab)
++setItemComponentDefaults(defaultComponent)
+diff --git a/src/mineflayer/movementWhileUsing.ts b/src/mineflayer/movementWhileUsing.ts
+index d9e05ab..52f7143 100644
+--- a/src/mineflayer/movementWhileUsing.ts
++++ b/src/mineflayer/movementWhileUsing.ts
+@@ -1,4 +1,5 @@
+ import type { UseItemSession } from 'minecraft-renderer/src/playerState/types'
++import { effectiveComponent, type ComponentItem } from './itemDefaults'
+ 
+ /**
+  * An item in use as the game moves its player (LocalPlayer, 26.x): its use_effects component — the input's multiplier
+@@ -9,44 +10,20 @@ export type UseEffects = { speedMultiplier: number, canSprint: boolean }
+ 
+ /** UseEffects.DEFAULT: the input at 0.2, no sprint started */
+ export const DEFAULT_USE_EFFECTS: Readonly<UseEffects> = { speedMultiplier: 0.2, canSprint: false }
+-/** Item.Properties.spear's: full speed, sprinting allowed (the spears' charge) */
+-const SPEAR_USE_EFFECTS: Readonly<UseEffects> = { speedMultiplier: 1, canSprint: true }
+-
+-type ComponentItem = {
+-  name?: string
+-  componentMap?: Map<string, { data?: any }>
+-  components?: Array<{ type?: string, data?: any }>
+-  removedComponents?: Array<{ type?: string } | string>
+-} | null | undefined
+-
+-const componentData = (item: ComponentItem, name: string): any => {
+-  if (!item) return undefined
+-  const fromMap = item.componentMap?.get?.(name)
+-  if (fromMap) return fromMap.data ?? {}
+-  const listed = item.components?.find?.(c => c?.type === name || c?.type === `minecraft:${name}`)
+-  return listed ? listed.data ?? {} : undefined
+-}
+-
+-const componentRemoved = (item: ComponentItem, name: string) => !!item?.removedComponents?.some(c => {
+-  return String(typeof c === 'string' ? c : c?.type).replace(/^minecraft:/, '') === name
+-})
+ 
+ /**
+  * ItemStack.getOrDefault(USE_EFFECTS, UseEffects.DEFAULT) for a stack as the client holds it: its own component (the
+- * server sends a stack's components where they differ from its item's), else its item's default — the spears' (their
+- * Item.Properties.spear), none for the others —, else DEFAULT; a removed component is DEFAULT.
++ * server sends a stack's components where they differ from its item's), else its item's default (itemDefaults.ts, the
++ * game's: a spear's full speed and sprint), else DEFAULT; a removed component is DEFAULT.
+  */
+ export const itemUseEffects = (item: ComponentItem): UseEffects => {
+-  const data = componentData(item, 'use_effects')
+-  if (data) {
+-    const multiplier = Number(data.speed_multiplier ?? data.speedMultiplier)
+-    return {
+-      speedMultiplier: Number.isFinite(multiplier) ? Math.min(Math.max(multiplier, 0), 1) : DEFAULT_USE_EFFECTS.speedMultiplier,
+-      canSprint: !!(data.can_sprint ?? data.canSprint),
+-    }
++  const data = effectiveComponent(item, 'use_effects')
++  if (!data) return DEFAULT_USE_EFFECTS
++  const multiplier = Number(data.speed_multiplier ?? data.speedMultiplier)
++  return {
++    speedMultiplier: Number.isFinite(multiplier) ? Math.min(Math.max(multiplier, 0), 1) : DEFAULT_USE_EFFECTS.speedMultiplier,
++    canSprint: !!(data.can_sprint ?? data.canSprint),
+   }
+-  if (!componentRemoved(item, 'use_effects') && item?.name?.replace(/^minecraft:/, '').endsWith('_spear')) return SPEAR_USE_EFFECTS
+-  return DEFAULT_USE_EFFECTS
+ }
+ 
+ /**
+diff --git a/src/mineflayer/plugins/index.ts b/src/mineflayer/plugins/index.ts
+index 514b510..7f206fa 100644
+--- a/src/mineflayer/plugins/index.ts
++++ b/src/mineflayer/plugins/index.ts
+@@ -1,5 +1,6 @@
+ import { lastConnectOptions } from '../../appStatus'
+ import elytraStart from '../elytraStart'
++import itemAttack from '../itemAttack'
+ import cursorItem from './cursorItem'
+ import mouse from './mouse'
+ import packetsPatcher from './packetsPatcher'
+@@ -22,6 +23,8 @@ customEvents.on('mineflayerBotCreated', () => {
+     bot.loadPlugin(ping)
+   }
+   bot.loadPlugin(mouse)
++  // (the held item's own attack, reach and use: a spear's stab, charge and minimum charge — mouse's settings)
++  bot.loadPlugin(itemAttack)
+   // (the item in use, the elytra's glide and Riptide as the movement physics and the server see them)
+   bot.loadPlugin(itemUseMovement)
+   bot.loadPlugin(elytraStart)
+diff --git a/src/mineflayer/targeting.test.ts b/src/mineflayer/targeting.test.ts
+index 6725265..a2d3aaa 100644
+--- a/src/mineflayer/targeting.test.ts
++++ b/src/mineflayer/targeting.test.ts
+@@ -9,6 +9,7 @@ import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
+ import { MouseManager } from 'mineflayer-mouse/dist/mouse'
+ import { computeEntitySize } from './entityDimensions'
+ import { itemAllowsBlock } from './blockPredicate'
++import { effectiveComponent } from './itemDefaults'
+ 
+ // Vanilla targeting (patches/mineflayer-mouse.patch, entityDimensions.ts): what a regression would break is hitting mobs at all,
+ // and placing blocks in adventure mode.
+@@ -74,6 +75,31 @@ test('survival reach: 3 for entities and 4.5 for blocks, from the eye', () => {
+   expect(pickTarget(makeBot('survival', 0.5 - 4.6)).block).toBeNull()
+ })
+ 
++test('a plain spear reaches as its default attack_range: 2 to 4.5 (creative 6.5), boxes grown by 0.125', () => {
++  const spear = new (PrismarineItem('26.1'))(registry.itemsByName.iron_spear.id, 1)
++  const attackRange = effectiveComponent(spear, 'attack_range')
++  const bot = makeBot('survival')
++  // a zombie whose face is 4.3 from the eye: the spear reaches it, the bare hand (3) does not; 4.6: its box grown by the
++  // margin; 4.7: out of reach
++  const zombie = addMob(bot, 'zombie', 0.5 - 4.3 - 0.3)
++  expect(pickTarget(bot, { attackRange }).entity).toBe(zombie)
++  expect(pickTarget(bot).entity).toBeNull()
++  zombie.position.z = 0.5 - 4.6 - 0.3
++  expect(pickTarget(bot, { attackRange }).entity).toBe(zombie)
++  zombie.position.z = 0.5 - 4.7 - 0.3
++  expect(pickTarget(bot, { attackRange }).entity).toBeNull()
++  expect(pickTarget(makeBot('creative'), { attackRange }).entity).toBeNull()
++  const creative = makeBot('creative')
++  creative.entities[2] = zombie
++  expect(pickTarget(creative, { attackRange }).entity).toBe(zombie)
++  // closer than its minimum reach: not along the spear's ray, the usual pick finds it; a block behind it is the spear's
++  zombie.position.z = 0.5 - 1 - 0.3
++  expect(pickTarget(bot, { attackRange }).entity).toBe(zombie)
++  const walled = makeBot('survival', 0.5 - 3)
++  walled.entities[2] = zombie
++  expect(pickTarget(walled, { attackRange })).toMatchObject({ entity: null, block: { name: 'stone' } })
++})
++
+ test('boxes: babies, slime size', () => {
+   const sizeKey = registry.entitiesByName.slime.metadataKeys!.indexOf('size')
+   const babyKey = registry.entitiesByName.zombie.metadataKeys!.indexOf('baby')
+diff --git a/src/mineflayer/useItemHands.test.ts b/src/mineflayer/useItemHands.test.ts
+index 8a8c1d9..30eceb4 100644
+--- a/src/mineflayer/useItemHands.test.ts
++++ b/src/mineflayer/useItemHands.test.ts
+@@ -92,6 +92,13 @@ describe('right click: vanilla hand loop', () => {
+     expect(mob.mouse.itemBeingUsed?.isOffhand).toBe(true)
+   })
+ 
++  test('a mob picked beyond the entity interaction range (a spear\'s attack range): the item is used, not the mob', () => {
++    const spear = harness({ main: 'iron_spear' })
++    spear.press({ entity: { ...zombie, position: new Vec3(0, 64, 4.3) } })
++    expect(sent(spear.written)).toEqual(['use_item:0'])
++    expect(spear.mouse.itemBeingUsed?.name).toBe('iron_spear')
++  })
++
+   test('a block whose use takes the click: no item thrown, no off hand', () => {
+     // ender pearls on a chest: it opens (the hand swings), nothing is thrown
+     const chest = harness({ main: 'ender_pearl', off: 'shield' })
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index 0c1bdfc..eca070d 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -5,7 +5,7 @@ import type { Item } from 'prismarine-item'
+ import PrismarineItem from 'prismarine-item'
+ import { Vec3 } from 'vec3'
+ import { botTryPlaceBlockPrediction, directionToVector } from 'mineflayer-mouse/dist/blockPlacePrediction'
+-import { getBlockInteractionRange, getBotEyePosition, getViewDirection } from 'mineflayer-mouse/dist/reach'
++import { getBlockInteractionRange, getBotEyePosition, getEntityInteractionRange, getViewDirection } from 'mineflayer-mouse/dist/reach'
+ // (its Bot augmentation: bot.mouse and its events)
+ import type {} from 'mineflayer-mouse'
+ import { gameMasterUse } from './gameMasterUse'
+@@ -510,6 +510,21 @@ function sendUseItemOn (bot: Bot, block: CursorBlock, hand: Hand) {
+ 
+ type Target = { entity: Entity } | { block: CursorBlock } | null
+ 
++/** Player.isWithinEntityInteractionRange(entity, 0): its box (AABB.distanceToSqr) nearer the eye than the entity interaction
++ * range — an entity picked farther (a spear's attack range reaches 4.5 blocks, 6.5 in creative) is not used: the item is */
++function withinEntityInteractionRange (bot: Bot, entity: Entity): boolean {
++  // (Entity.isRemoved)
++  if ((entity as { isValid?: boolean }).isValid === false || !entity.position) return false
++  const eye = getBotEyePosition(bot)
++  const w = (entity.width ?? 0) / 2
++  const { x, y, z } = entity.position
++  const dx = Math.max(x - w - eye.x, eye.x - (x + w), 0)
++  const dy = Math.max(y - eye.y, eye.y - (y + (entity.height ?? 0)), 0)
++  const dz = Math.max(z - w - eye.z, eye.z - (z + w), 0)
++  const range = getEntityInteractionRange(bot)
++  return dx * dx + dy * dy + dz * dz < range * range
++}
++
+ /** A use of the hand's item: use_item sent (also on cooldown or when it passes), its prediction returned */
+ function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: CursorBlock | null): UseResult {
+   const item = handItem(bot, hand)
+@@ -540,9 +555,12 @@ export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
+   mouse.rightClickDelay = 0
+   const spectator = bot.game.gameMode === 'spectator'
+   const hands: Hand[] = bot.supportFeature('doesntHaveOffHandSlot') ? [0] : [0, 1]
++  // (an entity targeted out of the interaction range: no use_entity, the hand's item is used — vanilla's break out of its
++  // ENTITY case)
++  const entityInRange = !!target && 'entity' in target && withinEntityInteractionRange(bot, target.entity)
+   for (const hand of hands) {
+     const item = handItem(bot, hand)
+-    if (target && 'entity' in target) {
++    if (target && 'entity' in target && entityInRange) {
+       interactWithEntity(bot, target.entity, hand)
+       const result = spectator ? 'pass' : predictEntityUse(bot, target.entity, item)
+       if (result === 'success' || result === 'consume') {
+diff --git a/src/react/inventory/itemTooltipData.ts b/src/react/inventory/itemTooltipData.ts
+index e858d5e..1a4699f 100644
+--- a/src/react/inventory/itemTooltipData.ts
++++ b/src/react/inventory/itemTooltipData.ts
+@@ -265,3 +265,20 @@ export const EXTRA_COMPONENTS: Array<[string, string]> = [
+ 
+ /** The language keys the game renames as it loads a language (lang/deprecated.json renamed): from → to */
+ export const RENAMED_KEYS: Record<string, string> = {"item.minecraft.dune_armor_trim_smithing_template.new":"item.minecraft.dune_armor_trim_smithing_template","item.minecraft.eye_armor_trim_smithing_template.new":"item.minecraft.eye_armor_trim_smithing_template","item.minecraft.flow_armor_trim_smithing_template.new":"item.minecraft.flow_armor_trim_smithing_template","item.minecraft.bolt_armor_trim_smithing_template.new":"item.minecraft.bolt_armor_trim_smithing_template","item.minecraft.host_armor_trim_smithing_template.new":"item.minecraft.host_armor_trim_smithing_template","item.minecraft.netherite_upgrade_smithing_template.new":"item.minecraft.netherite_upgrade_smithing_template","item.minecraft.raiser_armor_trim_smithing_template.new":"item.minecraft.raiser_armor_trim_smithing_template","item.minecraft.rib_armor_trim_smithing_template.new":"item.minecraft.rib_armor_trim_smithing_template","item.minecraft.sentry_armor_trim_smithing_template.new":"item.minecraft.sentry_armor_trim_smithing_template","item.minecraft.shaper_armor_trim_smithing_template.new":"item.minecraft.shaper_armor_trim_smithing_template","item.minecraft.silence_armor_trim_smithing_template.new":"item.minecraft.silence_armor_trim_smithing_template","item.minecraft.snout_armor_trim_smithing_template.new":"item.minecraft.snout_armor_trim_smithing_template","item.minecraft.spire_armor_trim_smithing_template.new":"item.minecraft.spire_armor_trim_smithing_template","item.minecraft.tide_armor_trim_smithing_template.new":"item.minecraft.tide_armor_trim_smithing_template","item.minecraft.vex_armor_trim_smithing_template.new":"item.minecraft.vex_armor_trim_smithing_template","item.minecraft.ward_armor_trim_smithing_template.new":"item.minecraft.ward_armor_trim_smithing_template","item.minecraft.wayfinder_armor_trim_smithing_template.new":"item.minecraft.wayfinder_armor_trim_smithing_template","item.minecraft.wild_armor_trim_smithing_template.new":"item.minecraft.wild_armor_trim_smithing_template","item.minecraft.coast_armor_trim_smithing_template.new":"item.minecraft.coast_armor_trim_smithing_template","item.minecraft.creeper_banner_pattern.new":"item.minecraft.creeper_banner_pattern","item.minecraft.flow_banner_pattern.new":"item.minecraft.flow_banner_pattern","item.minecraft.flower_banner_pattern.new":"item.minecraft.flower_banner_pattern","item.minecraft.globe_banner_pattern.new":"item.minecraft.globe_banner_pattern","item.minecraft.guster_banner_pattern.new":"item.minecraft.guster_banner_pattern","item.minecraft.mojang_banner_pattern.new":"item.minecraft.mojang_banner_pattern","item.minecraft.piglin_banner_pattern.new":"item.minecraft.piglin_banner_pattern","item.minecraft.skull_banner_pattern.new":"item.minecraft.skull_banner_pattern","lanServer.port.unavailable.new":"lanServer.port.unavailable","lanServer.port.invalid.new":"lanServer.port.invalid","multiplayer.disconnect.invalid_public_key_signature.new":"multiplayer.disconnect.invalid_public_key_signature","selectWorld.allowCommands.new":"selectWorld.allowCommands","gui.abuseReport.reason.generic":"gui.abuseReport.reason.i_want_to_report_them","gui.abuseReport.reason.generic.description":"gui.abuseReport.reason.i_want_to_report_them.description","commands.drop.no_loot_table":"commands.drop.no_loot_table.entity","item.op_block_warning.line1":"item.op_warning.line1","item.op_block_warning.line2":"item.op_warning.line2","item.op_block_warning.line3":"item.op_warning.line3","container.shulkerBox.unknownContents":"item.container.loot_table.unknown","container.shulkerBox.itemCount":"item.container.item_count","container.shulkerBox.more":"item.container.more_items","advancements.nether.use_lodestone.description":"advancements.adventure.use_lodestone.description","advancements.nether.use_lodestone.title":"advancements.adventure.use_lodestone.title","subtitles.block.sand.wind":"subtitles.block.dry_grass.ambient","snbt.parser.undescore_not_allowed":"snbt.parser.underscore_not_allowed","commands.setworldspawn.success.new":"commands.setworldspawn.success","commands.spawnpoint.success.multiple.new":"commands.spawnpoint.success.multiple","commands.spawnpoint.success.single.new":"commands.spawnpoint.success.single","debug.crash.message.rebindable":"debug.crash.message","debug.profiling.start.rebindable":"debug.profiling.start","subtitles.item.underwater_saddle.equip":"subtitles.item.nautilus_saddle_underwater_equip","gamerule.mobGriefing":"gamerule.minecraft.mob_griefing","gamerule.keepInventory":"gamerule.minecraft.keep_inventory","gamerule.doMobSpawning":"gamerule.minecraft.spawn_mobs","gamerule.doMobLoot":"gamerule.minecraft.mob_drops","gamerule.projectilesCanBreakBlocks":"gamerule.minecraft.projectiles_can_break_blocks","gamerule.doTileDrops":"gamerule.minecraft.block_drops","gamerule.doEntityDrops":"gamerule.minecraft.entity_drops","gamerule.commandBlockOutput":"gamerule.minecraft.command_block_output","gamerule.naturalRegeneration":"gamerule.minecraft.natural_health_regeneration","gamerule.doDaylightCycle":"gamerule.minecraft.advance_time","gamerule.logAdminCommands":"gamerule.minecraft.log_admin_commands","gamerule.showDeathMessages":"gamerule.minecraft.show_death_messages","gamerule.randomTickSpeed":"gamerule.minecraft.random_tick_speed","gamerule.sendCommandFeedback":"gamerule.minecraft.send_command_feedback","gamerule.reducedDebugInfo":"gamerule.minecraft.reduced_debug_info","gamerule.spectatorsGenerateChunks":"gamerule.minecraft.spectators_generate_chunks","gamerule.spawnRadius":"gamerule.minecraft.respawn_radius","gamerule.maxEntityCramming":"gamerule.minecraft.max_entity_cramming","gamerule.doWeatherCycle":"gamerule.minecraft.advance_weather","gamerule.doLimitedCrafting":"gamerule.minecraft.limited_crafting","gamerule.maxCommandChainLength":"gamerule.minecraft.max_command_sequence_length","gamerule.maxCommandForkCount":"gamerule.minecraft.max_command_forks","gamerule.commandModificationBlockLimit":"gamerule.minecraft.max_block_modifications","gamerule.announceAdvancements":"gamerule.minecraft.show_advancement_messages","gamerule.doInsomnia":"gamerule.minecraft.spawn_phantoms","gamerule.doImmediateRespawn":"gamerule.minecraft.immediate_respawn","gamerule.playersNetherPortalDefaultDelay":"gamerule.minecraft.players_nether_portal_default_delay","gamerule.playersNetherPortalCreativeDelay":"gamerule.minecraft.players_nether_portal_creative_delay","gamerule.drowningDamage":"gamerule.minecraft.drowning_damage","gamerule.fallDamage":"gamerule.minecraft.fall_damage","gamerule.fireDamage":"gamerule.minecraft.fire_damage","gamerule.freezeDamage":"gamerule.minecraft.freeze_damage","gamerule.doPatrolSpawning":"gamerule.minecraft.spawn_patrols","gamerule.doTraderSpawning":"gamerule.minecraft.spawn_wandering_traders","gamerule.doWardenSpawning":"gamerule.minecraft.spawn_wardens","gamerule.forgiveDeadPlayers":"gamerule.minecraft.forgive_dead_players","gamerule.universalAnger":"gamerule.minecraft.universal_anger","gamerule.playersSleepingPercentage":"gamerule.minecraft.players_sleeping_percentage","gamerule.blockExplosionDropDecay":"gamerule.minecraft.block_explosion_drop_decay","gamerule.mobExplosionDropDecay":"gamerule.minecraft.mob_explosion_drop_decay","gamerule.tntExplosionDropDecay":"gamerule.minecraft.tnt_explosion_drop_decay","gamerule.snowAccumulationHeight":"gamerule.minecraft.max_snow_accumulation_height","gamerule.waterSourceConversion":"gamerule.minecraft.water_source_conversion","gamerule.lavaSourceConversion":"gamerule.minecraft.lava_source_conversion","gamerule.globalSoundEvents":"gamerule.minecraft.global_sound_events","gamerule.doVinesSpread":"gamerule.minecraft.spread_vines","gamerule.enderPearlsVanishOnDeath":"gamerule.minecraft.ender_pearls_vanish_on_death","gamerule.minecartMaxSpeed":"gamerule.minecraft.max_minecart_speed","gamerule.tntExplodes":"gamerule.minecraft.tnt_explodes","gamerule.locatorBar":"gamerule.minecraft.locator_bar","gamerule.pvp":"gamerule.minecraft.pvp","gamerule.allowEnteringNetherUsingPortals":"gamerule.minecraft.allow_entering_nether_using_portals","gamerule.spawnMonsters":"gamerule.minecraft.spawn_monsters","gamerule.commandBlocksEnabled":"gamerule.minecraft.command_blocks_work","gamerule.spawnerBlocksEnabled":"gamerule.minecraft.spawner_blocks_work","gamerule.allowFireTicksAwayFromPlayer.description":"gamerule.minecraft.spread_fire_far_from_player.description","gamerule.doMobSpawning.description":"gamerule.minecraft.spawn_mobs.description","gamerule.doMobLoot.description":"gamerule.minecraft.mob_drops.description","gamerule.projectilesCanBreakBlocks.description":"gamerule.minecraft.projectiles_can_break_blocks.description","gamerule.doTileDrops.description":"gamerule.minecraft.block_drops.description","gamerule.doEntityDrops.description":"gamerule.minecraft.entity_drops.description","gamerule.reducedDebugInfo.description":"gamerule.minecraft.reduced_debug_info.description","gamerule.spawnRadius.description":"gamerule.minecraft.respawn_radius.description","gamerule.doLimitedCrafting.description":"gamerule.minecraft.limited_crafting.description","gamerule.maxCommandChainLength.description":"gamerule.minecraft.max_command_sequence_length.description","gamerule.maxCommandForkCount.description":"gamerule.minecraft.max_command_forks.description","gamerule.commandModificationBlockLimit.description":"gamerule.minecraft.max_block_modifications.description","gamerule.playersNetherPortalDefaultDelay.description":"gamerule.minecraft.players_nether_portal_default_delay.description","gamerule.playersNetherPortalCreativeDelay.description":"gamerule.minecraft.players_nether_portal_creative_delay.description","gamerule.forgiveDeadPlayers.description":"gamerule.minecraft.forgive_dead_players.description","gamerule.playersSleepingPercentage.description":"gamerule.minecraft.players_sleeping_percentage.description","gamerule.blockExplosionDropDecay.description":"gamerule.minecraft.block_explosion_drop_decay.description","gamerule.mobExplosionDropDecay.description":"gamerule.minecraft.mob_explosion_drop_decay.description","gamerule.tntExplosionDropDecay.description":"gamerule.minecraft.tnt_explosion_drop_decay.description","gamerule.snowAccumulationHeight.description":"gamerule.minecraft.max_snow_accumulation_height.description","gamerule.waterSourceConversion.description":"gamerule.minecraft.water_source_conversion.description","gamerule.lavaSourceConversion.description":"gamerule.minecraft.lava_source_conversion.description","gamerule.globalSoundEvents.description":"gamerule.minecraft.global_sound_events.description","gamerule.doVinesSpread.description":"gamerule.minecraft.spread_vines.description","gamerule.enderPearlsVanishOnDeath.description":"gamerule.minecraft.ender_pearls_vanish_on_death.description","gamerule.minecartMaxSpeed.description":"gamerule.minecraft.max_minecart_speed.description","gamerule.locatorBar.description":"gamerule.minecraft.locator_bar.description","gamerule.pvp.description":"gamerule.minecraft.pvp.description","gamerule.allowEnteringNetherUsingPortals.description":"gamerule.minecraft.allow_entering_nether_using_portals.description","gamerule.spawnMonsters.description":"gamerule.minecraft.spawn_monsters.description","gamerule.category.chat":"gamerule.category.minecraft.chat","gamerule.category.drops":"gamerule.category.minecraft.drops","gamerule.category.misc":"gamerule.category.minecraft.misc","gamerule.category.mobs":"gamerule.category.minecraft.mobs","gamerule.category.player":"gamerule.category.minecraft.player","gamerule.category.spawning":"gamerule.category.minecraft.spawning","gamerule.category.updates":"gamerule.category.minecraft.updates","selecteWorld.backupRequiredTooltip":"selectWorld.backupRequiredTooltip","subtitles.entity.baby_chicken.hurts":"subtitles.entity.baby_chicken.hurt"}
++
++/**
++ * Each item's default value of the components the client acts on, in the shape a stack carrying one has (the
++ * protocol's), where it is not the value the other items share (ITEM_COMPONENT_BASE; absent there: none; null: this
++ * item has none):
++ * attack_range, kinetic_weapon, piercing_weapon, swing_animation, minimum_attack_charge, use_effects
++ */
++export const ITEM_COMPONENT_DEFAULTS: Record<string, Record<string, any>> = {
++  copper_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":13,"dismountConditions":{"maxDurationTicks":80,"minSpeed":12,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":165,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":250,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":0.82,"sound":{"data":{"soundName":"minecraft:item.spear.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"swing_animation":{"type":"stab","duration":17},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++  diamond_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":10,"dismountConditions":{"maxDurationTicks":60,"minSpeed":10,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":130,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":200,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":1.075,"sound":{"data":{"soundName":"minecraft:item.spear.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"swing_animation":{"type":"stab","duration":21},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++  golden_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":14,"dismountConditions":{"maxDurationTicks":70,"minSpeed":13,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":170,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":275,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":0.7,"sound":{"data":{"soundName":"minecraft:item.spear.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"swing_animation":{"type":"stab","duration":19},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++  iron_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":12,"dismountConditions":{"maxDurationTicks":50,"minSpeed":11,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":135,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":225,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":0.95,"sound":{"data":{"soundName":"minecraft:item.spear.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"swing_animation":{"type":"stab","duration":19},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++  netherite_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":8,"dismountConditions":{"maxDurationTicks":50,"minSpeed":9,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":110,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":175,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":1.2,"sound":{"data":{"soundName":"minecraft:item.spear.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"swing_animation":{"type":"stab","duration":23},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++  stone_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":14,"dismountConditions":{"maxDurationTicks":90,"minSpeed":13,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":180,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":275,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":0.82,"sound":{"data":{"soundName":"minecraft:item.spear.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear.hit"}}},"swing_animation":{"type":"stab","duration":15},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++  wooden_spear: {"attack_range":{"minRange":2,"maxRange":4.5,"minCreativeRange":2,"maxCreativeRange":6.5,"hitboxMargin":0.125,"mobFactor":0.5},"kinetic_weapon":{"contactCooldownTicks":10,"delayTicks":15,"dismountConditions":{"maxDurationTicks":100,"minSpeed":14,"minRelativeSpeed":0},"knockbackConditions":{"maxDurationTicks":200,"minSpeed":5.1,"minRelativeSpeed":0},"damageConditions":{"maxDurationTicks":300,"minSpeed":0,"minRelativeSpeed":4.6},"forwardMovement":0.38,"damageMultiplier":0.7,"sound":{"data":{"soundName":"minecraft:item.spear_wood.use"}},"hitSound":{"data":{"soundName":"minecraft:item.spear_wood.hit"}}},"piercing_weapon":{"dealsKnockback":true,"dismounts":false,"sound":{"data":{"soundName":"minecraft:item.spear_wood.attack"}},"hitSound":{"data":{"soundName":"minecraft:item.spear_wood.hit"}}},"swing_animation":{"type":"stab","duration":13},"minimum_attack_charge":1,"use_effects":{"can_sprint":true,"interact_vibrations":false,"speed_multiplier":1}},
++}
++export const ITEM_COMPONENT_BASE: Record<string, any> = {"swing_animation":{"type":"whack","duration":6},"use_effects":{"can_sprint":false,"interact_vibrations":true,"speed_multiplier":0.2}}

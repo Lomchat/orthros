@@ -1,0 +1,1653 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 4e9480d..d157900 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -22495,7 +22495,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..d6a5027def48596ff4d58597876023ffe8e968ce 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..37ecc8cba2244f43750b0009ec78a76fefa190d0 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
+@@ -22523,7 +22523,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..d6a5027def48596ff4d58597876023ff
+      onPageInteraction: worldRenderer.media.onPageInteraction.bind(worldRenderer.media),
+      downloadMesherLog: worldRenderer.downloadMesherLog.bind(worldRenderer),
+      // Fireworks methods
+-@@ -74,7 +78,13 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -74,18 +78,61 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+      setSkyboxImage: worldRenderer.skyboxRenderer.setSkyboxImage.bind(worldRenderer.skyboxRenderer),
+      // Rain methods
+      setRain: worldRenderer.setRain.bind(worldRenderer),
+@@ -22537,7 +22537,12 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..d6a5027def48596ff4d58597876023ff
+        const module = worldRenderer.getModule<BlockBreakParticlesModule>('blockBreakParticles')
+        module?.spawnBlockBreakParticles(x, y, z, blockName, floorMap, biomeName)
+      },
+-@@ -83,9 +93,42 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++     spawnItemParticles(x: number, y: number, z: number, itemName: string, particleCount: number, floorMap?: number[]) {
+++      // (LivingEntity.spawnItemParticles: each fragment an addParticle — the Particles option and the 32 blocks apply)
+++      const particles = worldRenderer.getModule<ParticlesModule>('particles')
+++      if (particles) particleCount = particles.passLimiter(x, y, z, particleCount)
+++      if (particleCount <= 0) return
++       const module = worldRenderer.getModule<BlockBreakParticlesModule>('blockBreakParticles')
+        module?.spawnItemParticles(x, y, z, itemName, particleCount, floorMap)
+      },
+      spawnBlockCrackParticle(x: number, y: number, z: number, face: number, blockName: string, floorMap: number[], biomeName?: string) {
+@@ -24764,12 +24769,12 @@ index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..2e508d0d4280e7dabaa6f9c5acb80987
+  }
+ diff --git a/src/three/modules/particles.test.ts b/src/three/modules/particles.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..a325e09e6bdb3796bfd23341433d638f2e71736f
++index 0000000000000000000000000000000000000000..1c3862ed171ccecc179ad0b59f5eeffe8150bcca
+ --- /dev/null
+ +++ b/src/three/modules/particles.test.ts
+-@@ -0,0 +1,52 @@
++@@ -0,0 +1,72 @@
+ +//@ts-nocheck
+-+import { describe, expect, it } from 'vitest'
+++import { describe, expect, it, vi } from 'vitest'
+ +import { ParticlesModule } from './particles'
+ +
+ +/** a flat world: full blocks up to y = 0 (their tops at y = 1), the camera at the origin */
+@@ -24819,13 +24824,33 @@ index 0000000000000000000000000000000000000000..a325e09e6bdb3796bfd23341433d638f
+ +    expect(module.addParticle('poof', 0, 2, 40, 0, 0, 0)).toBeTruthy()
+ +    expect(module.addParticle('flame', 0, 2, 40, 0, 0, 0, undefined, true)).toBeTruthy()
+ +  })
+++
+++  it('ticks 20 times a second of real time at 3 frames a second, though the frame delta is held to 0.1 s', () => {
+++    // (else the particles age slower than the blocks make them: in basalt deltas at 2 fps the count reached the cap)
+++    const { module } = makeModule()
+++    module['batches'] = {}
+++    module['group'] = {}
+++    module['draw'] = () => {}
+++    let ticks = 0
+++    module['tick'] = () => { ticks++ }
+++    let now = 1000
+++    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+++    try {
+++      for (let frame = 0; frame <= 9; frame++, now += 1000 / 3) module.render(0.1)
+++    } finally {
+++      clock.mockRestore()
+++    }
+++    // (3 s after the first frame: 60 ticks, give or take the first frame's)
+++    expect(ticks).toBeGreaterThanOrEqual(59)
+++    expect(ticks).toBeLessThanOrEqual(62)
+++  })
+ +})
+ diff --git a/src/three/modules/particles.ts b/src/three/modules/particles.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f5601958184e46
++index 0000000000000000000000000000000000000000..3f71f05d35aaad43edb4fd89912e2f837fe4c7d1
+ --- /dev/null
+ +++ b/src/three/modules/particles.ts
+-@@ -0,0 +1,3161 @@
++@@ -0,0 +1,3250 @@
+ +//@ts-nocheck
+ +/**
+ + * The game's particle engine (net.minecraft.client.particle in Java Edition 26.1): every particle type the server or the
+@@ -24929,12 +24954,16 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  nautilus: ['nautilus'],
+ +  note: ['note'],
+ +  ominous_spawning: ['ominous_spawning'],
+++  // (26.3)
+++  orange_poplar_leaves: seq('orange_poplar', 1, 4),
+ +  pale_oak_leaves: seq('pale_oak', 0, 11),
+ +  pause_mob_growth: ['glint'],
+ +  poof: seq('generic', 7, 0),
+ +  portal: seq('generic', 0, 7),
+ +  raid_omen: ['raid_omen'],
+ +  rain: seq('splash', 0, 3),
+++  // (26.3)
+++  red_poplar_leaves: seq('red_poplar', 1, 4),
+ +  reset_mob_growth: ['glint'],
+ +  reverse_portal: seq('generic', 0, 7),
+ +  scrape: ['glow'],
+@@ -24954,6 +24983,8 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  splash: seq('splash', 0, 3),
+ +  spore_blossom_air: ['drip_fall'],
+ +  squid_ink: seq('generic', 7, 0),
+++  // (26.3)
+++  sulfur_bubbles: ['bubble_white'],
+ +  sweep_attack: seq('sweep', 0, 7),
+ +  tinted_leaves: seq('leaf', 0, 11),
+ +  totem_of_undying: seq('glitter', 7, 0),
+@@ -24970,6 +25001,8 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  white_ash: ['generic_0'],
+ +  white_smoke: seq('generic', 7, 0),
+ +  witch: seq('spell', 7, 0),
+++  // (26.3)
+++  yellow_poplar_leaves: seq('yellow_poplar', 1, 4),
+ +}
+ +
+ +/** the protocol's names of two types (26.1 registry) beside their sprite files' */
+@@ -24984,6 +25017,8 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  'sonic_boom', 'sculk_charge', 'sculk_charge_pop', 'vibration', 'poof', 'spit', 'squid_ink', 'sweep_attack', 'campfire_cosy_smoke',
+ +  'campfire_signal_smoke', 'glow_squid_ink', 'glow', 'wax_on', 'wax_off', 'electric_spark', 'scrape', 'trial_spawner_detection',
+ +  'trial_spawner_detection_ominous', 'vault_connection', 'ominous_spawning',
+++  // (26.3)
+++  'geyser', 'geyser_base', 'geyser_poof', 'geyser_plume',
+ +])
+ +
+ +// #endregion
+@@ -25799,6 +25834,52 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  }
+ +}
+ +
+++/** SulfurBubbleParticle (26.3): rising out of a wet potent sulfur block, swaying, growing over its 3 blocks of rise, gone
+++ * out of a water source or once stopped */
+++class SulfurBubble extends Quad {
+++  yStart: number
+++  yEnd: number
+++  sizeStart: number
+++  yPrev: number
+++  constructor(e, x, y, z, xa, za, sprite) {
+++    super(e, x, y, z, null, sprite)
+++    this.gravity = -0.04
+++    this.friction = 0.85
+++    this.setSize(0.02, 0.02)
+++    this.xd = xa * 0.2 + (rand() * 2 - 1) * 0.02
+++    this.zd = za * 0.2 + (rand() * 2 - 1) * 0.02
+++    this.sizeStart = 0.02 + 0.02 * rand()
+++    this.quadSize = this.sizeStart
+++    this.lifetime = Number.MAX_SAFE_INTEGER
+++    this.yStart = this.yo
+++    this.yEnd = this.yo + 4 - 1
+++    this.yPrev = y
+++  }
+++  tick() {
+++    super.tick()
+++    if (!this.removed && this.e.fluidType(this.x, this.y, this.z) !== 1) this.remove()
+++    if (!this.removed && this.y >= this.yEnd) this.remove()
+++    if (!this.removed && this.y <= this.yPrev) this.remove()
+++    this.xd += rand() * 0.003 * (randBool() ? 1 : -1) * 0.5
+++    this.zd += rand() * 0.003 * (randBool() ? 1 : -1) * 0.5
+++    this.move(this.xd, 0, this.zd)
+++    this.quadSize = this.sizeStart + ((this.y - this.yStart) / (this.yEnd - this.yStart)) * (0.15 - this.sizeStart)
+++    this.yPrev = this.y
+++  }
+++}
+++
+++/** BlockMarker: a block's particle texture (a barrier's, a light block's) shown over it for 80 ticks, half a block wide */
+++class BlockMarker extends Quad {
+++  constructor(e, x, y, z, sprite, atlas: number) {
+++    super(e, x, y, z, null, sprite)
+++    this.gravity = 0
+++    this.lifetime = 80
+++    this.hasPhysics = false
+++    this.quadSize = 0.5
+++    this.atlas = atlas
+++  }
+++}
+++
+ +class BubbleColumnUp extends BubbleLike {
+ +  constructor(e, x, y, z, xa, ya, za, sprite) {
+ +    super(e, x, y, z, xa, ya, za, sprite)
+@@ -26813,7 +26894,8 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  toColor?: number
+ +  power?: number
+ +  /** block, block_marker, falling_dust, dust_pillar, block_crumble: the block */
+-+  block?: { name: string; biome?: string; dustColor?: number; invisible?: boolean }
+++  /** texture: its particle texture when not named as the block (a light block's light_NN, an item icon) */
+++  block?: { name: string; biome?: string; dustColor?: number; invisible?: boolean; texture?: string }
+ +  /** item: its name */
+ +  item?: string
+ +  roll?: number
+@@ -26971,7 +27053,15 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  item_cobweb: (e, x, y, z) => item(e, x, y, z, null, 'cobweb'),
+ +  item_snowball: (e, x, y, z) => item(e, x, y, z, null, 'snowball'),
+ +  block: (e, x, y, z, xa, ya, za, d) => terrain(e, x, y, z, xa, ya, za, d),
+-+  block_marker: (e, x, y, z, xa, ya, za, d) => null,
+++  block_marker: (e, x, y, z, xa, ya, za, d) => {
+++    // (the block's particle texture: an item's icon for a barrier or a light block, else the block's texture)
+++    const name = d.block?.texture ?? d.block?.name
+++    if (!name || d.block?.invisible && !d.block?.texture) return null
+++    const item = e.itemSprite(name, false)
+++    const sprite = item ?? e.blockSprite(name)
+++    return sprite ? new BlockMarker(e, x, y, z, sprite, item ? ATLAS_ITEMS : ATLAS_BLOCKS) : null
+++  },
+++  sulfur_bubbles: (e, x, y, z, xa, ya, za, d, s) => new SulfurBubble(e, x, y, z, xa, ya, one(s)),
+ +  dust_pillar: (e, x, y, z, xa, ya, za, d) => {
+ +    const p = terrain(e, x, y, z, xa, ya, za, d)
+ +    if (p) {
+@@ -27113,6 +27203,10 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  },
+ +  cherry_leaves: (e, x, y, z, xa, ya, za, d, s) => new FallingLeaves(e, x, y, z, one(s), 0.25, 2, false, true, 1, 0),
+ +  pale_oak_leaves: (e, x, y, z, xa, ya, za, d, s) => new FallingLeaves(e, x, y, z, one(s), 0.07, 10, true, false, 2, 0.021),
+++  // (26.3 PoplarProvider: the pale oak's fall)
+++  red_poplar_leaves: (e, x, y, z, xa, ya, za, d, s) => new FallingLeaves(e, x, y, z, one(s), 0.07, 10, true, false, 2, 0.021),
+++  orange_poplar_leaves: (e, x, y, z, xa, ya, za, d, s) => new FallingLeaves(e, x, y, z, one(s), 0.07, 10, true, false, 2, 0.021),
+++  yellow_poplar_leaves: (e, x, y, z, xa, ya, za, d, s) => new FallingLeaves(e, x, y, z, one(s), 0.07, 10, true, false, 2, 0.021),
+ +  tinted_leaves: (e, x, y, z, xa, ya, za, d, s) => {
+ +    const p = new FallingLeaves(e, x, y, z, one(s), 0.07, 10, true, false, 2, 0.021)
+ +    const c = d.color ?? -1
+@@ -27433,6 +27527,8 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  private emitters: Particle[] = []
+ +  private limits: Record<string, number> = {}
+ +  private accumulator = 0
+++  /** when the last frame ran the ticks (performance.now()), 0 for none yet */
+++  private lastRender = 0
+ +  private batches?: ParticleBatches
+ +  private group?: THREE.Group
+ +  private particleTexture?: THREE.Texture
+@@ -27459,6 +27555,7 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  disable(): void {
+ +    if (!this.enabled) return
+ +    this.enabled = false
+++    this.lastRender = 0
+ +    this.clear()
+ +    if (this.group) this.group.visible = false
+ +  }
+@@ -27521,6 +27618,17 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +    return this.make(type, x, y, z, xd, yd, zd, data)
+ +  }
+ +
+++  /** how many of `count` addParticle calls at a place the limiter lets through (a type without override: the distance, the
+++   * Particles setting), for particles drawn elsewhere (an eaten item's fragments) */
+++  passLimiter(x: number, y: number, z: number, count: number): number {
+++    if (!this.enabled) return count
+++    if (this.distanceSqToCamera(x, y, z) > 1024 || this.status === 'minimal') return 0
+++    if (this.status === 'all') return count
+++    let n = 0
+++    for (let i = 0; i < count; i++) if (randInt(3) !== 0) n++
+++    return n
+++  }
+++
+ +  /** ParticleEngine.createParticle: the type's provider, no limiter */
+ +  make(type: string, x: number, y: number, z: number, xd: number, yd: number, zd: number, data: ParticleData = {}): Particle | null {
+ +    const provider = PROVIDERS[type]
+@@ -27866,10 +27974,12 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +    return found
+ +  }
+ +
+-+  itemSprite(name: string): Sprite | null {
+++  /** an item's icon in the item atlas (blockFallback: a block item without its own icon gets its block's, from the block atlas) */
+++  itemSprite(name: string, blockFallback = true): Sprite | null {
+ +    const resources = this.resourcesChanged()
+ +    name = name.replace(/^minecraft:/, '')
+-+    if (this.itemSpriteCache.has(name)) return this.itemSpriteCache.get(name)!
+++    const key = blockFallback ? name : `#${name}`
+++    if (this.itemSpriteCache.has(key)) return this.itemSpriteCache.get(key)!
+ +    const atlas = resources?.itemsAtlasJson
+ +    let found = null
+ +    if (atlas) {
+@@ -27879,8 +27989,8 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +      if (t) found = { u0: t.u, v0: t.v, u1: t.u + (t.su ?? atlas.suSv), v1: t.v + (t.sv ?? atlas.suSv) }
+ +    }
+ +    // (a block item without its own texture: the block's)
+-+    if (!found) found = this.blockSprite(name)
+-+    this.itemSpriteCache.set(name, found)
+++    if (!found && blockFallback) found = this.blockSprite(name)
+++    this.itemSpriteCache.set(key, found)
+ +    return found
+ +  }
+ +
+@@ -27927,7 +28037,11 @@ index 0000000000000000000000000000000000000000..3d1a1c1788aa24165d2b2e1e88f56019
+ +  render = (deltaTime: number): void => {
+ +    if (!this.enabled || !this.batches || !this.group) return
+ +    const start = performance.now()
+-+    this.accumulator += deltaTime
+++    // (the time that passed, not the frame's delta, which the renderer holds to 0.1 s: under 10 frames a second the
+++    // particles would age slower than the game's ticks make them — the blocks' 20 a second —, more of them alive the
+++    // slower the frames; as the game's timer, up to 10 ticks a frame)
+++    this.accumulator += this.lastRender ? Math.max(0, start - this.lastRender) / 1000 : deltaTime
+++    this.lastRender = start
+ +    let ticks = 0
+ +    while (this.accumulator >= TICK && ticks < 10) {
+ +      this.accumulator -= TICK
+diff --git a/src/animateTick.ts b/src/animateTick.ts
+new file mode 100644
+index 0000000..cdab75f
+--- /dev/null
++++ b/src/animateTick.ts
+@@ -0,0 +1,86 @@
++// (Orthros) ClientLevel.animateTick (Java Edition 26.3), the one draw of the blocks that do something by themselves around
++// the player: each game tick, 667 blocks drawn within 16 blocks of the player and 667 within 32 (nextInt(r) − nextInt(r)
++// on each axis around its block), each handed with its state to every listener — the blocks' particles
++// (particles/ambient.ts) and their sounds (sounds/blockAmbientSounds.ts) —, so the world is read once for both and a
++// block's particles and sounds come from the same draw, as in the game. Blocks of chunks not loaded are not drawn.
++// window.animateTick.stats: its cost, milliseconds of main thread per tick (the listeners' work included).
++
++/** a drawn block: its position and its state id */
++export type AnimateTickListener = (x: number, y: number, z: number, stateId: number) => void
++
++const SAMPLES_PER_TICK = 667
++
++const listeners: AnimateTickListener[] = []
++const stats = { ticks: 0, ms: 0, maxMs: 0, samples: 0, errors: 0 }
++
++/** Listens to the drawn blocks; returns the function that stops it */
++export const onAnimateTick = (listener: AnimateTickListener) => {
++  listeners.push(listener)
++  return () => {
++    const i = listeners.indexOf(listener)
++    if (i >= 0) listeners.splice(i, 1)
++  }
++}
++
++const randomInt = (bound: number) => Math.floor(Math.random() * bound)
++
++// the chunk columns read this tick, 9×9 around the player's (a draw is at most 2 chunks away from it)
++const GRID = 9
++const columns: any[] = Array.from({ length: GRID * GRID })
++const columnTicks = new Int32Array(GRID * GRID).fill(-1)
++const local = { x: 0, y: 0, z: 0 }
++
++const tick = () => {
++  if (!listeners.length) return
++  const position = bot?.entity?.position
++  if (!position) return
++  const start = performance.now()
++  const tickNumber = ++stats.ticks
++  const minY: number = (bot.game as any)?.minY ?? 0
++  const maxY = minY + ((bot.game as any)?.height ?? 256)
++  const px = Math.floor(position.x)
++  const py = Math.floor(position.y)
++  const pz = Math.floor(position.z)
++  const baseCx = (px >> 4) - 4
++  const baseCz = (pz >> 4) - 4
++  const draw = (r: number) => {
++    const x = px + randomInt(r) - randomInt(r)
++    const y = py + randomInt(r) - randomInt(r)
++    const z = pz + randomInt(r) - randomInt(r)
++    if (y < minY || y >= maxY) return
++    const i = ((x >> 4) - baseCx) * GRID + ((z >> 4) - baseCz)
++    if (columnTicks[i] !== tickNumber) {
++      columns[i] = bot.world.getColumn(x >> 4, z >> 4)
++      columnTicks[i] = tickNumber
++    }
++    const column = columns[i]
++    if (!column) return
++    local.x = x & 15
++    local.y = y
++    local.z = z & 15
++    const stateId: number = column.getBlockStateId(local) ?? 0
++    stats.samples++
++    for (const listener of listeners) {
++      try {
++        listener(x, y, z, stateId)
++      } catch (err) {
++        if (!stats.errors++) console.warn('animateTick: a block failed', err)
++      }
++    }
++  }
++  for (let i = 0; i < SAMPLES_PER_TICK; i++) {
++    draw(16)
++    draw(32)
++  }
++  const ms = performance.now() - start
++  stats.ms += ms
++  stats.maxMs = Math.max(stats.maxMs, ms)
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  columns.fill(undefined)
++  columnTicks.fill(-1)
++  bot.on('physicsTick', tick)
++})
++
++;(window as any).animateTick = { stats, listeners: () => listeners.length }
+diff --git a/src/mineflayer/weather.ts b/src/mineflayer/weather.ts
+index 85fdd2d..6982cb9 100644
+--- a/src/mineflayer/weather.ts
++++ b/src/mineflayer/weather.ts
+@@ -372,7 +372,8 @@ customEvents.on('mineflayerBotCreated', () => {
+     tickRainParticles(rainLevel)
+   }
+ 
+-  /** WeatherEffectRenderer.tickRainParticles (its particle status: All) */
++  /** ClientLevel.tickWeatherEffects (26.3; WeatherEffectRenderer.tickRainParticles before): the Particles option halves the
++   * splashes (Decreased) or makes none (Minimal: the first column the rain falls on is only heard) */
+   const tickRainParticles = (rainLevel: number) => {
+     const seed = tickSeed(ticks)
+     random.setSeedLong(Number(BigInt.asIntN(32, seed >> 32n)), Number(BigInt.asIntN(32, seed)))
+@@ -384,7 +385,8 @@ customEvents.on('mineflayerBotCreated', () => {
+     const camZ = Math.floor(camera.z)
+     const radius = Math.min(10, Math.max(3, Math.round(options.weatherRadius ?? DEFAULT_WEATHER_RADIUS)))
+     const diameter = 2 * radius + 1
+-    const attempts = rainParticleAttempts(radius, rainLevel, false)
++    const status = options.particles
++    const attempts = rainParticleAttempts(radius, rainLevel, status === 'decreased')
+     let hitX = 0
+     let hitY = 0
+     let hitZ = 0
+@@ -399,6 +401,7 @@ customEvents.on('mineflayerBotCreated', () => {
+       hitX = x
+       hitY = height - 1
+       hitZ = z
++      if (status === 'minimal') break
+       const u = random.nextDouble()
+       const v = random.nextDouble()
+       if (weatherOutputs.splash) {
+diff --git a/src/particles/ambient.ts b/src/particles/ambient.ts
+index dea8450..a937190 100644
+--- a/src/particles/ambient.ts
++++ b/src/particles/ambient.ts
+@@ -1,13 +1,22 @@
+-// (Orthros) The particles the blocks around the camera give off (ClientLevel.animateTick, Java Edition 26.1): each game
+-// tick, 667 blocks drawn at random within 16 blocks of the camera and 667 within 32, each block's animateTick — torches,
+-// fire, campfires' embers, lava, drips under water and lava, portals, leaves falling, furnaces, candles, end rods, spore
+-// blossoms, redstone, falling blocks' dust… —, its fluid's, and the biome's ambient particles (the Nether's ash and
+-// spores); and the lit campfires' smoke columns, which their block entities give off every tick wherever they are loaded.
+-// Sounds of these blocks are not made here (ambient-soundscape).
++// (Orthros) The particles the blocks around the player give off by themselves (Java Edition 26.3, each version's own blocks
++// and differences): every block the game's animateTick draws (../animateTick.ts, the one draw shared with the blocks'
++// sounds) gets its block's animateTick — torches, fire, campfires' embers, furnaces, portals, candles, end rods, redstone,
++// spore blossoms, leaves falling or dripping in the rain, pointed dripstone's drips, falling blocks' dust, end gateways,
++// lightning rods in a storm, potent sulfur's bubbles… —, its fluid's (lava pops, specks in water, drips through the block
++// under it), the marker of the barrier or light block held in creative, and its biome's ambient particles (the Nether's
++// ash and spores: the server's biome data). Plus the lit campfires' smoke columns, which their block entities give off
++// every tick wherever they are loaded, and a dripstone's drip into a cauldron (level event 1504). A lava pop's sound and a
++// candle's crackle come with their particle, from the same draw, as in the game; drips are heard where their particle lands
++// (the particle engine); the blocks' other sounds: sounds/blockAmbientSounds.ts.
+ import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { resolveTintColor } from 'minecraft-renderer/src/three/modules/blockBreakParticles'
+-import { addParticle, blockParticleData, flushParticles } from '.'
++import { onAnimateTick } from '../animateTick'
++import { currentDimensionInfo } from '../sounds/ambientSounds'
++import type { SoundCategory } from '../sounds/soundMixer'
++import { gauss } from './events'
+ import { createParticleWorld } from './world'
++import { addParticle, blockParticleData, flushParticles, type ParticleData } from '.'
+ 
+ const rand = Math.random
+ const randInt = (n: number) => Math.floor(Math.random() * n)
+@@ -18,10 +27,78 @@ type Handler = (x: number, y: number, z: number, s: State, w: World) => void
+ 
+ const FACING: Record<string, [number, number, number]> = { north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0], up: [0, 1, 0], down: [0, -1, 0] }
+ const DIRS: Array<[number, number, number]> = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
++const HORIZONTAL: Array<[number, number, number]> = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]]
+ const randomDir = () => DIRS[randInt(6)]
+ 
+ const REDSTONE = { color: 0xff_00_00, scale: 1 }
+ 
++/** a sound the game plays with a block's particle (ClientLevel.playLocalSound, the draw that made the particle): played as
++ * the soundscape's (its volume above 1 widening its range) */
++const blockSound = (name: string, x: number, y: number, z: number, volume: number, pitch: number, category: SoundCategory) => {
++  bot.emit('soundEffectHeard' as any, name, new Vec3(x, y, z), volume, pitch, category)
++}
++
++// #region the block's shape
++
++/** whether one of a block's collision boxes covers its whole face (Block.isFaceSturdy, VoxelShape faces: by one box) */
++const faceFull = (s: State | undefined, dx: number, dy: number, dz: number) => {
++  if (!s) return false
++  const b = s.boxes
++  for (let i = 0; i < b.length; i += 6) {
++    const [x0, y0, z0, x1, y1, z1] = [b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5]]
++    const coversX = x0 <= 0 && x1 >= 1
++    const coversY = y0 <= 0 && y1 >= 1
++    const coversZ = z0 <= 0 && z1 >= 1
++    if (dy !== 0 && coversX && coversZ && (dy > 0 ? y1 >= 1 : y0 <= 0)) return true
++    if (dx !== 0 && coversY && coversZ && (dx > 0 ? x1 >= 1 : x0 <= 0)) return true
++    if (dz !== 0 && coversX && coversY && (dz > 0 ? z1 >= 1 : z0 <= 0)) return true
++  }
++  return false
++}
++/** a block's face its neighbour sees as sturdy (leaves have no support shape) */
++const sturdyFace = (s: State | undefined, dx: number, dy: number, dz: number) => !!s && !s.name.endsWith('leaves') && faceFull(s, dx, dy, dz)
++const shapeMaxY = (s: State) => {
++  let top = 0
++  for (let i = 4; i < s.boxes.length; i += 6) top = Math.max(top, s.boxes[i])
++  return top
++}
++const shapeMinY = (s: State) => {
++  if (!s.boxes.length) return 0
++  let bottom = 1
++  for (let i = 1; i < s.boxes.length; i += 6) bottom = Math.min(bottom, s.boxes[i])
++  return bottom
++}
++/** FallingBlock.isFree: air, fire, a fluid block, a replaceable one (no collision, roughly) */
++const isFree = (s: State | undefined) => !s || s.air || s.name === 'water' || s.name === 'lava' || s.name === 'bubble_column' || s.name === 'fire' || s.name === 'soul_fire' || s.boxes.length === 0
++
++/** FireBlock.bootStrap's flammable blocks (26.3; the coloured wool, carpets, wool stairs and slabs by pattern) */
++const FLAMMABLE = new Set(('acacia_fence acacia_fence_gate acacia_leaves acacia_log acacia_planks acacia_shelf acacia_slab acacia_stairs acacia_wood allium azalea ' +
++  'azalea_leaves azure_bluet bamboo bamboo_block bamboo_fence bamboo_fence_gate bamboo_mosaic bamboo_mosaic_slab bamboo_mosaic_stairs bamboo_planks bamboo_shelf ' +
++  'bamboo_slab bamboo_stairs beehive bee_nest big_dripleaf big_dripleaf_stem birch_fence birch_fence_gate birch_leaves birch_log birch_planks birch_shelf ' +
++  'birch_slab birch_stairs birch_wood blue_orchid bookshelf bush cactus_flower cave_vines cave_vines_plant cherry_fence cherry_fence_gate cherry_leaves ' +
++  'cherry_log cherry_planks cherry_shelf cherry_slab cherry_stairs cherry_wood closed_eyeblossom coal_block composter cornflower dandelion dark_oak_fence ' +
++  'dark_oak_fence_gate dark_oak_leaves dark_oak_log dark_oak_planks dark_oak_shelf dark_oak_slab dark_oak_stairs dark_oak_wood dead_bush dried_kelp_block ' +
++  'fern firefly_bush flowering_azalea flowering_azalea_leaves glow_lichen golden_dandelion hanging_roots hay_block jungle_fence jungle_fence_gate ' +
++  'jungle_leaves jungle_log jungle_planks jungle_shelf jungle_slab jungle_stairs jungle_wood large_fern leaf_litter lectern lilac lily_of_the_valley ' +
++  'mangrove_fence mangrove_fence_gate mangrove_leaves mangrove_log mangrove_planks mangrove_roots mangrove_shelf mangrove_slab mangrove_stairs mangrove_wood ' +
++  'oak_fence oak_fence_gate oak_leaves oak_log oak_planks oak_shelf oak_slab oak_stairs oak_wood open_eyeblossom orange_poplar_leaves orange_tulip ' +
++  'oxeye_daisy pale_hanging_moss pale_moss_block pale_moss_carpet pale_oak_fence pale_oak_fence_gate pale_oak_leaves pale_oak_log pale_oak_planks ' +
++  'pale_oak_shelf pale_oak_slab pale_oak_stairs pale_oak_wood peony pink_petals pink_tulip pitcher_plant poplar_fence poplar_fence_gate poplar_log ' +
++  'poplar_planks poplar_shelf poplar_slab poplar_stairs poplar_wood poppy red_poplar_leaves red_shrub red_tulip rose_bush scaffolding short_dry_grass ' +
++  'short_grass small_dripleaf spore_blossom spruce_fence spruce_fence_gate spruce_leaves spruce_log spruce_planks spruce_shelf spruce_slab spruce_stairs ' +
++  'spruce_wood straw_bed stripped_acacia_log stripped_acacia_wood stripped_bamboo_block stripped_birch_log stripped_birch_wood stripped_cherry_log ' +
++  'stripped_cherry_wood stripped_dark_oak_log stripped_dark_oak_wood stripped_jungle_log stripped_jungle_wood stripped_mangrove_log stripped_mangrove_wood ' +
++  'stripped_oak_log stripped_oak_wood stripped_pale_oak_log stripped_pale_oak_wood stripped_poplar_log stripped_poplar_wood stripped_spruce_log ' +
++  'stripped_spruce_wood sunflower sweet_berry_bush tall_dry_grass tall_grass target tnt torchflower vine white_tulip wildflowers wither_rose ' +
++  'yellow_poplar_leaves').split(' '))
++const FLAMMABLE_COLOURED = /_(?:wool|carpet|wool_stairs|wool_slab)$/
++/** FireBlock.canBurn (getIgniteOdds > 0: a flammable block, not waterlogged) */
++const canBurn = (s: State | undefined) => !!s && (FLAMMABLE.has(s.name) || FLAMMABLE_COLOURED.test(s.name)) && s.properties.waterlogged !== true
++
++// #endregion
++
++// #region the blocks' animateTick
++
+ const torch = (flame: string): Handler => (x, y, z) => {
+   addParticle('smoke', x + 0.5, y + 0.7, z + 0.5)
+   addParticle(flame, x + 0.5, y + 0.7, z + 0.5)
+@@ -32,31 +109,21 @@ const wallTorch = (flame: string): Handler => (x, y, z, s) => {
+   addParticle(flame, x + 0.5 - 0.27 * fx, y + 0.92, z + 0.5 - 0.27 * fz)
+ }
+ 
+-/** a block whose top face is full (Block.isFaceSturdy UP, roughly: a full cube's collision) */
+-const sturdy = (w: World, x: number, y: number, z: number) => !!w.at(x, y, z)?.fullCube
+-/** FallingBlock.isFree: air, fire, a fluid, a replaceable plant */
+-const isFree = (s: State | undefined) => !s || s.air || s.fluid > 0 || s.name === 'fire' || s.name === 'soul_fire' || s.boxes.length === 0
+-
+-/** BaseFireBlock.canBurn, by the block's name (flammable: wood, leaves, wool, plants…) */
+-const FLAMMABLE = /(log|wood|planks|leaves|wool|carpet|bookshelf|fence|stairs|slab|hay_block|vine|scaffolding|short_grass|tall_grass|fern|bush|tnt|bamboo|dried_kelp_block|coal_block|target|lectern|composter|beehive|bee_nest|azalea|moss|flower|dandelion|poppy|tulip|orchid|allium|bluet|daisy|cornflower|lily|rose|peony|lilac|sunflower)/
+-const canBurn = (w: World, x: number, y: number, z: number) => {
+-  const s = w.at(x, y, z)
+-  return !!s && !s.air && FLAMMABLE.test(s.name)
+-}
+-
+-const fire: Handler = (x, y, z, s, w) => {
+-  if (canBurn(w, x, y - 1, z) || sturdy(w, x, y - 1, z)) {
++/** BaseFireBlock: large smoke over a burning or sturdy block under it, else along each burning side (soul fire: always the first) */
++const fire = (soul: boolean): Handler => (x, y, z, s, w) => {
++  const below = w.at(x, y - 1, z)
++  if (soul || canBurn(below) || sturdyFace(below, 0, 1, 0)) {
+     for (let i = 0; i < 3; i++) addParticle('large_smoke', x + rand(), y + rand() * 0.5 + 0.5, z + rand())
+     return
+   }
+-  const side = (cond: boolean, px: () => number, py: () => number, pz: () => number) => {
+-    if (cond) for (let i = 0; i < 2; i++) addParticle('large_smoke', px(), py(), pz())
++  const side = (burns: boolean, px: () => number, py: () => number, pz: () => number) => {
++    if (burns) for (let i = 0; i < 2; i++) addParticle('large_smoke', px(), py(), pz())
+   }
+-  side(canBurn(w, x - 1, y, z), () => x + rand() * 0.1, () => y + rand(), () => z + rand())
+-  side(canBurn(w, x + 1, y, z), () => x + 1 - rand() * 0.1, () => y + rand(), () => z + rand())
+-  side(canBurn(w, x, y, z - 1), () => x + rand(), () => y + rand(), () => z + rand() * 0.1)
+-  side(canBurn(w, x, y, z + 1), () => x + rand(), () => y + rand(), () => z + 1 - rand() * 0.1)
+-  side(canBurn(w, x, y + 1, z), () => x + rand(), () => y + 1 - rand() * 0.1, () => z + rand())
++  side(canBurn(w.at(x - 1, y, z)), () => x + rand() * 0.1, () => y + rand(), () => z + rand())
++  side(canBurn(w.at(x + 1, y, z)), () => x + 1 - rand() * 0.1, () => y + rand(), () => z + rand())
++  side(canBurn(w.at(x, y, z - 1)), () => x + rand(), () => y + rand(), () => z + rand() * 0.1)
++  side(canBurn(w.at(x, y, z + 1)), () => x + rand(), () => y + rand(), () => z + 1 - rand() * 0.1)
++  side(canBurn(w.at(x, y + 1, z)), () => x + rand(), () => y + 1 - rand() * 0.1, () => z + rand())
+ }
+ 
+ const furnace = (dyMax: number, flame: boolean): Handler => (x, y, z, s) => {
+@@ -77,8 +144,13 @@ const CANDLE_OFFSETS: Record<number, number[][]> = {
+   3: [[8, 5, 10], [6, 7, 8], [9, 8, 7]],
+   4: [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]],
+ }
++/** AbstractCandleBlock.addParticlesAndSound: smoke three times in ten, and in 17 of those the crackle */
+ const candleFlame = (px: number, py: number, pz: number) => {
+-  if (rand() < 0.3) addParticle('smoke', px, py, pz)
++  const chance = rand()
++  if (chance < 0.3) {
++    addParticle('smoke', px, py, pz)
++    if (chance < 0.17) blockSound('block.candle.ambient', px + 0.5, py + 0.5, pz + 0.5, 1 + rand(), rand() * 0.7 + 0.3, 'block')
++  }
+   addParticle('small_flame', px, py, pz)
+ }
+ const candle: Handler = (x, y, z, s) => {
+@@ -107,7 +179,7 @@ const redstoneWire: Handler = (x, y, z, s) => {
+   const power = Number(s.properties.power ?? 0)
+   if (!power) return
+   const color = WIRE_COLORS[power]
+-  for (const dir of ['north', 'south', 'east', 'west']) {
++  for (const dir of ['north', 'east', 'south', 'west']) {
+     const h = FACING[dir]
+     const connection = s.properties[dir]
+     if (connection === 'up') {
+@@ -136,17 +208,18 @@ const enchantingTable: Handler = (x, y, z, s, w) => {
+   for (const [ox, oy, oz] of BOOKSHELF_OFFSETS) {
+     if (randInt(16) !== 0) continue
+     if (w.at(x + ox, y + oy, z + oz)?.name !== 'bookshelf') continue
++    // (the block between: #enchantment_power_transmitter, the replaceable ones)
+     const between = w.at(x + Math.trunc(ox / 2), y + oy, z + Math.trunc(oz / 2))
+     if (between && !between.air && between.boxes.length) continue
+     addParticle('enchant', x + 0.5, y + 2, z + 0.5, ox + rand() - 0.5, oy - rand() - 1, oz + rand() - 0.5)
+   }
+ }
+ 
+-/** a block dripping out of one of its sides (crying obsidian, wet sponge) */
+-const dripOut = (type: string, down: number): Handler => (x, y, z, s, w) => {
++/** a block dripping out of one of its sides (CryingObsidianBlock, WetSpongeBlock): not against a neighbour's sturdy face */
++const dripOut = (type: string): Handler => (x, y, z, s, w) => {
+   const [dx, dy, dz] = randomDir()
+   if (dy === 1) return
+-  if (sturdy(w, x + dx, y + dy, z + dz)) return
++  if (s.fullCube && sturdyFace(w.at(x + dx, y + dy, z + dz), -dx, -dy, -dz)) return
+   if (type === 'dripping_water') {
+     // WetSpongeBlock: under it, or on one of its sides
+     if (dy === -1) addParticle(type, x + rand(), y - 0.05, z + rand())
+@@ -157,31 +230,30 @@ const dripOut = (type: string, down: number): Handler => (x, y, z, s, w) => {
+   addParticle(type, x + (dx === 0 ? rand() : 0.5 + dx * 0.6), y + (dy === 0 ? rand() : 0.5 + dy * 0.6), z + (dz === 0 ? rand() : 0.5 + dz * 0.6))
+ }
+ 
+-/** falling leaves (LeavesBlock: its chance, the leaf particle; tinted: the foliage colour) and rain dripping through them */
+-const leaves = (chance: number, particle: string | ((x: number, y: number, z: number, s: State) => any)): Handler => (x, y, z, s, w) => {
++/** LeavesBlock: rain dripping through it (Level.isRainingAt above it, one in fifteen), unless sturdy under it */
++const leavesDrip = (x: number, y: number, z: number, w: World) => {
++  if (!(bot as any).isRainingAt?.(x, y + 1, z) || randInt(15) !== 1) return
++  // (a block that occludes — not glass, not leaves — with a sturdy top)
+   const below = w.at(x, y - 1, z)
+-  if (bot.isRaining && randInt(15) === 1 && !(below?.fullCube)) {
+-    let sky = 0
+-    try {
+-      sky = bot.world.getSkyLight(new Vec3(x, y + 1, z))
+-    } catch {}
+-    if (sky >= 15) addParticle('dripping_water', x + rand(), y - 0.05, z + rand())
+-  }
+-  if (rand() >= chance || below?.fullCube) return
+-  if (typeof particle === 'string') {
+-    addParticle(particle, x + rand(), y - 0.05, z + rand())
+-  } else {
+-    const data = particle(x, y, z, s)
+-    addParticle('tinted_leaves', x + rand(), y - 0.05, z + rand(), 0, 0, 0, data)
+-  }
++  if (below && !below.name.endsWith('glass') && sturdyFace(below, 0, 1, 0)) return
++  addParticle('dripping_water', x + rand(), y - 0.05, z + rand())
++}
++/** FallingParticlesLeavesBlock: a falling leaf, its chance, unless the block under it has a full top */
++const fallingLeaves = (chance: number, particle: (x: number, y: number, z: number, s: State) => [string, ParticleData?]): Handler => (x, y, z, s, w) => {
++  leavesDrip(x, y, z, w)
++  if (rand() >= chance || faceFull(w.at(x, y - 1, z), 0, 1, 0)) return
++  const [type, data] = particle(x, y, z, s)
++  addParticle(type, x + rand(), y - 0.05, z + rand(), 0, 0, 0, data)
+ }
+-const foliageTint = (x: number, y: number, z: number, s: State) => {
++const leavesOnlyDrip: Handler = (x, y, z, s, w) => leavesDrip(x, y, z, w)
++/** TintedParticleLeavesBlock: the leaf in the foliage colour of its place (Level.getClientLeafTintColor) */
++const tintedLeaf = (x: number, y: number, z: number, s: State): [string, ParticleData] => {
+   let biome = 'plains'
+   try {
+     biome = (bot.world.getBlock(new Vec3(x, y, z)) as any)?.biome?.name ?? biome
+   } catch {}
+   const [r, g, b] = resolveTintColor(s.name, biome)
+-  return { color: (0xff << 24) | (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255) }
++  return ['tinted_leaves', { color: (0xff << 24) | (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255) }]
+ }
+ 
+ const fallingBlock: Handler = (x, y, z, s, w) => {
+@@ -198,10 +270,137 @@ const skyDarken = () => {
+   if (angle < 0) angle += 1
+   const sun = 1 - (Math.cos(angle * Math.PI * 2) * 2 + 0.5)
+   let dark = 1 - Math.min(Math.max(sun, 0), 1)
+-  dark *= 1 - ((bot as any).rainState ?? (bot.isRaining ? 1 : 0)) * 5 / 16
+-  dark *= 1 - ((bot as any).thunderState ?? 0) * 5 / 16
++  const { rainLevel = 0, thunderLevel = 0 } = appViewer.playerState.reactive as any
++  dark *= 1 - (rainLevel * 5) / 16
++  dark *= 1 - (thunderLevel * 5) / 16
+   return Math.floor((1 - dark) * 11)
+ }
++/** Level.getMaxLocalRawBrightness: the client's own light there (the renderer's, which it relights), else the server's */
++const maxLocalBrightness = (x: number, y: number, z: number) => {
++  const light = (window as any).world?.rendererLightCache?.getRawLight?.(x, y, z)
++  if (light) return Math.max(light.block, light.sky - skyDarken())
++  try {
++    const p = new Vec3(x, y, z)
++    return Math.max(bot.world.getBlockLight(p), bot.world.getSkyLight(p) - skyDarken())
++  } catch {
++    return 15
++  }
++}
++
++// pointed dripstone (PointedDripstoneBlock)
++
++const isStalactite = (s: State | undefined) => s?.name === 'pointed_dripstone' && s.properties.vertical_direction === 'down'
++/** the dimension's attribute (26.x registry data), else the given value for the Nether */
++const dimensionAttribute = (name: string, nether: unknown) => {
++  const value = currentDimensionInfo()?.attributes?.[name]
++  if (value !== undefined) return value
++  return String((bot.game as any)?.dimension ?? '').includes('nether') ? nether : undefined
++}
++type FluidAbove = { type: 0 | 1 | 2, source: boolean }
++/** getFluidAboveStalactite: the fluid over the block the stalactite hangs from (10 blocks of it at most), mud as water where water does not evaporate */
++const fluidAboveStalactite = (x: number, y: number, z: number, w: World): FluidAbove | undefined => {
++  for (let yy = y + 1; yy < y + 11; yy++) {
++    const s = w.at(x, yy, z)
++    if (!s) return undefined
++    if (s.name === 'pointed_dripstone') {
++      if (s.properties.vertical_direction !== 'down') return undefined
++      continue
++    }
++    const above = w.at(x, yy + 1, z)
++    if (!above) return undefined
++    if (above.name === 'mud' && !dimensionAttribute('minecraft:gameplay/water_evaporates', true)) return { type: 1, source: true }
++    if (!above.fluid) return { type: 0, source: false }
++    const source = (above.name !== 'water' && above.name !== 'lava') || Number(above.properties.level ?? 0) === 0
++    return { type: above.fluid as 1 | 2, source }
++  }
++  return undefined
++}
++/** spawnDripParticle: the drop under the tip (the block's random offset is not drawn here: its centre) */
++const dripstoneDrip = (x: number, y: number, z: number, fluid: FluidAbove) => {
++  let type: string
++  if (fluid.type === 0) {
++    const fallback = dimensionAttribute('minecraft:visual/default_dripstone_particle', 'dripping_dripstone_lava')
++    type = String(fallback?.type ?? fallback ?? 'dripping_dripstone_water').replace(/^minecraft:/, '')
++  } else {
++    type = fluid.type === 2 ? 'dripping_dripstone_lava' : 'dripping_dripstone_water'
++  }
++  addParticle(type, x + 0.5, y + 5 / 16 - 1 / 16, z + 0.5)
++}
++const pointedDripstone: Handler = (x, y, z, s, w) => {
++  // (a free-hanging stalactite's tip)
++  if (s.properties.vertical_direction !== 'down' || s.properties.thickness !== 'tip' || s.properties.waterlogged === true) return
++  const roll = rand()
++  if (roll > 0.12) return
++  const fluid = fluidAboveStalactite(x, y, z, w)
++  // (under a source of water or lava, 0.12; else 0.02)
++  if (!fluid || !(roll < 0.02 || (fluid.type !== 0 && fluid.source))) return
++  dripstoneDrip(x, y, z, fluid)
++}
++
++/** BeehiveBlock.trySpawnDripParticles: honey out of a full hive's bottom, seven times in ten, into what is not a full block */
++const beehive: Handler = (x, y, z, s, w) => {
++  if (Number(s.properties.honey_level ?? 0) < 5) return
++  if (s.fluid || rand() < 0.3) return
++  if (shapeMaxY(s) < 1 || s.name.includes('glass')) return
++  const below = w.at(x, y - 1, z)
++  if (below && (below.fluid || (shapeMaxY(below) >= 1 && below.fullCube))) return
++  addParticle('dripping_honey', x + rand(), y - 0.05, z + rand())
++}
++
++/** TheEndGatewayBlockEntity.getParticleAmount: one particle per face it shows */
++const endGateway: Handler = (x, y, z, s, w) => {
++  let count = 0
++  for (const [dx, dy, dz] of DIRS) {
++    const n = w.at(x + dx, y + dy, z + dz)
++    if (!n || n.name === 'end_gateway' || !n.fullCube) count++
++  }
++  for (let i = 0; i < count; i++) {
++    let px = x + rand()
++    const py = y + rand()
++    let pz = z + rand()
++    let xa = (rand() - 0.5) * 0.5
++    const ya = (rand() - 0.5) * 0.5
++    let za = (rand() - 0.5) * 0.5
++    const flip = randInt(2) * 2 - 1
++    if (rand() < 0.5) {
++      pz = z + 0.5 + 0.25 * flip
++      za = rand() * 2 * flip
++    } else {
++      px = x + 0.5 + 0.25 * flip
++      xa = rand() * 2 * flip
++    }
++    addParticle('portal', px, py, pz, xa, ya, za)
++  }
++}
++
++/** LightningRodBlock: sparks along a rod that tops its column, in a storm, more of them as the 200 ticks' cycle goes */
++const lightningRod: Handler = (x, y, z, s, w) => {
++  if (((appViewer.playerState.reactive as any).thunderLevel ?? 0) <= 0.9) return
++  const age = Number((bot.time as any)?.age ?? 0)
++  if (randInt(200) > age % 200) return
++  // (the top of the column: WORLD_SURFACE − 1)
++  const maxY = ((bot.game as any)?.minY ?? 0) + ((bot.game as any)?.height ?? 256)
++  for (let yy = y + 1; yy < maxY; yy++) {
++    const above = w.at(x, yy, z)
++    if (!above) return
++    if (!above.air) return
++  }
++  const facing = String(s.properties.facing ?? 'up')
++  const axis = facing === 'east' || facing === 'west' ? 0 : facing === 'up' || facing === 'down' ? 1 : 2
++  for (let i = randInt(2) + 1; i > 0; i--) {
++    const spread = (a: number) => (rand() * 2 - 1) * (axis === a ? 0.5 : 0.125)
++    const speed = (a: number) => (axis === a ? rand() * 2 - 1 : 0)
++    addParticle('electric_spark', x + 0.5 + spread(0), y + 0.5 + spread(1), z + 0.5 + spread(2), speed(0), speed(1), speed(2))
++  }
++}
++
++/** PotentSulfurBlock (26.3): two bubbles a draw while wet, under a water source */
++const potentSulfur: Handler = (x, y, z, s, w) => {
++  if (s.properties.potent_sulfur_state === 'dry') return
++  const above = w.at(x, y + 1, z)
++  if (!above || above.fluid !== 1 || (above.name === 'water' && Number(above.properties.level ?? 0) !== 0)) return
++  for (let i = 0; i < 2; i++) addParticle('sulfur_bubbles', x + rand(), y + 1 + rand(), z + rand(), 0, 0, 0, undefined, false, true)
++}
+ 
+ const HANDLERS: Record<string, Handler> = {
+   torch: torch('flame'),
+@@ -218,8 +417,9 @@ const HANDLERS: Record<string, Handler> = {
+     const [fx, , fz] = FACING[s.properties.facing] ?? [0, 0, 0]
+     addParticle('dust', x + 0.5 + (rand() - 0.5) * 0.2 - 0.27 * fx, y + 0.92 + (rand() - 0.5) * 0.2, z + 0.5 + (rand() - 0.5) * 0.2 - 0.27 * fz, 0, 0, 0, REDSTONE)
+   },
+-  fire,
+-  soul_fire: fire,
++  fire: fire(false),
++  soul_fire: fire(true),
++  // (the soul campfire makes none of these embers)
+   campfire: (x, y, z, s) => {
+     if (s.properties.lit === true && randInt(5) === 0) addParticle('lava', x + 0.5, y + 0.5, z + 0.5, rand() / 2, 5e-5, rand() / 2)
+   },
+@@ -230,8 +430,10 @@ const HANDLERS: Record<string, Handler> = {
+   },
+   brewing_stand: (x, y, z) => addParticle('smoke', x + 0.4 + rand() * 0.2, y + 0.7 + rand() * 0.3, z + 0.4 + rand() * 0.2),
+   end_portal: (x, y, z) => addParticle('smoke', x + rand(), y + 0.8, z + rand()),
+-  nether_portal: (x, y, z, s) => {
+-    const alongX = s.properties.axis === 'x'
++  end_gateway: endGateway,
++  nether_portal: (x, y, z, s, w) => {
++    // (spread across the portal: along Z when a portal block is beside it to the west or east)
++    const alongX = w.at(x - 1, y, z)?.name === 'nether_portal' || w.at(x + 1, y, z)?.name === 'nether_portal'
+     for (let i = 0; i < 4; i++) {
+       let px = x + rand()
+       const py = y + rand()
+@@ -259,17 +461,22 @@ const HANDLERS: Record<string, Handler> = {
+   },
+   enchanting_table: enchantingTable,
+   end_rod: (x, y, z, s) => {
+-    if (randInt(5) !== 0) return
+     const [fx, fy, fz] = FACING[s.properties.facing] ?? [0, 1, 0]
++    const px = x + 0.55 - rand() * 0.1
++    const py = y + 0.55 - rand() * 0.1
++    const pz = z + 0.55 - rand() * 0.1
+     const r = 0.4 - (rand() + rand()) * 0.4
+-    addParticle('end_rod', x + 0.55 - rand() * 0.1 + fx * r, y + 0.55 - rand() * 0.1 + fy * r, z + 0.55 - rand() * 0.1 + fz * r, (rand() - 0.5) * 0.01, (rand() - 0.5) * 0.01, (rand() - 0.5) * 0.01)
++    if (randInt(5) === 0) addParticle('end_rod', px + fx * r, py + fy * r, pz + fz * r, gauss() * 0.005, gauss() * 0.005, gauss() * 0.005)
+   },
+   redstone_wire: redstoneWire,
+   repeater: (x, y, z, s) => {
+     if (s.properties.powered !== true) return
+     const [fx, , fz] = FACING[s.properties.facing] ?? [0, 0, 0]
+-    const offset = (randInt(2) ? Number(s.properties.delay ?? 1) * 2 - 1 : -5) / 16
+-    addParticle('dust', x + 0.5 + (rand() - 0.5) * 0.2 + offset * fx, y + 0.4 + (rand() - 0.5) * 0.2, z + 0.5 + (rand() - 0.5) * 0.2 + offset * fz, 0, 0, 0, REDSTONE)
++    const px = x + 0.5 + (rand() - 0.5) * 0.2
++    const py = y + 0.4 + (rand() - 0.5) * 0.2
++    const pz = z + 0.5 + (rand() - 0.5) * 0.2
++    const offset = (rand() < 0.5 ? Number(s.properties.delay ?? 1) * 2 - 1 : -5) / 16
++    addParticle('dust', px + offset * fx, py, pz + offset * fz, 0, 0, 0, REDSTONE)
+   },
+   lever: (x, y, z, s) => {
+     if (s.properties.powered !== true || rand() >= 0.25) return
+@@ -287,9 +494,9 @@ const HANDLERS: Record<string, Handler> = {
+     addParticle('reverse_portal', x + 0.5 + (0.5 - rand()), y + 1, z + 0.5 + (0.5 - rand()), 0, rand() * 0.04, 0)
+   },
+   crying_obsidian: (x, y, z, s, w) => {
+-    if (randInt(5) === 0) dripOut('dripping_obsidian_tear', 0)(x, y, z, s, w)
++    if (randInt(5) === 0) dripOut('dripping_obsidian_tear')(x, y, z, s, w)
+   },
+-  wet_sponge: dripOut('dripping_water', 0),
++  wet_sponge: dripOut('dripping_water'),
+   spore_blossom: (x, y, z, s, w) => {
+     addParticle('falling_spore_blossom', x + rand(), y + 0.7, z + rand())
+     for (let i = 0; i < 14; i++) {
+@@ -307,12 +514,7 @@ const HANDLERS: Record<string, Handler> = {
+     for (let i = 0; i < 3; i++) if (rand() < 0.5) addParticle('smoke', x + 0.5 + rand() / 5, y + (0.5 - rand()), z + 0.5 + rand() / 5)
+   },
+   firefly_bush: (x, y, z) => {
+-    let light = 0
+-    try {
+-      const p = new Vec3(x, y, z)
+-      light = Math.max(bot.world.getBlockLight(p), bot.world.getSkyLight(p) - skyDarken())
+-    } catch {}
+-    if (light <= 13 && rand() <= 0.7) addParticle('firefly', x + rand() * 10 - 5, y + rand() * 5, z + rand() * 10 - 5)
++    if (maxLocalBrightness(x, y, z) <= 13 && rand() <= 0.7) addParticle('firefly', x + rand() * 10 - 5, y + rand() * 5, z + rand() * 10 - 5)
+   },
+   sculk_sensor: (x, y, z, s) => {
+     if (s.properties.sculk_sensor_phase !== 'active') return
+@@ -333,19 +535,11 @@ const HANDLERS: Record<string, Handler> = {
+       addParticle('bubble_column_up', x + rand(), y + rand(), z + rand(), 0, 0.04, 0, undefined, false, true)
+     }
+   },
+-  beehive: (x, y, z, s, w) => {
+-    if (Number(s.properties.honey_level ?? 0) < 5) return
+-    const below = w.at(x, y - 1, z)
+-    if (below && !below.air && below.fluid === 0 && below.fullCube) return
+-    addParticle('dripping_honey', x + 0.1 + rand() * 0.8, y - 0.05, z + 0.1 + rand() * 0.8)
+-  },
++  beehive,
++  bee_nest: beehive,
++  pointed_dripstone: pointedDripstone,
++  potent_sulfur: potentSulfur,
+ }
+-HANDLERS.bee_nest = HANDLERS.beehive
+-for (const name of ['oak_leaves', 'spruce_leaves', 'birch_leaves', 'jungle_leaves', 'acacia_leaves', 'dark_oak_leaves', 'mangrove_leaves']) HANDLERS[name] = leaves(0.01, foliageTint)
+-HANDLERS.cherry_leaves = leaves(0.1, 'cherry_leaves')
+-HANDLERS.pale_oak_leaves = leaves(0.02, 'pale_oak_leaves')
+-HANDLERS.azalea_leaves = leaves(0.01, () => ({ color: -9_399_763 }))
+-HANDLERS.flowering_azalea_leaves = HANDLERS.azalea_leaves
+ for (const name of ['sand', 'red_sand', 'gravel', 'suspicious_sand', 'suspicious_gravel', 'anvil', 'chipped_anvil', 'damaged_anvil', 'dragon_egg']) HANDLERS[name] = fallingBlock
+ for (const color of ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']) {
+   HANDLERS[`${color}_concrete_powder`] = fallingBlock
+@@ -354,81 +548,217 @@ for (const color of ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime
+ }
+ HANDLERS.candle = candle
+ HANDLERS.candle_cake = candleCake
++for (const name of ['lightning_rod', 'exposed_lightning_rod', 'weathered_lightning_rod', 'oxidized_lightning_rod']) {
++  HANDLERS[name] = lightningRod
++  HANDLERS[`waxed_${name}`] = lightningRod
++}
+ 
+-/** biomes' ambient particles (their minecraft:visual/ambient_particles attribute) */
+-const BIOME_PARTICLES: Record<string, [string, number]> = {
+-  basalt_deltas: ['white_ash', 0.118_093_334],
+-  crimson_forest: ['crimson_spore', 0.025],
+-  warped_forest: ['warped_spore', 0.014_28],
+-  soul_sand_valley: ['ash', 0.006_25],
++/** the leaves' particles of a version: which fall (Blocks, 26.3: spruce's no longer; 1.21.5+: every kind's) and which only drip */
++const leavesHandlers = (version: number): Record<string, Handler> => {
++  const tinted = version >= versionToNumber('1.21.5')
++  const fallingTinted = fallingLeaves(0.01, tintedLeaf)
++  const out: Record<string, Handler> = {}
++  for (const name of ['oak_leaves', 'birch_leaves', 'jungle_leaves', 'acacia_leaves', 'dark_oak_leaves', 'mangrove_leaves']) out[name] = tinted ? fallingTinted : leavesOnlyDrip
++  out.spruce_leaves = tinted && version < versionToNumber('26.3') ? fallingTinted : leavesOnlyDrip
++  out.cherry_leaves = fallingLeaves(0.1, () => ['cherry_leaves'])
++  out.pale_oak_leaves = fallingLeaves(0.02, () => ['pale_oak_leaves'])
++  out.azalea_leaves = tinted ? fallingLeaves(0.01, () => ['tinted_leaves', { color: -9_399_763 }]) : leavesOnlyDrip
++  out.flowering_azalea_leaves = out.azalea_leaves
++  for (const colour of ['red', 'orange', 'yellow']) out[`${colour}_poplar_leaves`] = fallingLeaves(0.01, () => [`${colour}_poplar_leaves`])
++  return out
+ }
+ 
+-/** the fluid's own animateTick (lava pops, specks under water) and its drips through the block under it */
++// #endregion
++
++// #region the fluids' animateTick and drips (ClientLevel.doAnimateTick)
++
++const IMPERMEABLE = /^(?:glass|tinted_glass|barrier|\w+_stained_glass)$/
++/** ClientLevel.trySpawnDripParticles: the drop out of the bottom of the block under a fluid, or of a watertight fluid block */
++const dripUnder = (x: number, y: number, z: number, s: State, w: World, type: string) => {
++  const by = y - 1
++  const below = w.at(x, by, z)
++  if (!below || below.fluid) return
++  const top = shapeMaxY(below)
++  if (top < 1) {
++    // (the fluid's own block's bottom face sturdy: a waterlogged slab, stairs…)
++    if (sturdyFace(s, 0, -1, 0)) addParticle(type, x + rand(), by + 1 - 0.05, z + rand())
++    return
++  }
++  if (IMPERMEABLE.test(below.name)) return
++  const bottom = shapeMinY(below)
++  const spread = (b: number[], axis: number) => {
++    let min = 1
++    let max = 0
++    for (let i = 0; i < b.length; i += 6) {
++      min = Math.min(min, b[i + axis])
++      max = Math.max(max, b[i + 3 + axis])
++    }
++    return min + rand() * (max - min)
++  }
++  if (bottom > 0) {
++    addParticle(type, x + spread(below.boxes, 0), by + bottom - 0.05, z + spread(below.boxes, 2))
++    return
++  }
++  const under = w.at(x, by - 1, z)
++  if (!under || under.fluid || shapeMaxY(under) >= 1) return
++  addParticle(type, x + spread(below.boxes, 0), by - 0.05, z + spread(below.boxes, 2))
++}
++
++/** the fluid's own animateTick (LavaFluid: pops over open lava with their sound; WaterFluid: specks in still or falling water) and its drips */
+ const fluidTick = (x: number, y: number, z: number, s: State, w: World) => {
+   if (s.fluid === 2) {
+     const above = w.at(x, y + 1, z)
+-    if ((!above || above.air) && randInt(100) === 0) addParticle('lava', x + rand(), y + 1, z + rand())
+-  } else if (s.fluid === 1) {
++    if (above?.air && randInt(100) === 0) {
++      const px = x + rand()
++      const pz = z + rand()
++      addParticle('lava', px, y + 1, pz)
++      blockSound('block.lava.pop', px, y + 1, pz, 0.2 + rand() * 0.2, 0.9 + rand() * 0.15, 'ambient')
++    }
++  } else {
+     const level = Number(s.properties.level ?? 0)
+-    const sourceOrFalling = s.name !== 'water' || level === 0 || level >= 8
++    const sourceOrFalling = (s.name !== 'water' && s.name !== 'flowing_water') || level === 0 || level >= 8
+     if (sourceOrFalling && randInt(10) === 0) addParticle('underwater', x + rand(), y + rand(), z + rand())
+   }
+-  // ClientLevel.trySpawnDripParticles: through a full block under the fluid, out of its bottom
+-  if (randInt(10) !== 0) return
+-  const below = w.at(x, y - 1, z)
+-  if (!below || below.fluid || !below.fullCube || below.name.includes('glass')) return
+-  const under = w.at(x, y - 2, z)
+-  if (under && (under.fluid || under.fullCube)) return
+-  addParticle(s.fluid === 2 ? 'dripping_lava' : 'dripping_water', x + rand(), y - 1 - 0.05, z + rand())
++  if (randInt(10) === 0) dripUnder(x, y, z, s, w, s.fluid === 2 ? 'dripping_lava' : 'dripping_water')
++}
++
++// #endregion
++
++// #region the biomes' ambient particles
++
++type Ambient = Array<[string, number]>
++/** the game's own (26.x data: the Nether's four biomes), where the server's data says nothing (Space Squid, old versions) */
++const DEFAULT_BIOME_PARTICLES: Record<string, Ambient> = {
++  basalt_deltas: [['white_ash', 0.118_093_334]],
++  crimson_forest: [['crimson_spore', 0.025]],
++  warped_forest: [['warped_spore', 0.014_28]],
++  soul_sand_valley: [['ash', 0.006_25]],
+ }
++const AMBIENT_PARTICLES_ATTRIBUTE = 'minecraft:visual/ambient_particles'
++const particleName = (particle: any) => String(particle?.type ?? particle ?? '').replace(/^minecraft:/, '')
++const parseAmbientList = (list: any): Ambient => (Array.isArray(list) ? list : [])
++  .map((entry: any): [string, number] => [particleName(entry?.particle), Number(entry?.probability ?? 0)])
++  .filter(([type, p]) => type && p > 0)
++/**
++ * A biome's ambient particles as the game layers them: 26.x the biome's attribute over the dimension's (a list, or a
++ * modifier appending to it), before 1.21.11 the biome's effects.particle, else the game's own for its name
++ */
++const biomeAmbient = (biome: any, dimension: Ambient): Ambient => {
++  const attribute = biome?.attributes?.[AMBIENT_PARTICLES_ATTRIBUTE]
++  if (attribute !== undefined) {
++    if (Array.isArray(attribute)) return parseAmbientList(attribute)
++    const argument = parseAmbientList(attribute?.argument)
++    return attribute?.modifier === 'append' || attribute?.modifier === undefined ? [...dimension, ...argument] : argument
++  }
++  if (biome?.attributes) return dimension
++  const legacy = biome?.effects?.particle
++  if (legacy) return parseAmbientList([{ particle: legacy.options ?? legacy.particle, probability: legacy.probability }])
++  if (biome?.effects) return []
++  return DEFAULT_BIOME_PARTICLES[String(biome?.name ?? '').replace(/^minecraft:/, '')] ?? dimension
++}
++
++// #endregion
++
++/** the items whose block shows its marker in creative (ClientLevel.MARKER_PARTICLE_ITEMS) */
++const MARKER_ITEMS = new Set(['barrier', 'light'])
++
++// what a state does when drawn, known once per state id
++const F_KNOWN = 1
++const F_HANDLER = 2
++const F_FLUID = 4
++const F_FULL_CUBE = 8
+ 
+ export const registerAmbientParticles = () => {
+   const w = createParticleWorld()
+-  const handlerOf = new Map<number, Handler | null>()
+-  const handler = (stateId: number) => {
+-    let h = handlerOf.get(stateId)
+-    if (h === undefined) {
+-      h = HANDLERS[w.info(stateId).name] ?? null
+-      handlerOf.set(stateId, h)
++  const version = versionToNumber(bot.version)
++  const handlers: Record<string, Handler | undefined> = { ...HANDLERS, ...leavesHandlers(version) }
++  const blocks: any[] = (bot as any).registry?.blocksArray ?? Object.values((bot as any).registry?.blocks ?? {})
++  let maxState = 0
++  for (const block of blocks) maxState = Math.max(maxState, block.maxStateId ?? block.id * 16 + 15)
++  const flagsOf = new Uint8Array(maxState + 1)
++  const handlerOf: Array<Handler | undefined> = []
++  const describe = (id: number) => {
++    const s = w.info(id)
++    const handler = handlers[s.name]
++    handlerOf[id] = handler
++    const flags = F_KNOWN | (handler ? F_HANDLER : 0) | (s.fluid ? F_FLUID : 0) | (s.fullCube ? F_FULL_CUBE : 0)
++    if (id < flagsOf.length) flagsOf[id] = flags
++    return flags
++  }
++
++  // the biomes' ambient particles, per biome id for the server's registry and the dimension
++  let ambientFor: unknown
++  let ambientDimension: string | undefined
++  let ambientOf: Ambient[] = []
++  /** the likeliest of them: a draw above it makes none anywhere */
++  let maxAmbient = 0
++  const refreshAmbient = () => {
++    const biomes = (bot as any).registry?.biomes ?? (loadedData as any).biomes
++    const dimensionName = String((bot.game as any)?.dimension ?? '')
++    if (biomes === ambientFor && dimensionName === ambientDimension) return
++    ambientFor = biomes
++    ambientDimension = dimensionName
++    const dimension = parseAmbientList(currentDimensionInfo()?.attributes?.[AMBIENT_PARTICLES_ATTRIBUTE])
++    ambientOf = []
++    maxAmbient = 0
++    for (const [id, biome] of Object.entries(biomes ?? {})) {
++      const list = biomeAmbient(biome, dimension)
++      ambientOf[Number(id)] = list
++      for (const [, p] of list) maxAmbient = Math.max(maxAmbient, p)
+     }
+-    return h
+   }
+   const biomePos = new Vec3(0, 0, 0)
+-  const biomeAt = (x: number, y: number, z: number): string | undefined => {
++  const ambientAt = (x: number, y: number, z: number): Ambient | undefined => {
+     biomePos.x = x
+     biomePos.y = y
+     biomePos.z = z
+     try {
+-      // (the server's biome registry, as mineflayer's registry holds it)
+-      const id = bot.world.getBiome(biomePos)
+-      return ((bot as any).registry?.biomes?.[id] ?? (loadedData.biomes as any)?.[id])?.name
++      return ambientOf[bot.world.getBiome(biomePos)]
+     } catch {
+       return undefined
+     }
+   }
+-  /** the most likely of the biomes' ambient particles: a draw above it makes none anywhere */
+-  const maxAmbient = Math.max(...Object.values(BIOME_PARTICLES).map(([, p]) => p))
+-  const inNether = () => /nether/.test(String((bot.game as any)?.dimension ?? ''))
+-
+-  const sample = (cx: number, cy: number, cz: number, r: number, nether: boolean) => {
+-    const x = cx + randInt(r) - randInt(r)
+-    const y = cy + randInt(r) - randInt(r)
+-    const z = cz + randInt(r) - randInt(r)
+-    const id = w.stateAt(x, y, z)
+-    if (id < 0) return
++
++  // the block held in creative whose blocks show their marker (getMarkerParticleTarget), each tick
++  let markerBlock: string | undefined
++  const updateMarker = () => {
++    const held = bot.heldItem?.name
++    markerBlock = bot.game?.gameMode === 'creative' && held && MARKER_ITEMS.has(held) ? held : undefined
++  }
++
++  const sample = (x: number, y: number, z: number, id: number) => {
++    const flags = flagsOf[id] || describe(id)
++    // (most draws: a block that does nothing, no marker shown, no ambient particles here or a full cube)
++    if (!(flags & (F_HANDLER | F_FLUID)) && !markerBlock && (!maxAmbient || flags & F_FULL_CUBE)) return
+     const s = w.info(id)
+-    if (id > 0) {
+-      handler(id)?.(x, y, z, s, w)
+-      if (s.fluid) fluidTick(x, y, z, s, w)
++    if (flags & F_HANDLER) handlerOf[id]?.(x, y, z, s, w)
++    if (flags & F_FLUID) fluidTick(x, y, z, s, w)
++    if (markerBlock && s.name === markerBlock) {
++      addParticle('block_marker', x + 0.5, y + 0.5, z + 0.5, 0, 0, 0, { block: blockParticleData(id) })
+     }
+     // (the biome's ambient particles, where the block's collision is not a full cube)
+-    if (nether && !s.fullCube) {
++    if (maxAmbient && !(flags & F_FULL_CUBE)) {
+       const r = rand()
+       if (r > maxAmbient) return
+-      const ambient = BIOME_PARTICLES[biomeAt(x, y, z) ?? '']
+-      if (ambient && r <= ambient[1]) addParticle(ambient[0], x + rand(), y + rand(), z + rand())
++      const list = ambientAt(x, y, z)
++      if (!list?.length) return
++      // (each its own draw; the first one is the draw above)
++      for (const [i, [type, probability]] of list.entries()) {
++        if ((i === 0 ? r : rand()) <= probability) addParticle(type, x + rand(), y + rand(), z + rand())
++      }
+     }
+   }
++  const stopSampling = onAnimateTick(sample)
++
++  // a dripstone filling a cauldron: its drop (level event 1504, PointedDripstoneBlock.spawnDripParticle)
++  const onLevelEvent = (packet: any) => {
++    if (packet?.effectId !== 1504 || !packet.location) return
++    const { x, y, z } = packet.location
++    if (!isStalactite(w.at(x, y, z))) return
++    const fluid = fluidAboveStalactite(x, y, z, w)
++    if (fluid) dripstoneDrip(x, y, z, fluid)
++  }
++  bot._client.on('world_event', onLevelEvent)
+ 
+   // lit campfires: their block entities' smoke every tick (CampfireBlockEntity.particleTick), found in the chunks' block
+   // entities and the block changes
+@@ -454,16 +784,9 @@ export const registerAmbientParticles = () => {
+   bot.on('blockUpdate', onBlockUpdate)
+ 
+   const tick = () => {
+-    const camera = bot.entity?.position
+-    if (!camera) return
+-    const cx = Math.floor(camera.x)
+-    const cy = Math.floor(camera.y)
+-    const cz = Math.floor(camera.z)
+-    const nether = inNether()
+-    for (let i = 0; i < 667; i++) {
+-      sample(cx, cy, cz, 16, nether)
+-      sample(cx, cy, cz, 32, nether)
+-    }
++    if (!bot.entity?.position) return
++    updateMarker()
++    refreshAmbient()
+     for (const [key, pos] of campfires) {
+       const s = w.at(pos.x, pos.y, pos.z)
+       if (!s) {
+@@ -484,11 +807,14 @@ export const registerAmbientParticles = () => {
+   bot.on('physicsTick', tick)
+ 
+   return () => {
++    stopSampling()
+     bot.removeListener('physicsTick', tick)
+     bot.removeListener('blockUpdate', onBlockUpdate)
+     bot._client.removeListener('map_chunk', onChunk)
++    bot._client.removeListener('world_event', onLevelEvent)
+     campfires.clear()
+-    handlerOf.clear()
++    handlerOf.length = 0
++    flagsOf.fill(0)
+     w.clear()
+   }
+ }
+diff --git a/src/particles/index.ts b/src/particles/index.ts
+index b6e636a..1cbd3c6 100644
+--- a/src/particles/index.ts
++++ b/src/particles/index.ts
+@@ -20,7 +20,8 @@ export type ParticleData = {
+   fromColor?: number
+   toColor?: number
+   power?: number
+-  block?: { name: string; biome?: string; dustColor?: number; invisible?: boolean }
++  /** texture: its particle texture where not named as the block (a light block's light_NN, the barrier's icon) */
++  block?: { name: string; biome?: string; dustColor?: number; invisible?: boolean; texture?: string }
+   item?: string
+   roll?: number
+   delay?: number
+@@ -129,7 +130,11 @@ export const blockParticleData = (stateId: number, at?: { x: number, y: number,
+       biome = (bot.world.getBlock(new Vec3(Math.floor(at.x), Math.floor(at.y), Math.floor(at.z))) as any)?.biome?.name
+     } catch {}
+   }
+-  return { name, biome, dustColor: DUST_COLORS[name] ?? 0x70_70_70, invisible: INVISIBLE_BLOCKS.has(name) }
++  // (the light block's and the barrier's particle textures are item icons: block_marker shows them)
++  let texture: string | undefined
++  if (name === 'barrier') texture = 'barrier'
++  else if (name === 'light') texture = `light_${String(Number(block?.getProperties?.().level ?? 15)).padStart(2, '0')}`
++  return { name, biome, dustColor: DUST_COLORS[name] ?? 0x70_70_70, invisible: INVISIBLE_BLOCKS.has(name), texture }
+ }
+ 
+ export const decodeParticle = (particle: { type: string, data?: any } | undefined, at?: { x: number, y: number, z: number }): { type: string, data: ParticleData } | null => {
+@@ -231,10 +236,6 @@ export const packetParticle = (packet: any): { type: string, data?: any } | unde
+ 
+ const particleStatus = () => (options.particles === 'decreased' || options.particles === 'minimal' ? options.particles : 'all')
+ 
+-/** the drips' landing sounds: the soundscape's (sounds/blockAmbientSounds.ts draws the same blocks' drips and plays them
+- * where they land), not played a second time for a drip particle that lands */
+-const SOUNDSCAPE_DRIP_SOUNDS = new Set(['block.beehive.drip', 'block.pointed_dripstone.drip_water', 'block.pointed_dripstone.drip_lava'])
+-
+ subscribeKey(miscUiState, 'gameLoaded', () => {
+   if (!miscUiState.gameLoaded || !bot) return
+   const world = createParticleWorld()
+@@ -242,8 +243,8 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+     status: particleStatus(),
+     world,
+     sound (name: string, x: number, y: number, z: number, volume: number, pitch: number) {
+-      if (SOUNDSCAPE_DRIP_SOUNDS.has(name)) return
+-      // (a firework's: AMBIENT, FireworkParticles.Starter; the others, drips, BLOCKS)
++      // (a firework's: AMBIENT, FireworkParticles.Starter; the others, BLOCKS: the drips of dripstone and beehives, heard
++      // where their drop lands, as in the game — the Particles option makes fewer of both)
+       const firework = name.startsWith('entity.firework_rocket.')
+       playLocalSound(name, x, y, z, volume, pitch, firework, firework ? 'ambient' : 'block')
+     },
+diff --git a/src/particles/world.ts b/src/particles/world.ts
+index ea59f00..05b35d6 100644
+--- a/src/particles/world.ts
++++ b/src/particles/world.ts
+@@ -16,7 +16,8 @@ type StateInfo = {
+ }
+ 
+ const AIR = new Set(['air', 'cave_air', 'void_air'])
+-const ALWAYS_WATER = new Set(['water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'])
++// (1.12's flowing_water and flowing_lava: the same fluids)
++const ALWAYS_WATER = new Set(['water', 'flowing_water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'])
+ 
+ const NONE = { type: 0, height: 0 }
+ 
+@@ -38,7 +39,7 @@ export const createParticleWorld = () => {
+       properties = block.getProperties?.() ?? {}
+     } catch {}
+     const air = AIR.has(name)
+-    const lava = name === 'lava'
++    const lava = name === 'lava' || name === 'flowing_lava'
+     const water = ALWAYS_WATER.has(name) || properties.waterlogged === true
+     let fluidHeight = 0
+     if (water || lava) {
+diff --git a/src/sounds/blockAmbientSounds.ts b/src/sounds/blockAmbientSounds.ts
+index 640b1fc..d97259d 100644
+--- a/src/sounds/blockAmbientSounds.ts
++++ b/src/sounds/blockAmbientSounds.ts
+@@ -1,24 +1,24 @@
+ import { Vec3 } from 'vec3'
++import { onAnimateTick } from '../animateTick'
++import { watchUnloadForCleanup } from '../gameUnload'
+ import type { PlaySound } from './ambientSounds'
+-import { currentDimensionInfo } from './ambientSounds'
+ 
+ /**
+- * The sounds blocks make by themselves near the player, as vanilla's client draws them (ClientLevel.animateTick): every
+- * tick 667 blocks within 16 and 667 within 32 (a triangular draw around the player), each one's animateTick — fire,
+- * lava, flowing water, portals, lit furnaces, campfires and candles, charged respawn anchors, bubble columns, the
+- * desert's sand and dry plants, firefly bushes at night, the pale garden's blocks, dried ghasts —, the drips of pointed
+- * dripstone and full beehives heard where they land, and the client-ticked block entities (trial spawners, vaults).
+- * A block's state is read from the chunk directly; a table per state id says which ones do anything, so the 1334
+- * draws a tick cost little.
++ * The sounds blocks make by themselves near the player, as vanilla's client draws them (ClientLevel.animateTick: the
++ * blocks ../animateTick.ts draws, 667 within 16 and 667 within 32 a tick, shared with their particles), each one's
++ * animateTick — fire, lava, flowing water, portals, lit furnaces, campfires, charged respawn anchors, bubble columns, the
++ * desert's sand and dry plants, firefly bushes at night, the pale garden's blocks, dried ghasts, poplar leaves and wet
++ * potent sulfur (26.3) —, and the client-ticked block entities (trial spawners, vaults). A table per state id says which
++ * ones do anything, so the 1334 draws a tick cost little. The sounds that come with a particle from the same draw — a lava
++ * pop, a candle's crackle — and the drips heard where their drop lands are the particles' (particles/ambient.ts).
+  */
+ 
+-const SAMPLES_PER_TICK = 667
+-
+ /** the blocks' idle sounds the game plays as AMBIENT (fluids, the desert's, firefly bushes, the pale garden's flowers and
+- * moss); every other one here is BLOCKS (each block's animateTick's SoundSource, 26.3) */
++ * moss, poplar leaves, potent sulfur's gas); every other one here is BLOCKS (each block's animateTick's SoundSource, 26.3) */
+ const AMBIENT_SOURCE_SOUNDS = new Set([
+-  'block.lava.pop', 'block.lava.ambient', 'block.water.ambient', 'block.sand.idle', 'block.deadbush.idle', 'block.dry_grass.ambient',
+-  'block.firefly_bush.idle', 'block.eyeblossom.idle', 'block.pale_hanging_moss.idle'
++  'block.lava.ambient', 'block.water.ambient', 'block.sand.idle', 'block.deadbush.idle', 'block.dry_grass.ambient',
++  'block.firefly_bush.idle', 'block.eyeblossom.idle', 'block.pale_hanging_moss.idle', 'block.poplar_leaves.ambient',
++  'block.potent_sulfur.noxious_gas'
+ ])
+ 
+ const K_FIRE = 1
+@@ -29,8 +29,6 @@ const K_FURNACE = 5
+ const K_BLAST_FURNACE = 6
+ const K_SMOKER = 7
+ const K_CAMPFIRE = 8
+-const K_CANDLE = 9
+-const K_CANDLE_CAKE = 10
+ const K_RESPAWN_ANCHOR = 11
+ const K_BUBBLE_UP = 12
+ const K_BUBBLE_DOWN = 13
+@@ -43,8 +41,8 @@ const K_HANGING_MOSS = 19
+ const K_CREAKING_HEART = 20
+ const K_DRIED_GHAST = 21
+ const K_DRIED_GHAST_WATER = 22
+-const K_STALACTITE_TIP = 23
+-const K_FULL_BEEHIVE = 24
++const K_POPLAR_LEAVES = 23
++const K_POTENT_SULFUR = 24
+ 
+ // flags of a state (vanilla's checks and block tags around a block)
+ const F_AIR = 1 // isAir(): air, cave air, void air
+@@ -56,21 +54,14 @@ const F_PALE_OAK_LOG = 1 << 5 // #pale_oak_logs
+ const F_PALE_OAK_LEAVES = 1 << 6
+ const F_PALE_MOSS = 1 << 7
+ const F_SOUL_GROUND = 1 << 8 // #triggers_ambient_dried_ghast_block_sounds
+-const F_STALACTITE = 1 << 9 // pointed dripstone pointing down
+-const F_MUD = 1 << 10
++const F_OVERWORLD_LOG = 1 << 9 // #overworld_natural_logs (#required_for_poplar_leaf_ambience)
++const F_WATER_SOURCE = 1 << 10 // a water source as a fluid (FluidState.isSourceOfType(WATER))
+ const F_WATER = 1 << 11 // water as a fluid (waterlogged, water plants, bubble columns)
+ const F_LAVA = 1 << 12
+ const F_SOLID = 1 << 13 // a collision box (vanilla's blocksMotion, roughly)
+ const F_LEAVES = 1 << 14
+ 
+-/** the candles' flames (vanilla's CandleBlock offsets, per candle count) */
+-const CANDLE_FLAMES: Array<Array<[number, number, number]>> = [
+-  [],
+-  [[8, 8, 8]],
+-  [[6, 7, 8], [10, 8, 7]],
+-  [[8, 5, 10], [6, 7, 8], [9, 8, 7]],
+-  [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]
+-].map(flames => flames.map(([x, y, z]) => [x / 16, y / 16, z / 16] as [number, number, number]))
++const OVERWORLD_LOGS = new Set(['acacia_log', 'birch_log', 'oak_log', 'jungle_log', 'spruce_log', 'dark_oak_log', 'pale_oak_log', 'mangrove_log', 'cherry_log', 'poplar_log'])
+ 
+ const TERRACOTTA = /^(\w+_)?terracotta$/
+ const randomInt = (bound: number) => Math.floor(Math.random() * bound)
+@@ -94,12 +85,8 @@ const forEachState = (block: any, callback: (stateId: number, props: Record<stri
+   }
+ }
+ 
+-interface Scheduled { at: number, key: string, x: number, y: number, z: number, volume: number, pitch: number }
+-
+ export class BlockAmbientSounds {
+   private readonly kinds: Uint8Array
+-  /** a state's number: candles, a fluid's level */
+-  private readonly values: Uint8Array
+   private readonly flags: Uint16Array
+   private readonly bubbleColumnDrag = new Map<number, boolean>()
+   private readonly trialSpawners = new Map<number, { ominous: boolean, spawning: boolean }>()
+@@ -113,7 +100,6 @@ export class BlockAmbientSounds {
+   private minY = 0
+   private maxY = 256
+   private tickCount = 0
+-  private readonly scheduled: Scheduled[] = []
+   private blockEntities: Array<{ x: number, y: number, z: number }> = []
+ 
+   constructor (private readonly play: PlaySound) {
+@@ -123,9 +109,14 @@ export class BlockAmbientSounds {
+       maxState = Math.max(maxState, block.maxStateId ?? block.id * 16 + 15)
+     }
+     this.kinds = new Uint8Array(maxState + 1)
+-    this.values = new Uint8Array(maxState + 1)
+     this.flags = new Uint16Array(maxState + 1)
+     for (const block of blocks) this.describe(block)
++    // (the blocks drawn: their sounds)
++    const stopSampling = onAnimateTick((x, y, z, state) => {
++      const kind = this.kinds[state]
++      if (kind) this.animate(kind, state, x, y, z)
++    })
++    watchUnloadForCleanup(stopSampling)
+   }
+ 
+   private describe (block: any) {
+@@ -140,7 +131,7 @@ export class BlockAmbientSounds {
+     if (name === 'pale_oak_leaves') flags |= F_PALE_OAK_LEAVES
+     if (name === 'pale_moss_block') flags |= F_PALE_MOSS
+     if (name === 'soul_sand' || name === 'soul_soil') flags |= F_SOUL_GROUND
+-    if (name === 'mud') flags |= F_MUD
++    if (OVERWORLD_LOGS.has(name)) flags |= F_OVERWORLD_LOG
+     if (name.endsWith('leaves')) flags |= F_LEAVES
+     if (['water', 'flowing_water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'].includes(name)) flags |= F_WATER
+     if (name === 'lava' || name === 'flowing_lava') flags |= F_LAVA
+@@ -149,13 +140,11 @@ export class BlockAmbientSounds {
+     forEachState(block, (stateId, props) => {
+       let f = flags
+       if (props.waterlogged === true) f |= F_WATER
+-      if (name === 'pointed_dripstone' && props.vertical_direction === 'down') f |= F_STALACTITE
++      // (a water block at level 0, or water held in another block)
++      if ((f & F_WATER) && (name !== 'water' || Number(props.level ?? 0) === 0)) f |= F_WATER_SOURCE
+       this.flags[stateId] = f
+       const kind = this.kindOf(name, props)
+-      if (kind) {
+-        this.kinds[stateId] = kind
+-        this.values[stateId] = kind === K_CANDLE ? Number(props.candles ?? 1) : Number(props.level ?? 0)
+-      }
++      if (kind) this.kinds[stateId] = kind
+       if (name === 'bubble_column') this.bubbleColumnDrag.set(stateId, props.drag === true)
+       if (name === 'trial_spawner') this.trialSpawners.set(stateId, { ominous: props.ominous === true, spawning: props.trial_spawner_state === 'waiting_for_players' || props.trial_spawner_state === 'active' })
+       if (name === 'vault') this.vaults.set(stateId, props.vault_state !== undefined && props.vault_state !== 'inactive')
+@@ -187,11 +176,9 @@ export class BlockAmbientSounds {
+         return state === 'uprooted' || state === 'disabled' ? 0 : K_CREAKING_HEART
+       }
+       case 'dried_ghast': return props.waterlogged === true ? K_DRIED_GHAST_WATER : K_DRIED_GHAST
+-      case 'pointed_dripstone': return props.vertical_direction === 'down' && props.thickness === 'tip' && props.waterlogged !== true ? K_STALACTITE_TIP : 0
+-      case 'beehive': case 'bee_nest': return Number(props.honey_level) >= 5 ? K_FULL_BEEHIVE : 0
++      case 'red_poplar_leaves': case 'orange_poplar_leaves': case 'yellow_poplar_leaves': return K_POPLAR_LEAVES
++      case 'potent_sulfur': return props.potent_sulfur_state === 'dry' ? 0 : K_POTENT_SULFUR
+     }
+-    if (name === 'candle' || name.endsWith('_candle')) return props.lit === true ? K_CANDLE : 0
+-    if (name === 'candle_cake' || name.endsWith('_candle_cake')) return props.lit === true ? K_CANDLE_CAKE : 0
+     return 0
+   }
+ 
+@@ -216,11 +203,6 @@ export class BlockAmbientSounds {
+     const pz = Math.floor(position.z)
+     this.baseCx = (px >> 4) - 4
+     this.baseCz = (pz >> 4) - 4
+-    this.runScheduled()
+-    for (let i = 0; i < SAMPLES_PER_TICK; i++) {
+-      this.sample(px, py, pz, 16)
+-      this.sample(px, py, pz, 32)
+-    }
+     if (this.tickCount % 20 === 1) this.findBlockEntities(px, pz)
+     this.tickBlockEntities()
+   }
+@@ -253,15 +235,6 @@ export class BlockAmbientSounds {
+     return (this.flags[this.stateAt(x, y, z)] & flag) !== 0
+   }
+ 
+-  private sample (px: number, py: number, pz: number, r: number) {
+-    const x = px + randomInt(r) - randomInt(r)
+-    const y = py + randomInt(r) - randomInt(r)
+-    const z = pz + randomInt(r) - randomInt(r)
+-    const state = this.stateAt(x, y, z)
+-    const kind = this.kinds[state]
+-    if (kind) this.animate(kind, state, x, y, z)
+-  }
+-
+   private sound (key: string, x: number, y: number, z: number, volume = 1, pitch = 1) {
+     void this.play(key, new Vec3(x, y, z), volume, pitch, AMBIENT_SOURCE_SOUNDS.has(key) ? 'ambient' : 'block')
+   }
+@@ -273,8 +246,8 @@ export class BlockAmbientSounds {
+         if (randomInt(24) === 0) this.sound('block.fire.ambient', x + 0.5, y + 0.5, z + 0.5, 1 + r(), r() * 0.7 + 0.3)
+         return
+       case K_LAVA:
++        // (its pops: with their particle)
+         if (!this.has(x, y + 1, z, F_AIR)) return
+-        if (randomInt(100) === 0) this.sound('block.lava.pop', x + r(), y + 1, z + r(), 0.2 + r() * 0.2, 0.9 + r() * 0.15)
+         if (randomInt(200) === 0) this.sound('block.lava.ambient', x, y, z, 0.2 + r() * 0.2, 0.9 + r() * 0.15)
+         return
+       case K_FLOWING_WATER:
+@@ -295,14 +268,6 @@ export class BlockAmbientSounds {
+       case K_CAMPFIRE:
+         if (randomInt(10) === 0) this.sound('block.campfire.crackle', x + 0.5, y + 0.5, z + 0.5, 0.5 + r(), r() * 0.7 + 0.6)
+         return
+-      case K_CANDLE:
+-      case K_CANDLE_CAKE: {
+-        const flames = kind === K_CANDLE_CAKE ? [[0.5, 1, 0.5]] : CANDLE_FLAMES[this.values[state]] ?? []
+-        for (const [fx, fy, fz] of flames) {
+-          if (r() < 0.17) this.sound('block.candle.ambient', x + fx + 0.5, y + fy + 0.5, z + fz + 0.5, 1 + r(), r() * 0.7 + 0.3)
+-        }
+-        return
+-      }
+       case K_RESPAWN_ANCHOR:
+         if (randomInt(100) === 0) this.sound('block.respawn_anchor.ambient', x + 0.5, y + 0.5, z + 0.5)
+         return
+@@ -343,14 +308,33 @@ export class BlockAmbientSounds {
+       case K_DRIED_GHAST_WATER:
+         if (randomInt(40) === 0) this.sound('block.dried_ghast.ambient_water', x + 0.5, y + 0.5, z + 0.5)
+         return
+-      case K_STALACTITE_TIP:
+-        this.dripFromStalactite(x, y, z)
++      case K_POPLAR_LEAVES:
++        if (randomInt(300) === 0 && this.poplarAmbience(x, y, z, state)) this.sound('block.poplar_leaves.ambient', x, y, z)
+         return
+-      case K_FULL_BEEHIVE:
+-        this.dripHoney(x, y, z)
++      case K_POTENT_SULFUR:
++        // (wet, under a water source: its bubbles are particles)
++        if (this.has(x, y + 1, z, F_WATER_SOURCE) && randomInt(10) === 0) this.sound('block.potent_sulfur.noxious_gas', x, y, z)
+     }
+   }
+ 
++  /** AmbientLeavesBlockSoundPlayer (26.3's poplar leaves): among its four sides, one overworld log and three of the same leaves */
++  private poplarAmbience (x: number, y: number, z: number, state: number) {
++    const name = this.nameOf(state)
++    let logs = 0
++    let leaves = 0
++    for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
++      const neighbour = this.stateAt(x + dx, y, z + dz)
++      if (this.flags[neighbour] & F_OVERWORLD_LOG) logs++
++      if (this.kinds[neighbour] === K_POPLAR_LEAVES && this.nameOf(neighbour) === name) leaves++
++      if (logs === 1 && leaves === 3) return true
++    }
++    return false
++  }
++
++  private nameOf (state: number): string | undefined {
++    return (bot.registry as any).blocksByStateId?.[state]?.name
++  }
++
+   // vanilla's AmbientDesertBlockSoundsPlayer
+ 
+   private dryVegetationGround (x: number, y: number, z: number) {
+@@ -404,91 +388,6 @@ export class BlockAmbientSounds {
+       this.has(x, y, z + 1, F_PALE_OAK_LOG) && this.has(x, y, z - 1, F_PALE_OAK_LOG)
+   }
+ 
+-  // drips: the drop hangs, falls, and is heard where it lands (vanilla's DripParticle), unless it falls into its own fluid
+-
+-  private dripFromStalactite (x: number, y: number, z: number) {
+-    const draw = Math.random()
+-    if (draw > 0.12) return
+-    // (the fluid above the block the stalactite hangs from)
+-    let rootY: number | undefined
+-    for (let i = 1, yy = y + 1; i < 11; i++, yy++) {
+-      if (!(this.flags[this.stateAt(x, yy, z)] & F_STALACTITE)) {
+-        rootY = yy
+-        break
+-      }
+-      if (yy >= this.maxY) return
+-    }
+-    if (rootY === undefined) return
+-    const above = this.flags[this.stateAt(x, rootY + 1, z)]
+-    const nether = isNether()
+-    const fluid = (above & F_MUD) && !nether ? 'water' : above & F_LAVA ? 'lava' : above & F_WATER ? 'water' : undefined
+-    if (!fluid && draw >= 0.02) return
+-    const drip = fluid ?? (nether ? 'lava' : 'water')
+-    const landing = this.fall(x + 0.5, y + 0.25, z + 0.5, 0.06, Math.floor(64 / (Math.random() * 0.8 + 0.2)), drip)
+-    if (!landing) return
+-    this.schedule(41 + landing.ticks, drip === 'lava' ? 'block.pointed_dripstone.drip_lava' : 'block.pointed_dripstone.drip_water', x + 0.5, landing.y, z + 0.5, 0.3 + Math.random() * 0.7)
+-  }
+-
+-  private dripHoney (x: number, y: number, z: number) {
+-    if (Math.random() < 0.3) return
+-    // (from under a hive whose block below lets it drip: not a full block, no fluid)
+-    const below = this.flags[this.stateAt(x, y - 1, z)]
+-    if (below & (F_WATER | F_LAVA)) return
+-    if (below & F_SOLID) {
+-      const shapes = bot.world.getBlock(new Vec3(x, y - 1, z))?.shapes ?? []
+-      if (shapes.length === 1 && shapes[0].every((v: number, i: number) => v === (i < 3 ? 0 : 1))) return
+-    }
+-    const dx = x + Math.random()
+-    const dz = z + Math.random()
+-    const landing = this.fall(dx, y - 0.05, dz, 0.01, Math.floor(64 / (Math.random() * 0.8 + 0.2)), undefined)
+-    if (!landing) return
+-    this.schedule(101 + landing.ticks, 'block.beehive.drip', dx, landing.y, dz, 0.3 + Math.random() * 0.7)
+-  }
+-
+-  /** A drop falling from (x, y, z): the tick it lands and its height, or undefined (lost in its fluid, out of time) */
+-  private fall (x: number, y: number, z: number, gravity: number, lifetime: number, fluid: 'water' | 'lava' | undefined) {
+-    const bx = Math.floor(x)
+-    const bz = Math.floor(z)
+-    let yd = 0
+-    for (let tick = 1; tick <= lifetime; tick++) {
+-      yd -= gravity
+-      const target = y + yd
+-      for (let by = Math.floor(y); by >= Math.floor(target); by--) {
+-        if (by < this.minY) return undefined
+-        if (!(this.flags[this.stateAt(bx, by, bz)] & F_SOLID)) continue
+-        const top = this.collisionTop(bx, by, bz, x - bx, z - bz)
+-        if (top !== undefined && top <= y + 1e-7 && top >= target) return { ticks: tick, y: top }
+-      }
+-      y = target
+-      yd *= 0.98
+-      if (fluid && this.has(bx, Math.floor(y), bz, fluid === 'lava' ? F_LAVA : F_WATER)) return undefined
+-    }
+-    return undefined
+-  }
+-
+-  /** the top of a block's collision boxes at a point of it (prismarine's shapes) */
+-  private collisionTop (x: number, y: number, z: number, fx: number, fz: number) {
+-    const block = bot.world.getBlock(new Vec3(x, y, z))
+-    let top: number | undefined
+-    for (const [x0, , z0, x1, y1, z1] of block?.shapes ?? []) {
+-      if (fx >= x0 && fx <= x1 && fz >= z0 && fz <= z1) top = Math.max(top ?? -Infinity, y + y1)
+-    }
+-    return top
+-  }
+-
+-  private schedule (ticks: number, key: string, x: number, y: number, z: number, volume: number) {
+-    this.scheduled.push({ at: this.tickCount + ticks, key, x, y, z, volume, pitch: 1 })
+-  }
+-
+-  private runScheduled () {
+-    for (let i = this.scheduled.length - 1; i >= 0; i--) {
+-      const s = this.scheduled[i]
+-      if (s.at > this.tickCount) continue
+-      this.scheduled.splice(i, 1)
+-      this.sound(s.key, s.x, s.y, s.z, s.volume, s.pitch)
+-    }
+-  }
+-
+   // block entities the client ticks itself (TrialSpawner and VaultBlockEntity.Client): those in the chunks around
+ 
+   private findBlockEntities (px: number, pz: number) {
+@@ -524,21 +423,12 @@ export class BlockAmbientSounds {
+   }
+ 
+   reset () {
+-    this.scheduled.length = 0
+     this.blockEntities = []
+   }
+ }
+ 
+ const dimensionName = () => (bot.game?.dimension ?? '').replace(/^minecraft:/, '')
+ 
+-/** the Nether's drips are lava, its mud does not hold water (26.x: the dimension's attributes, else by name) */
+-const isNether = () => {
+-  const attributes = currentDimensionInfo()?.attributes
+-  const particle = attributes?.['minecraft:visual/default_dripstone_particle']
+-  if (particle) return String(particle.type ?? particle).includes('lava')
+-  return dimensionName() === 'the_nether'
+-}
+-
+ /** night in the Overworld (vanilla's day timeline: firefly bushes and creaking hearts from 12600 to 23400) */
+ const isOverworldNight = () => {
+   const dimension = dimensionName()
