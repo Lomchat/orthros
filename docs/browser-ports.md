@@ -5622,9 +5622,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   villager levels up: "Fermier - Apprenti", 11 offers, the price back to 25 (the discount ends with the trading); the
   wandering trader's screen without level nor bar; no error, nothing requested outside the site. A unit test (vitest,
   `src/react/inventory/merchantOffers.test.ts`: a 26.1 trade list through the version's serializer and reader, the
-  prices, out of stock, a shift-click's trades). Not done: trading in the client's single player (Space Squid has no
-  villager trading), the client-side move of the payment before the server's (the game's `tryMoveItems`: one round trip
-  later here), and the screen's keyboard focus navigation (Tab, arrows).
+  prices, out of stock, a shift-click's trades). The client-side move of the payment before the server's (the game's
+  `tryMoveItems`): "The inventory screens' slot rules and timing" below. Not done: trading in the client's single player
+  (Space Squid has no villager trading), and the screen's keyboard focus navigation (Tab, arrows).
 - **Item tooltips and names** as the game's (`src-patches/0033-item-tooltips-names.patch`, 2026-12-11;
   `src/react/inventory/itemTooltipLines.ts`): an item's name is its custom name (italic), a written book's title, else
   what its type calls it — a potion, splash or lingering potion and a tipped arrow after its potion
@@ -5671,7 +5671,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   through a `renderLayer` property the minecraft-inventory patch adds to InventoryWindow and InventoryOverlay), the
   title the animal's name ("Âne"), and its panel the mount itself (`MountModelViewer.tsx`: a copy of the world
   renderer's mesh sharing its geometries and textures, with materials of its own at their colour before the world's
-  light — the game draws it at full brightness, the world's are dark at night or under a roof —, 17 GUI pixels a block,
+  light — the game draws it at full brightness, the world's are dark at night or under a roof —, lit by the game's
+  fixed lights for an entity in a screen (`Lighting` `ENTITY_IN_UI`), 17 GUI pixels a block,
   turned towards the mouse as `renderEntityInInventoryFollowsMouse`, drawn by one renderer for the session: three.js
   hangs a dispose listener of each renderer on the world's shared geometries and textures, so a renderer per opening
   stayed reachable; the library's picture when it has none). The inventory key while riding a horse, donkey, mule,
@@ -5761,9 +5762,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     swap. Not done: guests' browser single player (Space Squid) sends no cooldown; the client predicts no cooldown
     before the server's packet (the overlay starts a round trip late); bundles' NBT form before 1.20.5 (such a bundle
     shows as any item) and the older tooltip of 1.17–1.21.1 (the 1.21.2 one is drawn for every version with
-    components); the Notification Time accessibility option (the name's 2 s scaled by it); the carried item after a
-    right click on a bundle is the client's own guess (the whole bundle) until set_cursor_item is applied (the
-    inventory's fidelity, not this).
+    components); the Notification Time accessibility option (the name's 2 s scaled by it). (The carried item after a
+    click on a bundle is the server's: set_cursor_item is applied, and the client no longer guesses a bundle's click —
+    "The inventory screens' slot rules and timing".)
 - **Inventory screens** as the game's (`src-patches/0048-inventory-fidelity.patch`, 2026-12-11; read in the 26.1 client
   jar's `AbstractContainerScreen`, `AbstractContainerMenu`, `CyclingSlotBackground`, `SmithingTemplateItem`), mostly in
   the minecraft-inventory dependency patch:
@@ -5816,9 +5817,75 @@ no account of the game's publisher — single player (a signed-in player's priva
   empty slot and released on dirt, then outside the window, put the plank in the pressed slot each time (nothing
   thrown), and a double click on a furnace's 5 output ingots gathered the inventory's 10 + 7 (22 on the cursor, the
   server agreeing). `src/react/inventory/inventoryClicks.test.ts` writes those packets with the 26.1 protocol (and
-  checks that a villager's screen moves nothing on a Shift double click). Not done: the off-hand swap is not predicted
-  in a container (the server's answer shows it, a round trip later); the smithing lists are 26.1's (a spear and
-  nautilus armour also on older versions).
+  checks that a villager's screen moves nothing on a Shift double click). The off-hand swap in a container, the
+  smithing lists by version and the rest: the next bullet.
+- **The inventory screens' slot rules and timing** (`src-patches/00NN-inventory-prediction-leftovers.patch`,
+  2026-12-11; read in the 26.1 client jar's `AbstractContainerScreen`, `MouseHandler`, `AbstractContainerMenu`, the
+  menus' slot classes, `MerchantMenu`, `BundleItem`, `Lighting`, `GuiEntityRenderer`, and the 26.3 server's
+  `SmithingTemplateItem`), in the prismarine-windows, minecraft-inventory and minecraft-renderer dependency patches and
+  `src/react/inventory/slotRules.ts`:
+  - *The slots' own rules* (`Slot.mayPlace`, `mayPickup`, `getMaxStackSize`), which a click's prediction
+    (prismarine-windows' `Window.slotRule`, given to each window as it opens) and the screen's drags (the connector's
+    `slotRule`, for the stack on the cursor) both follow: a furnace's, blast furnace's or smoker's fuel slot takes fuels
+    only (the 26.3 fuel list the recipe book has, a `cooking_fuel` component), a bucket one at a time; a brewing stand's
+    bottles its potion inputs (the server's `brewing_inputs` property set from `declare_recipes`,
+    `#brewing_potion_inputs`, else potions and glass bottles), one each, its ingredient slot the server's
+    `brewing_reagents`, its fuel slot `brewing_fuel` (blaze powder); a beacon's payment one of `#beacon_payment_items`;
+    the enchanting table's item slot one item; the loom's banner, dye and pattern; the cartography table's map and
+    paper, map or glass pane; the grindstone's damageable or enchanted items; the smithing table's template, base and
+    addition (the server's property sets); a shulker box no shulker box; a mount's saddle slot a saddle, its body slot
+    what that animal wears (horse armour, a dyed carpet, nautilus armour), one item; a crafter's disabled slots nothing,
+    and its result is only shown (`NonInteractiveResultSlot`: never highlighted, nothing put in nor taken, gathered nor
+    quick-moved). A click puts in what the slot holds (`safeInsert`: three potions on a bottle slot, one goes in), swaps
+    only a stack the slot takes whole, takes from a slot that takes nothing onto the same item; stack sizes from
+    `max_stack_size`.
+  - *Off-hand swap in a container*: F over a chest's (any container's) slot swaps it with the off-hand at once — the
+    window's `offhandWindow` is the inventory's, whose slot 45 the game's SWAP reads —, no longer a round trip later.
+  - *When a click is made* (`AbstractContainerScreen.mouseClicked` / `mouseReleased`): with nothing on the cursor at the
+    press (the stack lifted as the button goes down; Shift: quick-moved), its release skipped; with a stack, at the
+    release (a drag over slots, else that slot) — and outside the window: a press there starts a drag like a slot's,
+    its release outside throws the stack (all of it, or one item with the right button), as the game does on release,
+    not on the press; another button's release cancels a drag. A *double click* is the same slot pressed again with the
+    same button within 250 ms of the screen's last press (`MouseHandler.DOUBLE_CLICK_THRESHOLD_MS`: the browser's
+    double click, and the library's 400 ms, are no longer used), gathered on its release (Shift: the stacks last moved
+    with Shift). The creative screen's slots and backdrop follow the same.
+  - *A bundle's clicks* (`BundleItem.overrideStackedOnOther` / `overrideOtherStackedOnMe`: one put in, one taken out)
+    are not predicted any more — the client swapped the stacks, a wrong guess —: the server's slot and cursor
+    (set_cursor_item) show them.
+  - *Choosing a villager's offer* moves the payment as the game's client does before the server
+    (`MerchantMenu.tryMoveItems`, `merchantOffers.ts`): the payment slots emptied into the inventory, then filled from
+    it with what the offer asks, up to a stack, and the result shown (`MerchantContainer.updateSellItem`); the server
+    moves the same. The wheel over a bundle with items in the trade list's screen picks the bundle's item, not the
+    list's row.
+  - *Titles and labels at the game's size*: the library drew the containers' titles, the "Inventaire" label, the trading
+    screen's and the beacon's labels at 7/10 of the game's font (a font pixel 0.7 GUI pixel); now one font pixel per
+    GUI pixel, the text cell's top at the game's y (`vanillaText.ts`), the beacon's "Pouvoir primaire" and "Pouvoir
+    secondaire" in #E0E0E0 with the font's shadow. A splash or lingering potion shows its tinted liquid (mc-assets
+    replaced their models by an untinted pre-drawn sprite — the brewing stand's grey bottles —: minecraft-renderer's
+    `itemIcon.ts` draws the game's two layers, as the firework star's).
+  - *The smithing table's icons by version*: the spear and the nautilus armour (1.21.11 on: `SmithingTemplateItem`'s
+    netherite upgrade list, the same in 26.1 and 26.3) only for a version that has them.
+  - *A mount's preview lit as the game's*: `Lighting` `ENTITY_IN_UI` — two lights fixed to the view, (0.2, −1, 1) and
+    (−0.2, −1, 0) in the screen's space —, 0.4 + 0.6 × their cosines, never above 1 (`MountModelViewer.tsx`), where it
+    was evenly lit.
+  - *The creative screen*: the search's texts (every item's tooltip) made while the page is idle once the screen opens,
+    not all at the first letter typed; on a touch screen a long press on a list cell takes a full stack (the
+    Shift-click's), no half.
+  Checked 2026-12-11 on a scratch vanilla 26.3 server (two browser runs through a browser slot, items and blocks set up
+  by RCON, the client's own state read right after each input): F over a chest's torches swapped them with the shield
+  at once; 8 cobblestone lifted at the press; dragged over a furnace's input, fuel and an inventory slot: 4 and 4, the
+  fuel slot skipped; sticks dragged into the fuel slot (4, one burnt at once: the input was smeltable); a stack held
+  over the backdrop at the press, thrown at the release; two clicks 90 ms apart gathered 20 dirt, 320 ms apart did
+  not; a bundle carried and clicked on 10 dirt: nothing guessed, then the server's empty slot and the bundle holding the
+  dirt;
+  a farmer's offer: 10 emeralds in the payment slot and the 6 bread at once, the server agreeing; screenshots of the
+  chest's, furnace's, beacon's, horse's (lit) and villager's screens, the brewing stand's potions (the splash potion of
+  healing red); no request outside the site. `inventoryClicks.test.ts`: F in a chest and a furnace's fuel slot refusing
+  a drag. Not done: a bundle's clicks are not predicted (the server's answer shows them a round trip later; the game
+  predicts them by its contents' weights); a mount's shift-click with no chest (the game moves between the inventory
+  and the hotbar); the long-press menu's texts are the library's English; the mount slots read the items' default
+  `equippable` by name (a server's own equippable component is not read); not checked in a browser: 26.1 (private
+  worlds), the single player (Space Squid 1.21.4), a touch screen, the creative search's idle work.
 - **The creative inventory** as the game's (`src-patches/0067-creative-inventory.patch`, 2026-12-11; read in the 26.3
   client jar's `CreativeModeInventoryScreen`, `CreativeModeTabs`, `HotbarManager`): in creative, the inventory key opens
   it in place of the survival screen (the game mode changing with either open switches them,
