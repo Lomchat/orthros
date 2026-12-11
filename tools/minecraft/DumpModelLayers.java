@@ -8,7 +8,8 @@ import java.util.*;
  * part's pose and its cubes as defined (origin, size, growth, mirror, texture offset and scale, visible faces) and as the
  * game bakes them (polygons: four vertices, position and texture coordinates), which tools/minecraft/entity-models.mjs
  * checks its own baking against. Arguments: the layers wanted ("<model>#<layer>" or "<model>"), all without any; or
- * --animations and classes of net.minecraft.client.animation.definitions: their keyframe animations.
+ * --animations and classes of net.minecraft.client.animation.definitions: their keyframe animations; or --dimensions: the
+ * entity types' sizes and eye heights (the game's registries, built by its own bootstrap).
  * Run by entity-models.mjs: java -cp <client jar>:<its libraries> DumpModelLayers.java [layer...] (Java 25+).
  */
 public class DumpModelLayers {
@@ -159,9 +160,85 @@ public class DumpModelLayers {
     System.out.print(sb.append("}\n"));
   }
 
+  /**
+   * The entity types' sizes, by registry name (the game's registries built by its own bootstrap): "types", each type's
+   * EntityType.getDimensions() [width, height, eye height]; "own", the sizes its entity class (or a superclass) defines
+   * for itself as static EntityDimensions fields — a baby's BABY_DIMENSIONS, a sitting camel's… — by field name;
+   * "avatarPoses", a player's and a mannequin's by pose (Avatar.POSES). One line on stdout after "@@dimensions": the
+   * bootstrap's log may write there.
+   */
+  static void dimensions() throws Exception {
+    // (the bootstrap sends System.out to its log)
+    java.io.PrintStream out = System.out;
+    Class.forName("net.minecraft.SharedConstants").getMethod("tryDetectVersion").invoke(null);
+    Class.forName("net.minecraft.server.Bootstrap").getMethod("bootStrap").invoke(null);
+    Class<?> entityType = Class.forName("net.minecraft.world.entity.EntityType");
+    Class<?> dimensionsClass = Class.forName("net.minecraft.world.entity.EntityDimensions");
+    Method key = entityType.getMethod("getKey", entityType);
+    // (the types' constants: EntityTypes since 26.3, EntityType before)
+    Class<?> constants;
+    try { constants = Class.forName("net.minecraft.world.entity.EntityTypes"); } catch (ClassNotFoundException e) { constants = entityType; }
+    TreeMap<String, String> types = new TreeMap<>(), own = new TreeMap<>();
+    for (Field f : constants.getFields()) {
+      if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType() != entityType) continue;
+      Object type = f.get(null);
+      String name = call(key.invoke(null, type), "getPath").toString();
+      types.put(name, size(call(type, "getDimensions")));
+      // (EntityType<Cow>: the entity's class, its own sizes and its superclasses')
+      Class<?> c = (Class<?>) ((java.lang.reflect.ParameterizedType) f.getGenericType()).getActualTypeArguments()[0];
+      TreeMap<String, String> fields = new TreeMap<>();
+      for (; c != null; c = c.getSuperclass()) {
+        for (Field d : c.getDeclaredFields()) {
+          if (!java.lang.reflect.Modifier.isStatic(d.getModifiers()) || d.getType() != dimensionsClass) continue;
+          d.setAccessible(true);
+          fields.putIfAbsent(d.getName(), size(d.get(null)));
+        }
+      }
+      if (!fields.isEmpty()) {
+        StringBuilder sb = new StringBuilder("{");
+        for (Map.Entry<String, String> e : fields.entrySet()) sb.append(sb.length() > 1 ? "," : "").append('"').append(e.getKey()).append("\":").append(e.getValue());
+        own.put(name, sb.append('}').toString());
+      }
+    }
+    Field posesField = Class.forName("net.minecraft.world.entity.Avatar").getDeclaredField("POSES");
+    posesField.setAccessible(true);
+    TreeMap<String, String> poses = new TreeMap<>();
+    for (Map.Entry<?, ?> e : ((Map<?, ?>) posesField.get(null)).entrySet()) poses.put(e.getKey().toString(), size(e.getValue()));
+    StringBuilder sb = new StringBuilder("@@dimensions{\"types\":");
+    object(sb, types);
+    sb.append(",\"own\":");
+    object(sb, own);
+    sb.append(",\"avatarPoses\":");
+    object(sb, poses);
+    out.println(sb.append('}'));
+  }
+
+  /** An EntityDimensions as [width, height, eye height] (and true when fixed: the scale does not change it). */
+  static String size(Object d) throws Exception {
+    StringBuilder sb = new StringBuilder();
+    nums(sb, fl(d, "width"), fl(d, "height"), fl(d, "eyeHeight"));
+    if ((Boolean) call(d, "fixed")) sb.insert(sb.length() - 1, ",true");
+    return sb.toString();
+  }
+
+  static void object(StringBuilder sb, Map<String, String> values) {
+    sb.append('{');
+    boolean first = true;
+    for (Map.Entry<String, String> e : values.entrySet()) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append('"').append(e.getKey()).append("\":").append(e.getValue());
+    }
+    sb.append('}');
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length > 0 && args[0].equals("--animations")) {
       animations(Arrays.asList(args).subList(1, args.length));
+      return;
+    }
+    if (args.length > 0 && args[0].equals("--dimensions")) {
+      dimensions();
       return;
     }
     Set<String> wanted = new HashSet<>(Arrays.asList(args));
