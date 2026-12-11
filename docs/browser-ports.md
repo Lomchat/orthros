@@ -7276,8 +7276,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     `src/keyframeAnimations.ts`: `loadVanillaAnimations` at `gameLoaded`), not with a join's first downloads: the walks
     that were in `vanillaModels.json` moved there too, so the first download carries less data than before
     (`vanillaModels.json` 13.4 KB in brotli before, 10.0 KB now with five more models). With this package's code (the
-    renderer's, the client's, the protocol's) the first download's scripts are 1.4 KB larger in brotli over 2.83 MB
-    (index −2.7 KB, the vendor chunk +4.1 KB: about 17 ms at 85 KB/s), against release r6. Until the animations are
+    renderer's, the client's, the protocol's) the first download's scripts are 0.4 KB larger in brotli over 2.83 MB
+    (index −2.9 KB, the vendor chunk +3.3 KB: about 5 ms at 85 KB/s), against release r6. Until the animations are
     there (well under a second after the world shows), a model stands in its parts' rest pose. The tool checks what it writes against the game itself: each
     animation played by the game's own `KeyframeAnimation` (`--sample-animations`, on parts of the bones' names) at 12
     times through and past its length, and by the renderer's code on the written data: 53,784 numbers, the largest
@@ -7303,8 +7303,11 @@ no account of the game's publisher — single player (a signed-in player's priva
     its baby (rolling up and out, peeking — event 64 —, hidden in its shell by its state and the ticks in it, as
     `shouldHideInShell`), the **creaking** (its attack, event 4; hit while its heart protects it, event 66; its death
     while torn down with its heart), the **copper golem** (its head spin every 10 to 12 s, its four chest interactions
-    from its state, its walk and arms with an item; none without its AI). The client forwards the entity events these
-    play (`src/keyframeAnimations.ts`: 1, 61, 62, 64, 66; 4 was already, `entityPoseEvents.ts`).
+    from its state, its walk and arms with an item; none without its AI), the **baby axolotl** (one state at a time:
+    playing dead, swimming, walking, idle in or out of water, on the ground or not — the client tells whether it is in
+    water, its on-ground flag is the move's —; its model plays its walk under water by its walk's state, as the game's
+    does; the adult's animations are code, not keyframes). The client forwards the entity events these play
+    (`src/keyframeAnimations.ts`: 1, 61, 62, 64, 66; 4 was already, `entityPoseEvents.ts`).
   - **minecraft-protocol read a VarLong as a VarInt** (32 bits): a negative long — 10 bytes — came as a few units, so a
     camel sitting since game time 22905 (`last_pose_change_tick` -22905) came as -6 and was drawn as sat for ages, never
     sitting down. Its patch now reads and writes the 64 bits (a number while it is a safe integer, else a bigint): the
@@ -7322,11 +7325,12 @@ no account of the game's publisher — single player (a signed-in player's priva
     1.8 ms a frame in SwiftShader on the shared server (0.09 ms a mob). Not seen in a browser: a camel sitting down and
     standing up (the run came before the VarLong fix; checked in Node), the warden's emerge, roar, attack and sonic boom
     (its roar comes with an anger the check did not build; its pose and events checked in Node), the sniffer's states,
-    the creaking's, a resting bat, the copper golem's chest interactions, Space Squid and 26.1. Not done: the warden's
-    heartbeat sound (the game's client plays it itself), its digging and emerging particles and the breeze's ground and
-    jump-trail particles, items held by the copper golem and the block on its antenna, the adult axolotl (its own code
-    animations), the baby axolotl's states (they need its swimming, on-ground and playing-dead animators), the
-    creaking's eye flicker as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
+    the creaking's, a resting bat, the copper golem's chest interactions, the baby axolotl (built after the run; checked
+    in Node), Space Squid and 26.1. Not done: the warden's heartbeat sound (the game's client plays it itself), its
+    digging and emerging particles and the breeze's ground and jump-trail particles, items held by the copper golem and
+    the block on its antenna, the adult axolotl (its own code animations), a baby axolotl turning on the spot counts as
+    still (the game counts its turns as moving), the creaking's eye flicker as it dies; the multi-threaded renderer
+    loads no animations (Orthros offers the page's).
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image
