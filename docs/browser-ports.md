@@ -4713,8 +4713,67 @@ no account of the game's publisher — single player (a signed-in player's priva
   through `activateEntity`) wrote `use_entity` with its location — (0.45, 0.14, −0.01) at the feet, (0.45, 0.89, −0.18)
   higher —, no warning, no error, and the guest stayed connected, keep-alives answered, until the browser closed 1.5 min
   later. Not checked in a browser: the effects in reach (an armour stand's slots, a villager's trades, a boat), no such
-  entity being in reach of the spawn, and the live world's armour stands not touched. Not done: the game's hand loop
-  (main hand, then the item's use, then the off hand; only the main hand is sent).
+  entity being in reach of the spawn, and the live world's armour stands not touched. Both hands are tried as the game
+  does it: "The right click", below.
+- **The right click** is the game's (`Minecraft.startUseItem`, `MultiPlayerGameMode`; src-patch use-item-hand-loop,
+  `src/mineflayer/useItemHands.ts` replacing mineflayer-mouse's `updatePlaceInteract` and `activateEntity`, wrapping its
+  `update`, `startUsingItem` and `stopUsingItem`): every 4 ticks while the button is held and no item is in use — on an
+  entity too, where the plugin used only the press —, never while a block is being broken, the main hand then the off
+  hand: the entity targeted (`use_entity`), else the block targeted (`use_item_on`, always sent: the block's own use —
+  `useItemOn` with the hand's item, then for the main hand `useWithoutItem`, both skipped when sneaking with something
+  in a hand —, then the item's on that block, `useOn`), else the item itself (`use_item`, also for an item that does
+  nothing or is on cooldown), until one takes the click. The client cannot run the game's rules: what each takes is
+  predicted from tables read in the 26.1.2 server's classes (unobfuscated: `javap`): blocks that open, toggle or take an
+  item (containers and workstations, doors and trapdoors but iron ones, gates, buttons, levers, repeaters, comparators
+  and redstone dust outside adventure, beds, signs in every game mode — the server edits, dyes or waxes them —, a cake
+  when hungry, a jukebox with a disc, a composter taking a compostable item until it is full, then emptied, a lit
+  candle, a cauldron with a bucket or a bottle, a campfire with raw food, redstone ore with anything but a block; a
+  fence takes nothing on the client), items used on a block (a block item placed, an axe stripping a log or scraping
+  copper — not with a shield in the off hand —, a shovel making a path, a hoe tilling, bone meal on what grows, flint
+  and steel, a spawn egg, an end crystal, a minecart, an armour stand, a frame or a painting, an eye on an end portal
+  frame, a brush), an entity's own use (a villager trading, an animal's food from the server's `<animal>_food` item tags
+  — CONSUME for an adult, a swing for a baby —, a bucket on a cow or a fish, shears, a lead, a name tag with a name, a
+  saddle, riding a horse, a boat or a minecart, an armour stand, a frame; players and hostile mobs take nothing) and the
+  item's own use (throwables, a fishing rod, books, an empty map, armour put on, buckets and boats on what they meet, a
+  firework while gliding: at once; food while hungry, drinks, a bow or crossbow with ammunition, a shield, a trident, a
+  spyglass, a goat horn, a spear, a bundle, an eye of ender: held until the button is released). So ender pearls on a
+  chest open it and are not thrown, an axe strips a log without placing the off hand's torch, a sword with a shield in
+  the off hand raises the shield (at the air, a block or a mob), a full player's bread passes to the off hand. A held
+  snowball is thrown every 4 ticks (one use, then nothing, before: the plugin held every item as a bow until the
+  release, and sent a release for it); a meal ends with the server's entity event 9 (its finish — the burp, the crumbs —
+  before the use stops), the button still held starting the next; a use in progress stops only when the hand's slot or
+  item changes (as `LivingEntity.updatingUsingItem`, with no packet), not on any update of the held stack (a pickup,
+  Mending, the shield's wear stopped a bow or a meal). The hand swings — first person and `arm_animation` — only where
+  the game's result swings it (`InteractionResult.SUCCESS`: a throw, a cast, a book, a placement, a chest opened, a log
+  stripped), never for a sword clicked on stone; a server's swing (`SUCCESS_SERVER`: a bed, an adult fed) comes from the
+  server. The placed block shown at once is vanilla's `getStateForPlacement` (`src/mineflayer/placementPrediction.ts`,
+  mineflayer-mouse's `blockPlacePredictionHandler`): stairs (facing, half, their neighbours' shape), slabs (a completed
+  slab double), trapdoors, fence gates (in a wall), buttons, levers and grindstones, torches, signs, banners and heads
+  standing or on a wall, ladders, lanterns (these in the clicked face first, then the looking order:
+  `BlockPlaceContext.getNearestLookingDirections`), beds' foot (the head is the server's), fences and panes joined to
+  their neighbours, pistons, observers, dispensers, droppers, barrels, hoppers, end and lightning rods, amethyst,
+  anvils, furnaces and other blocks facing the player, campfires; a door, a chest, a block that needs a support (plants,
+  rails, carpets…) or a click the plugin would put at the wrong position (a flower, a torch, a snow layer clicked; a
+  slab completed in place) shows the server's block a round trip later, as the wrong one shown before. In single player,
+  Space Squid's guard against a repeated `use_item` (15 ms) is kept per hand (its dependency patch), else the off hand's
+  use, sent in the same tick as the main hand's, was dropped (a block in the main hand and pearls in the off hand threw
+  nothing). The loop itself was checked against the 26.3 client's own `Minecraft` and `MultiPlayerGameMode` (the builds'
+  cached client jar, `javap`). Its unit test (`useItemHands.test.ts`, mineflayer-mouse's own `MouseManager`, a 26.1
+  registry: sword and shield at the air, a block and a mob; pearls on a chest, an axe on a log; a held snowball; a bow
+  kept through an update of the same item, a meal ended by event 9 and the next one started; a torch clicked on a floor
+  with a wall ahead standing) fails on the former code. Checked 2026-12-11 in a browser on a scratch vanilla 26.1.2
+  server (the client on 26.1, RCON setting the scene): an iron axe on an oak log with 8 torches in the off hand stripped
+  it (`use_item_on` hand 0 and one swing, the 8 torches kept); a diamond sword with a shield in the off hand at that log
+  sent `use_item_on` and `use_item` for each hand and held the shield up; 16 ender pearls on a chest opened it, 16 left;
+  snowballs held 560 ms were thrown 4 times, each with its swing (one tick more than the 11 the time holds: the headless
+  page's physics catching up). After the review, the same way: pumpkin pie on an empty composter composted one pie per
+  click with a swing and no `use_item` (before: `use_item` too, eaten when hungry), a snowball clicked on a sign in adventure stayed
+  in the hand (`use_item_on` alone), and a torch clicked on the floor 3 blocks ahead with a wall right behind its spot
+  stood (the prediction's own answer for it is checked by the unit test); in single player, an in-memory Space Squid (as
+  `squid-check.mjs` joins it) threw the off hand's pearl after a main hand's `use_item` in the same tick, which the
+  previous patch of it dropped. Not done: books in the off hand open the main hand's (`BookProvider.tsx`), a door's and
+  a chest's prediction, a wall's connections (its post until the server's), the boat's busy hands, the item cooldowns'
+  own groups beyond `use_cooldown` and the item's id.
 - **Combat** plays as vanilla's client does (`src-patches/0018-combat-feel.patch`, 2026-12-10): the attack strength
   (`src/mineflayer/attackStrength.ts`, `combat.ts`: 20 / the `attack_speed` attribute the server syncs with the held
   item's modifiers — a sword 12.5 ticks —, restarted by an attack, a swing at air and another item in the hand; none
