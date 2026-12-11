@@ -21,10 +21,12 @@
 // servers' ViaBackwards jar given (--viabackwards-jar; build.sh gives it when it is on this machine), downloads kept in
 // --lang-cache (default lang.mjs LANG_CACHE) by their digests.
 // Mojang's files the client reads and does not carry (lock.json vanillaAssets: the bitmap fonts of text components —
-// minecraft:alt, the enchanting table's galactic alphabet, and minecraft:illageralt —, the End Poem and the credits) are
-// taken from the game's official client jar into app/vanilla-assets/ (their paths under assets/), each checked by its
-// SHA-256 (vanilla-assets.mjs): from the pinned jar (downloaded from Mojang, checked by its SHA-1), or from --client-jar
-// (any client jar holding the same files, or a file the lock lists the digest of for it: 26.3's credits).
+// minecraft:alt, the enchanting table's galactic alphabet, and minecraft:illageralt —, the End Poem and the credits, the
+// title screen's splash texts and edition logo) are taken from the game's official client jar into app/vanilla-assets/
+// (their paths under assets/), each checked by its SHA-256 (vanilla-assets.mjs): from the pinned jar (downloaded from
+// Mojang, checked by its SHA-1), or from --client-jar (any client jar holding the same files, or a file the lock lists
+// the digest of for it: 26.3's credits and splashes). So is the title screen's panorama (lock.json panorama: its six faces, objects of the
+// version's asset index, each checked by its SHA-1, kept in --lang-cache), as WebP (panorama.mjs).
 // Players' browsers get them from this server only.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
@@ -44,6 +46,7 @@ import { fileURLToPath } from 'node:url';
 import { install as installSounds } from './sounds.mjs';
 import { installLanguages, LANG_CACHE } from './lang.mjs';
 import { extractVanillaAssets } from './vanilla-assets.mjs';
+import { installPanorama } from './panorama.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -83,6 +86,8 @@ try {
     if (!arg('--client-jar') && sha1(jar) !== assets.jar.sha1) throw new Error(`${jar}: SHA-1 ${sha1(jar)}, the lock says ${assets.jar.sha1}`);
     extractVanillaAssets(jar, app, assets.files, scratch);
   }
+  // (a build of ours: the title screen's panorama, WebP faces in app/vanilla-assets/ — panorama.mjs)
+  const panorama = built && lock.panorama ? installPanorama(app, { pin: lock.panorama, cache: arg('--lang-cache') ?? LANG_CACHE }) : null;
   // (every file of the built client a plain file inside it: no link out)
   const files = [];
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
@@ -121,7 +126,7 @@ try {
   }
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
-  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches, vanillaAssets: { version: assets.version, files: assets.files } } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), ...(languages ? { languages: languages.release } : {}), installed: new Date().toISOString() };
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches, vanillaAssets: { version: assets.version, files: assets.files } } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), ...(languages ? { languages: languages.release } : {}), ...(panorama ? { panorama: panorama.release } : {}), installed: new Date().toISOString() };
   // (the pinned sources, for reference and the licence, and the renderer's: data/engines/src/ — in place first)
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },

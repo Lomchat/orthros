@@ -13,8 +13,9 @@
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
-#                                                 the game's languages and vanilla assets (lock.json vanillaAssets) when
-#                                                 the builds' caches have them (else the live release's vanilla-assets/);
+#                                                 the game's languages, vanilla assets (lock.json vanillaAssets) and
+#                                                 title-screen panorama (lock.json panorama) when the builds' caches have
+#                                                 them or Mojang can be reached (else the live release's vanilla-assets/);
 #                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered) and
 #                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
@@ -145,6 +146,10 @@ case $cmd in
       if [ -d "$data/engines/$live/app/vanilla-assets" ]; then cp -r "$data/engines/$live/app/vanilla-assets" "$rel/app/"
       else echo "dev.sh: no vanilla assets in this dev release (no cached client jar, none in $live): no bitmap fonts, no End Poem" >&2; fi
     fi
+    # (the game's title-screen panorama, lock.json panorama — its faces from the builds' cache or Mojang, as WebP, as an
+    # install puts them —; optional the same way: without it the client draws its own older one)
+    node "$root/tools/minecraft/panorama.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
+      echo "dev.sh: no game panorama in this dev release (panorama.mjs failed): the client's own older one" >&2
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
     # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)
