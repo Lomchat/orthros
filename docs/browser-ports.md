@@ -4884,8 +4884,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   `stop_sleeping`); it closes when he wakes, the chat staying open with a line being typed. And the game's sleep fade:
   #101020 up to 220/255 over 100 ticks, out in 10 once awake, over the hotbar and under the chat, titles and scoreboard;
   its ticks follow the clock (mineflayer's physics drops the ticks a busy page misses: the screen was still light when
-  the server's night ended). In the client's single player (Space Squid) a click on a bed by day sets the spawn point
-  too; its simplified sleep (the night skipped at the click) opens no screen. Checked 2026-12-10 in a browser on a
+  the server's night ended). In the client's single player (Space Squid) a click on a bed sets the spawn point too and,
+  at night, the player sleeps as on a server ("Single player survival" below: the screen, the night skipped after 100
+  ticks; it was skipped at the click, without a screen). Checked 2026-12-10 in a browser on a
   scratch Paper 26.3 server (ViaVersion, ViaBackwards, the client on 26.1): by day "Respawn point set" and the refusal
   in the action bar, a bow in the hand not drawn; at night the in-bed screen, a chat line sent with it staying open, the
   fade, the morning closing it; Leave Bed with a line typed (the chat left open with it); Esc. Not done: the lying pose
@@ -5287,6 +5288,65 @@ no account of the game's publisher — single player (a signed-in player's priva
   remaining time shown by the client keeps counting during a pause (the server's is held); its 60 s autosave writes only
   the player's file, which a load then replaces with `level.dat`'s (saved at the pause and at Save and Quit): a tab
   closed without either can bring an older inventory back.
+- **Single player survival** (wave 2, package `squid-survival-basics`: the dependency patch of `@zardoy/flying-squid` —
+  its new `modules/food.js`, `death.js`, `breath.js`, `lib/damageTypes.js`, `lib/vanillaText.js` and changes to its
+  other modules —, read in the 26.1 server's FoodData, Player, ServerPlayer, LivingEntity, ServerLevel,
+  ServerExplosion, damage types and game rules): Space Squid plays a survival game by the game's rules where it had none.
+  *Hunger*: exhaustion from sprinting (0.1 a metre on the ground), swimming or walking in water (0.01), jumping (0.05,
+  0.2 sprinting), attacking, being hurt (the damage type's 0.1), breaking a block (0.005), healing (6 a heart); past 4 it
+  takes a point of saturation, then of food; a full bar with saturation heals every 10 ticks (one heart for 6
+  saturation), 18 food or more every 80, an empty one starves every 80 (Easy down to 10 HP, Normal to 1, Hard to death);
+  Peaceful heals and refills; `natural_health_regeneration` off stops the healing. *Eating and drinking*: minecraft-data's
+  foods, potions (the registry's order; `potion_contents`' custom effects too), milk, honey, as uses of the game's length
+  (32 ticks; dried kelp 16, honey 40) ended by the server (entity event 9) or cut short by letting go or another slot,
+  food only when hungry (golden apples, chorus fruit, suspicious stew always), the burp, the effects of golden apples,
+  rotten flesh, raw chicken, spider eyes, poisonous potatoes, pufferfish, suspicious stew; chorus fruit's teleport, milk
+  clearing the effects, honey curing poison; the bowl, bottle or bucket back. *Effects* act, counted in ticks (held by
+  the pause): Regeneration, Poison (never under 1 HP), Wither every 50, 25, 40 ticks halved by level, Hunger,
+  Saturation, Instant Health and Damage, Absorption's hearts (taken first), Health Boost (`max_health`), Strength and
+  Weakness on hits, Resistance, Fire Resistance, Slow Falling and Jump Boost against falls; a stronger effect replaces a
+  weaker one; `/effect give <targets> <effect> [seconds|infinite] [amplifier] [hideParticles]`, `/effect clear [targets]
+  [effect]` (the old form still works). *Damage* by the game's damage types: the difficulty's scaling of mobs' and
+  explosions' (none in Peaceful, halved + 1 in Easy, × 1.5 in Hard), armour with its toughness, the Protection
+  enchantments, the `fall_damage`, `fire_damage`, `pvp`, `drowning_damage` rules; falls ceil(distance − 3 − Jump Boost);
+  air under water (300, one a tick — Respiration, Water Breathing —, drowning 2 at −20, back 4 a tick: the client's
+  bubbles); the void (4 a tick, creative too). *Death*: the game's message (`death.attack.*`, the attacker or whoever
+  hurt the player within 5 s, `death.fell.*`) on the death screen (`death_combat_event`) and, unless
+  `show_death_messages` is off, in the chat; unless `keep_inventory`, the inventory thrown around (the cursor and the 2x2
+  grid with it, Curse of Vanishing destroyed) and 7 experience points a level, 100 at most, as experience orbs (the
+  game's sizes, drawn to a player within 8 blocks, picked up one every 2 ticks) — a mob killed by a player leaves orbs
+  too —; the respawn with full health and food, no effect, no experience without `keep_inventory`; a living player's
+  respawn request ignored. *Explosions* (ServerExplosion): rays over a 16×16×16 grid's surface through each block's
+  blast resistance (obsidian stands, bedrock and the like never break; it was a sphere of everything), the drops with the
+  explosion decay (`mob_explosion_drop_decay`, `block_explosion_drop_decay`), a container's items spilled, entities hurt
+  by how much of them it sees (no longer through walls) and pushed — a player by the explosion packet —, items and orbs
+  destroyed; a bed outside the overworld explodes (power 5, "Intentional Game Design"). *Game rules*: all of 26.1's,
+  typed (true/false or a whole number) with their defaults, by their 26.x id (with or without `minecraft:`) or old name,
+  stored as level.dat has them; `/gamerule <rule> [value]` answered as the game; `advance_time` (`doDaylightCycle`, which
+  was read back inverted: a reloaded world's time stood still), `advance_weather`, `block_drops`, `mob_drops`,
+  `mob_griefing`, `fall_damage`, `fire_damage`, `pvp`, `spawner_blocks_work`, `send_command_feedback`,
+  `reduced_debug_info`, `immediate_respawn`, `keep_inventory`, `show_death_messages`, `natural_health_regeneration`,
+  `drowning_damage`, `players_sleeping_percentage` act. *Time and weather*: the day time never wraps (it did each day: the
+  moon was always full; the client's moon now follows the day count, `src/appViewer.ts`), the game time counts, both
+  saved; `/time set day|noon|night|midnight|<time>`, `/time add`, `/time query daytime|gametime|day` (t, s, d units); the
+  weather cycle (`weather.js` as the `weather` package rewrote it — ServerLevel.advanceWeatherCycle, `/weather
+  clear|rain|thunder [duration]` — with the game's answers, its state saved in level.dat and read back, and lightning in
+  a storm: 1 in 100000 a chunk a tick, 5 damage and fire within 3 blocks, the clients playing its thunder). *Sleeping*:
+  by day, too far, obstructed or with monsters near, the game's refusal above the hotbar; else the player lies down
+  (`sleeping_pos`: the client's in-bed screen and fade) and after 100 ticks the night is skipped to the next morning (the
+  day count goes on), a storm cleared; day coming, the bed broken, a hit or Leave Bed wakes him; the count of sleepers
+  only with other players in the world, as the game. *Difficulty*: a new world is Normal (the client's default was
+  Peaceful); Peaceful has no monster (gone, spawners make none); `/difficulty [peaceful|easy|normal|hard]`; saved in
+  level.dat. *Texts*: joining and leaving, the commands' answers (`commands.*`, white: no forced green), refusals (red),
+  the bed's, deaths, as the game's translatable components (the client shows them in French); Space Squid's chat now
+  carries a JSON component as its NBT form (it sent its JSON source as text). Checked without a browser by
+  `squid-check.mjs` (sprinting drains the bar and a full one heals, bread, a potion of regeneration, poison never kills,
+  an explosion, a death and `keep_inventory`, rain, the day count and the typed rules after the world is loaded again,
+  air under water). Not done: TNT, charged creepers and ghast fireballs as explosions (Space Squid has none), an
+  explosion's fire; lightning setting blocks on fire, lightning rods, skeleton horses, the biome's precipitation (a storm
+  strikes a desert too); splash and lingering potions, tipped arrows; the player's score (`score`: the death screen
+  shows its experience); the game's 26.1 world clocks (the client speaks 1.21.4 to Space Squid); the client's Create
+  World screen offers no difficulty and starts in creative.
 - **Private worlds** (`minecraft.worlds`, optional): a signed-in player's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
