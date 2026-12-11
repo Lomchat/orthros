@@ -7510,20 +7510,27 @@ no account of the game's publisher — single player (a signed-in player's priva
   - **Wings** (WingsLayer): a player's elytra is its skin model's wings in the elytra's texture, or in its owner's cape
     while the cape is shown, with the glint, the cape hidden meanwhile (the elytra's texture was put on the cape, both
     drawn); zombies, skeletons, piglins and their kin and armour stands wear one too: ElytraModel (a baby's at half
-    size) at the model's root, 2 px behind, at rest, with the glint.
+    size) at the model's root, 2 px behind, at rest, with the glint, moved each frame as the model moves from where it
+    was made (`poseWings`: in the body's pose stack, as WingsLayer draws — the death fall, sleep, Dinnerbone's and
+    Grumm's flip, the shaking turn the wings with the body).
   - **Heads and armour of babies and invisible mobs**: a head or a block worn by a baby on the game's model is on its
     head part (CustomHeadLayer: a skull 1.1875 times its size, a carved pumpkin at 0.625 of a block — larger than a
     baby's 6-pixel head, as in the game); a baby's armour takes its `equippable` asset and the glint (no trim:
     EquipmentLayerRenderer draws none on HUMANOID_BABY); an invisible mob's equipment layers, armour, held items and worn
     head stay drawn (its baby armour, its babies' items and heads were hidden with the body). The worn armour also
     follows the OBJ models' parts (a piglin's, a zombie villager's limbs).
-  - **The bogged and the parched** on their own models: the bogged's mushrooms and its clothes (SkeletonClothingLayer),
+  - **The bogged and the parched** on their own models: the bogged's mushrooms (gone once sheared: BoggedModel.setupAnim,
+    metadata `sheared`) and its clothes (SkeletonClothingLayer),
     the parched's own clothes (its model), each with its armour model set, HumanoidModel.setupAnim from its own parts'
     rest (the parched's arms are wider apart), its bow aimed while aggressive and its arms out without one, its held
     items, a worn head and wings.
   - **Size**: the game's models file grows from 141.6 to 181.1 KB (16.1 to 18.5 KB gzipped); the page's JavaScript by
     6 KB brotli (+0.07 s at 85 KB/s), the multi-threaded renderer's worker by 5 KB; nothing else on the first join — the
-    equipment textures are fetched when a mob wearing them is drawn.
+    equipment textures are fetched when a mob wearing them is drawn. A first join measured on a slow link (2026-12-11:
+    two cold browser contexts started together, each throttled as `check.mjs --net 85` does — 85 KB/s, 100 ms —, both
+    joining FC2M2 from the title screen; r6 from orthros.service, this build from a dev server): r6 title screen 41.5 s,
+    world shown 73.6 s, 4475 KB over HTTP; this build 40.1 s, 70.0 s, 4449 KB — no difference beyond the run's noise
+    (one run each).
   - **Checked** 2026-12-11 against a scratch vanilla 26.3 server (Mojang's, offline, flat, mobs summoned by RCON with
     `NoAI`) in headless Chromium through the slot guard, the client's 26.3 path, no page error, no request outside the
     page's origin, no texture missing: horses in enchanted diamond armour and saddle and in blue-dyed leather armour, a
@@ -7536,8 +7543,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     axe; a baby's creeper head, gold chestplate and iron boots), a piglin with a crossbow in gold armour, a zombified
     piglin and a piglin brute with golden weapons, a drowned's 3D trident, a skeleton's, the bogged's and a parched's
     items and armour, the bogged's mushrooms, a pillager's crossbow, a wither skeleton's sword and skull; the player's own
-    elytra with its glint in third person, the horse's reins shown once ridden. One unit test
-    (`src/mobEquipmentLayers.test.ts`: assets, dyes, cracks, older versions' slots).
+    elytra with its glint in third person, the horse's reins shown once ridden; after the review (same setup): a sheared
+    bogged without its mushrooms beside an unsheared one with them, a Dinnerbone zombie's wings upside down with it, a
+    killed zombie's wings tilting with its body through the death fall (their up axis the body's at each sample). One
+    unit test (`src/mobEquipmentLayers.test.ts`: assets, dyes, cracks, older versions' slots).
   - **Not done**: pigs' and camels' saddles keep their own layers (an invisible saddled pig's saddle is hidden, a 1.21.4
     pig's metadata saddle not drawn); the piglins wear the humanoid armour model (the game's piglin set is wider);
     head items on the OBJ models' heads (villagers, illagers — a raid captain's banner —, witches); the vex's, allay's,
