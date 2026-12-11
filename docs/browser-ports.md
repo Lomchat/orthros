@@ -5010,6 +5010,38 @@ no account of the game's publisher — single player (a signed-in player's priva
   were added to the packet replay list even when nothing recorded (a list growing for the whole game): only while
   recording now. These defaults are made in the sources, not in the client's config ("The client as served"). Not done:
   the wheel over a bundle (it now does nothing over a slot).
+- **Joining and leaving** as the game does (src-patch connection-screens, 2026-12-11: `src/index.ts`,
+  `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`). The
+  screens say what the game's say, from its language table (`gameText`): "Connexion au serveur..." (ConnectScreen,
+  through the client's own preparation — game data, textures — which the installed game has already), "Entrée dans le
+  monde..." through the configuration, then "Chargement du terrain..." once the world's login came; a plain bar (no
+  percentage, step line or stall notice), the game's menu background (what is behind, blurred — not the old dirt), no
+  dive of the world into view when the screen closes. "Annuler" while connecting to a server, until the world's login
+  (none in single player or a private world, as the game's level loading): the connection ended, the server list
+  again. A server's world is shown once the player's column and its eight neighbours are drawn (the renderer's
+  finished columns), as the game's level loading screen waits — never all of them, at most 30 s, or 20 s without a new
+  column; single player keeps its own wait (2 chunks). A respawn — after death, through a portal, a dimension change —
+  shows "Chargement du terrain..." again until the surroundings at the new position are drawn (columns drawn again
+  since the respawn: the old world's, at the same coordinates, may still be on screen; any once the renderer is quiet
+  1.5 s). A disconnect is the game's DisconnectedScreen: its grey title — "Échec de connexion au serveur" before the
+  login succeeded (the gateway's name refusal, a server offline), "Connexion perdue" after —, the reason once (the
+  server's, formatted; "Délai de connexion expiré" for a silent connection, "Fin du flux" for a closed one, the
+  error's message without its stack for a client error), one button: "Retour à la liste des serveurs" after a server,
+  "Retour au menu principal" after a world or from the death screen — no client details (server, proxy, version, name,
+  release, last status, last packet), Reconnect, Reset App or packet inspection, no R to reconnect. Leaving (the pause
+  screen's Disconnect, the death screen's Title Screen) and that button go back to the menus without reloading the
+  page (single player's own server still reloads: its world, files and workers are the page's): the server list after
+  a server, the title screen after a world. The session's cleanup runs at once there: the connection's own end first
+  (its keep-alive timer would otherwise throw into the next session), the page's bot kept 100 ms more and its
+  destroyed client inert (`on`/`off`/`removeListener`), as the in-game interface's components read them while they
+  unmount — removed at once, a cleanup threw (`bot.off`, `bot._client.removeListener`) and took the whole interface
+  down, the server list blank (what the browser check found after a kick, 2026-12-11). Timeouts: the game's read timeout (30 s
+  without any data, decided a second later so messages a stalled page queued come first) and a server's keep-alive
+  missing for 45 s (it was 240 s: a dead connection stayed on screen for 4 minutes); a hidden or covered tab keeps
+  its connection by default (Stay Connected In Background on: the client's silent sound keeps the browser from
+  slowing the tab's timers; server connections only, not single player's). A server's packet may be up to 8 MiB
+  uncompressed, the game's limit (the client dropped those over 2 MiB). No "Loading world chunks" toast by default
+  (Options > Loading Messages).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
