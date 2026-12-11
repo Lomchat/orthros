@@ -110,6 +110,8 @@ const availableMB = () => Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync(
 const view = (w) => ({
   id: w.id, name: w.meta.name, created: w.meta.created, lastPlayed: w.meta.lastPlayed ?? null, version: w.meta.version, size: worldSize(w),
   gameMode: w.meta.settings.gameMode, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, cheats: w.meta.settings.cheats, type: w.meta.settings.type,
+  // (what the game's Re-Create takes: the seed its server made — the one asked for until it started —, structures, bonus chest)
+  seed: w.meta.seed ?? (w.meta.settings.seed || null), structures: w.meta.settings.structures !== false, bonusChest: !!w.meta.settings.bonusChest,
   state: w.pending ? 'starting' : w.state, ...(w.error ? { error: w.error } : {}), ...(w.child && w.state === 'running' ? { port: w.port } : {}), ...(w.progress !== undefined ? { progress: w.progress } : {}),
   ...(w.lan ? { lan: { gameMode: w.lan.gameMode, commands: w.lan.commands } } : {}),
 });
@@ -239,6 +241,12 @@ async function probe(w) {
     w.state = 'running'; w.progress = undefined;
     console.log(`world ${w.id} "${w.meta.name}" running on ${w.port} (${((Date.now() - w.since) / 1000).toFixed(1)} s)`);
     if (!w.meta.started) { w.meta.started = Date.now(); writeMeta(w); }
+    // (its seed as its server made it — a blank or a word seed is its number only there —, kept for the game's
+    // Re-Create: its console's `seed`, "Seed: [<n>]", once)
+    if (w.meta.seed === undefined) {
+      const seed = /\[(-?\d+)\]/.exec(await w.rcon.command('seed').catch(() => ''))?.[1];
+      if (seed) { w.meta.seed = seed; writeMeta(w); }
+    }
     return;
   }
   const s = await serverStatus(w.port, { timeout: 3000 });

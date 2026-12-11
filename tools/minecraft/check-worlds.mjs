@@ -60,17 +60,20 @@ try {
   };
   // (Single player: no world on Orthros nor in this new browser: the game's world creation opens by itself)
   await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
-  const creation = frame.locator('input[placeholder="Nom du monde"]'), list = frame.getByText(/^(Create New World|Créer un nouveau monde)$/);
+  // (the name field: its placeholder until the game's tabbed screen, its label since — src-patches/0073-sp-world-screens.patch)
+  const creation = frame.locator('input[placeholder="Nom du monde"], input[aria-label="Nom du monde"]'), list = frame.getByText(/^(Create New World|Créer un nouveau monde)$/);
   await creation.or(list).first().waitFor({ timeout: 30000 });
   // (the list shows while the client asks whether this browser keeps worlds: the creation follows within a moment)
   const createdByItself = await creation.waitFor({ timeout: 10000 }).then(() => true, () => false);
   log(`no world anywhere: ${createdByItself ? 'the world creation opened by itself' : 'the list'}`);
   if (!createdByItself) await list.click();
   const created = Date.now();
-  const nameInput = frame.locator('input[placeholder="Nom du monde"]');
-  await nameInput.fill(`Vérification ${player}`);
-  // (creative, superflat: the game mode button twice — survie, hardcore, créatif —, the type once)
+  await creation.fill(`Vérification ${player}`);
+  // (creative, superflat: the game mode button twice — survie, hardcore, créatif —, the type once, on the World tab when
+  // the screen has the game's tabs)
   for (let i = 0; i < 2; i++) await frame.getByText(/^Mode de jeu/).click();
+  const worldTab = frame.getByRole('tab', { name: 'Monde' });
+  if (await worldTab.count()) await worldTab.click();
   await frame.getByText(/^Type :/).click();
   await page.screenshot({ path: `${root}/create.png` });
   await frame.getByRole('button', { name: 'Créer un nouveau monde' }).click();

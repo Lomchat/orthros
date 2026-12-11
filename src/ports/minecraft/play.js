@@ -145,6 +145,9 @@ window.orthrosFullscreen = {
   lock: () => lockKeys(),
   unlock: () => navigator.keyboard?.unlock?.(),
 };
+// The title screen's Quit Game (src-patches: the client's MainMenu.tsx, titleScreen.ts): back to the game list, as the
+// game quits at once — on its title screen nothing is in play.
+window.orthrosQuit = () => shell?.quit({ ask: false });
 // (the client follows its full screen by fullscreenchange on its own document)
 document.addEventListener('fullscreenchange', () => {
   try { frame.contentDocument?.documentElement?.dispatchEvent(new frame.contentWindow.Event('fullscreenchange', { bubbles: true })); } catch { /* not the client's page */ }

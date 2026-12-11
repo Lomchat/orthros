@@ -13,10 +13,14 @@
 #   sh tools/minecraft/dev.sh serve <name> <port> its dist as the release minecraft-web-client-dev, on 127.0.0.1:<port>
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
-#                                                 the game's languages and vanilla assets (lock.json vanillaAssets) when
-#                                                 the builds' caches have them (else the live release's vanilla-assets/);
-#                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered) and
-#                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one)
+#                                                 the game's languages, vanilla assets (lock.json vanillaAssets) and
+#                                                 title-screen panorama (lock.json panorama) when the builds' caches have
+#                                                 them or Mojang can be reached (else the live release's vanilla-assets/),
+#                                                 brotli copies as an install makes them (brotli-copies.mjs);
+#                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered),
+#                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one) and
+#                                                 $ORTHROS_MC_SERVER_PACKS (its resource packs: a JSON list of { url, sha1 },
+#                                                 kept in mcdev/<name>/minecraft-packs — a <sha1>.zip put there is not fetched)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
@@ -145,6 +149,14 @@ case $cmd in
       if [ -d "$data/engines/$live/app/vanilla-assets" ]; then cp -r "$data/engines/$live/app/vanilla-assets" "$rel/app/"
       else echo "dev.sh: no vanilla assets in this dev release (no cached client jar, none in $live): no bitmap fonts, no End Poem" >&2; fi
     fi
+    # (the game's title-screen panorama, lock.json panorama — its faces from the builds' cache or Mojang, as WebP, as an
+    # install puts them —; optional the same way: without it the client draws its own older one)
+    node "$root/tools/minecraft/panorama.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
+      echo "dev.sh: no game panorama in this dev release (panorama.mjs failed): the client's own older one" >&2
+    # (brotli copies, as an install makes them — after every file of the release is in place —: a measurement on a slow
+    # link sees the bytes players get — those of a build before kept by their digests, so a rebuild compresses only what
+    # changed)
+    node "$root/tools/minecraft/brotli-copies.mjs" "$rel/app" --cache "$dir/brotli-cache"
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
     # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)
@@ -163,10 +175,11 @@ mc = m['versions'][0]['minecraft']
 mc['engine'] = 'minecraft-web-client-dev'
 if os.environ.get('ORTHROS_MC_CLIENT_VERSIONS'): mc['clientVersions'] = os.environ['ORTHROS_MC_CLIENT_VERSIONS'].split(',')
 if os.environ.get('ORTHROS_MC_SERVER_PORT'): mc['servers'][0]['port'] = int(os.environ['ORTHROS_MC_SERVER_PORT'])
+if os.environ.get('ORTHROS_MC_SERVER_PACKS'): mc['servers'][0]['resourcePacks'] = json.loads(os.environ['ORTHROS_MC_SERVER_PACKS'])
 open(sys.argv[2], 'w', encoding='utf-8').write(json.dumps(m, indent=2, ensure_ascii=False))
 PY
     cd "$root"
-    nohup node src/server/server.js --port "$port" --games-dir "$dir/games" --engines-dir "$dir/engines" > "$dir/server.log" 2>&1 &
+    nohup node src/server/server.js --port "$port" --games-dir "$dir/games" --engines-dir "$dir/engines" --minecraft-packs "$dir/minecraft-packs" > "$dir/server.log" 2>&1 &
     echo $! > "$dir/server.pid"
     sleep 2
     curl -sf -o /dev/null "http://127.0.0.1:$port/api/manifests" && echo "serving http://127.0.0.1:$port/ports/minecraft/minecraft-survie/ (pid $(cat "$dir/server.pid"))" ;;
@@ -219,6 +232,8 @@ PY
         # (an install: under the build lock)
         exec 8>/tmp/orthros-heavy-build.lock; flock 8
         baseline_lock
+        # (the install reads the client's minecraft-data from vendor/, which only a build put there before)
+        mc_minecraft_data "$tree" > /dev/null
         if ! ORTHROS_DEP_DIR=$edit mc_container "$tree" dep-commit install > "$dir/dep-patch.log" 2>&1; then
           tail -40 "$dir/dep-patch.log" >&2; echo "dep-patch failed: $dir/dep-patch.log (the copy is kept)" >&2; exit 1
         fi

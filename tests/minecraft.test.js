@@ -2,12 +2,13 @@
 // offline mode — what keeps a player from logging in as another (an operator, say) is tested here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { loadGameCatalog } from '../src/server/game-catalog.js';
-import { clientPage, nameRegistry, openingOf, packet, readVarInt, varInt } from '../src/server/ports/minecraft.js';
+import { clientPage, minecraftPacks, nameRegistry, openingOf, packet, readVarInt, varInt } from '../src/server/ports/minecraft.js';
 import { createServer } from '../src/server/server.js';
 import { wsConnect } from './ws-client.js';
 
@@ -89,6 +90,42 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   assert.equal(clientPage('<head><script defer src="https://stats.example/s.js" data-id="1"></script><script src="./main.js"></script></head>'), '<head><script src="/src/ports/minecraft/client-patch.js"></script><script src="./main.js"></script></head>');
 });
 
+test('a server\'s resource pack: given by this site only — a declared one, its SHA-1 checked —, never fetched again', async (t) => {
+  const pack = Buffer.from('PK pack bytes'), sha1 = crypto.createHash('sha1').update(pack).digest('hex');
+  const url = 'https://packs.example/server.zip';
+  const { games, engines, mc } = fixture(t, 25565, { servers: [{ id: 'srv', name: 'Server', port: 25565, resourcePacks: [{ url, sha1 }] }] });
+  const spec = JSON.parse(fs.readFileSync(path.join(mc, 'manifest.json'), 'utf8'));
+  const bad = structuredClone(spec); bad.versions[0].minecraft.servers[0].resourcePacks = [{ url: 'file:///etc/passwd', sha1 }];
+  fs.writeFileSync(path.join(mc, 'manifest.json'), JSON.stringify(bad));
+  assert.throws(() => loadGameCatalog(games, null, { enginesDir: engines }), /resourcePacks/);
+  fs.writeFileSync(path.join(mc, 'manifest.json'), JSON.stringify(spec));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-mc-packs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let body = pack;
+  const asked = [];
+  const base = await serve(t, { gamesDir: games, enginesDir: engines, minecraftPacksDir: dir, minecraftPacksFetch: async (u) => { asked.push(u); return new Response(body); } });
+  // (the client told where the server's pack is: this site's copy)
+  const config = await (await fetch(`${base}/ports/minecraft/mc-survie/app/config.json`)).json();
+  assert.deepEqual(config.serverResourcePacks, [{ url, sha1, path: `/ports/minecraft/mc-survie/packs/${sha1}.zip` }]);
+  // (not declared: not found, nothing fetched — this site is nobody's proxy)
+  assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/packs/${'0'.repeat(40)}.zip`)).status, 404);
+  assert.deepEqual(asked, []);
+  // (bytes that are not the pack the manifest names: refused, not kept)
+  body = Buffer.from('something else');
+  assert.equal((await fetch(`${base}${config.serverResourcePacks[0].path}`)).status, 502);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  body = pack;
+  for (let i = 0; i < 2; i++) {
+    const got = await fetch(`${base}${config.serverResourcePacks[0].path}`);
+    assert.deepEqual([got.status, got.headers.get('cache-control'), Buffer.from(await got.arrayBuffer()).equals(pack)], [200, 'public, max-age=31536000, immutable', true]);
+  }
+  assert.deepEqual(asked, [url, url]);
+  assert.deepEqual(fs.readdirSync(dir), [`${sha1}.zip`]);
+  // (a pack file that cannot be written — its folder takes no new file —: that request fails, the process stays up)
+  const unwritable = minecraftPacks({ getManifest: () => ({ runtime: 'minecraft', minecraft: spec.versions[0].minecraft }), dir: '/proc/self', fetchImpl: async () => new Response(pack) });
+  await assert.rejects(unwritable.file('mc-survie', sha1), /ENOENT|EACCES|EROFS|EPERM/);
+});
+
 test('names: one a player, theirs while they keep it — whatever the case —, freed when they change; a reserved one only its own account\'s', () => {
   const names = nameRegistry();
   const alice = { account: 'u:1', guest: null, username: 'alice' }, bob = { account: null, guest: 'g:b', username: null }, admin = { account: 'u:2', guest: 'g:a', username: 'ADMIN' };
@@ -126,6 +163,10 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
   // (a connection asked as the client asks its proxy: the version's server only)
   const connect = async (host, origin = base) => fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ host, port: 443 }) });
   for (const host of ['example.com', 'mc-survie', 'other.mc-survie']) assert.equal((await connect(host)).status, 403, host);
+  // (its reason, which the client shows alone on its disconnect screen — errorLoadingScreenHelpers.ts proxyRefusal —, in
+  // the page's language)
+  const refused = await fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: base, 'Accept-Language': 'fr-FR,fr;q=0.9', 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'example.com', port: 25565 }) });
+  assert.match((await refused.json()).error, /^Ce serveur n’est pas accessible depuis Orthros/);
   assert.equal((await connect('srv.mc-survie', 'http://elsewhere.example')).status, 403);
   const ws = async () => `${base}/api/vm/net/socket?token=${(await (await connect('srv.mc-survie')).json()).token}`;
   await assert.rejects(wsConnect(`${base}/api/vm/net/socket?token=0123`, base), /403/);

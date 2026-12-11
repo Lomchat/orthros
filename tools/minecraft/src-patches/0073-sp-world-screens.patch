@@ -1,0 +1,2179 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 023f25b..3fcdc6b 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -1,5 +1,5 @@
+ diff --git a/dist/levelDat.js b/dist/levelDat.js
+-index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..a01853e16d5b5417657ced3b359535fec10e353a 100644
++index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..1b0b6589e4105e110d40b650e05ab2985fed4ff5 100644
+ --- a/dist/levelDat.js
+ +++ b/dist/levelDat.js
+ @@ -43,10 +43,11 @@ async function writeLevelDat(path, value, oldLevelRaw) {
+@@ -16,7 +16,7 @@ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..a01853e16d5b5417657ced3b359535fe
+                                      }];
+                              })),
+                          }
+-@@ -80,10 +81,21 @@ async function writeLevelDat(path, value, oldLevelRaw) {
++@@ -80,10 +81,39 @@ async function writeLevelDat(path, value, oldLevelRaw) {
+                          type: 'byte',
+                          value: (value.allowCommands ?? true) ? 1 : 0
+                      },
+@@ -35,7 +35,25 @@ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..a01853e16d5b5417657ced3b359535fe
+ +                        thunderTime: { type: 'int', value: value.weather.thunderTime | 0 },
+ +                        clearWeatherTime: { type: 'int', value: value.weather.clearWeatherTime | 0 }
+ +                    } : {}),
+-+                    ...(value.difficulty !== undefined ? { Difficulty: { type: 'byte', value: value.difficulty } } : {})
+++                    ...(value.difficulty !== undefined ? { Difficulty: { type: 'byte', value: value.difficulty } } : {}),
+++                    // (Orthros) what the game's world list and Re-Create read: the world's game mode, when it was last
+++                    // played, whether it generates structures, a Single Biome world's biome (the game's names before
+++                    // 1.16, which it upgrades when it opens the world)
+++                    ...(value.GameType !== undefined ? { GameType: { type: 'int', value: value.GameType | 0 } } : {}),
+++                    ...(value.LastPlayed !== undefined ? { LastPlayed: { type: 'long', value: (0, exports.numberToLongArray)(value.LastPlayed) } } : {}),
+++                    ...(value.MapFeatures !== undefined ? { MapFeatures: { type: 'byte', value: value.MapFeatures ? 1 : 0 } } : {}),
+++                    ...(value.fixedBiome ? {
+++                        generatorOptions: {
+++                            type: 'compound',
+++                            value: {
+++                                biome_source: { type: 'compound', value: {
+++                                        type: { type: 'string', value: 'minecraft:fixed' },
+++                                        options: { type: 'compound', value: { biomes: { type: 'list', value: { type: 'string', value: [value.fixedBiome] } } } }
+++                                    } },
+++                                chunk_generator: { type: 'compound', value: { type: { type: 'string', value: 'minecraft:surface' } } }
+++                            }
+++                        }
+++                    } : {})
+                  }
+              }
+          }
+@@ -4743,10 +4761,73 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..d51bdc3e9ef09e2281dd510fe6ebfd4db588fe96 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..b013eaf621cb63a0c7aa9fbbde4b8de52ca97de7 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+-@@ -148,9 +148,25 @@ const server = async function (serv, options) {
++@@ -73,16 +73,29 @@ const server = async function (serv, options) {
++         try {
++             const levelData = await prismarine_provider_anvil_1.level.readLevel(worldFolder + '/level.dat');
++             serv.levelData = levelData;
++-            if (levelData.WorldGenSettings) {
++-                for (const [key, value] of Object.entries(levelData.WorldGenSettings.dimensions)) {
++-                    if (key.slice('minecraft:') === 'overworld') {
++-                        if (value.generator.type === 'flat') {
++-                            generation.name = 'superflat';
++-                        }
++-                        break;
++-                    }
++-                }
+++            // (Orthros) the world's generator as the game saved it: its overworld's (WorldGenSettings, 1.16+: flat, a noise
+++            // preset, a fixed biome) and its structures, or (before 1.16, and this server's own) generatorName,
+++            // generatorOptions and MapFeatures — a Large Biomes, AMPLIFIED or Single Biome world goes on as one
+++            const genOptions = (more) => { generation.options = { ...generation.options, ...more }; };
+++            const overworldGen = levelData.WorldGenSettings?.dimensions?.['minecraft:overworld']?.generator;
+++            if (overworldGen?.type === 'minecraft:flat') {
+++                generation.name = 'superflat';
++             }
+++            else if (overworldGen?.type === 'minecraft:noise') {
+++                generation.name = 'noise';
+++                const preset = { 'minecraft:large_biomes': 'large_biomes', 'minecraft:amplified': 'amplified' }[overworldGen.settings];
+++                if (preset)
+++                    genOptions({ preset });
+++                if (overworldGen.biome_source?.type === 'minecraft:fixed' && typeof overworldGen.biome_source.biome === 'string')
+++                    genOptions({ biome: overworldGen.biome_source.biome });
+++            }
+++            if (levelData.WorldGenSettings?.generate_features === 0 || levelData.MapFeatures === 0)
+++                genOptions({ structures: false });
+++            // (the world's default game mode, and its commands: its player's op unless it was made without them)
+++            if (typeof levelData.GameType === 'number')
+++                serv.gameMode = levelData.GameType;
+++            if (levelData.allowCommands !== undefined)
+++                options['everybody-op'] = !!levelData.allowCommands;
++             if (levelData.generatorName) {
++                 if (levelData.generatorName === 'flat') {
++                     generation.name = 'superflat';
++@@ -90,6 +103,14 @@ const server = async function (serv, options) {
++                 else if (levelData.generatorName === 'default' || levelData.generatorName === 'diamond_square') {
++                     generation.name = 'noise';
++                 }
+++                else if (levelData.generatorName === 'largeBiomes' || levelData.generatorName === 'amplified') {
+++                    generation.name = 'noise';
+++                    genOptions({ preset: levelData.generatorName === 'largeBiomes' ? 'large_biomes' : 'amplified' });
+++                }
+++                else if (levelData.generatorName === 'buffet') {
+++                    generation.name = 'noise';
+++                    genOptions({ biome: levelData.generatorOptions?.biome_source?.options?.biomes?.[0] ?? 'minecraft:plains' });
+++                }
++                 else if (generations_1.default[levelData.generatorName]) {
++                     generation.name = levelData.generatorName;
++                 }
++@@ -103,6 +124,8 @@ const server = async function (serv, options) {
++             // If level.dat read fails, use default generation
++         }
++     }
+++    // (Orthros) a world made now — no level.dat yet: the game's bonus chest, when it was asked for, is placed once below
+++    const newWorld = !!worldFolder && !noWorldRegion && !serv.levelData;
++     generation.options ??= {};
++     generation.options.worldHeight = serv.supportFeature('tallWorld') ? 384 : 256;
++     generation.options.minY = serv.supportFeature('tallWorld') ? -64 : 0;
++@@ -148,9 +171,25 @@ const server = async function (serv, options) {
+              }
+              if (!serv.time && serv.levelData?.DayTime)
+                  serv.time = (0, levelDat_1.longArrayToNumber)(serv.levelData?.DayTime);
+@@ -4775,12 +4856,112 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..d51bdc3e9ef09e2281dd510fe6ebfd4d
+          }
+          catch (err) {
+              seed = newSeed;
+-@@ -665,8 +681,14 @@ const levelDatWriter = (serv, options) => {
++@@ -228,6 +267,14 @@ const server = async function (serv, options) {
++     serv.overworld.spawnPosition = originalGenerator.spawnPosition;
++     patchWorld(serv.overworld);
++     dedupeGetColumn(serv.overworld);
+++    if (newWorld && options.bonusChest) {
+++        // (once the server has started: the spawn search's chunks are the first player's)
+++        setTimeout(() => {
+++            void serv.getSpawnPoint(serv.overworld)
+++                .then(spawn => placeBonusChest(serv, serv.overworld, spawn, registry))
+++                .catch(err => console.warn('bonus chest not placed', err));
+++        });
+++    }
++     // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
++     const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
++     const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
++@@ -637,17 +684,73 @@ const server = async function (serv, options) {
++     };
++ };
++ exports.server = server;
+++/** (Orthros) blocks that hold a fluid (spawnSearch.js's) */
+++const BONUS_FLUIDS = new Set(['water', 'lava', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass']);
+++/**
+++ * (Orthros) The game's bonus chest (BonusChestFeature, placed once at a world's creation with Bonus Chest on): in the
+++ * spawn chunk, at the first of its columns in a random order whose top — just above its highest motion-blocking block
+++ * that is not leaves (a fluid counts) — has no collision, a chest holding chests/spawn_bonus_chest's loot (rolled when it
+++ * is first opened), and a torch on each side whose block below holds one. Its position, or undefined.
+++ */
+++const placeBonusChest = async (serv, world, spawn, registry) => {
+++    const chest = registry.blocksByName.chest?.defaultState;
+++    const torch = registry.blocksByName.torch?.defaultState;
+++    if (chest === undefined || torch === undefined || !spawn)
+++        return undefined;
+++    const minY = world['min_y'] ?? 0;
+++    const maxY = minY + (world['height'] ?? 256);
+++    const cx = Math.floor(spawn.x / 16);
+++    const cz = Math.floor(spawn.z / 16);
+++    const column = await world.getColumn(cx, cz);
+++    const local = new vec3_1.Vec3(0, 0, 0);
+++    const blockAt = (x, y, z) => { local.set(x, y, z); return column.getBlock(local); };
+++    const motionBlocking = (b) => (b.boundingBox === 'block' || BONUS_FLUIDS.has(b.name) || b.getProperties?.().waterlogged === true) && !b.name.endsWith('_leaves');
+++    const shuffled = () => {
+++        const a = [...Array(16).keys()];
+++        for (let i = 15; i > 0; i--) {
+++            const j = Math.floor(Math.random() * (i + 1));
+++            [a[i], a[j]] = [a[j], a[i]];
+++        }
+++        return a;
+++    };
+++    const zs = shuffled();
+++    for (const x of shuffled()) {
+++        for (const z of zs) {
+++            let y = maxY - 1;
+++            while (y >= minY && !motionBlocking(blockAt(x, y, z)))
+++                y--;
+++            const top = y + 1;
+++            if (top >= maxY || blockAt(x, top, z).boundingBox === 'block')
+++                continue;
+++            const pos = new vec3_1.Vec3(cx * 16 + x, top, cz * 16 + z);
+++            await serv.setBlock(world, pos, chest);
+++            const seed = BigInt.asIntN(64, (BigInt(Math.floor(Math.random() * 2 ** 32)) << 32n) | BigInt(Math.floor(Math.random() * 2 ** 32)));
+++            await serv.containers?.setLootTable(world, pos, 'chest', 'minecraft:chests/spawn_bonus_chest', seed);
+++            for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+++                const at = pos.offset(dx, 0, dz);
+++                const below = await world.getBlock(at.offset(0, -1, 0));
+++                // (Block.canSupportCenter: a full top face under it)
+++                if (below?.boundingBox === 'block' && (below.shapes ?? []).some(([x0, , z0, x1, y1, z1]) => x0 <= 0.4375 && z0 <= 0.4375 && x1 >= 0.5625 && z1 >= 0.5625 && y1 >= 1))
+++                    await serv.setBlock(world, at, torch);
+++            }
+++            return pos;
+++        }
+++    }
+++    return undefined;
+++};
++ const levelDatWriter = (serv, options) => {
++     serv.writeLevelDat = async () => {
++         const { worldFolder } = options;
++         if (!worldFolder)
++             return;
+++        const genOptions = options.generation?.options ?? {};
++         const getGeneratorName = (world) => {
++             const original = serv.worlds[world].generatorName;
++             if (original === 'superflat')
++                 return 'flat';
+++            // (Orthros) the game's names of its presets before 1.16: Large Biomes, AMPLIFIED, Single Biome (buffet)
++             if (original === 'noise')
++-                return 'default';
+++                return genOptions.biome ? 'buffet' : genOptions.preset === 'large_biomes' ? 'largeBiomes' : genOptions.preset === 'amplified' ? 'amplified' : 'default';
++             if (original === 'customized')
++                 return 'customized';
++             return original;
++@@ -664,9 +767,23 @@ const levelDatWriter = (serv, options) => {
++             //   }
+              // },
+              LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
+-             allowCommands: serv.levelData?.allowCommands ?? 1,
++-            allowCommands: serv.levelData?.allowCommands ?? 1,
+++            // (Orthros) a new world's commands as it was made with them (Create World's Allow Commands)
+++            allowCommands: serv.levelData?.allowCommands ?? (options['everybody-op'] === false ? 0 : 1),
+ +            // (kept: a hardcore world stays one — the writer dropped it)
+ +            hardcore: serv.levelData?.hardcore ?? (options.hardcore ? 1 : undefined),
+++            // (Orthros) the world's game mode, when it was last played (each save), its structures, its single biome. Its
+++            // mode only when it is known: a new world's, or the one its level.dat has — a world saved before this field
+++            // was written (most of them made in Creative) gets none, never the client's default (Survival) in its place
+++            GameType: serv.levelData ? serv.levelData.GameType : serv.gameMode,
+++            LastPlayed: Date.now(),
+++            MapFeatures: serv.levelData?.MapFeatures ?? (genOptions.structures === false ? 0 : 1),
+++            fixedBiome: serv.worlds.overworld?.generatorName === 'noise' && typeof genOptions.biome === 'string' ? genOptions.biome : undefined,
+              time: serv.time,
+              GameRules: serv.gamerules,
+ +            // (Orthros) saved too: the game time, the weather, the difficulty
+@@ -4790,7 +4971,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..d51bdc3e9ef09e2281dd510fe6ebfd4d
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -917,6 +939,8 @@ const player = function (player, serv, settings) {
++@@ -917,6 +1034,8 @@ const player = function (player, serv, settings) {
+                  isFlat: false,
+                  copyMetadata: true
+              });
+@@ -4948,3 +5129,20 @@ index 0000000000000000000000000000000000000000..fb9d7eec90eab95d438f7d721b3bfe39
+ +        s += c.extra.map(textOf).join('');
+ +    return s;
+ +}
++diff --git a/dist/lib/worldGenerations/noise.js b/dist/lib/worldGenerations/noise.js
++index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..e13bd28ed252faca8b22ffcdaf37c563c4549c31 100644
++--- a/dist/lib/worldGenerations/noise.js
+++++ b/dist/lib/worldGenerations/noise.js
++@@ -47,6 +47,12 @@ function generation(options = {}) {
++     if (!recipe && dimension === 'overworld' && !PRESET_SETTINGS[preset])
++         throw new Error(`noise generator: unknown preset '${preset}' (${Object.keys(PRESET_SETTINGS).join(' | ')})`);
++     const settingsId = options.settings ?? (dimension === 'overworld' ? PRESET_SETTINGS[preset] : DIMENSIONS[dimension].settings);
+++    // (Orthros) the game's world options: Generate Structures off (WorldOptions.generateStructures, in every dimension)
+++    // and Single Biome (the overworld's FixedBiomeSource): a recipe of the same noise settings with them
+++    const fixedBiome = dimension === 'overworld' && typeof options.biome === 'string' ? options.biome : undefined;
+++    if (!recipe && (options.structures === false || fixedBiome)) {
+++        recipe = { name: `world_${dimension}`, base: settingsId, structures: options.structures !== false, ...(fixedBiome ? { biomes: { kind: 'fixed', biome: fixedBiome } } : {}) };
+++    }
++     // dimension type of the chunk column: overworld -64..320, nether / end 0..256
++     const minY = dimension === 'overworld' ? (options.minY ?? -64) : 0;
++     const worldHeight = dimension === 'overworld' ? (options.worldHeight ?? 384) : 256;
+diff --git a/src/javaSeed.test.ts b/src/javaSeed.test.ts
+new file mode 100644
+index 0000000..5c0b17f
+--- /dev/null
++++ b/src/javaSeed.test.ts
+@@ -0,0 +1,15 @@
++import { test, expect } from 'vitest'
++import { parseJavaSeed } from './javaSeed'
++
++// (a seed read otherwise than the game reads it is another world than the game's for the same seed: a shared seed, Re-Create)
++test('Create World\'s seed field as the game reads it (WorldOptions.parseSeed)', () => {
++  expect(parseJavaSeed('')).toBe(undefined)
++  expect(parseJavaSeed(' \t ')).toBe(undefined)
++  expect(parseJavaSeed(' 12345 ')).toBe('12345')
++  expect(parseJavaSeed('+42')).toBe('42')
++  expect(parseJavaSeed('-9223372036854775808')).toBe('-9223372036854775808')
++  // (past a long, and words: String.hashCode())
++  expect(parseJavaSeed('9223372036854775808')).toBe('-1773151197')
++  expect(parseJavaSeed('Glacier')).toBe('1772835215')
++  expect(parseJavaSeed('1e5')).toBe('50273')
++})
+diff --git a/src/javaSeed.ts b/src/javaSeed.ts
+new file mode 100644
+index 0000000..103ab69
+--- /dev/null
++++ b/src/javaSeed.ts
+@@ -0,0 +1,30 @@
++// Orthros: the game's reading of Create World's seed field (WorldOptions.parseSeed), without dependencies.
++
++const JAVA_LONG_MIN = -0x80_00_00_00_00_00_00_00n
++const JAVA_LONG_MAX = 0x7f_ff_ff_ff_ff_ff_ff_ffn
++
++/** Java's `String.hashCode()` (UTF-16 code units, 32-bit overflow): a word seed's value. */
++export const javaStringHash = (s: string) => {
++  let h = 0
++  for (let i = 0; i < s.length; i++) {
++    /* eslint-disable-next-line unicorn/prefer-math-trunc, unicorn/prefer-code-point -- Java's arithmetic */
++    h = (Math.imul(31, h) + s.charCodeAt(i)) | 0
++  }
++  return h
++}
++
++/**
++ * The seed field as the game reads it (WorldOptions.parseSeed: the text trimmed as Java's String.trim, then
++ * Long.parseLong — an optional sign and digits —, else its String.hashCode()), as a decimal long; undefined: empty, a
++ * random seed.
++ */
++export const parseJavaSeed = (raw: string): string | undefined => {
++  // eslint-disable-next-line no-control-regex -- Java's trim: every character up to U+0020
++  const text = raw.replaceAll(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '')
++  if (!text) return undefined
++  if (/^[+-]?\d+$/.test(text)) {
++    const value = BigInt(text)
++    if (value >= JAVA_LONG_MIN && value <= JAVA_LONG_MAX) return value.toString()
++  }
++  return String(javaStringHash(text))
++}
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index 847af74..ddcad90 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -20,6 +20,10 @@ export type ServerWorld = {
+   difficulty: string
+   cheats: boolean
+   type: string
++  /** its seed once its server told it (Re-Create), its structures and bonus chest: as it was made */
++  seed?: string | null
++  structures?: boolean
++  bonusChest?: boolean
+   state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
+   error?: string
+   progress?: number
+diff --git a/src/react/CreateServerWorld.tsx b/src/react/CreateServerWorld.tsx
+index ece4222..a2c594d 100644
+--- a/src/react/CreateServerWorld.tsx
++++ b/src/react/CreateServerWorld.tsx
+@@ -1,41 +1,43 @@
+-// Orthros: the game's "Create New World" for a private world on Orthros' server (orthrosWorlds.ts): the game's own
+-// options — name, game mode (survival, hardcore, creative), difficulty, commands, world type, seed, structures, bonus
+-// chest —, its defaults (commands with creative, hard and no commands in hardcore), its texts.
+-import { useState } from 'react'
++// Orthros: the game's "Create New World" for a private world on Orthros' server (orthrosWorlds.ts): the same screen as
++// this browser's (CreateWorld.tsx) — name, game mode (survival, hardcore, creative), difficulty, commands, world type,
++// seed, structures, bonus chest, the game's defaults and rules —, made by the game's own server.
++import { useEffect, useState } from 'react'
+ import { hideCurrentModal } from '../globalState'
+-import { createServerWorld, errorText, playServerWorld, tr } from '../orthrosWorlds'
+-import Screen from './Screen'
+-import Button from './Button'
+-import Input from './Input'
++import { createServerWorld, errorText, playServerWorld } from '../orthrosWorlds'
++import { uiText } from '../uiLanguage'
++import type { WorldType } from '../worldScreens'
++import CreateWorld, { creatingWorldSettings, creatingWorldState, resetCreatingWorld } from './CreateWorld'
+ 
+-const MODES = ['survival', 'hardcore', 'creative'] as const
+-const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const
+-const TYPES = ['normal', 'flat', 'large_biomes', 'amplified'] as const
+-const next = <T, >(list: readonly T[], value: T) => list[(list.indexOf(value) + 1) % list.length]
++/** the game's world presets the dedicated server makes (its level-type) */
++const SERVER_WORLD_TYPES: readonly WorldType[] = ['normal', 'flat', 'large_biomes', 'amplified', 'single_biome_surface']
+ 
+ export default ({ onCancel }: { onCancel: () => void }) => {
+-  const [name, setName] = useState(tr('newWorld'))
+-  const [gameMode, setGameMode] = useState<typeof MODES[number]>('survival')
+-  const [difficulty, setDifficulty] = useState<typeof DIFFICULTIES[number]>('normal')
+-  // (commands follow the game mode until the player sets them, as in the game)
+-  const [cheatsSet, setCheats] = useState<boolean | null>(null)
+-  const [type, setType] = useState<typeof TYPES[number]>('normal')
+-  const [seed, setSeed] = useState('')
+-  const [structures, setStructures] = useState(true)
+-  const [bonusChest, setBonusChest] = useState(false)
+   const [error, setError] = useState('')
+   const [busy, setBusy] = useState(false)
+-  const hardcore = gameMode === 'hardcore'
+-  const cheats = hardcore ? false : cheatsSet ?? gameMode === 'creative'
+-  const fr = tr('on') === 'Oui'
+-  const row = (label: string, value: string) => `${label}${fr ? ' : ' : ': '}${value}`
++  useEffect(() => {
++    if (!creatingWorldState.prefilled) resetCreatingWorld()
++    // (a world of this browser re-created here: a type the server makes)
++    if (!SERVER_WORLD_TYPES.includes(creatingWorldState.type)) creatingWorldState.type = 'normal'
++    creatingWorldState.prefilled = false
++  }, [])
+ 
+   const create = async () => {
+-    if (!name.trim() || busy) return
++    if (busy) return
++    const state = creatingWorldState
++    const settings = creatingWorldSettings()
+     setBusy(true)
+     setError('')
+     try {
+-      const out = await createServerWorld({ name: name.trim(), seed, type, gameMode, difficulty: hardcore ? 'hard' : difficulty, cheats, structures, bonusChest: bonusChest && !hardcore })
++      const out = await createServerWorld({
++        name: state.title.trim().slice(0, 64) || uiText('selectWorld.newWorld', 'New World'),
++        seed: state.seed,
++        type: state.type,
++        gameMode: state.gameMode,
++        difficulty: settings.difficulty,
++        cheats: settings.allowCommands,
++        structures: settings.structures,
++        bonusChest: settings.bonusChest,
++      })
+       if (out.error || !out.world) {
+         setError(errorText(out.error))
+         return
+@@ -49,29 +51,12 @@ export default ({ onCancel }: { onCancel: () => void }) => {
+     }
+   }
+ 
+-  return <Screen title={tr('create')} backdrop='dirt'>
+-    <form style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} onSubmit={(e) => { e.preventDefault(); void create() }}>
+-      <span className='muted' style={{ fontSize: 9 }}>{tr('worldName')}</span>
+-      <Input autoFocus value={name} maxLength={64} onChange={({ target: { value } }) => setName(value)} placeholder={tr('worldName')} />
+-      <button type='submit' style={{ display: 'none' }} />
+-    </form>
+-    <Button style={{ width: 310 }} onClick={() => setGameMode(next(MODES, gameMode))}>{row(tr('gameMode'), tr(gameMode))}</Button>
+-    <div className='muted' style={{ fontSize: 8, maxWidth: 310, textAlign: 'center' }}>{tr(`${gameMode}Info`)}</div>
+-    <div style={{ display: 'flex' }}>
+-      <Button style={{ width: 150 }} disabled={hardcore} onClick={() => setDifficulty(next(DIFFICULTIES, difficulty))}>{row(tr('difficulty'), tr(hardcore ? 'hard' : difficulty))}</Button>
+-      <Button style={{ width: 150 }} disabled={hardcore} title={tr('allowCommandsInfo')} onClick={() => setCheats(!cheats)}>{row(tr('allowCommands'), tr(cheats ? 'on' : 'off'))}</Button>
+-    </div>
+-    <div style={{ display: 'flex' }}>
+-      <Button style={{ width: 150 }} onClick={() => setType(next(TYPES, type))}>{row(tr('mapType'), tr(`type.${type}`))}</Button>
+-      <Button style={{ width: 150 }} onClick={() => setStructures(!structures)}>{row(tr('structures'), tr(structures ? 'on' : 'off'))}</Button>
+-    </div>
+-    <Button style={{ width: 150 }} disabled={hardcore} onClick={() => setBonusChest(!bonusChest)}>{row(tr('bonusChest'), tr(bonusChest && !hardcore ? 'on' : 'off'))}</Button>
+-    <span className='muted' style={{ fontSize: 9 }}>{tr('seed')}</span>
+-    <Input value={seed} maxLength={64} spellCheck={false} onChange={({ target: { value } }) => setSeed(value)} placeholder={tr('seedInfo')} />
+-    {error && <div style={{ fontSize: 8, color: '#ff8a8a', maxWidth: 310, textAlign: 'center' }}>{error}</div>}
+-    <div style={{ display: 'flex' }}>
+-      <Button style={{ width: 150 }} disabled={!name.trim() || busy} onClick={() => { void create() }}><b>{tr('create')}</b></Button>
+-      <Button style={{ width: 150 }} onClick={onCancel}>{tr('cancel')}</Button>
+-    </div>
+-  </Screen>
++  return <CreateWorld
++    worldTypes={SERVER_WORLD_TYPES}
++    bonusChest
++    busy={busy}
++    error={error}
++    onCreate={() => { void create() }}
++    onCancel={onCancel}
++  />
+ }
+diff --git a/src/react/CreateWorld.tsx b/src/react/CreateWorld.tsx
+index 7d5b679..e9929e9 100644
+--- a/src/react/CreateWorld.tsx
++++ b/src/react/CreateWorld.tsx
+@@ -1,69 +1,192 @@
++// Orthros: the game's Create New World (CreateWorldScreen since 1.20), for this browser's worlds and for the private
++// worlds on Orthros' server alike — the providers (CreateWorldProvider, CreateServerWorld) say which world types and
++// options they make and what the More tab holds:
++// - tabs Game, World, More at the top (its TabNavigationBar: Ctrl+Tab, Ctrl+1…3), Create New World and Cancel at the
++//   bottom (Enter creates);
++// - Game: World Name ("Nouveau monde"; the folder in its tooltip), Game Mode Survival → Hardcore → Creative (Survival
++//   first), Difficulty (Normal; Hard and inactive in Hardcore), Allow Commands (as the mode has it — on in Creative —
++//   until set; off and inactive in Hardcore), each cycle button's tooltip the game's;
++// - World: World Type (Default, Superflat, Large Biomes, AMPLIFIED, Single Biome; Debug Mode with Alt held), Customize,
++//   the seed (its text read as the game reads it: worldScreens.ts parseJavaSeed), Generate Structures and Bonus Chest
++//   as the game's switches with their info;
++// - More: what the provider has (this browser: the data pack and the version to play the world with).
++// Its texts are the game's (fr_fr through uiLanguage.ts), WorldCreationUiState's rules its own.
+ import { useEffect, useRef, useState } from 'react'
+ import { proxy, useSnapshot } from 'valtio'
+-import { filesize } from 'filesize'
+-import { getAvailableServerPlugins } from '../clientMods'
+-import { showModal } from '../globalState'
++import tabSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab.png'
++import tabHighlightedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_highlighted.png'
++import tabSelectedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_selected.png'
++import tabSelectedHighlightedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/tab_selected_highlighted.png'
+ import { loadExtraDatapack, removeExtraDatapack, worldgenPackState } from '../worldgen/datapack'
++import { uiText } from '../uiLanguage'
++import { DIFFICULTIES, type WorldCreation, type WorldGameMode, type WorldType } from '../worldScreens'
++import { gameLanguageState } from '../gameLanguageState'
+ import Input from './Input'
+-import Screen from './Screen'
++import Screen, { ScreenDirtBg } from './Screen'
+ import Button from './Button'
+-import SelectGameVersion from './SelectGameVersion'
+ import styles from './createWorld.module.css'
+-import { InputOption, showInputsModal, showOptionsModal } from './SelectOption'
+ import { withInjectableUi } from './extendableSystem'
+-import { uiText } from '../uiLanguage'
++import { TextHoverTooltip } from './TextHoverTooltip'
+ 
+-// const worldTypes = ['default', 'flat', 'largeBiomes', 'amplified', 'customized', 'buffet', 'debug_all_block_states']
+-const worldTypes = ['default', 'flat', 'empty', 'nether', 'all_the_blocks']
+-const gameModes = ['survival', 'creative'/* , 'adventure', 'spectator' */]
+-/** (Orthros) a world type's name: the game's where it has the type (Default, Superflat), else the client's in the player's language */
+-const worldTypeName = (type: string) => ({
+-  default: uiText('generator.minecraft.normal', 'Default'),
+-  flat: uiText('generator.minecraft.flat', 'Superflat'),
+-  empty: translate('Empty'),
+-  nether: translate('Nether'),
+-  all_the_blocks: translate('All the Blocks'),
+-}[type] ?? type)
++const GAME_MODES: readonly WorldGameMode[] = ['survival', 'hardcore', 'creative']
++const GAME_MODE_NAMES = { survival: 'Survival', hardcore: 'Hardcore', creative: 'Creative' }
++const GAME_MODE_INFO = {
++  survival: 'Explore a mysterious world where you build, collect, craft, and fight monsters.',
++  hardcore: "Survival Mode locked to 'Hard' difficulty. You can't respawn if you die.",
++  creative: "Create, build, and explore without limits. You can fly, have endless materials, and can't be hurt by monsters.",
++}
++const DIFFICULTY_NAMES = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' }
++const DIFFICULTY_INFO = {
++  peaceful: 'No hostile mobs and only some neutral mobs spawn. Hunger bar doesn\'t deplete and health replenishes over time.',
++  easy: 'Hostile mobs spawn but deal less damage. Hunger bar depletes and drains health down to 5 hearts.',
++  normal: 'Hostile mobs spawn and deal standard damage. Hunger bar depletes and drains health down to half a heart.',
++  hard: 'Hostile mobs spawn and deal greater damage. Hunger bar depletes and drains all health.',
++}
++const WORLD_TYPE_NAMES: Record<WorldType, string> = {
++  normal: 'Default', flat: 'Superflat', large_biomes: 'Large Biomes', amplified: 'AMPLIFIED', single_biome_surface: 'Single Biome', debug_all_block_states: 'Debug Mode'
++}
+ 
+-const JAVA_LONG_MIN = -0x80_00_00_00_00_00_00_00n
+-const JAVA_LONG_MAX = 0x7f_ff_ff_ff_ff_ff_ff_ffn
++/** The world being made, as the screen shows it (the game's WorldCreationUiState); Re-Create fills it first (`prefilled`). */
++export const creatingWorldState = proxy({
++  title: '',
++  gameMode: 'survival' as WorldGameMode,
++  difficulty: 'normal' as WorldCreation['difficulty'],
++  allowCommands: null as boolean | null,
++  type: 'normal' as WorldType,
++  seed: '',
++  structures: true,
++  bonusChest: false,
++  version: '',
++  tab: 'game' as 'game' | 'world' | 'more',
++  /** set by Re-Create: the screen opens with these values, not the defaults */
++  prefilled: false,
++})
+ 
+-/** Java `String.hashCode()` (UTF-16), same as Java Edition create-world word seeds. */
+-const javaStringHash = (s: string) => {
+-  let h = 0
+-  for (let i = 0; i < s.length; i++) {
+-    // Java String.hashCode (UTF-16 code units, signed 32-bit overflow)
+-    /* eslint-disable-next-line unicorn/prefer-math-trunc, unicorn/prefer-code-point -- matches Java Edition */
+-    h = (Math.imul(31, h) + s.charCodeAt(i)) | 0
+-  }
+-  return h
++/** The game's defaults of a new world (WorldCreationUiState's). */
++export const resetCreatingWorld = (version = '') => {
++  Object.assign(creatingWorldState, {
++    title: uiText('selectWorld.newWorld', 'New World'), gameMode: 'survival', difficulty: 'normal', allowCommands: null, type: 'normal', seed: '', structures: true, bonusChest: false, version, tab: 'game', prefilled: false,
++  })
+ }
+ 
+-type SeedPreview =
+-  | { kind: 'empty' }
+-  | { kind: 'numeric', value: string }
+-  | { kind: 'hashed', value: string, why: string }
++/** Re-Create: the screen opened with an existing world's settings (CreateWorldScreen.createFromExisting). */
++export const prefillCreatingWorld = (from: WorldCreation) => {
++  Object.assign(creatingWorldState, {
++    title: from.name, gameMode: from.gameMode, difficulty: from.difficulty, allowCommands: from.allowCommands, type: from.type, seed: from.seed,
++    structures: from.structures, bonusChest: from.bonusChest, version: from.version ?? '', tab: 'game', prefilled: true,
++  })
++}
+ 
+-/** Mirrors MC `WorldOptions.parseSeed` (Java Edition 1.18–26.3 create world). */
+-function previewJavaSeed (raw: string): SeedPreview {
+-  if (raw.length === 0) return { kind: 'empty' }
+-  if (/^-?\d+$/.test(raw)) {
+-    try {
+-      const v = BigInt(raw)
+-      if (v >= JAVA_LONG_MIN && v <= JAVA_LONG_MAX) return { kind: 'numeric', value: v.toString() }
+-    } catch { /* overflow */ }
+-    return { kind: 'hashed', value: String(javaStringHash(raw)), why: 'outside a Java long (±2⁶³−1), so Java hashes it like a word' }
+-  }
+-  let why = 'word seed → Java String.hashCode()'
+-  if (raw !== raw.trim()) why = 'Java does not trim: leading/trailing spaces make this a word seed'
+-  else if (raw.includes(',') || /\s/.test(raw)) why = 'commas/spaces are not digits, so this is hashed (not the number)'
+-  else if (raw.startsWith('+')) why = 'a leading + is not a Java long, so this is hashed'
+-  else if (/^-?\d+[eE.]/.test(raw)) why = 'decimals / scientific notation are hashed, not parsed as a number'
+-  return { kind: 'hashed', value: String(javaStringHash(raw)), why }
++/** What the world is made with, the game's rules applied: Hardcore is Hard without commands nor bonus chest; the debug world spectator, peaceful, with commands. */
++export const creatingWorldSettings = (state = creatingWorldState) => {
++  const hardcore = state.gameMode === 'hardcore'
++  const debug = state.type === 'debug_all_block_states'
++  return {
++    hardcore,
++    debug,
++    difficulty: debug ? 'peaceful' : hardcore ? 'hard' : state.difficulty,
++    allowCommands: debug ? true : hardcore ? false : state.allowCommands ?? state.gameMode === 'creative',
++    structures: !debug && state.structures,
++    bonusChest: !debug && !hardcore && state.bonusChest,
++  } as const
++}
++
++const next = <T, >(list: readonly T[], value: T, back = false) => list[(list.indexOf(value) + (back ? list.length - 1 : 1)) % list.length]
++const optionText = (name: string, value: string) => uiText('options.generic_value', '%s: %s', name, value)
++const onOff = (value: boolean) => (value ? uiText('options.on', 'ON') : uiText('options.off', 'OFF'))
++
++type Tooltip = { text: string, x: number, y: number } | null
++/** the game's tooltip of a hovered widget (Tooltip.create: its box, at the pointer) */
++const useTooltip = () => {
++  const [tooltip, setTooltip] = useState<Tooltip>(null)
++  const props = (text: string | undefined) => (text ? {
++    onMouseMove: (e: React.MouseEvent) => setTooltip({ text, x: e.clientX, y: e.clientY }),
++    onMouseLeave: () => setTooltip(null),
++  } : { onMouseMove: () => setTooltip(null) })
++  const element = tooltip && <TextHoverTooltip lines={[[{ text: tooltip.text }]]} x={tooltip.x} y={tooltip.y} render={parts => parts.map(p => p.text).join('')} />
++  return { props, element, hide: () => setTooltip(null) }
+ }
+ 
+-/** optional third-party worldgen datapack (.jar / .zip) chosen by the player; stored on this device only, layered on top of vanilla (see worldgen/datapack.ts) */
+-const DatapackField = () => {
++/** a cycle button of the game: "<name>: <value>" (back with Shift), its tooltip */
++const CycleButton = ({ name, value, width, disabled, tooltip, onCycle, tip }: { name: string, value: string, width: number, disabled?: boolean, tooltip?: string, onCycle: (back: boolean, e: React.MouseEvent) => void, tip: ReturnType<typeof useTooltip> }) => (
++  <div {...tip.props(tooltip)}>
++    <Button noTranslate style={{ width }} disabled={disabled} onClick={e => onCycle(e.shiftKey, e)}>{optionText(name, value)}</Button>
++  </div>
++)
++
++/** a row of the game's SwitchGrid: its label, an ON/OFF button on the right, its info under it in grey */
++const SwitchRow = ({ label, value, active, info, onToggle, tip }: { label: string, value: boolean, active: boolean, info?: string, onToggle: () => void, tip: ReturnType<typeof useTooltip> }) => (
++  <div style={{ width: 310, display: 'flex', flexDirection: 'column', gap: 4 }}>
++    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
++      <span style={{ fontSize: 10, color: active ? 'white' : '#a0a0a0', textShadow: '1px 1px #3f3f3f' }}>{label}</span>
++      <div {...tip.props(undefined)}>
++        <Button noTranslate style={{ width: 44 }} disabled={!active} onClick={onToggle}>{onOff(value)}</Button>
++      </div>
++    </div>
++    {info && <div style={{ fontSize: 10, color: '#a0a0a0', textShadow: '1px 1px #282828', lineHeight: '10px' }}>{info}</div>}
++  </div>
++)
++
++/** a label above its field (the game's CommonLayouts.labeledElement) */
++const Labeled = ({ label, width, children }: { label: string, width: number, children: React.ReactNode }) => (
++  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width }}>
++    <span style={{ fontSize: 10, color: 'white', textShadow: '1px 1px #3f3f3f', paddingLeft: 1 }}>{label}</span>
++    {children}
++  </div>
++)
++
++/** the game's tab bar: 2-pixel-bordered tabs of equal width, the selected one open on the content, its label underlined */
++const TabBar = ({ tabs, active, onSelect }: { tabs: Array<{ id: string, label: string }>, active: string, onSelect: (id: string) => void }) => {
++  const [hovered, setHovered] = useState('')
++  const guiWidth = window.innerWidth / (Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1)
++  const width = Math.round((Math.min(400, guiWidth) - 28) / tabs.length / 2) * 2
++  const separator = 'linear-gradient(rgba(255, 255, 255, 0.2) 50%, rgba(0, 0, 0, 0.75) 50%)'
++  return <div style={{ display: 'flex', width: '100%', height: 24, flexShrink: 0 }}>
++    <div style={{ flex: 1, alignSelf: 'flex-end', height: 2, background: separator }} />
++    {tabs.map(tab => {
++      const selected = tab.id === active
++      const sprite = selected ? (hovered === tab.id ? tabSelectedHighlightedSprite : tabSelectedSprite) : (hovered === tab.id ? tabHighlightedSprite : tabSprite)
++      return <div
++        key={tab.id}
++        role='tab'
++        aria-selected={selected}
++        tabIndex={0}
++        style={{
++          width,
++          height: 24,
++          boxSizing: 'border-box',
++          borderStyle: 'solid',
++          borderWidth: '2px 2px 0',
++          borderImage: `url(${sprite}) 2 2 0 2 fill stretch`,
++          imageRendering: 'pixelated',
++          display: 'flex',
++          alignItems: 'center',
++          justifyContent: 'center',
++          cursor: 'pointer',
++          fontSize: 10,
++          color: 'white',
++          textShadow: '1px 1px #3f3f3f',
++          position: 'relative',
++        }}
++        onMouseEnter={() => setHovered(tab.id)}
++        onMouseLeave={() => setHovered('')}
++        onClick={() => onSelect(tab.id)}
++        onKeyDown={e => {
++          if (e.code === 'Enter' || e.code === 'Space') onSelect(tab.id)
++        }}
++      >
++        <span style={{ position: 'relative', paddingBottom: 1, borderBottom: selected ? '1px solid white' : '1px solid transparent', maxWidth: width - 4, overflow: 'hidden', whiteSpace: 'nowrap' }}>{tab.label}</span>
++      </div>
++    })}
++    <div style={{ flex: 1, alignSelf: 'flex-end', height: 2, background: separator }} />
++  </div>
++}
++
++/**
++ * The More tab's Data Packs: this browser's optional worldgen data pack (.jar / .zip), stored on this device only,
++ * layered on vanilla's (worldgen/datapack.ts) — its name under the button once chosen
++ */
++export const DatapackField = () => {
+   const { status, name, error } = useSnapshot(worldgenPackState)
+   const input = useRef<HTMLInputElement>(null)
+   return (
+@@ -79,194 +202,196 @@ const DatapackField = () => {
+           if (file) await loadExtraDatapack(file)
+         }}
+       />
+-      <div style={{ display: 'flex' }}>
+-        <Button onClick={() => input.current?.click()}>
+-          Additional worldgen datapack: {status === 'loaded' ? name : status === 'loading' ? '...' : 'none'}
++      <div style={{ display: 'flex', gap: 4 }}>
++        <Button noTranslate style={{ width: status === 'loaded' ? 160 : 210 }} onClick={() => input.current?.click()}>
++          {uiText('selectWorld.dataPacks', 'Data Packs')}
+         </Button>
+-        {status === 'loaded' && <Button onClick={() => { void removeExtraDatapack() }}>Remove</Button>}
++        {status === 'loaded' && <Button style={{ width: 46 }} onClick={() => { void removeExtraDatapack() }}>Remove</Button>}
+       </div>
++      {status !== 'none' && <div style={{ fontSize: 10, color: '#a0a0a0', maxWidth: 300, textAlign: 'center', overflowWrap: 'anywhere' }}>{status === 'loaded' ? name : '...'}</div>}
+       {error && <div style={{ fontSize: 8, color: '#ff8a8a', maxWidth: 300, textAlign: 'center' }}>{error}</div>}
+     </div>
+   )
+ }
+ 
+-const SeedField = ({ seed }: { seed: string }) => {
+-  const preview = previewJavaSeed(seed)
+-  const looksLikeNumber = seed.length > 0 && /\d/.test(seed)
+-  const hashedButLooksNumeric = preview.kind === 'hashed' && looksLikeNumber
+-  return (
+-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+-      <Input
+-        value={seed}
+-        onChange={({ target: { value } }) => {
+-          creatingWorldState.seed = value
+-        }}
+-        placeholder={translate('Seed (empty = random)')}
+-        spellCheck={false}
+-        validateInput={() => (hashedButLooksNumeric ? { outline: '1px solid #e6c84c' } : undefined)}
+-      />
+-      {/* what the typed seed becomes (Java Edition parse): a word, or a number out of range, is hashed */}
+-      {preview.kind !== 'empty' && (
+-        <div className='muted' style={{ fontSize: 8, textAlign: 'center', lineHeight: 1.3, maxWidth: 280 }}>
+-          {preview.kind === 'numeric' && <>{translate('Java seed')} <span style={{ color: '#c6ffc6' }}>{preview.value}</span></>}
+-          {preview.kind === 'hashed' && <>{translate('Hashed →')} <span style={{ color: hashedButLooksNumeric ? '#ffe08a' : '#c6ffc6' }}>{preview.value}</span>{hashedButLooksNumeric && <> ({translate(preview.why)})</>}</>}
+-        </div>
+-      )}
+-    </div>
+-  )
+-}
+-
+-/** today's date as the world name ("2026-11-22"), "-2", "-3"... when a world of that name exists */
+-const defaultWorldName = (existing: string[]) => {
+-  const now = new Date()
+-  const base = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+-  const taken = new Set(existing.map(name => name.toLowerCase()))
+-  if (!taken.has(base)) return base
+-  let i = 2
+-  while (taken.has(`${base}-${i}`)) i++
+-  return `${base}-${i}`
++type Props = {
++  /** the world types this provider makes (in the game's order; the debug world among them is shown only with Alt held) */
++  worldTypes: readonly WorldType[]
++  /** whether this provider places the bonus chest (else its switch is inactive) */
++  bonusChest: boolean
++  /** the More tab's content (none: no More tab) */
++  more?: React.ReactNode
++  /** the folder the world will be saved in (the name field's tooltip), when there is one */
++  targetFolder?: (name: string) => string | undefined
++  busy?: boolean
++  error?: string
++  onCreate: () => void
++  onCancel: () => void
+ }
+ 
+-export const creatingWorldState = proxy({
+-  title: '',
+-  type: worldTypes[0],
+-  gameMode: 'creative',
+-  version: '',
+-  seed: '',
+-  plugins: [] as string[]
+-})
+-
+-const CreateWorldBase = ({ cancelClick, createClick, customizeClick, versions, defaultVersion, existingWorldNames }: {
+-  cancelClick: () => void
+-  createClick: () => void
+-  customizeClick: () => void
+-  versions: Array<{ version: any, label: any }>
+-  defaultVersion: string
+-  /** names of the worlds already saved (folder names), for the default name */
+-  existingWorldNames?: () => Promise<string[]>
+-}) => {
+-  const [quota, setQuota] = useState('')
+-  // (Orthros, the owner's layout: the game mode on this screen itself — its "More options..." always open, without the
+-  // toggle, nor the fixed "Save Type: Java")
+-  const moreOptions = true
++const CreateWorldBase = ({ worldTypes, bonusChest: bonusChestOffered, more, targetFolder, busy, error, onCreate, onCancel }: Props) => {
++  const state = useSnapshot(creatingWorldState)
++  // (drawn again when the language changes)
++  useSnapshot(gameLanguageState)
++  const tip = useTooltip()
++  const settings = creatingWorldSettings(state as typeof creatingWorldState)
++  const tabs = [
++    { id: 'game', label: uiText('createWorld.tab.game.title', 'Game') },
++    { id: 'world', label: uiText('createWorld.tab.world.title', 'World') },
++    ...more ? [{ id: 'more', label: uiText('createWorld.tab.more.title', 'More') }] : [],
++  ]
++  const tab = tabs.some(t => t.id === state.tab) ? state.tab : 'game'
++  const selectTab = (id: string) => {
++    tip.hide()
++    creatingWorldState.tab = id as typeof creatingWorldState.tab
++  }
++  const latest = useRef({ onCreate, busy })
++  latest.current = { onCreate, busy }
++  const create = () => {
++    if (!latest.current.busy) latest.current.onCreate()
++  }
+ 
+-  const { title, type, version, gameMode, plugins, seed } = useSnapshot(creatingWorldState)
++  // (the game's keys: Enter creates, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+1… change the tab)
+   useEffect(() => {
+-    creatingWorldState.version = defaultVersion
+-    // the game mode lives in the collapsed advanced options: do not carry a previous choice over unseen
+-    creatingWorldState.gameMode = 'creative'
+-    creatingWorldState.title = defaultWorldName([])
+-    void existingWorldNames?.().then(names => {
+-      // only while the player has not typed a name yet
+-      if (creatingWorldState.title === defaultWorldName([])) creatingWorldState.title = defaultWorldName(names)
+-    }).catch(() => {})
+-    void navigator.storage?.estimate?.().then(({ quota, usage }) => {
+-      setQuota(`Storage usage: ${usage === undefined ? '?' : filesize(usage)} / ${quota ? filesize(quota) : '?'}`)
+-    })
+-  }, [])
+-
+-  return <Screen title="Create world" backdrop="dirt">
+-    <form
+-      style={{ display: 'flex' }} onSubmit={(e) => {
++    const onKey = (e: KeyboardEvent) => {
++      if (e.ctrlKey && e.code === 'Tab') {
+         e.preventDefault()
+-        createClick()
+-      }}
+-    >
+-      <Input
+-        autoFocus
+-        value={title}
+-        onChange={({ target: { value } }) => {
+-          creatingWorldState.title = value
+-        }}
+-        placeholder={translate('World name')}
+-      />
+-      <button type='submit' style={{ visibility: 'hidden' }} />
+-    </form>
+-    <SeedField seed={seed} />
+-    {moreOptions && (
+-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+-          <span className='muted' style={{ fontSize: 9 }}>{translate('Version')}</span>
+-          <SelectGameVersion
+-            versions={versions.map((obj) => { return { value: obj.version, label: obj.label } })}
+-            selected={{ value: version || defaultVersion, label: version || defaultVersion }}
+-            onChange={(value) => {
+-              creatingWorldState.version = value ?? defaultVersion
++        selectTab(next(tabs.map(t => t.id), tab, e.shiftKey))
++      } else if (e.ctrlKey && /^Digit[1-9]$/.test(e.code) && tabs[Number(e.code.slice(5)) - 1]) {
++        e.preventDefault()
++        selectTab(tabs[Number(e.code.slice(5)) - 1].id)
++      } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && (e.target === document.body || (e.target instanceof HTMLInputElement && e.target.hasAttribute('aria-label')))) {
++        // (from the screen or its name and seed fields: not a button, a tab or the version's list, which take Enter themselves)
++        e.preventDefault()
++        create()
++      }
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [tab, tabs.length])
++
++  const typeShown = (alt: boolean) => worldTypes.filter(t => t !== 'debug_all_block_states' || alt || state.type === t)
++  const folder = targetFolder?.(state.title)
++
++  return <>
++    <ScreenDirtBg />
++    <div className='fullscreen' style={{ flexDirection: 'column', alignItems: 'center' }} onMouseLeave={tip.hide}>
++      <TabBar tabs={tabs} active={tab} onSelect={selectTab} />
++      {/* (the tab's content a sixth of the way down its area, as the game places it: FrameLayout.alignInRectangle 0.5, 1/6) */}
++      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: '8px 0' }}>
++        <div style={{ flex: 1 }} />
++        {tab === 'game' && <>
++          <div {...tip.props(folder && uiText('selectWorld.targetFolder', 'Save folder: %s', folder))}>
++            <Labeled label={uiText('selectWorld.enterName', 'World Name')} width={208}>
++              <Input
++                autoFocus
++                aria-label={uiText('selectWorld.enterName', 'World Name')}
++                value={state.title}
++                maxLength={32}
++                rootStyles={{ width: 208 }}
++                onChange={({ target: { value } }) => {
++                  creatingWorldState.title = value
++                }}
++              />
++            </Labeled>
++          </div>
++          <CycleButton
++            tip={tip}
++            width={210}
++            name={uiText('selectWorld.gameMode', 'Game Mode')}
++            value={uiText(`selectWorld.gameMode.${state.gameMode}`, GAME_MODE_NAMES[state.gameMode])}
++            tooltip={uiText(`selectWorld.gameMode.${state.gameMode}.info`, GAME_MODE_INFO[state.gameMode])}
++            disabled={settings.debug}
++            onCycle={back => {
++              creatingWorldState.gameMode = next(GAME_MODES, state.gameMode, back)
++            }}
++          />
++          <CycleButton
++            tip={tip}
++            width={210}
++            name={uiText('options.difficulty', 'Difficulty')}
++            value={uiText(`options.difficulty.${settings.difficulty}`, DIFFICULTY_NAMES[settings.difficulty])}
++            tooltip={uiText(`options.difficulty.${settings.difficulty}.info`, DIFFICULTY_INFO[settings.difficulty])}
++            disabled={settings.hardcore || settings.debug}
++            onCycle={back => {
++              creatingWorldState.difficulty = next(DIFFICULTIES, state.difficulty, back)
++            }}
++          />
++          <CycleButton
++            tip={tip}
++            width={210}
++            name={uiText('selectWorld.allowCommands', 'Allow Commands')}
++            value={onOff(settings.allowCommands)}
++            tooltip={uiText('selectWorld.allowCommands.info', 'Commands like /gamemode, /experience')}
++            disabled={settings.hardcore || settings.debug}
++            onCycle={() => {
++              creatingWorldState.allowCommands = !settings.allowCommands
++            }}
++          />
++        </>}
++        {tab === 'world' && <>
++          <div style={{ display: 'flex', gap: 10 }}>
++            <CycleButton
++              tip={tip}
++              width={150}
++              name={uiText('selectWorld.mapType', 'World Type')}
++              value={uiText(`generator.minecraft.${state.type}`, WORLD_TYPE_NAMES[state.type])}
++              tooltip={state.type === 'amplified' ? uiText('generator.minecraft.amplified.info', 'Notice: Just for fun! Requires a beefy computer.') : undefined}
++              onCycle={(back, e) => {
++                creatingWorldState.type = next(typeShown(e.altKey), state.type, back)
++              }}
++            />
++            {/* (no preset editor here: Superflat's layers and Single Biome's biome are the game's defaults) */}
++            <Button noTranslate style={{ width: 150 }} disabled>{uiText('selectWorld.customizeType', 'Customize')}</Button>
++          </div>
++          <Labeled label={uiText('selectWorld.enterSeed', 'Seed for the world generator')} width={308}>
++            <Input
++              aria-label={uiText('selectWorld.enterSeed', 'Seed for the world generator')}
++              value={state.seed}
++              spellCheck={false}
++              maxLength={32}
++              rootStyles={{ width: 308 }}
++              placeholder={uiText('selectWorld.seedInfo', 'Leave blank for a random seed')}
++              onChange={({ target: { value } }) => {
++                creatingWorldState.seed = value
++              }}
++            />
++          </Labeled>
++          <SwitchRow
++            tip={tip}
++            label={uiText('selectWorld.mapFeatures', 'Generate Structures')}
++            value={settings.structures}
++            active={!settings.debug}
++            info={uiText('selectWorld.mapFeatures.info', 'Villages, Shipwrecks, etc.')}
++            onToggle={() => {
++              creatingWorldState.structures = !state.structures
+             }}
+-            containerStyle={{ width: '120px' }}
+           />
+-        </div>
+-        <div style={{ display: 'flex' }}>
+-          {/* survival worlds start with a stack of ender pearls (server side), see space-squid `startingPearls` */}
+-          <Button
+-            onClick={() => {
+-              const index = gameModes.indexOf(gameMode)
+-              creatingWorldState.gameMode = gameModes[index === gameModes.length - 1 ? 0 : index + 1]
++          <SwitchRow
++            tip={tip}
++            label={uiText('selectWorld.bonusItems', 'Bonus Chest')}
++            value={settings.bonusChest && bonusChestOffered}
++            active={bonusChestOffered && !settings.hardcore && !settings.debug}
++            onToggle={() => {
++              creatingWorldState.bonusChest = !state.bonusChest
+             }}
+-          >
+-            {uiText('options.generic_value', '%s: %s', uiText('selectWorld.gameMode', 'Game Mode'), uiText(`selectWorld.gameMode.${gameMode}`, gameMode))}
+-          </Button>
+-        </div>
+-        {type === 'default' && <DatapackField />}
++          />
++        </>}
++        {tab === 'more' && more}
++        <div style={{ flex: 5 }} />
+       </div>
+-    )}
+-    <div style={{ display: 'flex' }}>
+-      <Button onClick={() => {
+-        const index = worldTypes.indexOf(type)
+-        creatingWorldState.type = worldTypes[index === worldTypes.length - 1 ? 0 : index + 1]
+-      }}
+-      >{uiText('options.generic_value', '%s: %s', uiText('selectWorld.mapType', 'World Type'), worldTypeName(type))}
+-      </Button>
+-      {/* <Button onClick={() => customizeClick()} disabled>
+-        Customize
+-      </Button> */}
+-      <Button onClick={async () => {
+-        const availableServerPlugins = await getAvailableServerPlugins()
+-        const availableModNames = availableServerPlugins.map(mod => mod.name)
+-        const choices: Record<string, InputOption> = Object.fromEntries(availableServerPlugins.map(mod => [mod.name, {
+-          type: 'checkbox' as const,
+-          defaultValue: creatingWorldState.plugins.includes(mod.name),
+-          label: mod.name
+-        }]))
+-        choices.installMore = {
+-          type: 'button' as const,
+-          onButtonClick () {
+-            showModal({ reactType: 'mods' })
+-          }
+-        }
+-        const choice = await showInputsModal('Select server plugins from mods to install:', choices)
+-        if (!choice) return
+-        creatingWorldState.plugins = availableModNames.filter(modName => choice[modName])
+-      }}
+-      >Use Mods ({plugins.length})
+-      </Button>
+-    </div>
+-    {/* the slim single file ships a stripped worldgen pack (see SLIM_STRUCTURES in rsbuild.config.ts) and a small sound set */}
+-    {process.env.SLIM_BUILD === 'true' && (
+-      <div style={{ fontSize: 8, color: '#e6c84c', textAlign: 'center', lineHeight: 1.3, maxWidth: 300 }}>
+-        Slim build: it has limited sounds set and only some structures (villages: plains and desert only)
++      {error && <div style={{ fontSize: 10, color: '#ff5555', maxWidth: 310, textAlign: 'center', marginBottom: 4 }}>{error}</div>}
++      <div style={{ width: '100%', height: 2, flexShrink: 0, background: 'linear-gradient(rgba(0, 0, 0, 0.75) 50%, rgba(255, 255, 255, 0.2) 50%)' }} />
++      <div style={{ display: 'flex', gap: 8, padding: '6px 0 7px', flexShrink: 0 }}>
++        <Button noTranslate style={{ width: 150 }} disabled={busy} onClick={create}>{uiText('selectWorld.create', 'Create New World')}</Button>
++        <Button noTranslate style={{ width: 150 }} onClick={onCancel}>{uiText('gui.cancel', 'Cancel')}</Button>
+       </div>
+-    )}
+-    <div style={{ display: 'flex' }}>
+-      <Button onClick={() => {
+-        cancelClick()
+-      }}
+-      >Cancel
+-      </Button>
+-      <Button disabled={!title} onClick={createClick}>
+-        <b>
+-          {uiText('selectWorld.create', 'Create')}
+-        </b>
+-      </Button>
+     </div>
+-    <div className='muted' style={{ fontSize: 9 }}>{translate('Note: save important worlds in folders on your hard drive!')}</div>
+-    <div className='muted' style={{ fontSize: 9 }}>{translate(quota)}</div>
+-  </Screen>
++    {tip.element}
++  </>
+ }
+ 
+ export const WorldCustomize = ({ backClick }) => {
+-  const { type } = useSnapshot(creatingWorldState)
+-
+   return <Screen title='Customize world' backdrop='dirt'>
+     <div className={styles.world_layers_container}>
+       <div className="world_layer" />
+diff --git a/src/react/CreateWorldProvider.tsx b/src/react/CreateWorldProvider.tsx
+index 0aa515e..60a9df5 100644
+--- a/src/react/CreateWorldProvider.tsx
++++ b/src/react/CreateWorldProvider.tsx
+@@ -1,67 +1,118 @@
+ import fs from 'fs'
+ import path from 'path'
+-import { hideCurrentModal, showModal } from '../globalState'
++import { useEffect, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { hideCurrentModal } from '../globalState'
+ import defaultLocalServerOptions from '../defaultLocalServerOptions'
+-import { mkdirRecursive, uniqueFileNameFromWorldName } from '../browserfs'
++import { mkdirRecursive } from '../browserfs'
+ import supportedVersions, { FORBIDDEN_VERSION_THRESHOLD_SINGLEPLAYER, versionToNumber } from '../supportedVersions.mjs'
+ import { getServerPlugin } from '../clientMods'
+-import CreateWorld, { WorldCustomize, creatingWorldState } from './CreateWorld'
++import { uiText } from '../uiLanguage'
++import { DIFFICULTIES, availableWorldFolder, createWorldFolder, parseJavaSeed, type WorldType } from '../worldScreens'
++import CreateWorld, { DatapackField, WorldCustomize, creatingWorldSettings, creatingWorldState, resetCreatingWorld } from './CreateWorld'
+ import { getWorldsPath, selectedWorldsProvider, setHasLocalWorlds } from './SingleplayerProvider'
+ import { useIsModalActive } from './utilsApp'
+ import CreateServerWorld from './CreateServerWorld'
++import SelectGameVersion from './SelectGameVersion'
++
++/** the world types this browser's single player makes (Space Squid: its noise generator's presets, its superflat, its all-the-blocks world as the debug one) */
++const LOCAL_WORLD_TYPES: readonly WorldType[] = ['normal', 'flat', 'large_biomes', 'amplified', 'single_biome_surface', 'debug_all_block_states']
++
++/** Space Squid's generation of a world type (its noise generator's `preset`, `structures` and fixed `biome`) */
++const localGeneration = (type: WorldType, seed: string | undefined, structures: boolean) => {
++  const options = { ...seed === undefined ? {} : { seed }, ...structures ? {} : { structures: false } }
++  if (type === 'flat') return { name: 'flat', options }
++  if (type === 'debug_all_block_states') return { name: 'all_the_blocks', options }
++  return {
++    name: 'default',
++    options: {
++      ...options,
++      ...type === 'large_biomes' || type === 'amplified' ? { preset: type } : {},
++      // (the game's Single Biome without its customizer: plains)
++      ...type === 'single_biome_surface' ? { biome: 'minecraft:plains' } : {},
++    }
++  }
++}
++
++const LocalCreateWorld = () => {
++  const { version } = useSnapshot(creatingWorldState)
++  const forbiddenThresholdNum = versionToNumber(FORBIDDEN_VERSION_THRESHOLD_SINGLEPLAYER)
++  const filteredVersions = supportedVersions.filter(x => versionToNumber(x) < forbiddenThresholdNum)
++  const versionsPerMinor = Object.fromEntries(filteredVersions.map(x => [x.split('.').slice(0, 2), x]))
++  const versions = (Object.values(versionsPerMinor) as string[]).map(x => ({
++    value: x,
++    label: x === defaultLocalServerOptions.version ? `${x} (${uiText('options.gamma.default', 'Default').toLowerCase()})` : x,
++  }))
++  const [taken, setTaken] = useState(new Set<string>())
++  const [busy, setBusy] = useState(false)
++  useEffect(() => {
++    if (!creatingWorldState.prefilled) resetCreatingWorld(defaultLocalServerOptions.version)
++    // (Re-Create's version only when this screen offers it: a world saved by a newer game is made with the default one)
++    if (!versions.some(v => v.value === creatingWorldState.version)) creatingWorldState.version = defaultLocalServerOptions.version
++    creatingWorldState.prefilled = false
++    void fs.promises.readdir(getWorldsPath()).then(names => setTaken(new Set(names)), () => {})
++  }, [])
++
++  const create = async () => {
++    if (busy) return
++    setBusy(true)
++    try {
++      const state = creatingWorldState
++      const settings = creatingWorldSettings()
++      const name = state.title.trim() || uiText('selectWorld.newWorld', 'New World')
++      const worldFolder = await createWorldFolder(getWorldsPath(), name)
++      setHasLocalWorlds(true)
++      hideCurrentModal()
++      window.dispatchEvent(new CustomEvent('singleplayer', {
++        detail: {
++          levelName: name,
++          version: state.version || defaultLocalServerOptions.version,
++          generation: localGeneration(state.type, parseJavaSeed(state.seed), settings.structures),
++          worldFolder,
++          // (the debug world is the game's: spectator, peaceful, commands)
++          gameMode: settings.debug ? 3 : state.gameMode === 'creative' ? 1 : 0,
++          hardcore: settings.hardcore,
++          difficulty: DIFFICULTIES.indexOf(settings.difficulty),
++          'everybody-op': settings.allowCommands,
++          // (Space Squid places it at the world's spawn once: its world.js placeBonusChest)
++          bonusChest: settings.bonusChest,
++        },
++      }))
++    } finally {
++      setBusy(false)
++    }
++  }
++
++  return <CreateWorld
++    worldTypes={LOCAL_WORLD_TYPES}
++    bonusChest
++    busy={busy}
++    targetFolder={name => availableWorldFolder(name, taken)}
++    more={<>
++      <DatapackField />
++      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
++        <span style={{ fontSize: 10, color: 'white', textShadow: '1px 1px #3f3f3f' }}>{uiText('selectWorld.version', 'Version:')}</span>
++        <SelectGameVersion
++          versions={versions}
++          selected={{ value: version || defaultLocalServerOptions.version, label: version || defaultLocalServerOptions.version }}
++          onChange={(value) => {
++            creatingWorldState.version = value ?? defaultLocalServerOptions.version
++          }}
++          containerStyle={{ width: '150px' }}
++        />
++      </div>
++    </>}
++    onCreate={() => { void create() }}
++    onCancel={() => hideCurrentModal()}
++  />
++}
+ 
+ export default () => {
+   const activeCreate = useIsModalActive('create-world')
+   const activeCustomize = useIsModalActive('customize-world')
+-  // Orthros: a private world on Orthros' server (the list showed those): the game's own world creation
++  // Orthros: a private world on Orthros' server (the list showed those): the same screen, the server's options
+   if (activeCreate && selectedWorldsProvider() === 'orthros') return <CreateServerWorld onCancel={() => hideCurrentModal()} />
+-  if (activeCreate) {
+-    const forbiddenThresholdNum = versionToNumber(FORBIDDEN_VERSION_THRESHOLD_SINGLEPLAYER)
+-    const filteredVersions = supportedVersions.filter(x => {
+-      const versionNum = versionToNumber(x)
+-      return versionNum < forbiddenThresholdNum
+-    })
+-    const versionsPerMinor = Object.fromEntries(filteredVersions.map(x => [x.split('.').slice(0, 2), x]))
+-    const versions = Object.values(versionsPerMinor).map(x => {
+-      return {
+-        version: x,
+-        label: x === defaultLocalServerOptions.version ? `${x} (default)` : x
+-      }
+-    })
+-    return <CreateWorld
+-      defaultVersion={defaultLocalServerOptions.version}
+-      cancelClick={() => {
+-        hideCurrentModal()
+-      }}
+-      createClick={async () => {
+-        // create new world
+-        const { title, type, version, gameMode, plugins, seed } = creatingWorldState
+-        // todo display path in ui + disable if exist
+-        const savePath = await uniqueFileNameFromWorldName(title, getWorldsPath())
+-        await mkdirRecursive(savePath)
+-        setHasLocalWorlds(true)
+-        await loadPluginsIntoWorld(savePath, plugins)
+-        hideCurrentModal()
+-        window.dispatchEvent(new CustomEvent('singleplayer', {
+-          detail: {
+-            levelName: title,
+-            version,
+-            generation: {
+-              name: type,
+-              options: seed === '' ? {} : { seed }
+-            },
+-            'worldFolder': savePath,
+-            gameMode: gameMode === 'survival' ? 0 : 1,
+-          },
+-        }))
+-      }}
+-      customizeClick={() => {
+-        showModal({ reactType: 'customize-world' })
+-      }}
+-      versions={versions}
+-      existingWorldNames={async () => fs.promises.readdir(getWorldsPath()).catch(() => [])}
+-    />
+-  }
++  if (activeCreate) return <LocalCreateWorld />
+   if (activeCustomize) {
+     return <WorldCustomize backClick={() => hideCurrentModal()} />
+   }
+diff --git a/src/react/EditWorld.tsx b/src/react/EditWorld.tsx
+new file mode 100644
+index 0000000..e2f16a8
+--- /dev/null
++++ b/src/react/EditWorld.tsx
+@@ -0,0 +1,204 @@
++// Orthros: the game's screens around a world of the Select World list (SingleplayerProvider), for this browser's worlds
++// and the private worlds on Orthros' server alike:
++// - Edit World (EditWorldScreen): World Name, Reset Icon (active while the world has one), Make Backup (the world as a
++//   zip — this browser's also into a folder of the player's disk, where the browser can —, named as the game names its
++//   backups: <date>_<folder>.zip), Save (inactive while the name is blank) and Cancel; what a browser cannot do (open a
++//   folder, optimize the world) is left out;
++// - the deletion's question (ConfirmScreen): "Are you sure you want to delete this world?", "'<name>' will be lost
++//   forever! (A long time!)", Delete / Cancel — in place of the browser's confirm().
++// A failure stays on its screen, in red (the reason Orthros' server gave, else the game's own failure text: its toasts'
++// titles), the screen ready for another try; a screen covered by another modal (Make Backup's choice of a zip or a
++// folder, its progress) keeps its state and comes back once on top again.
++import { useEffect, useRef, useState } from 'react'
++import { proxy, ref, useSnapshot } from 'valtio'
++import { hideCurrentModal, hideModal, showModal } from '../globalState'
++import { uiText } from '../uiLanguage'
++import { gameLanguageState } from '../gameLanguageState'
++import { ScreenDirtBg } from './Screen'
++import Button from './Button'
++import Input from './Input'
++import { useIsModalActive } from './utilsApp'
++
++export type EditedWorld = {
++  /** the name shown (level.dat's LevelName, the private world's name) */
++  name: string
++  /** whether Reset Icon has an icon to remove */
++  hasIcon: boolean
++  rename: (name: string) => Promise<void>
++  resetIcon?: () => Promise<void>
++  /** false: the player gave it up (the export's choice cancelled), Edit World stays */
++  backup: () => Promise<boolean | void>
++}
++
++type Pending =
++  | { kind: 'edit', world: EditedWorld }
++  | { kind: 'delete', name: string, remove: () => Promise<void> }
++
++const worldScreenState = proxy({ pending: null as Pending | null })
++
++/** A failure whose text is for the player (a private world's: the reason Orthros' server gave), shown as it is. */
++export class WorldActionError extends Error {
++  constructor (message: string) {
++    super(message)
++    this.name = 'WorldActionError'
++  }
++}
++
++/** what a screen shows of a failure: its own text, else the game's (`key`) */
++const failureText = (error: unknown, key: string, fallback: string) => (error instanceof WorldActionError ? error.message : uiText(key, fallback))
++
++const errorLine = (text: string) => text && <div style={{ fontSize: 10, color: '#ff5555', textShadow: '1px 1px #3f1515', maxWidth: 'calc(100% - 50px)', textAlign: 'center', overflowWrap: 'anywhere' }}>{text}</div>
++
++/** Edit World for a world of the list. */
++export const openEditWorld = (world: EditedWorld) => {
++  worldScreenState.pending = ref({ kind: 'edit' as const, world })
++  showModal({ reactType: 'edit-world' })
++}
++
++/** The game's question before a world is deleted; `remove` deletes it once the player confirms. */
++export const confirmDeleteWorld = (name: string, remove: () => Promise<void>) => {
++  worldScreenState.pending = ref({ kind: 'delete' as const, name, remove })
++  showModal({ reactType: 'delete-world' })
++}
++
++/** the game's name for a backup of a world folder (MakeBackup: yyyy-MM-dd_HH-mm-ss_<folder>) */
++export const backupName = (folder: string, date = new Date()) => {
++  const pad = (n: number) => String(n).padStart(2, '0')
++  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}_${folder}`
++}
++
++const label = (text: string) => <span style={{ fontSize: 10, color: 'white', textShadow: '1px 1px #3f3f3f', paddingLeft: 1 }}>{text}</span>
++
++const EditWorldScreen = ({ world }: { world: EditedWorld }) => {
++  const [name, setName] = useState(world.name)
++  const [hasIcon, setHasIcon] = useState(world.hasIcon)
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState('')
++  // (a second click before the first one's state is drawn)
++  const running = useRef(false)
++  /** `action`, then (`close`, unless it answers false) back to the list; a failure shown with the game's `failure` text */
++  const run = async (action: () => Promise<boolean | void>, close: boolean, failure: [key: string, fallback: string]) => {
++    if (running.current) return
++    running.current = true
++    setBusy(true)
++    setError('')
++    try {
++      const done = await action()
++      // (this screen's own modal: another may be over it, or the player has left it meanwhile)
++      if (close && done !== false) hideModal({ reactType: 'edit-world' })
++    } catch (error) {
++      console.warn(error)
++      setError(failureText(error, ...failure))
++    } finally {
++      running.current = false
++      setBusy(false)
++    }
++  }
++  const save = () => {
++    // (the game's EditWorldScreen renames with the name trimmed)
++    const newName = name.trim()
++    if (!newName) return
++    void run(async () => {
++      if (newName !== world.name) await world.rename(newName)
++    }, true, ['selectWorld.access_failure', 'Failed to access world'])
++  }
++  return <>
++    <ScreenDirtBg />
++    <div className='fullscreen' style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
++      <div className='screen-title' style={{ marginBottom: 15 }}>{uiText('selectWorld.edit.title', 'Edit World')}</div>
++      <form
++        style={{ display: 'flex', flexDirection: 'column', gap: 2, width: 200, marginBottom: 5 }}
++        onSubmit={e => {
++          e.preventDefault()
++          save()
++        }}
++      >
++        {label(uiText('selectWorld.enterName', 'World Name'))}
++        <Input autoFocus value={name} maxLength={32} rootStyles={{ width: 200 }} onChange={({ target: { value } }) => setName(value)} />
++        <button type='submit' style={{ display: 'none' }} />
++      </form>
++      <Button
++        noTranslate
++        style={{ width: 200 }}
++        disabled={!hasIcon || !world.resetIcon || busy}
++        onClick={() => {
++          void run(async () => {
++            await world.resetIcon?.()
++            setHasIcon(false)
++          }, false, ['selectWorld.access_failure', 'Failed to access world'])
++        }}
++      >{uiText('selectWorld.edit.resetIcon', 'Reset Icon')}
++      </Button>
++      <Button noTranslate style={{ width: 200 }} disabled={busy} onClick={() => { void run(world.backup, true, ['selectWorld.edit.backupFailed', 'Backup failed']) }}>{uiText('selectWorld.edit.backup', 'Make Backup')}</Button>
++      {errorLine(error)}
++      <div style={{ display: 'flex', gap: 4, marginTop: 15 }}>
++        <Button noTranslate style={{ width: 98 }} disabled={!name.trim() || busy} onClick={save}>{uiText('selectWorld.edit.save', 'Save')}</Button>
++        <Button noTranslate style={{ width: 98 }} onClick={() => hideCurrentModal()}>{uiText('gui.cancel', 'Cancel')}</Button>
++      </div>
++    </div>
++  </>
++}
++
++const DeleteWorldScreen = ({ name, remove }: { name: string, remove: () => Promise<void> }) => {
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState('')
++  // (a second click before the first one's state is drawn)
++  const running = useRef(false)
++  return <>
++    <ScreenDirtBg />
++    {/* (ConfirmScreen: its title, its message wrapped 50 pixels narrower than the screen, its buttons, centred) */}
++    <div className='fullscreen' style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
++      <div className='screen-title' style={{ marginBottom: 12 }}>{uiText('selectWorld.deleteQuestion', 'Are you sure you want to delete this world?')}</div>
++      <div style={{ fontSize: 10, color: 'white', textShadow: '1px 1px #3f3f3f', maxWidth: 'calc(100% - 50px)', textAlign: 'center', overflowWrap: 'anywhere' }}>
++        {uiText('selectWorld.deleteWarning', '\'%s\' will be lost forever! (A long time!)', name)}
++      </div>
++      {error && <div style={{ marginTop: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>{errorLine(error)}</div>}
++      <div style={{ display: 'flex', gap: 4, marginTop: 28 }}>
++        <Button
++          noTranslate
++          style={{ width: 150 }}
++          disabled={busy}
++          onClick={() => {
++            if (running.current) return
++            running.current = true
++            setBusy(true)
++            setError('')
++            // (deleted: back to the list; else the reason here, Delete ready for another try)
++            void remove().then(() => {
++              hideModal({ reactType: 'delete-world' })
++            }, error => {
++              console.warn(error)
++              setError(failureText(error, 'selectWorld.delete_failure', 'Failed to delete world'))
++            }).finally(() => {
++              running.current = false
++              setBusy(false)
++            })
++          }}
++        >{uiText('selectWorld.deleteButton', 'Delete')}
++        </Button>
++        <Button noTranslate style={{ width: 150 }} disabled={busy} onClick={() => hideCurrentModal()}>{uiText('gui.cancel', 'Cancel')}</Button>
++      </div>
++    </div>
++  </>
++}
++
++/**
++ * Edit World and the deletion's question, each shown while its modal is the top one, and kept — hidden, its state with
++ * it — while another modal is over it; its world forgotten once its modal is closed.
++ */
++export const WorldEditScreens = () => {
++  const editing = useIsModalActive('edit-world')
++  const deleting = useIsModalActive('delete-world')
++  const editOpen = useIsModalActive('edit-world', true)
++  const deleteOpen = useIsModalActive('delete-world', true)
++  const { pending } = useSnapshot(worldScreenState)
++  // (drawn again when the language changes)
++  useSnapshot(gameLanguageState)
++  useEffect(() => {
++    if (!editOpen && !deleteOpen) worldScreenState.pending = null
++  }, [editOpen, deleteOpen])
++  const shown = (top: boolean, screen: JSX.Element) => <div style={{ display: top ? 'contents' : 'none' }}>{screen}</div>
++  if (editOpen && pending?.kind === 'edit') return shown(editing, <EditWorldScreen world={pending.world} />)
++  if (deleteOpen && pending?.kind === 'delete') return shown(deleting, <DeleteWorldScreen name={pending.name} remove={pending.remove} />)
++  return null
++}
+diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
+index 2d945e0..784d0b7 100644
+--- a/src/react/Singleplayer.tsx
++++ b/src/react/Singleplayer.tsx
+@@ -15,7 +15,7 @@ import { useIsSmallWidth } from './simpleHooks'
+ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
+ import { ScreenDirtBg } from './Screen'
+-import { useUiLanguage } from '../uiLanguage'
++import { uiText, useUiLanguage } from '../uiLanguage'
+ 
+ export interface WorldProps {
+   name: string
+@@ -34,6 +34,8 @@ export interface WorldProps {
+   elemRef?: React.Ref<HTMLDivElement>
+   offline?: boolean
+   group?: string
++  /** Orthros: the lines under the name, as the game's list has them ("<folder> (<date>)", "<mode>, <commands>, Version: <v>"), in place of the time and size */
++  descriptionLines?: React.ReactNode[]
+ }
+ 
+ const GroupHeader = ({ name, count, expanded, onToggle }: { name: string, count: number, expanded: boolean, onToggle: () => void }) => {
+@@ -50,7 +52,7 @@ const GroupHeader = ({ name, count, expanded, onToggle }: { name: string, count:
+   </div>
+ }
+ 
+-const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus, onInteraction, iconSrc, formattedTextOverride, worldNameRight, worldNameRightGrayed, afterTitleUi, elemRef, offline }: WorldProps & { ref?: React.Ref<HTMLDivElement> }) => {
++const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus, onInteraction, iconSrc, formattedTextOverride, worldNameRight, worldNameRightGrayed, afterTitleUi, elemRef, offline, descriptionLines }: WorldProps & { ref?: React.Ref<HTMLDivElement> }) => {
+   const uiLanguage = useUiLanguage()
+   const timeRelativeFormatted = useMemo(() => {
+     if (!lastPlayed) return ''
+@@ -104,7 +106,7 @@ const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus,
+           ) : worldNameRight}
+         </div>
+       </div>
+-      {formattedTextOverride ? <div className={styles.world_info_formatted}>
++      {descriptionLines ? descriptionLines.map((line, i) => <div key={i} className={styles.world_info_description_line} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>) : formattedTextOverride ? <div className={styles.world_info_formatted}>
+         <MessageFormattedString message={formattedTextOverride} />
+       </div> :
+         <>
+@@ -135,7 +137,7 @@ interface Props {
+   warningActionLabel?: string
+   hidden?: boolean
+ 
+-  onWorldAction (action: 'load' | 'export' | 'delete' | 'edit', worldName: string): void
++  onWorldAction (action: 'load' | 'export' | 'delete' | 'edit' | 'recreate', worldName: string): void
+   onGeneralAction (action: 'cancel' | 'create'): void
+   onRowSelect? (name: string, index: number): void
+   defaultSelectedRow?: number
+@@ -265,15 +267,17 @@ const SingleplayerBase = ({
+                   return acc
+                 }, {})
+ 
++                // (Orthros: a group's header only among several, as the game's list has none)
++                const severalGroups = Object.keys(groups).length > 1
+                 return Object.entries(groups).map(([groupName, worlds]) => (
+                   <React.Fragment key={groupName}>
+-                    <GroupHeader
++                    {severalGroups && <GroupHeader
+                       name={groupName}
+                       count={worlds.length}
+                       expanded={expandedGroups[groupName] ?? true}
+                       onToggle={() => toggleGroup(groupName)}
+-                    />
+-                    {(expandedGroups[groupName] ?? true) && worlds.map(({ name, size, detail, ...rest }, index) => {
++                    />}
++                    {(!severalGroups || (expandedGroups[groupName] ?? true)) && worlds.map(({ name, size, detail, ...rest }, index) => {
+                       const key = name
+                       return (
+                         <World
+@@ -316,21 +320,26 @@ const SingleplayerBase = ({
+         </div>
+       </div>
+       <div style={{ display: 'flex', flexDirection: 'column', minWidth: 400, paddingBottom: 3, alignItems: 'center', }}>
+-        {firstRowChildrenOverride || <div>
+-          <Button rootRef={firstButton} disabled={!focusedWorld} onClick={() => onWorldAction('load', focusedWorld)}>Load World</Button>
+-          <Button onClick={() => onGeneralAction('create')} disabled={isReadonly}>Create New World</Button>
++        {/* (Orthros: the game's buttons, in its order and sizes — Play Selected World, Create New World; Edit, Delete,
++            Re-Create, Back —, Export in Edit World's Make Backup) */}
++        {firstRowChildrenOverride || <div style={serversLayout ? undefined : { display: 'flex', gap: 8, marginBottom: 4 }}>
++          <Button rootRef={firstButton} style={serversLayout ? undefined : { width: 150 }} disabled={!focusedWorld} onClick={() => onWorldAction('load', focusedWorld)}>Load World</Button>
++          <Button style={serversLayout ? undefined : { width: 150 }} onClick={() => onGeneralAction('create')} disabled={isReadonly}>Create New World</Button>
+         </div>}
+-        <div style={{
++        {serversLayout ? <div style={{
+           ...secondRowStyles,
+           ...isSmallWidth ? { display: 'grid', gridTemplateColumns: '1fr 1fr' } : {}
+         }}>
+-          {serversLayout ? <Button style={{ width: 100 }} disabled={!focusedWorld || lockedEditing} onClick={() => onWorldAction('edit', focusedWorld)}>Edit</Button> : <Button style={{ width: 100 }} disabled={!focusedWorld} onClick={() => onWorldAction('export', focusedWorld)}>Export</Button>}
++          <Button style={{ width: 100 }} disabled={!focusedWorld || lockedEditing} onClick={() => onWorldAction('edit', focusedWorld)}>Edit</Button>
+           <Button style={{ width: 100 }} disabled={!focusedWorld || lockedEditing} onClick={() => onWorldAction('delete', focusedWorld)}>Delete</Button>
+-          {serversLayout ?
+-            <Button style={{ width: 100 }} onClick={() => onGeneralAction('create')} disabled={lockedEditing}>Add</Button> :
+-            <Button style={{ width: 100 }} onClick={() => onWorldAction('edit', focusedWorld)} disabled={!editable || !focusedWorld}>Edit</Button>}
++          <Button style={{ width: 100 }} onClick={() => onGeneralAction('create')} disabled={lockedEditing}>Add</Button>
+           <Button style={{ width: 100 }} onClick={() => onGeneralAction('cancel')}>Cancel</Button>
+-        </div>
++        </div> : <div style={{ display: 'flex', ...secondRowStyles }}>
++          <Button noTranslate style={{ width: 72, marginRight: 6 }} disabled={!focusedWorld || lockedEditing || isReadonly} onClick={() => onWorldAction('edit', focusedWorld)}>{uiText('selectWorld.edit', 'Edit')}</Button>
++          <Button noTranslate style={{ width: 72, marginRight: 8 }} disabled={!focusedWorld || lockedEditing || isReadonly} onClick={() => onWorldAction('delete', focusedWorld)}>{uiText('selectWorld.delete', 'Delete')}</Button>
++          <Button noTranslate style={{ width: 72, marginRight: 6 }} disabled={!focusedWorld || isReadonly} onClick={() => onWorldAction('recreate', focusedWorld)}>{uiText('selectWorld.recreate', 'Re-Create')}</Button>
++          <Button noTranslate style={{ width: 72 }} onClick={() => onGeneralAction('cancel')}>{uiText('gui.back', 'Back')}</Button>
++        </div>}
+       </div>
+     </div>
+   </div>
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index 369cde0..08df0f0 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -1,17 +1,22 @@
+ import fs from 'fs'
+ import { proxy, subscribe, useSnapshot } from 'valtio'
+ import { useEffect, useRef, useState } from 'react'
+-import { fsState, loadSave, longArrayToNumber, readLevelDat } from '../loadSave'
++import { fsState, loadSave } from '../loadSave'
+ import { mountExportFolder, removeFileRecursiveAsync } from '../browserfs'
+-import { hideCurrentModal, showModal } from '../globalState'
++import { activeModalStack, hideCurrentModal, showModal } from '../globalState'
+ import { haveDirectoryPicker } from '../utils'
+ import { setLoadingScreenStatus } from '../appStatus'
+ import { exportWorld } from '../builtinCommands'
++import { options } from '../optionsStorage'
++import { nameToMcOfflineUUID } from '../flyingSquidUtils'
++import { hasWorldIcon, readLocalWorld, renameLocalWorld, resetWorldIcon, watchWorldIcons, worldDateLine, worldInfoParts, type WorldCreation, type WorldType } from '../worldScreens'
+ import Singleplayer, { WorldProps } from './Singleplayer'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+ import Input from './Input'
+-import { deleteServerWorld, errorText, exportServerWorld, listServerWorlds, playServerWorld, renameServerWorld, serverWorldsAvailable, serverWorldsState, tr } from '../orthrosWorlds'
++import { prefillCreatingWorld } from './CreateWorld'
++import { WorldActionError, WorldEditScreens, backupName, confirmDeleteWorld, openEditWorld } from './EditWorld'
++import { deleteServerWorld, errorText, exportServerWorld, listServerWorlds, playServerWorld, renameServerWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
+ 
+ const worldsProxy = proxy({
+   value: null as null | WorldProps[],
+@@ -52,6 +57,27 @@ const providersEnableFeatures = {
+ 
+ const LOCAL_WORLDS_FLAG = 'hasLocalWorlds'
+ 
++// Orthros: a world of this browser gets its icon at its first play, as in the game (worldScreens.ts)
++watchWorldIcons(() => !fsState.isReadonly)
++
++/** The game's third line of a world (LevelSummary.createInfo): its mode — Hardcore in red —, commands, version. */
++const WorldInfo = ({ gameMode, hardcore, commands, version }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string }) => {
++  const { mode, rest } = worldInfoParts({ gameMode, hardcore, commands, version })
++  return <>{hardcore ? <span style={{ color: '#ff0000' }}>{mode}</span> : mode}{rest}</>
++}
++
++/** what Re-Create of a private world starts from (its settings as Orthros keeps them; its seed once its server told it) */
++const serverWorldCreation = (world: ServerWorld): WorldCreation => ({
++  name: world.name,
++  gameMode: world.gameMode,
++  difficulty: (world.gameMode === 'hardcore' ? 'hard' : world.difficulty) as WorldCreation['difficulty'],
++  allowCommands: world.gameMode === 'hardcore' ? false : world.cheats,
++  type: world.type as WorldType,
++  seed: world.seed ?? '',
++  structures: world.structures ?? true,
++  bonusChest: world.bonusChest ?? false,
++})
++
+ /** remembered whether local worlds exist (the list updates it on every read, creating a world sets it): reading the folder on click took ~400 ms on a slow CPU */
+ export const setHasLocalWorlds = (has: boolean) => {
+   try {
+@@ -80,6 +106,9 @@ export const knownNoLocalWorlds = () => {
+   }
+ }
+ 
++/** the private worlds of the last list read (their actions read them there) */
++let serverWorlds: ServerWorld[] = []
++
+ export const readWorlds = (abortController: AbortController) => {
+   if (abortController.signal.aborted) return
+   worldsProxy.error = ''
+@@ -99,55 +128,37 @@ export const readWorlds = (abortController: AbortController) => {
+           else worldsProxy.error = errorText(error)
+           return
+         }
+-        const modeKey = { survival: 'mode.survival', hardcore: 'mode.hardcore', creative: 'mode.creative' } as const
++        serverWorlds = worlds
+         worldsProxy.value = worlds.map(world => ({
+           name: world.id,
+           title: world.name,
+           lastPlayed: world.lastPlayed ?? world.created,
+-          // (as the game's list: the mode, the version)
+-          detail: `${tr(modeKey[world.gameMode] ?? 'mode.survival')}, ${tr('version')} ${world.version}`,
+-          size: world.size,
+-          group: tr('group', world.version),
++          // (as the game's list: "<name> (<date>)" — a private world's folder is Orthros' —, then its mode, commands, version)
++          descriptionLines: [
++            worldDateLine(world.name, world.lastPlayed ?? world.created),
++            <WorldInfo key='info' gameMode={world.gameMode === 'hardcore' ? 'survival' : world.gameMode} hardcore={world.gameMode === 'hardcore'} commands={world.cheats} version={world.version} />,
++          ],
+         }))
+         return
+       }
+ 
+       const worlds = await fs.promises.readdir(worldsPath)
+ 
++      // (Orthros: each world as the game's list shows it — worldScreens.ts readLocalWorld: "<folder> (<date>)", its mode,
++      // commands and version —, the most recently played first; no size, no group)
++      const player = nameToMcOfflineUUID(options.localUsername)
+       const newMappedWorlds = (await Promise.allSettled(worlds.map(async (folder) => {
+-        // a folder without level.dat (a world closed before its first autosave, written by older builds) is still a world: it is listed and level.dat is created on load
+-        const levelDat: Record<string, any> = (await readLevelDat(`${worldsPath}/${folder}`))?.levelDat ?? {}
+-        const levelDatStat = await fs.promises.stat(`${worldsPath}/${folder}/level.dat`).catch(async () => fs.promises.stat(`${worldsPath}/${folder}`))
+-        let size = 0
+-        if (providersEnableFeatures[provider].calculateSize) {
+-          // todo use whole dir size
+-          try {
+-            for (const region of await fs.promises.readdir(`${worldsPath}/${folder}/region`)) {
+-              // eslint-disable-next-line no-await-in-loop -- it's still fast enough, nobody complains about it
+-              const stat = await fs.promises.stat(`${worldsPath}/${folder}/region/${region}`)
+-              size += stat.size
+-            }
+-          } catch {} // no chunks saved yet
+-        }
+-        let iconBase64 = ''
+-        if (providersEnableFeatures[provider].icon) {
+-          const iconPath = `${worldsPath}/${folder}/icon.png`
+-          try {
+-            iconBase64 = await fs.promises.readFile(iconPath, 'base64')
+-          } catch {
+-            // ignore
+-          }
+-        }
+-        const levelName = levelDat.LevelName as string | undefined
++        const world = await readLocalWorld(worldsPath, folder, player, providersEnableFeatures[provider].icon)
+         return {
+           name: folder,
+-          title: levelName ?? folder,
+-          lastPlayed: levelDat.LastPlayed && longArrayToNumber(levelDat.LastPlayed),
+-          detail: `${levelDat.Version?.Name ?? 'unknown version'}, ${folder}`,
+-          iconSrc: iconBase64 ? `data:image/png;base64,${iconBase64}` : undefined,
+-          size,
+-          lastModified: levelDatStat.mtimeMs,
+-          group: 'IndexedDB Memory Worlds'
++          title: world.name,
++          lastPlayed: world.lastPlayed,
++          iconSrc: world.iconSrc,
++          descriptionLines: [
++            worldDateLine(folder, world.lastPlayed),
++            <WorldInfo key='info' gameMode={world.gameMode} hardcore={world.hardcore} commands={world.commands} version={world.version} />,
++          ],
++          lastModified: world.lastPlayed,
+         } satisfies WorldProps & { lastModified?: number }
+       }))).filter((x, i) => {
+         if (x.status === 'rejected') {
+@@ -178,6 +189,33 @@ export const readWorlds = (abortController: AbortController) => {
+   })
+ }
+ 
++/** undefined once `modal` has left the modal stack (Escape closes the choice of showOptionsModal without answering it) */
++const whenModalClosed = async (modal: string) => new Promise<undefined>(resolve => {
++  const unsubscribe = subscribe(activeModalStack, () => {
++    if (activeModalStack.some(m => m.reactType === modal)) return
++    unsubscribe()
++    resolve(undefined)
++  })
++})
++
++/**
++ * A world of this browser saved out of it (Edit World's Make Backup): a zip, or a folder of the player's disk where the
++ * browser can; false when the player gave up the choice (Cancel, or Escape).
++ */
++const exportLocalWorld = async (worldPath: string, zipName: string) => {
++  const selectedVariant =
++    haveDirectoryPicker()
++      ? await Promise.race([showOptionsModal('Select export type', ['Select folder (recommended)', 'Download ZIP file']), whenModalClosed('general-select')])
++      : 'Download ZIP file'
++  if (!selectedVariant) return false
++  if (selectedVariant === 'Select folder (recommended)') {
++    const success = await mountExportFolder()
++    if (!success) return false
++  }
++  await exportWorld(worldPath, selectedVariant === 'Select folder (recommended)' ? 'folder' : 'zip', zipName)
++  return true
++}
++
+ export const loadInMemorySave = async (worldPath: string) => {
+   fsState.saveLoaded = false
+   fsState.isReadonly = false
+@@ -189,9 +227,11 @@ export const loadInMemorySave = async (worldPath: string) => {
+ export default () => {
+   const active = useIsModalActive('singleplayer')
+ 
+-  if (!active) return null
+-
+-  return <Inner />
++  // (Orthros: Edit World and the deletion's question, over the list)
++  return <>
++    {active && <Inner />}
++    <WorldEditScreens />
++  </>
+ }
+ 
+ const Inner = () => {
+@@ -252,7 +292,7 @@ const Inner = () => {
+     }
+   }, [selectedProvider])
+ 
+-  const { available: serverWorlds } = useSnapshot(serverWorldsState)
++  const { available: serverWorldsShown } = useSnapshot(serverWorldsState)
+   return <Singleplayer
+     error={error}
+     // providers={{
+@@ -260,8 +300,7 @@ const Inner = () => {
+     //   google: 'Google Drive',
+     // }}
+     // Orthros: the private worlds beside this browser's, for a signed-in player
+-    providers={serverWorlds ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
+-    editable={selectedProvider === 'orthros'}
++    providers={serverWorldsShown ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
+     worldData={worlds}
+     activeProvider={selectedProvider}
+     setActiveProvider={(provider) => {
+@@ -279,23 +318,34 @@ const Inner = () => {
+     warningActionLabel='Remove broken worlds'
+     onWorldAction={async (action, worldName) => {
+       if (worldsProxy.selectedProvider === 'orthros') {
+-        const world = worldsProxy.value?.find(w => w.name === worldName)
++        const world = serverWorlds.find(w => w.id === worldName)
+         if (!world) return
+-        if (action === 'load') await playServerWorld({ id: world.name, name: world.title })
++        if (action === 'load') await playServerWorld({ id: world.id, name: world.name })
++        // (Orthros: the game's question, Edit World and Re-Create — EditWorld.tsx, CreateWorld.tsx)
+         if (action === 'delete') {
+-          if (!confirm(`${tr('deleteQuestion')}\n${tr('deleteWarning', world.title)}`)) return
+-          const out = await deleteServerWorld(world.name)
+-          if (out.error) alert(errorText(out.error))
+-          readWorlds(readWorldsAbortController.current)
++          // (a failure: the server's reason on the question's screen)
++          confirmDeleteWorld(world.name, async () => {
++            const out = await deleteServerWorld(world.id)
++            if (out.error) throw new WorldActionError(errorText(out.error))
++          })
+         }
+-        if (action === 'export') exportServerWorld(world.name)
++        if (action === 'export') exportServerWorld(world.id)
+         if (action === 'edit') {
+-          // (the game's field takes 64 characters at most)
+-          const name = prompt(tr('rename'), world.title)?.trim().slice(0, 64).trim()
+-          if (!name || name === world.title) return
+-          const out = await renameServerWorld(world.name, name)
+-          if (out.error) alert(errorText(out.error))
+-          readWorlds(readWorldsAbortController.current)
++          openEditWorld({
++            name: world.name,
++            hasIcon: false,
++            async rename (name) {
++              const out = await renameServerWorld(world.id, name.slice(0, 64))
++              if (out.error) throw new WorldActionError(errorText(out.error))
++            },
++            async backup () {
++              exportServerWorld(world.id)
++            },
++          })
++        }
++        if (action === 'recreate') {
++          prefillCreatingWorld(serverWorldCreation(world))
++          showModal({ reactType: 'create-world' })
+         }
+         return
+       }
+@@ -305,25 +355,30 @@ const Inner = () => {
+         await loadInMemorySave(worldPath)
+         return
+       }
++      const title = worldsProxy.value?.find(w => w.name === worldName)?.title ?? worldName
+       if (action === 'delete') {
+-        if (!confirm('Are you sure you want to delete current world')) return
+-        setLoadingScreenStatus(`Removing world ${worldName}`)
+-        await removeFileRecursiveAsync(worldPath)
+-        setLoadingScreenStatus(undefined)
+-        readWorlds(readWorldsAbortController.current)
++        // (the question's screen shows the deletion going on — the game's ProgressScreen has no text either)
++        confirmDeleteWorld(title, async () => {
++          await removeFileRecursiveAsync(worldPath)
++          // (it keeps its failures to itself: a world still there was not deleted)
++          if (await fs.promises.stat(worldPath).then(() => true, () => false)) throw new Error(`${worldPath} not deleted`)
++        })
+       }
+-      if (action === 'export') {
+-        const selectedVariant =
+-          haveDirectoryPicker()
+-            ? await showOptionsModal('Select export type', ['Select folder (recommended)', 'Download ZIP file'])
+-            : await showOptionsModal('Select export type', ['Download ZIP file'])
+-        if (!selectedVariant) return
+-        if (selectedVariant === 'Select folder (recommended)') {
+-          const success = await mountExportFolder()
+-          if (!success) return
+-        }
+-        await exportWorld(worldPath, selectedVariant === 'Select folder (recommended)' ? 'folder' : 'zip', worldName)
++      if (action === 'edit') {
++        openEditWorld({
++          name: title,
++          hasIcon: await hasWorldIcon(worldPath),
++          rename: async name => renameLocalWorld(worldPath, name),
++          resetIcon: async () => resetWorldIcon(worldPath),
++          backup: async () => exportLocalWorld(worldPath, backupName(worldName)),
++        })
++      }
++      if (action === 'recreate') {
++        const world = await readLocalWorld(getWorldsPath(), worldName, nameToMcOfflineUUID(options.localUsername), false)
++        prefillCreatingWorld(world.creation)
++        showModal({ reactType: 'create-world' })
+       }
++      if (action === 'export') await exportLocalWorld(worldPath, worldName)
+     }}
+     onGeneralAction={(action) => {
+       if (action === 'cancel') {
+diff --git a/src/worldScreens.ts b/src/worldScreens.ts
+new file mode 100644
+index 0000000..a2cca1b
+--- /dev/null
++++ b/src/worldScreens.ts
+@@ -0,0 +1,313 @@
++// Orthros: what the game's world screens — Select World, Create New World, Edit World (react/Singleplayer*,
++// react/CreateWorld*, react/EditWorld.tsx) — share for this browser's worlds (the client's single player, Space Squid):
++// - the seed field read as the game reads it (WorldOptions.parseSeed);
++// - a new world's folder named as the game names it (FileUtil.findAvailableName: "Nouveau monde", "Nouveau monde (1)");
++// - a world's summary from its level.dat, as the game's list shows it (LevelSummary): its name, last played, game mode
++//   (Hardcore in red), commands, version — and what Re-Create takes from it (the game's CreateWorldScreen
++//   .createFromExisting: name, mode, difficulty, commands, seed, world type, structures);
++// - Edit World's rename (level.dat's LevelName rewritten, every other tag kept) and Reset Icon;
++// - the world's icon, as the game takes it (GameRenderer.tryTakeScreenshotIfNeeded): once a world without icon.png is
++//   loaded, the world as drawn — no interface —, its centre square scaled to 64 × 64, written as the world's icon.png.
++// Nothing here asks anything of another site.
++import fs from 'fs'
++import * as nbt from 'prismarine-nbt'
++import { gzip } from 'node-gzip'
++import { uiText } from './uiLanguage'
++import { mkdirRecursive } from './browserfs'
++
++export { javaStringHash, parseJavaSeed } from './javaSeed'
++
++export type WorldGameMode = 'survival' | 'hardcore' | 'creative'
++export type WorldDifficulty = 'peaceful' | 'easy' | 'normal' | 'hard'
++/** the game's world presets (WorldPresets: its `minecraft:normal` tag in its order, then the debug world shown with Alt) */
++export type WorldType = 'normal' | 'flat' | 'large_biomes' | 'amplified' | 'single_biome_surface' | 'debug_all_block_states'
++
++export const DIFFICULTIES: readonly WorldDifficulty[] = ['peaceful', 'easy', 'normal', 'hard']
++export const GAME_TYPE_NAMES = ['survival', 'creative', 'adventure', 'spectator'] as const
++
++/** What a new world is made with (the game's WorldCreationUiState), Re-Create's too. */
++export type WorldCreation = {
++  name: string
++  gameMode: WorldGameMode
++  difficulty: WorldDifficulty
++  /** null: as the game mode has it (on in Creative), until the player sets it */
++  allowCommands: boolean | null
++  type: WorldType
++  seed: string
++  structures: boolean
++  bonusChest: boolean
++  /** the client version the world is played with (this browser's worlds) */
++  version?: string
++}
++
++// (SharedConstants.ILLEGAL_FILE_CHARACTERS, then FileUtil's dots, slashes and quotes)
++// eslint-disable-next-line no-control-regex
++const ILLEGAL_FOLDER_CHARACTERS = /[/\n\r\t\0\f`?*\\<>|":.]/g
++const RESERVED_WINDOWS_NAMES = /^(?:CON|COM\d|PRN|AUX|CLOCK\$|NUL|LPT\d)(?:\..*)?$/i
++
++/**
++ * The folder names a new world named `worldName` may get, in the game's order (CreateWorldScreen.findResultFolder, then
++ * FileUtil.findAvailableName): the world's name, its forbidden characters as `_`, "World" when blank, then " (1)",
++ * " (2)"… for when it is taken.
++ */
++function *worldFolderNames (worldName: string) {
++  let name = worldName.trim() || 'World'
++  name = name.replaceAll(ILLEGAL_FOLDER_CHARACTERS, '_')
++  if (RESERVED_WINDOWS_NAMES.test(name)) name = `_${name}_`
++  let count = 0
++  const counted = /^(.*) \((\d*)\)$/.exec(name)
++  if (counted) {
++    name = counted[1]
++    count = Number(counted[2]) || 0
++  }
++  name = name.slice(0, 255)
++  for (;; count++) {
++    const suffix = count ? ` (${count})` : ''
++    yield `${name.slice(0, 255 - suffix.length)}${suffix}`
++  }
++}
++
++/** The folder a new world named `worldName` gets beside the folders `taken` (Create World's name tooltip, before it is made). */
++export const availableWorldFolder = (worldName: string, taken: ReadonlySet<string>) => {
++  for (const folder of worldFolderNames(worldName)) if (!taken.has(folder)) return folder
++  return '' // (never: the names go on)
++}
++
++/** A new world's folder in `parent`, named as the game names it (worldFolderNames). Created, so that two creations never get the same one. */
++export const createWorldFolder = async (parent: string, worldName: string) => {
++  await mkdirRecursive(parent)
++  let tries = 0
++  for (const folder of worldFolderNames(worldName)) {
++    try {
++      // eslint-disable-next-line no-await-in-loop -- one name after the other, as the game tries them
++      await fs.promises.mkdir(`${parent}/${folder}`)
++      return `${parent}/${folder}`
++    } catch (error) {
++      if ((error as any)?.code !== 'EEXIST' || ++tries > 10_000) throw error
++    }
++  }
++  throw new Error('no world folder') // (never: the names go on)
++}
++
++/** an NBT long as prismarine-nbt simplifies it ([high, low]), or a number: a number */
++const longValue = (value: unknown): number | undefined => {
++  if (typeof value === 'number') return value
++  if (typeof value === 'bigint') return Number(value)
++  if (Array.isArray(value) && value.length === 2) return Number(BigInt.asIntN(64, (BigInt(value[0] | 0) << 32n) | BigInt(value[1] >>> 0)))
++  return undefined
++}
++const longText = (value: unknown): string | undefined => {
++  if (typeof value === 'bigint') return value.toString()
++  if (typeof value === 'number') return String(value)
++  if (Array.isArray(value) && value.length === 2) return BigInt.asIntN(64, (BigInt(value[0] | 0) << 32n) | BigInt(value[1] >>> 0)).toString()
++  return undefined
++}
++
++const readNbtFile = async (path: string) => {
++  const { parsed } = await nbt.parse(Buffer.from(await fs.promises.readFile(path)))
++  return parsed
++}
++
++/** A world of this browser, as the game's list shows it and Re-Create reads it. */
++export type LocalWorldSummary = {
++  folder: string
++  name: string
++  /** ms; the level.dat's time when it has no LastPlayed (worlds saved before it was written) */
++  lastPlayed?: number
++  gameMode: typeof GAME_TYPE_NAMES[number]
++  hardcore: boolean
++  commands: boolean
++  version?: string
++  iconSrc?: string
++  /** what Re-Create starts from */
++  creation: WorldCreation
++}
++
++/** the world presets of level.dat's generatorName (the names this client writes: the game's own before 1.16) */
++const TYPE_OF_GENERATOR: Record<string, WorldType> = {
++  default: 'normal', normal: 'normal', noise: 'normal', flat: 'flat', superflat: 'flat', largebiomes: 'large_biomes', large_biomes: 'large_biomes',
++  amplified: 'amplified', buffet: 'single_biome_surface', single_biome_surface: 'single_biome_surface', all_the_blocks: 'debug_all_block_states', debug_all_block_states: 'debug_all_block_states'
++}
++
++/** The world type of a level.dat: its generatorName, else (a world of the game since 1.16) its overworld's generator. */
++const worldTypeOf = (levelDat: Record<string, any>): WorldType => {
++  const legacy = typeof levelDat.generatorName === 'string' ? TYPE_OF_GENERATOR[levelDat.generatorName.toLowerCase()] : undefined
++  if (legacy) return legacy
++  const generator = levelDat.WorldGenSettings?.dimensions?.['minecraft:overworld']?.generator
++  if (generator?.type === 'minecraft:flat') return 'flat'
++  if (generator?.type === 'minecraft:debug') return 'debug_all_block_states'
++  if (generator?.biome_source?.type === 'minecraft:fixed') return 'single_biome_surface'
++  if (generator?.settings === 'minecraft:large_biomes') return 'large_biomes'
++  if (generator?.settings === 'minecraft:amplified') return 'amplified'
++  return 'normal'
++}
++
++/**
++ * A world's summary from its folder: level.dat's (the game's LevelSummary) — its game mode the world's (GameType); a
++ * world saved before this client wrote it: its player's (level.dat's Player, else the player's file) —, `player` the
++ * local player's file name (UUID) for that.
++ */
++export const readLocalWorld = async (worldsPath: string, folder: string, player: string, withIcon = true): Promise<LocalWorldSummary> => {
++  const root = `${worldsPath}/${folder}`
++  let levelDat: Record<string, any> = {}
++  let stat: { mtimeMs: number } | undefined
++  try {
++    levelDat = nbt.simplify(await readNbtFile(`${root}/level.dat`)).Data ?? {}
++    stat = await fs.promises.stat(`${root}/level.dat`)
++  } catch (error) {
++    // (a folder without level.dat — a world closed before its first save — is still a world: listed, made on load)
++    if ((error as any)?.code !== 'ENOENT') throw error
++    stat = await fs.promises.stat(root).catch(() => undefined)
++  }
++  let gameType: number | undefined = typeof levelDat.GameType === 'number' ? levelDat.GameType : undefined
++  gameType ??= levelDat.Player?.playerGameType
++  if (gameType === undefined) {
++    try {
++      gameType = nbt.simplify(await readNbtFile(`${root}/playerdata/${player}.dat`)).playerGameType
++    } catch {}
++  }
++  const hardcore = !!levelDat.hardcore
++  const gameMode = GAME_TYPE_NAMES[gameType ?? 0] ?? 'survival'
++  let iconSrc: string | undefined
++  if (withIcon) {
++    try {
++      iconSrc = `data:image/png;base64,${await fs.promises.readFile(`${root}/icon.png`, 'base64')}`
++    } catch {}
++  }
++  const difficulty = DIFFICULTIES[levelDat.Difficulty] ?? 'normal'
++  const seed = longText(levelDat.RandomSeed) ?? longText(levelDat.WorldGenSettings?.seed) ?? ''
++  const commands = levelDat.allowCommands === undefined ? false : !!levelDat.allowCommands
++  const structures = (levelDat.MapFeatures ?? levelDat.WorldGenSettings?.generate_features) === undefined ? true : !!(levelDat.MapFeatures ?? levelDat.WorldGenSettings?.generate_features)
++  const name: string = typeof levelDat.LevelName === 'string' && levelDat.LevelName ? levelDat.LevelName : folder
++  return {
++    folder,
++    name,
++    lastPlayed: longValue(levelDat.LastPlayed) || stat?.mtimeMs,
++    gameMode,
++    hardcore,
++    commands,
++    version: levelDat.Version?.Name,
++    iconSrc,
++    creation: {
++      name,
++      gameMode: hardcore ? 'hardcore' : gameMode === 'creative' ? 'creative' : 'survival',
++      difficulty: hardcore ? 'hard' : difficulty,
++      allowCommands: commands,
++      type: worldTypeOf(levelDat),
++      seed,
++      structures,
++      bonusChest: !!(levelDat.BonusChest ?? levelDat.WorldGenSettings?.bonus_chest),
++      version: levelDat.Version?.Name,
++    },
++  }
++}
++
++/** Edit World's new name: level.dat's LevelName, every other tag kept as it was. */
++export const renameLocalWorld = async (worldPath: string, name: string) => {
++  const parsed = await readNbtFile(`${worldPath}/level.dat`) as any
++  const data = parsed.value.Data?.value
++  if (!data) throw new Error('level.dat without Data')
++  data.LevelName = { type: 'string', value: name }
++  const raw = nbt.writeUncompressed(parsed)
++  await fs.promises.writeFile(`${worldPath}/level.dat`, await gzip(raw))
++}
++
++export const hasWorldIcon = async (worldPath: string) => fs.promises.stat(`${worldPath}/icon.png`).then(() => true, () => false)
++
++/** Edit World's Reset Icon: the icon deleted (a new one is taken at the next play). */
++export const resetWorldIcon = async (worldPath: string) => {
++  await fs.promises.unlink(`${worldPath}/icon.png`).catch(() => {})
++}
++
++/** "<folder> (<date>)": the game's second line (its localized short date and time, the system's format). */
++export const worldDateLine = (folder: string, lastPlayed: number | null | undefined) => {
++  if (!lastPlayed) return folder
++  try {
++    return `${folder} (${new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(lastPlayed))})`
++  } catch {
++    return folder
++  }
++}
++
++/** The game's third line's parts (LevelSummary.createInfo): the game mode (Hardcore in red), commands, version. */
++export const worldInfoParts = ({ gameMode, hardcore, commands, version }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string }) => ({
++  mode: hardcore ? uiText('gameMode.hardcore', 'Hardcore Mode!') : uiText(`gameMode.${gameMode}`, `${gameMode[0]?.toUpperCase()}${gameMode.slice(1)} Mode`),
++  rest: `${commands ? `, ${uiText('selectWorld.commands', 'Commands')}` : ''}, ${uiText('selectWorld.version', 'Version:')} ${version || uiText('selectWorld.versionUnknown', 'unknown')}`,
++})
++
++// ---------------------------------------------------------------- the world's icon
++
++const ICON_SIZE = 64
++
++/** The world's picture as the game takes its icon: the centre square of the world's canvas, scaled to 64 × 64, as PNG. */
++const grabWorldIcon = async () => new Promise<Blob | null>(resolve => {
++  // (in the animation frame after the renderer's own: its drawing buffer is the frame just drawn — screenshot.ts)
++  requestAnimationFrame(() => {
++    const viewer = document.querySelector('#viewer-canvas')
++    if (!(viewer instanceof HTMLCanvasElement) || !viewer.width || !viewer.height) {
++      resolve(null)
++      return
++    }
++    const side = Math.min(viewer.width, viewer.height)
++    const out = document.createElement('canvas')
++    out.width = ICON_SIZE
++    out.height = ICON_SIZE
++    const ctx = out.getContext('2d')!
++    ctx.imageSmoothingEnabled = true
++    ctx.imageSmoothingQuality = 'high'
++    try {
++      ctx.drawImage(viewer, (viewer.width - side) / 2, (viewer.height - side) / 2, side, side, 0, 0, ICON_SIZE, ICON_SIZE)
++    } catch {
++      resolve(null)
++      return
++    }
++    // (a frame not drawn yet — fully transparent or of one colour —: tried again later)
++    const pixels = ctx.getImageData(0, 0, ICON_SIZE, ICON_SIZE).data
++    let differs = false
++    for (let i = 4; i < pixels.length && !differs; i++) differs = pixels[i] !== pixels[i % 4]
++    if (!differs) {
++      resolve(null)
++      return
++    }
++    out.toBlob(resolve, 'image/png')
++  })
++})
++
++let iconSession = 0
++/**
++ * Once a world of this browser is loaded: its icon taken when it has none (the game tries each second until it has one;
++ * here 10 times at most), nothing for a server, a world opened read-only, or one that has its icon.
++ */
++const takeIconIfNeeded = async (worldFolder: string, isWritable: () => boolean) => {
++  const session = ++iconSession
++  if (await hasWorldIcon(worldFolder)) return
++  for (let attempt = 0; attempt < 10; attempt++) {
++    // eslint-disable-next-line no-await-in-loop
++    await new Promise(resolve => { setTimeout(resolve, 1000) })
++    const local = (globalThis as any).localServer
++    if (session !== iconSession || !local || local.options?.worldFolder !== worldFolder || !isWritable()) return
++    // eslint-disable-next-line no-await-in-loop
++    const blob = await grabWorldIcon()
++    if (!blob) continue
++    try {
++      // eslint-disable-next-line no-await-in-loop
++      await fs.promises.writeFile(`${worldFolder}/icon.png`, Buffer.from(await blob.arrayBuffer()))
++    } catch (error) {
++      console.warn('world icon not written', error)
++    }
++    return
++  }
++}
++
++/** The world icon taken at each world load of this browser's single player (`isWritable`: its folder can be written). */
++export const watchWorldIcons = (isWritable: () => boolean) => {
++  const watch = () => (globalThis as any).customEvents.on('gameLoaded', () => {
++    const local = (globalThis as any).localServer
++    const worldFolder: unknown = local?.options?.worldFolder
++    if (typeof worldFolder !== 'string' || !worldFolder.startsWith('/') || !isWritable()) return
++    void takeIconIfNeeded(worldFolder, isWritable)
++  })
++  // (the app's events exist once its globals have started)
++  if ((globalThis as any).customEvents) watch()
++  else setTimeout(watch)
++}

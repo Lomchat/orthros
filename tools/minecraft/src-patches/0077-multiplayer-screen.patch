@@ -1,0 +1,2654 @@
+diff --git a/src/api/mcStatusApi.ts b/src/api/mcStatusApi.ts
+index 1d6d6b2..cc95991 100644
+--- a/src/api/mcStatusApi.ts
++++ b/src/api/mcStatusApi.ts
+@@ -15,10 +15,11 @@ export const isServerValid = (ip: string, allowLocalhost = false) => {
+   return (!isInLocalNetwork || allowLocalhost) && VALID_IP_OR_DOMAIN
+ }
+ 
+-export async function fetchServerStatus (ip: string, signal?: AbortSignal, versionOverride?: string) {
++/** `fresh` (the server list's Refresh): asked again, not answered from a cache */
++export async function fetchServerStatus (ip: string, signal?: AbortSignal, versionOverride?: string, fresh = false) {
+   if (!isServerValid(ip)) return
+ 
+-  const response = await fetch(`https://api.mcstatus.io/v2/status/java/${ip}`, { signal })
++  const response = await fetch(`https://api.mcstatus.io/v2/status/java/${ip}`, { signal, ...fresh ? { cache: 'reload' as const } : {} })
+   const data: ServerResponse = await response.json()
+   const versionClean = data.version?.name_raw.replace(/^[^\d.]+/, '')
+ 
+@@ -49,8 +50,11 @@ export type ServerResponse = {
+   }
+   icon?: string
+   motd?: {
+-    raw: string
++    /** (Orthros: its status answers give the server's text component itself) */
++    raw: string | Record<string, any>
+   }
++  /** (Orthros: the round trip to the server, ms — the status service's own answers have none) */
++  latency?: number
+   // todo circle error icon
+   mods?: Array<{ name: string, version: string }>
+   // todo display via hammer icon
+diff --git a/src/appConfig.ts b/src/appConfig.ts
+index 56aa030..d5e7849 100644
+--- a/src/appConfig.ts
++++ b/src/appConfig.ts
+@@ -42,6 +42,8 @@ export type AppConfig = {
+   /** TURN servers for peers that can't connect directly (restrictive NATs / VPNs) */
+   p2pTurnServers?: Array<{ urls: string | string[], username?: string, credential?: string }>
+   promoteServers?: Array<{ ip, description, name?, version?, }>
++  /** Orthros: no other server than the promoted ones can be reached (its gateway refuses any other): the multiplayer screen offers no Add Server and lists none of the player's own */
++  lockedServers?: boolean
+   mapsProvider?: string
+ 
+   appParams?: Record<string, any> // query string params
+diff --git a/src/errorLoadingScreenHelpers.ts b/src/errorLoadingScreenHelpers.ts
+index df5c611..8a1fd0e 100644
+--- a/src/errorLoadingScreenHelpers.ts
++++ b/src/errorLoadingScreenHelpers.ts
+@@ -8,6 +8,22 @@ export const guessProblem = (errorMessage: string) => {
+   }
+ }
+ 
++/**
++ * (Orthros) The proxy's own words when it refused the connection — its gateway names no other server than the page's
++ * (src/server/ports/minecraft.js), in the page's language —, from net-browserify's error ("Cannot open TCP connection
++ * [403]: "<its error>""): the reason shown alone, as a server's refusal is; undefined for any other error.
++ */
++export const proxyRefusal = (errorMessage: string): string | undefined => {
++  const match = /^Cannot open TCP connection \[403]: (".*")$/s.exec(errorMessage)
++  if (!match) return undefined
++  try {
++    const text = JSON.parse(match[1])
++    return typeof text === 'string' && text ? text : undefined
++  } catch {
++    return undefined
++  }
++}
++
+ export const loadingTexts = [
+   'Like the project? Give us a star on GitHub or rate us on AlternativeTo!',
+   'To stay updated with the latest changes, go to the GitHub page, click on "Watch", choose "Custom", and then opt for "Releases"!',
+diff --git a/src/index.ts b/src/index.ts
+index cb9f53e..2ebf63b 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -125,7 +125,7 @@ import { FORBIDDEN_VERSION_THRESHOLD } from './supportedVersions.mjs'
+ import { Vec3 } from 'vec3'
+ import { connectionExits } from './connectionExits'
+ import { gameText } from './gameLanguage'
+-import { guessProblem } from './errorLoadingScreenHelpers'
++import { guessProblem, proxyRefusal } from './errorLoadingScreenHelpers'
+ import { currentServerWorld } from './orthrosWorlds'
+ 
+ window.debug = debug
+@@ -519,7 +519,7 @@ export async function connect (connectOptions: ConnectOptions) {
+     // (Orthros: the game's disconnect screen, the error's message its reason — without its stack frame, which the console has)
+     const message = err instanceof Error ? err.message : typeof err === 'object' && err && 'message' in err ? String((err as { message: unknown }).message) : String(err)
+     const hint = guessProblem(message)
+-    showDisconnected({ text: `${err instanceof UserError ? message : `${source}: ${message}`}${hint ? `\n\n${hint}` : ''}` }, { status: formatLoadingScreenError(source, err) })
++    showDisconnected({ text: proxyRefusal(message) ?? `${err instanceof UserError ? message : `${source}: ${message}`}${hint ? `\n\n${hint}` : ''}` }, { status: formatLoadingScreenError(source, err) })
+     onPossibleErrorDisconnect()
+     handleSessionEnd()
+   }
+diff --git a/src/react/AddServerOrConnect.tsx b/src/react/AddServerOrConnect.tsx
+index 45892a4..ab29cb0 100644
+--- a/src/react/AddServerOrConnect.tsx
++++ b/src/react/AddServerOrConnect.tsx
+@@ -1,13 +1,24 @@
+-import React, { useEffect, useState } from 'react'
++// Orthros: vanilla's screens behind the multiplayer screen's buttons (26.1), at the game's places in the interface's
++// pixels and with its own texts: ManageServerScreen — Add Server and Edit: Server Name (the game's "Minecraft Server" to
++// begin with), Server Address, the server's resource packs (Prompt, Enabled, Disabled), Done, Cancel — and
++// DirectJoinServerScreen — Direct Connection: Server Address (the last one typed), Join Server, Cancel. No proxy, account,
++// player name or version of the client's own: the address alone names a server (a version after it, play.example.net:1.20.4,
++// is still read — parseServerAddress). A page link naming a server (?ip=) opens the first with Join Server.
++import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+ import { appQueryParams } from '../appParams'
+-import { fetchServerStatus, isServerValid } from '../api/mcStatusApi'
+ import { parseServerAddress } from '../parseServerAddress'
+-import { uiText } from '../uiLanguage'
+-import FlatButton from './ui/FlatButton'
+-import PixelartIcon from './PixelartIcon'
++import { options } from '../optionsStorage'
++import { gameText } from '../gameLanguage'
++import { uiText, useUiLanguage } from '../uiLanguage'
++import Button from './Button'
++import { ScreenDirtBg } from './Screen'
+ import { withInjectableUi } from './extendableSystem'
++import { isReachableAddress } from './ServersList'
+ import styles from './serversList.module.css'
+ 
++/** ServerData.ServerPackStatus: what the client does with a server's resource packs */
++export type ServerPackStatus = 'enabled' | 'disabled' | 'prompt'
++
+ export interface BaseServerInfo {
+   ip: string
+   name?: string
+@@ -16,9 +27,97 @@ export interface BaseServerInfo {
+   usernameOverride?: string
+   /** Username or always use new if true */
+   authenticatedAccountOverride?: string | true
++  /** (Orthros) the server's resource packs as its Edit screen sets them; none: the Options' Server Resource Packs */
++  resourcePackStatus?: ServerPackStatus
++}
++
++/**
++ * A server's resource packs policy, as the client's option `serverResourcePacks` names its values: the server's own
++ * (its Edit screen, the game's ServerData.ServerPackStatus) else the option.
++ */
++export const resourcePackPolicyOf = (server: Pick<BaseServerInfo, 'resourcePackStatus'> | undefined): 'always' | 'never' | 'prompt' => {
++  const status = server?.resourcePackStatus
++  return status === 'enabled' ? 'always' : status === 'disabled' ? 'never' : status === 'prompt' ? 'prompt' : options.serverResourcePacks
++}
++
++const LAST_ADDRESS_KEY = 'lastMpIp'
++/** the address last typed in Direct Connection (the game's options lastMpIp) */
++const lastDirectAddress = () => {
++  try {
++    return localStorage.getItem(LAST_ADDRESS_KEY) ?? ''
++  } catch {
++    return ''
++  }
++}
++export const rememberDirectAddress = (address: string) => {
++  try {
++    localStorage.setItem(LAST_ADDRESS_KEY, address)
++  } catch { /* no storage */ }
++}
++
++/**
++ * ServerAddress#isValidAddress: a host, a port or not (1-65535) — and here a client version after it, or a websocket
++ * address where the page may open one (not with the config's lockedServers: ServersList.tsx isReachableAddress)
++ */
++const isValidAddress = (address: string) => {
++  const value = address.trim()
++  if (!value || /\s/.test(value)) return false
++  const parsed = parseServerAddress(value)
++  if (parsed.isWebSocket) return isReachableAddress(value) && /^wss?:\/\/./.test(parsed.host)
++  if (!parsed.host) return false
++  return parsed.port === undefined || (Number(parsed.port) >= 1 && Number(parsed.port) <= 65_535)
++}
++
++const PACK_STATUSES: ServerPackStatus[] = ['enabled', 'disabled', 'prompt']
++const PACK_LABELS: Record<ServerPackStatus, [string, string]> = {
++  enabled: ['manageServer.resourcePack.enabled', 'Enabled'],
++  disabled: ['manageServer.resourcePack.disabled', 'Disabled'],
++  prompt: ['manageServer.resourcePack.prompt', 'Prompt'],
++}
++
++/** the screen's size in the interface's pixels */
++const useSize = () => {
++  const root = useRef<HTMLDivElement>(null)
++  const [size, setSize] = useState<[number, number]>([0, 0])
++  useLayoutEffect(() => {
++    const element = root.current
++    if (!element) return
++    const measure = () => setSize([Math.floor(element.clientWidth), Math.floor(element.clientHeight)])
++    measure()
++    const observer = new ResizeObserver(measure)
++    observer.observe(element)
++    return () => observer.disconnect()
++  }, [])
++  return [root, size] as const
+ }
+ 
++/**
++ * A button's label (its width less 2 pixels each side) as the game draws one too wide for its button
++ * (AbstractWidget#renderScrollingString): scrolled from its start to its end and back, a way taking max(half its
++ * overflow, 3) / 2 seconds; centred when it fits.
++ */
++const ScrollingLabel = ({ text, width }: { text: string, width: number }) => {
++  const inner = useRef<HTMLSpanElement>(null)
++  const [overflow, setOverflow] = useState(0)
++  useLayoutEffect(() => {
++    setOverflow(Math.max(0, (inner.current?.scrollWidth ?? 0) - width))
++  }, [text, width])
++  return <span className={styles.scrollingLabel} style={{ width, textAlign: overflow ? 'left' : 'center' }}>
++    <span
++      ref={inner}
++      className={overflow ? styles.scrollingText : undefined}
++      style={overflow ? { animationDuration: `${Math.max(overflow * 0.5, 3) / 2}s`, ['--overflow' as any]: `-${overflow}px` } : undefined}
++    >{text}</span>
++  </span>
++}
++
++const Label = ({ text, x, y, center = false, color = '#A0A0A0' }: { text: string, x: number, y: number, center?: boolean, color?: string }) => (
++  <div className={`${styles.text} ${center ? styles.center : ''}`} style={{ left: x, top: y, color }}>{text}</div>
++)
++
+ interface Props {
++  /** add: Add Server; edit: a server's Edit; direct: Direct Connection */
++  mode?: 'add' | 'edit' | 'direct'
+   onBack: () => void
+   onConfirm: (info: BaseServerInfo) => void
+   title?: string
+@@ -31,231 +130,116 @@ interface Props {
+   versions?: string[]
+ }
+ 
+-type ServerCheck = { state: 'idle' } | { state: 'checking' } | { state: 'online', version?: string, players: string[], playersText: string } | { state: 'offline' }
+-
+-const Field = ({ label, hint, children }: { label: string, hint?: React.ReactNode, children: React.ReactNode }) => {
+-  return <label className={styles.formField}>
+-    <span className={styles.formLabel}>{translate(label)}</span>
+-    <span className={styles.formControl}>
+-      {children}
+-      {hint && <span className={styles.formHint}>{hint}</span>}
+-    </span>
+-  </label>
+-}
+-
+-const TextInput = ({ invalid, ...props }: React.ComponentProps<'input'> & { invalid?: boolean }) => {
+-  return <input
+-    autoComplete='off'
+-    autoCorrect='off'
+-    autoCapitalize='off'
+-    spellCheck={false}
+-    {...props}
+-    className={`${styles.formInput} ${invalid ? styles.formInputInvalid : ''}`}
+-  />
+-}
+-
+-const AddServerOrConnectBase = ({ onBack, onConfirm, title = 'Add a Server', initialData, parseQs, onQsConnect, placeholders, accounts, versions }: Props) => {
++const AddServerOrConnectBase = ({ mode = 'add', onBack, onConfirm, title, initialData, parseQs, onQsConnect }: Props) => {
++  useUiLanguage()
++  const [root, [width, height]] = useSize()
+   const qsParamName = parseQs ? appQueryParams.name : undefined
+   const qsParamIp = parseQs ? appQueryParams.ip : undefined
+   const qsParamVersion = parseQs ? appQueryParams.version : undefined
+-  const qsParamProxy = parseQs ? appQueryParams.proxy : undefined
+-  const qsParamUsername = parseQs ? appQueryParams.username : undefined
+-  const qsParamLockConnect = parseQs ? appQueryParams.lockConnect : undefined
+-
+-  const parsedQsIp = parseServerAddress(qsParamIp)
+-  const parsedInitialIp = parseServerAddress(initialData?.ip)
+-
+-  const [serverName, setServerName] = useState(initialData?.name ?? qsParamName ?? '')
+-  const [serverIp, setServerIp] = useState(parsedQsIp.serverIpFull || parsedInitialIp.serverIpFull || '')
+-  const [versionOverride, setVersionOverride] = useState(initialData?.versionOverride ?? /* legacy */ initialData?.['version'] ?? qsParamVersion ?? '')
+-  const [proxyOverride, setProxyOverride] = useState(initialData?.proxyOverride ?? qsParamProxy ?? '')
+-  const [usernameOverride, setUsernameOverride] = useState(initialData?.usernameOverride ?? qsParamUsername ?? '')
+-  const lockConnect = qsParamLockConnect === 'true'
+-
+-  const initialAccount = initialData?.authenticatedAccountOverride
+-  const [accountIndex, setAccountIndex] = useState(initialAccount === true ? -2 : initialAccount ? (accounts?.includes(initialAccount) ? accounts.indexOf(initialAccount) : -2) : -1)
+-  const [showAdvanced, setShowAdvanced] = useState(!!(versionOverride || proxyOverride || initialAccount))
+-
+-  const freshAccount = accountIndex === -2
+-  const noAccountSelected = accountIndex === -1
+-  const authenticatedAccountOverride = noAccountSelected ? undefined : freshAccount ? true : accounts?.[accountIndex]
+-
+-  const ipFinal = serverIp.replace(/:$/, '')
+-  const commonUseOptions: BaseServerInfo = {
+-    name: serverName,
+-    ip: ipFinal,
+-    versionOverride: versionOverride || undefined,
+-    proxyOverride: proxyOverride || undefined,
+-    usernameOverride: usernameOverride || undefined,
+-    authenticatedAccountOverride,
+-  }
+-
+-  // live check of the typed address (Java servers through the status API; websocket servers are pinged when the list opens)
+-  const [check, setCheck] = useState<ServerCheck>({ state: 'idle' })
+-  const isWebsocket = /^wss?:\/\//.test(serverIp)
+-  useEffect(() => {
+-    const address = parseServerAddress(serverIp)
+-    const host = address.serverIpFull.replace(/:$/, '')
+-    if (!host || isWebsocket || !isServerValid(host)) {
+-      setCheck({ state: 'idle' })
+-      return
++  const lockConnect = (parseQs ? appQueryParams.lockConnect : undefined) === 'true'
++  const direct = mode === 'direct' && !qsParamIp
++
++  const qsAddress = parseServerAddress(qsParamIp).serverIpFull
++  // (a saved server's version after its address, play.example.net:1.20.4, which Edit shows and so may change or clear)
++  const savedVersion = initialData?.versionOverride
++  const savedAddress = initialData ? initialData.ip + (savedVersion && !initialData.ip.includes(savedVersion) ? `:${savedVersion}` : '') : ''
++  const initialAddress = direct ? lastDirectAddress() : qsAddress || savedAddress
++  const [serverName, setServerName] = useState(initialData?.name ?? qsParamName ?? (mode === 'add' ? gameText('selectServer.defaultName', 'Minecraft Server') : ''))
++  const [serverIp, setServerIp] = useState(initialAddress + (qsParamVersion && !initialAddress.includes(qsParamVersion) ? `:${qsParamVersion}` : ''))
++  const [packStatus, setPackStatus] = useState<ServerPackStatus>(initialData?.resourcePackStatus ?? 'prompt')
++  const valid = isValidAddress(serverIp)
++  // (ManageServerScreen's Done: a valid address and a name — the page link's Join Server needs no name)
++  const canSubmit = valid && (direct || !!qsParamIp || serverName.length > 0)
++
++  // (Direct Connection: the address kept as the screen closes, however it closes — joined, Cancel, Escape —: the game's
++  // removed())
++  const typedAddress = useRef(serverIp)
++  typedAddress.current = serverIp
++  useEffect(() => (direct ? () => rememberDirectAddress(typedAddress.current.trim()) : undefined), [direct])
++
++  const info = (): BaseServerInfo => {
++    const parsed = parseServerAddress(serverIp.trim())
++    return {
++      ...initialData,
++      // (the page link's server without a name: the game's default one)
++      name: serverName.trim() || gameText('selectServer.defaultName', 'Minecraft Server'),
++      ip: parsed.serverIpFull.replace(/:$/, '') || serverIp.trim(),
++      versionOverride: parsed.version,
++      resourcePackStatus: packStatus,
+     }
+-    setCheck({ state: 'checking' })
+-    let cancelled = false
+-    // only the page link is checked right away, a typed address waits for the typing to stop
+-    const timeout = setTimeout(async () => {
+-      try {
+-        const status = await fetchServerStatus(host)
+-        if (cancelled || !status) return
+-        const { raw } = status
+-        setCheck(raw.online
+-          ? { state: 'online', version: raw.version?.name_raw, players: raw.players?.list.map(p => p.name_raw) ?? [], playersText: `${raw.players?.online ?? '?'}/${raw.players?.max ?? '?'}` }
+-          : { state: 'offline' })
+-      } catch (err) {
+-        console.error('Failed to fetch server status:', err)
+-        if (!cancelled) setCheck({ state: 'idle' })
+-      }
+-    }, serverIp === parsedQsIp.serverIpFull ? 0 : 700)
+-    return () => {
+-      cancelled = true
+-      clearTimeout(timeout)
+-    }
+-  }, [serverIp])
+-
+-  const usernameProblem = (() => {
+-    if (!usernameOverride) return undefined
+-    if (!/^\w{3,16}$/.test(usernameOverride)) return '3-16 letters, digits or _'
+-    if (check.state === 'online' && check.players.includes(usernameOverride)) return 'Someone with this name is online'
+-    return undefined
+-  })()
+-
+-  const addressHint = isWebsocket
+-    ? <span className={styles.muted}>{translate('Websocket server: connects directly, no proxy needed')}</span>
+-    : check.state === 'checking' ? <span className={styles.muted}>{translate('Checking...')}</span>
+-      : check.state === 'online' ? <span className={styles.onlineText}>● {translate('Online')} · {check.version} · {check.playersText}</span>
+-        : check.state === 'offline' ? <span className={styles.offlineText}>● {translate('Offline or not found')}</span>
+-          : <span className={styles.muted}>{translate('Java server address. Add :port if it is not 25565')}</span>
+-
+-  const displayConnectButton = !!qsParamIp
+-  const [example] = useState(() => {
+-    const serverExamples = ['play.example.net', 'mc.example.com:25565', 'wss://play.mcraft.fun']
+-    return serverExamples[Math.floor(Math.random() * serverExamples.length)]
+-  })
++  }
++  const submit = () => {
++    if (!canSubmit) return
++    if (qsParamIp) onQsConnect?.(info())
++    else if (direct) onConfirm({ ip: serverIp.trim() })
++    else onConfirm(info())
++  }
+ 
+-  return <div className={`fullscreen ${styles.root} add-server-screen`}>
+-    <div className='backdrop' />
+-    <form
+-      className={`${styles.panel} ${styles.formPanel}`}
+-      onSubmit={(e) => {
++  const x = Math.floor(width / 2) - 100
++  const quarter = Math.floor(height / 4)
++  const shownTitle = title ?? (direct ? uiText('selectServer.direct', 'Direct Connection')
++    : qsParamIp ? uiText('selectServer.select', 'Join Server')
++      : mode === 'edit' ? uiText('manageServer.edit.title', 'Edit Server Info') : uiText('manageServer.add.title', 'Add Server Info'))
++  const field = (value: string, onChange: (value: string) => void, top: number, extra: React.ComponentProps<'input'> = {}) => <input
++    className={styles.field}
++    style={{ left: x, top }}
++    value={value}
++    maxLength={128}
++    autoComplete='off'
++    autoCorrect='off'
++    autoCapitalize='off'
++    spellCheck={false}
++    onChange={(e) => onChange(e.target.value)}
++    onKeyDown={(e) => {
++      if (e.key === 'Enter') {
+         e.preventDefault()
+-        onConfirm(commonUseOptions)
+-      }}
+-    >
+-      <div className={styles.header}>
+-        {!lockConnect && <FlatButton icon='chevron-left' title={translate('Cancel')} onClick={onBack} />}
+-        <span className={styles.title}>{translate(qsParamIp ? 'Connect to Server' : title)}</span>
+-      </div>
+-
+-      <div className={styles.formBody}>
+-        <Field label='Address' hint={addressHint}>
+-          <TextInput
+-            required
+-            autoFocus={!lockConnect}
+-            value={serverIp}
+-            disabled={lockConnect && parsedQsIp.host !== null}
+-            placeholder={example}
+-            onChange={({ target: { value } }) => setServerIp(value)}
+-            invalid={check.state === 'offline'}
+-          />
+-        </Field>
+-        {!lockConnect && <Field label='Server Name'>
+-          <TextInput value={serverName} placeholder={translate('Defaults to the address')} onChange={({ target: { value } }) => setServerName(value)} />
+-        </Field>}
+-
+-        {/* the username is generated on first start: visible here so it is clear which name the server sees */}
+-        <Field
+-          label='Username'
+-          hint={noAccountSelected
+-            ? usernameProblem && <span className={styles.offlineText}>{translate(usernameProblem)}</span>
+-            : <span className={styles.muted}>{translate('The Microsoft account name is used')}</span>}
+-        >
+-          <TextInput
+-            value={noAccountSelected ? usernameOverride : ''}
+-            disabled={!noAccountSelected || (lockConnect && qsParamUsername !== null)}
+-            placeholder={placeholders?.usernameOverride ? uiText('options.generic_value', '%s: %s', translate('Default'), placeholders.usernameOverride) : ''}
+-            onChange={({ target: { value } }) => setUsernameOverride(value)}
+-            invalid={!!usernameProblem}
+-          />
+-        </Field>
+-
+-        <button type='button' className={styles.advancedToggle} aria-expanded={showAdvanced} onClick={() => setShowAdvanced(!showAdvanced)}>
+-          <PixelartIcon iconName={showAdvanced ? 'chevron-down' : 'chevron-right'} />
+-          {translate('Advanced')}
+-          {!showAdvanced && <span className={styles.muted}>{translate('version, proxy, account')}</span>}
+-        </button>
+-
+-        {showAdvanced && <>
+-          <Field
+-            label='Version'
+-            hint={versionOverride && versions && !versions.includes(versionOverride)
+-              ? <span className={styles.warnText}>{translate('Not a supported version, the closest one is used')}</span>
+-              : <span className={styles.muted}>{translate('Empty: detected from the server')}</span>}
+-          >
+-            <TextInput
+-              value={versionOverride}
+-              list='server-versions'
+-              placeholder={translate('Auto-detect')}
+-              disabled={lockConnect}
+-              onChange={({ target: { value } }) => setVersionOverride(value.trim())}
+-            />
+-            <datalist id='server-versions'>
+-              {[...versions ?? []].reverse().map(v => <option key={v} value={v} />)}
+-            </datalist>
+-          </Field>
+-          <Field label='Proxy' hint={isWebsocket ? <span className={styles.muted}>{translate('Not needed for websocket servers')}</span> : undefined}>
+-            <TextInput
+-              value={proxyOverride}
+-              disabled={lockConnect && (qsParamProxy !== null || !!placeholders?.proxyOverride) || isWebsocket}
+-              placeholder={placeholders?.proxyOverride ? uiText('options.generic_value', '%s: %s', translate('Default'), placeholders.proxyOverride.replace(/^https?:\/\//, '')) : ''}
+-              onChange={({ target: { value } }) => setProxyOverride(value)}
+-            />
+-          </Field>
+-          <Field label='Account'>
+-            <span className={styles.selectWrap}>
+-              <select
+-                className={`${styles.formInput} ${styles.formSelect}`}
+-                value={accountIndex}
+-                onChange={({ target: { value } }) => setAccountIndex(Number(value))}
+-                disabled={lockConnect && qsParamUsername !== null}
+-              >
+-                <option value={-1}>{translate('Offline (username only)')}</option>
+-                {accounts?.map((account, i) => <option key={i} value={i}>{account} ({translate('Microsoft')})</option>)}
+-                <option value={-2}>{translate('Sign in with Microsoft...')}</option>
+-              </select>
+-              <PixelartIcon iconName='chevron-down' className={styles.selectChevron} />
+-            </span>
+-          </Field>
+-
+-        </>}
+-      </div>
+-
+-      <div className={`${styles.footer} ${styles.formFooter}`}>
+-        {!lockConnect && <>
+-          <FlatButton label='Cancel' className={styles.formButton} onClick={onBack} />
+-          <FlatButton type='submit' variant={displayConnectButton ? 'default' : 'primary'} label='Save' className={styles.formButton} />
+-        </>}
+-        {displayConnectButton && <FlatButton
+-          data-test-id='connect-qs'
+-          variant='primary'
+-          label='Connect'
+-          className={styles.formButton}
+-          onClick={() => {
+-            onQsConnect?.(commonUseOptions)
+-          }}
+-        />}
+-      </div>
+-    </form>
+-  </div>
++        submit()
++      }
++    }}
++    {...extra}
++  />
++  const button = (label: string, top: number, onClick: () => void, extra: Record<string, any> = {}) => <Button
++    noTranslate
++    style={{ position: 'absolute', left: x, top, width: 200 }}
++    onClick={onClick}
++    {...extra}
++  ><ScrollingLabel text={label} width={196} /></Button>
++
++  return <>
++    <ScreenDirtBg />
++    <div ref={root} className={`fullscreen ${styles.form} add-server-screen`}>
++      {width > 0 && (direct
++        ? <>
++          <Label text={shownTitle} x={Math.floor(width / 2)} y={20} center color='#FFFFFF' />
++          <Label text={uiText('manageServer.enterIp', 'Server Address')} x={x + 1} y={100} />
++          {field(serverIp, setServerIp, 116, { autoFocus: true, 'aria-label': uiText('manageServer.enterIp', 'Server Address') })}
++          {button(uiText('selectServer.select', 'Join Server'), quarter + 108, submit, { disabled: !canSubmit })}
++          {button(uiText('gui.cancel', 'Cancel'), quarter + 132, onBack)}
++        </>
++        : <>
++          <Label text={shownTitle} x={Math.floor(width / 2)} y={17} center color='#FFFFFF' />
++          <Label text={uiText('manageServer.enterName', 'Server Name')} x={x + 1} y={53} />
++          {field(serverName, setServerName, 66, {
++            autoFocus: !lockConnect,
++            disabled: lockConnect,
++            maxLength: 32,
++            'aria-label': uiText('manageServer.enterName', 'Server Name'),
++          })}
++          <Label text={uiText('manageServer.enterIp', 'Server Address')} x={x + 1} y={94} />
++          {field(serverIp, setServerIp, 106, { disabled: lockConnect && !!qsParamIp, 'aria-label': uiText('manageServer.enterIp', 'Server Address') })}
++          {/* (a CycleButton: its name and value, options.generic_value; Enabled, Disabled, Prompt in turn) */}
++          {button(
++            uiText('options.generic_value', '%s: %s', uiText('manageServer.resourcePack', 'Server Resource Packs'), uiText(...PACK_LABELS[packStatus])),
++            quarter + 72,
++            () => setPackStatus(PACK_STATUSES[(PACK_STATUSES.indexOf(packStatus) + 1) % PACK_STATUSES.length]),
++          )}
++          {qsParamIp
++            ? button(uiText('selectServer.select', 'Join Server'), quarter + 114, submit, { disabled: !canSubmit, 'data-test-id': 'connect-qs' })
++            : button(uiText('gui.done', 'Done'), quarter + 114, submit, { disabled: !canSubmit })}
++          {!lockConnect && button(uiText('gui.cancel', 'Cancel'), quarter + 138, onBack)}
++        </>)}
++    </div>
++  </>
+ }
+ 
+ export default withInjectableUi(AddServerOrConnectBase, 'addServerOrConnect')
+diff --git a/src/react/ConnectOnlyServerUi.tsx b/src/react/ConnectOnlyServerUi.tsx
+index c67dbef..361f2e8 100644
+--- a/src/react/ConnectOnlyServerUi.tsx
++++ b/src/react/ConnectOnlyServerUi.tsx
+@@ -6,6 +6,7 @@ import { lastConnectOptions } from '../appStatus'
+ import PixelartIcon, { pixelartIcons } from './PixelartIcon'
+ import { useIsModalActive } from './utilsApp'
+ import Button from './Button'
++import { getConnectProxy, isReachableAddress, serversLocked } from './ServersList'
+ 
+ const VERTICAL_LAYOUT = false
+ 
+@@ -16,10 +17,12 @@ export default () => {
+   if (!isModalActive) return null
+ 
+   const handleConnect = () => {
++    // (Orthros, lockedServers: the page's own gateway only — no websocket address, no proxy of the link's)
++    if (!isReachableAddress(ip)) return
+     const connectOptions: ConnectOptions = {
+       username: username || '',
+       server: ip,
+-      proxy,
++      proxy: serversLocked() ? getConnectProxy() : proxy,
+       botVersion: version,
+     }
+     window.dispatchEvent(new CustomEvent('connect', { detail: connectOptions }))
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index 69ea14d..ee1b851 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -1,17 +1,49 @@
+-import React, { useEffect, useRef, useState } from 'react'
++// Orthros: vanilla's multiplayer screen (26.1: JoinMultiplayerScreen, its ServerSelectionList — OnlineServerEntry,
++// LANHeader, NetworkServerEntry): the title, the list of servers between the header's and the footer's separators —
++// each with its icon (the server's, else the game's unknown_server), its name, its message of the day on two lines at
++// most, its player count and its status icon (the game's five bars with "%s ms" under the pointer, its pinging
++// animation, its unreachable icon with "(no connection)"), the names the server sent shown over the player count, the
++// join arrow over the icon under the pointer (and the move arrows of the player's own servers) —, then "Scanning for
++// games on your local network" and the worlds opened to LAN (Orthros' LAN: lanWorlds.ts), and the game's two rows of
++// buttons: Join Server, Direct Connection, Add Server / Edit, Delete, Refresh, Back. Its places and sizes are the game's
++// in the interface's pixels (serversList.module.css), its texts the game's own in the player's language. When the page
++// can reach no other server than the ones it lists (the config's lockedServers: Orthros, whose gateway refuses any
++// other), Add Server stays inactive and says why, and the player's own list is not shown (ServersListProvider).
++import { useEffect, useMemo, useRef, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+-import { isMobile } from 'minecraft-renderer/src/lib/simpleUtils'
+-import { miscUiState, showModal } from '../globalState'
++import { fromFormattedString } from '@xmcl/text-component'
++import unknownServerPng from 'mc-assets/dist/other-textures/latest/misc/unknown_server.png'
++import ping1Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/ping_1.png'
++import ping2Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/ping_2.png'
++import ping3Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/ping_3.png'
++import ping4Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/ping_4.png'
++import ping5Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/ping_5.png'
++import pinging1Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/pinging_1.png'
++import pinging2Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/pinging_2.png'
++import pinging3Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/pinging_3.png'
++import pinging4Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/pinging_4.png'
++import pinging5Png from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/pinging_5.png'
++import unreachablePng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/unreachable.png'
++import joinPng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/join.png'
++import joinHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/join_highlighted.png'
++import moveUpPng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/move_up.png'
++import moveUpHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/move_up_highlighted.png'
++import moveDownPng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/move_down.png'
++import moveDownHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/server_list/move_down_highlighted.png'
++import { miscUiState } from '../globalState'
+ import { appQueryParams } from '../appParams'
+-import { proxyPingState, selectBestProxy } from '../core/proxyAutoSelect'
+-import FlatButton from './ui/FlatButton'
+-import PixelartIcon from './PixelartIcon'
+-import MessageFormattedString from './MessageFormattedString'
+-import { showOptionsModal } from './SelectOption'
+-import { BaseServerInfo } from './AddServerOrConnect'
++import { proxyPingState } from '../core/proxyAutoSelect'
++import { parseServerAddress } from '../parseServerAddress'
++import { formatMessage, type MessageFormatPart } from '../chatUtils'
++import { gameText } from '../gameLanguage'
++import { translateUi, uiText, useUiLanguage } from '../uiLanguage'
+ import { appStorage, SavedProxiesData } from './appStorageProvider'
+ import { withInjectableUi } from './extendableSystem'
+ import { ScreenDirtBg } from './Screen'
++import Button from './Button'
++import MessageFormatted from './MessageFormatted'
++import { TextHoverTooltip } from './TextHoverTooltip'
++import { splitLines } from './guiText'
+ import styles from './serversList.module.css'
+ 
+ export const getDefaultProxies = () => {
+@@ -19,16 +51,25 @@ export const getDefaultProxies = () => {
+   return defaultProxies?.length ? defaultProxies : defaultProxy ? [defaultProxy] : []
+ }
+ 
+-/** Saved proxies or, if user never touched them, defaults from config (auto-select when there are several) */
++/**
++ * (Orthros) The config's lockedServers: the page reaches servers through its own gateway only, which refuses any other
++ * than its version's — so no websocket address (the browser would open it itself, to another site) and no proxy but the
++ * config's (one an older release saved through its proxy chip, or a link's ?proxy=, would take every join elsewhere).
++ */
++export const serversLocked = () => !!miscUiState.appConfig?.lockedServers
++/** An address the page may join: any but, with lockedServers, a websocket's (ws://…, wss://…, ws:…) */
++export const isReachableAddress = (address: string | undefined) => !(serversLocked() && parseServerAddress(address).isWebSocket)
++
++/** Saved proxies or, if user never touched them (or the config locks the servers), defaults from config (auto-select when there are several) */
+ export const getProxiesData = (): SavedProxiesData => {
+-  if (appStorage.proxiesData) return appStorage.proxiesData
++  if (appStorage.proxiesData && !serversLocked()) return appStorage.proxiesData
+   const proxies = getDefaultProxies()
+   return { proxies, selected: proxies[0] ?? '', isAutoSelect: proxies.length > 1 }
+ }
+ 
+ /** Proxy to use for connecting. Undefined when it should be auto-selected right before connecting */
+ export const getConnectProxy = (): string | undefined => {
+-  if (appQueryParams.proxy) return appQueryParams.proxy
++  if (appQueryParams.proxy && !serversLocked()) return appQueryParams.proxy
+   const data = getProxiesData()
+   return data.isAutoSelect && data.proxies.length > 0 ? undefined : data.selected || undefined
+ }
+@@ -56,8 +97,6 @@ export const ProxyPingIndicator = ({ proxy }: { proxy: string }) => {
+   return pingState ? <PingIndicator status={pingState.status} latency={pingState.latency} /> : null
+ }
+ 
+-// #region server rows
+-
+ export interface ServerListItem {
+   /** index in the provider's list, passed back in actions */
+   key: string
+@@ -67,236 +106,221 @@ export interface ServerListItem {
+   /** MOTD: § formatted string or a chat component */
+   motd?: string | Record<string, any>
+   status: 'loading' | 'online' | 'offline' | 'unknown'
++  /** the round trip to the server, ms */
+   ping?: number
+-  /** "12/40" */
+-  players?: string
+-  version?: string
+-  /** promoted by the app config, can't be edited or removed */
+-  featured?: boolean
+-  /** "username · version override" */
+-  overrides?: string
++  players?: { online: number, max: number }
++  /** the players the server named (its status' sample), in its order */
++  playerNames?: string[]
++  /** a world opened to LAN (the game's NetworkServerEntry: no icon, no status) */
++  lan?: boolean
++  /** the player's own entry: edited, deleted and moved */
++  editable?: boolean
++}
++
++export type ServerAction = 'load' | 'edit' | 'delete'
++
++const PING_SPRITES = [ping1Png, ping2Png, ping3Png, ping4Png, ping5Png]
++const PINGING_SPRITES = [pinging1Png, pinging2Png, pinging3Png, pinging4Png, pinging5Png]
++const DOTS = ['O o o', 'o O o', 'o o O', 'o O o']
++/** the content's width a message of the day is cut at (the row's content less the icon and 2 pixels) */
++const MOTD_WIDTH = 301 - 32 - 2
++const GRAY = '#808080'
++
++/** OnlineServerEntry#refreshStatus: the bars by the round trip (under 150, 300, 600, 1000 ms) */
++const pingSprite = (ping: number) => PING_SPRITES[ping < 150 ? 4 : ping < 300 ? 3 : ping < 600 ? 2 : ping < 1000 ? 1 : 0]
++
++/**
++ * a text component or a § formatted string as runs of text, unstyled runs in `color` — drawn only, as the game draws a
++ * server's texts in its list: no click, hover or insertion of their own
++ */
++const partsOf = (message: string | Record<string, any>, color: string): MessageFormatPart[] => {
++  try {
++    return formatMessage(typeof message === 'string' ? fromFormattedString(message) : message)
++      .map(({ clickEvent, hoverEvent, insertion, ...part }) => ({ ...part, color: part.color ?? color }))
++  } catch {
++    return [{ text: typeof message === 'string' ? message : '', color }]
++  }
++}
++
++/** a line of text at (x, y) of its entry: the game's font with its shadow */
++const Line = ({ parts, x, y, className = '' }: { parts: MessageFormatPart[], x: number, y: number, className?: string }) => (
++  <div className={`${styles.text} ${className}`} style={{ left: x, top: y }}>
++    <MessageFormatted parts={parts} />
++  </div>
++)
++
++/** ServerStatusPinger#formatPlayerCount: "online/max" in grey, the slash dark grey (multiplayer.status.player_count) */
++const playerCount = (online: number, max: number): MessageFormatPart[] => {
++  const pieces = gameText('multiplayer.status.player_count', '%s/%s').split(/%(?:\d\$)?s/)
++  const values = [online, max]
++  return pieces.flatMap((piece, i) => [
++    ...(piece ? [{ text: piece, color: '#555555' }] : []),
++    ...(i < values.length ? [{ text: String(values[i]), color: '#AAAAAA' }] : []),
++  ])
+ }
+ 
+-export type ServerAction = 'load' | 'edit' | 'delete' | 'share'
++/** the names the server sent, as the game lists them over the player count (the anonymous ones as such, "... and N more ...") */
++const playerTooltip = (server: ServerListItem): MessageFormatPart[][] => {
++  const names = server.playerNames ?? []
++  if (!names.length) return []
++  // (each a literal text, whose § codes the game's font reads: servers colour these lines)
++  const lines = names.map(name => (name === 'Anonymous Player' ? [{ text: uiText('multiplayer.status.anonymous_player', 'Anonymous Player') }] : partsOf(name, '#FFFFFF')))
++  const more = (server.players?.online ?? 0) - names.length
++  if (more > 0) lines.push([{ text: uiText('multiplayer.status.and_more', '... and %s more ...', more) }])
++  return lines
++}
+ 
+-const SignalBars = ({ status, ping }: { status: ServerListItem['status'], ping?: number }) => {
+-  const level = status === 'online' ? ping === undefined ? 4 : ping < 100 ? 4 : ping < 200 ? 3 : ping < 400 ? 2 : 1 : 0
+-  return <span className={`${styles.bars} ${status === 'loading' ? styles.barsLoading : ''} ${status === 'offline' ? styles.barsOffline : ''}`} aria-hidden>
+-    {[1, 2, 3, 4].map(i => <span key={i} className={i <= level ? styles.barOn : ''} style={{ height: 2 + i * 2 }} />)}
+-  </span>
++type Tooltip = { lines: MessageFormatPart[][], x: number, y: number }
++type TooltipProps = (lines: () => MessageFormatPart[][]) => {
++  onPointerMove: (e: React.PointerEvent) => void
++  onPointerLeave: () => void
+ }
+ 
+-const ServerRow = ({ server, selected, lockedEditing, onSelect, onAction, rowRef }: {
++/** OnlineServerEntry / NetworkServerEntry */
++const ServerRow = ({ server, index, tick, selected, canMoveUp, canMoveDown, tooltip, onSelect, onAction, onMove, rowRef }: {
+   server: ServerListItem
++  /** its place in the list (the pinging animation's phase) */
++  index: number
++  tick: number
+   selected: boolean
+-  lockedEditing?: boolean
++  canMoveUp: boolean
++  canMoveDown: boolean
++  tooltip: TooltipProps
+   onSelect: () => void
+   onAction: (action: ServerAction) => void
++  onMove: (dir: -1 | 1) => void
+   rowRef: (el: HTMLDivElement | null) => void
+ }) => {
+-  const statusText = server.status === 'offline' ? translate('Offline') : server.status === 'loading' ? translate('Pinging...') : server.ping === undefined ? '' : `${server.ping} ms`
+-  const canEdit = !server.featured && !lockedEditing
++  const [zone, setZone] = useState<'join' | 'up' | 'down' | null>(null)
++  const locale = useUiLanguage()
++  const lines = useMemo(() => {
++    if (server.lan) return []
++    const motd = server.status === 'loading'
++      ? [{ text: uiText('multiplayer.status.pinging', 'Pinging...'), color: GRAY }]
++      : server.status === 'online'
++        ? (server.motd ? partsOf(server.motd, GRAY) : [])
++        : [{ text: uiText('multiplayer.status.cannot_connect', 'Can\'t connect to server'), color: '#FF0000' }]
++    return splitLines(motd, MOTD_WIDTH).slice(0, 2)
++  }, [server.motd, server.status, server.lan, locale])
++
++  // (the status icon, its tooltip and the text before it — the player count — as refreshStatus sets them)
++  const online = server.status === 'online'
++  const statusSprite = server.status === 'loading'
++    ? PINGING_SPRITES[(() => { const i = (tick + index * 2) & 7; return i > 4 ? 8 - i : i })()]
++    : online ? pingSprite(server.ping ?? 0) : unreachablePng
++  const statusTip = server.status === 'loading' ? uiText('multiplayer.status.pinging', 'Pinging...')
++    : online ? (server.ping === undefined ? undefined : uiText('multiplayer.status.ping', '%s ms', server.ping))
++      : uiText('multiplayer.status.no_connection', '(no connection)')
++  const statusText = online ? server.players ? playerCount(server.players.online, server.players.max)
++    : [{ text: uiText('multiplayer.status.unknown', '???'), color: '#555555' }] : []
++
+   return <div
+     ref={rowRef}
+     role='option'
+     aria-selected={selected}
+     tabIndex={0}
+-    className={`${styles.server} ${selected ? styles.serverSelected : ''} server-row`}
++    className={`${styles.row} ${selected ? styles.selected : ''} server-row`}
+     onFocus={onSelect}
+-    onClick={onSelect}
++    onMouseDown={onSelect}
+     onDoubleClick={() => onAction('load')}
+     onKeyDown={(e) => {
+-      // only the row itself: Enter on its Edit / Copy Link / Remove buttons activates them
+-      if (e.code === 'Enter' && e.target === e.currentTarget) {
++      // (KeyEvent#isSelection: Enter, Space, the keypad's Enter)
++      if (e.target === e.currentTarget && ['Enter', 'Space', 'NumpadEnter'].includes(e.code) && !e.shiftKey) {
+         e.preventDefault()
+         onAction('load')
+       }
+     }}
+   >
+-    {/* the server icon, blurred, fills the card behind its content */}
+-    {server.icon && <div className={styles.serverGlow} style={{ backgroundImage: `url(${JSON.stringify(server.icon)})` }} aria-hidden />}
+-    <div className={styles.serverMain}>
+-      {server.icon
+-        ? <img className={styles.serverIcon} src={server.icon} alt='' />
+-        : <div className={`${styles.serverIcon} ${styles.serverIconEmpty}`}><PixelartIcon iconName='server' /></div>}
+-      <div className={styles.serverInfo}>
+-        <div className={styles.serverTitleLine}>
+-          <span className={styles.serverTitle}>{server.title}</span>
+-          <span className={styles.serverStatus}>
+-            {server.players && <span className={styles.serverPlayers}><PixelartIcon iconName='users' />{server.players}</span>}
+-            <span className={server.status === 'offline' ? styles.offlineText : ''}>{statusText}</span>
+-            <SignalBars status={server.status} ping={server.ping} />
+-          </span>
+-        </div>
+-        <div className={styles.serverMotd}>
+-          {server.motd ? <MessageFormattedString message={server.motd} fallbackColor='#aaaaaa' /> : <span className={styles.muted}>{server.address}</span>}
+-        </div>
+-        {(server.version || server.overrides) && <div className={styles.serverMeta}>
+-          {server.motd && server.title !== server.address ? `${server.address} · ` : ''}{[server.version, server.overrides].filter(Boolean).join(' · ')}
+-        </div>}
+-      </div>
+-      <FlatButton
+-        className={styles.joinButton}
+-        variant='primary'
+-        tabIndex={-1}
+-        label='Join'
+-        // (Orthros: no focus on press — focusing selects the row, and a selected row above it (the first one, selected as
+-        // the list opens: a server once joined is saved there) lost its line of actions: the row moved up under the
+-        // pointer, the release missed the button and the join was lost)
+-        onMouseDown={(e) => e.preventDefault()}
+-        onClick={(e) => {
+-          e.stopPropagation()
+-          onAction('load')
+-        }}
+-      />
++    <div className={styles.content}>
++      {server.lan
++        ? <>
++          <Line parts={[{ text: server.title, color: '#FFFFFF' }]} x={35} y={1} />
++          <Line parts={partsOf(server.motd ?? '', GRAY)} x={35} y={12} />
++          <Line parts={[{ text: server.address, color: GRAY }]} x={35} y={23} />
++        </>
++        : <>
++          <img className={styles.icon} src={server.icon ?? unknownServerPng} alt='' draggable={false} />
++          <Line parts={[{ text: server.title, color: '#FFFFFF' }]} x={35} y={1} />
++          {lines.map((line, i) => <Line key={i} parts={line} x={35} y={12 + i * 9} />)}
++          {statusText.length > 0 && <div className={styles.status} {...tooltip(() => playerTooltip(server))}>
++            <Line parts={statusText} x={0} y={0} />
++          </div>}
++          <div className={styles.statusIcon} style={{ backgroundImage: `url(${statusSprite})` }} {...tooltip(() => (statusTip ? [[{ text: statusTip }]] : []))} />
++          <div
++            className={styles.iconHover}
++            onPointerMove={(e) => {
++              const box = e.currentTarget.getBoundingClientRect()
++              const x = (e.clientX - box.left) / box.width * 32
++              const y = (e.clientY - box.top) / box.height * 32
++              setZone(x > 16 ? 'join' : y < 16 ? (canMoveUp ? 'up' : null) : (canMoveDown ? 'down' : null))
++            }}
++            onPointerLeave={() => setZone(null)}
++            onClick={(e) => {
++              e.stopPropagation()
++              if (zone === 'join') onAction('load')
++              if (zone === 'up' || zone === 'down') onMove(zone === 'up' ? -1 : 1)
++            }}
++          >
++            <div className={styles.sprite} style={{ backgroundImage: `url(${zone === 'join' ? joinHighlightedPng : joinPng})` }} />
++            {canMoveUp && <div className={styles.sprite} style={{ backgroundImage: `url(${zone === 'up' ? moveUpHighlightedPng : moveUpPng})` }} />}
++            {canMoveDown && <div className={styles.sprite} style={{ backgroundImage: `url(${zone === 'down' ? moveDownHighlightedPng : moveDownPng})` }} />}
++          </div>
++        </>}
+     </div>
+-    {selected && <div className={styles.serverActions}>
+-      {canEdit && <FlatButton small icon='edit' label='Edit' onClick={() => onAction('edit')} />}
+-      <FlatButton small icon='link' label='Copy Join Link' title={translate('Copy a link that opens this server: send it to friends so they can join')} onClick={() => onAction('share')} />
+-      {canEdit && <FlatButton small variant='danger' icon='trash' label='Remove' onClick={() => onAction('delete')} />}
+-      {canEdit && !isMobile() && <span className={styles.reorderHint}>{translate('Shift+↑↓ to reorder')}</span>}
+-    </div>}
+   </div>
+ }
+ 
+-// #endregion
+-
+-// #region proxy and account (footer)
+-
+-const AUTO_LABEL = 'Auto-select (fastest)'
+-const MANAGE_LABEL = 'Manage proxies...'
+-const shortenProxy = (proxy: string) => proxy.replace(/^(https?|wss?):\/\//, '')
+-
+-const ProxyButton = () => {
+-  const snap = useSnapshot(appStorage)
+-  const pings = useSnapshot(proxyPingState).proxyStatus
+-  const proxiesData = snap.proxiesData ?? getProxiesData()
+-  const lockedByLink = !!appQueryParams.proxy
+-
+-  const proxiesKey = proxiesData.proxies.join('\n')
+-  useEffect(() => {
+-    if (appQueryParams.proxy || proxiesData.proxies.length === 0) return
+-    // debounce so quickly opening/closing the list doesn't ping every time (selectBestProxy also reuses recent results)
+-    const timeout = setTimeout(() => {
+-      void selectBestProxy([...proxiesData.proxies])
+-    }, 1000)
+-    return () => clearTimeout(timeout)
+-  }, [proxiesKey])
+-
+-  const pingText = (proxy: string) => {
+-    const state = pings[proxy]
+-    if (!state) return ''
+-    return state.status === 'success' ? `${state.latency} ms` : state.status === 'error' ? 'offline' : '...'
+-  }
+-  const best = Object.values(pings).filter(p => p.status === 'success').map(p => p.latency!)
+-  const current = lockedByLink ? shortenProxy(appQueryParams.proxy!) : proxiesData.isAutoSelect ? 'Auto' : shortenProxy(proxiesData.selected || 'none')
+-  const currentPing = proxiesData.isAutoSelect ? (best.length ? `${Math.min(...best)} ms` : '') : pingText(proxiesData.selected)
+-
+-  return <button
+-    type='button'
+-    className={styles.footerChip}
+-    disabled={lockedByLink}
+-    title={translate('Proxy: the server that connects you to Java servers from the browser. Websocket (ws://) servers do not need one.')}
+-    onClick={async () => {
+-      const labels = [AUTO_LABEL, ...proxiesData.proxies.map(p => `${shortenProxy(p)}${pingText(p) ? ` (${pingText(p)})` : ''}`), MANAGE_LABEL]
+-      const picked = await showOptionsModal('Connection proxy', labels, {
+-        descriptions: ['Pings the proxies and uses the fastest one', ...proxiesData.proxies.map(() => ''), 'Add your own proxy or remove one'],
+-        hoveredOptionIndex: proxiesData.isAutoSelect ? 0 : proxiesData.proxies.indexOf(proxiesData.selected) + 1,
+-      })
+-      if (!picked) return
+-      if (picked === MANAGE_LABEL) {
+-        showModal({ reactType: 'proxies' })
+-        return
+-      }
+-      if (picked === AUTO_LABEL) {
+-        appStorage.proxiesData = { proxies: [...proxiesData.proxies], selected: proxiesData.selected, isAutoSelect: true }
+-        return
+-      }
+-      const proxy = proxiesData.proxies[labels.indexOf(picked) - 1]
+-      appStorage.proxiesData = { proxies: [...proxiesData.proxies], selected: proxy, isAutoSelect: false }
+-    }}
+-  >
+-    <PixelartIcon iconName='cellular-signal-3' />
+-    <span className={styles.footerChipLabel}>{translate('Proxy:')}</span>
+-    <span className={styles.footerChipValue}>{current}</span>
+-    {currentPing && <span className={styles.footerChipPing}>{currentPing}</span>}
+-  </button>
+-}
+-
+-const UsernameField = ({ onAccountsClick }: { onAccountsClick?: () => void }) => {
+-  const snap = useSnapshot(appStorage)
+-  // read through the snapshot so typing re-renders the field
+-  const username = appQueryParams.username ?? snap.username ?? ''
+-  const locked = appQueryParams.username !== undefined
+-  const valid = /^\w{3,16}$/.test(username)
+-  return <div className={styles.username}>
+-    {/* the avatar manages the signed in Microsoft accounts, as before */}
+-    <button type='button' className={styles.usernameIcon} title={translate('Microsoft accounts')} onClick={onAccountsClick}>
+-      <PixelartIcon iconName='user' />
+-    </button>
+-    <input
+-      title={translate('Name used on offline (cracked) servers. Servers with Microsoft login use your account name.')}
+-      aria-label={translate('Username')}
+-      value={username}
+-      disabled={locked}
+-      placeholder={translate('Username')}
+-      maxLength={16}
+-      autoComplete='off'
+-      autoCorrect='off'
+-      autoCapitalize='off'
+-      spellCheck={false}
+-      className={valid || !username ? '' : styles.invalid}
+-      onChange={({ target: { value } }) => { appStorage.username = value }}
+-    />
+-    {snap.authenticatedAccounts.length > 0 && <button type='button' className={styles.accountsButton} title={translate('Signed in Microsoft accounts')} onClick={onAccountsClick}>
+-      <PixelartIcon iconName='shield' />{snap.authenticatedAccounts.length}
+-    </button>}
++/** LANHeader: "Scanning for games on your local network" and its dots (LoadingDotsWidget: the dots 15 pixels lower, every 300 ms) */
++const LanHeader = ({ tick }: { tick: number }) => <div className={styles.row}>
++  <div className={styles.content}>
++    <Line className={styles.center} parts={[{ text: uiText('lanServer.scanning', 'Scanning for games on your local network'), color: '#FFFFFF' }]} x={150} y={0} />
++    <Line className={styles.center} parts={[{ text: DOTS[Math.floor(tick / 3) % DOTS.length], color: GRAY }]} x={150} y={15} />
+   </div>
+-}
+-
+-// #endregion
++</div>
+ 
+ interface Props {
+   /** null while loading */
+   servers: ServerListItem[] | null
+-  joinServer: (info: BaseServerInfo | string, additional: {
+-    shouldSave?: boolean
+-    index?: number
+-  }) => void
+   onServerAction: (action: ServerAction, key: string) => void
+-  onAdd: () => void
++  /** one of the player's own servers moved up or down (its move arrows, Shift+↑↓) */
++  onMove?: (key: string, dir: -1 | 1) => void
++  /** none: Add Server inactive (a list given by the page's link) */
++  onAdd?: () => void
++  onDirect: () => void
++  onRefresh: () => void
+   onClose: () => void
+-  onProfileClick?: () => void
+-  setQuickConnectIp?: (ip: string) => void
+   onRowSelect?: (key: string) => void
+   selectedKey?: string
+   retriggerFocusCounter?: number
+-  lockedEditing?: boolean
++  /** only the listed servers can be reached: Add Server inactive, with why */
++  lockedServers?: boolean
+   hidden?: boolean
+-  /** "Provided servers" title for lists from the page link */
+-  customListTitle?: string
+ }
+ 
+ const ServersListBase = ({
+   servers,
+-  joinServer,
+   onServerAction,
++  onMove,
+   onAdd,
++  onDirect,
++  onRefresh,
+   onClose,
+-  onProfileClick,
+-  setQuickConnectIp,
+   onRowSelect,
+   selectedKey,
+   retriggerFocusCounter,
+-  lockedEditing,
++  lockedServers,
+   hidden,
+-  customListTitle,
+ }: Props) => {
+-  const snap = useSnapshot(appStorage)
+-  const [serverIp, setServerIp] = useState('')
+-  const [save, setSave] = useState(true)
++  useUiLanguage()
+   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
+-  const listRef = useRef<HTMLDivElement>(null)
++  const [tooltipShown, setTooltipShown] = useState<Tooltip>()
++  // (the pinging bars and the scanning dots: their frame every 100 ms while the screen is shown)
++  const [tick, setTick] = useState(0)
++  useEffect(() => {
++    if (hidden) return
++    const timer = setInterval(() => setTick(t => t + 1), 100)
++    return () => clearInterval(timer)
++  }, [hidden])
+ 
+   useEffect(() => {
+     if (selectedKey === undefined || hidden) return
+@@ -305,116 +329,105 @@ const ServersListBase = ({
+     el?.scrollIntoView({ block: 'nearest' })
+   }, [selectedKey, retriggerFocusCounter, hidden])
+ 
+-  const saved = servers?.filter(s => !s.featured) ?? []
+-  const featured = servers?.filter(s => s.featured) ?? []
+-  const ordered = [...saved, ...featured]
++  // (F5: Refresh, as the game's screen)
++  useEffect(() => {
++    if (hidden) return
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code !== 'F5' || e.repeat) return
++      e.preventDefault()
++      onRefresh()
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [hidden, onRefresh])
++
++  const tooltip: TooltipProps = (lines) => ({
++    onPointerMove (e) {
++      const shown = lines()
++      setTooltipShown(shown.length ? { lines: shown, x: e.clientX, y: e.clientY } : undefined)
++    },
++    onPointerLeave: () => setTooltipShown(undefined),
++  })
++
++  const online = servers?.filter(s => !s.lan) ?? []
++  const lan = servers?.filter(s => s.lan) ?? []
++  const ordered = [...online, ...lan]
++  const selected = ordered.find(s => s.key === selectedKey)
++  const editable = online.filter(s => s.editable)
+ 
+   const moveSelection = (dir: 1 | -1) => {
+     if (ordered.length === 0) return
+     const index = ordered.findIndex(s => s.key === selectedKey)
+-    const next = ordered[Math.max(0, Math.min(ordered.length - 1, index + dir))]
++    const next = ordered[index === -1 ? (dir === 1 ? 0 : ordered.length - 1) : Math.max(0, Math.min(ordered.length - 1, index + dir))]
+     if (next) rowRefs.current[next.key]?.focus()
+   }
+ 
+-  const renderGroup = (title: string, list: ServerListItem[], action?: React.ReactNode) => <>
+-    <div className={styles.groupHeader}>
+-      <span>{translate(title)} <span className={styles.muted}>{list.length}</span></span>
+-      {action}
+-    </div>
+-    {list.map(server => <ServerRow
++  const row = (server: ServerListItem, index: number) => {
++    const own = editable.indexOf(server)
++    return <ServerRow
+       key={server.key}
+       server={server}
++      index={index}
++      tick={tick}
+       selected={server.key === selectedKey}
+-      lockedEditing={lockedEditing}
++      canMoveUp={own > 0}
++      canMoveDown={own !== -1 && own < editable.length - 1}
++      tooltip={tooltip}
+       rowRef={el => { rowRefs.current[server.key] = el }}
+       onSelect={() => onRowSelect?.(server.key)}
+       onAction={action => onServerAction(action, server.key)}
+-    />)}
+-  </>
++      onMove={dir => onMove?.(server.key, dir)}
++    />
++  }
++
++  const text = (key: string, english: string) => uiText(key, english)
++  const addTip = lockedServers ? translateUi('Only this version\'s servers and its worlds open to LAN can be reached from Orthros.') : undefined
+ 
+   return <div hidden={hidden}>
+     <ScreenDirtBg />
+-    <div className={`fullscreen ${styles.root} servers-screen`}>
+-      <div className={styles.panel}>
+-        <div className={styles.header}>
+-          <FlatButton icon='chevron-left' title={translate('Back')} onClick={onClose} />
+-          <span className={styles.title}>{translate('Multiplayer')}</span>
+-          <span className={styles.headerSpacer} />
+-          <ProxyButton />
+-          <UsernameField onAccountsClick={onProfileClick} />
+-        </div>
+-
+-        <form
+-          className={styles.quickConnect}
+-          onSubmit={(e) => {
+-            e.preventDefault()
+-            if (!serverIp.trim()) return
+-            joinServer(serverIp.trim(), { shouldSave: save })
+-          }}
+-        >
+-          <label className={styles.addressField}>
+-            <PixelartIcon iconName='server' className={styles.addressIcon} />
+-            <input
+-              value={serverIp}
+-              placeholder={translate('Server address, e.g. play.example.net')}
+-              title={translate('A version after the address picks it: play.example.net:1.20.4')}
+-              list='server-history'
+-              autoComplete='on'
+-              autoCorrect='off'
+-              autoCapitalize='off'
+-              spellCheck={false}
+-              onChange={({ target: { value } }) => {
+-                setQuickConnectIp?.(value)
+-                setServerIp(value)
+-              }}
+-            />
+-            <datalist id='server-history'>
+-              {[...(snap.serversHistory ?? [])].sort((a, b) => b.numConnects - a.numConnects).map((server) => (
+-                <option key={server.ip} value={`${server.ip}${server.version ? `:${server.version}` : ''}`} />
+-              ))}
+-            </datalist>
+-          </label>
+-          <button
+-            type='button'
+-            role='checkbox'
+-            aria-checked={save}
+-            className={`${styles.saveToggle} ${save ? styles.saveToggleOn : ''}`}
+-            title={translate('Add the server to your list after joining')}
+-            onClick={() => setSave(!save)}
+-          >
+-            <span className={styles.checkbox}>{save && <PixelartIcon iconName='check' />}</span>{translate('Save')}
+-          </button>
+-          <FlatButton type='submit' variant='primary' className={styles.connectButton} label='Join' />
+-        </form>
+-
++    <div className={`fullscreen ${styles.screen} servers-screen`}>
++      <div className={styles.header}>
++        <div className={`${styles.text} ${styles.center}`} style={{ left: '50%', top: 12 }}>{text('multiplayer.title', 'Play Multiplayer')}</div>
++      </div>
++      <div className={styles.list}>
+         <div
+-          className={styles.list}
+-          ref={listRef}
++          className={styles.scroll}
+           role='listbox'
+           onKeyDown={(e) => {
+-            if (e.shiftKey) return // reordering, handled by the provider
+-            if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+-              e.preventDefault()
+-              moveSelection(e.code === 'ArrowDown' ? 1 : -1)
++            if (e.code !== 'ArrowDown' && e.code !== 'ArrowUp') return
++            e.preventDefault()
++            const dir = e.code === 'ArrowDown' ? 1 : -1
++            if (e.shiftKey) {
++              if (selected?.editable && onMove) onMove(selected.key, dir)
++              return
+             }
++            moveSelection(dir)
+           }}
+         >
+-          {servers
+-            ? <>
+-              {(saved.length > 0 || !lockedEditing) && renderGroup(
+-                customListTitle ?? 'Your Servers',
+-                saved,
+-                !lockedEditing && <FlatButton small variant='primary' icon='plus' label='Add Server' onClick={onAdd} />
+-              )}
+-              {saved.length === 0 && !lockedEditing && <div className={styles.emptyGroup}>
+-                {translate('Servers you join or add appear here.')}
+-              </div>}
+-              {featured.length > 0 && renderGroup('Featured', featured)}
+-            </>
+-            : <div className={styles.empty}>{translate('Loading servers...')}</div>}
++          {servers && <div className={styles.rows}>
++            {online.map((server, i) => row(server, i))}
++            <LanHeader tick={tick} />
++            {lan.map((server, i) => row(server, online.length + 1 + i))}
++          </div>}
++        </div>
++      </div>
++      <div className={styles.footer}>
++        <div className={styles.footerRow}>
++          <Button noTranslate style={{ width: 100 }} disabled={!selected} onClick={() => selected && onServerAction('load', selected.key)}>{text('selectServer.select', 'Join Server')}</Button>
++          <Button noTranslate style={{ width: 100 }} onClick={onDirect}>{text('selectServer.direct', 'Direct Connection')}</Button>
++          <div {...(addTip ? tooltip(() => [[{ text: addTip }]]) : {})}>
++            <Button noTranslate style={{ width: 100 }} disabled={lockedServers || !onAdd} onClick={onAdd}>{text('selectServer.add', 'Add Server')}</Button>
++          </div>
++        </div>
++        <div className={styles.footerRow}>
++          <Button noTranslate style={{ width: 74 }} disabled={!selected?.editable} onClick={() => selected && onServerAction('edit', selected.key)}>{text('selectServer.edit', 'Edit')}</Button>
++          <Button noTranslate style={{ width: 74 }} disabled={!selected?.editable} onClick={() => selected && onServerAction('delete', selected.key)}>{text('selectServer.delete', 'Delete')}</Button>
++          <Button noTranslate style={{ width: 74 }} onClick={onRefresh}>{text('selectServer.refresh', 'Refresh')}</Button>
++          <Button noTranslate style={{ width: 74 }} onClick={onClose}>{text('gui.back', 'Back')}</Button>
+         </div>
+       </div>
+     </div>
++    {tooltipShown && !hidden && <TextHoverTooltip lines={tooltipShown.lines} x={tooltipShown.x} y={tooltipShown.y} render={parts => <MessageFormatted parts={parts} />} />}
+   </div>
+ }
+ 
+diff --git a/src/react/ServersListProvider.tsx b/src/react/ServersListProvider.tsx
+index 87c864b..2b7eaec 100644
+--- a/src/react/ServersListProvider.tsx
++++ b/src/react/ServersListProvider.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useMemo, useState } from 'react'
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+ import { useUtilsEffect } from '@zardoy/react-util'
+ import { useSnapshot } from 'valtio'
+ import { supportedVersions } from 'minecraft-protocol'
+@@ -10,23 +10,21 @@ import { appQueryParams } from '../appParams'
+ import { fetchServerStatus, isServerValid } from '../api/mcStatusApi'
+ import { getServerInfo } from '../mineflayer/mc-protocol'
+ import { parseServerAddress } from '../parseServerAddress'
+-import ServersList, { getConnectProxy, getCurrentProxy, getCurrentUsername, ServerListItem } from './ServersList'
+-import AddServerOrConnect, { BaseServerInfo } from './AddServerOrConnect'
++import { uiText } from '../uiLanguage'
++import ServersList, { getConnectProxy, getCurrentProxy, getCurrentUsername, isReachableAddress, ServerListItem } from './ServersList'
++import AddServerOrConnect, { BaseServerInfo, rememberDirectAddress } from './AddServerOrConnect'
+ import { useDidUpdateEffect } from './utils'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+ import { useCopyKeybinding } from './simpleHooks'
+ import { AuthenticatedAccount, setNewServersList } from './serversStorage'
+ import { appStorage, StoreServerItem } from './appStorageProvider'
+-import { showNotification } from './NotificationProvider'
+ import { isLanAddress, useLanWorlds } from './lanWorlds'
+ 
+ const firstProtocolVersion = versionToNumber(supportedVersions[0])
+ const lastProtocolVersion = versionToNumber(supportedVersions.at(-1)!)
+ const protocolSupportedVersions = appSupportedVersions.filter(v => versionToNumber(v) >= firstProtocolVersion && versionToNumber(v) <= lastProtocolVersion)
+ 
+-const EXPLICIT_SHARE_SERVER_MODE = false
+-
+ if (appQueryParams.lockConnect) {
+   notHideableModalsWithoutForce.add('editServer')
+ }
+@@ -36,7 +34,9 @@ type AdditionalDisplayData = {
+   motd?: string | Record<string, any>
+   icon?: string
+   ping?: number
+-  players?: string
++  players?: { online: number, max: number }
++  /** the players the server named (its status' sample) */
++  playerNames?: string[]
+   version?: string
+   offline?: boolean
+ }
+@@ -47,12 +47,19 @@ const normalizeIp = (ip: string) => ip.replace(/https?:\/\//, '').replace(/\/(:|
+ const FETCH_DELAY = 100 // ms between each request
+ const MAX_CONCURRENT_REQUESTS = 10
+ 
++/** (Orthros) the edit screen shown: a server of the player's edited, one added, or the game's Direct Connection */
++type EditScreen = StoreServerItem | 'add' | 'direct'
++
+ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersList?: string[] }) => {
+-  const [serverEditScreen, setServerEditScreen] = useState<StoreServerItem | true | null>(null) // true for add
++  const [serverEditScreen, setServerEditScreen] = useState<EditScreen | null>(null)
+   const { authenticatedAccounts } = useSnapshot(appStorage)
+-  const [quickConnectIp, setQuickConnectIp] = useState('')
+-  const [selectedIndex, setSelectedIndex] = useState(0)
++  // (as the game's screen opens: no server selected — Join Server, Edit and Delete inactive until one is)
++  const [selectedIndex, setSelectedIndex] = useState<number | undefined>(undefined)
+   const [retriggerFocusCounter, setRetriggerFocusCounter] = useState(0)
++  // (Refresh: every server asked again, not from a cache)
++  const [refreshCounter, setRefreshCounter] = useState(0)
++  const refreshedPass = useRef(0)
++  const lockedServers = !!miscUiState.appConfig?.lockedServers && !customServersList
+ 
+   useEffect(() => {
+     if (!hidden) {
+@@ -80,41 +87,18 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+ 
+   const [additionalServerData, setAdditionalServerData] = useState<Record<string, AdditionalDisplayData>>({})
+ 
+-  // Add keyboard handler for moving servers
+-  useEffect(() => {
+-    const handleKeyDown = (e: KeyboardEvent) => {
+-      if (['input', 'textarea', 'select'].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) return
+-      if (!e.shiftKey || selectedIndex === undefined) return
+-      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+-      if (customServersList) return
+-      e.preventDefault()
+-      e.stopImmediatePropagation()
+-
+-      const newIndex = e.key === 'ArrowUp'
+-        ? Math.max(0, selectedIndex - 1)
+-        : Math.min(serversListProvided.length - 1, selectedIndex + 1)
+-
+-      if (newIndex === selectedIndex) return
+-      if (newIndex < 0 || newIndex >= serversListProvided.length) return
+-
+-      // Move server in the list
+-      const newList = [...serversListProvided]
+-      const oldItem = newList[selectedIndex]
+-      const newItem = newList[newIndex]
+-      if (oldItem.isRecommended || newItem.isRecommended) {
+-        return
+-      }
+-
+-      newList[selectedIndex] = newItem
+-      newList[newIndex] = oldItem
+-
+-      appStorage.serversList = newList
+-      setSelectedIndex(newIndex)
+-    }
+-
+-    document.addEventListener('keydown', handleKeyDown)
+-    return () => document.removeEventListener('keydown', handleKeyDown)
+-  }, [selectedIndex, serversListProvided])
++  /** one of the player's own servers moved up or down (the game's move arrows, Shift+↑↓) */
++  const moveServer = (index: number, dir: -1 | 1) => {
++    if (customServersList || lockedServers) return
++    const newIndex = index + dir
++    if (newIndex < 0 || newIndex >= serversListProvided.length || index >= serversListProvided.length) return
++    const newList = [...serversListProvided]
++    const oldItem = newList[index]
++    newList[index] = newList[newIndex]
++    newList[newIndex] = oldItem
++    appStorage.serversList = newList
++    setSelectedIndex(newIndex)
++  }
+ 
+   // (Orthros: the worlds opened to LAN on this site, after the servers, as the game lists its LAN worlds)
+   const lanWorlds = useLanWorlds(!hidden && !customServersList)
+@@ -129,17 +113,18 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+     })),
+     ...lanWorlds
+   ].map((server, index) => ({ ...server, index })), [serversListProvided, lanWorlds])
+-  // by lastJoined
+-  // const serversListSorted = useMemo(() => {
+-  //   return serversList.map((server, index) => ({ ...server, index })).sort((a, b) => (b.lastJoined ?? 0) - (a.lastJoined ?? 0))
+-  // }, [serversList])
++  // (Orthros: with lockedServers, the servers the page can reach only — the promoted ones and the LAN worlds —: the
++  // player's own list, which only an older release could fill, stays kept but unlisted)
++  const serversShown = useMemo(() => (lockedServers ? serversListSorted.filter(s => s.isRecommended) : serversListSorted), [serversListSorted, lockedServers])
+ 
+   const isEditScreenModal = useIsModalActive('editServer')
+ 
+   useUtilsEffect(({ signal }) => {
+     if (isEditScreenModal) return
++    // (asked without a cache until a pass after Refresh ends; the later ones — a LAN world come or gone — with it again)
++    const fresh = refreshCounter !== refreshedPass.current
+     const update = async () => {
+-      const queue = serversListSorted
++      const queue = serversShown
+         .map(server => {
+           if (!isServerValid(server.ip, true) || signal.aborted) return null
+ 
+@@ -169,25 +154,29 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+               if (isWebSocket) {
+                 try {
+                   const pingResult = await getServerInfo(server.ip, undefined, undefined, true)
++                  const { players } = pingResult.fullInfo
+                   data = {
+                     motd: pingResult.fullInfo.description,
+                     icon: pingResult.fullInfo.favicon,
+                     ping: pingResult.latency,
+-                    players: `${pingResult.fullInfo.players?.online ?? '??'}/${pingResult.fullInfo.players?.max ?? '??'}`,
++                    players: players ? { online: players.online, max: players.max } : undefined,
++                    playerNames: (players?.sample ?? []).map(p => p.name),
+                     offline: false
+                   } satisfies AdditionalDisplayData
+                 } catch (err) {
+                   data = { offline: true } satisfies AdditionalDisplayData
+                 }
+               } else {
+-                const status = await fetchServerStatus(server.ip, /* signal */undefined, server.versionOverride) // DONT ADD SIGNAL IT WILL CRUSH JS RUNTIME
++                const status = await fetchServerStatus(server.ip, /* signal */undefined, server.versionOverride, fresh) // DONT ADD SIGNAL IT WILL CRUSH JS RUNTIME
+                 if (status) {
+                   const { raw } = status
+                   data = {
+                     motd: status.formattedText,
+                     icon: status.icon,
+                     offline: status.offline,
+-                    players: raw.online && raw.players ? `${raw.players.online}/${raw.players.max}` : undefined,
++                    ping: raw.latency,
++                    players: raw.online && raw.players ? { online: raw.players.online, max: raw.players.max } : undefined,
++                    playerNames: raw.players?.list?.map(p => p.name_raw) ?? [],
+                     version: raw.online ? raw.version?.name_raw.replace(/^[^\d.]+/, '') : undefined,
+                   } satisfies AdditionalDisplayData
+                 }
+@@ -211,10 +200,17 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+       }
+ 
+       await Promise.all(activeRequests)
++      if (!signal.aborted) refreshedPass.current = refreshCounter
+     }
+ 
+     void update()
+-  }, [serversListSorted, isEditScreenModal])
++  }, [serversShown, isEditScreenModal, refreshCounter])
++
++  /** the game's Refresh (F5): every server pinging again */
++  const refresh = useCallback(() => {
++    setAdditionalServerData({})
++    setRefreshCounter(c => c + 1)
++  }, [])
+ 
+   useDidUpdateEffect(() => {
+     if (serverEditScreen && !isEditScreenModal) {
+@@ -232,7 +228,7 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+   }, [isEditScreenModal])
+ 
+   useCopyKeybinding(() => {
+-    const item = serversListProvided[selectedIndex]
++    const item = selectedIndex === undefined ? undefined : serversListSorted[selectedIndex]
+     if (!item) return
+     let str = `${item.ip}`
+     if (item.versionOverride) {
+@@ -242,6 +238,7 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+   })
+ 
+   const editModalJsx = isEditScreenModal ? <AddServerOrConnect
++    mode={serverEditScreen === 'direct' ? 'direct' : serverEditScreen && serverEditScreen !== 'add' ? 'edit' : 'add'}
+     placeholders={{
+       proxyOverride: getCurrentProxy(),
+       usernameOverride: getCurrentUsername(),
+@@ -252,23 +249,26 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+     }}
+     onConfirm={(info) => {
+       if (!serverEditScreen) return
+-      if (serverEditScreen === true) {
+-        const server: StoreServerItem = { ...info, lastJoined: Date.now() } // so it appears first
+-        appStorage.serversList = [server, ...(appStorage.serversList ?? serversListProvided)]
++      if (serverEditScreen === 'direct') {
++        rememberDirectAddress(info.ip)
++        setServerEditScreen(null)
++        joinServer(info.ip, { shouldSave: false })
++        return
++      }
++      if (serverEditScreen === 'add') {
++        // (the game adds a server at the end of its list)
++        appStorage.serversList = [...(appStorage.serversList ?? serversListProvided), info]
+       } else {
+         const index = appStorage.serversList?.indexOf(serverEditScreen)
+-        if (index !== undefined) {
+-          const { lastJoined } = appStorage.serversList![index]
+-          appStorage.serversList![index] = { ...info, lastJoined }
++        if (index !== undefined && index !== -1) {
++          appStorage.serversList![index] = { ...appStorage.serversList![index], ...info }
+         }
+       }
+       setServerEditScreen(null)
+     }}
+-    accounts={authenticatedAccounts.map(a => a.username)}
+-    initialData={!serverEditScreen || serverEditScreen === true ? {
+-      ip: quickConnectIp
+-    } : serverEditScreen}
++    initialData={serverEditScreen && serverEditScreen !== 'add' && serverEditScreen !== 'direct' ? serverEditScreen : undefined}
+     onQsConnect={(info) => {
++      if (!isReachableAddress(info.ip)) return
+       const connectOptions: ConnectOptions = {
+         username: info.usernameOverride || getCurrentUsername() || '',
+         server: normalizeIp(info.ip),
+@@ -309,6 +309,8 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+       ip = server.ip
+       overrides = server
+     }
++    // (Orthros, lockedServers: no websocket address, which the browser would open itself — the gateway would not see it)
++    if (!isReachableAddress(ip)) return
+ 
+     const lastJoinedUsername = serversListProvided.find(s => s.usernameOverride)?.usernameOverride
+     let username = overrides.usernameOverride || getCurrentUsername() || ''
+@@ -332,127 +334,78 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+       botVersion: overrides.versionOverride ?? /* legacy */ overrides['version'],
+       ignoreQs: true,
+       authenticatedAccount,
+-      saveServerToHistory: isLanAddress(ip) ? false : shouldSave,
++      // (Orthros: the game saves no server it joins — its list is the player's own, Direct Connection keeps the
++      // address typed only —; with lockedServers, nothing in the client's history either)
++      saveServerToHistory: isLanAddress(ip) || lockedServers ? false : shouldSave,
+       onSuccessfulPlay () {
+-        if (isLanAddress(ip)) return // (Orthros: a LAN world is not saved, lanWorlds.ts)
+-        if (shouldSave !== false && !serversListProvided.some(s => s.ip === ip)) {
+-          const newServersList: StoreServerItem[] = [
+-            {
+-              ip,
+-              lastJoined: Date.now(),
+-              versionOverride: overrides.versionOverride,
+-              numConnects: 1
+-            },
+-            ...serversListProvided
+-          ]
+-          setNewServersList(newServersList)
+-          miscUiState.loadedServerIndex = (newServersList.length - 1).toString()
+-        }
+-
+-        if (shouldSave === undefined) { // loading saved
+-          // find and update
+-          const server = serversListProvided.find(s => s.ip === ip)
+-          if (server) {
+-            // move to top
+-            const newList = [...serversListProvided]
+-            const index = newList.indexOf(server)
+-            const thisItem = newList[index]
+-            newList.splice(index, 1)
+-            newList.unshift(thisItem)
+-
+-            server.lastJoined = Date.now()
+-            server.numConnects = (server.numConnects || 0) + 1
+-            setNewServersList(newList)
+-          }
++        if (isLanAddress(ip) || shouldSave !== undefined) return // (Orthros: a LAN world is not saved, lanWorlds.ts)
++        // (a server of the player's own list: when it was last joined and how often, its place kept as the game keeps it)
++        const saved = serversListProvided.find(s => s.ip === ip)
++        if (saved) {
++          saved.lastJoined = Date.now()
++          saved.numConnects = (saved.numConnects || 0) + 1
++          setNewServersList([...serversListProvided])
+         }
+       },
+-      serverIndex: shouldSave ? serversListProvided.length.toString() : indexOrIp // assume last
++      serverIndex: shouldSave === undefined ? indexOrIp : undefined
+     } satisfies ConnectOptions
+     dispatchEvent(new CustomEvent('connect', { detail: options }))
+   }
+ 
+-  const shareServer = async (server: StoreServerItem) => {
+-    try {
+-      const qs = new URLSearchParams()
+-      qs.set('ip', server.ip)
+-      if (server.proxyOverride) qs.set('proxy', server.proxyOverride)
+-      if (server.versionOverride) qs.set('version', server.versionOverride)
+-      qs.set('username', server.usernameOverride ?? '')
+-      const shareUrl = `${window.location.origin}${window.location.pathname}?${qs.toString()}`
+-      await navigator.clipboard.writeText(shareUrl)
+-      const MESSAGE = 'Join link copied: send it to friends to join this server'
+-      if (EXPLICIT_SHARE_SERVER_MODE) {
+-        await showOptionsModal(MESSAGE, [])
+-      } else {
+-        showNotification(MESSAGE)
+-      }
+-    } catch (err) {
+-      console.error(err)
+-      showNotification('Failed to copy the join link')
+-    }
+-  }
+-
+   const serversListJsx = <ServersList
+-    joinServer={joinServer}
+-    lockedEditing={!!customServersList}
+-    customListTitle={customServersList ? 'Provided Servers' : undefined}
+-    setQuickConnectIp={setQuickConnectIp}
+-    onProfileClick={async () => {
+-      if (authenticatedAccounts.length === 0) {
+-        await showOptionsModal('No Microsoft accounts signed in. You sign in when joining a server that needs it, or with Account in the Advanced options of a server.', [])
+-        return
+-      }
+-      const username = await showOptionsModal('Signed in Microsoft accounts: pick one to sign out', authenticatedAccounts.map(a => a.username))
+-      if (!username) return
+-      appStorage.authenticatedAccounts = authenticatedAccounts.filter(a => a.username !== username)
+-    }}
++    lockedServers={lockedServers}
+     onServerAction={(action, key) => {
+       const index = Number(key)
+       if (action === 'load') {
+         joinServer({ ip: key }, {})
+         return
+       }
+-      if (action === 'share') {
+-        const server = serversListSorted[index]
+-        if (server) void shareServer(server)
+-        return
+-      }
+       const server = serversListProvided[index]
+-      if (!server) return
++      if (!server || customServersList || lockedServers) return
+       if (action === 'edit') {
+         setServerEditScreen(server)
+       }
+       if (action === 'delete') {
+-        void showOptionsModal(`Remove ${server.name || server.ip} from your servers?`, ['Remove']).then(confirmed => {
+-          if (!confirmed) return
++        // (the game's ConfirmScreen: its question, the server's name "will be lost forever!", Delete or Cancel)
++        const deleteButton = uiText('selectServer.deleteButton', 'Delete')
++        void showOptionsModal(uiText('selectServer.deleteQuestion', 'Are you sure you want to remove this server?'), [deleteButton], {
++          minecraftJsonMessage: JSON.stringify({ text: uiText('selectServer.deleteWarning', '\'%s\' will be lost forever! (A long time!)', server.name || server.ip) }) as any,
++        }).then(confirmed => {
++          if (confirmed !== deleteButton) return
+           appStorage.serversList = appStorage.serversList!.filter(s => s !== server)
++          setSelectedIndex(undefined)
+         })
+       }
+     }}
+-    onAdd={() => setServerEditScreen(true)}
++    onMove={(key, dir) => moveServer(Number(key), dir)}
++    onAdd={customServersList ? undefined : () => setServerEditScreen('add')}
++    onDirect={() => setServerEditScreen('direct')}
++    onRefresh={refresh}
+     onClose={() => hideCurrentModal()}
+-    servers={serversListSorted.map((server): ServerListItem => {
++    servers={serversShown.map((server): ServerListItem => {
+       const additional = additionalServerData[server.ip]
++      const lan = isLanAddress(server.ip)
+       return {
+         key: server.index.toString(),
+         title: server.name || server.ip,
+-        address: server.ip,
++        // (a LAN world: its code, which Direct Connection takes, as the game shows a LAN world's address)
++        address: lan ? /^lan-([a-z\d]+)\./i.exec(server.ip)?.[1]?.toUpperCase() ?? server.ip : server.ip,
+         icon: additional?.icon,
+-        motd: additional?.motd ?? server.description,
++        motd: lan ? server.description : additional?.motd ?? server.description,
+         // the status API is not asked about local network addresses (only websocket servers are pinged directly): no status, not "Pinging..." forever
+         status: isServerValid(server.ip, /^wss?:\/\//.test(server.ip)) ? additional ? (additional.offline ? 'offline' : 'online') : 'loading' : 'unknown',
+         ping: additional?.ping,
+         players: additional?.players,
+-        version: server.versionOverride ?? additional?.version,
+-        featured: !!server.isRecommended,
+-        overrides: server.usernameOverride ? `as ${server.usernameOverride}` : undefined,
++        playerNames: additional?.playerNames,
++        lan,
++        editable: !server.isRecommended && !customServersList && !lockedServers,
+       }
+     })}
+     hidden={hidden}
+     onRowSelect={(key) => {
+       setSelectedIndex(Number(key))
+     }}
+-    selectedKey={String(selectedIndex)}
++    selectedKey={selectedIndex === undefined ? undefined : String(selectedIndex)}
+     retriggerFocusCounter={retriggerFocusCounter}
+   />
+   return <>
+diff --git a/src/react/serversList.module.css b/src/react/serversList.module.css
+index f5e6117..933e671 100644
+--- a/src/react/serversList.module.css
++++ b/src/react/serversList.module.css
+@@ -1,681 +1,246 @@
+-/* Multiplayer screen: quick connect on top, server cards, proxy in the footer. GUI pixels (scaled by --guiScale). */
++/* Orthros: vanilla's multiplayer screens (26.1) in the interface's pixels — the game's places and sizes:
++   JoinMultiplayerScreen (its header 33 pixels high, its footer 60 with two rows of buttons, its list between them: rows
++   305 × 36, their content 301 × 32 two pixels inside), DirectJoinServerScreen and ManageServerScreen (laid out by their
++   own positions in AddServerOrConnect.tsx). Texts in the game's font: one of its pixels is 0.1em, lines 9 pixels high. */
+ 
+-.root {
+-  --servers-bg: rgba(10, 10, 12, 0.82);
+-  --servers-border: rgba(255, 255, 255, 0.14);
+-  --servers-muted: #a0a0a0;
+-  --servers-accent: #6cc349;
+-  --servers-accent-bg: #3b7a26;
+-  --servers-field-border: #5c5c5c;
+-
+-  align-items: center;
+-  padding: 6px calc(6px + env(safe-area-inset-right) / 2) 6px calc(6px + env(safe-area-inset-left) / 2);
+-  font-family: minecraft, mojangles, monospace;
+-  /* one line box for text and icons: they centre on the same axis */
+-  line-height: 1;
+-  color: #fff;
+-  text-shadow: 1px 1px #000;
+-  box-sizing: border-box;
+-}
+-
+-.root * {
+-  box-sizing: border-box;
+-}
+-
+-.panel {
+-  display: flex;
++.screen {
+   flex-direction: column;
+-  width: min(100%, 470px);
+-  height: min(100%, 340px);
+-  background: var(--servers-bg);
+-  border: 1px solid var(--servers-border);
+-  box-shadow: 0 0 0 1px #000;
+-}
+-
+-.muted {
+-  color: var(--servers-muted);
+-}
+-
+-/* portrait phones: whole height, clear of the rotate / fullscreen buttons */
+-@media (orientation: portrait) {
+-  .root {
+-    padding-top: 28px;
+-  }
+-
+-  .panel:not(.formPanel) {
+-    height: 100%;
+-  }
+-}
+-
+-/* header */
+-
+-.header {
+-  display: flex;
+-  align-items: center;
+-  gap: 6px;
+-  padding: 3px;
+-  border-bottom: 1px solid var(--servers-border);
+-}
+-
+-.title {
++  align-items: stretch;
++  font-family: mojangles, minecraft, monospace;
+   font-size: 10px;
+-  white-space: nowrap;
+-}
+-
+-.headerSpacer {
+-  flex: 1;
+-}
+-
+-.username {
+-  display: flex;
+-  align-items: center;
+-  height: 16px;
+-  background: #000;
+-  border: 1px solid var(--servers-field-border);
+-}
+-
+-.username:focus-within {
+-  border-color: #fff;
+-}
+-
+-.usernameIcon {
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  height: 100%;
+-  padding: 0 3px;
+-  font-size: 9px;
+-  color: var(--servers-muted);
+-  background: none;
+-  border: none;
+-  cursor: pointer;
+-}
+-
+-.usernameIcon:hover,
+-.usernameIcon:focus-visible {
+-  color: #fff;
+-  outline: none;
+-}
+-
+-.username input {
+-  padding-left: 3px;
+-}
+-
+-.username input,
+-.addressField input {
+-  min-width: 0;
+-  height: 100%;
+-  padding: 0;
+-  font: inherit;
+-  font-size: 9px;
+-  color: #fff;
+-  background: transparent;
+-  border: none;
+-  border-radius: 0;
+-  outline: none;
+-}
+-
+-.username input {
+-  width: 86px;
+-}
+-
+-.username input.invalid {
+-  color: #ff8080;
+-}
+-
+-.username input:disabled {
+-  color: var(--servers-muted);
++  color: white;
++  user-select: none;
++  image-rendering: pixelated;
+ }
+ 
+-.accountsButton {
+-  display: flex;
+-  align-items: center;
+-  gap: 2px;
+-  height: 100%;
+-  padding: 0 3px;
+-  font: inherit;
+-  font-size: 8px;
+-  color: var(--servers-accent);
+-  background: rgba(255, 255, 255, 0.08);
+-  border: none;
+-  border-left: 1px solid var(--servers-field-border);
+-  cursor: pointer;
++.text {
++  position: absolute;
++  height: 9px;
++  line-height: 9px;
++  white-space: pre;
++  text-shadow: 1px 1px 0 #3f3f3f;
+ }
+ 
+-/* quick connect */
+-
+-.quickConnect {
+-  display: flex;
+-  align-items: center;
+-  gap: 3px;
+-  padding: 5px;
++.center {
++  transform: translateX(-50%);
+ }
+ 
+-.addressField {
+-  display: flex;
+-  align-items: center;
+-  flex: 1;
+-  min-width: 0;
+-  height: 20px;
+-  background: #000;
+-  border: 1px solid var(--servers-field-border);
+-}
+-
+-.addressField:focus-within {
+-  border-color: #fff;
++.header {
++  position: relative;
++  flex: none;
++  height: 33px;
+ }
+ 
+-.addressField input {
++/* the list: its background between the header's and the footer's separators (AbstractSelectionList) */
++.list {
++  position: relative;
+   flex: 1;
+-  font-size: 10px;
+-}
+-
+-.addressField input::placeholder,
+-.username input::placeholder {
+-  color: #6c6c6c;
+-}
+-
+-.addressIcon {
+-  margin: 0 4px;
+-  font-size: 10px;
+-  color: var(--servers-muted);
+-}
+-
+-.saveToggle {
+-  display: flex;
+-  align-items: center;
+-  gap: 3px;
+-  height: 20px;
+-  padding: 0 4px;
+-  font: inherit;
+-  font-size: 9px;
+-  color: var(--servers-muted);
+-  text-shadow: inherit;
+-  background: none;
+-  border: 1px solid transparent;
+-  cursor: pointer;
+-}
+-
+-.saveToggle:hover,
+-.saveToggle:focus-visible {
+-  border-color: var(--servers-field-border);
+-  outline: none;
++  min-height: 0;
++  background: url('mc-assets/dist/other-textures/latest/gui/menu_list_background.png') 0 0 / 32px 32px repeat;
+ }
+ 
+-.saveToggleOn {
+-  color: #fff;
++.list::before,
++.list::after {
++  content: '';
++  position: absolute;
++  left: 0;
++  right: 0;
++  height: 2px;
++  pointer-events: none;
+ }
+ 
+-.connectButton {
+-  flex-shrink: 0;
+-  /* (at least as wide as before, wider for a longer label: French "Rejoindre") */
+-  min-width: 56px;
++.list::before {
++  top: -2px;
++  background: url('mc-assets/dist/other-textures/latest/gui/header_separator.png') 0 0 / 32px 2px repeat-x;
+ }
+ 
+-.quickHint {
+-  padding: 2px 6px 4px;
+-  overflow: hidden;
+-  font-size: 7px;
+-  color: #777;
+-  white-space: nowrap;
+-  text-overflow: ellipsis;
+-  text-shadow: none;
++.list::after {
++  bottom: -2px;
++  background: url('mc-assets/dist/other-textures/latest/gui/footer_separator.png') 0 0 / 32px 2px repeat-x;
+ }
+ 
+-/* list */
+-
+-.list {
+-  flex: 1;
+-  min-height: 0;
+-  padding: 0 4px 4px;
++.scroll {
++  position: absolute;
++  inset: 0;
++  overflow-x: hidden;
+   overflow-y: auto;
+-  overscroll-behavior: contain;
+-  border-top: 1px solid var(--servers-border);
+-  /* the game's square scrollbar (::-webkit-scrollbar in Chat.css): standard scrollbar properties would replace it in Chrome, so only Firefox gets "thin" */
+-  scrollbar-width: var(--thin-if-firefox);
+-}
+-
+-.groupHeader {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  margin: 6px 2px 3px;
+-  font-size: 8px;
+-  color: var(--servers-accent);
+-  letter-spacing: 1px;
+-  text-transform: uppercase;
+-}
+-
+-
+-.empty,
+-.emptyGroup {
+-  padding: 12px 0;
+-  font-size: 9px;
+-  color: var(--servers-muted);
+-  text-align: center;
++  outline: none;
++  scrollbar-width: thin;
++  scrollbar-color: #c0c0c0 #000000;
+ }
+ 
+-.emptyGroup {
+-  padding: 6px 0 10px;
+-  border: 1px dashed #444;
++.rows {
++  width: 305px;
++  margin: 0 auto;
++  padding: 4px 0;
+ }
+ 
+-.server {
++/* an entry: its selection box (renderSelection: a one-pixel frame, white while the list has the focus, else grey, black
++   inside), its content two pixels inside */
++.row {
+   position: relative;
+-  overflow: hidden;
+-  margin-bottom: 2px;
+-  background: rgba(255, 255, 255, 0.04);
+-  border: 1px solid transparent;
++  height: 36px;
+   outline: none;
+-  cursor: pointer;
+ }
+ 
+-.server:hover {
+-  background: rgba(255, 255, 255, 0.08);
++.selected {
++  background: #000000;
++  box-shadow: inset 0 0 0 1px #808080;
+ }
+ 
+-.serverSelected {
+-  background: rgba(255, 255, 255, 0.1);
+-  border-color: #fff;
++.scroll:focus-within .selected {
++  box-shadow: inset 0 0 0 1px #ffffff;
+ }
+ 
+-.serverMain {
+-  display: flex;
+-  align-items: center;
+-  gap: 5px;
+-  padding: 2px;
++.content {
++  position: absolute;
++  left: 2px;
++  top: 2px;
++  width: 301px;
++  height: 32px;
+ }
+ 
+-.serverIcon {
+-  flex-shrink: 0;
++.icon {
++  position: absolute;
++  left: 0;
++  top: 0;
+   width: 32px;
+   height: 32px;
+-  image-rendering: pixelated;
+ }
+ 
+-.serverIconEmpty {
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  font-size: 14px;
+-  color: #666;
+-  background: rgba(0, 0, 0, 0.4);
+-}
+-
+-.serverInfo {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 1px;
+-  flex: 1;
+-  min-width: 0;
+-}
+-
+-.serverTitleLine {
+-  display: flex;
+-  align-items: center;
+-  gap: 4px;
+-}
+-
+-.serverTitle {
+-  flex: 1;
+-  min-width: 0;
+-  overflow: hidden;
+-  font-size: 10px;
+-  white-space: nowrap;
+-  text-overflow: ellipsis;
+-}
+-
+-.serverStatus {
+-  display: flex;
+-  align-items: center;
+-  gap: 4px;
+-  flex-shrink: 0;
+-  font-size: 8px;
+-  color: var(--servers-muted);
+-}
+-
+-.serverPlayers {
+-  display: flex;
+-  align-items: center;
+-  gap: 2px;
+-}
+-
+-.offlineText {
+-  color: #ff6b6b;
+-}
+-
+-.serverMotd {
+-  max-height: 18px;
+-  overflow: hidden;
+-  font-size: 8px;
+-  line-height: 9px;
+-  white-space: pre;
+-  text-overflow: ellipsis;
+-}
+-
+-.serverMeta {
+-  overflow: hidden;
+-  font-size: 7px;
+-  color: #808080;
+-  white-space: nowrap;
+-  text-overflow: ellipsis;
+-  text-shadow: none;
+-}
+-
+-.bars {
+-  display: flex;
+-  align-items: flex-end;
+-  gap: 1px;
+-  height: 10px;
+-}
+-
+-.bars > span {
+-  width: 2px;
+-  background: #444;
+-}
+-
+-.bars > span.barOn {
+-  background: var(--servers-accent);
+-}
+-
+-.barsLoading > span {
+-  animation: barsPulse 1s infinite;
++/* the icon under the pointer: darkened, the join arrow over it (and the move arrows of the player's own servers) */
++.iconHover {
++  position: absolute;
++  left: 0;
++  top: 0;
++  width: 32px;
++  height: 32px;
++  display: none;
++  background: rgba(144, 144, 144, 0.627);
+ }
+ 
+-.barsLoading > span:nth-child(2) { animation-delay: 0.15s; }
+-.barsLoading > span:nth-child(3) { animation-delay: 0.3s; }
+-.barsLoading > span:nth-child(4) { animation-delay: 0.45s; }
+-
+-.barsOffline > span {
+-  background: #7a2f2f;
++.row:hover .iconHover {
++  display: block;
+ }
+ 
+-@keyframes barsPulse {
+-  50% {
+-    background: #9a9a9a;
+-  }
++.sprite {
++  position: absolute;
++  left: 0;
++  top: 0;
++  width: 32px;
++  height: 32px;
++  background-size: 32px 32px;
++  pointer-events: none;
+ }
+ 
+-.joinButton {
+-  flex-shrink: 0;
+-  min-width: 44px;
++.statusIcon {
++  position: absolute;
++  left: 286px;
++  top: 0;
++  width: 10px;
++  height: 8px;
++  background-size: 10px 8px;
+ }
+ 
+-.serverActions {
+-  display: flex;
+-  align-items: center;
+-  gap: 3px;
+-  padding: 2px 2px 3px 39px;
++/* the player count, right-aligned before the status icon */
++.status {
++  position: absolute;
++  right: 20px;
++  top: 1px;
++  height: 9px;
+ }
+ 
+-
+-.reorderHint {
+-  margin-left: auto;
+-  font-size: 7px;
+-  color: #6f6f6f;
+-  text-shadow: none;
++.status > div {
++  position: static !important;
+ }
+ 
+-/* footer */
+-
++/* the footer's two rows of buttons (100 and 74 pixels wide, 4 apart) */
+ .footer {
++  flex: none;
++  height: 60px;
+   display: flex;
++  flex-direction: column;
+   align-items: center;
++  justify-content: center;
+   gap: 4px;
+-  padding: 3px;
+-  border-top: 1px solid var(--servers-border);
+ }
+ 
+-.footerChip {
++.footerRow {
+   display: flex;
+-  align-items: center;
+-  gap: 3px;
+-  min-width: 0;
+-  height: 16px;
+-  padding: 0 5px;
+-  font: inherit;
+-  font-size: 8px;
+-  color: #ddd;
+-  text-shadow: inherit;
+-  background: rgba(0, 0, 0, 0.4);
+-  border: 1px solid #555;
+-  cursor: pointer;
+-}
+-
+-.footerChip:hover:not(:disabled),
+-.footerChip:focus-visible {
+-  border-color: #fff;
+-  outline: none;
+-}
+-
+-.footerChip:disabled {
+-  cursor: default;
+-  opacity: 0.7;
+-}
+-
+-.footerChipLabel {
+-  color: var(--servers-muted);
+-}
+-
+-.footerChipValue {
+-  overflow: hidden;
+-  white-space: nowrap;
+-  text-overflow: ellipsis;
+-}
+-
+-.footerChipPing {
+-  color: limegreen;
+-}
+-
+-
+-/* add / edit server form (same panel) */
+-
+-.formPanel {
+-  position: relative;
+-  z-index: 13;
+-  width: min(100%, 360px);
+-  height: auto;
+-  max-height: 100%;
+-}
+-
+-.formBody {
+-  display: flex;
+-  flex-direction: column;
+   gap: 4px;
+-  min-height: 0;
+-  padding: 6px 6px 8px;
+-  overflow-y: auto;
+ }
+ 
+-.formField {
+-  display: flex;
+-  align-items: flex-start;
+-  gap: 6px;
++.footerRow > * {
++  flex: none;
+ }
+ 
+-.formLabel {
+-  flex-shrink: 0;
+-  width: 70px;
+-  padding-top: 5px;
+-  font-size: 9px;
+-  color: var(--servers-muted);
++/* DirectJoinServerScreen, ManageServerScreen */
++.form {
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  color: white;
++  user-select: none;
+ }
+ 
+-.formControl {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 2px;
+-  flex: 1;
+-  min-width: 0;
++.form > * {
++  position: absolute;
+ }
+ 
+-.formInput {
+-  width: 100%;
++/* an edit box (widget/text_field, highlighted when focused): 200 × 20, its text 4 pixels in, #E0E0E0 */
++.field {
++  box-sizing: border-box;
++  width: 200px;
+   height: 20px;
++  margin: 0;
+   padding: 0 4px;
+-  font: inherit;
+-  font-size: 10px;
+-  color: #fff;
+-  background: #000;
+-  border: 1px solid var(--servers-field-border);
+-  border-radius: 0;
++  border-style: solid;
++  border-width: 1px;
++  border-image-slice: 1 fill;
++  border-image-source: url('mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field.png');
++  background: none;
+   outline: none;
+-}
+-
+-.formInput:focus {
+-  border-color: #fff;
+-}
+-
+-.formInput:disabled {
+-  color: var(--servers-muted);
+-  opacity: 0.7;
+-}
+-
+-.formInput::placeholder {
+-  color: #6c6c6c;
+-}
+-
+-.formInputInvalid {
+-  border-color: #c94c4c;
+-}
+-
+-.formSelect {
+-  padding-right: 16px;
+-  appearance: none;
+-  -webkit-appearance: none;
+-  font-size: 10px;
+-  cursor: pointer;
+-}
+-
+-.formSelect option {
+-  color: #fff;
+-  background: #111;
+-}
+-
+-.selectWrap {
+-  position: relative;
+-  display: flex;
+-  align-items: center;
+-}
+-
+-.selectChevron {
+-  position: absolute;
+-  right: 4px;
+-  font-size: 10px;
+-  color: var(--servers-muted);
+-  pointer-events: none;
+-}
+-
+-.warnText {
+-  color: #e0c050;
+-}
+-
+-.formHint {
+-  font-size: 7px;
+-  text-shadow: none;
+-}
+-
+-.onlineText {
+-  color: limegreen;
+-}
+-
+-.advancedToggle {
+-  display: flex;
+-  align-items: center;
+-  gap: 4px;
+-  margin-top: 2px;
+-  padding: 2px 0;
+   font: inherit;
+-  font-size: 9px;
+-  color: #fff;
+-  text-align: left;
+-  text-shadow: inherit;
+-  background: none;
+-  border: none;
+-  border-top: 1px solid var(--servers-border);
+-  cursor: pointer;
++  line-height: 18px;
++  color: #e0e0e0;
++  caret-color: #d0d0d0;
++  text-shadow: 1px 1px 0 #383838;
++  user-select: text;
+ }
+ 
+-.advancedToggle .muted {
+-  font-size: 7px;
+-}
+-
+-.formFooter {
+-  justify-content: flex-end;
+-  gap: 4px;
++.field:focus {
++  border-image-source: url('mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png');
+ }
+ 
+-.checkbox {
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  width: 9px;
+-  height: 9px;
+-  font-size: 8px;
+-  color: #fff;
+-  background: #000;
+-  border: 1px solid var(--servers-field-border);
+-}
+-
+-.saveToggleOn .checkbox {
+-  background: var(--servers-accent-bg);
+-  border-color: var(--servers-accent);
++.field::placeholder {
++  color: #808080;
++  text-shadow: 1px 1px 0 #202020;
+ }
+ 
+-.formButton {
+-  min-width: 70px;
++.field:focus::placeholder {
++  color: transparent;
+ }
+ 
+-/* pixel icons: a 1em square centred box (the icon font's default line box sits higher than the game font) */
+-.root :global([class*='pixelart-icons-font-']),
+-.button :global([class*='pixelart-icons-font-']) {
+-  display: inline-flex;
+-  align-items: center;
+-  justify-content: center;
+-  flex-shrink: 0;
+-  width: 1em;
+-  height: 1em;
+-  line-height: 1;
+-}
+-
+-.root :global([class*='pixelart-icons-font-'])::before,
+-.button :global([class*='pixelart-icons-font-'])::before {
++/* a button's label wider than the button: scrolled to its end and back (ScrollingLabel) */
++.scrollingLabel {
+   display: block;
+-  line-height: 1;
+-  /* measured: the icons are centred in their box, the game font's letters sit ~0.04em below the middle of theirs */
+-  transform: translateY(0.04em);
+-}
+-
+-/* icon alone: centred, without the shift that lines icons up with text */
+-.usernameIcon :global([class*='pixelart-icons-font-'])::before,
+-.addressIcon::before {
+-  transform: none;
++  overflow: hidden;
++  white-space: nowrap;
+ }
+ 
+-/* the "users" icon is drawn 0.085em above the middle of its glyph */
+-.root :global(.pixelart-icons-font-users)::before {
+-  transform: translateY(0.125em);
++.scrollingLabel > span {
++  display: inline-block;
+ }
+ 
+-/* right after the avatar */
+-.username > input {
+-  padding-left: 1px;
++.scrollingText {
++  animation: scrollingLabel 3s ease-in-out infinite alternate;
+ }
+ 
+-/* blurred server icon behind the card (clipped by it), the content stays on top */
+-.serverGlow {
+-  position: absolute;
+-  inset: -12px;
+-  z-index: 0;
+-  background-position: center;
+-  background-size: cover;
+-  filter: blur(10px) saturate(1.4);
+-  opacity: 0.22;
+-  pointer-events: none;
+-}
++@keyframes scrollingLabel {
++  from {
++    transform: translateX(0);
++  }
+ 
+-.serverMain,
+-.serverActions {
+-  position: relative;
+-  z-index: 1;
++  to {
++    transform: translateX(var(--overflow));
++  }
+ }
+diff --git a/src/react/serversList.module.css.d.ts b/src/react/serversList.module.css.d.ts
+index 8aff5e3..0b99dbd 100644
+--- a/src/react/serversList.module.css.d.ts
++++ b/src/react/serversList.module.css.d.ts
+@@ -1,72 +1,27 @@
+ // This file is automatically generated.
+ // Please do not change this file!
+ interface CssExports {
+-  accountsButton: string;
+-  addressField: string;
+-  addressIcon: string;
+-  advancedToggle: string;
+-  barOn: string;
+-  bars: string;
+-  barsLoading: string;
+-  barsOffline: string;
+-  barsPulse: string;
+-  button: string;
+-  checkbox: string;
+-  connectButton: string;
+-  empty: string;
+-  emptyGroup: string;
++  center: string;
++  content: string;
++  field: string;
+   footer: string;
+-  footerChip: string;
+-  footerChipLabel: string;
+-  footerChipPing: string;
+-  footerChipValue: string;
+-  formBody: string;
+-  formButton: string;
+-  formControl: string;
+-  formField: string;
+-  formFooter: string;
+-  formHint: string;
+-  formInput: string;
+-  formInputInvalid: string;
+-  formLabel: string;
+-  formPanel: string;
+-  formSelect: string;
+-  groupHeader: string;
++  footerRow: string;
++  form: string;
+   header: string;
+-  headerSpacer: string;
+-  invalid: string;
+-  joinButton: string;
++  icon: string;
++  iconHover: string;
+   list: string;
+-  muted: string;
+-  offlineText: string;
+-  onlineText: string;
+-  panel: string;
+-  quickConnect: string;
+-  quickHint: string;
+-  reorderHint: string;
+-  root: string;
+-  saveToggle: string;
+-  saveToggleOn: string;
+-  selectChevron: string;
+-  selectWrap: string;
+-  server: string;
+-  serverActions: string;
+-  serverGlow: string;
+-  serverIcon: string;
+-  serverIconEmpty: string;
+-  serverInfo: string;
+-  serverMain: string;
+-  serverMeta: string;
+-  serverMotd: string;
+-  serverPlayers: string;
+-  serverSelected: string;
+-  serverStatus: string;
+-  serverTitle: string;
+-  serverTitleLine: string;
+-  title: string;
+-  username: string;
+-  usernameIcon: string;
+-  warnText: string;
++  row: string;
++  rows: string;
++  screen: string;
++  scroll: string;
++  scrollingLabel: string;
++  scrollingText: string;
++  selected: string;
++  sprite: string;
++  status: string;
++  statusIcon: string;
++  text: string;
+ }
+ declare const cssExports: CssExports;
+ export default cssExports;
+diff --git a/src/uiLanguageTexts.ts b/src/uiLanguageTexts.ts
+index 223b98a..1e78bd7 100644
+--- a/src/uiLanguageTexts.ts
++++ b/src/uiLanguageTexts.ts
+@@ -226,6 +226,7 @@ export const ORTHROS_TEXTS: Record<string, Record<string, string>> = {
+     Account: 'Compte',
+     Microsoft: 'Microsoft',
+     // ------------------------------------------------ the server list
++    "Only this version's servers and its worlds open to LAN can be reached from Orthros.": 'Depuis Orthros, seuls les serveurs de cette version et ses mondes ouverts au réseau local sont accessibles.',
+     'Your Servers': 'Vos serveurs',
+     Featured: 'En vedette',
+     'Provided Servers': 'Serveurs proposés',

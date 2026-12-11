@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { worldAt, worldsProblem } from './minecraft-worlds.js';
@@ -43,6 +44,8 @@ export function minecraftProblem(m) {
       && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))
       && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public)))))
     return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w- ni lan-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
+  if (!m.servers.every((v) => v.resourcePacks === undefined || (Array.isArray(v.resourcePacks) && v.resourcePacks.length <= 8 && v.resourcePacks.every(isServerPack))))
+    return 'minecraft.servers[].resourcePacks : 8 packs au plus { url (http(s), celle que le serveur envoie), sha1 (40 chiffres hexadécimaux) }';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
     return 'minecraft.clientVersions : 1 à 12 versions du client (« 26.1 », « 1.21.4 »…), distinctes, la première par défaut';
   if (m.reserved !== undefined && (!Array.isArray(m.reserved) || m.reserved.length > 64 || !m.reserved.every((n) => typeof n === 'string' && NAME.test(n))))
@@ -50,6 +53,9 @@ export function minecraftProblem(m) {
   if (m.guests !== undefined && typeof m.guests !== 'boolean') return 'minecraft.guests doit être un booléen';
   return worldsProblem(m.worlds, m.servers);
 }
+
+/** A server's resource pack as the manifest declares it: the address its server sends, and its SHA-1. */
+const isServerPack = (p) => isObject(p) && typeof p.url === 'string' && p.url.length <= 2048 && /^https?:\/\/[^\s]+$/.test(p.url) && /^[0-9a-f]{40}$/.test(p.sha1 ?? '');
 
 /** The modes a version offers: the client's own single player, and its servers. */
 export const minecraftModes = () => ['solo', 'multiplayer'];
@@ -91,9 +97,14 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * preciseMouseInput: without it a move under 4 ms after the last one was dropped, which the releases built with
  * Orthros' controls patch never do), the game's sign editor on every sign, always the plain one (the client's markdown
  * editor for operators asked the server for its commands at each sign and wrote pre-1.20 Text1-4 with /data merge)
- * (settings the client applies from its config only when forced). The game's
+ * (settings the client applies from its config only when forced), no client mods (its mods page and Options row: mods
+ * are scripts fetched from other sites). `lockedServers`: the gateway reaches no other server than the version's (and
+ * its worlds open to LAN), so the multiplayer screen offers no Add Server and lists none of the player's own
+ * (src-patches' ServersList.tsx; an older release ignores it). The game's
  * languages its release has (`supportedLanguages` of its own config.json, written at its install:
- * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js).
+ * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js). The
+ * resource packs the version's servers send, as this site keeps them (`serverResourcePacks`: `minecraftPacks`), the
+ * client's only source of a server's pack.
  */
 export function clientConfig(version, manifest, shipped = {}) {
   const mc = manifest.minecraft;
@@ -101,12 +112,89 @@ export function clientConfig(version, manifest, shipped = {}) {
   return {
     version: 1, defaultProxy: '', defaultProxies: [], mapsProvider: '', skinTexturesProxy: '', p2pRelayServer: '',
     promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
-    allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
+    // (the title screen's version line, "Minecraft <the client's version>" — client-patch.js puts the player's choice there —;
+    // no splash of Orthros': the game's own, picked by the client from its release's splash texts)
+    lockedServers: true, allowAutoConnect: false, pauseLinks: [], showModsButton: false, rightSideText: `Minecraft ${mc.clientVersions[0]}`, splashText: '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
+    ...(serverPacks(version, mc).length ? { serverResourcePacks: serverPacks(version, mc) } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
     forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: true },
   };
+}
+
+// ---------------------------------------------------------------- the servers' resource packs
+/** The game's largest server pack (its client's DownloadedPackSource: 250 MiB). */
+export const MAX_PACK_BYTES = 262144000;
+/** Where the client gets a server's pack this server keeps (`minecraftPacks`): this site, by the pack's SHA-1. */
+export const packPath = (version, sha1) => `/ports/minecraft/${encodeURIComponent(version)}/packs/${sha1}.zip`;
+/** The version's servers' declared packs, for the client (config.json serverResourcePacks: the address a server sends → this site's copy). */
+const serverPacks = (version, mc) => [...new Map(mc.servers.flatMap((v) => v.resourcePacks ?? []).map((p) => [p.sha1, { url: p.url, sha1: p.sha1, path: packPath(version, p.sha1) }])).values()];
+
+/**
+ * A version's servers' resource packs, served from this site — a player's browser asks no other —: a pack the manifest
+ * declares (servers[].resourcePacks: { url — the address its server sends (server.properties resource-pack) —, sha1 }) is
+ * fetched once from its address by this server, its SHA-1 checked, kept in `dir` as <sha1>.zip (or put there by hand),
+ * checked again once per process, then served for good (`packPath`). Nothing else: an undeclared hash is not found, and
+ * this server is nobody's proxy. `file(version, sha1)` gives the file, null when there is none to give (not declared, no
+ * `dir`); it throws when the download or the check fails.
+ */
+export function minecraftPacks({ getManifest, dir, fetchImpl = (...a) => fetch(...a), maxBytes = MAX_PACK_BYTES, timeoutMs = 120000 }) {
+  const jobs = new Map(), checked = new Set();
+  const sha1Of = async (file) => {
+    const hash = crypto.createHash('sha1');
+    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+    return hash.digest('hex');
+  };
+  const download = async (pack, target) => {
+    const res = await fetchImpl(pack.url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok || !res.body) throw new Error(`${pack.url}: HTTP ${res.status}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    const hash = crypto.createHash('sha1');
+    let size = 0;
+    try {
+      // (pipeline: a file that cannot be opened or written — a full disk, a folder not writable — fails this request
+      // only, never the process through an unhandled stream error)
+      await pipeline(res.body, async function* (body) {
+        for await (const chunk of body) {
+          size += chunk.length;
+          if (size > maxBytes) throw new Error(`${pack.url}: more than ${maxBytes} bytes`);
+          hash.update(chunk);
+          yield chunk;
+        }
+      }, fs.createWriteStream(tmp));
+      const got = hash.digest('hex');
+      if (got !== pack.sha1) throw new Error(`${pack.url}: SHA-1 ${got}, the manifest says ${pack.sha1}`);
+      fs.renameSync(tmp, target);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+  };
+  const fetchOnce = async (pack, target) => {
+    if (!fs.existsSync(target)) await download(pack, target);
+    else if (!checked.has(pack.sha1) && await sha1Of(target) !== pack.sha1) {
+      fs.rmSync(target, { force: true });
+      await download(pack, target);
+    }
+    checked.add(pack.sha1);
+  };
+  const file = async (version, sha1) => {
+    const man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
+    const pack = mc && /^[0-9a-f]{40}$/.test(sha1 ?? '') ? mc.servers.flatMap((v) => v.resourcePacks ?? []).find((p) => p.sha1 === sha1) : null;
+    if (!pack || !dir) return null;
+    const target = path.join(dir, `${sha1}.zip`);
+    if (checked.has(sha1) && fs.existsSync(target)) return target;
+    let job = jobs.get(sha1);
+    if (!job) {
+      job = fetchOnce(pack, target).finally(() => jobs.delete(sha1));
+      jobs.set(sha1, job);
+    }
+    await job;
+    return target;
+  };
+  return { file };
 }
 
 /**
@@ -237,10 +325,19 @@ export const loginRefusal = (text) => packet(0x00, string(JSON.stringify({ text 
 
 /** A text of the game's chat format (a string, or a component with its `extra`) as plain text with its § codes. */
 const chatText = (c) => (typeof c === 'string' ? c : !c || typeof c !== 'object' ? '' : `${c.text ?? ''}${(c.extra ?? []).map(chatText).join('')}`);
+/**
+ * A status's description (the message of the day) as the game's text component — its colours and styles, which the
+ * client's server list draws as the game does —, at most 4 KB of JSON; a larger one as its plain text (300 characters).
+ */
+const motdComponent = (c) => {
+  const json = JSON.stringify(c ?? '');
+  return json.length <= 4096 ? JSON.parse(json) : chatText(c).slice(0, 300);
+};
 
 /**
- * The server's state as its status answer says: { online, version, players: { online, max, names }, motd, favicon },
- * asked on 127.0.0.1:<port> (2 s at most).
+ * The server's state as its status answer says: { online, version, players: { online, max, names }, motd (plain text),
+ * description (the message of the day as its text component: motdComponent), favicon }, asked on 127.0.0.1:<port> (2 s
+ * at most).
  */
 export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) {
   return new Promise((resolve) => {
@@ -256,7 +353,7 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
         const body = buf.subarray(len[1], len[1] + len[0]), id = readVarInt(body), slen = readVarInt(body, id[1]);
         const s = JSON.parse(body.subarray(id[1] + slen[1], id[1] + slen[1] + slen[0]).toString('utf8'));
         end({ online: true, version: String(s.version?.name ?? ''), players: { online: Number(s.players?.online) || 0, max: Number(s.players?.max) || 0, names: (s.players?.sample ?? []).map((p) => String(p.name ?? '')).filter(Boolean).slice(0, 20) },
-          motd: chatText(s.description).slice(0, 300), favicon: typeof s.favicon === 'string' && s.favicon.startsWith('data:image/png;base64,') && s.favicon.length < 40000 ? s.favicon : null });
+          motd: chatText(s.description).slice(0, 300), description: motdComponent(s.description), favicon: typeof s.favicon === 'string' && s.favicon.startsWith('data:image/png;base64,') && s.favicon.length < 40000 ? s.favicon : null });
       } catch { end({ online: false }); }
     });
   });
@@ -265,9 +362,10 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
 // ---------------------------------------------------------------- the page's routes
 /**
  * /api/minecraft/<manifest>/…: `status` (GET: { servers: [{ id, name, address, public, online, version, players,
- * motd, favicon }] }, a few seconds old at most), `name` (GET: { name — this player's, or null —, account, guests }; POST
- * { name }: taken, the player's previous one freed — the page's origin only; a guest gets this browser's key as a
- * cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
+ * motd, description, favicon }] }, at most 5 s old — 1 s with `?fresh`, the server list's Refresh —; its Server-Timing
+ * `status;dur=` this server's own time, which the page takes off the round trip it measures: client-patch.js), `name`
+ * (GET: { name — this player's, or null —, account, guests }; POST { name }: taken, the player's previous one freed — the
+ * page's origin only; a guest gets this browser's key as a cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
  */
 export function minecraftApi({ getManifest, registry, identify = () => undefined, status = serverStatus, now = () => Date.now() }) {
   const cache = new Map(), recent = new Map();
@@ -278,11 +376,12 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
     const version = decodeURIComponent(m[1]), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
     if (!mc) { send(404, { error: 'none' }); return true; }
     if (m[2] === 'status') {
-      const c = cache.get(version), t = now();
-      if (c && t - c.at < 5000) { c.answer.then((s) => send(200, s)); return true; }
+      const c = cache.get(version), t = now(), started = performance.now();
+      const reply = (s) => send(200, s, { 'Server-Timing': `status;dur=${(performance.now() - started).toFixed(1)}` });
+      if (c && t - c.at < (url.searchParams.has('fresh') ? 1000 : 5000)) { c.answer.then(reply); return true; }
       const answer = Promise.all(mc.servers.map(async (v) => ({ id: v.id, name: v.name, address: serverAddress(version, v), public: v.public ?? null, ...await status(v.port) }))).then((servers) => ({ servers }));
       cache.set(version, { at: t, answer });
-      answer.then((s) => send(200, s));
+      answer.then(reply);
       return true;
     }
     const user = identify(req), who = ownersOf(req, user);
@@ -338,9 +437,13 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
   let serial = 0;
   // (what the client shows when it is refused, in the page's language)
   const SAY = {
-    en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!' },
-    fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !' },
+    en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!',
+      elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', signin: 'Sign in to Orthros to join this server.' },
+    fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !',
+      elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
   };
+  /** The texts in the language of the page that asks (its Accept-Language: French, else English). */
+  const sayTo = (req) => ({ ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages });
   const forbidden = (socket) => { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy()); return true; };
 
   const http = (req, res, url) => {
@@ -363,8 +466,9 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       // (a world opened to LAN: for the players of its version)
       const room = !at && lan ? lan.at(host) : null;
       if (room && lan.mayJoin(req, room)) at = { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}`, port: 25565 } };
-      if (!at) { send(403, { code: 403, error: 'Destination not allowed' }); return; }
-      if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return; }
+      // (another host: refused, in words the client shows as the reason the connection failed)
+      if (!at) { send(403, { code: 403, error: sayTo(req).elsewhere }); return; }
+      if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: sayTo(req).signin }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
       const token = crypto.randomBytes(16).toString('hex');
@@ -390,7 +494,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       : granted.lan ? (room && lan.mayJoin(req, room) ? { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}` } } : null) : serverAt(getManifest, granted.host);
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
-    const who = ownersOf(req, user), say = { ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages };
+    const who = ownersOf(req, user), say = sayTo(req);
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
     let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };

@@ -93,9 +93,9 @@
       "output": {
         "file": "generated/vanillaModels.json",
         "rendererFile": "src/three/entity/vanillaModels.json",
-        "sha256": "30d3af67af1f07a42b84c876ddbf8bfaba85a260ba1fe80904a7bba080293c6f"
+        "sha256": "d393715f9a35a19a52fdfb2985001af80872785541b3607a4f94419deef3d491"
       },
-      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch and 0065-native-26-3.patch, are written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+      "about": "the game's entity models the renderer lacked (model layers, their keyframe animations, the paintings' sizes), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json, checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch and 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, are written against it), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json: nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
     },
     "biomeColors": {
       "version": "26.1",
@@ -130,6 +130,23 @@
       "from": "the server jar of `server` (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
       "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
     },
+    "creativeTabs": {
+      "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
+      "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (src-patches/0067-creative-inventory.patch), one chunk each, loaded when the creative inventory first opens",
+      "about": "the creative inventory's tabs — their place, background, name key and icon, their items in order with the data components the game gives them (each potion, splash and lingering potion and tipped arrow, enchanted books of every level, goat horns, paintings, fireworks, light levels, ominous bottles, suspicious stews, the ominous banner, the test blocks) and the items each gives the search tab —, and the registries those components name entries of (potions, mob effects; enchantments, paintings, goat horns and banner patterns as the vanilla data pack orders them, the server's own registry_data taking precedence); one table per version the client speaks natively, the nearest one (filtered to the items the version has) for the others; no player's browser fetches anything from Mojang",
+      "versions": {
+        "26.3": {
+          "server": { "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar", "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c", "size": 62294556, "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json (downloads.server)" },
+          "javaMajor": 25,
+          "sha256": "5fe48e6b4bd9856d53d8a36f1d1f36448fa39de95869279f6a597011d7a99b80"
+        },
+        "26.1": {
+          "server": "installed",
+          "note": "the server of `server` (26.1.2, its installed release: install-server.mjs)",
+          "sha256": "99eb146aec8dee04d8954d30e195a9d9865107756b5d7b60e3f60ba8e7314671"
+        }
+      }
+    },
     "minecraftData": {
       "about": "the client's minecraft-data with the versions after its newest (26.1) up to the shared servers' (26.3): 26.2 and 26.3 from minecraft-data's open pull requests (#1300 the 26.3 data, #1301 and #1345 its protocol fixes and generated data, #1348 the attribute ids in registry order — its commit below holds them all, and 26.2), each file checked by its SHA-256, with #1353's player_info fix (for 26.2 too: #1350), 26.3's spectator_action entity as 26.2's (an optvarint: OPTIONAL_VAR_INT) and #1354's feature, each checked against the game's classes (minecraft-data.mjs FIXES); made by tools/minecraft/minecraft-data.mjs build on the build's machine, kept in the builds' cache, checked by output.sha256, installed by the client's lockfile as a file: dependency (lib.sh mc_minecraft_data puts it in the tree's vendor/; its sha512 is the lockfile's integrity) — never fetched by players' browsers",
       "checked": "2026-12-11, minecraft-data.mjs check against the vanilla servers' reports (26.2 server.jar SHA-1 823e2250d24b3ddac457a60c92a6a941943fcd6a, 26.3 33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c; the packet names through 26.1.2's, 97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51): every block and block state, item, entity, sound event, particle and attribute id, every packet id of every state and direction, every item component type",
@@ -154,7 +171,7 @@
     },
     "clientVersions": "1.8 to 26.3 (v2.4.0 added 26.1; 26.2 and 26.3 by minecraftData above and the protocol libraries' dependency patches); a server of another version is joined through ViaVersion + ViaBackwards on the server",
     "vanillaAssets": {
-      "about": "Mojang's files a build of ours reads and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets; the texts of the win screen (WinScreen: the End Poem, its closing words, the credits). install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (vanilla-assets.mjs; the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too, but for the credits, which change with each release: their digest in 26.1's jar, then in 26.3's)",
+      "about": "Mojang's files a build of ours reads and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets; the texts of the win screen (WinScreen: the End Poem, its closing words, the credits); the title screen's splash texts and edition logo; the game's own pack icon (pack.png at the jar's root: the Default pack of the resource packs screen — a key starting with /, the same bytes in 26.1's and 26.3's jars). install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (vanilla-assets.mjs; the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too, but for the credits, which change with each release: their digest in 26.1's jar, then in 26.3's)",
       "version": "26.1",
       "jar": {
         "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
@@ -170,8 +187,26 @@
         "minecraft/textures/font/asciillager.png": "4ed05e542361e862cae4c09f58061cbb4e5e536241efef2861376057a4fa1df5",
         "minecraft/texts/end.txt": "672f9e20c6d0067b3b8ae8828c64b1007204f6ea2a653cd50b96da0a2a5d6e7d",
         "minecraft/texts/postcredits.txt": "7263145a94588055a9f8d2c8b72d418bbf345f766cb51fa440195f6f821a11aa",
-        "minecraft/texts/credits.json": ["2b37c794ea9fbfc6e2d9ee45c5ac0e66aeedc44e28f30c90b08e431194ad99d0", "b8ca9e4c6c471b3b3dc3d7c5467572a37330346c2a1dc8ebdef985413ffd18f9"]
-      }
+        "minecraft/texts/credits.json": ["2b37c794ea9fbfc6e2d9ee45c5ac0e66aeedc44e28f30c90b08e431194ad99d0", "b8ca9e4c6c471b3b3dc3d7c5467572a37330346c2a1dc8ebdef985413ffd18f9"],
+        "minecraft/texts/splashes.txt": ["4949531157ab14cb466030c2688007ec3d54eeeec734c142e91c8721472c244d", "ea53e2345a295391401efbf32f03150cb084c241c845f76243ad0362ceba62ea"],
+        "minecraft/textures/gui/title/edition.png": "c3ae995bb9fab322cfe1a3432ce9085a931ae25ddb4fd3475ea3840f75909c98",
+        "/pack.png": "6c0d6fbf45be19a6da061f5b00dec87b37d5ea4619680a9a20864eb188d81768"
+      },
+      "titleScreen": "texts/splashes.txt, the title screen's splash texts, and textures/gui/title/edition.png, its JAVA EDITION under the logo (src-patches: src/titleScreen.ts): 26.1's and 26.3's splashes differ (26.3 adds one line and straightens two apostrophes), either is taken"
+    },
+    "panorama": {
+      "about": "the title screen's panorama, the six faces of textures/gui/title/background/ — objects of the version's asset index (the client jar has one-pixel stand-ins), each pinned by its SHA-1 (resources.download.minecraft.net) —, encoded as WebP into a release's app/vanilla-assets/minecraft/textures/gui/title/background/panorama_<n>.webp by tools/minecraft/panorama.mjs (install-engine.mjs; dev.sh serve): 4.7 MB of PNG, about 0.5 MB of WebP at this quality; its overlay, panorama_overlay.png, fully transparent since 1.20.5, is not taken",
+      "version": "26.3",
+      "assetIndex": { "id": "34", "sha1": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1", "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json" },
+      "objects": {
+        "panorama_0.png": "479ad40b906b87eab6d9eaa66f273226988dc2b2",
+        "panorama_1.png": "6a84d4afab797aaf9f6ad283ebcd5899493c5c64",
+        "panorama_2.png": "a9368ad23ea1b7517cc2fdf5b3d73cec45a045db",
+        "panorama_3.png": "4e260704b88f2cd57fbc05abcd1a4264df733f91",
+        "panorama_4.png": "17229c85a056fa9e97e9b025fd76e1e081b36317",
+        "panorama_5.png": "61331fc97f54d2f7500cdbb14d16bc1244539272"
+      },
+      "webpQuality": 75
     },
     "patches": "tools/minecraft/patches.json",
     "releases": {
@@ -180,7 +215,8 @@
       "minecraft-web-client-3.3.0-orthros-r2": "with tools/minecraft/patches.json: an item's lore under its name in the tooltip",
       "minecraft-web-client-3.3.0-orthros-r3": "built from its sources (tools/minecraft/build.sh) with src-patches 0001 and 0002 (the versions offered end at 26.1; the lore fix as a source patch)",
       "minecraft-web-client-3.3.0-orthros-r4": "built from its sources with src-patches 0001 to 0024: the client as close to the game's own as the owner asked (docs/browser-ports.md, \"Minecraft ports\"), with the game's sound pack, languages and text fonts",
-      "minecraft-web-client-3.3.0-orthros-r5": "built from its sources with src-patches 0001 to 0065: r4's, then the second wave's 41 (docs/browser-ports.md, \"Minecraft ports\"), the last one speaking 26.2 and 26.3 natively (minecraftData, the sound pack minecraft-sounds-26.3)"
+      "minecraft-web-client-3.3.0-orthros-r5": "built from its sources with src-patches 0001 to 0065: r4's, then the second wave's 41 (docs/browser-ports.md, \"Minecraft ports\"), the last one speaking 26.2 and 26.3 natively (minecraftData, the sound pack minecraft-sounds-26.3)",
+      "minecraft-web-client-3.3.0-orthros-r6": "built from its sources with src-patches 0001 to 0079: r5's, then the third wave's 14 (docs/browser-ports.md, \"Minecraft ports\"), the last one a first join on a slow link (the game data in parts, brotli copies of every file that compresses); its install adds the title screen's panorama (panorama), splashes, edition logo and pack icon (vanillaAssets)"
     }
   },
   "server": {

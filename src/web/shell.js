@@ -430,10 +430,13 @@ export function createShell(o) {
   };
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) navigator.keyboard?.unlock?.(); });
   let quitting = false;
-  /** Back to the game list: asked first while a game runs; the runtime saves (onQuit) before the page goes. */
-  shell.quit = async () => {
+  /**
+   * Back to the game list: asked first while a game runs — unless the game itself asked to quit (`ask: false`: its own
+   * Quit Game, nothing in play to lose) —; the runtime saves (onQuit) before the page goes.
+   */
+  shell.quit = async ({ ask = true } = {}) => {
     if (quitting) return;
-    if (shell.running && !o.headless) {
+    if (ask && shell.running && !o.headless) {
       const signedIn = !!shell.account;
       const ok = await shell.ask({ title: S.quitTitle(o.title), text: signedIn ? S.quitSaved : S.quitLocal, buttons: [{ value: true, label: S.quit, primary: true }, { value: false, label: S.stay }] });
       if (!ok) return;

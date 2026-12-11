@@ -12,7 +12,9 @@
 // Start it through the browser slot guard:
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
 //     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
-// --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection.
+// --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection. Each guest's
+// world shown (the loading screen closed: SHOWN) and the bytes its page took over HTTP until then (BYTES: the client's
+// files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
 // Its guests are not signed in: on a site whose libraries are invite-only (the live one) run it from the machine against
 // the server's own loopback port (--url http://127.0.0.1:8095 for orthros.service), a local request without
 // X-Forwarded-For reading every game; through the public front it would find the version in no library.
@@ -46,6 +48,9 @@ try {
       const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;
       await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
     }
+    // (the bytes it took over HTTP — body and headers as they came, compressed —, until its world showed)
+    page.bytes = 0;
+    page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) page.bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
     page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
     page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
     await page.goto(`${base}${listed.launchUrl}`);
@@ -72,14 +77,17 @@ try {
       french.menu = [await text('[data-test-id="singleplayer-button"]'), await text('[data-test-id="servers-screen-button"]')];
       await page.screenshot({ path: `${root}/menu.png` });
       await frame.locator('[data-test-id="options-button"]').click({ timeout: 10000 });
-      await frame.locator('.settings-screen').first().waitFor({ timeout: 10000 });
-      french.options = (await frame.locator('.settings-screen').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12);
+      // (the game's Options screen — a release with src-patches/0074-options-screens.patch, .mc-options-screen — or the
+      // client's tabbed settings before it)
+      const options = frame.locator('.mc-options-screen, .settings-screen').first();
+      await options.waitFor({ timeout: 10000 });
+      french.options = (await options.innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 14);
       await page.screenshot({ path: `${root}/options.png` });
     } catch (err) {
       // (a failed French check, not a failed join: back to the title screen, the guest goes on)
       french.error = err.message.split('\n')[0];
     }
-    if (await frame.locator('.settings-screen').count()) await frame.locator('body').press('Escape');
+    if (await frame.locator('.mc-options-screen, .settings-screen').count()) await frame.locator('body').press('Escape');
     await frame.locator('[data-test-id="servers-screen-button"]').waitFor({ timeout: 10000 });
   };
   /** From the client's main menu, its multiplayer list, then Join on the version's first server (the list's last Join). */
@@ -88,7 +96,10 @@ try {
     await frame.locator('[data-test-id="servers-screen-button"]').first().waitFor({ timeout: 90000 });
     if (readTexts && (hasFrench = await frenchInterface(frame))) await menuTexts(page, frame);
     await frame.locator('[data-test-id="servers-screen-button"]').first().click({ timeout: 30000 });
-    await frame.getByText(/^(Join|Rejoindre)$/).last().click({ timeout: 30000 });
+    // (the first server selected — the game's multiplayer screen opens with none, src-patches' ServersList.tsx —, then its
+    // Join Server; a release before it had a Join on each row: the last one, the version's first server)
+    await frame.locator('.server-row').first().click({ timeout: 30000 });
+    await frame.getByText(/^(Join|Join Server|Rejoindre)$/).last().click({ timeout: 30000 });
   };
   // (a reserved name: refused on the page, nothing loaded)
   const reserved = manifest.minecraft.reserved?.[0];
@@ -111,6 +122,10 @@ try {
   console.log(`JOINED ${online} / ${players} at ${at()} s`);
   const spawned = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.bot?.entity?.position, null, { timeout: 60000 }).then(() => true, () => false)));
   console.log(`SPAWNED ${spawned.filter(Boolean).length} / ${players} at ${at()} s`);
+  // (its world shown: the client's loading screen closed)
+  const shown = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 60000, polling: 100 }).then(() => { p.shown = at(); return true; }, () => false)));
+  console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${at()} s`);
+  for (const p of pages) console.log(`BYTES ${Math.round(p.bytes / 1024)} KB over HTTP before its world showed (${p.shown ?? 'not shown'} s)`);
   await new Promise((r) => setTimeout(r, seconds * 1000));
   // (with the release's French interface: the first guest's pause screen, then back to the game)
   let frenchOk = true;
@@ -124,9 +139,10 @@ try {
       await pages[0].screenshot({ path: `${root}/pause.png` });
       await frame.locator('body').press('Escape');
     } catch (err) { french.error ??= err.message.split('\n')[0]; }
-    // (the game's French: Solo, Multijoueur; the settings' own texts — a tab, a row —; Menu du jeu, Reprendre la partie)
+    // (the game's French: Solo, Multijoueur; its Options screen's Graphismes... — or the client's settings' own tab —;
+    // Menu du jeu, Reprendre la partie)
     const has = (list, ...texts) => texts.every((t) => list?.includes(t));
-    frenchOk = has(french.menu, 'Solo', 'Multijoueur') && has(french.options, 'Rapide') && has(french.pause, 'Menu du jeu', 'Reprendre la partie');
+    frenchOk = has(french.menu, 'Solo', 'Multijoueur') && (has(french.options, 'Graphismes...') || has(french.options, 'Rapide')) && has(french.pause, 'Menu du jeu', 'Reprendre la partie');
     console.log(`FRENCH ${frenchOk ? 'ok' : 'FAIL'} ${JSON.stringify(french)}`);
   }
   for (const [i, p] of pages.entries()) {

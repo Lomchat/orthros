@@ -1,0 +1,2059 @@
+diff --git a/src/mineflayer/gameMasterUse.ts b/src/mineflayer/gameMasterUse.ts
+new file mode 100644
+index 0000000..43a3708
+--- /dev/null
++++ b/src/mineflayer/gameMasterUse.ts
+@@ -0,0 +1,11 @@
++// Orthros: a game-master block's own use and the command block minecart's (their screens: opTools.ts sets these at load).
++// Kept apart so that useItemHands.ts imports nothing that touches the page: its unit test runs in Node.
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import type { Entity } from 'prismarine-entity'
++
++/** whether the use took the click (the screen opened: SUCCESS), else PASS: the click goes on to the item's use */
++export const gameMasterUse: { block: (bot: Bot, block: Block) => boolean, minecart: (bot: Bot, entity: Entity) => boolean } = {
++  block: () => false,
++  minecart: () => false,
++}
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index e91025f..69e568c 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -8,6 +8,7 @@ import { botTryPlaceBlockPrediction, directionToVector } from 'mineflayer-mouse/
+ import { getBlockInteractionRange, getBotEyePosition, getViewDirection } from 'mineflayer-mouse/dist/reach'
+ // (its Bot augmentation: bot.mouse and its events)
+ import type {} from 'mineflayer-mouse'
++import { gameMasterUse } from './gameMasterUse'
+ import { canEatFood } from './useHungerGate'
+ import { interactWithEntity } from './entityInteract'
+ import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
+@@ -234,7 +235,9 @@ function blockUseWithoutItem (bot: Bot, block: Block): UseResult {
+     if (name === 'flower_pot') return 'consume'
+     return 'success'
+   }
+-  if (GAME_MASTER.test(name)) return creative(bot) ? (name === 'light' ? 'consume' : 'success') : 'pass'
++  // (a game-master block's own use opens its screen when the player may use it — gameMasterUse.ts; the light's level: the server's)
++  if (name === 'light') return creative(bot) ? 'consume' : 'pass'
++  if (GAME_MASTER.test(name)) return gameMasterUse.block(bot, block) ? 'success' : 'pass'
+   if (/^(repeater|comparator|daylight_detector)$/.test(name)) return mayBuild(bot) ? 'success' : 'pass'
+   if (name === 'redstone_wire') {
+     const sides = ['north', 'south', 'east', 'west'].map(side => state[side])
+@@ -439,7 +442,7 @@ export function predictEntityUse (bot: Bot, entity: Entity, item: Item | null):
+   if (name.endsWith('minecart')) {
+     if (name === 'minecart') return sneaking(bot) ? 'pass' : 'success'
+     if (/^(chest_minecart|hopper_minecart|furnace_minecart)$/.test(name)) return 'success'
+-    if (name === 'command_block_minecart') return creative(bot) ? 'success' : 'pass'
++    if (name === 'command_block_minecart') return gameMasterUse.minecart(bot, entity) ? 'success' : 'pass'
+     return 'pass'
+   }
+   if (!mob) return 'pass'
+diff --git a/src/opTools.ts b/src/opTools.ts
+new file mode 100644
+index 0000000..5356b58
+--- /dev/null
++++ b/src/opTools.ts
+@@ -0,0 +1,295 @@
++// Orthros: the game's operator tools, as Minecraft: Java Edition 26.3 has them (docs/browser-ports.md, "Minecraft ports").
++// - The game-master blocks' screens — command blocks (impulse, chain, repeating) and the command block minecart,
++//   structure blocks, jigsaw blocks, test blocks and test instance blocks — open on the client as the game's do: where
++//   the block's use takes the click (its useWithoutItem: LocalPlayer.openCommandBlock…; useItemHands.ts calls
++//   openGameMasterBlock / openMinecartCommandBlock there, through mineflayer/gameMasterUse.ts), when the player may use them (Player.canUseGameMasterBlocks:
++//   creative and the game master permission, level 2, entity statuses 24-28) and the connection has their packets. They
++//   are filled from the block's data (its block entity, the minecart's metadata); a command block's waits for the data the
++//   server sends as it opens it (ServerPlayer.openCommandBlock; the game's enableControls / updateGui), a test instance
++//   block's asks the server for its test's description (INIT, then QUERY as its id is typed).
++// - What they send: the game's packets; a structure block's written as the game writes it (minecraft-data has its seed
++//   as a varint and its flags as a four-value mapper: the game writes a varlong and four bit flags).
++// - World Options (WorldOptionsScreen, from the Game Menu): the server's difficulty and its lock (the difficulty packet),
++//   changed by set_difficulty / lock_difficulty; Edit Game Rules (InWorldGameRulesScreen): request_gamerule_values, the
++//   server's game_rule_values, set_game_rule with the rules changed. The rules shown are those the game knows
++//   (GAME_RULES: GameRules of 26.1.2 and 26.3, the same) among those the server sends. Both close when the player loses
++//   the game master permission (HasGamemasterPermissionReaction), on a server.
++// The screens: react/CommandBlockScreen.tsx, StructureBlockScreen.tsx, TestBlockScreens.tsx, GameRulesScreen.tsx.
++import { proxy } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import type { Entity } from 'prismarine-entity'
++import { Vec3 } from 'vec3'
++import { activeModalStack, hideModal, miscUiState, showModal } from './globalState'
++import { debugScreenState } from './debugScreen'
++import { serverboundId } from './serverIntegration'
++import { gameMasterUse } from './mineflayer/gameMasterUse'
++import {
++  COMMAND_BLOCK_MODES, type CommandBlockMode, type Difficulty, DIFFICULTIES, isValidIdentifier, normalizedIdentifier, ROTATIONS, type Rotation,
++  type StructureBlockPacket, structureBlockPacketBytes, TEST_BLOCK_MODES, TEST_INSTANCE_ACTIONS, type TestBlockMode
++} from './opToolsProtocol'
++
++export * from './opToolsProtocol'
++
++// ---------------------------------------------------------------- the game master permission
++
++/** Player.canUseGameMasterBlocks: creative (abilities.instabuild) and the game master permission */
++export const canUseGameMasterBlocks = (bot: Bot) => bot.game?.gameMode === 'creative' && hasGameMasterPermission()
++
++/** PermissionSet.hasPermission(COMMANDS_GAMEMASTER): permission level 2 or more (the server's entity status) */
++export const hasGameMasterPermission = () => debugScreenState.permissionLevel >= 2
++
++/** whether the connection's protocol has this serverbound play packet (26.1+: game rules; 1.21.5+: test blocks) */
++export const hasServerboundPacket = (name: string) => !!(globalThis as any).loadedData?.protocol?.play?.toServer?.types?.[`packet_${name}`]
++
++// ---------------------------------------------------------------- the screens' state
++
++export type GameMasterKind = 'command_block' | 'command_block_minecart' | 'structure_block' | 'jigsaw' | 'test_block' | 'test_instance_block'
++
++export type GameMasterTarget = { kind: GameMasterKind, x: number, y: number, z: number, entityId?: number, block?: string }
++
++/** the modals of the screens (reactUi: OperatorScreens) */
++export const GAME_MASTER_MODAL = 'game-master-block'
++export const WORLD_OPTIONS_MODAL = 'world-options'
++export const GAME_RULES_MODAL = 'game-rules'
++
++export const opToolsState = proxy({
++  /** the game-master block (or minecart) whose screen is open */
++  target: null as GameMasterTarget | null,
++  /** the block's data came since the screen opened (a command block's: the screen's controls on, updateGui) */
++  dataReceived: 0,
++  /** ClientboundTestInstanceBlockStatus for the open test instance block: its test's description, the structure's size */
++  testStatus: null as null | { status: unknown, size?: { x: number, y: number, z: number } },
++  /** the level's difficulty and lock (ClientboundChangeDifficultyPacket) */
++  difficulty: 'normal' as Difficulty,
++  difficultyLocked: false,
++  /** the server's game rule values (ClientboundGameRuleValuesPacket), by rule id without namespace; null until they come */
++  gameRules: null as Record<string, string> | null,
++})
++
++/** the block names of the game-master blocks with a screen */
++const KIND_OF_BLOCK: Record<string, GameMasterKind> = {
++  command_block: 'command_block', chain_command_block: 'command_block', repeating_command_block: 'command_block',
++  structure_block: 'structure_block', jigsaw: 'jigsaw', test_block: 'test_block', test_instance_block: 'test_instance_block',
++}
++
++/** each screen's packet: no screen where the connection's protocol has none */
++const PACKET_OF_KIND: Record<GameMasterKind, string> = {
++  command_block: 'update_command_block', command_block_minecart: 'update_command_block_minecart', structure_block: 'update_structure_block',
++  jigsaw: 'update_jigsaw_block', test_block: 'set_test_block', test_instance_block: 'test_instance_block_action',
++}
++
++const openScreen = (target: GameMasterTarget) => {
++  opToolsState.target = target
++  opToolsState.dataReceived = 0
++  opToolsState.testStatus = null
++  if (activeModalStack.at(-1)?.reactType !== GAME_MASTER_MODAL) showModal({ reactType: GAME_MASTER_MODAL })
++}
++
++/**
++ * The block's use (useWithoutItem) for a game-master block: its screen opened when the player may use it, as the
++ * game's client does; whether it took the click (SUCCESS, else PASS: the click goes on to the item's use).
++ */
++export const openGameMasterBlock = (bot: Bot, block: Block) => {
++  const kind = KIND_OF_BLOCK[block.name]
++  if (!kind || !canUseGameMasterBlocks(bot) || !hasServerboundPacket(PACKET_OF_KIND[kind])) return false
++  const { x, y, z } = block.position
++  openScreen({ kind, x, y, z, block: block.name })
++  return true
++}
++
++/** MinecartCommandBlock.interact: its screen when the player may use game-master blocks (SUCCESS), else PASS */
++export const openMinecartCommandBlock = (bot: Bot, entity: Entity) => {
++  if (!canUseGameMasterBlocks(bot) || !hasServerboundPacket(PACKET_OF_KIND.command_block_minecart)) return false
++  openScreen({ kind: 'command_block_minecart', x: 0, y: 0, z: 0, entityId: entity.id })
++  return true
++}
++
++// (the right click's hook: useItemHands.ts reaches these through it, without this module's page imports)
++gameMasterUse.block = openGameMasterBlock
++gameMasterUse.minecart = openMinecartCommandBlock
++
++export const closeGameMasterScreen = () => {
++  hideModal({ reactType: GAME_MASTER_MODAL })
++}
++
++// ---------------------------------------------------------------- the blocks' data
++
++/** the block entity's data, plain (prismarine-nbt simplified) */
++export const blockEntityOf = (target: GameMasterTarget | null): Record<string, any> => {
++  if (!target || target.entityId !== undefined) return {}
++  return (blockAtTarget(target) as any)?.blockEntity ?? {}
++}
++
++export const blockAtTarget = (target: GameMasterTarget | null): Block | null => {
++  if (!target || target.entityId !== undefined) return null
++  return bot?.blockAt(new Vec3(target.x, target.y, target.z)) ?? null
++}
++
++/** a block state property of the target block */
++export const blockStateOf = (target: GameMasterTarget | null, property: string) => (blockAtTarget(target)?.getProperties() as any)?.[property]
++
++/** an entity's metadata entry by its name (minecraft-data's metadataKeys) */
++export const entityMetadata = (entity: Entity | undefined, key: string) => {
++  if (!entity) return undefined
++  const keys: string[] = (bot?.registry as any)?.entitiesByName?.[entity.name ?? '']?.metadataKeys ?? []
++  const index = keys.indexOf(key)
++  return index >= 0 ? (entity.metadata as any)?.[index] : undefined
++}
++
++// ---------------------------------------------------------------- the packets
++
++const client = () => (bot as any)?._client
++
++/** ServerboundSetCommandBlockPacket: the command, the mode, track output 1, conditional 2, automatic 4 */
++export const sendCommandBlock = (target: GameMasterTarget, block: { command: string, mode: CommandBlockMode, trackOutput: boolean, conditional: boolean, automatic: boolean }) => {
++  client()?.write('update_command_block', {
++    location: { x: target.x, y: target.y, z: target.z },
++    command: block.command,
++    mode: COMMAND_BLOCK_MODES.indexOf(block.mode),
++    flags: (block.trackOutput ? 1 : 0) | (block.conditional ? 2 : 0) | (block.automatic ? 4 : 0),
++  })
++}
++
++/** ServerboundSetCommandMinecartPacket */
++export const sendMinecartCommandBlock = (entityId: number, command: string, trackOutput: boolean) => {
++  client()?.write('update_command_block_minecart', { entityId, command, track_output: trackOutput })
++}
++
++export const sendStructureBlock = (target: GameMasterTarget, packet: StructureBlockPacket) => {
++  const packetId = serverboundId('play', 'update_structure_block')
++  if (packetId === undefined || !client()) return
++  client().writeRaw(structureBlockPacketBytes(packetId, target, packet))
++}
++
++/** ServerboundSetJigsawBlockPacket */
++export const sendJigsawBlock = (target: GameMasterTarget, fields: { name: string, target: string, pool: string, finalState: string, joint: string, selectionPriority: number, placementPriority: number }) => {
++  client()?.write('update_jigsaw_block', {
++    location: { x: target.x, y: target.y, z: target.z },
++    name: normalizedIdentifier(fields.name),
++    target: normalizedIdentifier(fields.target),
++    pool: normalizedIdentifier(fields.pool),
++    finalState: fields.finalState,
++    jointType: fields.joint,
++    selection_priority: fields.selectionPriority,
++    placement_priority: fields.placementPriority,
++  })
++}
++
++/** ServerboundJigsawGeneratePacket */
++export const sendJigsawGenerate = (target: GameMasterTarget, levels: number, keepJigsaws: boolean) => {
++  client()?.write('generate_structure', { location: { x: target.x, y: target.y, z: target.z }, levels, keepJigsaws })
++}
++
++/** ServerboundSetTestBlockPacket */
++export const sendTestBlock = (target: GameMasterTarget, mode: TestBlockMode, message: string) => {
++  client()?.write('set_test_block', { position: { x: target.x, y: target.y, z: target.z }, mode: TEST_BLOCK_MODES.indexOf(mode), message })
++}
++
++/**
++ * ServerboundTestInstanceBlockActionPacket: the test (when its id parses), the size, the rotation, entities ignored;
++ * the status CLEARED and no error, as the game's screen sends them. Whether the id parsed (sendToServer's result).
++ */
++export const sendTestInstanceAction = (target: GameMasterTarget, action: typeof TEST_INSTANCE_ACTIONS[number], fields: { test: string, size: [number, number, number], rotation: Rotation, ignoreEntities: boolean }) => {
++  // (Identifier.tryParse: an empty id is minecraft:, valid)
++  const valid = isValidIdentifier(fields.test)
++  client()?.write('test_instance_block_action', {
++    pos: { x: target.x, y: target.y, z: target.z },
++    action: TEST_INSTANCE_ACTIONS.indexOf(action),
++    data: {
++      test: valid ? normalizedIdentifier(fields.test) : undefined,
++      size: { x: fields.size[0], y: fields.size[1], z: fields.size[2] },
++      rotation: ROTATIONS.indexOf(fields.rotation),
++      ignoreEntities: fields.ignoreEntities,
++      status: 0,
++      errorMessage: undefined,
++    },
++  })
++  return valid
++}
++
++/** ServerboundChangeDifficultyPacket */
++export const sendDifficulty = (difficulty: Difficulty) => {
++  client()?.write('set_difficulty', { newDifficulty: difficulty })
++}
++
++/** ServerboundLockDifficultyPacket */
++export const sendLockDifficulty = () => {
++  client()?.write('lock_difficulty', { locked: true })
++}
++
++/** ServerboundClientCommandPacket REQUEST_GAMERULE_VALUES: the server answers with game_rule_values */
++export const requestGameRules = () => {
++  opToolsState.gameRules = null
++  client()?.write('client_command', { actionId: 2 })
++}
++
++/** ServerboundSetGameRulePacket: the rules changed, by their ids */
++export const sendGameRules = (entries: Array<{ id: string, value: string }>) => {
++  if (!entries.length) return
++  client()?.write('set_game_rule', { entries: entries.map(({ id, value }) => ({ name: `minecraft:${id}`, value })) })
++}
++
++// ---------------------------------------------------------------- what the server says
++
++const difficultyOf = (value: unknown): Difficulty | undefined => {
++  if (typeof value === 'string' && (DIFFICULTIES as string[]).includes(value)) return value as Difficulty
++  if (typeof value === 'number') return DIFFICULTIES[value]
++  return undefined
++}
++
++const closeWorldScreens = () => {
++  for (const modal of [GAME_RULES_MODAL, WORLD_OPTIONS_MODAL]) {
++    if (activeModalStack.some(m => m.reactType === modal)) hideModal({ reactType: modal }, undefined, { force: true })
++  }
++}
++
++// (the game master permission lost on a server: World Options and Edit Game Rules close, back to the Game Menu —
++// onGamemasterPermissionChanged; the browser's single player has neither)
++subscribeKey(debugScreenState, 'permissionLevel', () => {
++  if (!hasGameMasterPermission() && !miscUiState.singleplayer) closeWorldScreens()
++})
++
++const samePosition = (target: GameMasterTarget | null, position: { x: number, y: number, z: number } | undefined) => !!target && !!position && target.entityId === undefined
++  && position.x === target.x && position.y === target.y && position.z === target.z
++
++customEvents.on('mineflayerBotCreated', () => {
++  opToolsState.target = null
++  opToolsState.dataReceived = 0
++  opToolsState.testStatus = null
++  opToolsState.difficulty = 'normal'
++  opToolsState.difficultyLocked = false
++  opToolsState.gameRules = null
++  const client = bot._client as any
++  client.on('difficulty', (packet: any) => {
++    opToolsState.difficulty = difficultyOf(packet.difficulty) ?? opToolsState.difficulty
++    opToolsState.difficultyLocked = !!packet.difficultyLocked
++  })
++  client.on('game_rule_values', (packet: any) => {
++    const values: Record<string, string> = {}
++    for (const { name, value } of packet.values ?? []) values[String(name).replace(/^minecraft:/, '')] = String(value)
++    opToolsState.gameRules = values
++  })
++  client.on('test_instance_block_status', (packet: any) => {
++    if (opToolsState.target?.kind !== 'test_instance_block') return
++    opToolsState.testStatus = { status: packet.status, size: packet.size ?? undefined }
++  })
++  // (the block's data, as the server sends it: a command block's screen takes it — ClientPacketListener.handleBlockEntityData)
++  bot.on('blockEntityData' as any, (block: Block | null) => {
++    if (samePosition(opToolsState.target, block?.position)) opToolsState.dataReceived++
++  })
++  // (a command block's screen closes when its block is gone — AbstractCommandBlockEditScreen.tick: isValid)
++  bot.on('blockUpdate', (oldBlock: Block | null, newBlock: Block | null) => {
++    const { target } = opToolsState
++    if (target?.kind !== 'command_block' || !samePosition(target, (oldBlock ?? newBlock)?.position)) return
++    if (!newBlock?.name.endsWith('command_block')) closeGameMasterScreen()
++  })
++  bot.on('entityGone', (entity: Entity) => {
++    if (opToolsState.target?.entityId === entity.id) closeGameMasterScreen()
++  })
++  bot.on('end', () => {
++    closeWorldScreens()
++    if (activeModalStack.some(m => m.reactType === GAME_MASTER_MODAL)) hideModal({ reactType: GAME_MASTER_MODAL }, undefined, { force: true })
++  })
++})
+diff --git a/src/opToolsProtocol.test.ts b/src/opToolsProtocol.test.ts
+new file mode 100644
+index 0000000..8535d7a
+--- /dev/null
++++ b/src/opToolsProtocol.test.ts
+@@ -0,0 +1,34 @@
++// The structure block's packet is written by hand (opToolsProtocol.ts): minecraft-data's 26.1 and 26.3 definitions have
++// its seed as a varint and its flags as a mapper, the game a varlong and bit flags. A field out of place, and the server
++// reads garbage or drops the connection: its fields must be where the protocol library reads them, and the seed and
++// flags as the game writes them.
++import { expect, test } from 'vitest'
++import MinecraftData from 'minecraft-data'
++import { createDeserializer } from 'minecraft-protocol/src/transforms/serializer'
++import { type StructureBlockPacket, structureBlockPacketBytes } from './opToolsProtocol'
++
++const packet: StructureBlockPacket = {
++  action: 'SAVE_AREA', mode: 'SAVE', name: 'minecraft:house', offset: [-3, 1, 48], size: [5, 6, 7], mirror: 'FRONT_BACK',
++  rotation: 'COUNTERCLOCKWISE_90', data: 'chest', ignoreEntities: true, strict: false, showAir: false, showBoundingBox: true,
++  integrity: 0.5, seed: 12_345n,
++}
++
++const packetId = (version: string) => {
++  const { mappings } = (MinecraftData(version) as any).protocol.play.toServer.types.packet[1][0].type[1]
++  return Number(Object.entries(mappings).find(([, name]) => name === 'update_structure_block')![0])
++}
++
++test('update_structure_block: the fields where the protocol reads them, the seed a varlong and the flags bits', () => {
++  for (const version of ['26.3', '26.1']) {
++    const bytes = structureBlockPacketBytes(packetId(version), { x: -100, y: -60, z: 2_000_000 }, packet)
++    const parsed = (createDeserializer({ isServer: true, state: 'play', version, customPackets: undefined } as any).parsePacketBuffer(bytes) as any).data
++    expect(parsed.name).toBe('update_structure_block')
++    expect(parsed.params).toMatchObject({
++      location: { x: -100, y: -60, z: 2_000_000 }, action: 1, mode: 0, name: 'minecraft:house', offset_x: -3, offset_y: 1, offset_z: 48,
++      size_x: 5, size_y: 6, size_z: 7, mirror: 2, rotation: 3, metadata: 'chest', integrity: 0.5, seed: 12_345, flags: 5,
++    })
++  }
++  // (a negative seed: ten bytes, as Java's writeVarLong; strict is the fourth flag)
++  const bytes = structureBlockPacketBytes(0, { x: 0, y: 0, z: 0 }, { ...packet, seed: -1n, strict: true })
++  expect([...bytes.subarray(-11)]).toEqual([...Array.from({ length: 9 }, () => 0xFF), 0x01, 0b1101])
++})
+diff --git a/src/opToolsProtocol.ts b/src/opToolsProtocol.ts
+new file mode 100644
+index 0000000..7b34bba
+--- /dev/null
++++ b/src/opToolsProtocol.ts
+@@ -0,0 +1,178 @@
++// Orthros: what the operator screens (opTools.ts) need of the game's protocol and rules, without the client's state —
++// its enums as the packets number them, a writer for the packet minecraft-data mis-describes (the structure block's:
++// a varlong seed and bit flags), identifiers and numbers parsed as Java parses them, and the game rules the game knows.
++import { mcString, varInt } from './serverDialogs'
++
++export type Difficulty = 'peaceful' | 'easy' | 'normal' | 'hard'
++export const DIFFICULTIES: Difficulty[] = ['peaceful', 'easy', 'normal', 'hard']
++
++/** a long tag as prismarine-nbt simplifies it ([high, low], a bigint or a number), as a bigint */
++export const longOf = (value: unknown): bigint => {
++  if (typeof value === 'bigint') return value
++  if (typeof value === 'number' && Number.isFinite(value)) return BigInt(Math.trunc(value))
++  if (Array.isArray(value) && value.length === 2) return BigInt.asIntN(64, (BigInt(value[0]) << 32n) | BigInt(value[1] >>> 0))
++  return 0n
++}
++
++/** a boolean tag (a byte, a boolean), its default when absent */
++export const boolOf = (value: unknown, fallback: boolean) => (value === undefined || value === null ? fallback : !!value && value !== 'false')
++
++/** an enum written as its name (NONE, CLOCKWISE_90…) or its serialized name (none, clockwise_90, 180…), upper case */
++export const enumOf = (value: unknown, values: readonly string[], fallback: string) => {
++  const name = String(value ?? '').toUpperCase()
++  if (values.includes(name)) return name
++  if (name === '180') return values.includes('CLOCKWISE_180') ? 'CLOCKWISE_180' : fallback
++  return fallback
++}
++
++// ---------------------------------------------------------------- identifiers and numbers as the game parses them
++
++/** Identifier.tryParse: [namespace:]path, the namespace [a-z0-9_.-], the path [a-z0-9_.-/] */
++export const isValidIdentifier = (text: string) => /^(?:[\d._a-z-]*:)?[\d./_a-z-]*$/.test(text)
++
++/** Identifier.parse's text: minecraft: when no namespace */
++export const normalizedIdentifier = (text: string) => (text.includes(':') ? (text.startsWith(':') ? `minecraft${text}` : text) : `minecraft:${text}`)
++
++/** Integer.parseInt, or undefined when Java would throw */
++export const parseJavaInt = (text: string) => {
++  if (!/^[+-]?\d+$/.test(text)) return undefined
++  const value = Number(text)
++  return value >= -2_147_483_648 && value <= 2_147_483_647 ? value : undefined
++}
++
++/** Long.parseLong, or undefined when Java would throw */
++export const parseJavaLong = (text: string) => {
++  if (!/^[+-]?\d+$/.test(text)) return undefined
++  const value = BigInt(text)
++  // (the bounds written out: the build turns ** into Math.pow, which takes no BigInt)
++  return value >= -9_223_372_036_854_775_808n && value <= 9_223_372_036_854_775_807n ? value : undefined
++}
++
++/** Float.parseFloat, or undefined when Java would throw (its decimal forms) */
++export const parseJavaFloat = (text: string) => {
++  const trimmed = text.trim()
++  if (!/^[+-]?(?:nan|infinity|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[df]?)$/i.test(trimmed)) return undefined
++  const value = Number(trimmed.replace(/[df]$/i, '').replace(/^([+-]?)infinity$/i, '$1Infinity'))
++  return Number.isNaN(value) && !/nan/i.test(trimmed) ? undefined : Math.fround(value)
++}
++
++/** DecimalFormat("0.0###") of the structure integrity (Locale.ROOT) */
++export const formatIntegrity = (value: number) => {
++  if (!Number.isFinite(value)) return String(value)
++  const rounded = Number(value.toFixed(4)).toString()
++  return rounded.includes('.') || rounded.includes('e') ? rounded : `${rounded}.0`
++}
++
++/** Screen.isValidCharacterForName: a structure's name typed as an identifier */
++export const isValidCharacterForName = (text: string, char: string, cursor: number) => {
++  const colon = text.indexOf(':')
++  const slash = text.indexOf('/')
++  if (char === ':') return (slash === -1 || cursor <= slash) && colon === -1
++  if (char === '/') return cursor > colon
++  return char === '_' || char === '-' || char === '.' || (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9')
++}
++
++/** CommandBlockEntity.Mode: its id in the packet (Mode.values order) */
++export const COMMAND_BLOCK_MODES = ['SEQUENCE', 'AUTO', 'REDSTONE'] as const
++export type CommandBlockMode = typeof COMMAND_BLOCK_MODES[number]
++
++export const STRUCTURE_ACTIONS = ['UPDATE_DATA', 'SAVE_AREA', 'LOAD_AREA', 'SCAN_AREA'] as const
++export const STRUCTURE_MODES = ['SAVE', 'LOAD', 'CORNER', 'DATA'] as const
++export const MIRRORS = ['NONE', 'LEFT_RIGHT', 'FRONT_BACK'] as const
++export const ROTATIONS = ['NONE', 'CLOCKWISE_90', 'CLOCKWISE_180', 'COUNTERCLOCKWISE_90'] as const
++export type StructureMode = typeof STRUCTURE_MODES[number]
++export type Mirror = typeof MIRRORS[number]
++export type Rotation = typeof ROTATIONS[number]
++
++export type StructureBlockPacket = {
++  action: typeof STRUCTURE_ACTIONS[number], mode: StructureMode, name: string,
++  offset: [number, number, number], size: [number, number, number], mirror: Mirror, rotation: Rotation, data: string,
++  ignoreEntities: boolean, strict: boolean, showAir: boolean, showBoundingBox: boolean, integrity: number, seed: bigint
++}
++
++/** a VarLong: the 64-bit two's complement, seven bits a byte (a negative long takes ten bytes) */
++const varLong = (value: bigint) => {
++  const out = [] as number[]
++  let v = BigInt.asUintN(64, value)
++  while (v > 0x7Fn) {
++    out.push(Number(v & 0x7Fn) | 0x80)
++    v >>= 7n
++  }
++  out.push(Number(v))
++  return Buffer.from(out)
++}
++
++/** a float, big-endian */
++const float32 = (value: number) => {
++  const view = new DataView(new ArrayBuffer(4))
++  view.setFloat32(0, value)
++  return Buffer.from(view.buffer)
++}
++
++/** BlockPos.asLong (1.14+): x 26 bits, z 26 bits, y 12 bits, big-endian */
++const blockPos = (x: number, y: number, z: number) => {
++  const view = new DataView(new ArrayBuffer(8))
++  view.setBigUint64(0, (BigInt(x & 0x3_FF_FF_FF) << 38n) | (BigInt(z & 0x3_FF_FF_FF) << 12n) | BigInt(y & 0xF_FF))
++  return Buffer.from(view.buffer)
++}
++
++/** ServerboundSetStructureBlockPacket as the game writes it (its write method) */
++export const structureBlockPacketBytes = (packetId: number, target: { x: number, y: number, z: number }, packet: StructureBlockPacket) => {
++  const flags = (packet.ignoreEntities ? 1 : 0) | (packet.showAir ? 2 : 0) | (packet.showBoundingBox ? 4 : 0) | (packet.strict ? 8 : 0)
++  return Buffer.concat([
++    varInt(packetId), blockPos(target.x, target.y, target.z),
++    varInt(STRUCTURE_ACTIONS.indexOf(packet.action)), varInt(STRUCTURE_MODES.indexOf(packet.mode)), mcString(packet.name),
++    Buffer.from([...packet.offset, ...packet.size].map(v => v & 0xFF)),
++    varInt(MIRRORS.indexOf(packet.mirror)), varInt(ROTATIONS.indexOf(packet.rotation)), mcString(packet.data),
++    float32(packet.integrity), varLong(packet.seed), Buffer.from([flags]),
++  ])
++}
++
++export const TEST_BLOCK_MODES = ['start', 'log', 'fail', 'accept'] as const
++export type TestBlockMode = typeof TEST_BLOCK_MODES[number]
++
++export const TEST_INSTANCE_ACTIONS = ['INIT', 'QUERY', 'SET', 'RESET', 'SAVE', 'EXPORT', 'RUN'] as const
++
++// ---------------------------------------------------------------- the game rules the game knows
++
++export type GameRuleCategory = 'chat' | 'drops' | 'misc' | 'mobs' | 'player' | 'spawning' | 'updates'
++export type GameRuleInfo = { id: string, category: GameRuleCategory, type: 'boolean' | 'integer', default: boolean | number, min?: number, max?: number }
++
++/** GameRules (26.1.2 and 26.3: the same rules): id, category, type, default, integer bounds */
++const RULES: Array<[string, GameRuleCategory, boolean | [number, number, number?]]> = [
++  ['advance_time', 'updates', true], ['advance_weather', 'updates', true], ['allow_entering_nether_using_portals', 'misc', true],
++  ['block_drops', 'drops', true], ['block_explosion_drop_decay', 'drops', true], ['command_blocks_work', 'misc', true],
++  ['command_block_output', 'chat', true], ['drowning_damage', 'player', true], ['elytra_movement_check', 'player', true],
++  ['ender_pearls_vanish_on_death', 'player', true], ['entity_drops', 'drops', true], ['fall_damage', 'player', true],
++  ['fire_damage', 'player', true], ['fire_spread_radius_around_player', 'updates', [128, -1]], ['forgive_dead_players', 'mobs', true],
++  ['freeze_damage', 'player', true], ['global_sound_events', 'misc', true], ['immediate_respawn', 'player', false],
++  ['keep_inventory', 'player', false], ['lava_source_conversion', 'updates', false], ['limited_crafting', 'player', false],
++  ['locator_bar', 'player', true], ['log_admin_commands', 'chat', true], ['max_block_modifications', 'misc', [32_768, 1]],
++  ['max_command_forks', 'misc', [65_536, 0]], ['max_command_sequence_length', 'misc', [65_536, 0]], ['max_entity_cramming', 'mobs', [24, 0]],
++  ['max_minecart_speed', 'misc', [8, 1, 1000]], ['max_snow_accumulation_height', 'updates', [1, 0, 8]], ['mob_drops', 'drops', true],
++  ['mob_explosion_drop_decay', 'drops', true], ['mob_griefing', 'mobs', true], ['natural_health_regeneration', 'player', true],
++  ['player_movement_check', 'player', true], ['players_nether_portal_creative_delay', 'player', [0, 0]],
++  ['players_nether_portal_default_delay', 'player', [80, 0]], ['players_sleeping_percentage', 'player', [100, 0]],
++  ['projectiles_can_break_blocks', 'drops', true], ['pvp', 'player', true], ['raids', 'mobs', true], ['random_tick_speed', 'updates', [3, 0]],
++  ['reduced_debug_info', 'misc', false], ['respawn_radius', 'player', [10, 0]], ['send_command_feedback', 'chat', true],
++  ['show_advancement_messages', 'chat', true], ['show_death_messages', 'chat', true], ['spawner_blocks_work', 'misc', true],
++  ['spawn_mobs', 'spawning', true], ['spawn_monsters', 'spawning', true], ['spawn_patrols', 'spawning', true],
++  ['spawn_phantoms', 'spawning', true], ['spawn_wandering_traders', 'spawning', true], ['spawn_wardens', 'spawning', true],
++  ['spectators_generate_chunks', 'player', true], ['spread_vines', 'updates', true], ['tnt_explodes', 'misc', true],
++  ['tnt_explosion_drop_decay', 'drops', false], ['universal_anger', 'mobs', false], ['water_source_conversion', 'updates', true],
++]
++
++export const GAME_RULES: GameRuleInfo[] = RULES.map(([id, category, spec]) => (typeof spec === 'boolean'
++  ? { id, category, type: 'boolean', default: spec }
++  : { id, category, type: 'integer', default: spec[0], min: spec[1], max: spec[2] ?? 2_147_483_647 }))
++
++/** GameRule.deserialize: a boolean rule's "true"/"false", an integer rule's number within its bounds; else undefined */
++export const parseGameRuleValue = (rule: GameRuleInfo, text: string): boolean | number | undefined => {
++  if (rule.type === 'boolean') return text === 'true' ? true : text === 'false' ? false : undefined
++  const value = parseJavaInt(text)
++  if (value === undefined || value < (rule.min ?? -2_147_483_648) || value > (rule.max ?? 2_147_483_647)) return undefined
++  return value
++}
++
++/** GameRule.serialize */
++export const serializeGameRuleValue: (value: boolean | number) => string = String
+diff --git a/src/react/CommandBlockScreen.tsx b/src/react/CommandBlockScreen.tsx
+new file mode 100644
+index 0000000..d8e026c
+--- /dev/null
++++ b/src/react/CommandBlockScreen.tsx
+@@ -0,0 +1,124 @@
++// Orthros: the game's command block screens (26.3: AbstractCommandBlockEditScreen, CommandBlockEditScreen,
++// MinecartCommandBlockEditScreen), opened by opTools.ts. "Set Console Command for Block", the command, the previous
++// output and its O/X toggle; for a block its Mode (Chain, Repeat, Impulse), Conditional and Always Active / Needs Redstone,
++// all off until the block's data comes from the server (enableControls, updateGui); Done (or Enter) sends it, Cancel or
++// Esc leaves it. Places and sizes are the game's.
++import { useEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import {
++  blockEntityOf, blockStateOf, closeGameMasterScreen, COMMAND_BLOCK_MODES, type CommandBlockMode, entityMetadata, type GameMasterTarget,
++  opToolsState, sendCommandBlock, sendMinecartCommandBlock
++} from '../opTools'
++import { CycleButton, EditBox, GameButton, Label, OperatorScreen, componentParts, text, useGuiSize } from './operatorWidgets'
++
++const MODE_KEYS: Record<CommandBlockMode, [string, string]> = {
++  SEQUENCE: ['advMode.mode.sequence', 'Chain'], AUTO: ['advMode.mode.auto', 'Repeat'], REDSTONE: ['advMode.mode.redstone', 'Impulse'],
++}
++
++/** the block's mode as the game derives it: its block (CommandBlockEntity.getMode) */
++const modeOfBlock = (name: string | undefined): CommandBlockMode => (name === 'chain_command_block' ? 'SEQUENCE' : name === 'repeating_command_block' ? 'AUTO' : 'REDSTONE')
++
++/** BaseCommandBlock: its command, track output, last output (a component) */
++const commandBlockData = (target: GameMasterTarget) => {
++  if (target.entityId !== undefined) {
++    const entity = bot?.entities?.[target.entityId]
++    return {
++      command: String(entityMetadata(entity, 'command_name') ?? ''),
++      // (the minecart's base command block: its track output is not synced, the game's default — on)
++      trackOutput: true,
++      lastOutput: entityMetadata(entity, 'last_output'),
++    }
++  }
++  const data = blockEntityOf(target)
++  return {
++    command: String(data.Command ?? ''),
++    trackOutput: data.TrackOutput === undefined ? true : !!data.TrackOutput,
++    lastOutput: data.LastOutput,
++  }
++}
++
++const CommandBlockScreen = ({ target }: { target: GameMasterTarget }) => {
++  const [width, height] = useGuiSize()
++  const minecart = target.entityId !== undefined
++  const { dataReceived } = useSnapshot(opToolsState)
++  const initial = useRef(commandBlockData(target))
++  const [command, setCommand] = useState(minecart ? initial.current.command : '')
++  const [trackOutput, setTrackOutput] = useState(initial.current.trackOutput)
++  const [lastOutput, setLastOutput] = useState<unknown>(initial.current.lastOutput)
++  const [mode, setMode] = useState<CommandBlockMode>('REDSTONE')
++  const [conditional, setConditional] = useState(false)
++  const [automatic, setAutomatic] = useState(false)
++  // (a block's controls wait for its data: CommandBlockEditScreen.init's enableControls(false), updateGui's true)
++  const [enabled, setEnabled] = useState(minecart)
++  const inputRef = useRef<HTMLInputElement | null>(null)
++
++  // CommandBlockEditScreen.updateGui: the block's data as the server sent it
++  useEffect(() => {
++    if (minecart || !dataReceived) return
++    const data = commandBlockData(target)
++    const entity = blockEntityOf(target)
++    setCommand(data.command)
++    setTrackOutput(data.trackOutput)
++    setLastOutput(data.lastOutput)
++    setMode(modeOfBlock(target.block))
++    setConditional(blockStateOf(target, 'conditional') === true || blockStateOf(target, 'conditional') === 'true')
++    setAutomatic(!!entity.auto)
++    setEnabled(true)
++  }, [dataReceived])
++
++  const done = () => {
++    if (!enabled) return
++    if (minecart) sendMinecartCommandBlock(target.entityId!, command, trackOutput)
++    else sendCommandBlock(target, { command, mode, trackOutput, conditional, automatic })
++    closeGameMasterScreen()
++  }
++
++  const left = Math.floor(width / 2) - 150
++  const previousY = minecart ? 150 : 135
++  const previous = trackOutput ? componentParts(lastOutput).map(part => part.text).join('') : '-'
++  const buttonsY = Math.floor(height / 4) + 120 + 12
++
++  return <OperatorScreen onKeyDown={(e) => {
++    // (keyPressed: Enter is Done)
++    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
++      e.preventDefault()
++      done()
++    }
++  }}>
++    <Label x={Math.floor(width / 2)} y={20} value={text('advMode.setCommand', 'Set Console Command for Block')} color='#FFFFFF' align='center' />
++    <Label x={left + 1} y={40} value={text('advMode.command', 'Console Command')} />
++    <EditBox
++      x={left} y={50} width={300} value={command} onChange={setCommand} maxLength={32_500} autoFocus
++      inputRef={inputRef}
++      label={text('advMode.command', 'Console Command')}
++    />
++    {!minecart && <>
++      <CycleButton
++        x={Math.floor(width / 2) - 50 - 100 - 4} y={165} width={100} values={COMMAND_BLOCK_MODES} value={mode} onChange={setMode}
++        display={m => text(...MODE_KEYS[m])} disabled={!enabled}
++      />
++      <CycleButton
++        x={Math.floor(width / 2) - 50} y={165} width={100} values={[true, false]} value={conditional} onChange={setConditional}
++        display={v => (v ? text('advMode.mode.conditional', 'Conditional') : text('advMode.mode.unconditional', 'Unconditional'))} disabled={!enabled}
++      />
++      <CycleButton
++        x={Math.floor(width / 2) + 50 + 4} y={165} width={100} values={[true, false]} value={automatic} onChange={setAutomatic}
++        display={v => (v ? text('advMode.mode.autoexec.bat', 'Always Active') : text('advMode.mode.redstoneTriggered', 'Needs Redstone'))} disabled={!enabled}
++      />
++    </>}
++    {/* (drawn when it has a text: "-" when the output is not tracked, nothing before a first output) */}
++    {previous !== '' && <>
++      <Label x={left + 1} y={75 + 46 + previousY - 135 + 4} value={text('advMode.previousOutput', 'Previous Output')} />
++      <EditBox x={left} y={previousY} width={276} value={previous} maxLength={32_500} editable={false} label={text('advMode.previousOutput', 'Previous Output')} />
++    </>}
++    <CycleButton
++      x={Math.floor(width / 2) + 150 - 20} y={previousY} width={20} values={[true, false]} value={trackOutput}
++      onChange={setTrackOutput}
++      display={v => (v ? 'O' : 'X')} disabled={!enabled}
++    />
++    <GameButton x={Math.floor(width / 2) - 4 - 150} y={buttonsY} width={150} disabled={!enabled} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={Math.floor(width / 2) + 4} y={buttonsY} width={150} onClick={closeGameMasterScreen}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
++
++export default CommandBlockScreen
+diff --git a/src/react/GameRulesScreen.tsx b/src/react/GameRulesScreen.tsx
+new file mode 100644
+index 0000000..057a7bb
+--- /dev/null
++++ b/src/react/GameRulesScreen.tsx
+@@ -0,0 +1,346 @@
++// Orthros: the game's World Options and Edit Game Rules screens on a server (26.3: WorldOptionsScreen without an
++// integrated server, its DifficultyButtons, InWorldGameRulesScreen and AbstractGameRulesScreen), opened from the Game
++// Menu (opTools.ts has the packets and the rules the game knows).
++// - World Options: General — Difficulty and its lock, Edit Game Rules… —; Apply Changes (only with a change; locking asks
++//   first, Lock World Difficulty) and Cancel. Without the game master permission the controls are inactive, with the
++//   game's tooltips; a locked difficulty, or a hardcore world, cannot be changed.
++// - Edit Game Rules: "Retrieving game rules..." until the server's values come, then the rules by category (sorted as the
++//   game sorts them), a search box (name, id, category, description), each rule's tooltip (its id, description, default),
++//   ON/OFF or a number (red and Done off while out of range); Done sends the rules changed, Cancel or Esc with changes
++//   asks "Game Rule Changes" first.
++// Both close when the permission is lost (opTools.ts). Places and sizes are the game's.
++import { useEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import inworldHeaderSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
++import inworldFooterSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
++import inworldListBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import popupBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/sprites/popup/background.png'
++import { activeModalStack, hideModal, notHideableModalsWithoutForce, showModal } from '../globalState'
++import { debugScreenState } from '../debugScreen'
++import {
++  DIFFICULTIES, type Difficulty, GAME_RULES, GAME_RULES_MODAL, type GameRuleCategory, type GameRuleInfo, opToolsState,
++  parseGameRuleValue, requestGameRules, sendDifficulty, sendGameRules, sendLockDifficulty, serializeGameRuleValue, WORLD_OPTIONS_MODAL
++} from '../opTools'
++import type { MessageFormatPart } from '../chatUtils'
++import { useIsModalActive } from './utilsApp'
++import { NineSlice, tiled } from './guiDraw'
++import { MENU_SPRITES } from './guiSprites'
++import { splitLines } from './guiText'
++import { CycleButton, EditBox, GameButton, Label, LockButton, OperatorScreen, onOff, text, useGuiSize, useTooltip } from './operatorWidgets'
++
++// (Escape is theirs: a confirmation first when there is something to lose)
++notHideableModalsWithoutForce.add(WORLD_OPTIONS_MODAL)
++notHideableModalsWithoutForce.add(GAME_RULES_MODAL)
++
++const close = (modal: string) => hideModal({ reactType: modal }, undefined, { force: true })
++
++const DIFFICULTY_NAMES: Record<Difficulty, string> = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' }
++const difficultyName = (difficulty: Difficulty) => text(`options.difficulty.${difficulty}`, DIFFICULTY_NAMES[difficulty])
++
++/** HeaderAndFooterLayout's in-world separators: the header's last two pixels, the footer's first two */
++const separators = (width: number, top: number, bottom: number) => <>
++  {tiled(inworldHeaderSeparatorPng, 0, top - 2, width, 2, 32, 2)}
++  {tiled(inworldFooterSeparatorPng, 0, bottom, width, 2, 32, 2)}
++</>
++
++/** ConfirmScreen: the title, the message centred (at most the screen less 50 pixels wide), Yes and No */
++const ConfirmView = ({ title, message, yes, no, onAnswer }: { title: string, message: string, yes: string, no: string, onAnswer: (yes: boolean) => void }) => {
++  const [width, height] = useGuiSize()
++  const lines = splitLines([{ text: message }], width - 50)
++  // (a vertical layout centred on the screen: the title, 9; the message; the buttons 16 below)
++  const total = 9 + 9 * lines.length + 16 + 20
++  const top = Math.floor((height - total) / 2)
++  const center = Math.floor(width / 2)
++  return <OperatorScreen onKeyDown={(e) => {
++    if (e.code === 'Escape') onAnswer(false)
++  }}>
++    <Label x={center} y={top} value={title} color='#FFFFFF' align='center' />
++    {lines.map((line, i) => <Label key={i} x={center} y={top + 9 + 9 * i} value={line} color='#FFFFFF' align='center' />)}
++    <GameButton x={center - 152} y={top + 9 + 9 * lines.length + 16} width={150} onClick={() => onAnswer(true)}>{yes}</GameButton>
++    <GameButton x={center + 2} y={top + 9 + 9 * lines.length + 16} width={150} onClick={() => onAnswer(false)}>{no}</GameButton>
++  </OperatorScreen>
++}
++
++/** PopupScreen (250 wide): its panel 18 pixels around the title, the message and the buttons, 12 apart */
++const PopupView = ({ title, message, buttons }: { title: string, message: string, buttons: Array<[string, () => void]> }) => {
++  const [width, height] = useGuiSize()
++  const contentWidth = 250 - 36
++  const lines = splitLines([{ text: message }], contentWidth)
++  const buttonWidth = Math.min(150, Math.floor((contentWidth - 6 * (buttons.length - 1)) / buttons.length))
++  const contentHeight = 9 + 12 + 9 * lines.length + 12 + 20
++  const left = Math.floor((width - contentWidth) / 2)
++  const top = Math.floor((height - contentHeight) / 2)
++  const rowWidth = buttonWidth * buttons.length + 6 * (buttons.length - 1)
++  return <div className='mcop-screen' style={{ zIndex: 13 }}>
++    <NineSlice url={popupBackgroundPng} x={left - 18} y={top - 18} width={contentWidth + 36} height={contentHeight + 36} border={[6, 6, 6, 6]} />
++    <Label x={Math.floor(width / 2)} y={top} value={[{ text: title, bold: true }]} color='#FFFFFF' align='center' />
++    {lines.map((line, i) => <Label key={i} x={left} y={top + 21 + 9 * i} value={line} color='#FFFFFF' />)}
++    {buttons.map(([label, action], i) => <GameButton
++      key={i} x={Math.floor((width - rowWidth) / 2) + i * (buttonWidth + 6)} y={top + 21 + 9 * lines.length + 12} width={buttonWidth} onClick={action}
++    >
++      {label}
++    </GameButton>)}
++  </div>
++}
++
++// ---------------------------------------------------------------- World Options
++
++const WorldOptions = ({ onTop }: { onTop: boolean }) => {
++  const [width, height] = useGuiSize()
++  const tooltip = useTooltip()
++  const { difficulty, difficultyLocked } = useSnapshot(opToolsState)
++  const { permissionLevel } = useSnapshot(debugScreenState)
++  const hardcore = !!bot?.game?.hardcore
++  const initial = useRef({ difficulty, locked: difficultyLocked || hardcore })
++  const [wantedDifficulty, setWantedDifficulty] = useState<Difficulty>(difficulty)
++  const [wantedLocked, setWantedLocked] = useState(initial.current.locked)
++  const [confirmLock, setConfirmLock] = useState(false)
++  const permitted = permissionLevel >= 2
++
++  // (onDifficultyChanged: the server's difficulty in the button until the player picks one; the server's lock in force)
++  useEffect(() => {
++    if (wantedDifficulty === initial.current.difficulty) {
++      initial.current.difficulty = difficulty
++      setWantedDifficulty(difficulty)
++    }
++  }, [difficulty])
++  useEffect(() => {
++    if (difficultyLocked) {
++      initial.current.locked = true
++      setWantedLocked(true)
++    }
++  }, [difficultyLocked])
++
++  // DifficultyButtons.updateDifficultyButtonsState
++  let difficultyTooltip: string | undefined
++  if (!permitted) difficultyTooltip = text('options.worldOptions.difficulty.disabled.operator.tooltip', 'Changing the difficulty requires operator permissions.')
++  else if (difficultyLocked) difficultyTooltip = text('options.worldOptions.difficulty.disabled.locked.tooltip', 'Difficulty is locked.')
++  else if (hardcore) difficultyTooltip = text('options.worldOptions.difficulty.disabled.hardcore.tooltip', 'Cannot change the difficulty in a hardcore world.')
++  const difficultyActive = permitted && !difficultyLocked && !hardcore
++  const hasChanges = wantedDifficulty !== initial.current.difficulty || wantedLocked !== initial.current.locked
++
++  const apply = () => {
++    if (wantedDifficulty !== initial.current.difficulty) sendDifficulty(wantedDifficulty)
++    if (wantedLocked !== initial.current.locked) sendLockDifficulty()
++    close(WORLD_OPTIONS_MODAL)
++  }
++
++  const center = Math.floor(width / 2)
++  const left = center - 154
++  // (the General grid under the 33-pixel header: its centred title, then two columns of 150, rows 4 apart)
++  const gridTop = 33 + 8
++  const rowTop = gridTop + 17 + 4
++  return <div style={{ display: onTop ? undefined : 'none' }}>
++    <OperatorScreen onKeyDown={(e) => {
++      if (!onTop || e.code !== 'Escape') return
++      // (the lock's question: back to World Options; World Options: back to the Game Menu)
++      if (confirmLock) setConfirmLock(false)
++      else close(WORLD_OPTIONS_MODAL)
++    }}>
++      {separators(width, 33, height - 33)}
++      <Label x={center} y={12} value={text('options.worldOptions.title', 'World Options')} color='#FFFFFF' align='center' />
++      <Label x={center} y={gridTop + 4} value={text('options.worldOptions.general.title', 'General')} color='#FFFFFF' align='center' />
++      <CycleButton
++        x={left} y={rowTop} width={130} values={DIFFICULTIES} value={wantedDifficulty} onChange={setWantedDifficulty}
++        display={difficultyName} name={text('options.difficulty', 'Difficulty')} disabled={!difficultyActive} tooltip={tooltip.props(difficultyTooltip)}
++      />
++      <LockButton
++        x={left + 130} y={rowTop} locked={wantedLocked} disabled={!difficultyActive}
++        onClick={() => setWantedLocked(!wantedLocked)}
++      />
++      <GameButton
++        x={left + 158} y={rowTop} width={150} disabled={!permitted} onClick={() => showModal({ reactType: GAME_RULES_MODAL })}
++        tooltip={tooltip.props(permitted ? undefined : text('editGamerule.inGame.disabled.tooltip', 'Updating game rules requires operator permissions.'))}
++      >
++        {text('editGamerule.inGame.button', 'Edit Game Rules...')}
++      </GameButton>
++      <GameButton x={center - 154} y={height - 27} width={150} disabled={!hasChanges} onClick={() => (wantedLocked === initial.current.locked ? apply() : setConfirmLock(true))}>
++        {text('menu.multiplayerOptions.applyChanges', 'Apply Changes')}
++      </GameButton>
++      <GameButton x={center + 4} y={height - 27} width={150} onClick={() => close(WORLD_OPTIONS_MODAL)}>{text('gui.cancel', 'Cancel')}</GameButton>
++      {tooltip.element}
++    </OperatorScreen>
++    {confirmLock && <PopupView
++      title={text('difficulty.lock.title', 'Lock World Difficulty')}
++      message={text('difficulty.lock.question', 'Are you sure you want to lock the difficulty of this world? This will set this world to always be %1$s, and you will never be able to change that again.', difficultyName(wantedDifficulty))}
++      buttons={[[text('gui.yes', 'Yes'), apply], [text('gui.no', 'No'), () => setConfirmLock(false)]]}
++    />}
++  </div>
++}
++
++export const WorldOptionsScreen = () => {
++  const open = useIsModalActive(WORLD_OPTIONS_MODAL, true)
++  const onTop = useIsModalActive(WORLD_OPTIONS_MODAL)
++  if (!open) return null
++  return <WorldOptions onTop={onTop} />
++}
++
++// ---------------------------------------------------------------- Edit Game Rules
++
++type Row = { category: GameRuleCategory } | { rule: GameRuleInfo }
++
++const CATEGORY_ORDER: GameRuleCategory[] = ['chat', 'drops', 'misc', 'mobs', 'player', 'spawning', 'updates']
++const ruleName = (rule: GameRuleInfo) => text(`gamerule.minecraft.${rule.id}`, rule.id)
++const ruleDescription = (rule: GameRuleInfo) => {
++  const key = `gamerule.minecraft.${rule.id}.description`
++  const value = text(key, '')
++  return value === '' ? undefined : value
++}
++const categoryLabel = (category: GameRuleCategory) => text(`gamerule.category.minecraft.${category}`, category)
++
++/** RuleList.populateChildren: the categories sorted (by their ids), each one's rules (by their ids), filtered */
++const ruleRows = (rules: GameRuleInfo[], filter: string): Row[] => {
++  const rows: Row[] = []
++  const lower = filter.toLowerCase()
++  const matches = (rule: GameRuleInfo) => !lower || [ruleName(rule), rule.id, categoryLabel(rule.category), ruleDescription(rule) ?? '']
++    .some(value => value.toLowerCase().includes(lower))
++  for (const category of CATEGORY_ORDER) {
++    const inCategory = rules.filter(rule => rule.category === category && matches(rule)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
++    if (!inCategory.length) continue
++    rows.push({ category }, ...inCategory.map(rule => ({ rule })))
++  }
++  return rows
++}
++
++/** a rule's tooltip: its id in yellow, its description (150 pixels wide), "Default: …" in grey */
++const ruleTooltip = (rule: GameRuleInfo): MessageFormatPart[][] => {
++  const description = ruleDescription(rule)
++  return [
++    [{ text: rule.id, color: 'yellow' }],
++    ...(description ? description.split('\n').flatMap(line => splitLines([{ text: line }], 150)) : []),
++    [{ text: text('editGamerule.default', 'Default: %s', serializeGameRuleValue(rule.default)), color: 'gray' }],
++  ]
++}
++
++const ROW_HEIGHT = 24
++
++const GameRules = () => {
++  const [width, height] = useGuiSize()
++  const tooltip = useTooltip()
++  const { gameRules } = useSnapshot(opToolsState)
++  const [values, setValues] = useState<Record<string, string>>({})
++  const [filter, setFilter] = useState('')
++  const [confirmDiscard, setConfirmDiscard] = useState(false)
++  const [scrollTop, setScrollTop] = useState(0)
++  const list = useRef<HTMLDivElement>(null)
++
++  // (initContent: the values asked of the server; onGameRuleValuesUpdated: the rules it sent that the game knows)
++  useEffect(() => {
++    requestGameRules()
++  }, [])
++  // (the first answer only: receivedServerValues)
++  const [initial, setInitial] = useState<Record<string, string> | null>(null)
++  useEffect(() => {
++    if (!gameRules || initial) return
++    const known: Record<string, string> = {}
++    for (const rule of GAME_RULES) {
++      const value = gameRules[rule.id]
++      if (value !== undefined && parseGameRuleValue(rule, value) !== undefined) known[rule.id] = value
++    }
++    setInitial(known)
++    setValues({ ...known })
++  }, [gameRules])
++
++  const rules = useMemo(() => GAME_RULES.filter(rule => initial?.[rule.id] !== undefined), [initial])
++  const rows = useMemo(() => ruleRows(rules, filter), [rules, filter])
++  const invalid = rules.some(rule => values[rule.id] !== undefined && parseGameRuleValue(rule, values[rule.id]) === undefined)
++  const changed = () => rules.filter(rule => {
++    const value = parseGameRuleValue(rule, values[rule.id] ?? '')
++    return value !== undefined && value !== parseGameRuleValue(rule, initial![rule.id])
++  })
++
++  const done = () => {
++    if (invalid || !initial) return
++    sendGameRules(changed().map(rule => ({ id: rule.id, value: serializeGameRuleValue(parseGameRuleValue(rule, values[rule.id])!) })))
++    close(GAME_RULES_MODAL)
++  }
++  const cancel = () => {
++    if (initial && changed().length) setConfirmDiscard(true)
++    else close(GAME_RULES_MODAL)
++  }
++
++  if (confirmDiscard) {
++    return <ConfirmView
++      title={text('editGamerule.inGame.discardChanges.title', 'Game Rule Changes')}
++      message={text('editGamerule.inGame.discardChanges.message', 'Are you sure you want to discard your pending game rule changes?')}
++      yes={text('gui.yes', 'Yes')} no={text('gui.no', 'No')}
++      onAnswer={(yes) => {
++        if (yes) close(GAME_RULES_MODAL)
++        else setConfirmDiscard(false)
++      }}
++    />
++  }
++
++  const center = Math.floor(width / 2)
++  // (HeaderAndFooterLayout: a 36-pixel header — the title, the search box 4 below —, a 33-pixel footer)
++  const top = 36
++  const bottom = height - 33
++  const rowLeft = center - 110
++  const contentHeight = rows.length * ROW_HEIGHT + 4
++  const listHeight = Math.max(0, bottom - top)
++  const maxScroll = Math.max(0, contentHeight - listHeight)
++  const handleHeight = maxScroll > 0 ? Math.min(Math.max(Math.floor(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
++  return <OperatorScreen onKeyDown={(e) => {
++    if (e.code === 'Escape') cancel()
++    else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !invalid) done()
++  }}>
++    {tiled(inworldListBackgroundPng, 0, top, width, listHeight, 32, 32)}
++    {separators(width, top, bottom)}
++    <Label x={center} y={4} value={text('editGamerule.title', 'Edit Game Rules')} color='#FFFFFF' align='center' />
++    <EditBox
++      x={center - 100} y={17} width={200} height={15} value={filter} maxLength={32} autoFocus
++      hint={text('gui.game_rule.search', 'Search...')}
++      onChange={(value) => {
++        setFilter(value)
++        if (list.current) list.current.scrollTop = 0
++      }}
++      label={text('gui.game_rule.search', 'Search...')}
++    />
++    {!initial && <Label x={center} y={Math.floor((top + bottom) / 2) - 4} value={text('editGamerule.inGame.downloadingGamerules', 'Retrieving game rules...')} color='#FFFFFF' align='center' />}
++    {initial && <div ref={list} className='mcop-list' style={{ left: 0, top, width, height: listHeight }} onScroll={e => setScrollTop(e.currentTarget.scrollTop)} onPointerLeave={tooltip.clear}>
++      <div style={{ position: 'relative', height: contentHeight }}>
++        {rows.map((row, i) => {
++          const y = 2 + i * ROW_HEIGHT
++          if ('category' in row) {
++            return <Label key={row.category} x={center} y={y + 7} value={[{ text: categoryLabel(row.category), bold: true, underlined: true }]} color='#FFFF55' align='center' />
++          }
++          const { rule } = row
++          const value = values[rule.id] ?? ''
++          const labelLines = splitLines([{ text: ruleName(rule) }], 170)
++          const tip = tooltip.props(ruleTooltip(rule))
++          return <div key={rule.id} style={{ position: 'absolute', left: rowLeft, top: y, width: 220, height: ROW_HEIGHT }} {...tip}>
++            {labelLines.length === 1
++              ? <Label x={0} y={7} value={labelLines[0]} color='#FFFFFF' />
++              : labelLines.slice(0, 2).map((line, n) => <Label key={n} x={0} y={2 + 10 * n} value={line} color='#FFFFFF' />)}
++            {rule.type === 'boolean'
++              ? <CycleButton x={220 - 45} y={2} width={44} values={['true', 'false']} value={value} display={v => onOff(v === 'true')} onChange={v => setValues({ ...values, [rule.id]: v })} />
++              : <EditBox
++                x={220 - 45} y={2} width={44} value={value} maxLength={32} label={ruleName(rule)}
++                textColor={parseGameRuleValue(rule, value) === undefined ? '#FF0000' : '#E0E0E0'}
++                onChange={v => setValues({ ...values, [rule.id]: v })}
++              />}
++          </div>
++        })}
++      </div>
++    </div>}
++    {/* (the list's scroll bar beside its rows: widget/scroller_background, widget/scroller, at least 32 pixels) */}
++    {maxScroll > 0 && <>
++      <NineSlice url={MENU_SPRITES.scrollerBackground} x={rowLeft + 220 + 10} y={top} width={6} height={listHeight} border={[1, 1, 1, 1]} />
++      <NineSlice url={MENU_SPRITES.scroller} x={rowLeft + 220 + 10} y={top + Math.floor(scrollTop * (listHeight - handleHeight) / maxScroll)} width={6} height={handleHeight} border={[1, 1, 1, 1]} />
++    </>}
++    <GameButton x={center - 154} y={height - 27} width={150} disabled={invalid || !initial} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={center + 4} y={height - 27} width={150} onClick={cancel}>{text('gui.cancel', 'Cancel')}</GameButton>
++    {tooltip.element}
++  </OperatorScreen>
++}
++
++export const GameRulesScreen = () => {
++  const onTop = useIsModalActive(GAME_RULES_MODAL)
++  if (!onTop) return null
++  return <GameRules />
++}
++
++/** The Game Menu's "World Options...": the screen over it */
++export const openWorldOptions = () => {
++  if (activeModalStack.at(-1)?.reactType !== WORLD_OPTIONS_MODAL) showModal({ reactType: WORLD_OPTIONS_MODAL })
++}
+diff --git a/src/react/OperatorScreens.tsx b/src/react/OperatorScreens.tsx
+new file mode 100644
+index 0000000..69777bf
+--- /dev/null
++++ b/src/react/OperatorScreens.tsx
+@@ -0,0 +1,60 @@
++// Orthros: the operator screens (opTools.ts) mounted together: the game-master block open (one at a time), World
++// Options and Edit Game Rules; and the Game Menu's part of them (26.3's PauseScreen on a server: [Options...][World
++// Options...], Player Reporting as its icon in the row above).
++import { useSnapshot } from 'valtio'
++import playerReportingPng from 'mc-assets/dist/other-textures/latest/gui/sprites/pause_menu/player_reporting.png'
++import { GAME_MASTER_MODAL, type GameMasterTarget, hasServerboundPacket, opToolsState } from '../opTools'
++import { isMultiplayerServer, openSocialInteractions } from '../socialInteractions'
++import { useIsModalActive } from './utilsApp'
++import Button from './Button'
++import CommandBlockScreen from './CommandBlockScreen'
++import { JigsawBlockScreen, StructureBlockScreen } from './StructureBlockScreen'
++import { TestBlockScreen, TestInstanceBlockScreen } from './TestBlockScreens'
++import { GameRulesScreen, WorldOptionsScreen } from './GameRulesScreen'
++import { text, useTooltip } from './operatorWidgets'
++import styles from './PauseScreen.module.css'
++
++export { openWorldOptions } from './GameRulesScreen'
++
++const GameMasterScreen = ({ target }: { target: GameMasterTarget }) => {
++  switch (target.kind) {
++    case 'command_block':
++    case 'command_block_minecart': return <CommandBlockScreen target={target} />
++    case 'structure_block': return <StructureBlockScreen target={target} />
++    case 'jigsaw': return <JigsawBlockScreen target={target} />
++    case 'test_block': return <TestBlockScreen target={target} />
++    case 'test_instance_block': return <TestInstanceBlockScreen target={target} />
++    default: return null
++  }
++}
++
++export default () => {
++  const active = useIsModalActive(GAME_MASTER_MODAL)
++  const { target } = useSnapshot(opToolsState)
++  return <>
++    {active && target && <GameMasterScreen key={`${target.kind}:${target.x},${target.y},${target.z}:${target.entityId}`} target={target as GameMasterTarget} />}
++    <WorldOptionsScreen />
++    <GameRulesScreen />
++  </>
++}
++
++/**
++ * The Game Menu's World Options (26.3) on a server the client speaks 26.1 or later with (its game rule packets): in
++ * Player Reporting's place, which goes to the icon row
++ */
++export const pauseMenuHasWorldOptions = () => isMultiplayerServer() && hasServerboundPacket('set_game_rule')
++
++/** 26.3's Player Reporting icon (pause_menu/player_reporting, its tooltip): the Social Interactions screen */
++export const PlayerReportingIcon = () => {
++  const tooltip = useTooltip()
++  const label = text('menu.playerReporting', 'Player Reporting')
++  // (the game's icon row: centred under Advancements | Statistics)
++  return <div className={styles.row} style={{ justifyContent: 'center' }}>
++    <span style={{ display: 'inline-flex' }} {...tooltip.props(label)}>
++      <Button className='button' noTranslate aria-label={label} style={{ width: '20px' }} onClick={openSocialInteractions}>
++        <img src={playerReportingPng} alt='' draggable={false} style={{ width: 15, height: 15, imageRendering: 'pixelated', pointerEvents: 'none' }} />
++      </Button>
++    </span>
++    {tooltip.element}
++  </div>
++}
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index be2473d..8e61d83 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -40,6 +40,7 @@ import { PauseScreenDialogButton } from './ServerDialogScreen'
+ import { pixelartIcons } from './PixelartIcon'
+ import { voiceChatStatus } from './VoiceMicrophone'
+ import { handlePointerLockLoss } from '../debugScreen'
++import { openWorldOptions, pauseMenuHasWorldOptions, PlayerReportingIcon } from './OperatorScreens'
+ 
+ /** A text of the game's own (its language table: the player's language when the client has it), else `fallback`: vanilla's English. */
+ const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? fallback
+@@ -181,6 +182,8 @@ export default () => {
+   const playerReporting = isMultiplayerServer()
+   // (this browser's world or a private world, not open to LAN yet: the game's Open to LAN in its place)
+   const lanShareable = (singleplayer || serverWorld) && !wanOpened
++  // (26.3 on a server: World Options… beside Options…, Player Reporting an icon above — OperatorScreens.tsx)
++  const worldOptions = !lanShareable && pauseMenuHasWorldOptions()
+   useEffect(() => {
+     if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen && !wanOpened)
+   }, [pauseMenuOpen, serverWorld, wanOpened])
+@@ -270,6 +273,7 @@ export default () => {
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'advancements' })}>{gameText('gui.advancements', 'Advancements')}</Button>
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'statistics' })}>{gameText('gui.stats', 'Statistics')}</Button>
+       </div>
++      {worldOptions && <PlayerReportingIcon />}
+       <PauseLinkButtons />
+       {/* (the server's links or its pause_screen_additions dialog: "Server Links...") */}
+       <PauseScreenDialogButton />
+@@ -279,7 +283,8 @@ export default () => {
+         <Button className="button" style={{ width: lanShareable || playerReporting ? '98px' : '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
+         {lanShareable
+           ? <Button className="button" style={{ width: '98px' }} disabled={wanOpening} onClick={() => showModal({ reactType: 'open-to-lan' })}>{gameText('menu.shareToLan', 'Open to LAN')}</Button>
+-          : playerReporting && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
++          : playerReporting && !worldOptions && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
++        {worldOptions && <Button className="button" style={{ width: '98px' }} onClick={openWorldOptions}>{gameText('options.worldOptions.button', 'World Options...')}</Button>}
+       </div>
+       {serverSupportsVoice && (
+         <Button
+diff --git a/src/react/StructureBlockScreen.tsx b/src/react/StructureBlockScreen.tsx
+new file mode 100644
+index 0000000..b48ccdb
+--- /dev/null
++++ b/src/react/StructureBlockScreen.tsx
+@@ -0,0 +1,259 @@
++// Orthros: the game's structure block and jigsaw block screens (26.3: StructureBlockEditScreen, JigsawBlockEditScreen),
++// opened by opTools.ts, filled from the block's data (its block entity, which the server sends with the chunk).
++// - Structure block: its mode (Save, Load, Corner; Data with Alt held) and each mode's fields — name, relative position,
++//   size, integrity and seed, custom data —, Include Entities, Strict Placement, Show Invisible Blocks, Show Bounding
++//   Box, mirror and rotation; SAVE, LOAD and DETECT act at once, Done (or Enter) keeps the settings, Cancel leaves them.
++// - Jigsaw block: target pool, name, target name, final state, selection and placement priorities (their tooltips), the
++//   joint type (a jigsaw facing up or down only), and Levels, Keep Jigsaws and Generate; Done and Generate only with
++//   valid identifiers.
++// Places and sizes are the game's.
++import { useRef, useState } from 'react'
++import {
++  blockEntityOf, blockStateOf, boolOf, closeGameMasterScreen, enumOf, formatIntegrity, type GameMasterTarget, isValidCharacterForName,
++  isValidIdentifier, longOf, MIRRORS, type Mirror, parseJavaFloat, parseJavaInt, parseJavaLong, ROTATIONS, type Rotation,
++  sendJigsawBlock, sendJigsawGenerate, sendStructureBlock, STRUCTURE_MODES, type StructureBlockPacket, type StructureMode
++} from '../opTools'
++import { CycleButton, EditBox, GameButton, GuiSlider, Label, OperatorScreen, onOff, text, useGuiSize, useTooltip } from './operatorWidgets'
++
++const isEnter = (e: KeyboardEvent) => e.code === 'Enter' || e.code === 'NumpadEnter'
++
++// ---------------------------------------------------------------- the structure block
++
++const DEFAULT_MODES: StructureMode[] = ['SAVE', 'LOAD', 'CORNER']
++const MIRROR_SYMBOLS: Record<Mirror, [string, string]> = { NONE: ['mirror.none', '|'], LEFT_RIGHT: ['mirror.left_right', '← →'], FRONT_BACK: ['mirror.front_back', '↑ ↓'] }
++const ROTATION_LABELS: Record<Rotation, string> = { NONE: '0', CLOCKWISE_90: '90', CLOCKWISE_180: '180', COUNTERCLOCKWISE_90: '270' }
++
++/** the parse of a coordinate (parseCoordinate: 0 when it is not an integer), as one byte */
++const coordinate = (value: string) => parseJavaInt(value) ?? 0
++
++export const StructureBlockScreen = ({ target }: { target: GameMasterTarget }) => {
++  const [width] = useGuiSize()
++  const initial = useRef((() => {
++    const data = blockEntityOf(target)
++    return {
++      mode: enumOf(blockStateOf(target, 'mode') ?? data.mode, STRUCTURE_MODES, 'LOAD') as StructureMode,
++      name: String(data.name ?? ''),
++      pos: [data.posX ?? 0, data.posY ?? 1, data.posZ ?? 0].map(String),
++      size: [data.sizeX ?? 0, data.sizeY ?? 0, data.sizeZ ?? 0].map(String),
++      mirror: enumOf(data.mirror, MIRRORS, 'NONE') as Mirror,
++      rotation: enumOf(data.rotation, ROTATIONS, 'NONE') as Rotation,
++      metadata: String(data.metadata ?? ''),
++      ignoreEntities: boolOf(data.ignoreEntities, true),
++      strict: boolOf(data.strict, false),
++      showAir: boolOf(data.showair, false),
++      showBoundingBox: boolOf(data.showboundingbox, true),
++      integrity: formatIntegrity(typeof data.integrity === 'number' ? data.integrity : 1),
++      seed: longOf(data.seed).toString(),
++    }
++  })())
++  const init = initial.current
++  const [mode, setMode] = useState(init.mode)
++  const [name, setName] = useState(init.name)
++  const [pos, setPos] = useState(init.pos)
++  const [size, setSize] = useState(init.size)
++  const [mirror, setMirror] = useState(init.mirror)
++  const [rotation, setRotation] = useState(init.rotation)
++  const [metadata, setMetadata] = useState(init.metadata)
++  const [ignoreEntities, setIgnoreEntities] = useState(init.ignoreEntities)
++  const [strict, setStrict] = useState(init.strict)
++  const [showAir, setShowAir] = useState(init.showAir)
++  const [showBoundingBox, setShowBoundingBox] = useState(init.showBoundingBox)
++  const [integrity, setIntegrity] = useState(init.integrity)
++  const [seed, setSeed] = useState(init.seed)
++
++  /** StructureBlockEditScreen.sendToServer: the fields parsed as the game parses them */
++  const send = (action: StructureBlockPacket['action']) => {
++    sendStructureBlock(target, {
++      action, mode, name,
++      offset: pos.map(coordinate) as [number, number, number],
++      size: size.map(coordinate) as [number, number, number],
++      mirror, rotation, data: metadata, ignoreEntities, strict, showAir, showBoundingBox,
++      integrity: parseJavaFloat(integrity) ?? 1,
++      seed: parseJavaLong(seed) ?? 0n,
++    })
++  }
++  const done = () => {
++    send('UPDATE_DATA')
++    closeGameMasterScreen()
++  }
++  const act = (action: StructureBlockPacket['action'], when: StructureMode) => () => {
++    if (mode !== when) return
++    send(action)
++    closeGameMasterScreen()
++  }
++
++  const center = Math.floor(width / 2)
++  const save = mode === 'SAVE'
++  const load = mode === 'LOAD'
++  const right = (key: string, english: string, y: number) => <Label x={center + 154} y={y} value={text(key, english)} align='right' />
++  const xyz = (values: string[], set: (v: string[]) => void, y: number, label: (axis: string) => string) => values.map((value, i) => <EditBox
++    key={i} x={center - 152 + 80 * i} y={y} width={80} value={value} maxLength={15}
++    onChange={v => set(values.map((old, j) => (j === i ? v : old)))} label={label('xyz'[i])}
++  />)
++
++  return <OperatorScreen onKeyDown={(e) => {
++    if (isEnter(e)) {
++      e.preventDefault()
++      done()
++    }
++  }}>
++    <Label x={center} y={10} value={text('block.minecraft.structure_block', 'Structure Block')} color='#FFFFFF' align='center' />
++    {mode !== 'DATA' && <>
++      <Label x={center - 153} y={30} value={text('structure_block.structure_name', 'Structure Name')} />
++      <EditBox
++        x={center - 152} y={40} width={300} value={name} onChange={setName} maxLength={128} accepts={isValidCharacterForName}
++        autoFocus label={text('structure_block.structure_name', 'Structure Name')}
++      />
++    </>}
++    {(save || load) && <>
++      <Label x={center - 153} y={70} value={text('structure_block.position', 'Relative Position')} />
++      {xyz(pos, setPos, 80, axis => text(`structure_block.position.${axis}`, `relative position ${axis}`))}
++      {right('structure_block.include_entities', 'Include Entities:', 150)}
++      <CycleButton x={center + 4 + 100} y={160} width={50} values={[true, false]} value={!ignoreEntities} onChange={v => setIgnoreEntities(!v)} display={onOff} />
++    </>}
++    {save && <>
++      <Label x={center - 153} y={110} value={text('structure_block.size', 'Structure Size')} />
++      {xyz(size, setSize, 120, axis => text(`structure_block.size.${axis}`, `structure size ${axis}`))}
++      {right('structure_block.detect_size', 'Detect Structure Size and Position:', 110)}
++      <GameButton x={center + 4 + 100} y={120} width={50} onClick={act('SCAN_AREA', 'SAVE')}>{text('structure_block.button.detect_size', 'DETECT')}</GameButton>
++      {right('structure_block.show_air', 'Show Invisible Blocks:', 70)}
++      <CycleButton x={center + 4 + 100} y={80} width={50} values={[true, false]} value={showAir} onChange={setShowAir} display={onOff} />
++      <GameButton x={center + 4 + 100} y={185} width={50} onClick={act('SAVE_AREA', 'SAVE')}>{text('structure_block.button.save', 'SAVE')}</GameButton>
++    </>}
++    {load && <>
++      <Label x={center - 153} y={110} value={text('structure_block.integrity', 'Structure Integrity and Seed')} />
++      <EditBox x={center - 152} y={120} width={80} value={integrity} onChange={setIntegrity} maxLength={15} label={text('structure_block.integrity.integrity', 'Structure Integrity')} />
++      <EditBox x={center - 72} y={120} width={80} value={seed} onChange={setSeed} maxLength={31} label={text('structure_block.integrity.seed', 'Structure Seed')} />
++      {right('structure_block.strict', 'Strict Placement:', 110)}
++      <CycleButton x={center + 4 + 100} y={120} width={50} values={[true, false]} value={strict} onChange={setStrict} display={onOff} />
++      {right('structure_block.show_boundingbox', 'Show Bounding Box:', 70)}
++      <CycleButton x={center + 4 + 100} y={80} width={50} values={[true, false]} value={showBoundingBox} onChange={setShowBoundingBox} display={onOff} />
++      <CycleButton x={center - 20} y={185} width={40} values={MIRRORS} value={mirror} onChange={setMirror} display={m => text(...MIRROR_SYMBOLS[m])} />
++      {/* (the rotation's four buttons: the current one inactive — updateDirectionButtons) */}
++      {([['NONE', center - 102], ['CLOCKWISE_90', center - 61], ['CLOCKWISE_180', center + 21], ['COUNTERCLOCKWISE_90', center + 62]] as Array<[Rotation, number]>).map(([value, x]) => <GameButton
++        key={value} x={x} y={185} width={40} disabled={rotation === value} onClick={() => setRotation(value)}
++      >
++        {ROTATION_LABELS[value]}
++      </GameButton>)}
++      <GameButton x={center + 4 + 100} y={185} width={50} onClick={act('LOAD_AREA', 'LOAD')}>{text('structure_block.button.load', 'LOAD')}</GameButton>
++    </>}
++    {mode === 'DATA' && <>
++      <Label x={center - 153} y={110} value={text('structure_block.custom_data', 'Custom Data Tag Name')} />
++      <EditBox x={center - 152} y={120} width={240} value={metadata} onChange={setMetadata} maxLength={128} label={text('structure_block.custom_data', 'Custom Data Tag Name')} />
++    </>}
++    <Label x={center - 153} y={174} value={text(`structure_block.mode_info.${mode.toLowerCase()}`, mode)} />
++    <CycleButton
++      x={center - 4 - 150} y={185} width={50} values={DEFAULT_MODES} altValues={STRUCTURE_MODES} value={mode} onChange={setMode}
++      display={m => text(`structure_block.mode.${m.toLowerCase()}`, m)}
++    />
++    <GameButton x={center - 4 - 150} y={210} width={150} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={center + 4} y={210} width={150} onClick={closeGameMasterScreen}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
++
++// ---------------------------------------------------------------- the jigsaw block
++
++const JOINTS = ['rollable', 'aligned'] as const
++type Joint = typeof JOINTS[number]
++
++/** JigsawBlock.getFrontFacing: the first part of the block's orientation (down_east → down) */
++const frontFacing = (target: GameMasterTarget) => String(blockStateOf(target, 'orientation') ?? 'north_up').split('_')[0]
++
++export const JigsawBlockScreen = ({ target }: { target: GameMasterTarget }) => {
++  const [width] = useGuiSize()
++  const tooltip = useTooltip()
++  const vertical = ['up', 'down'].includes(frontFacing(target))
++  const initial = useRef((() => {
++    const data = blockEntityOf(target)
++    const joint = String(data.joint ?? (vertical ? 'rollable' : 'aligned'))
++    return {
++      pool: String(data.pool ?? 'minecraft:empty'),
++      name: String(data.name ?? 'minecraft:empty'),
++      target: String(data.target ?? 'minecraft:empty'),
++      finalState: String(data.final_state ?? 'minecraft:air'),
++      selectionPriority: String(data.selection_priority ?? 0),
++      placementPriority: String(data.placement_priority ?? 0),
++      joint: ((JOINTS as readonly string[]).includes(joint) ? joint : 'rollable') as Joint,
++    }
++  })())
++  const init = initial.current
++  const [pool, setPool] = useState(init.pool)
++  const [name, setName] = useState(init.name)
++  const [targetName, setTargetName] = useState(init.target)
++  const [finalState, setFinalState] = useState(init.finalState)
++  const [selectionPriority, setSelectionPriority] = useState(init.selectionPriority)
++  const [placementPriority, setPlacementPriority] = useState(init.placementPriority)
++  const [joint, setJoint] = useState<Joint>(init.joint)
++  const [levels, setLevels] = useState(0)
++  const [keepJigsaws, setKeepJigsaws] = useState(true)
++
++  // (updateValidity: Done and Generate need identifiers)
++  const valid = isValidIdentifier(name) && isValidIdentifier(targetName) && isValidIdentifier(pool)
++  const send = () => sendJigsawBlock(target, {
++    name, target: targetName, pool, finalState, joint,
++    selectionPriority: parseJavaInt(selectionPriority) ?? 0, placementPriority: parseJavaInt(placementPriority) ?? 0,
++  })
++  const done = () => {
++    if (!valid) return
++    send()
++    closeGameMasterScreen()
++  }
++
++  const center = Math.floor(width / 2)
++  return <OperatorScreen onKeyDown={(e) => {
++    if (isEnter(e) && valid) {
++      e.preventDefault()
++      done()
++    }
++  }}>
++    <Label x={center - 153} y={10} value={text('jigsaw_block.pool', 'Target Pool:')} />
++    <EditBox
++      x={center - 153} y={20} width={300} value={pool} onChange={setPool} maxLength={128} autoFocus
++      label={text('jigsaw_block.pool', 'Target Pool:')} />
++    <Label x={center - 153} y={45} value={text('jigsaw_block.name', 'Name:')} />
++    <EditBox x={center - 153} y={55} width={300} value={name} onChange={setName} maxLength={128} label={text('jigsaw_block.name', 'Name:')} />
++    <Label x={center - 153} y={80} value={text('jigsaw_block.target', 'Target Name:')} />
++    <EditBox x={center - 153} y={90} width={300} value={targetName} onChange={setTargetName} maxLength={128} label={text('jigsaw_block.target', 'Target Name:')} />
++    <Label x={center - 153} y={115} value={text('jigsaw_block.final_state', 'Turns into:')} />
++    <EditBox x={center - 153} y={125} width={300} value={finalState} onChange={setFinalState} maxLength={256} label={text('jigsaw_block.final_state', 'Turns into:')} />
++    <Label x={center - 153} y={150} value={text('jigsaw_block.selection_priority', 'Selection Priority:')} />
++    <EditBox
++      x={center - 153} y={160} width={98} value={selectionPriority} onChange={setSelectionPriority} maxLength={3}
++      tooltip={tooltip.props(text('jigsaw_block.selection_priority.tooltip', 'When the parent piece is being processed for connections, this is the order in which this Jigsaw block attempts to connect to its target piece.\n\nJigsaws will be processed in descending priority with random ordering breaking ties.'))}
++      label={text('jigsaw_block.selection_priority', 'Selection Priority:')}
++    />
++    <Label x={center - 50} y={150} value={text('jigsaw_block.placement_priority', 'Placement Priority:')} />
++    <EditBox
++      x={center - 50} y={160} width={98} value={placementPriority} onChange={setPlacementPriority} maxLength={3}
++      tooltip={tooltip.props(text('jigsaw_block.placement_priority.tooltip', 'When this Jigsaw block connects to a piece, this is the order in which that piece is processed for connections in the wider structure.\n\nPieces will be processed in descending priority with insertion order breaking ties.'))}
++      label={text('jigsaw_block.placement_priority', 'Placement Priority:')}
++    />
++    {vertical && <>
++      <Label x={center + 53} y={150} value={text('jigsaw_block.joint_label', 'Joint Type:')} />
++      <CycleButton x={center + 54} y={160} width={100} values={JOINTS} value={joint} onChange={setJoint} display={j => text(`jigsaw_block.joint.${j}`, j === 'rollable' ? 'Rollable' : 'Aligned')} />
++    </>}
++    {/* (Levels: 0 to 20 — Mth.floor(clampedLerp(0, 20, value))) */}
++    <GuiSlider
++      x={center - 154} y={185} width={100} value={levels / 20} message={text('jigsaw_block.levels', 'Levels: %s', levels)}
++      onChange={value => setLevels(Math.floor(value * 20))}
++    />
++    <CycleButton
++      x={center - 50} y={185} width={100} values={[true, false]} value={keepJigsaws} onChange={setKeepJigsaws}
++      display={onOff} name={text('jigsaw_block.keep_jigsaws', 'Keep Jigsaws')}
++    />
++    <GameButton
++      x={center + 54} y={185} width={100} disabled={!valid}
++      onClick={() => {
++        // (Generate: Done's update first, then the generation)
++        send()
++        sendJigsawGenerate(target, levels, keepJigsaws)
++        closeGameMasterScreen()
++      }}
++    >
++      {text('jigsaw_block.generate', 'Generate')}
++    </GameButton>
++    <GameButton x={center - 4 - 150} y={210} width={150} disabled={!valid} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={center + 4} y={210} width={150} onClick={closeGameMasterScreen}>{text('gui.cancel', 'Cancel')}</GameButton>
++    {tooltip.element}
++  </OperatorScreen>
++}
+diff --git a/src/react/TestBlockScreens.tsx b/src/react/TestBlockScreens.tsx
+new file mode 100644
+index 0000000..fb07a9f
+--- /dev/null
++++ b/src/react/TestBlockScreens.tsx
+@@ -0,0 +1,170 @@
++// Orthros: the game's test block and test instance block screens (26.3: TestBlockEditScreen,
++// TestInstanceBlockEditScreen), opened by opTools.ts.
++// - Test block: its mode (Start, Log, Fail, Accept) with the mode's description, and the message (not in Start mode).
++// - Test instance block: the test's id (its description asked of the server as it is typed — INIT on opening, then
++//   QUERY —, "Invalid test ID" in red when it does not parse), the structure's size, rotation and entities, Reset and
++//   Load, Save Structure (no rotation and an id only), Load and Run, Done, Cancel.
++// Places and sizes are the game's.
++import { useEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import {
++  blockEntityOf, blockStateOf, boolOf, closeGameMasterScreen, enumOf, type GameMasterTarget, isValidIdentifier, opToolsState, parseJavaInt,
++  ROTATIONS, type Rotation, sendTestBlock, sendTestInstanceAction, TEST_BLOCK_MODES, type TestBlockMode, TEST_INSTANCE_ACTIONS
++} from '../opTools'
++import type { MessageFormatPart } from '../chatUtils'
++import MessageFormatted from './MessageFormatted'
++import { componentParts, CycleButton, EditBox, GameButton, Label, OperatorScreen, onOff, text, useGuiSize } from './operatorWidgets'
++
++const isEnter = (e: KeyboardEvent) => e.code === 'Enter' || e.code === 'NumpadEnter'
++
++const TEST_MODE_NAMES: Record<TestBlockMode, string> = { start: 'Start', log: 'Log', fail: 'Fail', accept: 'Accept' }
++const TEST_MODE_INFO: Record<TestBlockMode, string> = {
++  start: 'Start Mode - The starting point for a test', log: 'Log Mode - Log a message', fail: 'Fail Mode - Fail the test',
++  accept: 'Accept Mode - Accept success for (part of) a test',
++}
++
++export const TestBlockScreen = ({ target }: { target: GameMasterTarget }) => {
++  const [width] = useGuiSize()
++  const initial = useRef((() => {
++    const data = blockEntityOf(target)
++    const mode = String(blockStateOf(target, 'mode') ?? data.mode ?? 'start').toLowerCase()
++    return { mode: ((TEST_BLOCK_MODES as readonly string[]).includes(mode) ? mode : 'start') as TestBlockMode, message: String(data.message ?? '') }
++  })())
++  const [mode, setMode] = useState(initial.current.mode)
++  const [message, setMessage] = useState(initial.current.message)
++  const done = () => {
++    sendTestBlock(target, mode, message)
++    closeGameMasterScreen()
++  }
++  const center = Math.floor(width / 2)
++  return <OperatorScreen onKeyDown={(e) => {
++    if (isEnter(e)) {
++      e.preventDefault()
++      done()
++    }
++  }}>
++    <Label x={center} y={10} value={text('block.minecraft.test_block', 'Test Block')} color='#FFFFFF' align='center' />
++    {mode !== 'start' && <Label x={center - 153} y={70} value={text('test_block.message', 'Message:')} />}
++    <EditBox
++      x={center - 152} y={80} width={240} value={message} onChange={setMessage} maxLength={128} visible={mode !== 'start'}
++      autoFocus
++      label={text('test_block.message', 'Message:')}
++    />
++    <Label x={center - 153} y={174} value={text(`test_block.mode_info.${mode}`, TEST_MODE_INFO[mode])} />
++    <CycleButton
++      x={center - 4 - 150} y={185} width={50} values={TEST_BLOCK_MODES} value={mode} onChange={setMode}
++      display={m => text(`test_block.mode.${m}`, TEST_MODE_NAMES[m])}
++    />
++    <GameButton x={center - 4 - 150} y={210} width={150} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={center + 4} y={210} width={150} onClick={closeGameMasterScreen}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
++
++// ---------------------------------------------------------------- the test instance block
++
++const WIDTH = 316
++/** exactWidgetSize / widgetSize / widgetX: n widgets 8 pixels apart across the screen's 316 */
++const exactWidgetSize = (count: number) => (WIDTH - (count - 1) * 8) / count
++const widgetSize = (count: number) => Math.trunc(exactWidgetSize(count))
++const ROTATION_LABELS: Record<Rotation, string> = { NONE: '0', CLOCKWISE_90: '90', CLOCKWISE_180: '180', COUNTERCLOCKWISE_90: '270' }
++
++/** the size as the game parses it (parseSize: 1 to 48, 1 when it is not an integer) */
++const parseSize = (value: string) => {
++  const parsed = parseJavaInt(value)
++  return parsed === undefined ? 1 : Math.min(Math.max(parsed, 1), 48)
++}
++
++const sizeOf = (value: unknown): [number, number, number] => {
++  if (Array.isArray(value) && value.length === 3) return value.map(Number) as [number, number, number]
++  if (value && typeof value === 'object') return [Number((value as any).x ?? 5), Number((value as any).y ?? 5), Number((value as any).z ?? 5)]
++  return [5, 5, 5]
++}
++
++export const TestInstanceBlockScreen = ({ target }: { target: GameMasterTarget }) => {
++  const [width] = useGuiSize()
++  const { testStatus } = useSnapshot(opToolsState)
++  const initial = useRef((() => {
++    const data = blockEntityOf(target).data ?? {}
++    return {
++      test: String(data.test ?? ''),
++      size: sizeOf(data.size).map(String),
++      rotation: enumOf(data.rotation, ROTATIONS, 'NONE') as Rotation,
++      includeEntities: !boolOf(data.ignore_entities, false),
++      errorMessage: data.error_message,
++    }
++  })())
++  const init = initial.current
++  const [test, setTest] = useState(init.test)
++  const [size, setSize] = useState(init.size)
++  const [rotation, setRotation] = useState(init.rotation)
++  const [includeEntities, setIncludeEntities] = useState(init.includeEntities)
++  const [info, setInfo] = useState<MessageFormatPart[]>([])
++
++  const send = (action: typeof TEST_INSTANCE_ACTIONS[number], id = test) => sendTestInstanceAction(target, action, {
++    test: id, size: size.map(parseSize) as [number, number, number], rotation, ignoreEntities: !includeEntities,
++  })
++  /** updateTestInfo: INIT on opening, QUERY as the id changes; "Invalid test ID" in red when it does not parse */
++  const updateTestInfo = (initial: boolean, id: string) => {
++    if (!send(initial ? 'INIT' : 'QUERY', id)) setInfo([{ text: text('test_instance.description.invalid_id', 'Invalid test ID'), color: 'red' }])
++  }
++  useEffect(() => {
++    updateTestInfo(true, test)
++  }, [])
++  // (setStatus: the server's description, after the block's last failure)
++  useEffect(() => {
++    if (!testStatus) return
++    const error = blockEntityOf(target).data?.error_message ?? init.errorMessage
++    const failed = error === undefined ? [] : [
++      ...componentParts({ translate: 'test_instance.description.failed', fallback: 'Failed: %s', with: [{ text: '', color: 'red', extra: [error] }] }),
++      { text: '\n\n' },
++    ]
++    setInfo([...failed, ...componentParts(testStatus.status)])
++    if (testStatus.size) setSize([testStatus.size.x, testStatus.size.y, testStatus.size.z].map(String))
++  }, [testStatus])
++
++  const left = Math.floor(width / 2) - 158
++  const widgetX = (index: number, count: number) => Math.trunc(left + index * (exactWidgetSize(count) + 8))
++  const saveActive = rotation === 'NONE' && isValidIdentifier(test)
++  const act = (action: typeof TEST_INSTANCE_ACTIONS[number]) => () => {
++    send(action)
++    closeGameMasterScreen()
++  }
++  const done = () => {
++    send('SET')
++    closeGameMasterScreen()
++  }
++
++  return <OperatorScreen onKeyDown={(e) => {
++    if (isEnter(e)) {
++      e.preventDefault()
++      done()
++    }
++  }}>
++    <Label x={Math.floor(width / 2)} y={10} value={text('block.minecraft.test_instance_block', 'Test Instance Block')} color='#FFFFFF' align='center' />
++    <Label x={left} y={30} value={text('test_instance_block.test_id', 'Test Instance ID')} />
++    <EditBox
++      x={left} y={40} width={WIDTH} value={test} maxLength={128} autoFocus label={text('test_instance_block.test_id', 'Test Instance ID')}
++      onChange={(value) => {
++        setTest(value)
++        updateTestInfo(false, value)
++      }}
++    />
++    <div className='mcop-text-box' style={{ left, top: 70, width: WIDTH, height: 8 * 9 }}>
++      <MessageFormatted parts={info} />
++    </div>
++    <Label x={left} y={150} value={text('test_instance_block.size', 'Test Structure Size')} />
++    {size.map((value, i) => <EditBox
++      key={i} x={widgetX(i, 5)} y={160} width={widgetSize(5)} value={value} maxLength={15}
++      onChange={v => setSize(size.map((old, j) => (j === i ? v : old)))} label={text(`structure_block.size.${'xyz'[i]}`, `structure size ${'xyz'[i]}`)}
++    />)}
++    <Label x={widgetX(3, 5)} y={150} value={text('test_instance_block.rotation', 'Rotation:')} />
++    <CycleButton x={widgetX(3, 5)} y={160} width={widgetSize(5)} values={ROTATIONS} value={rotation} onChange={setRotation} display={r => ROTATION_LABELS[r]} />
++    <Label x={widgetX(4, 5)} y={150} value={text('test_instance_block.entities', 'Entities:')} />
++    <CycleButton x={widgetX(4, 5)} y={160} width={widgetSize(5)} values={[true, false]} value={includeEntities} onChange={setIncludeEntities} display={onOff} />
++    <GameButton x={widgetX(0, 2)} y={185} width={widgetSize(2)} onClick={act('RESET')}>{text('test_instance.action.reset', 'Reset and Load')}</GameButton>
++    <GameButton x={widgetX(1, 2)} y={185} width={widgetSize(2)} disabled={!saveActive} onClick={act('SAVE')}>{text('test_instance.action.save', 'Save Structure')}</GameButton>
++    <GameButton x={widgetX(0, 3)} y={210} width={widgetSize(3)} onClick={act('RUN')}>{text('test_instance.action.run', 'Load and Run')}</GameButton>
++    <GameButton x={widgetX(1, 3)} y={210} width={widgetSize(3)} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={widgetX(2, 3)} y={210} width={widgetSize(3)} onClick={closeGameMasterScreen}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
+diff --git a/src/react/operatorScreens.css b/src/react/operatorScreens.css
+new file mode 100644
+index 0000000..77e395a
+--- /dev/null
++++ b/src/react/operatorScreens.css
+@@ -0,0 +1,102 @@
++/* The operator screens (opTools.ts: command, structure, jigsaw and test blocks, World Options, Edit Game Rules): the game's
++   places and sizes, in the interface's pixels. (class names mcop-*: nothing an ad or social-widget blocker list hides) */
++.mcop-screen {
++  position: fixed;
++  inset: 0;
++  z-index: 12;
++  overflow: hidden;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  color: white;
++  image-rendering: pixelated;
++  user-select: none;
++}
++
++.mcop-widget {
++  position: absolute;
++}
++
++.mcop-widget > .button {
++  position: absolute;
++  left: 0;
++  top: 0;
++  /* (a message wider than its button cut at its edges, as the game's: no wider than the button) */
++  overflow: hidden;
++  white-space: nowrap;
++}
++
++/* EditBox (bordered): the text_field sprites, a nine-slice of 1 pixel; the text 4 pixels in */
++.mcop-edit {
++  position: absolute;
++  box-sizing: border-box;
++  margin: 0;
++  padding: 0 4px;
++  border-style: solid;
++  border-width: 1px;
++  border-image-slice: 1 fill;
++  background: none;
++  outline: none;
++  font: inherit;
++  line-height: 9px;
++  caret-color: #D0D0D0;
++  text-shadow: 1px 1px 0 #383838;
++  user-select: text;
++}
++
++.mcop-edit::selection {
++  background: #0000FF;
++  color: white;
++}
++
++.mcop-hint {
++  position: absolute;
++  color: #A0A0A0;
++  font-style: oblique 14deg;
++  line-height: 9px;
++  white-space: pre;
++  text-shadow: 1px 1px 0 #282828;
++  pointer-events: none;
++}
++
++.mcop-image-button {
++  display: block;
++  width: 20px;
++  height: 20px;
++  padding: 0;
++  border: none;
++  background: transparent center / 20px 20px no-repeat;
++  image-rendering: pixelated;
++}
++
++.mcop-slider {
++  touch-action: none;
++}
++
++/* a list (the game rules): its rows scrolled, no scroll bar of the page's own */
++.mcop-list {
++  position: absolute;
++  overflow-x: hidden;
++  overflow-y: auto;
++  scrollbar-width: none;
++}
++
++.mcop-list::-webkit-scrollbar {
++  display: none;
++}
++
++/* a multi-line text in a box (FittingMultiLineTextWidget): scrolled when longer */
++.mcop-text-box {
++  position: absolute;
++  box-sizing: border-box;
++  overflow-x: hidden;
++  overflow-y: auto;
++  scrollbar-width: none;
++  white-space: pre-wrap;
++  line-height: 9px;
++  text-shadow: 1px 1px 0 #3f3f3f;
++  user-select: text;
++}
++
++.mcop-text-box::-webkit-scrollbar {
++  display: none;
++}
+diff --git a/src/react/operatorWidgets.tsx b/src/react/operatorWidgets.tsx
+new file mode 100644
+index 0000000..b6d560e
+--- /dev/null
++++ b/src/react/operatorWidgets.tsx
+@@ -0,0 +1,286 @@
++// Orthros: the game's widgets as its operator screens use them (opTools.ts), in the interface's pixels, at the places the
++// game gives them: EditBox (widget/text_field, highlighted when focused; its text #E0E0E0, #707070 when not editable),
++// Button and CycleButton (a value, or "Name: value"; Shift goes back), LockIconButton, a slider, labels in the game's
++// font, and widget tooltips (Tooltip: lines cut at 170 pixels, shown at once under the pointer).
++import { CSSProperties, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
++import textFieldPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field.png'
++import textFieldHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png'
++import lockedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/locked_button.png'
++import lockedHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/locked_button_highlighted.png'
++import lockedDisabledPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/locked_button_disabled.png'
++import unlockedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/unlocked_button.png'
++import unlockedHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/unlocked_button_highlighted.png'
++import unlockedDisabledPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/unlocked_button_disabled.png'
++import sliderPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/slider.png'
++import sliderHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/slider_highlighted.png'
++import sliderHandlePng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/slider_handle.png'
++import sliderHandleHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/slider_handle_highlighted.png'
++import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { uiText } from '../uiLanguage'
++import { useAppScale } from '../scaleInterface'
++import { miscUiState } from '../globalState'
++import Button from './Button'
++import MessageFormatted from './MessageFormatted'
++import { TextHoverTooltip } from './TextHoverTooltip'
++import { GuiLine, NineSlice, useScreenSize } from './guiDraw'
++import { splitLines, textWidth } from './guiText'
++import { playButtonClick } from './clickSound'
++import './operatorScreens.css'
++
++/** the game's text in the player's language, its arguments in place (vanilla's English where the table lacks it) */
++export const text = uiText
++
++/** the screens' label colour (-6250336: #A0A0A0) */
++export const LABEL_COLOR = '#A0A0A0'
++
++/** the screen's size in the interface's pixels (the game's scaled width and height) */
++export const useGuiSize = () => useScreenSize(useAppScale())
++
++const partsOf = (value: string | MessageFormatPart[]) => (typeof value === 'string' ? [{ text: value }] : value)
++
++/** GuiGraphics#text at (x, y): left, centred (centeredText) or ending at x */
++export const Label = ({ x, y, value, color = LABEL_COLOR, align = 'left' }: { x: number, y: number, value: string | MessageFormatPart[], color?: string, align?: 'left' | 'center' | 'right' }) => {
++  const parts = partsOf(value)
++  const width = textWidth(parts)
++  const left = align === 'center' ? x - Math.floor(width / 2) : align === 'right' ? x - width : x
++  return <GuiLine parts={parts} x={left} y={y} color={color} />
++}
++
++// ---------------------------------------------------------------- tooltips
++
++/** Tooltip.create: the text cut into lines of 170 pixels at most, its line breaks kept */
++export const tooltipLines = (value: string | MessageFormatPart[]) => {
++  const lines: MessageFormatPart[][] = []
++  const parts = partsOf(value)
++  let line: MessageFormatPart[] = []
++  const flush = () => {
++    lines.push(...(line.length ? splitLines(line, 170) : [[]]))
++    line = []
++  }
++  for (const part of parts) {
++    for (const [i, piece] of part.text.split('\n').entries()) {
++      if (i > 0) flush()
++      if (piece) line.push({ ...part, text: piece })
++    }
++  }
++  flush()
++  return lines
++}
++
++export type TooltipProps = { onPointerEnter: (e: React.PointerEvent) => void, onPointerMove: (e: React.PointerEvent) => void, onPointerLeave: () => void }
++
++/** a screen's widget tooltips: one at a time, at the pointer */
++export const useTooltip = () => {
++  const [hover, setHover] = useState<{ lines: MessageFormatPart[][], x: number, y: number }>()
++  const props = (tooltip: string | MessageFormatPart[] | MessageFormatPart[][] | undefined): TooltipProps | Record<string, never> => {
++    if (!tooltip || (Array.isArray(tooltip) && !tooltip.length)) return {}
++    const lines = Array.isArray(tooltip) && Array.isArray(tooltip[0]) ? tooltip as MessageFormatPart[][] : tooltipLines(tooltip as string | MessageFormatPart[])
++    return {
++      onPointerEnter: (e) => setHover({ lines, x: e.clientX, y: e.clientY }),
++      onPointerMove: (e) => setHover({ lines, x: e.clientX, y: e.clientY }),
++      onPointerLeave: () => setHover(undefined),
++    }
++  }
++  const element = hover ? <TextHoverTooltip lines={hover.lines} x={hover.x} y={hover.y} render={parts => <MessageFormatted parts={parts} />} /> : null
++  return { props, element, clear: () => setHover(undefined) }
++}
++
++// ---------------------------------------------------------------- buttons
++
++type Place = { x: number, y: number, width: number, height?: number }
++
++/** Button: its message centred, inactive greyed (an inactive one keeps its tooltip) */
++export const GameButton = ({ x, y, width, height = 20, disabled, onClick, children, tooltip, visible = true }: Place & {
++  disabled?: boolean, onClick?: (e: React.MouseEvent) => void, children: ReactNode, tooltip?: TooltipProps | Record<string, never>, visible?: boolean
++}) => {
++  if (!visible) return null
++  return <div className='mcop-widget' style={{ left: x, top: y, width, height }} {...tooltip}>
++    <Button
++      className='button'
++      noTranslate
++      disabled={disabled}
++      style={{ width: `${width}px`, height, pointerEvents: disabled ? 'none' : undefined }}
++      onClick={onClick}
++    >
++      {children}
++    </Button>
++  </div>
++}
++
++/**
++ * CycleButton: the next value on a click, the previous with Shift; its message the value alone (displayOnlyValue) or
++ * "Name: value" (options.generic_value)
++ */
++export function CycleButton<T> ({ values, altValues, value, onChange, display, name, ...rest }: Place & {
++  values: readonly T[], value: T, onChange: (value: T) => void, display: (value: T) => string, name?: string,
++  /** the values while Alt is held (ValueListSupplier.create(default, alt)) */
++  altValues?: readonly T[],
++  disabled?: boolean, tooltip?: TooltipProps | Record<string, never>, visible?: boolean
++}) {
++  const shown = display(value)
++  return <GameButton
++    {...rest}
++    onClick={(e) => {
++      const list = e.altKey && altValues ? altValues : values
++      const index = list.indexOf(value)
++      const step = e.shiftKey ? -1 : 1
++      // (Mth.positiveModulo: a value not in the list goes to its first)
++      onChange(list[(((index + step) % list.length) + list.length) % list.length])
++    }}
++  >
++    {name === undefined ? shown : text('options.generic_value', '%s: %s', name, shown)}
++  </GameButton>
++}
++
++/** CommonComponents.optionStatus: ON / OFF */
++export const onOff = (value: boolean) => (value ? text('options.on', 'ON') : text('options.off', 'OFF'))
++
++/** LockIconButton: 20 × 20, locked or not, its sprites */
++export const LockButton = ({ x, y, locked, disabled, onClick, tooltip }: { x: number, y: number, locked: boolean, disabled?: boolean, onClick: () => void, tooltip?: TooltipProps | Record<string, never> }) => {
++  const [hovered, setHovered] = useState(false)
++  const url = disabled ? (locked ? lockedDisabledPng : unlockedDisabledPng) : hovered ? (locked ? lockedHighlightedPng : unlockedHighlightedPng) : (locked ? lockedPng : unlockedPng)
++  return <div className='mcop-widget' style={{ left: x, top: y, width: 20, height: 20 }} {...tooltip}>
++    <button
++      type='button'
++      className='mcop-image-button'
++      aria-label={text(locked ? 'narrator.button.difficulty_lock.locked' : 'narrator.button.difficulty_lock.unlocked', locked ? 'Locked' : 'Unlocked')}
++      aria-disabled={disabled}
++      style={{ backgroundImage: `url(${url})` }}
++      onPointerEnter={() => setHovered(true)}
++      onPointerLeave={() => setHovered(false)}
++      onClick={() => {
++        if (disabled) return
++        playButtonClick()
++        onClick()
++      }}
++    />
++  </div>
++}
++
++/** AbstractSliderButton: its value from 0 to 1, its message the caller's */
++export const GuiSlider = ({ x, y, width, value, message, onChange }: Place & { value: number, message: string, onChange: (value: number) => void }) => {
++  const [hovered, setHovered] = useState(false)
++  const track = useRef<HTMLDivElement>(null)
++  const dragging = useRef(false)
++  const setFromPointer = (clientX: number) => {
++    const box = track.current?.getBoundingClientRect()
++    if (!box?.width) return
++    // (AbstractSliderButton.setValueFromMouse: the handle's middle under the pointer, 4 pixels each side)
++    const scale = box.width / width
++    onChange(Math.min(Math.max((clientX - box.left - 4 * scale) / ((width - 8) * scale), 0), 1))
++  }
++  const handleX = Math.floor(value * (width - 8))
++  return <div
++    ref={track}
++    className='mcop-widget mcop-slider'
++    style={{ left: x, top: y, width, height: 20 }}
++    onPointerEnter={() => setHovered(true)}
++    onPointerLeave={() => setHovered(false)}
++    onPointerDown={(e) => {
++      e.currentTarget.setPointerCapture(e.pointerId)
++      dragging.current = true
++      setFromPointer(e.clientX)
++    }}
++    onPointerMove={(e) => {
++      if (dragging.current) setFromPointer(e.clientX)
++    }}
++    onPointerUp={() => {
++      // (AbstractSliderButton.onRelease: the game's button sound, as every button's — clickSound.ts)
++      if (dragging.current) playButtonClick()
++      dragging.current = false
++    }}
++  >
++    <NineSlice url={hovered ? sliderHighlightedPng : sliderPng} x={0} y={0} width={width} height={20} border={[3, 3, 3, 3]} />
++    <NineSlice url={hovered ? sliderHandleHighlightedPng : sliderHandlePng} x={handleX} y={0} width={8} height={20} border={[3, 3, 3, 3]} />
++    <Label x={Math.floor(width / 2)} y={6} value={message} color='#FFFFFF' align='center' />
++  </div>
++}
++
++// ---------------------------------------------------------------- the edit box
++
++/**
++ * EditBox: bordered, its text from 4 pixels in; maxLength as the game's setMaxLength; `accepts` filters typed
++ * characters as an EditBox's charTyped does (a structure's name); not editable: greyed and read only
++ */
++export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength, editable = true, textColor, hint, autoFocus, inputRef, accepts, tooltip, visible = true, label }: Place & {
++  value: string, onChange?: (value: string) => void, maxLength: number, editable?: boolean, textColor?: string, hint?: string,
++  autoFocus?: boolean, inputRef?: React.MutableRefObject<HTMLInputElement | null>, accepts?: (value: string, char: string, cursor: number) => boolean,
++  tooltip?: TooltipProps | Record<string, never>, visible?: boolean, label?: string
++}) => {
++  const [focused, setFocused] = useState(false)
++  const ref = useRef<HTMLInputElement | null>(null)
++  useLayoutEffect(() => {
++    if (inputRef) inputRef.current = ref.current
++  })
++  useEffect(() => {
++    // (Screen.setInitialFocus: not on a touch screen, its keyboard would cover the screen)
++    if (autoFocus && visible && !miscUiState.currentTouch) ref.current?.focus()
++  }, [autoFocus, visible])
++  if (!visible) return null
++  const color = textColor ?? (editable ? '#E0E0E0' : '#707070')
++  const style: CSSProperties = {
++    left: x, top: y, width, height, color,
++    borderImageSource: `url(${focused && editable ? textFieldHighlightedPng : textFieldPng})`,
++  }
++  return <div className='mcop-widget' style={{ left: 0, top: 0 }} {...tooltip}>
++    <input
++      ref={ref}
++      className='mcop-edit'
++      style={style}
++      value={value}
++      readOnly={!editable}
++      maxLength={maxLength}
++      spellCheck={false}
++      autoComplete='off'
++      aria-label={label}
++      onFocus={() => setFocused(true)}
++      onBlur={() => setFocused(false)}
++      onBeforeInput={(e) => {
++        if (!accepts) return
++        const data = (e.nativeEvent as InputEvent).data ?? ''
++        const input = e.currentTarget
++        const cursor = input.selectionStart ?? input.value.length
++        let current = input.value.slice(0, cursor) + input.value.slice(input.selectionEnd ?? cursor)
++        let at = cursor
++        for (const char of data) {
++          if (!accepts(current, char, at)) {
++            e.preventDefault()
++            return
++          }
++          current = current.slice(0, at) + char + current.slice(at)
++          at++
++        }
++      }}
++      onChange={(e) => onChange?.(e.target.value)}
++    />
++    {!value && hint && !focused && <div className='mcop-hint' style={{ left: x + 4, top: y + Math.floor((height - 8) / 2) }}>{hint}</div>}
++  </div>
++}
++
++/** the screen: what is behind blurred and darkened (the client's in-world menu background), its widgets over it */
++export const OperatorScreen = ({ children, onKeyDown }: { children: ReactNode, onKeyDown?: (e: KeyboardEvent) => void }) => {
++  const handler = useRef(onKeyDown)
++  handler.current = onKeyDown
++  useEffect(() => {
++    const listener = (e: KeyboardEvent) => handler.current?.(e)
++    window.addEventListener('keydown', listener)
++    return () => window.removeEventListener('keydown', listener)
++  }, [])
++  return <>
++    <div className='backdrop' />
++    <div className='mcop-screen'>{children}</div>
++  </>
++}
++
++/** a text component (an NBT compound, a JSON string, a string) as runs of text */
++export const componentParts = (value: unknown): MessageFormatPart[] => {
++  if (value === undefined || value === null || value === '') return []
++  if (typeof value === 'string') {
++    try {
++      const parsed = JSON.parse(value)
++      if (parsed && typeof parsed === 'object') return formatMessage(parsed)
++    } catch {}
++    return [{ text: value }]
++  }
++  return formatMessage(value as any)
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 26a2e85..fc87755 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -34,6 +34,7 @@ import PauseScreen from './react/PauseScreen'
+ import AdvancementsStatsUi from './react/AdvancementsStatsUi'
+ import SocialInteractionsScreen from './react/SocialInteractionsScreen'
+ import OpenToLanScreen from './react/OpenToLanScreen'
++import OperatorScreens from './react/OperatorScreens'
+ import SoundMuffler from './react/SoundMuffler'
+ import NowPlayingToast from './react/NowPlayingToast'
+ import TouchControls from './react/TouchControls'
+@@ -213,6 +214,7 @@ const InGameUi = () => {
+         <AdvancementsStatsUi />
+         <SocialInteractionsScreen />
+         <OpenToLanScreen />
++        <OperatorScreens />
+         <FullscreenTime />
+         <MineflayerPluginHud />
+         <MineflayerPluginConsole />
+diff --git a/src/serverDialogs.ts b/src/serverDialogs.ts
+index a6d9cce..4de7e60 100644
+--- a/src/serverDialogs.ts
++++ b/src/serverDialogs.ts
+@@ -271,7 +271,7 @@ export const actionClick = (action: DialogAction | undefined, values: Record<str
+   }
+ }
+ 
+-const varInt = (value: number) => {
++export const varInt = (value: number) => {
+   const out = [] as number[]
+   let v = value >>> 0
+   do {
+@@ -282,7 +282,7 @@ const varInt = (value: number) => {
+   } while (v)
+   return Buffer.from(out)
+ }
+-const mcString = (text: string) => {
++export const mcString = (text: string) => {
+   const bytes = Buffer.from(text, 'utf8')
+   return Buffer.concat([varInt(bytes.length), bytes])
+ }
+diff --git a/src/serverIntegration.ts b/src/serverIntegration.ts
+index d0f2b98..72eebb9 100644
+--- a/src/serverIntegration.ts
++++ b/src/serverIntegration.ts
+@@ -249,8 +249,8 @@ export const openQuickActions = () => {
+ }
+ 
+ // ---------------------------------------------------------------- packets the client writes
+-/** a packet's id in the connection's state, from the version's protocol */
+-const serverboundId = (state: string, name: string) => {
++/** a packet's id in the connection's state, from the version's protocol (also opTools.ts) */
++export const serverboundId = (state: string, name: string) => {
+   const mappings = (globalThis as any).loadedData?.protocol?.[state]?.toServer?.types?.packet?.[1]?.[0]?.type?.[1]?.mappings ?? {}
+   const found = Object.entries(mappings).find(([, n]) => n === name)
+   return found ? Number(found[0]) : undefined

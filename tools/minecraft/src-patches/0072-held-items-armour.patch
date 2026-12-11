@@ -1,0 +1,3309 @@
+diff --git a/patches/mc-assets.patch b/patches/mc-assets.patch
+index 704c506..e0282bc 100644
+--- a/patches/mc-assets.patch
++++ b/patches/mc-assets.patch
+@@ -28,7 +28,7 @@ index b8fc49bfd5d3b5cdc489182c3179648d14ef98fc..f5100f21e27a4ad88d9b283802238061
+                  }
+              },
+ diff --git a/dist/itemDefinitions.js b/dist/itemDefinitions.js
+-index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15deac5fd2 100644
++index 5a936018970d04480c3ce6882d791c92d2ab60c9..8c09db8ba085afcfaa24ef93b4e8fc903cfbdb6a 100644
+ --- a/dist/itemDefinitions.js
+ +++ b/dist/itemDefinitions.js
+ @@ -5,7 +5,20 @@ const formatDatePattern = (date, pattern) => {
+@@ -53,7 +53,17 @@ index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15
+      // Handle special cases based on source
+      switch (source) {
+          case 'daytime':
+-@@ -33,7 +46,7 @@ const resolveModel = (model, properties) => {
++@@ -26,14 +39,16 @@ const resolveModel = (model, properties) => {
++         case 'minecraft:model':
++             return {
++                 model: model.model,
++-                ...(model.tints && { tints: model.tints })
+++                ...(model.tints && { tints: model.tints }),
+++                // (Orthros) the node's own transformation (a bed's foot one block on), applied before the display's
+++                ...(model.transformation && { transformation: model.transformation })
++             };
++         case 'minecraft:empty':
++             return {
+                  model: 'minecraft:builtin/empty'
+              };
+          case 'minecraft:select': {
+@@ -62,7 +72,7 @@ index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15
+              let formattedValue = contextValue;
+              // Handle date pattern formatting
+              if (model.pattern && (model.property === 'minecraft:local_time' || model.property === 'minecraft:date') && contextValue) {
+-@@ -59,7 +72,7 @@ const resolveModel = (model, properties) => {
++@@ -59,7 +74,7 @@ const resolveModel = (model, properties) => {
+              };
+          }
+          case 'minecraft:range_dispatch': {
+@@ -71,7 +81,7 @@ index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15
+              if (typeof value !== 'number') {
+                  return resolveModel(model.fallback ?? model.entries[0].model, properties);
+              }
+-@@ -85,7 +98,7 @@ const resolveModel = (model, properties) => {
++@@ -85,7 +100,7 @@ const resolveModel = (model, properties) => {
+              };
+          }
+          case 'minecraft:condition': {
+@@ -80,3 +90,36 @@ index 5a936018970d04480c3ce6882d791c92d2ab60c9..ba715cfe2e97e47433c3b504acf0dd15
+              const selectedModel = value ? model.on_true : model.on_false;
+              const resolvedModel = resolveModel(selectedModel, properties);
+              return {
++@@ -102,22 +117,29 @@ const resolveModel = (model, properties) => {
++         }
++         case 'minecraft:composite': {
++             // For composite models, we'll use the first resolvable model
+++            // (Orthros) and every resolved part, which a 3D renderer draws together (a bed's head and foot)
+++            const parts = [];
++             for (const subModel of model.models) {
++                 try {
++-                    return resolveModel(subModel, properties);
+++                    parts.push(resolveModel(subModel, properties));
++                 }
++                 catch (e) {
++                     // Try next model if this one fails
++                     continue;
++                 }
++             }
++-            throw new Error('No resolvable model found in composite');
+++            if (!parts.length)
+++                throw new Error('No resolvable model found in composite');
+++            return parts.length > 1 ? { ...parts[0], parts } : parts[0];
++         }
++         case 'minecraft:special': {
++             // Special models like bundle/selected_item are handled by the renderer
++             return {
++                 model: `minecraft:special`,
++-                special: model.model
+++                special: model.model,
+++                // (Orthros) its base model (the display transforms and the particle) and its transformation
+++                ...(model.base && { base: model.base }),
+++                ...(model.transformation && { transformation: model.transformation })
++             };
++         }
++         default: {
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 541c7cd..dd50297 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -582,6 +582,184 @@ index c5a1765e9c871a909f9ba9e880523aa84336c6ee..746928af777dd83e312bd11cc4f13035
+ +  const c = lightmap.sample(meshedLight(blockLightNorm), meshedLight(skyLightNorm), sampled)
+ +  material.color.setRGB(c.r, c.g, c.b)
+  }
++diff --git a/src/lib/itemDisplay.ts b/src/lib/itemDisplay.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..aff1af55904ebc54f81ba398f0e305eb5cc0f573
++--- /dev/null
+++++ b/src/lib/itemDisplay.ts
++@@ -0,0 +1,172 @@
+++//@ts-nocheck
+++// (Orthros) Item models' display transforms, as the game applies them (ItemTransform.apply): an item model's `display`
+++// block for each context (first and third person in either hand, on the ground, in a frame, on the head…), found up its
+++// parent chain (ResolvedModel.findTopTransform: the nearest model that has one; a model that names only the right hand's
+++// gives it to the left hand too, ItemTransforms.Deserializer). The models are the asset store's (mc-assets); the few whose
+++// display the store lost (an inventory sprite in its place, or a parent it does not keep) are the 26.3 game's own, below.
+++import * as THREE from 'three'
+++
+++export type ItemDisplayContext =
+++  | 'thirdperson_righthand'
+++  | 'thirdperson_lefthand'
+++  | 'firstperson_righthand'
+++  | 'firstperson_lefthand'
+++  | 'head'
+++  | 'gui'
+++  | 'ground'
+++  | 'fixed'
+++  | 'on_shelf'
+++
+++/** One context's transform: rotation in degrees (X, Y, Z), translation in pixels, scale. */
+++export type ItemTransformJson = { rotation?: number[]; translation?: number[]; scale?: number[] }
+++
+++const t = (rotation: number[], translation: number[], scale: number[]): ItemTransformJson => ({ rotation, translation, scale })
+++
+++/**
+++ * The game's (26.3 client jar, assets/minecraft/models) display blocks the asset store does not have: item/generated (the
+++ * store keeps no builtin parent) and the bases of special models it replaced by an inventory sprite.
+++ */
+++const GAME_DISPLAYS: Record<string, { parent?: string; display: Record<string, ItemTransformJson> }> = {
+++  'item/generated': {
+++    display: {
+++      ground: t([0, 0, 0], [0, 2, 0], [0.5, 0.5, 0.5]),
+++      head: t([0, 180, 0], [0, 13, 7], [1, 1, 1]),
+++      thirdperson_righthand: t([0, 0, 0], [0, 3, 1], [0.55, 0.55, 0.55]),
+++      firstperson_righthand: t([0, -90, 25], [1.13, 3.2, 1.13], [0.68, 0.68, 0.68]),
+++      fixed: t([0, 180, 0], [0, 0, 0], [1, 1, 1])
+++    }
+++  },
+++  'item/shield': {
+++    display: {
+++      thirdperson_righthand: t([0, 90, 0], [10, 6, -4], [1, 1, 1]),
+++      thirdperson_lefthand: t([0, 90, 0], [10, 6, 12], [1, 1, 1]),
+++      firstperson_righthand: t([0, 180, 5], [-10, 1.75, -10], [1.25, 1.25, 1.25]),
+++      firstperson_lefthand: t([0, 180, 5], [10, 0, -10], [1.25, 1.25, 1.25]),
+++      gui: t([15, -25, -5], [2, 3, 0], [0.65, 0.65, 0.65]),
+++      fixed: t([0, 180, 0], [-4.5, 4.5, -5], [0.55, 0.55, 0.55]),
+++      on_shelf: t([0, 0, 0], [11, 18.5, 8.7], [1.4, 1.4, 1.4]),
+++      ground: t([0, 0, 0], [2, 4, 2], [0.25, 0.25, 0.25])
+++    }
+++  },
+++  'item/conduit': {
+++    display: {
+++      gui: t([30, 45, 0], [0, 0, 0], [1, 1, 1]),
+++      ground: t([0, 0, 0], [0, 3, 0], [0.5, 0.5, 0.5]),
+++      head: t([0, 180, 0], [0, 0, 0], [1, 1, 1]),
+++      fixed: t([0, 180, 0], [0, 0, 0], [1, 1, 1]),
+++      thirdperson_righthand: t([75, 315, 0], [0, 2.5, 0], [0.5, 0.5, 0.5]),
+++      firstperson_righthand: t([0, 315, 0], [0, 0, 0], [0.8, 0.8, 0.8])
+++    }
+++  },
+++  'item/dragon_head': {
+++    parent: 'item/template_skull',
+++    display: {
+++      gui: t([30, 45, 0], [-2, 2, 0], [0.6, 0.6, 0.6]),
+++      thirdperson_righthand: t([0, 180, 0], [0, -1, 2], [0.5, 0.5, 0.5]),
+++      on_shelf: t([0, 0, 0], [0, 2, 0], [1.25, 1.25, 1.25])
+++    }
+++  }
+++}
+++
+++const bareModel = (name: string) => String(name ?? '').replace(/^minecraft:/, '')
+++
+++type ModelsStore = { get: (version: string, key: string) => any }
+++
+++/** A model's own display block and parent: the game's where the store lost it, else the store's. */
+++const modelJson = (store: ModelsStore | undefined, version: string, name: string) => {
+++  const key = bareModel(name)
+++  const own = GAME_DISPLAYS[key]
+++  if (own) return own
+++  const model = store?.get(version, key)
+++  if (!model) return undefined
+++  // (an inventory sprite the store put in place of a special model's base: no display of its own)
+++  if (typeof model.textures?.layer0 === 'string' && model.textures.layer0.startsWith('invsprite_')) return undefined
+++  return model
+++}
+++
+++/** One JSON model's transform for a context, the left hand taking the right hand's when it has none of its own. */
+++const ownTransform = (display: Record<string, ItemTransformJson> | undefined, context: ItemDisplayContext) => {
+++  if (!display) return undefined
+++  const own = display[context]
+++  if (own) return own
+++  if (context === 'thirdperson_lefthand') return display.thirdperson_righthand
+++  if (context === 'firstperson_lefthand') return display.firstperson_righthand
+++  return undefined
+++}
+++
+++const cache = new WeakMap<object, Map<string, ItemTransformJson | null>>()
+++
+++/**
+++ * The display transform of a model for a context (undefined: none, the game's NO_TRANSFORM — the model centred, as it
+++ * is), from the model up its parents.
+++ */
+++export function getItemDisplayTransform(resources: any, modelName: string | undefined, context: ItemDisplayContext): ItemTransformJson | undefined {
+++  if (!modelName) return undefined
+++  const store: ModelsStore | undefined = resources?.itemsRenderer?.modelsStore
+++  const version: string = resources?.version ?? 'latest'
+++  let perResources = cache.get(resources ?? cache)
+++  if (!perResources) {
+++    perResources = new Map()
+++    if (resources) cache.set(resources, perResources)
+++  }
+++  const key = `${bareModel(modelName)}|${context}`
+++  if (perResources.has(key)) return perResources.get(key) ?? undefined
+++  let found: ItemTransformJson | undefined
+++  let name: string | undefined = modelName
+++  for (let depth = 0; name && depth < 16; depth++) {
+++    const model = modelJson(store, version, name)
+++    if (!model) break
+++    found = ownTransform(model.display, context)
+++    if (found) break
+++    name = model.parent
+++  }
+++  perResources.set(key, found ?? null)
+++  return found
+++}
+++
+++const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+++const _q = new THREE.Quaternion()
+++const _e = new THREE.Euler()
+++const _v = new THREE.Vector3()
+++const _s = new THREE.Vector3()
+++
+++/**
+++ * ItemTransform.apply(leftHand) without its last step (the model centred, −0.5 on each axis: the meshes here are
+++ * centred already): translate (its x negated for the left hand; pixels, clamped to ±80, /16), turn (X, Y, Z in that
+++ * order, Y and Z negated for the left hand), scale (clamped to ±4). Undefined: identity.
+++ */
+++export function itemTransformMatrix(transform: ItemTransformJson | undefined, leftHand = false, out = new THREE.Matrix4()): THREE.Matrix4 {
+++  out.identity()
+++  if (!transform) return out
+++  const [tx = 0, ty = 0, tz = 0] = transform.translation ?? []
+++  const [rx = 0, ry = 0, rz = 0] = transform.rotation ?? []
+++  const [sx = 1, sy = 1, sz = 1] = transform.scale ?? []
+++  const side = leftHand ? -1 : 1
+++  _v.set((side * clamp(tx, -80, 80)) / 16, clamp(ty, -80, 80) / 16, clamp(tz, -80, 80) / 16)
+++  _e.set(THREE.MathUtils.degToRad(rx), THREE.MathUtils.degToRad(side * ry), THREE.MathUtils.degToRad(side * rz), 'XYZ')
+++  _q.setFromEuler(_e)
+++  _s.set(clamp(sx, -4, 4), clamp(sy, -4, 4), clamp(sz, -4, 4))
+++  return out.compose(_v, _q, _s)
+++}
+++
+++/** The display contexts of the renderer's `minecraft:display_context` (one per hand where the game has two). */
+++export const displayContextOf = (context: string | undefined, leftHand = false): ItemDisplayContext | undefined => {
+++  switch (context) {
+++    case 'firstperson':
+++    case 'firstperson_righthand':
+++    case 'firstperson_lefthand':
+++      return leftHand || context === 'firstperson_lefthand' ? 'firstperson_lefthand' : 'firstperson_righthand'
+++    case 'thirdperson':
+++    case 'thirdperson_righthand':
+++    case 'thirdperson_lefthand':
+++      return leftHand || context === 'thirdperson_lefthand' ? 'thirdperson_lefthand' : 'thirdperson_righthand'
+++    case 'ground':
+++    case 'fixed':
+++    case 'head':
+++    case 'gui':
+++    case 'on_shelf':
+++      return context
+++    default:
+++      return undefined
+++  }
+++}
+ diff --git a/src/lib/itemIcon.ts b/src/lib/itemIcon.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..e95fa955931f910ca1a96c6f5bec0d690a92b299
+@@ -1129,10 +1307,10 @@ index 0000000000000000000000000000000000000000..502066d4b68059f7a709cfeef9b52ce7
+ +  `${hasGlint(item) ? 'g' : ''}${(tints ?? []).map(tint => stackTintColor(tint, item)?.toString(16) ?? '').join(',')}`
+ diff --git a/src/lib/itemModelProperties.ts b/src/lib/itemModelProperties.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..f5d574094e5931917cf8162792df5a92c0f733c2
++index 0000000000000000000000000000000000000000..968924b11223b746f3f9782139e40f5f8e568ba5
+ --- /dev/null
+ +++ b/src/lib/itemModelProperties.ts
+-@@ -0,0 +1,340 @@
++@@ -0,0 +1,342 @@
+ +//@ts-nocheck
+ +// (Orthros) The values item models read (their item definitions' properties, resolved by mc-assets' getItemDefinition) as
+ +// the game computes them for a stack held or shown by the local player (net.minecraft.client.renderer.item.properties of
+@@ -1172,6 +1350,8 @@ index 0000000000000000000000000000000000000000..f5d574094e5931917cf8162792df5a92
+ +  fishing: boolean
+ +  /** the server's armour trim materials by registry id (its registry_data), for a trim component's material id */
+ +  trimMaterials: string[]
+++  /** (Orthros) the server's armour trim patterns by registry id, for a trim component's pattern id (worn armour's trims) */
+++  trimPatterns?: string[]
+ +  /** the stacks the player holds (main hand, off hand), as the client has them: `using_item`, `use_duration` and
+ +   * `fishing_rod/cast` compare a stack with them by identity, as the game does */
+ +  mainHand?: object
+@@ -1460,7 +1640,7 @@ index 0000000000000000000000000000000000000000..f5d574094e5931917cf8162792df5a92
+ +}
+ +
+ +/** An enchantment's level on the stack (components: by the server's enchantment ids; NBT: by name). */
+-+const enchantmentLevel = (context: ItemModelContext, components: Map<string, any> | undefined, tag: any, name: string) => {
+++export const enchantmentLevel = (context: ItemModelContext, components: Map<string, any> | undefined, tag: any, name: string) => {
+ +  if (components) {
+ +    for (const e of components.get('enchantments')?.enchantments ?? []) {
+ +      const enchantment = typeof e?.id === 'number' ? context.enchantmentName?.(e.id) : e?.id
+@@ -1473,11 +1653,73 @@ index 0000000000000000000000000000000000000000..f5d574094e5931917cf8162792df5a92
+ +  }
+ +  return 0
+ +}
++diff --git a/src/lib/itemUseAnimation.ts b/src/lib/itemUseAnimation.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..0864d4ca1b84367bd693ff194a07b28080b2de1d
++--- /dev/null
+++++ b/src/lib/itemUseAnimation.ts
++@@ -0,0 +1,56 @@
+++//@ts-nocheck
+++// (Orthros) What an item does while used (Item.getUseAnimation of the 26.x game: its consumable component's animation;
+++// else BLOCK with a blocks_attacks component; else its item's own — bow, crossbow, trident, spyglass, goat horn, brush,
+++// bundle, spear —, and the foods and drinks the server does not describe, the stack carrying only its changes from the
+++// item's defaults), and the swing its attack plays (attack_animation: a spear stabs).
+++import type { UseAnimation } from '../three/handUsePose'
+++import { itemUseAnimation } from '../three/entity/javaModelPose'
+++
+++type ItemLike = { name?: string; components?: Array<{ type?: string; data?: any }>; componentMap?: Map<string, { data?: any }> } | null | undefined
+++
+++const bare = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
+++
+++/** A component's data, by its type, from a prismarine item (componentMap, else components). */
+++export const itemComponent = (item: ItemLike, type: string): any => {
+++  if (!item) return undefined
+++  const fromMap = item.componentMap?.get?.(type)
+++  if (fromMap) return fromMap.data ?? fromMap
+++  return item.components?.find?.(c => c?.type === type)?.data
+++}
+++
+++/** ItemUseAnimation by its id (BY_ID) or name; the protocol's data names id 5 (the trident's) `spear`, as before 1.21.11. */
+++const BY_ID: UseAnimation[] = ['NONE', 'EAT', 'DRINK', 'BLOCK', 'BOW', 'TRIDENT', 'CROSSBOW', 'SPYGLASS', 'TOOT_HORN', 'BRUSH', 'BUNDLE', 'SPEAR']
+++const animationOf = (value: unknown): UseAnimation | undefined => {
+++  if (typeof value === 'number') return BY_ID[value]
+++  if (typeof value !== 'string') return undefined
+++  const name = bare(value).toUpperCase()
+++  if (name === 'SPEAR') return 'TRIDENT'
+++  return (BY_ID as string[]).includes(name) ? (name as UseAnimation) : undefined
+++}
+++
+++/** The use animation of a stack; `isFood`: the version's food list says it is eaten (the client's foods data). */
+++export function useAnimationOf(item: ItemLike, isFood?: (name: string) => boolean): UseAnimation {
+++  const consumable = itemComponent(item, 'consumable')
+++  const fromComponent = consumable ? animationOf(consumable.animation) : undefined
+++  if (fromComponent) return fromComponent
+++  if (itemComponent(item, 'blocks_attacks')) return 'BLOCK'
+++  const name = bare(item?.name)
+++  if (name === 'bundle' || name.endsWith('_bundle')) return 'BUNDLE'
+++  if (name === 'goat_horn') return 'TOOT_HORN'
+++  const byName = itemUseAnimation(name)
+++  if (byName !== 'NONE') return byName as UseAnimation
+++  if (name === 'ominous_bottle') return 'DRINK'
+++  if (isFood?.(name)) return 'EAT'
+++  return 'NONE'
+++}
+++
+++/** The swing an attack with this stack plays (attack_animation's type — 26.1's swing_animation —: whack by default, a
+++ * spear's stab). */
+++export function swingTypeOf(item: ItemLike): 'none' | 'whack' | 'stab' {
+++  const type = bare((itemComponent(item, 'attack_animation') ?? itemComponent(item, 'swing_animation'))?.type)
+++  if (type === 'none' || type === 'whack' || type === 'stab') return type
+++  return bare(item?.name).endsWith('_spear') ? 'stab' : 'whack'
+++}
+++
+++/** CrossbowItem.getChargeDuration: 1.25 s, Quick Charge taking 0.25 s per level (its level given). */
+++export const crossbowChargeTicks = (quickCharge: number) => Math.floor(Math.max(0, 1.25 - 0.25 * quickCharge) * 20)
+ diff --git a/src/lib/items.ts b/src/lib/items.ts
+-index 0bf08a10fa1473131b43326217c7f8fe8230a880..6fbc10c55cf161b163729b48bf5480d3c3f08e83 100644
++index 0bf08a10fa1473131b43326217c7f8fe8230a880..e8a1004fbdc21cb0b0fe8be110180a4b1346ace1 100644
+ --- a/src/lib/items.ts
+ +++ b/src/lib/items.ts
+-@@ -127,22 +127,40 @@ export const getItemModelName = (
++@@ -127,22 +127,55 @@ export const getItemModelName = (
+    specificProps: ItemSpecificContextProperties,
+    resourcesManager: ResourcesManagerCommon,
+    playerState: PlayerStateRenderer
+@@ -1494,7 +1736,15 @@ index 0bf08a10fa1473131b43326217c7f8fe8230a880..6fbc10c55cf161b163729b48bf5480d3
+ +  specificProps: ItemSpecificContextProperties,
+ +  resourcesManager: ResourcesManagerCommon,
+ +  playerState: PlayerStateRenderer
+-+): { model: string; tints?: Array<Record<string, any>>; watch?: string[] } => {
+++): {
+++  model: string
+++  tints?: Array<Record<string, any>>
+++  watch?: string[]
+++  /** (Orthros) a special model (its type node), its base model and a composite's parts: three/specialItems.ts */
+++  special?: Record<string, any>
+++  base?: string
+++  parts?: Array<Record<string, any>>
+++} => {
+    let itemModelName = item.name
+    const { customModel } = getItemMetadata(item, resourcesManager)
+    if (customModel) {
+@@ -1523,7 +1773,14 @@ index 0bf08a10fa1473131b43326217c7f8fe8230a880..6fbc10c55cf161b163729b48bf5480d3
+    const model = (modelFromDef === 'minecraft:special' ? undefined : modelFromDef) ?? itemModelName
+ -  return model
+ +  // (watch: the properties the choice read — a compass's, a clock's: an icon that changes while shown)
+-+  return { model, tints: modelFromDef === model ? resolved?.tints : undefined, watch: resolved?.watchProperties?.map(w => w.property) }
+++  return {
+++    model,
+++    tints: modelFromDef === model ? resolved?.tints : undefined,
+++    watch: resolved?.watchProperties?.map(w => w.property),
+++    special: modelFromDef === 'minecraft:special' ? resolved?.special : undefined,
+++    base: modelFromDef === 'minecraft:special' ? resolved?.base : undefined,
+++    parts: resolved?.parts
+++  }
+  }
+ diff --git a/src/lib/lightmap.test.ts b/src/lib/lightmap.test.ts
+ new file mode 100644
+@@ -2535,6 +2792,111 @@ index 0000000000000000000000000000000000000000..75d44615fb9800af218848822476d96a
+ +    (Math.round(r / total) << 16) | (Math.round(g / total) << 8) | Math.round(b / total)
+ +  return { sky: pack(skyR, skyG, skyB), fog: pack(fogR, fogG, fogB) }
+ +}
++diff --git a/src/lib/specialItemSpec.ts b/src/lib/specialItemSpec.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..7025a213a16311414eb680bcd5c5c265699f4b5a
++--- /dev/null
+++++ b/src/lib/specialItemSpec.ts
++@@ -0,0 +1,99 @@
+++//@ts-nocheck
+++// (Orthros) Which items the game draws with a special model (their item definition's `minecraft:special`:
+++// SpecialModelRenderers) or with several block models at once (`minecraft:composite`: a bed's head and foot), and what
+++// draws each here (three/specialItems.ts builds it).
+++import { DYE_COLORS, DYE_NAMES } from '../three/entity/mobTextures'
+++
+++const bare = (value: unknown) => String(value ?? '').replace(/^minecraft:/, '')
+++
+++/** What draws a special item: a block of the world in one of its states, a model of the store, or the trident. */
+++export type SpecialItemSpec =
+++  | { kind: 'block'; block: string; properties: Record<string, string>; tint?: number }
+++  | { kind: 'model'; model: string }
+++  | { kind: 'parts'; parts: Array<{ model: string; transformation?: any }> }
+++  | { kind: 'trident' }
+++
+++/** SkullBlock.Types by the head model's kind */
+++const HEAD_BLOCKS: Record<string, string> = {
+++  skeleton: 'skeleton_skull',
+++  wither_skeleton: 'wither_skeleton_skull',
+++  zombie: 'zombie_head',
+++  creeper: 'creeper_head',
+++  piglin: 'piglin_head',
+++  dragon: 'dragon_head',
+++  player: 'player_head'
+++}
+++
+++/** A chest special model's texture → the chest block drawn with it */
+++const CHEST_BLOCKS: Record<string, string> = {
+++  normal: 'chest',
+++  christmas: 'chest',
+++  trapped: 'trapped_chest',
+++  ender: 'ender_chest',
+++  copper: 'copper_chest',
+++  copper_exposed: 'exposed_copper_chest',
+++  copper_weathered: 'weathered_copper_chest',
+++  copper_oxidized: 'oxidized_copper_chest'
+++}
+++
+++/**
+++ * How to draw a resolved item definition in 3D (getItemModelResolved's `special`, its composite `parts`), or undefined:
+++ * the flat sprite. The block states are the ones whose model faces the way the game's item does (its front to the
+++ * south, +Z, as the item definition's transformation turns the entity model: a head's X half-turn, a banner's
+++ * scale(1, −1, −1)). In the asset store's block states that is rotation 8 for a head (its model unturned, the face to
+++ * the south) and rotation 0 for a banner (its model, whose front is to the north, turned half a turn).
+++ */
+++export function specialItemSpec(resolved: { special?: any; parts?: any[] } | undefined): SpecialItemSpec | undefined {
+++  if (!resolved) return undefined
+++  if (resolved.parts && resolved.parts.length > 1 && resolved.parts.every(p => typeof p.model === 'string' && !p.special)) {
+++    return { kind: 'parts', parts: resolved.parts.map(p => ({ model: p.model, transformation: p.transformation })) }
+++  }
+++  const special = resolved.special
+++  if (!special) return undefined
+++  switch (bare(special.type)) {
+++    case 'head': {
+++      const block = HEAD_BLOCKS[bare(special.kind)]
+++      return block ? { kind: 'block', block, properties: { rotation: '8' } } : undefined
+++    }
+++    case 'player_head':
+++      return { kind: 'block', block: 'player_head', properties: { rotation: '8' } }
+++    case 'banner':
+++      return { kind: 'block', block: `${bare(special.color) || 'white'}_banner`, properties: { rotation: '0' } }
+++    case 'shulker_box': {
+++      const texture = bare(special.texture)
+++      const color = texture.startsWith('shulker_') ? texture.slice('shulker_'.length) : undefined
+++      const dye = color ? DYE_NAMES.indexOf(color) : -1
+++      // (the store draws the dyed boxes with the white one's texture tinted)
+++      return dye >= 0
+++        ? { kind: 'block', block: `${color}_shulker_box`, properties: { facing: 'up' }, tint: DYE_COLORS[dye] }
+++        : { kind: 'block', block: 'shulker_box', properties: { facing: 'up' } }
+++    }
+++    case 'chest': {
+++      const block = CHEST_BLOCKS[bare(special.texture)] ?? 'chest'
+++      return { kind: 'block', block, properties: block === 'ender_chest' ? { facing: 'south' } : { facing: 'south', type: 'single' } }
+++    }
+++    case 'conduit':
+++      return { kind: 'block', block: 'conduit', properties: {} }
+++    case 'decorated_pot':
+++      return { kind: 'block', block: 'decorated_pot', properties: { facing: 'south' } }
+++    case 'copper_golem_statue': {
+++      const texture = bare(special.texture)
+++      const age = /copper_golem_(exposed|weathered|oxidized)/.exec(texture)?.[1]
+++      return {
+++        kind: 'block',
+++        block: age ? `${age}_copper_golem_statue` : 'copper_golem_statue',
+++        properties: { copper_golem_pose: bare(special.pose) || 'standing', facing: 'south' }
+++      }
+++    }
+++    case 'shield':
+++      return { kind: 'model', model: 'block/shield' }
+++    case 'trident':
+++      return { kind: 'trident' }
+++    default:
+++      return undefined
+++  }
+++}
+++
+++/** A stable key of the spec (the drawn item's identity). */
+++export const specialItemKey = (spec: SpecialItemSpec) => JSON.stringify(spec)
+++
+ diff --git a/src/lib/spiral.ts b/src/lib/spiral.ts
+ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1dfa691340 100644
+ --- a/src/lib/spiral.ts
+@@ -5619,6 +5981,20 @@ index 1477a45829fc8d576d094399cc08588715192693..13ee7a582ab95093945c406175427a7a
+  }
+  
+  export type MeshGeometryMode = 'owner' | 'legacyBootstrap'
++diff --git a/src/mesher-shared/standaloneRenderer.ts b/src/mesher-shared/standaloneRenderer.ts
++index 0d1780c0b29c8d21164bf2d242c2a29b62016062..e05672e784fe95e412581087984fef35069e3c95 100644
++--- a/src/mesher-shared/standaloneRenderer.ts
+++++ b/src/mesher-shared/standaloneRenderer.ts
++@@ -65,7 +65,8 @@ function renderElement(element: BlockElement, doAO: boolean, attr, globalMatrix,
++         //   tint = tints.grass[biome]
++         // }
++         const grassTint = [145 / 255, 189 / 255, 89 / 255]
++-        tint = grassTint
+++        // (Orthros) a colour the caller gives (a dyed shulker box item: three/specialItems.ts)
+++        tint = (block as any)?.orthrosTint !== undefined ? tintToGl((block as any).orthrosTint) : grassTint
++       }
++     }
++ 
+ diff --git a/src/mesher-shared/world.ts b/src/mesher-shared/world.ts
+ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e9655818d282d02 100644
+ --- a/src/mesher-shared/world.ts
+@@ -5774,6 +6150,34 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..d6b9e10a6a363cbb6c66549a9e2b9163
+ +    ...getItemModelProperties(playerState?.itemModelContext, item, specificProperties, playerState?.mainHand)
+    }
+  }
++diff --git a/src/playerState/types.ts b/src/playerState/types.ts
++index 482145c6381eb4ba2066e3246678b9332e4aee13..bcf32d2e7aaf743359c7b71690389b0b5ccd8f7e 100644
++--- a/src/playerState/types.ts
+++++ b/src/playerState/types.ts
++@@ -29,7 +29,22 @@ export type CameraPerspective = 'first_person' | 'third_person_back' | 'third_pe
++ 
++ export type BlockShape = { position: { x: number; y: number; z: number }; width: number; height: number; depth: number }
++ export type BlocksShapes = BlockShape[]
++-export type UseItemAction = 'EAT' | 'DRINK' | 'BOW' | 'CROSSBOW' | 'SHIELD' | 'NONE'
+++export type UseItemAction =
+++  | 'EAT'
+++  | 'DRINK'
+++  | 'BOW'
+++  | 'CROSSBOW'
+++  | 'SHIELD'
+++  | 'NONE'
+++  // (Orthros) the game's other use animations (lib/itemUseAnimation.ts): another blocking item, the trident, a spear, the
+++  // spyglass, a goat horn, the brush, a bundle
+++  | 'BLOCK'
+++  | 'TRIDENT'
+++  | 'SPEAR'
+++  | 'SPYGLASS'
+++  | 'TOOT_HORN'
+++  | 'BRUSH'
+++  | 'BUNDLE'
++ 
++ export type UseItemParticleEffect = 'food' | 'drink' | 'none'
++ 
+ diff --git a/src/sign-renderer/fontWidths.ts b/src/sign-renderer/fontWidths.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..19bd5a39ecf9015634cecb8d0ef075648852906c
+@@ -6478,10 +6882,10 @@ index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e
+ +  expect(componentPlainText('{"text":"Shop"}', PrismarineChat, false)).toBe('{"text":"Shop"}')
+  })
+ diff --git a/src/three/appShared.ts b/src/three/appShared.ts
+-index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..765a5cb5c8610bd82d87b6c6bcdf3f016f6ae37a 100644
++index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..a1869bd37bdc7a9796ef0999141ca9a916c2fcdf 100644
+ --- a/src/three/appShared.ts
+ +++ b/src/three/appShared.ts
+-@@ -2,7 +2,7 @@
++@@ -2,9 +2,10 @@
+  import { BlockModel } from 'mc-assets/dist/types'
+  import { ItemSpecificContextProperties } from '../playerState/types'
+  import { PlayerStateRenderer } from '../playerState/playerState'
+@@ -6489,19 +6893,48 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..765a5cb5c8610bd82d87b6c6bcdf3f01
+ +import { GeneralInputItem, getItemModelResolved } from '../lib/items'
+  import { ResourcesManagerTransferred } from '../resourcesManager'
+  import { renderSlot } from './renderSlot'
+++import { specialItemKey, specialItemSpec } from '../lib/specialItemSpec'
+  
+-@@ -37,7 +37,9 @@ export const getItemUv = (
++ export const getItemUv = (
++   item: Record<string, any>,
++@@ -37,7 +38,9 @@ export const getItemUv = (
+          : idOrName
+      if (!name) throw new Error(`Item not found: ${idOrName}`)
+  
+ -    const model = getItemModelName(
+ +    // (Orthros) the model's tints too: the stack's colours (entities.ts getItemMesh draws its layers with them); the
+ +    // properties its choice read (a model that changes while shown: three/liveItems.ts)
+-+    const { model, tints, watch } = getItemModelResolved(
+++    const resolvedDefinition = getItemModelResolved(
+        {
+          ...item,
+          name
+-@@ -77,7 +79,11 @@ export const getItemUv = (
++@@ -46,6 +49,14 @@ export const getItemUv = (
++       resourcesManager,
++       playerState
++     )
+++    const { model, tints, watch } = resolvedDefinition
+++    // (Orthros) a special model or a composite drawn in 3D (three/specialItems.ts: in hand, on the ground, in frames, on
+++    // heads), and the model whose display transforms place the item (lib/itemDisplay.ts): a special model's base
+++    const special = specialItemSpec(resolvedDefinition)
+++    const displayModel = resolvedDefinition.base ?? model
+++    const specialFields = special
+++      ? { special, displayModel, specialName: `special|${resolvedDefinition.base ?? ''}|${specialItemKey(special)}` }
+++      : { displayModel }
++ 
++     const renderInfo = renderSlot(
++       {
++@@ -63,7 +74,9 @@ export const getItemUv = (
++     if (renderInfo.blockData) {
++       return {
++         resolvedModel: renderInfo.blockData.resolvedModel,
++-        modelName: renderInfo.modelName!
+++        modelName: renderInfo.modelName!,
+++        watch,
+++        ...specialFields
++       }
++     }
++     if (renderInfo.slice) {
++@@ -77,7 +90,12 @@ export const getItemUv = (
+          sv,
+          renderInfo,
+          // texture: img,
+@@ -6510,7 +6943,8 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..765a5cb5c8610bd82d87b6c6bcdf3f01
+ +        // (Orthros) the item definition's model and its tints
+ +        itemModel: model,
+ +        tints,
+-+        watch
+++        watch,
+++        ...specialFields
+        }
+      }
+  
+@@ -9041,7 +9475,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..8f9d1ae46bf69995fc86302fc5e05932
+      this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
+      group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f582cb54d 100644
++index b821d1897a4c4709676891643f85684014e4ff02..d2fca4cea7e646a84ef08804a0d2d094f1dc5c26 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -9071,7 +9505,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,13 +72,59 @@ import {
++@@ -60,13 +72,63 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -9096,14 +9530,19 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ +} from './entity/specialEntities'
+  import { LEG_ANIMATION_USER_DATA_KEY, LEG_RIG_USER_DATA_KEY, applyLegRig, createLegRig, type LegRig } from './entity/legWalkAnimation'
+ -import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
++-import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+ +import { MOB_RIG_USER_DATA_KEY, carriedBlockMatrix, createMobRig, type MobRig } from './entity/mobAnimation'
+ +import { HURT_OVERLAY_MS, POSE, RED_OVERLAY, applyMeshPose, creeperFrame, currentVelocity, preparePlayerPose, readLivingMeta, rootM, rootTransform, trackVelocity } from './entity/entityPoses'
+ +import { disposeObject, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+- import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+++import { armorModel, elytraTexture } from './entity/armorModels'
+++import { SKULLS, armorTextureLayers, followArmorParts, headAnchor, headItemMatrix, noteWornArmor } from './entity/armorLayers'
+++import { acquireMobTexture, releaseMobTexture } from './entity/mobTextures'
+ +import { addGlintOverlay, removeGlintOverlay } from './glint'
+ +import { dyedColor, hasGlint } from '../lib/itemLook'
+ +import { getItemDrawing } from '../lib/itemIcon'
+ +import { LiveItems } from './liveItems'
+++import { buildSpecialItem } from './specialItems'
+++import { displayContextOf, getItemDisplayTransform, itemTransformMatrix, type ItemDisplayContext } from '../lib/itemDisplay'
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+  import { IndexedData } from 'minecraft-data'
+@@ -9132,7 +9571,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +141,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +145,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -9142,7 +9581,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -202,6 +263,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +267,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -9152,7 +9591,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +273,7 @@ function getUsernameTexture(
++@@ -209,6 +277,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -9160,7 +9599,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,7 +282,8 @@ function getUsernameTexture(
++@@ -217,7 +286,8 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -9170,7 +9609,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    let textWidth = 0
+    for (const line of plainLines) {
+      const width = measureCtx.measureText(line).width + padding * 2
+-@@ -236,7 +302,7 @@ function getUsernameTexture(
++@@ -236,7 +306,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -9179,7 +9618,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +331,45 @@ function getUsernameTexture(
++@@ -265,17 +335,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -9228,7 +9667,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +413,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +417,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -9280,7 +9719,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +497,13 @@ function getEntityMesh(
++@@ -362,24 +501,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -9312,7 +9751,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +516,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +520,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -9344,7 +9783,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +551,26 @@ export class Entities {
++@@ -402,10 +555,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -9372,7 +9811,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +622,25 @@ export class Entities {
++@@ -457,9 +626,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -9399,7 +9838,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -477,15 +658,57 @@ export class Entities {
++@@ -477,15 +662,57 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -9458,7 +9897,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -509,16 +732,39 @@ export class Entities {
++@@ -509,16 +736,39 @@ export class Entities {
+      this.worldRenderer.resourcesManager.on('assetsInventoryReady', () => this.reloadEntities())
+    }
+  
+@@ -9505,7 +9944,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,7 +807,11 @@ export class Entities {
++@@ -561,7 +811,11 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -9518,7 +9957,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+      this.clock.update(performance.now())
+      const dt = Math.min(this.clock.getDelta(), 1 / 30)
+-@@ -585,8 +835,13 @@ export class Entities {
++@@ -585,8 +839,13 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -9532,7 +9971,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +854,6 @@ export class Entities {
++@@ -599,7 +858,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -9540,7 +9979,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +874,13 @@ export class Entities {
++@@ -620,7 +878,13 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -9555,7 +9994,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -665,7 +925,269 @@ export class Entities {
++@@ -665,7 +929,269 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -9825,7 +10264,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1223,40 @@ export class Entities {
++@@ -701,41 +1227,40 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -9893,7 +10332,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1274,8 @@ export class Entities {
++@@ -753,7 +1278,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -9903,7 +10342,85 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      })
+    }
+  
+-@@ -863,13 +1385,8 @@ export class Entities {
++@@ -771,72 +1297,12 @@ export class Entities {
++     this.updateVehiclePassengerPositions()
++   }
++ 
+++  /**
+++   * (Orthros) The worn armour moved as the parts it covers (entity/armorLayers.ts followArmorParts): a player's head, body,
+++   * arms and legs, another model's bones of the same names (a zombie's limbs, an armour stand's pose).
+++   */
++   private syncArmorPositions(entity: SceneEntity) {
++-    if (!entity.playerObject) return
++-
++-    // todo-low use property access for less loop iterations (small performance gain)
++-    entity.traverse(armor => {
++-      if (!armor.name.startsWith('geometry_armor_')) return
++-
++-      const { skin } = entity.playerObject!
++-
++-      switch (armor.name) {
++-        case 'geometry_armor_head':
++-          // Head armor sync
++-          if (armor.children[0]?.children[0]) {
++-            armor.children[0].children[0].rotation.set(-skin.head.rotation.x, skin.head.rotation.y, skin.head.rotation.z, skin.head.rotation.order)
++-          }
++-          break
++-
++-        case 'geometry_armor_legs':
++-          // Legs armor sync
++-          if (armor.children[0]) {
++-            // Left leg
++-            if (armor.children[0].children[2]) {
++-              armor.children[0].children[2].rotation.set(
++-                -skin.leftLeg.rotation.x,
++-                skin.leftLeg.rotation.y,
++-                skin.leftLeg.rotation.z,
++-                skin.leftLeg.rotation.order
++-              )
++-            }
++-            // Right leg
++-            if (armor.children[0].children[1]) {
++-              armor.children[0].children[1].rotation.set(
++-                -skin.rightLeg.rotation.x,
++-                skin.rightLeg.rotation.y,
++-                skin.rightLeg.rotation.z,
++-                skin.rightLeg.rotation.order
++-              )
++-            }
++-          }
++-          break
++-
++-        case 'geometry_armor_feet':
++-          // Boots armor sync
++-          if (armor.children[0]) {
++-            // Right boot
++-            if (armor.children[0].children[0]) {
++-              armor.children[0].children[0].rotation.set(
++-                -skin.rightLeg.rotation.x,
++-                skin.rightLeg.rotation.y,
++-                skin.rightLeg.rotation.z,
++-                skin.rightLeg.rotation.order
++-              )
++-            }
++-            // Left boot (reversed Z rotation)
++-            if (armor.children[0].children[1]) {
++-              armor.children[0].children[1].rotation.set(
++-                -skin.leftLeg.rotation.x,
++-                skin.leftLeg.rotation.y,
++-                -skin.leftLeg.rotation.z,
++-                skin.leftLeg.rotation.order
++-              )
++-            }
++-          }
++-          break
++-      }
++-    })
+++    followArmorParts(entity)
++   }
++ 
++   getPlayerObject(entityId: string | number) {
++@@ -863,13 +1329,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -9919,7 +10436,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1406,8 @@ export class Entities {
++@@ -889,7 +1350,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -9929,7 +10446,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1451,7 @@ export class Entities {
++@@ -933,9 +1395,7 @@ export class Entities {
+        return
+      }
+  
+@@ -9940,7 +10457,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1507,23 @@ export class Entities {
++@@ -991,13 +1451,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -9966,7 +10483,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1574,8 @@ export class Entities {
++@@ -1048,6 +1518,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -9975,7 +10492,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1593,14 @@ export class Entities {
++@@ -1065,14 +1537,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -9993,7 +10510,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+        return
+      }
+  
+-@@ -1091,11 +1619,26 @@ export class Entities {
++@@ -1091,11 +1563,26 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -10024,21 +10541,62 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      this.applyMovementAnimation(playerObject, animation)
+    }
+  
+-@@ -1139,6 +1682,8 @@ export class Entities {
++@@ -1120,7 +1607,21 @@ export class Entities {
++   getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
++     if (!item.nbt && item.nbtData) item.nbt = item.nbtData
++     const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
++-    if (previousModel && previousModel === textureUv?.modelName) return undefined
+++    // (Orthros) placed by its model's display transform for a context (`orthros:display`: lib/itemDisplay.ts) — then a
+++    // special model or a composite is drawn in 3D (three/specialItems.ts)
+++    const display = !faceCamera ? (specificProps['orthros:display'] as ItemDisplayRequest | undefined) : undefined
+++    const special = display && textureUv?.special ? textureUv.special : undefined
+++    const madeName = special ? textureUv.specialName : textureUv?.modelName
+++    if (previousModel && previousModel === madeName) return undefined
+++
+++    if (special) {
+++      const built = buildSpecialItem(this.worldRenderer, special)
+++      if (built) {
+++        if (hasGlint(lookItem(item))) addGlintOverlay(built.object, built.glint)
+++        return this.placeItemDisplay({ mesh: built.object, isBlock: true, modelName: madeName, cleanup: built.cleanup }, textureUv.displayModel, display)
+++      }
+++      // (not drawable: the flat item below, under the same name — else every caller comparing it would make it again)
+++    }
++ 
++     if (textureUv && 'resolvedModel' in textureUv) {
++       const mesh = getBlockMeshFromModel(
++@@ -1136,14 +1637,22 @@ export class Entities {
++       } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
++         SCALE = 6
++       }
+++      // (Orthros) the model as it is, centred: its display transform places it (getThreeBlockModelGroup's turn undone)
+++      if (display) {
+++        SCALE = 1
+++        mesh.rotation.set(0, 0, 0)
+++      }
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
++-      return {
+ +      // (Orthros) the enchantment glint (lib/itemLook.ts hasGlint, three/glint.ts)
+ +      if (hasGlint(lookItem(item))) addGlintOverlay(outerGroup, 'atlas')
+-       return {
+++      const madeBlock = {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1708,15 @@ export class Entities {
++-        modelName: textureUv.modelName
+++        modelName: madeName
++       }
+++      return display ? this.placeItemDisplay(madeBlock, textureUv.displayModel, display) : madeBlock
++     }
++ 
++     // Render proper 3D model for items
++@@ -1163,9 +1672,17 @@ export class Entities {
+          },
+          {
+            faceCamera,
+ -          use3D: !faceCamera // Only use 3D for non-camera-facing items
+ +          use3D: !faceCamera, // Only use 3D for non-camera-facing items
+++          // (Orthros) placed by its display transform: the game's thickness, a pixel of its 16
+++          ...(display ? { depth: 1 / 16 } : {}),
+ +          // (Orthros) every layer of the model with the stack's tints: a potion's colour, dyed leather, a trim…
+ +          drawn: faceCamera
+ +            ? undefined
+@@ -10050,24 +10608,59 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1726,15 @@ export class Entities {
++@@ -1173,17 +1690,48 @@ export class Entities {
++       } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
++         SCALE = 6
+        }
+-       result.mesh.scale.set(SCALE, SCALE, SCALE)
++-      result.mesh.scale.set(SCALE, SCALE, SCALE)
+++      result.mesh.scale.set(display ? 1 : SCALE, display ? 1 : SCALE, display ? 1 : SCALE)
+  
+ -      return {
+ +      const made = {
+          mesh: result.mesh,
+          isBlock: false,
+-         modelName: textureUv.modelName,
++-        modelName: textureUv.modelName,
+++        modelName: madeName,
+          cleanup: result.cleanup
+        }
+++      const placed = display ? this.placeItemDisplay(made, textureUv.displayModel, display) : made
+ +      // (Orthros) a model that changes while shown: resolved again each tick (three/liveItems.ts)
+-+      if (!previousModel) this.liveItems.watch(made, item, specificProps, textureUv.watch)
+-+      return made
+++      if (!previousModel) this.liveItems.watch(placed, item, specificProps, textureUv.watch)
+++      return placed
+      }
+    }
+  
+-@@ -1195,7 +1749,8 @@ export class Entities {
+++  /**
+++   * (Orthros) An item mesh (centred as the game's model) placed by its model's display transform for a context
+++   * (ItemTransform.apply: lib/itemDisplay.ts), in a group; `mirror`: the hand scene drawn mirrored (the first person's
+++   * left hand: holdingBlock.ts mirrors the whole scene, so the game's left-hand transform is mirrored back into it).
+++   * `inner` is the mesh itself (three/liveItems.ts swaps its geometry).
+++   */
+++  placeItemDisplay<T extends { mesh: THREE.Object3D; isBlock: boolean; modelName: string; cleanup?: () => void }>(
+++    made: T,
+++    displayModel: string | undefined,
+++    display: ItemDisplayRequest
+++  ): T & { inner: THREE.Object3D; displayContext?: ItemDisplayContext } {
+++    const context = displayContextOf(display.context, display.leftHand)
+++    const resources = this.worldRenderer.resourcesManager.currentResources
+++    // (a flat item whose model the store does not have with its parents — an inventory sprite in its place —: the
+++    // generated items' display, which every flat item model of the game inherits)
+++    const transform = context
+++      ? (getItemDisplayTransform(resources, displayModel, context) ?? (made.isBlock ? undefined : getItemDisplayTransform(resources, 'item/generated', context)))
+++      : undefined
+++    const matrix = itemTransformMatrix(transform, !!display.leftHand)
+++    if (display.mirror) matrix.premultiply(new THREE.Matrix4().makeScale(-1, 1, 1))
+++    const group = new THREE.Group()
+++    group.name = 'itemDisplay'
+++    matrix.decompose(group.position, group.quaternion, group.scale)
+++    group.add(made.mesh)
+++    return { ...made, mesh: group, inner: made.mesh, displayContext: context }
+++  }
+++
++   setVisible(mesh: THREE.Object3D, visible: boolean) {
++     //mesh.visible = visible
++     //TODO: Fix workaround for visibility setting
++@@ -1195,7 +1743,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -10077,7 +10670,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1758,12 @@ export class Entities {
++@@ -1203,6 +1752,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -10090,7 +10683,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1799,14 @@ export class Entities {
++@@ -1238,8 +1793,14 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -10107,7 +10700,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1826,9 @@ export class Entities {
++@@ -1259,7 +1820,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -10118,7 +10711,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,53 +1861,51 @@ export class Entities {
++@@ -1292,53 +1855,51 @@ export class Entities {
+              }
+            }
+          }
+@@ -10191,7 +10784,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +1916,35 @@ export class Entities {
++@@ -1349,16 +1910,35 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -10228,7 +10821,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +1955,24 @@ export class Entities {
++@@ -1369,24 +1949,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -10265,7 +10858,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +1989,7 @@ export class Entities {
++@@ -1403,6 +1983,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -10273,7 +10866,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2078,9 @@ export class Entities {
++@@ -1491,7 +2072,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -10284,7 +10877,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2089,7 @@ export class Entities {
++@@ -1500,9 +2083,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -10295,7 +10888,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +2103,8 @@ export class Entities {
++@@ -1516,8 +2097,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -10306,22 +10899,43 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +2112,12 @@ export class Entities {
++@@ -1525,26 +2106,32 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+ -            'minecraft:display_context': 'fixed'
+ +            'minecraft:display_context': 'fixed',
+ +            // (Orthros) its holder: a framed compass points from the frame (three/liveItems.ts)
+-+            'orthros:owner': this.liveItems.itemFrameOwner(e, entity.id, entity['objectData'], rotation)
+++            'orthros:owner': this.liveItems.itemFrameOwner(e, entity.id, entity['objectData'], rotation),
+++            // (Orthros) placed by its model's `fixed` display (lib/itemDisplay.ts): a block a quarter, an item half a block,
+++            // a shield or a head as the game frames them
+++            'orthros:display': { context: 'fixed' }
+            })
+            if (itemMesh) {
+ -            itemMesh.mesh.position.set(0, 0, -0.05)
+-+            itemMesh.mesh.position.set(0, 0, 0.4375)
+-             if (itemMesh.isBlock) {
+-               itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+-             } else {
+-@@ -1545,6 +2134,9 @@ export class Entities {
++-            if (itemMesh.isBlock) {
++-              itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
++-            } else {
++-              itemMesh.mesh.scale.set(0.5, 0.5, 0.5)
++-            }
++-            // Rotate 180° around Y axis first
++-            itemMesh.mesh.rotateY(Math.PI)
++-            // Then apply the 45° increment rotation
++-            itemMesh.mesh.rotateZ((-rotation * Math.PI) / 4)
++-            itemMesh.mesh.name = 'item'
++-            e.add(itemMesh.mesh)
+++            // (ItemFrameRenderer: 0.4375 from the centre, turned by the item's eighths of a turn about +Z — the sense a
+++            // framed map turns, addMapModel —, at half its size; the model's own fixed display then — which turns the
+++            // game's flat items about Y)
+++            const holder = new THREE.Group()
+++            holder.position.set(0, 0, 0.4375)
+++            holder.rotateZ((rotation * Math.PI) / 4)
+++            holder.scale.set(0.5, 0.5, 0.5)
+++            holder.add(itemMesh.mesh)
+++            holder.name = 'item'
+++            e.add(holder)
++           }
++         }
+        }
+      }
+  
+@@ -10331,7 +10945,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +2152,156 @@ export class Entities {
++@@ -1560,6 +2147,156 @@ export class Entities {
+      }
+    }
+  
+@@ -10488,7 +11102,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1605,12 +2347,35 @@ export class Entities {
++@@ -1605,12 +2342,35 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -10524,7 +11138,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2486,67 @@ export class Entities {
++@@ -1721,29 +2481,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -10603,7 +11217,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2554,424 @@ export class Entities {
++@@ -1751,12 +2549,425 @@ export class Entities {
+      })
+    }
+  
+@@ -10642,7 +11256,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ +        }
+ +        hasCustomName = name !== undefined && name !== null && name !== ''
+ +      }
+-     }
+++    }
+ +    e.userData._hasCustomName = hasCustomName
+ +    const component = name === undefined || name === null || name === '' ? undefined : teamFormattedName(entity.team, name)
+ +    const scoreText = isPlayer ? (entity as { belowNameDisplay?: unknown }).belowNameDisplay : undefined
+@@ -10764,11 +11378,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ +    const object = this.getItemMesh(item, {
+ +      'minecraft:display_context': 'ground',
+ +      // (Orthros) its holder: a compass on the ground points from it, turned as its stack spins (three/liveItems.ts)
+-+      'orthros:owner': this.liveItems.droppedItemOwner(e, entity.id, () => (e.userData._itemLook as ItemLook | undefined)?.spin)
+++      'orthros:owner': this.liveItems.droppedItemOwner(e, entity.id, () => (e.userData._itemLook as ItemLook | undefined)?.spin),
+++      // (Orthros) at its model's ground display (lib/itemDisplay.ts): a block a quarter, an item half a block, a shield, a
+++      // bed or a head as the game drops them
+++      'orthros:display': { context: 'ground' }
+ +    })
+ +    if (!object) return !!previous
+-+    // (as before: the item at its ground size — a block a quarter, an item half a block)
+-+    object.mesh.scale.set(0.5, 0.5, 0.5)
+ +    const damage = Number(item.components?.find?.((c: any) => c?.type === 'damage')?.data ?? item.nbt?.value?.Damage?.value ?? 0) || 0
+ +    const { spin, baseY } = buildItemCluster(object, count, (item.itemId ?? item.blockId ?? 0) + damage)
+ +    if (previous) {
+@@ -10957,7 +11572,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ +    if (involved.length === 0) {
+ +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+ +      return
+-+    }
++     }
+ +    this.tethers ??= new EntityTethers(wr.scene)
+ +    const entities = new Map<number, TetherEntity>()
+ +    for (const e of involved) {
+@@ -11033,7 +11648,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2981,8 @@ export class Entities {
++@@ -1766,7 +2977,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -11043,7 +11658,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2992,11 @@ export class Entities {
++@@ -1776,10 +2988,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -11057,7 +11672,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +3012,6 @@ export class Entities {
++@@ -1795,19 +3008,18 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -11067,21 +11682,69 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ -    return texture
+ -  }
+ -
+-   addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
++-  addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+++  addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false, using?: boolean) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +3036,9 @@ export class Entities {
+++    // (Orthros) a player's model (skinview3d) holds its items as the game's ItemInHandLayer does: its model's third-person
+++    // display (lib/itemDisplay.ts), a special model in 3D (three/specialItems.ts), its use (a raised shield) shown
+++    const playerArm = !!entityMesh.playerObject
++ 
++     // Every metadata update of the entity comes here with the same equipment: keep the item mesh while the item and the
++     // loaded textures are the same.
++-    const itemKey = item ? equipmentItemKey(item, this.worldRenderer.resourcesManager.currentResources) : undefined
+++    const itemKey = item
+++      ? `${equipmentItemKey(item, this.worldRenderer.resourcesManager.currentResources)}${playerArm && using ? '|using' : ''}`
+++      : undefined
++     const keyStore = entityMesh.userData as Record<string, unknown>
++     const keyName = `${itemName}_key`
++     if (keyStore[keyName] === itemKey) return
++@@ -1825,8 +3037,43 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+ -      'minecraft:display_context': 'thirdperson'
+ +      'minecraft:display_context': 'thirdperson',
+ +      // (Orthros) its holder (three/liveItems.ts)
+-+      'orthros:owner': this.liveItems.entityOwner(entityMesh, entityMesh.originalEntity?.id)
+++      'orthros:owner': this.liveItems.entityOwner(entityMesh, entityMesh.originalEntity?.id),
+++      ...(playerArm
+++        ? {
+++            'orthros:display': { context: 'thirdperson', leftHand: hand === 'left' },
+++            // (another player's item in use, from its entity flags; the local player's own stacks are found by the
+++            // item models' context)
+++            ...(using === undefined ? {} : { 'minecraft:using_item': using })
+++          }
+++        : {})
+      })
+++    if (itemObject?.mesh && playerArm) {
+++      let added = false
+++      entityMesh.traverse(c => {
+++        if (added || c.name !== `${hand}Arm`) return
+++        // (ItemInHandLayer.submitArmWithItem from the arm — HumanoidModel.translateToHand —: X −90°, Y 180°, then
+++        // (±1, 2, −10) px; the item's display after. skinview3d's model is the game's turned 180° about X, in pixels.)
+++        const group = new THREE.Object3D()
+++        group['additionalCleanup'] = () => itemObject.cleanup?.()
+++        new THREE.Matrix4()
+++          .makeRotationX(Math.PI / 2)
+++          .multiply(new THREE.Matrix4().makeRotationY(Math.PI))
+++          .multiply(new THREE.Matrix4().makeTranslation(hand === 'left' ? -1 : 1, 2, -10))
+++          .multiply(new THREE.Matrix4().makeScale(16, 16, 16))
+++          .decompose(group.position, group.quaternion, group.scale)
+++        group.add(itemObject.mesh)
+++        group.name = itemName
+++        c.add(group)
+++        added = true
+++      })
+++      if (!added) {
+++        itemObject.cleanup?.()
+++        keyStore[keyName] = undefined
+++      }
+++      return
+++    }
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1914,33 +3127,16 @@ export class Entities {
++       entityMesh.traverse(c => {
++@@ -1914,33 +3161,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -11124,7 +11787,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,11 +3184,24 @@ export class Entities {
++@@ -1988,15 +3218,46 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -11147,12 +11810,34 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ -    this.addItemModel(entityMesh, isPlayer ? 'right' : 'left', entity.equipment[0], isPlayer)
+ -    this.addItemModel(entityMesh, isPlayer ? 'left' : 'right', entity.equipment[1], isPlayer)
+ +    const mainSide = settings?.leftHanded ? 'left' : 'right'
+-+    this.addItemModel(entityMesh, isPlayer ? mainSide : 'left', entity.equipment[0], isPlayer)
+-+    this.addItemModel(entityMesh, isPlayer ? (mainSide === 'left' ? 'right' : 'left') : 'right', entity.equipment[1], isPlayer)
+++    // (Orthros) the hand in use (living entity flags: 0x01 using, 0x02 the off hand); the local player's: its own session
+++    let usingHand: 0 | 1 | undefined
+++    if (entityMesh === this.playerEntity) {
+++      const session = this.worldRenderer.playerStateReactive.itemUseSession
+++      usingHand = session?.status === 'active' ? session.hand : undefined
+++    } else {
+++      const living = readLivingMeta(entity, this.mcData).living
+++      usingHand = living & 0x01 ? (living & 0x02 ? 1 : 0) : undefined
+++    }
+++    // (the local player's stacks are found by the item models' context: no using_item given for them)
+++    const local = entityMesh === this.playerEntity
+++    this.addItemModel(entityMesh, isPlayer ? mainSide : 'left', entity.equipment[0], isPlayer, local ? (usingHand === 0 ? true : undefined) : usingHand === 0)
+++    this.addItemModel(
+++      entityMesh,
+++      isPlayer ? (mainSide === 'left' ? 'right' : 'left') : 'right',
+++      entity.equipment[1],
+++      isPlayer,
+++      local ? (usingHand === 1 ? true : undefined) : usingHand === 1
+++    )
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +3214,7 @@ export class Entities {
++     addArmorModel(this.worldRenderer, entityMesh, 'head', entity.equipment[5])
+++    noteWornArmor(entityMesh)
++ 
++     // Update player-specific equipment
++     if (isPlayer && entityMesh.playerObject) {
++@@ -2005,7 +3266,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -11161,12 +11846,37 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +3277,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2058,103 +3319,172 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++   return getGeneralEntitiesMetadata(entity, mcData) as any
++ }
++ 
++-function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Object3D, slotType: string, item: EquipmentItem, layer = 1, overlay = false) {
+++function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Object3D, slotType: string, item: EquipmentItem, layer = 1) {
++   if (!item) {
++     removeArmorModel(entityMesh, slotType)
+++    if (slotType === 'head') removeHeadItem(entityMesh)
++     return
++   }
++-  const itemParts = item.name.split('_')
++-  let texturePath
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+-   if (isPlayerHead) {
++-  if (isPlayerHead) {
+++  const resources = worldRenderer.resourcesManager.currentResources
+++  // (Orthros) the equipment asset's layers and the trim (entity/armorLayers.ts); a resource pack's own armour texture
+++  // (its old layer name) keeps it
+++  const customTexture = resources.customTextures.armor?.textures[`${item.name.split('_')[0]}_layer_${layer}`]?.src
+++  const layers = isPlayerHead || customTexture ? undefined : armorTextureLayers(item, slotType, worldRenderer.playerStateReactive.itemModelContext)
+++  // (Orthros) a head or a block worn on the head, not armour (a skull, a carved pumpkin): on the head (CustomHeadLayer)
+++  if (slotType === 'head' && !isPlayerHead && !layers && !customTexture) {
+      removeArmorModel(entityMesh, slotType)
+ -    if (item.nbt) {
+ -      const itemNbt = nbt.simplify(item.nbt)
+++    addHeadItem(worldRenderer, entityMesh as SceneEntity, item)
+++    return
+++  }
+++  if (slotType === 'head') removeHeadItem(entityMesh)
+++  let texturePath
+++  if (isPlayerHead) {
+ +    // (its profile: the item's `profile` component (1.20.5+), else its NBT's; the skin as the game shows it, never fetched
+ +    // from the publisher's site — playerHeadSkinUrl)
+ +    let profile = (item as any).components?.find?.(c => c?.type === 'profile')?.data
+@@ -11198,12 +11908,68 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+      }
+ +    texturePath = playerHeadSkinUrl(profile, worldRenderer.worldRendererConfig.skinTexturesProxy)
+    }
+-   const armorMaterial = itemParts[0]
+-   if (!texturePath) {
+-@@ -2131,19 +3327,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++-  const armorMaterial = itemParts[0]
++-  if (!texturePath) {
++-    // TODO: Support mirroring on certain parts of the model
++-    const armorTextureName = `${armorMaterial}_layer_${layer}${overlay ? '_overlay' : ''}`
++-    texturePath = worldRenderer.resourcesManager.currentResources.customTextures.armor?.textures[armorTextureName]?.src ?? armorTextures[armorTextureName]
++-  }
++-  if (!texturePath || !armorModel[slotType]) {
+++  texturePath ??= customTexture ?? layers?.[0]?.url
+++  // (Orthros) a player head worn: the skull model as CustomHeadLayer draws it, 1.1875 times from the neck — not a helmet
+++  const model = armorModel[isPlayerHead ? 'player_head' : slotType]
+++  if (!texturePath || !model) {
++     removeArmorModel(entityMesh, slotType)
++     return
++   }
++ 
++-  const meshName = `geometry_armor_${slotType}${overlay ? '_overlay' : ''}`
+++  const meshName = `geometry_armor_${slotType}`
+++  // (the same piece again — every metadata update comes here —: kept as it is)
+++  const key = `${texturePath}|${JSON.stringify(layers ?? null)}|${hasGlint(lookItem(item))}`
++   let mesh = entityMesh.children.findLast(c => c.name === meshName) as THREE.Mesh
+++  if (mesh?.userData.armorKey === key) return
+++  // (a player head's skin is the model's own texture: a new mesh for it)
+++  if (mesh && (isPlayerHead || mesh.userData.playerHead)) {
+++    removeArmorModel(entityMesh, slotType)
+++    mesh = undefined
+++  }
++   let material
++   if (mesh) {
++     material = mesh.material
++-    void loadTexture(texturePath, texture => {
++-      texture.magFilter = THREE.NearestFilter
++-      texture.minFilter = THREE.NearestFilter
++-      texture.flipY = false
++-      texture.wrapS = THREE.MirroredRepeatWrapping
++-      texture.wrapT = THREE.MirroredRepeatWrapping
++-      material.map = texture
++-    })
++-  } else {
++-    mesh = getMesh(worldRenderer, texturePath, armorModel[slotType])
++-    if (slotType === 'head') {
++-      // avoid z-fighting with the head
++-      mesh.children[0].position.y += 0.01
+++    if (!layers) {
+++      void loadTexture(texturePath, texture => {
+++        texture.magFilter = THREE.NearestFilter
+++        texture.minFilter = THREE.NearestFilter
+++        texture.flipY = false
+++        texture.wrapS = THREE.MirroredRepeatWrapping
+++        texture.wrapT = THREE.MirroredRepeatWrapping
+++        material.map = texture
+++      })
++     }
+++  } else {
+++    mesh = getMesh(worldRenderer, texturePath, model)
++     mesh.name = meshName
+++    mesh.userData.playerHead = isPlayerHead
++     material = mesh.material
++     if (!isPlayerHead) {
++       material.side = THREE.DoubleSide
+      }
+    }
+-   if (armorMaterial === 'leather' && !overlay) {
++-  if (armorMaterial === 'leather' && !overlay) {
+ -    const color = (item.nbt?.value as any)?.display?.value?.color?.value
+ -    if (color) {
+ -      const r = (color >> 16) & 0xff
+@@ -11213,29 +11979,113 @@ index b821d1897a4c4709676891643f85684014e4ff02..853c00dda235765392e1b1321b3a9b0f
+ -    } else {
+ -      material.color.setHex(0xb5_6d_51) // default brown color
+ -    }
+-+    // (Orthros) the stack's dyed_color (its NBT's display.color before 1.20.5), else the game's undyed leather
+-+    // (equipment/leather.json: color_when_undyed -6265536)
+-+    material.color.setHex(dyedColor(lookItem(item)) ?? 0xa0_65_40)
+-     addArmorModel(worldRenderer, entityMesh, slotType, item, layer, true)
+-   } else {
+-     material.color.setHex(0xff_ff_ff)
+-   }
++-    addArmorModel(worldRenderer, entityMesh, slotType, item, layer, true)
++-  } else {
++-    material.color.setHex(0xff_ff_ff)
++-  }
++-  const group = new THREE.Object3D()
++-  group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
++-  group.add(mesh)
++-
++-  entityMesh.add(mesh)
+++  mesh.userData.armorKey = key
+++  // (Orthros) the composed texture: the asset's layers, leather dyed, the trim recoloured (mobTextures.ts). The mesh
+++  // holds one reference to the one wanted (`armorTexture`) and one to the one shown (`armorTextureShown`) when they
+++  // differ: the shown one released once the wanted one is on, a wanted one never shown released when another is wanted.
+++  if (layers) {
+++    const previous = mesh.userData.armorTexture as THREE.Texture | undefined
+++    const shown = mesh.userData.armorTextureShown as THREE.Texture | undefined
+++    const texture = acquireMobTexture(layers, false, ready => {
+++      if (mesh.userData.armorTexture !== texture) return
+++      const before = mesh.userData.armorTextureShown as THREE.Texture | undefined
+++      material.map = ready
+++      material.needsUpdate = true
+++      mesh.userData.armorTextureShown = texture
+++      if (before && before !== texture) releaseMobTexture(before)
+++    })
+++    mesh.userData.armorTexture = texture
+++    if (previous && previous !== shown) releaseMobTexture(previous)
+++    // (the same composition again — the glint changed —: its new reference given back)
+++    if (texture === shown) releaseMobTexture(texture)
+++    mesh['additionalCleanup'] = () => releaseArmorTextures(mesh)
+++  }
+++  material.color.setHex(0xff_ff_ff)
+ +  // (Orthros) the enchantment glint on each layer (EquipmentLayerRenderer: the armour glint texture)
+ +  removeGlintOverlay(mesh)
+ +  if (!isPlayerHead && hasGlint(lookItem(item))) addGlintOverlay(mesh, 'armor')
+-   const group = new THREE.Object3D()
+-   group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+-   group.add(mesh)
+-@@ -2158,3 +3351,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+++
+++  if (!mesh.parent) entityMesh.add(mesh)
++ }
++ 
++ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++-  for (const c of entityMesh.children) {
+++  for (const c of [...entityMesh.children]) {
++     if (c.name === `geometry_armor_${slotType}` || c.name === `geometry_armor_${slotType}_overlay`) {
++       c.removeFromParent()
+++      releaseArmorTextures(c)
+      }
+    }
+  }
+ +
+++/** (Orthros) An armour mesh's composed textures given back (addArmorModel): when it is removed, or its entity. */
+++function releaseArmorTextures(mesh: THREE.Object3D) {
+++  const { armorTexture, armorTextureShown } = mesh.userData
+++  releaseMobTexture(armorTexture)
+++  if (armorTextureShown !== armorTexture) releaseMobTexture(armorTextureShown)
+++  mesh.userData.armorTexture = undefined
+++  mesh.userData.armorTextureShown = undefined
+++}
+++
+++/** (Orthros) A head or a block worn on the head (CustomHeadLayer): a skull as SkullBlockRenderer draws it on a head,
+++ * another item by its `head` display, in the head part (entity/armorLayers.ts headAnchor), drawn again when it changes. */
+++function addHeadItem(worldRenderer: WorldRendererThree, entityMesh: SceneEntity, item: EquipmentItem) {
+++  const key = equipmentItemKey(item!, worldRenderer.resourcesManager.currentResources)
+++  if (entityMesh.userData.headItemKey === key) return
+++  const anchor = headAnchor(entityMesh)
+++  // (no head yet: the model is still loading — again on the next update)
+++  if (!anchor) return
+++  removeHeadItem(entityMesh)
+++  const skull = SKULLS.has(String(item!.name).replace(/^minecraft:/, ''))
+++  const made = worldRenderer.entities.getItemMesh(item, {
+++    'minecraft:display_context': 'head',
+++    'orthros:display': { context: 'head' }
+++  })
+++  if (!made) return
+++  const object = skull && made.inner ? made.inner : made.mesh
+++  object.removeFromParent()
+++  const holder = new THREE.Group()
+++  holder.name = 'custom_head_item'
+++  anchor.frame
+++    .clone()
+++    .multiply(headItemMatrix(skull))
+++    .decompose(holder.position, holder.quaternion, holder.scale)
+++  holder.add(object)
+++  holder['additionalCleanup'] = () => made.cleanup?.()
+++  anchor.node.add(holder)
+++  entityMesh.userData.headItemKey = key
+++  worldRenderer.entities.onEntityMeshReady(entityMesh)
+++}
+++
+++function removeHeadItem(entityMesh: THREE.Object3D) {
+++  const found: THREE.Object3D[] = []
+++  entityMesh.traverse(c => {
+++    if (c.name === 'custom_head_item') found.push(c)
+++  })
+++  for (const c of found) {
+++    c.removeFromParent()
+++    c['additionalCleanup']?.()
+++  }
+++  entityMesh.userData.headItemKey = undefined
+++}
+++
+++/** (Orthros) getItemMesh's `orthros:display`: the display context and the hand (lib/itemDisplay.ts). */
+++export type ItemDisplayRequest = { context: string; leftHand?: boolean; mirror?: boolean }
+++
+ +/** (Orthros) A stack as lib/itemLook.ts reads it: with its item's name (a dropped item's metadata has its id only). */
+ +const lookItem = (item: any) =>
+ +  !item || item.name || typeof item.itemId !== 'number' ? item : { ...item, name: (globalThis as any).loadedData?.items?.[item.itemId]?.name }
+ diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
+-index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627621ae759 100644
++index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf25ddabf5a 100644
+ --- a/src/three/entity/EntityMesh.ts
+ +++ b/src/three/entity/EntityMesh.ts
+ @@ -18,6 +18,8 @@ import { createAnimatedObject } from './gltfAnimationUtils'
+@@ -11256,7 +12106,23 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627
+    textures?: Record<string, string>
+    rotation?: Record<string, { x?: number; y?: number; z?: number }>
+    customModel?: EntityCustomModel
+-@@ -420,6 +424,11 @@ const temporaryMappings: EntityMapping[] = [
++@@ -337,6 +341,15 @@ export function getMesh(
++     }
++   }
++ 
+++  // (Orthros) each bone's rest pose and its model's pivot: what follows a bone from its rest (worn armour and heads,
+++  // entity/armorLayers.ts)
+++  for (const jsonBone of jsonModel.bones) {
+++    const bone = bones[jsonBone.name]
+++    bone.updateMatrix()
+++    bone.userData.restMatrix = bone.matrix.clone()
+++    bone.userData.pivot = jsonBone.pivot ?? [0, 0, 0]
+++  }
+++
++   const skeleton = new THREE.Skeleton(Object.values(bones))
++ 
++   const geometry = new THREE.BufferGeometry()
++@@ -420,6 +433,11 @@ const temporaryMappings: EntityMapping[] = [
+    { pattern: 'skeleton_horse', target: 'horse' },
+    { pattern: 'mule', target: 'horse' },
+    { pattern: 'ocelot', target: 'cat' },
+@@ -11268,7 +12134,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627
+    // Regex patterns
+    { pattern: /_minecraft$/, target: 'minecraft' },
+    { pattern: /_boat$/, target: 'boat' },
+-@@ -451,6 +460,36 @@ const scaleEntity: Record<string, number> = {
++@@ -451,6 +469,36 @@ const scaleEntity: Record<string, number> = {
+    arrow: 0.0025
+  }
+  
+@@ -11305,7 +12171,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627
+  const offsetEntity: Record<string, Vec3> = {
+    zombie: new Vec3(0, 1, 0),
+    husk: new Vec3(0, 1, 0),
+-@@ -602,9 +641,21 @@ export class EntityMesh {
++@@ -602,9 +650,21 @@ export class EntityMesh {
+        return
+      }
+  
+@@ -11327,7 +12193,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627
+          zombie_horse: `textures/${version}/entity/horse/horse_zombie.png`,
+          husk: huskPng,
+          skeleton_horse: `textures/${version}/entity/horse/horse_skeleton.png`,
+-@@ -649,6 +700,7 @@ export class EntityMesh {
++@@ -649,6 +709,7 @@ export class EntityMesh {
+          }
+        })
+        if (type === 'horse') createHorseHeadRig(obj)
+@@ -11335,7 +12201,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627
+        this.mesh = obj
+        debugFlags.type = 'obj'
+        return
+-@@ -669,8 +721,15 @@ export class EntityMesh {
++@@ -669,8 +730,15 @@ export class EntityMesh {
+      }
+  
+      this.mesh = new THREE.Object3D()
+@@ -11352,7 +12218,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..a9e1581242a353090ede319f97991627
+        if (!texture) continue
+        // console.log(JSON.stringify(jsonModel, null, 2))
+        const mesh = getMesh(
+-@@ -681,7 +740,7 @@ export class EntityMesh {
++@@ -681,7 +749,7 @@ export class EntityMesh {
+          debugFlags
+        )
+        mesh.name = `geometry_${name}`
+@@ -11875,6 +12741,391 @@ index 4a3bc573fa5ac36a49946a58c9e8662f7358da41..6e00d45be0f49906c9711ca803168aa3
+    animation.isRiding = true
+    runAnimationFrame(animation, playerObject)
+  
++diff --git a/src/three/entity/armorLayers.ts b/src/three/entity/armorLayers.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..bc4f78db7792009578a3c57cb0ea2001b19e159b
++--- /dev/null
+++++ b/src/three/entity/armorLayers.ts
++@@ -0,0 +1,264 @@
+++//@ts-nocheck
+++// (Orthros) Worn equipment as the game draws it (HumanoidArmorLayer, EquipmentLayerRenderer, CustomHeadLayer of the 26.x
+++// client):
+++// - the armour's equipment asset — its equippable component's, else the vanilla material's (leather, chainmail, iron,
+++//   gold, diamond, netherite, copper; the turtle helmet's turtle_scute) — and that asset's layers (textures/entity/
+++//   equipment/humanoid[_leggings]/<asset>.png: leather dyed, undyed 0xA06540, its overlay over it), an armour trim over
+++//   them (trims/entity/humanoid[_leggings]/<pattern>.png recoloured from trim_palette.png to the material's palette —
+++//   its darker one on armour of the same material), composed into one texture (mobTextures.ts);
+++// - the armour following the body parts it covers (each piece's parts moved as the wearer's are: limbs, crouch, an armour
+++//   stand's pose), instead of standing still beside them;
+++// - a head or a block worn on the head (a skull, a carved pumpkin): on the head, as CustomHeadLayer places it.
+++import * as THREE from 'three'
+++import type { TextureLayer } from './mobTextures'
+++import { dyedColor, itemComponents, itemNbt } from '../../lib/itemLook'
+++import { itemComponent } from '../../lib/itemUseAnimation'
+++
+++const T = (path: string) => `textures/entity/${path}.png`
+++const TRIM = (path: string) => `textures/trims/${path}.png`
+++const bare = (name: unknown) => String(name ?? '').replace(/^minecraft:/, '')
+++
+++/** EquipmentAssets of the vanilla armour materials, by the material in an armour item's name */
+++const MATERIAL_ASSETS: Record<string, string> = {
+++  leather: 'leather',
+++  chainmail: 'chainmail',
+++  iron: 'iron',
+++  golden: 'gold',
+++  diamond: 'diamond',
+++  netherite: 'netherite',
+++  copper: 'copper'
+++}
+++const PIECES: Record<string, string> = { head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' }
+++/** EquipmentSlot by its id (the equippable component's `slot` as a number) */
+++const SLOTS = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle']
+++/** Leather undyed (equipment/leather.json: color_when_undyed −6265536) */
+++const LEATHER_UNDYED = 0xa06540
+++
+++/**
+++ * The equipment asset an item shows in a humanoid armour slot (`head`, `chest`, `legs`, `feet`), or undefined: none (not
+++ * equippable there, or equippable without a model — a carved pumpkin).
+++ */
+++export function armorAssetOf(item: any, slot: string): string | undefined {
+++  const equippable = itemComponent(item, 'equippable')
+++  if (equippable) {
+++    const raw = equippable.slot
+++    const itsSlot = typeof raw === 'number' ? SLOTS[raw] : bare(raw).replace('main_hand', 'mainhand').replace('off_hand', 'offhand')
+++    if (itsSlot !== slot) return undefined
+++    const model = equippable.model ?? equippable.assetId ?? equippable.asset_id
+++    return model ? bare(model).replace(/^equipment\//, '') : undefined
+++  }
+++  const name = bare(item?.name)
+++  if (name === 'turtle_helmet') return slot === 'head' ? 'turtle_scute' : undefined
+++  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots)$/.exec(name)
+++  return m && PIECES[slot] === m[2] ? MATERIAL_ASSETS[m[1]!] : undefined
+++}
+++
+++/** The trim's pattern and material keys (components: by the server's registries; NBT: by name), or undefined. */
+++export function armorTrimOf(item: any, context: { trimMaterials?: string[]; trimPatterns?: string[] } | undefined) {
+++  const components = itemComponents(item)
+++  if (components) {
+++    const trim = components.get('trim')
+++    if (!trim) return undefined
+++    // (a registry id, or the value inline: its asset field — a material's assetBase, 1.21.4's assetName; a pattern's
+++    // assetId)
+++    const key = (holder: any, idKey: string, list: string[] | undefined, fields: string[]) =>
+++      typeof holder === 'string'
+++        ? holder
+++        : typeof holder?.[idKey] === 'number'
+++          ? list?.[holder[idKey]]
+++          : fields.map(f => holder?.data?.[f]).find(v => typeof v === 'string')
+++    const material = key(trim.material, 'materialId', context?.trimMaterials, ['assetBase', 'assetName'])
+++    const pattern = key(trim.pattern, 'patternId', context?.trimPatterns, ['assetId'])
+++    return material && pattern ? { material: bare(material), pattern: bare(pattern) } : undefined
+++  }
+++  const t = itemNbt(item)?.Trim
+++  return t?.material && t?.pattern ? { material: bare(t.material), pattern: bare(t.pattern) } : undefined
+++}
+++
+++/** TrimMaterials' overrides: a material on armour of the same material takes its darker palette. */
+++const DARKER = new Set(['iron', 'gold', 'diamond', 'netherite', 'copper'])
+++
+++/**
+++ * The texture layers of an armour piece in a slot (EquipmentLayerRenderer: the asset's layers, then the trim), or
+++ * undefined: nothing drawn.
+++ */
+++export function armorTextureLayers(item: any, slot: string, context?: { trimMaterials?: string[]; trimPatterns?: string[] }): TextureLayer[] | undefined {
+++  const asset = armorAssetOf(item, slot)
+++  if (!asset) return undefined
+++  const layerType = slot === 'legs' ? 'humanoid_leggings' : 'humanoid'
+++  const layers: TextureLayer[] =
+++    asset === 'leather'
+++      ? [{ url: T(`equipment/${layerType}/leather`), tint: dyedColor(item) ?? LEATHER_UNDYED }, { url: T(`equipment/${layerType}/leather_overlay`) }]
+++      : [{ url: T(`equipment/${layerType}/${asset}`) }]
+++  const trim = armorTrimOf(item, context)
+++  if (trim) {
+++    const palette = DARKER.has(trim.material) && trim.material === asset ? `${trim.material}_darker` : trim.material
+++    layers.push({
+++      url: TRIM(`entity/${layerType}/${trim.pattern}`),
+++      palette: { key: TRIM('color_palettes/trim_palette'), colors: TRIM(`color_palettes/${palette}`) }
+++    })
+++  }
+++  return layers
+++}
+++
+++// ---- the armour following the parts it covers
+++
+++/** skinview3d's body parts at rest (SkinObject), and the armour model's bone each one moves (the armour's model is
+++ * the game's turned about Y: its right is the skin's left) */
+++const SKIN_PARTS: Record<string, { part: string; rest: [number, number, number] }> = {
+++  bone_head: { part: 'head', rest: [0, 0, 0] },
+++  bone_body: { part: 'body', rest: [0, -6, 0] },
+++  bone_rightarm: { part: 'leftArm', rest: [5, -2, 0] },
+++  bone_leftarm: { part: 'rightArm', rest: [-5, -2, 0] },
+++  bone_rightleg: { part: 'leftLeg', rest: [1.9, -12, -0.1] },
+++  bone_leftleg: { part: 'rightLeg', rest: [-1.9, -12, -0.1] }
+++}
+++/** the skin's frame in the armour model's at rest: turned about Y, its root 24 px up */
+++const SKIN_REST = new THREE.Matrix4().makeRotationY(Math.PI).multiply(new THREE.Matrix4().makeTranslation(0, 24, 0))
+++const SKIN_REST_INVERSE = SKIN_REST.clone().invert()
+++
+++const _a = new THREE.Matrix4()
+++const _b = new THREE.Matrix4()
+++const _c = new THREE.Matrix4()
+++
+++/** A bone's rest matrix in its mesh (its chain of rest poses: EntityMesh.ts getMesh). */
+++const restInMesh = (bone: THREE.Object3D, mesh: THREE.Object3D, out: THREE.Matrix4) => {
+++  out.identity()
+++  for (let node: THREE.Object3D | null = bone; node && node !== mesh; node = node.parent) {
+++    const rest = node.userData.restMatrix as THREE.Matrix4 | undefined
+++    out.premultiply(rest ?? node.matrix)
+++  }
+++  return out
+++}
+++
+++/** The bones of a model by their lower-case names (bone_ prefixed), outside the worn armour. */
+++const modelBones = (root: THREE.Object3D) => {
+++  const bones = new Map<string, THREE.Bone>()
+++  root.traverse(node => {
+++    if (node.name.startsWith('geometry_armor_')) return
+++    if ((node as THREE.Bone).isBone && !isInArmor(node)) bones.set(node.name.toLowerCase(), node as THREE.Bone)
+++  })
+++  return bones
+++}
+++const isInArmor = (node: THREE.Object3D) => {
+++  for (let n: THREE.Object3D | null = node; n; n = n.parent) if (n.name.startsWith('geometry_armor_')) return true
+++  return false
+++}
+++
+++/** Notes how many armour pieces an entity wears now (its `geometry_armor_*` children): followArmorParts, called each
+++ * frame for every entity, returns at once without any. */
+++export function noteWornArmor(entity: THREE.Object3D) {
+++  let pieces = 0
+++  for (const c of entity.children) if (c.name.startsWith('geometry_armor_')) pieces++
+++  entity.userData.wornArmorPieces = pieces
+++}
+++
+++/** A model's bones by name (modelBones), kept on the entity while they are still its own (its model not replaced). */
+++const entityBones = (entity: THREE.Object3D) => {
+++  const kept = entity.userData.armorFollowBones as Map<string, THREE.Bone> | undefined
+++  const any = kept?.values().next().value as THREE.Object3D | undefined
+++  let attached = false
+++  for (let n: THREE.Object3D | null | undefined = any; n; n = n.parent) {
+++    if (n === entity) {
+++      attached = true
+++      break
+++    }
+++  }
+++  if (kept && attached) return kept
+++  const bones = modelBones(entity)
+++  entity.userData.armorFollowBones = bones.size ? bones : undefined
+++  return bones
+++}
+++
+++/**
+++ * Moves each worn armour piece's parts as the parts they cover moved from their rest: a player's skin parts (skinview3d),
+++ * another model's bones of the same names (a zombie's, an armour stand's posed ones). The armour's bones then carry
+++ * the same motion: no pivot needs to match.
+++ */
+++export function followArmorParts(entity: THREE.Object3D & { playerObject?: any }) {
+++  if (!entity.userData.wornArmorPieces) return
+++  const armors = entity.children.filter(c => c.name.startsWith('geometry_armor_')) as THREE.SkinnedMesh[]
+++  if (!armors.length) return
+++  const skin = entity.playerObject?.skin as THREE.Object3D | undefined
+++  let bones: Map<string, THREE.Bone> | undefined
+++  entity.updateMatrixWorld(true)
+++  for (const armor of armors) {
+++    const root = armor.children.find(c => (c as THREE.Bone).isBone)
+++    if (!root) continue
+++    const rootRestInverse = _c.copy(restInMesh(root, armor, _a)).invert()
+++    for (const bone of root.children) {
+++      if (!(bone as THREE.Bone).isBone) continue
+++      // the motion D, in the armour mesh's frame, of what this bone covers
+++      const d = _a
+++      if (skin) {
+++        const map = SKIN_PARTS[bone.name.toLowerCase()]
+++        const part = map && (skin as any)[map.part]
+++        if (!part) continue
+++        // K(t)·L(t)·L₀⁻¹·K₀⁻¹: the skin's frame now in the armour's, the part's local pose from its rest
+++        d.copy(armor.matrixWorld).invert().multiply(skin.matrixWorld).multiply(part.matrix)
+++        d.multiply(_b.makeTranslation(-map.rest[0], -map.rest[1], -map.rest[2])).multiply(SKIN_REST_INVERSE)
+++      } else {
+++        bones ??= entityBones(entity)
+++        const target = bones.get(bone.name.toLowerCase())
+++        const mesh = target && findSkinnedMesh(target)
+++        if (!target || !mesh) continue
+++        // K(t)·B(t)·B₀⁻¹: the model's frame now in the armour's (the same model space at rest), the bone from its rest
+++        d.copy(armor.matrixWorld).invert().multiply(target.matrixWorld)
+++        d.multiply(_b.copy(restInMesh(target, mesh, _b)).invert())
+++      }
+++      // the bone: its rest moved by D, under its rest parent
+++      bone.matrix.copy(rootRestInverse).multiply(d).multiply(restInMesh(bone, armor, _b))
+++      bone.matrixAutoUpdate = false
+++      bone.matrixWorldNeedsUpdate = true
+++    }
+++  }
+++}
+++
+++const findSkinnedMesh = (bone: THREE.Object3D) => {
+++  for (let n: THREE.Object3D | null = bone; n; n = n.parent) if ((n as THREE.SkinnedMesh).isSkinnedMesh) return n
+++  return undefined
+++}
+++
+++// ---- a head or a block on the head (CustomHeadLayer)
+++
+++/** The skull blocks, drawn as SkullBlockRenderer draws them on a head (not their item's display) */
+++export const SKULLS = new Set(['skeleton_skull', 'wither_skeleton_skull', 'zombie_head', 'creeper_head', 'piglin_head', 'dragon_head'])
+++
+++/**
+++ * Where a worn head item goes in a model's head part (pixels, y up from the neck, the face toward +Z: skinview3d's
+++ * head): a skull 1.1875 times its size from the neck up, facing forward (its centred model spans y −0.5..0); another item at the head's
+++ * centre turned about Y, at 0.625 of a block (CustomHeadLayer.translateToHead), its `head` display then (in the item).
+++ */
+++export function headItemMatrix(skull: boolean): THREE.Matrix4 {
+++  if (skull) {
+++    // (the skull item's model faces +Z, its item definition's X half-turn: the skull model as CustomHeadLayer draws it in
+++    // the head's frame, which is skinview3d's turned the same way — no turn here)
+++    const s = 1.1875 * 16
+++    return new THREE.Matrix4().makeTranslation(0, s / 2, 0).multiply(new THREE.Matrix4().makeScale(s, s, s))
+++  }
+++  return new THREE.Matrix4()
+++    .makeTranslation(0, 4, 0)
+++    .multiply(new THREE.Matrix4().makeRotationY(Math.PI))
+++    .multiply(new THREE.Matrix4().makeScale(10, 10, 10))
+++}
+++
+++/**
+++ * The head part an item worn on the head is attached to, and the matrix from that part's frame to skinview3d's head
+++ * frame: a player's skin head as it is; a model's head bone (its model's px, y up, face toward −Z) from its rest at the
+++ * model's pivot, turned to face −Z.
+++ */
+++export function headAnchor(entity: THREE.Object3D & { playerObject?: any }): { node: THREE.Object3D; frame: THREE.Matrix4 } | undefined {
+++  const head = entity.playerObject?.skin?.head as THREE.Object3D | undefined
+++  if (head) return { node: head, frame: new THREE.Matrix4() }
+++  let bone: THREE.Bone | undefined
+++  entity.traverse(node => {
+++    if (!bone && (node as THREE.Bone).isBone && node.name.toLowerCase() === 'bone_head' && !isInArmor(node)) bone = node as THREE.Bone
+++  })
+++  const mesh = bone && findSkinnedMesh(bone)
+++  if (!bone || !mesh) return undefined
+++  const pivot = (bone.userData.pivot as number[] | undefined) ?? [0, 24, 0]
+++  // (the bone's frame is its rest chain's, the pivots added up: back to the model's pivot)
+++  const frame = restInMesh(bone, mesh, new THREE.Matrix4()).invert()
+++  frame.multiply(new THREE.Matrix4().makeTranslation(pivot[0]!, pivot[1]!, pivot[2]!)).multiply(new THREE.Matrix4().makeRotationY(Math.PI))
+++  return { node: bone, frame }
+++}
++diff --git a/src/three/entity/armorModels.json b/src/three/entity/armorModels.json
++index d7a77d4c192ccd5a48d3a77f8150fe37b122e8f8..3e371851e80eff419eaac4447e62d08bd6be73ee 100644
++--- a/src/three/entity/armorModels.json
+++++ b/src/three/entity/armorModels.json
++@@ -41,7 +41,7 @@
++         "pivot": [0, 12, 0],
++         "cubes": [
++           {
++-            "origin": [-4, 23, -4],
+++            "origin": [-4, 24, -4],
++             "size": [8, 8, 8],
++             "uv": [0, 0],
++             "inflate": 1
++@@ -54,10 +54,45 @@
++         "pivot": [0, 12, 0],
++         "cubes": [
++           {
++-            "origin": [-4, 23, -4],
+++            "origin": [-4, 24, -4],
++             "size": [8, 8, 8],
++             "uv": [32, 0],
++-            "inflate": 1.2
+++            "inflate": 1.5
+++          }
+++        ]
+++      }
+++    ],
+++    "visible_bounds_width": 1.5,
+++    "visible_bounds_offset": [0, 0.5, 0],
+++    "texturewidth": 64,
+++    "textureheight": 32
+++  },
+++  "player_head": {
+++    "bones": [
+++      {"name": "armor", "pivot": [0, 12, 0]},
+++      {
+++        "name": "head",
+++        "parent": "armor",
+++        "pivot": [0, 12, 0],
+++        "cubes": [
+++          {
+++            "origin": [-4, 24.75, -4],
+++            "size": [8, 8, 8],
+++            "uv": [0, 0],
+++            "inflate": 0.75
+++          }
+++        ]
+++      },
+++      {
+++        "name": "overlay",
+++        "parent": "head",
+++        "pivot": [0, 12, 0],
+++        "cubes": [
+++          {
+++            "origin": [-4, 24.75, -4],
+++            "size": [8, 8, 8],
+++            "uv": [32, 0],
+++            "inflate": 1.046875
++           }
++         ]
++       }
++@@ -92,7 +127,7 @@
++             "origin": [4, 12, -2],
++             "size": [4, 12, 4],
++             "uv": [40, 16],
++-            "inflate": 0.85
+++            "inflate": 1
++           }
++         ]
++       },
++@@ -105,7 +140,7 @@
++             "origin": [-8, 12, -2],
++             "size": [4, 12, 4],
++             "uv": [40, 16],
++-            "inflate": 0.85
+++            "inflate": 1
++           }
++         ],
++         "mirror": true
++@@ -141,7 +176,7 @@
++             "origin": [-0.1, 0, -2],
++             "size": [4, 12, 4],
++             "uv": [0, 16],
++-            "inflate": 0.5
+++            "inflate": 0.4
++           }
++         ]
++       },
++@@ -154,7 +189,7 @@
++             "origin": [-3.9, 0, -2.01],
++             "size": [4, 12, 4],
++             "uv": [0, 16],
++-            "inflate": 0.5
+++            "inflate": 0.4
++           }
++         ],
++         "mirror": true
++@@ -177,7 +212,7 @@
++             "origin": [-0.1, 0, -2],
++             "size": [4, 12, 4],
++             "uv": [0, 16],
++-            "inflate": 0.8
+++            "inflate": 0.9
++           }
++         ]
++       },
++@@ -190,7 +225,7 @@
++             "origin": [-3.9, 0.01, -2.01],
++             "size": [4, 12, 4],
++             "uv": [0, 16],
++-            "inflate": 0.8
+++            "inflate": 0.9
++           }
++         ],
++         "mirror": true
+ diff --git a/src/three/entity/entityFlames.ts b/src/three/entity/entityFlames.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..f2de69a99515d3574807bee3f4ecc147c4b77a0f
+@@ -16299,10 +17550,10 @@ index 0000000000000000000000000000000000000000..72f6efc9c1352f40c1d5df8577cde510
+ +
+ diff --git a/src/three/entity/mobTextures.ts b/src/three/entity/mobTextures.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c2645b3a3654
++index 0000000000000000000000000000000000000000..e98f9200bc593573e89c91e884618f0ce654bef6
+ --- /dev/null
+ +++ b/src/three/entity/mobTextures.ts
+-@@ -0,0 +1,183 @@
++@@ -0,0 +1,229 @@
+ +//@ts-nocheck
+ +// The textures of mobs drawn with layers of the same model (mobLook.ts): the game draws a cat's collar, a horse's
+ +// markings, a villager's biome, profession and level, a tropical fish's pattern… as more copies of the model, each with
+@@ -16338,7 +17589,14 @@ index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c264
+ +
+ +/** One layer: an image of the client's textures/, coloured by `tint` (0xRRGGBB), without the pixels of `clear`
+ + * (rectangles x, y, w, h: a villager's biome hat under its profession's). */
+-+export type TextureLayer = { url: string; tint?: number; clear?: Array<[number, number, number, number]> }
+++export type TextureLayer = {
+++  url: string
+++  tint?: number
+++  clear?: Array<[number, number, number, number]>
+++  /** (Orthros) a paletted texture (the game's PalettedPermutations: armour trims): each colour of `key` (a row of
+++   * pixels) replaced by the same pixel of `colors` */
+++  palette?: { key: string; colors: string }
+++}
+ +
+ +type Entry = { texture: THREE.Texture; ready: Promise<THREE.Texture | undefined>; refs: number }
+ +const composed = new Map<string, Entry>()
+@@ -16355,10 +17613,47 @@ index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c264
+ +
+ +const keyOf = (layers: TextureLayer[], flipY: boolean) => JSON.stringify([flipY, layers])
+ +
+++/** A palette image's pixels (a row), read once. */
+++const palettes = new Map<string, Promise<Uint8ClampedArray | undefined>>()
+++const palettePixels = (url: string) => {
+++  let p = palettes.get(url)
+++  if (!p) {
+++    p = image(url).then(bitmap => {
+++      if (!bitmap) return undefined
+++      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+++      const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+++      ctx.drawImage(bitmap, 0, 0)
+++      return ctx.getImageData(0, 0, bitmap.width, 1).data
+++    })
+++    palettes.set(url, p)
+++  }
+++  return p
+++}
+++
+++/** PalettedPermutations: a pixel of one of the key's colours takes the same pixel of the permutation's palette. */
+++function applyPalette(src: ImageData, key: Uint8ClampedArray, colors: Uint8ClampedArray) {
+++  const map = new Map<number, number>()
+++  for (let i = 0; i + 3 < key.length && i + 3 < colors.length; i += 4) {
+++    map.set((key[i]! << 16) | (key[i + 1]! << 8) | key[i + 2]!, i)
+++  }
+++  const d = src.data
+++  for (let p = 0; p < d.length; p += 4) {
+++    if (d[p + 3] === 0) continue
+++    const at = map.get((d[p]! << 16) | (d[p + 1]! << 8) | d[p + 2]!)
+++    if (at === undefined) continue
+++    d[p] = colors[at]!
+++    d[p + 1] = colors[at + 1]!
+++    d[p + 2] = colors[at + 2]!
+++  }
+++}
+++
+ +/** The layers drawn into one image as the game draws them: the first as it is (coloured), each next one over it where
+ + * it is not transparent (the game's cutout: alpha under 0.1 discarded), coloured. */
+ +async function compose(layers: TextureLayer[]): Promise<OffscreenCanvas | undefined> {
+ +  const bitmaps = await Promise.all(layers.map(l => image(l.url)))
+++  const paletteData = await Promise.all(
+++    layers.map(l => (l.palette ? Promise.all([palettePixels(l.palette.key), palettePixels(l.palette.colors)]) : undefined))
+++  )
+ +  const first = bitmaps[0]
+ +  if (!first) return undefined
+ +  const { width, height } = first
+@@ -16375,6 +17670,8 @@ index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c264
+ +    // relative to the texture)
+ +    sctx.drawImage(bitmap, 0, 0, width, height)
+ +    const src = sctx.getImageData(0, 0, width, height)
+++    const palette = paletteData[i]
+++    if (palette?.[0] && palette[1]) applyPalette(src, palette[0], palette[1])
+ +    for (const [x, y, w, h] of layer.clear ?? []) {
+ +      for (let yy = Math.max(0, y); yy < Math.min(height, y + h); yy++) {
+ +        for (let xx = Math.max(0, x); xx < Math.min(width, x + w); xx++) src.data[(yy * width + xx) * 4 + 3] = 0
+@@ -18778,6 +20075,302 @@ index 0000000000000000000000000000000000000000..3145aae4ad0f35005679be0d84a12b79
+ +    return t / d
+ +  }
+ +}
++diff --git a/src/three/handUsePose.ts b/src/three/handUsePose.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..de7a02774c8889aa31ee446c612aef22f4af69d4
++--- /dev/null
+++++ b/src/three/handUsePose.ts
++@@ -0,0 +1,290 @@
+++//@ts-nocheck
+++// (Orthros) The first-person arm and item poses of an item in use, as the game draws them (FirstPersonHandsAndItemsRenderer
+++// .submitArmWithItem of the 26.3 client: the use animation's switch, the crossbow's own branch, the riptide spin, the
+++// swing's type; SpearAnimations for spears). Everything is drawn for the right arm: the renderer mirrors the whole hand
+++// scene for the hand on the left (holdingBlock.ts), so `k` (the arm's side) is 1 here — the game's few left-arm-only
+++// poses (the brush's) are mirrored back into this frame.
+++import * as THREE from 'three'
+++
+++/** ItemUseAnimation */
+++export type UseAnimation = 'NONE' | 'EAT' | 'DRINK' | 'BLOCK' | 'BOW' | 'TRIDENT' | 'CROSSBOW' | 'SPYGLASS' | 'TOOT_HORN' | 'BRUSH' | 'BUNDLE' | 'SPEAR'
+++
+++const _m = new THREE.Matrix4()
+++const _q = new THREE.Quaternion()
+++const AXIS_X = new THREE.Vector3(1, 0, 0)
+++const AXIS_Y = new THREE.Vector3(0, 1, 0)
+++const AXIS_Z = new THREE.Vector3(0, 0, 1)
+++const rad = THREE.MathUtils.degToRad
+++
+++/** A pose stack as the game's: each call post-multiplies (the last one is applied to the model first). */
+++class Pose {
+++  readonly matrix = new THREE.Matrix4()
+++  translate(x: number, y: number, z: number) {
+++    this.matrix.multiply(_m.makeTranslation(x, y, z))
+++    return this
+++  }
+++  rotX(deg: number) {
+++    this.matrix.multiply(_m.makeRotationX(rad(deg)))
+++    return this
+++  }
+++  rotY(deg: number) {
+++    this.matrix.multiply(_m.makeRotationY(rad(deg)))
+++    return this
+++  }
+++  rotZ(deg: number) {
+++    this.matrix.multiply(_m.makeRotationZ(rad(deg)))
+++    return this
+++  }
+++  scale(x: number, y: number, z: number) {
+++    this.matrix.multiply(_m.makeScale(x, y, z))
+++    return this
+++  }
+++  /** PoseStack.rotateAround: about the point (x, y, z) */
+++  rotateAround(axis: THREE.Vector3, deg: number, x: number, y: number, z: number) {
+++    this.translate(x, y, z)
+++    this.matrix.multiply(_m.makeRotationFromQuaternion(_q.setFromAxisAngle(axis, rad(deg))))
+++    this.translate(-x, -y, -z)
+++    return this
+++  }
+++}
+++
+++// ---- the game's arm transforms (k = 1)
+++
+++/** applyItemArmTransform */
+++const itemArm = (p: Pose, equip: number) => p.translate(0.56, -0.52 + equip * -0.6, -0.72)
+++
+++/** applyItemArmAttackTransform */
+++const attack = (p: Pose, swing: number) => {
+++  const a = Math.sin(swing * swing * Math.PI)
+++  p.rotY(45 + a * -20)
+++  const b = Math.sin(Math.sqrt(swing) * Math.PI)
+++  p.rotZ(b * -20)
+++  p.rotX(b * -80)
+++  p.rotY(-45)
+++}
+++
+++/** swingArm: the swing's offset, then the attack's turn */
+++const swingArm = (p: Pose, swing: number) => {
+++  const s = Math.sqrt(swing)
+++  p.translate(-0.4 * Math.sin(s * Math.PI), 0.2 * Math.sin(s * Math.PI * 2), -0.2 * Math.sin(swing * Math.PI))
+++  attack(p, swing)
+++}
+++
+++// ---- Ease (net.minecraft.util.Ease: the usual easing curves)
+++const c1 = 1.70158
+++const c3 = c1 + 1
+++const c2 = c1 * 1.525
+++const ease = {
+++  inOutSine: (x: number) => -(Math.cos(Math.PI * x) - 1) / 2,
+++  outBack: (x: number) => 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2,
+++  inOutBack: (x: number) => (x < 0.5 ? ((2 * x) ** 2 * ((c2 + 1) * 2 * x - c2)) / 2 : ((2 * x - 2) ** 2 * ((c2 + 1) * (x * 2 - 2) + c2) + 2) / 2),
+++  inOutExpo: (x: number) => (x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? 2 ** (20 * x - 10) / 2 : (2 - 2 ** (-20 * x + 10)) / 2),
+++  inOutElastic: (x: number) => {
+++    const c5 = (2 * Math.PI) / 4.5
+++    if (x === 0 || x === 1) return x
+++    return x < 0.5 ? -(2 ** (20 * x - 10) * Math.sin((20 * x - 11.125) * c5)) / 2 : (2 ** (-20 * x + 10) * Math.sin((20 * x - 11.125) * c5)) / 2 + 1
+++  },
+++  outCubic: (x: number) => 1 - (1 - x) ** 3,
+++  outCirc: (x: number) => Math.sqrt(1 - (x - 1) ** 2),
+++  inCirc: (x: number) => 1 - Math.sqrt(1 - x * x),
+++  outQuart: (x: number) => 1 - (1 - x) ** 4
+++}
+++/** SpearAnimations.progress: inverse lerp clamped to 0..1 */
+++const progress = (v: number, a: number, b: number) => Math.min(1, Math.max(0, b === a ? (v >= b ? 1 : 0) : (v - a) / (b - a)))
+++
+++/** A spear's kinetic_weapon component (its times, in ticks), as the client reads it. */
+++export type KineticWeapon = { delayTicks: number; dismountTicks?: number; knockbackTicks?: number; damageTicks?: number }
+++
+++/** SpearAnimations.UseParams.fromKineticWeapon */
+++function spearUseParams(k: KineticWeapon, t: number) {
+++  const delay = k.delayTicks
+++  const dismount = (k.dismountTicks ?? 0) + delay
+++  const dismountStart = dismount - 20
+++  const knockback = (k.knockbackTicks ?? 0) + delay
+++  const knockbackStart = knockback - 40
+++  const damage = (k.damageTicks ?? 0) + delay
+++  const raise = progress(t, 0, delay)
+++  const raiseStart = progress(raise, 0, 0.5)
+++  const raiseMiddle = progress(raise, 0.5, 0.8)
+++  const raiseEnd = progress(raise, 0.8, 1)
+++  const sway = progress(t, dismountStart, dismount)
+++  const lower = ease.outCubic(ease.inOutElastic(progress(t - 20, knockbackStart, knockback)))
+++  const raiseBack = progress(t, damage - 5, damage)
+++  const swayIntensity = 2 * ease.outCirc(sway) - 2 * ease.inCirc(raiseBack)
+++  const swayScaleSlow = Math.sin(rad(t * 19)) * swayIntensity
+++  const swayScaleFast = Math.sin(rad(t * 30)) * swayIntensity
+++  return { raise, raiseStart, raiseMiddle, raiseEnd, sway, lower, raiseBack, swayScaleSlow, swayScaleFast }
+++}
+++
+++/** SpearAnimations.hitFeedbackAmount */
+++const hitFeedback = (ticks: number) => 0.4 * (ease.outQuart(progress(ticks, 1, 3)) - ease.inOutSine(progress(ticks, 3, 10)))
+++
+++/** SpearAnimations.firstPersonUse (k = 1) */
+++function spearUse(p: Pose, ticks: number, kinetic: KineticWeapon | undefined, hitFeedbackTicks: number) {
+++  if (!kinetic) return
+++  const u = spearUseParams(kinetic, ticks)
+++  p.translate(
+++    u.raise * 0.15 + u.raiseEnd * -0.05 + u.sway * -0.1 + u.swayScaleSlow * 0.005,
+++    u.raise * -0.075 + u.raiseMiddle * 0.075 + u.swayScaleFast * 0.01,
+++    u.raiseStart * 0.05 + u.raiseEnd * -0.05 + u.swayScaleSlow * 0.005
+++  )
+++  p.rotateAround(AXIS_X, -65 * ease.inOutBack(u.raise) - 35 * u.lower + 100 * u.raiseBack + -0.5 * u.swayScaleFast, 0, 0.1, 0)
+++  p.rotateAround(AXIS_Y, -(-90 * progress(u.raise, 0.5, 0.55) + 90 * u.sway + 2 * u.swayScaleSlow), 0.15, 0, 0)
+++  p.translate(0, -hitFeedback(hitFeedbackTicks), 0)
+++}
+++
+++/** SpearAnimations.firstPersonAttack (k = 1) */
+++function spearAttack(p: Pose, swing: number) {
+++  const a = ease.inOutSine(progress(swing, 0, 0.05))
+++  const b = ease.outBack(progress(swing, 0.05, 0.2))
+++  const c = ease.inOutExpo(progress(swing, 0.4, 1))
+++  p.translate(0.1 * (a - b), -0.075 * (a - c), 0.65 * (a - b))
+++  p.rotX(-70 * (a - c))
+++  p.translate(0, 0, -0.25 * (c - b))
+++}
+++
+++/** The pull's shake once drawn past 0.1 (the bow's, the crossbow's, the trident's). */
+++const shake = (p: Pose, ticks: number, power: number) => {
+++  if (power > 0.1) p.translate(0, Math.sin((ticks - 0.1) * 1.3) * (power - 0.1) * 0.004, 0)
+++}
+++
+++export type HandUseState = {
+++  /** the item in this hand is a crossbow (its own branch), charged (charged_projectiles) */
+++  crossbow?: { charged: boolean; chargeTicks: number }
+++  /** the hand is the main hand (the loaded crossbow's pose is the main hand's only) */
+++  mainHand: boolean
+++  /** this hand uses its item: the animation, and the game's (useDuration − (remaining − partialTick + 1)) */
+++  use?: { animation: UseAnimation; ticks: number; isShield: boolean; kinetic?: KineticWeapon; remainingTicks?: number; partialTick?: number }
+++  /** the player spins (a trident's riptide: isAutoSpinAttack) */
+++  autoSpin?: boolean
+++  /** the arm the game draws (the brush's left-arm pose is its own) */
+++  leftArm: boolean
+++  swing: number
+++  /** the swing's type (the item's swing_animation: whack by default, a spear's stab) */
+++  swingType?: 'none' | 'whack' | 'stab'
+++  equip: number
+++  /** ticks since the spear's last kinetic hit (AvatarRenderState.ticksSinceKineticHitFeedback) */
+++  hitFeedbackTicks?: number
+++}
+++
+++/** The brush's pose (applyBrushTransform), the game's own for each arm; in this mirrored frame for the left one. */
+++function brush(p: Pose, remaining: number, partial: number, leftArm: boolean) {
+++  const f = remaining % 10
+++  const g = f - partial + 1
+++  const h = 1 - g / 10
+++  const n = -15 + 75 * Math.cos(h * 2 * Math.PI)
+++  if (leftArm) {
+++    // (the game's left-arm pose: translate(0.1, 0.83, 0.35), X −80, Y −90, X n, translate(−0.3, 0.22, 0.35); mirrored on x
+++    // into the right-arm frame the scene is mirrored back from)
+++    p.translate(-0.1, 0.83, 0.35)
+++    p.rotX(-80)
+++    p.rotY(90)
+++    p.rotX(n)
+++    p.translate(0.3, 0.22, 0.35)
+++  } else {
+++    p.translate(-0.25, 0.22, 0.35)
+++    p.rotX(-80)
+++    p.rotY(90)
+++    p.rotZ(0)
+++    p.rotX(n)
+++  }
+++}
+++
+++/**
+++ * The arm's matrix (the item's display transform comes after it) for an item in hand: the game's pose for its use, its
+++ * loaded or charging crossbow, the riptide spin or its swing. EAT and DRINK are not here (holdingBlockEatTransform.ts).
+++ */
+++export function itemArmMatrix(s: HandUseState): THREE.Matrix4 {
+++  const p = new Pose()
+++  const u = s.use
+++  if (s.crossbow) {
+++    itemArm(p, s.equip)
+++    if (u && !s.crossbow.charged) {
+++      p.translate(-0.4785682, -0.094387, 0.05731531)
+++      p.rotX(-11.935)
+++      p.rotY(65.3)
+++      p.rotZ(-9.785)
+++      const f = u.ticks
+++      const g = Math.min(1, f / Math.max(1, s.crossbow.chargeTicks))
+++      shake(p, f, g)
+++      p.translate(0, 0, g * 0.04)
+++      p.scale(1, 1, 1 + g * 0.2)
+++      p.rotY(-45)
+++    } else {
+++      swingArm(p, s.swing)
+++      if (s.crossbow.charged && s.swing < 0.001 && s.mainHand) {
+++        p.translate(-0.641864, 0, 0)
+++        p.rotY(10)
+++      }
+++    }
+++    return p.matrix
+++  }
+++  if (u) {
+++    const custom = u.animation === 'EAT' || u.animation === 'DRINK' || u.animation === 'SPEAR'
+++    if (!custom) itemArm(p, s.equip)
+++    switch (u.animation) {
+++      case 'BLOCK':
+++        if (!u.isShield) {
+++          p.translate(-0.14142136, 0.08, 0.14142136)
+++          p.rotX(-102.25)
+++          p.rotY(13.365)
+++          p.rotZ(78.05)
+++        }
+++        break
+++      case 'BOW': {
+++        p.translate(-0.2785682, 0.18344387, 0.15731531)
+++        p.rotX(-13.935)
+++        p.rotY(35.3)
+++        p.rotZ(-9.785)
+++        const m = u.ticks
+++        let f = m / 20
+++        f = (f * f + f * 2) / 3
+++        if (f > 1) f = 1
+++        shake(p, m, f)
+++        p.translate(0, 0, f * 0.04)
+++        p.scale(1, 1, 1 + f * 0.2)
+++        p.rotY(-45)
+++        break
+++      }
+++      case 'TRIDENT': {
+++        p.translate(-0.5, 0.7, 0.1)
+++        p.rotX(-55)
+++        p.rotY(35.3)
+++        p.rotZ(-9.785)
+++        const m = u.ticks
+++        let f = m / 10
+++        if (f > 1) f = 1
+++        shake(p, m, f)
+++        p.translate(0, 0, f * 0.2)
+++        p.scale(1, 1, 1 + f * 0.2)
+++        p.rotY(-45)
+++        break
+++      }
+++      case 'BRUSH':
+++        brush(p, u.remainingTicks ?? 0, u.partialTick ?? 0, s.leftArm)
+++        break
+++      case 'BUNDLE':
+++        swingArm(p, s.swing)
+++        break
+++      case 'SPEAR':
+++        p.translate(0.56, -0.52, -0.72)
+++        spearUse(p, u.ticks, u.kinetic, s.hitFeedbackTicks ?? 1e9)
+++        break
+++      default:
+++        break
+++    }
+++    return p.matrix
+++  }
+++  itemArm(p, s.equip)
+++  if (s.autoSpin) {
+++    p.translate(-0.4, 0.8, 0.3)
+++    p.rotY(65)
+++    p.rotZ(-85)
+++    return p.matrix
+++  }
+++  if (s.swing > 0) {
+++    if (s.swingType === 'stab') spearAttack(p, s.swing)
+++    else if (s.swingType !== 'none') swingArm(p, s.swing)
+++  }
+++  return p.matrix
+++}
+ diff --git a/src/three/heldMap.ts b/src/three/heldMap.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58ad88c1291
+@@ -19072,7 +20665,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
+ +  paper.matrixWorldNeedsUpdate = true
+ +}
+ diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
+-index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d0d2ef8f8 100644
++index 320744b1f410a772063e7ae80188ce9caeef377c..9cbee5b8ad815cd8cd4f1b3c5f36a3c88db9c7b5 100644
+ --- a/src/three/holdingBlock.ts
+ +++ b/src/three/holdingBlock.ts
+ @@ -7,6 +7,7 @@ import { BlockModel } from 'mc-assets'
+@@ -19083,16 +20676,21 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+  import { getMyHand } from './hand'
+  import { WorldRendererThree } from './worldRendererThree'
+  import { disposeObject } from './threeJsUtils'
+-@@ -19,6 +20,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
++@@ -19,6 +20,13 @@ import { WorldRendererConfig } from '../graphicsBackend'
+  import { computeCameraBob, type CameraBobInput } from '../lib/cameraBobbing'
+  import { getFirstPersonItemSpecificProps, getHandItemRenderKey } from './holdingBlockItemIdentity'
+  import { computeEatTransform, shouldApplyEatTransform, startEatItemUsedDip, type EatTransform } from './holdingBlockEatTransform'
+ +import { SwingTiming } from './handSwing'
+ +import { createHeldMapModel, getItemMapId, isHeldMap, updateHeldMap } from './heldMap'
+++import { itemArmMatrix, type HandUseState } from './handUsePose'
+++import { crossbowChargeTicks, itemComponent, swingTypeOf, useAnimationOf } from '../lib/itemUseAnimation'
+++import { crossbowCharged } from './entity/javaModelPose'
+++import { enchantmentLevel } from '../lib/itemModelProperties'
+++import { itemComponents, itemNbt } from '../lib/itemLook'
+  
+  const _tempMat = new THREE.Matrix4()
+  const _eatMat = new THREE.Matrix4()
+-@@ -106,7 +109,7 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -106,7 +114,7 @@ export default class HoldingBlock implements IHoldingBlock {
+    stopUpdate = false
+    lastHeldItem: HandItemBlock | undefined
+    lastHeldItemRenderKey: string | undefined
+@@ -19101,7 +20699,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+    isSwinging = false
+    nextIterStopCallbacks: Array<() => void> | undefined
+    idleAnimator: HandIdleAnimator | undefined
+-@@ -170,16 +173,18 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -170,16 +178,18 @@ export default class HoldingBlock implements IHoldingBlock {
+          })
+          .then(() => {
+            if (this.disposed) return
+@@ -19126,7 +20724,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+              newHand => {
+                if (newHand) {
+                  this.playerHand = newHand
+-@@ -240,8 +245,9 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -240,8 +250,9 @@ export default class HoldingBlock implements IHoldingBlock {
+      this.cameraGroup.add(this.armTransformGroup)
+    }
+  
+@@ -19138,7 +20736,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+    }
+  
+    stopSwing() {
+-@@ -284,8 +290,9 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -284,8 +295,9 @@ export default class HoldingBlock implements IHoldingBlock {
+  
+      this.updateCameraGroup()
+  
+@@ -19150,7 +20748,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+      if (offHandDisplay) {
+        this.cameraGroup.scale.x = -1
+      }
+-@@ -316,6 +323,20 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -316,6 +328,20 @@ export default class HoldingBlock implements IHoldingBlock {
+      }
+    }
+  
+@@ -19171,7 +20769,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+    // worldTest () {
+    //   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhongMaterial({ color: 0x00_00_ff, transparent: true, opacity: 0.5 }))
+    //   mesh.position.set(0.5, 0.5, 0.5)
+-@@ -459,6 +480,23 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -459,10 +485,28 @@ export default class HoldingBlock implements IHoldingBlock {
+      // Eat/drink uses applyItemArmTransform only (swingProgress=0), not the attack swing.
+      const armSwingProgress = eatTransform ? 0 : swingProgress
+      let matrix: THREE.Matrix4
+@@ -19195,11 +20793,90 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+      if (type === 'hand') {
+        matrix = buildBareHandMatrix(armSwingProgress, this.equipProgress)
+      } else {
+-@@ -486,18 +524,24 @@ export default class HoldingBlock implements IHoldingBlock {
++-      matrix = buildItemArmMatrix(armSwingProgress, this.equipProgress)
+++      // (Orthros) the game's pose for the item in use, a crossbow, the riptide spin, a spear's stab (handUsePose.ts)
+++      matrix = (!eatTransform && this.itemUseArmMatrix(swingProgress, now)) || buildItemArmMatrix(armSwingProgress, this.equipProgress)
++     }
++ 
++     if (eatTransform) {
++@@ -486,18 +530,106 @@ export default class HoldingBlock implements IHoldingBlock {
+    }
+  
+    lastItemModelName: string | undefined
+ -  private async createItemModel(handItem: HandItemBlock): Promise<{ model: THREE.Object3D; type: 'hand' | 'block' | 'item' } | undefined> {
+++  /** (Orthros) the item use's ticks last seen and when they changed (the partial tick between two) */
+++  private lastUseTicks: number | undefined
+++  private lastUseTicksAt = 0
+++
+++  /**
+++   * (Orthros) The arm's matrix when the game draws this hand's item its own way (FirstPersonHandsAndItemsRenderer
+++   * .submitArmWithItem): used (not eaten or drunk: holdingBlockEatTransform.ts), a crossbow, the riptide spin, a stab;
+++   * undefined: the plain item arm (buildItemArmMatrix).
+++   */
+++  private itemUseArmMatrix(swing: number, now: number) {
+++    const state = this.worldRenderer.playerStateReactive
+++    const item = (this.offHand ? state.heldItemOff : state.heldItemMain)?.fullItem
+++    if (!item) return undefined
+++    const name = String(item.name ?? '').replace(/^minecraft:/, '')
+++    const session = state.itemUseSession
+++    const hand: 0 | 1 = this.offHand ? 1 : 0
+++    const using = !!session && session.status === 'active' && session.hand === hand
+++    // (LivingEntity.getTicksUsingItem, counted from the use's start without its cap: the item models' context)
+++    const context = state.itemModelContext
+++    const ticks = using ? (context?.usingHand === hand ? (context.useTicks ?? 0) : session.elapsedTicks) : 0
+++    if (ticks !== this.lastUseTicks) {
+++      this.lastUseTicks = ticks
+++      this.lastUseTicksAt = now
+++    }
+++    const partial = Math.min(Math.max((now - this.lastUseTicksAt) / 50, 0), 1)
+++    const isFood = (n: string) => !!(globalThis as any).loadedData?.foodsArray?.some?.(f => f.name === n)
+++    const animation = using ? useAnimationOf(item, isFood) : undefined
+++    if (animation === 'EAT' || animation === 'DRINK') return undefined
+++    const crossbow =
+++      name === 'crossbow'
+++        ? {
+++            charged: crossbowCharged(item),
+++            chargeTicks: crossbowChargeTicks(
+++              context ? enchantmentLevel(context, itemComponents(item), itemComponents(item) ? undefined : itemNbt(item), 'quick_charge') : 0
+++            )
+++          }
+++        : undefined
+++    const autoSpin = ((this.worldRenderer.entities.playerEntity?.userData?._living?.living ?? 0) & 0x04) !== 0
+++    const swingType = swingTypeOf(item)
+++    if (!crossbow && !using && !autoSpin && swingType === 'whack') return undefined
+++    const kinetic = itemComponent(item, 'kinetic_weapon')
+++    const useState: HandUseState = {
+++      crossbow,
+++      mainHand: !this.offHand,
+++      use: using
+++        ? {
+++            animation: animation!,
+++            ticks: ticks + partial,
+++            isShield: name === 'shield',
+++            kinetic: kinetic
+++              ? {
+++                  delayTicks: kinetic.delayTicks ?? 0,
+++                  dismountTicks: kinetic.dismountConditions?.maxDurationTicks,
+++                  knockbackTicks: kinetic.knockbackConditions?.maxDurationTicks,
+++                  damageTicks: kinetic.damageConditions?.maxDurationTicks
+++                }
+++              : undefined,
+++            // (a brush is used for 200 ticks: BrushItem.getUseDuration)
+++            remainingTicks: (((200 - ticks) % 10) + 10) % 10,
+++            partialTick: partial
+++          }
+++        : undefined,
+++      autoSpin,
+++      // (the arm the game draws: the main hand's side, the other for the off hand)
+++      leftArm: this.offHand !== (state.mainHand === 'left'),
+++      swing,
+++      swingType,
+++      equip: this.equipProgress
+++    }
+++    return itemArmMatrix(useState)
+++  }
+++  /** (Orthros) the side the item was drawn for: L (mirrored) or R */
+++  lastItemSide: string | undefined
+ +  private async createItemModel(handItem: HandItemBlock): Promise<{ model: THREE.Object3D; type: 'hand' | 'block' | 'item' | 'map' } | undefined> {
+      this.lastUpdate = performance.now()
+      if (!handItem || (handItem.type === 'hand' && !this.playerHand)) return undefined
+@@ -19212,17 +20889,56 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+ +      return { model, type: 'map' }
+ +    }
+      if (handItem.type === 'item' || handItem.type === 'block') {
+++      // (Orthros) placed by its model's firstperson display (lib/itemDisplay.ts), the left hand's mirrored back into this
+++      // mirrored scene; a special model drawn in 3D (three/specialItems.ts). Another side: drawn again.
+++      const mirrored = this.isMirrored()
+++      const side = mirrored ? 'L' : 'R'
+++      if (this.lastItemSide !== side) this.lastItemModelName = undefined
+++      this.lastItemSide = side
+        const result = this.worldRenderer.entities.getItemMesh(
+          {
+            ...handItem.fullItem,
+            itemId: handItem.id
+          },
+ -        getFirstPersonItemSpecificProps(this.worldRenderer),
+-+        getFirstPersonItemSpecificProps(this.worldRenderer, this.offHand),
+++        {
+++          ...getFirstPersonItemSpecificProps(this.worldRenderer, this.offHand),
+++          'orthros:display': { context: 'firstperson', leftHand: mirrored, mirror: mirrored }
+++        },
+          false,
+          this.lastItemModelName
+        )
+-@@ -547,6 +591,17 @@ export default class HoldingBlock implements IHoldingBlock {
++@@ -517,27 +649,8 @@ export default class HoldingBlock implements IHoldingBlock {
++     }
++     if (!blockInner) return
++ 
++-    // Apply vanilla firstperson_righthand display transforms (ItemTransform.apply)
++-    // Vanilla order: translate(÷16) → rotateXYZ → scale, then model centering
++-    if (handItem.type === 'item' || handItem.type === 'block') {
++-      const displayGroup = new THREE.Group()
++-      displayGroup.name = 'displayTransform'
++-
++-      if (handItem.type === 'item') {
++-        // Vanilla item/handheld firstperson_righthand defaults
++-        // Translation pre-divided by 16 per ItemTransform deserialization
++-        displayGroup.position.set(1.13 / 16, 3.2 / 16, 1.13 / 16)
++-        displayGroup.rotation.set(0, THREE.MathUtils.degToRad(-90), THREE.MathUtils.degToRad(25), 'XYZ')
++-        displayGroup.scale.set(0.68, 0.68, 0.68)
++-      } else {
++-        // Vanilla block/block firstperson_righthand defaults
++-        displayGroup.rotation.set(0, THREE.MathUtils.degToRad(45), 0, 'XYZ')
++-        displayGroup.scale.set(0.4, 0.4, 0.4)
++-      }
++-
++-      displayGroup.add(blockInner)
++-      blockInner = displayGroup
++-    }
+++    // (Orthros) the display transform is the item model's own (entities.ts placeItemDisplay: the game's ItemTransform.apply
+++    // with its firstperson_righthand / firstperson_lefthand)
++ 
++     blockInner.name = 'holdingBlock'
++ 
++@@ -547,6 +660,17 @@ export default class HoldingBlock implements IHoldingBlock {
+    async replaceItemModel(handItem?: HandItemBlock): Promise<void> {
+      // if switch animation is in progress, do not replace the item
+      if (this.blockSwapAnimation?.switcher.isTransitioning) return
+@@ -19240,7 +20956,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+  
+      if (!handItem) {
+        this.holdingBlock?.removeFromParent()
+-@@ -874,15 +929,14 @@ class HandIdleAnimator {
++@@ -874,15 +998,14 @@ class HandIdleAnimator {
+  }
+  
+  class HandSwingAnimator {
+@@ -19260,14 +20976,15 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+      animationStage: 0
+    }
+  
+-@@ -895,54 +949,28 @@ class HandSwingAnimator {
++@@ -895,54 +1018,28 @@ class HandSwingAnimator {
+    }
+  
+    update() {
+ -    if (!this.isAnimating && !this.debugParams.animationStage) {
+--      this.swingProgress = 0
+--      return
+--    }
+++    if (!this.timing.active && !this.debugParams.animationStage) {
++       this.swingProgress = 0
++       return
++     }
+ -
+ -    const now = performance.now()
+ -    const deltaTime = (now - this.lastTime) / 1000
+@@ -19286,10 +21003,9 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..e53d5c92845427e97214eaa5c2a6984d
+ -        return
+ -      }
+ -      this.animationTimer = 0
+-+    if (!this.timing.active && !this.debugParams.animationStage) {
+-       this.swingProgress = 0
+-       return
+-     }
++-      this.swingProgress = 0
++-      return
++-    }
+ -
+ -    this.swingProgress = stage
+ +    this.swingProgress = this.debugParams.animationStage || this.timing.progress(performance.now())
+@@ -19642,10 +21358,10 @@ index e83c2b2538e2bb1691a0f39594dd8b579e33983e..77f21445e2601ecd1e5c04b033c97f8e
+        const material = new THREE.MeshStandardMaterial({
+ diff --git a/src/three/liveItems.ts b/src/three/liveItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..5199581b9be76248f44ba873cb1d18dc3ed7371a
++index 0000000000000000000000000000000000000000..2ce177b53f559f0688aeff7042dfaae00a972821
+ --- /dev/null
+ +++ b/src/three/liveItems.ts
+-@@ -0,0 +1,134 @@
++@@ -0,0 +1,135 @@
+ +//@ts-nocheck
+ +// (Orthros) The items drawn in the world whose model reads a property that changes while they are shown — a compass's
+ +// needle, a clock's face, a crossbow being loaded… (lib/itemModelProperties.ts LIVE_ITEM_MODEL_PROPERTIES) —: in item
+@@ -19657,7 +21373,7 @@ index 0000000000000000000000000000000000000000..5199581b9be76248f44ba873cb1d18dc
+ +import * as THREE from 'three'
+ +import { readsLiveProperty, type ItemOwner } from '../lib/itemModelProperties'
+ +
+-+type MadeItem = { mesh: THREE.Object3D; isBlock: boolean; modelName: string; cleanup?: () => void }
+++type MadeItem = { mesh: THREE.Object3D; isBlock: boolean; modelName: string; cleanup?: () => void; inner?: THREE.Object3D }
+ +type LiveItem = { made: MadeItem; item: any; specificProps: Record<string, any>; cleanup?: () => void }
+ +
+ +/** What of the entities' renderer (three/entities.ts) this reads. */
+@@ -19685,7 +21401,8 @@ index 0000000000000000000000000000000000000000..5199581b9be76248f44ba873cb1d18dc
+ +   * clock, bow, crossbow and fishing rod models are —, not the first person's). Its cleanup then also stops following it.
+ +   */
+ +  watch(made: MadeItem | undefined, item: any, specificProps: Record<string, any>, watch: string[] | undefined) {
+-+    if (!made || made.isBlock || !(made.mesh as THREE.Mesh).isMesh) return
+++    // (an item placed by its display transform: its mesh is inside the display's group, entities.ts placeItemDisplay)
+++    if (!made || made.isBlock || !((made.inner ?? made.mesh) as THREE.Mesh).isMesh) return
+ +    if (specificProps['minecraft:display_context'] === 'firstperson' || !readsLiveProperty(watch)) return
+ +    const live: LiveItem = { made, item, specificProps, cleanup: made.cleanup }
+ +    made.cleanup = () => {
+@@ -19701,7 +21418,7 @@ index 0000000000000000000000000000000000000000..5199581b9be76248f44ba873cb1d18dc
+ +    if (this.items.size === 0 || now - this.lastTick < TICK_MS) return
+ +    this.lastTick = now
+ +    for (const live of [...this.items]) {
+-+      const mesh = live.made.mesh as THREE.Mesh
+++      const mesh = (live.made.inner ?? live.made.mesh) as THREE.Mesh
+ +      const root = this.entityOf(mesh)
+ +      if (!root) {
+ +        // (the entity or the item was removed: its owner disposed of it, it is only no longer followed)
+@@ -19711,7 +21428,7 @@ index 0000000000000000000000000000000000000000..5199581b9be76248f44ba873cb1d18dc
+ +      if (root.visible === false) continue
+ +      const next = this.host.getItemMesh(live.item, live.specificProps, false, live.made.modelName)
+ +      if (!next) continue
+-+      const nextMesh = next.mesh as THREE.Mesh
+++      const nextMesh = (next.inner ?? next.mesh) as THREE.Mesh
+ +      if (next.isBlock || !nextMesh.isMesh) {
+ +        // (not a flat item any more: kept as it was)
+ +        next.cleanup?.()
+@@ -26294,6 +28011,162 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056
+ +    this.endSky = null
+    }
+  }
++diff --git a/src/three/specialItems.ts b/src/three/specialItems.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..dc785988ca522962e33089834970cdeda5b8c438
++--- /dev/null
+++++ b/src/three/specialItems.ts
++@@ -0,0 +1,150 @@
+++//@ts-nocheck
+++// (Orthros) Items the game draws with a special model (its item definition's `minecraft:special`: SpecialModelRenderers)
+++// or with several block models at once (`minecraft:composite`: a bed's head and foot), drawn in 3D in hand, on the
+++// ground, in frames and on heads as the game draws them, instead of their flat inventory sprite. The models are the
+++// asset store's block-entity models (the same the world draws these blocks with: heads, banners, chests, shulker boxes,
+++// the conduit, decorated pots, copper golem statues; the shield's), in the orientation the game's special renderer
+++// gives them, and the thrown trident's entity model for the trident in hand. Every mesh is centred as the game's model
+++// is before its display transform (ItemTransform.apply's last step, −0.5 on each axis): lib/itemDisplay.ts places it.
+++import * as THREE from 'three'
+++import { getThreeBlockModelGroup } from '../mesher-shared/standaloneRenderer'
+++import { getMesh } from './entity/EntityMesh'
+++import entities from './entity/entities.json'
+++import type { SpecialItemSpec } from '../lib/specialItemSpec'
+++
+++const bare = (value: unknown) => String(value ?? '').replace(/^minecraft:/, '')
+++
+++/** A composite part's transformation (Transformation: translation, left rotation, scale, right rotation). */
+++const partMatrix = (transformation: any) => {
+++  const m = new THREE.Matrix4()
+++  if (!transformation) return m
+++  const [tx = 0, ty = 0, tz = 0] = transformation.translation ?? []
+++  const [sx = 1, sy = 1, sz = 1] = transformation.scale ?? []
+++  const lr = transformation.left_rotation ?? [0, 0, 0, 1]
+++  const rr = transformation.right_rotation ?? [0, 0, 0, 1]
+++  m.makeTranslation(tx, ty, tz)
+++  m.multiply(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion(lr[0], lr[1], lr[2], lr[3])))
+++  m.multiply(new THREE.Matrix4().makeScale(sx, sy, sz))
+++  m.multiply(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion(rr[0], rr[1], rr[2], rr[3])))
+++  return m
+++}
+++
+++/** The trident's in-hand model (the thrown trident's geometry), its texture the entity's. */
+++const TRIDENT_TEXTURE = 'textures/entity/trident/trident.png'
+++
+++/** The block models of these resolved parts, centred (no turn: getThreeBlockModelGroup's own is undone). */
+++function blockGroup(worldRenderer: any, models: any[][], tint?: number) {
+++  const resources = worldRenderer.resourcesManager.currentResources
+++  if (!models?.length) return undefined
+++  const group = getThreeBlockModelGroup(worldRenderer.material, models, tint === undefined ? undefined : { orthrosTint: tint }, 'plains', resources.mcData)
+++  group.rotation.set(0, 0, 0)
+++  return group
+++}
+++
+++/** A store model by its name, resolved and with its textures in the blocks atlas. */
+++/**
+++ * The shield as the game's ShieldModel is in its item's space (ShieldSpecialRenderer: scale(1, −1, −1)): its plate —
+++ * its front, the pattern's side, toward +Z — and its handle behind it, in pixels; the plate's faces are the asset
+++ * store's (block/shield), the handle's from the texture's own box (26, 0).
+++ */
+++const SHIELD_MODEL = {
+++  textures: { '0': 'block/entity/shield_base_nopattern' },
+++  elements: [
+++    {
+++      from: [-6, -11, 1],
+++      to: [6, 11, 2],
+++      faces: {
+++        north: { uv: [3.5, 0.25, 6.5, 5.75], texture: '#0' },
+++        east: { uv: [3.25, 0.25, 3.5, 5.75], texture: '#0' },
+++        south: { uv: [0.25, 0.25, 3.25, 5.75], texture: '#0' },
+++        west: { uv: [0, 0.25, 0.25, 5.75], texture: '#0' },
+++        up: { uv: [0.25, 0, 3.25, 0.25], texture: '#0' },
+++        down: { uv: [3.25, 0, 6.25, 0.25], texture: '#0' }
+++      }
+++    },
+++    {
+++      from: [-1, -3, -5],
+++      to: [1, 3, 1],
+++      faces: {
+++        north: { uv: [8, 1.5, 8.5, 3], texture: '#0' },
+++        east: { uv: [8.5, 1.5, 10, 3], texture: '#0' },
+++        south: { uv: [10, 1.5, 10.5, 3], texture: '#0' },
+++        west: { uv: [6.5, 1.5, 8, 3], texture: '#0' },
+++        up: { uv: [8, 0, 8.5, 1.5], texture: '#0' },
+++        down: { uv: [8.5, 0, 9, 1.5], texture: '#0' }
+++      }
+++    }
+++  ]
+++}
+++const MODEL_DATA: Record<string, any> = { 'block/shield': SHIELD_MODEL }
+++
+++function storeModel(worldRenderer: any, modelName: string) {
+++  const resources = worldRenderer.resourcesManager.currentResources
+++  const own = MODEL_DATA[bare(modelName)]
+++  const data = own
+++    ? // (a copy: the parser writes its resolved textures into the model it is given)
+++      resources.itemsRenderer?.assetsParser?.getResolvedModelsByModelData(structuredClone(own), bare(modelName))
+++    : resources.itemsRenderer?.getItemTexture(modelName, {}, false, true)
+++  const resolvedModel = data?.resolvedModel
+++  if (!resolvedModel?.elements?.length) return undefined
+++  return resources.worldBlockProvider.transformModel(resolvedModel, { name: bare(modelName), properties: {} })
+++}
+++
+++/**
+++ * The 3D object of a special item, centred as the game's model is before its display transform, or undefined (not
+++ * drawable: the caller draws the flat sprite).
+++ */
+++export function buildSpecialItem(worldRenderer: any, spec: SpecialItemSpec): { object: THREE.Object3D; cleanup?: () => void; glint: 'atlas' | 'armor' } | undefined {
+++  const resources = worldRenderer.resourcesManager.currentResources
+++  if (!resources?.worldBlockProvider) return undefined
+++  try {
+++    switch (spec.kind) {
+++      case 'block': {
+++        const models = resources.worldBlockProvider.getAllResolvedModels0_1({ name: spec.block, properties: spec.properties }, true)
+++        const group = blockGroup(worldRenderer, models, spec.tint)
+++        return group ? { object: group, glint: 'atlas' } : undefined
+++      }
+++      case 'model': {
+++        const model = storeModel(worldRenderer, spec.model)
+++        const group = model && blockGroup(worldRenderer, [[model]])
+++        return group ? { object: group, glint: 'atlas' } : undefined
+++      }
+++      case 'parts': {
+++        const root = new THREE.Group()
+++        for (const part of spec.parts) {
+++          const model = storeModel(worldRenderer, part.model)
+++          const group = model && blockGroup(worldRenderer, [[model]])
+++          if (!group) continue
+++          // (in the model's space before it is centred: −0.5, the part's transformation, +0.5)
+++          const holder = new THREE.Group()
+++          const m = new THREE.Matrix4().makeTranslation(-0.5, -0.5, -0.5).multiply(partMatrix(part.transformation)).multiply(new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5))
+++          m.decompose(holder.position, holder.quaternion, holder.scale)
+++          holder.add(group)
+++          root.add(holder)
+++        }
+++        return root.children.length ? { object: root, glint: 'atlas' } : undefined
+++      }
+++      case 'trident': {
+++        const geometry = (entities as any).trident?.geometry?.default
+++        if (!geometry) return undefined
+++        const mesh = getMesh(worldRenderer, TRIDENT_TEXTURE, geometry)
+++        // (the game's model, turned by TridentSpecialRenderer — scale(1, −1, −1) —, has its spikes above its origin and
+++        // its pole 27 px down; this geometry is the same 24 px higher. Then centred.)
+++        mesh.position.set(-0.5, -24 / 16 - 0.5, -0.5)
+++        const root = new THREE.Group()
+++        root.add(mesh)
+++        return {
+++          object: root,
+++          glint: 'armor',
+++          cleanup() {
+++            mesh.geometry.dispose()
+++            ;(mesh.material as THREE.Material).dispose()
+++          }
+++        }
+++      }
+++    }
+++  } catch (err) {
+++    console.warn('special item model not drawn', spec, err)
+++  }
+++  return undefined
+++}
+ diff --git a/src/three/tests/cameraEnvironment.test.ts b/src/three/tests/cameraEnvironment.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..360716ee33eb42daa934a146aa97a18c81942a48
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index ad3d648..e556a47 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -298,6 +298,11 @@ const appConfig = defineConfig({
+                     fsExtra.copySync('./node_modules/mc-assets/dist/other-textures/latest/entity', './dist/textures/entity')
+                     // the paintings' images and their back, which the renderer draws paintings with (specialEntities.ts)
+                     fsExtra.copySync('./node_modules/mc-assets/dist/other-textures/latest/painting', './dist/textures/painting')
++                    // (Orthros) the armour trims' textures and palettes, which the renderer recolours worn armour's trims with
++                    // (minecraft-renderer entity/armorLayers.ts): fetched only when a trimmed piece is drawn
++                    for (const part of ['entity', 'color_palettes']) {
++                        fsExtra.copySync(`./node_modules/mc-assets/dist/other-textures/latest/trims/${part}`, `./dist/textures/trims/${part}`)
++                    }
+                     fsExtra.copySync('./assets/background', './dist/background')
+                     fs.copyFileSync('./assets/favicon.png', './dist/favicon.png')
+                     fs.copyFileSync('./assets/playground.html', './dist/playground.html')
+diff --git a/src/mineflayer/heldItemsArmour.test.ts b/src/mineflayer/heldItemsArmour.test.ts
+new file mode 100644
+index 0000000..c196cf2
+--- /dev/null
++++ b/src/mineflayer/heldItemsArmour.test.ts
+@@ -0,0 +1,71 @@
++// Held items and worn armour as the game draws them: an item model's display transform found up its parents (the left
++// hand taking the right hand's), the special models' bases the asset store lost; worn armour's equipment layers (leather's
++// undyed colour and overlay, the gold asset of golden armour, a trim's darker palette on its own material); the use
++// session's action from the item (minecraft-renderer lib/itemDisplay.ts, three/entity/armorLayers.ts; useItemAction.ts).
++import { test, expect } from 'vitest'
++import { getItemDisplayTransform, itemTransformMatrix } from 'minecraft-renderer/src/lib/itemDisplay'
++import { armorTextureLayers } from 'minecraft-renderer/src/three/entity/armorLayers'
++import { useActionOf } from './useItemAction'
++
++const models: Record<string, any> = {
++  'item/handheld': {
++    parent: 'item/generated',
++    display: {
++      firstperson_righthand: { rotation: [0, -90, 25], translation: [1.13, 3.2, 1.13], scale: [0.68, 0.68, 0.68] },
++      firstperson_lefthand: { rotation: [0, 90, -25], translation: [1.13, 3.2, 1.13], scale: [0.68, 0.68, 0.68] },
++    },
++  },
++  'item/diamond_sword': { parent: 'minecraft:item/handheld', textures: { layer0: 'item/diamond_sword' } },
++  'item/apple': { parent: 'item/generated', textures: { layer0: 'item/apple' } },
++  'item/shield': { textures: { layer0: 'invsprite_shield' } },
++}
++const resources = { version: '26.3', itemsRenderer: { modelsStore: { get: (_version: string, key: string) => models[key] } } }
++
++test('display transforms: up the parents, the left hand, the lost bases', () => {
++  // (the sword's own parent's, the left hand's own)
++  expect(getItemDisplayTransform(resources, 'minecraft:item/diamond_sword', 'firstperson_lefthand')?.rotation).toEqual([0, 90, -25])
++  // (item/generated, which the store does not keep: the game's; its third person right hand's for the left one)
++  expect(getItemDisplayTransform(resources, 'minecraft:item/apple', 'ground')?.scale).toEqual([0.5, 0.5, 0.5])
++  expect(getItemDisplayTransform(resources, 'minecraft:item/apple', 'thirdperson_lefthand')?.translation).toEqual([0, 3, 1])
++  // (the shield's base, an inventory sprite in the store: the game's display)
++  expect(getItemDisplayTransform(resources, 'minecraft:item/shield', 'firstperson_righthand')?.translation).toEqual([-10, 1.75, -10])
++  // ItemTransform.apply for the left hand: x translation, Y and Z turns negated
++  const right = itemTransformMatrix({ translation: [16, 0, 0], rotation: [0, 90, 0] }).elements
++  const left = itemTransformMatrix({ translation: [16, 0, 0], rotation: [0, 90, 0] }, true).elements
++  expect(right[12]).toBeCloseTo(1)
++  expect(left[12]).toBeCloseTo(-1)
++  expect(left[8]).toBeCloseTo(-right[8]!)
++})
++
++test('worn armour layers and use actions', () => {
++  const stack = (name: string, components: Record<string, any> = {}) => ({
++    name,
++    components: Object.entries(components).map(([type, data]) => ({ type, data })),
++  })
++  const T = (path: string) => `textures/entity/equipment/${path}.png`
++  // leather undyed (0xA06540) under its overlay; leggings on the leggings layer
++  expect(armorTextureLayers(stack('leather_leggings'), 'legs')).toEqual([
++    { url: T('humanoid_leggings/leather'), tint: 0xa0_65_40 },
++    { url: T('humanoid_leggings/leather_overlay') },
++  ])
++  // golden armour's asset is gold; a piece in another slot than its own draws nothing
++  expect(armorTextureLayers(stack('golden_helmet'), 'head')).toEqual([{ url: T('humanoid/gold') }])
++  expect(armorTextureLayers(stack('golden_helmet'), 'chest')).toBeUndefined()
++  // a trim, by the server's registries: its pattern recoloured from the material's palette, the darker one on its own material
++  const context = { trimMaterials: ['minecraft:gold', 'minecraft:iron'], trimPatterns: ['minecraft:coast'] }
++  const trimmed = armorTextureLayers(stack('iron_chestplate', { trim: { material: { materialId: 1 }, pattern: { patternId: 0 } } }), 'chest', context)
++  expect(trimmed?.[1]).toEqual({
++    url: 'textures/trims/entity/humanoid/coast.png',
++    palette: { key: 'textures/trims/color_palettes/trim_palette.png', colors: 'textures/trims/color_palettes/iron_darker.png' },
++  })
++  // a trim sent inline (no registry id): the material's assetBase, the pattern's assetId
++  const inline = { trim: { material: { data: { assetBase: 'gold' } }, pattern: { data: { assetId: 'minecraft:ward' } } } }
++  expect(armorTextureLayers(stack('diamond_boots', inline), 'feet')?.[1]?.url).toBe('textures/trims/entity/humanoid/ward.png')
++  // a carved pumpkin is worn on the head, not as armour
++  expect(armorTextureLayers(stack('carved_pumpkin', { equippable: { slot: 'head' } }), 'head')).toBeUndefined()
++  // the use session's action: the item's own animation, the crossbow's charge time
++  expect(useActionOf({ name: 'trident' })?.action).toBe('TRIDENT')
++  expect(useActionOf({ name: 'goat_horn' })?.action).toBe('TOOT_HORN')
++  expect(useActionOf({ name: 'crossbow' })).toEqual({ action: 'CROSSBOW', durationTicks: 25, particleEffect: 'none' })
++  expect(useActionOf({ name: 'bow' })).toBeUndefined()
++})
+diff --git a/src/mineflayer/itemModelContext.ts b/src/mineflayer/itemModelContext.ts
+index 8df6639..0bf63cc 100644
+--- a/src/mineflayer/itemModelContext.ts
++++ b/src/mineflayer/itemModelContext.ts
+@@ -33,6 +33,7 @@ export function watchItemModelContext (reactive: PlayerStateReactive) {
+   let spawn: GlobalPos | undefined
+   let death: GlobalPos | undefined
+   let trimMaterials: string[] = []
++  let trimPatterns: string[] = []
+   let hookId: number | undefined
+   let useTicks = 0
+   let useSessionId: number | undefined
+@@ -54,6 +55,7 @@ export function watchItemModelContext (reactive: PlayerStateReactive) {
+     ctx.death = death
+     ctx.fishing = hookId !== undefined && !!bot.entities[hookId]
+     ctx.trimMaterials = trimMaterials
++    ctx.trimPatterns = trimPatterns
+     ctx.mainHand = bot.heldItem ?? undefined
+     ctx.offHand = bot.inventory?.slots?.[45] ?? undefined
+     ctx.enchantmentName ??= (id: number) => (bot.registry as any)?.enchantments?.[id]?.name
+@@ -79,7 +81,10 @@ export function watchItemModelContext (reactive: PlayerStateReactive) {
+   })
+   // the server's trim materials, in its registry's order (a trim component names its material by that index)
+   bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string }> }) => {
+-    if (String(packet.id).replace(/^minecraft:/, '') !== 'trim_material') return
++    const registry = String(packet.id).replace(/^minecraft:/, '')
++    // (and the trim patterns: worn armour's trims, minecraft-renderer entity/armorLayers.ts)
++    if (registry === 'trim_pattern') trimPatterns = (packet.entries ?? []).map(entry => String(entry.key))
++    if (registry !== 'trim_material') return
+     trimMaterials = (packet.entries ?? []).map(entry => String(entry.key))
+     sync()
+   })
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index b3337d1..827c21e 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -16,6 +16,7 @@ import { canUseItemAtHunger } from './useHungerGate'
+ import { watchSkyEnvironment } from './skyEnvironment'
+ import { watchLightmapInputs } from './lightmapInputs'
+ import { watchItemModelContext } from './itemModelContext'
++import { useActionOf } from './useItemAction'
+ 
+ type UseEffectRecord = {
+   boundaries: Set<number>
+@@ -36,18 +37,16 @@ const DRINK_ITEM_NAMES: Record<string, true> = {
+   potion: true,
+ }
+ 
+-const getUseItemSnapshot = (name: string, item?: { componentMap?: Map<string, { data?: any }> } | null): UseItemSnapshot => {
++const getUseItemSnapshot = (name: string, item?: { name?: string | null, componentMap?: Map<string, { data?: any }> } | null): UseItemSnapshot => {
+   let action: UseItemAction = 'NONE'
+   let durationTicks = 0
+   let particleEffect: UseItemParticleEffect = 'none'
+-  // (Orthros) a stack's own consumable component (1.21.2+: the server sends it where it is not the item's default):
+-  // its animation and its time, Consumable.consumeTicks
+-  const consumable = item?.componentMap?.get?.('consumable')?.data
+-  const consumeTicks = Math.trunc(Math.fround(Number(consumable?.consume_seconds ?? consumable?.consumeSeconds) * 20))
+-  if (consumable && (consumable.animation === 'eat' || consumable.animation === 'drink') && consumeTicks > 0) {
+-    const drink = consumable.animation === 'drink'
+-    return { name, durationTicks: consumeTicks, action: drink ? 'DRINK' : 'EAT', particleEffect: drink ? 'drink' : 'food' }
+-  }
++  // (Orthros) the item's own use animation (its consumable component — 1.21.2+: the server sends it where it is not
++  // the item's default —, its animation and time, else its item's: useItemAction.ts) — a stack made edible or
++  // drinkable, the trident, a spear, the spyglass, a goat horn, the brush, a bundle, a blocking item — and the
++  // crossbow's charge time
++  const own = useActionOf(item ?? { name })
++  if (own) return { name, ...own }
+ 
+   switch (name) {
+     case 'bow': {
+@@ -519,7 +518,7 @@ export class PlayerStateControllerMain {
+     const name = item?.name ?? heldItem?.name
+     if (!name) return undefined
+ 
+-    const itemSnapshot = getUseItemSnapshot(name, (item ?? heldItem) as any)
++    const itemSnapshot = getUseItemSnapshot(name, (item?.name ? item : heldItem) as any)
+     // Mineflayer's game plugin exposes gameMode but does not populate a bot
+     // abilities.invulnerable field, so creative is the available vanilla equivalent.
+     if (!canUseItemAtHunger(itemSnapshot.action, name, bot.food ?? undefined, {
+diff --git a/src/mineflayer/useItemAction.ts b/src/mineflayer/useItemAction.ts
+new file mode 100644
+index 0000000..0762f71
+--- /dev/null
++++ b/src/mineflayer/useItemAction.ts
+@@ -0,0 +1,46 @@
++import type { UseItemAction, UseItemParticleEffect } from 'minecraft-renderer/src/playerState/types'
++import { crossbowChargeTicks, itemComponent, useAnimationOf } from 'minecraft-renderer/src/lib/itemUseAnimation'
++
++type UseItem = { name?: string | null, components?: Array<{ type?: string, data?: any }>, componentMap?: Map<string, { data?: any }> } | null | undefined
++
++/** An enchantment's level on a stack (its enchantments component: ids of the server's registry; older NBT: names). */
++const enchantmentLevel = (item: UseItem, name: string) => {
++  const list = itemComponent(item as any, 'enchantments')?.enchantments
++  if (Array.isArray(list)) {
++    for (const e of list) {
++      const id = typeof e?.id === 'number' ? (bot?.registry as any)?.enchantments?.[e.id]?.name : e?.id
++      if (String(id ?? '').replace(/^minecraft:/, '') === name) return Number(e.level ?? 0)
++    }
++  }
++  return 0
++}
++
++/**
++ * (Orthros) A use session's action and duration as the game's item gives them (Item.getUseAnimation, its consumable
++ * component's time; CrossbowItem.getChargeDuration), when they are not the plain table's (playerState.ts
++ * getUseItemSnapshot): the trident, spears, the spyglass, goat horns, the brush, bundles, other blocking items, a stack
++ * the server made edible or drinkable, the crossbow's Quick Charge. undefined: the table's.
++ */
++export function useActionOf (item: UseItem): { durationTicks: number, action: UseItemAction, particleEffect: UseItemParticleEffect } | undefined {
++  const name = String(item?.name ?? '').replace(/^minecraft:/, '')
++  const consumable = itemComponent(item as any, 'consumable')
++  const animation = useAnimationOf(item as any)
++  switch (animation) {
++    case 'EAT':
++    case 'DRINK': {
++      if (!consumable) return undefined
++      // (Consumable.consumeTicks: (int)(consumeSeconds * 20F), a float product truncated)
++      const seconds = Number(consumable.consume_seconds ?? consumable.consumeSeconds ?? 1.6)
++      return { action: animation, durationTicks: Math.max(0, Math.trunc(Math.fround(seconds * 20))), particleEffect: animation === 'EAT' ? 'food' : 'drink' }
++    }
++    case 'CROSSBOW':
++      return { action: 'CROSSBOW', durationTicks: crossbowChargeTicks(enchantmentLevel(item, 'quick_charge')), particleEffect: 'none' }
++    case 'BLOCK':
++      return name === 'shield' ? undefined : { action: 'BLOCK', durationTicks: 0, particleEffect: 'none' }
++    case 'BOW':
++    case 'NONE':
++      return undefined
++    default:
++      return { action: animation, durationTicks: 0, particleEffect: 'none' }
++  }
++}

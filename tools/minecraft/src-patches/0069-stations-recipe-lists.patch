@@ -1,0 +1,1244 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 68a8632..0fbedf2 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -4437,7 +4437,7 @@ index 0000000000000000000000000000000000000000..410a76cea6e111362adbea1135d9f1d9
+ +  return rows
+ +}
+ diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
+-index 174f4eccb422d5ffcad64222d581213af48a1652..cb3490af899f8813cf01dce25a07258be7a0a89c 100644
++index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a456901e226 100644
+ --- a/src/registry/inventories.ts
+ +++ b/src/registry/inventories.ts
+ @@ -1,4 +1,4 @@
+@@ -4725,23 +4725,27 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..cb3490af899f8813cf01dce25a07258b
+      slots: [
+        { x: 15, y: 15, group: 'input', label: 'Map' },
+        { x: 15, y: 52, group: 'input', label: 'Paper/Map' },
+-@@ -666,10 +765,12 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -666,11 +765,14 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      backgroundTexture: '1.21.11/textures/gui/container/loom.png',
+      backgroundWidth: 176,
+      backgroundHeight: 166,
+-+    // (the game's LoomScreen: the title 2 px higher)
+-+    titleOffset: { x: 0, y: -2 },
+-     slots: [
++-    slots: [
+ -      { x: 13, y: 26, group: 'input', label: 'Banner' },
+ -      { x: 33, y: 26, group: 'input', label: 'Dye' },
+ -      { x: 23, y: 45, group: 'input', label: 'Pattern' },
++-      { x: 143, y: 58, group: 'result', resultSlot: true },
+++    // (the game's LoomScreen: the title 2 px higher)
+++    titleOffset: { x: 0, y: -2 },
+++    slots: [
+ +      { x: 13, y: 26, group: 'input', label: 'Banner', emptyIcons: [slotIcon('banner')] },
+ +      { x: 33, y: 26, group: 'input', label: 'Dye', emptyIcons: [slotIcon('dye')] },
+ +      { x: 23, y: 45, group: 'input', label: 'Pattern', emptyIcons: [slotIcon('banner_pattern')] },
+-       { x: 143, y: 58, group: 'result', resultSlot: true },
+++      // (the game's LoomMenu: the result at 143, 57, in the middle of its 26-pixel frame)
+++      { x: 143, y: 57, group: 'result', resultSlot: true },
+        ...playerInv(84),
+      ],
+-@@ -681,6 +782,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++   },
++@@ -681,6 +783,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      backgroundTexture: '1.21.11/textures/gui/container/stonecutter.png',
+      backgroundWidth: 176,
+      backgroundHeight: 166,
+@@ -4751,7 +4755,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..cb3490af899f8813cf01dce25a07258b
+      slots: [
+        { x: 20, y: 33, group: 'input' },
+        { x: 143, y: 33, group: 'result', resultSlot: true },
+-@@ -742,9 +846,18 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -742,9 +847,18 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+   * Format: versioned mc-assets path, e.g. "1.21.11/textures/gui/sprites/container/anvil/text_field.png"
+   */
+  export const registryExtraTextures: string[] = [
+@@ -4770,7 +4774,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..cb3490af899f8813cf01dce25a07258b
+    // Furnace / blast furnace / smoker progress bar sprites
+    '1.21.11/textures/gui/sprites/container/furnace/lit_progress.png',
+    '1.21.11/textures/gui/sprites/container/furnace/burn_progress.png',
+-@@ -755,6 +868,7 @@ export const registryExtraTextures: string[] = [
++@@ -755,6 +869,7 @@ export const registryExtraTextures: string[] = [
+    // Brewing stand progress bar sprites
+    '1.21.11/textures/gui/sprites/container/brewing_stand/brew_progress.png',
+    '1.21.11/textures/gui/sprites/container/brewing_stand/fuel_length.png',
+@@ -4778,7 +4782,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..cb3490af899f8813cf01dce25a07258b
+    // Enchanting table slot backgrounds & level icons
+    '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot.png',
+    '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot_disabled.png',
+-@@ -779,4 +893,36 @@ export const registryExtraTextures: string[] = [
++@@ -779,4 +894,36 @@ export const registryExtraTextures: string[] = [
+    '1.21.11/textures/mob_effect/jump_boost.png',
+    '1.21.11/textures/mob_effect/strength.png',
+    '1.21.11/textures/mob_effect/regeneration.png',
+diff --git a/patches/prismarine-windows.patch b/patches/prismarine-windows.patch
+index a93cb2d..6692985 100644
+--- a/patches/prismarine-windows.patch
++++ b/patches/prismarine-windows.patch
+@@ -1,5 +1,5 @@
+ diff --git a/index.js b/index.js
+-index ff509874f2bed313f139c537d72f7d01a52b4647..7f7d99ef1a4c19ff638531c28ea62cb1af329323 100644
++index ff509874f2bed313f139c537d72f7d01a52b4647..c2305c8eb0b8829848384f3d0180209be532ddf9 100644
+ --- a/index.js
+ +++ b/index.js
+ @@ -17,7 +17,8 @@ function loader (registryOrVersion) {
+@@ -12,7 +12,7 @@ index ff509874f2bed313f139c537d72f7d01a52b4647..7f7d99ef1a4c19ff638531c28ea62cb1
+      }
+      windows['minecraft:anvil'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:beacon'] = { type: protocolId++, inventory: { start: 1, end: 36 }, slots: 37, craft: -1, requireConfirmation: true }
+-@@ -28,7 +29,8 @@ function loader (registryOrVersion) {
++@@ -28,12 +29,17 @@ function loader (registryOrVersion) {
+      windows['minecraft:furnace'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:grindstone'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:hopper'] = { type: protocolId++, inventory: { start: 5, end: 40 }, slots: 41, craft: -1, requireConfirmation: true }
+@@ -22,6 +22,16 @@ index ff509874f2bed313f139c537d72f7d01a52b4647..7f7d99ef1a4c19ff638531c28ea62cb1
+      windows['minecraft:loom'] = { type: protocolId++, inventory: { start: 4, end: 39 }, slots: 40, craft: 3, requireConfirmation: true }
+      windows['minecraft:merchant'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:shulker_box'] = { type: protocolId++, inventory: { start: 27, end: 62 }, slots: 63, craft: -1, requireConfirmation: true }
++     if (registry.supportFeature('netherUpdateInventoryWindows')) {
++-      windows['minecraft:smithing'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+++      // (Orthros: from 1.20 the game's SmithingMenu — template 0, base 1, addition 2, result 3, the player's inventory
+++      // 4-39; before, base, addition and result)
+++      windows['minecraft:smithing'] = registry.version['>=']('1.20')
+++        ? { type: protocolId++, inventory: { start: 4, end: 39 }, slots: 40, craft: 3, requireConfirmation: true }
+++        : { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
++     }
++     windows['minecraft:smoker'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
++     windows['minecraft:cartography'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+ diff --git a/lib/Window.js b/lib/Window.js
+ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..86c2cdb1525f740d16f0498f10ef20760682e0c7 100644
+ --- a/lib/Window.js
+diff --git a/src/debugScreen.ts b/src/debugScreen.ts
+index e425431..535d774 100644
+--- a/src/debugScreen.ts
++++ b/src/debugScreen.ts
+@@ -61,8 +61,15 @@ const tagsByRegistry = new Map<string, Map<number, string[]>>()
+ 
+ export const tagsOf = (registry: string, id: number | undefined): string[] => (id === undefined ? [] : tagsByRegistry.get(registry)?.get(id) ?? [])
+ 
++/** The same tags by name: registry -> tag name -> entry ids, in the server's order (a loom's patterns are listed in it) */
++const tagEntriesByRegistry = new Map<string, Map<string, number[]>>()
++
++/** A tag's entries as the server sent them, in its order (undefined: the server sent no such tag) */
++export const tagEntries = (registry: string, tag: string): number[] | undefined => tagEntriesByRegistry.get(namespaced(registry))?.get(namespaced(tag.replace(/^#/, '')))
++
+ const storeTags = (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
+   for (const { tagType, tags } of packet.tags ?? []) {
++    tagEntriesByRegistry.set(namespaced(tagType), new Map(tags.map(({ tagName, entries }) => [namespaced(tagName), [...entries]])))
+     const byId = new Map<number, string[]>()
+     for (const { tagName, entries } of tags) {
+       for (const id of entries) {
+@@ -401,6 +408,7 @@ customEvents.on('mineflayerBotCreated', () => {
+   debugNetStats.frozen = false
+   debugNetStats.stepping = false
+   tagsByRegistry.clear()
++  tagEntriesByRegistry.clear()
+   nbtQuery.callback = null
+   void import('./orthrosWorlds').then(m => { currentPrivateWorld = m.currentServerWorld }).catch(() => {})
+   let playerId: number | undefined
+diff --git a/src/mineflayer/maps.ts b/src/mineflayer/maps.ts
+index 9bf966c..5605fa9 100644
+--- a/src/mineflayer/maps.ts
++++ b/src/mineflayer/maps.ts
+@@ -190,9 +190,16 @@ class MapPainter {
+     return { hand, framed }
+   }
+ 
++  /** The map as a frame shows it, upright (the cartography table's preview: CartographyTableScreen.extractMap) */
++  async framedUpright (map: MapData, loadedSprites: HTMLImageElement[] | undefined) {
++    for (let i = 0; i < SIZE * SIZE; i++) this.pixels32[i] = PALETTE[map.colors[i]]
++    this.baseContext.putImageData(this.pixels, MARGIN, MARGIN)
++    return this.bitmap(map.decorations.filter(decoration => DECORATION_TYPES[decoration.type]?.[1]), loadedSprites, 'from-image')
++  }
++
+   // (async, but drawn before its first await: at once)
+-  private async bitmap (decorations: Decoration[], loadedSprites: HTMLImageElement[] | undefined) {
+-    const options: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none' }
++  private async bitmap (decorations: Decoration[], loadedSprites: HTMLImageElement[] | undefined, orientation: ImageOrientation = 'flipY') {
++    const options: ImageBitmapOptions = { imageOrientation: orientation, premultiplyAlpha: 'none' }
+     if (!decorations.length || !loadedSprites) return createImageBitmap(this.base, options)
+     const ctx = this.largeContext
+     ctx.setTransform(1, 0, 0, 1, 0, 0)
+@@ -258,8 +265,25 @@ class MapPainter {
+   }
+ }
+ 
++/** the bot's maps (framedMapImage), its painter of upright images */
++let currentMaps: Map<number, MapData> | undefined
++let uprightPainter: MapPainter | undefined
++
++/**
++ * A map as a frame shows it, upright, over map pixels -MAP_IMAGE_MARGIN to 128 + MAP_IMAGE_MARGIN: the cartography table's
++ * preview (react/inventory/StationLayers.tsx). Undefined while the client has no data for it: the game draws none then.
++ */
++export const framedMapImage = async (id: number): Promise<ImageBitmap | undefined> => {
++  const map = currentMaps?.get(id)
++  if (!map) return undefined
++  const loadedSprites = map.decorations.length ? await loadSprites().catch(() => undefined) : undefined
++  uprightPainter ??= new MapPainter()
++  return uprightPainter.framedUpright(map, loadedSprites)
++}
++
+ customEvents.on('mineflayerBotCreated', () => {
+   const maps = new Map<number, MapData>()
++  currentMaps = maps
+   let painter: MapPainter | undefined
+   // the world renderer the maps were given to: a new one (a new world, another renderer) gets them all again
+   let rendererReady: Promise<void> | undefined
+diff --git a/src/react/inventory/StationLayers.tsx b/src/react/inventory/StationLayers.tsx
+new file mode 100644
+index 0000000..1131aa9
+--- /dev/null
++++ b/src/react/inventory/StationLayers.tsx
+@@ -0,0 +1,658 @@
++// Orthros: what the game's station screens draw and do beyond the inventory library's windows (docs/browser-ports.md,
++// "Minecraft ports"), drawn in the window's layer under its slots (InventoryWindow's renderLayer, WindowLayers.tsx):
++// - the stonecutter (StonecutterScreen): the recipes for the item in its input slot (stationLists.ts), four by three
++//   buttons with their result's tooltip, a scroller, the one chosen from the server's data slot; a click selects one as
++//   the game's client does — its select sound, its index to the server (container_button_click), which fills the result;
++// - the loom (LoomScreen): the patterns for the banner, dye and pattern item (four by four small banners, a scroller,
++//   each's name in its dye on hover), the banner the result will be, the error mark on a banner with six layers;
++// - the smithing table (SmithingScreen): the error mark when the three inputs make nothing (the server's data slot since
++//   1.21.2, else as the game's client computes it), and the hints over its empty slots and over the mark;
++// - the cartography table (CartographyTableScreen): the map frame, the map as it will be (the map's image, maps.ts),
++//   scaled, duplicated or locked, and the error mark.
++// The windows' data slots are kept by windowTypes.ts (windowData), from the window's opening on.
++import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
++import { ItemCanvas, Tooltip, useInventoryContext, useScale } from 'minecraft-inventory/src'
++import { bundleItemsToShow } from 'minecraft-inventory/src/components/Tooltip/BundleTooltip'
++import type { InventoryTypeDefinition, ItemStack } from 'minecraft-inventory/src/types'
++import PItem from 'prismarine-item'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { getItemMapId, MAP_IMAGE_EXTENT, MAP_IMAGE_MARGIN } from 'minecraft-renderer/src/three/heldMap'
++import { bannerLayers, renderBanner } from 'minecraft-renderer/src/three/bannerRenderer'
++import stonecutterRecipe from 'mc-assets/dist/other-textures/latest/gui/sprites/container/stonecutter/recipe.png'
++import stonecutterRecipeHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/container/stonecutter/recipe_highlighted.png'
++import stonecutterRecipeSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/container/stonecutter/recipe_selected.png'
++import stonecutterScroller from 'mc-assets/dist/other-textures/latest/gui/sprites/container/stonecutter/scroller.png'
++import stonecutterScrollerDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/stonecutter/scroller_disabled.png'
++import loomPattern from 'mc-assets/dist/other-textures/latest/gui/sprites/container/loom/pattern.png'
++import loomPatternHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/container/loom/pattern_highlighted.png'
++import loomPatternSelected from 'mc-assets/dist/other-textures/latest/gui/sprites/container/loom/pattern_selected.png'
++import loomScroller from 'mc-assets/dist/other-textures/latest/gui/sprites/container/loom/scroller.png'
++import loomScrollerDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/loom/scroller_disabled.png'
++import loomError from 'mc-assets/dist/other-textures/latest/gui/sprites/container/loom/error.png'
++import smithingError from 'mc-assets/dist/other-textures/latest/gui/sprites/container/smithing/error.png'
++import cartographyMap from 'mc-assets/dist/other-textures/latest/gui/sprites/container/cartography_table/map.png'
++import cartographyScaledMap from 'mc-assets/dist/other-textures/latest/gui/sprites/container/cartography_table/scaled_map.png'
++import cartographyDuplicatedMap from 'mc-assets/dist/other-textures/latest/gui/sprites/container/cartography_table/duplicated_map.png'
++import cartographyLocked from 'mc-assets/dist/other-textures/latest/gui/sprites/container/cartography_table/locked.png'
++import cartographyError from 'mc-assets/dist/other-textures/latest/gui/sprites/container/cartography_table/error.png'
++import { translateText } from '../../chatUtils'
++import { options } from '../../optionsStorage'
++import { tagEntries } from '../../debugScreen'
++import { windowData } from '../../windowTypes'
++import { wheelNotches } from '../../vanillaInput'
++import { framedMapImage } from '../../mineflayer/maps'
++import { splitLines } from '../guiText'
++import { buildItemMapper } from './sharedConnectorSetup'
++import { mapState, registryEntries } from './itemTooltipLines'
++import {
++  bannerColorOf, bannerItemLayers, bannerPatternEntries, dyeOf, loomPatterns, readStonecutterRecipes, stonecutterOptions,
++  type ItemLookups, type ShownStack, type StonecutterRecipes
++} from './stationLists'
++import { Sprite, useSprite } from './WindowLayers'
++
++// ---------------------------------------------------------------- the bot's
++/** The server's stonecutter recipes (declare_recipes, at the join and at each reload), and their revision */
++let recipes: StonecutterRecipes = {}
++let recipesRevision = 0
++
++customEvents.on('mineflayerBotCreated', () => {
++  recipes = {}
++  recipesRevision++
++  let Item: ReturnType<typeof PItem> | undefined
++  const fromNotch = (slot: any): ShownStack | null => {
++    if (!slot || slot.present === false || slot.itemCount === 0 || slot.itemId === -1) return null
++    try {
++      Item ??= PItem(bot.version)
++      const item = Item.fromNotch(slot) as any
++      return item ? { type: item.type, count: item.count, components: item.components, nbt: item.nbt } : null
++    } catch {
++      return null
++    }
++  }
++  bot._client.on('declare_recipes' as any, (packet: any) => {
++    const read = readStonecutterRecipes(packet, fromNotch)
++    if (!read) return
++    recipes = read
++    recipesRevision++
++  })
++})
++
++/** The lists' lookups: the server's tags, the version's items */
++const lookups: ItemLookups = {
++  tag: tagEntries,
++  itemName: id => bot.registry.items[id]?.name,
++  isBlock: name => !!bot.registry.blocksByName[name],
++}
++
++let itemMapper: { version: string, mapItem: ReturnType<typeof buildItemMapper> } | undefined
++/** A stack as the library draws it (its icon and tooltip: the connector's item mapper) */
++const shownItem = (stack: ShownStack | null): ItemStack | null => {
++  if (!stack) return null
++  if (itemMapper?.version !== bot.version) itemMapper = { version: bot.version, mapItem: buildItemMapper(bot.version) }
++  return itemMapper.mapItem(stack, { type: stack.type, count: stack.count, debugKey: String(stack.type) } as ItemStack)
++}
++
++/** A sound of the interface (SimpleSoundInstance.forUI(sound, 1): pitch 1, volume 0.25) */
++const uiSound = (sound: string) => {
++  bot.emit('soundEffectHeard' as any, sound, undefined, 0.25, 1, 'ui')
++}
++
++/** A button of the screen pressed (MultiPlayerGameMode.handleInventoryButtonClick: container_button_click) */
++const sendButton = (win: any, id: number) => {
++  bot._client.write('enchant_item' as any, { windowId: win.id, enchantment: id })
++}
++
++/** The window's data slot `index` as the client has it now — the server's, or the client's prediction of a click */
++const predictData = (win: any, index: number, value: number) => {
++  windowData(win)[index] = value
++  win.emit?.('orthrosData', index)
++}
++
++/** The open window's data slots, the layer drawn again at each change */
++const useWindowData = (win: any): Record<number, number> => {
++  const [, update] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => {
++    win?.on?.('orthrosData', update)
++    return () => { win?.off?.('orthrosData', update) }
++  }, [win])
++  return windowData(win)
++}
++
++/**
++ * The mouse over the screen in its whole pixels from its top left corner (the game's mouse as its screens draw: int),
++ * null when unknown; the layer drawn again only when it moves to another pixel.
++ */
++const useGuiMouse = (root: React.RefObject<HTMLElement>) => {
++  const { scale } = useScale()
++  const [mouse, setMouse] = useState<{ x: number, y: number } | null>(null)
++  useEffect(() => {
++    const onMove = (e: MouseEvent) => {
++      const rect = root.current?.getBoundingClientRect()
++      if (!rect) return
++      const x = Math.floor((e.clientX - rect.left) / scale)
++      const y = Math.floor((e.clientY - rect.top) / scale)
++      setMouse(prev => (prev && prev.x === x && prev.y === y ? prev : { x, y }))
++    }
++    window.addEventListener('mousemove', onMove)
++    return () => window.removeEventListener('mousemove', onMove)
++  }, [scale])
++  return mouse
++}
++
++/** A pressed mouse's position in the screen's pixels */
++const guiPoint = (root: HTMLElement | null, e: { clientX: number, clientY: number }, scale: number) => {
++  const rect = root?.getBoundingClientRect()
++  return rect ? { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale } : null
++}
++
++/**
++ * Whether the wheel at `target` is a bundle's (BundleMouseActions, 1.21.2+: over a bundle with items it picks one — the
++ * library's slot does —, taking the wheel even when it moves nothing; an empty bundle leaves it to the screen)
++ */
++const bundleTakesWheel = (win: any, target: HTMLElement | null) => {
++  const slot = target?.closest?.('[data-slot]')?.getAttribute('data-slot')
++  const stack = slot ? win.slots[Number(slot)] : null
++  const bundle = stack ? shownItem(stack)?.bundle : undefined
++  return !!bundle?.selectable && bundleItemsToShow(bundle.items.length) > 0
++}
++
++/**
++ * The wheel anywhere over the screen (Screen.mouseScrolled: GLFW's offset, up positive, times Scroll Sensitivity), after
++ * the hovered slot's own (AbstractContainerScreen.mouseScrolled: its ItemSlotMouseAction first)
++ */
++const useScreenWheel = (root: React.RefObject<HTMLElement>, win: any, onScroll: (scrollY: number) => boolean) => {
++  const handler = useRef(onScroll)
++  handler.current = onScroll
++  useEffect(() => {
++    const target = root.current?.closest<HTMLElement>('.mc-inv-overlay') ?? root.current?.closest<HTMLElement>('.mc-inv-root')
++    if (!target) return
++    const onWheel = (e: WheelEvent) => {
++      if ((e.target as HTMLElement | null)?.closest?.('.mc-inv-overlay-side')) return
++      if (bundleTakesWheel(win, e.target as HTMLElement | null)) return
++      const notches = -wheelNotches(e).y
++      const scrollY = (options.discreteMouseScroll ? Math.sign(notches) : notches) * options.mouseWheelSensitivity
++      if (scrollY && handler.current(scrollY)) e.preventDefault()
++    }
++    target.addEventListener('wheel', onWheel, { passive: false })
++    return () => target.removeEventListener('wheel', onWheel)
++  }, [win])
++}
++
++/** A scroller held (mouseDragged until mouseReleased): the mouse's height in the screen's pixels at each move */
++const useScrollerDrag = (root: React.RefObject<HTMLElement>, dragging: boolean, onDrag: (mouseY: number) => void, onRelease: () => void) => {
++  const { scale } = useScale()
++  const handlers = useRef({ onDrag, onRelease })
++  handlers.current = { onDrag, onRelease }
++  useEffect(() => {
++    if (!dragging) return
++    const onMove = (e: MouseEvent) => {
++      const point = guiPoint(root.current, e, scale)
++      if (point) handlers.current.onDrag(point.y)
++    }
++    const onUp = () => handlers.current.onRelease()
++    window.addEventListener('mousemove', onMove)
++    window.addEventListener('mouseup', onUp)
++    return () => {
++      window.removeEventListener('mousemove', onMove)
++      window.removeEventListener('mouseup', onUp)
++    }
++  }, [dragging, scale])
++}
++
++const clamp01 = (value: number) => Math.min(Math.max(value, 0), 1)
++type Box = { x: number, y: number, w: number, h: number }
++const inBox = (mouse: { x: number, y: number } | null, { x, y, w, h }: Box) => !!mouse && mouse.x >= x && mouse.x < x + w && mouse.y >= y && mouse.y < y + h
++
++/** A part of the screen that takes the mouse (its presses not passed on to the window), at (x, y) in its pixels */
++const Area = ({ x, y, w, h, cursor, onMouseDown }: { x: number, y: number, w: number, h: number, cursor?: string, onMouseDown: (e: React.MouseEvent) => void }) => {
++  const { scale } = useScale()
++  return <div
++    style={{ position: 'absolute', left: x * scale, top: y * scale, width: w * scale, height: h * scale, pointerEvents: 'auto', cursor }}
++    onMouseDown={e => {
++      e.stopPropagation()
++      e.preventDefault()
++      onMouseDown(e)
++    }}
++  />
++}
++
++/** An item drawn by the screen itself (GuiGraphicsExtractor.item: no count, no bar) at (x, y) in its pixels */
++const ScreenItem = ({ item, x, y, index }: { item: ItemStack, x: number, y: number, index: number }) => {
++  const { scale, contentSize } = useScale()
++  return <div data-recipe={index} data-item={item.name} style={{ position: 'absolute', left: x * scale, top: y * scale, pointerEvents: 'none' }}>
++    <ItemCanvas item={item} size={contentSize} noCount noDurability />
++  </div>
++}
++
++/** A text tooltip (setTooltipForNextFrame with a component, its lines cut at `maxWidth` when given) */
++const TextTooltip = ({ text, maxWidth }: { text: string, maxWidth?: number }) => {
++  const lines = maxWidth === undefined ? [text] : splitLines([{ text }], maxWidth).map(line => line.map(part => part.text).join(''))
++  return <Tooltip item={{ type: 0, count: 1, name: '', tooltipLines: lines } as ItemStack} visible />
++}
++
++/** The layer's root: the screen's size, the mouse passing through but where its parts take it */
++const LayerRoot = ({ definition, children, rootRef, testId }: { definition: InventoryTypeDefinition, children: React.ReactNode, rootRef: React.RefObject<HTMLDivElement>, testId: string }) => {
++  const { scale } = useScale()
++  return <div
++    ref={rootRef}
++    data-test-id={testId}
++    style={{ position: 'absolute', left: 0, top: 0, width: definition.backgroundWidth * scale, height: definition.backgroundHeight * scale, pointerEvents: 'none' }}
++  >{children}</div>
++}
++
++// ---------------------------------------------------------------- stonecutter
++const RECIPES_X = 52
++const RECIPES_Y = 14
++const RECIPE_W = 16
++const RECIPE_H = 18
++const RECIPE_COLUMNS = 4
++const RECIPES_SHOWN = 12
++const SCROLLER_X = 119
++const SCROLLER_W = 12
++const SCROLLER_H = 15
++const STONECUTTER_TRACK = 54
++
++interface LayerProps { definition: InventoryTypeDefinition, win: any }
++
++const StonecutterLayer = ({ definition, win }: LayerProps) => {
++  const root = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
++  const sprite = useSprite()
++  const data = useWindowData(win)
++  const mouse = useGuiMouse(root)
++  const input = win.slots[0]
++  const revision = recipesRevision
++  const options = useMemo(() => (input ? stonecutterOptions(recipes, input.type, lookups) : []), [input?.type, revision])
++  const items = useMemo(() => options.map(stack => shownItem(stack)), [options])
++  // (StonecutterMenu.hasInputItem: an item in the slot, and recipes for it)
++  const display = !!input && options.length > 0
++  const selected = data[0] ?? -1
++  const [scroll, setScroll] = useState({ offs: 0, start: 0 })
++  const [scrolling, setScrolling] = useState(false)
++  const offscreenRows = Math.trunc((options.length + RECIPE_COLUMNS - 1) / RECIPE_COLUMNS) - 3
++  const active = display && options.length > RECIPES_SHOWN
++  // (containerChanged: any change of the input slot — its item, its count — shows the list from its top)
++  const inputKey = input ? `${input.type}:${input.count}:${JSON.stringify(input.components ?? input.nbt ?? null)}` : ''
++  useEffect(() => {
++    setScroll({ offs: 0, start: 0 })
++  }, [inputKey])
++  // (StonecutterMenu.slotsChanged: another item in the input slot — not another count — chooses no recipe, on the client
++  // at once as on the server, whose -1 then confirms it; the menu's input starts empty)
++  const inputType = useRef<number | undefined>(undefined)
++  useLayoutEffect(() => {
++    if (inputType.current === input?.type) return
++    inputType.current = input?.type
++    if ((windowData(win)[0] ?? -1) !== -1) predictData(win, 0, -1)
++  }, [input?.type])
++
++  const scrollTo = (next: (offs: number) => number) => setScroll(prev => {
++    const offs = clamp01(Math.fround(next(prev.offs)))
++    return { offs, start: Math.trunc(offs * offscreenRows + 0.5) * RECIPE_COLUMNS }
++  })
++  useScreenWheel(root, win, scrollY => {
++    if (!active) return false
++    scrollTo(offs => offs - scrollY / offscreenRows)
++    return true
++  })
++  useScrollerDrag(root, scrolling, mouseY => {
++    if (active) scrollTo(() => (mouseY - RECIPES_Y - 7.5) / (STONECUTTER_TRACK - 15))
++  }, () => setScrolling(false))
++
++  const place = (index: number) => {
++    const i = index - scroll.start
++    return { x: RECIPES_X + (i % RECIPE_COLUMNS) * RECIPE_W, y: RECIPES_Y + Math.trunc(i / RECIPE_COLUMNS) * RECIPE_H }
++  }
++  const last = Math.min(scroll.start + RECIPES_SHOWN, options.length)
++  const shown = display ? Array.from({ length: Math.max(0, last - scroll.start) }, (_, i) => scroll.start + i) : []
++  // (extractButtons, extractTooltip: a recipe's place, from 2 pixels under its row's top)
++  const hovered = shown.find(index => inBox(mouse, { x: place(index).x, y: place(index).y + 2, w: RECIPE_W, h: RECIPE_H }))
++
++  const onGridDown = (e: React.MouseEvent) => {
++    const point = guiPoint(root.current, e, scale)
++    if (!point || !display) return
++    // (mouseClicked: the twelve places from the first shown, a recipe there or not)
++    for (let index = scroll.start; index < scroll.start + RECIPES_SHOWN; index++) {
++      const { x, y } = place(index)
++      if (point.x < x || point.y < y || point.x >= x + RECIPE_W || point.y >= y + RECIPE_H) continue
++      // (StonecutterMenu.clickMenuButton: the recipe already chosen does nothing; another is chosen at once, the server told)
++      if (selected === index) return
++      if (index < options.length) predictData(win, 0, index)
++      uiSound('ui.stonecutter.select_recipe')
++      sendButton(win, index)
++      return
++    }
++  }
++
++  return <LayerRoot definition={definition} rootRef={root} testId='stonecutter-recipes'>
++    <Sprite
++      src={active ? sprite('gui/sprites/container/stonecutter/scroller.png', stonecutterScroller) : sprite('gui/sprites/container/stonecutter/scroller_disabled.png', stonecutterScrollerDisabled)}
++      x={SCROLLER_X} y={15 + Math.trunc(41 * scroll.offs)} w={SCROLLER_W} h={SCROLLER_H} scale={scale}
++    />
++    {shown.map(index => {
++      const { x, y } = place(index)
++      const [name, bundled] = index === selected ? ['recipe_selected', stonecutterRecipeSelected]
++        : index === hovered ? ['recipe_highlighted', stonecutterRecipeHighlighted] : ['recipe', stonecutterRecipe]
++      return <Sprite key={`b${index}`} src={sprite(`gui/sprites/container/stonecutter/${name}.png`, bundled)} x={x} y={y + 1} w={RECIPE_W} h={RECIPE_H} scale={scale} />
++    })}
++    {shown.map(index => items[index] && <ScreenItem key={`i${index}`} index={index} item={items[index]!} x={place(index).x} y={place(index).y + 2} />)}
++    <Area x={RECIPES_X} y={RECIPES_Y} w={RECIPE_W * RECIPE_COLUMNS} h={RECIPE_H * 3} cursor={hovered === undefined ? undefined : 'pointer'} onMouseDown={onGridDown} />
++    {/* (the scroll bar takes a press from 9 to 63 pixels down, as the game's) */}
++    <Area x={SCROLLER_X} y={9} w={SCROLLER_W} h={STONECUTTER_TRACK} cursor={active ? (scrolling ? 'ns-resize' : 'pointer') : 'not-allowed'} onMouseDown={() => setScrolling(true)} />
++    {hovered !== undefined && items[hovered] && <Tooltip item={items[hovered]!} visible />}
++  </LayerRoot>
++}
++
++// ---------------------------------------------------------------- loom
++const PATTERNS_X = 60
++const PATTERNS_Y = 13
++const PATTERN_SIZE = 14
++const PATTERN_COLUMNS = 4
++const PATTERN_ROWS = 4
++const LOOM_TRACK = 56
++/** DyeColor.GRAY's texture diffuse colour: a pattern button's banner */
++const BUTTON_BANNER = '#474f52'
++
++/** A pattern's texture (its asset id's path under textures/entity/banner, the release's own); none for another namespace's */
++const patternTexture = (assetId: string) => (assetId.startsWith('minecraft:') ? `textures/entity/banner/${assetId.slice('minecraft:'.length)}.png` : undefined)
++
++/**
++ * A pattern button's banner (extractBannerOnButton): a grey banner 5 by 10 pixels, 4 right of the button and 2 down, the
++ * pattern's texture over it untinted — its columns 0 to 21 and rows 1 to 41 of 64, shrunk to the banner.
++ */
++const ButtonBanner = ({ assetId, x, y }: { assetId: string, x: number, y: number }) => {
++  const { scale } = useScale()
++  const texture = patternTexture(assetId)
++  const sx = (5 / 21) * scale
++  const sy = (10 / 40) * scale
++  return <div style={{
++    position: 'absolute',
++    left: (x + 4) * scale,
++    top: (y + 2) * scale,
++    width: 5 * scale,
++    height: 10 * scale,
++    backgroundColor: BUTTON_BANNER,
++    backgroundImage: texture ? `url(${texture})` : undefined,
++    backgroundSize: `${64 * sx}px ${64 * sy}px`,
++    backgroundPosition: `0 ${-1 * sy}px`,
++    backgroundRepeat: 'no-repeat',
++    imageRendering: 'pixelated',
++    pointerEvents: 'none',
++  }} />
++}
++
++/**
++ * The banner the loom will make (GuiGraphicsExtractor.bannerPattern at 141, 8, 20 by 40): its base colour, then each
++ * layer's pattern tinted by its dye (bannerRenderer.ts renderBanner, the world's banners' own), the flag's front.
++ */
++const BannerPreview = ({ base, blockEntity, x, y }: { base: string, blockEntity: any, x: number, y: number }) => {
++  const { scale } = useScale()
++  const canvas = useRef<HTMLCanvasElement>(null)
++  const layersKey = JSON.stringify(blockEntity)
++  const layers = useMemo(() => [{ pattern: 'base', color: base }, ...bannerLayers(blockEntity, bot.version)], [base, layersKey])
++  useEffect(() => {
++    let current = true
++    const drawn = new OffscreenCanvas(40, 40)
++    void renderBanner(layers, drawn).then(() => {
++      const ctx = canvas.current?.getContext('2d')
++      if (!current || !ctx) return
++      ctx.clearRect(0, 0, 40, 40)
++      ctx.drawImage(drawn, 0, 0)
++    })
++    return () => {
++      current = false
++    }
++  }, [layers])
++  return <div data-test-id='loom-preview' style={{ position: 'absolute', left: x * scale, top: y * scale, width: 20 * scale, height: 40 * scale, overflow: 'hidden', pointerEvents: 'none' }}>
++    <canvas ref={canvas} width={40} height={40} style={{ width: 40 * scale, height: 40 * scale, imageRendering: 'pixelated' }} />
++  </div>
++}
++
++const LoomLayer = ({ definition, win }: LayerProps) => {
++  const root = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
++  const sprite = useSprite()
++  const data = useWindowData(win)
++  const mouse = useGuiMouse(root)
++  const [banner, dye, patternItem, result] = [0, 1, 2, 3].map(i => win.slots[i] ?? null)
++  const entries = useMemo(() => bannerPatternEntries(registryEntries(bot.registry, 'banner_pattern')), [])
++  // (1.19+: patterns by tags, a button an index in the list; the game's older looms numbered their patterns otherwise)
++  const byTags = versionToNumber(bot.version) >= versionToNumber('1.19')
++  const patternKey = patternItem ? `${patternItem.type}:${JSON.stringify(patternItem.components ?? null)}` : ''
++  // (LoomMenu.slotsChanged: patterns only for a banner and a dye)
++  const patterns = useMemo(
++    () => (byTags && banner && dye ? loomPatterns(entries, patternItem && { ...patternItem, name: lookups.itemName(patternItem.type) }, lookups.tag) : []),
++    [entries, !!banner, !!dye, patternKey]
++  )
++  const hasMaxPatterns = !!banner && bannerItemLayers(banner, entries).count >= 6
++  const display = !!banner && !!dye && !hasMaxPatterns && patterns.length > 0
++  const selected = data[0] ?? -1
++  const totalRows = Math.ceil(patterns.length / PATTERN_COLUMNS)
++  const offRows = totalRows - PATTERN_ROWS
++  const active = display && patterns.length > PATTERN_COLUMNS * PATTERN_ROWS
++  const [scroll, setScroll] = useState({ offs: 0, startRow: 0 })
++  const [scrolling, setScrolling] = useState(false)
++  // (containerChanged: a list shorter than the row shown first is shown from its top)
++  useEffect(() => {
++    if (scroll.startRow && scroll.startRow >= totalRows) setScroll({ offs: 0, startRow: 0 })
++  }, [totalRows])
++  const scrollTo = (next: (offs: number) => number) => setScroll(prev => {
++    const offs = clamp01(Math.fround(next(prev.offs)))
++    return { offs, startRow: Math.max(Math.trunc(offs * offRows + 0.5), 0) }
++  })
++  useScreenWheel(root, win, scrollY => {
++    if (!display || offRows <= 0) return false
++    scrollTo(offs => offs - scrollY / offRows)
++    return true
++  })
++  useScrollerDrag(root, scrolling, mouseY => {
++    if (display && offRows > 0) scrollTo(() => (mouseY - PATTERNS_Y - 7.5) / (LOOM_TRACK - 15))
++  }, () => setScrolling(false))
++
++  const buttons: Array<{ index: number, x: number, y: number }> = []
++  for (let row = 0; row < PATTERN_ROWS; row++) {
++    for (let column = 0; column < PATTERN_COLUMNS; column++) {
++      const index = (row + scroll.startRow) * PATTERN_COLUMNS + column
++      if (!display || index >= patterns.length) break
++      buttons.push({ index, x: PATTERNS_X + column * PATTERN_SIZE, y: PATTERNS_Y + row * PATTERN_SIZE })
++    }
++  }
++  const hovered = buttons.find(button => inBox(mouse, { x: button.x, y: button.y, w: PATTERN_SIZE, h: PATTERN_SIZE }))
++  // (a pattern's name in the dye's colour over it, unless it is the one chosen)
++  const dyeName = dyeOf(dye && { ...dye, name: lookups.itemName(dye.type) }) ?? 'white'
++  const tooltip = hovered && hovered.index !== selected ? translateText(`${patterns[hovered.index].translationKey}.${dyeName}`) : undefined
++
++  const onGridDown = (e: React.MouseEvent) => {
++    const point = guiPoint(root.current, e, scale)
++    if (!point || !display) return
++    for (const button of buttons) {
++      if (point.x < button.x || point.y < button.y || point.x >= button.x + PATTERN_SIZE || point.y >= button.y + PATTERN_SIZE) continue
++      // (LoomMenu.clickMenuButton: a pattern of the list, chosen at once, the server told — the one chosen again too)
++      predictData(win, 0, button.index)
++      uiSound('ui.loom.select_pattern')
++      sendButton(win, button.index)
++      return
++    }
++  }
++
++  const resultLayers = result ? bannerItemLayers(result, entries) : undefined
++  const resultBase = result ? bannerColorOf(lookups.itemName(result.type)) : undefined
++
++  return <LayerRoot definition={definition} rootRef={root} testId='loom-patterns'>
++    <Sprite
++      src={active ? sprite('gui/sprites/container/loom/scroller.png', loomScroller) : sprite('gui/sprites/container/loom/scroller_disabled.png', loomScrollerDisabled)}
++      x={SCROLLER_X} y={PATTERNS_Y + Math.trunc(41 * scroll.offs)} w={SCROLLER_W} h={SCROLLER_H} scale={scale}
++    />
++    {resultLayers && resultBase && !hasMaxPatterns && <BannerPreview base={resultBase} blockEntity={resultLayers.blockEntity} x={141} y={8} />}
++    {/* (5 pixels around the result slot, the game's at 143, 57) */}
++    {hasMaxPatterns && <Sprite src={sprite('gui/sprites/container/loom/error.png', loomError)} x={138} y={52} w={26} h={26} scale={scale} />}
++    {buttons.map(({ index, x, y }) => {
++      const [name, bundled] = index === selected ? ['pattern_selected', loomPatternSelected]
++        : index === hovered?.index ? ['pattern_highlighted', loomPatternHighlighted] : ['pattern', loomPattern]
++      return <div key={index} data-pattern={patterns[index].key}>
++        <Sprite src={sprite(`gui/sprites/container/loom/${name}.png`, bundled)} x={x} y={y} w={PATTERN_SIZE} h={PATTERN_SIZE} scale={scale} />
++        <ButtonBanner assetId={patterns[index].assetId} x={x} y={y} />
++      </div>
++    })}
++    <Area x={PATTERNS_X} y={PATTERNS_Y} w={PATTERN_SIZE * PATTERN_COLUMNS} h={PATTERN_SIZE * PATTERN_ROWS} cursor={hovered ? 'pointer' : undefined} onMouseDown={onGridDown} />
++    {/* (the scroll bar takes a press from 9 to 65 pixels down, as the game's) */}
++    <Area x={SCROLLER_X} y={9} w={SCROLLER_W} h={LOOM_TRACK} cursor={active ? (scrolling ? 'ns-resize' : 'pointer') : 'not-allowed'} onMouseDown={() => setScrolling(true)} />
++    {tooltip && <TextTooltip text={tooltip} />}
++  </LayerRoot>
++}
++
++// ---------------------------------------------------------------- smithing table
++/** SmithingTemplateItem's slot descriptions, by template */
++const templateHints = (name: string | undefined) => {
++  if (name === 'netherite_upgrade_smithing_template') return 'netherite_upgrade'
++  return name?.endsWith('_armor_trim_smithing_template') ? 'armor_trim' : undefined
++}
++
++/** AbstractContainerScreen.isHovering: a box and the pixel around it */
++const isHovering = (mouse: { x: number, y: number } | null, { x, y, w, h }: Box) => inBox(mouse, { x: x - 1, y: y - 1, w: w + 2, h: h + 2 })
++
++const SmithingLayer = ({ definition, win }: LayerProps) => {
++  const root = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
++  const sprite = useSprite()
++  const data = useWindowData(win)
++  const mouse = useGuiMouse(root)
++  const { hoveredSlot } = useInventoryContext()
++  const [template, base, addition, result] = [0, 1, 2, 3].map(i => win.slots[i] ?? null)
++  // (the server's since 1.21.2, the client's own before: three inputs and no result)
++  const error = data[0] === undefined ? !!(template && base && addition && !result) : data[0] > 0
++  let tooltip: string | undefined
++  if (error && isHovering(mouse, { x: 65, y: 46, w: 28, h: 21 })) tooltip = translateText('container.upgrade.error_tooltip', 'Item can\'t be upgraded this way')
++  if (hoveredSlot !== null && hoveredSlot >= 0) {
++    const hints = templateHints(template ? lookups.itemName(template.type) : undefined)
++    if (!template) {
++      if (hoveredSlot === 0) tooltip = translateText('container.upgrade.missing_template_tooltip', 'Add Smithing Template')
++    } else if (hints && !win.slots[hoveredSlot]) {
++      if (hoveredSlot === 1) tooltip = translateText(`item.minecraft.smithing_template.${hints}.base_slot_description`)
++      else if (hoveredSlot === 2) tooltip = translateText(`item.minecraft.smithing_template.${hints}.additions_slot_description`)
++    }
++  }
++  return <LayerRoot definition={definition} rootRef={root} testId='smithing-extras'>
++    {error && <Sprite src={sprite('gui/sprites/container/smithing/error.png', smithingError)} x={65} y={46} w={28} h={21} scale={scale} />}
++    {tooltip && <TextTooltip text={tooltip} maxWidth={115} />}
++  </LayerRoot>
++}
++
++// ---------------------------------------------------------------- cartography table
++/** A map's image with its top left corner at (x, y) in the screen's pixels, `size` screen pixels a map pixel (extractMap), as it changes */
++const MapPreview = ({ id, x, y, size }: { id: number, x: number, y: number, size: number }) => {
++  const { scale } = useScale()
++  const canvas = useRef<HTMLCanvasElement>(null)
++  useEffect(() => {
++    let current = true
++    let timer: ReturnType<typeof setTimeout> | undefined
++    const draw = async () => {
++      const image = await framedMapImage(id)
++      if (!image) return
++      const target = canvas.current
++      if (current && target) {
++        target.width = image.width
++        target.height = image.height
++        target.getContext('2d')?.drawImage(image, 0, 0)
++      }
++      image.close()
++    }
++    void draw()
++    // (the map's updates while shown, one image every 100 ms at most as the world's)
++    const onMap = (packet: { itemDamage?: number }) => {
++      if (packet.itemDamage !== id || timer) return
++      timer = setTimeout(() => {
++        timer = undefined
++        void draw()
++      }, 100)
++    }
++    bot._client.on('map' as any, onMap)
++    return () => {
++      current = false
++      clearTimeout(timer)
++      bot._client.removeListener('map' as any, onMap)
++    }
++  }, [id])
++  const side = MAP_IMAGE_EXTENT * size * scale
++  return <canvas
++    ref={canvas}
++    width={0}
++    height={0}
++    style={{ position: 'absolute', left: (x - MAP_IMAGE_MARGIN * size) * scale, top: (y - MAP_IMAGE_MARGIN * size) * scale, width: side, height: side, imageRendering: 'pixelated', pointerEvents: 'none' }}
++  />
++}
++
++const CartographyLayer = ({ definition, win }: LayerProps) => {
++  const root = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
++  const sprite = useSprite()
++  const [mapItem, extra] = [0, 1].map(i => win.slots[i] ?? null)
++  const extraName = extra ? lookups.itemName(extra.type) : undefined
++  const isMap = extraName === 'map'
++  const isPaper = extraName === 'paper'
++  const isGlass = extraName === 'glass_pane'
++  const mapName = mapItem ? lookups.itemName(mapItem.type) : undefined
++  const mapId = mapItem ? getItemMapId(mapItem, mapName, bot.version) : undefined
++  // (the map's data as the client has it: none before the server sent it — no map drawn then, no error)
++  const state = mapId === undefined ? undefined : mapState(mapId)
++  let error = false
++  let errorMark = false
++  if (state) {
++    if (state.locked) {
++      error = true
++      errorMark = isPaper || isGlass
++    }
++    const extendable = lookups.tag('minecraft:item', 'minecraft:extendable_maps')?.includes(mapItem.type) ?? mapName === 'filled_map'
++    if (isPaper && (!extendable || state.scale >= 4)) {
++      error = true
++      errorMark = true
++    }
++  }
++  const map = (x: number, y: number, size: number) => (state && mapId !== undefined ? <MapPreview key={`${x},${y}`} id={mapId} x={x} y={y} size={size} /> : null)
++  const frame = sprite('gui/sprites/container/cartography_table/map.png', cartographyMap)
++  const duplicated = sprite('gui/sprites/container/cartography_table/duplicated_map.png', cartographyDuplicatedMap)
++  let resulting: React.ReactNode
++  if (isPaper && !error) {
++    resulting = <>
++      <Sprite src={sprite('gui/sprites/container/cartography_table/scaled_map.png', cartographyScaledMap)} x={67} y={13} w={66} h={66} scale={scale} />
++      {map(85, 31, 0.226)}
++    </>
++  } else if (isMap) {
++    resulting = <>
++      <Sprite src={duplicated} x={67 + 16} y={13} w={50} h={66} scale={scale} />
++      {map(86, 16, 0.34)}
++      <Sprite src={duplicated} x={67} y={13 + 16} w={50} h={66} scale={scale} />
++      {map(70, 32, 0.34)}
++    </>
++  } else if (isGlass) {
++    resulting = <>
++      <Sprite src={frame} x={67} y={13} w={66} h={66} scale={scale} />
++      {map(71, 17, 0.45)}
++      <Sprite src={sprite('gui/sprites/container/cartography_table/locked.png', cartographyLocked)} x={118} y={60} w={10} h={14} scale={scale} />
++    </>
++  } else {
++    resulting = <>
++      <Sprite src={frame} x={67} y={13} w={66} h={66} scale={scale} />
++      {map(71, 17, 0.45)}
++    </>
++  }
++  return <LayerRoot definition={definition} rootRef={root} testId='cartography-preview'>
++    {errorMark && <Sprite src={sprite('gui/sprites/container/cartography_table/error.png', cartographyError)} x={35} y={31} w={28} h={21} scale={scale} />}
++    {resulting}
++  </LayerRoot>
++}
++
++// ---------------------------------------------------------------- the hook
++const LAYERS: Record<string, (props: LayerProps) => JSX.Element> = {
++  stonecutter: StonecutterLayer,
++  loom: LoomLayer,
++  smithing_table: SmithingLayer,
++  cartography_table: CartographyLayer,
++}
++
++/** InventoryWindow's renderLayer for the stations (WindowLayers.tsx): under the slots, for the open window */
++export const renderStationLayer = (layer: 'under' | 'over', definition: InventoryTypeDefinition) => {
++  const Layer = LAYERS[definition.name]
++  const win = bot.currentWindow as any
++  if (layer !== 'under' || !Layer || !win) return null
++  return <Layer key={win.id} definition={definition} win={win} />
++}
+diff --git a/src/react/inventory/WindowLayers.tsx b/src/react/inventory/WindowLayers.tsx
+index 836ed51..e1a91a8 100644
+--- a/src/react/inventory/WindowLayers.tsx
++++ b/src/react/inventory/WindowLayers.tsx
+@@ -17,11 +17,12 @@ import unpoweredRedstone from 'mc-assets/dist/other-textures/latest/gui/sprites/
+ import { translateText } from '../../chatUtils'
+ import { crafterPowered, crafterSlotDisabled, isCrafterWindow, mountScreenOfDefinition } from '../../windowTypes'
+ import { MountModelViewer } from './MountModelViewer'
++import { renderStationLayer } from './StationLayers'
+ 
+ const BODY_ICONS = { horse_armor: horseArmorIcon, llama_armor: llamaArmorIcon, nautilus_armor_inventory: nautilusArmorIcon }
+ 
+ /** A GUI sprite: a resource pack's own when it has one, else the game's (bundled). */
+-const useSprite = () => {
++export const useSprite = () => {
+   const textures = useTextures()
+   return (shortPath: string, bundled: string) => {
+     const url = textures.getGuiTextureUrl(shortPath)
+@@ -29,7 +30,7 @@ const useSprite = () => {
+   }
+ }
+ 
+-const Sprite = ({ src, x, y, w, h, scale }: { src: string, x: number, y: number, w: number, h: number, scale: number }) => <img
++export const Sprite = ({ src, x, y, w, h, scale }: { src: string, x: number, y: number, w: number, h: number, scale: number }) => <img
+   src={src}
+   alt=''
+   draggable={false}
+@@ -90,7 +91,8 @@ const CrafterLayer = () => {
+ export const renderWindowLayer = (layer: 'under' | 'over', definition: InventoryTypeDefinition) => {
+   if (layer === 'under' && mountScreenOfDefinition(definition)) return <MountLayer definition={definition} />
+   if (layer === 'over' && definition.name === 'crafter') return <CrafterLayer />
+-  return null
++  // (the stonecutter's, the loom's, the smithing table's and the cartography table's own parts)
++  return renderStationLayer(layer, definition)
+ }
+ 
+ /** A mount screen's entity panel: the mount itself (MountModelViewer); undefined for the other screens. */
+diff --git a/src/react/inventory/itemTooltipLines.ts b/src/react/inventory/itemTooltipLines.ts
+index 941d5b2..019bd4b 100644
+--- a/src/react/inventory/itemTooltipLines.ts
++++ b/src/react/inventory/itemTooltipLines.ts
+@@ -54,8 +54,11 @@ if (global.customEvents) {
+   })
+ }
+ 
++/** A map the server described: its scale and lock (undefined: none yet — the game's client has no data for it then) */
++export const mapState = (id: number) => mapStates.get(id)
++
+ /** A registry's entries: the server's, else the version's own (minecraft-data's login packet) */
+-const registryEntries = (registry: any, name: string): RegistryEntries => {
++export const registryEntries = (registry: any, name: string): RegistryEntries => {
+   const server = serverRegistries.get(name)
+   if (server) return server
+   const own = registry?.loginPacket?.dimensionCodec?.[`minecraft:${name}`]?.entries
+diff --git a/src/react/inventory/stationLists.test.ts b/src/react/inventory/stationLists.test.ts
+new file mode 100644
+index 0000000..988e894
+--- /dev/null
++++ b/src/react/inventory/stationLists.test.ts
+@@ -0,0 +1,80 @@
++// The stonecutter's and the loom's lists as the game's client makes them: a button sends its index in the list, so a list
++// in another order than the server's makes the station craft another recipe or pattern than the one clicked.
++import { expect, test } from 'vitest'
++import PrismarineRegistry from 'prismarine-registry'
++import PItem from 'prismarine-item'
++import { createDeserializer, createSerializer } from 'minecraft-protocol/src/transforms/serializer'
++import { bannerItemLayers, bannerPatternEntries, loomPatterns, readStonecutterRecipes, stonecutterOptions, type ItemLookups, type ShownStack } from './stationLists'
++
++/** A packet as the server of the version writes it and its client reads it */
++const wire = (version: string, name: string, params: any) => {
++  const buffer = createSerializer({ isServer: true, state: 'play', version, customPackets: undefined } as any).createPacketBuffer({ name, params })
++  return (createDeserializer({ isServer: false, state: 'play', version, customPackets: undefined } as any).parsePacketBuffer(buffer) as any).data.params
++}
++
++const lookupsOf = (registry: any, tags: Record<string, number[]> = {}): ItemLookups => ({
++  tag: (_registry, name) => tags[name],
++  itemName: id => registry.items[id]?.name,
++  isBlock: name => !!registry.blocksByName[name],
++})
++
++test('stonecutter: the server\'s recipes for the input item in its order (26.3), sorted by their result before 1.21.2 (1.20.4)', () => {
++  const registry: any = PrismarineRegistry('26.3')
++  const id = (name: string) => registry.itemsByName[name].id
++  const stack = (name: string, count: number) => ({ itemId: id(name), itemCount: count, addedComponentCount: 0, removedComponentCount: 0, components: [], removeComponents: [] })
++  const packet = wire('26.3', 'declare_recipes', {
++    recipes: [],
++    stoneCutterRecipes: [
++      { input: { ids: [id('stone')] }, slotDisplay: { type: 'item_stack', data: stack('stone_slab', 2) } },
++      { input: { ids: [id('granite')] }, slotDisplay: { type: 'item', data: id('granite_slab') } },
++      { input: { name: 'minecraft:test_stones' }, slotDisplay: { type: 'item', data: id('stone_bricks') } },
++      { input: { ids: [id('cobblestone'), id('stone')] }, slotDisplay: { type: 'item', data: id('stone_stairs') } },
++    ],
++  })
++  const recipes = readStonecutterRecipes(packet, () => null)!
++  const lookups = lookupsOf(registry, { 'minecraft:test_stones': [id('stone')] })
++  const names = (input: string) => stonecutterOptions(recipes, id(input), lookups).map(s => s && [registry.items[s.type].name, s.count])
++  expect(names('stone')).toEqual([['stone_slab', 2], ['stone_bricks', 1], ['stone_stairs', 1]])
++  expect(names('cobblestone')).toEqual([['stone_stairs', 1]])
++  expect(names('dirt')).toEqual([])
++
++  const legacyRegistry: any = PrismarineRegistry('1.20.4')
++  const Item: any = PItem('1.20.4')
++  const lid = (name: string) => legacyRegistry.itemsByName[name].id
++  const slot = (name: string, count: number) => ({ present: true, itemId: lid(name), itemCount: count, nbtData: undefined })
++  const recipe = (result: string, count: number) => ({ type: 'minecraft:stonecutting', recipeId: `minecraft:${result}`, data: { group: '', ingredient: [slot('stone', 1)], result: slot(result, count) } })
++  const legacyPacket = wire('1.20.4', 'declare_recipes', { recipes: [recipe('stone_stairs', 1), recipe('stone_slab', 2), recipe('stone_bricks', 1), recipe('chiseled_stone_bricks', 1)] })
++  const fromNotch = (notch: any): ShownStack | null => {
++    const item = Item.fromNotch(notch)
++    return item ? { type: item.type, count: item.count } : null
++  }
++  const legacy = readStonecutterRecipes(legacyPacket, fromNotch)!
++  expect(stonecutterOptions(legacy, lid('stone'), lookupsOf(legacyRegistry)).map(s => s && legacyRegistry.items[s.type].name))
++    .toEqual(['chiseled_stone_bricks', 'stone_bricks', 'stone_slab', 'stone_stairs'])
++})
++
++test('loom: the patterns a tag lists in its order, by the server\'s registry ids (a known pack\'s entries without data); the game\'s own lists without tags', () => {
++  const entries = bannerPatternEntries([
++    { key: 'minecraft:base' }, { key: 'minecraft:border' }, { key: 'minecraft:bricks' }, { key: 'minecraft:circle' }, { key: 'minecraft:creeper' },
++    { key: 'example:sun', value: { asset_id: 'example:sun_rays', translation_key: 'block.example.banner.sun' } },
++  ])
++  const tags: Record<string, number[]> = { 'minecraft:no_item_required': [3, 1], 'minecraft:pattern_item/creeper': [4, 5] }
++  const tag: ItemLookups['tag'] = (registry, name) => (registry === 'minecraft:banner_pattern' ? tags[name] : undefined)
++  expect(loomPatterns(entries, null, tag).map(e => [e.id, e.assetId, e.translationKey])).toEqual([
++    [3, 'minecraft:circle', 'block.minecraft.banner.circle'], [1, 'minecraft:border', 'block.minecraft.banner.border'],
++  ])
++  expect(loomPatterns(entries, { name: 'creeper_banner_pattern' }, tag).map(e => e.assetId)).toEqual(['minecraft:creeper', 'example:sun_rays'])
++  expect(loomPatterns(entries, { name: 'stick' }, tag)).toEqual([])
++
++  // (a server that sent no tags, before the registry was sent: the game's order and tags)
++  const builtIn = bannerPatternEntries(undefined)
++  const none = () => undefined
++  const plain = loomPatterns(builtIn, null, none)
++  expect(plain.length).toBe(32)
++  expect(plain[0]).toMatchObject({ id: 1, key: 'minecraft:square_bottom_left' })
++  expect(loomPatterns(builtIn, { name: 'field_masoned_banner_pattern' }, none).map(e => e.key)).toEqual(['minecraft:bricks'])
++
++  // a banner's layers: by registry id, or inline
++  const banner = { components: [{ type: 'banner_patterns', data: { layers: [{ pattern: { patternId: 3 }, colorId: 14 }, { pattern: { data: { assetId: 'example:sun_rays', translationKey: '' } }, colorId: 4 }] } }] }
++  expect(bannerItemLayers(banner, entries)).toEqual({ count: 2, blockEntity: { patterns: [{ pattern: 'minecraft:circle', color: 'red' }, { pattern: 'example:sun_rays', color: 'yellow' }] } })
++})
+diff --git a/src/react/inventory/stationLists.ts b/src/react/inventory/stationLists.ts
+new file mode 100644
+index 0000000..f81ac92
+--- /dev/null
++++ b/src/react/inventory/stationLists.ts
+@@ -0,0 +1,246 @@
++// Orthros: what the game's station screens list, as its client knows it (docs/browser-ports.md, "Minecraft ports"; the
++// screens themselves: react/inventory/StationLayers.tsx):
++// - the stonecutter's recipes (StonecutterMenu.setupRecipeList): since 1.21.2 the server's list of selectable recipes
++//   (declare_recipes: each an input set and the stack it shows), those whose input takes the item in the input slot in
++//   the server's order (SelectableRecipe.SingleInputSet.selectByInput) — a recipe button sends its index in that list —;
++//   before, every stonecutting recipe the server declared, those the item matches sorted by their result's description
++//   id (RecipeManager.getRecipesFor), as the server sorts them;
++// - the loom's patterns (LoomMenu.getSelectablePatterns): the banner_pattern registry's entries (registry_data since
++//   1.20.5, the game's own order before) a tag lists in its order — #no_item_required without a pattern item, else the
++//   item's provides_banner_patterns (pattern_item/<name>, the item's default) —, a pattern button sending its index;
++// - a banner's pattern layers, as the loom's preview and its six-layer limit read them.
++// Plain data and functions (the tags, the registry and the items given): StationLayers.tsx ties them to the bot — the
++// server's tags and registries, the game's own lists standing in for a server that sent none.
++import nbt from 'prismarine-nbt'
++
++const strip = (id: unknown) => String(id ?? '').replace(/^minecraft:/, '')
++const namespaced = (id: string) => (id.includes(':') ? id : `minecraft:${id}`)
++
++/** An item stack to show: its item id, count and components (1.20.5+) or NBT */
++export interface ShownStack {
++  type: number
++  count: number
++  components?: Array<{ type: string, data?: any }>
++  nbt?: any
++}
++
++// ---------------------------------------------------------------- stonecutter
++/** A set of registry entries as the protocol sends it (IDSet): a tag's name, or the ids */
++export interface IdSet { name?: string, ids?: number[] }
++/** A slot display (SlotDisplay) as the protocol sends it */
++export interface SlotDisplay { type: string, data?: any }
++
++export interface StonecutterRecipes {
++  /** since 1.21.2: the server's selectable recipes in its order */
++  selectable?: Array<{ input: IdSet, display: SlotDisplay }>
++  /** before: its stonecutting recipes, each its input items and result */
++  legacy?: Array<{ inputs: number[], result: ShownStack | null }>
++}
++
++/** The lookups the lists need: a tag's entries (undefined: no such tag), an item's name, whether it is a block's */
++export interface ItemLookups {
++  tag (registry: string, name: string): number[] | undefined
++  itemName (id: number): string | undefined
++  isBlock (name: string): boolean
++}
++
++const idSetIds = (set: IdSet | string | undefined, registry: string, lookups: ItemLookups): number[] => {
++  if (!set) return []
++  if (typeof set === 'string') return lookups.tag(registry, set) ?? []
++  if (Array.isArray(set.ids)) return set.ids
++  return set.name ? lookups.tag(registry, set.name) ?? [] : []
++}
++
++/** The first stack a slot display shows (SlotDisplay.resolveForFirstStack), null for none */
++export const firstStack = (display: SlotDisplay | undefined, lookups: ItemLookups, depth = 0): ShownStack | null => {
++  if (!display || depth > 8) return null
++  const { data } = display
++  switch (strip(display.type)) {
++    case 'item':
++      return typeof data === 'number' ? { type: data, count: 1 } : null
++    case 'item_stack':
++      return typeof data?.itemId === 'number' && data.itemCount > 0 ? { type: data.itemId, count: data.itemCount, components: data.components?.length ? data.components : undefined } : null
++    case 'tag': {
++      const ids = idSetIds(data, 'minecraft:item', lookups)
++      return ids.length ? { type: ids[0], count: 1 } : null
++    }
++    case 'with_remainder':
++      return firstStack(data?.input, lookups, depth + 1)
++    case 'with_any_potion':
++      return firstStack(data?.base, lookups, depth + 1)
++    case 'only_with_component':
++      return firstStack(data?.source, lookups, depth + 1)
++    case 'dyed_slot_demo':
++      return firstStack(data?.target, lookups, depth + 1)
++    case 'smithing_trim':
++      return firstStack(data?.base, lookups, depth + 1)
++    case 'composite':
++      for (const part of Array.isArray(data) ? data : []) {
++        const stack = firstStack(part, lookups, depth + 1)
++        if (stack) return stack
++      }
++      return null
++    default:
++      return null
++  }
++}
++
++/** A stack's description id (Item.getDescriptionId: a block's item has its block's) */
++const descriptionId = (name: string, lookups: ItemLookups) => `${lookups.isBlock(name) ? 'block' : 'item'}.minecraft.${name}`
++
++/**
++ * The stonecutter's recipes for the item in its input slot, in the order its buttons show them (a button sends its
++ * index): each the stack it shows (null: none, its button still counted).
++ */
++export const stonecutterOptions = (recipes: StonecutterRecipes, inputItem: number | undefined, lookups: ItemLookups): Array<ShownStack | null> => {
++  if (inputItem === undefined) return []
++  if (recipes.selectable) {
++    return recipes.selectable
++      .filter(recipe => idSetIds(recipe.input, 'minecraft:item', lookups).includes(inputItem))
++      .map(recipe => firstStack(recipe.display, lookups))
++  }
++  const matching = (recipes.legacy ?? []).filter(recipe => recipe.inputs.includes(inputItem))
++  const key = (stack: ShownStack | null) => {
++    const name = stack ? lookups.itemName(stack.type) : undefined
++    return name ? descriptionId(name, lookups) : ''
++  }
++  // (a stable sort by the result's description id, as Java's Comparator.comparing over the recipes)
++  return matching
++    .map(recipe => ({ stack: recipe.result, key: key(recipe.result) }))
++    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
++    .map(({ stack }) => stack)
++}
++
++/** A declare_recipes packet's stonecutter recipes; undefined when it has none (a format without them) */
++export const readStonecutterRecipes = (packet: any, fromNotch: (slot: any) => ShownStack | null): StonecutterRecipes | undefined => {
++  if (Array.isArray(packet?.stoneCutterRecipes)) {
++    return { selectable: packet.stoneCutterRecipes.map((recipe: any) => ({ input: recipe.input ?? {}, display: recipe.slotDisplay })) }
++  }
++  if (!Array.isArray(packet?.recipes)) return undefined
++  const legacy: StonecutterRecipes['legacy'] = []
++  for (const recipe of packet.recipes) {
++    if (strip(recipe?.type) !== 'stonecutting') continue
++    const inputs: number[] = []
++    for (const slot of Array.isArray(recipe.data?.ingredient) ? recipe.data.ingredient : []) {
++      const item = fromNotch(slot)
++      if (item) inputs.push(item.type)
++    }
++    legacy.push({ inputs, result: fromNotch(recipe.data?.result) })
++  }
++  return { legacy }
++}
++
++// ---------------------------------------------------------------- loom
++/** DyeColor by id */
++export const DYE_COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'] as const
++
++/** BannerPatterns' order: the banner_pattern registry's ids before the server sent it (1.19-1.20.4) */
++const BUILT_IN_PATTERNS = [
++  'base', 'square_bottom_left', 'square_bottom_right', 'square_top_left', 'square_top_right', 'stripe_bottom', 'stripe_top',
++  'stripe_left', 'stripe_right', 'stripe_center', 'stripe_middle', 'stripe_downright', 'stripe_downleft', 'small_stripes',
++  'cross', 'straight_cross', 'triangle_bottom', 'triangle_top', 'triangles_bottom', 'triangles_top', 'diagonal_left',
++  'diagonal_up_right', 'diagonal_up_left', 'diagonal_right', 'circle', 'rhombus', 'half_vertical', 'half_horizontal',
++  'half_vertical_right', 'half_horizontal_bottom', 'border', 'curly_border', 'gradient', 'gradient_up', 'bricks', 'globe',
++  'creeper', 'skull', 'flower', 'mojang', 'piglin'
++]
++
++/** The game's tag #no_item_required (26.3's), for a server that sent no banner pattern tags */
++const NO_ITEM_REQUIRED = [
++  'square_bottom_left', 'square_bottom_right', 'square_top_left', 'square_top_right', 'stripe_bottom', 'stripe_top',
++  'stripe_left', 'stripe_right', 'stripe_center', 'stripe_middle', 'stripe_downright', 'stripe_downleft', 'small_stripes',
++  'cross', 'straight_cross', 'triangle_bottom', 'triangle_top', 'triangles_bottom', 'triangles_top', 'diagonal_left',
++  'diagonal_up_right', 'diagonal_up_left', 'diagonal_right', 'circle', 'rhombus', 'half_vertical', 'half_horizontal',
++  'half_vertical_right', 'half_horizontal_bottom', 'border', 'gradient', 'gradient_up'
++]
++/** The game's pattern_item tags whose pattern is not named as the tag */
++const PATTERN_ITEM_PATTERNS: Record<string, string> = { bordure_indented: 'curly_border', field_masoned: 'bricks' }
++
++export interface BannerPatternEntry {
++  /** the registry id */
++  id: number
++  key: string
++  /** its texture: textures/entity/banner/<path>.png */
++  assetId: string
++  translationKey: string
++}
++
++const patternEntry = (id: number, key: string, value?: { asset_id?: string, translation_key?: string }): BannerPatternEntry => ({
++  id,
++  key: namespaced(key),
++  // (an entry the client knows — a known pack's — comes without its data: the game's, named as its key)
++  assetId: namespaced(value?.asset_id ?? key),
++  translationKey: value?.translation_key ?? `block.minecraft.banner.${strip(key).replaceAll('/', '.')}`,
++})
++
++/** The banner_pattern registry: the server's (registry_data, 1.20.5+), else the game's own */
++export const bannerPatternEntries = (serverEntries: Array<{ key: string, value?: any }> | undefined): BannerPatternEntry[] => {
++  if (serverEntries?.length) return serverEntries.map((entry, id) => patternEntry(id, entry.key, entry.value))
++  return BUILT_IN_PATTERNS.map((name, id) => patternEntry(id, name))
++}
++
++/** The tag of patterns a pattern item gives (its provides_banner_patterns: the item's default, pattern_item/<name>) */
++export const providedPatternTag = (item: { name?: string, components?: Array<{ type: string, data?: any }> } | null | undefined): string | undefined => {
++  if (!item) return undefined
++  const own = item.components?.find(component => component.type === 'provides_banner_patterns')?.data
++  if (typeof own === 'string' && own) return namespaced(own.replace(/^#/, ''))
++  const name = /^(.+)_banner_pattern$/.exec(item.name ?? '')?.[1]
++  return name ? `minecraft:pattern_item/${name}` : undefined
++}
++
++/** The loom's patterns for what its pattern slot holds (LoomMenu.getSelectablePatterns), in the tag's order */
++export const loomPatterns = (
++  entries: BannerPatternEntry[],
++  patternItem: { name?: string, components?: Array<{ type: string, data?: any }> } | null | undefined,
++  tag: ItemLookups['tag'],
++): BannerPatternEntry[] => {
++  const tagName = patternItem ? providedPatternTag(patternItem) : 'minecraft:no_item_required'
++  if (!tagName) return []
++  const ids = tag('minecraft:banner_pattern', tagName)
++  if (ids) return ids.map(id => entries[id]).filter(Boolean)
++  const itemPattern = tagName.startsWith('minecraft:pattern_item/') ? tagName.slice('minecraft:pattern_item/'.length) : undefined
++  const names = itemPattern ? [PATTERN_ITEM_PATTERNS[itemPattern] ?? itemPattern] : tagName === 'minecraft:no_item_required' ? NO_ITEM_REQUIRED : []
++  return names.map(name => entries.find(entry => entry.key === `minecraft:${name}`)).filter(Boolean) as BannerPatternEntry[]
++}
++
++/**
++ * A banner item's pattern layers, bottom first, in a banner block entity's form (the renderer's bannerLayers reads it:
++ * `patterns` of asset ids and dyes from the item's banner_patterns, 1.20.5+; its block entity's NBT before, `Patterns`
++ * of short codes and dye ids), and their count.
++ */
++export const bannerItemLayers = (
++  item: { components?: Array<{ type: string, data?: any }>, nbt?: any } | null | undefined,
++  entries: BannerPatternEntry[],
++): { count: number, blockEntity: any } => {
++  if (!item) return { count: 0, blockEntity: {} }
++  if (Array.isArray(item.components)) {
++    const layers = item.components.find(component => component.type === 'banner_patterns')?.data?.layers
++    const patterns = (Array.isArray(layers) ? layers : []).map((layer: any) => {
++      const pattern = layer?.pattern
++      const assetId = typeof pattern?.patternId === 'number' ? entries[pattern.patternId]?.assetId : pattern?.data?.assetId
++      return { pattern: assetId ? namespaced(assetId) : '', color: DYE_COLORS[layer?.colorId] ?? 'white' }
++    })
++    return { count: patterns.length, blockEntity: { patterns } }
++  }
++  let tag: any
++  try {
++    tag = item.nbt ? nbt.simplify(item.nbt) : undefined
++  } catch {}
++  const blockEntity = tag?.BlockEntityTag ?? {}
++  return { count: Array.isArray(blockEntity.Patterns) ? blockEntity.Patterns.length : 0, blockEntity: { Patterns: blockEntity.Patterns ?? [] } }
++}
++
++/** The dye an item gives a loom (its dye component, the dye's default) */
++export const dyeOf = (item: { name?: string, components?: Array<{ type: string, data?: any }> } | null | undefined): string | undefined => {
++  if (!item) return undefined
++  const own = item.components?.find(component => component.type === 'dye')?.data
++  if (typeof own === 'number') return DYE_COLORS[own]
++  if (typeof own === 'string') return strip(own)
++  const name = /^(.+)_dye$/.exec(item.name ?? '')?.[1]
++  return name && (DYE_COLORS as readonly string[]).includes(name) ? name : undefined
++}
++
++/** A banner item's base colour (BannerItem.getColor: its type's) */
++export const bannerColorOf = (name: string | undefined) => {
++  const color = /^(.+)_banner$/.exec(name ?? '')?.[1]
++  return color && (DYE_COLORS as readonly string[]).includes(color) ? color : undefined
++}

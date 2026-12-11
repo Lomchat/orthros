@@ -1,10 +1,12 @@
 // Browser check of Open to LAN on a Minecraft port (docs/browser-ports.md, "Minecraft ports", "Open to LAN"), its browser
-// world kind: a host — a guest of the site, so the client's own single player — creates a flat world, opens it to LAN
-// from the Game Menu with the other players' game mode set to Creative and reads the code the chat gives; a second
-// player (another browser context, in French) finds the world in Multiplayer ("Monde en réseau local") and joins it; both
-// see each other, the guest in creative, with the name they chose; the world is not saved to the guest's servers list or
-// its history (its client storage, localStorage or cookies: SAVED false). The requests either page made outside the site are
-// listed (EXTERNAL: none expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
+// world kind: a host — a guest of the site, so the client's own single player — creates a flat survival world (the game's
+// Create New World, src-patches/0073-sp-world-screens.patch: World tab, World Type: Superflat), opens it to LAN from the
+// Game Menu with the other players' game mode set to Creative and reads the code the chat gives; a second player (another
+// browser context, in French) finds the world in Multiplayer ("Monde en réseau local") and joins it; both see each other,
+// the guest in creative from its login on (its world shown before its first chunks have all come: the mode read then),
+// with the name they chose; the world is not saved to the guest's servers list or its history (its client storage,
+// localStorage or cookies: SAVED false). The requests either page made outside the site are listed (EXTERNAL: none
+// expected — no p2p.mcraft.fun, no dns.google). Screenshots in /tmp/orthros-scratch/minecraft-check-lan/.
 // The site's guests must reach the version (a dev server, or the machine's own loopback port of a server with libraries).
 //   tools/with-browser-slot.sh node tools/minecraft/check-lan.mjs <manifest> --url http://127.0.0.1:8386
 import fs from 'node:fs';
@@ -42,8 +44,18 @@ try {
 
   const host = await open(hostName, 'en-US');
   await host.frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
-  await host.frame.getByText('World Type: default').click({ timeout: 60000 });
-  await host.frame.getByText(/^Create( New World)?$/).click();
+  // (the game's Create New World — at once, as the game opens it when there is no world —: World, World Type until
+  // Superflat; a release before 0073 had the client's own screen, its World Type cycling to flat)
+  const create = host.frame.getByText(/^Create( New World)?$/);
+  await create.first().waitFor({ timeout: 60000 });
+  const older = host.frame.getByText('World Type: default', { exact: true });
+  if (await older.count()) await older.click();
+  else {
+    await host.frame.getByText(/^World$/).first().click();
+    const type = host.frame.getByText(/^World Type: /).first();
+    for (let i = 0; i < 6 && !/Superflat/.test(await type.textContent()); i++) await type.click();
+  }
+  await create.first().click();
   await spawned(host);
   step('host in its world');
   await host.page.waitForTimeout(3000);
@@ -75,6 +87,9 @@ try {
   await spawned(guest);
   step('guest in the host\'s world');
   const state = (p) => p.page.evaluate(() => { const b = document.getElementById('game').contentWindow.bot; return { mode: b.game.gameMode, players: Object.keys(b.players) }; });
+  // (its mode the moment its world shows: the host's, given in the login)
+  const shownMode = (await state(guest)).mode;
+  console.log('GUEST MODE when its world showed', shownMode);
   // (each in the other's player list: up to 20 s — a loaded machine's guest had none yet 3 s after spawning)
   let g, h;
   for (let i = 0; i < 20; i++) {
@@ -94,7 +109,7 @@ try {
   await guest.page.screenshot({ path: `${out}/4-guest-joined.png` });
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  const ok = !!code && g.mode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && external.size === 0;
+  const ok = !!code && g.mode === 'creative' && shownMode === 'creative' && h.players.includes(guestName) && g.players.includes(hostName) && !saved && external.size === 0;
   console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
 } catch (e) {
   console.log(`RESULT fail: ${e.message}`);
