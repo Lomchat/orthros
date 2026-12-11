@@ -21,9 +21,10 @@ test('the sound map: protocol ids from minecraft-data whichever its first id, ev
     const map = versionMap(events, names.map((name, i) => ({ id: i + first, name })));
     assert.deepEqual(Object.keys(map), ['0;entity.zombie.ambient', '1;block.note_block.imitate.zombie', '2;music.creative', '3;music.game', '4;block.stone.step', ';entity.chicken_picky.step']);
     assert.equal(map['0;entity.zombie.ambient'], '1;mob/zombie/say1;1;16;0.8,1;mob/zombie/say2;1;16');
-    // (the named event's variants, its volume multiplied in; its weights its own — the reference's weight not counted)
-    assert.equal(map['1;block.note_block.imitate.zombie'], '0.5;mob/zombie/say1;1;16;0.8,0.5;mob/zombie/say2;1;16');
-    assert.equal(map['2;music.creative'], '1;music/game/clark;2;16,1;music/game/sweden;1;16,1;music/game/creative/aria_math;1;16');
+    // (the named event's variants, its volume multiplied in; its weights its own — the reference's weight not counted —;
+    // each marked with the entry it came through: the client draws that entry, then the variant, as the game)
+    assert.equal(map['1;block.note_block.imitate.zombie'], '0.5;mob/zombie/say1;1;16;0.8;0,0.5;mob/zombie/say2;1;16;;0');
+    assert.equal(map['2;music.creative'], '1;music/game/clark;2;16;;0,1;music/game/sweden;1;16;;0,1;music/game/creative/aria_math;1;16');
     assert.equal(map['4;block.stone.step'], '1;step/stone1;1;8');
   }
   assert.throws(() => versionMap(events, [{ id: 1, name: 'music.game' }, { id: 3, name: 'block.stone.step' }]), /registry/);
