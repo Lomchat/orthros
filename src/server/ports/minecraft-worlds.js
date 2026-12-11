@@ -101,7 +101,10 @@ export const propertiesText = (entries) => Object.entries(entries).map(([k, v]) 
  * A world's server.properties: the dedicated server as close to the game's own single player as it goes — on
  * 127.0.0.1 only (the gateway is the way in), offline mode (Orthros checks the name), no spawn protection, no flight
  * kick, command blocks working, the world paused once nobody is in it, its console (RCON) on loopback for the manager —,
- * with the world's own settings (seed, type, mode, difficulty, structures). `cheats` is ops.json's, not a property.
+ * with the world's own settings (seed, type, mode, difficulty, structures). `cheats` is ops.json's, not a property:
+ * the owner's entry there is of level 4; a player made an operator otherwise (Open to LAN's guests, /op) gets
+ * `op-permission-level` 2, the game's gameplay commands — not the dedicated server's /ban, /op, /whitelist, /stop,
+ * /transfer, which the game's own LAN world never has.
  */
 export function serverProperties(world, { port, rconPort, rconPassword, viewDistance = 8, motd = world.name }) {
   return propertiesText({
@@ -111,7 +114,7 @@ export function serverProperties(world, { port, rconPort, rconPassword, viewDist
     'level-name': 'world', 'level-seed': world.seed ?? '', 'level-type': WORLD_TYPES[world.type] ?? WORLD_TYPES.normal, 'generate-structures': world.structures !== false,
     gamemode: world.gameMode === 'creative' ? 'creative' : 'survival', 'force-gamemode': false, hardcore: world.gameMode === 'hardcore',
     difficulty: world.gameMode === 'hardcore' ? 'hard' : world.difficulty ?? 'normal',
-    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 4, 'player-idle-timeout': 0,
+    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 2, 'player-idle-timeout': 0,
     'max-players': 8, 'white-list': true, 'enforce-whitelist': true, 'pause-when-empty-seconds': 60,
     'view-distance': viewDistance, 'simulation-distance': Math.min(viewDistance, 10), motd: motd.slice(0, 59),
   });

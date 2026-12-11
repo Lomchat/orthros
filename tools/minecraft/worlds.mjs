@@ -20,8 +20,11 @@
 //                                              is open to LAN (its guests leave with its host, as in the game)
 //   POST /worlds/<id>/lan { owner, gameMode, commands }   opened to LAN (the game's Open to LAN, minecraft-lan.js): its
 //                                              guests get `gameMode` at each join (a new one from the start: the
-//                                              server's default mode), every player an operator with `commands`; it
-//                                              stays open while it runs, and stops once its owner has been away a minute
+//                                              server's default mode), every player an operator with `commands` — of
+//                                              the server's op-permission-level 2, the game's gameplay commands: no
+//                                              /ban, /op, /whitelist, /stop, /transfer for a guest (the owner's own
+//                                              ops.json entry keeps level 4), and the ban lists emptied at each start —;
+//                                              it stays open while it runs, and stops once its owner has been away a minute
 //   POST /worlds/<id>/admit { owner, player }  a guest let into a world open to LAN (its name on the whitelist):
 //                                              { port }; player null: the game's status request
 //   POST /worlds/<id>/rename { owner, name }, POST /worlds/<id>/delete { owner }
@@ -137,6 +140,8 @@ function launch(w, player) {
   fs.writeFileSync(path.join(w.dir, 'server.properties'), serverProperties({ ...w.meta.settings, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, name: w.meta.name }, { port, rconPort: port + 100, rconPassword: password, viewDistance: W.viewDistance }), { mode: 0o600 });
   fs.writeFileSync(path.join(w.dir, 'whitelist.json'), JSON.stringify([{ uuid, name: player }], null, 2));
   fs.writeFileSync(path.join(w.dir, 'ops.json'), JSON.stringify(w.meta.settings.cheats ? [{ uuid, name: player, level: 4, bypassesPlayerLimit: false }] : [], null, 2));
+  // (no ban outlives a session: an operator's /ban or /ban-ip — a LAN guest's, its owner's — forgotten at the next start)
+  for (const f of ['banned-players.json', 'banned-ips.json']) fs.writeFileSync(path.join(w.dir, f), '[]\n');
   const heap = W.heapMB;
   const child = spawn(java, [`-Xms${Math.round(heap / 2)}M`, `-Xmx${heap}M`, '-XX:+UseCompactObjectHeaders', '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50',
     '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem', '-Djava.awt.headless=true', '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow',

@@ -5312,7 +5312,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     (`pause-when-empty-seconds=60`) and stops, saved (the console's `stop`), `idleSeconds` without a player, or a minute
     after its player's "Save and Quit to Title". Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
     `orthros-world.json` (name, settings, owner, last played), the server's files written at each start
-    (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`) and the game's own world folder `world/` —,
+    (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`, the ban lists `banned-players.json` and
+    `banned-ips.json` empty) and the game's own world folder `world/` —,
     `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups (`tools/backup.sh`). An account
     keeps `maxWorlds` worlds in `quotaMB`: no world created nor played (409 `quota`) once its worlds fill it, and a
     world played on past 1.5 × the quota (flights over new land) stopped, saved. The unit's `MemoryMax` must hold
@@ -5329,7 +5330,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     default, superflat, large biomes, amplified —, seed, structures, bonus chest — placed by the console's `place
     feature minecraft:bonus_chest` at the spawn once its player is there: the server keeps no chunk loaded before); no
     spawn protection, no kick for flying, command blocks working; commands ("Allow Commands") = the player an operator
-    of level 4 (`ops.json`), else not; the world's difficulty changed in game kept (asked of the console before a stop);
+    of level 4 (`ops.json`), else not — anyone made an operator otherwise (Open to LAN's guests, `/op`) gets the
+    server's `op-permission-level=2`, the game's gameplay commands, none of the dedicated server's own (`/ban`, `/op`,
+    `/whitelist`, `/stop`, `/transfer`: the game's LAN world has none of them); the world's difficulty changed in game
+    kept (asked of the console before a stop);
     the pause menu freezes the world's ticks (`tick freeze`, unfrozen when it closes or when nobody is in it), as single
     player pauses. The player is the account's Minecraft name of the page, the only one on the world's `whitelist.json`
     (its offline UUID); an account that changes its name keeps its inventory and progress: its files in `world/players/`
@@ -5387,20 +5391,25 @@ no account of the game's publisher — single player (a signed-in player's priva
   does the same (the port taken and left). The version's "local network" is this site's players who may play it (D170
   libraries, signed in where the version wants it): their Multiplayer lists the open worlds, refreshed every 3 s, as
   the game's LAN worlds ("Monde en réseau local", the host's "<player> - <world>"; `GET
-  /api/minecraft/<manifest>/lan`), and Direct Connection takes the code alone. A guest joins through the gateway with
+  /api/minecraft/<manifest>/lan`; joined, one is not saved to the player's servers or their history, as the game saves
+  no LAN world: its code lasts one session), and Direct Connection takes the code alone. A guest joins through the gateway with
   a name of their own, at `lan-<code>.<manifest>:443` or the code alone — `lan.dial` makes the connection once the
   login's name is checked:
   - a private world (`POST /api/minecraft/<manifest>/lan { world, gameMode, commands }`, its owner's): the manager makes
     the chosen mode the server's default (a new guest starts in it) and gives it to each guest at each join — as the
     game forces its LAN mode, a hardcore world aside —, with commands makes every player an operator, the owner too
-    (level 4, the game's for a LAN world: an operator by a selector, no name looked up), lets a guest in by writing
+    (by a selector, no name looked up; of level 2, `op-permission-level`: a guest's `/ban` is an unknown command — the
+    owner of a world with commands keeps the level 4 of its `ops.json`), lets a guest in by writing
     their name on the world's whitelist (`whitelist reload`), and no longer freezes the world in the owner's Game Menu.
-    Nothing stays: the whitelist and operators are written again at the next start, the world's own default mode put
+    Nothing stays: the whitelist and operators are written again at the next start, the ban lists emptied (no ban by a
+    guest or its owner outlives the session), the world's own default mode put
     back before it stops. Its guests leave with their host: Save and Quit stops the world at once ("Serveur fermé"), and
     a world whose owner has been away a minute is stopped. Checked on the game's server 26.1.2 (scratch, 2026-12-11):
     `defaultgamemode creative` then a new guest logs in creative, `op @a[name=…,limit=1]` "Made … a server operator"
-    (level 4 in ops.json, offline UUIDs), `whitelist reload` lets the written guest in and a third player is refused
-    (`multiplayer.disconnect.not_whitelisted`), `list` read as the manager reads it, `gamemode adventure <guest>`;
+    (offline UUIDs in ops.json), `whitelist reload` lets the written guest in and a third player is refused
+    (`multiplayer.disconnect.not_whitelisted`), `list` read as the manager reads it, `gamemode adventure <guest>`; with
+    `op-permission-level=2` and empty ban lists, the guest made an operator gets level 2 (`/gamemode creative` works, `/ban
+    <owner>` is `command.unknown.command`) while the owner's ops.json entry keeps 4;
   - a world of the browser (Space Squid): the page holds a WebSocket to `/api/minecraft/<manifest>/lan/host?version=&
     world=&gameMode=&commands=` (same origin, a player who may play the version with a name of theirs: the world is
     listed under it); each guest's connection is a channel of it — binary messages `[channel id, u32 big-endian][the
@@ -5450,8 +5459,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   code: `config.json` gets this site as its proxy, the player's version for the servers and the page's language as its
   default ("Languages"); the state of a listed server, which the client asks of api.mcstatus.io, is answered from
   Orthros' status (a world opened to LAN: from its list, "Open to LAN"; another server: offline); CSS hides what leads
-  outside (the main menu's links to its authors' sites, a server's join link to their site) and the pause screen's
-  buttons on its left (the owner's wish). The owner's
+  outside (the main menu's links to its authors' sites, a server's join link to their site, and the pause screen's
+  join-link row — their relay: gone from the client since Open to LAN, the rule kept for an older release the server
+  may still serve, a manifest not yet switched or a rollback) and the pause screen's buttons on its left (the owner's
+  wish). The owner's
   layout: Singleplayer above Multiplayer (its "Connect to server", renamed) on the main menu, the game mode and the
   version on the world creation screen itself (its "More options…" opened at once; its fixed "Save Type" gone) — a
   MutationObserver relabels and opens them as the client draws those screens. And a computer's touch screen is not shown

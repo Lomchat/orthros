@@ -13,8 +13,10 @@
 //   ignores the mouse: nothing could be clicked in the inventory on a laptop with a touch screen (the owner's, 2026-12-10;
 //   reproduced with a touch-capable context). A phone or a tablet — no fine pointer — keeps its touch;
 // - what leads outside, hidden: the main menu's links to its authors' sites, a server's join link (a link to their
-//   site); and the pause screen's buttons on its left, the item id under a tooltip (the game shows it only with its
-//   advanced tooltips);
+//   site), the pause screen's join-link row (a world shared through their relay and Google's and Cloudflare's STUN —
+//   gone from the client since the open-to-lan src-patch, the rule kept for an older release this server may still
+//   serve: a manifest not yet switched, a rollback); and the pause screen's buttons on its left, the item id under a
+//   tooltip (the game shows it only with its advanced tooltips);
 // - the owner's layout (2026-12-10): the main menu's Singleplayer above Multiplayer (its "Connect to server", renamed),
 //   without its first-visit hints, and the game mode on the world creation screen itself (its "More options…" opened
 //   at once);
@@ -120,6 +122,7 @@
   const style = document.createElement('style');
   style.textContent = `[class*="product-link"],
     [title^="Copy a link that opens this server"],
+    [class*="row"]:has(> [title="Display QR for the Join Link"]),
     div[style*="left: calc(env(safe-area-inset-left) + 5px)"]:has(> button),
     [class^="typeId-"] { display: none !important; }
     div[class^="menu-"]:not([class^="menu-row"]) > :has([data-test-id="singleplayer-button"]) { order: -1; }

@@ -213,7 +213,9 @@ export function minecraftLan({ getManifest, accept, registry, identify = () => u
       if (!await alive(room)) throw new Error('closed');
       if (room.kind === 'world') {
         const port = await worlds.admit(room.version, room.world, room.owner, name).catch(() => null);
-        if (!port) throw new Error(rooms.has(room.code) ? 'full' : 'closed');
+        // (not let in: its world stopped or no longer open — asked again now, the room closed then; never "full": the
+        // world's own server tells a guest that, in its words)
+        if (!port) { room.checked = null; await alive(room); throw new Error('closed'); }
         return net.connect({ host: '127.0.0.1', port, localAddress });
       }
       if (room.conns.size >= maxGuests) throw new Error('full');
