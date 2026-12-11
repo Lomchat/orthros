@@ -9,9 +9,17 @@
 // its own, Single player shows the list with its two tabs, not the creation, and the browser's tab stays a list. Evidence
 // (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Its browser is French: the client's own
 // buttons are found by their English or their French (releases with 0031-french-interface.patch show the latter).
+// --net <KB/s>: the page's link slowed to that rate (and 100 ms) — a first visit on a slow connection: the bytes the page
+// took over HTTP before the new world was drawn (BYTES), then the link watched 30 s in the world (THIN, part of RESULT):
+// the game's own server times a player out 15 s after a keep-alive left unanswered (Paper: 30 s) and sends its chunks in
+// batches the client paces (chunk_batch_received) — the keep-alives and batches that came, and the player still there.
+// --distance <n>: the player's render distance set before the world is created — this headless browser is a weak GPU
+// to the client (its default then 2, a computer's 10): what a slow link carries depends on it. --terrain: the default
+// world type instead of superflat — real terrain, whose chunks weigh several times a flat one's (a superflat area at
+// distance 8 came whole before the player spawned, ~0.7 KB a column: nothing for a slow link to carry after).
 // Start it through the browser slot guard:
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>
-//     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>]
+//     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>] [--distance <n>] [--terrain]
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 
@@ -36,12 +44,18 @@ try {
   const listed = (await (await api('/api/manifests')).json()).find((m) => m.name === name);
   if (listed?.runtime !== 'minecraft') throw new Error(`${name} is not a Minecraft version here`);
   page = await context.newPage();
+  // (--net: the game's own traffic too — its WebSocket's frames received, their bytes)
+  const ws = { bytes: 0, frames: 0 };
   if (arg('--net')) {
     const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;
     await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
+    cdp.on('Network.webSocketFrameReceived', ({ response: f }) => { ws.frames++; ws.bytes += f.opcode === 2 ? Math.floor(f.payloadData.length * 3 / 4) : f.payloadData.length; });
   }
   page.on('request', (r) => { const u = new URL(r.url()); if (['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) && u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws'))) external.set(u.origin, r.url()); });
   page.on('pageerror', (e) => errors.push(e.message));
+  // (the bytes it took over HTTP — compressed, headers included — until the new world was drawn)
+  let bytes = 0, counting = true;
+  page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (counting) bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
   page.on('console', (m) => { if (m.type() === 'error' && consoleErrors.length < 10) consoleErrors.push(m.text().slice(0, 300)); });
   await page.goto(`${base}${listed.launchUrl}`);
   await page.waitForSelector('#mcName');
@@ -50,6 +64,12 @@ try {
   await page.click('#play');
   const client = async () => { for (let i = 0; i < 120; i++) { const f = page.frames().find((x) => /\/app\/(.+\/)?index\.html/.test(x.url())); if (f) return f; await page.waitForTimeout(500); } throw new Error('no client frame'); };
   let frame = await client();
+  // (--distance <n>: the player's render distance set first — SwiftShader is a weak GPU to the client, whose default
+  // is then 2, against a computer's 10: what a slow link carries depends on it)
+  if (arg('--distance')) {
+    await frame.waitForFunction(() => !!window.options, null, { timeout: 90000 });
+    log(`render distance ${await frame.evaluate((d) => { window.options.renderDistance = d; return window.options.renderDistance; }, Number(arg('--distance')))}`);
+  }
   const spawned = async (what, since) => {
     await frame.waitForFunction(() => !!window.bot?.entity?.position && window.bot.game?.gameMode, null, { timeout: 180000 });
     // (the world drawn: chunks meshed by the renderer — with data of another version than the client's, none are)
@@ -74,14 +94,35 @@ try {
   for (let i = 0; i < 2; i++) await frame.getByText(/^Mode de jeu/).click();
   const worldTab = frame.getByRole('tab', { name: 'Monde' });
   if (await worldTab.count()) await worldTab.click();
-  await frame.getByText(/^Type :/).click();
+  if (!args.includes('--terrain')) await frame.getByText(/^Type :/).click();
   await page.screenshot({ path: `${root}/create.png` });
   await frame.getByRole('button', { name: 'Créer un nouveau monde' }).click();
   // (the loading screen while its server starts: the game's text, its percent sign single)
   const preparing = await frame.getByText(/Préparation de la zone d'apparition/).first().textContent({ timeout: 20000 }).catch(() => null);
   log(`loading screen: ${JSON.stringify(preparing)}`);
   const first = await spawned('created and joined', created);
+  counting = false;
+  log(`BYTES ${Math.round(bytes / 1024)} KB over HTTP before the world was drawn`);
   worldId = (await (await api(`/api/minecraft/${encodeURIComponent(name)}/worlds`)).json()).worlds?.find((w) => w.name === `Vérification ${player}`)?.id;
+  // (--net: the slow link watched 30 s in the world — keep-alives answered, chunk batches received, still connected)
+  let thin = null;
+  if (arg('--net')) {
+    log(`WS ${Math.round(ws.bytes / 1024)} KB in ${ws.frames} frames of the game's WebSocket before the world was drawn`);
+    const ws0 = ws.bytes;
+    await frame.evaluate(() => {
+      const r = window.__linkCheck = { keepAlives: 0, batchStarts: 0, batches: 0, batchChunks: 0, columns: 0, end: null, kicked: null }, c = window.bot._client;
+      c.on('keep_alive', () => { r.keepAlives++; });
+      c.on('chunk_batch_start', () => { r.batchStarts++; });
+      c.on('chunk_batch_finished', (p) => { r.batches++; r.batchChunks += Number(p?.batchSize) || 0; });
+      c.on('map_chunk', () => { r.columns++; });
+      window.bot.on('end', (reason) => { r.end = String(reason); });
+      window.bot.on('kicked', (reason) => { r.kicked = typeof reason === 'string' ? reason : JSON.stringify(reason); });
+    });
+    await page.waitForTimeout(30000);
+    thin = await frame.evaluate(() => ({ ...window.__linkCheck, inWorld: !!window.bot?.entity?.position, drawn: Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length }));
+    thin.wsKB = Math.round((ws.bytes - ws0) / 1024);
+    log(`THIN ${thin.inWorld && !thin.end && !thin.kicked ? 'ok' : 'FAIL'} 30 s in the world: ${JSON.stringify(thin)}`);
+  }
   // (as the player does it, with the client's own mouse: a block of the ground beside the player broken — creative: at
   // once —, then a stone given by a command — commands are allowed in a creative world — placed on the ground)
   await page.waitForTimeout(3000);
@@ -93,7 +134,10 @@ try {
     };
     const target = p.offset(2, -1, 0), was = b.blockAt(target)?.name;
     await click(target, 'left');
-    b.chat('/give @s minecraft:stone 1'); await sleep(2000);
+    // (the stone waited for: on a slow link still busy with the area's chunks, the answer comes behind them)
+    b.chat('/give @s minecraft:stone 1');
+    for (let i = 0; i < 30 && !b.inventory.slots.some((s) => s?.name === 'stone'); i++) await sleep(500);
+    await sleep(500);
     b.setQuickBarSlot(b.inventory.slots.findIndex((s) => s?.name === 'stone') - 36);
     const ground = p.offset(0, -1, 2);
     await click(ground, 'right');
@@ -140,7 +184,8 @@ try {
   await page.screenshot({ path: `${root}/tabs.png` });
   log(`worlds in this browser only: ${listKept ? 'the list with its tabs' : 'NOT the list'}; its tab: ${browserTabKept ? 'a list' : 'NOT a list'}`);
   const ok = createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
-    && first.drawn > 0 && second.drawn > 0 && first.mode === 'creative' && dug.now === 'air' && dug.placedNow === 'stone' && still === 'air' && kept === 'stone' && second.mode === 'creative';
+    && first.drawn > 0 && second.drawn > 0 && first.mode === 'creative' && dug.now === 'air' && dug.placedNow === 'stone' && still === 'air' && kept === 'stone' && second.mode === 'creative'
+    && (!thin || (thin.inWorld && !thin.end && !thin.kicked));
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   console.log(`RESULT ${ok ? 'ok' : 'fail'}`);
 } finally {

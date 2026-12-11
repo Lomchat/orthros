@@ -7951,12 +7951,17 @@ no account of the game's publisher — single player (a signed-in player's priva
     server's screenshot); the network is needed (no offline play in these worlds) and every action has the link's
     latency.
   - **Check**: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest>
-    --account <name> --url <server> [--restart]` (an account with no private world; its password never on the command
-    line) — no world anywhere: the creation opens by itself; create a creative superflat world, play it (the loading
-    screen's text read), dig a block, place one, save and quit, play it again (with `--restart`: once its server has
-    stopped), both kept; then, the world deleted and the browser said to keep worlds, the list with its two tabs rather
-    than the creation, the browser's tab a list too. Before a client release goes live, on its build, from scratch
-    folders: `install-server.mjs --engines-dir <e>` with the dev release (`dev.sh serve`'s
+    --account <name> --url <server> [--restart] [--net KB/s] [--distance n] [--terrain]` (an account with no private
+    world; its password never on the command line) — no world anywhere: the creation opens by itself; create a creative
+    superflat world, play it (the loading screen's text read), dig a block, place one, save and quit, play it again
+    (with `--restart`: once its server has stopped), both kept; then, the world deleted and the browser said to keep
+    worlds, the list with its two tabs rather than the creation, the browser's tab a list too. With `--net`, the page's
+    link slowed (and 100 ms): the bytes over HTTP before the new world was drawn (BYTES), then 30 s in the world watched
+    (THIN: the game's server times a player out 15 s after an unanswered keep-alive, Paper 30 s, and sends its chunks in
+    batches the client paces — the keep-alives and batches that came, the player still there); `--distance <n>` sets the
+    render distance first (this headless browser is a weak GPU to the client: 2 by default), `--terrain` keeps the
+    default world type (a superflat area weighs too little to load a slow link). Before a client release goes live, on
+    its build, from scratch folders: `install-server.mjs --engines-dir <e>` with the dev release (`dev.sh serve`'s
     `engines/minecraft-web-client-dev`) and the sound pack linked in `<e>`, a games folder whose manifest has `"engine":
     "minecraft-web-client-dev"` and a `worlds` entry on free ports (`"control": 25590, "ports": [25591, 25592],
     "maxRunning": 1`), `systemd-run --scope -p MemoryMax=6G node tools/minecraft/worlds.mjs <manifest> --games-dir <g>
@@ -8192,14 +8197,88 @@ no account of the game's publisher — single player (a signed-in player's priva
   owner's decision (DECISIONS.md), as for the textures the client bundles — and, since r6, the title screen's panorama,
   splashes and edition logo and the pack icon.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
-  [--version v] [--net KB/s]` — a reserved name refused on the page, then each guest (a context each) goes from the
-  client's main menu to its multiplayer list, selects the first server and joins it; outside requests listed; per guest
-  the time its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES). 2026-12-10,
-  SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s and 100 ms
-  a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed again. The
-  inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative; with a
-  touch screen, nothing before the patch, picked up after it. Single player's Space Squid without a browser: `node
-  tools/minecraft/squid-check.mjs <client tree>` ("Single player survival"); private worlds: `check-worlds.mjs`, Open to
-  LAN: `check-lan.mjs`, riding: `vehicles-check.cjs` (above). `check.mjs` also reads the title, Options (the game's
-  since `0074-options-screens.patch`, else the client's settings) and pause screens in French when the release has the
-  interface's language (FRENCH in its RESULT line).
+  [--version v] [--net KB/s] [--hidden minutes]` — a reserved name refused on the page, then each guest (a context each)
+  goes from the client's main menu to its multiplayer list, selects the first server and joins it; outside requests
+  listed; per guest the time its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES).
+  `--hidden <minutes>` (one guest, under `xvfb-run`): its tab then hidden behind another tab for that long, as a player
+  who switched tabs — Chrome started directly in a window (none of Playwright's switches that turn background throttling
+  off) and driven over CDP without Playwright's focus emulation (`connectOverCDP` `noDefaults`: a page it emulates stays
+  "visible") —; the guest must stay on the server's list (read every 15 s), connected, its page really hidden (HIDDEN:
+  its visibility changes, the longest gap of a 1-second timer, the keep-alives answered, its audio contexts).
+  2026-12-10, SwiftShader: two players joined in 10.7 s and saw each other (26.1); 1.21.4 and 1.12.2 joined; at 300 KB/s
+  and 100 ms a first visit joined in 30.5 s; no outside request. Single player: a world created, drawn, saved and listed
+  again. The inventory with real input (xdotool, headed Chrome): items picked up and put down, in survival and creative;
+  with a touch screen, nothing before the patch, picked up after it. Single player's Space Squid without a browser:
+  `node tools/minecraft/squid-check.mjs <client tree>` ("Single player survival"); private worlds: `check-worlds.mjs`,
+  Open to LAN: `check-lan.mjs`, riding: `vehicles-check.cjs` (above). `check.mjs` also reads the title, Options (the
+  game's since `0074-options-screens.patch`, else the client's settings) and pause screens in French when the release
+  has the interface's language (FRENCH in its RESULT line).
+- **Checked in a browser on r6** (2026-12-11, browser-verification-sweep: what earlier packages built but could not
+  see, on the stacked build — the pinned sources with `src-patches` 0001-0079, its dist the live release's — served by
+  a dev server; SwiftShader, the browsers through the slot guard; evidence, logs and the sweep's own script in
+  `data/proof/minecraft-2026-12-11/browser-verification-sweep/`).
+  - *A scratch vanilla 26.3 server* (hardcore, superflat, commands by RCON; the client on 26.3 in French; one headed
+    Chrome under Xvfb, real keys by xdotool; four runs, the last two re-checking what the first ones' script got
+    wrong):
+    - 26.2/26.3 content: the creative inventory's search finds 26.3's items by their French names — Cinabre and its
+      variants, Soufre and its variants, the Œuf d'apparition de cube de soufre, the 16 Coussins, the Peuplier set —; a
+      summoned sulfur cube drawn; 26.3-only sounds played from the 26.3 pack (`block.sulfur.place` and
+      `block.cinnabar.place` by `/playsound`, the small sulfur cube's jump and squish).
+    - The recipe book (survival, every recipe given): four tabs bounced as the book opened on the new recipes; the
+      search "chêne" kept 5 collections, "minecraft:oak" 5, "autre:oak" none, "minecraft:" a full page.
+    - Use poses (first person, and third for the spear and the trident): the trident raised in the rain, then
+      Riptide's launch (+10 blocks, its `riptide3` sound, the trident pointing ahead while spinning); the brush on the
+      ground, a bundle holding items, a goat horn at the mouth, an iron spear raised (a plain one, given without
+      components), the trident and the spear held up in third person. Riptide's third-person spin was not
+      caught: over before a frame of SwiftShader's 6 fps showed it.
+    - The glint, counted in the renderer's scene (its glint overlays per entity) beside a plain twin of each: a framed
+      sword 1 overlay against 0, a dropped sword 1 against 0, a dropped enchanted golden apple 1 (its default glint),
+      an armour stand's four enchanted pieces 4 against 0, the held sword 1; on screen the framed enchanted sword's
+      purple sheen (+4 blue, +2 red on average over the frame against its twin).
+    - The framed map's turn: an empty map used at the spawn over an F of red wool, framed at ItemRotation 0, 1, 2 and
+      3: the F upright, then turned 90°, 180° and 270° clockwise as seen, the player's marker turning with it, as the
+      game's ItemFrameRenderer turns a map by quarter turns.
+    - The elytra: jump twice in the air wearing one (survival), the glide confirmed by the server and its loop
+      (`elytra_loop`) heard. The Nether's ambient particles (`spreadplayers` into each biome, the renderer's particle
+      module counted 4 s): basalt deltas 2468 white ash, soul sand valley 218 ash, a warped forest's edge 56 warped
+      spores (the crimson forest's spot had no room to spread to: not counted). With Night Vision on, the warped
+      forest's fog is bright pink and the soul sand valley's cyan, as the game brightens a fog's colour.
+    - Hardcore death (`/kill`): "Game over !", the death message, "Score : 0", "Devenir spectateur" and "Menu
+      principal", no Ressusciter; Devenir spectateur puts the player in spectator mode (the ordinary death screen —
+      "Vous êtes mort(e) !", Ressusciter — seen on FC2M2, below).
+    - Escape and the keyboard lock with real keys: out of full screen, the mouse captured, Ctrl held once shows the
+      page's Ctrl+W hint (in French); Escape frees the mouse (the browser's) and the pause screen opens and stays
+      (escape.js `freedOpensMenu`); Escape again: back in the game, the mouse captured again. F11: the Orthros page's
+      full screen with its keyboard lock; Escape opens the pause screen and keeps the full screen, Escape closes it;
+      Ctrl then W held: the game's sprint forward (3.2 blocks to a wall; 10.7 in an earlier run), no leave prompt, the
+      tab kept; Escape held 2.6 s leaves the full screen (Chrome's own way out). In one run Ctrl and W were pressed at
+      the same instant (xdotool, 0 ms apart): the game saw the sprint, not the forward key; 250 ms apart, as a hand
+      presses them, it walks.
+    - Not right: the player's own goat horn and brush make no sound for them — the game plays both on the user's side
+      (`InstrumentItem.play`, `BrushItem.onUseTick`, whose dust particles are the client's too), the server leaves the
+      user out —; the spyglass's use and stop do sound.
+    - Not checked: capes (offline-mode servers carry none), the sniffer's digging loop (its AI digs when it likes),
+      the Key Binds screen's gamepad column, the recipe book's reset at a new login.
+  - *FC2M2* (Paper 26.3) as Check guests, no command: `check.mjs --players 1 --net 85` from a cold cache joined and
+    spawned at 64.3 s, the world shown at 73.6 s, 4449 KB over HTTP before it (r6's own measurement above: 59.3 s,
+    72.4 s, 4.3 MB), French ok, no outside request. `check.mjs --hidden 10`: the tab hidden behind another for 10
+    minutes, the guest on the server's list at every poll and after, never disconnected, 588 keep-alives answered
+    meanwhile; the page's 1-second timer kept its pace (median 1000 ms, longest 1002: no intensive throttling, as for
+    an audible tab — the client's silent keep-awake sound, its audio contexts running). The guest was killed by a
+    spider meanwhile, as an idle player is.
+  - *Open to LAN* (`check-lan.mjs`, dev server): the host in its flat world at 9.9 s, the code in chat, the guest in
+    French finding "Monde en réseau local" and in the host's world at 29.4 s, creative from its login, each in the
+    other's list, the world saved nowhere, no outside request.
+  - *A private world* (scratch manager, vanilla 26.1.2, the client on 26.1; `check-worlds.mjs --net 85`, cold cache):
+    the creation opened by itself at 41 s (the page's files over the slow link), the player in the new world 44-49 s
+    after Create (its server started meanwhile), 4.7 MB over HTTP before it was drawn; three runs passed the whole
+    check (create, dig, place, save and quit, play again, the list's tabs). The render distance matters there: this
+    headless browser is a weak GPU to the client, whose default is then 2 — 25 columns, 58 KB over the game's
+    WebSocket before the world showed (`check.mjs`'s numbers above are at that distance too). At a computer's 10
+    (`--distance 10`, the server's 8), a superflat area came whole before the spawn (213 KB) and left the link nothing
+    to carry; on real terrain (`--terrain`) the 30 s after the spawn carried 724 KB in 67 chunk batches of 1.4 columns
+    on average (94 columns; the game's WebSocket got ~24 KB/s of the 85 under CDP throttling), 3 keep-alives answered
+    within the 15 s, no time-out: the game's batches paced by the client's answers, as in the game. That terrain run
+    then stopped on the check's own `/give`, whose answer came behind the chunks after the 2 s it waited (it now waits
+    up to 15 s), not on the client. One 404 in the page's console in each run, not identified (the dev server logs no
+    requests).
