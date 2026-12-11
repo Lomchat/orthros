@@ -7,7 +7,9 @@
 // game's "Save and Quit to Title"), then plays it again — with --restart once its server has stopped, the world read
 // back from its files — and finds both as it left them. Last, the world deleted and this browser said to keep worlds of
 // its own, Single player shows the list with its two tabs, not the creation, and the browser's tab stays a list. Evidence
-// (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Start it through the browser slot guard:
+// (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Its browser is French: the client's own
+// buttons are found by their English or their French (releases with the src-patch french-interface show the latter).
+// Start it through the browser slot guard:
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>
 //     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>]
 import fs from 'node:fs';
@@ -58,7 +60,7 @@ try {
   };
   // (Single player: no world on Orthros nor in this new browser: the game's world creation opens by itself)
   await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
-  const creation = frame.locator('input[placeholder="Nom du monde"]'), list = frame.getByText('Create New World', { exact: true });
+  const creation = frame.locator('input[placeholder="Nom du monde"]'), list = frame.getByText(/^(Create New World|Créer un nouveau monde)$/);
   await creation.or(list).first().waitFor({ timeout: 30000 });
   // (the list shows while the client asks whether this browser keeps worlds: the creation follows within a moment)
   const createdByItself = await creation.waitFor({ timeout: 10000 }).then(() => true, () => false);
@@ -110,7 +112,7 @@ try {
   await frame.getByText(`Vérification ${player}`).first().click({ timeout: 30000 });
   await page.screenshot({ path: `${root}/list.png` });
   const again = Date.now();
-  await frame.getByText('Load World', { exact: true }).click();
+  await frame.getByText(/^(Load World|Jouer dans ce monde)$/).click();
   const second = await spawned('played again', again);
   await page.waitForTimeout(3000);
   const [still, kept] = await frame.evaluate((ps) => ps.map((p) => window.bot.blockAt(new window.bot.entity.position.constructor(p[0], p[1], p[2]))?.name), [dug.at, dug.placed]);
@@ -131,7 +133,7 @@ try {
   const listKept = !await creation.isVisible() && await frame.getByText('Tes mondes (Orthros)').isVisible();
   await frame.getByText('Dans ce navigateur').click();
   await page.waitForTimeout(3000);
-  const browserTabKept = await frame.getByText('Select Saved World').isVisible();
+  const browserTabKept = await frame.getByText(/^(Select Saved World|Choix du monde)$/).isVisible();
   await page.screenshot({ path: `${root}/tabs.png` });
   log(`worlds in this browser only: ${listKept ? 'the list with its tabs' : 'NOT the list'}; its tab: ${browserTabKept ? 'a list' : 'NOT a list'}`);
   const ok = createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
