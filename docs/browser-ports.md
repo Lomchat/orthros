@@ -5711,14 +5711,17 @@ no account of the game's publisher — single player (a signed-in player's priva
   `CartographyTableScreen` and their menus in the 26.3 client jar, read with javap), drawn under the window's slots
   (`src/react/inventory/StationLayers.tsx`, through `WindowLayers.tsx`'s `renderLayer`) from lists made as the game's
   client makes them (`src/react/inventory/stationLists.ts`). A button sends its index as the game does
-  (`container_button_click`, the select sound `ui.stonecutter.select_recipe` / `ui.loom.select_pattern`), the choice
-  shown at once and then the server's data slot (`windowData`). **Stonecutter**: the server's selectable recipes
-  (`declare_recipes`, kept from the join: since 1.21.2 each an input set — ids or an item tag, the server's tags — and
-  the stack it shows), those that take the input item in the server's order (`selectByInput`); before 1.21.2 every
+  (`container_button_click`, the select sound `ui.stonecutter.select_recipe` / `ui.loom.select_pattern` at the
+  interface's volume 0.25, `SimpleSoundInstance.forUI`), the choice shown at once and then the server's data slot
+  (`windowData`); the wheel scrolls a list anywhere on the screen but over a bundle with items, whose slot takes it
+  first (`AbstractContainerScreen.mouseScrolled`, `BundleMouseActions`). **Stonecutter**: the server's selectable
+  recipes (`declare_recipes`, kept from the join: since 1.21.2 each an input set — ids or an item tag, the server's tags
+  — and the stack it shows), those that take the input item in the server's order (`selectByInput`); before 1.21.2 every
   stonecutting recipe, those the item matches sorted by their result's description id (`getRecipesFor`); four by three
   buttons (16 × 18 at 52, 14), the result's tooltip, the scroller (wheel anywhere, drag) disabled up to 12, the list
-  back to its top at each change of the input slot, the recipe already chosen not sent again. **Loom** (1.19+): the
-  patterns of a tag in its order — `#no_item_required` without a pattern item, else the item's
+  back to its top at each change of the input slot, no recipe chosen as soon as another item is put in (as the client's
+  `StonecutterMenu.slotsChanged`, not waiting for the server's -1), the recipe already chosen not sent again. **Loom**
+  (1.19+): the patterns of a tag in its order — `#no_item_required` without a pattern item, else the item's
   `provides_banner_patterns` (its default `pattern_item/<name>`) — by the `banner_pattern` registry's ids (the server's
   `registry_data`, the item tooltips' `registryEntries`; the game's own order before 1.20.5), shown for a banner and a
   dye; four by four buttons (14 × 14 at 60, 13), each a grey 5 × 10 banner with the pattern's texture
@@ -5736,15 +5739,19 @@ no account of the game's publisher — single player (a signed-in player's priva
   map two duplicated frames at 0.34, with a glass pane the lock; the error mark for a locked map with paper or glass, or
   paper on a map that cannot grow (`#extendable_maps`, scale 4); none while the client has no data for the map (its
   scale and lock: the item tooltips' `mapState`). The server's tags in order: `debugScreen.ts` `tagEntries`. Checked
-  2026-12-11 on a scratch Paper 26.3 (`tools/minecraft/dev.sh`, the dev build): in a browser the stonecutter's 11
-  recipes for stone in the server's order, "Escalier en roche" on hover, a click giving stone stairs then chiseled stone
-  bricks; without a browser, the client's own mineflayer and libraries as a bot and the lists of `stationLists.ts` from
-  what the server sent: each of the 11 stonecutter buttons, four loom patterns (red stripe, gradient, square, border),
-  the creeper pattern item, the smithing error slot and the netherite upgrade, the inventory unshifted after the
-  smithing table, a map scaled and locked (14/14); `stationLists.test.ts` reads 26.3 and 1.20.4 `declare_recipes` off
-  the wire. Not checked in a browser: the loom's, the smithing table's and the cartography table's drawing. Not done:
-  the smithing table's armour stand preview; the loom before 1.19 (patterns by their own ids); single player (Space
-  Squid has none of these stations).
+  2026-12-11 on a scratch Paper 26.3 (`tools/minecraft/dev.sh`, the dev build), in a browser (26/26): the stonecutter's
+  11 recipes for stone in the server's order, "Escalier en roche" on hover, a click giving stone stairs then chiseled
+  stone bricks, then cobblestone put in with the server's data slots held back — no recipe chosen, its first one chosen
+  by a click; the loom's 16 first patterns, "Champagne de gueules" on hover, the red stripe made and previewed, the
+  wheel scrolling the list but not over a bundle, the creeper pattern item alone and chosen; the smithing table's hints
+  and error mark with its tooltip, then the netherite sword; the cartography table's map, scaled with paper, locked with
+  a glass pane; the select sounds at 0.25; no request outside the site. Without a browser, the client's own mineflayer
+  and libraries as a bot and the lists of `stationLists.ts` from what the server sent: each of the 11 stonecutter
+  buttons, four loom patterns (red stripe, gradient, square, border), the creeper pattern item, the smithing error slot
+  and the netherite upgrade, the inventory unshifted after the smithing table, a map scaled and locked (14/14);
+  `stationLists.test.ts` reads 26.3 and 1.20.4 `declare_recipes` off the wire. Not done: the smithing table's armour
+  stand preview; the loom before 1.19 (patterns by their own ids); single player (Space Squid has none of these
+  stations).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
