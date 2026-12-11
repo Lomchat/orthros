@@ -6524,51 +6524,52 @@ no account of the game's publisher — single player (a signed-in player's priva
   — after the login (before its chunks), a respawn, a world change (portal, `/mv`) —, since the same patch (its
   dependency patch: `playerLogin.js`, `respawn.js`, `world.js`'s `sendLevelChunksLoadStart`): it sent none, so a guest
   of a browser world opened to LAN and every respawn in single player would have stayed on the screen until its 30 s
-  timeout. Space Squid also answers a respawn asked by name (`respawn.js`: `client_command`'s action is a mapper in
-  every version's protocol, so a parsed packet — a LAN guest's — says `perform_respawn` where the page's own player's
-  in-memory one says 0): a guest of a browser world never came back from the death screen, and the client's Auto Respawn
-  option (mineflayer's own respawn, by name) did nothing in single player. `squid-check.mjs` checks the level event
-  after the login and a respawn, and a respawn asked by name (its bot without mineflayer's auto respawn, as the client's
-  default). Checked 2026-12-11 in a browser (dev server, SwiftShader, one run; the packets read in the page): on a
-  scratch vanilla 26.1.2 server (the private worlds' server, the client on 26.1), a death 3000 blocks from the spawn:
-  respawn, position, the level event, then the health 20 a few ms later (the stale-alive window), the screen closed on
-  the camera's section 0.86 s after the respawn; in the browser's single player the host's death respawn closed on its
-  section after 1.5 s (the old world's columns there: the renderer's quiet), `/changeworld nether` and back after
-  0.36-1.25 s, a LAN guest's first join on its section 7.3-7.8 s after its double click (its page loaded before); that
-  guest's respawn found the bug above (fixed, then checked by `squid-check.mjs`, not again in a browser). A respawn —
-  after death, through a portal, a dimension change — shows "Chargement du terrain..." again by the same rule from the
-  respawn (its section counts once its column was drawn again since — the old world's, at the same coordinates, may
-  still be on screen —, or once the renderer is quiet 1.5 s). A disconnect is the game's DisconnectedScreen: its grey
-  title — "Échec de connexion au serveur" before the login succeeded (the gateway's name refusal, a server offline),
-  "Connexion perdue" after —, the reason once (the server's, formatted; "Délai de connexion expiré" for a silent
-  connection, "Fin du flux" for a closed one, the error's message without its stack for a client error), one button:
-  "Retour à la liste des serveurs" after a server, "Retour au menu principal" after a world or from the death screen —
-  no client details (server, proxy, version, name, release, last status, last packet), Reconnect, Reset App, packet
-  inspection, Authenticate or proxy bypass, no R to reconnect. A connection to a server only (a private world's too):
-  single player and a peer's world keep the client's own error screen, whose Reconnect (a reload) is what recovers a
-  local server that failed. Leaving (the pause screen's Disconnect, the death screen's Title Screen) and that button go
-  back to the menus without reloading the page (single player's own server still reloads: its world, files and workers
-  are the page's): the server list after a server, the title screen after a world. The menus come back at once, the
-  session's world reset before their background starts. The session's connection ends there too: its own end first (its
-  keep-alive timer would otherwise throw into the next session), its listeners removed (nothing it still receives
-  reaches the world just reset) and its client inert (`on`/`off`/`removeListener` do nothing); the page's `bot` is
-  cleared in the next task, once the in-game interface has unmounted — its components' cleanups read it (`bot.off`):
-  cleared first, a cleanup threw and took the whole interface down, the server list blank (what the browser check found
-  after a kick, 2026-12-11). What the left world still had in flight is dropped: a sound loaded after the leave (the
-  client's sound system checks the world is still there; the renderer's, that its listener is), a section to mesh with
-  no mesher worker (the renderer: both threw on FC2M2, where sounds and block changes keep coming). A late error or kick
-  of a session already over (cancelled, left) is only logged: the menus stay. (A server row's Join took no focus on
-  press: focusing selected its row, and the selected row above it — the first, selected as the list opens; once a server
-  was joined, the client saved it there again, a second row showing its address — lost its line of actions, so the row
-  moved up under the pointer and the click was lost: the browser check's rejoin after a disconnect, 2026-12-11. The
-  game's multiplayer screen since has no Join on its rows, no line of actions and saves no server joined: "The
-  multiplayer screen".) Timeouts: the game's read timeout (30 s without any data, decided a second later so messages a
-  stalled page queued come first) and a server's keep-alive missing for 45 s (it was 240 s: a dead connection stayed on
-  screen for 4 minutes; its end is the game's "Délai de connexion expiré", not an error the client reports); a hidden or
-  covered tab keeps its connection by default (Stay Connected In Background on: the client's silent sound keeps the
-  browser from slowing the tab's timers; server connections only, not single player's). A server's packet may be up to 8
-  MiB uncompressed, the game's limit (the client dropped those over 2 MiB). No "Loading world chunks" toast by default
-  (Options > Client Settings... > Loading Messages).
+  timeout (still so for a guest whose host's page is of a release before this patch: its Space Squid sends no event, so
+  each join and respawn there waits the 30 s until the host loads its page again). Space Squid also answers a respawn
+  asked by name (`respawn.js`: `client_command`'s action is a mapper in every version's protocol, so a parsed packet — a
+  LAN guest's — says `perform_respawn` where the page's own player's in-memory one says 0): a guest of a browser world
+  never came back from the death screen, and the client's Auto Respawn option (mineflayer's own respawn, by name) did
+  nothing in single player. `squid-check.mjs` checks the level event after the login and a respawn, and a respawn asked
+  by name (its bot without mineflayer's auto respawn, as the client's default). Checked 2026-12-11 in a browser (dev
+  server, SwiftShader, one run; the packets read in the page): on a scratch vanilla 26.1.2 server (the private worlds'
+  server, the client on 26.1), a death 3000 blocks from the spawn: respawn, position, the level event, then the health
+  20 a few ms later (the stale-alive window), the screen closed on the camera's section 0.86 s after the respawn; in the
+  browser's single player the host's death respawn closed on its section after 1.5 s (the old world's columns there: the
+  renderer's quiet), `/changeworld nether` and back after 0.36-1.25 s, a LAN guest's first join on its section 7.3-7.8 s
+  after its double click (its page loaded before); that guest's respawn found the bug above (fixed, then checked by
+  `squid-check.mjs`, not again in a browser). A respawn — after death, through a portal, a dimension change — shows
+  "Chargement du terrain..." again by the same rule from the respawn (its section counts once its column was drawn again
+  since — the old world's, at the same coordinates, may still be on screen —, or once the renderer is quiet 1.5 s). A
+  disconnect is the game's DisconnectedScreen: its grey title — "Échec de connexion au serveur" before the login
+  succeeded (the gateway's name refusal, a server offline), "Connexion perdue" after —, the reason once (the server's,
+  formatted; "Délai de connexion expiré" for a silent connection, "Fin du flux" for a closed one, the error's message
+  without its stack for a client error), one button: "Retour à la liste des serveurs" after a server, "Retour au menu
+  principal" after a world or from the death screen — no client details (server, proxy, version, name, release, last
+  status, last packet), Reconnect, Reset App, packet inspection, Authenticate or proxy bypass, no R to reconnect. A
+  connection to a server only (a private world's too): single player and a peer's world keep the client's own error
+  screen, whose Reconnect (a reload) is what recovers a local server that failed. Leaving (the pause screen's
+  Disconnect, the death screen's Title Screen) and that button go back to the menus without reloading the page (single
+  player's own server still reloads: its world, files and workers are the page's): the server list after a server, the
+  title screen after a world. The menus come back at once, the session's world reset before their background starts. The
+  session's connection ends there too: its own end first (its keep-alive timer would otherwise throw into the next
+  session), its listeners removed (nothing it still receives reaches the world just reset) and its client inert
+  (`on`/`off`/`removeListener` do nothing); the page's `bot` is cleared in the next task, once the in-game interface has
+  unmounted — its components' cleanups read it (`bot.off`): cleared first, a cleanup threw and took the whole interface
+  down, the server list blank (what the browser check found after a kick, 2026-12-11). What the left world still had in
+  flight is dropped: a sound loaded after the leave (the client's sound system checks the world is still there; the
+  renderer's, that its listener is), a section to mesh with no mesher worker (the renderer: both threw on FC2M2, where
+  sounds and block changes keep coming). A late error or kick of a session already over (cancelled, left) is only
+  logged: the menus stay. (A server row's Join took no focus on press: focusing selected its row, and the selected row
+  above it — the first, selected as the list opens; once a server was joined, the client saved it there again, a second
+  row showing its address — lost its line of actions, so the row moved up under the pointer and the click was lost: the
+  browser check's rejoin after a disconnect, 2026-12-11. The game's multiplayer screen since has no Join on its rows, no
+  line of actions and saves no server joined: "The multiplayer screen".) Timeouts: the game's read timeout (30 s without
+  any data, decided a second later so messages a stalled page queued come first) and a server's keep-alive missing for
+  45 s (it was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de connexion
+  expiré", not an error the client reports); a hidden or covered tab keeps its connection by default (Stay Connected In
+  Background on: the client's silent sound keeps the browser from slowing the tab's timers; server connections only, not
+  single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the client dropped those over 2
+  MiB). No "Loading world chunks" toast by default (Options > Client Settings... > Loading Messages).
 - **The multiplayer screen** as the game's (`src-patches/0077-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
   client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
   ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,
