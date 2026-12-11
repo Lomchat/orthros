@@ -12,7 +12,9 @@
 // Start it through the browser slot guard:
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
 //     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
-// --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection.
+// --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection. Each guest's
+// world shown (the loading screen closed: SHOWN) and the bytes its page took over HTTP until then (BYTES: the client's
+// files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
 // Its guests are not signed in: on a site whose libraries are invite-only (the live one) run it from the machine against
 // the server's own loopback port (--url http://127.0.0.1:8095 for orthros.service), a local request without
 // X-Forwarded-For reading every game; through the public front it would find the version in no library.
@@ -46,6 +48,9 @@ try {
       const cdp = await context.newCDPSession(page), rate = Number(arg('--net')) * 1024;
       await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
     }
+    // (the bytes it took over HTTP — body and headers as they came, compressed —, until its world showed)
+    page.bytes = 0;
+    page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) page.bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
     page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
     page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
     await page.goto(`${base}${listed.launchUrl}`);
@@ -111,6 +116,10 @@ try {
   console.log(`JOINED ${online} / ${players} at ${at()} s`);
   const spawned = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.bot?.entity?.position, null, { timeout: 60000 }).then(() => true, () => false)));
   console.log(`SPAWNED ${spawned.filter(Boolean).length} / ${players} at ${at()} s`);
+  // (its world shown: the client's loading screen closed)
+  const shown = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 60000, polling: 100 }).then(() => { p.shown = at(); return true; }, () => false)));
+  console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${at()} s`);
+  for (const p of pages) console.log(`BYTES ${Math.round(p.bytes / 1024)} KB over HTTP before its world showed (${p.shown ?? 'not shown'} s)`);
   await new Promise((r) => setTimeout(r, seconds * 1000));
   // (with the release's French interface: the first guest's pause screen, then back to the game)
   let frenchOk = true;

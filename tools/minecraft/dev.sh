@@ -14,7 +14,8 @@
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
 #                                                 the game's languages and vanilla assets (lock.json vanillaAssets) when
-#                                                 the builds' caches have them (else the live release's vanilla-assets/);
+#                                                 the builds' caches have them (else the live release's vanilla-assets/),
+#                                                 brotli copies as an install makes them (brotli-copies.mjs);
 #                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered) and
 #                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
@@ -145,6 +146,9 @@ case $cmd in
       if [ -d "$data/engines/$live/app/vanilla-assets" ]; then cp -r "$data/engines/$live/app/vanilla-assets" "$rel/app/"
       else echo "dev.sh: no vanilla assets in this dev release (no cached client jar, none in $live): no bitmap fonts, no End Poem" >&2; fi
     fi
+    # (brotli copies, as an install makes them: a measurement on a slow link sees the bytes players get — those of a
+    # build before kept by their digests, so a rebuild compresses only what changed)
+    node "$root/tools/minecraft/brotli-copies.mjs" "$rel/app" --cache "$dir/brotli-cache"
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
     # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)

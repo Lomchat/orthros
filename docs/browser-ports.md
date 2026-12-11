@@ -4513,7 +4513,8 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **The client** is [minecraft-web-client](https://github.com/zardoy/minecraft-web-client) (MIT; TypeScript, Three.js,
   mineflayer, flying-squid for its single player: no game code), its release's self-host build installed by
   `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
-  with brotli copies (34 MB of text → 7 MB); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
+  with brotli copies (`tools/minecraft/brotli-copies.mjs`: scripts, styles, JSON, WebAssembly, fonts and the single
+  player's game data — 34 MB → 7 MB for r4); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
   protocols from 1.8 to 26.3 (26.2 and 26.3 since `0065-native-26-3.patch`: "26.2 and 26.3 natively"); its single player
   runs 1.21.4. Since release r3 Orthros builds it from its sources with its patches (below); r1-r2 were the upstream
   archive with `tools/minecraft/patches.json` (regular expressions on the built code) applied at the install. Release r4
@@ -6028,12 +6029,17 @@ no account of the game's publisher — single player (a signed-in player's priva
   percentage, step line or stall notice), the game's menu background (what is behind, blurred — not the old dirt), no
   dive of the world into view when the screen closes. "Annuler" while connecting to a server, until the world's login
   (none in single player or a private world, as the game's level loading): the connection ended, the server list
-  again. A server's world is shown once the player's column and its eight neighbours are drawn (the renderer's
-  finished columns), as the game's level loading screen waits — never all of them, at most 30 s, or 20 s without a new
-  column; single player keeps its own wait (2 chunks). A respawn — after death, through a portal, a dimension change —
-  shows "Chargement du terrain..." again until the surroundings at the new position are drawn (columns drawn again
-  since the respawn: the old world's, at the same coordinates, may still be on screen; any once the renderer is quiet
-  1.5 s). A disconnect is the game's DisconnectedScreen: its grey title — "Échec de connexion au serveur" before the
+  again. A server's world is shown when the game's level loading screen closes (26.3's `LevelLoadTracker`, read in its
+  classes — the client's `src/levelLoad.ts` since `src-patches/00NN-slow-link-startup.patch`, below "A first join on a
+  slow link"): from the world's login, the server's word that the level's chunks come (the game event
+  LEVEL_CHUNKS_LOAD_START, sent with the level's weather and time; before 1.20.3, which lacks it, the first position),
+  then the one 16×16×16 section holding the camera drawn — or the camera outside the build height, a spectator, a dead
+  player —, at most 30 s after the login; the columns around are drawn in view afterwards, as in the game (r5 waited
+  for the player's column and its eight neighbours, every section of them finished); single player keeps its own wait
+  (2 chunks). A
+  respawn — after death, through a portal, a dimension change — shows "Chargement du terrain..." again by the same rule
+  from the respawn (its section counts once its column was drawn again since — the old world's, at the same
+  coordinates, may still be on screen —, or once the renderer is quiet 1.5 s). A disconnect is the game's DisconnectedScreen: its grey title — "Échec de connexion au serveur" before the
   login succeeded (the gateway's name refusal, a server offline), "Connexion perdue" after —, the reason once (the
   server's, formatted; "Délai de connexion expiré" for a silent connection, "Fin du flux" for a closed one, the
   error's message without its stack for a client error), one button: "Retour à la liste des serveurs" after a server,
@@ -6062,6 +6068,66 @@ no account of the game's publisher — single player (a signed-in player's priva
   Connected In Background on: the client's silent sound keeps the browser from slowing the tab's timers; server
   connections only, not single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the
   client dropped those over 2 MiB). No "Loading world chunks" toast by default (Options > Loading Messages).
+- **A first join on a slow link** (`src-patches/00NN-slow-link-startup.patch`, 2026-12-11: the client's
+  `src/mcDataParts.ts`, `src/shims/minecraftData.ts`, `scripts/makeOptimizedMcData.mjs`, `scripts/genLargeDataAliases.ts`,
+  `scripts/webpAtlases.mjs`, `rsbuild.config.ts`, `src/slowLinkStartup.ts`, `src/levelLoad.ts`, `src/index.ts`,
+  `src/connect.ts`, `src/basicSounds.ts`, `src/sounds/musicSystem.ts`, `src/sounds/botSoundSystem.ts`,
+  `src/voice/voiceChat.ts`, `src/mineflayer/mc-protocol.ts`; mc-assets' `atlasParser.js` in its dependency patch;
+  Orthros' `tools/minecraft/brotli-copies.mjs`). The owner's link goes down to 85 KB/s: on it r5 reached the world
+  later than r4 (r4 joined at 90 s; r5 at 123-138 s, then "Chargement du terrain..." stayed). Measured with a cold cache
+  (a browser context each, CDP throttling at 85 KB/s and 100 ms as `check.mjs --net` does, SwiftShader, a dev release
+  with the install's brotli copies, FC2M2 at 26.3), every request listed with its bytes: r5 showed its title screen at
+  41.7 s (3.2 MB of scripts and styles) and the world at 128.7 s after an immediate Join, 11.3 MB over HTTP before it
+  — the client's game data for every version it speaks (one 2.4 MB chunk: the base64 of its deflate, which brotli
+  cannot shrink), the title screen's music track streaming during the join (2 MB taken from it), the texture atlases
+  only after the data (0.97 MB of PNG, and the atlas of the textures of versions before 1.13, unused at 26.x), the
+  sound map; at 3.9 MB/s 3.6 s and 11.7 s (7.2 MB). What a join loads now, and when:
+  - **The game data in parts** (`src/mcDataParts.ts`): minecraft-data is made newest version first (each type's newest
+    version whole, every older one as its differences — upstream's `optimizeJson.ts`), so the data of a version is the
+    part holding it and every newer one: part 0 the newest version alone (26.3, 287 KB on the wire), then 26.2-26.1
+    (93 KB), 1.21.x-1.20.5 (202 KB), 1.20.4-1.17 (185 KB), 1.16.5-1.13 (89 KB), before (70 KB) — plain JSON files beside
+    the page (`mc-data/<part>.<digest>.json`, named by their content, immutable), sent in brotli, whose window shares
+    what versions have in common (all six 0.93 MB, against 2.4 MB). A join loads the parts of its version
+    (`_LOAD_MC_DATA(version)`; a private world's 26.1 two, the single player's 1.21.4 three), each once, merged in order
+    into the object the whole data was; a version read before its parts came (a caller that did not ask) has them
+    fetched at once (a synchronous request, logged). The build checks it: the newest and oldest version of each part,
+    restored from the parts (read back from their JSON), equal the whole data's. Upstream's one chunk stays for
+    single-file builds. The data waits for the player's language (at most 5 s, as the title screen does): on a slow link
+    they shared it and the title screen came later.
+  - **A join's downloads first** (`src/slowLinkStartup.ts`): while a join loads (from Join to the world shown) no music
+    track starts streaming, and a track whose file still takes more than 5 s to download at the pace it came (the title
+    screen's: a few MB) stops as the join starts — on a fast link it is all there within a second and plays on, as in the
+    game. The sound map (`sounds.js`, 99 KB) is loaded once the world shows (nothing plays before), unless the title
+    screen's music did. The voice rooms' library (livekit, 120 KB on the wire) loads when a room is joined, no longer
+    with the page.
+  - **Ahead on the title screen**: once it has been up a second, the idle link brings, one file at a time and at low
+    priority, what a server join loads first — the newest version's data, the mesher, the block models, the texture
+    atlases, the font —, by the addresses the join uses (immutable: nothing comes twice); a Join stops it, the files
+    already here are not asked for again. Each second a player spends there is a second less after Join (Join to spawn
+    at 85 KB/s: 17.1 s right away, 9.6 s after 15 s there).
+  - **Textures**: the atlases a join loads (mc-assets' blocks, block animations, items) as lossless WebP made by the
+    build (`scripts/webpAtlases.mjs`, aliased for the PNG imports): 0.97 → 0.52 MB, every visible pixel checked equal
+    (the colour under a fully transparent pixel is the encoder's: the atlases are drawn into canvases, whose
+    premultiplied alpha makes it black, and sampled nearest); the atlas of older versions' textures is fetched only
+    when a texture of the version is in it (mc-assets' `makeNewAtlas`).
+  - **The terrain screen** closes by the game's rule (above, "Joining and leaving": `src/levelLoad.ts`), the camera's
+    section counted once the renderer installed a mesh for it (its first one, as the game's compiled section; not the
+    renderer's finished sections, which also wait for the meshes pending).
+  - **Brotli copies of every file that compresses**: `tools/minecraft/brotli-copies.mjs`, shared by
+    `install-engine.mjs` and `dev.sh serve` (which made none: a dev measurement saw the files raw), now also fonts
+    (mojangles 72 → 18 KB), the single player's `.gamedata` (154 → 8 KB) and worldgen `.zip` (3.8 → 3.2 MB).
+  Measured after (same conditions, 2026-12-11): at 85 KB/s with an immediate Join the title screen at 38.7 s (r5 41.7),
+  the player in the world (spawned) at 58.5 s (r5 114.4; r4 joined at 90 s), the world shown at 71.8 s (r5 128.7),
+  4.6 MB over HTTP before it (r5 11.3); at 3.9 MB/s 3.5 s, 10.5-11 s (r5 11.7) and 4.6 MB (r5 7.2); 26.1 (FC2M2
+  through ViaBackwards: the private worlds' version) at 3.9 MB/s shown at 10.6 s; no request outside the site. Not
+  done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still hold the single player's
+  code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression), which many modules import;
+  splitting it out is a refactor of its own. (2) The terrain screen still takes 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s):
+  the player's column reaches the renderer 0.3 s after the spawn, but the renderer's light and mesh pipeline gives its
+  sections their first mesh only once ~0.4 MB more of the area streamed in (what it waits for there was not
+  investigated): the renderer's own work, for a package of its own. Under CDP throttling the game's WebSocket got
+  20-30 KB/s meanwhile (the HTTP files 85): what depends on the chunks is measured pessimistically. `check.mjs` prints,
+  per guest, when its world showed (SHOWN) and the bytes its page took over HTTP until then (BYTES).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
