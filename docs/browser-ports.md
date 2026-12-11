@@ -5201,8 +5201,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   Mode Spectateur, Débogage), then by the mapping's order (the debug overlay and modifier first, the charts last), then
   by its name as the player reads it, compared as Java compares strings; names and headings are the game's texts
   (`key.*`, `key.category.minecraft.*`) in the player's language, one key per action. A mapping whose command the client
-  has not (Advancements, Social Interactions, the creative hotbars, the spectator's hotbar, most debug keys) shows once
-  a command of the name `keyMappings.ts` gives it exists. The client's own actions follow under "Client web" (zoom,
+  has not (most debug keys) shows once a command of the name `keyMappings.ts` gives it exists (the creative hotbars'
+  activators did with the creative inventory). The client's own actions follow under "Client web" (zoom,
   camera keys, effects panel; a gamepad's own with a gamepad, voice chat's when there is voice chat), its custom
   commands last. A key is named as the game names it: the character it types on the keyboard's layout, upper-cased (Z,
   Q, &, É on an AZERTY keyboard; `navigator.keyboard.getLayoutMap`, read once, a refusal tolerated: `keybindNames.ts`),
@@ -5674,6 +5674,87 @@ no account of the game's publisher — single player (a signed-in player's priva
   checks that a villager's screen moves nothing on a Shift double click). Not done: the off-hand swap is not predicted
   in a container (the server's answer shows it, a round trip later); the smithing lists are 26.1's (a spear and
   nautilus armour also on older versions).
+- **The creative inventory** as the game's (the creative-inventory src-patch, 2026-12-11; read in the 26.3 client jar's
+  `CreativeModeInventoryScreen`, `CreativeModeTabs`, `HotbarManager`): in creative, the inventory key opens it in place
+  of the survival screen (the game mode changing with either open switches them, `CreativeInventoryMount.tsx`), where
+  the client showed the survival inventory and the item list beside it.
+  - *Its tabs are the game's own*, built by the game's classes: `tools/minecraft/creative-tabs.mjs` runs
+    `DumpCreativeTabs.java` on the official server of each version the client speaks natively — 26.1.2 installed for
+    the private worlds, 26.3 downloaded from its pinned address (`lock.json` `client.creativeTabs`, its libraries read
+    from the bundle in the builds' cache) —, which loads the vanilla data pack's registries and tags as a dedicated
+    server does (`WorldLoader`) and builds `CreativeModeTabs` for an operator with the default features: each tab's row,
+    column, background, name key and icon, its items in order with the data components the game gives them (every
+    potion, splash and lingering potion and tipped arrow, the enchanted books of each level, the goat horns, the
+    placeable paintings and the operators' others, the three fireworks, the 16 lights, the ominous bottles, the
+    suspicious stews, the ominous banner, the test blocks), and what each tab gives the search tab (the enchanted books
+    of every level). The tables are `src/react/inventory/creativeTabs/tabs-<version>.json` (66-69 KB, 11 KB gzipped),
+    each a chunk of its own that the client loads the first time the screen opens (nothing more at the start; nothing
+    from Mojang in players' browsers). A version older than the tables (1.21.4, the browser's single player; the older
+    ones offered) takes 26.1's, filtered to the items it has, and its search tab ends with the items no tab gives; a
+    stack whose data that version cannot hold is left out (its plain item is there). The ids its components name follow
+    the server's registries (`registry_data`: enchantments, paintings, goat horns, banner patterns;
+    `mineflayer/creativeSlots.ts`), else the vanilla pack's order of the table.
+  - *The screen* (`CreativeInventory.tsx`, `creativeScreen.ts`): the 195×136 window with the tab's background
+    (`tab_items`, `tab_item_search`, `tab_inventory`), the tabs above and below it with their sprites
+    (`tab_top_selected_1`…, `CreativeModeInventoryScreen.getTabX`: the Saved Hotbars, Search, Operator Utilities and
+    Survival Inventory tabs aligned right), the unselected ones behind the window and the selected one over it, its icon,
+    a tooltip with its name, a pointing hand over the others; the title at (8, 6) in #404040; the scroll bar at (175, 18)
+    (`scroller` / `scroller_disabled`), dragged, or the wheel anywhere on the screen, a row per step
+    (`ItemPickerMenu.subtractInputFromScroll`); the 9×5 list and the hotbar. The tab last shown opens again (the game's
+    static `selectedTab`). The Operator Utilities tab is there for an operator (permission level 2) who turned on
+    Options > Controls > Operator Items Tab (`operatorItemsTab`, "Inventaire d'opérateur", off by default as in the
+    game). The Survival Inventory tab: armour two by two at (54, 6), the off-hand at (35, 20), the player's model at
+    (73, 6), the inventory and hotbar, the destroy slot at (173, 112) ("Poubelle", `inventory.binSlot`), no crafting
+    grid. The player's effects beside it as on the survival screen.
+  - *The search tab* (`itemGroup.search`, "Rechercher"): its box at (82, 6) has the focus while it is shown (E, Q and the
+    digits type into it; Esc closes the screen; a digit over a stack or a hotbar slot still swaps it with the hotbar),
+    the chat key on another tab opens it without typing; up to 50 characters. Its items are every shown tab's search
+    items, once each, in the tabs' order (the Operator Utilities' only with that tab); the query matches as
+    `FullTextSearchTree` does: a substring of one of the stack's tooltip lines in the player's language (its name,
+    enchantments, effects and attribute lines: "épée" finds the seven swords, "rapidité" the swiftness potions and
+    arrows and the slowness ones — their "-15 % de rapidité" line), or of its id; with a colon, the namespace's and
+    path's parts; `#` searches the item tags the server sent, and those tags show in purple in the tooltips. Outside a
+    category tab a stack's tooltip names the tabs it is in, in blue (`getTooltipFromContainerItem`).
+  - *Clicks* as `CreativeModeInventoryScreen.slotClicked`: the stack on the pointer is the client's own (the server never
+    knew it; closing the screen drops it, as the game). On the list: a click takes one (the stack's count), Shift or the
+    middle button a full stack, a click with the same item adds one (Shift: fills it), the right button removes one, a
+    click with another item (or on an empty cell) empties the pointer; a number key puts a full stack in that hotbar
+    slot, F in the off-hand; Q throws one, Ctrl+Q a stack. On the hotbar under an item tab and in the Survival
+    Inventory tab: the inventory menu's own rules (prismarine-windows' click of the inventory window: pick up, place,
+    swap, Shift's quick move, double click, drags, number keys, F), but Shift on the hotbar under an item tab deletes the
+    stack (`ItemPickerMenu.quickMoveStack`). The destroy slot empties the pointer; with Shift it empties the whole
+    inventory. A click outside the window (not on a tab) throws the pointer's stack, the right button one of it (in the
+    Survival Inventory tab the whole stack). Every change of the inventory goes to the server as the game's client sends
+    it — `set_creative_slot` with that slot (or -1 for a throw), never a window click (`mineflayer/creativeSlots.ts`):
+    from 1.21.5 the packet carries an untrusted stack, each component's data its own bytes (prismarine-item wrote the
+    component objects there, which the protocol could not write).
+  - *Saved hotbars* (`src/savedHotbars.ts`): C (Save Hotbar Activator) and a hotbar key save the hotbar as that saved
+    hotbar, with the game's message ("Barre d'action sauvegardée (restaurez avec X + 1)", `inventory.hotbarSaved`); X
+    (Load Hotbar Activator) and the key load it — every slot, an empty one emptied —, in creative with no screen open;
+    both keys are in Key Binds' Mode Créatif category. Nine hotbars kept in the browser's storage for every server and
+    world (the game's `hotbar.nbt`), with the version they were saved in: a stack with data loads only in that version,
+    a plain one in any version that has its item. The Saved Hotbars tab shows them a row each, an empty one its hint
+    (a paper in its key's column: `inventory.hotbarInfo`, not to be taken).
+  - *A protocol fix* found on the way (`scripts/holderComponents.mjs`, used by `makeOptimizedMcData.mjs`): from 26.1 the
+    game's `instrument`, `jukebox_playable` and `provides_trim_material` components are plain registry holders (the
+    26.1.2 and 26.3 jars have no `EitherHolder` left), where minecraft-data's 26.1 to 26.3 kept 1.21.5's either form: a
+    goat horn given in creative disconnected the player ("Failed to decode packet set_creative_mode_slot"), and a goat
+    horn, a music disc or a trim material with its own component sent by a server was misread. The tooltips read both
+    forms.
+  - The item list (JEI) is off by default in every mode now ("The interface").
+  Checked 2026-12-11 on a scratch vanilla 26.3 server (one creative operator through a browser slot, the server's record
+  read back by RCON): the tabs and their order, Building Blocks first with the oak logs, a shift-click taking 64 logs
+  into the hotbar, the search ("épée": the seven swords by their French names), a swiftness potion, Sharpness V
+  enchanted book, ominous banner, painting (aztec2), suspicious stew (nausea), ominous bottle (2), firework (3) and light
+  (level 14) each given with its number key and stored by the server with its components, and a goat horn (the first,
+  Ponder: the server keeps no component, its instrument being the item's default) — the player still connected; the
+  Operator Utilities tab, the destroy slot (a stack, then Shift: an empty inventory), C+1 then X+1 after a `/clear`
+  (the hotbar back on the server), the Saved Hotbars tab; no request outside the site.
+  `src/react/inventory/creativeItems.test.ts` writes every stack of both tables as a creative slot packet of its version
+  (and of 1.21.4) and reads it back, and checks a goat horn's bytes. Not done: the 26.1 path (private worlds) and the
+  browser's single player (1.21.4, Space Squid) were not run in a browser (the unit test covers their packets); a
+  server's experimental features add no items to the tabs (the tables are the default features'); the `#` search's
+  tags are the server's item tags only, by their id (not the block tags the game also searches).
 - **Stations** (`src-patches/0047-stations-enchant-anvil-brewing.patch`, 2026-12-11): the enchanting table, the anvil
   and the brewing stand drawn and used as the game's screens (`EnchantmentScreen`, `AnvilScreen`, `BrewingStandScreen`
   of the 26.3 client jar, the menus of the 26.1.2 server's, read with javap), in minecraft-inventory's patch
@@ -6011,8 +6092,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   window, or W held with a click, no longer closes it (Esc and E do; a click outside with an item on the cursor still
   drops it; with touch controls a tap beside it still closes it: a phone has neither key, and the screen covers its
   pause button); the scroll wheel over a slot moves no items and P has no slot-numbering mode (minecraft-inventory's
-  patch); the item list (JEI) beside them only in creative (`inventoryJei` `['creative']`: this client has no creative
-  inventory) — and with it R and U over a slot (recipes, uses). Keys the game leaves unbound are unbound (zoom C, pick
+  patch); the item list (JEI) beside them is off in every mode since the creative inventory (`inventoryJei` `false`,
+  Options > Item List to bring it back — and with it R and U over a slot: recipes, uses). Keys the game leaves unbound are unbound (zoom C, pick
   block H — the middle button picks —, map J, console and push-to-talk \`, effects panel F7, microphone M, voice menu
   V), the chat opens on T only (not Enter), and the map's key honours `disabledCommands`; a player's own key choices
   stay. Custom-channel packets were added to the packet replay list even when nothing recorded (a list growing for the
@@ -7310,7 +7391,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   private worlds (`data/engines/minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
   game's values read in its classes and data (biome colours, map colours, default rarities and enchantment tags, the
   lightmap's, the blocks' sound types, the items' default components, potions, effects and attribute sentiments, the
-  particles' numbers, the models' poses, the dyes' sign and pattern colours, the default font's advances: NOTICE.md
+  particles' numbers, the models' poses, the dyes' sign and pattern colours, the default font's advances, the creative
+  inventory's tabs — read by the 26.3 server's own classes, its jar kept in the builds' cache, never served: NOTICE.md
   lists them), no file of the game; the textures, default skins and fonts the client already had are its own
   dependencies' (mc-assets, its `mojangles.ttf`). The client's minecraft-data with 26.2 and 26.3 is not Mojang's:
   minecraft-data's own (MIT) with the data of its open pull requests, kept in `data/engines/src/`. Whether the site may
