@@ -4975,7 +4975,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   ids by path in `minecraft:`; those starting with the typed word first). In plain chat, Tab completes the online
   players' names and the server's chat completions (`chat_suggestions`: add, remove, set); the `@` pings only behind
   their option. A server without a command tree (Space Squid, before 1.13) keeps its own answers for the word at the
-  cursor in the same list. The client's `/pos` and `/mesherlog` are single player only: on a server every command is
+  cursor in the same list (asked on each edit, or by Tab when the Command Suggestions option is off). A node's
+  suggestion provider is read where node-minecraft-protocol decodes it (`extraNodeData.suggestionType`): the plugins'
+  commands (Bukkit's `args`) and the game's custom ones (`/function`, bossbar ids, `/tag … remove`) ask the server.
+  Brigadier's parser code is ported under its MIT licence (NOTICE.md). The client's `/pos` and `/mesherlog` are single player only: on a server every command is
   the server's. Not done: `hide_message` (FC2M2 never sends it), the Command Suggestions switch in the chat settings,
   entity tags and block/item tags in local suggestions (the server's answer is not asked for them), block entities'
   `{` after a block id.
