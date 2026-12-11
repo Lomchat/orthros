@@ -4772,9 +4772,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   player, no longer all of them, as vanilla's shows the world once the player's surroundings are drawn: at 10, single
   player had to generate and draw 385 columns first. Server state packets the client ignored
   (`src/mineflayer/plugins/serverState.ts`): `face_player` (`/tp … facing`) turns the player, `chunk_biomes`
-  (`/fillbiome`) replaces the columns' biomes and draws them again, `set_ticking_state`/`step_tick` set the player's
-  tick to the server's rate when it is under 20 per second (vanilla's `getTickTargetMillis`; non-player entities'
-  animations are not frozen by `/tick freeze`). Browser checks on FC2M2 (SwiftShader, which the client counts as a weak
+  (`/fillbiome`) replaces the columns' biomes and draws them again (`set_ticking_state`/`step_tick`: "The game's
+  clock" below). Browser checks on FC2M2 (SwiftShader, which the client counts as a weak
   GPU: 2 chunks, no vignette): at 6, 157 of 157 columns drawn and the indicator cleared in 30 s (265 received); at 12,
   drawn 10, total 385 (received 473); `/tp … facing` turned the player within 0.7 s (yaw and pitch within 0.001 rad);
   the player's tick 50 ms. Single player at 10: the world shown after 33 s with 45 of 385 columns drawn (the rest
@@ -5223,6 +5222,40 @@ no account of the game's publisher — single player (a signed-in player's priva
   (spectating another entity keeps the player's border warning), a baby's box is half its kind's (some kinds' babies are
   smaller), and the `scale` attribute does not size other entities' boxes, nor do their metadata (a slime's or magma
   cube's size, a pufferfish's puff, a phantom's size: their kind's base box).
+- **The game's clock**: `/tick` and the pause as the game's client has them (the tick-freeze-and-pause patch, 2026-12-11;
+  read in the 26.3 client jar with javap: `TickRateManager`, `DeltaTracker.Timer`,
+  `Minecraft.tick`/`getTickTargetMillis`, `Gui.tick`, `Hud.tick`, `ChatListener.tick`,
+  `ClientLevel.tick`/`tickEntities`). One module, `src/gameClock.ts`, keeps the level's `TickRateManager`
+  (`set_ticking_state`, `step_tick`; whether the level runs normally — not frozen, or stepping — worked out at each
+  client tick, mineflayer's `physicsTickBegin`) and `Minecraft.isPaused` (this browser's world or a private world, not
+  open to LAN, while its pause menu or F3 + Esc is up; `singleplayerPause.ts` reads the same rule), and derives from
+  them the client's tick (`getTickTargetMillis`: the server's tick when it runs normally and is slower than 50 ms, else
+  50 — `/tick rate 40` leaves the client at 20 a second, as the game) and three clocks in ms: the interface's
+  (`Hud.tick`: titles and the action bar, the chat lines' fade and the 3 s before a deleted line is replaced, the held
+  item's name), stopped while paused; the local player's (its effects' countdown and blend: `playerEffects.ts`, whose
+  own clock it replaces), stopped only while this browser's world is paused — a private world's player keeps ticking
+  under its server's tick freeze, as that server counts —; and wall time less the pauses (Chat Delay's queue, which also
+  neither flushes nor shows while paused, `ChatListener.tick`). The player's physics tick follows the client's tick
+  (moved from `serverState.ts`). The renderer (minecraft-renderer patch: `Entities.setTickState` through the backend's
+  methods, `three/entities.ts`) gets the tick, whether the level is frozen and whether this browser's world is paused:
+  an entity frozen as `TickRateManager.isEntityFrozen` says (not a player, carrying none, not the local player's
+  vehicle; every one while paused) holds its move and turn (its tweens paused), its walk, its idle and keyframe
+  animations, its look, a dropped item's spin and bob and its hurt tint (each entity has its own clock, `entityNow`: the
+  frame's time less the time it did not tick); at a slower tick rate they all go slower and the position tweens last
+  longer. Particles tick only while the level runs normally and the game is not paused (the renderer's particle engine;
+  the blocks' ambient particles, `animateTick`, and a frozen entity's particles are not made), as `Minecraft.tick` runs
+  `ParticleEngine.tick`; at most 16,384 wait to be ticked in. Also: the view distance the client information sends is at
+  least 2, the game's minimum (`packetsPatcher.ts` raised it to 3), and the renderer's configuration starts at the
+  game's Field of View, 70, until the options' own arrives. Checked 2026-12-11 on a dev build (SwiftShader, under load:
+  4-5 fps) against a scratch vanilla 26.3 server over RCON: two cows, an allay and a bat drawn at full pace; `/tick
+  freeze` holds all four exactly (clock, pose, place) while the player walks 6.2 blocks; `/tick step 40` runs them for
+  the stepped ticks, then they hold again; `/tick rate 10` halves their pace, sets the physics tick to 100 ms, and a
+  20-tick title lasts 2 s; `/tick rate 40` leaves them and the physics at 20 a second; render distance 2 sent as 2. In a
+  browser world with its pause menu: a title, the action bar, a chat line in its fade (alpha 0.418) and a blinking
+  effect icon held for 5 s, an allay still, then all going on and gone on their time once back in the game. Not done: a
+  private world's paused interface (the same rule, not run here), block entities' animations (a chest's lid, a bell),
+  the local player's own animations at a slower tick rate (arm swing, item use), the sky and weather while frozen (the
+  server's own time packets drive them), and the textures' animation while paused.
 - **Controls** are the game's (`src-patches/0019-controls-options.patch`, `src/vanillaInput.ts` with its tests): the
   mouse turns by Sensitivity's curve, (0.6·s + 0.2)³ · 8 · 0.15° a count (0-200 %, 100 % = 0.15°, the default — the
   client's linear scale turned 1.9 times faster at its default; a value a player had chosen is migrated at the same
@@ -6070,10 +6103,10 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **The chat, titles and action bar** as 26.1's client shows them (`src-patches/0054-chat-display-titles.patch`,
   2026-12-11; checked against the 26.1 and 26.3 client jars' `ChatComponent`, `ChatListener`, `GuiMessageTag`,
   `ChatAbilities`, `Gui`/`Hud`; `src/chatDisplay.ts`, `Chat.tsx`, `ChatProvider.tsx`, `Title.tsx`, `TitleProvider.tsx`):
-  - a closed chat's line stays 9 s from when it came, then fades over 1 s with the game's alpha, (1 − t)² (a CSS curve
-    that gives it exactly, timed from the line's own time, not from its mount); 9 px lines (Line Spacing adds to them),
-    90 px closed (Unfocused Height), 180 px open (Focused Height), 100 messages kept, runs of spaces and line breaks
-    kept;
+  - a closed chat's line stays 9 s from when it came, then fades over 1 s with the game's alpha, (1 − t)² (a Web
+    Animation whose curve gives it exactly, on the interface's clock — "The game's clock" below —, timed from the line's
+    own time, not from its mount); 9 px lines (Line Spacing adds to them), 90 px closed (Unfocused Height), 180 px open
+    (Focused Height), 100 messages kept, runs of spaces and line breaks kept;
   - each line's source and trust tag: the grey bar (#D0D0D0, 2 px) at its left with the game's text on hover — a
     player's unsigned message "Unverified message. Cannot be reported." (every player message on FC2M2, the player's
     own included, as the game on a server that cannot sign; none for the player's own in single player or a private
@@ -6791,8 +6824,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   them the HUD does not (`Screen.showsActiveEffects`). The effects are kept from the server's packets
   (`src/react/mobEffects.ts`: `entity_effect` with its flags, `remove_entity_effect`) from the bot's creation on,
   counted down between the server's updates at the local player's tick rate (`set_ticking_state`: the server's when it
-  is slower than 20 per second, 20 when it is frozen — the game never freezes a player —; the time shown is read at the
-  server's rate, as `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
+  is slower than 20 per second, 20 when it is frozen — the game never freezes a player —, held while this browser's
+  world is paused: the player's clock of "The game's clock"; the time shown is read at the server's rate, as
+  `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
   player then — mineflayer's `bot.entity.effects` too, which its physics and digging read, so an effect a player died
   with no longer stays —; the server sends those kept right after (`PlayerList.respawn`, `ServerPlayer.teleport`).
   mineflayer leaves `bot.entity` out of `bot.entities` at a dimension change (its world switch) and the player's later
