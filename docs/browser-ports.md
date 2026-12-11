@@ -4565,7 +4565,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   pack, without the text components' fonts); `patch` prints the tree's changes as the next `src-patches/` file. The
   client's own unit tests (vitest: `entityInteract.test.ts`, `itemComponents.test.ts`, `targeting.test.ts`,
   `movementPhysics.test.ts`, `attackStrength.test.ts`, `combat.test.ts`, `vanillaInput.test.ts`, `chatUtils.test.ts`,
-  `soundsMap.test.ts`, the renderer's in its patch) run in a dev tree, `node_modules/.bin/vitest run <file>` from its
+  `soundsMap.test.ts`, `hudBarsLayout.test.ts`, the renderer's in its patch) run in a dev tree, `node_modules/.bin/vitest run <file>` from its
   root, not in `make test`; the client's `tsc --noEmit -p .` checks them too.
 - **Dependencies** (mineflayer, minecraft-renderer, minecraft-inventory, prismarine-*, `@zardoy/flying-squid`…) are
   changed with pnpm's own patches, never by editing node_modules (every file there is a hard link into the pnpm store
@@ -5404,6 +5404,48 @@ no account of the game's publisher — single player (a signed-in player's priva
   Connected In Background on: the client's silent sound keeps the browser from slowing the tab's timers; server
   connections only, not single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the
   client dropped those over 2 MiB). No "Loading world chunks" toast by default (Options > Loading Messages).
+- **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them (the hud-bars
+  src-patch, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's `Gui.renderPlayerHealth`,
+  `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`, with its vitest;
+  `hudBarsState.ts`, what they read, watched from the bot's creation — its listeners added once mineflayer's plugins
+  are (`inject_allowed`: `bot.inventory` does not exist before, and a listener of `mineflayerBotCreated` that throws
+  stops the connection), never throwing into a packet handler; `HudIcons.tsx` draws each icon). The sprites are
+  the game's `gui/sprites/hud/` (mc-assets' latest, inlined; each one a CSS variable a resource pack replaces, as
+  1.20.2+ packs name them) instead of the 1.19 `icons.png` sheet. Hearts: one container per two points of the
+  `max_health` attribute with its modifiers (health boost), then the golden absorption hearts (`player_absorption`), in
+  rows of 10 going up, closer as rows add up (`max(10 - (rows - 2), 3)` px); poisoned, withered (the absorbing ones too)
+  or frozen hearts (`ticks_frozen` ≥ 140) in the game's order; the effects read by name (they were legacy numbers, off
+  by one: those colours never showed); hardcore hearts from the level's flag, `bot.game.hardcore` (mineflayer's
+  `game.js` read it from every respawn packet, which has none from 1.20.5, and from the wrong bit of the game mode before
+  1.16: its dependency patch takes it from the login only, kept across respawns as the game keeps it — the death
+  screen's hardcore variant reads it too); a loss blinks 20 ticks, a gain 10, the hearts lost drawn
+  white until the health settles a second later; regeneration's wave and the shake at 4 points or less. Armour from the
+  `armor` attribute (the pieces' own points, copper's included, for a server that sends none: single player in the
+  browser), hidden at 0, above the hearts' last row. Food green under Hunger, shaking only when saturation is 0, once
+  every `food × 3 + 1` ticks. Air from the entity data's ticks (300), shown with the eyes in water or while it refills:
+  full, popping and empty bubbles, each pop heard (`ui.hud.bubble_pop`, louder and higher as they empty). A living
+  animal ridden shows its hearts in the food's place, the bubbles above them. The shakes use `java.util.Random` seeded
+  by the tick as the game does; the bars are drawn again only on the ticks where something moves; their icons have
+  classes of their own (`hud-bar-icon`: the crosshair's `hud-icon` rule would draw them at its atlas' size). The
+  player's own data is followed as the game's `LocalPlayer` holds it, from the packets for its id — entity data (an
+  update holds only the fields that changed), effects, attributes —, not from mineflayer's entity: a respawn makes a new
+  player (`ClientPacketListener.handleRespawn`) with no effects (the server sends again those still active) and, unless
+  the packet's `copyMetadata` keeps them (`KEEP_ENTITY_DATA`, `KEEP_ATTRIBUTES`: a change of dimension keeps both, a
+  death neither), the default entity data (full air, no absorption, not frozen) and the attributes' base values, where
+  mineflayer keeps the dead player's on `bot.entity` (a respawn in the same dimension; the server does not resend data
+  at its default) or starts a new entity (another dimension). Checked 2026-12-11 without a browser: the client tree's
+  mineflayer (its patch included) and `hudBarsState.ts`, created as the client creates its bot, against a scratch
+  vanilla 26.1.2 server (hardcore, flat, RCON), the bars laid out by `hudBarsLayout.ts` — hardcore hearts at join,
+  health boost V and absorption II in 3 rows 9 px apart, armour 10 from the attribute (diamond chestplate, copper
+  helmet) above them, poisoned hearts and the blink of a loss, withered absorbing hearts, green food under Hunger,
+  regeneration's wave, frozen hearts in powder snow, the bubbles and their pops (0.5, 0.5, 0.5, 0.6, 0.7) under water;
+  a death while under water, poisoned, absorbing, armoured and boosted (`copyMetadata` 0, mineflayer's `bot.entity`
+  still at 194 air): full air and no bubbles, normal hearts without golden ones, 20 max health, no armour, still
+  hardcore; a 30-health horse's 15 hearts in place of the food; a change of dimension (`copyMetadata` 3) keeping the
+  absorption given before, the effects given after it read: 18/18. In a browser the same day (the dev build, a guest
+  joining that server, the bars read from the page and clipped): each icon a 9×9 box, its sprites drawn whole beside
+  the crosshair's atlas, and every state above drawn as in the game (a death left to the check without a browser). Not
+  done: the horse's jump bar (the XP bar's place).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
