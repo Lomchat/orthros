@@ -6458,16 +6458,65 @@ no account of the game's publisher — single player (a signed-in player's priva
   still had in flight is dropped: a sound loaded after the leave (the client's sound system checks the world is still
   there; the renderer's, that its listener is), a section to mesh with no mesher worker (the renderer: both threw on
   FC2M2, where sounds and block changes keep coming). A late error or kick of a session already over (cancelled, left)
-  is only logged: the menus stay. A server row's Join takes no focus on press: focusing selected its row, and the
-  selected row above it (the first, selected as the list opens — once a server is joined, the client saves it there
-  again, a second row showing its address) lost its line of actions, so the row moved up under the pointer and the
-  click was lost (the browser check's rejoin after a disconnect, 2026-12-11). Timeouts: the game's read timeout (30 s
+  is only logged: the menus stay. (A server row's Join took no focus on press: focusing selected its row, and the
+  selected row above it — the first, selected as the list opens; once a server was joined, the client saved it there
+  again, a second row showing its address — lost its line of actions, so the row moved up under the pointer and the
+  click was lost: the browser check's rejoin after a disconnect, 2026-12-11. The game's multiplayer screen since has
+  no Join on its rows, no line of actions and saves no server joined: "The multiplayer screen".) Timeouts: the game's read timeout (30 s
   without any data, decided a second later so messages a stalled page queued come first) and a server's keep-alive
   missing for 45 s (it was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de
   connexion expiré", not an error the client reports); a hidden or covered tab keeps its connection by default (Stay
   Connected In Background on: the client's silent sound keeps the browser from slowing the tab's timers; server
   connections only, not single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the
   client dropped those over 2 MiB). No "Loading world chunks" toast by default (Options > Loading Messages).
+- **The multiplayer screen** as the game's (`src-patches/00NN-multiplayer-screen.patch`, 2026-12-11, read in the 26.1
+  client jar: JoinMultiplayerScreen, ServerSelectionList, DirectJoinServerScreen, ManageServerScreen,
+  ServerStatusPinger; `src/react/ServersList.tsx`, `ServersListProvider.tsx`, `AddServerOrConnect.tsx`,
+  `serversList.module.css`, `src/api/mcStatusApi.ts`, a hook in `src/index.ts` and `src/errorLoadingScreenHelpers.ts`):
+  its title ("Multijoueur"), the list between the header's and the footer's separators on the game's list background
+  (rows 305 × 36), each server with its icon (its favicon, else the game's `unknown_server`), its name, its message of
+  the day on two lines at most in its own colours and styles (the server's text component: `description` of Orthros'
+  status), its player count (grey, the slash dark grey) and the game's status icon: five bars by the round trip (under
+  150, 300, 600, 1000 ms) with "%s ms" under the pointer, the pinging animation and "Ping en cours..." while asked,
+  the unreachable icon with "(aucune connexion)" and "Impossible de se connecter au serveur" in red; the names the
+  server sent (its status' sample, "Joueur anonyme" for the hidden ones, "... et N de plus..." for the others) under
+  the pointer over the count; the join arrow over the icon under the pointer (a click there joins; the player's own
+  servers also get the move arrows, Shift+↑↓ too). Then "Recherche de parties sur votre réseau local" with its dots and
+  the worlds opened to LAN ("Monde en réseau local", the host's "<player> - <world>", its code where the game shows
+  the address). The game's buttons: Rejoindre, Connexion rapide, Nouveau serveur / Modifier, Supprimer, Actualiser
+  (and F5), Retour — Rejoindre active with a server selected (none is as the screen opens; a double click or Enter
+  joins too), Modifier and Supprimer for the player's own servers only. No proxy chip, Microsoft accounts, name field,
+  quick-connect form, Save box, groups or join link (the client's own panel is gone; its proxy list's screen is left
+  unreachable). On Orthros (`lockedServers` in the config: the gateway reaches no other server than the version's and
+  its LAN worlds; ServersList.tsx `serversLocked`) the connection's proxy is the config's (this site) whatever an older
+  release's proxy chip saved or a link's `?proxy=` names; a websocket address (`ws://`, `wss://`), which the browser
+  would open itself without the gateway, is no address (Connexion rapide's Rejoindre stays inactive, the `?ip=` links'
+  screens join none); Nouveau serveur stays inactive and says why under the pointer ("Depuis Orthros, seuls les
+  serveurs de cette version et ses mondes ouverts au réseau local sont accessibles."), the player's own list — which
+  only an older release could fill — is kept but not shown, and no server joined is saved (the game saves none: the
+  client added the version's server again as a second row after each join, and the history of its quick-connect
+  field). Connexion rapide is the game's screen (Adresse du serveur, the last one typed — the game's `lastMpIp`, kept
+  however the screen closes —, Rejoindre once it is an address, Annuler): a LAN world's code or another version's
+  server joins; any other host is refused by the gateway, and the disconnect screen shows its reason alone, in the
+  page's language ("Ce serveur n'est pas accessible depuis Orthros : …"; a guest at a version for signed-in players
+  only: "Connecte-toi à Orthros pour rejoindre ce serveur."), not the client's "Cannot open TCP connection [403]".
+  Nouveau serveur and Modifier (outside Orthros) are the game's ManageServerScreen: Nom du serveur ("Serveur
+  Minecraft" to begin with), Adresse du serveur (a saved version after it, `play.example.net:1.20.4`, which Modifier
+  shows and so may change or clear), "Packs de ressources du serveur : Demander / Activés / Désactivés" (the entry's
+  `resourcePackStatus`; `resourcePackPolicyOf` reads it for the resource packs' prompt, the Options' setting when
+  none), Terminé (with an address and a name), Annuler; a label wider than its button scrolls as the game's do.
+  Supprimer asks the game's question ("Voulez-vous vraiment supprimer ce serveur ?", "« … » sera perdu pour
+  toujours !"). The ping is the network's part of a status request's round trip, as the game's is its server's: Orthros'
+  status answers with a `Server-Timing` of its own time (`status;dur=`), and `client-patch.js` takes it off the
+  request's resource timing (first byte sent to first byte received, through the same front and link as the game's
+  connection; the fetch's own time when the browser gives none); Actualiser asks again without a cache (the client's
+  `cache: 'reload'`, Orthros' `?fresh`: answers at most 1 s old instead of 5), the passes after it with the cache again.
+  Checked 2026-12-11 on the dev build (SwiftShader, FC2M2 live, a crafted status for the colours and names): the list,
+  the bars' "2 ms", the names' tooltip, Add Server's reason, a LAN world's row, Direct Connection to example.com refused
+  in French, Add / Edit / Delete with the lock off, then a join of FC2M2 (spawned); after the review, with an outside
+  proxy saved in the profile: ws://, wss:// and wss: addresses not joinable while locked (joinable unlocked), lastMpIp
+  kept on Escape, Done inactive without a name, Edit showing and clearing a saved version, FC2M2 joined through this
+  site (the same join unlocked went to the saved proxy and failed: the run's only request outside the site).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
@@ -7853,7 +7902,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   opens the client's own page in a frame (`app/<release>/index.html?username=<name>&mcVersion=<version>&b=<build>`: its
   files under the release's id, cached for good — a new release, new addresses; `app/…` without it, revalidated) on its
   main menu: Singleplayer (private worlds, or worlds in IndexedDB of this origin: create, load, export) and "Connect to
-  server", whose list shows the version's servers ("featured", with their state) ready to join. The header follows its
+  server" (shown as the game's Multiplayer), whose list shows the version's servers with their state ready to join
+  ("The multiplayer screen"). The header follows its
   mouse capture and animation frames; the client's own full screen is the page's ("The game's keys").
 - **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release; `config.json` made from
   the manifest (`clientConfig`: the version's servers as its recommended ones — address `<server id>.<manifest>:443` —;
@@ -7870,7 +7920,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   copy of the page's code) nor `gendata-ext.zip` ("Single player"). The patch changes what the client fetches, not its
   code: `config.json` gets this site as its proxy, the player's version for the servers and the page's language as its
   default ("Languages"); the state of a listed server, which the client asks of api.mcstatus.io, is answered from
-  Orthros' status (a world opened to LAN: from its list, "Open to LAN"; another server: offline); CSS hides what leads
+  Orthros' status (a world opened to LAN: from its list, "Open to LAN"; another server: offline), with the server's
+  message of the day as its text component, its players' names and the measured round trip ("The multiplayer
+  screen"); `lockedServers: true` in the config (no Add Server, the player's own list unlisted); CSS hides what leads
   outside (the main menu's links to its authors' sites, a server's join link to their site, and the pause screen's
   join-link row — their relay: gone from the client since Open to LAN, the rule kept for an older release the server may
   still serve, a manifest not yet switched or a rollback), the pause screen's buttons on its left (the owner's wish)
@@ -7899,7 +7951,8 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **The gateway** (`minecraftGateway`, the client's own proxy protocol): `POST /api/vm/net/connect { host: <server
   id>.<manifest> }` gives a token — a host that names no server of a Minecraft version (nor its owner's running private
   world, nor a world open to LAN for a player of its version: "Open to LAN") is refused: this server is nobody's
-  proxy —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP
+  proxy; its reason is in the page's language (Accept-Language), and the client shows it alone as the connection's
+  failure —, then the WebSocket `/api/vm/net/socket?token=` becomes a TCP
   connection to that server on `127.0.0.1:<port>`, from a loopback address of its own (`127.65.0.0/16`: the server
   throttles connections per address). Same-origin pages only, 64 connections at once, a token used within 30 s. The
   client's direct WebSocket transport (`ip=wss://…`) is not used: v3.3.0 starts the login twice on that path

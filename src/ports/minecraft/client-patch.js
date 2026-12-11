@@ -7,7 +7,9 @@
 // - a listed server's state, which the client asks of an outside service (api.mcstatus.io): answered from Orthros' own
 //   status of the version's servers (/api/minecraft/<manifest>/status) and of its worlds opened to LAN (…/lan: the
 //   client's Open to LAN, through Orthros since src-patches/0061-open-to-lan.patch); another server is told offline,
-//   nothing is asked outside;
+//   nothing is asked outside. With the server's message of the day as its text component, the names of its players and
+//   the round trip of the request (the game's ping: the network's part of it, measured here; the multiplayer screen's
+//   patch draws it as the game's bars) — asked again without a cache by the list's Refresh;
 // - a computer's touch screen: not shown when the computer has a mouse or a touchpad. The client's inventory library
 //   takes any touch capability (navigator.maxTouchPoints, ontouchstart, a coarse primary pointer) for a phone and then
 //   ignores the mouse: nothing could be clicked in the inventory on a laptop with a touch screen (the owner's, 2026-12-10;
@@ -168,11 +170,50 @@
   const chosen = kept.mcVersion;
   const native = window.fetch.bind(window);
   const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  let statuses = null;
-  /** The version's servers' state, asked again after 5 s. */
-  const status = () => {
-    if (!statuses || performance.now() - statuses.at > 5000) {
-      statuses = { at: performance.now(), answer: native(`/api/minecraft/${encodeURIComponent(version)}/status`, { cache: 'no-store' }).then((r) => r.json()).catch(() => ({ servers: [] })) };
+  // (the round trip of a status request, as the game's server list shows a server's ping: the request's first byte to
+  // the answer's — its resource timing, which a PerformanceObserver gets even when the page's timing buffer is full —
+  // less the Orthros server's own time, its Server-Timing: the network's part alone, the same front, the same link the
+  // game's connection takes. Without a timing, the fetch's own time, less that)
+  const timings = new Map(), waiting = new Map();
+  let observer = null;
+  const timingOf = (href) => {
+    if (!observer && typeof PerformanceObserver === 'function') {
+      observer = new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          if (!e.name.includes('/api/minecraft/')) continue;
+          const resolve = waiting.get(e.name);
+          if (resolve) { waiting.delete(e.name); resolve(e); } else { timings.set(e.name, e); if (timings.size > 8) timings.delete(timings.keys().next().value); }
+        }
+      });
+      try { observer.observe({ type: 'resource' }); } catch { /* none */ }
+    }
+    return {
+      /** The request's entry, once the browser has it (1 s at most). */
+      entry: () => new Promise((resolve) => {
+        const known = timings.get(href) ?? performance.getEntriesByName(href, 'resource').at(-1);
+        if (known) { timings.delete(href); resolve(known); return; }
+        waiting.set(href, resolve);
+        setTimeout(() => { if (waiting.delete(href)) resolve(null); }, 1000);
+      }),
+    };
+  };
+  let statuses = null, asked = 0;
+  /** The version's servers' state with the round trip it took (`latency`, ms), asked again after 5 s (1 s when `fresh`). */
+  const status = (fresh = false) => {
+    if (!statuses || performance.now() - statuses.at > (fresh ? 1000 : 5000)) {
+      const href = new URL(`/api/minecraft/${encodeURIComponent(version)}/status?n=${++asked}${fresh ? '&fresh' : ''}`, location.href).href;
+      const timing = timingOf(href);
+      const answer = (async () => {
+        const t0 = performance.now();
+        const res = await native(href, { cache: 'no-store' });
+        const t1 = performance.now();
+        const body = await res.json();
+        const own = Number(/(?:^|,)\s*status;dur=([\d.]+)/.exec(res.headers.get('server-timing') ?? '')?.[1] ?? 0);
+        const e = await timing.entry();
+        const trip = e && e.requestStart > 0 && e.responseStart >= e.requestStart ? e.responseStart - e.requestStart : t1 - t0;
+        return { ...body, latency: Math.max(1, Math.round(trip - own)) };
+      })().catch(() => ({ servers: [] }));
+      statuses = { at: performance.now(), answer };
     }
     return statuses.answer;
   };
@@ -184,22 +225,31 @@
     }
     return lanWorlds.answer;
   };
-  /** A server's state as the outside service gives it (the client's ServerResponse). */
-  const asService = (s) => (!s?.online ? { online: false } : {
-    online: true, version: { name_raw: s.version }, icon: s.favicon ?? undefined, motd: { raw: s.motd ?? '' },
+  /**
+   * A server's state as the outside service gives it (the client's ServerResponse): its message of the day as its text
+   * component (the server's colours and styles; plain text from an older server), the names of its players and the round
+   * trip (`latency`, which the service has not: the releases built with the multiplayer screen's patch draw it as the
+   * game's bars).
+   */
+  const asService = (s, latency) => (!s?.online ? { online: false } : {
+    online: true, version: { name_raw: s.version }, icon: s.favicon ?? undefined, motd: { raw: s.description ?? s.motd ?? '' },
     players: { online: s.players.online, max: s.players.max, list: s.players.names.map((n) => ({ name_raw: n, name_clean: n })) },
+    ...(latency ? { latency } : {}),
   });
   window.fetch = async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith('https://api.mcstatus.io/')) {
       const address = decodeURIComponent(url.split('/').pop() ?? '');
+      // (the server list's Refresh asks without a cache: init { cache: 'reload' })
+      const fresh = (init?.cache ?? (input instanceof Request ? input.cache : undefined)) === 'reload';
       if (/^lan-[a-z0-9]{6}\./.test(address)) {
         // (a world opened to LAN: as the game lists one — its host's "<player> - <world>", its version)
+        if (fresh) lanWorlds = null;
         const world = ((await lan()).worlds ?? []).find((w) => w.address === address || w.address.replace(/:\d+$/, '') === address);
         return json(world ? { online: true, version: { name_raw: world.version }, motd: { raw: world.motd } } : { online: false });
       }
-      const { servers } = await status();
-      return json(asService(servers.find((s) => s.address === address || s.address.replace(/:\d+$/, '') === address)));
+      const { servers, latency } = await status(fresh);
+      return json(asService(servers.find((s) => s.address === address || s.address.replace(/:\d+$/, '') === address), latency));
     }
     const res = await native(input, init);
     if (res.ok && new URL(url, location.href).pathname === location.pathname.replace(/[^/]*$/, 'config.json')) {
