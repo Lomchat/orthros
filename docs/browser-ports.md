@@ -5247,6 +5247,31 @@ no account of the game's publisher — single player (a signed-in player's priva
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
+- **Level events, jukeboxes and explosions** (2026-12-11, the client's `src/sounds/levelEventSounds.ts` and
+  `jukebox.ts`): the server's level events (`world_event`) sound as the game's client plays them — its
+  `LevelEventHandler` of 26.1, read in the client jar, its sounds, volumes and random pitches copied: dispensers (fail and
+  launch at pitch 1.2), fire put out, ghasts, blazes, withers, zombies at doors, anvils (used, broken, landing at 0.3),
+  the portal's travel (the player's own, 0.25), chorus, brewing, phantoms, conversions, grindstone, lectern, smithing
+  table, dripstone, crafter, wind charge, composter, lava, redstone torch, end portal frame, bone meal, splash potions,
+  dragon fireball, end gateway, dragon growl, wax, sculk, shrieker, brushing, trial spawners and vaults (heard
+  distance / 40 s late past 10 blocks, `distanceDelay`) — at the block's centre; the global ones (a wither spawning, a
+  dragon dying, an end portal opening) two blocks from the camera towards the event; the doors' and gates' events of
+  1.19 and before for the older client versions. 2001 (a block broken) stays `botSoundSystem.ts`'s; the events' particles
+  are the particles module's. Honeycomb: the server sends 3003 to everyone but the player who waxes (whose client
+  predicts it), so a block within reach turning into its `waxed_` form while the player holds honeycomb, with no 3003 for
+  it, plays the sound for that player. A jukebox's song (1010) is the server's `jukebox_song` registry entry the event's
+  data indexes (`registry_data`, kept from the configuration; before 1.21 the disc's item id): its sound event streams
+  from its file as it downloads (the game streams discs; an `<audio>` element through the renderer's listener, panner and
+  volume, `ThreeJsSound.playStreamingSound` of the renderer's patch — a disc is 0.6 to 2.9 MB, decoded whole it would be
+  ~70 MB and minutes late on a slow link) at the block's centre, volume 4 (heard to 64 blocks); "Lecture en cours :
+  C418 - cat" (`record.nowPlaying` with the song's description, the game's French) over the hotbar in the game's cycling
+  colours (`Gui`'s `hsvToArgb(t / 50, 0.7, 0.6)`, 3 s); 1011, the jukebox replaced, the world left or changed stop it.
+  An explosion sounds its packet's sound (else `entity.generic.explode`: before 1.20.3, Space Squid) at volume 4, pitch
+  (1 + (r − r) × 0.2) × 0.7, at its centre. Not done: parrots dancing near a playing jukebox, jukeboxes in Space Squid
+  (it has none). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's fail and
+  launch, a falling anvil, bone meal, a disc in and out of a jukebox (streamed with a range request, "Lecture en cours :
+  C418 - cat" in changing colours, stopped on 1011), honeycomb on a copper block (heard once), TNT — each with the
+  game's sound, volume and pitch, no outside request.
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
