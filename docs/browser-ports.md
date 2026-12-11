@@ -6103,7 +6103,39 @@ no account of the game's publisher — single player (a signed-in player's priva
   given before, the effects given after it read: 18/18. In a browser the same day (the dev build, a guest joining that
   server, the bars read from the page and clipped): each icon a 9×9 box, its sprites drawn whole beside the crosshair's
   atlas, and every state above drawn as in the game (a death left to the check without a browser). The horse's jump bar
-  in the XP bar's place is "Vehicles and mounts"'.
+  in the XP bar's place is "Vehicles and mounts"', the choice of that bar "The bar above the hotbar".
+- **The bar above the hotbar and the locator bar** (the contextual-bar source patch, 2026-12-11; read in the 26.3
+  client's classes with javap: `Hud.nextContextualInfoState`, `contextualbar/LocatorBar`, `ExperienceBar`,
+  `ClientWaypointManager`, `TrackedWaypoint`, `WaypointStyle`, `ARGB.setBrightness`), where the client ignored the
+  `tracked_waypoint` packets and always showed the experience bar. The slot over the hotbar is the game's choice: with
+  waypoints tracked (1.21.6 and later: Paper and vanilla send the other players by default, gamerule `locator_bar`;
+  ViaBackwards relays them to a 26.1 client), the locator bar — unless a mount's jump charges or cools down (its jump
+  bar) or the experience changed less than 100 ticks ago (the experience bar, survival and adventure only; the first
+  change after a join or a respawn does not count, as `LocalPlayer.setExperienceValues`) —; without, the jump bar on a
+  mount that can jump, else the experience bar in survival and adventure, nothing in creative and spectator. The
+  locator bar as the game draws it (`src/locatorBar.ts`, `src/react/LocatorBar.tsx`): its background
+  (`hud/locator_bar_background`, nine-sliced to 182×5), the level over it in survival and adventure, then a 9×9 dot per
+  waypoint within (−60°, 60°] of the camera's yaw, `yaw × 173 / 120` pixels off the centre, the farthest drawn first;
+  the dot chosen by the waypoint's style and distance (`default_0` to `default_3` at 128 and 332 blocks, `bowtie` under
+  64; an unknown style the missing texture), tinted with its colour — the packet's (a team's, `/waypoint modify …
+  color`), else the hash of its UUID or id at 90 % brightness as the game computes it, the same colour on every client —,
+  and the animated up or down arrow when it is off the screen (a point projected as `GameRenderer.projectPointToScreen`,
+  a chunk or an angle on the horizon). A waypoint at a block is at its entity's eyes when that entity is loaded within 3
+  blocks of it; the camera is the game's (at the eyes, 4 blocks back in third person short of a block, turned round in
+  front view, the field of view with its effects). Waypoints are kept for the connection (a new login starts empty; a
+  respawn keeps them, the server untracks), an update moves a waypoint of the same kind only. The sprites come from
+  mc-assets at build time (byte-identical to the 26.3 jar's), each replaceable by a resource pack;
+  `disabledUiParts: ['locator-bar']` turns the bar off. The experience bar fills `(int)(progress × 183)` pixels and the
+  level is the game's `#80FF20` (the client's was `#1EFA1E`). Unit test `locatorBar.test.ts` (the dot's place and span,
+  the styles by distance, colours equal to the 26.3 client's own run under Java 25, track/update/untrack, the bar's
+  choice). Checked in Chromium the same day (the dev build): as a 26.1 client of a scratch vanilla 26.1.2 server (RCON),
+  pigs given `waypoint_transmit_range` put their dot on the expected pixel at camera yaws 0, 30, 45 and −10, none 75° off,
+  red after `/waypoint modify … color red` (255, 85, 85), an up arrow over the one 40 blocks up; the first experience
+  gain kept the locator bar, the next showed the experience bar for 5 s; level 2 over the locator bar in survival, none
+  in creative; on a saddled horse the locator bar until Space charges a jump (the jump bar), back after; no waypoint
+  left, the experience bar: 12/12, no page error. On FC2M2 (26.3, two Check guests, no command), the other guest's dot
+  on the expected pixel for four camera yaws and following it as it walked (`track` then `update` of a `vec3i`
+  waypoint), no page error.
 - **Status effects** as the game shows them (`src-patches/0046-effects-hud.patch`, 2026-12-11; read in the 26.3 client's
   classes: `Hud.extractEffects`, `EffectsInInventory`, `MobEffectInstance.compareTo`, `MobEffectUtil.formatDuration`),
   where the client had a text list at the top left with its own boxes and times. At the top right, in the GUI's pixels,
