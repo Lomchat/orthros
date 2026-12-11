@@ -7292,8 +7292,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   paintings and custom minecart blocks of 1.19–1.21.4 (checked in Node), the creaking's eyes once active, the ghast's
   ropes, the multi-threaded renderer (its worker bundle is built from the same sources). Not done: items held by the
   game's models (the copper golem's), the bogged's mushrooms and the parched's outer layer (their older models),
-  the animations the server starts by an event (the breeze's shot, the
-  armadillo rolling up, the creaking's attack); paintings keep a 0.5 × 0.5 hit
+  the animations the server starts by an event (since done: "Keyframe animations"); paintings keep a 0.5 × 0.5 hit
   box. The newest mobs are targeted and hit as the game's ("Targeting and reach").
 - **Mob variants, babies and their cues** (`src-patches/0040-mob-variants.patch`, 2026-12-11): every cat, wolf, cow,
   sheep, villager, horse or llama looked the same, babies were the adults at half size, no eye glowed in the dark.
@@ -7502,6 +7501,76 @@ no account of the game's publisher — single player (a signed-in player's priva
     illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking, foxes,
     pandas and polar bears' own poses, hoglins' and ravagers' attacks, the dragon; the overlay also reddens held items
     and armour, which the game draws without it.
+- **Keyframe animations** (`src-patches/00NN-keyframe-animations.patch`, 2026-12-11: the renderer's
+  `keyframeAnimations.ts`, `vanillaModel.ts`, `vanillaEntities.ts`, `mobModels.ts`, `mobLook.ts`, `entities.ts`; the
+  client's `src/keyframeAnimations.ts`; a change of minecraft-protocol). The game animates its newer mobs with keyframe
+  definitions (`AnimationDefinition`, `net.minecraft.client.animation.definitions`) played by `AnimationState`s its
+  client entity starts and stops — from its entity events (`handleEntityEvent`), its synched data
+  (`onSyncedDataUpdated`: a pose, a state) and its client tick —; only their walks were played, and the warden, frog,
+  sniffer, bat and rabbit were the renderer's own stiff models. Now, read from 26.3's client:
+  - **Every keyframe animation of the client** (74 in 26.3, every field of every class of the package) is written by
+    `entity-models.mjs` (`DumpModelLayers.java --animations`) into `generated/vanillaAnimations.json` (145 KB, 16 KB in
+    brotli), pinned by its SHA-256 in `lock.json` `client.entityModels.animations` beside the models', made with them by
+    `lib.sh` `mc_entity_models`. It is a chunk of its own (`import()`, `rsbuildSharedConfig.ts` puts the generated file
+    in the renderer's `./vanillaAnimations.json`), asked for once the world shows (the client's
+    `src/keyframeAnimations.ts`: `loadVanillaAnimations` at `gameLoaded`), not with a join's first downloads: the walks
+    that were in `vanillaModels.json` moved there too, so the first download carries less data than before
+    (`vanillaModels.json` 13.4 KB in brotli before, 10.0 KB now with five more models). With this package's code (the
+    renderer's, the client's, the protocol's) the first download's scripts are 0.4 KB larger in brotli over 2.83 MB
+    (index −2.9 KB, the vendor chunk +3.3 KB: about 5 ms at 85 KB/s), against release r6. Until the animations are
+    there (well under a second after the world shows), a model stands in its parts' rest pose. The tool checks what it writes against the game itself: each
+    animation played by the game's own `KeyframeAnimation` (`--sample-animations`, on parts of the bones' names) at 12
+    times through and past its length, and by the renderer's code on the written data: 53,784 numbers, the largest
+    difference 0.0005 (the data's rounding to a ten-thousandth). It found that the game's part lookup gives `root` to
+    the model's root (`ModelPart.createPartLookup`), not to a part of that name: the camel's walk bob and the baby
+    axolotl's play-dead turn now move the whole model, as in the game.
+  - **Each mob's client logic** (`keyframeAnimations.ts` `EntityAnimations`: the game's `AnimationState` — started at
+    a tick, stopped, `startIfStopped`, `animateWhen`, `fastForward` — and the fields its entity keeps; run by
+    `VanillaEntity` with the entity's own ticks, counted from when it appeared, its ticks caught up — at most 200 —
+    before each event, metadata change and frame): the **warden** (emerging, digging, roaring and sniffing from its
+    pose, its attack ending a roar (event 4), its sonic boom (62), its tendrils quivering (61) and its heart beating
+    faster with its `client_anger_level`, its idle sway and walk; `WardenRenderer`'s glowing layers — bioluminescent,
+    the two pulsating spots, the tendrils, the heart — drawn at full brightness with their alpha functions, a layer kind
+    of their own), the **frog** (long jump, croak — its throat drawn only then —, tongue from its pose; its swim and its
+    idle in water: the client tells whether it is in water, `inWater`; its variant's texture, "Mob variants"), the
+    **sniffer** and its baby (happy, scenting, sniffing, digging, rising from its state; its search walk), the **bat**
+    (flying, or hanging and turning its head), the **rabbit** — the adult now the game's model too, in the game's
+    textures — and its baby (a hop at each jump, event 1; its head tilt every 9 to 11 s, unless it has no AI), the
+    **camel**, the camel husk and the baby (sitting down, sat, standing up from `last_pose_change_tick` against the
+    world's game time — the client gives the time with its metadata, `gameTime`: the server's last time and the ticks
+    since —, its idle twitch every 4 to 6 s, its dash, its head thrown up by a dash's cooldown), the **breeze**
+    (shooting, inhaling, sliding and sliding back, its long jump, its idle restarted at each pose), the **armadillo** and
+    its baby (rolling up and out, peeking — event 64 —, hidden in its shell by its state and the ticks in it, as
+    `shouldHideInShell`), the **creaking** (its attack, event 4; hit while its heart protects it, event 66; its death
+    while torn down with its heart), the **copper golem** (its head spin every 10 to 12 s, its four chest interactions
+    from its state, its walk and arms with an item; none without its AI), the **baby axolotl** (one state at a time:
+    playing dead, swimming, walking, idle in or out of water, on the ground or not — the client tells whether it is in
+    water, its on-ground flag is the move's —; its model plays its walk under water by its walk's state, as the game's
+    does; the adult's animations are code, not keyframes). The client forwards the entity events these play
+    (`src/keyframeAnimations.ts`: 1, 61, 62, 64, 66; 4 was already, `entityPoseEvents.ts`).
+  - **minecraft-protocol read a VarLong as a VarInt** (32 bits): a negative long — 10 bytes — came as a few units, so a
+    camel sitting since game time 22905 (`last_pose_change_tick` -22905) came as -6 and was drawn as sat for ages, never
+    sitting down. Its patch now reads and writes the 64 bits (a number while it is a safe integer, else a bigint): the
+    entity metadata's longs of every version, 26.x's clock updates.
+  - **Checked** 2026-12-11: the tool's check above; in Node, each mob's entity fed the metadata and events the server
+    sends (`offline/probe.ts` of the package's scratch folder: the states started and the parts posed as the game's at
+    chosen ticks); with the client's minecraft-protocol on a scratch vanilla 26.3 server, a camel summoned sitting
+    (its `last_pose_change_tick` read right after the fix) and an angered warden (its sniff, then attacks every 0.9 s,
+    event 4, and its tendrils, 61); in headless Chromium on that server (one run): the animations' chunk asked for as the
+    world showed, the eight mobs drawn with the game's models (the warden's glowing layers, a warm frog, a white-splotched
+    rabbit), a camel summoned sitting since long ago sat, an armadillo hurt rolling up then peeking, a warden summoned with
+    data (no dig cooldown, as the game) digging down, a breeze inhaling, jumping and shooting, a frog croaking and eating
+    a slime with its tongue, a rabbit hopping and tilting its head, a bat flying, a copper golem's head spin; no page
+    error, no outside request; with 20 animated mobs (breezes, camels, wardens, frogs, bats) the models' animation took
+    1.8 ms a frame in SwiftShader on the shared server (0.09 ms a mob). Not seen in a browser: a camel sitting down and
+    standing up (the run came before the VarLong fix; checked in Node), the warden's emerge, roar, attack and sonic boom
+    (its roar comes with an anger the check did not build; its pose and events checked in Node), the sniffer's states,
+    the creaking's, a resting bat, the copper golem's chest interactions, the baby axolotl (built after the run; checked
+    in Node), Space Squid and 26.1. Not done: the warden's heartbeat sound (the game's client plays it itself), its
+    digging and emerging particles and the breeze's ground and jump-trail particles, items held by the copper golem and
+    the block on its antenna, the adult axolotl (its own code animations), a baby axolotl turning on the spot counts as
+    still (the game counts its turns as moving), the creaking's eye flicker as it dies; the multi-threaded renderer
+    loads no animations (Orthros offers the page's).
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image

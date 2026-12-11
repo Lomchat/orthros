@@ -5,15 +5,19 @@
 // paintings (data/minecraft/painting_variant), written as the renderer's vanillaModels.json (read by the vanillaModel.ts
 // of minecraft-renderer's patch, src-patches/0020-entity-models.patch; the elder guardian's for its curse,
 // 0032-death-and-game-events.patch; the mobs' variant and baby models, 0040-mob-variants.patch; 26.3's mobs,
-// 0065-native-26-3.patch): each model's texture size and part tree, its cubes as the game defines them; the renderer
-// bakes them the way the game does (bakeCube below, the same code as its bakeJavaCube), which this script checks
-// against the game's own baked polygons for every cube.
+// 0065-native-26-3.patch; the keyframe-animated mobs, keyframe-animations): each model's texture size and part tree,
+// its cubes as the game defines them; the renderer bakes them the way the game does (bakeCube below, the same code as its
+// bakeJavaCube), which this script checks against the game's own baked polygons for every cube. And every keyframe
+// animation of the client (AnimationDefinition: each class of net.minecraft.client.animation.definitions, every field)
+// as the renderer's vanillaAnimations.json, a file of its own: the page loads it once the world shows (a chunk of its
+// own, minecraft-renderer's loadVanillaAnimations), not with the first download.
 // Run at each build of the client (lib.sh mc_entity_models, from build.sh and dev.sh build: nothing read from Mojang's
-// jar is in Git): its output for the locked version, the same bytes at each run, is checked against lock.json
-// client.entityModels.output.sha256 — the renderer's patch is written against it. For another version of the game:
-// --version, then the lock's jar, version JSON and digest, and the patch, together.
-//   node tools/minecraft/entity-models.mjs [--version 26.3] [--out <file>]
-//     --out   the file written (default: stdout)
+// jar is in Git): its outputs for the locked version, the same bytes at each run, are checked against lock.json
+// client.entityModels.output.sha256 and client.entityModels.animations.sha256 — the renderer's patch is written against
+// them. For another version of the game: --version, then the lock's jar, version JSON and digests, and the patch, together.
+//   node tools/minecraft/entity-models.mjs [--version 26.3] [--out <file>] [--animations-out <file>]
+//     --out   the models' file written (default: stdout)
+//     --animations-out  the animations' file written (default: none)
 //     --list  every layer of the version's client (model#layer), nothing written
 //     --tree <layer>...  those layers' parts and cubes, nothing written
 // Needs Java 25 or newer (ORTHROS_JAVA, else /usr/lib/jvm/java-25-openjdk-amd64/bin/java, else java); its downloads
@@ -141,18 +145,27 @@ export const MODELS = {
   cushion: { layer: 'cushion#main', texture: 'textures/entity/cushion/white_cushion.png' },
   // (the block entities' models the renderer draws over their block — minecraft-renderer's blockEntityOverlays.ts: the
   // enchanting table's and the lectern's book)
-  book: { layer: 'book#main', texture: 'textures/entity/enchantment/enchanting_table_book.png' }
+  book: { layer: 'book#main', texture: 'textures/entity/enchantment/enchanting_table_book.png' },
+  // (the mobs the game animates with keyframes that the renderer drew with models of its own, without the game's parts —
+  // minecraft-renderer's keyframeAnimations.ts: the warden and its glowing layers (WardenRenderer's
+  // LivingEntityEmissiveLayers: the same model's bioluminescent, pulsating spots, tendrils and heart parts), the frog, the
+  // sniffer, the bat and the adult rabbit)
+  warden: { layer: 'warden#main', texture: 'textures/entity/warden/warden.png' },
+  warden_bioluminescent: { layer: 'warden#bioluminescent', texture: 'textures/entity/warden/warden_bioluminescent_layer.png' },
+  warden_pulsating_spots: { layer: 'warden#pulsating_spots', texture: 'textures/entity/warden/warden_pulsating_spots_1.png' },
+  warden_tendrils: { layer: 'warden#tendrils', texture: 'textures/entity/warden/warden.png' },
+  warden_heart: { layer: 'warden#heart', texture: 'textures/entity/warden/warden_heart.png' },
+  frog: { layer: 'frog#main', texture: 'textures/entity/frog/frog_temperate.png' },
+  sniffer: { layer: 'sniffer#main', texture: 'textures/entity/sniffer/sniffer.png' },
+  bat: { layer: 'bat#main', texture: 'textures/entity/bat/bat.png' },
+  rabbit: { layer: 'rabbit#main', texture: 'textures/entity/rabbit/rabbit_brown.png' }
 }
 
-// The keyframe animations written (net.minecraft.client.animation.definitions.<class>.<field>): those the models above
-// play all along — walking, swimming, the breeze's idle —, not those an event of the server starts.
-export const ANIMATIONS = ['ArmadilloAnimation.ARMADILLO_WALK', 'BreezeAnimation.IDLE', 'CamelAnimation.CAMEL_WALK',
-  'CamelAnimation.CAMEL_SIT_POSE', 'CopperGolemAnimation.COPPER_GOLEM_WALK', 'CreakingAnimation.CREAKING_WALK',
-  'BabyArmadilloAnimation.ARMADILLO_BABY_WALK', 'CamelBabyAnimation.CAMEL_BABY_WALK', 'CamelBabyAnimation.CAMEL_BABY_SIT_POSE',
-  'FoxBabyAnimation.FOX_BABY_WALK', 'BabyRabbitAnimation.HOP', 'BabyAxolotlAnimation.BABY_AXOLOTL_SWIM',
-  'BabyAxolotlAnimation.AXOLOTL_WALK_FLOOR', 'BabyAxolotlAnimation.IDLE_UNDERWATER', 'BabyAxolotlAnimation.BABY_AXOLOTL_IDLE_FLOOR',
-  'SnifferAnimation.SNIFFER_WALK',
-  'NautilusAnimation.SWIMMING']
+/** The classes holding the game's keyframe animations (net.minecraft.client.animation.definitions), from its jar. */
+function animationClasses(jar) {
+  return execFileSync('unzip', ['-Z1', jar, 'net/minecraft/client/animation/definitions/*'], { encoding: 'utf8' })
+    .split('\n').map(n => /definitions\/([A-Za-z0-9]+)\.class$/.exec(n)?.[1]).filter(n => n && n !== 'package-info').sort()
+}
 
 async function fetchChecked(url, sha1, file) {
   // (a file without a digest — Mojang's list of versions — is fetched again each time)
@@ -204,15 +217,83 @@ function dump(cp, layers) {
   return JSON.parse(text)
 }
 
-/** The animations of ANIMATIONS, their numbers to a ten-thousandth. */
+/**
+ * Every keyframe animation of the client, by "Class.FIELD", in the renderer's form (vanillaModel.ts
+ * loadVanillaAnimations): { length (s), looping, bones: { part: [{ target, keyframes }] } } — target position, rotation
+ * or scale (the vectors as the game adds them to the part: pixels, radians, scale less 1), each keyframe [time, x, y, z,
+ * interpolation (0 linear, 1 Catmull-Rom)] followed by its post target's three numbers when they differ from its pre
+ * target's (none in 26.3) —, its numbers to a ten-thousandth.
+ */
 function animations(cp) {
-  const all = dump(cp, ['--animations', ...new Set(ANIMATIONS.map(a => a.split('.')[0]))])
+  const all = dump(cp, ['--animations', ...animationClasses(cp.files[0])])
   const out = {}
-  for (const name of ANIMATIONS) {
-    if (!all[name]) throw new Error(`no animation ${name} in ${version}`)
-    out[name] = JSON.parse(JSON.stringify(all[name], (_k, v) => (typeof v === 'number' ? r(v) : v)))
+  for (const name of Object.keys(all).sort()) {
+    const def = all[name]
+    const bones = {}
+    for (const [part, channels] of Object.entries(def.bones)) {
+      bones[part] = channels.map(c => ({
+        target: c.target,
+        keyframes: c.keyframes.map(([t, pre, post, interpolation]) => {
+          const k = [r(t), ...pre.map(r), interpolation === 'catmullrom' ? 1 : 0]
+          return post.some((v, i) => r(v) !== r(pre[i])) ? [...k, ...post.map(r)] : k
+        })
+      }))
+    }
+    out[name] = { length: r(def.length), looping: def.looping, bones }
+  }
+  checkAnimations(cp, out)
+  return out
+}
+
+/**
+ * The renderer's playing of an animation (vanillaModel.ts applyVanillaAnimation, the game's KeyframeAnimation.apply: the
+ * same code): its parts' offsets at `millis`, at full weight — { part: [x, y, z, xRot, yRot, zRot, xScale, yScale,
+ * zScale] } from a part at rest.
+ */
+export function playAnimation(def, millis) {
+  let seconds = millis / 1000
+  if (def.looping) seconds %= def.length
+  const pre = (k, i) => k[1 + i], post = (k, i) => (k.length > 5 ? k[5 + i] : k[1 + i])
+  const catmullrom = (t, p0, p1, p2, p3) => 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
+  const out = {}
+  for (const [part, channels] of Object.entries(def.bones)) {
+    const pose = (out[part] = [0, 0, 0, 0, 0, 0, 1, 1, 1])
+    for (const channel of channels) {
+      const kfs = channel.keyframes
+      let next = kfs.findIndex(k => seconds <= k[0])
+      if (next < 0) next = kfs.length
+      const i = Math.max(0, next - 1), j = Math.min(kfs.length - 1, i + 1)
+      const a = kfs[i], b = kfs[j]
+      const alpha = j === i ? 0 : Math.min(1, Math.max(0, (seconds - a[0]) / (b[0] - a[0])))
+      const at = channel.target === 'position' ? 0 : channel.target === 'rotation' ? 3 : 6
+      for (let k = 0; k < 3; k++) {
+        pose[at + k] += b[4] === 1
+          ? catmullrom(alpha, post(kfs[Math.max(0, i - 1)], k), post(a, k), post(b, k), post(kfs[Math.min(kfs.length - 1, j + 1)], k))
+          : post(a, k) + (pre(b, k) - post(a, k)) * alpha
+      }
+    }
   }
   return out
+}
+
+/** The animations written, played as the renderer plays them, against the game's own playing of them (DumpModelLayers
+ * --sample-animations: its KeyframeAnimation on parts of the same names) at a few times each: the same poses. */
+function checkAnimations(cp, written) {
+  const theirs = dump(cp, ['--sample-animations', ...animationClasses(cp.files[0])])
+  const problems = []
+  for (const [name, samples] of Object.entries(theirs)) {
+    if (!written[name]) { problems.push(`${name}: not written`); continue }
+    for (const [millis, parts] of samples) {
+      const mine = playAnimation(written[name], millis)
+      for (const [part, pose] of Object.entries(parts)) {
+        // (the written numbers to a ten-thousandth: radians, pixels and scales within a few thousandths)
+        const worst = Math.max(...pose.map((v, i) => Math.abs(v - (mine[part]?.[i] ?? (i < 6 ? 0 : 1)))))
+        if (worst > 2e-3) problems.push(`${name} at ${millis} ms: ${part} differs by ${worst}`)
+      }
+    }
+  }
+  if (problems.length) throw new Error(`the animations written do not play as the game's:\n${problems.slice(0, 20).join('\n')}`)
+  console.error(`${Object.keys(theirs).length} keyframe animations played as the game plays them`)
 }
 
 // The game's baking of a cube (ModelPart.Cube and Polygon): its polygons, each four vertices [x, y, z, u, v] in the
@@ -324,10 +405,18 @@ async function main() {
     process.exit(1)
   }
   const about = `entity models and paintings of Minecraft ${version}'s client (client.jar SHA-1 ${cp.clientSha1}): tools/minecraft/entity-models.mjs`
-  const text = `${JSON.stringify({ about, version, models, animations: animations(cp), paintings: paintings(cp.files[0]) })}\n`
+  const text = `${JSON.stringify({ about, version, models, paintings: paintings(cp.files[0]) })}\n`
   if (out) fs.writeFileSync(out, text)
   else process.stdout.write(text)
   console.error(`${Object.keys(models).length} models, ${text.length} bytes, every cube baked as the game does`)
+  const animationsOut = opt('--animations-out')
+  if (animationsOut) {
+    const all = animations(cp)
+    const about = `keyframe animations of Minecraft ${version}'s client (client.jar SHA-1 ${cp.clientSha1}): tools/minecraft/entity-models.mjs`
+    const text = `${JSON.stringify({ about, version, animations: all })}\n`
+    fs.writeFileSync(animationsOut, text)
+    console.error(`${Object.keys(all).length} keyframe animations, ${text.length} bytes`)
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main()
