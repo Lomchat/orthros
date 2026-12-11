@@ -5102,6 +5102,69 @@ no account of the game's publisher — single player (a signed-in player's priva
   inventory: Space Squid's `/enchant` writes NBT, which 1.20.5+ items do not carry) on soul sand move at 0.1615 (0.1 +
   0.0615); on FC2M2 (26.1 through ViaVersion) the movement speed attribute under its id 22, sprint 0.13, no correction
   from the server, no "moved too quickly".
+- **An item in use, the elytra and Riptide** (src-patch use-movement-elytra-riptide, 2026-12-11; read in the 26.3
+  client jar with javap: `LocalPlayer.aiStep`/`modifyInput`/`isSlowDueToUsingItem`/`canStartSprinting`, `KeyboardInput`,
+  `UseEffects`, `Item.Properties.spear`, `TridentItem`, `LivingEntity.checkAutoSpinAttack`, `Entity.isInRain`,
+  `Level.precipitationAt`, `FireworkRocketEntity`).
+  - *The item in use* slows the player once, in the physics, as `LocalPlayer.modifyInput` does. Before, the slowdown was
+    applied twice: the physics took 0.2 of the input whenever mineflayer's `usingHeldItem` was set, and `controls.ts`
+    pulsed the movement keys one tick in five. That made about 4 %, jerky. `usingHeldItem` was also set by an instant
+    use (seeds, a snowball, a bucket) and cleared by any entity's status packet. Now the physics
+    (`@nxg-org/mineflayer-physics-util`'s dependency patch) reads `bot.itemUseMovement`
+    (`src/mineflayer/plugins/itemUseMovement.ts`): the player's own use session (`LocalPlayer.isUsingItem`, any held
+    use — food, a bow, a shield, a spyglass, a goat horn, a trident, a brush, a bundle, an eye of ender — until its
+    release, the server's end or entity event 9) and the used stack's `use_effects` (its component, else the spears'
+    default — full speed, sprinting allowed —, else `UseEffects.DEFAULT`: 0.2, no sprint; `movementWhileUsing.ts`). The
+    multiplier scales the input itself, before its length is capped, so a diagonal walk is slowed as vanilla's (0.2 ×
+    0.98 × √2 of a free diagonal walk, the physics had 0.2). No sprint starts while an item is used (unless its
+    `use_effects` allow it); a sprint already going on goes on (`shouldStopRunSprinting` does not look at the item; the
+    key pulse and the forced sprint stop of `controls.ts` are gone). A passenger is not slowed. mineflayer's
+    `usingHeldItem` is cleared only by the player's own entity event 9. A stack's own `consumable` component (1.21.2+)
+    gives its meal's time and animation; an ominous bottle is drunk.
+  - *The elytra's glide* is told to the server: the physics starts the glide (jump pressed in the air with an elytra
+    worn), and `src/mineflayer/elytraStart.ts` sends `START_FALL_FLYING` in the same tick, before its movement packet, as
+    `LocalPlayer.aiStep` does. Before, the glide was the client's own: rockets did nothing, a landing hurt as a fall, the
+    others saw no glide. The server then glides the player too and ends the glide on landing (its flag 0x80, which the
+    client follows). Until its answer comes (a round trip and a tick, at least 400 ms), an older flag of the player's (a
+    sprint's) does not end the glide: mineflayer's pending-confirmation guard. A refusal received during that wait ends
+    the glide once the wait is over. A rocket's boost lasts as long as its rocket (the client's `FireworkRocketEntity`
+    pushes its glider each tick it exists): it ends on the rocket's `entityGone`, bounded by its longest lifetime of
+    10 × (flight + 1) + 11 ticks, the flight read from the stack's `fireworks` component (1.20.5+; only old NBT was read).
+    Single player (Space Squid, its dependency patch): `START_FALL_FLYING` answered as the game's server answers it
+    (`canGlide`: in the air, no Levitation, an elytra in the chest slot that one more use does not break, not in water;
+    else the flag sent off), the flag 0x80 sent to the player itself; the glide ends on the ground; while it lasts a
+    fall counts 1 block at most as long as it does not drop faster than 0.5 a tick (`checkSlowFallDistance`). Before,
+    Space Squid ignored the command and the client's glide never ended.
+  - *Riptide* (`src/mineflayer/plugins/riptide.ts`): a trident enchanted with it is not raised out of water and rain
+    (`TridentItem.use`, in the right click's prediction). Released after 10 ticks or more in water or rain, it launches
+    the player along the look at 1.5 + 0.75 a level above the first (the enchantment's
+    `trident_spin_attack_strength`), first moving them 1.2 up when on the ground (with collisions, made by the physics:
+    that tick's travel is the air's). It spins them for 20 ticks: the spin pose (0.6 high, eyes at 0.4) while the
+    server's living flag 4 or the client's own spin says so (single player's server never sends the player its flags);
+    a wall ends the spin; touching a living entity ends it and bounces the player back by −0.2 (the server deals the
+    damage). The rain is `Level.isRainingAt`: the client's rain level over 0.2, nothing blocking motion above in the
+    column (the weather's heightmap, which also stands for `canSeeSky`), and the biome's precipitation rain
+    (`bot.isRainingAt`, `weather.ts`). The launch's sound and the spin's damage are the server's.
+  - Tests: `movementPhysics.test.ts` (an item in use: 0.2 straight on, 0.2 × 0.98 × √2 diagonally, a spear at full
+    speed; no sprint starts while using, one going on goes on) and `movementWhileUsing.test.ts`. Both fail on the
+    former code. Browser check of the dev build on a scratch vanilla 26.1.2 server (the client on 26.1, RCON setting the
+    scene):
+    - eating a golden apple while walking moved 0.0432 block/tick against 0.2159 free (0.200, steady to 0.0001);
+    - seeds held on Use while walking: 1.000;
+    - one `START_FALL_FLYING` sent, the server's 0x80 back, the glide kept;
+    - a rocket boosted the glide to 1.72 block/tick and stopped with its rocket after 25 to 30 ticks;
+    - a landing at −0.15 block/tick: no damage, the glide over;
+    - a Riptide III trident out of the rain: not raised;
+    - in the rain: raised, launched 15 blocks up (2.25 horizontal and 1.50 vertical after the first tick: the air's
+      drag, as vanilla), the spin pose, the server's spin flag.
+    The Space Squid glide was checked without a browser (its `START_FALL_FLYING`, landing and fall).
+  - Not done:
+    - a rocket in single player (Space Squid spawns no rocket);
+    - several rockets' boosts adding up (one boost at a time);
+    - the first-person trident raise (the renderer); in third person the spin is drawn from the server's flag
+      ("Animations and poses"), so not in single player;
+    - a spectator touched by the spin (it ends it here);
+    - the use durations of the goat horn's instruments (the server's entity event 9 ends that use).
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
   client's `src/worldBorder.ts` and `src/mineflayer/entityCollisions.ts`, the physics' `collide`/`noCollision`, the
   renderer's `three/modules/worldBorder.ts`; read in the 26.3 jar: `WorldBorder` and its extents, `ClientLevel.tick`,
