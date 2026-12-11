@@ -7500,7 +7500,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   this site either — its routes are not textures, one redirects to Google —, no image inlined in the profile); and
   every texture the renderer loads (`loadImageFromUrl`, skins `isLoadableTextureUrl`) is an image the client holds
   (`data:`, `blob:`) or one of the page's own site. A player's skin is never looked up by name (`loadSkinFromUsername`
-  asked playerdb.co when its option was on: it answers none). The game's Skin Customization screen
+  asked playerdb.co when its option was on: it answers none). Checked 2026-12-11 (scratch vanilla 26.1.2, client on
+  26.1, headless Chromium): a framed and a dropped player head, a placed one, a head in hand and two mannequins whose
+  profiles' textures were " //host", "\\host", "/\host", this site's Google sign-in route and the texture server drew
+  their UUIDs' default skins (the empty mannequin slim Alex), no request left the page's origin nor reached the sign-in
+  route. Not done: the inventory's icon of a player head (the flat sprite), a skin patch's arm model, a profile known by
+  name shown with its real skin (the game asks Mojang for it: the offline UUID's default skin instead). The game's Skin Customization screen
   is a section of the settings' Content tab (Skin Customization, the game's English as the rest of the settings: Cape,
   Jacket, Sleeves, Pant Legs, Hat, Main Hand): sent to the server in the client information at login and at each change,
   applied to the player's own model, arm (on the left for a left main hand, mirrored as the game does) and preview; the
