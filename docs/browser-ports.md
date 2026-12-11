@@ -7495,7 +7495,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   the wire — its index requires it, so only an alias of the package with a late-bound `createServer` would split it);
   deepslate's world generator (~63 KB, ~15 KB on the wire), which the renderer's `guiRenderer.ts` imports whole from
   deepslate's index (a renderer patch; marking deepslate free of side effects would risk what its modules register as
-  they load).
+  they load). On the r7 integration's build (the 24 patches, 2026-12-11, dev server, `check.mjs --net 85`, FC2M2 at
+  26.3): the world shown at 61.7 s with 4,401 KB over HTTP before it (r6 by the same check: 72.4 s, 4,444 KB); before
+  the title screen 2.61 MB in brotli (this patch alone 2.54, r6 2.92): the other 23 add 61 KB, their own code (the
+  page's script +36 KB, the renderer's +26 KB), none of what this patch moved out (the scripts' source maps compared).
 - **The player's bars** — health, armour, food, air and a ridden animal's hearts — as the game draws them
   (`src-patches/0036-hud-bars.patch`, 2026-12-11: the client's `src/react/hudBarsLayout.ts`, a port of 26.1's
   `Gui.renderPlayerHealth`, `renderHearts`, `renderArmor`, `renderFood`, `renderAirBubbles` and `renderVehicleHealth`,
