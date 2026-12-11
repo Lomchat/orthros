@@ -5557,6 +5557,40 @@ no account of the game's publisher — single player (a signed-in player's priva
     itself (the jukebox's level event: level-events-explosions), Save Unsent Chats; the restricted chat's notice opens
     Options rather than the game's restrictions screen, and a line the setting refuses is told in the chat (the game
     keeps its screen open and shows it under the input).
+- **The chat's command line** is the game's (src-patch chat-completion, 2026-12-11; read in the 26.1 client jar's
+  CommandSuggestions, SuggestionsList, ClientSuggestionProvider and ChatScreen, and Brigadier 1.3.10). The server's
+  command tree (`declare_commands`) is parsed on the client as the game's CommandDispatcher parses it
+  (`src/react/commandTree.ts`, with its vitest tests): literals, redirects (`tp` → `teleport`, `execute … run`),
+  Brigadier's types exact (bool, integer, long, float, double with their bounds, the three string modes), the game's
+  read as the game reads them where the line shows it (coordinates with `~` `^`, entity selectors and their options,
+  identifiers, block states and their properties, items checked against the version's data, ranges, time, colours,
+  enums), the others leniently (an SNBT value, a word). Under the input, as the game draws it
+  (`src/react/CommandSuggestions.tsx`, `commandSuggestionsController.ts`): the suggestions list (ten lines, the
+  selection yellow, dotted where more are hidden, the selection's tooltip under the pointer — the selectors' in the
+  player's language), else the grey usage of the node under the cursor (`<targets> <item> [<count>]`) or why the line
+  cannot be read (`Entier attendu à la position 17 : ...p diamond <--[HERE]`: Brigadier writes `<--[HERE]` itself, the
+  server's own error after Enter says `<-- [ICI]`); over the input the command's colours (literals grey, arguments
+  aqua, yellow, green, light purple, gold in turn, the unread rest red) and the rest of the selected suggestion in
+  dark grey after the cursor. Keys: the list shows itself once the line is edited (`autoRequestCompletions`, the
+  game's Command Suggestions option), Tab fills in the selection then cycles (Shift+Tab back), Up and Down move in the
+  list (the history when it is hidden), Esc hides it (Esc again closes the chat), a click fills in, the wheel scrolls;
+  a line from the history shows no list until edited, as the game. Suggestions are made where the game's client makes
+  them — literals, booleans, coordinates (the block or point under the crosshair, else `~ ~ ~`), selectors (only from
+  permission level 2, the entity events 24–28) and the online names, the version's registries (items, blocks, entity
+  types, effects, enchantments, particles, biomes, attributes, sounds), dimensions from the login packet, teams — and
+  the server is asked for the rest (`minecraft:ask_server` and the other providers, unknown registries, item
+  components, NBT): `tab_complete` with the client's own transaction id, only its answer taken, a new request replacing
+  the last. Filtering and order as the game's (`matchesSubStr`: the start of the text or of a part after `.` `_` `/`;
+  ids by path in `minecraft:`; those starting with the typed word first). In plain chat, Tab completes the online
+  players' names and the server's chat completions (`chat_suggestions`: add, remove, set); the `@` pings only behind
+  their option. A server without a command tree (Space Squid, before 1.13) keeps its own answers for the word at the
+  cursor in the same list (asked on each edit, or by Tab when the Command Suggestions option is off). A node's
+  suggestion provider is read where node-minecraft-protocol decodes it (`extraNodeData.suggestionType`): the plugins'
+  commands (Bukkit's `args`) and the game's custom ones (`/function`, bossbar ids, `/tag … remove`) ask the server.
+  Brigadier's parser code is ported under its MIT licence (NOTICE.md). The client's `/pos` and `/mesherlog` are single player only: on a server every command is
+  the server's. Not done: `hide_message` (FC2M2 never sends it), the Command Suggestions switch in the chat settings,
+  entity tags and block/item tags in local suggestions (the server's answer is not asked for them), block entities'
+  `{` after a block id.
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the
