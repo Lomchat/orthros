@@ -4948,6 +4948,41 @@ no account of the game's publisher — single player (a signed-in player's priva
   on a mount shows vanilla's hint in the action bar (`mount.onboard` with the sneak key). Not done: the enchanting
   table's galactic words on its buttons, obfuscated and bold text on signs, team names side by side with their prefix
   and suffix (mineflayer's structure kept), resource packs' lang and font files.
+- **The chat, titles and action bar** as 26.1's client shows them (the source patch `chat-display-titles`, 2026-12-11;
+  checked against the 26.1 and 26.3 client jars' `ChatComponent`, `ChatListener`, `GuiMessageTag`, `ChatAbilities`,
+  `Gui`/`Hud`; `src/chatDisplay.ts`, `Chat.tsx`, `ChatProvider.tsx`, `Title.tsx`, `TitleProvider.tsx`):
+  - a closed chat's line stays 9 s from when it came, then fades over 1 s with the game's alpha, (1 − t)² (a CSS curve
+    that gives it exactly, timed from the line's own time, not from its mount); 9 px lines (Line Spacing adds to them),
+    90 px closed (Unfocused Height), 180 px open (Focused Height), 100 messages kept, runs of spaces and line breaks
+    kept;
+  - each line's source and trust tag: the grey bar (#D0D0D0, 2 px) at its left with the game's text on hover — a
+    player's unsigned message "Unverified message. Cannot be reported." (every player message on FC2M2, the player's
+    own included, as the game on a server that cannot sign; none for the player's own in single player or a private
+    world), a disguised one "Server message. Cannot be reported.", the server's and the client's own "Server message.";
+    and the game's notice on joining a server that does not enforce secure chat ("Chat messages can't be verified",
+    once a connection, not in the player's own worlds);
+  - the game's Chat Settings in Options > Interface > Chat, in its order and with its texts' keys: Chat (Shown /
+    Commands Only / Hidden: in the client information, so the server sends no player chat; the client also drops what
+    the setting hides — Space Squid ignores it — and keeps the player's lines it hides from being sent, with the game's
+    red notices), Colors (§ codes dropped from chat lines, `formatMessage`'s `stripLegacyCodes`), Web Links and Prompt
+    on Links (`open_url`), Chat Text Opacity (the text's alpha 10–100 %), Text Background Opacity, Chat Text Size, Line
+    Spacing, Chat Delay (players' messages queued, one every so many seconds, the game's "[+N pending lines]" under the
+    chat, a click shows the next), Width, Focused and Unfocused Height, Command Suggestions, Only Show Secure Chat;
+  - a signed message the server deletes (`hide_message`, by its signature) becomes the game's grey italic deleted
+    marker, never before it has been 3 s on screen (FC2M2 signs nothing: never seen there);
+  - titles: 10/70/20 ticks by default, changed only by the server's times (a negative one kept) or a reset, a title on
+    screen starting again; shown for fade-in + stay + fade-out from its title packet, linear fades, 0 is none; a subtitle
+    waits for a title and goes with it; clearing the titles leaves the action bar. The action bar (its packet, an
+    overlay system message, the mount hint) is its own: 3 s from each message, full at once, its last second fading;
+    `bot.emit('actionBar', component, true)` cycles its colour as the game's "Now Playing" (`Mth.hsvToArgb`, the text
+    without a colour of its own taking it). Sizes and places in
+    GUI pixels as the game's: the title 4× the text above the centre, the subtitle 2× below it, the action bar at the
+    text's size 72 above the bottom;
+  - not done: the narrator (its module, Ctrl+B and the Chat Settings row are the keybinds-screen package's), Hide
+    Matched Names (social-interactions), the header and footer of the tab list (tab-list-scoreboard), "Now Playing"
+    itself (the jukebox's level event: level-events-explosions), Save Unsent Chats; the restricted chat's notice opens
+    Options rather than the game's restrictions screen, and a line the setting refuses is told in the chat (the game
+    keeps its screen open and shows it under the input).
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the
