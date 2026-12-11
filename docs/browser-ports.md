@@ -7207,8 +7207,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   weather cycle (random durations, the doWeatherCycle rule), the levels' ramp and their packets, `/weather
   clear|rain|thunder [duration]` (it sent stop raining for rain), the weather told on joining and respawning in the
   overworld (its state saved in level.dat and read back, and lightning in a storm: "Single player survival", whose
-  `weather.js` builds on this one). Not done: the splashes (rain and smoke particles: their positions are computed, the
-  particle system draws nothing yet — `weatherOutputs.splash`), a separate Weather volume (the sound categories), the
+  `weather.js` builds on this one). The splashes (rain, and smoke on lava, magma and lit campfires) are drawn by the
+  particles (`weatherOutputs.splash`), under the Particles option as 26.3's `tickWeatherEffects` (Decreased halves the
+  tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories), the
   End's flashes in the sky, vanilla's seeded jitter of the biome between cells (borders may differ by a column). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (its own world, commands by RCON; no live server), one browser: clear,
   no columns; `/weather rain` over plains, the server's level to 1, 429-440 rain columns, the fog colour from (0.68,
@@ -8005,10 +8006,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   from their block entities in the chunks and the block changes. Breaking and mining fragments go through the engine too
   when it runs (lit, colliding). Also: another player's off-hand swing (animate 3, mineflayer's `entitySwingOffHand`:
   the arm opposite the main one), and an entity's status 2 no longer read as damage from 1.19.4 (a spear's kinetic hit
-  since 1.21.11: damage comes in `damage_event`). Not done: block markers (barrier and light in creative), the pointed
-  dripstone's drips, end gateways' and trial spawners' and vaults' particles, other mobs' own ones (blaze smoke,
-  enderman portals, slimes' landing…), the spyglass hiding nearby swirls, the cloud particle's pull to a player below;
-  sounds of these events are "The player's own sounds"' and "Level events, jukeboxes and explosions"'. Checked
+  since 1.21.11: damage comes in `damage_event`). Not done (block markers, the pointed dripstone's drips and end
+  gateways' particles came with the package below): trial spawners' and vaults' particles, other mobs' own ones (blaze
+  smoke, enderman portals, slimes' landing…), the spyglass hiding nearby swirls, the cloud particle's pull to a player
+  below; sounds of these events are "The player's own sounds"' and "Level events, jukeboxes and explosions"'. Checked
   2026-12-11 with a dev build on a scratch official vanilla 26.1.2 server (RCON, flat world; FC2M2 not used), headless
   Chromium/SwiftShader through the slot guard, twice: the renderer's count after `/particle` flame and dust (230-261),
   block, large smoke and hearts (166-220), a torch, a campfire and lava (40-44: smoke, flames, the campfire's smoke
@@ -8022,6 +8023,73 @@ no account of the game's publisher — single player (a signed-in player's priva
   0.55 ms a frame to fill the instances (Node on this server's CPU, the engine alone); in the browser, SwiftShader's
   frame time went from 67-83 to 83-100 ms (median) with them — its fill rate; not measured on a GPU, nor the p99 over
   minutes on the owner's machine.
+  - **The blocks' own particles and the Particles option** (2026-12-11, the particles-ambient-and-options package:
+    the client's new `src/animateTick.ts`, `src/particles/ambient.ts` rewritten, small changes in `particles/index.ts`,
+    `particles/world.ts`, `sounds/blockAmbientSounds.ts`, `mineflayer/weather.ts`, and minecraft-renderer's
+    `modules/particles.ts` and `graphicsBackendBase.ts`; the game's code read in the 26.3 client jar —
+    `ClientLevel.animateTick`, `doAnimateTick`, `trySpawnDripParticles`, `tickWeatherEffects`, `calculateParticleLevel`,
+    every block and fluid class with an `animateTick`, `ParticleResources` —, the 26.1.2 server's `Blocks` for the
+    versions' differences):
+    - one draw for the blocks' particles and sounds (`src/animateTick.ts`): the game's 667 blocks within 16 and 667
+      within 32 a tick (`nextInt(r) − nextInt(r)` around the player's block), each handed with its state to the
+      particles (`ambient.ts`) and to the soundscape (`blockAmbientSounds.ts`), which each had a draw of their own
+      before; a state that does nothing is rejected by a table per state id. `window.animateTick.stats`: its cost, the
+      listeners' included. The sounds that come with a particle in the game come from the same draw: a lava pop's
+      `block.lava.pop` with its ember, a candle's crackle with its smoke (0.17 of the 0.3); the drips of pointed
+      dripstone and beehives are heard where their particle lands (the particle engine's `DripstoneFallAndLandParticle`
+      and honey's, volume 0.3-1), not from the soundscape's own simulation of the drop any more — so the Particles
+      option makes fewer of them, as in the game.
+    - the 26.3 table, block by block against the jar: pointed dripstone's drips (a free-hanging tip, 0.12 under a
+      source of water or lava over the block it hangs from — 10 blocks of dripstone at most, mud as water where water
+      does not evaporate —, else 0.02; the dimension's `visual/default_dripstone_particle`: lava in the Nether) and
+      level event 1504 (a drip into a cauldron); end gateways (a portal particle per face it shows); lightning rods
+      topping their column in a storm (thunder over 0.9, `nextInt(200)` ≤ the game time's place in its 200-tick cycle:
+      1-2 electric sparks along the rod); falling leaves by kind and version (oak, birch, jungle, acacia, dark oak,
+      mangrove: 0.01, tinted with the place's foliage colour, from 1.21.5; spruce's no longer in 26.3; cherry 0.1; pale
+      oak 0.02; azalea's; 26.3's red, orange and yellow poplar leaves, 0.01, the pale oak's fall) under a block whose top
+      is not full, and rain dripping through them where `Level.isRainingAt` above them (weather.ts); wet potent sulfur's
+      bubbles under a water source (26.3, always shown: one in ten at Minimal) and its noxious gas sound (one in ten,
+      the soundscape), and poplar leaves' ambient sound (one in 300, one overworld log and three of the same leaves
+      around: `AmbientLeavesBlockSoundPlayer`); the block marker of a barrier or a light block held in creative (the
+      held item's block drawn: its icon, `light_NN` by level, half a block wide for 80 ticks — also for a server's
+      `block_marker` particles); soul fire's three large smokes always (its `canBurn` is always true), fire's by the 26.3
+      flammable blocks (`FireBlock.bootStrap`), the soul campfire without embers, the nether portal's spread by its
+      neighbours, the end rod's gaussian drift; the fluids' drips (`trySpawnDripParticles`: through the block under the
+      fluid — not the `impermeable` glass —, out of its shape's bottom, or of a watertight fluid block), lava pops over
+      air, specks in still and falling water; fireflies by the client's own light (the renderer's, as the soundscape:
+      the server's goes stale where blocks changed); the beehive's honey seven times in ten; the biomes' ambient
+      particles from the server's data (26.x `visual/ambient_particles`, a list or a modifier appending to the
+      dimension's; before 1.21.11 the biome's `effects.particle`; else the Nether's four, Space Squid's case).
+    - the Particles option everywhere: the rain's splashes (`tickWeatherEffects`: Decreased halves the tries, Minimal
+      makes none — the rain is still heard), an eaten item's fragments (the limiter per fragment: `passLimiter`), and
+      every particle above through `addParticle` (Decreased: one in three dropped; Minimal: none but the overridden
+      types — campfire smoke, sparks, markers… — and one in ten of those always shown).
+    - Checked 2026-12-11 (dev build, scratch vanilla 26.3 server on 127.0.0.1, RCON; FC2M2 and the private worlds not
+      used), headless Chromium/SwiftShader through the slot guard, twice (`/tmp/orthros-scratch/mcdev/
+      particles-ambient-and-options/check-particles.mjs`, `scene.mjs`; results and screenshots in its `check/`): in
+      20 s by the scene's blocks, the particles the renderer made — 15 dripstone lava drops, 12 landed with 12
+      `drip_lava` sounds, 19 honey drops landed with 19 `beehive.drip`, 60 sulfur bubbles and 5 noxious gas sounds, 442
+      portal particles (nether portal, end gateway), 176 candle flames with 27 crackles, 2 red poplar leaves, spore
+      blossom, campfire embers and columns, lava pops with their sound —; Decreased about two thirds of them, Minimal
+      none but the campfire's smoke (overridden) and one sulfur bubble in ten (6 of about 60), the crackles and pops
+      still heard, no drip heard (no drop made); the barrier held in creative: 16 markers in 6 s, the icon as the
+      game's (its slash's way checked against the texture); a storm: 8018 rain splashes in 10 s at All, 2262 at
+      Decreased (the tries halved, then the limiter), none at Minimal (the rain still heard, 24-28 sounds), 20-36 sparks
+      on the rod at every level; the Nether: basalt deltas' white ash (18351 in 12 s) and crimson forest's spores (847),
+      the biome read from the server's data; the final build again (oak leaves' tinted fall, 20 fireflies in 15 s at
+      midnight by a firefly bush, the basalt deltas' ash seen from their ground). No request outside the site, no page
+      error. Cost, the same slot, a torch-lit stone room (52 torches) for 20 s, the baseline r6 then this build and the
+      other way round: frame time (median) 267 → 133 ms and 317 → 117 ms (SwiftShader), the page's main thread per game
+      tick (every `physicsTick` listener: physics, soundscape, particles) 3.36 → 0.68 ms and 1.52 → 0.50 ms, the shared
+      draw and both its listeners 0.27-0.34 ms a tick; the first join's code +2 KB (brotli). The baseline's frames also
+      drew 2.8 times the particles (478-598 against 212-331): the renderer holds a frame's delta to 0.1 s, so under 10 fps
+      the particles aged slower than the blocks made them — more particles, slower frames (in basalt deltas at 2 fps the
+      count reached the 16384 cap). The engine now ticks by the time that passed (up to 10 ticks a frame, as the game's
+      timer; its unit test) — built and tested in Node, not seen in a browser (after the two runs).
+    - Not done: the potent sulfur's geysers and noxious gas clouds (its block entity's client tickers, 26.3: the
+      particles `geyser_*` — their limiter overridden as the game's — and `noxious_gas` have no provider yet), the trial
+      spawners' and vaults' client particles, the blocks' random offset (flowers, dripstone: the renderer draws them
+      centred, so do the particles), the client information's `particleStatus` (still `all`: connection-and-settings).
 - **The game's sounds** (2026-12-10) are Mojang's own files, served by Orthros — the self-host release fetched mp3
   copies from a GitHub repository (dimaka-love/temp-mc-sounds), which stops at 1.21.4: 26.1, the default client version,
   played no sound at all. The sound pack `data/engines/minecraft-sounds-26.1/` (`node tools/minecraft/sounds.mjs install
@@ -8138,10 +8206,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     draw around the player), a table per state id: fire, lava open above, flowing water, nether portals, lit furnaces,
     blast furnaces and smokers, lit campfires, lit candles (each flame), charged respawn anchors, bubble columns, the
     desert's sand (sand on all four sides 8 blocks away), dead bushes and dry grass on sand or terracotta, firefly
-    bushes and creaking hearts at night in the Overworld, open eyeblossoms, pale hanging moss, dried ghasts; the drops
-    of pointed dripstone (the fluid above its root; the Nether's lava) and of full beehives heard where they land (the
-    drop's fall simulated as the game's particle: it hangs 40 or 100 ticks, falls, is lost in its own fluid); trial
+    bushes and creaking hearts at night in the Overworld, open eyeblossoms, pale hanging moss, dried ghasts; trial
     spawners and vaults, block entities the client ticks (those of the chunks around; a vault hums unless inactive).
+    Since the particles-ambient-and-options package, the blocks are those of the one draw shared with the particles
+    (`src/animateTick.ts`), poplar leaves and wet potent sulfur (26.3) are heard too, and the sounds that come with a
+    particle are the particles' (`particles/ambient.ts`): a lava pop with its ember, a candle's crackle with its smoke,
+    the drops of pointed dripstone and beehives where their particle lands (the soundscape's own simulation of the drop
+    is gone).
   - entities (`entityLoopSounds.ts`): minecarts rolling, the player's ride (in a minecart, under water or not; a happy
     ghast; a nautilus), bees (angry or not, babies higher), the elytra's wind, a guardian's beam charging (entity event
     21), a sniffer digging (event 63); an entity's speed is its movement over the last 6 ticks (the server's updates
