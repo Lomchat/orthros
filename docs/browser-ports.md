@@ -5159,6 +5159,50 @@ no account of the game's publisher — single player (a signed-in player's priva
   were added to the packet replay list even when nothing recorded (a list growing for the whole game): only while
   recording now. These defaults are made in the sources, not in the client's config ("The client as served"). Not done:
   the wheel over a bundle (it now does nothing over a slot).
+- **Joining and leaving** as the game does (src-patch connection-screens, 2026-12-11: `src/index.ts`,
+  `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`,
+  `src/react/ServersList.tsx`, `src/sounds/botSoundSystem.ts`; the renderer's `three/threeJsSound.ts` and
+  `lib/worldrendererCommon.ts` in its dependency patch). The
+  screens say what the game's say, from its language table (`gameText`): "Connexion au serveur..." (ConnectScreen,
+  through the client's own preparation — game data, textures — which the installed game has already), "Entrée dans le
+  monde..." through the configuration, then "Chargement du terrain..." once the world's login came; a plain bar (no
+  percentage, step line or stall notice), the game's menu background (what is behind, blurred — not the old dirt), no
+  dive of the world into view when the screen closes. "Annuler" while connecting to a server, until the world's login
+  (none in single player or a private world, as the game's level loading): the connection ended, the server list
+  again. A server's world is shown once the player's column and its eight neighbours are drawn (the renderer's
+  finished columns), as the game's level loading screen waits — never all of them, at most 30 s, or 20 s without a new
+  column; single player keeps its own wait (2 chunks). A respawn — after death, through a portal, a dimension change —
+  shows "Chargement du terrain..." again until the surroundings at the new position are drawn (columns drawn again
+  since the respawn: the old world's, at the same coordinates, may still be on screen; any once the renderer is quiet
+  1.5 s). A disconnect is the game's DisconnectedScreen: its grey title — "Échec de connexion au serveur" before the
+  login succeeded (the gateway's name refusal, a server offline), "Connexion perdue" after —, the reason once (the
+  server's, formatted; "Délai de connexion expiré" for a silent connection, "Fin du flux" for a closed one, the
+  error's message without its stack for a client error), one button: "Retour à la liste des serveurs" after a server,
+  "Retour au menu principal" after a world or from the death screen — no client details (server, proxy, version, name,
+  release, last status, last packet), Reconnect, Reset App, packet inspection, Authenticate or proxy bypass, no R to
+  reconnect. A connection to a server only (a private world's too): single player and a peer's world keep the client's
+  own error screen, whose Reconnect (a reload) is what recovers a local server that failed. Leaving (the pause screen's
+  Disconnect, the death screen's Title Screen) and that button go back to the menus without reloading the page (single
+  player's own server still reloads: its world, files and workers are the page's): the server list after a server, the
+  title screen after a world. The menus come back at once, the session's world reset before their background starts.
+  The session's connection ends there too: its own end first (its keep-alive timer would otherwise throw into the next
+  session), its listeners removed (nothing it still receives reaches the world just reset) and its client inert
+  (`on`/`off`/`removeListener` do nothing); the page's `bot` is cleared in the next task, once the in-game interface
+  has unmounted — its components' cleanups read it (`bot.off`): cleared first, a cleanup threw and took the whole
+  interface down, the server list blank (what the browser check found after a kick, 2026-12-11). What the left world
+  still had in flight is dropped: a sound loaded after the leave (the client's sound system checks the world is still
+  there; the renderer's, that its listener is), a section to mesh with no mesher worker (the renderer: both threw on
+  FC2M2, where sounds and block changes keep coming). A late error or kick of a session already over (cancelled, left)
+  is only logged: the menus stay. A server row's Join takes no focus on press: focusing selected its row, and the
+  selected row above it (the first, selected as the list opens — once a server is joined, the client saves it there
+  again, a second row showing its address) lost its line of actions, so the row moved up under the pointer and the
+  click was lost (the browser check's rejoin after a disconnect, 2026-12-11). Timeouts: the game's read timeout (30 s
+  without any data, decided a second later so messages a stalled page queued come first) and a server's keep-alive
+  missing for 45 s (it was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de
+  connexion expiré", not an error the client reports); a hidden or covered tab keeps its connection by default (Stay
+  Connected In Background on: the client's silent sound keeps the browser from slowing the tab's timers; server
+  connections only, not single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the
+  client dropped those over 2 MiB). No "Loading world chunks" toast by default (Options > Loading Messages).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
@@ -5591,9 +5635,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   plus a fine pointer). A phone or a tablet keeps its touch. Its interface's scale is at most the largest that fits the
   window (320 × 240 units, the game's own automatic rule: `window.currentScaling` capped): the client kept 3 on any
   window over 980 px wide, and the inventory's recipe view went out of a laptop's window. Orthros' parameters of its
-  address (`username`, `mcVersion`, `b`) survive the client's own reloads of its page — its pause screen's Disconnect,
-  single player's Save and Quit to Title and the death screen strip the query then reload, its Reset App and an update
-  replace it —: kept in the tab's sessionStorage, put back in the address before the client reads it, and re-added to
+  address (`username`, `mcVersion`, `b`) survive the client's own reloads of its page — single player's Save and Quit
+  to Title and its death screen's Title Screen strip the query then reload, its Reset App and an update replace it
+  (leaving a server or a private world returns to the menus without a reload: "Joining and leaving") —: kept in the tab's sessionStorage, put back in the address before the client reads it, and re-added to
   any address of its own page the client gives `history.replaceState`/`pushState` (its own parameters left as they are).
   Without them the reloaded client had no name (a browser prompt at Join, and the gateway refuses another spelling) and
   its servers lost the chosen version. The name never goes to the client's localStorage `username`: its name field would
