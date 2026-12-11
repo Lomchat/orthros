@@ -5427,8 +5427,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   can pause: single player not opened to the network — Space Squid stopped and the player's physics off,
   `singleplayerPause.ts`, as by the pause menu —, a private world — frozen —; the pause menu elsewhere). The window
   losing focus while F3 is held lets go of it (contro-max releases held keys only when the page is hidden): no key is
-  then taken as a debug key without F3. L, S and 1-4 are taken and do nothing (no profiler, texture dump or charts
-  here); Q is no debug key in 26.1 (it drops, and F3's release toggles). Each says what it did as the game does
+  then taken as a debug key without F3. L, S, 1-4 and C held: the next bullet; Q is no debug key in 26.1 (it drops,
+  and F3's release toggles). Each says what it did as the game does
   (`[Debug]:` in bold yellow, the game's text: French with the release's fr_fr). Game modes change with
   `change_gamemode` (1.21.6+; before, and in Space Squid, `/gamemode`), after the game's permission check (entity
   statuses 24-28, op in Space Squid; "Unable to open game mode switcher; no permission" otherwise); the previous mode
@@ -5450,6 +5450,68 @@ no account of the game's publisher — single player (a signed-in player's priva
   group. Not checked: F3+F4 in Space Squid after its fix (its server sends the current mode as the previous one: now
   taken as none), the local player's view line following the camera (fixed after the last run), F3+P and a real focus
   loss (headless).
+- **The debug screen's charts, profiler and last keys** (`src-patches/00NN-f3-leftovers.patch` and its flying-squid
+  change, 2026-12-11; 26.1's `DebugScreenOverlay`, `AbstractDebugChart` and its four charts, `ProfilerPieChart`,
+  `FilledProfileResults`, `KeyboardHandler`, `TextureAtlas.dumpContents`, `DifficultyInstance`). Every debug key of the
+  game is a binding (`debug.*` in `controls.ts`, Options > Controls > Key Binds > Debug: the crash, profiling, the
+  texture dump and the four charts beside the earlier ones; `vanillaKeys.ts` maps them). The client's
+  `src/debugCharts.ts` (the charts' state and samples, the last 240 of each, kept all the time as the game keeps them),
+  `debugProfiler.ts` (the profiler, F3+L's report, the GPU's time), `debugKeyActions.ts` (the keys, F3+S, the crash),
+  `debugChartsFormat.ts` (pure: samples, scales, colours, labels, profile results, local difficulty) and
+  `react/DebugCharts.tsx` (drawn every frame in GUI pixels on a canvas, their texts ten times a second). F3+2: the frame
+  times at the bottom left (the renderer's frames; the 30 and 60 FPS marks, the frame limit's line) and the tick times
+  at the bottom right — Space Squid's ticks timed in the page (its tick method, the rest idle), a dedicated server's
+  through its debug samples for an operator (`debug_subscription_request` from 1.21.9, `debug_sample_subscription` every
+  5 s before; none for a guest of FC2M2, as in the game) —; F3+3: the bandwidth (the bytes the connection received each
+  client tick, logarithmic; multiplayer only) and the ping (a `ping_request` each client tick while it shows, the time
+  as its id; Space Squid now answers it with `ping_response`, as the game's server does). The two are never shown
+  together; each key opens the overlay, whose footer says visible or hidden with the player's keys. A bar stays inside
+  its chart (a spike reaches its top). F3+1: the profiler's pie chart at the bottom right, the last whole second; the
+  root is the page's frame (from one animation frame to the next) and its sections what is measured in it: gameRenderer
+  (the renderer's frame), tick (mineflayer's physics tick, from its start to its listeners' end), scheduledExecutables
+  (the packets and what they set off), integratedServer (Space Squid's tick: in the game a thread of its own, here on
+  the page's), the rest unspecified (the browser's own work, garbage collection, the wait for the display); the digits
+  browse it as the game's (0 the parent, 1-9 a section) when F3 is not held, the hotbar taking them too. Nothing is
+  measured while neither the pie chart nor a recording runs. F3+4: the lightmap the world is lit by (the renderer's 16 ×
+  16 table, `lib/lightmap.ts`, 64 pixels, block light across and sky light down, bottom right). F3+L records 10 s (or
+  until F3+L again) and saves one file, the game's report `<date>-<world or server>-<version>.zip`: `system.txt` (what
+  the browser tells of the machine), `client/profiling.txt` as the game writes it, `client/metrics/<category>.csv` each
+  client tick (chunk rendering, its dispatching, memory, the single player server's tick time, the GPU where measured);
+  the chat says "Profiling started for 10 seconds. Use F3 + L to stop early", then "Profiling ended. Saved results to
+  <file>" (the game's `.rebindable` texts, with the player's keys). F3+S saves one file, `<date>-dynamic-textures.zip`:
+  each atlas the client has (blocks — with the entities' textures —, items, the item icons it renders, particles) as
+  `minecraft_textures_atlas_<name>.png_0.png` with its sprites' list `….png.txt` (the game's format); "Saved dynamic
+  textures to <file>". F3+C held 10 s: after a second "F3 + C is held down. This will crash the game unless released.",
+  then "Crashing in n..." in red each second, then the session ends on the client's error screen with the game's
+  "Manually triggered debug crash" (`connectionExits.crash`, set by `index.ts`); its press still copies the location.
+  New entries in F3+F6: chunk_render_stats (`C: drawn/view area (s) D: render distance, pC: sections waiting for a
+  mesher, pU: meshed and not yet in the scene, aB: meshers free`), heightmap (`CH` the types the server's chunks carry,
+  computed on the client's blocks; `SH` the server's — Space Squid's level, the same blocks —, `??` on a server),
+  local_difficulty (Space Squid only, as the game shows it for its integrated server only; inhabited time none: Space
+  Squid keeps none), sound_mood (`Sounds: playing/247 + music/8 (Mood n%)`: the game's usual channel pools — the browser
+  has none —, the soundscape's mood), particle_render_stats (`P: n`), gpu_utilization (`GPU: n%`, WebGL's timer queries
+  around the renderer's frames where the browser has them; nothing otherwise). The game mode switcher (F3+F4) frees the
+  mouse as a screen of the game does: the slot the mouse hovers is selected once it moved from where it was, its clicks
+  do nothing, the mouse is taken back at its close (not while the window has lost the focus). F3+T opens no chat
+  (checked: the debug key's capture listener keeps it from the key mappings). Not done: chunk_generation_stats (the
+  noise router's and the biome builder's values at the player: minecraft-worldgen's workers answer no such request), the
+  options file in the report. Checked 2026-12-11 (headless Chromium through a browser slot, fr-FR, a dev server: Space
+  Squid's flat world, then FC2M2 as a Check guest): F3+2 opening the overlay with both charts (the footer `[F3+2] FPS +
+  TPS visible`), F3+3 hiding them (38 ping samples from Space Squid's pongs; on FC2M2 83 pings and 232 bandwidth
+  samples, `Bandwidth + Ping visible`, no TPS chart for the guest), the pie chart's sections (gameRenderer, tick,
+  integratedServer, scheduledExecutables, unspecified — most of a frame in SwiftShader), digit 1 entering
+  `root.gameRenderer` and 0 back to `root`, F3+4; the new entries' lines (`C: 14/600 (s) D: 2, pC: 000, pU: 00, aB: 01`,
+  `CH S: 5 M: 5`, `SH S: 5 O: 5 M: 5 ML: 5` — `SH S: ?? O: ?? M: ?? ML: ??` and `CH S: 68 M: 68 ML: 68` on FC2M2 —,
+  `Local Difficulty: 1.50 // 0.00 (Day 0)` and none on FC2M2, `Sounds: 0/247 + 1/8 (Mood 0%)`, `P: 0`; no GPU line:
+  SwiftShader has no timer query) and in F3+F6; F3+L's French messages and its zip (system.txt, profiling.txt, four
+  metrics files); F3+S's French message and its zip (the four atlases and their lists); F3+T without chat; the switcher
+  opened from a held pointer lock (faked: headless has none) staying open, its mode applied at F3's release, the mouse
+  taken back, no pause; F3+C held: the French "held down" and "Plantage du jeu dans n..." lines, then the error screen
+  with "Manually triggered debug crash"; no page error. Not checked: the switcher's hover selection after its fix (the
+  run before the fix showed the page's elements over the switcher keep its own mouse handlers from the mouse: the slots
+  are now found by the mouse's place, from the page's events), the pie chart's seconds cut at a frame's boundary (one
+  second of that run had gameRenderer above its unspecified part: a long frame cut by the second's end), the GPU line on
+  a real GPU, a profile on a real machine.
 - **Beds** are the server's, as in the game (`src-patches/0010-bed-sleep.patch`): a click on a bed is the ordinary use
   of a block — the client's own handler called mineflayer's `bot.sleep()`, which by day sent nothing (no spawn point, no
   refusal) and opened a "Cancel" screen that stayed —, so the server sets the spawn point, refuses in the action bar,
