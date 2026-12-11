@@ -2,8 +2,8 @@
 // client's page (/ports/minecraft/<manifest>/app/index.html), a classic one, before the client's own. It changes what the
 // client fetches and sees, nothing of its code:
 // - its settings (config.json): this site as its proxy — Orthros' gateway, the only way to the version's servers — and,
-//   for the version's servers in its multiplayer list, the client version the player chose on the Orthros page
-//   (?mcVersion=);
+//   for the version's servers in its multiplayer list and its title screen's version line, the client version the
+//   player chose on the Orthros page (?mcVersion=);
 // - a listed server's state, which the client asks of an outside service (api.mcstatus.io): answered from Orthros' own
 //   status of the version's servers (/api/minecraft/<manifest>/status) and of its worlds opened to LAN (…/lan: the
 //   client's Open to LAN, through Orthros since src-patches/0061-open-to-lan.patch); another server is told offline,
@@ -203,6 +203,8 @@
       const config = await res.json();
       config.defaultProxy = location.origin; config.defaultProxies = [location.origin];
       if (chosen) for (const s of config.promoteServers ?? []) s.version = chosen;
+      // (the title screen's version line: the version the player chose, as the game shows its own)
+      if (chosen) config.rightSideText = `Minecraft ${chosen}`;
       const locales = (config.supportedLanguages ?? []).map((l) => String(l).split(' - ')[0]);
       if (locales.length && ownScript) {
         try {

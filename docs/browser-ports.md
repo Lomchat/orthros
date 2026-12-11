@@ -5936,10 +5936,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   english)`). A language change redraws the interface at once (`gameLanguageState`, `gameLanguageState.ts`: React's
   whole tree drawn again, nothing mounted again — the chat keeps its lines —; a Button translates its texts before they
   are painted and again from their English at a change); the title screen waits for the player's language to be known
-  (at most 5 s), so no English shows first. The title screen has the game's language button (the globe left of
-  Options..., `icon/language` of the game's sprites) when the release has languages: the game's Language screen, each
-  language by its own name. The inventory library (minecraft-inventory, its patch) takes its texts from the provider
-  (`translateText`: a key and its English): the anvil's cost and "Trop cher !", the enchanting table's tooltip as the
+  (at most 5 s), so no English shows first. The title screen has the game's language button (the globe of its row of
+  icon buttons above Options..., as 26.x places it — "The title screen and the menus' backgrounds" —, `icon/language`
+  of the game's sprites) when the release has languages: the game's Language screen, each language by its own name.
+  The inventory library (minecraft-inventory, its patch) takes its texts from the provider (`translateText`: a key and
+  its English): the anvil's cost and "Trop cher !", the enchanting table's tooltip as the
   game's (the clue, its lapis-lazuli and levels), the beacon's powers and effects, the default titles of windows a
   server names none (`container.*`), the item list's search and the recipe view. Its "Inventaire" label is "Inventory
   screens"'. Kept in English on purpose: the join links' titles client-patch.js hides by them. The owner's layout of the
@@ -6006,18 +6007,68 @@ no account of the game's publisher — single player (a signed-in player's priva
   game's language table (`loadedData.language`: the player's language when the client has it, English otherwise): Game
   Menu, Back to Game, Options..., Disconnect on a server and Save and Quit to Title in single player (the client's
   "Disconnect & Reset" and "Save & Quit"); its background, and every menu's (`.backdrop`), is the game's since 1.20.5 —
-  what is behind blurred (5 px) under a light tint (black at 25 %, `inworld_menu_background.png`) — where it was a flat
-  75 % black. Inventories and containers: no "INV 0.1.47" link to npmjs.com nor settings gear; a click beside the
-  window, or W held with a click, no longer closes it (Esc and E do; a click outside with an item on the cursor still
-  drops it; with touch controls a tap beside it still closes it: a phone has neither key, and the screen covers its
-  pause button); the scroll wheel over a slot moves no items and P has no slot-numbering mode (minecraft-inventory's
-  patch); the item list (JEI) beside them only in creative (`inventoryJei` `['creative']`: this client has no creative
-  inventory) — and with it R and U over a slot (recipes, uses). Keys the game leaves unbound are unbound (zoom C, pick
+  what is behind blurred by Menu Background Blur under a light tint (black at 25 %, `inworld_menu_background.png`:
+  "The title screen and the menus' backgrounds") — where it was a flat 75 % black. Inventories and containers: no
+  "INV 0.1.47" link to npmjs.com nor settings gear; a click beside the window, or W held with a click, no longer
+  closes it (Esc and E do; a click outside with an item on the cursor still drops it; with touch controls a tap
+  beside it still closes it: a phone has neither key, and the screen covers its pause button); the scroll wheel over
+  a slot moves no items and P has no slot-numbering mode (minecraft-inventory's patch); the item list (JEI) beside
+  them only in creative (`inventoryJei` `['creative']`: this client has no creative inventory) — and with it R and U
+  over a slot (recipes, uses). Keys the game leaves unbound are unbound (zoom C, pick
   block H — the middle button picks —, map J, console and push-to-talk \`, effects panel F7, microphone M, voice menu
   V), the chat opens on T only (not Enter), and the map's key honours `disabledCommands`; a player's own key choices
   stay. Custom-channel packets were added to the packet replay list even when nothing recorded (a list growing for the
   whole game): only while recording now. These defaults are made in the sources, not in the client's config ("The client
   as served"). The wheel over a bundle is "The hotbar and the slots' overlays"' (over another slot it does nothing).
+- **The title screen and the menus' backgrounds** as the game's 26.x (`src-patches/<n>-title-menus.patch`, 2026-12-11:
+  the client's `src/titleScreen.ts`, `MainMenu.tsx`, the CSS of `.backdrop`, `.dirt-bg` and the world list; the
+  renderer's `three/menuBackground/classic.ts` in its dependency patch; read in the 26.3 client's classes — `Panorama`,
+  `CubeMap`, `CubeMapTexture`, `GuiRenderer`, `TitleScreen`, `LogoRenderer`, `SplashManager`, `SplashRenderer`,
+  `SpecialDates`, `GameRenderer`'s blur, the post effect `blur.json` and its `box_blur.fsh`, `Options`):
+  - **The panorama** behind the title screen and every menu outside a world (the renderer's classic menu background,
+    the default now — `MENU_BACKGROUND_OPTION_DEFAULTS`: the client's floating glass blocks, "V2", stay one choice away
+    in Options > Graphics > Menu, and the block data and textures they loaded are no longer read for the title screen;
+    the game data a join reads is still fetched from it, as before, so that a join does not wait for it): the game's
+    26.3 faces (its asset index's `textures/gui/title/background/panorama_0..5.png`, 4.7 MB of PNG — the client jar has
+    one-pixel stand-ins —, 0.5 MB as WebP quality 75: `tools/minecraft/panorama.mjs`, lock.json `panorama`, put in a
+    release's `app/vanilla-assets/` by install-engine.mjs and dev.sh serve; a release without them shows the client's
+    own 1.13 one) in one cube map in the game's face order, upside down in it as the game's 1.20 table of quads shows
+    them; the game's camera (85° vertical, the window's aspect, tilted 10° down: `rotationX(π) · rotateX(10°) ·
+    rotateY(−spin)`); its spin, 0.1° a tick in real time (2° a second, whatever the frame rate) times Panorama Scroll
+    Speed (Accessibility, 0-100 %: `menuBackgroundPanoramaSpeed`), kept across the menus of the page; its fade-in from
+    black over 1 s the first time only. Its overlay (`panorama_overlay.png`) is fully transparent since 1.20.5: not
+    drawn; the client's squids and Christmas panorama are gone. Checked against a reference drawn from the faces with
+    the 1.20 table and the captured matrix (mean difference 3/255, the WebP's), and the spin measured at 2.00°/s. The
+    faces are fetched at a low priority, held when a connection starts (its screens hide the menu) and taken up again
+    if it fails back to the menus.
+  - **Menu backgrounds** (`.backdrop`, every screen's, and `.dirt-bg`, the world list's, the world creation's: the old
+    dirt gone): what is behind — the panorama, or the world — blurred as the game blurs it (Menu Background Blur r,
+    0-10, 5 by default: three horizontal and vertical box blurs of 2r + 1 window pixels, a Gaussian of √(r(r + 1))
+    pixels — 5.48 at 5 —, `--menu-blur` in CSS pixels over the device pixel ratio and, in the interface's scaled root,
+    over the GUI scale: Chrome scales a backdrop filter with its element's transform), under `menu_background.png`
+    (black at 64/255; `inworld_menu_background.png` is the same). Measured on a screenshot of the world creation over
+    the spinning panorama: the best-fitting Gaussian is 5.48 pixels (0 to 13 tried). Lists (the world list) have the
+    game's `menu_list_background.png` (black at 112/255) between its header and footer separators (a row white at
+    51/255 and one black at 191/255 above, the same turned over below). Inventories keep the game's gradient, no blur.
+  - **The title screen**: Singleplayer, Multiplayer, then 26.x's row of icon buttons (the language's globe), then
+    Options... and Quit Game side by side, 98 wide each (Quit Game, "Quitter le jeu": back to the Orthros page's game
+    list at once, `window.orthrosQuit` of play.js, `shell.quit({ ask: false })` — nothing is in play on the title
+    screen; the client's page opened alone has no Quit Game). The splash is the game's: a line of its
+    `texts/splashes.txt` (from its client jar into `app/vanilla-assets/`, lock.json `vanillaAssets`), "Merry X-mas!"
+    on 24 December, "Happy new year!" on 1 January, "OOoooOOOoooo! Spooky!" on 31 October, one time in the list's
+    length "<NAME> IS YOU"; kept while the title screen is the same one, a new one after a world; drawn as
+    `SplashRenderer` (at 123, 69 from the screen's top middle, turned 20°, yellow with its shadow, scaled by
+    1.8 − 0.1·|sin(2π·t / 1 s)| times 100 / (its width + 32): a long splash is smaller); Hide Splash Texts hides it.
+    The fixed "Solo et multijoueur" (the manifest's version label in `splashText`) is gone. Under the logo the game's
+    JAVA EDITION (`textures/gui/title/edition.png`), not the client's WEB EDITION. In the bottom left the game's
+    version line, "Minecraft 26.3" (the client's `rightSideText`: `clientConfig` gives the version's first client
+    version, client-patch.js the player's choice), and nothing else: no build tag opening its authors' GitHub (a long
+    press alerted the build date), no "(latest, Downloaded)" status reloading the page on a click. The title screen's
+    music is the game's since "Music and the sound mixer". Not shown: Minecraft Realms and the 26.x friends button
+    (no such services here), the accessibility button (its screen is the Accessibility options' package), and the
+    copyright line ("Copyright Mojang AB. Do not distribute!": this client is not Mojang's).
+  - Options > Graphics > Menu: Menu Background Blur, Panorama Scroll Speed and Hide Splash Texts (the game's texts and
+    tooltips; the game has them in Accessibility).
 - **Joining and leaving** as the game does (`src-patches/0030-connection-screens.patch`, 2026-12-11: `src/index.ts`,
   `src/connectionExits.ts`, `src/react/AppStatus*.tsx`, `src/loadingProgress.ts`, `src/flyingSquidUtils.ts`,
   `src/react/ServersList.tsx`, `src/sounds/botSoundSystem.ts`; the renderer's `three/threeJsSound.ts` and
@@ -7304,8 +7355,8 @@ no account of the game's publisher — single player (a signed-in player's priva
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
-  players), its language files (a release's `app/lang/`), the bitmap fonts of text components and the win screen's
-  texts (`app/vanilla-assets/`),
+  players), its language files (a release's `app/lang/`), the bitmap fonts of text components, the win screen's texts,
+  the title screen's splash texts and edition logo, and its panorama as WebP (`app/vanilla-assets/`),
   the entity models read from its client jar at each build (in the release's bundles), and the dedicated server of
   private worlds (`data/engines/minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
   game's values read in its classes and data (biome colours, map colours, default rarities and enchantment tags, the

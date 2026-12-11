@@ -101,7 +101,9 @@ export function clientConfig(version, manifest, shipped = {}) {
   return {
     version: 1, defaultProxy: '', defaultProxies: [], mapsProvider: '', skinTexturesProxy: '', p2pRelayServer: '',
     promoteServers: mc.servers.map((v) => ({ ip: serverAddress(version, v), name: v.name, version: mc.clientVersions[0], ...(v.description ? { description: v.description } : {}) })),
-    allowAutoConnect: false, pauseLinks: [], rightSideText: manifest.name ?? '', splashText: manifest.version ?? '', splashTextFallback: '',
+    // (the title screen's version line, "Minecraft <the client's version>" — client-patch.js puts the player's choice there —;
+    // no splash of Orthros': the game's own, picked by the client from its release's splash texts)
+    allowAutoConnect: false, pauseLinks: [], rightSideText: `Minecraft ${mc.clientVersions[0]}`, splashText: '', splashTextFallback: '',
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never' },
