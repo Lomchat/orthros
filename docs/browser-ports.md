@@ -5028,11 +5028,20 @@ no account of the game's publisher — single player (a signed-in player's priva
   whole in a tooltip; with 32 to 119 pixels the icon alone, its name and time in a tooltip. While the inventory shows
   them the HUD does not (`Screen.showsActiveEffects`). The effects are kept from the server's packets
   (`src/react/mobEffects.ts`: `entity_effect` with its flags, `remove_entity_effect`) from the bot's creation on,
-  counted down between the server's updates at its tick rate (`set_ticking_state`), and cleared at each respawn and
-  login packet as the game makes a new player then — mineflayer's `bot.entity.effects` too, which its physics and digging
-  read, so an effect a player died with no longer stays —; the server sends those kept right after (`PlayerList.respawn`,
-  `ServerPlayer.teleport`). Not done: in creative the item list (JEI) takes the window's right, so there is no room for
-  the list — the HUD keeps the effects, under that panel (this client has no creative inventory screen).
+  counted down between the server's updates at the local player's tick rate (`set_ticking_state`: the server's when it
+  is slower than 20 per second, 20 when it is frozen — the game never freezes a player —; the time shown is read at the
+  server's rate, as `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
+  player then — mineflayer's `bot.entity.effects` too, which its physics and digging read, so an effect a player died
+  with no longer stays —; the server sends those kept right after (`PlayerList.respawn`, `ServerPlayer.teleport`).
+  mineflayer leaves `bot.entity` out of `bot.entities` at a dimension change (its world switch) and the player's later
+  packets go to another entity of the same id: the player's effects are then kept on `bot.entity` by `mobEffects.ts`,
+  with mineflayer's `entityEffect` / `entityEffectEnd` events (the lightmap's night vision, the hearts) — the player's
+  attributes and metadata still go to that other entity (a mineflayer fix for another change). Space Squid (the
+  single player, `@zardoy/flying-squid` patch) does what the game's server does: the effects' flags of each version
+  (the icon shown; a boolean in the byte of 1.9 to 1.20.4 was the ambient bit, `flags` of 1.20.5+ was left empty, so
+  no icon showed), the active effects sent again after a change of world, none left after death. Not done: in creative
+  the item list (JEI) takes the window's right, so there is no room for the list — the HUD keeps the effects, under
+  that panel (this client has no creative inventory screen).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
