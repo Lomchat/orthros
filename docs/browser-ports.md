@@ -5071,6 +5071,49 @@ no account of the game's publisher — single player (a signed-in player's priva
   the lightmap's, no longer the meshers'). Not yet lit by it: signs' text and heads, a held map ("Maps"); the vignette
   keeps its own estimate of the eye's light. The Vanilla preset's lack of colour grading ("Default options") keeps the
   renderer's 'warm' grade from tinting over it.
+- **Camera overlays and effect fog** (camera-overlays, 2026-12-11: the client's `src/water.ts`, `src/spyglassScope.ts`,
+  `src/react/CameraOverlays.tsx`, the renderer's `three/cameraEnvironment.ts`; read in the 26.3 client: `FogRenderer`
+  and its environments, `Camera.getFluidInCamera`, `EntityFluidInteraction`, `Hud.extractCameraOverlays`,
+  `ScreenEffectRenderer`, `LevelExtractor`, `LocalPlayer`, `GameRenderer.renderLevel`, `MobEffectInstance.BlendState`).
+  Every tick the client works out, as the game does, the eyes in water (under the fluid's camera height: a source
+  under a solid block is full, else 8/9 or (8 − level)/9, full under the same fluid) and the camera's fluid — water at
+  the camera, lava or powder snow at a point of its near plane (the camera taken at the eyes, in third person too) —,
+  Blindness's remaining ticks, Darkness, Fire Resistance, Nausea's blend (150 ticks in, 20 out from 60 ticks before its
+  end; blended in only when the server's packet asks) and the Nether portal's effect intensity (+0.0125 a tick inside
+  one, −0.05 out of it; `block.portal.trigger` when it starts). The renderer's fog follows the game's environments in
+  their order: lava (#991A00; 0.25-1 block, 0-5 with Fire Resistance, −8 to rd/2 for a spectator), powder snow
+  (#9FBACC, 0-2), Blindness (black: lerp(min(1, ticks/20), rd, 5), from a quarter of it), Darkness (lerp(blend, rd, 15),
+  from three quarters), water, the atmosphere (a boss bar's world fog caps it at 10-96); its colour darkened by the void
+  darkness raised to Blindness's or Darkness's (squared, not in lava or powder snow) and by a boss bar (0.7, 0.6, 0.6),
+  brightened toward its brightest channel by the water vision under water or by Night Vision without Darkness. The water
+  vision is vanilla's (0.6 over 100 ticks, 0.4 over 500 more, back 10 a tick out of the water): Water Breathing no
+  longer gives full sight at once. No sky, sun, moon, stars nor sunrise glow in lava, powder snow, with Blindness or
+  Darkness (the clear colour is the fog's); the clouds go when the cloud fog ends before them (water, lava, Blindness…).
+  The Nether portal's and Nausea's warp turns the world's projection (not the hand's) as `GameRenderer` does: with i =
+  max(portal, Nausea) × Distortion Effects², x scaled by 1 / (5 / (i² + 5) − 0.04 i)² around an axis turning 20° a tick
+  in a portal, 7° with Nausea. The field of view narrows × lerp(FOV Effects, 1, 6/7) with the camera in water or lava.
+  Overlays from the game's own textures (mc-assets, bundled: nothing fetched elsewhere), over the world and under the
+  interface: the block the eyes are in (its model's particle texture at a tenth) and, in first person, the water
+  (`underwater.png`, 4 tiles moving with the view, 0.1 × the light at the eyes) — both with the interface hidden too —;
+  with the HUD, a spyglass looked through in first person (`spyglass_scope.png` growing from half to 1.125 of the
+  short side, black around; field of view × 0.1, hand hidden, the mouse 8 times slower; `item.spyglass.use` and
+  `stop_using`), a carved pumpkin worn (`pumpkinblur.png`), the frost of powder snow (`powder_snow_outline.png` at
+  ticks_frozen / 140), the Nether portal's animated texture (alpha a⁴ × 0.8 + 0.2 below 1) or, below Distortion Effects
+  100 %, Nausea's green overlay (`nausea.png` added, scaled from 2 to 1). The vignette is vanilla's `vignette.png` and
+  colour (grey by the eyes' darkness, not with the interface hidden), red near the world border through the player
+  state's `borderWarning` (0-1, for the world border's own module to set). Options > Interface > First Person:
+  Distortion Effects and Darkness Pulsing (vanilla's texts). Checked 2026-12-11 on a dev build against a scratch vanilla
+  26.1.2 server set over RCON (two runs of one guest; SwiftShader): Blindness gives a black fog 1.25-5 and no sky,
+  Darkness a fog closing toward 11.25-15, Nausea blends in (0.51 after 4 s) with the warp turning and its green overlay
+  at Distortion Effects 0, a portal's intensity reaches 0.45 in 2 s with its overlay at alpha 0.23, lava with Fire
+  Resistance a #991A00 fog at 0-5 and the field of view at 60°, water the brightened water fog and the underwater
+  overlay, powder snow its fog at 0-2 and the frost at 0.46, stone at the eyes its texture, a carved pumpkin its blur, a
+  spyglass the scope at 7° with the hand hidden (gone on release), a Wither (no AI) the darkened fog; the vignette's
+  texture loads and turns red with a border warning; no page error, no outside request. Not done: the camera's fluid
+  and the in-wall test at the eyes in third person (not at the pulled-back camera); the world border's warning factor
+  itself (the world border's module); frozen hearts (the HUD bars'); camera overlays of other equippable items (only
+  the carved pumpkin's, the one texture bundled); open containers closed in a portal; Space Squid sets no ticks_frozen
+  (no frost in single player); `block.portal.trigger` may also come from the gameplay sounds' work (keep one).
 - **Liquids and block tints** (`src-patches/0022-mesher-liquids-tints.patch`: both meshers — the JS one and the
   WebAssembly one's JS half — from one module each, the renderer's `src/mesher-shared/liquidGeometry.ts` and
   `blockColors.ts`, as vanilla 26.1 builds them, read from its own classes): water and lava have vanilla's corner
