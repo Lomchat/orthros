@@ -444,7 +444,7 @@ index 06882da..823c70f 100644
 ++  supportedVersions: ['1.7', '1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3']
 + }
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index d5b6e04..f3c5a1c 100644
+index d5b6e04..ec6343f 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -3936,7 +3936,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
@@ -452,7 +452,7 @@ index d5b6e04..f3c5a1c 100644
         const group = new THREE.Group()
  diff --git a/src/three/entities.ts b/src/three/entities.ts
 -index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
-+index b821d1897a4c4709676891643f85684014e4ff02..217e317797fb2b41d13f36b24e86689a581d7b7b 100644
++index b821d1897a4c4709676891643f85684014e4ff02..b07f43f809d32b4bd752cd338db4f1ebc74dcc38 100644
  --- a/src/three/entities.ts
  +++ b/src/three/entities.ts
  @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
@@ -623,16 +623,27 @@ index d5b6e04..f3c5a1c 100644
           e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
           e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
         }
-@@ -4312,7 +4313,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4312,7 +4313,18 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
         if (legRig) {
           e.userData[LEG_RIG_USER_DATA_KEY] = legRig
           e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
 -@@ -1491,7 +1652,9 @@ export class Entities {
++@@ -1378,8 +1540,8 @@ export class Entities {
++       }
++     }
++     // ---
++-    // set baby size
++-    if (meta.baby) {
+++    // set baby size (a sulfur cube's baby has a model and a size of its own: vanillaEntities.ts)
+++    if (meta.baby && entity.name !== 'sulfur_cube') {
++       e.scale.set(0.5, 0.5, 0.5)
++     } else {
++       e.scale.set(1, 1, 1)
 +@@ -1491,7 +1653,9 @@ export class Entities {
         // todo! fix errors in mc-data (no entities data prior 1.18.2)
         const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
         mesh!.scale.set(1, 1, 1)
-@@ -4323,7 +4324,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4323,7 +4335,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   
         e.rotation.x = -entity.pitch
         e.children
@@ -641,7 +652,7 @@ index d5b6e04..f3c5a1c 100644
               disposeObject(c)
               const existingMapNumber = parseInt(c.name.split('_')[1], 10)
               this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
-@@ -4334,7 +4335,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4334,7 +4346,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
               return true
             } else if (c.name === 'item') {
               disposeObject(c)
@@ -650,7 +661,7 @@ index d5b6e04..f3c5a1c 100644
           // Get rotation from metadata, default to 0 if not present
           // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
           const rotation = (itemFrameMeta.rotation as any as number) ?? 0
-@@ -4345,7 +4346,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4345,7 +4357,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
             // TODO: Use proper larger item frame model when a map exists
             mesh!.scale.set(16 / 12, 16 / 12, 1)
             // Handle map rotation (4 possibilities, 90° increments)
@@ -659,7 +670,7 @@ index d5b6e04..f3c5a1c 100644
               'minecraft:display_context': 'fixed'
             })
             if (itemMesh) {
-@@ -4354,7 +4355,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4354,7 +4366,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
               if (itemMesh.isBlock) {
                 itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
               } else {
@@ -668,7 +679,7 @@ index d5b6e04..f3c5a1c 100644
         }
       }
   
-@@ -4363,7 +4364,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4363,7 +4375,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       if (entity.username !== undefined) {
         e.username = entity.username
       }
@@ -677,7 +688,7 @@ index d5b6e04..f3c5a1c 100644
       }
     }
   
-@@ -4478,6 +4479,30 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4478,6 +4490,30 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
  +      }
  +    }
  +
@@ -708,7 +719,7 @@ index d5b6e04..f3c5a1c 100644
  +    if (entity.name === 'end_crystal') {
  +      const target = meta.beam_target
  +      if (changed('_crystalBeamKey', target ?? null)) {
-@@ -4490,7 +4515,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4490,7 +4526,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
     applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
       if (entity.renderHints) {
         const hints = entity.renderHints as EntityRenderHints
@@ -717,7 +728,7 @@ index d5b6e04..f3c5a1c 100644
         e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
         e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
       }
-@@ -4506,7 +4531,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4506,7 +4542,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       const cameraSynced = usesCameraSyncedVehiclePosition(entity)
       if (entity.position) {
         if (cameraSynced) {
@@ -726,7 +737,7 @@ index d5b6e04..f3c5a1c 100644
       delete this.currentSkinUrls[entity.id.toString()]
     }
   
-@@ -4583,7 +4608,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4583,7 +4619,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       entity.traverse(c => {
         if (c.name === 'nametag') {
           c.visible = showNameTag
@@ -735,7 +746,7 @@ index d5b6e04..f3c5a1c 100644
       })
     }
   
-@@ -4602,7 +4627,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4602,7 +4638,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       const parameters = {
         transparent: true,
         alphaTest: 0.1
@@ -744,7 +755,7 @@ index d5b6e04..f3c5a1c 100644
       }
       const material = new THREE.MeshLambertMaterial(parameters)
   
-@@ -4612,7 +4637,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4612,7 +4648,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
   
       mapMesh.rotation.set(0, Math.PI, 0)
       entityMesh.add(mapMesh)
@@ -753,7 +764,7 @@ index d5b6e04..f3c5a1c 100644
           isInvisible = false
         }
       })
-@@ -4626,7 +4651,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4626,7 +4662,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       }
       // Apply 90° increment rotation for maps (0-3)
       mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
@@ -762,7 +773,7 @@ index d5b6e04..f3c5a1c 100644
       this.itemFrameMaps[mapNumber].push(mapMesh)
     }
   
-@@ -4639,7 +4664,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4639,7 +4675,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
     addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
       const bedrockParentName = `bone_${hand}item`
       const itemName = `custom_item_${hand}`
@@ -771,7 +782,7 @@ index d5b6e04..f3c5a1c 100644
     }
   
     private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
-@@ -4665,7 +4690,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4665,7 +4701,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
       addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
       addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
       addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
@@ -780,7 +791,7 @@ index d5b6e04..f3c5a1c 100644
         if (playerObject.backEquipment === 'elytra') {
           void this.loadAndApplyCape(entity.id, elytraTexture)
         }
-@@ -4674,7 +4699,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+@@ -4674,7 +4710,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
           playerObject.cape.visible = false
         }
       }
@@ -789,7 +800,7 @@ index d5b6e04..f3c5a1c 100644
     const isPlayerHead = slotType === 'head' && item.name === 'player_head'
     if (isPlayerHead) {
       removeArmorModel(entityMesh, slotType)
-@@ -5357,10 +5382,10 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
+@@ -5357,10 +5393,10 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
  +}
  diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
  new file mode 100644
@@ -802,7 +813,7 @@ index d5b6e04..f3c5a1c 100644
  +//@ts-nocheck
  +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
  +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
-@@ -5474,6 +5499,36 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+@@ -5474,6 +5510,36 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
  +  }
  +})
  +
@@ -839,7 +850,7 @@ index d5b6e04..f3c5a1c 100644
  +export const VANILLA_ENTITIES: Record<string, VanillaSpec> = {
  +  camel: camel('textures/entity/camel/camel.png', 'camel_saddle'),
  +  camel_husk: camel('textures/entity/camel/camel_husk.png', 'camel_husk_saddle'),
-@@ -5582,7 +5637,34 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+@@ -5582,7 +5648,34 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
  +    }
  +  },
  +  bamboo_raft: { frame: 'boat', layers: [{ model: 'raft' }], animate: raftPaddles },
@@ -875,7 +886,7 @@ index d5b6e04..f3c5a1c 100644
  +}
  +
  +/** An entity drawn with the game's model: `object` is its mesh for the renderer, `model` the game's parts. */
-@@ -5630,10 +5712,10 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
+@@ -5630,10 +5723,10 @@ index 0000000000000000000000000000000000000000..4ebc598badf9587aaca98a28522ab788
  +}
  diff --git a/src/three/entity/vanillaModel.ts b/src/three/entity/vanillaModel.ts
  new file mode 100644
@@ -888,7 +899,7 @@ index d5b6e04..f3c5a1c 100644
  +//@ts-nocheck
  +// Entity models as the game defines them (its model layers: parts with a pose, boxes with box UVs), read from the
  +// game's client by Orthros' tools/minecraft/entity-models.mjs into vanillaModels.json — made at each build from the
-@@ -5732,8 +5814,9 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+@@ -5732,8 +5825,9 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
  + * boat     AbstractBoatRenderer: translate(0, 0.375, 0), scale(-1, -1, 1), rotate Y 90°
  + * crystal  EndCrystalRenderer: scale(2), translate(0, -0.5, 0)
  + * plain    the model as it is (WindChargeRenderer)
@@ -899,7 +910,7 @@ index d5b6e04..f3c5a1c 100644
  +
  +function applyFrame(object: THREE.Object3D, frame: VanillaFrame) {
  +  object.scale.setScalar(1 / 16)
-@@ -5746,17 +5829,23 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+@@ -5746,17 +5840,23 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
  +  } else if (frame === 'crystal') {
  +    object.scale.setScalar(2 / 16)
  +    object.position.set(0, -1, 0)
