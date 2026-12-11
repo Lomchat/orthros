@@ -5247,30 +5247,36 @@ no account of the game's publisher — single player (a signed-in player's priva
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
-- **The player's own sounds** (src-patch gameplay-sounds, 2026-12-11) are the ones the game's client plays itself —
-  a server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked (`Entity.moveDist`,
+- **The player's own sounds** (src-patch gameplay-sounds, 2026-12-11) are the ones the game's client plays itself — a
+  server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked (`Entity.moveDist`,
   0.6 per block, 3D on a ladder or vine; none sneaking on the ground, flying or riding: ~2.6 a second walking, ~3.4
   sprinting, every heading), from the block under the feet as the game finds it (the supporting block, a fence's top, a
   carpet or snow layer heard over a muffled step of the block below, a lily pad or petals instead of it, amethyst
-  chiming), at 0.15 of the block's volume; swimming strokes on the same count; placing a block (its place sound, (v+1)/2
-  and pitch × 0.8, at its centre); a mining hit every 4 ticks ((v+1)/8, pitch × 0.5; not in creative nor for a block
-  broken at once); breaking at (v+1)/2 and pitch × 0.8; landings with fall damage (small up to 4, big over; the block's
-  fall sound; hay, beds, slime, honey, pointed dripstone, powder snow; safe_fall_distance and fall_damage_multiplier
-  read); the hurt sound by the damage type the server's registry gives (burning, drowning, freezing, berry bush, thorns;
-  pitch 1 ± 0.2); pick-ups by anyone near (the pop at 0.2, the experience ding at 0.1, the item flying to its collector
-  for 3 ticks as the game's ItemPickupParticle — the renderer's patch); the totem; the arrow-hit, pufferfish and elder
-  guardian game events; the nether portal's trigger; eating and drinking at the game's random volume and pitch; a
-  sound played without a position with its variant's volume and pitch; the interface click at 0.25. Each block's sound
-  type is the game's own table (`src/sounds/blockSounds.json` of the patch: every block's step, break, place, hit and
-  fall events, volume and pitch, and the tags its steps read), read from the vanilla server jar of `lock.json` `server`
-  by `node tools/minecraft/block-sounds.mjs --out <file>` (with `DumpBlockSounds.java`, Java 25: the jar's own bootstrap
+  chiming), at 0.15 of the block's volume; swimming strokes on the same count (swimming as the physics' updateSwimming
+  sets it); placing a block (its place sound, (v+1)/2 and pitch × 0.8, at its centre); a mining hit every 4 ticks
+  ((v+1)/8, pitch × 0.5; not in creative nor for a block broken at once); breaking at (v+1)/2 and pitch × 0.8; landings
+  with fall damage (small up to 4, big over; the block's fall sound; hay, beds, slime, honey, pointed dripstone, powder
+  snow; safe_fall_distance and fall_damage_multiplier read; none under Slow Falling or Levitation, which forget the fall
+  as the server does); the hurt sound by the damage type the server's registry gives (burning, drowning, freezing, berry
+  bush, thorns; pitch 1 ± 0.2); pick-ups by anyone near (the pop at 0.2, the experience ding at 0.1, the item flying to
+  its collector — the player's model in third person — for 3 ticks as the game's ItemPickupParticle, the renderer's
+  patch; an experience orb stays drawn while a copy of it flies, as the game absorbs a merged orb one at a time and
+  keeps it until the server removes it); the totem; the arrow-hit, pufferfish and elder guardian game events; the nether
+  portal's trigger; eating and drinking at the game's random volume and pitch; a sound played without a position with
+  its variant's volume and pitch; the interface click at 0.25. Each block's sound type is the game's own table
+  (`src/sounds/blockSounds.json` of the patch: every block's step, break, place, hit and fall events, volume and pitch,
+  and the tags its steps read), read from the vanilla server jar of `lock.json` `server` by
+  `node tools/minecraft/block-sounds.mjs --out <file>` (with `DumpBlockSounds.java`, Java 25: the jar's own bootstrap
   and data pack) and checked by `lock.json` `client.blockSounds` (`--check <file>`); an older client version whose map
-  lacks a newer event gets the older group's (iron → metal, cherry wood → wood), else stone's. Space Squid (single player
-  for guests) no longer sends the placer its own place sound nor a pick-up pop of its own (its dependency patch). Checked
-  2026-12-11 on a scratch vanilla 26.1.2 server (RCON): sand, wool and carpet steps (2.4 a second walking, 3.5
+  lacks a newer event gets the older group's (iron → metal, cherry wood → wood), else stone's. Space Squid (single
+  player for guests) no longer sends the placer its own place sound nor a pick-up pop of its own (its dependency patch).
+  Checked 2026-12-11 on a scratch vanilla 26.1.2 server (RCON): sand, wool and carpet steps (2.4 a second walking, 3.5
   sprinting), placing and mining oak planks (16 hits, the break), an item and an orb picked up (the flight, then the
   entity gone), a 10-block fall (big fall, stone's fall sound, the hurt sound), an `on_fire` damage (the burning hurt
-  sound), a totem, a portal.
+  sound), a totem, a portal; then a 12-block fall under Slow Falling (no sound, no damage; without it the big fall and
+  the damage), a merged orb (`Count:4`) absorbed in four takes (four copies flying, the orb drawn until the server's
+  removal), an item picked up in third person (its flight aimed at the player's model, 0.81 over its feet), a sprint in
+  deep water (the physics' swimming set: strokes, no steps).
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
