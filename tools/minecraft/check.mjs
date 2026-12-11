@@ -72,14 +72,17 @@ try {
       french.menu = [await text('[data-test-id="singleplayer-button"]'), await text('[data-test-id="servers-screen-button"]')];
       await page.screenshot({ path: `${root}/menu.png` });
       await frame.locator('[data-test-id="options-button"]').click({ timeout: 10000 });
-      await frame.locator('.settings-screen').first().waitFor({ timeout: 10000 });
-      french.options = (await frame.locator('.settings-screen').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12);
+      // (the game's Options screen — a release with the Options screens' source patch, .mc-options-screen — or the
+      // client's tabbed settings before it)
+      const options = frame.locator('.mc-options-screen, .settings-screen').first();
+      await options.waitFor({ timeout: 10000 });
+      french.options = (await options.innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 14);
       await page.screenshot({ path: `${root}/options.png` });
     } catch (err) {
       // (a failed French check, not a failed join: back to the title screen, the guest goes on)
       french.error = err.message.split('\n')[0];
     }
-    if (await frame.locator('.settings-screen').count()) await frame.locator('body').press('Escape');
+    if (await frame.locator('.mc-options-screen, .settings-screen').count()) await frame.locator('body').press('Escape');
     await frame.locator('[data-test-id="servers-screen-button"]').waitFor({ timeout: 10000 });
   };
   /** From the client's main menu, its multiplayer list, then Join on the version's first server (the list's last Join). */
@@ -124,9 +127,10 @@ try {
       await pages[0].screenshot({ path: `${root}/pause.png` });
       await frame.locator('body').press('Escape');
     } catch (err) { french.error ??= err.message.split('\n')[0]; }
-    // (the game's French: Solo, Multijoueur; the settings' own texts — a tab, a row —; Menu du jeu, Reprendre la partie)
+    // (the game's French: Solo, Multijoueur; its Options screen's Graphismes... — or the client's settings' own tab —;
+    // Menu du jeu, Reprendre la partie)
     const has = (list, ...texts) => texts.every((t) => list?.includes(t));
-    frenchOk = has(french.menu, 'Solo', 'Multijoueur') && has(french.options, 'Rapide') && has(french.pause, 'Menu du jeu', 'Reprendre la partie');
+    frenchOk = has(french.menu, 'Solo', 'Multijoueur') && (has(french.options, 'Graphismes...') || has(french.options, 'Rapide')) && has(french.pause, 'Menu du jeu', 'Reprendre la partie');
     console.log(`FRENCH ${frenchOk ? 'ok' : 'FAIL'} ${JSON.stringify(french)}`);
   }
   for (const [i, p] of pages.entries()) {

@@ -25,7 +25,10 @@
 //   its "More options…" —: the renaming and the opening below, which find their English texts, then find none (a French
 //   interface, a release without the toggle) and change nothing; they stay for the releases before it;
 // - its interface's scale at most the largest that fits the window, as the game's own automatic scale (320 × 240
-//   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window;
+//   units): it kept 3 on any window over 980 px wide, which put the inventory's recipe view out of a laptop's window.
+//   Releases with the game's GUI Scale (Auto by default, a chosen one at most that largest: the Options screens'
+//   source patch, scaleInterface.ts) do it themselves — this then never changes their scale —; it stays for the
+//   releases before them;
 // - Orthros' parameters of its address (?username=&mcVersion=&b=, play.js) kept across the client's own reloads of its
 //   page: single player's Save and Quit and its death screen's Title Screen strip its address's query
 //   (history.replaceState to the bare path) then reload, its error screen's Reset App and an update replace it
