@@ -5247,6 +5247,49 @@ no account of the game's publisher — single player (a signed-in player's priva
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
+- **The ambient soundscape** (2026-12-11, the client's `src/sounds/soundscape.ts` and its modules, the
+  ambient-soundscape src-patch) is what the game's client plays by itself, ticked with the game (mineflayer's
+  `physicsTick`, 20 a second), its algorithms read from the decompiled 26.1 client (LocalPlayer's ambient sound
+  handlers, `ClientLevel.animateTick`, the blocks' and fluids' `animateTick`, the tickable sound instances):
+  - ambience (`ambientSounds.ts`, `ambientSettings.ts`): the biome's loop, faded over 40 ticks when it changes (the
+    Nether's five biomes), its additions (a chance a tick), its mood sound — the cave sounds — by vanilla's moodiness
+    (a block drawn near the eyes each tick: sky light lowers it, darkness raises it by 1/6000: 5 minutes); the settings
+    from the server's registries — 26.x the `audio/ambient_sounds` environment attribute of the biome, else of its
+    dimension type (read from the configuration's `registry_data`, which prismarine-registry does not keep: the
+    Overworld's and the End's cave mood, none in the Nether), before 1.21.11 the biome's effects —, else 26.1's own
+    values. The light it reads is the renderer's (its client light engine relights the blocks that change, as the
+    game's client does: the server sends light only for the chunks at the edge of the view, so mineflayer's copy goes
+    stale where blocks changed — a sealed room still read sky light 15 there). Under water: the game's loop (a new one at
+    each dive, +1 a tick in the water, −2 out of it) and its additions (0.01, 0.001, 0.0001 a tick, cut when the camera
+    leaves the water); a bubble column's sound when the player enters one.
+  - blocks (`blockAmbientSounds.ts`): the game's draw, 667 blocks within 16 and 667 within 32 every tick (a triangular
+    draw around the player), a table per state id: fire, lava open above, flowing water, nether portals, lit furnaces,
+    blast furnaces and smokers, lit campfires, lit candles (each flame), charged respawn anchors, bubble columns, the
+    desert's sand (sand on all four sides 8 blocks away), dead bushes and dry grass on sand or terracotta, firefly bushes
+    and creaking hearts at night in the Overworld, open eyeblossoms, pale hanging moss, dried ghasts; the drops of pointed
+    dripstone (the fluid above its root; the Nether's lava) and of full beehives heard where they land (the drop's fall
+    simulated as the game's particle: it hangs 40 or 100 ticks, falls, is lost in its own fluid); trial spawners and
+    vaults, block entities the client ticks (those of the chunks around; a vault hums unless inactive).
+  - entities (`entityLoopSounds.ts`): minecarts rolling, the player's ride (in a minecart, under water or not; a happy
+    ghast; a nautilus), bees (angry or not, babies higher), the elytra's wind, a guardian's beam charging (entity event
+    21), a sniffer digging (event 63); an entity's speed is its movement over the last 6 ticks (the server's updates
+    come every few ticks).
+  - The sounds that last (`soundLoops.ts`) play through the renderer's audio listener and scene origin, as its one-shot
+    sounds (no renderer patch): decoded once and looped without a gap (a decoded file freed 30 s after its last use),
+    audio nodes only while the sound is in range and above 0 (a bee farm far away costs nothing); the one-shot ones go
+    through the game's sound path (`playGeneralSound`: muting, the files, the subtitles). `window.soundscape`: its state,
+    its cost, `stop(key, category)` for a server's `stop_sound`.
+  - Checked 2026-12-11 on a scratch vanilla 26.1.2 server (one guest, RCON for the setup): fire, a campfire, candles,
+    lava and flowing water heard at the game's rates (a 4-candle candle 3 blocks away: 50 sounds in 20 s, as the draw
+    predicts); a minecart rolling by and bees, their loops playing; the underwater loop at full volume after 2 s; in a
+    sealed stone room the mood rose by 1/6000 a tick exactly (0 outdoors by day); the Nether's loop (nether_wastes, from
+    the server's attribute) and an addition; a bubble column entered, a guardian's beam, a ridden minecart's sounds;
+    0.21 to 0.26 ms of the page's thread a tick (10 ms once at most), no outside request. Not checked in a browser: a
+    whole elytra glide (the test's glide was not confirmed by the server: the sound started and stopped with it), a
+    sniffer digging, the desert's and the pale garden's sounds, trial spawners and vaults.
+  - Not done: the lasting sounds' subtitles (`soundscape.loops()` lists them), the categories' volumes
+    (`SoundLoops.categoryVolume`: the master volume for now), the server's `stop_sound` wired to `soundscape.stop`, the
+    vault's display item (its state stands for it).
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
