@@ -201,8 +201,9 @@ export const packet = (id, ...fields) => { const body = Buffer.concat([varInt(id
 
 /**
  * The first packets of a connection, read from the bytes the client sent so far: { state: 1 (status) | 2 (login) |
- * 3 (transfer), name (login: the name it logs in with), bytes (what was read) }, null while incomplete, { error } when
- * they are not the game's opening (a handshake, then for a login the login start).
+ * 3 (transfer: a login the server asked for — the game's TRANSFER intention, then its login start as for a login), name
+ * (a login or a transfer: the name it logs in with), bytes (what was read) }, null while incomplete, { error } when they
+ * are not the game's opening (a handshake, then for a login or a transfer the login start).
  */
 export function openingOf(buf) {
   const frame = (at) => {
@@ -225,10 +226,10 @@ export function openingOf(buf) {
   const host = readString(hs.body, o, 255); if (!host) return { error: 'handshake' }; o += host[1];
   if (o + 2 > hs.body.length) return { error: 'handshake' }; o += 2;
   const state = readVarInt(hs.body, o); if (!state || ![1, 2, 3].includes(state[0])) return { error: 'handshake' };
-  if (state[0] !== 2) return { state: state[0], bytes: hs.end };
+  if (state[0] === 1) return { state: 1, bytes: hs.end };
   const login = frame(hs.end); if (!login || login.error) return login;
   const name = readString(login.body, 0, 16); if (!name) return { error: 'login' };
-  return { state: 2, name: name[0], bytes: login.end };
+  return { state: state[0], name: name[0], bytes: login.end };
 }
 
 /** The login's refusal the client shows: the game's disconnect packet of the login state, its reason in JSON text. */
@@ -322,8 +323,9 @@ export const PROXY_PATH = '/api/vm/net';
  * none is refused — this server is nobody's proxy), then a WebSocket on /api/vm/net/socket?token=<token> becomes a
  * TCP connection to that server on 127.0.0.1:<its port> — never another destination —, from a
  * loopback address of its own (127.65.0.0/16: the server limits connections per address). The client's opening is read
- * first: a status request passes; a login passes only with a name this player chose (nameRegistry), else the client is
- * told why and nothing reaches the server. Same-origin pages only, at most `maxClients` at once, a token used within
+ * first: a status request passes; a login — or a transfer's (the game's TRANSFER intention: a server sent the client to
+ * this one) — passes only with a name this player chose (nameRegistry), else the client is told why and nothing reaches
+ * the server. Same-origin pages only, at most `maxClients` at once, a token used within
  * 30 seconds or never. A private world's address (`w-<id>.<manifest>`, minecraft-worlds.js) is opened for its owner only
  * — a signed-in player, the world running: `worlds.lookup(version, id, owner)` gives its port —, the token kept for the
  * same account. A world opened to LAN (`lan-<code>.<manifest>`, or its code alone: minecraft-lan.js `lan`) is opened to
@@ -413,16 +415,18 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       opening = Buffer.concat([opening, msg]);
       const o = openingOf(opening);
       if (o === null) { if (opening.length > 4096) peer.close(); return; }
-      if (o.error || o.state === 3) { peer.close(); return; }
-      if (o.state === 2 && !registry.owns(version, o.name, who)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
+      if (o.error) { peer.close(); return; }
+      // (a login, or a transfer — a login the server asked for, which it accepts only with accepts-transfers —: a name of
+      // this player's only)
+      if (o.state !== 1 && !registry.owns(version, o.name, who)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
       if (!room) { open(opening); opening = null; return; }
       // (a LAN world: its connection made first — the guest let in by the world's server, or a channel of its host's page —,
       // what the client sends meanwhile kept)
       queued = [opening]; opening = null;
-      lan.dial(room, o.state === 2 ? o.name : null, address).then((link) => {
+      lan.dial(room, o.state !== 1 ? o.name : null, address).then((link) => {
         const first = Buffer.concat(queued); queued = null;
         if (closed) { link.destroy(); return; }
-        if (o.state === 2) log(`minecraft ${version}: ${o.name} joins the LAN world ${room.code} of ${room.host}`);
+        if (o.state !== 1) log(`minecraft ${version}: ${o.name} joins the LAN world ${room.code} of ${room.host}`);
         open(first, link);
       }, (e) => { queued = null; tcp = {}; refuse(say[e.message] ?? say.offline); });
     }, () => { closed = true; clients.delete(peer); tcp?.destroy?.(); }, log, { maxMessage: 1024 * 1024 });
