@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Mojang's files a build of ours reads and does not carry (lock.json client.vanillaAssets: the bitmap fonts of text
-// components; the End Poem, its closing words and the credits of the win screen), taken from the game's client jar into
-// a release's app/vanilla-assets/<path under assets/>, each checked by its SHA-256 — the lock gives one digest, or the
+// components; the End Poem, its closing words and the credits of the win screen; the game's own pack icon, pack.png at the
+// jar's root — a key starting with / —), taken from the game's client jar into a release's app/vanilla-assets/<path under
+// assets/, or at the jar's root>, each checked by its SHA-256 — the lock gives one digest, or the
 // list of the jars' own when the file differs between the client jars accepted (the credits of 26.1 and 26.3).
 // install-engine.mjs does it for every release built from source; dev.sh serve for its dev release, from the client jar
 // the builds cached (optional there: without it the client goes without these files). Read with bsdtar into a new,
@@ -16,14 +17,17 @@ import { fileURLToPath } from 'node:url';
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
+/** A lock's file in the jar: under assets/, or at the jar's root when it starts with / (the game's own pack.png). */
+const inJar = (f) => (f.startsWith('/') ? f.slice(1) : `assets/${f}`);
+
 /** The lock's vanilla assets of `jar` written into `app`/vanilla-assets/ (new files), each checked; `scratch`: a folder of ours. */
 export function extractVanillaAssets(jar, app, files, scratch) {
   const fromJar = fs.mkdtempSync(path.join(scratch, 'jar-'));
-  execFileSync('bsdtar', ['-xf', jar, '-C', fromJar, ...Object.keys(files).map((f) => `assets/${f}`)], { stdio: 'inherit' });
+  execFileSync('bsdtar', ['-xf', jar, '-C', fromJar, ...Object.keys(files).map(inJar)], { stdio: 'inherit' });
   for (const [f, want] of Object.entries(files)) {
-    const from = path.join(fromJar, 'assets', f), to = path.join(app, 'vanilla-assets', f);
+    const from = path.join(fromJar, inJar(f)), to = path.join(app, 'vanilla-assets', f.replace(/^\//, ''));
     const got = fs.lstatSync(from).isFile() ? sha256(from) : 'not a file';
-    if (![want].flat().includes(got)) throw new Error(`${jar}: assets/${f} is not the lock's (SHA-256 ${got})`);
+    if (![want].flat().includes(got)) throw new Error(`${jar}: ${inJar(f)} is not the lock's (SHA-256 ${got})`);
     fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to);
   }
 }

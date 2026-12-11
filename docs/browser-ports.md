@@ -5880,6 +5880,53 @@ no account of the game's publisher — single player (a signed-in player's priva
   Conduct" kept per server address and text hash in this browser — instead of minecraft-protocol accepting it unseen.
   Not done: dialog item bodies' components beyond the item's own look, `custom_report_details` (nothing to show without
   the game's crash reports).
+- **Resource packs** as the game takes them (the resource-packs source patch, 2026-12-11, read in 26.3's
+  ClientCommonPacketListenerImpl and its PackConfirmScreen, DownloadedPackSource, ServerPackManager, PackSelectionScreen,
+  TransferableSelectionList, PackFormat; the client's `src/resourcePack.ts`, `src/resourcePackStack.ts`,
+  `src/serverResourcePacks.ts`, `src/react/ResourcePacksScreen.tsx`, `src/react/ServerPackPrompt.tsx`, and mineflayer's
+  patch). **The player's packs** are kept as the game keeps its resourcepacks folder — each pack a zip (or, from an
+  earlier release, a folder) of the browser's storage, `file/<name>` —, several selected in the player's order
+  (`options.resourcePacks`, the game's options.txt list; an earlier release's one pack carried over) and stacked: each
+  file is the highest pack's that has it, a namespace's `sounds.json` merged as the game merges it (`replace`); all of
+  them read through one folder (`/resourcepacks-in-use`, the client's `fs.promises` sending its paths to the stack), so
+  textures, models, item definitions, the interface's sprites and sounds take the stack without each knowing it.
+  **Options > "Resource Packs..."** opens the game's screen: the title, the drop hint and the search box, the Available
+  and Selected lists (200 pixels each side of the middle: pack.png, name, two lines of description; pointed at, the icon's
+  select / unselect / move up / move down arrows), the game's own pack ("Default", the jar's pack.png — lock.json
+  `vanillaAssets` `/pack.png`, at the jar's root) fixed at the bottom of Selected and a server's packs at its top, a pack
+  for another format (min_format / max_format, pack_format and supported_formats against 26.3's 97.1) on dark red,
+  asked about before it is selected; Done — or Escape — applies the selection when it changed. A browser has no packs
+  folder: "Open Pack Folder" picks pack zips to add, files and folders dropped on the screen are added after the game's
+  question (`pack.dropConfirm`, the non-packs listed by `pack.dropRejected`), a zip dropped elsewhere that is a pack
+  (pack.mcmeta at its root, no world) opens the screen with that question, and a pack of the player's can be removed
+  from the browser (the cross on its row, Orthros' own: the game deletes files in its folder). **A server's packs**
+  (`add_resource_pack`, before 1.20.3 `resource_pack_send`): an address that is not http(s) is answered `INVALID_URL`;
+  with the server's "Server Resource Packs" at Prompt (the default) — or Disabled and the pack required — the game's
+  question (its texts, the server's message under them; Yes / No, or Proceed / Disconnect for a required pack; Escape
+  the second; several packs pushed meanwhile, one question), and the answer saved as the server's setting (Enabled /
+  Disabled: the saved server's `resourcePackStatus`, else kept by address for the version's own servers; the client's
+  older global option only as a default — gone from the Options screen); accepted: `ACCEPTED`, the download (250 MiB at
+  most, its SHA-1 checked when the server gives one, kept in the browser by it — OPFS, ten at most — so a known pack is
+  not downloaded again, the game's download toast), `DOWNLOADED`, the packs in use made again (the server's over the
+  player's, the last pushed highest), `SUCCESSFULLY_LOADED`; a failed download `FAILED_DOWNLOAD` and the others not in
+  use `DISCARDED`, packs that do not load `FAILED_RELOAD`; declined: `DECLINED`, and for a required pack the connection
+  left with the game's "This server requires a custom resource pack". `remove_resource_pack` takes one (or all) out of
+  use; leaving the server takes them all. Answers per pack UUID, mineflayer's automatic acceptance in the configuration
+  phase off (`bot.manualResourcePackReplies`, its patch: the server holds the configuration until the player answers).
+  **No request to another site**: a server's pack is fetched from this site only — its own address, or Orthros' copy of
+  a pack the manifest declares (`servers[].resourcePacks: [{ url, sha1 }]`, the address the server sends, e.g.
+  server.properties `resource-pack`, and its SHA-1): `minecraftPacks` (minecraft.js) fetches it once, checks its SHA-1,
+  keeps it in `--minecraft-packs` (default `<learn>/../minecraft-packs`, `/var/lib/orthros2/minecraft-packs` live; a
+  `<sha1>.zip` put there by hand is checked, never fetched) and serves it at `/ports/minecraft/<manifest>/packs/<sha1>.zip`
+  (cached for good, the library's access rules as every port path), `config.json` telling the client
+  (`serverResourcePacks`); an undeclared hash is not found (nobody's proxy) and any other address fails its download
+  unasked. FC2M2 sends no pack today. `dev.sh serve` takes `ORTHROS_MC_SERVER_PACKS` (a JSON list for the first
+  server). Check (scratch, 2026-12-11): a vanilla 26.1.2 server with a required pack, the client on 26.1 — the question
+  declined (connection left with the game's message), accepted (ACCEPTED, DOWNLOADED, SUCCESSFULLY_LOADED, the pack on
+  top), rejoined (Enabled: no question, the browser's copy, no request), left (the pack out of use); two packs of the
+  player's stacked and reordered; no outside request. Not done: the game's built-in Programmer Art and High Contrast
+  packs, a resource pack's language files, fonts and shaders (the client reads none), the server's packs in single
+  player (Space Squid sends none).
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
   `app/lang/<locale>.json` for each locale of `lock.json` `languages` (`fr_fr` today): Mojang's lang file of the

@@ -154,7 +154,7 @@
     },
     "clientVersions": "1.8 to 26.3 (v2.4.0 added 26.1; 26.2 and 26.3 by minecraftData above and the protocol libraries' dependency patches); a server of another version is joined through ViaVersion + ViaBackwards on the server",
     "vanillaAssets": {
-      "about": "Mojang's files a build of ours reads and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets; the texts of the win screen (WinScreen: the End Poem, its closing words, the credits). install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (vanilla-assets.mjs; the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too, but for the credits, which change with each release: their digest in 26.1's jar, then in 26.3's)",
+      "about": "Mojang's files a build of ours reads and does not carry: the bitmap fonts a text component's font names (minecraft:alt, the enchanting table's galactic alphabet; minecraft:illageralt), their definitions and glyph sheets; the texts of the win screen (WinScreen: the End Poem, its closing words, the credits); the game's own pack icon (pack.png at the jar's root: the Default pack of the resource packs screen — a key starting with /, the same bytes in 26.1's and 26.3's jars). install-engine.mjs takes them from the official client jar of the version the client speaks into app/vanilla-assets/<path under assets/> (vanilla-assets.mjs; the client reads them there, from Orthros' server only); --client-jar takes another jar holding the same files (each is checked by its SHA-256; 26.3's has them too, but for the credits, which change with each release: their digest in 26.1's jar, then in 26.3's)",
       "version": "26.1",
       "jar": {
         "source": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar",
@@ -170,7 +170,8 @@
         "minecraft/textures/font/asciillager.png": "4ed05e542361e862cae4c09f58061cbb4e5e536241efef2861376057a4fa1df5",
         "minecraft/texts/end.txt": "672f9e20c6d0067b3b8ae8828c64b1007204f6ea2a653cd50b96da0a2a5d6e7d",
         "minecraft/texts/postcredits.txt": "7263145a94588055a9f8d2c8b72d418bbf345f766cb51fa440195f6f821a11aa",
-        "minecraft/texts/credits.json": ["2b37c794ea9fbfc6e2d9ee45c5ac0e66aeedc44e28f30c90b08e431194ad99d0", "b8ca9e4c6c471b3b3dc3d7c5467572a37330346c2a1dc8ebdef985413ffd18f9"]
+        "minecraft/texts/credits.json": ["2b37c794ea9fbfc6e2d9ee45c5ac0e66aeedc44e28f30c90b08e431194ad99d0", "b8ca9e4c6c471b3b3dc3d7c5467572a37330346c2a1dc8ebdef985413ffd18f9"],
+        "/pack.png": "6c0d6fbf45be19a6da061f5b00dec87b37d5ea4619680a9a20864eb188d81768"
       }
     },
     "patches": "tools/minecraft/patches.json",

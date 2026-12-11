@@ -15,8 +15,10 @@
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
 #                                                 the game's languages and vanilla assets (lock.json vanillaAssets) when
 #                                                 the builds' caches have them (else the live release's vanilla-assets/);
-#                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered) and
-#                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one)
+#                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered),
+#                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one) and
+#                                                 $ORTHROS_MC_SERVER_PACKS (its resource packs: a JSON list of { url, sha1 },
+#                                                 kept in mcdev/<name>/minecraft-packs — a <sha1>.zip put there is not fetched)
 #   sh tools/minecraft/dev.sh stop <name>         the scratch server stopped (its PID file)
 #   sh tools/minecraft/dev.sh patch <name>        the tree's changes since its baseline (the pinned sources with Orthros'
 #                                                 src-patches), as a patch for tools/minecraft/src-patches/, on stdout
@@ -163,10 +165,11 @@ mc = m['versions'][0]['minecraft']
 mc['engine'] = 'minecraft-web-client-dev'
 if os.environ.get('ORTHROS_MC_CLIENT_VERSIONS'): mc['clientVersions'] = os.environ['ORTHROS_MC_CLIENT_VERSIONS'].split(',')
 if os.environ.get('ORTHROS_MC_SERVER_PORT'): mc['servers'][0]['port'] = int(os.environ['ORTHROS_MC_SERVER_PORT'])
+if os.environ.get('ORTHROS_MC_SERVER_PACKS'): mc['servers'][0]['resourcePacks'] = json.loads(os.environ['ORTHROS_MC_SERVER_PACKS'])
 open(sys.argv[2], 'w', encoding='utf-8').write(json.dumps(m, indent=2, ensure_ascii=False))
 PY
     cd "$root"
-    nohup node src/server/server.js --port "$port" --games-dir "$dir/games" --engines-dir "$dir/engines" > "$dir/server.log" 2>&1 &
+    nohup node src/server/server.js --port "$port" --games-dir "$dir/games" --engines-dir "$dir/engines" --minecraft-packs "$dir/minecraft-packs" > "$dir/server.log" 2>&1 &
     echo $! > "$dir/server.pid"
     sleep 2
     curl -sf -o /dev/null "http://127.0.0.1:$port/api/manifests" && echo "serving http://127.0.0.1:$port/ports/minecraft/minecraft-survie/ (pid $(cat "$dir/server.pid"))" ;;
