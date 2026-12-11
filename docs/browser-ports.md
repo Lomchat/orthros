@@ -4946,7 +4946,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   only; without them (a `dev.sh serve` build) that text is drawn in the default font. Container titles keep their
   colours (minecraft-inventory patch: `§#rrggbb`, the title's #404040 for its uncoloured runs, no shadow), and getting
   on a mount shows vanilla's hint in the action bar (`mount.onboard` with the sneak key). Not done: the enchanting
-  table's galactic words on its buttons, obfuscated and bold text on signs, team names side by side with their prefix
+  table's galactic words on its buttons, obfuscated text on signs (their bold: Signs and banners below), team names side by side with their prefix
   and suffix (mineflayer's structure kept), resource packs' lang and font files.
 - **Languages** (2026-12-10): the game's own texts in the player's language, as the game shows them. When a release is
   installed (`install-engine.mjs`; `dev.sh serve` for a dev build), `tools/minecraft/lang.mjs` puts in it
@@ -5195,6 +5195,47 @@ no account of the game's publisher — single player (a signed-in player's priva
   a framed map in front of its frame (a banner's name past an edge was not seen in the browser: the banner could not be
   marked in that run). Not done: maps in single player (Space Squid sends no map packets), the legacy hand renderer's
   held map.
+- **Signs and banners** as the game draws and edits them (the signs-banners src-patch: the client's
+  `src/blockEntities.ts`, `src/react/SignEditor.tsx`, `SignEditorProvider.tsx`, and its minecraft-renderer change —
+  `sign-renderer/` with `fontWidths.ts`, `signTextureCache.ts`, `bannerRenderer.ts`, `chunkMeshManager.ts`, the meshers'
+  `blockEntityMetadata.ts`; read in the 26.1 client's SignRenderer, HangingSignRenderer, AbstractSignEditScreen,
+  SignBlock and BannerRenderer). A sign's text: both sides (the back turned half a turn, on standing and hanging signs;
+  a wall sign's back is against its wall), each line cut where the game cuts it (90 font pixels, 60 on a hanging sign:
+  before the last space, by the default font's advances read from the game's glyph sheets), in its dye's text colour
+  darkened to 40 % without glow ink, with it the dye's own colour outlined in the darkened one (cream for black), at the
+  sign's light (glow ink: full bright), a font pixel 1/96 of a block (a hanging sign's 0.9/64) around the game's text
+  origin; its parts read by the chat's reader (`formatMessage`, given to the renderer: `setTextComponentReader`, name
+  tags too) — translations in the player's language, keybinds, each part's colour —, bold as a second copy one pixel
+  right, underline and strikethrough as the game's one-pixel bars; its messages JSON strings before 1.21.5, components
+  since (a string then plain text, quotes and all). A banner's patterns: 1.20.5+'s `patterns` (an id or an inline
+  asset) and the older `Patterns` (codes; before 1.13 the dye's damage value and `Base`), each layer the release's own
+  `textures/entity/banner/<pattern>.png` tinted by its dye (at most 16; the cloth and its base colour are the block's
+  model), on planes over the model's cloth — its front, and a standing banner's back (the plane had been behind the
+  cloth, and of another size). A block entity changed in place — a sign written, dyed or glow-inked, a banner's
+  patterns, a head — is drawn again at once (mineflayer's `blockEntityData`: its section meshed in full). The editor is
+  the game's screen in GUI pixels (26.x's SignEditScreen / HangingSignEditScreen, read in the 26.3 jar): its title
+  (`sign.edit`, "Texte de la pancarte :"; `hanging_sign.edit` for a hanging sign), the sign drawn large in its wood
+  around the text's origin 90 pixels down (a hanging sign's 125) — a standing sign with its post at the game's 3.9
+  scale, a hanging sign's board at 4.5, from the entity texture (the game's `textures/gui/signs` are not in the
+  release) —, the side's lines from the start (it opened empty, so Done erased the sign), in the colour the sign shows
+  (darkened without glow ink, as the game's screen), a line refusing what would not fit, § and control characters left
+  out, Up, Down and Enter moving round the four lines, the lines sent however the screen closes (Escape too, as the
+  game's `removed()`; JSON strings to 1.8 as mineflayer does), Done (`gui.done`, 200 × 20, 144 pixels under a quarter of
+  the height), closed when the sign is gone. The client's markdown editor for operators (it asked the server for its commands at each sign
+  and wrote pre-1.20 `Text1-4` with `/data merge`) is off for good through clientConfig (`wysiwygSignEditor: 'never'`,
+  forced, with the sign editor forced on). The game opens the editor only for a sign whose lines are plain text
+  (SignBlock#hasEditableText): a sign with a translation is not editable, there as here. Checked 2026-12-11 on a scratch
+  vanilla 26.1.2 server (flat world, its console by RCON), one headless client: dyed, glow-inked, bold, underlined,
+  translated (French) and two-sided signs, standing, wall and hanging, and patterned banners (front and back) drawn from
+  the chunk's data; a sign's text and dye and a banner's patterns changed by `/data merge` drawn again within 2.5 s; the
+  editor opened on a sign with its two lines, its French title and Done, a line wrapping from the first to the fourth
+  with Up, 30 typed `w` kept to 15 (90 pixels), Escape closing it and the server holding the four lines, the sign
+  redrawn from its answer. Not done: obfuscated text on signs (drawn plain), the glow outline the game drops past 16
+  blocks (always drawn), banners swaying in the wind (the cloth is in the static block model), patterns on shields and
+  banner items, the screen's own sign textures (`textures/gui/signs`, `hanging_signs`: the chains of a hanging sign's
+  are not drawn), the world's sign changing while it is typed (it changes when the server answers), Mojangles' few
+  glyphs wider than the game's (f, k, l, space: a full line looks a little wider; what fits is the game's), a sign
+  texture already drawn keeping its language when the player switches it.
 - **Players' skins** as the game draws them (`src-patches/0023-player-skins.patch`, with its minecraft-renderer change):
   a profile without a skin of its own — everyone on an offline-mode server such as FC2M2 — gets the game's default skin
   of its UUID (`DefaultPlayerSkin.get`: `floorMod(uuid.hashCode(), 18)` over the nine slim then the nine wide skins of
@@ -5452,7 +5493,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   the entity models read from its client jar at each build (in the release's bundles), and the dedicated server of
   private worlds (`data/engines/minecraft-server-26.1.2/`, run here, never served). The patches carry tables of the
   game's values read in its classes and data (biome colours, map colours, default rarities and enchantment tags, the
-  lightmap's), no file of the game; the textures, default skins and fonts the client already had are its own
+  lightmap's, the dyes' sign and pattern colours, the default font's advances), no file of the game; the textures, default skins and fonts the client already had are its own
   dependencies' (mc-assets, its `mojangles.ttf`). Whether the site may serve the sounds (422 MB) and the language files
   to its players is the owner's decision (DECISIONS.md), as for the textures the client bundles.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
