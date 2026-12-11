@@ -1,0 +1,1618 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 547dc94..750ed42 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -1,3 +1,41 @@
++diff --git a/src/components/InventoryOverlay/InventoryOverlay.tsx b/src/components/InventoryOverlay/InventoryOverlay.tsx
++index c291e9206207f5680543212640b8c2cbe7fb1f5d..403f3899cdb3c3993a2cd5b8cd255803f43623f7 100644
++--- a/src/components/InventoryOverlay/InventoryOverlay.tsx
+++++ b/src/components/InventoryOverlay/InventoryOverlay.tsx
++@@ -10,7 +10,7 @@ import type { JEIItem } from '../JEI'
++ import { Notes } from '../Notes'
++ import type { Note } from '../Notes'
++ import { RecipeInventoryView } from '../RecipeGuide'
++-import type { RecipeGuide, RecipeNavFrame } from '../../types'
+++import type { InventoryTypeDefinition, RecipeGuide, RecipeNavFrame } from '../../types'
++ 
++ export interface InventoryOverlayProps {
++   type: string
++@@ -59,6 +59,8 @@ export interface InventoryOverlayProps {
++   entityDisplayDebug?: boolean
++   /** Override entity display rendering. Pass a function returning JSX, or null to hide. */
++   renderEntity?: ((width: number, height: number) => React.ReactNode) | null
+++  /** (Orthros) The application's own drawing on the window: InventoryWindow's renderLayer. */
+++  renderLayer?: (layer: 'under' | 'over', definition: InventoryTypeDefinition) => React.ReactNode
++   /** Hide the "INV" version watermark (opt-out) */
++   noWatermark?: boolean
++   /** Called when the gear button is clicked. When provided, a small settings gear appears in the overlay. */
++@@ -91,6 +93,7 @@ export function InventoryOverlay({
++   showDebug = false,
++   entityDisplayDebug = false,
++   renderEntity,
+++  renderLayer,
++   noWatermark = false,
++   onOpenSettings,
++ }: InventoryOverlayProps) {
++@@ -305,6 +308,7 @@ export function InventoryOverlay({
++                   showDebug={showDebug}
++                   entityDisplayDebug={entityDisplayDebug}
++                   renderEntity={renderEntity}
+++                  renderLayer={renderLayer}
++                 />
++               )}
++             </div>
+ diff --git a/src/components/InventoryWindow/AnvilCost.tsx b/src/components/InventoryWindow/AnvilCost.tsx
+ index 0ae1b3c6eed6caf64bc76cadcee9808e5ced5067..707d835062e7f51516d696434d5228df43425bf3 100644
+ --- a/src/components/InventoryWindow/AnvilCost.tsx
+@@ -167,10 +205,14 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..f7464bfc3c2226dcfcbf097bc66a8fcc
+        )}
+  
+ diff --git a/src/components/InventoryWindow/InventoryWindow.tsx b/src/components/InventoryWindow/InventoryWindow.tsx
+-index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..d9e05b4dd8e839093eb73d41c5f7136bba28119a 100644
++index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..70ae6bd4cf13ab9e4e50fe38514d81c697db2558 100644
+ --- a/src/components/InventoryWindow/InventoryWindow.tsx
+ +++ b/src/components/InventoryWindow/InventoryWindow.tsx
+-@@ -4,6 +4,7 @@ import { getInventoryType } from '../../registry'
++@@ -1,9 +1,10 @@
++ import React, { useMemo } from 'react'
++-import type { SlotState } from '../../types'
+++import type { InventoryTypeDefinition, SlotState } from '../../types'
++ import { getInventoryType } from '../../registry'
+  import { useInventoryContext } from '../../context/InventoryContext'
+  import { useScale } from '../../context/ScaleContext'
+  import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts'
+@@ -178,8 +220,23 @@ index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..d9e05b4dd8e839093eb73d41c5f7136b
+  import { Slot } from '../Slot'
+  import { InventoryBackground } from './InventoryBackground'
+  import { ProgressBar } from './ProgressBar'
+-@@ -43,7 +44,7 @@ export function InventoryWindow({
++@@ -28,6 +29,11 @@ interface InventoryWindowProps {
++   entityDisplayDebug?: boolean
++   /** Override entity display rendering. Pass a function returning JSX, or null to hide. */
++   renderEntity?: ((width: number, height: number) => React.ReactNode) | null
+++  /**
+++   * (Orthros) The application's own drawing on the window, in its slot layer (GUI pixels times the scale): 'under'
+++   * before the slots (a screen's extra slot frames, empty-slot icons), 'over' after them (a disabled slot, an indicator).
+++   */
+++  renderLayer?: (layer: 'under' | 'over', definition: InventoryTypeDefinition) => React.ReactNode
++ }
++ 
++ export function InventoryWindow({
++@@ -41,9 +47,10 @@ export function InventoryWindow({
++   showDebug = false,
++   entityDisplayDebug = false,
+    renderEntity,
+++  renderLayer,
+  }: InventoryWindowProps) {
+    const def = getInventoryType(type)
+ -  const { windowState, getSlot } = useInventoryContext()
+@@ -187,7 +244,7 @@ index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..d9e05b4dd8e839093eb73d41c5f7136b
+    const { scale, slotSize, contentSize } = useScale()
+    // borderPx removed from slot positioning: registry coords already point to the item area
+    const borderPx = 0
+-@@ -71,8 +72,11 @@ export function InventoryWindow({
++@@ -71,8 +78,11 @@ export function InventoryWindow({
+    // Player inventory: don't show title (it's just the player's own inventory)
+    // Beacon: vanilla overrides renderLabels to show "Primary/Secondary Power" instead of title
+    const isBeacon = def?.name === 'beacon'
+@@ -201,7 +258,15 @@ index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..d9e05b4dd8e839093eb73d41c5f7136b
+    const isEnchanting = def?.name === 'enchanting_table'
+    const isAnvil = def?.name === 'anvil'
+  
+-@@ -132,7 +136,7 @@ export function InventoryWindow({
++@@ -88,6 +98,7 @@ export function InventoryWindow({
++       style={{ position: 'relative', display: 'inline-block', ...style }}
++     >
++       <InventoryBackground definition={def} title={effectiveTitle} showDebug={showDebug}>
+++        {renderLayer?.('under', def)}
++         {/* Render slots */}
++         {def.slots.map((slotDef) => (
++           <div
++@@ -132,7 +143,7 @@ export function InventoryWindow({
+          ))}
+  
+          {/* Villager trades */}
+@@ -210,6 +275,14 @@ index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..d9e05b4dd8e839093eb73d41c5f7136b
+  
+          {/* Enchanting options */}
+          {isEnchanting && (
++@@ -160,6 +171,7 @@ export function InventoryWindow({
++             offhandItem={resolveItem(45)}
++           />
++         )}
+++        {renderLayer?.('over', def)}
++       </InventoryBackground>
++     </div>
++   )
+ diff --git a/src/components/InventoryWindow/VillagerTradeList.tsx b/src/components/InventoryWindow/VillagerTradeList.tsx
+ index 95face0120cdbccb64cccab5c077b72a7db42374..962b8e6f6a62bfddc9e412ac16553e8b86625e59 100644
+ --- a/src/components/InventoryWindow/VillagerTradeList.tsx
+@@ -1246,6 +1319,21 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..9b839ec265952999a4f0263d7b86a370
+          width: 'max-content',
+          // Start invisible; applyPosition sets visibility after measuring dimensions
+          visibility: 'hidden',
++diff --git a/src/connector/mineflayer.ts b/src/connector/mineflayer.ts
++index 64b1e49c90f2e573040b430b4b1cb252eec40be3..d993a5c29108f7728ae8c9bfb90c37dc56bfb570 100644
++--- a/src/connector/mineflayer.ts
+++++ b/src/connector/mineflayer.ts
++@@ -327,7 +327,9 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++     // When a container IS open in hotbarOnly mode, mineflayer doesn't update
++     // bot.inventory.slots in real time — read player slots from the container
++     // window instead (using inventoryStart offset).
++-    const containerWin = hotbarOnly ? bot.currentWindow : null
+++    // (Orthros: a window without the player's inventory — a lectern's — leaves the hotbar to bot.inventory)
+++    const openWin = hotbarOnly ? bot.currentWindow as any : null
+++    const containerWin = openWin && openWin.inventoryEnd - openWin.inventoryStart >= 36 ? openWin : null
++     const invStart: number | null = containerWin ? (containerWin as any).inventoryStart ?? null : null
++     const readSlot = (playerSlotIndex: number) => {
++       if (containerWin && invStart != null) {
+ diff --git a/src/context/InventoryContext.tsx b/src/context/InventoryContext.tsx
+ index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efa1aad1393edf88f6eaca4911ad83365a09e5f9 100644
+ --- a/src/context/InventoryContext.tsx
+diff --git a/patches/prismarine-windows.patch b/patches/prismarine-windows.patch
+index 629ad02..a93cb2d 100644
+--- a/patches/prismarine-windows.patch
++++ b/patches/prismarine-windows.patch
+@@ -1,3 +1,27 @@
++diff --git a/index.js b/index.js
++index ff509874f2bed313f139c537d72f7d01a52b4647..7f7d99ef1a4c19ff638531c28ea62cb1af329323 100644
++--- a/index.js
+++++ b/index.js
++@@ -17,7 +17,8 @@ function loader (registryOrVersion) {
++     windows['minecraft:generic_9x6'] = { type: protocolId++, inventory: { start: 6 * 9, end: 6 * 9 + 35 }, slots: 6 * 9 + 36, craft: -1, requireConfirmation: true }
++     windows['minecraft:generic_3x3'] = { type: protocolId++, inventory: { start: 3 * 3, end: 3 * 3 + 35 }, slots: 3 * 3 + 36, craft: -1, requireConfirmation: true }
++     if (registry.version['>=']('1.20.3')) {
++-      windows['minecraft:crafter_3x3'] = { type: protocolId++, inventory: { start: 10, end: 45 }, slots: 46, craft: -1, requireConfirmation: true }
+++      // (Orthros: the game's CrafterMenu — its 3x3 grid 0-8, the player's inventory 9-44, the result shown at 45)
+++      windows['minecraft:crafter_3x3'] = { type: protocolId++, inventory: { start: 9, end: 44 }, slots: 46, craft: -1, requireConfirmation: true }
++     }
++     windows['minecraft:anvil'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
++     windows['minecraft:beacon'] = { type: protocolId++, inventory: { start: 1, end: 36 }, slots: 37, craft: -1, requireConfirmation: true }
++@@ -28,7 +29,8 @@ function loader (registryOrVersion) {
++     windows['minecraft:furnace'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
++     windows['minecraft:grindstone'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
++     windows['minecraft:hopper'] = { type: protocolId++, inventory: { start: 5, end: 40 }, slots: 41, craft: -1, requireConfirmation: true }
++-    windows['minecraft:lectern'] = { type: protocolId++, inventory: { start: 1, end: 36 }, slots: 37, craft: -1, requireConfirmation: true }
+++    // (Orthros: the game's LecternMenu holds the book only, no player inventory — closing it must not copy anything)
+++    windows['minecraft:lectern'] = { type: protocolId++, inventory: { start: 1, end: 0 }, slots: 1, craft: -1, requireConfirmation: true }
++     windows['minecraft:loom'] = { type: protocolId++, inventory: { start: 4, end: 39 }, slots: 40, craft: 3, requireConfirmation: true }
++     windows['minecraft:merchant'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
++     windows['minecraft:shulker_box'] = { type: protocolId++, inventory: { start: 27, end: 62 }, slots: 63, craft: -1, requireConfirmation: true }
+ diff --git a/lib/Window.js b/lib/Window.js
+ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..86c2cdb1525f740d16f0498f10ef20760682e0c7 100644
+ --- a/lib/Window.js
+diff --git a/src/bookContent.ts b/src/bookContent.ts
+new file mode 100644
+index 0000000..990be21
+--- /dev/null
++++ b/src/bookContent.ts
+@@ -0,0 +1,107 @@
++// Orthros: a book's pages as the game reads them — from 1.20.5 its components (written_book_content: title, author,
++// generation and pages as text components; writable_book_content: plain pages), before that its NBT (pages as JSON text).
++// Read by the book screens (react/BookProvider.tsx, react/LecternProvider.tsx). And a book and quill's pages sent back
++// as the game sends them for each protocol (sendBookEdit).
++import nbt from 'prismarine-nbt'
++import mojangson from 'mojangson'
++import PItem from 'prismarine-item'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++
++export interface BookContent {
++  /** A written (signed) book; else a book and quill. */
++  written: boolean
++  /** Text components (a written book) or plain text (a book and quill). */
++  pages: Array<string | Record<string, any>>
++  title: string
++  author: string
++}
++
++/** Typed NBT ({ type, value }) as plain values; anything else as it is. */
++const plain = (value: any) => (value && typeof value === 'object' && 'type' in value && 'value' in value ? nbt.simplify(value) : value)
++
++/** A written page before 1.20.5: JSON text (or SNBT), else the string itself. */
++const parseOldPage = (page: unknown) => {
++  if (typeof page !== 'string') return page ?? ''
++  try {
++    return JSON.parse(page)
++  } catch {}
++  try {
++    return mojangson.simplify(mojangson.parse(page))
++  } catch {}
++  return page
++}
++
++/** The book an item is, or undefined when it is not one. */
++export const readBook = (item: any): BookContent | undefined => {
++  if (!item || (item.name !== 'written_book' && item.name !== 'writable_book')) return
++  const written = item.name === 'written_book'
++  const components: Map<string, { data?: any }> | undefined = item.componentMap ??
++    (Array.isArray(item.components) ? new Map(item.components.map((c: any) => [c.type, c])) : undefined)
++  if (components) {
++    const data = plain(components.get(written ? 'written_book_content' : 'writable_book_content')?.data)
++    if (data || !item.nbt) {
++      const pages = Array.isArray(data?.pages) ? data.pages : []
++      return {
++        written,
++        pages: pages.map((page: any) => {
++          const content = plain(page?.content ?? page)
++          return written ? content ?? '' : String(content ?? '')
++        }),
++        title: String(plain(data?.rawTitle) ?? ''),
++        author: String(plain(data?.author) ?? ''),
++      }
++    }
++  }
++  const tag = item.nbt ? nbt.simplify(item.nbt) : {}
++  const pages = Array.isArray(tag.pages) ? tag.pages : []
++  return {
++    written,
++    pages: pages.map((page: any) => (written ? parseOldPage(page) : String(page ?? ''))),
++    title: String(tag.title ?? ''),
++    author: String(tag.author ?? ''),
++  }
++}
++
++/** Whether this server can take the pages of a book and quill held in the off hand: up to 1.12 the book's plugin
++ * channel carries the item alone and the server writes it into the main hand's book. */
++export const canEditOffhandBook = () => !bot.supportFeature('editBookIsPluginChannel')
++
++/** A book and quill's pages, and its title when it is signed, sent to the server as the game sends them:
++ * - up to 1.12, the plugin channel (mineflayer's writeBook / signBook), the main hand's book only;
++ * - 1.13 to 1.17, edit_book with the whole item: the hand (1 the off hand) up to 1.16.3, the slot from 1.16.4 (the hotbar
++ *   slot, 40 the off hand: ViaVersion's 1.16.3→1.16.4 rewrites one into the other);
++ * - from 1.17.1, edit_book with the pages and the title: the slot.
++ * Up to 1.17, rejects (nothing sent) when the book and quill is not in that hand. */
++export const sendBookEdit = async (offhand: boolean, pages: string[], title: string | undefined) => {
++  if (!bot.supportFeature('editBookIsPluginChannel') && !bot.supportFeature('editBookPacketUsesNbt')) {
++    const hand = offhand ? 40 : bot.quickBarSlot
++    bot._client.write('edit_book', title === undefined ? { hand, pages } : { hand, pages, title })
++    return
++  }
++  const slot = offhand ? 45 : bot.inventory.hotbarStart + bot.quickBarSlot
++  const held = bot.inventory.slots[slot]
++  if (held?.name !== 'writable_book') throw new Error(`no book and quill in slot ${slot}`)
++  if (bot.supportFeature('editBookIsPluginChannel')) {
++    if (offhand) throw new Error('the server takes the main hand\'s book only')
++    // (mineflayer's own: it keeps a local copy of the change and waits for the server's)
++    if (title === undefined) await bot.writeBook(slot, pages)
++    //@ts-expect-error slot, pages, author, title
++    else await bot.signBook(slot, pages, bot.username, title)
++    return
++  }
++  // (1.13 to 1.17)
++  const tag = held.nbt?.type === 'compound' ? held.nbt.value : {}
++  const value: Record<string, any> = { ...tag, pages: { type: 'list', value: { type: 'string', value: pages } } }
++  if (title !== undefined) {
++    value.author = { type: 'string', value: bot.username }
++    value.title = { type: 'string', value: title }
++  }
++  const Item = PItem(bot.version)
++  const book = new Item(held.type, held.count, held.metadata, { type: 'compound', name: '', value } as any)
++  const bySlot = versionToNumber(bot.version) >= versionToNumber('1.16.4')
++  bot._client.write('edit_book', {
++    new_book: Item.toNotch(book),
++    signing: title !== undefined,
++    hand: bySlot ? (offhand ? 40 : bot.quickBarSlot) : (offhand ? 1 : 0),
++  })
++}
+diff --git a/src/controls.ts b/src/controls.ts
+index 76877d0..99d1442 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -15,6 +15,7 @@ import { takeScreenshot } from './screenshot'
+ import { toggleVisualEffectsPanel } from './visualEffectsPanel'
+ import { options } from './optionsStorage'
+ import { openPlayerInventory } from './inventoryWindows'
++import { openVehicleInventory } from './windowTypes'
+ import { chatInputValueGlobal } from './react/Chat'
+ import { requestWakeUp } from './react/BedTime'
+ import { fsState } from './loadSave'
+@@ -836,6 +837,8 @@ contro.on('trigger', ({ command }) => {
+         break
+       case 'general.inventory':
+         if (isSpectatingEntity()) break
++        // (riding a mount or a chest boat: the server opens its screen — or nothing, the pointer kept)
++        if (openVehicleInventory()) break
+         document.exitPointerLock?.()
+         openPlayerInventory()
+         break
+diff --git a/src/inventoryWindows.ts b/src/inventoryWindows.ts
+index 4eaab60..c8eef92 100644
+--- a/src/inventoryWindows.ts
++++ b/src/inventoryWindows.ts
+@@ -9,12 +9,13 @@ import type { RecipeGuide, ItemStack as InventoryItemStack } from 'minecraft-inv
+ import type { JEIItem } from 'minecraft-inventory/src/components/JEI/JEI'
+ import { activeModalStack, hideCurrentModal, hideModal, miscUiState, showModal } from './globalState'
+ import { options } from './optionsStorage'
+-import { displayClientChat } from './botUtils'
+ import { getItemDescription } from './itemsDescriptions'
+ import { MessageFormatPart } from './chatUtils'
+ import { getItemNameRaw, RenderItem } from './mineflayer/items'
+ import { clearInventoryCaches } from './react/inventory/Inventory'
+ import { enrichItemStack, enrichItemStackLazily } from './react/inventory/sharedConnectorSetup'
++import { openVehicleInventory, setupWindowTypes } from './windowTypes'
++import { openWindowScreen } from './react/LecternProvider'
+ 
+ let PrismarineItem: typeof Item
+ 
+@@ -54,6 +55,7 @@ export const onModalClose = (fn: () => void) => {
+ 
+ export const onGameLoad = () => {
+   PrismarineItem = PItem(bot.version)
++  setupWindowTypes()
+ 
+   /** Maps mineflayer window type + inventoryStart to an exact key in the new library's registry */
+   const mapWindowType = (type: string, inventoryStart: number): string => {
+@@ -82,6 +84,7 @@ export const onGameLoad = () => {
+   }
+ 
+   bot.on('windowOpen', (win) => {
++    if (openWindowScreen(win)) return
+     const mappedType = mapWindowType(win.type as string, win.inventoryStart)
+     const isImplemented = !!getInventoryType(mappedType)
+ 
+@@ -91,8 +94,8 @@ export const onGameLoad = () => {
+       }
+       showModal({ reactType: `player_win:${isImplemented ? mappedType : 'chest'}` })
+     } else {
+-      displayClientChat(`[client error] cannot open unimplemented window ${(win as any).id} (${win.type}). Slots: ${win.slots.map(item => getItemName(item as any)).filter(Boolean).join(', ')}`)
+-      displayClientChat('You can help us fix it! Open a pull request adding support for it on https://github.com/zardoy/minecraft-inventory')
++      // (a screen the client lacks: closed, said in the console only)
++      console.warn(`window ${(win as any).id} (${win.type}) has no screen: closed. Slots: ${win.slots.map(item => getItemName(item as any)).filter(Boolean).join(', ')}`)
+       bot.currentWindow?.['close']()
+     }
+   })
+@@ -101,7 +104,7 @@ export const onGameLoad = () => {
+ 
+   bot.on('windowClose', () => {
+     const modal = activeModalStack.at(-1)
+-    if (modal?.reactType?.startsWith('player_win:')) {
++    if (modal?.reactType?.startsWith('player_win:') || modal?.reactType === 'lectern') {
+       hideModal(undefined, undefined, { force: true })
+     }
+   })
+@@ -127,6 +130,8 @@ const getItemName = (slot: Item | RenderItem | null) => {
+ }
+ 
+ export const openPlayerInventory = () => {
++  // (riding a horse, a llama, a chest boat…: the server opens its inventory, as the game's inventory key does)
++  if (openVehicleInventory()) return
+   showModal({ reactType: 'player_win:player' })
+ }
+ 
+diff --git a/src/react/BookProvider.tsx b/src/react/BookProvider.tsx
+index 3a5aaef..69ec3c4 100644
+--- a/src/react/BookProvider.tsx
++++ b/src/react/BookProvider.tsx
+@@ -1,94 +1,54 @@
+-import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+-import nbt from 'prismarine-nbt'
+ import { useEffect, useState } from 'react'
+-import { useSnapshot } from 'valtio'
+-import mojangson from 'mojangson'
+ import { activeModalStack, hideCurrentModal, showModal } from '../globalState'
+-import Book from './Book'
++import { canEditOffhandBook, readBook, sendBookEdit } from '../bookContent'
++import BookScreen from './BookScreen'
+ import { useIsModalActive } from './utilsApp'
+ 
++// Orthros: the book in the player's hand as the game opens it — a written book when the server says so (open_book, its
++// hand), a book and quill at once with the pages it has (components from 1.20.5, NBT before: it used to open empty, and
++// Done then wiped it); Done sends the pages only when they changed, Sign sends the title too (bookContent.ts
++// sendBookEdit). A book and quill in the off hand opens read-only where the server cannot take its pages (up to 1.12).
+ interface OpenedBook {
+-  pages: string[]
+-  title: string
+-  author: string
++  pages: Array<string | Record<string, any>>
+   isEditable: boolean
++  offhand: boolean
+ }
+ 
+ export default () => {
+   const modalActive = useIsModalActive('book')
+-  // const modalStack = useSnapshot(activeModalStack)
+   const [openedBook, setOpenedBook] = useState<OpenedBook | null>(null)
+ 
+-  const signEditBook = (pages: string[], title: string | undefined) => {
+-    if (versionToNumber(bot.version) < versionToNumber('1.17.2')) {
+-      if (title === undefined) {
+-        void bot.writeBook(bot.inventory.hotbarStart + bot.quickBarSlot, pages)
+-      } else {
+-        //@ts-expect-error
+-        // slot, pages, author, title
+-        bot.signBook(bot.inventory.hotbarStart + bot.quickBarSlot, pages, title, bot.username)
+-      }
+-      hideCurrentModal()
+-      return
+-    }
+-    const currentSlot = bot.quickBarSlot
+-    // mineflayer has wrong implementation of this action after 1.17.2
+-    if (title === undefined) {
+-      bot._client.write('edit_book', {
+-        hand: currentSlot,
+-        pages
+-      })
+-    } else {
+-      bot._client.write('edit_book', {
+-        hand: currentSlot,
+-        pages,
+-        title
+-      })
+-    }
++  const signEditBook = (book: OpenedBook, pages: string[], title: string | undefined) => {
++    sendBookEdit(book.offhand, pages, title).catch((err) => {
++      console.warn('book: the pages were not sent', err)
++    })
+     hideCurrentModal()
+   }
+ 
+-  // test: /give @p minecraft:written_book{pages:['{"text":"§4This is red text. §lThis is bold text."}'],title:"Book",author:"Author"}
+   useEffect(() => {
+-    const openBookWithNbt = () => {
++    const openBook = (item: any, offhand: boolean) => {
++      const book = readBook(item)
++      if (!book) return
+       if (activeModalStack.at(-1)?.reactType === 'book') {
+         hideCurrentModal()
+       }
+-      const book = bot.inventory.slots[bot.inventory.hotbarStart + bot.quickBarSlot]
+-      if (!book?.nbt) return
+-      // {"type":"compound","name":"","value":{"title":{"type":"string","value":"yes"},"author":{"type":"string","value":"bot"},"pages":{"type":"list","value":{"type":"string","value":["{\"text\":\"1\"}","{\"text\":\"4\"}","{\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"]}
+-      const parsedData = nbt.simplify(book.nbt as any)
+-      if (!parsedData.pages) return
+-      const pages = parsedData.pages.map((page) => {
+-        if (book.name !== 'written_book') return page
+-        const parsedPage = mojangson.simplify(mojangson.parse(page))
+-        return parsedPage.text ?? page
+-      })
+-      // const {title, author} = parsedData
+-      setOpenedBook({
+-        pages,
+-        title: parsedData.title ?? '',
+-        author: parsedData.author ?? '',
+-        isEditable: book.name === 'writable_book',
+-      })
++      setOpenedBook({ pages: book.pages, isEditable: !book.written && (!offhand || canEditOffhandBook()), offhand })
+       showModal({ reactType: 'book' })
+     }
+-    customEvents.on('activateItem', (item) => {
+-      if (item.name === 'writable_book') {
+-        if (item.nbt?.value.pages) {
+-          openBookWithNbt()
+-        } else {
+-          setOpenedBook({
+-            pages: [],
+-            title: '',
+-            author: '',
+-            isEditable: true,
+-          })
+-          showModal({ reactType: 'book' })
+-        }
+-      }
+-    })
+-    bot._client.on('open_book', openBookWithNbt)
++    // test: /give @p written_book[written_book_content={title:"Livre",author:"Auteur",pages:[{text:"§4Rouge §lgras"}]}]
++    const onOpenBook = (packet: { hand?: number | string }) => {
++      const offhand = packet?.hand === 1 || packet?.hand === 'off_hand'
++      openBook(offhand ? bot.inventory.slots[45] : bot.inventory.slots[bot.inventory.hotbarStart + bot.quickBarSlot], offhand)
++    }
++    const onActivateItem = (item: any, _slot: number, offhand: boolean) => {
++      if (item?.name === 'writable_book') openBook(item, Boolean(offhand))
++    }
++    customEvents.on('activateItem', onActivateItem)
++    bot._client.on('open_book', onOpenBook)
++    return () => {
++      customEvents.off('activateItem', onActivateItem)
++      bot._client.off('open_book', onOpenBook)
++    }
+   }, [])
+ 
+   useEffect(() => {
+@@ -97,14 +57,20 @@ export default () => {
+   }, [modalActive])
+ 
+   if (!openedBook) return null
+-  return <Book
+-    textPages={openedBook.pages}
++  return <BookScreen
++    pages={openedBook.pages}
+     editable={openedBook.isEditable}
+-    onSign={(pages, title) => signEditBook(pages, title)}
+-    onEdit={(pages) => signEditBook(pages, undefined)}
+-    onClose={() => {
+-      hideCurrentModal()
+-    }}
+     author={bot.username}
++    onSign={(pages, title) => signEditBook(openedBook, pages, title)}
++    onDone={(pages) => {
++      // (the game sends the book only when it was changed)
++      const before = (openedBook.pages.length ? openedBook.pages : ['']).map(p => (typeof p === 'string' ? p : ''))
++      while (before.length > 1 && before.at(-1) === '') before.pop()
++      if (openedBook.isEditable && pages && JSON.stringify(pages) !== JSON.stringify(before)) {
++        signEditBook(openedBook, pages, undefined)
++      } else {
++        hideCurrentModal()
++      }
++    }}
+   />
+ }
+diff --git a/src/react/BookScreen.module.css b/src/react/BookScreen.module.css
+new file mode 100644
+index 0000000..8526642
+--- /dev/null
++++ b/src/react/BookScreen.module.css
+@@ -0,0 +1,114 @@
++/* The game's book screens, in GUI pixels (the UI root is scaled by --guiScale): the book (gui/book.png, 192×192 at the
++   top of the screen, 2 pixels down), its text column 114 pixels wide from x 36, the buttons at y 196. */
++.screen {
++  position: fixed;
++  inset: 0;
++  z-index: 13;
++}
++
++.book {
++  position: absolute;
++  left: calc(50% - 96px);
++  top: 2px;
++  width: 192px;
++  height: 192px;
++  background-size: 256px 256px;
++  background-position: 0 0;
++  background-repeat: no-repeat;
++  image-rendering: pixelated;
++  z-index: 13;
++}
++
++.pageIndicator {
++  position: absolute;
++  right: 44px;
++  top: 17px;
++  color: black;
++  font-size: 10px;
++  line-height: 9px;
++  white-space: nowrap;
++}
++
++.text, .textArea {
++  position: absolute;
++  left: 36px;
++  top: 31px;
++  width: 114px;
++  height: 126px;
++  overflow: hidden;
++  color: black;
++  font-size: 10px;
++  line-height: 9px;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++}
++
++.textArea {
++  border: none;
++  outline: none;
++  background: transparent;
++  resize: none;
++  padding: 0;
++  margin: 0;
++  font-family: inherit;
++  caret-color: black;
++  user-select: text;
++}
++
++.pageButton {
++  position: absolute;
++  top: 159px;
++  width: 23px;
++  height: 13px;
++  cursor: pointer;
++  image-rendering: pixelated;
++}
++
++.controls {
++  position: absolute;
++  top: 196px;
++  left: calc(50% - 100px);
++  width: 200px;
++  display: flex;
++  justify-content: space-between;
++  z-index: 13;
++}
++
++.signLabel {
++  position: absolute;
++  left: 36px;
++  width: 114px;
++  text-align: center;
++  color: black;
++  font-size: 10px;
++  line-height: 9px;
++}
++
++.titleInput {
++  position: absolute;
++  left: 36px;
++  top: 47px;
++  width: 114px;
++  height: 11px;
++  text-align: center;
++  color: black;
++  font-size: 10px;
++  line-height: 9px;
++  font-family: inherit;
++  border: none;
++  outline: none;
++  background: transparent;
++  caret-color: black;
++  user-select: text;
++}
++
++.warning {
++  position: absolute;
++  left: 36px;
++  top: 81px;
++  width: 114px;
++  color: black;
++  font-size: 10px;
++  line-height: 9px;
++  white-space: pre-wrap;
++}
+diff --git a/src/react/BookScreen.module.css.d.ts b/src/react/BookScreen.module.css.d.ts
+new file mode 100644
+index 0000000..78aa8d0
+--- /dev/null
++++ b/src/react/BookScreen.module.css.d.ts
+@@ -0,0 +1,16 @@
++// This file is automatically generated.
++// Please do not change this file!
++interface CssExports {
++  book: string;
++  controls: string;
++  pageButton: string;
++  pageIndicator: string;
++  screen: string;
++  signLabel: string;
++  text: string;
++  textArea: string;
++  titleInput: string;
++  warning: string;
++}
++declare const cssExports: CssExports;
++export default cssExports;
+diff --git a/src/react/BookScreen.tsx b/src/react/BookScreen.tsx
+new file mode 100644
+index 0000000..572a5f9
+--- /dev/null
++++ b/src/react/BookScreen.tsx
+@@ -0,0 +1,204 @@
++// Orthros: the game's book screens (BookViewScreen, BookEditScreen, BookSignScreen, LecternScreen), in GUI pixels: one
++// page of the book texture, its "Page X of N", the page arrows, the buttons under it — Done for a written book, Sign and
++// Done for a book and quill, then the title with Sign and Close and Cancel; a lectern's Done and Take Book. Texts in the
++// player's language (the game's own keys).
++import { useEffect, useLayoutEffect, useRef, useState } from 'react'
++import bookTexture from 'mc-assets/dist/other-textures/latest/gui/book.png'
++import pageForward from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_forward.png'
++import pageForwardHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_forward_highlighted.png'
++import pageBackward from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_backward.png'
++import pageBackwardHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/page_backward_highlighted.png'
++import { translateText } from '../chatUtils'
++import Button from './Button'
++import MessageFormattedString from './MessageFormattedString'
++import styles from './BookScreen.module.css'
++
++/** The game's limits of a book and quill (WritableBookContent): 100 pages of 1024 characters; a title of 15 (BookSignScreen). */
++export const BOOK_MAX_PAGES = 100
++export const BOOK_PAGE_MAX_LENGTH = 1024
++export const BOOK_TITLE_MAX_LENGTH = 15
++
++/** A key typed in the book's text: kept from the game's keys, but Esc (closes) and Page Up/Down (turn the page). */
++const typingKey = (e: React.KeyboardEvent) => {
++  if (e.code !== 'Escape' && e.code !== 'PageUp' && e.code !== 'PageDown') e.stopPropagation()
++}
++
++const pageTurnSound = () => {
++  // (the page buttons' own sound, item.book.page_turn)
++  if (bot?.entity) bot.emit('soundEffectHeard' as any, 'item.book.page_turn', bot.entity.position.clone(), 0.25, 1)
++}
++
++const PageButton = ({ forward, onClick }: { forward: boolean, onClick: () => void }) => {
++  const [hover, setHover] = useState(false)
++  const src = forward ? (hover ? pageForwardHighlighted : pageForward) : (hover ? pageBackwardHighlighted : pageBackward)
++  return <img
++    className={styles.pageButton}
++    data-test-id={forward ? 'book-page-forward' : 'book-page-backward'}
++    style={{ left: forward ? 116 : 43 }}
++    src={src}
++    alt=''
++    draggable={false}
++    onMouseEnter={() => setHover(true)}
++    onMouseLeave={() => setHover(false)}
++    onClick={() => {
++      pageTurnSound()
++      onClick()
++    }}
++  />
++}
++
++export interface BookScreenProps {
++  /** The pages: text components (a written book) or plain text (a book and quill). */
++  pages: Array<string | Record<string, any>>
++  /** A book and quill being written. */
++  editable?: boolean
++  /** The page shown, when another decides it (a lectern: the server's page); else the screen keeps its own. */
++  page?: number
++  /** A page asked for (an arrow, Page Up/Down); a controlled screen does not turn the page itself. */
++  onPageChange?: (page: number) => void
++  /** The book's author when it is signed (BookSignScreen). */
++  author?: string
++  /** Done: a book and quill's pages (the trailing empty ones removed), else nothing. */
++  onDone: (pages?: string[]) => void
++  /** Sign and Close: the pages and the title. */
++  onSign?: (pages: string[], title: string) => void
++  /** Buttons of their own instead of Done (a lectern's). */
++  controls?: React.ReactNode
++}
++
++/** The page's text: the book's text area is 114 pixels wide, 14 lines of 9 pixels. */
++const PageText = ({ page }: { page: string | Record<string, any> | undefined }) => {
++  return <div className={styles.text}>
++    {page !== undefined && page !== '' && <MessageFormattedString message={page as any} fallbackColor='black' formatOptions={{ doShadow: false }} />}
++  </div>
++}
++
++export default ({ pages: initialPages, editable = false, page: controlledPage, onPageChange, author = '', onDone, onSign, controls }: BookScreenProps) => {
++  const [pages, setPages] = useState<Array<string | Record<string, any>>>(() => (editable && initialPages.length === 0 ? [''] : initialPages))
++  const [ownPage, setOwnPage] = useState(0)
++  const [signing, setSigning] = useState(false)
++  const [title, setTitle] = useState('')
++  const textArea = useRef<HTMLTextAreaElement>(null)
++  const titleInput = useRef<HTMLInputElement>(null)
++
++  const count = Math.max(pages.length, 1)
++  const current = Math.min(Math.max(controlledPage ?? ownPage, 0), count - 1)
++
++  // (a lectern's book can change while it is shown)
++  useEffect(() => {
++    if (!editable) setPages(initialPages)
++  }, [initialPages, editable])
++
++  const goTo = (next: number) => {
++    if (onPageChange) onPageChange(next)
++    if (controlledPage === undefined) setOwnPage(next)
++  }
++  const back = () => {
++    if (current > 0) goTo(current - 1)
++  }
++  const forward = () => {
++    if (current < pages.length - 1) {
++      goTo(current + 1)
++    } else if (editable && pages.length < BOOK_MAX_PAGES) {
++      // (the game's appendPageToBook: past the last page, a new empty one)
++      setPages(old => [...old, ''])
++      goTo(current + 1)
++    }
++  }
++
++  // (the game's pages without their trailing empty ones, eraseEmptyTrailingPages)
++  const writtenPages = () => {
++    const out = pages.map(p => (typeof p === 'string' ? p : ''))
++    while (out.length > 1 && out.at(-1) === '') out.pop()
++    return out
++  }
++
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (signing) return
++      if (e.code === 'PageUp') back()
++      else if (e.code === 'PageDown') forward()
++      else return
++      e.preventDefault()
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  })
++
++  useLayoutEffect(() => {
++    if (signing) titleInput.current?.focus()
++    else if (editable) textArea.current?.focus()
++  }, [signing, current, editable])
++
++  const onType = (value: string) => {
++    const area = textArea.current
++    if (value.length > BOOK_PAGE_MAX_LENGTH) return
++    const previous = area ? String(pages[current] ?? '') : ''
++    setPages(old => old.map((p, i) => (i === current ? value : p)))
++    // (a page that no longer fits its 14 lines keeps what it had, as the game's edit box refuses the text)
++    requestAnimationFrame(() => {
++      if (area && area.scrollHeight > area.clientHeight + 1) {
++        setPages(old => old.map((p, i) => (i === current ? previous : p)))
++      }
++    })
++  }
++
++  const pageIndicator = translateText('book.pageIndicator', 'Page %1$s of %2$s', String(current + 1), String(count))
++
++  if (signing) {
++    return <div className={styles.screen}>
++      <div className='backdrop' />
++      <div className={styles.book} style={{ backgroundImage: `url(${bookTexture})` }}>
++        <div className={styles.signLabel} style={{ top: 32 }}>{translateText('book.editTitle', 'Enter Book Title:')}</div>
++        <input
++          ref={titleInput}
++          className={styles.titleInput}
++          value={title}
++          maxLength={BOOK_TITLE_MAX_LENGTH}
++          spellCheck={false}
++          onChange={e => setTitle(e.target.value)}
++          onKeyDown={e => {
++            typingKey(e)
++            if (e.key === 'Enter' && title.trim() && onSign) onSign(writtenPages(), title.trim())
++          }}
++        />
++        <div className={styles.signLabel} style={{ top: 58, color: '#555555' }}>{translateText('book.byAuthor', 'by %1$s', author)}</div>
++        <div className={styles.warning}>{translateText('book.finalizeWarning', 'Note! When you sign the book, it will no longer be editable.')}</div>
++      </div>
++      <div className={styles.controls}>
++        <Button style={{ width: 98 }} disabled={!title.trim()} onClick={() => onSign?.(writtenPages(), title.trim())}>
++          {translateText('book.finalizeButton', 'Sign and Close')}
++        </Button>
++        <Button style={{ width: 98 }} onClick={() => setSigning(false)}>{translateText('gui.cancel', 'Cancel')}</Button>
++      </div>
++    </div>
++  }
++
++  return <div className={styles.screen}>
++    <div className='backdrop' />
++    <div className={styles.book} style={{ backgroundImage: `url(${bookTexture})` }}>
++      <div className={styles.pageIndicator}>{pageIndicator}</div>
++      {editable
++        ? <textarea
++          ref={textArea}
++          className={styles.textArea}
++          value={String(pages[current] ?? '')}
++          spellCheck={false}
++          onChange={e => onType(e.target.value)}
++          onKeyDown={typingKey}
++          onContextMenu={e => e.stopPropagation()}
++        />
++        : <PageText page={pages[current]} />}
++      {current > 0 && <PageButton forward={false} onClick={back} />}
++      {(current < pages.length - 1 || (editable && pages.length < BOOK_MAX_PAGES)) && <PageButton forward onClick={forward} />}
++    </div>
++    <div className={styles.controls}>
++      {controls ?? (editable
++        ? <>
++          <Button style={{ width: 98 }} onClick={() => setSigning(true)}>{translateText('book.signButton', 'Sign')}</Button>
++          <Button style={{ width: 98 }} onClick={() => onDone(writtenPages())}>{translateText('gui.done', 'Done')}</Button>
++        </>
++        : <Button style={{ width: 200 }} onClick={() => onDone()}>{translateText('gui.done', 'Done')}</Button>)}
++    </div>
++  </div>
++}
+diff --git a/src/react/LecternProvider.tsx b/src/react/LecternProvider.tsx
+new file mode 100644
+index 0000000..2adaec6
+--- /dev/null
++++ b/src/react/LecternProvider.tsx
+@@ -0,0 +1,74 @@
++// Orthros: the lectern's screen (LecternScreen): its book read in the book screen, on the page the server says (the
++// window's data slot 0); the arrows and a page jump ask the server (container_button_click 1, 2, 100 + page), Take Book
++// (3) only for a player who may build, Done or Esc close the window; the server's close hides it (windowTypes.ts,
++// inventoryWindows.ts).
++import { useEffect, useMemo, useReducer } from 'react'
++import { readBook } from '../bookContent'
++import { activeModalStack, hideCurrentModal, miscUiState, showModal } from '../globalState'
++import { translateText } from '../chatUtils'
++import { isLecternWindow, windowData } from '../windowTypes'
++import BookScreen from './BookScreen'
++import Button from './Button'
++import { useIsModalActive } from './utilsApp'
++
++/** The screens of windows that are not inventories (the lectern's book): shown, true; else false (inventoryWindows.ts). */
++export const openWindowScreen = (win: any) => {
++  if (!isLecternWindow(win)) return false
++  if (activeModalStack.length && !miscUiState.disconnectedCleanup) hideCurrentModal()
++  showModal({ reactType: 'lectern' })
++  return true
++}
++
++const buttonClick = (win: any, button: number) => {
++  bot._client.write('enchant_item', { windowId: win.id, enchantment: button })
++}
++
++const LecternScreen = ({ win }: { win: any }) => {
++  const [version, update] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => {
++    win.on('orthrosData', update)
++    win.on('updateSlot', update)
++    return () => {
++      win.off('orthrosData', update)
++      win.off('updateSlot', update)
++    }
++  }, [win])
++  // (the book can change while it is shown: another player puts another one)
++  const book = useMemo(() => readBook(win.slots[0]), [win, version, win.slots[0]])
++  const pages = useMemo(() => book?.pages ?? [], [book])
++  const page = windowData(win)[0] ?? 0
++  // (the game's Player.mayBuild: not in adventure or spectator mode)
++  const mayBuild = bot.game?.gameMode === 'survival' || bot.game?.gameMode === 'creative'
++  return <BookScreen
++    pages={pages}
++    page={page}
++    onPageChange={next => {
++      if (next === page - 1) buttonClick(win, 1)
++      else if (next === page + 1) buttonClick(win, 2)
++      else if (next !== page) buttonClick(win, 100 + next)
++    }}
++    onDone={() => hideCurrentModal()}
++    controls={mayBuild
++      ? <>
++        <Button style={{ width: 98 }} onClick={() => hideCurrentModal()}>{translateText('gui.done', 'Done')}</Button>
++        <Button style={{ width: 98 }} onClick={() => buttonClick(win, 3)}>{translateText('lectern.take_book', 'Take Book')}</Button>
++      </>
++      : undefined}
++  />
++}
++
++export default () => {
++  const modalActive = useIsModalActive('lectern', true)
++  const win = modalActive && isLecternWindow(bot.currentWindow) ? bot.currentWindow : null
++
++  // (the screen closed here — Done, Esc —: the window too, as the game's closeContainer)
++  useEffect(() => {
++    if (!win) return
++    return () => {
++      if (bot.currentWindow === win) void bot.closeWindow(win)
++    }
++  }, [win])
++
++  if (!win) return null
++  return <LecternScreen win={win} />
++}
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index 5d636b2..1fae83f 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -17,8 +17,10 @@ import { activeModalStack, hideCurrentModal } from '../../globalState'
+ import { options } from '../../optionsStorage'
+ import { getJeiItems, getItemRecipes, getItemUsages } from '../../inventoryWindows'
+ import { useUsingTouch } from '../utilsApp'
++import { withWindowTypes } from '../../windowTypes'
+ import { PlayerModelViewer } from './PlayerModelViewer'
+ import { withMerchantTrades } from './merchant'
++import { renderMountEntity, renderWindowLayer } from './WindowLayers'
+ import { buildItemMapper, textureConfig, clearInventoryCaches, formatWindowTitle } from './sharedConnectorSetup'
+ import { uiKeyText } from '../../uiLanguage'
+ 
+@@ -150,17 +152,19 @@ export const Inventory = () => {
+   }, [connector])
+ 
+   const renderEntity = useCallback((w: number, h: number) => {
+-    return <PlayerModelViewer width={w} height={h} />
+-  }, [])
++    return renderMountEntity(inventoryType, w, h) ?? <PlayerModelViewer width={w} height={h} />
++  }, [inventoryType])
++  // (the game's screens: a mount's, the crafter's toggles — windowTypes.ts)
++  const windowConnector = useMemo(() => connector && withWindowTypes(connector), [connector])
+ 
+-  if (!inventoryType || !connector) return null
++  if (!inventoryType || !windowConnector) return null
+ 
+   return createPortal(
+     <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: isInventoryOnTop ? undefined : 'none' }}>
+       <TextureProvider config={textureConfig}>
+         <ScaleProvider scale={appScale}>
+           <InventoryProvider
+-            connector={connector}
++            connector={windowConnector}
+             noPlaceholders={!inventoryPlaceholdersEnabled}
+             resolveEnchantmentName={(id) => (globalThis as any).loadedData?.enchantments?.[id]?.displayName}
+             translateText={uiKeyText}
+@@ -178,6 +182,7 @@ export const Inventory = () => {
+               // vanilla —; no version watermark nor settings gear on the screen: the options are in the pause menu)
+               onClose={usingTouch ? handleClose : undefined}
+               renderEntity={inventoryPlayerModelEnabled ? renderEntity : undefined}
++              renderLayer={renderWindowLayer}
+               enableNotes={inventoryNotesEnabled}
+               noWatermark
+             />
+diff --git a/src/react/inventory/MountModelViewer.tsx b/src/react/inventory/MountModelViewer.tsx
+new file mode 100644
+index 0000000..9d49bda
+--- /dev/null
++++ b/src/react/inventory/MountModelViewer.tsx
+@@ -0,0 +1,166 @@
++// Orthros: the mount's own model in its inventory screen, as the game draws it (InventoryScreen
++// .renderEntityInInventoryFollowsMouse: 17 GUI pixels a block, its middle a quarter block above the panel's centre, turned
++// towards the mouse, at full brightness) — the world renderer's mesh of that entity, copied (its textures, saddle, armour
++// and chest as in the world), drawn by the preview's own renderer. Without the mesh, the library's picture of a horse or
++// a llama.
++import { useEffect, useRef, useState } from 'react'
++import * as THREE from 'three'
++import { useScale } from 'minecraft-inventory/src'
++import { releaseWebGLRenderer } from '../webglLifecycle'
++
++const GUI_PIXELS_PER_BLOCK = 17
++/** Where minecraft-renderer's EntityLightController (lighting/entity/entityLightController.ts) keeps a material's colour
++ * before the light at the entity's place multiplied it. */
++const LIGHT_BASE_COLOR_KEY = 'entityLightBaseColor'
++
++/** The previews' renderer, one for the session: a renderer that draws the world's geometries and textures hangs a
++ * dispose listener on each (three.js), which neither dispose() nor a lost context removes, so a renderer per opening
++ * would stay reachable for as long as those last. Made again when its context was lost. */
++let previewRenderer: THREE.WebGLRenderer | undefined
++const getPreviewRenderer = () => {
++  if (previewRenderer?.getContext().isContextLost()) {
++    try {
++      releaseWebGLRenderer(previewRenderer)
++    } catch {}
++    previewRenderer = undefined
++  }
++  if (!previewRenderer) {
++    previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: false })
++    previewRenderer.outputColorSpace = THREE.LinearSRGBColorSpace
++  }
++  return previewRenderer
++}
++
++/** The preview's own copy of one of the world's materials (its textures still shared), at its colour before the world's
++ * light: the world's are lit by the light where the entity stands (near black at night or under a roof), the game
++ * draws the entity in the inventory at full brightness. */
++const previewMaterial = (material: THREE.Material, copies: Map<THREE.Material, THREE.Material>) => {
++  let copy = copies.get(material)
++  if (!copy) {
++    copy = material.clone()
++    const base = material.userData?.[LIGHT_BASE_COLOR_KEY]
++    const { color } = copy as THREE.Material & { color?: THREE.Color }
++    if (color instanceof THREE.Color && base && [base.r, base.g, base.b].every(Number.isFinite)) color.setRGB(base.r, base.g, base.b)
++    copies.set(material, copy)
++  }
++  return copy
++}
++
++/** An object and its children, their meshes sharing the world's geometries (Object3D.clone would copy userData as JSON:
++ * the renderer's hold circular references), with the preview's copies of its materials; name tags and sprites left out. */
++const copyObject = (source: THREE.Object3D, copies: Map<THREE.Material, THREE.Material>): THREE.Object3D | undefined => {
++  if (source instanceof THREE.Sprite || source.name === 'nametag') return
++  const copy = source instanceof THREE.Mesh
++    ? new THREE.Mesh(source.geometry, Array.isArray(source.material)
++      ? source.material.map(m => previewMaterial(m, copies))
++      : previewMaterial(source.material, copies))
++    : new THREE.Object3D()
++  copy.name = source.name
++  copy.position.copy(source.position)
++  copy.quaternion.copy(source.quaternion)
++  copy.scale.copy(source.scale)
++  copy.visible = source.visible
++  copy.renderOrder = source.renderOrder
++  for (const child of source.children) {
++    const c = copyObject(child, copies)
++    if (c) copy.add(c)
++  }
++  return copy
++}
++
++/** A copy of the world renderer's object of an entity and the materials it owns (disposed by its owner); undefined when
++ * it has none. */
++const copyEntityObject = (entityId: number) => {
++  const source = (globalThis as any).world?.entities?.entities?.[entityId] as THREE.Object3D | undefined
++  if (!source) return
++  const copies = new Map<THREE.Material, THREE.Material>()
++  try {
++    const model = copyObject(source, copies)
++    if (!model) return
++    model.position.set(0, 0, 0)
++    model.rotation.set(0, 0, 0)
++    model.scale.set(1, 1, 1)
++    model.visible = true
++    return { model, materials: [...copies.values()] }
++  } catch (err) {
++    console.warn('mount preview: no copy of the entity', err)
++    for (const material of copies.values()) material.dispose()
++  }
++}
++
++export const MountModelViewer = ({ entityId, width, height, fallback }: {
++  entityId: number | undefined
++  width: number
++  height: number
++  fallback: React.ReactNode
++}) => {
++  const ref = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
++  const [shown, setShown] = useState(true)
++
++  useEffect(() => {
++    const container = ref.current
++    const copy = container && entityId !== undefined ? copyEntityObject(entityId) : undefined
++    if (!container || !copy) {
++      setShown(false)
++      return
++    }
++    const { model, materials } = copy
++    const entityHeight = Number((bot.entities[entityId!] as any)?.height) || 1.6
++    const renderer = getPreviewRenderer()
++    renderer.setPixelRatio(window.devicePixelRatio || 1)
++    renderer.setSize(width, height)
++    container.appendChild(renderer.domElement)
++
++    const blocksPerPixel = 1 / (GUI_PIXELS_PER_BLOCK * scale)
++    const halfW = width / 2 * blocksPerPixel
++    const halfH = height / 2 * blocksPerPixel
++    const camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 100)
++    const centre = entityHeight / 2 + 0.25
++    camera.position.set(0, centre, 20)
++    camera.lookAt(0, centre, 0)
++
++    const scene = new THREE.Scene()
++    scene.add(new THREE.AmbientLight(0xff_ff_ff, 3))
++    // (the pitch towards the mouse turns the model about its middle)
++    const pivot = new THREE.Group()
++    pivot.position.set(0, centre, 0)
++    model.position.set(0, -centre, 0)
++    pivot.add(model)
++    scene.add(pivot)
++
++    let alive = true
++    let frame: number | undefined
++    const render = () => {
++      frame = undefined
++      if (alive && renderer.domElement.parentElement === container) renderer.render(scene, camera)
++    }
++    // (the game: body turned by atan(dx / 40) × 20°, the view pitched by atan(dy / 40) × 20°, in GUI pixels)
++    const follow = (clientX: number, clientY: number) => {
++      const rect = container.getBoundingClientRect()
++      const dx = (rect.left + rect.width / 2 - clientX) / scale
++      const dy = (rect.top + rect.height / 2 - clientY) / scale
++      model.rotation.y = Math.PI - Math.atan(dx / 40) * 20 * Math.PI / 180
++      pivot.rotation.x = -Math.atan(dy / 40) * 20 * Math.PI / 180
++      frame ??= requestAnimationFrame(render)
++    }
++    const onPointerMove = (event: PointerEvent) => follow(event.clientX, event.clientY)
++    window.addEventListener('pointermove', onPointerMove)
++    model.rotation.y = Math.PI
++    render()
++    setShown(true)
++
++    return () => {
++      alive = false
++      if (frame !== undefined) cancelAnimationFrame(frame)
++      window.removeEventListener('pointermove', onPointerMove)
++      // (the copy's geometries and textures are the world's; its materials are its own: their dispose frees what the
++      // preview's renderer made of them)
++      pivot.clear()
++      for (const material of materials) material.dispose()
++      if (renderer.domElement.parentElement === container) renderer.domElement.remove()
++    }
++  }, [entityId, width, height, scale])
++
++  return shown ? <div ref={ref} data-test-id='mount-preview' style={{ width, height, overflow: 'hidden', pointerEvents: 'none' }} /> : <>{fallback}</>
++}
+diff --git a/src/react/inventory/WindowLayers.tsx b/src/react/inventory/WindowLayers.tsx
+new file mode 100644
+index 0000000..836ed51
+--- /dev/null
++++ b/src/react/inventory/WindowLayers.tsx
+@@ -0,0 +1,107 @@
++// Orthros: what the game's screens draw beyond the inventory library's windows (windowTypes.ts): a mount's slot frames,
++// chest grid and empty-slot icons (AbstractMountInventoryScreen), the crafter's disabled slots, redstone indicator and
++// "click to disable" tooltip (CrafterScreen). Drawn in the window's slot layer (InventoryWindow's renderLayer).
++import { useEffect, useReducer } from 'react'
++import { getInventoryType, useInventoryContext, useScale, useTextures, Tooltip } from 'minecraft-inventory/src'
++import { ENTITY_PLACEHOLDER_IMAGES } from 'minecraft-inventory/src/components/InventoryWindow/defaultEntityImages'
++import type { InventoryTypeDefinition } from 'minecraft-inventory/src/types'
++import slotFrame from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot.png'
++import chestSlots from 'mc-assets/dist/other-textures/latest/gui/sprites/container/horse/chest_slots.png'
++import saddleIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot/saddle.png'
++import horseArmorIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot/horse_armor.png'
++import llamaArmorIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot/llama_armor.png'
++import nautilusArmorIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot/nautilus_armor_inventory.png'
++import disabledSlot from 'mc-assets/dist/other-textures/latest/gui/sprites/container/crafter/disabled_slot.png'
++import poweredRedstone from 'mc-assets/dist/other-textures/latest/gui/sprites/container/crafter/powered_redstone.png'
++import unpoweredRedstone from 'mc-assets/dist/other-textures/latest/gui/sprites/container/crafter/unpowered_redstone.png'
++import { translateText } from '../../chatUtils'
++import { crafterPowered, crafterSlotDisabled, isCrafterWindow, mountScreenOfDefinition } from '../../windowTypes'
++import { MountModelViewer } from './MountModelViewer'
++
++const BODY_ICONS = { horse_armor: horseArmorIcon, llama_armor: llamaArmorIcon, nautilus_armor_inventory: nautilusArmorIcon }
++
++/** A GUI sprite: a resource pack's own when it has one, else the game's (bundled). */
++const useSprite = () => {
++  const textures = useTextures()
++  return (shortPath: string, bundled: string) => {
++    const url = textures.getGuiTextureUrl(shortPath)
++    return url && url !== shortPath ? url : bundled
++  }
++}
++
++const Sprite = ({ src, x, y, w, h, scale }: { src: string, x: number, y: number, w: number, h: number, scale: number }) => <img
++  src={src}
++  alt=''
++  draggable={false}
++  style={{ position: 'absolute', left: x * scale, top: y * scale, width: w * scale, height: h * scale, imageRendering: 'pixelated', pointerEvents: 'none' }}
++/>
++
++const MountLayer = ({ definition }: { definition: InventoryTypeDefinition }) => {
++  const screen = mountScreenOfDefinition(definition)!
++  const { scale } = useScale()
++  const { getSlot } = useInventoryContext()
++  const sprite = useSprite()
++  const frame = sprite('gui/sprites/container/slot.png', slotFrame)
++  return <>
++    {screen.columns > 0 && <div style={{ position: 'absolute', left: 79 * scale, top: 17 * scale, width: screen.columns * 18 * scale, height: 54 * scale, overflow: 'hidden', pointerEvents: 'none' }}>
++      <Sprite src={sprite('gui/sprites/container/horse/chest_slots.png', chestSlots)} x={0} y={0} w={90} h={54} scale={scale} />
++    </div>}
++    {screen.saddle && <Sprite src={frame} x={7} y={17} w={18} h={18} scale={scale} />}
++    {screen.body && <Sprite src={frame} x={7} y={35} w={18} h={18} scale={scale} />}
++    {screen.saddle && !getSlot(0)?.item && <Sprite src={sprite('gui/sprites/container/slot/saddle.png', saddleIcon)} x={8} y={18} w={16} h={16} scale={scale} />}
++    {screen.body && !getSlot(1)?.item && <Sprite src={sprite(`gui/sprites/container/slot/${screen.body}.png`, BODY_ICONS[screen.body])} x={8} y={36} w={16} h={16} scale={scale} />}
++  </>
++}
++
++const CrafterLayer = () => {
++  const { scale } = useScale()
++  const { hoveredSlot, heldItem, getSlot } = useInventoryContext()
++  const sprite = useSprite()
++  const [, update] = useReducer((n: number) => n + 1, 0)
++  const win = bot.currentWindow as any
++  useEffect(() => {
++    if (!win) return
++    win.on('orthrosData', update)
++    return () => { win.off('orthrosData', update) }
++  }, [win])
++  if (!win || !isCrafterWindow(win)) return null
++  const disabled = sprite('gui/sprites/container/crafter/disabled_slot.png', disabledSlot)
++  const hovered = hoveredSlot ?? -1
++  // (the game's tooltip over an empty slot it can turn off: nothing carried, not in spectator mode)
++  const toggleTooltip = hovered >= 0 && hovered < 9 && !crafterSlotDisabled(win, hovered) && !heldItem && !getSlot(hovered)?.item &&
++    bot.game?.gameMode !== 'spectator'
++  return <>
++    {Array.from({ length: 9 }, (_, i) => crafterSlotDisabled(win, i) &&
++      <Sprite key={i} src={disabled} x={25 + (i % 3) * 18} y={16 + Math.floor(i / 3) * 18} w={18} h={18} scale={scale} />)}
++    <Sprite
++      src={crafterPowered(win)
++        ? sprite('gui/sprites/container/crafter/powered_redstone.png', poweredRedstone)
++        : sprite('gui/sprites/container/crafter/unpowered_redstone.png', unpoweredRedstone)}
++      x={97} y={35} w={16} h={16} scale={scale}
++    />
++    {toggleTooltip && <Tooltip
++      item={{ type: 0, count: 1, name: '', displayName: translateText('gui.togglable_slot', 'Click to disable slot'), extraLines: [] } as any}
++      visible
++    />}
++  </>
++}
++
++/** InventoryWindow's renderLayer for the game's screens. */
++export const renderWindowLayer = (layer: 'under' | 'over', definition: InventoryTypeDefinition) => {
++  if (layer === 'under' && mountScreenOfDefinition(definition)) return <MountLayer definition={definition} />
++  if (layer === 'over' && definition.name === 'crafter') return <CrafterLayer />
++  return null
++}
++
++/** A mount screen's entity panel: the mount itself (MountModelViewer); undefined for the other screens. */
++export const renderMountEntity = (type: string | null, width: number, height: number) => {
++  const screen = mountScreenOfDefinition(type ? getInventoryType(type) : undefined)
++  if (!screen) return undefined
++  // (without its mesh: the library's picture of a horse or a llama, nothing for the others)
++  const picture = screen.entity.includes('llama') ? ENTITY_PLACEHOLDER_IMAGES.llama
++    : /^(|horse|donkey|mule|skeleton_horse|zombie_horse)$/.test(screen.entity) ? ENTITY_PLACEHOLDER_IMAGES.horse : undefined
++  const fallback = picture
++    ? <img src={picture} alt='' draggable={false} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', imageRendering: 'pixelated', pointerEvents: 'none' }} />
++    : null
++  return <MountModelViewer entityId={(bot.currentWindow as any)?.mountEntityId} width={width} height={height} fallback={fallback} />
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 522a6c9..199a90c 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -47,6 +47,7 @@ import BedTime from './react/BedTime'
+ import NoModalFoundProvider from './react/NoModalFoundProvider'
+ import SignInMessageProvider from './react/SignInMessageProvider'
+ import BookProvider from './react/BookProvider'
++import LecternProvider from './react/LecternProvider'
+ import { options } from './optionsStorage'
+ import BossBarOverlayProvider from './react/BossBarOverlayProvider'
+ import VoiceChatConsentProvider from './react/VoiceChatConsentProvider'
+@@ -182,6 +183,7 @@ const InGameUi = () => {
+           <IndicatorEffectsProvider displayEffects={!disabledUiParts.includes('effects')} displayIndicators={!disabledUiParts.includes('indicators')} />
+           {!disabledUiParts.includes('crosshair') && <Crosshair />}
+           {!disabledUiParts.includes('books') && <BookProvider />}
++          {!disabledUiParts.includes('books') && <LecternProvider />}
+           {!disabledUiParts.includes('bossbars') && displayBossBars && <BossBarOverlayProvider />}
+           <VoiceMicrophone />
+           <ChunksDebugScreen />
+diff --git a/src/windowTypes.test.ts b/src/windowTypes.test.ts
+new file mode 100644
+index 0000000..d1269e0
+--- /dev/null
++++ b/src/windowTypes.test.ts
+@@ -0,0 +1,47 @@
++// The window shapes the client keeps (windowTypes.ts, Orthros' prismarine-windows patch): a wrong range makes closing a
++// screen copy its slots over the wrong part of the player's inventory (the hotbar shifted, items shown where they are not).
++import { EventEmitter } from 'events'
++import { expect, test } from 'vitest'
++import prismarineWindows from 'prismarine-windows'
++import { getInventoryType } from 'minecraft-inventory/src/registry'
++import { mountColumns, setupWindowTypes } from './windowTypes'
++
++test('a mount window has the game menu shape, from 26.1 back to 1.20.4', () => {
++  // (open_horse_window's count: the columns from 1.21, the container size without the body slot in 1.20.5, with it before)
++  expect([mountColumns(5, '26.1'), mountColumns(0, '1.21.4'), mountColumns(16, '1.20.5'), mountColumns(17, '1.20.4'), mountColumns(2, '1.16.5')])
++    .toEqual([5, 0, 5, 5, 0])
++
++  const client = new EventEmitter()
++  const windows = prismarineWindows('26.1')
++  const bot: any = { version: '26.1', _client: client, entities: { 7: { name: 'donkey', metadata: [] }, 8: { name: 'llama', metadata: [] } } }
++  ;(globalThis as any).bot = bot
++  setupWindowTypes()
++  // (mineflayer's own listener makes the window first, from the count as a slot count)
++  const open = (windowId: number, nbSlots: number, entityId: number) => {
++    bot.currentWindow = windows.createWindow(windowId, 'HorseWindow', 'Horse', nbSlots)
++    client.emit('open_horse_window', { windowId, nbSlots, entityId })
++    return bot.currentWindow
++  }
++
++  const donkey = open(1, 5, 7)
++  expect([donkey.slots.length, donkey.inventoryStart, donkey.inventoryEnd, donkey.hotbarStart]).toEqual([53, 17, 53, 44])
++  const donkeyScreen = getInventoryType(donkey.type)!
++  const at = (i: number) => donkeyScreen.slots.find(s => s.index === i)
++  expect([at(0), at(1), at(2), at(16), at(17)].map(s => s && [s.x, s.y])).toEqual([[8, 18], undefined, [80, 18], [152, 54], [8, 84]])
++  expect(donkey.title).toEqual({ translate: 'entity.minecraft.donkey', fallback: 'donkey' })
++
++  // (a llama: its carpet in the body slot, no saddle; 3 columns)
++  const llama = open(2, 3, 8)
++  expect([llama.slots.length, llama.inventoryStart, llama.hotbarStart]).toEqual([47, 11, 38])
++  const llamaScreen = getInventoryType(llama.type)!
++  expect([0, 1, 2, 10, 11].map(i => llamaScreen.slots.find(s => s.index === i)?.group)).toEqual([undefined, 'armor', 'chest', 'chest', 'inventory'])
++})
++
++test('a crafter and a lectern keep the player inventory where the game has it', () => {
++  const windows = prismarineWindows('26.1')
++  const crafter = windows.createWindow(3, 'minecraft:crafter_3x3', 'Crafter')
++  expect([crafter.slots.length, crafter.inventoryStart, crafter.inventoryEnd, crafter.hotbarStart]).toEqual([46, 9, 45, 36])
++  // (a lectern holds its book only: nothing of the player's inventory to copy back when it closes)
++  const lectern = windows.createWindow(4, 'minecraft:lectern', 'Lectern')
++  expect([lectern.slots.length, lectern.inventoryStart, lectern.inventoryEnd]).toEqual([1, 1, 1])
++})
+diff --git a/src/windowTypes.ts b/src/windowTypes.ts
+new file mode 100644
+index 0000000..5368f52
+--- /dev/null
++++ b/src/windowTypes.ts
+@@ -0,0 +1,237 @@
++// Orthros: the game's container screens the inventory library lacks or lays out otherwise (docs/browser-ports.md,
++// "Minecraft ports"):
++// - a mount's inventory (horse, donkey, mule, llama, camel, nautilus…), opened by the server's open_horse_window, which
++//   mineflayer sizes as the old packet's slot count (from 1.21 it carries the chest's column count), with the game's own
++//   layout per animal and per column count (HorseInventoryMenu / NautilusInventoryMenu: saddle 0, body 1, chest from 2,
++//   the player's inventory after), and the inventory key while riding one: the server opens it (open_inventory), as the
++//   game does for a vehicle with its own inventory screen;
++// - the crafter: its grid slots turned off and on by a click (set_slot_state), its result slot left alone;
++// - the lectern: its book read in the book screen (react/LecternProvider.tsx).
++// Each window's data slots (container_set_data) are kept on it from the first one: the library's connector, made once its
++// screen shows, misses those sent with the opening — a crafter's disabled slots, a lectern's page.
++import { registerInventoryType } from 'minecraft-inventory/src/registry'
++import type { InventoryTypeDefinition, SlotDefinition } from 'minecraft-inventory/src/types'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import nbt from 'prismarine-nbt'
++import nautilusBackground from 'mc-assets/dist/other-textures/latest/gui/container/nautilus.png'
++
++// ---------------------------------------------------------------- data slots
++/** A window's data slots (container_set_data), by index; the window emits 'orthrosData' at each change. */
++export const windowData = (win: any): Record<number, number> => {
++  win.orthrosData ??= {}
++  return win.orthrosData
++}
++
++// ---------------------------------------------------------------- mounts
++export interface MountScreen {
++  /** The animal's entity name ('horse', 'llama'…), '' when the client does not know it. */
++  entity: string
++  /** The saddle slot (0) shown: the animals of the game's can_equip_saddle tag. */
++  saddle: boolean
++  /** The body slot (1) shown, and its empty icon (gui/sprites/container/slot/<icon>). */
++  body?: 'horse_armor' | 'llama_armor' | 'nautilus_armor_inventory'
++  /** The chest's columns (0: no chest). */
++  columns: number
++  nautilus: boolean
++}
++
++/** The slots a mount's screen shows, as the game's menus decide them (26.1: can_equip_saddle, can_wear_horse_armor). */
++export const mountScreenOf = (entityName: string | undefined, columns: number, version: string): MountScreen => {
++  const entity = String(entityName ?? '').replace(/^minecraft:/, '')
++  const screen: MountScreen = { entity, saddle: true, columns, nautilus: false }
++  switch (entity) {
++    case 'llama':
++    case 'trader_llama':
++      // (a llama wears a carpet, never a saddle)
++      return { ...screen, saddle: false, body: 'llama_armor' }
++    case 'nautilus':
++    case 'zombie_nautilus':
++      return { ...screen, body: 'nautilus_armor_inventory', nautilus: true }
++    case 'zombie_horse':
++      // (horse armour on a zombie horse: 1.21.11 on)
++      return versionToNumber(version) >= versionToNumber('1.21.11') ? { ...screen, body: 'horse_armor' } : screen
++    case 'skeleton_horse':
++    case 'donkey':
++    case 'mule':
++    case 'camel':
++    case 'camel_husk':
++      return screen
++    default:
++      // (a horse, or an animal the client has not seen: the horse's screen)
++      return { ...screen, body: 'horse_armor' }
++  }
++}
++
++/**
++ * The chest's columns from open_horse_window's count: from 1.21 the count is the columns; 1.20.5-1.20.6 sent the
++ * mount's container size without its body slot (1 + 3 × columns), older versions with it (2 + 3 × columns).
++ */
++export const mountColumns = (count: number, version: string) => {
++  const v = versionToNumber(version)
++  if (v >= versionToNumber('1.21')) return Math.max(0, count)
++  if (v >= versionToNumber('1.20.5')) return Math.max(0, Math.floor((count - 1) / 3))
++  return Math.max(0, Math.floor((count - 2) / 3))
++}
++
++const SLOT = 18
++const playerInventorySlots = (first: number): SlotDefinition[] => {
++  const slots: SlotDefinition[] = []
++  for (let i = 0; i < 36; i++) {
++    const row = Math.floor(i / 9)
++    slots.push({ index: first + i, x: 8 + (i % 9) * SLOT, y: row < 3 ? 84 + row * SLOT : 142, group: row < 3 ? 'inventory' : 'hotbar' })
++  }
++  return slots
++}
++
++/** The screen's name in the inventory library's registry, registered on first use. */
++export const mountScreenType = (screen: MountScreen) => {
++  const name = `mount_${screen.saddle ? 's' : ''}${screen.body ? `b-${screen.body}` : ''}${screen.nautilus ? '_nautilus' : ''}_${screen.columns}`
++  const slots: SlotDefinition[] = []
++  if (screen.saddle) slots.push({ index: 0, x: 8, y: 18, group: 'saddle' })
++  if (screen.body) slots.push({ index: 1, x: 8, y: 36, group: 'armor' })
++  for (let row = 0; row < 3 && screen.columns > 0; row++) {
++    for (let col = 0; col < screen.columns; col++) {
++      slots.push({ index: 2 + row * screen.columns + col, x: 80 + col * SLOT, y: 18 + row * SLOT, group: 'chest' })
++    }
++  }
++  slots.push(...playerInventorySlots(2 + 3 * screen.columns))
++  const definition: InventoryTypeDefinition = {
++    name,
++    title: '',
++    backgroundTexture: screen.nautilus ? nautilusBackground : '1.21.11/textures/gui/container/horse.png',
++    backgroundWidth: 176,
++    backgroundHeight: 166,
++    entityDisplay: { x: 26, y: 18, width: 52, height: 52 },
++    entityPlaceholder: screen.body === 'llama_armor' ? 'llama' : 'horse',
++    slots,
++    extraData: { mount: screen },
++  }
++  registerInventoryType(definition)
++  return name
++}
++
++/** A mount screen's slots, from its registered definition (WindowLayers). */
++export const mountScreenOfDefinition = (definition: InventoryTypeDefinition | undefined) => definition?.extraData?.mount as MountScreen | undefined
++
++/** An entity's name as the game shows it: its custom name, else its type's name in the player's language. */
++const entityTitle = (entity: any) => {
++  const customName = entity?.metadata?.[2]
++  if (customName !== undefined && customName !== null && customName !== '') {
++    if (typeof customName === 'object' && 'type' in customName && 'value' in customName) return nbt.simplify(customName)
++    if (typeof customName === 'string' && /^[{["]/.test(customName)) {
++      try {
++        return JSON.parse(customName)
++      } catch {}
++    }
++    return customName
++  }
++  const name = String(entity?.name ?? 'horse')
++  return { translate: `entity.minecraft.${name}`, fallback: entity?.displayName ?? name }
++}
++
++// The vehicles whose inventory the game's inventory key opens (HasCustomInventoryScreen: the horses, llamas, camels,
++// nautiluses, the chest boats and rafts)
++const CUSTOM_INVENTORY_VEHICLE = /^(horse|skeleton_horse|zombie_horse|donkey|mule|llama|trader_llama|camel|camel_husk|nautilus|zombie_nautilus|chest_boat|[a-z_]+_chest_boat|[a-z_]+_chest_raft)$/
++
++/** Riding a vehicle with an inventory of its own: the inventory key asks the server to open it (it may open nothing, as
++ * an untamed horse's), true; else false (the player's inventory opens). */
++export const openVehicleInventory = () => {
++  const vehicle = bot?.vehicle as any
++  const name = String(vehicle?.name ?? '').replace(/^minecraft:/, '')
++  if (!vehicle || !CUSTOM_INVENTORY_VEHICLE.test(name)) return false
++  bot._client.write('entity_action', { entityId: bot.entity.id, actionId: 'open_inventory' as any, jumpBoost: 0 })
++  return true
++}
++
++// ---------------------------------------------------------------- crafter
++export const isCrafterWindow = (win: any) => win?.type === 'minecraft:crafter_3x3'
++/** A crafter grid slot is disabled (data slots 0-8: 1). */
++export const crafterSlotDisabled = (win: any, slot: number) => slot >= 0 && slot < 9 && windowData(win)[slot] === 1
++/** The crafter is powered (data slot 9). */
++export const crafterPowered = (win: any) => windowData(win)[9] === 1
++
++const setCrafterSlot = (win: any, slot: number, enabled: boolean) => {
++  windowData(win)[slot] = enabled ? 0 : 1
++  win.emit?.('orthrosData')
++  bot._client.write('set_slot_state', { slot_id: slot, window_id: win.id, state: enabled })
++  // (the game's click: ui.button.click at the player, 0.4, pitched down to turn a slot off)
++  bot.emit('soundEffectHeard' as any, 'ui.button.click', bot.entity.position.clone(), 0.4, enabled ? 1 : 0.75)
++}
++
++/**
++ * The game's CrafterScreen.slotClicked before the click itself (which is still sent): on an empty grid slot, a click
++ * turns a disabled slot on, or an enabled one off with nothing carried; a number key turns a disabled slot on when that
++ * hotbar slot holds something. Not in spectator mode.
++ */
++export const crafterSlotClicked = (win: any, action: { type: string, slotIndex?: number, button?: string, mode?: string, hotbarSlot?: number }) => {
++  const slot = action.slotIndex ?? -1
++  if (slot < 0 || slot > 8 || win.slots[slot] || bot.game?.gameMode === 'spectator') return
++  if (action.type === 'click' && (action.button === 'left' || action.button === 'right') && action.mode === 'normal') {
++    if (crafterSlotDisabled(win, slot)) setCrafterSlot(win, slot, true)
++    else if (!win.selectedItem) setCrafterSlot(win, slot, false)
++  } else if (action.type === 'hotbar-swap' && crafterSlotDisabled(win, slot)) {
++    const hotbar = action.hotbarSlot ?? -1
++    const item = hotbar === 40 ? bot.inventory.slots[45] : win.slots[win.hotbarStart + hotbar]
++    if (item) setCrafterSlot(win, slot, true)
++  }
++}
++
++/** The crafter's layout as the game's CrafterMenu: grid 0-8, the player's inventory 9-44, the result shown at 45. */
++const registerCrafterScreen = () => {
++  const slots: SlotDefinition[] = []
++  for (let i = 0; i < 9; i++) slots.push({ index: i, x: 26 + (i % 3) * SLOT, y: 17 + Math.floor(i / 3) * SLOT, group: 'crafting' })
++  slots.push(...playerInventorySlots(9), { index: 45, x: 134, y: 35, group: 'result', resultSlot: true })
++  registerInventoryType({
++    name: 'crafter',
++    aliases: ['crafter_3x3'],
++    title: 'Crafter',
++    backgroundTexture: '1.21.11/textures/gui/container/crafter.png',
++    backgroundWidth: 176,
++    backgroundHeight: 166,
++    slots,
++  })
++}
++
++/** A connector whose actions follow the game's screens first (the crafter's toggles; its result slot takes no click). */
++export const withWindowTypes = <T extends { sendAction: (action: any) => void | Promise<void> }>(connector: T): T => ({
++  ...connector,
++  async sendAction (action) {
++    const win = bot.currentWindow as any
++    if (win && isCrafterWindow(win) && action?.slotIndex !== undefined) {
++      if (action.slotIndex === 45) return
++      crafterSlotClicked(win, action)
++    }
++    return connector.sendAction(action)
++  },
++})
++
++// ---------------------------------------------------------------- lectern
++export const isLecternWindow = (win: any) => win?.type === 'minecraft:lectern'
++
++// ---------------------------------------------------------------- setup (each bot)
++export const setupWindowTypes = () => {
++  registerCrafterScreen()
++
++  bot._client.on('craft_progress_bar', (packet: { windowId: number, property: number, value: number }) => {
++    const win = bot.currentWindow as any
++    if (!win || win.id !== packet.windowId) return
++    windowData(win)[packet.property] = packet.value
++    win.emit?.('orthrosData', packet.property)
++  })
++
++  // (after mineflayer's own listener, which made bot.currentWindow, and before its window_items: the window's shape)
++  bot._client.on('open_horse_window', (packet: { windowId: number, nbSlots: number, entityId: number }) => {
++    const win = bot.currentWindow as any
++    if (!win || win.id !== packet.windowId) return
++    const entity = bot.entities[packet.entityId] as any
++    const screen = mountScreenOf(entity?.name, mountColumns(packet.nbSlots, bot.version), bot.version)
++    const start = 2 + 3 * screen.columns
++    win.slots = Array.from({ length: start + 36 }).fill(null)
++    win.inventoryStart = start
++    win.inventoryEnd = start + 36
++    win.hotbarStart = start + 27
++    win.type = mountScreenType(screen)
++    win.title = entityTitle(entity)
++    win.mountEntityId = packet.entityId
++  })
++}

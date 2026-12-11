@@ -1,0 +1,1128 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index b3501d9..1ffed9d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1608,7 +1608,7 @@ index 25bb99bf066d94d6738c2dddfd1033a2181602f9..ae66685fb4e63b7d73a2a620e948011e
+    const arrayBuffer = await response.arrayBuffer()
+    const base64 = Buffer.from(arrayBuffer).toString('base64')
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..8c444c351bae5f3e258cbd9648eeeddc503d08f9 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20c8aeeaca 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -1715,6 +1715,17 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..8c444c351bae5f3e258cbd9648eeeddc
+    }
+  
+    setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
++@@ -1889,6 +1895,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++ 
++   /** Dispatch dirty message to worker without throttle (original logic) */
++   private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
+++    // (Orthros: no mesher — the world reset or left (its workers gone, a late light or geometry request), or still
+++    // starting them —: nothing to send; it threw on the missing worker's postMessage, now that the client goes back to
+++    // the menus without reloading the page)
+++    if (!this.workers.length) return
++     this.reactiveState.world.mesherWork = true
++     const CHUNK_SIZE = 16
++     const sectionHeight = this.getSectionHeight()
+ diff --git a/src/lighting/cache/rendererLightCache.test.ts b/src/lighting/cache/rendererLightCache.test.ts
+ index 8bb2b8f82a907a353cc833cf171e84e3e829e33e..9c640a878b0a0dff324b78a9bdaae27f45d3e761 100644
+ --- a/src/lighting/cache/rendererLightCache.test.ts
+@@ -9111,6 +9122,23 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +    this.endSky = null
+    }
+  }
++diff --git a/src/three/threeJsSound.ts b/src/three/threeJsSound.ts
++index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..86b377f87eae207ae5468c9352631947accfb737 100644
++--- a/src/three/threeJsSound.ts
+++++ b/src/three/threeJsSound.ts
++@@ -51,8 +51,10 @@ export class ThreeJsSound implements SoundSystem {
++     const audioLoader = new THREE.AudioLoader()
++     const start = Date.now()
++     void audioLoader.loadAsync(path).then(buffer => {
++-      if (Date.now() - start > timeout) {
++-        console.warn('Ignored playing sound', path, 'due to timeout:', timeout, 'ms <', Date.now() - start, 'ms')
+++      // (Orthros: the world left meanwhile — destroy() dropped the listener —: nothing to play; it threw on its context,
+++      // now that the client goes back to the menus without reloading the page)
+++      if (Date.now() - start > timeout || !this.audioListener) {
+++        if (this.audioListener) console.warn('Ignored playing sound', path, 'due to timeout:', timeout, 'ms <', Date.now() - start, 'ms')
++         this.activeSounds.delete(sound)
++         this.soundVolumes.delete(sound)
++         return
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
+ --- a/src/three/world/cursorBlock.ts
+diff --git a/src/app/progressControllers.ts b/src/app/progressControllers.ts
+index 219988b..a914d83 100644
+--- a/src/app/progressControllers.ts
++++ b/src/app/progressControllers.ts
+@@ -64,6 +64,8 @@ const loadingChunksProgress = () => {
+   }
+ 
+   customEvents.on('gameLoaded', () => {
++    // (Orthros: a page now plays several sessions without reloading — the previous one's end no longer stops this one's)
++    gameStopped = false
+     checkStartProgress()
+     if (!appViewer.resourcesManager.currentResources?.guiAtlas) {
+       startInventoryTexturesProgress()
+diff --git a/src/connectionExits.ts b/src/connectionExits.ts
+new file mode 100644
+index 0000000..688e6bd
+--- /dev/null
++++ b/src/connectionExits.ts
+@@ -0,0 +1,16 @@
++// Orthros: how the screens around a connection reach the session connect() runs (index.ts) — the connecting screen's
++// Cancel, the pause screen's Disconnect and the death screen's Title Screen (flyingSquidUtils disconnect) — and the
++// game's texts they show, in the player's language. index.ts fills it in; this module imports none of the app's: the
++// loading screen (appStatus, AppStatusProvider) and flyingSquidUtils are among the app's first modules, and a module
++// they import early must not start the app's others before their importers (a crash at startup otherwise).
++export const connectionExits = {
++  /** A text of the game in the player's language (gameLanguage gameText): `fallback` is its English. */
++  text: (key: string, fallback: string) => fallback,
++  /** The connection in progress abandoned, back to the server list (vanilla's ConnectScreen Cancel); none once in the world. */
++  cancel: undefined as undefined | (() => void),
++  /**
++   * The session left as the game leaves it, without reloading the page: back to the server list after a server, to
++   * the title screen after a world or from the death screen. None while no session runs.
++   */
++  leave: undefined as undefined | (() => void),
++}
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 1002c14..68eb075 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -54,7 +54,8 @@ export const defaultOptions = {
+   chatOpacity: 100,
+   chatOpacityOpened: 100,
+   messagesLimit: 200,
+-  displayLoadingMessages: true,
++  /** (Orthros: off — the game shows no toast while the farther chunks load; the world appears once the player's surroundings are drawn) */
++  displayLoadingMessages: false,
+   /** Brightness (vanilla's gamma, 0-100 %, default 50 %): lifts the dark end of the lightmap (minecraft-renderer lib/lightmap.ts) */
+   brightness: 50,
+   // vanilla's Master Volume and Music: 100 %
+@@ -130,7 +131,9 @@ export const defaultOptions = {
+   modsSupport: false,
+   modsAutoUpdate: 'check' as 'check' | 'never' | 'always',
+   modsUpdatePeriodCheck: 24, // hours
+-  preventBackgroundTimeoutKick: false,
++  /** (Orthros: on — a hidden or covered tab keeps its connection: the client's silent sound keeps the browser from slowing
++   * the tab's timers, and the server from timing it out; Options > Advanced > Stay Connected In Background) */
++  preventBackgroundTimeoutKick: true,
+   preventSleep: false,
+   debugContro: false,
+   debugChatScroll: false,
+diff --git a/src/flyingSquidUtils.ts b/src/flyingSquidUtils.ts
+index 0f7267a..4863ce6 100644
+--- a/src/flyingSquidUtils.ts
++++ b/src/flyingSquidUtils.ts
+@@ -1,6 +1,7 @@
+ import * as crypto from 'crypto'
+ import UUID from 'uuid-1345'
+ import { fsState } from './loadSave'
++import { connectionExits } from './connectionExits'
+ 
+ 
+ // https://github.com/PrismarineJS/node-minecraft-protocol/blob/cf1f67117d586b5e6e21f0d9602da12e9fcf46b6/src/server/login.js#L170
+@@ -41,6 +42,12 @@ export const disconnect = async () => {
+   if (localServer) {
+     await saveServer()
+     void localServer.quit() // todo investigate we should await
++  } else if (connectionExits.leave) {
++    // Orthros: a server (or a private world) is left as the game leaves it, without reloading the page: the server list
++    // again, the title screen after a world or from the death screen (index.ts). Single player's own server still
++    // reloads the page: its world, files and workers are the page's
++    connectionExits.leave()
++    return
+   }
+   window.history.replaceState({}, '', `${window.location.pathname}`) // remove qs
+   bot.end('You left the server')
+diff --git a/src/index.ts b/src/index.ts
+index 4ab4304..e0c6761 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -35,7 +35,7 @@ import { options } from './optionsStorage'
+ import './reactUi'
+ import { lockUrl, onBotCreate } from './controls'
+ import './dragndrop'
+-import { possiblyCleanHandle } from './browserfs'
++import { possiblyCleanHandle, resetStateAfterDisconnect } from './browserfs'
+ import downloadAndOpenFile, { isInterestedInDownload } from './downloadAndOpenFile'
+ 
+ import fs from 'fs'
+@@ -71,7 +71,7 @@ import { onAppLoad, resourcepackReload, resourcePackState } from './resourcePack
+ import { ConnectPeerOptions, connectToPeer } from './localServerMultiplayer'
+ import CustomChannelClient from './customClient'
+ import { registerServiceWorker } from './serviceWorker'
+-import { appStatusState, quickDevReconnect } from './react/AppStatusProvider'
++import { appStatusState, quickDevReconnect, returnToMenus } from './react/AppStatusProvider'
+ 
+ import { fsState } from './loadSave'
+ import { loadInMemorySave } from './react/SingleplayerProvider'
+@@ -117,6 +117,10 @@ import { appLoadBackend } from './appViewerLoad'
+ import { getCameraMovementMode, shouldSnapCameraOnMount } from './cameraMovementMode'
+ import { FORBIDDEN_VERSION_THRESHOLD } from './supportedVersions.mjs'
+ import { Vec3 } from 'vec3'
++import { connectionExits } from './connectionExits'
++import { gameText } from './gameLanguage'
++import { guessProblem } from './errorLoadingScreenHelpers'
++import { currentServerWorld } from './orthrosWorlds'
+ 
+ window.debug = debug
+ 
+@@ -180,6 +184,82 @@ function listenGlobalEvents () {
+ 
+ const CHUNKS_STALL_TIMEOUT_MS = 20_000
+ 
++// Orthros: the screens around a connection say what the game's say, in the player's language
++connectionExits.text = gameText
++/**
++ * The game's read timeout (its connection's ReadTimeoutHandler, 30 s): a server connection that brings nothing for that
++ * long is lost ("Timed out") — a server sends a keep-alive every 15 s; a background tab still receives its messages.
++ */
++const READ_TIMEOUT_MS = 30_000
++/** The game's level loading screen ("Loading terrain...") waits at most that long for the player's surroundings */
++const TERRAIN_WAIT_MAX_MS = 30_000
++
++/**
++ * The columns the renderer finishes drawing from now on (its chunkFinished, keyed as its finished columns), and when it
++ * last finished one: after a respawn, a column of the world left at the same coordinates may still be on screen until
++ * the new world's replaces it.
++ */
++const watchDrawnColumns = () => {
++  const emitter = (globalThis.world as { renderUpdateEmitter?: import('events').EventEmitter } | undefined)?.renderUpdateEmitter
++  const watch = {
++    keys: new Set<string>(),
++    lastAt: performance.now(),
++    stop () {
++      emitter?.removeListener('chunkFinished', onFinished)
++    },
++  }
++  function onFinished (key: string) {
++    watch.keys.add(key)
++    watch.lastAt = performance.now()
++  }
++  emitter?.on('chunkFinished', onFinished)
++  return watch
++}
++
++/**
++ * The player's column and the ones within `radius` around it (at most the render distance): how many are drawn —
++ * read from the renderer's own finished columns (a column it dropped is no longer counted), else from its reported
++ * state; with `since`, only those it drew again since then, or any once it has drawn nothing for 1.5 s (the server sent
++ * nothing new there).
++ */
++const playerColumnsDrawn = (radius: number, since?: ReturnType<typeof watchDrawnColumns>) => {
++  const pos = bot?.entity?.position
++  if (!pos) return undefined
++  const r = Math.min(radius, appViewer.worldView?.viewDistance ?? radius)
++  const [cx, cz] = [Math.floor(pos.x / 16), Math.floor(pos.z / 16)]
++  const finished = (globalThis.world as { finishedChunks?: Record<string, boolean> } | undefined)?.finishedChunks
++  const { chunksLoaded } = appViewer.rendererState.world
++  const anyDrawn = !since || performance.now() - since.lastAt > 1500
++  let loaded = 0
++  for (let x = -r; x <= r; x++) {
++    for (let z = -r; z <= r; z++) {
++      const key = `${(cx + x) * 16},${(cz + z) * 16}`
++      if (finished ? finished[key] && (anyDrawn || since?.keys.has(key)) : chunksLoaded[`${cx + x},${cz + z}`]) loaded++
++    }
++  }
++  return { loaded, total: (2 * r + 1) ** 2 }
++}
++
++/**
++ * Until the player's column and its eight neighbours are drawn, as the game's level loading screen waits (at most
++ * `maxMs`; `stop()` true ends the wait at once), the bar's chunks stage told how many are.
++ */
++const waitForPlayerArea = async (maxMs: number, stop: () => boolean, since?: ReturnType<typeof watchDrawnColumns>) => {
++  const until = Date.now() + maxMs
++  await new Promise<void>(resolve => {
++    const check = () => {
++      const n = playerColumnsDrawn(1, since)
++      if (n) reportLoadingStage('chunks', n.loaded / n.total, `${n.loaded} / ${n.total}`)
++      if ((n && n.loaded === n.total) || stop() || Date.now() > until) {
++        clearInterval(timer)
++        resolve()
++      }
++    }
++    const timer = setInterval(check, 100)
++    check()
++  })
++}
++
+ /** the loading screen stays until the chunks around the player are loaded (`?sp=1` is the quick start for development and never waits) */
+ const shouldWaitForChunks = (singleplayer: boolean) => {
+   if (appQueryParams.sp === '1') return false
+@@ -207,6 +287,7 @@ export async function connect (connectOptions: ConnectOptions) {
+   maybeCleanupAfterDisconnect()
+ 
+   appStatusState.showReconnect = false
++  appStatusState.disconnectScreen = null
+   loadingTimerState.loading = true
+   loadingTimerState.start = Date.now()
+   miscUiState.hasErrors = false
+@@ -252,7 +333,8 @@ export async function connect (connectOptions: ConnectOptions) {
+       autoProxy: !parsedServer.isWebSocket && !connectOptions.proxy && !!isAutoSelect && proxies.length > 0,
+       autoVersion: !connectOptions.botVersion,
+       microsoftAuth: !!connectOptions.authenticatedAccount,
+-      waitForChunks: shouldWaitForChunks(false)
++      // (Orthros: a server's world waits for the player's surroundings, as the game's does)
++      waitForChunks: options.waitForChunksRender !== false
+     })
+   }
+ 
+@@ -260,6 +342,9 @@ export async function connect (connectOptions: ConnectOptions) {
+   let bot!: typeof __type_bot
+   const handleSessionEnd = (wasKicked = false) => {
+     if (ended) return
++    if (connectionExits.cancel === cancelConnection) connectionExits.cancel = undefined
++    if (connectionExits.leave === leaveSession) connectionExits.leave = undefined
++    appStatusState.cancellable = false
+     loadingTimerState.loading = false
+     const { alwaysReconnect } = appQueryParams
+     if ((!wasKicked && miscUiState.appConfig?.allowAutoConnect && appQueryParams.autoConnect && lastConnectOptions.hadWorldLoaded) || (alwaysReconnect)) {
+@@ -284,16 +369,35 @@ export async function connect (connectOptions: ConnectOptions) {
+         gameAdditionalState.viewerConnection = false
+ 
+         if (bot) {
++          // (Orthros: the connection's own end when it has not come yet — leaving or cancelling now cleans up at once: the
++          // keep-alive timer armed on this client would throw "client timed out" into the next session, its stats run on)
++          if (!bot._client.ended) bot._client.emit('end', 'socketClosed')
++          // (its listeners removed at once: nothing it still receives reaches the world just reset)
+           bot.removeAllListeners()
+           bot._client.removeAllListeners()
++          // (Orthros: its listeners' methods inert — the in-game interface's components remove their own as they unmount)
++          const inert = function (this: unknown) { return this }
+           bot._client = {
+-            //@ts-expect-error
+-            write (packetName) {
++            write (packetName: string) {
+               console.warn('Tried to write packet', packetName, 'after bot was destroyed')
+-            }
+-          }
++            },
++            on: inert,
++            once: inert,
++            off: inert,
++            removeListener: inert,
++            removeAllListeners: inert,
++            emit: () => false,
++          } as unknown as typeof bot._client
++          // (Orthros: the page's bot goes in the next task, once the in-game interface has gone — clearing
++          // disconnectedCleanup unmounts it, committed in this task's microtasks, and its components' cleanups read it,
++          // `bot.off`: removed at once, a cleanup threw and took the whole interface down, the menus blank — now that
++          // they come back without a reload)
++          const gone = bot
+           //@ts-expect-error
+-          window.bot = bot = undefined
++          bot = undefined
++          setTimeout(() => {
++            if (window.bot === gone) window.bot = undefined
++          })
+         }
+         cleanFs()
+       },
+@@ -308,14 +412,89 @@ export async function connect (connectOptions: ConnectOptions) {
+       })
+     }
+   }
++  // Orthros: what ends a session as the game ends it — its disconnect screen; its Cancel while connecting to a server;
++  // leaving without reloading the page — and where it goes back to: the server list after a server, the title screen
++  // after a world (single player, a private world) or from the death screen
++  const toTitleScreen = () => !!singleplayer || !connectOptions.server || !!currentServerWorld()
++  /** a connection to a server (a private world's too): the game's disconnect screen; single player and a peer's world keep the client's */
++  const serverSession = !!connectOptions.server && !singleplayer && !p2pMultiplayer
++  /** the login succeeded (the configuration or the world began): a disconnect is then "Connection Lost" */
++  let pastLogin = false
++  /**
++   * The game's disconnect screen: "Failed to connect to the server" or "Connection Lost", then `reason` (a text
++   * component) once. Not for a local world (single player, a peer's): the client's own error screen, `client` — its
++   * Reconnect (a reload) is what recovers a local server that failed. Nothing once the session has ended.
++   */
++  const showDisconnected = (reason: Record<string, any>, client: { status: string, message?: Record<string, any> }) => {
++    if (ended) return
++    if (!serverSession) {
++      setLoadingScreenStatus(client.status, true, undefined, undefined, client.message)
++      appStatusState.showReconnect = true
++      return
++    }
++    setLoadingScreenStatus(pastLogin ? gameText('disconnect.lost', 'Connection Lost') : gameText('connect.failed', 'Failed to connect to the server'), true, undefined, undefined, reason)
++    appStatusState.disconnectScreen = toTitleScreen() ? 'title' : 'servers'
++  }
++  /** Vanilla's Cancel (ConnectScreen): the connection abandoned, the server list again. */
++  const cancelConnection = () => {
++    if (ended) return
++    console.log('Connection cancelled')
++    handleSessionEnd(true)
++    // (a progress reporter an earlier session left may show its last message again: none)
++    setLoadingScreenStatus(undefined)
++    returnToMenus(toTitleScreen())
++  }
++  /** The pause screen's Disconnect, the death screen's Title Screen (flyingSquidUtils disconnect): left without a reload. */
++  const leaveSession = () => {
++    if (ended) return
++    const toTitle = toTitleScreen() || activeModalStack.some(m => m.reactType === 'death-screen')
++    console.log('Left the session')
++    handleSessionEnd(true)
++    setLoadingScreenStatus(undefined)
++    resetStateAfterDisconnect()
++    returnToMenus(toTitle)
++  }
++  /**
++   * A connection that ended without the server's word: the game's screen and reason — "Timed out" (no keep-alive, the
++   * read timeout), "End of stream" (closed), why a connection that never opened failed.
++   */
++  const endSession = (endReason: string) => {
++    if (ended) return
++    console.log('disconnected for', endReason)
++    let reason = endReason
++    if (lastKnownKickReason) {
++      reason = lastKnownKickReason
++    } else if (endReason === 'keepAliveError' || endReason === 'timeout') {
++      reason = gameText('disconnect.timeout', 'Timed out')
++    } else if (!endReason || endReason === 'socketClosed' || endReason === 'WebSocket connection closed with unknown reason') {
++      reason = (!socketOpened && socketError) || gameText('disconnect.endOfStream', 'End of stream')
++    }
++    // close all modals
++    for (const modal of activeModalStack) {
++      hideModal(modal)
++    }
++    showDisconnected({ text: reason }, { status: `You have been disconnected from the server. End reason:\n${endReason === 'socketClosed' ? lastKnownKickReason ?? 'Connection with proxy server lost' : endReason}` })
++    onPossibleErrorDisconnect()
++    handleSessionEnd()
++    if (isCypress()) throw new Error(`disconnected: ${endReason}`)
++  }
++  connectionExits.leave = leaveSession
++  if (connectOptions.server && !singleplayer && !currentServerWorld()) {
++    connectionExits.cancel = cancelConnection
++    appStatusState.cancellable = true
++  }
++
+   let lastPacket = undefined as string | undefined
+   const onPossibleErrorDisconnect = () => {
++    // (Orthros: in the console only — the game's screen shows no packet)
+     if (lastPacket && bot?._client && bot._client.state !== states.PLAY) {
+-      appStatusState.descriptionHint = `Last Server Packet: ${lastPacket}`
++      console.log('Last server packet before the disconnect:', lastPacket)
+     }
+   }
+   const handleError = (err: unknown, source: string) => {
+     console.error(`[${source}]`, err)
++    // (Orthros: a late error of a session already over — cancelled, left — is only logged: the menus stay)
++    if (ended) return
+     if (err === 'ResizeObserver loop completed with undelivered notifications.') {
+       return
+     }
+@@ -331,8 +510,10 @@ export async function connect (connectOptions: ConnectOptions) {
+       hideModal(modal)
+     }
+ 
+-    setLoadingScreenStatus(formatLoadingScreenError(source, err), true)
+-    appStatusState.showReconnect = true
++    // (Orthros: the game's disconnect screen, the error's message its reason — without its stack frame, which the console has)
++    const message = err instanceof Error ? err.message : typeof err === 'object' && err && 'message' in err ? String((err as { message: unknown }).message) : String(err)
++    const hint = guessProblem(message)
++    showDisconnected({ text: `${err instanceof UserError ? message : `${source}: ${message}`}${hint ? `\n\n${hint}` : ''}` }, { status: formatLoadingScreenError(source, err) })
+     onPossibleErrorDisconnect()
+     handleSessionEnd()
+   }
+@@ -393,6 +574,9 @@ export async function connect (connectOptions: ConnectOptions) {
+   }
+ 
+   let updateDataAfterJoin = () => { }
++  /** the proxied connection: opened, else the error it failed with */
++  let socketOpened = false
++  let socketError = undefined as string | undefined
+   let localServer
+   let localReplaySession: ReturnType<typeof startLocalReplayServer> | undefined
+   let lastKnownKickReason = undefined as string | undefined
+@@ -421,10 +605,12 @@ export async function connect (connectOptions: ConnectOptions) {
+       ])
+       loadingTimerState.networkOnlyStart = 0
+     })
++    // (Orthros: cancelled meanwhile — nothing more of this connection)
++    if (ended) return
+ 
+     let dataDownloaded = false
+     const downloadMcData = async (version: string) => {
+-      if (dataDownloaded) return
++      if (dataDownloaded || ended) return
+       dataDownloaded = true
+       appViewer.resourcesManager.currentConfig = { version, texturesVersion: options.useVersionsTextures || undefined }
+       beginLoadingStage('textures')
+@@ -616,6 +802,7 @@ export async function connect (connectOptions: ConnectOptions) {
+     }
+ 
+     const brand = clientDataStream ? 'minecraft-web-client' : undefined
++    if (ended) return
+     beginLoadingStage('connect')
+     bot = mineflayer.createBot({
+       host: server.host,
+@@ -688,9 +875,9 @@ export async function connect (connectOptions: ConnectOptions) {
+       viewDistance: renderDistance,
+       // (Skin Customization: the skin parts shown and the main hand, in the client information)
+       ...botSkinSettings(),
+-      checkTimeoutInterval: 240 * 1000,
+-      // noPongTimeout: 240 * 1000,
+-      closeTimeout: 240 * 1000,
++      // (Orthros: a server's keep-alive missing for 45 s ends the connection, as a server ends a client that answers none
++      // for 30 s — "Timed out"; with the game's read timeout below. 240 s kept a dead connection on screen for 4 minutes)
++      checkTimeoutInterval: 45 * 1000,
+       respawn: options.autoRespawn,
+       // the physics' ticks a stalled page catches up with, as vanilla's (at most 10 a frame): with 0 the player went
+       // slower than the server's time while the page stalled, and was pulled back
+@@ -740,9 +927,32 @@ export async function connect (connectOptions: ConnectOptions) {
+           if (!bot || ended) return
+           bot.emit('end', lastKnownKickReason ?? 'WebSocket connection closed with unknown reason')
+         }
++        // (Orthros: why a connection that never opened failed, as the game shows its exception's message)
++        bot._client.socket.on('error', (err) => {
++          // (net-browserify gives a string, Node's sockets an Error)
++          socketError ??= typeof err === 'string' ? err : String(err?.message ?? err)
++        })
+ 
+         bot._client.socket.on('connect', () => {
+           console.log('Proxy WebSocket connection established')
++          socketOpened = true
++          // Orthros: the game's read timeout — nothing received for READ_TIMEOUT_MS ends the connection, "Timed out"
++          // (decided a second later: messages a page that stood still has queued meanwhile come in first)
++          let lastData = performance.now()
++          //@ts-expect-error
++          bot._client.socket._ws.addEventListener('message', () => { lastData = performance.now() })
++          const readTimeout = setInterval(() => {
++            if (ended) {
++              clearInterval(readTimeout)
++              return
++            }
++            if (performance.now() - lastData < READ_TIMEOUT_MS) return
++            setTimeout(() => {
++              if (ended || performance.now() - lastData < READ_TIMEOUT_MS) return
++              clearInterval(readTimeout)
++              endSession('timeout')
++            }, 1000)
++          }, 5000)
+           //@ts-expect-error
+           bot._client.socket._ws.addEventListener('close', () => {
+             console.log('WebSocket connection closed')
+@@ -785,13 +995,15 @@ export async function connect (connectOptions: ConnectOptions) {
+ 
+   bot.on('kicked', (kickReason) => {
+     console.log('You were kicked!', kickReason)
++    // (Orthros: a session already over — cancelled, left — keeps the menus)
++    if (ended) return
+     const { formatted: kickReasonFormatted, plain: kickReasonString } = parseFormattedMessagePacket(kickReason)
+     // close all modals
+     for (const modal of activeModalStack) {
+       hideModal(modal)
+     }
+-    setLoadingScreenStatus(`The Minecraft server kicked you. Kick reason: ${kickReasonString}`, true, undefined, undefined, kickReasonFormatted)
+-    appStatusState.showReconnect = true
++    // (Orthros: the game's screen — its title, then the server's reason once, formatted)
++    showDisconnected(kickReasonFormatted && typeof kickReasonFormatted === 'object' ? kickReasonFormatted : { text: String(kickReasonFormatted ?? kickReasonString ?? '') }, { status: `The Minecraft server kicked you. Kick reason: ${kickReasonString}`, message: kickReasonFormatted })
+     handleSessionEnd(true)
+   })
+ 
+@@ -801,32 +1013,20 @@ export async function connect (connectOptions: ConnectOptions) {
+   bot._client.on('packet', packetBeforePlay as any)
+   const playStateSwitch = (newState) => {
+     onConnectionStateChanged(newState)
++    if (newState === 'configuration' || newState === 'play') pastLogin = true
+     if (newState === 'play') {
+       bot._client.removeListener('packet', packetBeforePlay)
+     }
+   }
+   bot._client.on('state', playStateSwitch)
+ 
+-  bot.on('end', (endReason) => {
+-    if (ended) return
+-    console.log('disconnected for', endReason)
+-    if (endReason === 'socketClosed') {
+-      endReason = lastKnownKickReason ?? 'Connection with proxy server lost'
+-    }
+-    // close all modals
+-    for (const modal of activeModalStack) {
+-      hideModal(modal)
+-    }
+-    setLoadingScreenStatus(`You have been disconnected from the server. End reason:\n${endReason}`, true)
+-    appStatusState.showReconnect = true
+-    onPossibleErrorDisconnect()
+-    handleSessionEnd()
+-    if (isCypress()) throw new Error(`disconnected: ${endReason}`)
+-  })
++  bot.on('end', (endReason) => endSession(endReason))
+ 
+   onBotCreate()
+ 
+   bot.once('login', () => {
++    // (Orthros: the world's login — the game's level loading screen, without Cancel)
++    appStatusState.cancellable = false
+     miscUiState.hadConnected = true
+     errorAbortController.abort()
+     loadingTimerState.networkOnlyStart = 0
+@@ -983,8 +1183,11 @@ export async function connect (connectOptions: ConnectOptions) {
+ 
+       if (appStatusState.isError) return
+ 
++      // (Orthros: a server's world, as the game shows it — "Loading terrain..." until the player's column and its eight
++      // neighbours are drawn, never all of them; single player keeps its own wait below)
++      const serverTerrain = !singleplayer && options.waitForChunksRender !== false
+       const waitForChunks = async () => {
+-        if (!appViewer.backend || appViewer.rendererState.world.allChunksLoaded || !shouldWaitForChunks(!!singleplayer)) {
++        if (!appViewer.backend || (!serverTerrain && (appViewer.rendererState.world.allChunksLoaded || !shouldWaitForChunks(!!singleplayer)))) {
+           return
+         }
+ 
+@@ -1009,12 +1212,13 @@ export async function connect (connectOptions: ConnectOptions) {
+           'Loading chunks',
+           'chunks',
+           async () => {
+-            await Promise.race([waitForChunksToLoad(progress, true), stalled])
++            await Promise.race([serverTerrain ? waitForPlayerArea(TERRAIN_WAIT_MAX_MS, () => ended) : waitForChunksToLoad(progress, true), stalled])
+           }
+         ).finally(() => { clearInterval(stallTimer) })
+       }
+ 
+       await waitForChunks()
++      if (ended) return
+ 
+       setTimeout(() => {
+         if (appQueryParams.suggest_save) {
+@@ -1063,6 +1267,37 @@ export async function connect (connectOptions: ConnectOptions) {
+   // don't use spawn event, player can be dead
+   bot.once(spawnEarlier ? 'forcedMove' : 'health', displayWorld)
+ 
++  // Orthros: a respawn — after death, through a portal — shows the game's "Loading terrain..." until the player's
++  // surroundings at the new position are drawn (at most 30 s, as the game's); the death screen goes on its own
++  let terrainWait = 0
++  bot.on('respawn', () => {
++    if (!miscUiState.gameLoaded || ended) return
++    const id = ++terrainWait
++    const start = performance.now()
++    setLoadingScreenStatus(gameText('multiplayer.downloadingTerrain', 'Loading terrain...'), false, true)
++    const drawn = watchDrawnColumns()
++    void (async () => {
++      // (the new position first: the server sends it right after the respawn)
++      const client = bot._client
++      await new Promise<void>(resolve => {
++        const placed = () => {
++          clearTimeout(timer)
++          resolve()
++        }
++        const timer = setTimeout(() => {
++          client.removeListener('position', placed)
++          resolve()
++        }, 5000)
++        client.once('position', placed)
++      })
++      await waitForPlayerArea(TERRAIN_WAIT_MAX_MS, () => ended || id !== terrainWait, drawn)
++      drawn.stop()
++      if (ended || id !== terrainWait || appStatusState.isError) return
++      console.log(`Loading terrain after a respawn: ${Math.round(performance.now() - start)} ms, ${JSON.stringify(playerColumnsDrawn(1, drawn))}`)
++      setLoadingScreenStatus(undefined)
++    })()
++  })
++
+   if (singleplayer && connectOptions.serverOverrides.worldFolder) {
+     fsState.saveLoaded = true
+   }
+diff --git a/src/loadingProgress.ts b/src/loadingProgress.ts
+index 963835e..69a27a4 100644
+--- a/src/loadingProgress.ts
++++ b/src/loadingProgress.ts
+@@ -1,4 +1,5 @@
+ import { proxy } from 'valtio'
++import { connectionExits } from './connectionExits'
+ import { LoadingProgressModel, LoadingStageDef } from './loadingProgressModel'
+ import { subscribeWorldgenStartup, WorldgenStartupSummary } from './worldgen/workerProgress'
+ 
+@@ -21,19 +22,23 @@ const SINGLEPLAYER_STAGES: LoadingStageDef[] = [
+ // textures 1.3 s, connect + login + join 0.6 s together. Stages that cannot happen for a connection (no proxy for wss:// servers, a fixed version, no Microsoft account) are left out
+ // when the bar starts, so they do not make it jump; the others that do not happen (no configuration phase before 1.20.2, no server resource pack)
+ // are passed over when a later stage begins.
+-const SERVER_STAGES: Array<LoadingStageDef & { when?: keyof ServerLoadingOptions }> = [
+-  { id: 'data', label: 'Loading game data', weight: 12, expectedMs: 1200 },
+-  { id: 'proxy', label: 'Finding the best proxy', weight: 6, expectedMs: 1200, when: 'autoProxy' },
+-  { id: 'version', label: 'Checking the server', weight: 16, expectedMs: 1500, when: 'autoVersion' },
+-  { id: 'textures', label: 'Preparing textures', weight: 10, expectedMs: 900 },
+-  { id: 'auth', label: 'Signing in', weight: 10, expectedMs: 2500, when: 'microsoftAuth' },
+-  { id: 'connect', label: 'Connecting to the server', weight: 4, expectedMs: 300 },
+-  { id: 'login', label: 'Logging in', weight: 3, expectedMs: 300 },
+-  { id: 'config', label: 'Receiving server data', weight: 3, expectedMs: 400 },
+-  { id: 'join', label: 'Joining the world', weight: 3, expectedMs: 400 },
+-  { id: 'resourcePack', label: 'Downloading server resource pack', weight: 12, expectedMs: 4000 },
+-  { id: 'viewer', label: 'Starting renderer', weight: 10, expectedMs: 1500 },
+-  { id: 'chunks', label: 'Loading chunks', weight: 30, expectedMs: 8000, when: 'waitForChunks' }
++// Orthros: each stage says what the game's own screens say then (`key`, its language's text; `label`, its English):
++// "Connecting to the server..." (ConnectScreen) until the login succeeds — what the client prepares first, which the
++// installed game has already, included —, "Joining world..." through the configuration, then "Loading terrain..."
++// (the level loading screen) once the world's login came, until the player's surroundings are drawn.
++const SERVER_STAGES: Array<LoadingStageDef & { when?: keyof ServerLoadingOptions, key: string }> = [
++  { id: 'data', label: 'Connecting to the server...', key: 'connect.connecting', weight: 12, expectedMs: 1200 },
++  { id: 'proxy', label: 'Connecting to the server...', key: 'connect.connecting', weight: 6, expectedMs: 1200, when: 'autoProxy' },
++  { id: 'version', label: 'Connecting to the server...', key: 'connect.connecting', weight: 16, expectedMs: 1500, when: 'autoVersion' },
++  { id: 'textures', label: 'Connecting to the server...', key: 'connect.connecting', weight: 10, expectedMs: 900 },
++  { id: 'auth', label: 'Logging in...', key: 'connect.authorizing', weight: 10, expectedMs: 2500, when: 'microsoftAuth' },
++  { id: 'connect', label: 'Connecting to the server...', key: 'connect.connecting', weight: 4, expectedMs: 300 },
++  { id: 'login', label: 'Connecting to the server...', key: 'connect.connecting', weight: 3, expectedMs: 300 },
++  { id: 'config', label: 'Joining world...', key: 'connect.joining', weight: 3, expectedMs: 400 },
++  { id: 'join', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 3, expectedMs: 400 },
++  { id: 'resourcePack', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 12, expectedMs: 4000 },
++  { id: 'viewer', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 10, expectedMs: 1500 },
++  { id: 'chunks', label: 'Loading terrain...', key: 'multiplayer.downloadingTerrain', weight: 30, expectedMs: 8000, when: 'waitForChunks' }
+ ]
+ 
+ export interface ServerLoadingOptions {
+@@ -65,7 +70,8 @@ let startedAt = 0
+ const refresh = () => {
+   if (!model) return
+   loadingProgressState.value = model.value()
+-  loadingProgressState.label = model.currentStage?.label ?? ''
++  const stage = model.currentStage as (LoadingStageDef & { key?: string }) | undefined
++  loadingProgressState.label = stage?.key ? connectionExits.text(stage.key, stage.label) : stage?.label ?? ''
+   loadingProgressState.detail = model.detail
+ }
+ 
+diff --git a/src/mineflayer/mc-protocol.ts b/src/mineflayer/mc-protocol.ts
+index 392f94e..90144c9 100644
+--- a/src/mineflayer/mc-protocol.ts
++++ b/src/mineflayer/mc-protocol.ts
+@@ -31,6 +31,12 @@ customEvents.on('mineflayerBotCreated', () => {
+   }
+ 
+   const onClientError = (err, data) => {
++    // (Orthros: a server's keep-alive missing ends the connection — the game's "Timed out" on its disconnect screen —,
++    // not an error of the client's to report)
++    if (String(err?.message ?? err).startsWith('client timed out')) {
++      console.warn(String(err))
++      return
++    }
+     const error = new MinecraftProtocolError(`Minecraft protocol client error: ${String(err)}`, err, data)
+     reportError(error)
+   }
+diff --git a/src/mineflayer/minecraft-protocol-extra.ts b/src/mineflayer/minecraft-protocol-extra.ts
+index 6526097..740c8ff 100644
+--- a/src/mineflayer/minecraft-protocol-extra.ts
++++ b/src/mineflayer/minecraft-protocol-extra.ts
+@@ -46,7 +46,9 @@ export const pingServerVersion = async (ip: string, port?: number, mergeOptions:
+   }
+ }
+ 
+-const MAX_PACKET_SIZE = 2_097_152 // 2mb
++// (Orthros: the game's own limit — its CompressionDecoder's largest uncompressed packet, 8 MiB, as minecraft-protocol's
++// decompressor —; a server's packet between 2 and 8 MiB was dropped)
++const MAX_PACKET_SIZE = 8_388_608
+ const CHAT_MAX_PACKET_DEPTH = 200 // todo improve perf
+ 
+ const CHAT_VALIDATE_PACKETS = new Set([
+diff --git a/src/mineflayer/timers.ts b/src/mineflayer/timers.ts
+index 9911071..c69f390 100644
+--- a/src/mineflayer/timers.ts
++++ b/src/mineflayer/timers.ts
+@@ -1,19 +1,22 @@
+ import { subscribeKey } from 'valtio/utils'
+ import { preventThrottlingWithSound } from '../core/timers'
+ import { options } from '../optionsStorage'
++import { miscUiState } from '../globalState'
+ 
+ customEvents.on('mineflayerBotCreated', () => {
+   const abortController = new AbortController()
+ 
+   const maybeGoBackgroundKickPrevention = () => {
+-    if (options.preventBackgroundTimeoutKick && !bot.backgroundKickPrevention) {
++    // (Orthros: for a connection to a server only — single player's own server times nobody out)
++    if (options.preventBackgroundTimeoutKick && !bot.backgroundKickPrevention && !miscUiState.singleplayer) {
+       const unsub = preventThrottlingWithSound()
+       bot.on('end', unsub)
+       bot.backgroundKickPrevention = true
+     }
+   }
+   maybeGoBackgroundKickPrevention()
+-  subscribeKey(options, 'preventBackgroundTimeoutKick', (value) => {
++  // (Orthros: these subscriptions end with the session — a page now plays several without reloading)
++  const unsubscribeKickPrevention = subscribeKey(options, 'preventBackgroundTimeoutKick', (value) => {
+     maybeGoBackgroundKickPrevention()
+   })
+ 
+@@ -50,7 +53,7 @@ customEvents.on('mineflayerBotCreated', () => {
+     signal: abortController.signal,
+   })
+   void requestWakeLock()
+-  subscribeKey(options, 'preventSleep', (value) => {
++  const unsubscribeSleep = subscribeKey(options, 'preventSleep', (value) => {
+     void requestWakeLock()
+   })
+ 
+@@ -59,6 +62,8 @@ customEvents.on('mineflayerBotCreated', () => {
+       void bot.wakeLock.release()
+     }
+     abortController.abort()
++    unsubscribeKickPrevention()
++    unsubscribeSleep()
+   })
+ })
+ 
+diff --git a/src/react/AppStatus.tsx b/src/react/AppStatus.tsx
+index 6eeebdf..7916d4e 100644
+--- a/src/react/AppStatus.tsx
++++ b/src/react/AppStatus.tsx
+@@ -21,6 +21,17 @@ const AppStatusBase = ({
+   progress = undefined as undefined | { value: number, label: string, detail?: string, step?: string },
+   /** seconds without any change on the loading screen (shown with a Reload button), undefined while it moves */
+   stalledSeconds = undefined as undefined | number,
++  /**
++   * Orthros: the game's own screen — connecting (ConnectScreen), loading the terrain (a plain bar: no percentage, step
++   * or stall notice) or disconnected (DisconnectedScreen: its grey title, the reason, one button) — without the client's
++   * details (server, proxy, version, name, release, last status) or its Reconnect and Reset App
++   */
++  vanilla = false,
++  /** the back button's label (vanilla: Back to Server List, Back to Title Screen) */
++  backLabel = 'Back',
++  /** connecting: the game's Cancel */
++  cancelAction = undefined as undefined | (() => void),
++  cancelLabel = 'Cancel',
+   children
+ }) => {
+   const [loadingDotIndex, setLoadingDotIndex] = useState(0)
+@@ -53,7 +64,7 @@ const AppStatusBase = ({
+   return (
+     <div className=''>
+       <Screen
+-        className={`small-content ${isError ? '' : 'loading-centered'}`}
++        className={`small-content ${isError && !vanilla ? '' : 'loading-centered'}`}
+         titleSelectable={isError}
+         title={
+           <>
+@@ -62,6 +73,8 @@ const AppStatusBase = ({
+               style={{
+                 wordBreak: 'break-word',
+                 whiteSpace: 'pre-wrap',
++                // (the game's disconnect screen: its title in grey, the reason in white)
++                ...(vanilla && isError ? { color: '#a0a0a0' } : {}),
+               }}
+             >
+               {progress ? progress.label || status : status}
+@@ -89,12 +102,12 @@ const AppStatusBase = ({
+                   <div className={styles.fill} style={{ width: `${Math.round((progress?.value ?? 0) * 100)}%` }} />
+                 </div>
+               </div>
+-              <div className={styles.progressInfo}>
++              {!vanilla && <div className={styles.progressInfo}>
+                 <span>{progress?.detail ?? ''}</span>
+                 <span>{Math.round((progress?.value ?? 0) * 100)}%</span>
+-              </div>
++              </div>}
+               {/* positioned under the bar, out of the layout: the loading screen stays centred as before */}
+-              {progress && (progress.step || stalledSeconds !== undefined) && <div className={styles.progressExtra}>
++              {!vanilla && progress && (progress.step || stalledSeconds !== undefined) && <div className={styles.progressExtra}>
+                 {progress.step && <div className={styles.progressStep}>{progress.step}</div>}
+                 {stalledSeconds !== undefined && <div className={styles.progressStall}>
+                   <span>No progress for {stalledSeconds} s</span>
+@@ -103,9 +116,9 @@ const AppStatusBase = ({
+                 </div>}
+               </div>}
+             </div>}
+-            <p className={styles.description}>{description}</p>
+-            <p className={styles['last-status']}>{lastStatus ? `Last status: ${lastStatus}` : lastStatus}</p>
+-            {isError && <p className={`app-status-title-context-info ${styles.appStatusTitleContextInfo}`}>
++            <p className={vanilla ? styles.reason : styles.description}>{description}</p>
++            {!vanilla && <p className={styles['last-status']}>{lastStatus ? `Last status: ${lastStatus}` : lastStatus}</p>}
++            {isError && !vanilla && <p className={`app-status-title-context-info ${styles.appStatusTitleContextInfo}`}>
+               S: {connectOptions?.server ?? 'N/A'} {' '}
+               P: {connectionProxy ?? 'N/A'} {' '}
+               V: {connectOptions?.botVersion ?? 'auto'} {' '}
+@@ -114,15 +127,16 @@ const AppStatusBase = ({
+             </p>}
+           </>
+         }
+-        backdrop='dirt'
++        /* (the game's menu background since 1.20.5 — what is behind, blurred — not the old dirt) */
++        backdrop
+       >
+         {isError && (
+           <>
+-            {showReconnect && onReconnect && <Button onClick={onReconnect}>
++            {showReconnect && onReconnect && !vanilla && <Button onClick={onReconnect}>
+               <b>Reconnect</b>
+             </Button>}
+             {actionsSlot}
+-            {!lockConnect && <Button
++            {!lockConnect && !vanilla && <Button
+               onClick={() => {
+                 if (location.search) {
+                   location.search = ''
+@@ -133,9 +147,10 @@ const AppStatusBase = ({
+             >
+               <b>Reset App (recommended)</b>
+             </Button>}
+-            {backAction && <Button label="Back" onClick={backAction} />}
++            {backAction && <Button label={backLabel} noTranslate={vanilla} onClick={backAction} />}
+           </>
+         )}
++        {!isError && cancelAction && <Button label={cancelLabel} noTranslate onClick={cancelAction} />}
+         {children}
+         {/* (Orthros: not the client's join timer in a corner — not the game's; loadingTimerState keeps the times) */}
+       </Screen>
+diff --git a/src/react/AppStatusProvider.tsx b/src/react/AppStatusProvider.tsx
+index 3156147..463f7ee 100644
+--- a/src/react/AppStatusProvider.tsx
++++ b/src/react/AppStatusProvider.tsx
+@@ -5,14 +5,13 @@ import { guessProblem } from '../errorLoadingScreenHelpers'
+ import type { ConnectOptions } from '../connect'
+ import { downloadPacketsReplay, packetsRecordingState, replayLogger } from '../packetsReplay/packetsReplayLegacy'
+ import { getProxyDetails } from '../microsoftAuthflow'
+-import { downloadAutoCapturedPackets, getLastAutoCapturedPackets } from '../mineflayer/plugins/packetsRecording'
+ import { appQueryParams } from '../appParams'
+ import { lastConnectOptions } from '../appStatus'
++import { connectionExits } from '../connectionExits'
+ import { loadingProgressState } from '../loadingProgress'
+ import { useLoadingStall } from './useLoadingStall'
+ import AppStatus from './AppStatus'
+ import DiveTransition from './DiveTransition'
+-import { useDidUpdateEffect } from './utils'
+ import { useIsModalActive } from './utilsApp'
+ import Button from './Button'
+ import { updateAuthenticatedAccountData, updateLoadedServerData, AuthenticatedAccount } from './serversStorage'
+@@ -32,7 +31,14 @@ const initialState = {
+   loadingChunksDataPlayerChunk: null as null | { x: number, z: number },
+   isDisplaying: false,
+   minecraftJsonMessage: null as null | Record<string, any>,
+-  showReconnect: false
++  showReconnect: false,
++  /**
++   * Orthros: the game's disconnect screen (DisconnectedScreen: its title, the reason, one button) and where its button
++   * leads — the server list after a server, the title screen after a world
++   */
++  disconnectScreen: null as null | 'servers' | 'title',
++  /** Orthros: connecting to a server, before its world: the game's Cancel (ConnectScreen) */
++  cancellable: false
+ }
+ export const appStatusState = proxy(initialState)
+ export const resetAppStatusState = () => {
+@@ -53,6 +59,19 @@ export const reconnectReload = () => {
+   window.location.reload()
+ }
+ 
++/**
++ * Orthros: back to the menus as the game goes back, without reloading the page — the server list (its parent screen)
++ * after a server, the title screen after a world —, what the session left behind cleaned up first.
++ */
++export const returnToMenus = (toTitle: boolean) => {
++  maybeCleanupAfterDisconnect()
++  resetAppStatusState()
++  miscUiState.gameLoaded = false
++  miscUiState.loadedDataVersion = null
++  window.loadedData = undefined
++  insertActiveModalStack('', toTitle ? [] : [{ reactType: 'serversList' }])
++}
++
+ export const quickDevReconnect = () => {
+   if (!lastConnectOptions.value) {
+     return
+@@ -77,61 +96,16 @@ const AppStatusProviderBase = () => {
+   }
+ 
+   const usingState = (isOpen ? currentState : lastState.current) as typeof currentState
+-  const { isError, lastStatus, maybeRecoverable, status, hideDots, descriptionHint, loadingChunksData, loadingChunksDataPlayerChunk, minecraftJsonMessage, showReconnect } = usingState
++  const { isError, lastStatus, maybeRecoverable, status, hideDots, descriptionHint, loadingChunksData, loadingChunksDataPlayerChunk, minecraftJsonMessage, showReconnect, disconnectScreen, cancellable } = usingState
++  // (Orthros: a server's connecting and terrain screens and every disconnect screen are the game's: a plain bar, no
++  // client details)
++  const vanilla = !!disconnectScreen || (!isError && !!lastConnectOptions.value && !lastConnectOptions.value.singleplayer)
+   // the step reporter's message (e.g. "Downloading Minecraft data - (mc-data)") is more precise than the bar's stage label
+   const progressStep = loadingProgress.active && status && status !== loadingProgress.label ? status : undefined
+   const stalledSeconds = useLoadingStall(`${loadingProgress.label}|${loadingProgress.detail}|${status}`, isOpen && !isError && loadingProgress.active)
+ 
+-  useDidUpdateEffect(() => {
+-    // todo play effect only when world successfully loaded
+-    if (!isOpen) {
+-      const startDiveAnimation = (divingElem: HTMLElement) => {
+-        divingElem.style.animationName = 'dive-animation'
+-        divingElem.parentElement!.style.perspective = '1200px'
+-        divingElem.onanimationend = () => {
+-          divingElem.parentElement!.style.perspective = ''
+-          divingElem.onanimationend = null
+-        }
+-      }
+-
+-      const divingElem = document.querySelector('#viewer-canvas')
+-      let observer: MutationObserver | null = null
+-      if (divingElem) {
+-        startDiveAnimation(divingElem as HTMLElement)
+-      } else {
+-        observer = new MutationObserver((mutations) => {
+-          const divingElem = document.querySelector('#viewer-canvas')
+-          if (divingElem) {
+-            startDiveAnimation(divingElem as HTMLElement)
+-            observer!.disconnect()
+-          }
+-        })
+-        observer.observe(document.body, {
+-          childList: true,
+-          subtree: true
+-        })
+-      }
+-      return () => {
+-        if (observer) {
+-          observer.disconnect()
+-        }
+-      }
+-    }
+-  }, [isOpen])
+-
+-  useEffect(() => {
+-    const controller = new AbortController()
+-    window.addEventListener('keyup', (e) => {
+-      if ('input textarea select'.split(' ').includes((e.target as HTMLElement).tagName?.toLowerCase() ?? '')) return
+-      if (activeModalStack.at(-1)?.reactType !== 'app-status') return
+-      // todo do only if reconnect is possible
+-      if (e.code !== 'KeyR' || !lastConnectOptions.value) return
+-      quickDevReconnect()
+-    }, {
+-      signal: controller.signal
+-    })
+-    return () => controller.abort()
+-  }, [])
++  // (Orthros: the game's screens come and go at once — no dive of the world into view when they close —, and R does not
++  // reconnect from them: neither is the game's)
+ 
+   const displayAuthButton = status.includes('This server appears to be an online server and you are providing no authentication.')
+     || JSON.stringify(minecraftJsonMessage ?? {}).toLowerCase().includes('authenticate')
+@@ -150,11 +124,12 @@ const AppStatusProviderBase = () => {
+     quickDevReconnect()
+   }
+ 
+-  const lastAutoCapturedPackets = getLastAutoCapturedPackets()
+   const lockConnect = appQueryParams.lockConnect === 'true'
+   const wasDisconnected = showReconnect
+   let backAction = undefined as (() => void) | undefined
+-  if (maybeRecoverable && (!lockConnect || !wasDisconnected)) {
++  if (disconnectScreen) {
++    backAction = () => returnToMenus(disconnectScreen === 'title')
++  } else if (maybeRecoverable && (!lockConnect || !wasDisconnected)) {
+     backAction = () => {
+       maybeCleanupAfterDisconnect()
+ 
+@@ -176,10 +151,15 @@ const AppStatusProviderBase = () => {
+       }
+     }
+   }
+-  return <DiveTransition open={isOpen} isError={isError}>
++  // (no fade when it closes: the game's screens go at once)
++  return <DiveTransition open={isOpen} isError>
+     <AppStatus
+       progress={loadingProgress.active ? { value: loadingProgress.value, label: loadingProgress.label, detail: loadingProgress.detail, step: progressStep } : undefined}
+-      stalledSeconds={stalledSeconds}
++      stalledSeconds={vanilla ? undefined : stalledSeconds}
++      vanilla={vanilla}
++      backLabel={disconnectScreen ? (disconnectScreen === 'title' ? connectionExits.text('gui.toTitle', 'Back to Title Screen') : connectionExits.text('gui.toMenu', 'Back to Server List')) : undefined}
++      cancelAction={cancellable && !isError ? connectionExits.cancel : undefined}
++      cancelLabel={connectionExits.text('gui.cancel', 'Cancel')}
+       status={status}
+       isError={isError || status === ''} // display back button if status is empty as probably our app is errored
+       hideDots={hideDots}
+@@ -187,17 +167,19 @@ const AppStatusProviderBase = () => {
+       showReconnect={showReconnect}
+       onReconnect={reconnectReload}
+       description={<>{
+-        displayAuthButton ? '' : (isError ? guessProblem(status) : '') || descriptionHint
++        displayAuthButton || disconnectScreen ? '' : (isError ? guessProblem(status) : '') || descriptionHint
+       }{
+         minecraftJsonMessage && <MessageFormattedString message={minecraftJsonMessage} />
+       }</>}
+       backAction={backAction}
+       actionsSlot={
+         <>
+-          {displayAuthButton && <Button label='Authenticate' onClick={authReconnectAction} />}
+-          {displayVpnButton && <PossiblyVpnBypassProxyButton reconnect={quickDevReconnect} />}
++          {/* (Orthros: not on the game's disconnect screen, its one button — a reason that names a proxy or asks to
++              authenticate gave the client's Microsoft sign-in or proxy bypass a second one) */}
++          {displayAuthButton && !disconnectScreen && <Button label='Authenticate' onClick={authReconnectAction} />}
++          {displayVpnButton && !disconnectScreen && <PossiblyVpnBypassProxyButton reconnect={quickDevReconnect} />}
+           {replayActive && <Button label={`Download Packets Replay ${replayLogger?.contents.split('\n').length}L`} onClick={downloadPacketsReplay} />}
+-          {wasDisconnected && lastAutoCapturedPackets && <Button label={`Inspect Last ${lastAutoCapturedPackets} Packets`} onClick={() => downloadAutoCapturedPackets()} />}
++          {/* (Orthros: no button to inspect the last packets on a disconnect screen — the client's developers' tool) */}
+         </>
+       }
+     >
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index 64aff4e..437d2d0 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -140,6 +140,10 @@ const ServerRow = ({ server, selected, lockedEditing, onSelect, onAction, rowRef
+         variant='primary'
+         tabIndex={-1}
+         label='Join'
++        // (Orthros: no focus on press — focusing selects the row, and a selected row above it (the first one, selected as
++        // the list opens: a server once joined is saved there) lost its line of actions: the row moved up under the
++        // pointer, the release missed the button and the join was lost)
++        onMouseDown={(e) => e.preventDefault()}
+         onClick={(e) => {
+           e.stopPropagation()
+           onAction('load')
+diff --git a/src/react/appStatus.module.css b/src/react/appStatus.module.css
+index a8995a8..ee87218 100644
+--- a/src/react/appStatus.module.css
++++ b/src/react/appStatus.module.css
+@@ -10,6 +10,18 @@
+   margin-top: 3px;
+ }
+ 
++/* the game's disconnect screen: the reason under the title, white, centred, wrapped between words (vanilla's
++   MultiLineTextWidget, at most the screen's width less 50) */
++.reason {
++  color: white;
++  text-align: center;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  max-width: calc(100vw / var(--guiScale, 1) - 50px);
++  padding: 0;
++  margin: 6px 0 0;
++}
++
+ .last-status {
+   color: #808080;
+ }
+diff --git a/src/react/appStatus.module.css.d.ts b/src/react/appStatus.module.css.d.ts
+index a1c98b3..20be2ac 100644
+--- a/src/react/appStatus.module.css.d.ts
++++ b/src/react/appStatus.module.css.d.ts
+@@ -18,6 +18,7 @@ interface CssExports {
+   progressInfo: string;
+   progressStall: string;
+   progressStep: string;
++  reason: string;
+   track: string;
+ }
+ declare const cssExports: CssExports;
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 1a8754c..a414181 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -68,7 +68,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+       ownHeard.set(soundKey, Date.now())
+     }
+     const soundData = await soundMap.getSoundUrl(soundKey, volume)
+-    if (!soundData) return
++    // (Orthros: the world left meanwhile — the menus now come back without a reload —: nothing more of it)
++    if (!soundData || !miscUiState.gameLoaded) return
+ 
+     const isMuted = options.mutedSounds.includes(soundKey) || options.volume === 0
+     if (position) {
+@@ -77,7 +78,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+         // decodes it)
+         const start = Date.now()
+         const url = await soundFileUrl(soundData.url)
+-        if (url && Date.now() - start <= (soundData.timeout ?? LATE_SOUND_MS)) {
++        if (url && miscUiState.gameLoaded && Date.now() - start <= (soundData.timeout ?? LATE_SOUND_MS)) {
+           appViewer.backend?.soundSystem?.playSound(
+             position,
+             url,
+@@ -88,7 +89,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+           )
+         }
+       }
+-      if (getDistance(bot.entity.position, position) < 4 * 16) {
++      if (miscUiState.gameLoaded && getDistance(bot.entity.position, position) < 4 * 16) {
+         lastPlayedSounds.lastServerPlayed[soundKey] ??= { count: 0, last: 0 }
+         lastPlayedSounds.lastServerPlayed[soundKey].count++
+         lastPlayedSounds.lastServerPlayed[soundKey].last = Date.now()

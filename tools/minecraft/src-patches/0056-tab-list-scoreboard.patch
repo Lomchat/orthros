@@ -1,0 +1,1214 @@
+diff --git a/scripts/makeOptimizedMcData.mjs b/scripts/makeOptimizedMcData.mjs
+index 4dbc41f..c7f3d35 100644
+--- a/scripts/makeOptimizedMcData.mjs
++++ b/scripts/makeOptimizedMcData.mjs
+@@ -85,6 +85,25 @@ const fixAttributeKeyMapper = (version, protocol, dataSet, getRealData) => {
+   Object.assign(mappings, rebuilt)
+ }
+ 
++/**
++ * Orthros: the player_info packet's actions are a bit set in the order of vanilla's ClientboundPlayerInfoUpdatePacket
++ * .Action: … UPDATE_DISPLAY_NAME, UPDATE_LIST_ORDER (bit 6, 1.21.2), UPDATE_HAT (bit 7, 1.21.4). minecraft-data's 1.21.4 to
++ * 26.1 name bit 6 update_hat and bit 7 update_list_order, while reading the fields in vanilla's order (listPriority, then
++ * showHat): a hat change sent alone came as a list order (a varint read from the hat's boolean), a list order alone as
++ * the hat. The two names are put back on their bits (both sides of the table: the single player's server too).
++ */
++const fixPlayerInfoActionBits = (protocol) => {
++  const fields = protocol?.play?.toClient?.types?.packet_player_info?.[1]
++  const action = Array.isArray(fields) ? fields.find((field) => field.name === 'action') : undefined
++  const flags = action?.type?.[0] === 'bitflags' ? action.type[1]?.flags : undefined
++  if (!Array.isArray(flags)) return
++  const hat = flags.indexOf('update_hat')
++  const order = flags.indexOf('update_list_order')
++  if (hat === -1 || order === -1 || order < hat) return
++  flags[hat] = 'update_list_order'
++  flags[order] = 'update_hat'
++}
++
+ // Version clipping support
+ const minVersion = process.env.MIN_MC_VERSION
+ const maxVersion = process.env.MAX_MC_VERSION
+@@ -329,6 +348,7 @@ for (const [i, [version, dataSet]] of versionsArr.reverse().entries()) {
+     }
+     const dataRaw = getRealData(dataType)
+     if (dataType === 'protocol') fixAttributeKeyMapper(version, dataRaw, dataSet, getRealData)
++    if (dataType === 'protocol') fixPlayerInfoActionBits(dataRaw)
+     let rawData = dataRaw
+     if (config.raw) {
+       rawDataVersions[dataType] ??= {}
+diff --git a/src/entityRenderDetails.ts b/src/entityRenderDetails.ts
+index 19cdd36..703adab 100644
+--- a/src/entityRenderDetails.ts
++++ b/src/entityRenderDetails.ts
+@@ -1,21 +1,12 @@
+ // (Orthros) The client's part of the entity details the renderer draws as the game does (minecraft-renderer's
+ // three/entities.ts and three/entity/nameTags.ts): the entity under the crosshair, whose custom name the game shows
+-// (EntityRenderDispatcher.crosshairPickEntity), and each player's below-name line (Player.belowNameDisplay: their score in
+-// the objective shown below names, 0 without one, then the objective's name), kept on the player's entity
+-// (`belowNameDisplay`) and sent again as it changes.
+-import * as nbt from 'prismarine-nbt'
++// (EntityRenderDispatcher.crosshairPickEntity), and each player's below-name line (Entity.belowNameDisplay: their score in
++// the objective shown below names, in its number format, then the objective's name — scoreboardCompat.ts belowNameLine;
++// none without a score since 1.20.3, 0 before), kept on the player's entity (`belowNameDisplay`) and sent again as it
++// changes.
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { getCursorEntity } from './mineflayer/cursorEntity'
+-
+-/** The objective's display name as a chat component (mineflayer keeps the text of a JSON title, or the NBT component). */
+-const objectiveTitle = (title: unknown): unknown => {
+-  if (title === undefined || title === null) return ''
+-  if (typeof title === 'string') return { text: title }
+-  try {
+-    return nbt.simplify(title as any)
+-  } catch {
+-    return { text: String(title) }
+-  }
+-}
++import { belowNameLine } from './mineflayer/scoreboardCompat'
+ 
+ customEvents.on('mineflayerBotCreated', () => {
+   // (the entity under the crosshair, from the mouse plugin's per-tick raycast)
+@@ -30,8 +21,10 @@ customEvents.on('mineflayerBotCreated', () => {
+   const belowName = (username: string | undefined): unknown => {
+     const objective = (bot.scoreboard as any)?.belowName
+     if (!objective || !username) return undefined
+-    const score = objective.itemsMap?.[username]?.value ?? 0
+-    return { text: '', extra: [{ text: String(score) }, { text: ' ' }, objectiveTitle(objective.title)] }
++    const line = belowNameLine(username)
++    if (line) return line
++    // (before 1.20.3 the game made a score of 0 for a player without one: Scoreboard.getOrCreatePlayerScore)
++    return versionToNumber(bot.version) < versionToNumber('1.20.3') ? { text: '', extra: ['0', ' ', objective.title ?? ''] } : undefined
+   }
+ 
+   const refresh = (entity: any) => {
+@@ -61,6 +54,8 @@ customEvents.on('mineflayerBotCreated', () => {
+   // (the position changes after this event: read it once it is done)
+   bot.on('scoreboardPosition', () => queueMicrotask(refreshAll))
+   bot.on('scoreboardDeleted', () => queueMicrotask(refreshAll))
++  // (scoreboardCompat.ts' finished state: a title or number format as the game has it, 1.20.3+ scores)
++  bot.on('scoreboardDisplayChanged' as any, refreshAll)
+ 
+   // (a team's members drawn again as they join or leave it, or as it goes: their names take its prefix, suffix and colour)
+   const refreshMembers = (members: string[] | undefined) => {
+diff --git a/src/mineflayer/playerListCompat.ts b/src/mineflayer/playerListCompat.ts
+new file mode 100644
+index 0000000..1ecd7b9
+--- /dev/null
++++ b/src/mineflayer/playerListCompat.ts
+@@ -0,0 +1,43 @@
++/**
++ * The tab list's data mineflayer leaves out of its players (ClientboundPlayerInfoUpdatePacket, as vanilla's PlayerInfo
++ * keeps it): the list order (1.21.2+, getTabListOrder), whether the hat layer shows (1.21.4+, showHat), and whether the
++ * server gave a tab list name (getTabListDisplayName: mineflayer's displayName is the bare name without one). A player
++ * the server removes is no longer listed, the local one too (mineflayer keeps that one in bot.players).
++ * PlayerListOverlayProvider reads them.
++ */
++
++export type ListedPlayer = import('mineflayer').Player & {
++  /** update_listed (1.19.3+): vanilla lists a player only once the server says so */
++  listed?: number | boolean
++  listOrder?: number
++  showHat?: boolean
++  hasCustomName?: boolean
++}
++
++// (once mineflayer's plugins are in - at inject_allowed, after the version is known -: these listeners after theirs, the
++// player there, new or not)
++customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
++  const playerOf = (uuid: string) => bot.players[(bot as any).uuidToUsername[uuid]] as ListedPlayer | undefined
++
++  bot._client.on('player_info', (packet: { action: any, data?: any[] }) => {
++    const { action } = packet
++    for (const item of packet.data ?? []) {
++      const player = playerOf(item.uuid)
++      if (!player) continue
++      if (typeof action === 'object') {
++        if (action.update_list_order) player.listOrder = item.listPriority ?? 0
++        if (action.update_hat) player.showHat = !!item.showHat
++        if (action.update_display_name) player.hasCustomName = item.displayName !== null && item.displayName !== undefined
++      } else if (action === 'add_player' || action === 'update_display_name') {
++        player.hasCustomName = item.displayName !== null && item.displayName !== undefined
++      }
++    }
++  })
++
++  bot._client.on('player_remove' as any, (packet: { players: string[] }) => {
++    for (const uuid of packet.players) {
++      const player = playerOf(uuid)
++      if (player) player.listed = false
++    }
++  })
++}))
+diff --git a/src/mineflayer/scoreboardCompat.ts b/src/mineflayer/scoreboardCompat.ts
+index 434d1c2..504cb10 100644
+--- a/src/mineflayer/scoreboardCompat.ts
++++ b/src/mineflayer/scoreboardCompat.ts
+@@ -1,15 +1,171 @@
++import nbt from 'prismarine-nbt'
++
++/**
++ * Scoreboards as the game keeps them (ClientPacketListener, Scoreboard), over mineflayer's: these listeners run after
++ * mineflayer's and end with `scoreboardDisplayChanged`, so the interface reads the finished state (ScoreboardProvider,
++ * PlayerListOverlayProvider).
++ * - Scores on 1.20.3+ servers. The score packet lost its `action` field there (a row is set by sending it and removed
++ *   with the new `reset_score` packet), but mineflayer only stores rows of packets with `action === 0`, so no row ever
++ *   showed. Packets that still carry an action (older versions) are left to mineflayer.
++ * - An objective's title as its whole text component (mineflayer kept the `text` of a JSON title, a 1.20.3+ one as raw
++ *   NBT), its render type (integer, hearts) and number format; a score's display name and number format.
++ * - A row's name as vanilla's PlayerTeam.formatNameForTeam: the holder's team prefix, name and suffix, all in the team's
++ *   colour (mineflayer coloured the name only, under the prefix's style).
++ * - Display slots: one set to an objective the client does not have (the empty name clears a slot) is emptied, and so
++ *   is every slot showing a removed objective (mineflayer emptied the first only).
++ */
++
++/** a number format (NumberFormatTypes: 0 blank, 1 styled with `styling` a style, 2 fixed with `styling` a text component) */
++export type ScoreNumberFormat = { type: number, styling?: any }
++
++type Objective = import('mineflayer').ScoreBoard & {
++  /** ObjectiveCriteria.RenderType: 0 integer, 1 hearts ("integer" / "hearts" before 1.13) */
++  renderType?: number | string
++  numberFormat?: ScoreNumberFormat
++}
++type ScoreRow = import('mineflayer').ScoreBoardItem & {
++  /** the score's display name (1.20.3+), a text component */
++  display?: any
++  numberFormat?: ScoreNumberFormat
++}
++
++// ChatFormatting's colours (their ids 0-15) and formats (16-20), as mineflayer's team names them
++const TEAM_COLORS = ['black', 'dark_blue', 'dark_green', 'dark_aqua', 'dark_red', 'dark_purple', 'gold', 'gray', 'dark_gray', 'blue', 'green', 'aqua', 'red', 'light_purple', 'yellow', 'white']
++const TEAM_FORMATS = new Set(['obfuscated', 'bold', 'strikethrough', 'underlined', 'italic'])
++
++/** the display slot of a team colour's sidebar (DisplaySlot.teamColorToSlot: sidebar.team.<colour>, 3-18), or undefined */
++export const teamSidebarSlot = (color: string | undefined) => {
++  const index = color ? TEAM_COLORS.indexOf(color) : -1
++  return index === -1 ? undefined : 3 + index
++}
++
++/**
++ * A text component as a packet carries it: NBT (1.20.3+) simplified, JSON text (1.13+) parsed, a legacy string (§ codes)
++ * as is; undefined for none.
++ */
++export const textComponent = (value: unknown) => {
++  if (value === null || value === undefined) return undefined
++  if (typeof value === 'object' && typeof (value as any).type === 'string' && 'value' in (value as any)) return nbt.simplify(value as any)
++  if (typeof value === 'string' && /^\s*[[{"]/.test(value)) {
++    try {
++      return JSON.parse(value)
++    } catch {}
++  }
++  return value
++}
++
++const numberFormatOf = (type: unknown, styling: unknown): ScoreNumberFormat | undefined => {
++  if (typeof type !== 'number') return undefined
++  return { type, styling: textComponent(styling) }
++}
++
++/**
++ * vanilla's PlayerTeam.formatNameForTeam: the team's prefix, the name and its suffix, in the team's colour (or format)
++ * where theirs leave it unset; the name alone without a team
++ */
++export const formatNameForTeam = (team: import('mineflayer').Team | undefined, name: any) => {
++  if (!team) return name
++  const component: Record<string, any> = { text: '', extra: [team.prefix ?? '', name, team.suffix ?? ''] }
++  if (TEAM_COLORS.includes(team.color)) component.color = team.color
++  else if (TEAM_FORMATS.has(team.color)) component[team.color] = true
++  return component
++}
++
++/**
++ * A score as a number format shows it (NumberFormat.format): blank nothing (null), styled the number in its style, fixed
++ * its text; without one, the number in the slot's default colour (the sidebar's red, the list's yellow, none below names).
++ */
++export const formatScore = (value: number, format: ScoreNumberFormat | undefined, defaultColor?: string) => {
++  switch (format?.type) {
++    case 0:
++      return null
++    case 1: {
++      const style = format.styling && typeof format.styling === 'object' && !Array.isArray(format.styling) ? format.styling : {}
++      return { ...style, text: String(value) }
++    }
++    case 2:
++      return format.styling ?? ''
++    default:
++      return defaultColor ? { text: String(value), color: defaultColor } : { text: String(value) }
++  }
++}
++
++/** a score as vanilla shows it in a slot: in its own number format, else its objective's, else the slot's default */
++export const formatRowScore = (objective: import('mineflayer').ScoreBoard, row: import('mineflayer').ScoreBoardItem, defaultColor?: string) => {
++  return formatScore(row.value, (row as ScoreRow).numberFormat ?? (objective as Objective).numberFormat, defaultColor)
++}
++
++/** an objective shows hearts (ObjectiveCriteria.RenderType.HEARTS) */
++export const showsHearts = (objective: import('mineflayer').ScoreBoard | undefined) => {
++  const type = (objective as Objective | undefined)?.renderType
++  return type === 1 || type === 'hearts'
++}
++
+ /**
+- * Scoreboard rows on 1.20.3+ servers. The score packet lost its `action` field there (a row is set by sending it and removed
+- * with the new `reset_score` packet), but mineflayer only stores rows of packets with `action === 0`, so no row ever showed.
+- * Packets that still carry an action (older versions) are left to mineflayer.
++ * The line vanilla draws under an entity's name tag when an objective is shown below names (Entity.belowNameDisplay:
++ * the holder's score in the objective's format, unstyled by default, a space, the objective's title), or undefined when
++ * there is none or the holder has no score. The holder: a player's name, another entity's UUID.
+  */
+-customEvents.on('mineflayerBotCreated', () => {
+-  bot._client.on('scoreboard_score', (packet: { action?: number, scoreName: string, itemName: string, value: number }) => {
+-    if (packet.action !== undefined) return
+-    const scoreboard = bot.scoreboards[packet.scoreName]
+-    if (!scoreboard) return
+-    const updated = scoreboard.add(packet.itemName, packet.value)
+-    bot.emit('scoreUpdated', scoreboard, updated as any)
++export const belowNameLine = (holder: string) => {
++  const objective = bot?.scoreboard?.belowName
++  const row = objective?.itemsMap[holder]
++  if (!objective || !row) return undefined
++  return { text: '', extra: [formatRowScore(objective, row) ?? '', ' ', objective.title ?? ''] }
++}
++
++/** a row's name: its display name (1.20.3+) or holder, as vanilla's formatNameForTeam */
++const defineRowName = (row: import('mineflayer').ScoreBoardItem) => {
++  Object.defineProperty(row, 'displayName', {
++    configurable: true,
++    enumerable: true,
++    get () {
++      return formatNameForTeam(bot.teamMap[row.name], (row as ScoreRow).display ?? { text: row.name })
++    }
++  })
++}
++
++/** the display slots (mineflayer's ScoreBoard.positions: 0 list, 1 sidebar, 2 below_name, 3-18 the team colours' sidebars) */
++const slots = () => bot.scoreboard as unknown as Record<string, import('mineflayer').ScoreBoard | undefined>
++
++// (once mineflayer's plugins are in - at inject_allowed, after the version is known -: these listeners after theirs)
++customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
++  const changed = () => bot.emit('scoreboardDisplayChanged' as any)
++
++  bot._client.on('scoreboard_objective', (packet: { name: string, action: number, displayText?: unknown, type?: number | string, number_format?: number, styling?: unknown }) => {
++    if (packet.action === 1) {
++      // (every slot showing it is emptied, as Scoreboard.removeObjective does)
++      const shown = slots()
++      for (const slot of Object.keys(shown)) {
++        if (shown[slot]?.name === packet.name) delete shown[slot]
++      }
++    } else if (packet.action === 0 || packet.action === 2) {
++      const objective = bot.scoreboards[packet.name] as Objective | undefined
++      if (!objective) return
++      objective.title = textComponent(packet.displayText) ?? ''
++      objective.renderType = packet.type
++      objective.numberFormat = numberFormatOf(packet.number_format, packet.styling)
++    }
++    changed()
++  })
++
++  bot._client.on('scoreboard_score', (packet: { action?: number, scoreName: string, itemName: string, value: number, display_name?: unknown, number_format?: number, styling?: unknown }) => {
++    const scoreboard = bot.scoreboards[packet.scoreName] as import('mineflayer').ScoreBoard | undefined
++    if (!scoreboard) {
++      // (an older version's removal from every objective, by mineflayer)
++      if (packet.action === 1) changed()
++      return
++    }
++    if (packet.action === undefined) {
++      const row = scoreboard.add(packet.itemName, packet.value) as ScoreRow
++      row.display = textComponent(packet.display_name)
++      row.numberFormat = numberFormatOf(packet.number_format, packet.styling)
++      defineRowName(row)
++      bot.emit('scoreUpdated', scoreboard, row as any)
++    } else if (packet.action === 0 && scoreboard.itemsMap[packet.itemName]) {
++      // (older versions: mineflayer stored the row; its name as vanilla's)
++      defineRowName(scoreboard.itemsMap[packet.itemName])
++    }
++    changed()
+   })
+ 
+   bot._client.on('reset_score' as any, (packet: { entity_name: string, objective_name?: string }) => {
+@@ -19,5 +175,12 @@ customEvents.on('mineflayerBotCreated', () => {
+       const removed = scoreboard.remove(packet.entity_name)
+       bot.emit('scoreRemoved', scoreboard, removed as any)
+     }
++    changed()
++  })
++
++  bot._client.on('scoreboard_display_objective', (packet: { position: number, name: string }) => {
++    // (an objective the client does not have - the empty name among them - clears the slot: setDisplayObjective(slot, null))
++    if (!packet.name || !Object.hasOwn(bot.scoreboards, packet.name)) delete slots()[packet.position]
++    changed()
+   })
+-})
++}))
+diff --git a/src/react/PlayerListOverlay.css b/src/react/PlayerListOverlay.css
+index 8f8867a..a777d4e 100644
+--- a/src/react/PlayerListOverlay.css
++++ b/src/react/PlayerListOverlay.css
+@@ -1,83 +1,117 @@
+-
++/* vanilla's player list (PlayerTabOverlay), in GUI pixels: the measures are set by PlayerListOverlay.tsx */
+ .playerlist-container {
++  --playerlist-head: 0px;
+   position: absolute;
+-  background-color: rgba(0, 0, 0, 0.3);
+   top: 9px;
+   left: 0;
+   right: 0;
+   margin: auto;
+   width: fit-content;
+-  padding: 1px;
++  padding: 0 1px;
++  /* Integer.MIN_VALUE: black at 50 % */
++  background-color: rgba(0, 0, 0, 0.5);
+   display: flex;
+   flex-direction: column;
+-  gap: 1px 0;
+-  place-items: center;
++  align-items: center;
+   z-index: 30;
++  pointer-events: none;
++  color: white;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  white-space: pre;
+ }
+ 
++.playerlist-container.with-heads {
++  --playerlist-head: 9px;
++}
++
++/* the header's and footer's lines: 9 pixels apart, each centred, wrapped at the screen's width less 50; the box 1 pixel
++   above the text */
+ .playerlist-header, .playerlist-footer {
+-  font-size: 0.5rem
++  max-width: calc(100vw / var(--guiScale, 1) - 50px);
++  padding-bottom: 1px;
++  line-height: 9px;
++  text-align: center;
++  white-space: pre-wrap;
++  overflow-wrap: break-word;
++}
++
++.player-lists {
++  display: grid;
++  grid-auto-flow: column;
++  grid-auto-columns: var(--playerlist-column, 0px);
++  gap: 1px 5px;
++  padding: 1px 0;
++  /* (the glyphs' top on the row's: the font's ascent is 9 pixels, its glyphs 7) */
++  line-height: 7px;
+ }
+ 
+ .playerlist-entry {
+-  overflow: hidden;
+-  color: white;
+-  font-size: 10px;
+-  margin: 0px;
+-  line-height: calc(100% - 1px);
+-  text-shadow: 1px 1px 0px #3f3f3f;
+-  font-family: mojangles, minecraft, monospace;
+-  background: rgba(255, 255, 255, 0.1);
+-  width: 100%;
++  position: relative;
++  height: 8px;
++  /* 0x20FFFFFF */
++  background-color: rgba(255, 255, 255, 0.125);
+ }
+ 
+-.playerlist-ping {
+-  text-align: right;
+-  float: right;
+-  padding-left: 10px;
++.playerlist-head {
++  position: absolute;
++  left: 0;
++  top: 0;
++  width: 8px;
++  height: 8px;
++  background-size: 64px auto;
++  background-repeat: no-repeat;
++  image-rendering: pixelated;
+ }
+ 
+-.playerlist-ping-value {
+-  color: rgb(114, 255, 114);
+-  text-shadow: 1px 1px 0px rgb(28, 105, 28);
+-  float: left;
+-  margin: 0;
+-  margin-right: 1px;
++.playerlist-name {
++  position: absolute;
++  left: var(--playerlist-head);
++  top: 0;
+ }
+ 
+-.playerlist-ping-value.ping-ok {
+-  color: rgb(255, 255, 85);
+-  text-shadow: 1px 1px 0px rgb(63, 63, 21);
++/* a spectator: 0x90 alpha */
++.playerlist-name.spectator {
++  opacity: 0.565;
+ }
+ 
+-.playerlist-ping-value.ping-slow {
+-  color: rgb(255, 170, 0);
+-  text-shadow: 1px 1px 0px rgb(63, 42, 0);
++.playerlist-score, .playerlist-hearts {
++  position: absolute;
++  top: 0;
++  left: calc(var(--playerlist-head) + var(--playerlist-name, 0px) + 1px);
++  width: var(--playerlist-score, 0px);
++  height: 8px;
+ }
+ 
+-.playerlist-ping-value.ping-bad {
+-  color: rgb(255, 85, 85);
+-  text-shadow: 1px 1px 0px rgb(63, 21, 21);
++.playerlist-score {
++  text-align: right;
+ }
+ 
+-.playerlist-ping-label {
+-  text-shadow: 1px 1px 0px #3f3f3f;
+-  color: white;
+-  float: right;
+-  margin: 0px;
++.playerlist-score.hidden {
++  visibility: hidden;
+ }
+ 
+-.player-lists {
+-  display: flex;
+-  flex-direction: row;
+-  place-items: center;
+-  place-content: center;
+-  gap: 0 4px;
++.playerlist-hearts-text {
++  text-align: center;
+ }
+ 
+-.player-list {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 1px 0;
+-  min-width: 80px;
++.playerlist-heart {
++  position: absolute;
++  top: 0;
++  width: 9px;
++  height: 9px;
++  background-size: 9px 9px;
++  background-repeat: no-repeat;
++  image-rendering: pixelated;
++}
++
++.playerlist-ping {
++  position: absolute;
++  right: 1px;
++  top: 0;
++  width: 10px;
++  height: 8px;
++  background-size: 10px 8px;
++  background-repeat: no-repeat;
++  image-rendering: pixelated;
+ }
+diff --git a/src/react/PlayerListOverlay.stories.tsx b/src/react/PlayerListOverlay.stories.tsx
+index 24caa24..457f24a 100644
+--- a/src/react/PlayerListOverlay.stories.tsx
++++ b/src/react/PlayerListOverlay.stories.tsx
+@@ -11,16 +11,16 @@ type Story = StoryObj<typeof PlayerListOverlay>
+ 
+ export const Primary: Story = {
+   args: {
+-    playersLists: [
+-      [
+-        { username: 'Player 1', ping: 10, uuid: '1' },
+-        { username: 'Player 2', ping: 20, uuid: '2' },
+-        { username: 'Player 3', ping: 420, uuid: '3' },
+-        { username: 'Player 4', ping: 0, uuid: '4' },
+-      ] as any
++    entries: [
++      { key: '1', name: { text: '', color: 'red', extra: ['[Red] ', { text: 'Player1' }] }, spectator: false, ping: 10, score: { text: '12', color: 'yellow' } },
++      { key: '2', name: { text: 'Player2' }, spectator: false, ping: 420, score: { text: '3', color: 'yellow' } },
++      { key: '3', name: { text: 'Player3', italic: true }, spectator: true, ping: -1 },
+     ],
+-    clientId: '2',
+-    tablistHeader: 'Header',
+-    tablistFooter: 'Footer',
++    rows: 3,
++    columns: 1,
++    heads: false,
++    scores: 'number',
++    header: { text: 'Header\nsecond line' },
++    footer: { text: 'Footer' },
+   }
+ }
+diff --git a/src/react/PlayerListOverlay.tsx b/src/react/PlayerListOverlay.tsx
+index aeeb408..72114ff 100644
+--- a/src/react/PlayerListOverlay.tsx
++++ b/src/react/PlayerListOverlay.tsx
+@@ -1,47 +1,149 @@
++import { useLayoutEffect, useRef } from 'react'
++import pingUnknown from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/ping_unknown.png'
++import ping1 from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/ping_1.png'
++import ping2 from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/ping_2.png'
++import ping3 from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/ping_3.png'
++import ping4 from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/ping_4.png'
++import ping5 from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/ping_5.png'
++import heartContainer from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/container.png'
++import heartContainerBlinking from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/container_blinking.png'
++import heartFull from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/full.png'
++import heartHalf from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/half.png'
++import heartFullBlinking from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/full_blinking.png'
++import heartHalfBlinking from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/half_blinking.png'
++import heartAbsorbingFullBlinking from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/absorbing_full_blinking.png'
++import heartAbsorbingHalfBlinking from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/heart/absorbing_half_blinking.png'
+ import MessageFormattedString from './MessageFormattedString'
+ import './PlayerListOverlay.css'
+ 
+-
+-type PlayersLists = Array<Array<Pick<import('mineflayer').Player, 'uuid' | 'displayName' | 'username' | 'ping'>>>
++export type PlayerListEntry = {
++  key: string
++  /** the name as a text component (tab list name, or team prefix, name and suffix) */
++  name: any
++  spectator: boolean
++  /** latency in ms (negative: unknown) */
++  ping: number
++  /** the player's face: its skin, and whether the hat layer shows */
++  head?: { skin: string, hat: boolean }
++  /** the list objective's score as a text component (null: none shown) */
++  score?: any
++  /** the list objective's hearts: the score, the value shown while they blink, blinking now */
++  hearts?: { value: number, displayed: number, blinking: boolean }
++}
+ 
+ type PlayerListOverlayProps = {
+-  playersLists: PlayersLists,
+-  clientId: string,
+-  tablistHeader: string | Record<string, any> | null,
+-  tablistFooter: string | Record<string, any> | null,
++  entries: PlayerListEntry[]
++  rows: number
++  columns: number
++  heads: boolean
++  /** what the list objective shows */
++  scores: 'none' | 'number' | 'hearts'
++  header: any
++  footer: any
+   style?: React.CSSProperties
+ }
+ 
+-/** colour of the ping, at vanilla's signal bar steps (150 / 300 / 600 / 1000 ms) */
+-const pingClass = (ping: number) => (ping < 150 ? 'good' : ping < 300 ? 'ok' : ping < 600 ? 'slow' : 'bad')
++// (a space in the game's font: the gap before a score)
++const SPACE_WIDTH = 4
++// (the hearts' column)
++const HEARTS_WIDTH = 90
++
++/** PlayerTabOverlay.extractPingIcon: five bars under 150 ms, one from a second on */
++const pingSprite = (ping: number) => {
++  if (ping < 0) return pingUnknown
++  if (ping < 150) return ping5
++  if (ping < 300) return ping4
++  if (ping < 600) return ping3
++  if (ping < 1000) return ping2
++  return ping1
++}
++
++/** Java's Float.toString of half a health value (a whole or half number) */
++const halfString = (value: number) => (Math.abs(value / 2) < 1e7 ? (value / 2).toFixed(1) : String(value / 2))
++
++/** PlayerTabOverlay.extractTablistHearts: a heart per two points (spaced to fit 90 pixels), else "N hp" in red to green */
++const Hearts = ({ value, displayed, blinking }: NonNullable<PlayerListEntry['hearts']>) => {
++  const shown = Math.ceil(Math.max(value, displayed) / 2)
++  const slots = Math.trunc(Math.max(value, displayed, 20) / 2)
++  if (shown <= 0) return null
++  const spacing = Math.floor(Math.min((HEARTS_WIDTH - 4) / slots, 9))
++  if (spacing <= 3) {
++    const health = Math.min(1, Math.max(0, value / 20))
++    const color = `rgb(${Math.trunc((1 - health) * 255)}, ${Math.trunc(health * 255)}, 0)`
++    return <div className='playerlist-hearts-text'>
++      <MessageFormattedString message={{ translate: 'multiplayer.player.list.hp', fallback: '%shp', with: [halfString(value)], color }} />
++    </div>
++  }
++  const container = blinking ? heartContainerBlinking : heartContainer
++  const hearts = [] as JSX.Element[]
++  for (let i = 0; i < Math.max(slots, shown); i++) {
++    const layers = [container]
++    if (i < shown) {
++      if (blinking && i * 2 + 1 < displayed) layers.push(heartFullBlinking)
++      if (blinking && i * 2 + 1 === displayed) layers.push(heartHalfBlinking)
++      if (i * 2 + 1 < value) layers.push(i >= 10 ? heartAbsorbingFullBlinking : heartFull)
++      if (i * 2 + 1 === value) layers.push(i >= 10 ? heartAbsorbingHalfBlinking : heartHalf)
++    }
++    hearts.push(<span key={i} className='playerlist-heart' style={{ left: i * spacing, backgroundImage: layers.reverse().map(url => `url(${url})`).join(', ') }} />)
++  }
++  return <>{hearts}</>
++}
+ 
+-const hasText = (message: PlayerListOverlayProps['tablistHeader']) => message !== null && message !== undefined && message !== '' && JSON.stringify(message) !== '{"text":""}'
++/**
++ * Vanilla's player list (PlayerTabOverlay.extractRenderState), in GUI pixels: from 9 pixels down, centred, a 50 % black
++ * box 1 pixel wider than its widest part; the header's lines, then the players in columns 5 pixels apart (rows of 8
++ * pixels on a faint white, 9 apart) as wide as the widest face, name, score column and ping (13 pixels) — never wider
++ * together than the screen less 50 —, then the footer's lines.
++ */
++export default ({ entries, rows, columns, heads, scores, header, footer, style }: PlayerListOverlayProps) => {
++  const container = useRef<HTMLDivElement>(null)
+ 
+-/** Like vanilla: header, players and footer, no server address (it was shown as "Server IP:", empty in singleplayer). */
+-export default ({ playersLists, clientId, tablistHeader, tablistFooter, style }: PlayerListOverlayProps) => {
++  useLayoutEffect(() => {
++    // (the column's parts, measured as drawn: the widest name, and the widest score after a space)
++    const root = container.current
++    if (!root) return
++    let nameWidth = 0
++    let scoreWidth = 0
++    for (const name of root.querySelectorAll<HTMLElement>('.playerlist-name')) nameWidth = Math.max(nameWidth, name.offsetWidth)
++    for (const score of root.querySelectorAll<HTMLElement>('.playerlist-score-text')) {
++      if (score.offsetWidth > 0) scoreWidth = Math.max(scoreWidth, SPACE_WIDTH + score.offsetWidth)
++    }
++    const scoreColumn = scores === 'hearts' ? HEARTS_WIDTH : scores === 'number' ? scoreWidth : 0
++    const screenWidth = (root.offsetParent as HTMLElement | null)?.clientWidth ?? window.innerWidth
++    const column = Math.floor(Math.min(columns * ((heads ? 9 : 0) + nameWidth + scoreColumn + 13), screenWidth - 50) / columns)
++    root.style.setProperty('--playerlist-name', `${nameWidth}px`)
++    root.style.setProperty('--playerlist-score', `${scoreColumn}px`)
++    root.style.setProperty('--playerlist-column', `${column}px`)
++  })
+ 
+-  return <div className="playerlist-container" id="playerlist-container" style={style}>
+-    {hasText(tablistHeader) && <div className='playerlist-header'>
+-      <MessageFormattedString message={tablistHeader} />
++  return <div ref={container} className={`playerlist-container${heads ? ' with-heads' : ''}`} id="playerlist-container" style={style}>
++    {header && <div className='playerlist-header'>
++      <MessageFormattedString message={header} />
+     </div>}
+-    <div className="player-lists">
+-      {playersLists.map((list, index) => (
+-        <div key={index} className="player-list">
+-          {list.map(player => (
+-            <div key={player.uuid ?? player.username} className={`playerlist-entry${clientId === player.uuid ? ' active-player' : ''}`} id={`plist-player-${player.uuid}`}>
+-              <MessageFormattedString message={player.displayName ?? player.username} />
+-              {/* unknown (singleplayer, servers that do not send it) or not measured yet: nothing instead of " ms" */}
+-              {typeof player.ping === 'number' && player.ping > 0 && <div className="playerlist-ping">
+-                <p className={`playerlist-ping-value ping-${pingClass(player.ping)}`}>{player.ping}</p>
+-                <p className="playerlist-ping-label">ms</p>
+-              </div>}
+-            </div>
+-          ))}
++    <div className="player-lists" style={rows > 0 ? { gridTemplateRows: `repeat(${rows}, 8px)` } : undefined}>
++      {entries.map(entry => (
++        <div key={entry.key} className='playerlist-entry'>
++          {entry.head && <span
++            className='playerlist-head'
++            style={{
++              backgroundImage: entry.head.hat ? `url(${entry.head.skin}), url(${entry.head.skin})` : `url(${entry.head.skin})`,
++              backgroundPosition: entry.head.hat ? '-40px -8px, -8px -8px' : '-8px -8px',
++            }}
++          />}
++          <span className={`playerlist-name${entry.spectator ? ' spectator' : ''}`}>
++            <MessageFormattedString message={entry.name} />
++          </span>
++          {/* (a spectator's score is not drawn, but counts in the column's width) */}
++          {entry.score && <span className={`playerlist-score${entry.spectator ? ' hidden' : ''}`}>
++            <span className='playerlist-score-text'><MessageFormattedString message={entry.score} /></span>
++          </span>}
++          {entry.hearts && !entry.spectator && <span className='playerlist-hearts'><Hearts {...entry.hearts} /></span>}
++          <span className='playerlist-ping' style={{ backgroundImage: `url(${pingSprite(entry.ping)})` }} />
+         </div>
+       ))}
+     </div>
+-    {hasText(tablistFooter) && <div className='playerlist-footer'>
+-      <MessageFormattedString message={tablistFooter} />
++    {footer && <div className='playerlist-footer'>
++      <MessageFormattedString message={footer} />
+     </div>}
+   </div>
+ }
+diff --git a/src/react/PlayerListOverlayProvider.tsx b/src/react/PlayerListOverlayProvider.tsx
+index c3a68f5..85b81ee 100644
+--- a/src/react/PlayerListOverlayProvider.tsx
++++ b/src/react/PlayerListOverlayProvider.tsx
+@@ -1,88 +1,179 @@
+ import { proxy, useSnapshot } from 'valtio'
+-import { useState, useEffect, useMemo } from 'react'
+-import { lastConnectOptions } from '../appStatus'
+-import PlayerListOverlay from './PlayerListOverlay'
++import { useEffect, useReducer, useRef } from 'react'
++import { defaultSkinForUuid, profileTextureUrl } from 'minecraft-renderer/src/lib/utils/skins'
++import { miscUiState } from '../globalState'
++import { currentServerWorld } from '../orthrosWorlds'
++import { messageToString } from '../chatUtils'
++import { formatNameForTeam, formatRowScore, showsHearts } from '../mineflayer/scoreboardCompat'
++import type { ListedPlayer } from '../mineflayer/playerListCompat'
++import '../mineflayer/playerListCompat'
++import PlayerListOverlay, { PlayerListEntry } from './PlayerListOverlay'
+ import './PlayerListOverlay.css'
+ 
+-const MAX_COLUMNS = 4
+-const MAX_ROWS_PER_COL = 10
+-
+-type Players = typeof bot.players
++/**
++ * The player list (Tab) as vanilla's PlayerTabOverlay: the listed players (80 at most) in its order, in columns of 20
++ * rows at most; each one's tab list name or team-formatted name (italic and translucent for spectators), the list
++ * objective's score or hearts, the ping bars; the server's header and footer. In a world of one's own (single player, a
++ * private world: vanilla's local server) it shows only with another player listed or a list objective.
++ */
+ 
+ export const tabListState = proxy({
+   isOpen: false,
+ })
+ 
+-export default () => {
+-  const { isOpen } = useSnapshot(tabListState)
++const MAX_PLAYERS = 80
++const MAX_ROWS_PER_COLUMN = 20
++const SPECTATOR = 3
++
++/** PlayerTabOverlay.PLAYER_COMPARATOR: list order (high first), spectators last, team name, name ignoring case */
++const comparePlayers = (a: ListedPlayer, b: ListedPlayer) => {
++  const order = (b.listOrder ?? 0) - (a.listOrder ?? 0)
++  if (order) return order
++  const spectator = Number(a.gamemode === SPECTATOR) - Number(b.gamemode === SPECTATOR)
++  if (spectator) return spectator
++  const teamA = bot.teamMap[a.username]?.team ?? ''
++  const teamB = bot.teamMap[b.username]?.team ?? ''
++  if (teamA !== teamB) return teamA < teamB ? -1 : 1
++  const nameA = a.username.toLowerCase()
++  const nameB = b.username.toLowerCase()
++  return nameA < nameB ? -1 : nameA > nameB ? 1 : 0
++}
+ 
+-  const serverIp = lastConnectOptions.value?.server
+-  const [clientId, setClientId] = useState(bot._client.uuid)
+-  const [players, setPlayers] = useState<Players>({})
+-  const [counter, setCounter] = useState(0)
++/** PlayerTabOverlay.HealthState: a list objective's hearts blink for a second after a loss, half one after a gain */
++type HealthState = { lastValue: number, displayedValue: number, lastUpdateTick: number, blinkUntilTick: number }
++const updateHealth = (state: HealthState, value: number, tick: number) => {
++  if (value !== state.lastValue) {
++    state.blinkUntilTick = tick + (value < state.lastValue ? 20 : 10)
++    state.lastValue = value
++    state.lastUpdateTick = tick
++  }
++  if (tick - state.lastUpdateTick > 20) state.displayedValue = value
++}
++const isBlinking = (state: HealthState, tick: number) => state.blinkUntilTick > tick && (state.blinkUntilTick - tick) % 6 >= 3
++
++/** the game's ticks (20 a second), as the HUD counts them */
++const guiTick = () => Math.floor(performance.now() / 50)
++
++/** a header or footer as vanilla keeps it: one whose text is empty is none */
++const shownText = (message: any) => {
++  if (!message) return null
++  try {
++    return messageToString(message) ? message : null
++  } catch {
++    return null
++  }
++}
+ 
+-  useEffect(() => {
+-    function requestUpdate () {
+-      setPlayers(bot?.players ?? {})
+-    }
++/** a name in italics (PlayerTabOverlay.decorateName, a spectator's) */
++const italic = (name: any) => {
++  if (name && typeof name === 'object' && !Array.isArray(name) && !('json' in name)) return { ...name, italic: true }
++  return { text: '', italic: true, extra: [name] }
++}
+ 
+-    bot.on('playerUpdated', () => requestUpdate())
+-    bot.on('playerJoined', () => requestUpdate())
+-    bot.on('playerLeft', () => requestUpdate())
+-    requestUpdate()
+-    const interval = setInterval(() => {
+-      requestUpdate()
+-    }, 1000)
+-    return () => clearInterval(interval)
+-  }, [])
++export default () => {
++  const { isOpen } = useSnapshot(tabListState)
++  const [, refresh] = useReducer((n: number) => n + 1, 0)
++  const healthStates = useRef(new Map<string, HealthState>())
++  const hearts = isOpen && showsHearts(bot.scoreboard.list)
+ 
+   useEffect(() => {
+-    setPlayers(bot.players)
+-    if (bot.player) {
+-      setClientId(bot.player.uuid)
+-    } else {
+-      bot._client.on('player_info', () => {
+-        if (bot.player?.uuid) {
+-          setClientId(bot.player?.uuid)
+-        }
++    // (once all of a packet's listeners ran - playerListCompat's and scoreboardCompat's after mineflayer's -, and only
++    // while the list shows)
++    let queued = false
++    const update = () => {
++      if (queued || !tabListState.isOpen) return
++      queued = true
++      queueMicrotask(() => {
++        queued = false
++        refresh()
+       })
+     }
+-
+-    const playerlistHeader = () => setCounter(prev => prev + 1)
+-    bot._client.on('playerlist_header', playerlistHeader)
+-
++    const botEvents = ['playerJoined', 'playerLeft', 'playerUpdated', 'scoreboardDisplayChanged', 'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved']
++    for (const event of botEvents) bot.on(event as any, update)
++    bot._client.on('player_info', update)
++    bot._client.on('player_remove' as any, update)
++    bot._client.on('playerlist_header', update)
++    const interval = setInterval(update, 1000)
+     return () => {
+-      bot?._client.removeListener('playerlist_header', playerlistHeader)
++      for (const event of botEvents) bot.removeListener(event as any, update)
++      bot._client.removeListener('player_info', update)
++      bot._client.removeListener('player_remove' as any, update)
++      bot._client.removeListener('playerlist_header', update)
++      clearInterval(interval)
+     }
+-  }, [serverIp])
+-
+-  const playersArray = Object.values(players).sort((a, b) => {
+-    if (a.username > b.username) return 1
+-    if (a.username < b.username) return -1
+-    return 0
+-  })
++  }, [])
+ 
+-  // Calculate optimal column distribution
+-  const totalPlayers = playersArray.length
+-  const numColumns = Math.min(MAX_COLUMNS, Math.ceil(totalPlayers / MAX_ROWS_PER_COL))
+-  const playersPerColumn = Math.ceil(totalPlayers / numColumns)
++  useEffect(() => {
++    // (hearts blink at the game's tick rate)
++    if (!hearts) return
++    const interval = setInterval(refresh, 50)
++    return () => clearInterval(interval)
++  }, [hearts])
+ 
+-  const lists = [] as Array<typeof playersArray>
++  if (!isOpen) {
++    // (vanilla forgets the hearts' states whenever the list hides)
++    healthStates.current.clear()
++    return null
++  }
+ 
+-  for (let i = 0; i < numColumns; i++) {
+-    const startIdx = i * playersPerColumn
+-    const endIdx = Math.min(startIdx + playersPerColumn, totalPlayers)
+-    if (startIdx < totalPlayers) {
+-      lists.push(playersArray.slice(startIdx, endIdx))
++  const bitfield = bot.supportFeature('playerInfoActionIsBitfield')
++  const listed = (Object.values(bot.players) as ListedPlayer[]).filter(player => !bitfield || !!player.listed)
++  const objective = bot.scoreboard.list
++  const localWorld = miscUiState.singleplayer || !!currentServerWorld()
++  if (localWorld && listed.length <= 1 && !objective) return null
++  const players = listed.sort(comparePlayers).slice(0, MAX_PLAYERS)
++
++  // (faces where vanilla draws them: a local world, or an online-mode server - its connection encrypted)
++  const heads = localWorld || !!(bot._client as any).cipher
++  const texturesProxy = miscUiState.appConfig?.skinTexturesProxy
++  const tick = guiTick()
++  const seen = new Set<string>()
++  const entries = players.map((player): PlayerListEntry => {
++    const key = player.uuid ?? player.username
++    const spectator = player.gamemode === SPECTATOR
++    const name = player.hasCustomName && player.displayName
++      ? player.displayName
++      : formatNameForTeam(bot.teamMap[player.username], { text: player.username })
++    const entry: PlayerListEntry = {
++      key,
++      name: spectator ? italic(name) : name,
++      spectator,
++      ping: typeof player.ping === 'number' ? player.ping : 0,
+     }
+-  }
++    if (heads) {
++      entry.head = {
++        skin: profileTextureUrl(player.skinData?.url, texturesProxy) ?? defaultSkinForUuid(player.uuid).url,
++        hat: player.showHat ?? true,
++      }
++    }
++    if (objective) {
++      const row = objective.itemsMap[player.username]
++      if (hearts) {
++        const value = row?.value ?? 0
++        seen.add(key)
++        let state = healthStates.current.get(key)
++        if (!state) healthStates.current.set(key, state = { lastValue: value, displayedValue: value, lastUpdateTick: 0, blinkUntilTick: 0 })
++        updateHealth(state, value, tick)
++        entry.hearts = { value, displayed: state.displayedValue, blinking: isBlinking(state, tick) }
++      } else {
++        entry.score = row ? formatRowScore(objective, row, 'yellow') : null
++      }
++    }
++    return entry
++  })
++  for (const key of healthStates.current.keys()) if (!seen.has(key)) healthStates.current.delete(key)
+ 
+-  if (!isOpen) return null
++  let rows = entries.length
++  let columns = 1
++  while (rows > MAX_ROWS_PER_COLUMN) rows = Math.ceil(entries.length / ++columns)
+ 
+   return <PlayerListOverlay
+-    playersLists={lists}
+-    clientId={clientId}
+-    tablistHeader={bot.tablist.header}
+-    tablistFooter={bot.tablist.footer}
++    entries={entries}
++    rows={rows}
++    columns={columns}
++    heads={heads}
++    scores={objective ? (hearts ? 'hearts' : 'number') : 'none'}
++    header={shownText(bot.tablist?.header)}
++    footer={shownText(bot.tablist?.footer)}
+   />
+ }
+diff --git a/src/react/Scoreboard.css b/src/react/Scoreboard.css
+index 38ec426..c11bdd0 100644
+--- a/src/react/Scoreboard.css
++++ b/src/react/Scoreboard.css
+@@ -1,37 +1,46 @@
++/* vanilla's sidebar (Hud.displayScoreboardSidebar), in GUI pixels; its top is set by Scoreboard.tsx */
+ .scoreboard-container {
+   z-index: -2;
+-  /* pointer-events: none; */
+-  white-space: nowrap;
+   position: fixed;
+-  right: 0px;
+-  top: 50%;
+-  transform: translateY(-50%);
+-  background-color: rgba(0, 0, 0, 0.4);
+-  min-width: 100px;
+-  max-width: 400px;
++  right: 1px;
+   display: flex;
+   flex-direction: column;
+-  padding-inline: 5px;
+-  font-size: 0.5rem;
+-  max-height: 70%;
+-  overflow: hidden;
+-}
+-
+-@media (max-width: 800px) {
+-  .scoreboard-container {
+-    font-size: 0.4rem;
+-  }
++  width: max-content;
++  white-space: pre;
++  color: white;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  /* (the glyphs' top on the line's: the font's ascent is 9 pixels, its glyphs 7) */
++  line-height: 7px;
+ }
+ 
++/* the title's line: black at 40 %, the text 1 pixel down, centred over the names (2 pixels on each side) */
+ .scoreboard-title {
++  height: 8px;
++  padding: 1px 2px 0;
++  background-color: rgba(0, 0, 0, 0.4);
+   text-align: center;
+ }
+ 
++/* the rows: black at 30 % (76/255), 1 pixel above the first */
++.scoreboard-items {
++  padding-top: 1px;
++  background-color: rgba(0, 0, 0, 0.298);
++}
++
+ .item-container {
+   display: flex;
++  height: 9px;
++  padding-left: 2px;
+ }
+ 
++/* a score: flush right, ": " (6 pixels) and 2 more from the name at least */
+ .item-value {
+   margin-left: auto;
+-  color: lightcoral;
++  padding-left: 8px;
++}
++
++.item-end {
++  margin-left: auto;
++  width: 2px;
+ }
+diff --git a/src/react/Scoreboard.tsx b/src/react/Scoreboard.tsx
+index b9bf4f3..345dc66 100644
+--- a/src/react/Scoreboard.tsx
++++ b/src/react/Scoreboard.tsx
+@@ -1,39 +1,61 @@
+ import './Scoreboard.css'
++import { messageToString } from '../chatUtils'
+ import MessageFormattedString from './MessageFormattedString'
+-import { reactKeyForMessage } from './utils'
+ import { withInjectableUi } from './extendableSystem'
+ 
+ 
+-export type ScoreboardItems = Array<{ name: string, value: number, displayName?: any }>
++/** the rows, in order: the holder, its score, its name as a text component, the score as one (null: none drawn; absent: the number in red) */
++export type ScoreboardItems = Array<{ name: string, value: number, displayName?: any, score?: any }>
+ 
+ type ScoreboardProps = {
+-  title: string,
++  /** the objective's title, a text component */
++  title: any,
+   items: ScoreboardItems,
+   open: boolean
+   style?: React.CSSProperties
+ }
+ 
++// (the sidebar draws its text without a shadow)
++const NO_SHADOW = { doShadow: false }
++
++/** a score as drawn: nothing for an empty one (a blank number format) */
++const shownScore = (item: ScoreboardItems[number]) => {
++  const score = item.score === undefined ? { text: String(item.value), color: 'red' } : item.score
++  if (score === null || score === '') return null
++  try {
++    return messageToString(score) ? score : null
++  } catch {
++    return null
++  }
++}
++
++/**
++ * Vanilla's sidebar (Hud.displayScoreboardSidebar), in GUI pixels: 1 pixel from the right edge, its rows 9 pixels apart
++ * ending a third of their height below the middle of the screen, on black at 30 % (the title's line at 40 %); the title
++ * centred over the names, each score flush right, at least ": " away from its name.
++ */
+ const ScoreboardBase = ({ title, items, open, style }: ScoreboardProps) => {
+   if (!open) return null
++  const height = items.length * 9
+ 
+   return (
+-    <div className='scoreboard-container' style={style}>
++    <div className='scoreboard-container' style={{ top: `calc(50% + ${Math.trunc(height / 3) - height - 10}px)`, ...style }}>
+       <div className='scoreboard-title'>
+-        <MessageFormattedString message={title} />
++        <MessageFormattedString message={title} formatOptions={NO_SHADOW} />
+       </div>
+-      {
+-        items.map((item) => {
+-          const message = item.displayName ?? item.name
+-          return <div key={reactKeyForMessage(message) + '_' + item.value} className='item-container'>
++      <div className='scoreboard-items'>
++        {items.map((item) => {
++          const score = shownScore(item)
++          return <div key={item.name} className='item-container'>
+             <div className='item-name'>
+-              <MessageFormattedString message={message} />
+-            </div>
+-            <div className='item-value'>
+-              {item.value}
++              <MessageFormattedString message={item.displayName ?? item.name} formatOptions={NO_SHADOW} />
+             </div>
++            {score ? <div className='item-value'>
++              <MessageFormattedString message={score} formatOptions={NO_SHADOW} />
++            </div> : <div className='item-end' />}
+           </div>
+-        })
+-      }
++        })}
++      </div>
+     </div>
+   )
+ }
+diff --git a/src/react/ScoreboardProvider.tsx b/src/react/ScoreboardProvider.tsx
+index cb67b94..fb26cbd 100644
+--- a/src/react/ScoreboardProvider.tsx
++++ b/src/react/ScoreboardProvider.tsx
+@@ -1,42 +1,58 @@
+-import { useMemo, useState } from 'react'
++import { useEffect, useReducer } from 'react'
++import { formatRowScore, teamSidebarSlot } from '../mineflayer/scoreboardCompat'
+ import Scoreboard from './Scoreboard'
+ import type { ScoreboardItems } from './Scoreboard'
+ 
++/** Hud.extractScoreboardSidebar: the objective shown for the local player's team colour, else the sidebar's */
++const sidebarObjective = () => {
++  const slots = bot.scoreboard as unknown as Record<number, import('mineflayer').ScoreBoard | undefined>
++  const slot = teamSidebarSlot(bot.teamMap[bot.username]?.color)
++  return (slot === undefined ? undefined : slots[slot]) ?? bot.scoreboard.sidebar as import('mineflayer').ScoreBoard | undefined
++}
++
++/** Hud.SCORE_DISPLAY_ORDER: the highest score first, then the holder's name ignoring case */
++const compareRows = (a: { name: string, value: number }, b: { name: string, value: number }) => {
++  if (a.value !== b.value) return b.value - a.value
++  const nameA = a.name.toLowerCase()
++  const nameB = b.name.toLowerCase()
++  return nameA < nameB ? -1 : nameA > nameB ? 1 : 0
++}
+ 
+ export default function ScoreboardProvider () {
+-  const [title, setTitle] = useState('Scoreboard')
+-  const [items, setItems] = useState<ScoreboardItems>([])
+-  const [open, setOpen] = useState(false)
++  const [, refresh] = useReducer((n: number) => n + 1, 0)
+ 
+-  useMemo(() => { // useMemo instead of useEffect to register them asap and not after the initial dom render
+-    const updateSidebarScoreboard = () => {
+-      addStatPerSec('scoreboard')
+-      if (bot.scoreboard.sidebar) {
+-        setTitle(bot.scoreboard.sidebar.title)
+-        setItems([...bot.scoreboard.sidebar.items])
+-        setOpen(true)
+-      } else {
+-        setOpen(false)
+-      }
++  useEffect(() => {
++    // (once all of a packet's listeners ran: scoreboardCompat's, after mineflayer's)
++    let queued = false
++    const update = () => {
++      if (queued) return
++      queued = true
++      queueMicrotask(() => {
++        queued = false
++        addStatPerSec('scoreboard')
++        refresh()
++      })
++    }
++    const events = ['scoreboardCreated', 'scoreboardTitleChanged', 'scoreUpdated', 'scoreRemoved', 'scoreboardDeleted', 'scoreboardPosition', 'scoreboardDisplayChanged', 'teamCreated', 'teamRemoved', 'teamUpdated', 'teamMemberAdded', 'teamMemberRemoved']
++    for (const event of events) bot.on(event as any, update)
++    return () => {
++      for (const event of events) bot.removeListener(event as any, update)
+     }
+-
+-    bot.on('scoreboardCreated', updateSidebarScoreboard) // not used atm but still good to have
+-    bot.on('scoreboardTitleChanged', updateSidebarScoreboard)
+-    bot.on('scoreUpdated', updateSidebarScoreboard)
+-    bot.on('scoreRemoved', updateSidebarScoreboard)
+-    bot.on('scoreboardDeleted', updateSidebarScoreboard)
+-    bot.on('scoreboardPosition', () => {
+-      void Promise.resolve().then(() => {
+-        updateSidebarScoreboard()
+-      }) // mineflayer bug: wait for the next tick to get the correct scoreboard position
+-    })
+   }, [])
+ 
++  const objective = sidebarObjective()
++  // (holders starting with # are hidden: PlayerScoreEntry.isHidden; 15 rows at most)
++  const items: ScoreboardItems = objective ? Object.values(objective.itemsMap)
++    .filter(row => !row.name.startsWith('#'))
++    .sort(compareRows)
++    .slice(0, 15)
++    .map(row => ({ name: row.name, value: row.value, displayName: row.displayName, score: formatRowScore(objective, row, 'red') })) : []
++
+   return (
+     <Scoreboard
+-      title={title}
++      title={objective?.title ?? ''}
+       items={items}
+-      open={open}
++      open={!!objective}
+     />
+   )
+ }

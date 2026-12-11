@@ -1,0 +1,2404 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 117c47c..9b5b701 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,5 +1,5 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..502cee48ef3a6270cf8d0b267f4daa55c07e21e3 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..a13902b91bffb66331687af4ac97cc1163e612ab 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -76,9 +76,17 @@ export const defaultWorldRendererConfig = {
+@@ -20,7 +20,14 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..502cee48ef3a6270cf8d0b267f4daa55
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -112,6 +120,8 @@ export const defaultWorldRendererConfig = {
++@@ -109,9 +117,15 @@ export const defaultWorldRendererConfig = {
++   foreground: true,
++   fov: 75,
++   volume: 1,
+++  /** each sound source's own volume, 0-1 (the game's mixer; a positional sound tagged with its source: ThreeJsSound) */
+++  soundCategoryVolumes: {} as Record<string, number>,
+++  /** Directional Audio: positional sounds panned with HRTF; else plain stereo panning, the game's default */
+++  directionalAudio: false,
+  
+    // Camera visual related settings
+    showHand: false,
+@@ -152,20 +159,43 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..67bf729097db40c1d1dbf921ded7332d
+  }
+  
+ diff --git a/src/graphicsBackend/types.ts b/src/graphicsBackend/types.ts
+-index a66eebab8cf0576c63d750b3e1a724792946d918..1d1a50c969b662a5fa11b6f081c77c88b5e03614 100644
++index a66eebab8cf0576c63d750b3e1a724792946d918..08b5bc25eefd94dbc22b491aa6e25f2f541cf94c 100644
+ --- a/src/graphicsBackend/types.ts
+ +++ b/src/graphicsBackend/types.ts
+-@@ -29,6 +29,13 @@ export interface SoundSystem {
++@@ -20,6 +20,12 @@ export type { CameraMovementMode, UpdateCameraOptions } from '../three/entity/in
++ 
++ export type MaybePromise<T> = Promise<T> | T
++ 
+++/** What a sound is, for the game's mixer and stop_sound: its sound event and its source (master, music, record, weather, block, hostile, neutral, player, ambient, voice, ui) */
+++export interface SoundTag {
+++  name?: string
+++  category?: string
+++}
+++
++ export interface SoundSystem {
++   playSound: (
++     position: { x: number; y: number; z: number },
++@@ -27,8 +33,22 @@ export interface SoundSystem {
++     volume?: number,
++     pitch?: number,
+      timeout?: number,
+-     attenuationDistance?: number
++-    attenuationDistance?: number
+++    attenuationDistance?: number,
+++    tag?: SoundTag
+    ) => void
+-+  /** (Orthros) a long sound streamed from its file (a music disc), positioned like playSound's; its handle stops it */
+++  /**
+++   * (Orthros) a long sound streamed from its file (a music disc), positioned like playSound's, in the mixer by its tag
+++   * (a disc: category 'record'); its handle stops it
+++   */
+ +  playStreamingSound?: (
+ +    position: { x: number; y: number; z: number },
+ +    path: string,
+ +    volume?: number,
+-+    attenuationDistance?: number
+++    attenuationDistance?: number,
+++    tag?: SoundTag
+ +  ) => { stop: () => void }
+++  /** stop_sound: the sounds playing (or loading to play) that `match` names; with neither field, all */
+++  stopSounds?: (match?: SoundTag) => void
+    destroy: () => void
+  }
+  
+@@ -15653,37 +15683,127 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +    this.endSky = null
+    }
+  }
++diff --git a/src/three/tests/threeJsSound.test.ts b/src/three/tests/threeJsSound.test.ts
++index 996311b9cf3e0b6da2ebd887ba5be0eefb4e6f6a..7d2a1bffcf530410699c731f68daab4411d6a2f0 100644
++--- a/src/three/tests/threeJsSound.test.ts
+++++ b/src/three/tests/threeJsSound.test.ts
++@@ -65,6 +65,8 @@ function makeWorldRenderer() {
++   return {
++     onWorldSwitched: [] as Array<() => void>,
++     onReactiveConfigUpdated: vi.fn(),
+++    // (Orthros: playSound reads worldRendererConfig.directionalAudio, music-mixer)
+++    worldRendererConfig: {},
++     camera: { add: vi.fn() },
++     cameraWorldPos: { x: 0, y: 64, z: 0 },
++     sceneOrigin: {
+ diff --git a/src/three/threeJsSound.ts b/src/three/threeJsSound.ts
+-index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..70643ee879c9b0a36aad4b9c68f8b99b184ea70e 100644
++index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..564b806430280bba77b7b71a3d8da32cf951c29c 100644
+ --- a/src/three/threeJsSound.ts
+ +++ b/src/three/threeJsSound.ts
+-@@ -51,8 +51,10 @@ export class ThreeJsSound implements SoundSystem {
++@@ -1,7 +1,7 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++ import { WorldRendererThree } from './worldRendererThree'
++-import { SoundSystem } from '../graphicsBackend/types'
+++import { SoundSystem, SoundTag } from '../graphicsBackend/types'
++ import { applyVanillaLinearPanner, computePositionalAudioParams, DEFAULT_ATTENUATION_DISTANCE, setPannerPositionImmediate } from './positionalAudioAttenuation'
++ 
++ const _pannerPosition = /*@__PURE__*/ new THREE.Vector3()
++@@ -14,7 +14,11 @@ export class ThreeJsSound implements SoundSystem {
++   private readonly audioContext: AudioContext | undefined
++   /** Normalized individual gain (clamped to [0, 1], excluding master volume). */
++   private readonly soundVolumes = new Map<THREE.PositionalAudio, number>()
+++  /** What each sound is (its sound event and source): the game's mixer and stop_sound act on it */
+++  private readonly soundTags = new Map<THREE.PositionalAudio, SoundTag>()
++   baseVolume = 1
+++  /** each sound source's own volume (config soundCategoryVolumes) */
+++  categoryVolumes: Record<string, number> = {}
++ 
++   constructor(public worldRenderer: WorldRendererThree) {
++     worldRenderer.onWorldSwitched.push(() => {
++@@ -24,6 +28,17 @@ export class ThreeJsSound implements SoundSystem {
++     worldRenderer.onReactiveConfigUpdated('volume', volume => {
++       this.changeVolume(volume)
++     })
+++    worldRenderer.onReactiveConfigUpdated('soundCategoryVolumes', volumes => {
+++      this.categoryVolumes = volumes ?? {}
+++      this.changeVolume(this.baseVolume)
+++    })
+++  }
+++
+++  /** the game's gain: the sound's own (0-1) × its source's volume and the master volume (together at most 1) */
+++  private gainOf(sound: THREE.PositionalAudio, individualGain: number) {
+++    const category = this.soundTags.get(sound)?.category
+++    const categoryVolume = category && category !== 'master' ? this.categoryVolumes[category] ?? 1 : 1
+++    return individualGain * Math.min(Math.max(this.baseVolume * categoryVolume, 0), 1)
++   }
++ 
++   initAudioListener() {
++@@ -38,12 +53,16 @@ export class ThreeJsSound implements SoundSystem {
++     volume = 1,
++     pitch = 1,
++     timeout = 500,
++-    attenuationDistance = DEFAULT_ATTENUATION_DISTANCE
+++    attenuationDistance = DEFAULT_ATTENUATION_DISTANCE,
+++    tag?: SoundTag
++   ) {
++     this.initAudioListener()
++ 
++     const sound = new THREE.PositionalAudio(this.audioListener!)
+++    // (the game's classic stereo panning, unless Directional Audio is on: three.js pans with HRTF)
+++    sound.panner.panningModel = this.worldRenderer.worldRendererConfig.directionalAudio ? 'HRTF' : 'equalpower'
++     this.activeSounds.add(sound)
+++    if (tag) this.soundTags.set(sound, tag)
++ 
++     const { individualGain, maxDistance } = computePositionalAudioParams(volume, attenuationDistance)
++     this.soundVolumes.set(sound, individualGain)
++@@ -51,15 +70,20 @@ export class ThreeJsSound implements SoundSystem {
+      const audioLoader = new THREE.AudioLoader()
+      const start = Date.now()
+      void audioLoader.loadAsync(path).then(buffer => {
+ -      if (Date.now() - start > timeout) {
+ -        console.warn('Ignored playing sound', path, 'due to timeout:', timeout, 'ms <', Date.now() - start, 'ms')
+++      // (stopped while it loaded: stop_sound, a world switch)
+++      if (!this.activeSounds.has(sound)) return
+ +      // (Orthros: the world left meanwhile — destroy() dropped the listener —: nothing to play; it threw on its context,
+ +      // now that the client goes back to the menus without reloading the page)
+ +      if (Date.now() - start > timeout || !this.audioListener) {
+ +        if (this.audioListener) console.warn('Ignored playing sound', path, 'due to timeout:', timeout, 'ms <', Date.now() - start, 'ms')
+          this.activeSounds.delete(sound)
+          this.soundVolumes.delete(sound)
+++        this.soundTags.delete(sound)
+          return
+-@@ -79,7 +81,60 @@ export class ThreeJsSound implements SoundSystem {
++       }
++       sound.setBuffer(buffer)
++       applyVanillaLinearPanner(sound.panner, maxDistance)
++-      sound.setVolume(individualGain * this.baseVolume)
+++      sound.setVolume(this.gainOf(sound, individualGain))
++       sound.setPlaybackRate(pitch)
++       this.worldRenderer.sceneOrigin.addAndTrack(sound)
++       sound.position.set(position.x, position.y, position.z)
++@@ -73,13 +97,73 @@ export class ThreeJsSound implements SoundSystem {
++         }
++         this.activeSounds.delete(sound)
++         this.soundVolumes.delete(sound)
+++        this.soundTags.delete(sound)
++         audioLoader.manager.itemEnd(path)
++       }
++       sound.play()
+      })
+    }
+  
+ +  /**
+ +   * (Orthros) A long sound played as its file downloads — a music disc, which the game streams (sounds.json "stream"):
+ +   * an <audio> element through the same listener, panner and volume as playSound's sounds. Its handle stops it; it stops
+-+   * by itself at its end, on stopAll and so on a world switch.
+++   * by itself at its end, on stopAll and so on a world switch, on stop_sound (stopSounds) and when its source's volume
+++   * goes to 0. Its tag (a disc: the record source) puts it in the game's mixer like playSound's.
+ +   */
+ +  playStreamingSound(
+ +    position: { x: number; y: number; z: number },
+ +    path: string,
+ +    volume = 1,
+-+    attenuationDistance = DEFAULT_ATTENUATION_DISTANCE
+++    attenuationDistance = DEFAULT_ATTENUATION_DISTANCE,
+++    tag?: SoundTag
+ +  ): { stop: () => void } {
+ +    this.initAudioListener()
+ +    const element = document.createElement('audio')
+@@ -15691,9 +15811,12 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..70643ee879c9b0a36aad4b9c68f8b99b
+ +    element.src = path
+ +    const sound = new THREE.PositionalAudio(this.audioListener!)
+ +    sound.setMediaElementSource(element)
+++    // (the game's classic stereo panning, unless Directional Audio is on: three.js pans with HRTF)
+++    sound.panner.panningModel = this.worldRenderer.worldRendererConfig.directionalAudio ? 'HRTF' : 'equalpower'
+++    if (tag) this.soundTags.set(sound, tag)
+ +    const { individualGain, maxDistance } = computePositionalAudioParams(volume, attenuationDistance)
+ +    applyVanillaLinearPanner(sound.panner, maxDistance)
+-+    sound.setVolume(individualGain * this.baseVolume)
+++    sound.setVolume(this.gainOf(sound, individualGain))
+ +    this.activeSounds.add(sound)
+ +    this.soundVolumes.set(sound, individualGain)
+ +    this.worldRenderer.sceneOrigin.addAndTrack(sound)
+@@ -15705,7 +15828,7 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..70643ee879c9b0a36aad4b9c68f8b99b
+ +    const stop = () => {
+ +      if (stopped) return
+ +      stopped = true
+-+      this.streams.delete(stop)
+++      this.streams.delete(sound)
+ +      element.onended = null
+ +      element.onerror = null
+ +      element.pause()
+@@ -15715,8 +15838,9 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..70643ee879c9b0a36aad4b9c68f8b99b
+ +      this.worldRenderer.sceneOrigin.removeAndUntrack(sound)
+ +      this.activeSounds.delete(sound)
+ +      this.soundVolumes.delete(sound)
+++      this.soundTags.delete(sound)
+ +    }
+-+    this.streams.add(stop)
+++    this.streams.set(sound, stop)
+ +    element.onended = stop
+ +    element.onerror = stop
+ +    void element.play().catch(stop)
+@@ -15724,13 +15848,59 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..70643ee879c9b0a36aad4b9c68f8b99b
+ +  }
+ +
+ +  /** (Orthros) the streamed sounds' stops (an <audio> element has no stop of THREE.Audio's) */
+-+  private readonly streams = new Set<() => void>()
+++  private readonly streams = new Map<THREE.PositionalAudio, () => void>()
+ +
+    stopAll() {
+-+    for (const stop of [...this.streams]) stop()
+++    for (const stop of [...this.streams.values()]) stop()
+      for (const sound of this.activeSounds) {
+        if (!sound) continue
+        sound.stop()
++@@ -90,12 +174,44 @@ export class ThreeJsSound implements SoundSystem {
++     }
++     this.activeSounds.clear()
++     this.soundVolumes.clear()
+++    this.soundTags.clear()
+++  }
+++
+++  /** stop_sound: the sounds (playing or loading) of a source and/or a sound event; with neither, all */
+++  stopSounds(match: SoundTag = {}) {
+++    const eventName = (name?: string) => name?.replace(/^minecraft:/, '')
+++    for (const sound of [...this.activeSounds]) {
+++      const tag = this.soundTags.get(sound)
+++      if (match.category && tag?.category !== match.category) continue
+++      if (match.name && eventName(tag?.name) !== eventName(match.name)) continue
+++      this.stopSound(sound)
+++    }
+++  }
+++
+++  private stopSound(sound: THREE.PositionalAudio) {
+++    // (a streamed sound: its element paused and released, playStreamingSound's stop)
+++    const stream = this.streams.get(sound)
+++    if (stream) return stream()
+++    sound.stop()
+++    if (sound.source) {
+++      sound.disconnect()
+++    }
+++    this.worldRenderer.sceneOrigin.removeAndUntrack(sound)
+++    this.activeSounds.delete(sound)
+++    this.soundVolumes.delete(sound)
+++    this.soundTags.delete(sound)
++   }
++ 
++   changeVolume(volume: number) {
++     this.baseVolume = volume
++     for (const [sound, individualGain] of this.soundVolumes) {
++-      sound.setVolume(individualGain * this.baseVolume)
+++      const gain = this.gainOf(sound, individualGain)
+++      // (a source turned down to 0 stops its sounds, as in the game)
+++      if (gain <= 0 && (sound.buffer || this.streams.has(sound))) {
+++        this.stopSound(sound)
+++        continue
+++      }
+++      sound.setVolume(gain)
++     }
++   }
++ 
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
+ --- a/src/three/world/cursorBlock.ts
+diff --git a/src/basicSounds.ts b/src/basicSounds.ts
+index b2219e9..7579b53 100644
+--- a/src/basicSounds.ts
++++ b/src/basicSounds.ts
+@@ -1,20 +1,61 @@
++import { subscribe } from 'valtio'
+ import { subscribeKey } from 'valtio/utils'
+ import { options } from './optionsStorage'
+ import { isCypress } from './standaloneUtils'
+ import { reportWarningOnce } from './utils'
++import { applyAudioOutput, MIXER_OPTIONS, type SoundTag, soundGain, tagMatches } from './sounds/soundMixer'
+ 
+ let audioContext: AudioContext
+ const sounds: Record<string, any> = {}
+ 
+-// Track currently playing sounds and their gain nodes
+-const activeSounds: Array<{
+-  source: AudioBufferSourceNode;
+-  gainNode: GainNode;
+-  volumeMultiplier: number;
+-  isMusic: boolean;
+-}> = []
++/**
++ * The sounds playing that are not in the world (the interface's, the player's own, music): each with its gain node, its
++ * volume and what it is (its sound event and source: the mixer's sliders and stop_sound act on it — sounds/soundMixer.ts),
++ * a stream's extra gain (the music's fades)
++ */
++interface ActiveSound {
++  gainNode: GainNode
++  volumeMultiplier: number
++  tag: SoundTag
++  /** the file's address (stopSound: a server's own sound file) */
++  url?: string
++  extraGain: number
++  stop: () => void
++}
++const activeSounds: ActiveSound[] = []
+ window.activeSounds = activeSounds
+ 
++const removeActive = (entry: ActiveSound) => {
++  const index = activeSounds.indexOf(entry)
++  if (index !== -1) activeSounds.splice(index, 1)
++}
++
++/** the page's audio context for these sounds, sent to the chosen output (Options > Music & Sounds > Device) */
++const getAudioContext = () => {
++  if (!audioContext) {
++    audioContext = new window.AudioContext()
++    void applyAudioOutput(audioContext)
++  }
++  return audioContext
++}
++
++/**
++ * Whether sounds can be heard now: the page's audio context running — a browser lets it start only after the player
++ * pressed a key or clicked (the title screen's music waits for that)
++ */
++export const audioUnlocked = () => {
++  // (no context made before that: the browser would only warn)
++  const activated = (navigator as any).userActivation?.hasBeenActive !== false
++  if (!audioContext && !activated) return false
++  try {
++    const ctx = getAudioContext()
++    if (ctx.state === 'suspended' && activated) void ctx.resume().catch(() => {})
++    return ctx.state === 'running'
++  } catch {
++    return false
++  }
++}
++
+ // load as many resources on page load as possible instead on demand as user can disable internet connection after he thinks the page is loaded
+ /** each sound being loaded or loaded, once: a second play of a sound still loading waits for it (it was dropped) */
+ const loadingSounds = new Map<string, Promise<AudioBuffer | undefined>>()
+@@ -47,7 +88,7 @@ export async function loadSound (path: string, contents = path): Promise<AudioBu
+   if (loading) return loading
+   const load = (async () => {
+     try {
+-      audioContext ??= new window.AudioContext()
++      getAudioContext()
+ 
+       // (a file fetched for a positional sound or a preload: its bytes, not the network again)
+       const res = await window.fetch(soundFiles.has(contents) ? await soundFiles.get(contents) ?? contents : contents)
+@@ -75,7 +116,11 @@ export async function loadSound (path: string, contents = path): Promise<AudioBu
+ }
+ window.loadSound = loadSound
+ 
+-export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = options.remoteSoundsLoadTimeout, loop = false, isMusic = false, pitch = 1) => {
++/**
++ * `tag`: what the sound is (its source sets its volume slider; stop_sound finds it by it); none: only the master volume.
++ * `pitch`: the playback rate, as the game's, kept within 0.5 and 2
++ */
++export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = options.remoteSoundsLoadTimeout, loop = false, tag: SoundTag = {}, pitch = 1) => {
+   const soundBuffer = sounds[url]
+   if (!soundBuffer) {
+     const start = Date.now()
+@@ -83,17 +128,17 @@ export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = option
+     if (!await loadSound(url) || Date.now() - start > loadTimeout) return
+   }
+ 
+-  return playSound(url, soundVolume, loop, isMusic, pitch)
++  return playSound(url, soundVolume, loop, tag, pitch)
+ }
+ 
+ /** `pitch`: the playback rate, as the game's, kept within 0.5 and 2 */
+-async function playSound (url, soundVolume = 1, loop = false, isMusic = false, pitch = 1) {
+-  const volume = soundVolume * (options.volume / 100) * (isMusic ? options.musicVolume / 100 : 1)
++async function playSound (url, soundVolume = 1, loop = false, tag: SoundTag = {}, pitch = 1) {
++  const volume = soundGain(soundVolume, tag.category)
+ 
+   if (!volume) return
+ 
+   try {
+-    audioContext ??= new window.AudioContext()
++    getAudioContext()
+   } catch (err) {
+     reportWarningOnce('audioContext', 'Failed to create audio context. Some sounds will not play')
+     return
+@@ -116,13 +161,27 @@ async function playSound (url, soundVolume = 1, loop = false, isMusic = false, p
+   source.start(0)
+ 
+   // Add to active sounds
+-  activeSounds.push({ source, gainNode, volumeMultiplier: soundVolume, isMusic })
++  const entry: ActiveSound = {
++    gainNode,
++    volumeMultiplier: soundVolume,
++    tag,
++    url,
++    extraGain: 1,
++    stop () {
++      try {
++        source.stop()
++      } catch (err) {
++        console.warn('Failed to stop sound:', err)
++      }
++      removeActive(entry)
++    },
++  }
++  activeSounds.push(entry)
+ 
+   const callbacks = [] as Array<() => void>
+   source.onended = () => {
+     // Remove from active sounds when finished
+-    const index = activeSounds.findIndex(s => s.source === source)
+-    if (index !== -1) activeSounds.splice(index, 1)
++    removeActive(entry)
+ 
+     for (const callback of callbacks) {
+       callback()
+@@ -134,60 +193,141 @@ async function playSound (url, soundVolume = 1, loop = false, isMusic = false, p
+     onEnded (callback: () => void) {
+       callbacks.push(callback)
+     },
+-    stop () {
+-      try {
+-        source.stop()
+-        // Remove from active sounds
+-        const index = activeSounds.findIndex(s => s.source === source)
+-        if (index !== -1) activeSounds.splice(index, 1)
+-      } catch (err) {
+-        console.warn('Failed to stop sound:', err)
+-      }
+-    },
++    stop: entry.stop,
+     gainNode,
+   }
+ }
+-window.playSound = playSound
++// (the page's buttons: the game's interface sounds, under the UI slider)
++window.playSound = async (url, soundVolume = 1, loop = false, tag?: SoundTag) => playSound(url, soundVolume, loop, tag ?? { category: 'ui' })
+ 
+-export function stopAllSounds () {
+-  for (const { source } of activeSounds) {
+-    try {
+-      source.stop()
+-    } catch (err) {
+-      console.warn('Failed to stop sound:', err)
+-    }
++/** A long sound (music) played as it downloads (playStream) */
++export interface StreamHandle {
++  /** playing (or loading to play): false once it ended, failed or was stopped */
++  readonly active: boolean
++  /** its sound started: the browser plays it */
++  readonly started: boolean
++  stop (): void
++  /** its gain apart from the mixer's (the music's fades) */
++  setExtraGain (gain: number): void
++  onStarted (callback: () => void): void
++  onEnded (callback: () => void): void
++}
++
++/**
++ * A sound file streamed through an audio element into the page's audio context (the mixer's gain): music, which is
++ * long (megabytes) — it starts while it downloads, is never decoded whole and leaves nothing in memory once it ended
++ * (sounds[] keeps every short sound decoded). Undefined when it would be silent (its source muted).
++ */
++export function playStream (url: string, soundVolume = 1, tag: SoundTag = {}, extraGain = 1): StreamHandle | undefined {
++  if (!soundGain(soundVolume, tag.category, extraGain)) return undefined
++  let ctx: AudioContext
++  try {
++    ctx = getAudioContext()
++  } catch (err) {
++    reportWarningOnce('audioContext', 'Failed to create audio context. Some sounds will not play')
++    return undefined
+   }
++  const element = new Audio()
++  // (a resource pack's file on another site: its bytes reach the audio context only with CORS)
++  if (new URL(url, location.href).origin !== location.origin) element.crossOrigin = 'anonymous'
++  element.preload = 'auto'
++  element.src = url
++  const source = ctx.createMediaElementSource(element)
++  const gainNode = ctx.createGain()
++  gainNode.gain.value = soundGain(soundVolume, tag.category, extraGain)
++  source.connect(gainNode)
++  gainNode.connect(ctx.destination)
++
++  const started = [] as Array<() => void>
++  const ended = [] as Array<() => void>
++  let active = true
++  let playing = false
++  const finish = () => {
++    if (!active) return
++    active = false
++    removeActive(entry)
++    element.pause()
++    // (its download stopped, its buffers freed)
++    element.removeAttribute('src')
++    element.load()
++    source.disconnect()
++    gainNode.disconnect()
++    for (const callback of ended.splice(0)) callback()
++  }
++  const entry: ActiveSound = { gainNode, volumeMultiplier: soundVolume, tag, url, extraGain, stop: finish }
++  element.addEventListener('playing', () => {
++    if (playing || !active) return
++    playing = true
++    for (const callback of started.splice(0)) callback()
++  })
++  element.addEventListener('ended', finish)
++  element.addEventListener('error', () => {
++    console.warn(`Failed to play ${url}:`, element.error?.message || element.error?.code)
++    finish()
++  })
++  activeSounds.push(entry)
++  void element.play().catch(err => {
++    console.warn(`Failed to play ${url}:`, err)
++    finish()
++  })
++
++  return {
++    get active () { return active },
++    get started () { return playing },
++    stop: finish,
++    setExtraGain (gain: number) {
++      entry.extraGain = gain
++      if (active) gainNode.gain.value = soundGain(soundVolume, tag.category, gain)
++    },
++    onStarted (callback) {
++      if (playing) callback()
++      else if (active) started.push(callback)
++    },
++    onEnded (callback) {
++      if (active) ended.push(callback)
++      else callback()
++    },
++  }
++}
++
++/** stop_sound: every sound playing that `match` names (its source and/or sound event); with none, all of them */
++export function stopSounds (match: SoundTag = {}) {
++  // (those found first: a sound stopped leaves the list)
++  for (const entry of activeSounds.filter(e => tagMatches(e.tag, match))) entry.stop()
++}
++
++export function stopAllSounds () {
++  stopSounds()
+   activeSounds.length = 0
+ }
+ 
++/** a server's own sound file (customSoundSystem.ts), by its address */
+ export function stopSound (url: string) {
+-  const soundIndex = activeSounds.findIndex(s => s.source.buffer === sounds[url])
+-  if (soundIndex !== -1) {
+-    const { source } = activeSounds[soundIndex]
+-    try {
+-      source.stop()
+-    } catch (err) {
+-      console.warn('Failed to stop sound:', err)
+-    }
+-    activeSounds.splice(soundIndex, 1)
+-  }
++  for (const entry of activeSounds.filter(e => e.url === url)) entry.stop()
+ }
+ 
+-export function changeVolumeOfCurrentlyPlayingSounds (newVolume: number, newMusicVolume: number) {
+-  const normalizedVolume = newVolume / 100
+-  for (const { gainNode, volumeMultiplier, isMusic } of activeSounds) {
++/** the mixer's sliders moved: each sound's gain again — a sound whose source went to 0 stops, as in the game */
++export function changeVolumeOfCurrentlyPlayingSounds () {
++  // (from the end: a sound stopped leaves the list)
++  for (let i = activeSounds.length - 1; i >= 0; i--) {
++    const entry = activeSounds[i]
++    const gain = soundGain(entry.volumeMultiplier, entry.tag.category, entry.extraGain)
++    if (gain <= 0) {
++      entry.stop()
++      continue
++    }
+     try {
+-      gainNode.gain.value = normalizedVolume * volumeMultiplier * (isMusic ? newMusicVolume / 100 : 1)
++      entry.gainNode.gain.value = gain
+     } catch (err) {
+       console.warn('Failed to change sound volume:', err)
+     }
+   }
+ }
+ 
+-subscribeKey(options, 'volume', () => {
+-  changeVolumeOfCurrentlyPlayingSounds(options.volume, options.musicVolume)
++subscribe(options, ops => {
++  if (ops.some(([, path]) => MIXER_OPTIONS.has(String(path[0])))) changeVolumeOfCurrentlyPlayingSounds()
+ })
+ 
+-subscribeKey(options, 'musicVolume', () => {
+-  changeVolumeOfCurrentlyPlayingSounds(options.volume, options.musicVolume)
++subscribeKey(options, 'soundDevice', () => {
++  if (audioContext) void applyAudioOutput(audioContext)
+ })
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 4ea3e82..8b3a15d 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -64,6 +64,23 @@ export const defaultOptions = {
+   volume: 100,
+   enableMusic: true,
+   musicVolume: 100,
++  // (Orthros) the game's Music & Sounds (sounds/soundMixer.ts): its other sound sources' volumes, 100 %…
++  recordVolume: 100,
++  weatherVolume: 100,
++  blockVolume: 100,
++  hostileVolume: 100,
++  neutralVolume: 100,
++  playerVolume: 100,
++  ambientVolume: 100,
++  /** the game's Voice/Speech source (its narrator, sounds a server plays as voice); not voice chat (voiceMasterVolume) */
++  voiceVolume: 100,
++  uiVolume: 100,
++  /** …the output (an audio output's id, '': the system's default), Directional Audio (HRTF; off: plain stereo)… */
++  soundDevice: '',
++  directionalAudio: false,
++  /** …and its music: Music Frequency (the longest wait between tracks: 20 min, 10, none) and Music Toast */
++  musicFrequency: 'default' as 'default' | 'frequent' | 'constant',
++  musicToast: 'never' as 'never' | 'pauseMenu' | 'pauseMenuAndToast',
+   defaultPerspective: 'first_person' as 'first_person' | 'third_person_back' | 'third_person_front',
+   /** vanilla Attack Indicator: under the crosshair, beside the hotbar, or none */
+   attackIndicator: 'crosshair' as 'crosshair' | 'hotbar' | 'off',
+@@ -347,6 +364,22 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   useMode: { text: 'Use Item/Place Block', possibleValues: [['hold', 'Hold'], ['toggle', 'Toggle']] },
+   sprintWindow: { text: 'Sprint Window', min: 0, max: 10, unit: '', tooltip: 'Time window in ticks where double-tapping the forward key activates sprint.' },
+   fovEffectScale: { text: 'FOV Effects', min: 0, max: 100, tooltip: 'Controls how much the field of view can change with gameplay effects.' },
++  // (the game's Music & Sounds)
++  volume: { text: 'Master Volume' },
++  musicVolume: { text: 'Music' },
++  recordVolume: { text: 'Jukebox/Note Blocks' },
++  weatherVolume: { text: 'Weather' },
++  blockVolume: { text: 'Blocks' },
++  hostileVolume: { text: 'Hostile Mobs' },
++  neutralVolume: { text: 'Friendly Mobs' },
++  playerVolume: { text: 'Players' },
++  ambientVolume: { text: 'Ambient/Environment' },
++  voiceVolume: { text: 'Narrator/Voice' },
++  uiVolume: { text: 'UI' },
++  soundDevice: { text: 'Device' },
++  directionalAudio: { text: 'Directional Audio' },
++  musicFrequency: { text: 'Music Frequency', possibleValues: [['default', 'Default'], ['frequent', 'Frequent'], ['constant', 'Constant']] },
++  musicToast: { text: 'Music Toast', possibleValues: [['never', 'Never'], ['pauseMenu', 'Pause Menu'], ['pauseMenuAndToast', 'Pause Menu and Toast']] },
+   saveLoginPassword: {
+     possibleValues: ['prompt', 'always', 'never']
+   },
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 6d04c5e..98c430e 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -33,6 +33,7 @@ import FlatButton from './react/ui/FlatButton'
+ import schemeStyles from './react/settings/settings.module.css'
+ import { gameLanguageName, gameText } from './gameLanguage'
+ import { chooseGameLanguage } from './gameLanguageChoice'
++import { audioOutputs, canChooseAudioOutput } from './sounds/soundMixer'
+ 
+ // Settings screen layout: tabs, each a list of sections and rows.
+ // An option row only names the option: its label, description, choices and limits come from `optionsMeta` (defaultOptions.ts / the renderer),
+@@ -314,7 +315,25 @@ const JeiRow = () => {
+ 
+ const MusicVolumeRow = () => {
+   const { enableMusic } = useSnapshot(options)
+-  return <OptionRow item={{ option: 'musicVolume', text: 'Music Volume', unit: '%', min: 0, max: 100, valueOverride: enableMusic ? undefined : 0, disableIf: ['enableMusic', false] }} />
++  // (the client's Music switch off: the slider at 0, and moving it turns music on again — the game has only the slider)
++  return <OptionRow item={{ ...soundVolumeItem('musicVolume', 'soundCategory.music', 'Music'), valueOverride: enableMusic ? undefined : 0, onChange () { options.enableMusic = true } }} />
++}
++
++/** Music & Sounds' Device: the browser's audio outputs (named once the page may list devices: a microphone allowed) */
++const SoundDeviceRow = () => {
++  const { soundDevice } = useSnapshot(options)
++  const [outputs, setOutputs] = useState<Array<[string, string]>>([])
++  useEffect(() => {
++    void audioOutputs().then(setOutputs)
++  }, [])
++  const choices: Array<[string, string]> = [['', gameOptionText('options.audioDevice.default', 'System Default')], ...outputs]
++  // (one chosen before that is not listed now: unplugged, or not named)
++  if (soundDevice && !outputs.some(([id]) => id === soundDevice)) choices.push([soundDevice, soundDevice.slice(0, 8)])
++  const label = gameOptionText('options.audioDevice', 'Device')
++  const disabledReason = canChooseAudioOutput() ? undefined : 'Your browser cannot choose where sounds play'
++  return <SettingRow label={label} disabledReason={disabledReason}>
++    <ChoicePicker title={label} choices={choices} value={soundDevice} disabled={!!disabledReason} onChange={(id) => { options.soundDevice = id }} />
++  </SettingRow>
+ }
+ 
+ const DefaultVersionRow = () => {
+@@ -431,6 +450,48 @@ const scrollSensitivityItem = gameOptionItem({
+ const holdOrToggle = (): Array<[string, string]> => [['hold', gameOptionText('options.key.hold', 'Hold')], ['toggle', gameOptionText('options.key.toggle', 'Toggle')]]
+ const holdToggleItem = (option: 'sneakMode' | 'sprintMode' | 'attackMode' | 'useMode', key: string, english: string) => gameOptionItem({ option, control: 'segmented' }, [key, english], undefined, holdOrToggle)
+ 
++/** Music & Sounds: a sound source's volume slider, as the game shows it (its percent, OFF at 0) */
++const soundVolumeItem = (option: keyof AppOptions, key: string, english: string) => gameOptionItem({
++  option,
++  valueText: (value) => (value === 0 ? gameOptionText('options.off', 'OFF') : `${value}%`),
++}, [key, english])
++
++/** Directional Audio, its tooltip the game's for the value it has */
++const directionalAudioItem = gameOptionItem({ option: 'directionalAudio' }, ['options.directionalAudio', 'Directional Audio'])
++Object.defineProperty(directionalAudioItem, 'tooltip', {
++  enumerable: true,
++  get: () => (options.directionalAudio
++    ? gameOptionText('options.directionalAudio.on.tooltip', 'Uses HRTF-based directional audio to improve the simulation of 3D sound. Requires HRTF compatible audio hardware, and is best experienced with headphones.')
++    : gameOptionText('options.directionalAudio.off.tooltip', 'Classic Stereo sound.')),
++})
++
++const musicFrequencyItem = gameOptionItem(
++  { option: 'musicFrequency' },
++  ['options.music_frequency', 'Music Frequency'],
++  ['options.music_frequency.tooltip', 'Changes how frequently music plays while in a game world.'],
++  () => [['default', gameOptionText('options.music_frequency.default', 'Default')], ['frequent', gameOptionText('options.music_frequency.frequent', 'Frequent')], ['constant', gameOptionText('options.music_frequency.constant', 'Constant')]]
++)
++
++/** Music Toast, its tooltip the game's for the value it has */
++const MUSIC_TOAST_TOOLTIPS = {
++  never: ['options.musicToast.never.tooltip', 'No music toast is shown.'],
++  pauseMenu: ['options.musicToast.pauseMenu.tooltip', 'A music toast is constantly displayed in the in-game pause menu while a song is playing.'],
++  pauseMenuAndToast: ['options.musicToast.pauseMenuAndToast.tooltip', 'Displays a toast when a song starts playing. The same toast is constantly displayed in the in-game pause menu while a song is playing.'],
++} as const
++const musicToastItem = gameOptionItem(
++  { option: 'musicToast' },
++  ['options.musicToast', 'Music Toast'],
++  undefined,
++  () => [['never', gameOptionText('options.musicToast.never', 'Never')], ['pauseMenu', gameOptionText('options.musicToast.pauseMenu', 'Pause Menu')], ['pauseMenuAndToast', gameOptionText('options.musicToast.pauseMenuAndToast', 'Pause Menu and Toast')]]
++)
++Object.defineProperty(musicToastItem, 'tooltip', {
++  enumerable: true,
++  get () {
++    const [key, english] = MUSIC_TOAST_TOOLTIPS[options.musicToast] ?? MUSIC_TOAST_TOOLTIPS.never
++    return gameOptionText(key, english)
++  },
++})
++
+ // #endregion
+ 
+ const custom = (text: string, render: () => React.ReactNode, keywords?: string, available?: () => boolean): CustomItem => ({ custom: render, text, keywords, available })
+@@ -658,10 +719,24 @@ export const settingsTabs: SettingsTab[] = [
+     label: 'Audio',
+     icon: 'volume-3',
+     items: [
+-      { section: 'Volume', anchor: 'sound' },
+-      { option: 'volume', text: 'Master Volume' },
+-      { option: 'enableMusic', text: 'Music' },
++      // the game's Music & Sounds: Master Volume, each sound source in the game's order, Device, Directional Audio,
++      // Music Frequency and Music Toast (the client's Sound Muffler and voice chat after them)
++      { section: 'Music & Sounds', anchor: 'sound' },
++      soundVolumeItem('volume', 'soundCategory.master', 'Master Volume'),
+       musicVolumeRow,
++      soundVolumeItem('recordVolume', 'soundCategory.record', 'Jukebox/Note Blocks'),
++      soundVolumeItem('weatherVolume', 'soundCategory.weather', 'Weather'),
++      soundVolumeItem('blockVolume', 'soundCategory.block', 'Blocks'),
++      soundVolumeItem('hostileVolume', 'soundCategory.hostile', 'Hostile Mobs'),
++      soundVolumeItem('neutralVolume', 'soundCategory.neutral', 'Friendly Mobs'),
++      soundVolumeItem('playerVolume', 'soundCategory.player', 'Players'),
++      soundVolumeItem('ambientVolume', 'soundCategory.ambient', 'Ambient/Environment'),
++      soundVolumeItem('voiceVolume', 'soundCategory.voice', 'Narrator/Voice'),
++      soundVolumeItem('uiVolume', 'soundCategory.ui', 'UI'),
++      custom('Device', () => <SoundDeviceRow />, 'audio output speakers headphones sound device'),
++      directionalAudioItem,
++      musicFrequencyItem,
++      musicToastItem,
+       custom('Sound Muffler', () => <ActionRow label='Sound Muffler' description='Mute or quiet down single sounds that annoy you.' buttonLabel='Open...' onClick={() => showModal({ reactType: 'sound-muffler' })} />, 'mute sounds'),
+       { section: 'Voice Chat' },
+       { option: 'voiceChatEnabled', text: 'Voice Chat', tooltip: 'Join voice chat when a server offers it.' },
+diff --git a/src/particles/index.ts b/src/particles/index.ts
+index 0f46e91..cec4c77 100644
+--- a/src/particles/index.ts
++++ b/src/particles/index.ts
+@@ -5,6 +5,7 @@
+ // Decreased, Minimal) and the world the particles collide with are handed over here.
+ import { subscribeKey } from 'valtio/utils'
+ import { Vec3 } from 'vec3'
++import type { SoundCategory } from '../sounds/soundMixer'
+ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { watchUnloadForCleanup } from '../gameUnload'
+@@ -73,9 +74,12 @@ export const flushParticles = () => {
+   particleRenderer()?.addParticles(list)
+ }
+ 
+-/** a sound a particle or an event plays at a place (ClientLevel.playLocalSound; distanceDelay: farther than 10 blocks, it comes at 40 blocks a second) */
+-export const playLocalSound = (name: string, x: number, y: number, z: number, volume = 1, pitch = 1, distanceDelay = false) => {
+-  const play = () => bot.emit('soundEffectHeard' as any, name, new Vec3(x, y, z), Math.min(volume, 1), pitch)
++/**
++ * a sound a particle or an event plays at a place (ClientLevel.playLocalSound; distanceDelay: farther than 10 blocks, it
++ * comes at 40 blocks a second; `category`: its source — its volume slider, sounds/soundMixer.ts)
++ */
++export const playLocalSound = (name: string, x: number, y: number, z: number, volume = 1, pitch = 1, distanceDelay = false, category?: SoundCategory) => {
++  const play = () => bot.emit('soundEffectHeard' as any, name, new Vec3(x, y, z), Math.min(volume, 1), pitch, category)
+   const camera = bot.entity?.position
+   const distSq = camera ? (camera.x - x) ** 2 + (camera.y - y) ** 2 + (camera.z - z) ** 2 : 0
+   if (distanceDelay && distSq > 100) setTimeout(play, Math.floor((Math.sqrt(distSq) / 40) * 20) * 50)
+@@ -238,7 +242,9 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+     world,
+     sound (name: string, x: number, y: number, z: number, volume: number, pitch: number) {
+       if (SOUNDSCAPE_DRIP_SOUNDS.has(name)) return
+-      playLocalSound(name, x, y, z, volume, pitch, name.startsWith('entity.firework_rocket.'))
++      // (a firework's: AMBIENT, FireworkParticles.Starter; the others, drips, BLOCKS)
++      const firework = name.startsWith('entity.firework_rocket.')
++      playLocalSound(name, x, y, z, volume, pitch, firework, firework ? 'ambient' : 'block')
+     },
+   })
+   appliedTo = undefined
+diff --git a/src/react/BookScreen.tsx b/src/react/BookScreen.tsx
+index 572a5f9..432a303 100644
+--- a/src/react/BookScreen.tsx
++++ b/src/react/BookScreen.tsx
+@@ -24,8 +24,8 @@ const typingKey = (e: React.KeyboardEvent) => {
+ }
+ 
+ const pageTurnSound = () => {
+-  // (the page buttons' own sound, item.book.page_turn)
+-  if (bot?.entity) bot.emit('soundEffectHeard' as any, 'item.book.page_turn', bot.entity.position.clone(), 0.25, 1)
++  // (the page buttons' own sound, item.book.page_turn — SimpleSoundInstance.forUI: the UI source)
++  if (bot?.entity) bot.emit('soundEffectHeard' as any, 'item.book.page_turn', bot.entity.position.clone(), 0.25, 1, 'ui')
+ }
+ 
+ const PageButton = ({ forward, onClick }: { forward: boolean, onClick: () => void }) => {
+diff --git a/src/react/NowPlayingToast.css b/src/react/NowPlayingToast.css
+new file mode 100644
+index 0000000..240db4e
+--- /dev/null
++++ b/src/react/NowPlayingToast.css
+@@ -0,0 +1,66 @@
++/* the game's Music Toast (NowPlayingToast): 30 px high at the top left, its toast/now_playing nine-slice frame, the
++   music notes (16 px, 8 frames of 100 ms) at 7,7 tinted through the dye colours (ColorLerper MUSIC_NOTE: 750 ms each,
++   brightened ×1.25), the title in light grey at 30 px; it slides in from the left, and stays put on the pause screen */
++.now-playing-toast {
++  position: absolute;
++  top: 0;
++  left: 0;
++  z-index: 30;
++  box-sizing: border-box;
++  height: 30px;
++  display: flex;
++  align-items: center;
++  padding: 0 3px 0 26px;
++  border: 4px solid transparent;
++  border-image: var(--now-playing-bg) 4 fill / 4px repeat;
++  image-rendering: pixelated;
++  color: #999999;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  white-space: nowrap;
++  pointer-events: none;
++  transform: translateX(-100%);
++  transition: transform 0.6s;
++}
++
++.now-playing-toast.shown {
++  transform: none;
++}
++
++.now-playing-toast.still {
++  transition: none;
++}
++
++.now-playing-notes {
++  position: absolute;
++  left: 3px;
++  top: 3px;
++  width: 16px;
++  height: 16px;
++  background-image: var(--music-notes);
++  background-size: 16px 128px;
++  background-blend-mode: multiply;
++  mask-image: var(--music-notes);
++  mask-size: 16px 128px;
++  animation: now-playing-frames 0.8s steps(8) infinite, now-playing-colors 9s linear infinite;
++}
++
++@keyframes now-playing-frames {
++  from { background-position: 0 0; mask-position: 0 0; }
++  to { background-position: 0 -128px; mask-position: 0 -128px; }
++}
++
++@keyframes now-playing-colors {
++  0%, 100% { background-color: #ffffff; }
++  8.333% { background-color: #c4c4bc; }
++  16.667% { background-color: #48dfff; }
++  25% { background-color: #4b55d4; }
++  33.333% { background-color: #1bc3c3; }
++  41.667% { background-color: #759b1b; }
++  50% { background-color: #a0f826; }
++  58.333% { background-color: #ffff4c; }
++  66.667% { background-color: #ffa024; }
++  75% { background-color: #ffadd4; }
++  83.333% { background-color: #dc392f; }
++  91.667% { background-color: #f861ec; }
++}
+diff --git a/src/react/NowPlayingToast.tsx b/src/react/NowPlayingToast.tsx
+new file mode 100644
+index 0000000..b0f135f
+--- /dev/null
++++ b/src/react/NowPlayingToast.tsx
+@@ -0,0 +1,43 @@
++// (Orthros) The game's Music Toast (NowPlayingToast): the track playing, its title in the language file
++// ("C418 - Sweden"), at the top left — for 5 s when it starts (option Pause Menu and Toast) and all the time on the
++// pause screen (Pause Menu, or Pause Menu and Toast); off by default (Never), as in the game.
++import { useEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import nowPlayingSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/now_playing.png'
++import musicNotesSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/music_notes.png'
++import { activeModalStack } from '../globalState'
++import { options } from '../optionsStorage'
++import { nowPlaying } from '../sounds/musicSystem'
++import './NowPlayingToast.css'
++
++/** a toast's time on screen (NowPlayingToast: 5000 ms × the notification time, 1) */
++const TOAST_MS = 5000
++
++export default () => {
++  const { title, toastSince } = useSnapshot(nowPlaying)
++  const { musicToast } = useSnapshot(options)
++  const modals = useSnapshot(activeModalStack)
++  const [now, setNow] = useState(Date.now())
++  useEffect(() => {
++    if (!toastSince) return
++    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, toastSince + TOAST_MS - Date.now()) + 20)
++    return () => clearTimeout(timer)
++  }, [toastSince])
++  // (the title kept while the toast slides out)
++  const shownTitle = useRef('')
++  if (title) shownTitle.current = title
++
++  const onPauseScreen = modals.at(-1)?.reactType === 'pause-screen' && musicToast !== 'never'
++  const toast = musicToast === 'pauseMenuAndToast' && !!toastSince && Math.max(now, Date.now()) - toastSince < TOAST_MS
++  const visible = !!title && (onPauseScreen || toast)
++  if (!shownTitle.current) return null
++
++  return <div
++    className={`now-playing-toast${visible ? ' shown' : ''}${onPauseScreen ? ' still' : ''}`}
++    style={{ '--now-playing-bg': `url(${nowPlayingSprite})`, '--music-notes': `url(${musicNotesSprite})` } as React.CSSProperties}
++    aria-hidden={!visible}
++  >
++    <div className='now-playing-notes' />
++    <span className='now-playing-title'>{shownTitle.current}</span>
++  </div>
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 199a90c..d934060 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -31,6 +31,7 @@ import VisualEffectsPanel from './react/VisualEffectsPanel'
+ import MobileTopButtons from './react/MobileTopButtons'
+ import PauseScreen from './react/PauseScreen'
+ import SoundMuffler from './react/SoundMuffler'
++import NowPlayingToast from './react/NowPlayingToast'
+ import TouchControls from './react/TouchControls'
+ import widgets from './react/widgets'
+ import { useIsModalActive, useIsWidgetActive } from './react/utilsApp'
+@@ -269,6 +270,8 @@ const AppBase = () => {
+             <SignInMessageProvider />
+             <PacketsReplayProvider />
+             <NotificationProvider />
++            {/* the game's Music Toast: the title screen's music too */}
++            <NowPlayingToast />
+             <ModsPage />
+             <SelectOption />
+             <SettingReloadModal />
+diff --git a/src/sounds/ambientSettings.ts b/src/sounds/ambientSettings.ts
+index ac941de..4e54a14 100644
+--- a/src/sounds/ambientSettings.ts
++++ b/src/sounds/ambientSettings.ts
+@@ -1,11 +1,13 @@
+ import type { Vec3 } from 'vec3'
++import type { SoundCategory } from './soundMixer'
+ 
+ /**
+  * The ambient sound settings of a place (vanilla's AmbientSounds: a loop, a mood sound, additions) as servers give them,
+  * and vanilla's moodiness. Pure: ambientSounds.ts plays them.
+  */
+ 
+-export type PlaySound = (key: string, position?: Vec3, volume?: number, pitch?: number) => unknown
++/** `category`: the sound's source in the game (its volume slider: soundMixer.ts) */
++export type PlaySound = (key: string, position?: Vec3, volume?: number, pitch?: number, category?: SoundCategory) => unknown
+ 
+ export interface MoodSettings { sound: string, tickDelay: number, blockSearchExtent: number, offset: number }
+ export interface AdditionsSettings { sound: string, tickChance: number }
+diff --git a/src/sounds/ambientSounds.ts b/src/sounds/ambientSounds.ts
+index cb1f5b7..226f55f 100644
+--- a/src/sounds/ambientSounds.ts
++++ b/src/sounds/ambientSounds.ts
+@@ -159,7 +159,8 @@ export class AmbientSounds {
+       this.wasInBubbleColumn = false
+     } else {
+       if (!this.wasInBubbleColumn && !this.firstTick && bot.game?.gameMode !== 'spectator') {
+-        this.play(drag ? 'block.bubble_column.whirlpool_inside' : 'block.bubble_column.upwards_inside', position.clone(), 1, 1)
++        // (LocalPlayer.playSound: the player's own source)
++        this.play(drag ? 'block.bubble_column.whirlpool_inside' : 'block.bubble_column.upwards_inside', position.clone(), 1, 1, 'player')
+       }
+       this.wasInBubbleColumn = true
+     }
+@@ -216,7 +217,7 @@ export class AmbientSounds {
+     }
+ 
+     for (const additions of settings.additions) {
+-      if (Math.random() < additions.tickChance) void this.play(additions.sound)
++      if (Math.random() < additions.tickChance) void this.play(additions.sound, undefined, 1, 1, 'ambient')
+     }
+ 
+     const { mood } = settings
+@@ -237,7 +238,7 @@ export class AmbientSounds {
+       position.x + dx / distance * sourceDistance,
+       eyeY + dy / distance * sourceDistance,
+       position.z + dz / distance * sourceDistance
+-    ))
++    ), 1, 1, 'ambient')
+   }
+ 
+   /** The sounds' state, for the debug screen and checks */
+diff --git a/src/sounds/blockAmbientSounds.ts b/src/sounds/blockAmbientSounds.ts
+index 03e6e20..640b1fc 100644
+--- a/src/sounds/blockAmbientSounds.ts
++++ b/src/sounds/blockAmbientSounds.ts
+@@ -14,6 +14,13 @@ import { currentDimensionInfo } from './ambientSounds'
+ 
+ const SAMPLES_PER_TICK = 667
+ 
++/** the blocks' idle sounds the game plays as AMBIENT (fluids, the desert's, firefly bushes, the pale garden's flowers and
++ * moss); every other one here is BLOCKS (each block's animateTick's SoundSource, 26.3) */
++const AMBIENT_SOURCE_SOUNDS = new Set([
++  'block.lava.pop', 'block.lava.ambient', 'block.water.ambient', 'block.sand.idle', 'block.deadbush.idle', 'block.dry_grass.ambient',
++  'block.firefly_bush.idle', 'block.eyeblossom.idle', 'block.pale_hanging_moss.idle'
++])
++
+ const K_FIRE = 1
+ const K_LAVA = 2
+ const K_FLOWING_WATER = 3
+@@ -256,7 +263,7 @@ export class BlockAmbientSounds {
+   }
+ 
+   private sound (key: string, x: number, y: number, z: number, volume = 1, pitch = 1) {
+-    void this.play(key, new Vec3(x, y, z), volume, pitch)
++    void this.play(key, new Vec3(x, y, z), volume, pitch, AMBIENT_SOURCE_SOUNDS.has(key) ? 'ambient' : 'block')
+   }
+ 
+   private animate (kind: number, state: number, x: number, y: number, z: number) {
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index d7a3b7c..17d4409 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -11,10 +11,11 @@ import { watchUnloadForCleanup } from '../gameUnload'
+ import { createSoundMap, SoundMap, soundKeyOf } from './soundsMap'
+ import { isWaterBlock, UNDERWATER_ENTER_SOUND, UNDERWATER_EXIT_SOUND, WaterSoundTracker } from './waterSounds'
+ import { registerGameplaySounds } from './gameplaySounds'
+-import { musicSystem } from './musicSystem'
++import './musicSystem'
+ import { loadEmbeddedSounds } from './embeddedSounds'
+ import { registerLevelEventSounds } from './levelEventSounds'
+ import { startSoundscape } from './soundscape'
++import { categoryVolume, entitySoundCategory, type SoundCategory, soundCategoryOf } from './soundMixer'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -25,8 +26,6 @@ const updateResourcePack = async () => {
+   void soundMap.updateActiveResourcePackBasePath(await getActiveResourcepackBasePath() ?? undefined)
+ }
+ 
+-let musicInterval: ReturnType<typeof setInterval> | null = null
+-
+ /** a game sound whose file comes later than this after its event is not played then (its file is kept for the next play) */
+ const LATE_SOUND_MS = 1500
+ /** the renderer's limit for a positional sound's file already fetched (blob:): its decoding (a music disc: long) */
+@@ -46,7 +45,6 @@ const OWN_AND_SERVER_SOUNDS = new Set(['entity.player.burp'])
+ 
+ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   if (!miscUiState.gameLoaded) {
+-    stopMusicSystem()
+     soundMap?.quit()
+     return
+   }
+@@ -59,10 +57,10 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     console.warn(`Sounds of ${bot.version}: the sound ids of ${soundMap.mapVersion}`)
+   }
+   void updateResourcePack()
+-  startMusicSystem()
+ 
+   const ownHeard = new Map<string, number>()
+-  const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number) => {
++  /** `category`: the sound's source (the server's, else the game's for that sound): its volume slider, stop_sound's */
++  const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'master') => {
+     const soundKey = soundKeyOf(soundName)
+     if (!options.volume || !soundMap) return
+     if (OWN_AND_SERVER_SOUNDS.has(soundKey) && (!position || (bot.entity && getDistance(bot.entity.position, position) < 2))) {
+@@ -73,7 +71,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     // (Orthros: the world left meanwhile — the menus now come back without a reload —: nothing more of it)
+     if (!soundData || !miscUiState.gameLoaded) return
+ 
+-    const isMuted = options.mutedSounds.includes(soundKey) || options.volume === 0
++    const isMuted = options.mutedSounds.includes(soundKey) || options.volume === 0 || !categoryVolume(category)
+     if (position) {
+       if (!isMuted) {
+         // (the file fetched once: a second play of it, even while it loads, waits for that one — then the renderer only
+@@ -87,7 +85,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+             soundData.volume,
+             Math.max(Math.min((pitch ?? 1) * soundData.pitch, 2), 0.5),
+             DECODE_SOUND_MS,
+-            soundData.attenuationDistance
++            soundData.attenuationDistance,
++            { name: soundKey, category }
+           )
+         }
+       }
+@@ -99,7 +98,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     } else {
+       if (!isMuted) {
+         // (the variant's volume and pitch too, as a positional sound's: the game's gain at most 1, pitch within 0.5 and 2)
+-        await loadOrPlaySound(soundData.url, Math.min(soundData.volume, 1), soundData.timeout ?? LATE_SOUND_MS, false, false, (pitch ?? 1) * soundData.pitch)
++        await loadOrPlaySound(soundData.url, Math.min(soundData.volume, 1), soundData.timeout ?? LATE_SOUND_MS, false, { name: soundKey, category }, (pitch ?? 1) * soundData.pitch)
+       }
+       lastPlayedSounds.lastClientPlayed.push(soundKey)
+       if (lastPlayedSounds.lastClientPlayed.length > 10) {
+@@ -108,53 +107,36 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     }
+   }
+ 
+-  const musicStartCheck = async (force = false) => {
+-    if (!soundMap || !bot) return
+-    if (!options.enableMusic && !force) return
+-    // 30% chance to start music
+-    if (Math.random() > 0.3 && !force) return
+-
+-    const musicKeys = ['music.game']
+-    if (bot.game.gameMode === 'creative') {
+-      musicKeys.push('music.creative')
+-    }
+-    const randomMusicKey = musicKeys[Math.floor(Math.random() * musicKeys.length)]
+-    const soundData = await soundMap.getSoundUrl(randomMusicKey)
+-    if (!soundData || !soundMap) return
+-    await musicSystem.playMusic(soundData.url, soundData.volume)
++  /** a sound the client plays itself: `category` the game's source of it (most are the player's own) */
++  const playHardcodedSound = async (soundKey: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'player') => {
++    await playGeneralSound(soundKey, position, volume, pitch, category)
+   }
+ 
+-  function startMusicSystem () {
+-    if (musicInterval) return
+-    musicInterval = setInterval(() => {
+-      void musicStartCheck()
+-    }, 10_000)
++  // (the source of the sound packet mineflayer reads now, for its soundEffectHeard, which does not give it)
++  let packetCategory: SoundCategory | undefined
++  const packetHeard = (packet: any) => {
++    packetCategory = soundCategoryOf(packet.soundCategory)
+   }
+-
+-  window.forceStartMusic = () => {
+-    void musicStartCheck(true)
++  const packetDone = () => {
++    packetCategory = undefined
+   }
+-
+-
+-  function stopMusicSystem () {
+-    if (musicInterval) {
+-      clearInterval(musicInterval)
+-      musicInterval = null
+-    }
+-  }
+-
+-  const playHardcodedSound = async (soundKey: string, position?: Vec3, volume = 1, pitch?: number) => {
+-    await playGeneralSound(soundKey, position, volume, pitch)
++  for (const packetName of ['named_sound_effect', 'sound_effect'] as const) {
++    bot._client.prependListener(packetName, packetHeard)
++    bot._client.on(packetName, packetDone)
+   }
+ 
+   // (the sounds a server names: mineflayer's, for named_sound_effect before 1.19.3 and a sound_effect whose sound is
+   // given inline — its own sounds by id it cannot name, the client's minecraft-data having none: sound_effect below —;
+   // the client's own events too: eating, drinking)
+-  bot.on('soundEffectHeard', async (soundId, position, volume, pitch) => {
++  bot.on('soundEffectHeard', async (soundId, position, volume, pitch, source?: SoundCategory) => {
++    // (a server's, its packet's source; else the client's own: the source its emitter gives — a book's page, a firework —,
++    // else the player's: eating, drinking)
++    const category = source ?? packetCategory ?? 'player'
++    packetCategory = undefined
+     if (/^https?:/.test(soundKeyOf(soundId))) {
+       return
+     }
+-    await playHardcodedSound(soundId, position, volume, pitch)
++    await playHardcodedSound(soundId, position, volume, pitch, category)
+   })
+ 
+   /**
+@@ -178,7 +160,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     const sound = packetSound(packet)
+     // (one given inline: mineflayer's soundEffectHeard plays it)
+     if (!sound || sound.inline) return
+-    await playGeneralSound(sound.key, new Vec3(packet.x / 8, packet.y / 8, packet.z / 8), packet.volume, packet.pitch)
++    await playGeneralSound(sound.key, new Vec3(packet.x / 8, packet.y / 8, packet.z / 8), packet.volume, packet.pitch, soundCategoryOf(packet.soundCategory))
+   })
+ 
+   // (a sound an entity makes, where it is: a thrown trident, a goat's horn, a plugin's; an entity this client does not
+@@ -188,7 +170,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     const sound = packetSound(packet, entitySoundRaw)
+     const entity = bot.entities[packet.entityId]
+     if (!sound || /^https?:/.test(soundKeyOf(sound.key)) || !entity?.position) return
+-    await playGeneralSound(sound.key, entity.position.clone(), packet.volume, packet.pitch)
++    await playGeneralSound(sound.key, entity.position.clone(), packet.volume, packet.pitch, soundCategoryOf(packet.soundCategory))
+   })
+ 
+   // (Orthros: a block's break sound as the game's level event 2001: its sound type's, (v + 1) / 2 and p × 0.8, at the
+@@ -197,7 +179,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     if (!soundMap) return
+     const sound = soundMap.blockSound(blockName, 'break', properties)
+     if (!sound) return
+-    await playHardcodedSound(sound.key, position?.offset(0.5, 0.5, 0.5), (sound.volume + 1) / 2, sound.pitch * 0.8)
++    await playHardcodedSound(sound.key, position?.offset(0.5, 0.5, 0.5), (sound.volume + 1) / 2, sound.pitch * 0.8, 'block')
+   }
+ 
+   const waterSoundTracker = new WaterSoundTracker()
+@@ -217,7 +199,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     })
+     // Camera going under/over the surface (separate from the body-in-water state used for splashes).
+     const unsubscribeUnderwater = subscribeKey(appViewer.playerState.reactive, 'inWater', () => {
+-      void playHardcodedSound(appViewer.playerState.reactive.inWater ? UNDERWATER_ENTER_SOUND : UNDERWATER_EXIT_SOUND)
++      void playHardcodedSound(appViewer.playerState.reactive.inWater ? UNDERWATER_ENTER_SOUND : UNDERWATER_EXIT_SOUND, undefined, 1, undefined, 'ambient')
+     })
+     watchUnloadForCleanup(() => {
+       unsubscribeUnderwater()
+@@ -255,7 +237,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+         await playHardcodedSound('entity.item.break', undefined, 0.8, pitch)
+       } else {
+         const e = bot.entities[entityId]
+-        if (e?.position) await playHardcodedSound('entity.item.break', e.position, 0.8, pitch)
++        if (e?.position) await playHardcodedSound('entity.item.break', e.position, 0.8, pitch, entitySoundCategory(e))
+       }
+     })
+   }
+diff --git a/src/sounds/customSoundSystem.ts b/src/sounds/customSoundSystem.ts
+index 1880aa7..6c32049 100644
+--- a/src/sounds/customSoundSystem.ts
++++ b/src/sounds/customSoundSystem.ts
+@@ -1,5 +1,6 @@
+-import { loadOrPlaySound, stopAllSounds, stopSound } from '../basicSounds'
++import { loadOrPlaySound, stopAllSounds, stopSounds } from '../basicSounds'
+ import { options } from '../optionsStorage'
++import { soundCategoryOf, stopSoundMatch } from './soundMixer'
+ 
+ const customSoundSystem = () => {
+   bot._client.on('named_sound_effect', packet => {
+@@ -20,20 +21,17 @@ const customSoundSystem = () => {
+ 
+     if (/^https?:/.test(soundName.replace('minecraft:', ''))) {
+       const { loadTimeout, loop } = metadata
+-      void loadOrPlaySound(soundName, packet.volume, loadTimeout, loop)
++      void loadOrPlaySound(soundName, packet.volume, loadTimeout, loop, { name: soundName, category: soundCategoryOf((packet as { soundCategory?: unknown }).soundCategory) })
+     }
+   })
+ 
++  // (the game's stop_sound: the sounds of a source, of a sound event, or both — its flags say which it names —, else
++  // every sound; in the world and not, music included: the next track then comes after its delay)
+   bot._client.on('stop_sound', packet => {
+-    const { flags, source, sound } = packet
+-
+-    if (flags === 0) {
+-      // Stop all sounds
+-      stopAllSounds()
+-    } else if (sound) {
+-      // Stop specific sound by name
+-      stopSound(sound)
+-    }
++    const match = stopSoundMatch(packet)
++    if (match.category || match.name) stopSounds(match)
++    else stopAllSounds()
++    appViewer.backend?.soundSystem?.stopSounds?.(match)
+   })
+ 
+   bot.on('end', () => {
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+index d9b0c9a..c6da13e 100644
+--- a/src/sounds/gameplaySounds.ts
++++ b/src/sounds/gameplaySounds.ts
+@@ -12,8 +12,10 @@ import { itemToBlockRemaps } from 'mineflayer-mouse/dist/itemBlocksStatic'
+ import type { SoundMap } from './soundsMap'
+ import { isAirBlock, type BlockSoundCategory } from './blockSounds'
+ import { FallSoundTracker, StepSoundTracker, type BlockAt, type FallState, type MovementSound, type StepBlock } from './stepSounds'
++import { entitySoundCategory, type SoundCategory } from './soundMixer'
+ 
+-type Play = (sound: string, position?: Vec3, volume?: number, pitch?: number) => Promise<void> | void
++/** `category`: the sound's source, as the game plays it (its volume slider: soundMixer.ts); the player's own when left out */
++type Play = (sound: string, position?: Vec3, volume?: number, pitch?: number, category?: SoundCategory) => Promise<void> | void
+ 
+ /** The player's hurt sound by its damage type's `effects` (DamageEffects) */
+ const HURT_SOUNDS: Record<string, string> = {
+@@ -85,10 +87,13 @@ const EXPERIENCE_ORBS = new Set(['experience_orb', 'xp_orb', 'XPOrb'])
+ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+   const { random } = Math
+   const blockAt: BlockAt = (x, y, z) => bot.world.getBlock(new Vec3(x, y, z)) as StepBlock | null
+-  /** A block's sound of a category, its sound type's volume and pitch turned into the played ones */
+-  const playBlock = (block: StepBlock, category: BlockSoundCategory, position: Vec3, volume: (v: number) => number, pitch: (p: number) => number) => {
++  /**
++   * A block's sound of a category, its sound type's volume and pitch turned into the played ones; `source`: the player's
++   * own (its steps, strokes and landings: PLAYERS), else BLOCKS (placing, mining hits)
++   */
++  const playBlock = (block: StepBlock, category: BlockSoundCategory, position: Vec3, volume: (v: number) => number, pitch: (p: number) => number, source: SoundCategory = 'player') => {
+     const sound = soundMap.blockSound(block.name, category, block.getProperties?.())
+-    if (sound) void play(sound.key, position, volume(sound.volume), pitch(sound.pitch))
++    if (sound) void play(sound.key, position, volume(sound.volume), pitch(sound.pitch), source)
+   }
+   const playMovement = (sound: MovementSound) => {
+     const at = bot.entity.position.clone()
+@@ -151,7 +156,7 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+ 
+     // the nether portal's trigger, entering it once its effect has faded (+0.0125 a tick inside, -0.05 outside)
+     if (insideBlock(entity, 'nether_portal')) {
+-      if (portalIntensity === 0) void play('block.portal.trigger', undefined, 0.25, 0.8 + random() * 0.4)
++      if (portalIntensity === 0) void play('block.portal.trigger', undefined, 0.25, 0.8 + random() * 0.4, 'ambient')
+       portalIntensity = Math.min(1, portalIntensity + 0.0125)
+     } else {
+       portalIntensity = Math.max(0, portalIntensity - 0.05)
+@@ -167,7 +172,7 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+     // (the block the placement predicted; else the item's)
+     const predicted = bot.world.getBlock(pos)
+     const placed = predicted && !isAirBlock(predicted.name) && predicted.name !== cursorBlock.name ? predicted : { name: blockName }
+-    playBlock(placed, 'place', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 2, p => p * 0.8)
++    playBlock(placed, 'place', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 2, p => p * 0.8, 'block')
+   })
+ 
+   // mining: a hit at (v + 1) / 8 and p × 0.5 at once and every 4 ticks, but in creative and for a block broken at once
+@@ -177,7 +182,7 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+       dig = undefined
+       return
+     }
+-    playBlock(block, 'hit', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 8, p => p * 0.5)
++    playBlock(block, 'hit', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 8, p => p * 0.5, 'block')
+   }
+   bot.on('startDigging', (block) => {
+     dig = undefined
+@@ -228,7 +233,7 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+   bot._client.on('entity_status', ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => {
+     if (entityStatus !== 35) return
+     const entity = entityId === bot.entity?.id ? bot.entity : bot.entities[entityId]
+-    if (entity?.position) void play('item.totem.use', entity.position.clone(), 1, 1)
++    if (entity?.position) void play('item.totem.use', entity.position.clone(), 1, 1, entitySoundCategory(entity))
+   })
+ 
+   // the game events' sounds, at the player
+@@ -239,9 +244,9 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+     if (event === 'play_arrow_hit_sound') {
+       void play('entity.arrow.hit_player', position.offset(0, (bot.entity as any).eyeHeight ?? 1.62, 0), 0.18, 0.45)
+     } else if (event === 'puffer_fish_sting') {
+-      void play('entity.puffer_fish.sting', position.clone(), 1, 1)
++      void play('entity.puffer_fish.sting', position.clone(), 1, 1, 'neutral')
+     } else if (event === 'guardian_elder_effect' && value === 1) {
+-      void play('entity.elder_guardian.curse', position.clone(), 1, 1)
++      void play('entity.elder_guardian.curse', position.clone(), 1, 1, 'hostile')
+     }
+   })
+ }
+diff --git a/src/sounds/jukebox.ts b/src/sounds/jukebox.ts
+index 60ee9b8..85533a2 100644
+--- a/src/sounds/jukebox.ts
++++ b/src/sounds/jukebox.ts
+@@ -69,7 +69,8 @@ export const createJukeboxes = (soundMap: SoundMap) => {
+     playing.set(keyOf(pos), entry)
+     const sound = await soundMap.getSoundUrl(song.sound, 4)
+     if (!sound || entry.stopped) return
+-    const handle = appViewer.backend?.soundSystem?.playStreamingSound?.(pos.offset(0.5, 0.5, 0.5), sound.url, sound.volume, sound.attenuationDistance)
++    // (in the mixer as a record: the Jukebox/Note Blocks slider, a stop_sound of the record category or of its song)
++    const handle = appViewer.backend?.soundSystem?.playStreamingSound?.(pos.offset(0.5, 0.5, 0.5), sound.url, sound.volume, sound.attenuationDistance, { name: song.sound, category: 'record' })
+     entry.stop = () => handle?.stop()
+   }
+ 
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+index 4ebd8cd..a4fc5cd 100644
+--- a/src/sounds/levelEventSounds.ts
++++ b/src/sounds/levelEventSounds.ts
+@@ -2,6 +2,7 @@ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { createJukeboxes } from './jukebox'
+ import type { SoundMap } from './soundsMap'
++import type { SoundCategory } from './soundMixer'
+ 
+ // (Orthros) The sounds of the server's level events (world_event) and explosions, as the game's client plays them:
+ // LevelEventHandler.levelEvent / globalLevelEvent and ClientPacketListener.handleExplosion of Minecraft 26.1 (its client
+@@ -137,6 +138,21 @@ export const levelEventSound = (event: number, data: number, context: LevelEvent
+   }
+ }
+ 
++/** The level events' sounds' sources in LevelEventHandler (each its playLocalSound's SoundSource): the others are BLOCKS */
++const LEVEL_EVENT_SOURCES: Record<number, SoundCategory> = {
++  1004: 'neutral', 1025: 'neutral', 2002: 'neutral', 2007: 'neutral',
++  1015: 'hostile', 1016: 'hostile', 1017: 'hostile', 1018: 'hostile', 1019: 'hostile', 1020: 'hostile', 1021: 'hostile',
++  1022: 'hostile', 1024: 'hostile', 1026: 'hostile', 1027: 'hostile', 1039: 'hostile', 1040: 'hostile', 1041: 'hostile',
++  1048: 'hostile', 2006: 'hostile', 3001: 'hostile',
++  // (SimpleSoundInstance.forLocalAmbience)
++  1032: 'ambient',
++  // (the brush's completed sound)
++  3008: 'player',
++}
++
++/** A level event's sound's source (its volume slider: soundMixer.ts); before 1.20 the ender eye's launch (1003) was NEUTRAL */
++export const levelEventSource = (event: number, legacy = false): SoundCategory => (legacy && event === 1003 ? 'neutral' : LEVEL_EVENT_SOURCES[event] ?? 'block')
++
+ /** The sounds of the global level events (a wither, a dragon dying, an end portal), heard by every player of the server */
+ export const globalLevelEventSound = (event: number): { sound: string, volume: number } | undefined => {
+   if (event === 1023) return { sound: 'entity.wither.spawn', volume: 1 }
+@@ -145,8 +161,8 @@ export const globalLevelEventSound = (event: number): { sound: string, volume: n
+   return undefined
+ }
+ 
+-/** plays a sound (botSoundSystem's playGeneralSound): no position, the player's own */
+-type PlaySound = (sound: string, position?: Vec3, volume?: number, pitch?: number) => Promise<void>
++/** plays a sound (botSoundSystem's playGeneralSound): no position, the player's own; `category`: its source */
++type PlaySound = (sound: string, position?: Vec3, volume?: number, pitch?: number, category?: SoundCategory) => Promise<void>
+ 
+ /** Where the player hears from: the camera, else the eyes */
+ const listenerPosition = (): Vec3 | undefined => {
+@@ -173,7 +189,7 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+     if (bot.entity.position.distanceTo(newBlock.position) > 6) return
+     const at = newBlock.position.clone()
+     setTimeout(() => {
+-      if (Date.now() - (waxedByOthers.get(String(at)) ?? 0) > 1000) void play('item.honeycomb.wax_on', at.offset(0.5, 0.5, 0.5), 1, 1)
++      if (Date.now() - (waxedByOthers.get(String(at)) ?? 0) > 1000) void play('item.honeycomb.wax_on', at.offset(0.5, 0.5, 0.5), 1, 1, 'block')
+     }, 100)
+   })
+ 
+@@ -187,7 +203,8 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+       if (!sound || !listener) return
+       const towards = center.minus(listener)
+       const length = towards.norm()
+-      void play(sound.sound, length > 1e-4 ? listener.plus(towards.scaled(2 / length)) : listener, sound.volume, 1)
++      // (all three HOSTILE)
++      void play(sound.sound, length > 1e-4 ? listener.plus(towards.scaled(2 / length)) : listener, sound.volume, 1, 'hostile')
+       return
+     }
+     if (effectId === 1010) return jukeboxes.onPlay(data, block)
+@@ -199,8 +216,9 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+       waterlogged: () => (bot.world.getBlock(block) as any)?.getProperties?.().waterlogged === true
+     })
+     if (!sound) return
++    const source = levelEventSource(effectId, legacy)
+     if (sound.local) {
+-      void play(sound.sound, undefined, sound.volume, sound.pitch)
++      void play(sound.sound, undefined, sound.volume, sound.pitch, source)
+       return
+     }
+     const position = block.offset(0.5, sound.y ?? 0.5, 0.5)
+@@ -208,10 +226,10 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+     const distance = listener ? listener.distanceTo(position) : 0
+     if (distance > 10) {
+       setTimeout(() => {
+-        void play(sound.sound, position, sound.volume, sound.pitch)
++        void play(sound.sound, position, sound.volume, sound.pitch, source)
+       }, Math.trunc(distance / 40 * 20) * 50)
+     } else {
+-      void play(sound.sound, position, sound.volume, sound.pitch)
++      void play(sound.sound, position, sound.volume, sound.pitch, source)
+     }
+   })
+ 
+@@ -222,6 +240,6 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+     if (typeof center?.x !== 'number') return
+     const named = packet.sound ? soundOf(packet)?.key : undefined
+     const sound = named && !/^https?:/.test(named) ? named : 'entity.generic.explode'
+-    void play(sound, new Vec3(center.x, center.y, center.z), 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7)
++    void play(sound, new Vec3(center.x, center.y, center.z), 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, 'block')
+   })
+ }
+diff --git a/src/sounds/musicManager.test.ts b/src/sounds/musicManager.test.ts
+new file mode 100644
+index 0000000..dc0257a
+--- /dev/null
++++ b/src/sounds/musicManager.test.ts
+@@ -0,0 +1,91 @@
++import { describe, expect, it } from 'vitest'
++import { backgroundMusicAt, MusicManager, MUSICS, selectMusic, type Music, type MusicPlayer } from './musicManager'
++
++/** a player whose tracks play until `end()` */
++const fakePlayer = () => {
++  const started: string[] = []
++  let playing: { sound: string, active: boolean } | undefined
++  const player: MusicPlayer<{ sound: string, active: boolean }> = {
++    play (music: Music) {
++      started.push(music.sound)
++      playing = { sound: music.sound, active: true }
++      return playing
++    },
++    isActive: track => track.active,
++    stop (track) { track.active = false },
++    setGain () {},
++  }
++  return { player, started, end () { if (playing) playing.active = false } }
++}
++
++const ticksUntilStart = (manager: MusicManager<any>, started: string[], music: Music, limit = 30_000) => {
++  const before = started.length
++  for (let tick = 1; tick <= limit; tick++) {
++    manager.tick(music)
++    if (started.length > before) return tick
++  }
++  return Infinity
++}
++
++describe('music pacing (the game\'s MusicManager)', () => {
++  it('waits the game\'s delays: 5 s at start, then 10-20 min between tracks (Frequent: 10 min at most, Constant: 5 s)', () => {
++    const fake = fakePlayer()
++    const lowest = new MusicManager(fake.player, 'default', () => 0)
++    expect(ticksUntilStart(lowest, fake.started, MUSICS.game)).toBe(101)
++    fake.end()
++    expect(ticksUntilStart(lowest, fake.started, MUSICS.game)).toBe(12_001)
++
++    const highest = new MusicManager(fake.player, 'default', () => 0.999_999)
++    ticksUntilStart(highest, fake.started, MUSICS.game)
++    fake.end()
++    expect(ticksUntilStart(highest, fake.started, MUSICS.game)).toBe(24_001)
++
++    highest.setFrequency('frequent', MUSICS.game)
++    fake.end()
++    expect(ticksUntilStart(highest, fake.started, MUSICS.game)).toBeLessThanOrEqual(12_001)
++    highest.setFrequency('constant', MUSICS.game)
++    fake.end()
++    expect(ticksUntilStart(highest, fake.started, MUSICS.game)).toBeLessThanOrEqual(101)
++    // (no track ever starts while one plays)
++    expect(ticksUntilStart(highest, fake.started, MUSICS.game, 50_000)).toBe(Infinity)
++  })
++
++  it('lets the title screen\'s music replace a track, not the game\'s replace the title screen\'s, and fades out where music is off', () => {
++    const fake = fakePlayer()
++    const manager = new MusicManager(fake.player, 'default', () => 0.5)
++    ticksUntilStart(manager, fake.started, MUSICS.game)
++    // back on the title screen: the track stops, the menu's starts within half its minimum delay
++    expect(ticksUntilStart(manager, fake.started, MUSICS.menu)).toBeLessThanOrEqual(11)
++    // joining a world: the menu's track goes on
++    expect(ticksUntilStart(manager, fake.started, MUSICS.game, 1000)).toBe(Infinity)
++    // the pale garden (music volume 0): faded out, then stopped
++    let ticks = 0
++    while (manager.currentMusic && ticks++ < 1000) manager.tick(MUSICS.game, 0)
++    expect(manager.currentMusic).toBeUndefined()
++    expect(ticks).toBeGreaterThan(100)
++  })
++})
++
++describe('situational music', () => {
++  // (the server's registry elements, NBT simplified, as a 26.1 server sends them)
++  const overworld = { attributes: { 'minecraft:audio/background_music': { default: { sound: 'minecraft:music.game', min_delay: 12_000, max_delay: 24_000 }, creative: { sound: 'minecraft:music.creative', min_delay: 12_000, max_delay: 24_000 } } } }
++  const plains = { name: 'plains', attributes: {} }
++
++  it('picks the music as the game does: biome, dimension, creative, under water, the dragon', () => {
++    const at = (biome: any, dimension = 'overworld', dimensionElement: any = overworld, more = {}) => {
++      return selectMusic({ inWorld: true, dimension, background: backgroundMusicAt(biome, dimension, dimensionElement), ...more })?.sound
++    }
++    expect(selectMusic({ inWorld: false })?.sound).toBe('music.menu')
++    expect(at(plains)).toBe('music.game')
++    expect(at(plains, 'overworld', overworld, { creative: true })).toBe('music.creative')
++    // (a biome's own music has no creative variant: it plays in creative too)
++    expect(at({ name: 'badlands', attributes: { 'minecraft:audio/background_music': { default: { sound: 'minecraft:music.overworld.badlands', min_delay: 12_000, max_delay: 24_000 } } } }, 'overworld', overworld, { creative: true })).toBe('music.overworld.badlands')
++    // (no attributes sent — an older version —: the game's 26.1 data)
++    expect(at({ name: 'deep_ocean' }, 'overworld', null, { underwater: true })).toBe('music.under_water')
++    expect(at({ name: 'frozen_ocean' }, 'overworld', null, { underwater: true })).toBe('music.game')
++    expect(at({ name: 'crimson_forest' }, 'the_nether', null, { creative: true })).toBe('music.nether.crimson_forest')
++    expect(at({ name: 'pale_garden' })).toBeUndefined()
++    expect(at({ name: 'the_end' }, 'the_end', null)).toBe('music.end')
++    expect(at({ name: 'the_end' }, 'the_end', null, { bossMusic: true })).toBe('music.dragon')
++  })
++})
+diff --git a/src/sounds/musicManager.ts b/src/sounds/musicManager.ts
+new file mode 100644
+index 0000000..e4eefe9
+--- /dev/null
++++ b/src/sounds/musicManager.ts
+@@ -0,0 +1,291 @@
++// (Orthros) The game's background music as the game itself picks and paces it: its MusicManager (net.minecraft.client.
++// sounds.MusicManager, 26.x), its situational music (Minecraft.getSituationalMusic: the title screen's, the dragon's,
++// else the `audio/background_music` attribute where the camera is — the biome's when it sets one, else the dimension's
++// — with its underwater and creative variants) and its delays: a track starts 5 s after the client opens, the next one
++// a random 10-20 minutes after the last one ended (the End: 5-20, the title screen: 1-30 s), unless the Music Frequency
++// option shortens it; music whose `replace_current_music` is set (the title screen's, the End's, the dragon's) stops
++// another track and starts within half its minimum delay; a biome's `audio/music_volume` (the pale garden's 0) fades
++// the track out. Ticks are the game's (20 per second). No browser, no game state here: musicSystem.ts plays the tracks
++// and tells the situation.
++
++/** A music of the game (net.minecraft.sounds.Music): its sound event (without `minecraft:`), its delays in ticks */
++export interface Music {
++  sound: string
++  minDelay: number
++  maxDelay: number
++  replaceCurrentMusic: boolean
++}
++
++/** The `audio/background_music` attribute: the music it plays, by default, underwater and in creative */
++export interface BackgroundMusic {
++  default?: Music
++  creative?: Music
++  underwater?: Music
++}
++
++const music = (sound: string, minDelay = 12_000, maxDelay = 24_000, replaceCurrentMusic = false): Music => ({ sound, minDelay, maxDelay, replaceCurrentMusic })
++
++/** The game's own musics (net.minecraft.sounds.Musics) */
++export const MUSICS = {
++  menu: music('music.menu', 20, 600, true),
++  creative: music('music.creative'),
++  credits: music('music.credits', 0, 0, true),
++  endBoss: music('music.dragon', 0, 0, true),
++  end: music('music.end', 6000, 24_000, true),
++  underWater: music('music.under_water'),
++  game: music('music.game'),
++}
++
++const OVERWORLD: BackgroundMusic = { default: MUSICS.game, creative: MUSICS.creative }
++const WATER: BackgroundMusic = { ...OVERWORLD, underwater: MUSICS.underWater }
++const biomeMusic = (sound: string): BackgroundMusic => ({ default: music(sound) })
++
++/**
++ * The game's 26.1 data (its data pack: dimension_type/*.json and worldgen/biome/*.json `attributes`), for a server that
++ * does not send its registries' attributes (versions before 26.1): the dimensions' music…
++ */
++export const DIMENSION_MUSIC: Record<string, BackgroundMusic> = {
++  overworld: OVERWORLD,
++  overworld_caves: OVERWORLD,
++  the_end: { default: MUSICS.end },
++  the_nether: {},
++}
++
++/** …and the biomes that set their own (the others play their dimension's) */
++export const BIOME_MUSIC: Record<string, BackgroundMusic> = {
++  badlands: biomeMusic('music.overworld.badlands'),
++  eroded_badlands: biomeMusic('music.overworld.badlands'),
++  wooded_badlands: biomeMusic('music.overworld.badlands'),
++  bamboo_jungle: biomeMusic('music.overworld.bamboo_jungle'),
++  cherry_grove: biomeMusic('music.overworld.cherry_grove'),
++  deep_dark: biomeMusic('music.overworld.deep_dark'),
++  desert: biomeMusic('music.overworld.desert'),
++  dripstone_caves: biomeMusic('music.overworld.dripstone_caves'),
++  flower_forest: biomeMusic('music.overworld.flower_forest'),
++  forest: biomeMusic('music.overworld.forest'),
++  birch_forest: biomeMusic('music.overworld.forest'),
++  old_growth_birch_forest: biomeMusic('music.overworld.forest'),
++  dark_forest: biomeMusic('music.overworld.forest'),
++  frozen_peaks: biomeMusic('music.overworld.frozen_peaks'),
++  grove: biomeMusic('music.overworld.grove'),
++  jagged_peaks: biomeMusic('music.overworld.jagged_peaks'),
++  jungle: biomeMusic('music.overworld.jungle'),
++  lush_caves: biomeMusic('music.overworld.lush_caves'),
++  meadow: biomeMusic('music.overworld.meadow'),
++  old_growth_pine_taiga: biomeMusic('music.overworld.old_growth_taiga'),
++  old_growth_spruce_taiga: biomeMusic('music.overworld.old_growth_taiga'),
++  snowy_slopes: biomeMusic('music.overworld.snowy_slopes'),
++  sparse_jungle: biomeMusic('music.overworld.sparse_jungle'),
++  stony_peaks: biomeMusic('music.overworld.stony_peaks'),
++  swamp: biomeMusic('music.overworld.swamp'),
++  mangrove_swamp: biomeMusic('music.overworld.swamp'),
++  basalt_deltas: biomeMusic('music.nether.basalt_deltas'),
++  crimson_forest: biomeMusic('music.nether.crimson_forest'),
++  nether_wastes: biomeMusic('music.nether.nether_wastes'),
++  soul_sand_valley: biomeMusic('music.nether.soul_sand_valley'),
++  warped_forest: biomeMusic('music.nether.warped_forest'),
++  ocean: WATER,
++  deep_ocean: WATER,
++  cold_ocean: WATER,
++  deep_cold_ocean: WATER,
++  lukewarm_ocean: WATER,
++  deep_lukewarm_ocean: WATER,
++  warm_ocean: WATER,
++  river: WATER,
++  frozen_river: WATER,
++  pale_garden: {},
++}
++
++/** the biomes' `audio/music_volume` (1 elsewhere) */
++export const BIOME_MUSIC_VOLUME: Record<string, number> = { pale_garden: 0 }
++
++const BACKGROUND_MUSIC = 'minecraft:audio/background_music'
++const MUSIC_VOLUME = 'minecraft:audio/music_volume'
++
++const soundKey = (sound: unknown): string | undefined => {
++  // (a registry reference, or the sound event itself: { sound_id, range })
++  const id = typeof sound === 'string' ? sound : typeof (sound as any)?.sound_id === 'string' ? (sound as any).sound_id : undefined
++  return id?.replace(/^minecraft:/, '')
++}
++
++/** A Music of a registry element (NBT simplified: { sound, min_delay, max_delay, replace_current_music }) */
++const musicOf = (value: any): Music | undefined => {
++  const sound = soundKey(value?.sound)
++  if (!sound || typeof value.min_delay !== 'number' || typeof value.max_delay !== 'number') return undefined
++  return music(sound, value.min_delay, value.max_delay, !!value.replace_current_music)
++}
++
++/** The `audio/background_music` attribute a registry element (a biome, a dimension type, NBT simplified) sets, if any */
++export const backgroundMusicOf = (element: any): BackgroundMusic | undefined => {
++  const value = element?.attributes?.[BACKGROUND_MUSIC]
++  if (!value || typeof value !== 'object') return undefined
++  return { default: musicOf(value.default), creative: musicOf(value.creative), underwater: musicOf(value.underwater) }
++}
++
++/**
++ * The background music where the camera is: the biome's attribute, else its dimension's — from the server's registries
++ * when it sent their attributes (26.1+: data packs included), else the game's 26.1 data by name
++ */
++export const backgroundMusicAt = (biome: { name?: string, attributes?: any } | undefined, dimension: string | undefined, dimensionElement?: any): BackgroundMusic | undefined => {
++  const name = biome?.name?.replace(/^minecraft:/, '')
++  if (biome?.attributes && typeof biome.attributes === 'object') {
++    const own = backgroundMusicOf(biome)
++    if (own) return own
++  } else if (name && name in BIOME_MUSIC) {
++    return BIOME_MUSIC[name]
++  }
++  if (dimensionElement?.attributes && typeof dimensionElement.attributes === 'object') return backgroundMusicOf(dimensionElement) ?? {}
++  return dimension === undefined ? undefined : DIMENSION_MUSIC[dimension] ?? OVERWORLD
++}
++
++/** The `audio/music_volume` where the camera is (the biome's; 1 when it sets none) */
++export const musicVolumeAt = (biome: { name?: string, attributes?: any } | undefined): number => {
++  if (biome?.attributes && typeof biome.attributes === 'object') {
++    const value = biome.attributes[MUSIC_VOLUME]
++    return typeof value === 'number' ? Math.min(Math.max(value, 0), 1) : 1
++  }
++  return BIOME_MUSIC_VOLUME[biome?.name?.replace(/^minecraft:/, '') ?? ''] ?? 1
++}
++
++/** What the situational music depends on */
++export interface MusicSituation {
++  /** in a world (the game's player exists); else the title screen and the menus: their music */
++  inWorld: boolean
++  dimension?: string
++  /** a boss bar asks for boss music (its flag 0x02: the dragon's) */
++  bossMusic?: boolean
++  /** the background music where the camera is (backgroundMusicAt) */
++  background?: BackgroundMusic
++  /** the player's abilities: instant build and may fly (creative) */
++  creative?: boolean
++  /** the camera under water */
++  underwater?: boolean
++}
++
++/** Minecraft.getSituationalMusic: the music for now, or none */
++export const selectMusic = (situation: MusicSituation): Music | undefined => {
++  if (!situation.inWorld) return MUSICS.menu
++  if (situation.dimension === 'the_end' && situation.bossMusic) return MUSICS.endBoss
++  const { background } = situation
++  if (!background) return undefined
++  if (situation.underwater && background.underwater) return background.underwater
++  if (situation.creative && background.creative) return background.creative
++  return background.default
++}
++
++/** The Music Frequency option (MusicManager.MusicFrequency): the longest delay, in minutes */
++export type MusicFrequency = 'default' | 'frequent' | 'constant'
++const FREQUENCY_MINUTES: Record<MusicFrequency, number> = { default: 20, frequent: 10, constant: 0 }
++
++/** Mth.nextInt: an integer from `min` to `max` (both included); `min` when max is not above it */
++const nextInt = (random: () => number, min: number, max: number) => (min >= max ? min : Math.floor(random() * (max - min + 1)) + min)
++
++/** MusicFrequency.getNextSongDelay: the delay before the next track, in ticks */
++export const nextSongDelay = (frequency: MusicFrequency, music: Music | undefined, random: () => number) => {
++  const longest = (FREQUENCY_MINUTES[frequency] ?? 20) * 1200
++  if (!music) return longest
++  if (frequency === 'constant') return 100
++  return nextInt(random, Math.min(music.minDelay, longest), Math.min(music.maxDelay, longest))
++}
++
++/** A track being played (a sound instance of a music's event) */
++export interface MusicTrack {
++  /** its sound event */
++  readonly sound: string
++}
++
++/** What plays the tracks (musicSystem.ts) */
++export interface MusicPlayer<T extends MusicTrack = MusicTrack> {
++  /** a track of the music's sound event, started (or starting); undefined: not started (no such sound, music muted…) */
++  play (music: Music): T | undefined
++  /** playing still (or loading to play) */
++  isActive (track: T): boolean
++  stop (track: T): void
++  /** the music category's gain of the fades (MusicManager.currentGain, SoundEngine.updateCategoryVolume) */
++  setGain (gain: number): void
++  /** whether a track can be heard if it starts now (a browser plays sounds only once the player pressed a key or clicked) */
++  ready? (): boolean
++}
++
++/** MusicManager, tick by tick */
++export class MusicManager<T extends MusicTrack = MusicTrack> {
++  currentMusic: T | undefined
++  currentGain = 1
++  /** ticks before the next track; 100 when the client starts */
++  nextSongDelay = 100
++
++  constructor (
++    private readonly player: MusicPlayer<T>,
++    public frequency: MusicFrequency = 'default',
++    private readonly random: () => number = Math.random
++  ) {}
++
++  /**
++   * One tick: `music` the situational music, `volume` the music volume of where the camera is, `canStart` false while
++   * a track may not start (the game's level loading screen)
++   */
++  tick (music: Music | undefined, volume = 1, canStart = true) {
++    if (this.currentMusic && this.currentGain !== volume && !this.fadePlaying(volume, music)) return
++    if (!music) {
++      this.nextSongDelay = Math.max(this.nextSongDelay, 100)
++      return
++    }
++    if (this.currentMusic) {
++      // (a music that replaces another one: the title screen's, the End's, the dragon's)
++      if (music.replaceCurrentMusic && music.sound !== this.currentMusic.sound) {
++        this.player.stop(this.currentMusic)
++        this.nextSongDelay = nextInt(this.random, 0, Math.trunc(music.minDelay / 2))
++      }
++      if (!this.player.isActive(this.currentMusic)) {
++        this.currentMusic = undefined
++        this.nextSongDelay = Math.min(this.nextSongDelay, nextSongDelay(this.frequency, music, this.random))
++      }
++    }
++    this.nextSongDelay = Math.min(this.nextSongDelay, music.maxDelay)
++    if (!this.currentMusic && canStart && this.nextSongDelay-- <= 0) {
++      // (due, but nothing could be heard yet: it starts once it can)
++      if (this.player.ready?.() === false) this.nextSongDelay = 0
++      else this.startPlaying(music)
++    }
++  }
++
++  startPlaying (music: Music) {
++    this.currentMusic = this.player.play(music) ?? { sound: music.sound, notStarted: true } as unknown as T
++    this.nextSongDelay = Number.MAX_SAFE_INTEGER
++  }
++
++  /** The track stopped by the game (and the next one after the frequency's delay, plus 5 s) */
++  stopPlaying (music: Music | undefined) {
++    if (this.currentMusic) {
++      this.player.stop(this.currentMusic)
++      this.currentMusic = undefined
++    }
++    this.nextSongDelay = nextSongDelay(this.frequency, music, this.random) + 100
++  }
++
++  /** The Music Frequency option changed */
++  setFrequency (frequency: MusicFrequency, music: Music | undefined) {
++    this.frequency = frequency
++    this.nextSongDelay = nextSongDelay(frequency, music, this.random)
++  }
++
++  /** a step of the fade towards `target`: false when the track faded out (stopped) */
++  private fadePlaying (target: number, music: Music | undefined) {
++    if (!this.currentMusic) return false
++    if (this.currentGain === target) return true
++    if (this.currentGain < target) {
++      this.currentGain += Math.min(Math.max(this.currentGain, 0.0005), 0.005)
++      if (this.currentGain > target) this.currentGain = target
++    } else {
++      this.currentGain = 0.03 * target + 0.97 * this.currentGain
++      if (Math.abs(this.currentGain - target) < 0.0001 || this.currentGain < target) this.currentGain = target
++    }
++    this.currentGain = Math.min(Math.max(this.currentGain, 0), 1)
++    if (this.currentGain <= 0.0001) {
++      this.stopPlaying(music)
++      return false
++    }
++    this.player.setGain(this.currentGain)
++    return true
++  }
++}
+diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
+index 8fad4c7..66081d0 100644
+--- a/src/sounds/musicSystem.ts
++++ b/src/sounds/musicSystem.ts
+@@ -1,33 +1,204 @@
+-import { loadOrPlaySound } from '../basicSounds'
++// (Orthros) The game's background music in the page: musicManager.ts's MusicManager ticked 20 times a second from the
++// page's start (the title screen has its music), told the situation (in a world or not, the dimension, the biome and
++// dimension attributes where the camera is, boss music, creative, under water), its tracks streamed (basicSounds
++// playStream: one at a time, played while they download, nothing decoded kept) under the Music slider, stopped for
++// real (stop_sound, a slider at 0, leaving a world). What plays is in `nowPlaying` for the Music Toast.
++import { proxy } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
++import { audioUnlocked, playStream, type StreamHandle } from '../basicSounds'
++import { gameText } from '../gameLanguage'
++import { createSoundMap, type SoundMap } from './soundsMap'
++import { backgroundMusicAt, MusicManager, musicVolumeAt, selectMusic, type Music, type MusicFrequency, type MusicPlayer, type MusicSituation } from './musicManager'
+ 
+-class MusicSystem {
+-  private currentMusic: string | null = null
++/** The track playing: its title's language key (its file's path: music.game.swamp.aerie) and its title; since when its toast shows */
++export const nowPlaying = proxy({ key: '', title: '', toastSince: 0 })
+ 
+-  async playMusic (url: string, musicVolume = 1) {
+-    if (!options.enableMusic || this.currentMusic || options.musicVolume === 0) return
++interface Track {
++  /** its sound event (the music's) */
++  sound: string
++  handle?: StreamHandle
++  ended: boolean
++}
+ 
+-    try {
+-      const { onEnded } = await loadOrPlaySound(url, musicVolume, 5000, undefined, true) ?? {}
++// ---------------------------------------------------------------- the version's music
++let menuSoundMap: SoundMap | null | undefined
++let menuSoundMapLoading: Promise<void> | undefined
++/**
++ * The sound map music comes from: the world's (its version's: botSoundSystem.ts), else — the title screen — the newest
++ * version's, sounds.js loaded for it once a track is due
++ */
++const musicSoundMap = async (): Promise<SoundMap | undefined> => {
++  const own = (globalThis as any).soundMap as SoundMap | undefined
++  if (miscUiState.gameLoaded && own) return own
++  if (menuSoundMap === undefined) {
++    menuSoundMapLoading ??= import('./botSoundSystem').then(async ({ downloadSoundsIfNeeded }) => downloadSoundsIfNeeded())
++    await menuSoundMapLoading
++    const versions = Object.keys((window as any).allSoundsMap ?? {}).sort((a, b) => versionToNumber(b) - versionToNumber(a))
++    menuSoundMap = versions.length ? createSoundMap(versions[0]) : null
++  }
++  return menuSoundMap ?? undefined
++}
+ 
+-      if (!onEnded) return
++/**
++ * The sound event a version plays for a music: its own; for a version from before it, the one that version had (the
++ * Nether's single music before 1.16, the game's before 1.18's biome music); none when the version has such music but
++ * not this one (the warped forest's: silent, as in the game)
++ */
++export const versionMusicEvent = (map: Pick<SoundMap, 'hasSound' | 'soundNames'>, sound: string): string | undefined => {
++  if (map.hasSound(sound)) return sound
++  const family = /^music\.(nether|overworld)\./.exec(sound)?.[1]
++  if (family && map.soundNames().some(name => name.startsWith(`music.${family}.`))) return undefined
++  if (family === 'nether' && map.hasSound('music.nether')) return 'music.nether'
++  return map.hasSound('music.game') ? 'music.game' : undefined
++}
++
++/** a track's title key, as the game's Music Toast names it: its file's path, dots for slashes */
++const titleKey = (url: string) => /\/minecraft\/sounds\/(.+)\.[a-z\d]+$/i.exec(url)?.[1]?.replaceAll('/', '.')
+ 
+-      this.currentMusic = url
++// ---------------------------------------------------------------- the player
++class StreamedMusic implements MusicPlayer<Track> {
++  gain = 1
++  current: Track | undefined
+ 
+-      onEnded(() => {
+-        this.currentMusic = null
++  play (music: Music) {
++    const track: Track = { sound: music.sound, ended: false }
++    this.current = track
++    void (async () => {
++      const map = await musicSoundMap()
++      const event = map ? versionMusicEvent(map, music.sound) : undefined
++      const sound = map && event ? await map.getSoundUrl(event) : undefined
++      if (track.ended || !event || !sound) {
++        track.ended = true
++        return
++      }
++      const handle = playStream(sound.url, sound.volume, { name: event, category: 'music' }, this.gain)
++      if (!handle) {
++        track.ended = true
++        return
++      }
++      track.handle = handle
++      handle.onStarted(() => {
++        const key = titleKey(sound.url) ?? event
++        nowPlaying.key = key
++        nowPlaying.title = gameText(key, key)
++        nowPlaying.toastSince = options.musicToast === 'pauseMenuAndToast' ? Date.now() : 0
+       })
+-    } catch (err) {
+-      console.warn('Failed to play music:', err)
+-      this.currentMusic = null
++      handle.onEnded(() => {
++        track.ended = true
++        if (this.current === track) {
++          nowPlaying.key = ''
++          nowPlaying.title = ''
++          nowPlaying.toastSince = 0
++        }
++      })
++    })()
++    return track
++  }
++
++  isActive (track: Track) {
++    return !track.ended
++  }
++
++  stop (track: Track) {
++    track.ended = true
++    track.handle?.stop()
++  }
++
++  setGain (gain: number) {
++    this.gain = gain
++    this.current?.handle?.setExtraGain(gain)
++  }
++
++  ready () {
++    return audioUnlocked()
++  }
++}
++
++// ---------------------------------------------------------------- the situation
++const biomeCache = { key: '', biome: undefined as any }
++/** the biome (the server's registry element: its name and attributes) at the camera */
++const biomeAtCamera = (bot: any) => {
++  const eyeHeight = (globalThis as any).appViewer?.playerState?.reactive?.eyeHeight ?? 1.62
++  const pos = bot.entity.position.offset(0, eyeHeight, 0).floored()
++  const key = `${bot.game?.dimension}:${pos.x},${pos.y},${pos.z}`
++  if (key !== biomeCache.key) {
++    biomeCache.key = key
++    try {
++      const id = bot.world.getBiome(pos)
++      biomeCache.biome = bot.registry.biomes?.[id]
++    } catch {
++      biomeCache.biome = undefined
+     }
+   }
++  return biomeCache.biome as { name?: string, attributes?: any } | undefined
++}
+ 
+-  stopMusic () {
+-    if (this.currentMusic) {
+-      this.currentMusic = null
++/** The situational music now, the music volume where the camera is, whether a track may start, the world's dimension */
++const currentSituation = (): { music: Music | undefined, volume: number, canStart: boolean, dimension?: string } => {
++  const { bot } = globalThis as any
++  const inWorld = !!(miscUiState.gameLoaded && bot?.entity?.position && bot.world)
++  if (!inWorld) {
++    // (connecting, its terrain loading: the game's level loading screen, where no track starts)
++    return { music: selectMusic({ inWorld: false }), volume: 1, canStart: !bot }
++  }
++  try {
++    const biome = biomeAtCamera(bot)
++    const dimension = bot.game?.dimension as string | undefined
++    const situation: MusicSituation = {
++      inWorld: true,
++      dimension,
++      bossMusic: (bot.bossBars ?? []).some((bar: any) => !!bar?.isDragonBar),
++      background: backgroundMusicAt(biome, dimension, bot.game?.dimensionTypes?.get?.(dimension)),
++      creative: bot.abilities ? !!(bot.abilities.instantBuild && bot.abilities.mayFly) : bot.game?.gameMode === 'creative',
++      underwater: !!(globalThis as any).appViewer?.playerState?.reactive?.inWater,
+     }
++    return { music: selectMusic(situation), volume: musicVolumeAt(biome), canStart: true, dimension }
++  } catch (err) {
++    console.warn('Music: no situation', err)
++    return { music: undefined, volume: 1, canStart: false }
+   }
+ }
+ 
+-export const musicSystem = new MusicSystem()
++// ---------------------------------------------------------------- the loop
++const player = new StreamedMusic()
++const manager = new MusicManager<Track>(player, options.musicFrequency as MusicFrequency)
++
++/** the game's ticks since the last run, at most a minute of them (a background tab's timers are slowed) */
++let lastTick = performance.now()
++/** the dimension of the last tick: another one (a portal, a respawn elsewhere) stops the track, as the game's respawn does */
++let lastDimension: string | undefined
++setInterval(() => {
++  const now = performance.now()
++  const ticks = Math.floor((now - lastTick) / 50)
++  if (ticks <= 0) return
++  lastTick = ticks > 1200 ? now : lastTick + ticks * 50
++  const { music, volume, canStart, dimension } = currentSituation()
++  if (dimension !== lastDimension) {
++    // (the next track after the new place's delay, plus 5 s; the world joined from the title screen keeps its track)
++    if (dimension && lastDimension) manager.stopPlaying(music)
++    lastDimension = dimension
++  }
++  for (let i = 0; i < Math.min(ticks, 1200); i++) manager.tick(music, volume, canStart)
++}, 50)
++
++subscribeKey(options, 'musicFrequency', frequency => {
++  manager.setFrequency(frequency as MusicFrequency, currentSituation().music)
++})
++subscribeKey(options, 'musicToast', toast => {
++  if (toast !== 'pauseMenuAndToast') nowPlaying.toastSince = 0
++})
++
++export const musicSystem = {
++  manager,
++  /** leaving a world: its track stopped, the next one (the title screen's) after its delay */
++  stopMusic () {
++    manager.stopPlaying(selectMusic({ inWorld: false }))
++  },
++}
++window.musicManager = manager
++window.forceStartMusic = () => {
++  manager.nextSongDelay = 0
++}
+diff --git a/src/sounds/soundLoops.ts b/src/sounds/soundLoops.ts
+index db9e39c..8a9ac9c 100644
+--- a/src/sounds/soundLoops.ts
++++ b/src/sounds/soundLoops.ts
+@@ -3,6 +3,7 @@ import { applyVanillaLinearPanner, setPannerPositionImmediate } from 'minecraft-
+ import { soundFileUrl } from '../basicSounds'
+ import { options } from '../optionsStorage'
+ import { soundKeyOf, type SoundMap } from './soundsMap'
++import { panningModel, soundCategoryOf, soundGain } from './soundMixer'
+ 
+ /**
+  * The game's sounds that last and change while they play (vanilla's tickable sound instances: a biome's loop that fades,
+@@ -208,9 +209,9 @@ export class SoundLoops {
+     }
+   }
+ 
+-  /** The volume of the sound's category, the master volume in (the category's own slider: music-mixer's) */
++  /** The volume of the sound's category, the master volume in (the game's mixer: soundMixer.ts — together at most 1) */
+   private categoryVolume (category: string) {
+-    return Math.max(options.volume, 0) / 100
++    return soundGain(1, soundCategoryOf(category))
+   }
+ 
+   private play (entry: Playing, listenerNode: THREE.AudioListener, gain: number, pitch: number) {
+@@ -221,6 +222,8 @@ export class SoundLoops {
+     audio.gain.gain.value = gain
+     audio.setPlaybackRate(pitch)
+     if (audio instanceof THREE.PositionalAudio) {
++      // (panned as the game's other sounds: Directional Audio, soundMixer.ts)
++      audio.panner.panningModel = panningModel()
+       if (loop.attenuation === 'none') {
+         // (heard at any distance, still from its direction)
+         audio.panner.distanceModel = 'linear'
+@@ -280,7 +283,8 @@ export class SoundLoops {
+   /** The sounds of an event and/or a category stopped (the server's stop_sound): their owners do not start them again */
+   stopMatching (key?: string, category?: string) {
+     for (const entry of this.playing) {
+-      if ((key === undefined || entry.loop.key === soundKeyOf(key)) && (category === undefined || entry.loop.category === category)) entry.loop.stopped = true
++      // (a category as the game names it: players, PLAYERS or the mixer's player are one)
++      if ((key === undefined || entry.loop.key === soundKeyOf(key)) && (category === undefined || soundCategoryOf(entry.loop.category) === soundCategoryOf(category))) entry.loop.stopped = true
+     }
+   }
+ 
+diff --git a/src/sounds/soundMixer.ts b/src/sounds/soundMixer.ts
+new file mode 100644
+index 0000000..d015648
+--- /dev/null
++++ b/src/sounds/soundMixer.ts
+@@ -0,0 +1,131 @@
++// (Orthros) The game's sound mixer (Options > Music & Sounds): its sound sources (SoundSource), each with its volume
++// slider, as the game mixes them — a sound's gain is its volume (0-1) × its source's volume × the master volume
++// (SoundEngine.calculateVolume, Options.getFinalSoundSourceVolume); a source at 0 stops its sounds; the source a server
++// gives with each sound (sound_effect, entity_sound_effect, stop_sound) is an index into this list. Directional Audio
++// (HRTF, else plain stereo panning, the game's default) and the output Device follow the same options. Non-positional
++// sounds are mixed in basicSounds.ts, positional ones by the renderer (its config's soundCategoryVolumes and
++// directionalAudio, kept here from the options).
++import * as THREE from 'three'
++import { options } from '../optionsStorage'
++
++/** The game's sound sources, in its order (the protocol's index into it) */
++export const SOUND_CATEGORIES = ['master', 'music', 'record', 'weather', 'block', 'hostile', 'neutral', 'player', 'ambient', 'voice', 'ui'] as const
++export type SoundCategory = typeof SOUND_CATEGORIES[number]
++
++/** each source's volume option (0-100); master's is `volume` */
++export const CATEGORY_OPTIONS = {
++  master: 'volume',
++  music: 'musicVolume',
++  record: 'recordVolume',
++  weather: 'weatherVolume',
++  block: 'blockVolume',
++  hostile: 'hostileVolume',
++  neutral: 'neutralVolume',
++  player: 'playerVolume',
++  ambient: 'ambientVolume',
++  voice: 'voiceVolume',
++  ui: 'uiVolume',
++} as const satisfies Record<SoundCategory, string>
++
++/** What a playing sound is, for the mixer and stop_sound: its sound event (without `minecraft:`) and its source */
++export interface SoundTag {
++  name?: string
++  category?: SoundCategory
++}
++
++const clamp01 = (value: number) => Math.min(Math.max(Number.isFinite(value) ? value : 0, 0), 1)
++
++/** A packet's sound source (its index, or its name) as the game names it; master when unknown */
++export const soundCategoryOf = (source: unknown): SoundCategory => {
++  if (typeof source === 'number') return SOUND_CATEGORIES[source] ?? 'master'
++  if (typeof source === 'string') {
++    const name = source.toLowerCase().replace(/^minecraft:/, '')
++    // (the enum's constant names: RECORDS, BLOCKS, PLAYERS)
++    const known = SOUND_CATEGORIES.find(c => c === name || `${c}s` === name)
++    if (known) return known
++  }
++  return 'master'
++}
++
++/** An entity's own sounds' source (Entity.getSoundSource): a player's PLAYERS, a monster's HOSTILE, any other's NEUTRAL */
++export const entitySoundCategory = (entity: { type?: string, kind?: string } | undefined): SoundCategory => {
++  return entity?.type === 'player' ? 'player' : entity?.kind === 'Hostile mobs' ? 'hostile' : 'neutral'
++}
++
++/** A source's own volume, 0-1 (the master volume apart; music also off with the client's Music switch) */
++export const categoryVolume = (category: SoundCategory | undefined, o = options): number => {
++  if (!category || category === 'master') return 1
++  if (category === 'music' && !o.enableMusic) return 0
++  return clamp01((o[CATEGORY_OPTIONS[category]] ?? 100) / 100)
++}
++
++/** The master volume, 0-1 */
++export const masterVolume = (o = options) => clamp01(o.volume / 100)
++
++/** The game's gain of a sound: its volume (0-1) × its source's and the master volume (together at most 1) × `extra` */
++export const soundGain = (volume: number, category: SoundCategory | undefined, extra = 1) => {
++  return clamp01(volume) * clamp01(categoryVolume(category) * masterVolume()) * extra
++}
++
++/** every source's own volume (master apart): the renderer's soundCategoryVolumes */
++export const categoryVolumes = (o = options): Record<string, number> => {
++  return Object.fromEntries(SOUND_CATEGORIES.filter(c => c !== 'master').map(c => [c, categoryVolume(c, o)]))
++}
++
++/** the volume options and the Music switch (a change re-mixes the sounds playing) */
++export const MIXER_OPTIONS = new Set<string>([...Object.values(CATEGORY_OPTIONS), 'enableMusic'])
++
++/** A sound event's name as stop_sound and the tags compare it (`minecraft:` left out) */
++const eventName = (name: string | undefined) => name?.replace(/^minecraft:/, '')
++
++/** whether a playing sound is one a stop_sound names (its source and/or its sound event; none: every sound) */
++export const tagMatches = (tag: SoundTag | undefined, match: SoundTag = {}) => {
++  return (!match.category || tag?.category === match.category) && (!match.name || eventName(tag?.name) === eventName(match.name))
++}
++
++/** stop_sound (ClientboundStopSoundPacket): its flags say which of source (1) and sound (2) it has */
++export const stopSoundMatch = (packet: { flags?: number, source?: unknown, sound?: string }): SoundTag => {
++  const flags = packet.flags ?? 0
++  return {
++    category: flags & 1 && packet.source !== undefined ? soundCategoryOf(packet.source) : undefined,
++    name: flags & 2 && packet.sound ? eventName(packet.sound) : undefined,
++  }
++}
++
++// ---------------------------------------------------------------- Directional Audio
++/** the panning of a positional sound: HRTF with Directional Audio, else the game's classic stereo */
++export const panningModel = (o = options): PanningModelType => (o.directionalAudio ? 'HRTF' : 'equalpower')
++
++// ---------------------------------------------------------------- Device
++/** The browser's audio outputs ('': the system's default; names only once the page may list devices: a microphone allowed) */
++export const audioOutputs = async (): Promise<Array<[id: string, label: string]>> => {
++  const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) ?? []
++  return devices
++    .filter(d => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default')
++    .map(d => [d.deviceId, d.label || d.deviceId.slice(0, 8)] as [string, string])
++}
++
++/** whether this browser can send its sounds to another output than the default (AudioContext.setSinkId) */
++export const canChooseAudioOutput = () => typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype
++
++/** the chosen output for an audio context (the world's — three.js's —, the interface's and music's) */
++export const applyAudioOutput = async (context: AudioContext | undefined, deviceId = options.soundDevice) => {
++  const ctx = context as AudioContext & { setSinkId?: (id: string) => Promise<void>, sinkId?: string }
++  if (!ctx?.setSinkId || (ctx.sinkId ?? '') === (deviceId ?? '')) return
++  await ctx.setSinkId(deviceId ?? '').catch(err => {
++    // (a device unplugged, or not allowed: the default)
++    console.warn('Sound device not available:', err)
++  })
++}
++
++/**
++ * The chosen output for the world's sounds (three.js's audio context: positional sounds, voice chat) — made now for a
++ * device other than the default (three.js then uses it), else changed only once it exists
++ */
++export const applyWorldAudioOutput = (deviceId = options.soundDevice) => {
++  let context = (globalThis as any).appViewer?.backend?.soundSystem?.audioListener?.context as AudioContext | undefined
++  try {
++    if (!context && deviceId) context = THREE.AudioContext.getContext() as unknown as AudioContext
++  } catch {}
++  if (context) void applyAudioOutput(context, deviceId)
++}
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index b1dd484..91e7754 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -268,6 +268,16 @@ export class SoundMap {
+       this.soundData.soundsMeta.format
+   }
+ 
++  /** whether this version's map has a sound event (with files to play) */
++  hasSound (soundName: string): boolean {
++    return !!this.soundsPerName[soundKeyOf(soundName)]?.length
++  }
++
++  /** the sound events of this version's map */
++  soundNames (): string[] {
++    return Object.keys(this.soundsPerName)
++  }
++
+   /** The addresses of every file a sound event may play (what a preload fetches); none for an inline sound pack */
+   getSoundFileUrls (soundName: string): string[] {
+     if (!this.soundData.soundsMeta.baseUrl) return []
+diff --git a/src/sounds/soundscape.ts b/src/sounds/soundscape.ts
+index c2cece5..6e8348a 100644
+--- a/src/sounds/soundscape.ts
++++ b/src/sounds/soundscape.ts
+@@ -5,6 +5,7 @@ import { SoundLoops } from './soundLoops'
+ import { AmbientSounds, type PlaySound } from './ambientSounds'
+ import { BlockAmbientSounds } from './blockAmbientSounds'
+ import { EntityLoopSounds } from './entityLoopSounds'
++import { stopSoundMatch } from './soundMixer'
+ 
+ /**
+  * The client's own soundscape, ticked with the game (20 times a second): ambient sounds (biome loops, mood, underwater,
+@@ -66,12 +67,19 @@ export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
+   const onSpawn = (entity: any) => guarded('entities', () => entities.onSpawn(entity))
+   const onGone = (entity: any) => guarded('entities', () => entities.onGone(entity))
+   const onStatus = ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => guarded('entities', () => entities.onStatus(entityId, entityStatus))
++  // (the server's stop_sound reaches the lasting sounds too — a source, a sound event, both, or all of them —, as the
++  // other sounds: customSoundSystem.ts)
++  const onStopSound = (packet: { flags?: number, source?: unknown, sound?: string }) => {
++    const match = stopSoundMatch(packet)
++    loops.stopMatching(match.name, match.category)
++  }
+ 
+   bot.on('physicsTick', tick)
+   bot.on('respawn', onRespawn)
+   bot.on('entitySpawn', onSpawn)
+   bot.on('entityGone', onGone)
+   bot._client.on('entity_status', onStatus)
++  bot._client.on('stop_sound', onStopSound)
+   // (the camera going under water: vanilla's underwater loop, a new one each time)
+   const unsubscribeWater = subscribeKey(appViewer.playerState.reactive, 'inWater', () => {
+     if (appViewer.playerState.reactive.inWater) guarded('ambient', () => ambient.enterWater())
+@@ -90,6 +98,7 @@ export const startSoundscape = (soundMap: SoundMap, play: PlaySound) => {
+     bot.removeListener('entitySpawn', onSpawn)
+     bot.removeListener('entityGone', onGone)
+     bot._client.removeListener('entity_status', onStatus)
++    bot._client.removeListener('stop_sound', onStopSound)
+     unsubscribeWater()
+     entities.stopAll()
+     loops.destroy()
+diff --git a/src/voice/voiceSpatializer.ts b/src/voice/voiceSpatializer.ts
+index 6c68f5b..2818840 100644
+--- a/src/voice/voiceSpatializer.ts
++++ b/src/voice/voiceSpatializer.ts
+@@ -1,5 +1,6 @@
+ import * as THREE from 'three'
+ import { setPannerPositionImmediate } from 'minecraft-renderer/src/three/positionalAudioAttenuation'
++import { panningModel } from '../sounds/soundMixer'
+ 
+ /**
+  * Positions remote voice streams in the 3D world.
+@@ -76,6 +77,8 @@ export class VoiceSpatializer {
+     audio.setMediaStreamSource(stream)
+     // Linear falloff to match how vanilla sounds fade out
+     audio.panner.distanceModel = 'linear'
++    // (panned as the game's sounds: Directional Audio, sounds/soundMixer.ts)
++    audio.panner.panningModel = panningModel()
+     audio.panner.refDistance = 1
+     audio.panner.maxDistance = this.hearingRange
+     audio.panner.rolloffFactor = 1
+diff --git a/src/watchOptions.ts b/src/watchOptions.ts
+index d4d2997..41abd21 100644
+--- a/src/watchOptions.ts
++++ b/src/watchOptions.ts
+@@ -13,6 +13,7 @@ import { reloadChunks } from './utils'
+ import { miscUiState } from './globalState'
+ import { isCypress } from './standaloneUtils'
+ import { isSafari } from './react/utils'
++import { applyWorldAudioOutput, categoryVolumes } from './sounds/soundMixer'
+ 
+ subscribeKey(options, 'renderDistance', reloadChunks)
+ 
+@@ -57,6 +58,14 @@ export const watchOptionsAfterViewerInit = () => {
+   watchValue(options, o => {
+     appViewer.inWorldRenderingConfig.volume = Math.max(o.volume / 100, 0)
+   })
++  // the game's mixer (sounds/soundMixer.ts): each source's volume and Directional Audio, for positional sounds
++  watchValue(options, o => {
++    appViewer.inWorldRenderingConfig.soundCategoryVolumes = categoryVolumes(o)
++    appViewer.inWorldRenderingConfig.directionalAudio = o.directionalAudio
++  })
++  watchValue(options, o => {
++    applyWorldAudioOutput(o.soundDevice)
++  })
+ 
+   subscribeKey(options, 'newVersionsLighting', () => {
+     applyRendererEnableLighting(

@@ -1,0 +1,540 @@
+diff --git a/src/chatUtils.ts b/src/chatUtils.ts
+index 9c326c2..97160eb 100644
+--- a/src/chatUtils.ts
++++ b/src/chatUtils.ts
+@@ -380,18 +380,6 @@ export const translateText = (key: string, fallback?: string, ...args: Array<str
+   return formatMessage({ translate: key, fallback, with: args }).map(part => part.text).join('')
+ }
+ 
+-const blockToItemRemaps = {
+-  water: 'water_bucket',
+-  lava: 'lava_bucket',
+-  redstone_wire: 'redstone',
+-  tripwire: 'tripwire_hook'
+-}
+-
+-export const getItemFromBlock = (block: import('prismarine-block').Block) => {
+-  const item = global.loadedData.itemsByName[blockToItemRemaps[block.name] ?? block.name]
+-  return item
+-}
+-
+ export function isAllowedChatCharacter (char: string): boolean {
+   // if (char.length !== 1) {
+   //   throw new Error('Input must be a single character')
+diff --git a/src/controls.ts b/src/controls.ts
+index 1530699..76877d0 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -22,7 +22,7 @@ import { customCommandsConfig } from './customCommands'
+ import type { CustomCommand } from './react/KeybindingsCustom'
+ import { showOptionsModal } from './react/SelectOption'
+ import widgets from './react/widgets'
+-import { getItemFromBlock } from './chatUtils'
++import { pickBlock, pickIncludeData, pickKeyIncludeData } from './mineflayer/pickBlock'
+ import { gamepadUiCursorState } from './react/GamepadUiCursor'
+ import { completeResourcepackPackInstall, copyServerResourcePackToRegular, resourcePackState } from './resourcePack'
+ import { showNotification } from './react/NotificationProvider'
+@@ -868,7 +868,7 @@ contro.on('trigger', ({ command }) => {
+         break
+       case 'general.selectItem':
+         if (isSpectatingEntity()) break
+-        void selectItem()
++        pickBlock(bot, pickKeyIncludeData())
+         break
+       case 'general.nextHotbarSlot':
+         if (isSpectatingEntity()) break
+@@ -1117,18 +1117,6 @@ const physicsFlyingCheck = () => {
+ 
+ customEvents.on('gameLoaded', physicsFlyingCheck)
+ 
+-const selectItem = async () => {
+-  // (the block the crosshair targets, in reach)
+-  const { block } = bot.mouse.getCachedPick()
+-  if (!block) return
+-  const itemId = getItemFromBlock(block)?.id
+-  if (!itemId) return
+-  const Item = require('prismarine-item')(bot.version)
+-  const item = new Item(itemId, 1, 0)
+-  await bot.creative.setInventorySlot(bot.inventory.hotbarStart + bot.quickBarSlot, item)
+-  bot.updateHeldItem()
+-}
+-
+ addEventListener('mousedown', async (e) => {
+   // always prevent default for side buttons (back / forward navigation)
+   if (e.button === 3 || e.button === 4) {
+@@ -1140,10 +1128,9 @@ addEventListener('mousedown', async (e) => {
+   void pointerLock.requestPointerLock()
+   if (!bot) return
+   getThreeJsRendererMethods()?.onPageInteraction()
+-  // wheel click
+-  // todo support ctrl+wheel (+nbt)
++  // wheel click: Pick Block (mineflayer/pickBlock.ts)
+   if (e.button === 1) {
+-    await selectItem()
++    pickBlock(bot, pickIncludeData(e))
+   }
+ })
+ 
+diff --git a/src/flyingSquidEvents.ts b/src/flyingSquidEvents.ts
+index 33e7199..fff92cb 100644
+--- a/src/flyingSquidEvents.ts
++++ b/src/flyingSquidEvents.ts
+@@ -5,9 +5,12 @@ import { options } from './optionsStorage'
+ import { chatInputValueGlobal } from './react/Chat'
+ import { showNotification } from './react/NotificationProvider'
+ import singleplayerPause from './singleplayerPause'
++import { installLocalServerPick } from './mineflayer/pickBlock'
+ 
+ export default () => {
+   singleplayerPause()
++  // (Pick Block's packets, handled as the game's server does)
++  installLocalServerPick(localServer)
+   localServer!.on('warpsLoaded', () => {
+     if (!localServer) return
+     showNotification(`${localServer.warps.length} Warps loaded`, 'Use /warp <name> to teleport to a warp point.', false, 'label-alt', () => {
+diff --git a/src/mineflayer/pickBlock.test.ts b/src/mineflayer/pickBlock.test.ts
+new file mode 100644
+index 0000000..d9fbed3
+--- /dev/null
++++ b/src/mineflayer/pickBlock.test.ts
+@@ -0,0 +1,118 @@
++import { EventEmitter } from 'node:events'
++import { expect, test } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import PrismarineItem from 'prismarine-item'
++import { cloneItemName, entityPickItemName, installLocalServerPick, inventoryItems, pickBlock, pickChanges, planPick } from './pickBlock'
++
++// Pick Block as the game (pickBlock.ts): what a regression would break is the survival ghost item (a stack the server
++// never gave), the stack replaced in creative, and the packets the 1.21.4+ servers expect.
++
++const registry = minecraftData('26.1')
++const Item = (PrismarineItem as any)(registry)
++const stack = (name: string, count = 1) => new Item(registry.itemsByName[name].id, count, 0)
++
++// an inventory window's 46 slots, `hotbar` and `main` as Inventory indices (0-8, 9-35)
++const windowWith = (stacks: Record<number, any>) => {
++  const slots = Array.from({ length: 46 }, () => null as any)
++  for (const [index, item] of Object.entries(stacks)) slots[Number(index) < 9 ? 36 + Number(index) : Number(index)] = item
++  return slots
++}
++
++test('the game\'s tryPickItem: survival selects or swaps what it has and never adds; creative adds beside the held stack', () => {
++  const items = inventoryItems(windowWith({ 0: stack('dirt'), 1: stack('torch'), 20: stack('stone', 5) }))
++  // survival, nowhere in the inventory: nothing
++  expect(planPick(items, 0, stack('oak_planks'), false)).toBe(null)
++  // in the hotbar: that slot
++  expect(planPick(items, 0, stack('torch'), false)).toEqual({ kind: 'select', slot: 1 })
++  // in the rest: swapped into the first empty hotbar slot from the selected one
++  const swap = planPick(items, 0, stack('stone'), false)!
++  expect(swap).toEqual({ kind: 'swap', from: 20, to: 2 })
++  const swapped = pickChanges(items, swap, stack('stone'))
++  expect(swapped.selected).toBe(2)
++  expect(swapped.changes.map(([i, s]) => [i, s?.name ?? null, s?.count ?? 0])).toEqual([[2, 'stone', 5], [20, null, 0]])
++  // a named stone is another item (isSameItemSameComponents)
++  const named = stack('stone')
++  named.components = [{ type: 'custom_name', data: 'x' }]
++  expect(planPick(inventoryItems(windowWith({ 20: named })), 0, stack('stone'), false)).toBe(null)
++  // creative, a full hotbar: the held stack moves to the first free slot, the picked item takes its place
++  const full = inventoryItems(windowWith(Object.fromEntries(Array.from({ length: 9 }, (_, i) => [i, stack('dirt')]))))
++  const add = planPick(full, 4, stack('oak_planks'), true)!
++  expect(add).toEqual({ kind: 'add', to: 4, moveTo: 9 })
++  expect(pickChanges(full, add, stack('oak_planks')).changes.map(([i, s]) => [i, s?.name])).toEqual([[9, 'dirt'], [4, 'oak_planks']])
++})
++
++test('1.21.4+: the client sends the target (Ctrl: its data) and changes no slot; a spectator sends nothing', () => {
++  const writes: any[] = []
++  const slots = windowWith({ 0: stack('dirt') })
++  const bot: any = {
++    registry,
++    entity: { position: new Vec3(0, 64, 0) },
++    game: { gameMode: 'survival' },
++    inventory: { slots },
++    quickBarSlot: 0,
++    _client: { write: (name: string, data: any) => writes.push([name, data]) },
++    mouse: { getCachedPick: () => pick },
++    creative: { setInventorySlot () { throw new Error('no creative slot') } },
++    setQuickBarSlot () { throw new Error('no local selection') }
++  }
++  let pick: any = { entity: null, entityPos: null, block: { name: 'stone', position: new Vec3(1, 63, 2) } }
++  pickBlock(bot, true)
++  pick = { entity: { id: 42, name: 'cow' }, entityPos: new Vec3(0, 0, 0), block: null }
++  pickBlock(bot, false)
++  bot.game.gameMode = 'spectator'
++  pickBlock(bot, false)
++  expect(writes).toEqual([
++    ['pick_item_from_block', { position: new Vec3(1, 63, 2), includeData: true }],
++    ['pick_item_from_entity', { entityId: 42, includeData: false }]
++  ])
++  expect(slots[36].name).toBe('dirt')
++})
++
++test('pick items as the game\'s: clone items of the 26.1.2 server, mob eggs, none for fluids', () => {
++  const block = (name: string, properties = {}) => cloneItemName(registry, name, properties)
++  expect(block('stone')).toBe('stone')
++  expect(block('wheat')).toBe('wheat_seeds')
++  expect(block('tripwire')).toBe('string')
++  expect(block('oak_wall_hanging_sign')).toBe('oak_hanging_sign')
++  expect(block('wall_torch')).toBe('torch')
++  expect(block('potted_flowering_azalea_bush')).toBe('flowering_azalea')
++  expect(block('lime_candle_cake')).toBe('cake')
++  expect(block('piston_head', { type: 'sticky' })).toBe('sticky_piston')
++  expect([block('water'), block('lava'), block('fire'), block('air'), block('bubble_column')]).toEqual([null, null, null, null, null])
++  expect(['cow', 'leash_knot', 'oak_boat', 'spawner_minecart', 'glow_item_frame', 'player'].map(name => entityPickItemName(registry, name)))
++    .toEqual(['cow_spawn_egg', 'lead', 'oak_boat', 'minecart', 'glow_item_frame', null])
++})
++
++test('Space Squid answers pick_item_from_block as the game\'s server: a creative stack added, nothing made in survival', async () => {
++  const server: any = Object.assign(new EventEmitter(), { mcData: registry, PrismarineItem: Item, entities: {} })
++  installLocalServerPick(server)
++  const sent: any[] = []
++  const client = new EventEmitter()
++  const slots = windowWith({ 0: stack('dirt') })
++  const player: any = {
++    _client: Object.assign(client, { write: (name: string, data: any) => sent.push([name, data]) }),
++    position: new Vec3(0.5, 64, 0.5),
++    gameMode: 0,
++    heldItemSlot: 0,
++    inventory: { slots, updateSlot (slot: number, item: any) { slots[slot] = item } },
++    world: { getBlock: async (pos: Vec3) => ({ name: 'oak_log', position: pos, metadata: 0, getProperties: () => ({ axis: 'y' }) }) }
++  }
++  server.emit('newPlayer', player)
++  const pickAt = async (pos: Vec3) => {
++    client.emit('pick_item_from_block', { position: pos, includeData: false })
++    await new Promise(resolve => { setTimeout(resolve) })
++  }
++  // survival without oak logs: only the held slot sent back
++  await pickAt(new Vec3(2, 64, 0))
++  expect(slots.filter(Boolean).map(s => s.name)).toEqual(['dirt'])
++  expect(sent).toEqual([['held_item_slot', { slot: 0 }]])
++  // creative: into the first empty hotbar slot, selected; out of reach: nothing
++  player.gameMode = 1
++  sent.length = 0
++  await pickAt(new Vec3(20, 64, 0))
++  expect(sent).toEqual([])
++  await pickAt(new Vec3(2, 64, 0))
++  expect([slots[36]?.name, slots[37]?.name, player.heldItemSlot]).toEqual(['dirt', 'oak_log', 1])
++  expect(sent).toEqual([['held_item_slot', { slot: 1 }]])
++})
+diff --git a/src/mineflayer/pickBlock.ts b/src/mineflayer/pickBlock.ts
+new file mode 100644
+index 0000000..ff37d8b
+--- /dev/null
++++ b/src/mineflayer/pickBlock.ts
+@@ -0,0 +1,316 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import type { Block } from 'prismarine-block'
++import { Vec3 } from 'vec3'
++// (its Bot augmentation: bot.mouse)
++import type {} from 'mineflayer-mouse'
++
++// Pick Block (the middle button; with Ctrl, ⌘ on macOS, the block's data) as the game does it.
++// From 1.21.4 on, the game's client only names what the crosshair targets (pick_item_from_block, pick_item_from_entity)
++// and changes nothing itself. The server chooses the item and the slot (ServerGamePacketListenerImpl.tryPickItem), and
++// its held-slot and slot packets update the hotbar. In survival this moves an item the inventory has, and never makes
++// one. FC2M2 (Paper) and the private worlds (the game's own server) do it. Space Squid, the browser's single player,
++// does it through installLocalServerPick below. With older versions, the client does what the game's client of those
++// versions did.
++
++/** the client's bot (globals.d.ts) */
++type ClientBot = typeof bot
++type Registry = Pick<Bot['registry'], 'itemsByName' | 'version'>
++type Item = import('prismarine-item').Item
++
++/** the blocks whose pick item has another name (the game's getCloneItemStack, as the 26.1.2 server gives it) */
++const CLONE_ITEMS = new Map<string, string>(Object.entries({
++  // a crop or a plant: its seed or fruit
++  wheat: 'wheat_seeds',
++  carrots: 'carrot',
++  potatoes: 'potato',
++  beetroots: 'beetroot_seeds',
++  torchflower_crop: 'torchflower_seeds',
++  pitcher_crop: 'pitcher_pod',
++  pumpkin_stem: 'pumpkin_seeds',
++  attached_pumpkin_stem: 'pumpkin_seeds',
++  melon_stem: 'melon_seeds',
++  attached_melon_stem: 'melon_seeds',
++  cocoa: 'cocoa_beans',
++  sweet_berry_bush: 'sweet_berries',
++  cave_vines: 'glow_berries',
++  cave_vines_plant: 'glow_berries',
++  // a plant's other part
++  tall_seagrass: 'seagrass',
++  kelp_plant: 'kelp',
++  bamboo_sapling: 'bamboo',
++  weeping_vines_plant: 'weeping_vines',
++  twisting_vines_plant: 'twisting_vines',
++  big_dripleaf_stem: 'big_dripleaf',
++  // placed with another item
++  redstone_wire: 'redstone',
++  tripwire: 'string',
++  powder_snow: 'powder_snow_bucket',
++  water_cauldron: 'cauldron',
++  lava_cauldron: 'cauldron',
++  powder_snow_cauldron: 'cauldron',
++  // before 1.13, under the names of those versions
++  standing_sign: 'sign',
++  standing_banner: 'banner',
++  lit_furnace: 'furnace',
++  lit_redstone_ore: 'redstone_ore',
++  lit_redstone_lamp: 'redstone_lamp',
++  unlit_redstone_torch: 'redstone_torch',
++  powered_repeater: 'repeater',
++  unpowered_repeater: 'repeater',
++  powered_comparator: 'comparator',
++  unpowered_comparator: 'comparator',
++  daylight_detector_inverted: 'daylight_detector',
++  double_stone_slab: 'stone_slab',
++  double_stone_slab2: 'stone_slab2',
++  double_wooden_slab: 'wooden_slab',
++  purpur_double_slab: 'purpur_slab',
++  light_gray_shulker_box: 'silver_shulker_box',
++  light_gray_glazed_terracotta: 'silver_glazed_terracotta'
++}))
++
++/**
++ * The item a block is picked as, or null for none: air, fluids, fire, portals, bubble columns, frosted ice and moving
++ * pistons have none. A wall variant gives its standing item, a potted plant gives the plant, a candle cake gives a cake.
++ */
++export const cloneItemName = (registry: Registry, blockName: string, properties: Record<string, unknown> = {}) => {
++  const name = cloneName(registry, blockName, properties)
++  return name !== 'air' && registry.itemsByName[name] ? name : null
++}
++const cloneName = (registry: Registry, blockName: string, properties: Record<string, unknown>) => {
++  if (blockName === 'piston_head') return properties.type === 'sticky' ? 'sticky_piston' : 'piston'
++  const mapped = CLONE_ITEMS.get(blockName)
++  if (mapped) return mapped
++  if (/(^|_)candle_cake$/.test(blockName)) return 'cake'
++  if (registry.itemsByName[blockName]) return blockName
++  if (blockName.startsWith('potted_')) {
++    const plant = blockName.slice('potted_'.length)
++    // (potted_azalea_bush: azalea)
++    return registry.itemsByName[plant] ? plant : plant.replace(/_bush$/, '')
++  }
++  return blockName.replace(/(^|_)wall_/, '$1')
++}
++
++/** the entities picked as an item of another name (the game's getPickResult) */
++const ENTITY_ITEMS = new Map<string, string>(Object.entries({
++  leash_knot: 'lead',
++  spawner_minecart: 'minecart',
++  // (before 1.21.2 one boat entity for every wood)
++  boat: 'oak_boat',
++  chest_boat: 'oak_chest_boat'
++}))
++/** the entities picked as the item of their own name */
++const ENTITY_SAME_NAME = /^(end_crystal|armor_stand|painting|item_frame|glow_item_frame|(.+_)?minecart|(.+_)?boat|.+_raft)$/
++
++/**
++ * The item an entity is picked as, or null: a mob gives its spawn egg (Mob.getPickResult), a vehicle or a decoration
++ * gives its item. Players and other entities give nothing. An item frame gives the frame itself here: the framed item
++ * only comes from a 1.21.4+ server.
++ */
++export const entityPickItemName = (registry: Registry, entityName: string | undefined) => {
++  if (!entityName) return null
++  const candidates = [`${entityName}_spawn_egg`, ENTITY_ITEMS.get(entityName), ENTITY_SAME_NAME.test(entityName) ? entityName : undefined]
++  return candidates.find(name => name && registry.itemsByName[name]) ?? null
++}
++
++const isEmpty = (item: Item | null | undefined): item is null | undefined => !item || item.count <= 0
++
++/** the game's ItemStack.isSameItemSameComponents (before 1.20.5: the same item, damage and tag) */
++export const sameItemSameComponents = (a: Item, b: Item) => {
++  const data = (item: any) => JSON.stringify([
++    item.metadata ?? 0,
++    item.nbt ?? null,
++    [...item.components ?? []].sort((x, y) => String(x.type).localeCompare(String(y.type))),
++    [...item.removedComponents ?? []].sort((x, y) => String(x).localeCompare(String(y)))
++  ])
++  return a.type === b.type && data(a) === data(b)
++}
++
++/** the game's ItemStack.isEnchanted: an enchantments component (an enchanted book's are stored ones), or tag */
++const isEnchanted = (item: any) => {
++  if (item.componentMap) return (item.componentMap.get('enchantments')?.data?.enchantments?.length ?? 0) > 0
++  const tag = item.nbt?.value
++  return ((tag?.Enchantments ?? tag?.ench)?.value?.value?.length ?? 0) > 0
++}
++
++/** The player's inventory as the game's Inventory, 0-8 the hotbar and 9-35 the rest, read from the inventory window's slots. */
++export const inventoryItems = (windowSlots: Array<Item | null | undefined>) => {
++  return Array.from({ length: 36 }, (_, i) => windowSlots[windowSlot(i)] ?? null)
++}
++/** an Inventory index's slot in the inventory window (the hotbar is 36-44 there) */
++export const windowSlot = (index: number) => (index < 9 ? 36 + index : index)
++
++/** the game's Inventory.getSuitableHotbarSlot: from the selected slot on, an empty one, else one not enchanted */
++export const suitableHotbarSlot = (items: Array<Item | null>, selected: number) => {
++  for (let i = 0; i < 9; i++) {
++    const j = (selected + i) % 9
++    if (isEmpty(items[j])) return j
++  }
++  for (let i = 0; i < 9; i++) {
++    const j = (selected + i) % 9
++    if (!isEnchanted(items[j])) return j
++  }
++  return selected
++}
++
++export type PickPlan =
++  /** a hotbar slot holds it: that slot selected */
++  | { kind: 'select', slot: number }
++  /** the rest of the inventory holds it: swapped with a hotbar slot, which is selected (Inventory.pickSlot) */
++  | { kind: 'swap', from: number, to: number }
++  /** creative, nowhere in the inventory: put in a hotbar slot, which is selected; that slot's stack moved to a free
++   * slot when there is one (Inventory.addAndPickItem; else it is replaced) */
++  | { kind: 'add', to: number, moveTo: number }
++
++/**
++ * The game's tryPickItem on Inventory indices (0-8 the hotbar): the first stack of the same item, else (creative only)
++ * the item added. Null: nothing happens (survival and adventure never get an item they do not have).
++ */
++export const planPick = (items: Array<Item | null>, selected: number, item: Item, infiniteMaterials: boolean): PickPlan | null => {
++  const match = items.findIndex(stack => !isEmpty(stack) && sameItemSameComponents(stack, item))
++  if (match !== -1) return match < 9 ? { kind: 'select', slot: match } : { kind: 'swap', from: match, to: suitableHotbarSlot(items, selected) }
++  if (!infiniteMaterials) return null
++  const to = suitableHotbarSlot(items, selected)
++  return { kind: 'add', to, moveTo: isEmpty(items[to]) ? -1 : items.findIndex(stack => isEmpty(stack)) }
++}
++
++/** a plan's result: the slot selected after it, and the Inventory indices it changes with their new stacks */
++export const pickChanges = (items: Array<Item | null>, plan: PickPlan, item: Item) => {
++  const changes: Array<[number, Item | null]> = []
++  if (plan.kind === 'select') return { selected: plan.slot, changes }
++  if (plan.kind === 'swap') {
++    changes.push([plan.to, items[plan.from]], [plan.from, items[plan.to]])
++  } else {
++    if (plan.moveTo !== -1) changes.push([plan.moveTo, items[plan.to]])
++    changes.push([plan.to, item])
++  }
++  return { selected: plan.to, changes }
++}
++
++/** a new stack of one item by name (before 1.13: a block's variant as its damage, when the item has that variant) */
++const createItem = (ItemClass: any, registry: Registry, name: string, blockMetadata?: number): Item => {
++  const def = registry.itemsByName[name]
++  const metadata = def.variations?.some((v: { metadata: number }) => v.metadata === blockMetadata) ? blockMetadata : 0
++  return new ItemClass(def.id, 1, metadata)
++}
++
++/** whether the game's own client sends the target instead of picking (1.21.4 and later) */
++export const serverPicks = (registry: Registry) => registry.version['>=']('1.21.4')
++
++const isMacOs = () => typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.test(navigator.userAgent)
++/** the game's hasControlDown (⌘ on macOS): Ctrl + pick takes the block's data along (creative) */
++export const pickIncludeData = (e: { ctrlKey: boolean, metaKey: boolean }) => (isMacOs() ? e.metaKey : e.ctrlKey)
++
++// (whether Ctrl is down, for the pick bound to a key: the key event that triggers it is seen here first)
++let controlDown = false
++if (typeof window !== 'undefined') {
++  const track = (e: KeyboardEvent) => { controlDown = pickIncludeData(e) }
++  window.addEventListener('keydown', track, true)
++  window.addEventListener('keyup', track, true)
++  window.addEventListener('blur', () => { controlDown = false })
++}
++export const pickKeyIncludeData = () => controlDown
++
++/** Pick Block: the target of the crosshair, as the game's Minecraft.pickBlockOrEntity */
++export const pickBlock = (bot: ClientBot, includeData: boolean) => {
++  // (a spectator's middle button is the spectator menu's)
++  if (!bot.entity || bot.game?.gameMode === 'spectator') return
++  const { entity, block } = bot.mouse.getCachedPick()
++  if (!entity && !block) return
++  if (serverPicks(bot.registry)) {
++    // (the server's held_item_slot and set_slot / set_player_inventory do the rest, through mineflayer's inventory)
++    if (entity) bot._client.write('pick_item_from_entity', { entityId: entity.id, includeData })
++    else bot._client.write('pick_item_from_block', { position: block!.position, includeData })
++    return
++  }
++  pickBefore1214(bot, entity, block)
++}
++
++/**
++ * The game's client before 1.21.4 (Minecraft.pickBlock): an entity only in creative; in creative the client changes its
++ * slots and sends them (set_creative_slot); in survival it selects the hotbar slot that holds the item, or asks the
++ * server to swap it in from the rest of the inventory (pick_item, 1.13 to 1.21.3). The block's data (Ctrl) is not copied.
++ */
++const pickBefore1214 = (bot: ClientBot, entity: Entity | null, block: Block | null) => {
++  const creative = bot.game.gameMode === 'creative'
++  const name = block ? cloneItemName(bot.registry, block.name, block.getProperties?.() ?? {}) : creative ? entityPickItemName(bot.registry, entity?.name) : null
++  if (!name) return
++  const item = createItem(require('prismarine-item')(bot.registry), bot.registry, name, block?.metadata)
++  const items = inventoryItems(bot.inventory.slots)
++  const plan = planPick(items, bot.quickBarSlot, item, creative)
++  if (!plan) return
++  if (plan.kind === 'select') {
++    bot.setQuickBarSlot(plan.slot)
++    return
++  }
++  if (!creative) {
++    // (before 1.13 the game's client only selected the hotbar)
++    if (plan.kind === 'swap' && bot.registry.version['>=']('1.13')) bot._client.write('pick_item', { slot: plan.from })
++    return
++  }
++  const { selected, changes } = pickChanges(items, plan, item)
++  for (const [index, stack] of changes) {
++    void bot.creative.setInventorySlot(windowSlot(index), stack).catch(() => {})
++  }
++  bot.setQuickBarSlot(selected)
++}
++
++/** a point's distance to a box */
++const distanceToBox = (p: Vec3, min: Vec3, max: Vec3) => {
++  const d = (v: number, lo: number, hi: number) => Math.max(lo - v, 0, v - hi)
++  return Math.hypot(d(p.x, min.x, max.x), d(p.y, min.y, max.y), d(p.z, min.z, max.z))
++}
++
++/**
++ * Space Squid's side, the game's server: pick_item_from_block and pick_item_from_entity (1.21.4+), pick_item (1.13 to
++ * 1.21.3), each as ServerGamePacketListenerImpl handles it, within the interaction ranges plus the server's margins
++ * (1 block, 3 for entities). The block's data (Ctrl) is not copied: Space Squid keeps little of it.
++ */
++export const installLocalServerPick = (server: any) => {
++  server.on('newPlayer', (player: any) => {
++    const registry = server.mcData
++    const eye = () => player.position.offset(0, 1.62, 0)
++    const creative = () => player.gameMode === 1
++    const items = () => inventoryItems(player.inventory.slots)
++    const select = (slot: number) => {
++      player.heldItemSlot = slot
++      // (the client answers with held_item_slot, which sets the held item's equipment)
++      player._client.write('held_item_slot', { slot })
++    }
++    const apply = (plan: PickPlan, item: Item) => {
++      const { selected, changes } = pickChanges(items(), plan, item)
++      for (const [index, stack] of changes) player.inventory.updateSlot(windowSlot(index), stack)
++      select(selected)
++    }
++    const tryPickItem = (name: string | null, blockMetadata?: number) => {
++      if (!name) return
++      const item = createItem(server.PrismarineItem ?? require('prismarine-item')(registry), registry, name, blockMetadata)
++      const plan = planPick(items(), player.heldItemSlot, item, creative())
++      if (plan) apply(plan, item)
++      // (the game sends the held slot whatever happened)
++      else select(player.heldItemSlot)
++    }
++    player._client.on('pick_item_from_block', async ({ position }: { position?: { x: number, y: number, z: number } } = {}) => {
++      if (!position) return
++      const pos = new Vec3(position.x, position.y, position.z)
++      if (distanceToBox(eye(), pos, pos.offset(1, 1, 1)) >= (creative() ? 5 : 4.5) + 1) return
++      const block = await player.world.getBlock(pos)
++      if (!block) return
++      tryPickItem(cloneItemName(registry, block.name, block.getProperties?.() ?? {}), block.metadata)
++    })
++    player._client.on('pick_item_from_entity', ({ entityId }: { entityId?: number } = {}) => {
++      const entity = server.entities?.[entityId!]
++      if (!entity?.position || entity === player) return
++      const size = registry.entitiesByName[entity.name] ?? { width: 0, height: 0 }
++      const { x, y, z } = entity.position
++      const half = (size.width ?? 0) / 2
++      const box = [new Vec3(x - half, y, z - half), new Vec3(x + half, y + (size.height ?? 0), z + half)] as const
++      if (distanceToBox(eye(), ...box) >= (creative() ? 5 : 3) + 3) return
++      tryPickItem(entityPickItemName(registry, entity.name))
++    })
++    player._client.on('pick_item', ({ slot }: { slot?: number } = {}) => {
++      if (!(slot! >= 0 && slot! < 36) || isEmpty(items()[slot!])) return
++      apply({ kind: 'swap', from: slot!, to: suitableHotbarSlot(items(), player.heldItemSlot) }, items()[slot!]!)
++    })
++  })
++}

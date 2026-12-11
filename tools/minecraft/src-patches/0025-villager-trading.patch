@@ -1,0 +1,1254 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 756ae8f..8fe09bc 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -1,8 +1,18 @@
+ diff --git a/src/components/InventoryWindow/InventoryBackground.tsx b/src/components/InventoryWindow/InventoryBackground.tsx
+-index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..5099ef5512381a68372f1b8a47da831069451b95 100644
++index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..f7464bfc3c2226dcfcbf097bc66a8fccc727bf39 100644
+ --- a/src/components/InventoryWindow/InventoryBackground.tsx
+ +++ b/src/components/InventoryWindow/InventoryBackground.tsx
+-@@ -131,7 +131,7 @@ export function InventoryBackground({
++@@ -112,7 +112,8 @@ export function InventoryBackground({
++             alt=""
++             aria-hidden
++             draggable={false}
++-            style={{ ...sharedImgStyle, objectPosition: '0 0' }}
+++            // (as high as the window: a texture wider than high — villager.png, 512×256 — would be laid out 276×138, cut)
+++            style={{ ...sharedImgStyle, height: srcH, objectPosition: '0 0' }}
++           />
++         </div>
++       )}
++@@ -131,7 +132,7 @@ export function InventoryBackground({
+              lineHeight: 1,
+            }}
+          >
+@@ -11,6 +21,560 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..5099ef5512381a68372f1b8a47da8310
+          </div>
+        )}
+  
++diff --git a/src/components/InventoryWindow/InventoryWindow.tsx b/src/components/InventoryWindow/InventoryWindow.tsx
++index 090e6086d0a560ffc946ad9c2989cb4a1c8b4d5c..8011d5923906a26a2e15ee30bbca3f90df1af795 100644
++--- a/src/components/InventoryWindow/InventoryWindow.tsx
+++++ b/src/components/InventoryWindow/InventoryWindow.tsx
++@@ -71,8 +71,9 @@ export function InventoryWindow({
++   // Player inventory: don't show title (it's just the player's own inventory)
++   // Beacon: vanilla overrides renderLabels to show "Primary/Secondary Power" instead of title
++   const isBeacon = def?.name === 'beacon'
++-  const effectiveTitle = (type === 'player' || isBeacon) ? undefined : (title ?? windowState?.title ?? def.title)
++-  const isVillager = type === 'villager'
+++  // Villager: vanilla's MerchantScreen centres its title over the right part, with the trader's level (VillagerTradeList)
+++  const isVillager = def?.name === 'villager'
+++  const effectiveTitle = (type === 'player' || isBeacon || isVillager) ? undefined : (title ?? windowState?.title ?? def.title)
++   const isEnchanting = def?.name === 'enchanting_table'
++   const isAnvil = def?.name === 'anvil'
++ 
++@@ -132,7 +133,7 @@ export function InventoryWindow({
++         ))}
++ 
++         {/* Villager trades */}
++-        {isVillager && <VillagerTradeList />}
+++        {isVillager && <VillagerTradeList title={title ?? windowState?.title ?? def.title} />}
++ 
++         {/* Enchanting options */}
++         {isEnchanting && (
++diff --git a/src/components/InventoryWindow/VillagerTradeList.tsx b/src/components/InventoryWindow/VillagerTradeList.tsx
++index 95face0120cdbccb64cccab5c077b72a7db42374..962b8e6f6a62bfddc9e412ac16553e8b86625e59 100644
++--- a/src/components/InventoryWindow/VillagerTradeList.tsx
+++++ b/src/components/InventoryWindow/VillagerTradeList.tsx
++@@ -1,136 +1,418 @@
++-import React, { useState } from 'react'
++-import type { TradeOffer } from '../../types'
+++import React, { useEffect, useRef, useState } from 'react'
+++import type { ItemStack, TradeOffer, VillagerWindowState } from '../../types'
++ import { useInventoryContext } from '../../context/InventoryContext'
++ import { useScale } from '../../context/ScaleContext'
+++import { useTextures } from '../../context/TextureContext'
++ import { ItemCanvas } from '../ItemCanvas'
++ import { Tooltip } from '../Tooltip'
+++import { MessageFormattedString } from '../Text/MessageFormattedString'
++ 
++-interface TradeRowProps {
++-  trade: TradeOffer
++-  index: number
++-  selected: boolean
++-  onSelect(): void
+++// The game's MerchantScreen (its constants and sprites), drawn over the villager.png background.
+++const SPRITES = '1.21.11/textures/gui/sprites/container/villager'
+++const BUTTON_SPRITES = '1.21.11/textures/gui/sprites/widget'
+++const IMAGE_WIDTH = 276
+++const IMAGE_HEIGHT = 166
+++const OFFER_BUTTONS = 7
+++const BUTTON_X = 5
+++const BUTTON_Y = 18
+++const BUTTON_WIDTH = 88
+++const BUTTON_HEIGHT = 20
+++const SELL_ITEM_1_X = 5
+++const SELL_ITEM_2_X = 35
+++const BUY_ITEM_X = 68
+++const SCROLL_BAR_X = 94
+++const SCROLL_BAR_Y = 18
+++const SCROLL_BAR_HEIGHT = 139
+++const SCROLLER_WIDTH = 6
+++const SCROLLER_HEIGHT = 27
+++const PROGRESS_BAR_X = 136
+++const PROGRESS_BAR_Y = 16
+++const PROGRESS_BAR_WIDTH = 102
+++const LABEL_Y = 6
+++const LABEL_COLOR = '#404040'
+++/** VillagerData.NEXT_LEVEL_XP_THRESHOLDS: the experience each level starts at (levels 1 to 5). */
+++const LEVEL_XP = [0, 10, 70, 150, 250]
+++
+++const canLevelUp = (level: number) => level >= 1 && level < 5
+++const minXp = (level: number) => (canLevelUp(level) ? LEVEL_XP[level - 1] : 0)
+++const maxXp = (level: number) => (canLevelUp(level) ? LEVEL_XP[level] : 0)
+++/** The game's Mth.floor of a float product (Math.fround: float arithmetic, as the game's). */
+++const floorF = (value: number) => Math.floor(Math.fround(value))
+++const isOutOfStock = (trade: TradeOffer) => trade.disabled || trade.uses >= trade.maxUses
+++
+++type Hover = { row: number; part: 'costA' | 'costB' | 'result' | null }
+++
+++interface SpriteProps {
+++  path: string
+++  x: number
+++  y: number
+++  w: number
+++  h: number
+++  /** The sprite's column drawn first (a part of a sprite `spriteW` wide). */
+++  u?: number
+++  spriteW?: number
+++  spriteH?: number
+++  /** Set: the sprite takes the mouse, with this cursor. */
+++  cursor?: string
+++  onMouseDown?: (e: React.MouseEvent) => void
++ }
++ 
++-function TradeRow({ trade, index, selected, onSelect }: TradeRowProps) {
+++/** A sprite of the GUI at (x, y) in the screen's pixels. */
+++function Sprite({ path, x, y, w, h, u = 0, spriteW = w, spriteH = h, cursor, onMouseDown }: SpriteProps) {
++   const { scale } = useScale()
++-  const { sendAction } = useInventoryContext()
++-  const [hoveredItem, setHoveredItem] = useState<'in1' | 'in2' | 'out' | null>(null)
++-  const slotSize = 16 * scale
++-
++-  const handleClick = () => {
++-    onSelect()
++-    sendAction({ type: 'trade', tradeIndex: index })
++-  }
+++  const textures = useTextures()
+++  if (w <= 0) return null
+++  return (
+++    <div
+++      onMouseDown={onMouseDown}
+++      style={{
+++        position: 'absolute',
+++        left: x * scale,
+++        top: y * scale,
+++        width: w * scale,
+++        height: h * scale,
+++        backgroundImage: `url(${textures.getGuiTextureUrl(path)})`,
+++        backgroundSize: `${spriteW * scale}px ${spriteH * scale}px`,
+++        backgroundPosition: `${-u * scale}px 0`,
+++        backgroundRepeat: 'no-repeat',
+++        imageRendering: 'pixelated',
+++        pointerEvents: cursor ? 'auto' : 'none',
+++        cursor,
+++      }}
+++    />
+++  )
+++}
++ 
+++/** A label of the screen, centred on `centerX` (the screen's dark grey, no shadow). */
+++function Label({ text, centerX, className }: { text: string; centerX: number; className?: string }) {
+++  const { scale } = useScale()
++   return (
++     <div
++-      onClick={handleClick}
+++      className={className}
+++      style={{
+++        position: 'absolute',
+++        top: LABEL_Y * scale,
+++        left: centerX * scale,
+++        transform: 'translateX(-50%)',
+++        fontSize: 7 * scale,
+++        fontFamily: "'Minecraftia', 'Minecraft', monospace",
+++        lineHeight: 1,
+++        whiteSpace: 'nowrap',
+++        pointerEvents: 'none',
+++      }}
+++    >
+++      <MessageFormattedString text={text} fallbackColor={LABEL_COLOR} shadow={false} />
+++    </div>
+++  )
+++}
+++
+++/** A count drawn as the slots draw theirs (ItemCanvas), its right edge `right` pixels right of (x, y). */
+++function CountText({ count, x, y, right }: { count: number; x: number; y: number; right: number }) {
+++  const { scale, contentSize, pixelSize } = useScale()
+++  const shadow = Math.max(1, Math.round(pixelSize))
+++  return (
+++    <span
++       style={{
+++        position: 'absolute',
+++        left: x * scale,
+++        top: y * scale,
+++        width: right * scale,
+++        height: contentSize,
++         display: 'flex',
++-        alignItems: 'center',
++-        gap: scale * 2,
++-        padding: `${scale * 2}px`,
++-        background: selected ? '#555555' : trade.disabled ? '#222222' : '#404040',
++-        border: `${scale}px solid ${selected ? '#aaaaaa' : '#666666'}`,
++-        cursor: trade.disabled ? 'not-allowed' : 'pointer',
++-        opacity: trade.disabled ? 0.6 : 1,
++-        width: '100%',
++-        boxSizing: 'border-box',
+++        alignItems: 'flex-end',
+++        justifyContent: 'flex-end',
+++        fontSize: Math.max(7, Math.round(contentSize * 0.5)),
+++        fontFamily: "'Minecraftia', 'Minecraft', monospace",
+++        color: '#ffffff',
+++        lineHeight: 1,
+++        textShadow: `${shadow}px ${shadow}px 0 rgba(0,0,0,0.6)`,
+++        whiteSpace: 'nowrap',
+++        userSelect: 'none',
+++        pointerEvents: 'none',
++       }}
++     >
++-      {/* Input 1 */}
++-      <div
++-        style={{ position: 'relative' }}
++-        onMouseEnter={() => setHoveredItem('in1')}
++-        onMouseLeave={() => setHoveredItem(null)}
++-      >
++-        <ItemCanvas item={trade.inputItem1} size={slotSize} />
++-        {hoveredItem === 'in1' && (
++-          <Tooltip item={trade.inputItem1} visible />
++-        )}
++-      </div>
++-
++-      {/* Input 2 */}
++-      {trade.inputItem2 && (
++-        <div
++-          style={{ position: 'relative' }}
++-          onMouseEnter={() => setHoveredItem('in2')}
++-          onMouseLeave={() => setHoveredItem(null)}
++-        >
++-          <ItemCanvas item={trade.inputItem2} size={slotSize} />
++-          {hoveredItem === 'in2' && (
++-            <Tooltip item={trade.inputItem2} visible />
++-          )}
++-        </div>
++-      )}
+++      {count}
+++    </span>
+++  )
+++}
++ 
++-      {/* Arrow */}
++-      <div style={{ color: '#aaaaaa', fontSize: scale * 8 }}>→</div>
++-
++-      {/* Output */}
++-      <div
++-        style={{ position: 'relative' }}
++-        onMouseEnter={() => setHoveredItem('out')}
++-        onMouseLeave={() => setHoveredItem(null)}
++-      >
++-        <ItemCanvas item={trade.outputItem} size={slotSize} />
++-        {hoveredItem === 'out' && (
++-          <Tooltip item={trade.outputItem} visible />
++-        )}
++-      </div>
++-
++-      {/* Uses */}
++-      <div
++-        style={{
++-          marginLeft: 'auto',
++-          fontSize: scale * 6,
++-          color: trade.uses >= trade.maxUses ? '#ff5555' : '#aaaaaa',
++-          whiteSpace: 'nowrap',
++-        }}
++-      >
++-        {trade.uses}/{trade.maxUses}
++-      </div>
+++/** An item of an offer at (x, y), with its count (the game's fakeItem and itemDecorations). */
+++function OfferItem({ item, x, y, noCount }: { item: ItemStack; x: number; y: number; noCount?: boolean }) {
+++  const { scale, contentSize } = useScale()
+++  return (
+++    <div style={{ position: 'absolute', left: x * scale, top: y * scale, pointerEvents: 'none' }}>
+++      <ItemCanvas item={item} size={contentSize} noCount={noCount} />
++     </div>
++   )
++ }
++ 
++-export function VillagerTradeList() {
++-  const { windowState } = useInventoryContext()
+++/**
+++ * The first cost (extractAndDecorateCostA): the price paid; when demand or reputation changed it, the base count struck
+++ * through and the price 14 pixels right of it (a count of 1 written out for both).
+++ */
+++function CostA({ trade, x, y }: { trade: TradeOffer; x: number; y: number }) {
+++  const real = trade.inputItem1.count
+++  const base = trade.baseCount1 ?? real
+++  if (base === real) return <OfferItem item={trade.inputItem1} x={x} y={y} />
+++  return (
+++    <>
+++      <OfferItem item={trade.inputItem1} x={x} y={y} noCount />
+++      <CountText count={base} x={x} y={y} right={16} />
+++      <CountText count={real} x={x} y={y} right={16 + 14} />
+++      <Sprite path={`${SPRITES}/discount_strikethrough.png`} x={x + 7} y={y + 12} w={9} h={2} />
+++    </>
+++  )
+++}
+++
+++/** The game's plain button (widget/button, nine-sliced with a 3-pixel border: its first 85 columns, then its last 3). */
+++function ButtonBackground({ highlighted }: { highlighted: boolean }) {
+++  const path = `${BUTTON_SPRITES}/${highlighted ? 'button_highlighted' : 'button'}.png`
+++  return (
+++    <>
+++      <Sprite path={path} x={0} y={0} w={BUTTON_WIDTH - 3} h={BUTTON_HEIGHT} spriteW={200} spriteH={20} />
+++      <Sprite path={path} x={BUTTON_WIDTH - 3} y={0} w={3} h={BUTTON_HEIGHT} u={197} spriteW={200} spriteH={20} />
+++    </>
+++  )
+++}
+++
+++/** The trader's experience bar (extractProgressBar), with the experience of the offer in the slots: none at level 5. */
+++function ProgressBar({ level, xp, futureXp }: { level: number; xp: number; futureXp: number }) {
+++  if (level >= 5) return null
+++  const background = <Sprite path={`${SPRITES}/experience_bar_background.png`} x={PROGRESS_BAR_X} y={PROGRESS_BAR_Y} w={PROGRESS_BAR_WIDTH} h={5} />
+++  const min = minXp(level)
+++  if (xp < min || !canLevelUp(level)) return background
+++  const perXp = Math.fround(PROGRESS_BAR_WIDTH / (maxXp(level) - min))
+++  const current = Math.min(floorF(perXp * (xp - min)), PROGRESS_BAR_WIDTH)
+++  const result = futureXp > 0 ? Math.min(floorF(futureXp * perXp), PROGRESS_BAR_WIDTH - current) : 0
+++  return (
+++    <>
+++      {background}
+++      <Sprite path={`${SPRITES}/experience_bar_current.png`} x={PROGRESS_BAR_X} y={PROGRESS_BAR_Y} w={current} h={5} spriteW={PROGRESS_BAR_WIDTH} />
+++      <Sprite path={`${SPRITES}/experience_bar_result.png`} x={PROGRESS_BAR_X + current} y={PROGRESS_BAR_Y} w={result} h={5} u={current} spriteW={PROGRESS_BAR_WIDTH} />
+++    </>
+++  )
+++}
+++
+++/** A wheel event's notches, up positive, as the game's scroll offset (Chrome's wheelDelta: 120 a notch, else by deltaMode). */
+++function wheelNotches(e: WheelEvent): number {
+++  const legacy = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY
+++  if (typeof legacy === 'number' && legacy !== 0) return legacy / 120
+++  return -e.deltaY * (e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 1 : 1 / 100)
+++}
+++
+++/**
+++ * The merchant screen's own part (the game's MerchantScreen), over the trading slots the window draws: its title (the
+++ * connector's: with the trader's level for a villager), the trades' label, seven offer buttons beside a scroll bar, the
+++ * trader's experience bar and the out-of-stock cross. A button chooses its offer (the 'trade' action: the server moves
+++ * the payment into the slots); the result is taken from its slot, as in the game.
+++ */
+++export function VillagerTradeList({ title }: { title?: string }) {
+++  const { windowState, sendAction } = useInventoryContext()
++   const { scale } = useScale()
++-  const [selectedIndex, setSelectedIndex] = useState(0)
+++  const rootRef = useRef<HTMLDivElement>(null)
+++  const state = windowState as Partial<VillagerWindowState> | null
+++  const trades = state?.trades ?? []
+++  // (the screen's: the offer last chosen, the first row shown, the button last clicked — it keeps the focus, drawn
+++  // highlighted —, the scroller held)
+++  const [shopItem, setShopItem] = useState(0)
+++  const [scrollOff, setScrollOff] = useState(0)
+++  const [focusedRow, setFocusedRow] = useState<number | null>(null)
+++  const [hover, setHover] = useState<Hover | null>(null)
+++  const [overCross, setOverCross] = useState(false)
+++  const [dragging, setDragging] = useState(false)
+++
+++  const canScroll = trades.length > OFFER_BUTTONS
+++  const maxScroll = Math.max(0, trades.length - OFFER_BUTTONS)
+++  const scroll = Math.min(scrollOff, maxScroll)
+++  const scrollRef = useRef({ scroll, maxScroll, canScroll })
+++  scrollRef.current = { scroll, maxScroll, canScroll }
+++
+++  // The wheel anywhere on the screen scrolls the list (mouseScrolled), the side panels (item list, notes) aside
+++  useEffect(() => {
+++    const root = rootRef.current
+++    const target: HTMLElement | null = root?.closest<HTMLElement>('.mc-inv-overlay') ?? root?.closest<HTMLElement>('.mc-inv-root') ?? null
+++    if (!target) return
+++    const onWheel = (e: WheelEvent) => {
+++      if ((e.target as HTMLElement | null)?.closest?.('.mc-inv-overlay-side')) return
+++      const { scroll, maxScroll, canScroll } = scrollRef.current
+++      if (!canScroll) return
+++      e.preventDefault()
+++      setScrollOff(Math.min(Math.max(Math.trunc(scroll - wheelNotches(e)), 0), maxScroll))
+++    }
+++    target.addEventListener('wheel', onWheel, { passive: false })
+++    return () => target.removeEventListener('wheel', onWheel)
+++  }, [])
+++
+++  // The scroller dragged (mouseDragged): the row whose place on the bar is under the scroller's middle
+++  useEffect(() => {
+++    if (!dragging) return
+++    const onMove = (e: MouseEvent) => {
+++      const rect = rootRef.current?.getBoundingClientRect()
+++      if (!rect) return
+++      const { maxScroll } = scrollRef.current
+++      const mouseY = (e.clientY - rect.top) / scale
+++      const f = Math.fround((mouseY - SCROLL_BAR_Y - 13.5) / (SCROLL_BAR_HEIGHT - SCROLLER_HEIGHT))
+++      setScrollOff(Math.min(Math.max(Math.trunc(Math.fround(f * maxScroll + 0.5)), 0), maxScroll))
+++    }
+++    const onUp = () => setDragging(false)
+++    window.addEventListener('mousemove', onMove)
+++    window.addEventListener('mouseup', onUp)
+++    return () => {
+++      window.removeEventListener('mousemove', onMove)
+++      window.removeEventListener('mouseup', onUp)
+++    }
+++  }, [dragging, scale])
+++
+++  const selected = trades.length ? trades[shopItem] : undefined
+++
+++  const onButtonDown = (row: number) => (e: React.MouseEvent) => {
+++    e.stopPropagation()
+++    if (e.button !== 0) return
+++    const index = row + scroll
+++    if (index >= trades.length) return
+++    setFocusedRow(row)
+++    setShopItem(index)
+++    void sendAction({ type: 'trade', tradeIndex: index })
+++  }
+++
+++  const onButtonMove = (row: number) => (e: React.MouseEvent) => {
+++    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+++    const x = Math.floor((e.clientX - rect.left) / scale)
+++    // (TradeOfferButton.extractToolTip: the first cost left of 20, the second between 30 and 50, the result right of 65)
+++    const part = x < 20 ? 'costA' : x > 30 && x < 50 ? 'costB' : x > 65 ? 'result' : null
+++    setHover(prev => (prev?.row === row && prev.part === part ? prev : { row, part }))
+++  }
+++
+++  const startDrag = (e: React.MouseEvent) => {
+++    e.stopPropagation()
+++    if (e.button === 0) setDragging(true)
+++  }
++ 
++-  const villagerState = windowState as (typeof windowState & {
++-    trades?: TradeOffer[]
++-  }) | null
+++  // The scroller (extractScroller): its place by the first row shown, disabled while all offers fit
+++  const steps = trades.length + 1 - OFFER_BUTTONS
+++  let scroller: React.ReactNode
+++  if (steps > 1) {
+++    const free = SCROLL_BAR_HEIGHT - (SCROLLER_HEIGHT + Math.trunc((steps - 1) * SCROLL_BAR_HEIGHT / steps))
+++    const step = 1 + Math.trunc(free / steps) + Math.trunc(SCROLL_BAR_HEIGHT / steps)
+++    const offset = scroll === steps - 1 ? 113 : Math.min(113, scroll * step)
+++    scroller = (
+++      <Sprite
+++        path={`${SPRITES}/scroller.png`}
+++        x={SCROLL_BAR_X}
+++        y={SCROLL_BAR_Y + offset}
+++        w={SCROLLER_WIDTH}
+++        h={SCROLLER_HEIGHT}
+++        cursor={dragging ? 'ns-resize' : 'pointer'}
+++        onMouseDown={startDrag}
+++      />
+++    )
+++  } else {
+++    scroller = <Sprite path={`${SPRITES}/scroller_disabled.png`} x={SCROLL_BAR_X} y={SCROLL_BAR_Y} w={SCROLLER_WIDTH} h={SCROLLER_HEIGHT} />
+++  }
++ 
++-  const trades = villagerState?.trades ?? []
++-  if (trades.length === 0) return null
+++  const hovered = hover ? trades[hover.row + scroll] : undefined
+++  let tooltipItem: ItemStack | null = null
+++  if (hovered && hover?.part === 'costA') tooltipItem = hovered.inputItem1
+++  if (hovered && hover?.part === 'costB') tooltipItem = hovered.inputItem2
+++  if (hovered && hover?.part === 'result') tooltipItem = hovered.outputItem
++ 
++   return (
++     <div
++-      style={{
++-        position: 'absolute',
++-        left: 4 * scale,
++-        top: 18 * scale,
++-        width: 100 * scale,
++-        maxHeight: 130 * scale,
++-        overflowY: 'auto',
++-        display: 'flex',
++-        flexDirection: 'column',
++-        gap: scale,
++-        scrollbarWidth: 'thin',
++-      }}
+++      ref={rootRef}
+++      className="mc-inv-villager-trades"
+++      data-chosen={shopItem}
+++      data-scroll={scroll}
+++      style={{ position: 'absolute', left: 0, top: 0, width: IMAGE_WIDTH * scale, height: IMAGE_HEIGHT * scale, pointerEvents: 'none' }}
++     >
++-      {trades.map((trade, i) => (
++-        <TradeRow
++-          key={i}
++-          trade={trade}
++-          index={i}
++-          selected={selectedIndex === i}
++-          onSelect={() => setSelectedIndex(i)}
++-        />
++-      ))}
+++      {/* The chosen offer out of stock: the cross over the trade arrow, its tooltip for a trader that restocks */}
+++      {selected && isOutOfStock(selected) && (
+++        <>
+++          <Sprite path={`${SPRITES}/out_of_stock.png`} x={83 + 99} y={35} w={28} h={21} />
+++          {state?.canRestock && state.outOfStockTooltip && (
+++            <div
+++              style={{ position: 'absolute', left: 186 * scale, top: 35 * scale, width: 22 * scale, height: 21 * scale, pointerEvents: 'auto' }}
+++              onMouseEnter={() => setOverCross(true)}
+++              onMouseLeave={() => setOverCross(false)}
+++            >
+++              <Tooltip item={{ type: 0, count: 1, displayName: state.outOfStockTooltip, extraLines: [] }} visible={overCross} />
+++            </div>
+++          )}
+++        </>
+++      )}
+++
+++      {/* Labels (extractLabels): the title centred over the right part, the list's label over the list */}
+++      <Label className="mc-inv-villager-title" text={title ?? ''} centerX={49 + IMAGE_WIDTH / 2} />
+++      <Label className="mc-inv-villager-trades-label" text={state?.tradesLabel ?? 'Trades'} centerX={BUTTON_X + 48} />
+++
+++      {trades.length > 0 && (
+++        <>
+++          {/* Offer buttons, one a row while there are offers */}
+++          {Array.from({ length: Math.min(OFFER_BUTTONS, trades.length) }, (_, row) => (
+++            <div
+++              key={`button-${row}`}
+++              className="mc-inv-villager-trade-button"
+++              data-offer={row + scroll}
+++              data-out-of-stock={trades[row + scroll] && isOutOfStock(trades[row + scroll]) ? '' : undefined}
+++              style={{
+++                position: 'absolute',
+++                left: BUTTON_X * scale,
+++                top: (BUTTON_Y + row * BUTTON_HEIGHT) * scale,
+++                width: BUTTON_WIDTH * scale,
+++                height: BUTTON_HEIGHT * scale,
+++                pointerEvents: 'auto',
+++                cursor: 'pointer',
+++              }}
+++              onMouseDown={onButtonDown(row)}
+++              onMouseMove={onButtonMove(row)}
+++              onMouseLeave={() => setHover(prev => (prev?.row === row ? null : prev))}
+++            >
+++              <ButtonBackground highlighted={hover?.row === row || focusedRow === row} />
+++            </div>
+++          ))}
+++
+++          {/* The rows' offers, over their buttons: costs, arrow (crossed out of stock), result */}
+++          {trades.slice(scroll, scroll + OFFER_BUTTONS).map((trade, row) => {
+++            const y = BUTTON_Y + 1 + row * BUTTON_HEIGHT
+++            return (
+++              <React.Fragment key={`offer-${row}`}>
+++                <CostA trade={trade} x={BUTTON_X + SELL_ITEM_1_X} y={y} />
+++                {trade.inputItem2 && <OfferItem item={trade.inputItem2} x={BUTTON_X + SELL_ITEM_2_X} y={y} />}
+++                <Sprite
+++                  path={`${SPRITES}/${isOutOfStock(trade) ? 'trade_arrow_out_of_stock' : 'trade_arrow'}.png`}
+++                  x={BUTTON_X + SELL_ITEM_2_X + 20}
+++                  y={y + 3}
+++                  w={10}
+++                  h={9}
+++                />
+++                <OfferItem item={trade.outputItem} x={BUTTON_X + BUY_ITEM_X} y={y} />
+++              </React.Fragment>
+++            )
+++          })}
+++
+++          {/* The scroll bar: a press on it lets the scroller be dragged, while there are more than seven offers */}
+++          {canScroll && (
+++            <div
+++              style={{
+++                position: 'absolute',
+++                left: SCROLL_BAR_X * scale,
+++                top: SCROLL_BAR_Y * scale,
+++                width: SCROLLER_WIDTH * scale,
+++                height: (SCROLL_BAR_HEIGHT + 1) * scale,
+++                pointerEvents: 'auto',
+++              }}
+++              onMouseDown={startDrag}
+++            />
+++          )}
+++          {scroller}
+++
+++          {/* A villager's experience bar (none for a wandering trader) */}
+++          {state?.isRegularVillager && (
+++            <ProgressBar level={state.villagerLevel ?? 0} xp={state.villagerXp ?? 0} futureXp={state.futureXp ?? 0} />
+++          )}
+++
+++          {tooltipItem && <Tooltip item={tooltipItem} visible />}
+++        </>
+++      )}
++     </div>
++   )
++ }
+ diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
+ index 2715871dc3e81de209a261a679d115bf4684b47d..412364c30b218c9ed58f8b6339dc2a4eb3f6058a 100644
+ --- a/src/components/ItemCanvas/ItemCanvas.tsx
+@@ -321,6 +885,79 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+  
+    const fs = Math.round(8 * scale)
+    const pad = Math.round(3 * scale)
++diff --git a/src/generated/localTextures.ts b/src/generated/localTextures.ts
++index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..5ed87d74f06f3064564f5ac2c268bbc829955cdf 100644
++--- a/src/generated/localTextures.ts
+++++ b/src/generated/localTextures.ts
++@@ -18,7 +18,18 @@ import _gui_container_hopper from 'mc-assets/dist/other-textures/latest/gui/cont
++ import _gui_container_dispenser from 'mc-assets/dist/other-textures/latest/gui/container/dispenser.png'
++ import _gui_container_beacon from 'mc-assets/dist/other-textures/latest/gui/container/beacon.png'
++ import _gui_container_horse from 'mc-assets/dist/other-textures/latest/gui/container/horse.png'
++-import _gui_container_villager2 from 'mc-assets/dist/other-textures/latest/gui/container/villager2.png'
+++import _gui_container_villager from 'mc-assets/dist/other-textures/latest/gui/container/villager.png'
+++import _gui_sprites_container_villager_out_of_stock from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/out_of_stock.png'
+++import _gui_sprites_container_villager_experience_bar_background from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/experience_bar_background.png'
+++import _gui_sprites_container_villager_experience_bar_current from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/experience_bar_current.png'
+++import _gui_sprites_container_villager_experience_bar_result from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/experience_bar_result.png'
+++import _gui_sprites_container_villager_scroller from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/scroller.png'
+++import _gui_sprites_container_villager_scroller_disabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/scroller_disabled.png'
+++import _gui_sprites_container_villager_trade_arrow from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/trade_arrow.png'
+++import _gui_sprites_container_villager_trade_arrow_out_of_stock from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/trade_arrow_out_of_stock.png'
+++import _gui_sprites_container_villager_discount_strikethrough from 'mc-assets/dist/other-textures/latest/gui/sprites/container/villager/discount_strikethrough.png'
+++import _gui_sprites_widget_button from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/button.png'
+++import _gui_sprites_widget_button_highlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/button_highlighted.png'
++ import _gui_container_cartography_table from 'mc-assets/dist/other-textures/latest/gui/container/cartography_table.png'
++ import _gui_container_loom from 'mc-assets/dist/other-textures/latest/gui/container/loom.png'
++ import _gui_container_stonecutter from 'mc-assets/dist/other-textures/latest/gui/container/stonecutter.png'
++@@ -79,7 +90,18 @@ export const bundledTextureMap: Record<string, string | undefined> = {
++   '1.21.11/textures/gui/container/dispenser.png': _gui_container_dispenser,
++   '1.21.11/textures/gui/container/beacon.png': _gui_container_beacon,
++   '1.21.11/textures/gui/container/horse.png': _gui_container_horse,
++-  '1.14/textures/gui/container/villager2.png': _gui_container_villager2,
+++  '1.21.11/textures/gui/container/villager.png': _gui_container_villager,
+++  '1.21.11/textures/gui/sprites/container/villager/out_of_stock.png': _gui_sprites_container_villager_out_of_stock,
+++  '1.21.11/textures/gui/sprites/container/villager/experience_bar_background.png': _gui_sprites_container_villager_experience_bar_background,
+++  '1.21.11/textures/gui/sprites/container/villager/experience_bar_current.png': _gui_sprites_container_villager_experience_bar_current,
+++  '1.21.11/textures/gui/sprites/container/villager/experience_bar_result.png': _gui_sprites_container_villager_experience_bar_result,
+++  '1.21.11/textures/gui/sprites/container/villager/scroller.png': _gui_sprites_container_villager_scroller,
+++  '1.21.11/textures/gui/sprites/container/villager/scroller_disabled.png': _gui_sprites_container_villager_scroller_disabled,
+++  '1.21.11/textures/gui/sprites/container/villager/trade_arrow.png': _gui_sprites_container_villager_trade_arrow,
+++  '1.21.11/textures/gui/sprites/container/villager/trade_arrow_out_of_stock.png': _gui_sprites_container_villager_trade_arrow_out_of_stock,
+++  '1.21.11/textures/gui/sprites/container/villager/discount_strikethrough.png': _gui_sprites_container_villager_discount_strikethrough,
+++  '1.21.11/textures/gui/sprites/widget/button.png': _gui_sprites_widget_button,
+++  '1.21.11/textures/gui/sprites/widget/button_highlighted.png': _gui_sprites_widget_button_highlighted,
++   '1.21.11/textures/gui/container/cartography_table.png': _gui_container_cartography_table,
++   '1.21.11/textures/gui/container/loom.png': _gui_container_loom,
++   '1.21.11/textures/gui/container/stonecutter.png': _gui_container_stonecutter,
++@@ -141,7 +163,18 @@ export const allTexturePaths: readonly string[] = [
++   'gui/container/dispenser.png',
++   'gui/container/beacon.png',
++   'gui/container/horse.png',
++-  'gui/container/villager2.png',
+++  'gui/container/villager.png',
+++  'gui/sprites/container/villager/out_of_stock.png',
+++  'gui/sprites/container/villager/experience_bar_background.png',
+++  'gui/sprites/container/villager/experience_bar_current.png',
+++  'gui/sprites/container/villager/experience_bar_result.png',
+++  'gui/sprites/container/villager/scroller.png',
+++  'gui/sprites/container/villager/scroller_disabled.png',
+++  'gui/sprites/container/villager/trade_arrow.png',
+++  'gui/sprites/container/villager/trade_arrow_out_of_stock.png',
+++  'gui/sprites/container/villager/discount_strikethrough.png',
+++  'gui/sprites/widget/button.png',
+++  'gui/sprites/widget/button_highlighted.png',
++   'gui/container/cartography_table.png',
++   'gui/container/loom.png',
++   'gui/container/stonecutter.png',
++@@ -211,7 +244,7 @@ export const allContainerPaths: Record<string, string> = {
++   horse: 'gui/container/horse.png',
++   donkey: 'gui/container/horse.png',
++   llama: 'gui/container/horse.png',
++-  villager: 'gui/container/villager2.png',
+++  villager: 'gui/container/villager.png',
++   shulker_box: 'gui/container/shulker_box.png',
++   barrel: 'gui/container/shulker_box.png',
++   cartography_table: 'gui/container/cartography_table.png',
+ diff --git a/src/hooks/useKeyboardShortcuts.ts b/src/hooks/useKeyboardShortcuts.ts
+ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d7f0c8f41 100644
+ --- a/src/hooks/useKeyboardShortcuts.ts
+@@ -396,8 +1033,29 @@ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..a301878b8e911829bc50c6cda13fae7d
+        // Q to drop
+        if (e.code === 'KeyQ') {
+          if (hoveredSlot !== null) {
++diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
++index 174f4eccb422d5ffcad64222d581213af48a1652..36a93f49dc1adae83ce57a666db2e1b441d81df7 100644
++--- a/src/registry/inventories.ts
+++++ b/src/registry/inventories.ts
++@@ -609,13 +609,14 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     name: 'villager',
++     aliases: ['merchant'],
++     title: 'Villager',
++-    backgroundTexture: '1.14/textures/gui/container/villager2.png',
+++    // (the game's MerchantMenu and MerchantScreen: villager.png, its sprites apart since 1.20.2; the result at x 220)
+++    backgroundTexture: '1.21.11/textures/gui/container/villager.png',
++     backgroundWidth: 276,
++     backgroundHeight: 166,
++     slots: [
++       { x: 136, y: 37, group: 'trade_input1' },
++       { x: 162, y: 37, group: 'trade_input2' },
++-      { x: 216, y: 37, group: 'trade_result', resultSlot: true },
+++      { x: 220, y: 37, group: 'trade_result', resultSlot: true },
++       ...gridSlots(9, 3, 108, 84, 'inventory'),
++       ...hotbarSlots(142, 108),
++     ],
+ diff --git a/src/types.ts b/src/types.ts
+-index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac749a4be7a 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..dd38df0d5cfd2f14edd703ce772236b57ce1efdd 100644
+ --- a/src/types.ts
+ +++ b/src/types.ts
+ @@ -27,10 +27,25 @@ export interface ItemStack {
+@@ -427,3 +1085,28 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..79cee0f073bb9d44a73fe436a865fac7
+    /**
+     * Override texture lookup key. When set, this path is used instead of the item `name`
+     * to resolve the item texture. Useful for custom resource packs or items that share a
++@@ -232,6 +247,11 @@ export interface TradeOffer {
++   priceMultiplier: number
++   demand: number
++   specialPrice: number
+++  /**
+++   * The first cost's count before demand and reputation (the game's base cost A); `inputItem1.count` is the price paid.
+++   * When they differ the game strikes the base count through beside the price.
+++   */
+++  baseCount1?: number
++ }
++ 
++ export interface VillagerWindowState extends InventoryWindowState {
++@@ -241,6 +261,12 @@ export interface VillagerWindowState extends InventoryWindowState {
++   villagerXp: number
++   isRegularVillager: boolean
++   canRestock: boolean
+++  /** The experience the offer in the payment slots would give (the light part of the experience bar). */
+++  futureXp?: number
+++  /** The list's label, as the game names it ('merchant.trades'). */
+++  tradesLabel?: string
+++  /** The tooltip over the out-of-stock cross of a villager that restocks ('merchant.deprecated'). */
+++  outOfStockTooltip?: string
++ }
++ 
++ export interface EnchantingWindowState extends InventoryWindowState {
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 752ceec..b002c22 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -89,6 +89,21 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..ff11a7fd29dc8ca516c8ad83912ef61c
+        } else {
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
++diff --git a/lib/plugins/inventory.js b/lib/plugins/inventory.js
++index deecd08e8be85bd0de50ce0ec4da108cfacdedae..e16ea4c9e9a94a9171c34b079a725faa583b522c 100644
++--- a/lib/plugins/inventory.js
+++++ b/lib/plugins/inventory.js
++@@ -493,7 +493,9 @@ function inject (bot, { hideErrors }) {
++       if (slot >= 0 && slot <= 9) {
++         await once(bot.currentWindow, 'updateSlot:0')
++       }
++-    } else if (window.type === 'minecraft:merchant') {
+++    } else if (window.type === 'minecraft:merchant' && window.selectedTrade) {
+++      // (only for bot.trade, which chose the trade: a player's own clicks on a trading screen wait for nothing, as the
+++      // game's client does — there is no trade to read here, and a result the server never refills would wait forever)
++       const toUpdate = []
++       if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
++         toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda94092228 100644
+ --- a/lib/plugins/physics.js
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index 1d2c2e8..cb814e5 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -18,6 +18,7 @@ import { options } from '../../optionsStorage'
+ import { getJeiItems, getItemRecipes, getItemUsages } from '../../inventoryWindows'
+ import { useUsingTouch } from '../utilsApp'
+ import { PlayerModelViewer } from './PlayerModelViewer'
++import { withMerchantTrades } from './merchant'
+ import { buildItemMapper, textureConfig, clearInventoryCaches, formatWindowTitle } from './sharedConnectorSetup'
+ 
+ export { clearInventoryCaches } from './sharedConnectorSetup'
+@@ -49,7 +50,8 @@ export const Inventory = () => {
+   const connector = useMemo(() => {
+     if (!inventoryType) return null
+     const Item = PItem(bot.version)
+-    return createMineflayerConnector(bot as MineflayerBot, {
++    // (Orthros: with the trading screen's offers, merchant.ts)
++    return withMerchantTrades(createMineflayerConnector(bot as MineflayerBot, {
+       itemMapper: buildItemMapper(bot.version),
+       formatTitle: formatWindowTitle,
+       computeAnvilCost (item1, item2) {
+@@ -61,7 +63,7 @@ export const Inventory = () => {
+           return null
+         }
+       },
+-    })
++    }))
+   }, [textureVersion, !!inventoryType])
+ 
+   // Destroy connector on unmount — handles E-key close (unmount without handleClose)
+diff --git a/src/react/inventory/merchant.ts b/src/react/inventory/merchant.ts
+new file mode 100644
+index 0000000..36dce91
+--- /dev/null
++++ b/src/react/inventory/merchant.ts
+@@ -0,0 +1,178 @@
++// Orthros: the villager's and the wandering trader's trading screen as the game's (MerchantScreen): the server's trade
++// list kept for the open trading window (it comes right after the window, before the screen is up: kept from the bot's
++// creation on, not by the screen), shown by the inventory library's VillagerTradeList through the connector's window
++// state — offers priced as the game prices them, the trader's level in the title, its experience bar —, an offer's button
++// sending only select_trade (the server moves the payment into the slots, the result is taken from its slot as in the
++// game; mineflayer's bot.trade, an automated trade, is never used), and each trade made counted on the offer and the
++// trader's experience as the game's client counts it (merchantOffers.ts).
++import PItem from 'prismarine-item'
++import type { Item } from 'prismarine-item'
++import type { InventoryConnector } from 'minecraft-inventory/src/connector/types'
++import type { InventoryAction, InventoryWindowState, ItemStack, TradeOffer, VillagerWindowState } from 'minecraft-inventory/src/types'
++import { gameText } from '../../gameLanguage'
++import { buildItemMapper } from './sharedConnectorSetup'
++import { activeOffer, costACount, isOutOfStock, Merchant, merchantFromTradeList, MerchantOffer, ResultTake, takeResult } from './merchantOffers'
++
++/** The open trading window's merchant (null: none), its changes' listeners */
++let merchant: Merchant | null = null
++const listeners = new Set<() => void>()
++const changed = () => {
++  for (const listener of listeners) listener()
++}
++
++/** The trading window open now, its merchant */
++const openMerchant = () => {
++  const win = bot?.currentWindow
++  return merchant && win && win.id === merchant.windowId ? merchant : null
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  merchant = null
++  let Item: ReturnType<typeof PItem> | undefined
++  const onTradeList = (packet: any) => {
++    Item ??= PItem(bot.version)
++    const next = merchantFromTradeList(Item, packet)
++    if (!next) return
++    // (a list sent again for the same window keeps the offer chosen on its screen)
++    if (merchant?.windowId === next.windowId) next.selectionHint = merchant.selectionHint
++    merchant = next
++    changed()
++  }
++  // (1.14+: trade_list; before, mineflayer's villager plugin registers the plugin channel the list comes on)
++  for (const name of ['trade_list', 'MC|TrList', 'minecraft:trader_list']) bot._client.on(name as any, onTradeList)
++  bot.on('windowClose', (win: any) => {
++    if (merchant && (!win || win.id === merchant.windowId)) merchant = null
++  })
++})
++
++/** Choosing an offer (MerchantScreen.postButtonClick): the button's click sound, its index to the server */
++const selectTrade = (current: Merchant, index: number) => {
++  if (!Number.isInteger(index) || index < 0 || index >= current.offers.length) return
++  current.selectionHint = index
++  ;(window as any).playSound?.('button_click.mp3')
++  if (bot.supportFeature('useMCTrSel')) (bot._client as any).writeChannel('MC|TrSel', index)
++  else bot._client.write('select_trade', { slot: index })
++  changed()
++}
++
++/** How an inventory action takes the trading result (slot 2), if it does */
++const resultTake = (action: InventoryAction): ResultTake | null => {
++  const win = bot.currentWindow as any
++  if (!win) return null
++  const hotbar = (button: number) => (button === 40 ? bot.inventory.slots[45] : win.slots[win.hotbarStart + button])
++  if (action.type === 'click' && action.slotIndex === 2) {
++    if (action.mode === 'normal') return { kind: 'pickup', cursor: win.selectedItem }
++    if (action.mode === 'shift') return { kind: 'quickMove', inventory: win.slots.slice(win.inventoryStart, win.inventoryEnd) }
++    if (action.mode === 'number' && action.numberKey !== undefined) return { kind: 'swap', target: hotbar(action.numberKey) }
++    if (action.mode === 'drop') return { kind: action.button === 'left' ? 'throw' : 'throwAll', cursor: win.selectedItem }
++  }
++  if (action.type === 'drop' && action.slotIndex === 2) return { kind: action.all ? 'throwAll' : 'throw', cursor: win.selectedItem }
++  if (action.type === 'hotbar-swap' && action.slotIndex === 2) return { kind: 'swap', target: hotbar(action.hotbarSlot) }
++  return null
++}
++
++const LEVELS = ['Novice', 'Apprentice', 'Journeyman', 'Expert', 'Master']
++/** A game text's %s and %1$s filled in, as the game's translations */
++const fill = (pattern: string, args: string[]) => {
++  let next = 0
++  return pattern.replaceAll(/%(?:(\d+)\$)?s|%%/g, (match, n) => (match === '%%' ? '%' : args[n ? Number(n) - 1 : next++] ?? ''))
++}
++
++/** The screen's title (MerchantScreen.extractLabels): a villager's with its level, 'Farmer - Novice' */
++const merchantTitle = (title: string, current: Merchant) => {
++  if (!current.showProgressBar || current.level < 1 || current.level > 5) return title
++  const level = gameText(`merchant.level.${current.level}`, LEVELS[current.level - 1])
++  // (a styled title's codes end with it, as the game's component does)
++  return fill(gameText('merchant.title', '%s - %s'), [title.includes('§') ? `${title}§r` : title, level])
++}
++
++/**
++ * The inventory connector with the trading screen: the open trading window's state given its offers, level, experience
++ * and texts (and sent again when they change), an offer's button sending select_trade, a trade made counted.
++ */
++export const withMerchantTrades = (connector: InventoryConnector): InventoryConnector => {
++  const mapItem = buildItemMapper(bot.version)
++  const stacks = new WeakMap<MerchantOffer, { a: ItemStack, b: ItemStack | null, result: ItemStack }>()
++  const toStack = (item: Item, count = item.count): ItemStack => {
++    const raw = { type: item.type, count, metadata: item.metadata, nbt: item.nbt, components: (item as any).components }
++    return mapItem(raw as any, { type: item.type, count, metadata: item.metadata, nbt: item.nbt as any, debugKey: String(item.type) })
++  }
++  const offerStacks = (offer: MerchantOffer) => {
++    let mapped = stacks.get(offer)
++    if (!mapped) {
++      mapped = {
++        a: toStack(offer.costA, costACount(offer)),
++        b: offer.costB ? toStack(offer.costB) : null,
++        result: offer.result ? toStack(offer.result) : { type: 0, count: 0, hideTooltip: true },
++      }
++      stacks.set(offer, mapped)
++    }
++    return mapped
++  }
++
++  const withTrades = (state: InventoryWindowState | null): InventoryWindowState | null => {
++    const current = openMerchant()
++    if (!state || !current || state.windowId !== current.windowId) return state
++    const trades: TradeOffer[] = current.offers.map(offer => {
++      const { a, b, result } = offerStacks(offer)
++      return {
++        inputItem1: a,
++        baseCount1: offer.costA.count,
++        inputItem2: b,
++        outputItem: result,
++        disabled: isOutOfStock(offer),
++        uses: offer.uses,
++        maxUses: offer.maxUses,
++        xp: offer.xp,
++        priceMultiplier: offer.priceMultiplier,
++        demand: offer.demand,
++        specialPrice: offer.specialPrice,
++      }
++    })
++    const merchantState: VillagerWindowState = {
++      ...state,
++      title: merchantTitle(state.title ?? '', current),
++      trades,
++      selectedTrade: current.selectionHint,
++      villagerLevel: current.level,
++      villagerXp: current.xp,
++      isRegularVillager: current.showProgressBar,
++      canRestock: current.canRestock,
++      futureXp: activeOffer(current, bot.currentWindow!.slots as Item[])?.xp ?? 0,
++      tradesLabel: gameText('merchant.trades', 'Trades'),
++      outOfStockTooltip: gameText('merchant.deprecated', 'Villagers restock up to two times per day.'),
++    }
++    return merchantState
++  }
++
++  return {
++    ...connector,
++    getWindowState: () => withTrades(connector.getWindowState()),
++    subscribe (listener) {
++      const unsubscribe = connector.subscribe(event => {
++        if (event.type === 'windowOpen' || event.type === 'windowUpdate') listener({ type: event.type, state: withTrades(event.state)! })
++        else listener(event)
++      })
++      const onMerchant = () => {
++        const state = withTrades(connector.getWindowState())
++        if (state && openMerchant()) listener({ type: 'windowUpdate', state })
++      }
++      listeners.add(onMerchant)
++      return () => {
++        listeners.delete(onMerchant)
++        unsubscribe()
++      }
++    },
++    async sendAction (action) {
++      const current = openMerchant()
++      if (current && action.type === 'trade') {
++        selectTrade(current, action.tradeIndex)
++        return
++      }
++      const take = current && resultTake(action)
++      // (counted before the click changes the slots, as the game's client counts it while taking the result)
++      if (current && take && takeResult(current, bot.currentWindow!.slots as Item[], take) > 0) changed()
++      return connector.sendAction(action)
++    },
++  }
++}
+diff --git a/src/react/inventory/merchantOffers.test.ts b/src/react/inventory/merchantOffers.test.ts
+new file mode 100644
+index 0000000..cce5899
+--- /dev/null
++++ b/src/react/inventory/merchantOffers.test.ts
+@@ -0,0 +1,61 @@
++// A villager's trade list as the 26.1 client reads it off the wire: the prices it shows must be the ones the server asks
++// (demand, reputation, a stack at most), and the trades it counts the ones the server makes.
++import { expect, test } from 'vitest'
++import PrismarineRegistry from 'prismarine-registry'
++import PItem from 'prismarine-item'
++import { createDeserializer, createSerializer } from 'minecraft-protocol/src/transforms/serializer'
++import { costACount, isOutOfStock, merchantFromTradeList, takeResult } from './merchantOffers'
++
++const version = '26.1'
++const registry: any = PrismarineRegistry(version)
++const Item: any = PItem(registry)
++const ids: Record<string, number> = Object.fromEntries(['wheat', 'emerald', 'book', 'bread'].map(name => [name, registry.itemsByName[name].id]))
++const cost = (name: string, count: number) => ({ itemId: ids[name], itemCount: count, components: [] })
++const slot = (name: string, count: number) => ({ itemCount: count, itemId: ids[name], addedComponentCount: 0, removedComponentCount: 0, components: [], removeComponents: [] })
++const offer = (fields: Record<string, any>) => ({
++  inputItem2: undefined, tradeDisabled: false, nbTradeUses: 0, maximumNbTradeUses: 12, xp: 2, specialPrice: 0, priceMultiplier: 0.05, demand: 0, ...fields,
++})
++
++test('a 26.1 trade list: prices as the server asks them, out of stock, and the trades a shift-click makes', () => {
++  const params = {
++    windowId: 3,
++    trades: [
++      // 20 wheat, demand 5 (+5), a discount of 3 for the player's reputation: 22
++      offer({ inputItem1: cost('wheat', 20), outputItem: slot('emerald', 1), demand: 5, specialPrice: -3 }),
++      // a discount larger than the price: 1 at least; a second cost
++      offer({ inputItem1: cost('emerald', 9), inputItem2: cost('book', 1), outputItem: slot('emerald', 1), specialPrice: -20 }),
++      // out of stock: all its uses, whatever the count sent
++      offer({ inputItem1: cost('emerald', 1), outputItem: slot('bread', 6), tradeDisabled: true, nbTradeUses: 3 }),
++      // demand pushing the price past a stack: a stack
++      offer({ inputItem1: cost('emerald', 60), outputItem: slot('wheat', 1), demand: 10, priceMultiplier: 0.2 }),
++      // the game's float arithmetic: 10 × 0.7f is 7 in floats (6.99999988 in doubles), 17
++      offer({ inputItem1: cost('wheat', 10), outputItem: slot('emerald', 1), demand: 1, priceMultiplier: 0.7 }),
++    ],
++    villagerLevel: 2,
++    experience: 12,
++    isRegularVillager: true,
++    canRestock: true,
++  }
++  // (the server's serializer and the client's reader of the version)
++  const buffer = createSerializer({ isServer: true, state: 'play', version, customPackets: undefined } as any).createPacketBuffer({ name: 'trade_list', params })
++  const packet = (createDeserializer({ isServer: false, state: 'play', version, customPackets: undefined } as any).parsePacketBuffer(buffer) as any).data
++  expect(packet.name).toBe('trade_list')
++
++  const merchant = merchantFromTradeList(Item, packet.params)!
++  expect(merchant).toMatchObject({ windowId: 3, level: 2, xp: 12, showProgressBar: true, canRestock: true })
++  expect(merchant.offers.map(costACount)).toEqual([22, 1, 1, 64, 17])
++  expect(merchant.offers.map(o => o.costA.count)).toEqual([20, 9, 1, 60, 10])
++  expect(merchant.offers[1].costB?.type).toBe(ids.book)
++  expect(merchant.offers.map(isOutOfStock)).toEqual([false, false, true, false, false])
++
++  // 50 wheat in the first payment slot, the emerald in the result slot: a shift-click trades twice (44 wheat), the
++  // inventory having room; a click with bread on the cursor takes nothing
++  const slots = [new Item(ids.wheat, 50), null, new Item(ids.emerald, 1)]
++  expect(takeResult(merchant, slots, { kind: 'pickup', cursor: new Item(ids.bread, 1) })).toBe(0)
++  expect(takeResult(merchant, slots, { kind: 'quickMove', inventory: Array.from({ length: 36 }, () => null) })).toBe(2)
++  expect(merchant.offers[0].uses).toBe(2)
++  expect(merchant.xp).toBe(12 + 2 * 2)
++  // a full inventory but for 1 emerald of room: one trade, then the result does not fit
++  const full = Array.from({ length: 36 }, (_, i) => (i ? new Item(ids.bread, 64) : new Item(ids.emerald, 63)))
++  expect(takeResult(merchant, slots, { kind: 'quickMove', inventory: full })).toBe(1)
++})
+diff --git a/src/react/inventory/merchantOffers.ts b/src/react/inventory/merchantOffers.ts
+new file mode 100644
+index 0000000..7f39d32
+--- /dev/null
++++ b/src/react/inventory/merchantOffers.ts
+@@ -0,0 +1,214 @@
++// Orthros: a trader's offers as the game's client keeps them while its trading screen is open (ClientSideMerchant,
++// MerchantOffer, MerchantContainer, MerchantResultSlot): read from the server's trade list, priced as the game prices
++// them, and taken as the game takes them — each trade the client makes adds one use to its offer and the offer's
++// experience to the trader's, until the server sends the list again (it does only when the trader restocks or its demand
++// catches up). Plain data and functions: merchant.ts ties them to the bot and the inventory screen.
++import type { Item } from 'prismarine-item'
++
++export interface MerchantOffer {
++  /** The first cost as the trader asks it, before demand and reputation (the game's base cost A) */
++  costA: Item
++  costB: Item | null
++  result: Item | null
++  uses: number
++  maxUses: number
++  xp: number
++  specialPrice: number
++  priceMultiplier: number
++  demand: number
++}
++
++export interface Merchant {
++  windowId: number
++  offers: MerchantOffer[]
++  /** The trader's level (1 to 5) and experience; 0 before 1.14 */
++  level: number
++  xp: number
++  /** A villager's screen (its level and experience bar), not a wandering trader's */
++  showProgressBar: boolean
++  canRestock: boolean
++  /** The offer last chosen on the screen (MerchantContainer.selectionHint) */
++  selectionHint: number
++}
++
++type ItemClass = { fromNotch (item: any): Item | null }
++type Stack = Item | null | undefined
++
++const toItem = (Item: ItemClass, notch: any) => {
++  if (!notch) return null
++  try {
++    return Item.fromNotch(notch)
++  } catch {
++    return null
++  }
++}
++
++/**
++ * A trade list (26.1: trade_list, its costs item, count and components; before 1.14 a plugin channel, its costs slots)
++ * as the screen's merchant. An offer out of stock gets all its uses, as the game's client reads it (setToOutOfStock).
++ */
++export const merchantFromTradeList = (Item: ItemClass, packet: any): Merchant | null => {
++  if (!packet || !Array.isArray(packet.trades)) return null
++  const offers: MerchantOffer[] = []
++  for (const trade of packet.trades) {
++    const costA = toItem(Item, trade.inputItem1)
++    // (an offer the client cannot read stays in the list: the server counts the offers by their place)
++    const maxUses = Number(trade.maximumNbTradeUses) || 0
++    offers.push({
++      costA: costA ?? new (Item as any)(0, 1),
++      costB: toItem(Item, trade.inputItem2),
++      result: toItem(Item, trade.outputItem),
++      uses: trade.tradeDisabled ? maxUses : Number(trade.nbTradeUses) || 0,
++      maxUses,
++      xp: Number(trade.xp) || 0,
++      specialPrice: Number(trade.specialPrice) || 0,
++      priceMultiplier: Number(trade.priceMultiplier) || 0,
++      demand: Number(trade.demand) || 0,
++    })
++  }
++  return {
++    windowId: packet.windowId,
++    offers,
++    level: Number(packet.villagerLevel) || 0,
++    xp: Number(packet.experience) || 0,
++    showProgressBar: !!packet.isRegularVillager,
++    canRestock: !!packet.canRestock,
++    selectionHint: 0,
++  }
++}
++
++/** ItemStack.getMaxStackSize: its max_stack_size component, else its item's */
++export const maxStackSize = (item: Item) => {
++  const component = (item as any).components?.find?.((c: any) => c?.type === 'max_stack_size')
++  return typeof component?.data === 'number' ? component.data : item.stackSize || 64
++}
++
++/**
++ * The price paid for the first cost (MerchantOffer.getModifiedCostCount): the base count, plus the demand's share
++ * (float arithmetic, as the game's), plus the reputation's (negative: a discount), between 1 and a stack.
++ */
++export const costACount = (offer: MerchantOffer) => {
++  const base = offer.costA.count
++  const demand = Math.max(0, Math.floor(Math.fround(Math.fround(base * offer.demand) * offer.priceMultiplier)))
++  return Math.min(Math.max(base + demand + offer.specialPrice, 1), maxStackSize(offer.costA))
++}
++
++export const isOutOfStock = (offer: MerchantOffer) => offer.uses >= offer.maxUses
++
++const sameData = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
++const componentsOf = (item: Item): any[] => (item as any).components ?? []
++
++/** ItemCost.test: the cost's item, with each component the cost names at the cost's value */
++const costTest = (cost: Item, stack: Stack): stack is Item => !!stack && stack.type === cost.type &&
++  componentsOf(cost).every(c => componentsOf(stack).some(s => s?.type === c?.type && sameData(s.data, c.data)))
++
++/** ItemStack.isSameItemSameComponents */
++const sameItemSameComponents = (a: Item, b: Item) => {
++  if (a.type !== b.type) return false
++  const key = (item: Item) => JSON.stringify([...componentsOf(item)].sort((x, y) => String(x?.type).localeCompare(String(y?.type))))
++  return key(a) === key(b) && sameData((a as any).nbt ?? null, (b as any).nbt ?? null)
++}
++
++type Payment = { item: Item, count: number } | null
++const payment = (stack: Stack): Payment => (stack && stack.count > 0 ? { item: stack, count: stack.count } : null)
++
++/** MerchantOffer.satisfiedBy */
++const satisfiedBy = (offer: MerchantOffer, a: Payment, b: Payment) => {
++  if (!a || !costTest(offer.costA, a.item) || a.count < costACount(offer)) return false
++  if (!offer.costB) return !b
++  return !!b && costTest(offer.costB, b.item) && b.count >= offer.costB.count
++}
++
++/** MerchantOffers.getRecipeFor: the chosen offer only (a hint past the first), else the first one the payment meets */
++const recipeFor = (merchant: Merchant, a: Payment, b: Payment) => {
++  const hint = merchant.selectionHint
++  if (hint > 0 && hint < merchant.offers.length) {
++    return satisfiedBy(merchant.offers[hint], a, b) ? merchant.offers[hint] : null
++  }
++  return merchant.offers.find(offer => satisfiedBy(offer, a, b)) ?? null
++}
++
++/** The offer the payment slots make (MerchantContainer.updateSellItem): their items either way round, none out of stock */
++const activeOfferOf = (merchant: Merchant, slot0: Payment, slot1: Payment) => {
++  const [a, b] = slot0 ? [slot0, slot1] : [slot1, null]
++  if (!a || !merchant.offers.length) return null
++  let offer = recipeFor(merchant, a, b)
++  if (!offer || isOutOfStock(offer)) offer = recipeFor(merchant, b, a)
++  return offer && !isOutOfStock(offer) ? offer : null
++}
++
++/** The offer the trading slots (0 and 1 of the window) make: its experience is the bar's light part */
++export const activeOffer = (merchant: Merchant, slots: Stack[]) => activeOfferOf(merchant, payment(slots[0]), payment(slots[1]))
++
++/**
++ * How the result is taken: a click (`pickup`, onto the cursor's stack), a shift-click (`quickMove`, again while it fits
++ * and the payment lasts), a number key (`swap`, onto an empty hotbar or off-hand slot), the drop key (`throw`: one item;
++ * `throwAll` with Ctrl: again while the payment lasts).
++ */
++export type ResultTake =
++  | { kind: 'pickup', cursor: Stack }
++  | { kind: 'quickMove', inventory: Stack[] }
++  | { kind: 'swap', target: Stack }
++  | { kind: 'throw' | 'throwAll', cursor: Stack }
++
++/** Room for `item` in `slots` (AbstractContainerMenu.moveItemStackTo: onto its stacks, then into empty slots) */
++const roomFor = (item: Item, slots: Stack[]) => {
++  let room = 0
++  for (const slot of slots) {
++    if (!slot) room += maxStackSize(item)
++    else if (sameItemSameComponents(slot, item)) room += Math.max(0, maxStackSize(slot) - slot.count)
++  }
++  return room
++}
++
++/**
++ * The trades taking the result from `slots` (the window's: payment 0 and 1, result 2) makes, as the game's client counts
++ * them (MerchantResultSlot.onTake: the active offer takes its payment, its uses + 1, the trader's experience + its
++ * experience): applied to `merchant`, their number returned.
++ */
++export const takeResult = (merchant: Merchant, slots: Stack[], take: ResultTake) => {
++  const result = slots[2]
++  if (!result || result.count <= 0 || !merchant.offers.length) return 0
++  let times: number
++  let room = Infinity
++  switch (take.kind) {
++    case 'pickup': {
++      const { cursor } = take
++      const fits = !cursor || (sameItemSameComponents(cursor, result) && cursor.count + result.count <= maxStackSize(cursor))
++      times = fits ? 1 : 0
++      break
++    }
++    case 'swap':
++      times = take.target ? 0 : 1
++      break
++    case 'throw':
++    case 'throwAll':
++      times = take.cursor ? 0 : take.kind === 'throw' ? 1 : Infinity
++      break
++    case 'quickMove':
++      times = Infinity
++      room = roomFor(result, take.inventory)
++      break
++  }
++  const pay: Payment[] = [payment(slots[0]), payment(slots[1])]
++  let trades = 0
++  const takeFrom = (index: number, count: number) => {
++    const left = pay[index]!.count - count
++    pay[index] = left > 0 ? { item: pay[index]!.item, count: left } : null
++  }
++  while (trades < times && room > 0 && trades < 1000) {
++    const offer = activeOfferOf(merchant, pay[0], pay[1])
++    // (again only while the result is the same item: QUICK_MOVE's and THROW's loops)
++    if (!offer || offer.result?.type !== result.type) break
++    // (MerchantOffer.take: slot 0 pays the first cost, else slot 1 does)
++    const [first, second] = satisfiedBy(offer, pay[0], pay[1]) ? [0, 1] : satisfiedBy(offer, pay[1], pay[0]) ? [1, 0] : []
++    if (first === undefined) break
++    takeFrom(first, costACount(offer))
++    if (offer.costB) takeFrom(second!, offer.costB.count)
++    offer.uses++
++    merchant.xp += offer.xp
++    room -= result.count
++    trades++
++  }
++  return trades
++}

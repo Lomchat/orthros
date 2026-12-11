@@ -1,0 +1,2102 @@
+diff --git a/src/cameraRotationControls.ts b/src/cameraRotationControls.ts
+index dc10414..7e1f15f 100644
+--- a/src/cameraRotationControls.ts
++++ b/src/cameraRotationControls.ts
+@@ -8,6 +8,7 @@ import { pointerLock } from './utils'
+ import { updateMotion, initMotionTracking } from './react/uiMotion'
+ import { NON_MOUSE_LOOK_SCALE, sensitivityRadiansPerCount } from './vanillaInput'
+ import { isScopingFirstPerson } from './spyglassScope'
++import { cinematicLook } from './cinematicCamera'
+ 
+ export type CameraMoveEvent = {
+   movementX: number
+@@ -23,13 +24,19 @@ export function onCameraMove (e: MouseEvent | CameraMoveEvent) {
+   if (getPlayerStateUtils(appViewer.playerState.reactive).isSpectatingEntity()) return
+   // (Orthros) every movement counts, as the game adds up all of the mouse's movement (the client dropped a move that
+   // came under 4 ms after the last one); at the game's speed: Sensitivity's curve, Invert Mouse X/Y
+-  const perUnit = sensitivityRadiansPerCount(options.mouseSensitivity) * (e.type === 'mousemove' ? 1 : NON_MOUSE_LOOK_SCALE) *
+-    // (through a spyglass, in first person: MouseHandler.turnPlayer leaves out its ×8)
+-    (isScopingFirstPerson(appViewer.playerState.reactive) ? 1 / 8 : 1)
+-  moveCameraRawHandler({
+-    x: e.movementX * perUnit * (options.invertMouseX ? -1 : 1),
+-    y: e.movementY * perUnit * (options.invertMouseY ? -1 : 1)
+-  })
++  const perUnit = sensitivityRadiansPerCount(options.mouseSensitivity) * (e.type === 'mousemove' ? 1 : NON_MOUSE_LOOK_SCALE)
++  const x = e.movementX * perUnit * (options.invertMouseX ? -1 : 1)
++  const y = e.movementY * perUnit * (options.invertMouseY ? -1 : 1)
++  // (Orthros) the cinematic camera eases it over the next frames (cinematicCamera.ts)
++  if (cinematicLook(x, y, turnCamera)) return
++  // (through a spyglass, in first person: MouseHandler.turnPlayer leaves out its ×8 — not with the cinematic camera, whose
++  // branch comes first there)
++  const scope = isScopingFirstPerson(appViewer.playerState.reactive) ? 1 / 8 : 1
++  turnCamera(x * scope, y * scope)
++}
++
++const turnCamera = (x: number, y: number) => {
++  moveCameraRawHandler({ x, y })
+   bot.mouse.update()
+   updateMotion()
+ }
+diff --git a/src/cinematicCamera.ts b/src/cinematicCamera.ts
+new file mode 100644
+index 0000000..3f1391a
+--- /dev/null
++++ b/src/cinematicCamera.ts
+@@ -0,0 +1,81 @@
++// Orthros: the game's cinematic camera (Toggle Cinematic Camera, key.smoothCamera; Options.smoothCamera): the mouse's
++// look eased, as MouseHandler.turnPlayer does it — each axis through a SmoothDouble, fed every frame with the movement
++// since the last one and the frame's time times the sensitivity's (0.6·s + 0.2)³ · 8 — so the camera goes on turning a
++// moment after the mouse stops. Off at each start, as the game's.
++import { proxy } from 'valtio'
++import { isGameActive } from './globalState'
++import { options } from './optionsStorage'
++import { sensitivityRadiansPerCount } from './vanillaInput'
++
++/** net.minecraft.util.SmoothDouble */
++export class SmoothDouble {
++  private targetValue = 0
++  private remainingValue = 0
++  private lastAmount = 0
++
++  getNewDeltaValue (delta: number, accel: number) {
++    this.targetValue += delta
++    let amount = this.targetValue - this.remainingValue
++    const lerped = this.lastAmount + 0.5 * (amount - this.lastAmount)
++    const sign = Math.sign(amount)
++    if (sign * amount > sign * this.lastAmount) amount = lerped
++    this.lastAmount = lerped
++    this.remainingValue += amount * accel
++    return amount * accel
++  }
++
++  reset () {
++    this.targetValue = 0
++    this.remainingValue = 0
++    this.lastAmount = 0
++  }
++}
++
++export const cinematicCamera = proxy({ enabled: false })
++
++const smoothX = new SmoothDouble()
++const smoothY = new SmoothDouble()
++let pending = { x: 0, y: 0 }
++let lastFrame: number | undefined
++let frameRequest: number | undefined
++let apply: ((x: number, y: number) => void) | undefined
++
++/** the sensitivity's factor (MouseHandler: (0.6·s + 0.2)³ · 8; 0.15° per count at it) */
++const sensitivityFactor = () => sensitivityRadiansPerCount(options.mouseSensitivity) / (0.15 * Math.PI / 180)
++
++const frame = (now: number) => {
++  frameRequest = undefined
++  if (!cinematicCamera.enabled) return
++  const seconds = lastFrame === undefined ? 0 : Math.min((now - lastFrame) / 1000, 0.25)
++  lastFrame = now
++  // (the game turns the player only while it has the mouse: in a screen the movement waits)
++  if (isGameActive(true)) {
++    const accel = seconds * sensitivityFactor()
++    const x = smoothX.getNewDeltaValue(pending.x, accel)
++    const y = smoothY.getNewDeltaValue(pending.y, accel)
++    pending = { x: 0, y: 0 }
++    if (x || y) apply?.(x, y)
++  }
++  frameRequest = requestAnimationFrame(frame)
++}
++
++export const toggleCinematicCamera = () => {
++  cinematicCamera.enabled = !cinematicCamera.enabled
++  smoothX.reset()
++  smoothY.reset()
++  pending = { x: 0, y: 0 }
++  lastFrame = undefined
++  if (cinematicCamera.enabled) frameRequest ??= requestAnimationFrame(frame)
++}
++
++/**
++ * The look's movement (radians), eased when the cinematic camera is on: kept for the next frames, which turn the camera
++ * with `turn`; returns false when it is off (the movement is the caller's to apply at once).
++ */
++export const cinematicLook = (x: number, y: number, turn: (x: number, y: number) => void) => {
++  if (!cinematicCamera.enabled) return false
++  pending = { x: pending.x + x, y: pending.y + y }
++  apply = turn
++  frameRequest ??= requestAnimationFrame(frame)
++  return true
++}
+diff --git a/src/controls.ts b/src/controls.ts
+index acb34a7..5e4cde6 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -23,7 +23,7 @@ import { customCommandsConfig } from './customCommands'
+ import type { CustomCommand } from './react/KeybindingsCustom'
+ import { showOptionsModal } from './react/SelectOption'
+ import widgets from './react/widgets'
+-import { pickBlock, pickIncludeData, pickKeyIncludeData } from './mineflayer/pickBlock'
++import { pickBlock, pickKeyIncludeData } from './mineflayer/pickBlock'
+ import { gamepadUiCursorState } from './react/GamepadUiCursor'
+ import { completeResourcepackPackInstall, copyServerResourcePackToRegular, resourcePackState } from './resourcePack'
+ import { showNotification } from './react/NotificationProvider'
+@@ -45,8 +45,14 @@ import { isNextConsoleKeyboardTarget } from './loadDevConsole'
+ import { openRecipeEditor } from './core/recipeChannels'
+ import { displayClientChat } from './botUtils'
+ import { closeAdvancementsScreenByKey, openAdvancementsScreen } from './advancements'
++import { dropEmptyKeys, migrateMouseBindings } from './keyMappings'
++import { debugComboLabel, debugComboMatches, debugModifierDown, installMouseBindings, isUngrabbedMousePress, registerVanillaKeyActions } from './vanillaKeys'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
++// (Orthros) a key bound beside the mouse's buttons when they were not bindings stays beside them; an empty key an older
++// screen saved is dropped (keyMappings.ts)
++dropEmptyKeys(customKeymaps)
++migrateMouseBindings(customKeymaps)
+ subscribe(customKeymaps, () => {
+   appStorage.keybindings = customKeymaps
+ })
+@@ -67,8 +73,9 @@ export const contro = new ControMax({
+       toggleSneakOrDown: [null, 'Right Stick'],
+       sprint: ['ControlLeft', 'Left Stick'],
+     },
+-    // (what vanilla leaves without a key has none here either — zoom, pick block, map, console, effects panel, voice —;
+-    // pick block is the middle button, the chat T only)
++    // (what vanilla leaves without a key has none here either — zoom, map, console, effects panel, voice —; the chat T only;
++    // Orthros: the mouse's buttons are bindings as the game's, Attack/Destroy, Use Item/Place Block and Pick Block on the
++    // left, right and middle buttons, vanillaKeys.ts; the game's mappings the client had not, keyMappings.ts)
+     general: {
+       inventory: ['KeyE', 'X'],
+       drop: ['KeyQ', 'B'],
+@@ -86,10 +93,10 @@ export const contro = new ControMax({
+       // game interactions
+       nextHotbarSlot: [null, 'Right Bumper'],
+       prevHotbarSlot: [null, 'Left Bumper'],
+-      attackDestroy: [null, 'Right Trigger'],
+-      interactPlace: [null, 'Left Trigger'],
++      attackDestroy: ['Mouse0', 'Right Trigger'],
++      interactPlace: ['Mouse2', 'Left Trigger'],
+       swapHands: ['KeyF'],
+-      selectItem: [null],
++      selectItem: ['Mouse1'],
+       rotateCameraLeft: [null],
+       rotateCameraRight: [null],
+       rotateCameraUp: [null],
+@@ -110,6 +117,19 @@ export const contro = new ControMax({
+       takeScreenshot: ['F2', undefined, { preventDefault: true }],
+       toggleGui: ['F1', undefined, { preventDefault: true }],
+       visualEffectsPanel: [null],
++      toggleCinematicCamera: [null],
++      toggleSpectatorShaderEffects: ['F4'],
++      spectatorOutlines: [null],
++      quickActions: ['KeyG'],
++    },
++    // the game's debug keys, pressed with its Debug Modifier Key (vanillaKeys.ts: the ones the client does)
++    debug: {
++      modifier: ['F3'],
++      reloadChunk: ['KeyA'],
++      showChunkBorders: ['KeyG'],
++      showAdvancedTooltips: ['KeyH'],
++      reloadResourcePacks: ['KeyT'],
++      switchGameMode: ['F4'],
+     },
+     ui: {
+       toggleFullscreen: ['F11', undefined, { preventDefault: true }],
+@@ -148,6 +168,7 @@ export const contro = new ControMax({
+   gamepadPollingInterval: 10
+ })
+ window.controMax = contro
++installMouseBindings(contro)
+ export type Command = CommandEventArgument<typeof contro['_commandsRaw']>['command']
+ 
+ export const isCommandDisabled = (command: Command) => {
+@@ -155,6 +176,7 @@ export const isCommandDisabled = (command: Command) => {
+ }
+ 
+ onControInit()
++registerVanillaKeyActions(contro, isCommandDisabled, () => f3Keybinds.filter(keybind => keybind.enabled?.() ?? true).map(keybind => keybind.key))
+ 
+ updateBinds(customKeymaps)
+ 
+@@ -622,9 +644,12 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
+     switch (command) {
+       case 'general.attackDestroy':
++        // (Orthros) the click that gives the game the mouse does nothing else (vanillaKeys.ts)
++        if (pressed && isUngrabbedMousePress()) break
+         document.dispatchEvent(controlPress(pressed ? 'mousedown' : 'mouseup', 0))
+         break
+       case 'general.interactPlace':
++        if (pressed && isUngrabbedMousePress()) break
+         document.dispatchEvent(controlPress(pressed ? 'mousedown' : 'mouseup', 2))
+         break
+       case 'general.zoom':
+@@ -811,6 +836,8 @@ contro.on('trigger', ({ command }) => {
+   onTriggerOrReleased(command, true)
+ 
+   if (stringStartsWith(command, 'general')) {
++    // (Orthros: the game's mappings the client had not are vanillaKeys.ts')
++    // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
+     switch (command) {
+       case 'general.attackDestroy':
+       case 'general.rotateCameraLeft':
+@@ -877,7 +904,8 @@ contro.on('trigger', ({ command }) => {
+         showModal({ reactType: 'chat' })
+         break
+       case 'general.selectItem':
+-        if (isSpectatingEntity()) break
++        if (isSpectatingEntity() || isUngrabbedMousePress()) break
++        // (the key or mouse button bound to Pick Block: mineflayer/pickBlock.ts; Ctrl as the key events last left it)
+         pickBlock(bot, pickKeyIncludeData())
+         break
+       case 'general.nextHotbarSlot':
+@@ -1073,8 +1101,9 @@ export const reloadChunksAction = () => {
+ 
+ document.addEventListener('keydown', (e) => {
+   if (!isGameActive(false)) return
+-  if (contro.pressedKeys.has('F3')) {
+-    const keybind = f3Keybinds.find((v) => v.key === e.code)
++  // (Orthros) the game's Debug Modifier Key and debug keys, the player's own (vanillaKeys.ts)
++  if (debugModifierDown(contro)) {
++    const keybind = f3Keybinds.find((v) => v.key && debugComboMatches(contro, v.key, e))
+     if (keybind && (keybind.enabled?.() ?? true)) {
+       e.preventDefault() // F4 etc. have browser defaults (e.g. F4 focuses URL bar)
+       void keybind.action()
+@@ -1138,10 +1167,7 @@ addEventListener('mousedown', async (e) => {
+   void pointerLock.requestPointerLock()
+   if (!bot) return
+   getThreeJsRendererMethods()?.onPageInteraction()
+-  // wheel click: Pick Block (mineflayer/pickBlock.ts)
+-  if (e.button === 1) {
+-    pickBlock(bot, pickIncludeData(e))
+-  }
++  // (Orthros: the middle button picks as the binding of Pick Block, general.selectItem)
+ })
+ 
+ window.addEventListener('keydown', (e) => {
+@@ -1302,7 +1328,7 @@ export const onF3LongPress = async () => {
+     return f3Keybind.mobileTitle && (f3Keybind.enabled?.() ?? true)
+   })
+   const actionNames = actions.map(f3Keybind => {
+-    return `${f3Keybind.mobileTitle}${f3Keybind.key ? ` (F3+${f3Keybind.key})` : ''}`
++    return `${f3Keybind.mobileTitle}${f3Keybind.key ? ` (${debugComboLabel(contro, f3Keybind.key)})` : ''}`
+   })
+   const select = await showOptionsModal('', actionNames)
+   if (!select) return
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 8bac4ae..5da0920 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -51,6 +51,10 @@ export const defaultOptions = {
+   /** (Orthros) the game's Distortion Effects and Darkness Pulsing (Accessibility, 0-100 %): the Nausea and portal warp, Darkness' pulse */
+   screenEffectScale: 100,
+   darknessEffectScale: 100,
++  // (Orthros) the game's Narrator (off, all, chat, system: narrator.ts, this computer's own voices only) and its hotkey
++  // Ctrl+B (Narrator Hotkey)
++  narrator: 'off' as 'off' | 'all' | 'chat' | 'system',
++  narratorHotkey: true,
+   chatWidth: 320,
+   chatHeight: 180,
+   chatScale: 100,
+@@ -389,6 +393,8 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   musicToast: { text: 'Music Toast', possibleValues: [['never', 'Never'], ['pauseMenu', 'Pause Menu'], ['pauseMenuAndToast', 'Pause Menu and Toast']] },
+   screenEffectScale: { text: 'Distortion Effects', min: 0, max: 100 },
+   darknessEffectScale: { text: 'Darkness Pulsing', min: 0, max: 100 },
++  narrator: { text: 'Narrator', possibleValues: [['off', 'OFF'], ['all', 'Narrates All'], ['chat', 'Narrates Chat'], ['system', 'Narrates System']] },
++  narratorHotkey: { text: 'Narrator Hotkey', tooltip: 'Allows the Narrator to be toggled on and off with \'Ctrl+B\'.' },
+   saveLoginPassword: {
+     possibleValues: ['prompt', 'always', 'never']
+   },
+diff --git a/src/entities.ts b/src/entities.ts
+index 967aa50..d7e1b65 100644
+--- a/src/entities.ts
++++ b/src/entities.ts
+@@ -285,7 +285,8 @@ customEvents.on('gameLoaded', () => {
+   })
+ 
+   bot._client.on('camera', (packet) => {
+-    if (bot.player.entity.id === packet.cameraId) {
++    // (Orthros: the player's own entity — bot.player is not always there: then this threw and no camera was followed)
++    if (bot.entity?.id === packet.cameraId) {
+       if (getPlayerStateUtils(appViewer.playerState.reactive).isSpectatingEntity() && appViewer.playerState.reactive.cameraSpectatingEntity) {
+         const entity = bot.entities[appViewer.playerState.reactive.cameraSpectatingEntity]
+         appViewer.playerState.reactive.cameraSpectatingEntity = undefined
+diff --git a/src/keyMappings.test.ts b/src/keyMappings.test.ts
+new file mode 100644
+index 0000000..5c2687e
+--- /dev/null
++++ b/src/keyMappings.test.ts
+@@ -0,0 +1,53 @@
++import { expect, test } from 'vitest'
++import { dropEmptyKeys, keyConflicts, migrateMouseBindings, sortMappings, VANILLA_KEY_MAPPINGS } from './keyMappings'
++
++const rows = (bound: Record<string, string[]>) => VANILLA_KEY_MAPPINGS.map(mapping => ({
++  id: mapping.id,
++  keys: bound[mapping.id] ?? (mapping.key ? [mapping.key] : []),
++  isDefault: !(mapping.id in bound),
++}))
++
++// (the game's defaults share keys on purpose — F3, the debug keys, the middle button — and are never flagged; a key the
++// player binds a second time flags both rows, each naming the other: KeyBindsList.KeyEntry)
++test('key conflicts as the Key Binds screen flags them', () => {
++  expect(keyConflicts(rows({})).size).toBe(0)
++  const conflicts = keyConflicts(rows({ 'key.attack': ['KeyW'] }))
++  expect(conflicts.get('key.attack')).toEqual(['key.forward'])
++  expect(conflicts.get('key.forward')).toEqual(['key.attack'])
++  expect(conflicts.size).toBe(2)
++  // (a changed row sharing a key with two defaults: the defaults each flag the changed one only)
++  const shared = keyConflicts(rows({ 'key.sprint': ['KeyA'] }))
++  expect(shared.get('key.sprint')).toEqual(['key.left', 'key.debug.reloadChunk'])
++  expect(shared.get('key.left')).toEqual(['key.sprint'])
++})
++
++test('the screen order: category, order, name as Java compares it', () => {
++  const sorted = sortMappings(VANILLA_KEY_MAPPINGS, mapping => mapping.english)
++  expect(sorted.slice(0, 7).map(mapping => mapping.id)).toEqual(['key.jump', 'key.sneak', 'key.sprint', 'key.left', 'key.right', 'key.back', 'key.forward'])
++  const debug = sorted.filter(mapping => mapping.category === 'debug')
++  expect(debug.slice(0, 2).map(mapping => mapping.id)).toEqual(['key.debug.overlay', 'key.debug.modifier'])
++  expect(debug.at(-1)!.id).toBe('key.debug.lightmapTexture')
++})
++
++// (a key bound before the mouse's buttons were bindings was a key beside the button: both stay, once)
++test('old key bindings keep the mouse buttons', () => {
++  const config: Record<string, any> = { general: { attackDestroy: { keys: ['KeyX'] }, interactPlace: { keys: [null, 'KeyV'] }, drop: { keys: ['KeyO'] } } }
++  expect(migrateMouseBindings(config)).toBe(true)
++  expect(config.general.attackDestroy.keys).toEqual(['Mouse0', 'KeyX'])
++  expect(config.general.interactPlace.keys).toEqual(['Mouse2', 'KeyV'])
++  expect(config.general.drop.keys).toEqual(['KeyO'])
++  config.general.attackDestroy.keys = ['KeyX']
++  expect(migrateMouseBindings(config)).toBe(false)
++  expect(config.general.attackDestroy.keys).toEqual(['KeyX'])
++})
++
++// (one null key in any saved binding made contro-max throw on every key press: every control dead)
++test('saved key bindings lose their empty keys', () => {
++  // eslint-disable-next-line no-sparse-arrays
++  const config: Record<string, any> = { custom: { 1: { keys: [null], type: 'chat' }, 2: { keys: [, 'KeyK'] } }, general: { drop: { keys: ['KeyO'] } } }
++  expect(dropEmptyKeys(config)).toBe(true)
++  expect(config.custom[1].keys).toEqual([])
++  expect(config.custom[2].keys).toEqual(['KeyK'])
++  expect(config.general.drop.keys).toEqual(['KeyO'])
++  expect(dropEmptyKeys(config)).toBe(false)
++})
+diff --git a/src/keyMappings.ts b/src/keyMappings.ts
+new file mode 100644
+index 0000000..e6378a4
+--- /dev/null
++++ b/src/keyMappings.ts
+@@ -0,0 +1,206 @@
++// Orthros: the game's key mappings (Options.keyMappings of Minecraft: Java Edition, 26.1 — 26.3's list without the
++// Friends list and Improved Transparency, which 26.1 has not) and the client's commands (controls.ts) that do them: the
++// Key Binds screen lists them as the game does (KeyBindsList: by category in KeyMapping.Category's order, then by their
++// order, then by their translated name), names them (keybindNames.ts), and flags a key bound twice as the game does. No
++// imports of the client's modules: the screen, the controls and keybindNames.ts use it, and its tests run alone.
++
++export type KeyCategory = 'movement' | 'misc' | 'multiplayer' | 'gameplay' | 'inventory' | 'creative' | 'spectator' | 'debug'
++
++/** KeyMapping.Category.SORT_ORDER; each one's text is key.category.minecraft.<id> */
++export const KEY_CATEGORIES: readonly KeyCategory[] = ['movement', 'misc', 'multiplayer', 'gameplay', 'inventory', 'creative', 'spectator', 'debug']
++
++/** the categories' en_us texts */
++export const CATEGORY_ENGLISH: Record<KeyCategory, string> = {
++  movement: 'Movement',
++  misc: 'Miscellaneous',
++  multiplayer: 'Multiplayer',
++  gameplay: 'Gameplay',
++  inventory: 'Inventory',
++  creative: 'Creative Mode',
++  spectator: 'Spectator',
++  debug: 'Debug',
++}
++
++export type VanillaKeyMapping = {
++  /** the game's name of the mapping, its language key */
++  id: string
++  /** its en_us text */
++  english: string
++  category: KeyCategory
++  /** the client's command (contro-max's group.name) */
++  command: string
++  /** the game's default key, as the client codes keys (KeyboardEvent.code, Mouse<button>); null: none */
++  key: string | null
++  /** KeyMapping.order (the debug overlay and modifier first, the charts last), 0 for the others */
++  order?: number
++}
++
++const hotbar = Array.from({ length: 9 }, (_, i): VanillaKeyMapping => ({
++  id: `key.hotbar.${i + 1}`, english: `Hotbar Slot ${i + 1}`, category: 'inventory', command: `general.hotbar${i + 1}`, key: `Digit${i + 1}`,
++}))
++
++/**
++ * The game's key mappings with the client's commands. A mapping whose command the client has not (Advancements, Social
++ * Interactions, the creative hotbars, the spectator's hotbar, the debug keys of features not there) is left out of the
++ * screen until a command of that name exists.
++ */
++export const VANILLA_KEY_MAPPINGS: readonly VanillaKeyMapping[] = [
++  { id: 'key.attack', english: 'Attack/Destroy', category: 'gameplay', command: 'general.attackDestroy', key: 'Mouse0' },
++  { id: 'key.use', english: 'Use Item/Place Block', category: 'gameplay', command: 'general.interactPlace', key: 'Mouse2' },
++  { id: 'key.forward', english: 'Walk Forward', category: 'movement', command: 'movement.forward', key: 'KeyW' },
++  { id: 'key.left', english: 'Strafe Left', category: 'movement', command: 'movement.left', key: 'KeyA' },
++  { id: 'key.back', english: 'Walk Backward', category: 'movement', command: 'movement.back', key: 'KeyS' },
++  { id: 'key.right', english: 'Strafe Right', category: 'movement', command: 'movement.right', key: 'KeyD' },
++  { id: 'key.jump', english: 'Jump', category: 'movement', command: 'movement.jump', key: 'Space' },
++  { id: 'key.sneak', english: 'Sneak', category: 'movement', command: 'movement.sneak', key: 'ShiftLeft' },
++  { id: 'key.sprint', english: 'Sprint', category: 'movement', command: 'movement.sprint', key: 'ControlLeft' },
++  { id: 'key.drop', english: 'Drop Selected Item', category: 'inventory', command: 'general.drop', key: 'KeyQ' },
++  { id: 'key.inventory', english: 'Open/Close Inventory', category: 'inventory', command: 'general.inventory', key: 'KeyE' },
++  { id: 'key.chat', english: 'Open Chat', category: 'multiplayer', command: 'general.chat', key: 'KeyT' },
++  { id: 'key.playerlist', english: 'List Players', category: 'multiplayer', command: 'general.playersList', key: 'Tab' },
++  { id: 'key.pickItem', english: 'Pick Block', category: 'gameplay', command: 'general.selectItem', key: 'Mouse1' },
++  { id: 'key.command', english: 'Open Command', category: 'multiplayer', command: 'general.command', key: 'Slash' },
++  { id: 'key.socialInteractions', english: 'Social Interactions Screen', category: 'multiplayer', command: 'general.socialInteractions', key: 'KeyP' },
++  { id: 'key.toggleGui', english: 'Toggle GUI', category: 'misc', command: 'general.toggleGui', key: 'F1' },
++  { id: 'key.toggleSpectatorShaderEffects', english: 'Toggle Spectator Shader Effects', category: 'misc', command: 'general.toggleSpectatorShaderEffects', key: 'F4' },
++  { id: 'key.screenshot', english: 'Take Screenshot', category: 'misc', command: 'general.takeScreenshot', key: 'F2' },
++  { id: 'key.togglePerspective', english: 'Toggle Perspective', category: 'misc', command: 'general.togglePerspective', key: 'F5' },
++  { id: 'key.smoothCamera', english: 'Toggle Cinematic Camera', category: 'misc', command: 'general.toggleCinematicCamera', key: null },
++  { id: 'key.fullscreen', english: 'Toggle Fullscreen', category: 'misc', command: 'ui.toggleFullscreen', key: 'F11' },
++  { id: 'key.spectatorOutlines', english: 'Highlight Players', category: 'spectator', command: 'general.spectatorOutlines', key: null },
++  { id: 'key.spectatorHotbar', english: 'Select On Hotbar', category: 'spectator', command: 'general.spectatorHotbar', key: 'Mouse1' },
++  { id: 'key.swapOffhand', english: 'Swap Item With Off Hand', category: 'inventory', command: 'general.swapHands', key: 'KeyF' },
++  { id: 'key.saveToolbarActivator', english: 'Save Hotbar Activator', category: 'creative', command: 'general.saveToolbarActivator', key: 'KeyC' },
++  { id: 'key.loadToolbarActivator', english: 'Load Hotbar Activator', category: 'creative', command: 'general.loadToolbarActivator', key: 'KeyX' },
++  { id: 'key.advancements', english: 'Advancements', category: 'misc', command: 'general.advancements', key: 'KeyL' },
++  { id: 'key.quickActions', english: 'Quick Actions', category: 'misc', command: 'general.quickActions', key: 'KeyG' },
++  { id: 'key.debug.overlay', english: 'Toggle Overlay', category: 'debug', command: 'general.debugOverlay', key: 'F3', order: -2 },
++  { id: 'key.debug.modifier', english: 'Debug Modifier Key', category: 'debug', command: 'debug.modifier', key: 'F3', order: -1 },
++  ...hotbar,
++  { id: 'key.debug.reloadChunk', english: 'Reload Chunks', category: 'debug', command: 'debug.reloadChunk', key: 'KeyA' },
++  { id: 'key.debug.showHitboxes', english: 'Show Hitboxes', category: 'debug', command: 'debug.showHitboxes', key: 'KeyB' },
++  { id: 'key.debug.clearChat', english: 'Clear Chat', category: 'debug', command: 'debug.clearChat', key: 'KeyD' },
++  { id: 'key.debug.crash', english: 'Debug Crash', category: 'debug', command: 'debug.crash', key: 'KeyC' },
++  { id: 'key.debug.showChunkBorders', english: 'Show Chunk Boundaries', category: 'debug', command: 'debug.showChunkBorders', key: 'KeyG' },
++  { id: 'key.debug.showAdvancedTooltips', english: 'Show Advanced Tooltips', category: 'debug', command: 'debug.showAdvancedTooltips', key: 'KeyH' },
++  { id: 'key.debug.copyRecreateCommand', english: 'Copy Data', category: 'debug', command: 'debug.copyRecreateCommand', key: 'KeyI' },
++  { id: 'key.debug.spectate', english: 'Cycle Spectator', category: 'debug', command: 'debug.spectate', key: 'KeyN' },
++  { id: 'key.debug.switchGameMode', english: 'Game Mode Switcher', category: 'debug', command: 'debug.switchGameMode', key: 'F4' },
++  { id: 'key.debug.debugOptions', english: 'Debug Options', category: 'debug', command: 'debug.debugOptions', key: 'F6' },
++  { id: 'key.debug.focusPause', english: 'Toggle Lost Focus Pause', category: 'debug', command: 'debug.focusPause', key: 'KeyP' },
++  { id: 'key.debug.dumpDynamicTextures', english: 'Dump Dynamic Textures', category: 'debug', command: 'debug.dumpDynamicTextures', key: 'KeyS' },
++  { id: 'key.debug.reloadResourcePacks', english: 'Reload Resource Packs', category: 'debug', command: 'debug.reloadResourcePacks', key: 'KeyT' },
++  { id: 'key.debug.profiling', english: 'Start/Stop Profiling', category: 'debug', command: 'debug.profiling', key: 'KeyL' },
++  { id: 'key.debug.copyLocation', english: 'Copy Location', category: 'debug', command: 'debug.copyLocation', key: 'KeyC' },
++  { id: 'key.debug.dumpVersion', english: 'Dump Version Info', category: 'debug', command: 'debug.dumpVersion', key: 'KeyV' },
++  { id: 'key.debug.profilingChart', english: 'Profiling Chart', category: 'debug', command: 'debug.profilingChart', key: 'Digit1', order: 1 },
++  { id: 'key.debug.fpsCharts', english: 'FPS Charts', category: 'debug', command: 'debug.fpsCharts', key: 'Digit2', order: 2 },
++  { id: 'key.debug.networkCharts', english: 'Network Charts', category: 'debug', command: 'debug.networkCharts', key: 'Digit3', order: 3 },
++  { id: 'key.debug.lightmapTexture', english: 'Lightmap Texture', category: 'debug', command: 'debug.lightmapTexture', key: 'Digit4', order: 4 },
++]
++
++export const mappingOfCommand = new Map(VANILLA_KEY_MAPPINGS.map(mapping => [mapping.command, mapping]))
++export const mappingById = new Map(VANILLA_KEY_MAPPINGS.map(mapping => [mapping.id, mapping]))
++
++/** Java's String.compareTo: UTF-16 code units, not the locale's collation (É after Z, as the game sorts) */
++const javaCompare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
++
++/** KeyMapping.compareTo: the category's place, then the mapping's order, then its name as the player reads it */
++export const sortMappings = <T extends VanillaKeyMapping>(mappings: readonly T[], name: (mapping: T) => string): T[] => [...mappings].sort((a, b) => {
++  if (a.category !== b.category) return KEY_CATEGORIES.indexOf(a.category) - KEY_CATEGORIES.indexOf(b.category)
++  if ((a.order ?? 0) !== (b.order ?? 0)) return (a.order ?? 0) - (b.order ?? 0)
++  return javaCompare(name(a), name(b))
++})
++
++export type BoundRow = {
++  /** the row's own name (a command) */
++  id: string
++  /** the keys the row has now (the player's, else its default) */
++  keys: ReadonlyArray<string | null | undefined>
++  /** whether those are its default keys */
++  isDefault: boolean
++}
++
++/**
++ * KeyBindsList.KeyEntry.refreshEntry: for each row, the other rows sharing one of its keys, unless both are at their
++ * default (the game's own defaults share keys on purpose: F3 for the overlay and the debug modifier, the debug keys and
++ * the movement or hotbar keys, middle button for Pick Block and the spectator's hotbar) — the two rows both flagged.
++ */
++export const keyConflicts = (rows: readonly BoundRow[]): Map<string, string[]> => {
++  const byKey = new Map<string, BoundRow[]>()
++  for (const row of rows) {
++    for (const key of new Set(row.keys)) {
++      if (!key) continue
++      const list = byKey.get(key) ?? []
++      list.push(row)
++      byKey.set(key, list)
++    }
++  }
++  const conflicts = new Map<string, string[]>()
++  for (const list of byKey.values()) {
++    for (const row of list) {
++      for (const other of list) {
++        if (other === row || (row.isDefault && other.isDefault)) continue
++        const names = conflicts.get(row.id) ?? []
++        if (!names.includes(other.id)) names.push(other.id)
++        conflicts.set(row.id, names)
++      }
++    }
++  }
++  return conflicts
++}
++
++/** Whether two key lists are the same keys (a list of nothing but empty entries is no key) */
++export const sameKeys = (a: ReadonlyArray<string | null | undefined> | undefined, b: ReadonlyArray<string | null | undefined> | undefined) => {
++  const clean = (keys?: ReadonlyArray<string | null | undefined>) => (keys ?? []).filter(Boolean)
++  const x = clean(a)
++  const y = clean(b)
++  return x.length === y.length && x.every((key, i) => key === y[i])
++}
++
++/**
++ * A player's saved key bindings without their empty keys (a null or a hole: a custom command's second key bound before
++ * its first one, an older screen's unbinding): contro-max reads every key of every binding as a string, and one null
++ * stops every key. Changed in place; returns whether anything changed.
++ */
++export const dropEmptyKeys = (config: Record<string, any> | undefined | null) => {
++  if (!config || typeof config !== 'object') return false
++  let changed = false
++  const groups: Array<Record<string, any> | null> = Object.values(config)
++  for (const group of groups) {
++    if (!group || typeof group !== 'object') continue
++    for (const command of Object.values(group)) {
++      const keys = command?.keys
++      if (!Array.isArray(keys)) continue
++      const bound = [...keys].filter(key => typeof key === 'string' && key)
++      if (bound.length === keys.length) continue
++      command.keys = bound
++      changed = true
++    }
++  }
++  return changed
++}
++
++/** The mouse's buttons the client had hard-wired before they were key bindings, with the commands they now are by default */
++const MOUSE_BUTTON_COMMANDS: ReadonlyArray<[group: string, name: string, button: string]> = [
++  ['general', 'attackDestroy', 'Mouse0'],
++  ['general', 'interactPlace', 'Mouse2'],
++  ['general', 'selectItem', 'Mouse1'],
++]
++
++/**
++ * A player's saved key bindings from before the mouse's buttons were bindings (contro-max's user config, changed in
++ * place, once: the mark is the `orthros.mouseButtons` entry): a key the player bound to Attack/Destroy, Use Item/Place
++ * Block or Pick Block was a key beside the button, which stays bound with it. Returns whether anything changed.
++ */
++export const migrateMouseBindings = (config: Record<string, any> | undefined | null) => {
++  if (!config || typeof config !== 'object' || config.orthros?.mouseButtons) return false
++  for (const [group, name, button] of MOUSE_BUTTON_COMMANDS) {
++    const keys = config[group]?.[name]?.keys
++    if (!Array.isArray(keys)) continue
++    const bound = keys.filter(key => typeof key === 'string' && key)
++    if (!bound.includes(button)) config[group][name].keys = [button, ...bound]
++  }
++  config.orthros = { ...config.orthros, mouseButtons: {} }
++  return true
++}
+diff --git a/src/keybindNames.ts b/src/keybindNames.ts
+index e385f87..55f1cdf 100644
+--- a/src/keybindNames.ts
++++ b/src/keybindNames.ts
+@@ -3,37 +3,7 @@
+ // layout, upper-cased; key.keyboard.* / key.mouse.* of the language for the others), or the action's own translation when
+ // the game has no such action (KeyMapping.createNameSupplier). Results are text components, translated by the caller
+ // (formatMessage) in the player's language.
+-
+-/** a vanilla key mapping → the client's command that does it (controls.ts), or the key vanilla binds it to by default */
+-const KEY_MAPPINGS: Record<string, { command?: string, key?: string | null }> = {
+-  'key.forward': { command: 'movement.forward' },
+-  'key.left': { command: 'movement.left' },
+-  'key.back': { command: 'movement.back' },
+-  'key.right': { command: 'movement.right' },
+-  'key.jump': { command: 'movement.jump' },
+-  'key.sneak': { command: 'movement.sneak' },
+-  'key.sprint': { command: 'movement.sprint' },
+-  'key.inventory': { command: 'general.inventory' },
+-  'key.drop': { command: 'general.drop' },
+-  'key.swapOffhand': { command: 'general.swapHands' },
+-  'key.chat': { command: 'general.chat' },
+-  'key.command': { command: 'general.command' },
+-  'key.playerlist': { command: 'general.playersList' },
+-  'key.togglePerspective': { command: 'general.togglePerspective' },
+-  'key.screenshot': { command: 'general.takeScreenshot' },
+-  'key.fullscreen': { command: 'ui.toggleFullscreen' },
+-  'key.toggleGui': { command: 'general.toggleGui' },
+-  'key.attack': { key: 'Mouse 0' },
+-  'key.use': { key: 'Mouse 2' },
+-  'key.pickItem': { key: 'Mouse 1' },
+-  'key.advancements': { command: 'general.advancements' },
+-  'key.socialInteractions': { key: 'KeyP' },
+-  'key.saveToolbarActivator': { key: 'KeyC' },
+-  'key.loadToolbarActivator': { key: 'KeyX' },
+-  'key.quickActions': { key: 'KeyG' },
+-  'key.smoothCamera': { key: null },
+-  'key.spectatorOutlines': { key: null },
+-}
++import { mappingById } from './keyMappings'
+ 
+ // KeyboardEvent.code → vanilla's name of the key (GLFW's non-printable keys)
+ const NAMED_KEYS: Record<string, string> = {
+@@ -53,11 +23,14 @@ const US_CHARACTERS: Record<string, string> = {
+ }
+ 
+ let layoutMap: Map<string, string> | undefined
+-const loadLayoutMap = () => {
+-  const { keyboard } = (typeof navigator === 'undefined' ? undefined : navigator) as any ?? {}
+-  void keyboard?.getLayoutMap?.().then((map: Map<string, string>) => { layoutMap = map }, () => {})
++const loadLayoutMap = async () => {
++  try {
++    const { keyboard } = (typeof navigator === 'undefined' ? undefined : navigator) as any ?? {}
++    layoutMap = await keyboard?.getLayoutMap?.()
++  } catch {}
+ }
+-loadLayoutMap()
++/** the keyboard's layout read (once: the browser's answer, or none — a refusal, no such API) */
++export const keyboardLayoutReady = loadLayoutMap()
+ 
+ type KeyName = { text: string } | { translate: string, with?: string[] }
+ 
+@@ -96,17 +69,10 @@ const boundKey = (command: string): string | null | undefined => {
+ 
+ /** the text component a keybind component shows: the bound key's name, else the mapping's own translation */
+ export const keybindComponent = (mapping: string): KeyName => {
+-  const hotbar = /^key\.hotbar\.([1-9])$/.exec(mapping)
+-  if (hotbar) {
+-    // (the slot's own key, which the player may bind — controls.ts general.hotbar1-9 —, else the game's default digit)
+-    const key = boundKey(`general.hotbar${hotbar[1]}`)
+-    return keyDisplayName(key === undefined ? `Digit${hotbar[1]}` : key)
+-  }
+-  const known = KEY_MAPPINGS[mapping]
++  // (keyMappings.ts: the game's mappings, each with the client's command — its key the player's own, else the game's
++  // default when the client has no such command)
++  const known = mappingById.get(mapping)
+   if (!known) return { translate: mapping }
+-  if (known.command) {
+-    const key = boundKey(known.command)
+-    if (key !== undefined) return keyDisplayName(key)
+-  }
+-  return keyDisplayName(known.key)
++  const key = boundKey(known.command)
++  return keyDisplayName(key === undefined ? known.key : key)
+ }
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index 0e0f7c6..ac122e4 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -9,7 +9,6 @@ import { isGameActive } from '../../globalState'
+ import { options } from '../../optionsStorage'
+ import { pressMayToggle } from '../../vanillaInput'
+ 
+-import { isCypress } from '../../standaloneUtils'
+ import { playerState } from '../playerState'
+ import { playerSwingDurationMs } from '../attackStrength'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
+@@ -183,7 +182,9 @@ const otherListeners = (bot: Bot) => {
+ const domListeners = (bot: Bot) => {
+   const abortController = new AbortController()
+   document.addEventListener('mousedown', (e) => {
+-    if (e.isTrusted && !document.pointerLockElement && !isCypress()) return
++    // (Orthros) the mouse's own buttons are key bindings (vanillaKeys.ts): a real press comes here as the press of the
++    // command it is bound to (controlPress); the touch controls' and tests' presses come as they are
++    if (e.isTrusted) return
+     if (!isGameActive(true)) return
+ 
+     getThreeJsRendererMethods()?.onPageInteraction()
+@@ -207,6 +208,7 @@ const domListeners = (bot: Bot) => {
+   }, { signal: abortController.signal })
+ 
+   document.addEventListener('mouseup', (e) => {
++    if (e.isTrusted) return
+     if (e.button === 0) {
+       if (options.attackMode !== 'toggle' || !pressMayToggle(e)) bot.leftClickEnd()
+     } else if (e.button === 2) {
+diff --git a/src/narrator.ts b/src/narrator.ts
+new file mode 100644
+index 0000000..2d3077a
+--- /dev/null
++++ b/src/narrator.ts
+@@ -0,0 +1,106 @@
++// Orthros: the game's narrator (GameNarrator; Options > Narrator: OFF, Narrates All, Narrates Chat, Narrates System) on
++// the browser's speech synthesis, with this computer's own voices only (SpeechSynthesisVoice.localService: a voice that
++// sends the text away — Chrome's Google voices — is never used), one of the game's language: the players' chat read as
++// the game reads it ("<name> dit <message>", chat.type.text.narrate) and the system messages, by the setting. Its
++// hotkey (Narrator Hotkey): Ctrl+B — ⌘+B on a Mac — goes to the next setting, with the game's toast and the setting
++// said aloud (GameNarrator.updateNarratorStatus). Not done: the screens' narration (buttons and fields as focus moves).
++import { options } from './optionsStorage'
++import { gameLocale, gameText } from './gameLanguage'
++import { showNotification } from './react/NotificationProvider'
++
++type NarratorStatus = 'off' | 'all' | 'chat' | 'system'
++
++/** NarratorStatus in the game's order, each one's name */
++const STATUSES: Array<[NarratorStatus, string, string]> = [
++  ['off', 'options.narrator.off', 'OFF'],
++  ['all', 'options.narrator.all', 'Narrates All'],
++  ['chat', 'options.narrator.chat', 'Narrates Chat'],
++  ['system', 'options.narrator.system', 'Narrates System'],
++]
++
++const statusName = (status: NarratorStatus) => {
++  const [, key, english] = STATUSES.find(([id]) => id === status) ?? STATUSES[0]
++  return gameText(key, english)
++}
++
++const fill = (template: string, args: string[]) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?s/g, (_, index) => args[index ? Number(index) - 1 : next++] ?? '')
++}
++
++const synth = () => (typeof speechSynthesis === 'undefined' ? undefined : speechSynthesis)
++
++/** a voice of this computer in the game's language (its region's first); none: the narrator is not available */
++export const narratorVoice = () => {
++  const voices = synth()?.getVoices().filter(voice => voice.localService) ?? []
++  const [lang, region = ''] = gameLocale().split('_')
++  const tag = `${lang}-${region.toUpperCase()}`.toLowerCase()
++  const sameLanguage = voices.filter(voice => voice.lang.toLowerCase().replace('_', '-').split('-')[0] === lang)
++  return sameLanguage.find(voice => voice.lang.toLowerCase().replace('_', '-') === tag) ?? sameLanguage[0]
++}
++
++const say = (text: string, interrupt = false) => {
++  const speech = synth()
++  const voice = narratorVoice()
++  if (!speech || !voice || !text.trim()) return
++  if (interrupt) speech.cancel()
++  const utterance = new SpeechSynthesisUtterance(text)
++  utterance.voice = voice
++  utterance.lang = voice.lang
++  speech.speak(utterance)
++}
++
++/** Ctrl+B: the next setting, said and shown as the game does */
++export const cycleNarrator = () => {
++  const index = STATUSES.findIndex(([id]) => id === options.narrator)
++  const next = STATUSES[(index + 1) % STATUSES.length][0]
++  options.narrator = next
++  synth()?.cancel()
++  if (!narratorVoice()) {
++    showNotification(gameText('narrator.toast.disabled', 'Narrator Disabled'), gameText('options.narrator.notavailable', 'Not Available'))
++    return
++  }
++  say(fill(gameText('options.generic_value', '%s: %s'), [gameText('options.narrator', 'Narrator'), statusName(next)]), true)
++  if (next === 'off') showNotification(gameText('narrator.toast.disabled', 'Narrator Disabled'))
++  else showNotification(gameText('narrator.toast.enabled', 'Narrator Enabled'), statusName(next))
++}
++
++/** a message of the chat, read when the setting says so: a player's as "<name> dit <message>", a system message as it is */
++const narrateMessage = (message: any, position: string) => {
++  const status = options.narrator as NarratorStatus
++  if (position === 'chat' && (status === 'all' || status === 'chat')) {
++    const parts: any[] = message?.with ?? []
++    // (a player's message: its chat type's text with the sender and the message; an emote reads as it is shown)
++    if (message?.translate !== 'chat.type.emote' && parts.length >= 2) {
++      say(fill(gameText('chat.type.text.narrate', '%s says %s'), [parts[0].toString(), parts.at(-1).toString()]))
++    } else {
++      say(String(message))
++    }
++  } else if (position === 'system' && (status === 'all' || status === 'system')) {
++    say(String(message))
++  }
++}
++
++let started = false
++export const initNarrator = () => {
++  if (started) return
++  started = true
++  // (the browser lists its voices once asked)
++  synth()?.getVoices()
++  window.addEventListener('keydown', (e) => {
++    if (e.code !== 'KeyB' || e.repeat || !options.narratorHotkey || e.altKey || e.shiftKey) return
++    const mac = navigator.platform.includes('Mac')
++    if (!(mac ? e.metaKey : e.ctrlKey)) return
++    // (not while typing: the chat, a sign, a book, a search field keep the keys — as the game's edit boxes do)
++    const target = e.composedPath()[0] as HTMLElement | undefined
++    if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
++    e.preventDefault()
++    cycleNarrator()
++  }, { capture: true })
++  customEvents.on('mineflayerBotCreated', () => {
++    bot.on('message', (message, position) => {
++      if (options.narrator !== 'off') narrateMessage(message, position)
++    })
++    bot.on('end', () => synth()?.cancel())
++  })
++}
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 86ebe47..f200ad5 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -447,6 +447,13 @@ const scrollSensitivityItem = gameOptionItem({
+   onChange (position) { options.mouseWheelSensitivity = 10 ** (position / 100) },
+ }, ['options.mouseWheelSensitivity', 'Scroll Sensitivity'])
+ 
++const narratorChoices = (): Array<[string, string]> => [
++  ['off', gameOptionText('options.narrator.off', 'OFF')],
++  ['all', gameOptionText('options.narrator.all', 'Narrates All')],
++  ['chat', gameOptionText('options.narrator.chat', 'Narrates Chat')],
++  ['system', gameOptionText('options.narrator.system', 'Narrates System')],
++]
++
+ const holdOrToggle = (): Array<[string, string]> => [['hold', gameOptionText('options.key.hold', 'Hold')], ['toggle', gameOptionText('options.key.toggle', 'Toggle')]]
+ const holdToggleItem = (option: 'sneakMode' | 'sprintMode' | 'attackMode' | 'useMode', key: string, english: string) => gameOptionItem({ option, control: 'segmented' }, [key, english], undefined, holdOrToggle)
+ 
+@@ -746,6 +753,10 @@ export const settingsTabs: SettingsTab[] = [
+       custom('Sound Muffler', () => <ActionRow label='Sound Muffler' description='Mute or quiet down single sounds that annoy you.' buttonLabel='Open...' onClick={() => showModal({ reactType: 'sound-muffler' })} />, 'mute sounds'),
+       { section: 'Voice Chat' },
+       { option: 'voiceChatEnabled', text: 'Voice Chat', tooltip: 'Join voice chat when a server offers it.' },
++      // (Orthros) the game's Narrator and Narrator Hotkey (its Accessibility Settings: narrator.ts)
++      { section: 'Accessibility' },
++      gameOptionItem({ option: 'narrator' }, ['options.narrator', 'Narrator'], undefined, narratorChoices),
++      gameOptionItem({ option: 'narratorHotkey' }, ['options.accessibility.narrator_hotkey', 'Narrator Hotkey'], ['options.accessibility.narrator_hotkey.tooltip', 'Allows the Narrator to be toggled on and off with \'Ctrl+B\'.']),
+     ],
+   },
+   {
+diff --git a/src/react/Keybinding.tsx b/src/react/Keybinding.tsx
+index 8edc94a..25d333b 100644
+--- a/src/react/Keybinding.tsx
++++ b/src/react/Keybinding.tsx
+@@ -4,6 +4,7 @@ import triangle from './ps_icons/playstation_triangle_console_controller_gamepad
+ import square from './ps_icons/playstation_square_console_controller_gamepad_icon.svg'
+ import circle from './ps_icons/circle_playstation_console_controller_gamepad_icon.svg'
+ import cross from './ps_icons/cross_playstation_console_controller_gamepad_icon.svg'
++import { gameText } from '../gameLanguage'
+ import { parseBindingName } from './parseKeybindingName'
+ 
+ 
+@@ -18,7 +19,7 @@ export default ({ type, val, isPS }: Props) => {
+ 
+   async function setBind () {
+     setBindName(val)
+-    const bind = type === 'keyboard' ? await parseBindingName(val) : isPS && buttonsMap[val] ? buttonsMap[val] : val
++    const bind = type === 'keyboard' ? await parseBindingName(val, gameText) : isPS && buttonsMap[val] ? buttonsMap[val] : val
+     setBindName(bind)
+   }
+ 
+diff --git a/src/react/KeybindingsScreen.module.css b/src/react/KeybindingsScreen.module.css
+index f96498c..d5f9979 100644
+--- a/src/react/KeybindingsScreen.module.css
++++ b/src/react/KeybindingsScreen.module.css
+@@ -121,6 +121,15 @@
+   padding: 1px 3px;
+ }
+ 
++/* (Orthros) the game's rows: the action, its key, Reset — the gamepad's button beside them with a gamepad */
++.embedded .group > .actionBinds {
++  grid-template-columns: minmax(0, 1fr) 96px 40px;
++}
++
++.embedded .group > .actionBinds.withGamepad {
++  grid-template-columns: minmax(0, 1fr) 96px 40px 64px;
++}
++
+ .embedded .actionBinds:hover {
+   background: var(--settings-row-hover);
+ }
+@@ -188,6 +197,14 @@
+   .embeddedHeader {
+     grid-template-columns: minmax(0, 1fr) 14px 52px 52px 14px 52px;
+   }
++
++  .embedded .group > .actionBinds {
++    grid-template-columns: minmax(0, 1fr) 76px 36px;
++  }
++
++  .embedded .group > .actionBinds.withGamepad {
++    grid-template-columns: minmax(0, 1fr) 76px 36px 52px;
++  }
+ }
+ 
+ .embeddedHeader span {
+@@ -222,3 +239,59 @@
+   background: var(--settings-bg, rgba(12, 12, 16, 0.92));
+   border: 1px solid var(--settings-accent, #6cc349);
+ }
++
++/* (Orthros) a key another action has too: [ key ] in red (KeyBindsList.KeyEntry); the key being chosen: > key < in yellow */
++.conflict,
++.selected {
++  overflow: hidden;
++  white-space: nowrap;
++}
++
++.conflictText {
++  color: #ff5555;
++}
++
++.conflictKey {
++  color: #fff;
++}
++
++.selectedText {
++  color: #ffff55;
++}
++
++.selectedText u {
++  color: #fff;
++}
++
++.reset,
++.resetAll {
++  min-width: 0;
++}
++
++.reset {
++  width: 100%;
++  min-width: 0;
++  font-size: 8px;
++}
++
++.embedded .reset {
++  height: 18px;
++  padding: 0 2px;
++}
++
++/* Reset Keys (and Done on the screen of its own) below the list, always in view */
++.footer {
++  position: sticky;
++  bottom: 0;
++  z-index: 1;
++  display: flex;
++  justify-content: center;
++  gap: 6px;
++  padding: 6px 0 2px;
++  background: var(--settings-bg, rgba(0, 0, 0, 0.6));
++}
++
++.embedded .footer {
++  justify-content: flex-end;
++  border-top: 1px solid var(--settings-border, rgba(255, 255, 255, 0.14));
++}
+diff --git a/src/react/KeybindingsScreen.module.css.d.ts b/src/react/KeybindingsScreen.module.css.d.ts
+index 199dec1..59cee56 100644
+--- a/src/react/KeybindingsScreen.module.css.d.ts
++++ b/src/react/KeybindingsScreen.module.css.d.ts
+@@ -8,11 +8,15 @@ interface CssExports {
+   button: string;
+   'chat-command': string;
+   chatCommand: string;
++  conflict: string;
++  conflictKey: string;
++  conflictText: string;
+   container: string;
+   embedded: string;
+   embeddedEmpty: string;
+   embeddedHeader: string;
+   embeddedNote: string;
++  footer: string;
+   group: string;
+   'group-category': string;
+   groupCategory: string;
+@@ -22,12 +26,17 @@ interface CssExports {
+   'matched-bind-warning': string;
+   matchedBind: string;
+   matchedBindWarning: string;
++  reset: string;
++  resetAll: string;
++  selected: string;
++  selectedText: string;
+   'undo-gamepad': string;
+   'undo-keyboard': string;
+   undoGamepad: string;
+   undoKeyboard: string;
+   'warning-container': string;
+   warningContainer: string;
++  withGamepad: string;
+ }
+ declare const cssExports: CssExports;
+ export default cssExports;
+diff --git a/src/react/KeybindingsScreen.tsx b/src/react/KeybindingsScreen.tsx
+index b488f31..c20ab54 100644
+--- a/src/react/KeybindingsScreen.tsx
++++ b/src/react/KeybindingsScreen.tsx
+@@ -1,8 +1,11 @@
+ import { useState, useEffect, useRef, createContext, useContext } from 'react'
+ import { UserOverridesConfig } from 'contro-max/build/types/store'
+ import { AllKeyCodes } from 'contro-max/build/types/keyCodes'
+-import { contro as controEx } from '../controls'
++import { contro as controEx, isCommandDisabled } from '../controls'
+ import { hideModal } from '../globalState'
++import { gameLocale, gameText } from '../gameLanguage'
++import { keyboardLayoutReady } from '../keybindNames'
++import { CATEGORY_ENGLISH, KeyCategory, keyConflicts, mappingOfCommand, sameKeys, sortMappings, VanillaKeyMapping } from '../keyMappings'
+ import PixelartIcon, { pixelartIcons } from './PixelartIcon'
+ import KeybindingsCustom, { CustomCommandsMap } from './KeybindingsCustom'
+ import { BindingActionsContext } from './KeybindingsScreenProvider'
+@@ -10,23 +13,120 @@ import Button from './Button'
+ import FlatButton from './ui/FlatButton'
+ import Screen from './Screen'
+ import Keybinding from './Keybinding'
++import { bindingNameNow } from './parseKeybindingName'
++import { voiceChatStatus } from './VoiceMicrophone'
+ import styles from './KeybindingsScreen.module.css'
+ 
++// (Orthros) the game's Key Binds screen (KeyBindsScreen, KeyBindsList): its key mappings (keyMappings.ts) by category in
++// the game's order, named in the player's language; one key each, the mouse's buttons too — a click on the key, then the
++// key or the mouse button to bind, Escape for none —; a key bound twice in red on both rows, the other actions in its
++// tooltip; Reset per row and Reset Keys. The client's own actions follow, in a section of their own; its gamepad column
++// only with a gamepad.
+ 
+ type HandleClick = (group: string, action: string, index: number, type: string | null) => void
+ 
+-type setBinding = (data: any, group: string, command: string, buttonIndex: number) => void
++/** the key being chosen: that row's key (custom commands: that index) */
++type Selected = { group: string, action: string, index: number, type: 'keyboard' | 'gamepad' } | null
+ 
+ export const Context = createContext({
+   isPS: false as boolean | undefined,
+   userConfig: controEx?.userConfig ?? {} as UserOverridesConfig | undefined,
+   setUserConfig (config) { },
+   handleClick: (() => { }) as HandleClick,
+-  bindsMap: { keyboard: {} as any, gamepad: {} as any },
++  /** each command bound with a key another one has (keyMappings.ts keyConflicts): the other actions' names */
++  conflicts: new Map<string, string[]>(),
++  selected: null as Selected,
+   /** inside the settings screen: flat buttons like the other settings rows */
+   embedded: false
+ })
+ 
++/** French when the game's French texts are in use (the screen in one language with the game's own names) */
++const inFrench = () => gameLocale().startsWith('fr') && gameText('key.jump', 'Jump') !== 'Jump'
++const say = (english: string, french: string) => (inFrench() ? french : translate(english))
++
++/** the client's own actions (no such action in the game): English, French */
++const CLIENT_LABELS: Record<string, [string, string]> = {
++  'movement.toggleSneakOrDown': ['Toggle Sneak', 'Basculer l\'accroupissement'],
++  'general.dropStack': ['Drop Whole Stack', 'Jeter toute la pile'],
++  'general.nextHotbarSlot': ['Next Hotbar Slot', 'Case suivante de la barre d\'action'],
++  'general.prevHotbarSlot': ['Previous Hotbar Slot', 'Case précédente de la barre d\'action'],
++  'general.rotateCameraLeft': ['Turn Camera Left', 'Tourner la caméra à gauche'],
++  'general.rotateCameraRight': ['Turn Camera Right', 'Tourner la caméra à droite'],
++  'general.rotateCameraUp': ['Turn Camera Up', 'Tourner la caméra vers le haut'],
++  'general.rotateCameraDown': ['Turn Camera Down', 'Tourner la caméra vers le bas'],
++  'general.debugOverlayHelpMenu': ['Debug Actions Menu', 'Menu des actions de débogage'],
++  'general.zoom': ['Zoom', 'Zoom'],
++  'general.visualEffectsPanel': ['Visual Effects Panel', 'Panneau des effets visuels'],
++  'ui.toggleMap': ['Toggle Map', 'Afficher la carte'],
++  'ui.back': ['Back', 'Retour'],
++  'ui.leftClick': ['Cursor Left Click', 'Clic gauche du curseur'],
++  'ui.rightClick': ['Cursor Right Click', 'Clic droit du curseur'],
++  'ui.speedupCursor': ['Speed Up Cursor', 'Accélérer le curseur'],
++  'ui.pauseMenu': ['Pause Menu', 'Menu pause'],
++  'communication.toggleMicrophone': ['Toggle Microphone', 'Activer/couper le micro'],
++  'communication.pushToTalk': ['Push to Talk', 'Appuyer pour parler'],
++  'communication.voiceMenu': ['Voice Chat Menu', 'Menu du tchat vocal'],
++}
++
++const actionWords = (action: string) => {
++  const parts = action.split(/(?=[A-Z])/)
++  parts[0] = parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
++  return parts.join(' ')
++}
++
++/** an action's name: the game's (its language file), else the client's */
++export const actionLabel = (command: string) => {
++  const mapping = mappingOfCommand.get(command)
++  if (mapping) return gameText(mapping.id, mapping.english)
++  const label = CLIENT_LABELS[command]
++  return label ? say(...label) : translate(actionWords(command.split('.')[1] ?? command))
++}
++
++const categoryLabel = (category: KeyCategory | 'client') => (category === 'client'
++  ? say('Web Client', 'Client web')
++  : gameText(`key.category.minecraft.${category}`, CATEGORY_ENGLISH[category]))
++
++const hasGamepad = () => [...(navigator.getGamepads?.() ?? [])].some(Boolean)
++
++type Row = { group: string, action: string, command: string, label: string, category: KeyCategory | 'client', keys: string[], defaultKeys: string[], gamepad: string[], isDefault: boolean }
++
++/** the commands the screen lists, the game's first in its order, then the client's own */
++const listRows = (commands: Record<string, Record<string, { keys: string[], gamepad: string[] }>>, userConfig: any, gamepadShown: boolean) => {
++  const vanilla: Array<Row & { mapping: VanillaKeyMapping }> = []
++  const client: Row[] = []
++  for (const [group, actions] of Object.entries(commands)) {
++    if (group === 'custom') continue
++    for (const [action, schema] of Object.entries(actions)) {
++      const command = `${group}.${action}`
++      if (isCommandDisabled(command as any)) continue
++      const override = userConfig?.[group]?.[action]
++      const keys = (override?.keys ?? schema.keys ?? []).filter(Boolean)
++      const mapping = mappingOfCommand.get(command)
++      if (!mapping) {
++        // (a client's tool or a developer's: not listed; voice chat when there is some, or bound; a gamepad's own
++        // actions with a gamepad)
++        if (command === 'advanced.lockUrl' || command === 'general.viewerConsole') continue
++        if (group === 'communication' && !voiceChatStatus.active && !keys.length) continue
++        if (!schema.keys?.length && schema.gamepad?.length && !gamepadShown && !keys.length) continue
++      }
++      const row: Row = {
++        group,
++        action,
++        command,
++        label: actionLabel(command),
++        category: mapping?.category ?? 'client',
++        keys,
++        defaultKeys: schema.keys ?? [],
++        gamepad: override?.gamepad ?? schema.gamepad ?? [],
++        isDefault: !override?.keys || sameKeys(override.keys, schema.keys),
++      }
++      if (mapping) vanilla.push({ ...row, mapping })
++      else client.push(row)
++    }
++  }
++  return [...sortMappings(vanilla.map(row => ({ ...row.mapping, row })), mapping => mapping.row.label).map(mapping => mapping.row), ...client]
++}
++
+ export default ({
+   contro,
+   isPS,
+@@ -41,285 +141,272 @@ export default ({
+   filter?: string
+ }) => {
+   const containerRef = useRef<HTMLDivElement | null>(null)
+-  const bindsMap = useRef({ keyboard: {} as any, gamepad: {} as any })
+-  const { commands } = contro.inputSchema
+-  const [userConfig, setUserConfig] = useState(contro.userConfig ?? {})
+-  const [awaitingInputType, setAwaitingInputType] = useState(null as null | 'keyboard' | 'gamepad')
+-  const [groupName, setGroupName] = useState('')
+-  const [actionName, setActionName] = useState('')
+-  const [buttonNum, setButtonNum] = useState(0)
++  const commands = contro.inputSchema.commands as Record<string, Record<string, { keys: string[], gamepad: string[] }>>
++  const [userConfig, setUserConfig] = useState<Record<string, any>>(contro.userConfig ?? {})
++  const [selected, setSelected] = useState<Selected>(null)
+   const { updateBinds } = useContext(BindingActionsContext)
+   const [customCommands, setCustomCommands] = useState<CustomCommandsMap>(userConfig.custom as CustomCommandsMap ?? {})
++  const [, setLayoutRead] = useState(false)
++  const gamepadShown = hasGamepad()
+ 
+-  const updateCurrBind = (group: string, action: string) => {
+-    setGroupName(prev => group)
+-    setActionName(prev => action)
+-  }
++  useEffect(() => {
++    void keyboardLayoutReady.then(() => setLayoutRead(true))
++  }, [])
+ 
+   const handleClick: HandleClick = (group, action, index, type) => {
+     (document.activeElement as HTMLElement)?.blur()
+-    setAwaitingInputType(type as any)
+-    updateCurrBind(group, action)
+-    setButtonNum(prev => index)
++    setSelected({ group, action, index, type: type === 'gamepad' ? 'gamepad' : 'keyboard' })
+   }
+ 
+-  const setBinding: setBinding = (data, group, command, buttonIndex) => {
++  /**
++   * A custom command's keys or gamepad button, changed on its own object: KeybindingsCustom's state holds that object
++   * too and writes it back at its next edit (a new object here would be undone then).
++   */
++  const changeCustom = (action: string, values: Record<string, unknown>) => {
+     setUserConfig(prev => {
+-      const newConfig = { ...prev }
+-      newConfig[group] ??= {}
+-      newConfig[group][command] ??= {}
+-
+-      // keys and buttons should always exist in commands
+-      const type = 'code' in data ? 'keys' : 'button' in data ? 'gamepad' : null
+-      if (type) {
+-        newConfig[group][command][type] ??= group === 'custom' ? [] : [...contro.inputSchema.commands[group][command][type]]
+-        newConfig[group][command][type]![buttonIndex] = data.code ?? data.button
+-      }
++      const command = prev.custom?.[action]
++      if (!command) return prev
++      Object.assign(command, values)
++      return { ...prev, custom: { ...prev.custom } }
++    })
++  }
+ 
+-      return newConfig
++  /** a key (null: none) for the selected row: the game's one key (custom commands: at its index) */
++  const bindKey = (target: NonNullable<Selected>, code: string | null) => {
++    const { group, action, index } = target
++    if (group === 'custom') {
++      const keys: Array<string | null | undefined> = [...userConfig.custom?.[action]?.keys ?? []]
++      if (code) keys[index] = code
++      else keys.splice(index, 1)
++      // (no hole and no null: contro-max reads every key as a string — Escape takes the key out)
++      const bound = [...new Set(keys.filter((key): key is string => typeof key === 'string' && !!key))]
++      changeCustom(action, { keys: bound.length ? bound : undefined })
++      return
++    }
++    setUserConfig(prev => {
++      const keys = code ? [code] : []
++      return {
++        ...prev,
++        [group]: { ...prev[group], [action]: { ...prev[group]?.[action], keys: sameKeys(keys, commands[group]?.[action]?.keys) ? undefined : keys } },
++      }
+     })
+   }
+ 
++  const bindGamepad = (target: NonNullable<Selected>, button: string) => {
++    const { group, action } = target
++    if (group === 'custom') return changeCustom(action, { gamepad: [button] })
++    setUserConfig(prev => ({ ...prev, [group]: { ...prev[group], [action]: { ...prev[group]?.[action], gamepad: [button] } } }))
++  }
++
+   const resetBinding = (group: string, command: string, inputType: string) => {
+     if (!userConfig?.[group]?.[command]) return
++    const prop = inputType === 'keyboard' ? 'keys' : 'gamepad'
++    if (group === 'custom') return changeCustom(command, { [prop]: undefined })
++    setUserConfig(prev => ({ ...prev, [group]: { ...prev[group], [command]: { ...prev[group]?.[command], [prop]: undefined } } }))
++  }
+ 
+-    setUserConfig(prev => {
+-      const newConfig = { ...prev }
+-      const prop = inputType === 'keyboard' ? 'keys' : 'gamepad'
+-      newConfig[group][command][prop] = undefined
+-      return newConfig
+-    })
++  // (KeyBindsScreen's Reset Keys: every action's key back to the game's; the custom commands kept)
++  const resetAll = () => {
++    setSelected(null)
++    setUserConfig(prev => Object.fromEntries(Object.entries(prev).map(([group, value]) => [group, group === 'custom' || group === 'orthros' ? value : {}])))
+   }
+ 
+   useEffect(() => {
+     updateBinds(userConfig)
+     setCustomCommands({ ...userConfig.custom as CustomCommandsMap })
+-
+-    updateBindMap()
+   }, [userConfig])
+ 
+-  const updateBinding = (data: any) => {
+-    if ((!data.state && awaitingInputType) || !awaitingInputType) {
+-      setAwaitingInputType(null)
+-      return
+-    }
+-
+-
+-    if ('code' in data) {
+-      if (data.state && [...contro.pressedKeys].includes(data.code)) return
+-
+-      if (data.code === 'Escape' || ['Mouse0', 'Mouse1', 'Mouse2'].includes(data.code)) {
+-        setAwaitingInputType(null)
+-        return
+-      }
+-      const pressedModifiers = [...contro.pressedKeys].filter(key => /^(Meta|Control|Alt|Shift)?$/.test(key))
+-      setBinding(
+-        { code: pressedModifiers.length ? `${pressedModifiers[0]}+${data.code}` : data.code, state: true },
+-        groupName,
+-        actionName,
+-        buttonNum
+-      )
++  // the key chosen: the next key pressed or mouse button clicked, anywhere (KeyBindsScreen.keyPressed / mouseClicked):
++  // Escape leaves the action without a key; the press goes to nothing else, nor does the click it makes
++  useEffect(() => {
++    if (selected?.type !== 'keyboard') return
++    const swallow = (e: Event) => {
++      e.preventDefault()
++      e.stopImmediatePropagation()
+     }
+-    if ('button' in data) {
+-      contro.enabled = false
+-      void Promise.resolve().then(() => { contro.enabled = true })
+-      setBinding(data, groupName, actionName, buttonNum)
++    const onKey = (e: KeyboardEvent) => {
++      swallow(e)
++      if (e.repeat) return
++      const code = e.code === 'OS' ? 'Meta' : e.code
++      if (!code) return
++      bindKey(selected, code === 'Escape' ? null : code)
++      setSelected(null)
+     }
+-  }
+-
+-  const updateBindMap = () => {
+-    bindsMap.current = { keyboard: {} as any, gamepad: {} as any }
+-    if (commands) {
+-      for (const [group, actions] of Object.entries(commands)) {
+-        for (const [action, { keys, gamepad }] of Object.entries(actions)) {
+-          if (keys) {
+-            let currKeys
+-            if (userConfig?.[group]?.[action]?.keys) {
+-              currKeys = userConfig[group][action].keys
+-            } else {
+-              currKeys = keys
+-            }
+-            for (const [index, key] of currKeys.entries()) {
+-              bindsMap.current.keyboard[key] ??= []
+-              if (!bindsMap.current.keyboard[key].some(obj => obj.group === group && obj.action === action && obj.index === index)) {
+-                bindsMap.current.keyboard[key].push({ group, action, index })
+-              }
+-            }
+-          }
+-          if (gamepad) {
+-            let currButtons
+-            if (userConfig?.[group]?.[action]?.gamepad) {
+-              currButtons = userConfig[group][action].gamepad
+-            } else {
+-              currButtons = gamepad
+-            }
+-            if (currButtons.length > 0) {
+-              bindsMap.current.gamepad[currButtons[0]] ??= []
+-              bindsMap.current.gamepad[currButtons[0]].push({ group, action, index: 0 })
+-            }
+-          }
+-        }
++    const onMouse = (e: MouseEvent) => {
++      swallow(e)
++      bindKey(selected, `Mouse${e.button}`)
++      setSelected(null)
++      // (its release and the click it makes: on nothing, until a moment after the release)
++      const after = ['mouseup', 'click', 'auxclick', 'contextmenu'] as const
++      let timer = setTimeout(() => stop(), 3000)
++      const swallowAfter = (event: Event) => {
++        swallow(event)
++        if (event.type !== 'mouseup') return
++        clearTimeout(timer)
++        timer = setTimeout(() => stop(), 300)
++      }
++      const stop = () => {
++        for (const type of after) window.removeEventListener(type, swallowAfter, { capture: true })
+       }
++      for (const type of after) window.addEventListener(type, swallowAfter, { capture: true })
+     }
+-  }
+-
+-  // fill binds map
+-  useEffect(() => {
+-    updateBindMap()
+-  }, [])
++    window.addEventListener('keydown', onKey, { capture: true })
++    window.addEventListener('mousedown', onMouse, { capture: true })
++    window.addEventListener('contextmenu', swallow, { capture: true })
++    return () => {
++      window.removeEventListener('keydown', onKey, { capture: true })
++      window.removeEventListener('mousedown', onMouse, { capture: true })
++      window.removeEventListener('contextmenu', swallow, { capture: true })
++    }
++  }, [selected])
+ 
++  // a gamepad's button, the client's own column: its next button, Escape to cancel
+   useEffect(() => {
+-    if (!awaitingInputType) return
+-    contro.on('pressedKeyOrButtonChanged', updateBinding)
+-    const preventDefault = (e) => e.preventDefault()
+-    document.addEventListener('keydown', preventDefault, { passive: false })
+-    // Escape cancels waiting for a key; it must not also close the screen (the settings when embedded)
++    if (selected?.type !== 'gamepad') return
++    const onInput = (data: any) => {
++      if (!('button' in data) || !data.state) return
++      contro.enabled = false
++      void Promise.resolve().then(() => { contro.enabled = true })
++      bindGamepad(selected, data.button)
++      setSelected(null)
++    }
+     const cancelOnEscape = (e: KeyboardEvent) => {
+       if (e.code !== 'Escape') return
+       e.stopImmediatePropagation()
+-      setAwaitingInputType(null)
++      setSelected(null)
+     }
++    contro.on('pressedKeyOrButtonChanged', onInput)
+     window.addEventListener('keydown', cancelOnEscape, { capture: true })
+-
+     return () => {
+-      contro.off('pressedKeyOrButtonChanged', updateBinding)
+-      document.removeEventListener('keydown', preventDefault)
++      contro.off('pressedKeyOrButtonChanged', onInput)
+       window.removeEventListener('keydown', cancelOnEscape, { capture: true })
+     }
+-  }, [groupName, actionName, awaitingInputType])
++  }, [selected])
++
++  const rows = listRows(commands, userConfig, gamepadShown)
++  const customRows = Object.entries(userConfig.custom ?? {}).map(([action, value]: [string, any]) => ({ id: `custom.${action}`, keys: value?.keys ?? [], isDefault: false }))
++  const conflictIds = keyConflicts([...rows.map(row => ({ id: row.command, keys: row.keys, isDefault: row.isDefault })), ...customRows])
++  const labels = new Map(rows.map(row => [row.command, row.label]))
++  // (a custom command by what it does: its first input, a chat macro's text)
++  for (const [action, value] of Object.entries(userConfig.custom ?? {})) labels.set(`custom.${action}`, String(value?.inputs?.[0] || translate('Custom Command')))
++  const conflicts = new Map([...conflictIds].map(([id, others]) => [id, others.map(other => labels.get(other) ?? other)]))
+ 
+   const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
+-  const actionMatches = (group: string, action: string, keys?: readonly string[], gamepad?: readonly string[]) => {
++  const rowMatches = (row: Row) => {
+     if (words.length === 0) return true
+-    const custom = userConfig?.[group]?.[action]
+-    const text = `${group} ${parseActionName(action)} ${[...custom?.keys ?? keys ?? [], ...custom?.gamepad ?? gamepad ?? []].join(' ')}`.toLowerCase()
++    const text = `${row.label} ${categoryLabel(row.category)} ${row.command} ${row.keys.map(key => `${key} ${bindingNameNow(key, gameText)}`).join(' ')} ${row.gamepad.join(' ')}`.toLowerCase()
+     return words.every(word => text.includes(word))
+   }
+ 
++  const ResetButton = embedded ? FlatButton : Button
++  const shown = rows.filter(rowMatches)
++  const sections: Array<[KeyCategory | 'client', Row[]]> = []
++  for (const row of shown) {
++    const last = sections.at(-1)
++    if (last?.[0] === row.category) last[1].push(row)
++    else sections.push([row.category, [row]])
++  }
+ 
+-  const UndoButton = embedded ? FlatButton : Button
+-
+-  const groups = Object.entries(commands).map(([group, actions], index) => {
+-    if (group === 'custom') return null
+-    const shown = Object.entries(actions).filter(([action, { keys, gamepad }]) => actionMatches(group, action, keys, gamepad))
+-    if (shown.length === 0) return null
+-    return <div key={`group-container-${group}-${index}`} className={styles.group}>
+-      <div className={styles['group-category']}>{group}</div>
+-      {group === 'general' && !embedded ? (
+-        <div style={{
+-          color: 'rgba(255, 255, 255, 0.7)',
+-          fontSize: '6px',
+-          textAlign: 'center'
+-        }}
+-        >
+-          Note: Left, right and middle click keybindings are hardcoded and cannot be changed currently.
+-        </div>
+-      ) : null}
+-      {shown.map(([action, { keys, gamepad }]) => {
+-        return <div key={`action-container-${action}`} className={styles.actionBinds}>
+-          <div className={styles.actionName}>{parseActionName(action)}</div>
+-
+-          <UndoButton
+-            onClick={() => {
+-              updateCurrBind(group, action)
+-              resetBinding(group, action, 'keyboard')
+-            }}
+-            style={{ opacity: userConfig?.[group]?.[action]?.keys?.length ? 1 : 0 }}
+-            className={styles['undo-keyboard']}
+-            icon={pixelartIcons.undo}
+-            title='Reset the keys to default'
+-          />
+-
+-          {[0, 1].map((key, index) => <ButtonWithMatchesAlert
+-            key={`keyboard-${group}-${action}-${index}`}
+-            group={group}
+-            action={action}
+-            index={index}
+-            inputType="keyboard"
+-            keys={keys}
+-            gamepad={gamepad}
+-          />)}
+-
+-          <UndoButton
+-            key={`keyboard-${group}-${action}`}
+-            onClick={() => {
+-              updateCurrBind(group, action)
+-              resetBinding(group, action, 'gamepad')
+-            }}
+-            style={{
+-              opacity: userConfig?.[group]?.[action]?.gamepad?.length ? 1 : 0,
+-              ...embedded ? {} : { width: '0px' }
+-            }}
+-            className={`${styles['undo-gamepad']} ${embedded ? '' : styles['margin-left']}`}
+-            icon={pixelartIcons.undo}
+-            title='Reset the gamepad button to default'
+-          />
+-          <ButtonWithMatchesAlert
+-            key={`gamepad-${group}-${action}`}
+-            group={group}
+-            action={action}
+-            index={0}
+-            inputType="gamepad"
+-            keys={keys}
+-            gamepad={gamepad}
+-          />
+-        </div>
+-      })}
+-    </div>
+-  })
++  const groups = sections.map(([category, sectionRows]) => <div key={`group-${category}`} className={styles.group} data-category={category}>
++    <div className={styles['group-category']}>{categoryLabel(category)}</div>
++    {sectionRows.map(row => <div key={`action-${row.command}`} className={`${styles.actionBinds} ${gamepadShown ? styles.withGamepad : ''}`} data-command={row.command}>
++      <div className={styles.actionName} title={row.label}>{row.label}</div>
++      <KeyButton row={row} />
++      <ResetButton
++        className={styles.reset}
++        data-reset
++        disabled={row.isDefault}
++        onClick={() => resetBinding(row.group, row.action, 'keyboard')}
++      >{gameText('controls.reset', 'Reset')}
++      </ResetButton>
++      {gamepadShown && <ButtonWithMatchesAlert
++        group={row.group}
++        action={row.action}
++        index={0}
++        inputType="gamepad"
++        keys={row.defaultKeys}
++        gamepad={commands[row.group]?.[row.action]?.gamepad}
++      />}
++    </div>)}
++  </div>)
+ 
+   const context = {
+     isPS,
+     userConfig,
+     setUserConfig,
+     handleClick,
+-    bindsMap: bindsMap.current,
++    conflicts,
++    selected,
+     embedded
+   }
+ 
++  const resetAllButton = <ResetButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</ResetButton>
++
+   if (embedded) {
+     return <Context.Provider value={context}>
+-      {awaitingInputType && <AwaitingInputOverlay embedded isGamepad={awaitingInputType === 'gamepad'} />}
++      {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
+       <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
+-        <div className={styles.embeddedNote}>Left, right and middle click cannot be rebound for now.</div>
+-        <div className={styles.embeddedHeader}>
+-          <span>Action</span><span /><span>Key</span><span>Alt Key</span><span /><span>Gamepad</span>
+-        </div>
+-        {groups.some(Boolean) ? groups : <div className={styles.embeddedEmpty}>No keybindings match</div>}
++        {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
+         {words.length === 0 && <KeybindingsCustom
+           customCommands={customCommands}
+-          updateCurrBind={updateCurrBind}
++          updateCurrBind={() => { }}
+           resetBinding={resetBinding}
+         />}
++        <div className={styles.footer}>{resetAllButton}</div>
+       </div>
+     </Context.Provider>
+   }
+ 
+   return <Context.Provider value={context}>
+-    <Screen title="Keybindings" backdrop>
+-      {awaitingInputType && <AwaitingInputOverlay isGamepad={awaitingInputType === 'gamepad'} />}
++    <Screen title={gameText('controls.keybinds.title', 'Key Binds')} backdrop>
++      {selected?.type === 'gamepad' && <AwaitingInputOverlay isGamepad />}
+       <div
+         className={styles.container}
+         ref={containerRef}
+       >
+-        <Button
+-          onClick={() => { hideModal() }}
+-          style={{ alignSelf: 'center' }}
+-        >Back
+-        </Button>
+-
+         {groups}
+ 
+         <KeybindingsCustom
+           customCommands={customCommands}
+-          updateCurrBind={updateCurrBind}
++          updateCurrBind={() => { }}
+           resetBinding={resetBinding}
+         />
++        <div className={styles.footer}>
++          {resetAllButton}
++          <Button onClick={() => { hideModal() }}>{gameText('gui.done', 'Done')}</Button>
++        </div>
+       </div>
+     </Screen>
+   </Context.Provider>
+ }
+ 
++/**
++ * A row's key as the game shows it (KeyBindsList.KeyEntry): its name, `[ name ]` in red when another action has it too
++ * (the tooltip names them), `> name <` in yellow while the key to bind is awaited.
++ */
++const KeyButton = ({ row }: { row: Row }) => {
++  const { handleClick, conflicts, selected, embedded } = useContext(Context)
++  const Component = embedded ? FlatButton : Button
++  const names = row.keys.map(key => bindingNameNow(key, gameText)).filter(Boolean)
++  const name = names.length ? names.join(' / ') : gameText('key.keyboard.unknown', 'Not Bound')
++  const others = conflicts.get(row.command)
++  const isSelected = selected?.type === 'keyboard' && selected.group === row.group && selected.action === row.action
++  const title = others?.length ? gameText('controls.keybinds.duplicateKeybinds', 'This key is also used for:\n%s').replace('%s', others.join(', ')) : undefined
++  return <div className={styles['warning-container']}>
++    <Component
++      className={`${styles.button} ${others?.length ? styles.conflict : ''} ${isSelected ? styles.selected : ''}`}
++      title={title}
++      data-key-button={others?.length ? 'conflict' : isSelected ? 'selected' : ''}
++      onClick={() => handleClick(row.group, row.action, 0, 'keyboard')}
++    >
++      {isSelected
++        ? <span className={styles.selectedText}>&gt; <u>{name}</u> &lt;</span>
++        : others?.length ? <span className={styles.conflictText}>[ <span className={styles.conflictKey}>{name}</span> ]</span> : name}
++    </Component>
++  </div>
++}
++
++/** a custom command's key at its index, or a row's gamepad button: the client's own columns */
+ export const ButtonWithMatchesAlert = ({
+   group,
+   action,
+@@ -328,58 +415,32 @@ export const ButtonWithMatchesAlert = ({
+   keys,
+   gamepad,
+ }) => {
+-  const { isPS, userConfig, handleClick, bindsMap, embedded } = useContext(Context)
+-  const KeyButton = embedded ? FlatButton : Button
+-  const [buttonSign, setButtonSign] = useState('')
+-
+-  useEffect(() => {
+-    const type = inputType === 'keyboard' ? 'keys' : 'gamepad'
+-
+-    const customValue = userConfig?.[group]?.[action]?.[type]?.[index]
+-    if (customValue) {
+-      setButtonSign(customValue)
+-    } else if (type === 'keys') {
+-      setButtonSign(keys?.length ? keys[index] : '')
+-    } else {
+-      setButtonSign(gamepad?.[0] ?? '')
+-    }
+-  }, [userConfig, isPS])
++  const { isPS, userConfig, handleClick, conflicts, selected, embedded } = useContext(Context)
++  const KeyButtonComponent = embedded ? FlatButton : Button
++  const type = inputType === 'keyboard' ? 'keys' : 'gamepad'
++  const customValue = userConfig?.[group]?.[action]?.[type]?.[index]
++  const buttonSign = customValue || (type === 'keys' ? (keys?.[index] ?? '') : (gamepad?.[0] ?? ''))
++  const others = inputType === 'keyboard' && buttonSign ? conflicts.get(`${group}.${action}`) : undefined
++  const isSelected = selected?.group === group && selected?.action === action && selected?.index === index && selected?.type === inputType
+ 
+   return <div
+     key={`warning-container-${inputType}-${action}`}
+     className={`${styles['warning-container']}`}
+   >
+-    <KeyButton
++    <KeyButtonComponent
+       key={`${inputType}-${group}-${action}-${index}`}
+       onClick={() => handleClick(group, action, index, inputType)}
+-      className={`${styles.button}`}
++      className={`${styles.button} ${others?.length ? styles.conflict : ''} ${isSelected ? styles.selected : ''}`}
++      title={others?.length ? gameText('controls.keybinds.duplicateKeybinds', 'This key is also used for:\n%s').replace('%s', others.join(', ')) : undefined}
+     >
+-      <Keybinding type={inputType} val={buttonSign as AllKeyCodes} />
+-    </KeyButton>
+-    {userConfig?.[group]?.[action]?.[inputType === 'keyboard' ? 'keys' : 'gamepad']?.some(key => Object.keys(bindsMap[inputType]).includes(key)
+-      && bindsMap[inputType][key].length > 1
+-      && bindsMap[inputType][key].some(prop => prop.index === index
+-        && prop.group === group
+-        && prop.action === action)) ? (
+-      //@ts-format-ignore-region
+-        <div id={`bind-warning-${group}-${action}-${inputType}-${index}`} className={styles['matched-bind-warning']}>
+-          <PixelartIcon
+-            iconName="alert"
+-            width={5}
+-            styles={{
+-              display: 'flex',
+-              justifyContent: 'center',
+-              alignItems: 'center',
+-              marginRight: '2px'
+-            }}
+-          />
+-          <div>
+-            This bind is already in use. <span />
+-          </div>
+-        </div>
+-      )
+-      //@ts-format-ignore-endregion
+-      : null}
++      {isSelected && inputType === 'keyboard'
++        ? <span className={styles.selectedText}>&gt; ? &lt;</span>
++        : <Keybinding type={inputType} val={buttonSign as AllKeyCodes} isPS={isPS} />}
++    </KeyButtonComponent>
++    {others?.length ? <div className={styles['matched-bind-warning']}>
++      <PixelartIcon iconName={pixelartIcons.alert} width={5} styles={{ marginRight: '2px' }} />
++      <div>{others.join(', ')}</div>
++    </div> : null}
+   </div>
+ }
+ 
+@@ -418,24 +479,9 @@ export const AwaitingInputOverlay = ({ isGamepad, embedded = false }: { isGamepa
+       or ESC to cancel.
+     </div>
+     <Button
+-      onClick={() => {
+-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+-      }}
++      onClick={cancel}
+     >
+       Cancel
+     </Button>
+   </div>
+ }
+-
+-/** Actions named as the game's controls screen names them (en_us key.*), where the action's own name reads badly */
+-const actionLabels: Record<string, string> = {
+-  toggleGui: 'Toggle GUI',
+-  ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`hotbar${i + 1}`, `Hotbar Slot ${i + 1}`])),
+-}
+-
+-const parseActionName = (action: string) => {
+-  if (actionLabels[action]) return translate(actionLabels[action])
+-  const parts = action.split(/(?=[A-Z])/)
+-  parts[0] = parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
+-  return parts.join(' ')
+-}
+diff --git a/src/react/parseKeybindingName.test.ts b/src/react/parseKeybindingName.test.ts
+index 2c63969..00acedb 100644
+--- a/src/react/parseKeybindingName.test.ts
++++ b/src/react/parseKeybindingName.test.ts
+@@ -1,7 +1,7 @@
+-import { test, expect } from 'vitest'
+-import { parseBindingName } from './parseKeybindingName'
++import { test, expect, vi } from 'vitest'
+ 
+ test('display keybinding correctly', async () => {
++  const { parseBindingName } = await import('./parseKeybindingName')
+   expect(await parseBindingName('unknown')).toMatchInlineSnapshot('"unknown"')
+   expect(await parseBindingName('KeyT')).toMatchInlineSnapshot('"T"')
+   expect(await parseBindingName('Digit1')).toMatchInlineSnapshot('"1"')
+@@ -10,5 +10,25 @@ test('display keybinding correctly', async () => {
+   expect(await parseBindingName('Space')).toMatchInlineSnapshot('"Space"')
+   expect(await parseBindingName('Escape')).toMatchInlineSnapshot('"Escape"')
+   expect(await parseBindingName('F11')).toMatchInlineSnapshot('"F11"')
+-  expect(await parseBindingName('Mouse 55')).toMatchInlineSnapshot('"Mouse 55"')
++  expect(await parseBindingName('Mouse0')).toMatchInlineSnapshot('"Left Button"')
++  expect(await parseBindingName('Mouse 55')).toMatchInlineSnapshot('"Button 56"')
++})
++
++// (Orthros) the keyboard's layout names the keys, as the game does: the forward key (KeyW) of an AZERTY keyboard is Z,
++// in the player's language for the named keys
++test('keys named after the keyboard layout and the game language', async () => {
++  vi.resetModules()
++  vi.stubGlobal('navigator', { keyboard: { getLayoutMap: async () => new Map([['KeyW', 'z'], ['KeyQ', 'a'], ['Digit2', 'é']]) } })
++  try {
++    const { parseBindingName } = await import('./parseKeybindingName')
++    const french = (key: string, fallback: string) => ({ 'key.keyboard.left.shift': 'Maj. gauche', 'key.mouse.middle': 'Clic molette' }[key] ?? fallback)
++    expect(await parseBindingName('KeyW')).toBe('Z')
++    expect(await parseBindingName('KeyQ')).toBe('A')
++    expect(await parseBindingName('Digit2')).toBe('É')
++    expect(await parseBindingName('ShiftLeft', french)).toBe('Maj. gauche')
++    expect(await parseBindingName('Mouse1', french)).toBe('Clic molette')
++  } finally {
++    vi.unstubAllGlobals()
++    vi.resetModules()
++  }
+ })
+diff --git a/src/react/parseKeybindingName.ts b/src/react/parseKeybindingName.ts
+index 46bcf25..fa59881 100644
+--- a/src/react/parseKeybindingName.ts
++++ b/src/react/parseKeybindingName.ts
+@@ -1,17 +1,51 @@
+-export async function parseBindingName (binding: string) {
+-  if (!binding) return ''
++// (Orthros) a bound key's name as the game names it (keybindNames.ts keyDisplayName: the character a printable key types
++// on the keyboard's layout, upper-cased — Z, Q, &, É on an AZERTY keyboard —, key.keyboard.* / key.mouse.* of the
++// player's language for the others), in the text of `text` (gameText: the game's language file), English otherwise.
++import { keyDisplayName, keyboardLayoutReady } from '../keybindNames'
++
++/** a text of the game's language by its key, else the English given */
++export type TextOf = (key: string, fallback: string) => string
++
++const englishText: TextOf = (_key, fallback) => fallback
++
++/** the game's en_us of the names keyDisplayName gives that the key's code does not spell */
++const ENGLISH: Record<string, string> = {
++  'key.mouse.left': 'Left Button',
++  'key.mouse.middle': 'Middle Button',
++  'key.mouse.right': 'Right Button',
++  'key.mouse': 'Button %1$s',
++  'key.keyboard.unknown': 'Not Bound',
++}
+ 
+-  const { keyboard } = (typeof navigator === 'undefined' ? undefined : navigator) ?? {}
+-  const layoutMap = await keyboard?.getLayoutMap?.() ?? new Map<string, string>()
++/** a code's words, the English of a named key (ShiftLeft: Left Shift, Numpad1: Numpad 1) */
++const codeWords = (code: string) => code.replaceAll(/(Digit|Key)/g, '').split(/(?<=[a-z])(?=\d)/).join(' ').split(/(?=[A-Z])/).reverse().join(' ')
+ 
+-  const mapKey = (key: string) => layoutMap.get(key) || key
++/** a translation's %s / %1$s filled */
++const fill = (template: string, args: string[]) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?s|%%/g, (match, index) => (match === '%%' ? '%' : args[index ? Number(index) - 1 : next++] ?? ''))
++}
+ 
+-  const cut = binding.replaceAll(/(Digit|Key)/g, '')
+-  const parts = cut.includes('+') ? cut.split('+') : [cut]
++/** one key's name (a KeyboardEvent.code, Mouse<button>, or none), now: the keyboard's layout as far as it is known */
++const keyName = (code: string | null | undefined, text: TextOf) => {
++  const name = keyDisplayName(code)
++  if ('text' in name) return name.text
++  return fill(text(name.translate, ENGLISH[name.translate] ?? codeWords(code ?? '')), (name.with ?? []).map(String))
++}
+ 
+-  for (let i = 0; i < parts.length; i++) {
+-    parts[i] = mapKey(parts[i]).split(/(?<=[a-z])(?=\d)/).join(' ').split(/(?=[A-Z])/).reverse().join(' ')
++/** a binding's name now (a combination, which the game has not: its keys joined) */
++export const bindingNameNow = (binding: string | null | undefined, text: TextOf = englishText) => {
++  if (!binding) return ''
++  try {
++    return binding.split('+').map(part => keyName(part, text)).join(' + ')
++  } catch {
++    return binding
+   }
++}
+ 
+-  return parts.join(' + ')
++/** a binding's name, once the keyboard's layout is read */
++export async function parseBindingName (binding: string, text: TextOf = englishText) {
++  if (!binding) return ''
++  await keyboardLayoutReady
++  return bindingNameNow(binding, text)
+ }
+diff --git a/src/react/settings/SettingsScreen.tsx b/src/react/settings/SettingsScreen.tsx
+index 05aeb00..43a8c9a 100644
+--- a/src/react/settings/SettingsScreen.tsx
++++ b/src/react/settings/SettingsScreen.tsx
+@@ -9,6 +9,7 @@ import { appStorage } from '../appStorageProvider'
+ import { showResetSettingsModal } from '../AllSettingsEditor'
+ import { contro } from '../../controls'
+ import KeybindingsScreen from '../KeybindingsScreen'
++import { gameText } from '../../gameLanguage'
+ import {
+   groupToTab,
+   isCustomItem,
+@@ -208,7 +209,7 @@ const SettingsScreenBase = ({ group = 'main', onClose, active = true }: Props) =
+     if (view === 'keybindings') {
+       const isPS = [...(navigator.getGamepads?.() ?? [])].some(gp => gp?.id.match(/playstation|dualsense|dualshock/i))
+       return <>
+-        <SectionHeader title='Keybindings' />
++        <SectionHeader title={gameText('controls.keybinds.title', 'Key Binds')} />
+         <KeybindingsScreen embedded filter={search} contro={contro} isPS={isPS} />
+       </>
+     }
+diff --git a/src/spectatorEffects.ts b/src/spectatorEffects.ts
+new file mode 100644
+index 0000000..5bbbc11
+--- /dev/null
++++ b/src/spectatorEffects.ts
+@@ -0,0 +1,102 @@
++// Orthros: the game's spectator shader effects (GameRenderer.checkEntityPostEffect): a spectator who sees through a
++// creeper's eyes sees the world green and coarse (post_effect/creeper: color_convolve, then bits — 16 levels, 4-pixel
++// mosaic), through an enderman's inverted (post_effect/invert, 80 %); Toggle Spectator Shader Effects (F4) turns it off and
++// on, and each new camera entity, or the first person again, turns it back on. The same arithmetic as the game's shaders,
++// as SVG filters on the world's canvas: the interface over it is untouched, as in the game. Not done: the spider's view
++// (post_effect/spider: five scaled and turned copies over a blur, which a filter cannot draw).
++import { subscribe } from 'valtio'
++import { playerState } from './mineflayer/playerState'
++
++type Effect = 'creeper' | 'spider' | 'invert'
++
++const effectOf = (entityName: string | undefined): Effect | undefined => {
++  if (entityName === 'creeper') return 'creeper'
++  // (CaveSpider extends Spider)
++  if (entityName === 'spider' || entityName === 'cave_spider') return 'spider'
++  if (entityName === 'enderman') return 'invert'
++  return undefined
++}
++
++const state = { effect: undefined as Effect | undefined, active: false, key: '' }
++
++const SVG_NS = 'http://www.w3.org/2000/svg'
++const FILTER_PREFIX = 'orthros-spectator-'
++
++/** the game's post effects as SVG filters (sRGB values, as its shaders read the frame), made once */
++const ensureFilters = (mosaic: number) => {
++  let svg = document.getElementById(`${FILTER_PREFIX}filters`)
++  if (svg?.dataset.mosaic === String(mosaic)) return
++  svg?.remove()
++  svg = document.createElementNS(SVG_NS, 'svg') as unknown as HTMLElement
++  svg.id = `${FILTER_PREFIX}filters`
++  svg.dataset.mosaic = String(mosaic)
++  svg.setAttribute('aria-hidden', 'true')
++  svg.setAttribute('style', 'position: absolute; width: 0; height: 0; overflow: hidden')
++  // creeper: color_convolve (green = 1.8-saturated grey: 1.328 × luma), then bits: floor(16·c)/16, its saturation 1.5
++  // (1.205 × green), each block of `mosaic` pixels one sample (a 2-pixel dot dilated to the block)
++  const levels = Array.from({ length: 16 }, (_, k) => Math.min(1, 1.205 * k / 16).toFixed(4)).join(' ')
++  const dot = mosaic / 2 - 1
++  const pixelate = mosaic > 2
++    ? `<feFlood x="${dot}" y="${dot}" width="2" height="2" flood-color="#000" result="dot"/>
++       <feComposite in="dot" in2="dot" operator="over" x="0" y="0" width="${mosaic}" height="${mosaic}" result="cell"/>
++       <feTile in="cell" result="dots"/>
++       <feComposite in="posterized" in2="dots" operator="in" result="samples"/>
++       <feMorphology in="samples" operator="dilate" radius="${dot}"/>`
++    : ''
++  svg.innerHTML = `
++    <filter id="${FILTER_PREFIX}creeper" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse">
++      <feColorMatrix type="matrix" values="0 0 0 0 0  0.3984 0.78352 0.14608 0 0  0 0 0 0 0  0 0 0 1 0"/>
++      <feComponentTransfer result="posterized"><feFuncG type="discrete" tableValues="${levels}"/></feComponentTransfer>
++      ${pixelate}
++    </filter>
++    <filter id="${FILTER_PREFIX}invert" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
++      <feColorMatrix type="matrix" values="-0.6 0 0 0 0.8  0 -0.6 0 0 0.8  0 0 -0.6 0 0.8  0 0 0 1 0"/>
++    </filter>`
++  document.body.append(svg)
++}
++
++const apply = () => {
++  const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement | null
++  if (!canvas) return
++  const effect = state.active && state.effect !== 'spider' ? state.effect : undefined
++  if (!effect) {
++    if (canvas.style.filter.includes(FILTER_PREFIX)) canvas.style.filter = ''
++    return
++  }
++  // (4 of the frame's pixels, in the page's: an even number, at least 2)
++  const framePixels = canvas.clientWidth ? canvas.width / canvas.clientWidth : 1
++  ensureFilters(Math.max(2, 2 * Math.round(2 / framePixels)))
++  canvas.style.filter = `url(#${FILTER_PREFIX}${effect})`
++}
++
++/** the camera entity's effect, in the first person only (Minecraft.handleKeybinds: F5 checks it again); a new one is on */
++const check = () => {
++  const reactive = playerState.reactive
++  const id = reactive?.cameraSpectatingEntity
++  const spectating = id !== undefined && reactive.gameMode === 'spectator' && reactive.perspective === 'first_person'
++  const effect = spectating ? effectOf((globalThis as any).bot?.entities?.[id]?.name) : undefined
++  const key = effect ? `${id}:${effect}` : ''
++  if (key !== state.key) {
++    state.key = key
++    state.effect = effect
++    state.active = !!effect
++  }
++  apply()
++}
++
++export const toggleSpectatorPostEffect = () => {
++  state.active = !state.active
++  apply()
++}
++
++let watched: object | undefined
++/** follow the camera entity (its effect), from a game's start */
++export const watchSpectatorEffects = () => {
++  const { reactive } = playerState
++  if (!reactive || watched === reactive) return check()
++  watched = reactive
++  subscribe(reactive, ops => {
++    if (ops.some(([, path]) => ['cameraSpectatingEntity', 'gameMode', 'perspective'].includes(String(path[0])))) check()
++  })
++  check()
++}
+diff --git a/src/vanillaKeys.ts b/src/vanillaKeys.ts
+new file mode 100644
+index 0000000..aae0f13
+--- /dev/null
++++ b/src/vanillaKeys.ts
+@@ -0,0 +1,144 @@
++// Orthros: what the game's key mappings need beside the client's controls (controls.ts): the mouse's buttons as key
++// bindings (Attack/Destroy, Use Item/Place Block and Pick Block on the left, right and middle buttons by default, any
++// key or button the player chooses), the debug keys as bindings (F3 + key: the debug modifier and each debug key the
++// player's own), and the game's mappings the client had not: Toggle Cinematic Camera, Toggle Spectator Shader Effects,
++// Highlight Players, Quick Actions; and the narrator's hotkey (narrator.ts).
++import type { ControMax } from 'contro-max/build/controMax'
++import { proxy } from 'valtio'
++import { isGameActive } from './globalState'
++import { gameText } from './gameLanguage'
++import { isCypress } from './standaloneUtils'
++import { mappingOfCommand } from './keyMappings'
++import { bindingNameNow } from './react/parseKeybindingName'
++import { toggleCinematicCamera } from './cinematicCamera'
++import { toggleSpectatorPostEffect, watchSpectatorEffects } from './spectatorEffects'
++import { initNarrator } from './narrator'
++
++type Contro = ControMax<any, any, any, any>
++
++/** the keys bound to a command now: the player's, else its default */
++const effectiveKeys = (contro: Contro, command: string): string[] => {
++  const [group, name] = command.split('.')
++  const keys = contro.userConfig?.[group]?.[name]?.keys ?? contro.inputSchema.commands[group]?.[name]?.keys ?? []
++  return keys.filter(Boolean)
++}
++
++// ---------------------------------------------------------------- the mouse's buttons
++/**
++ * The mouse's buttons go to the commands bound to them as keys do (contro-max: Mouse<button>); the client's own synthetic
++ * mouse events — a command's control press (vanillaInput.ts controlPress), the touch controls' taps, the gamepad's
++ * cursor — are no press of a button: mineflayer's mouse plugin takes them as they are (mouse.ts).
++ */
++export const installMouseBindings = (contro: Contro) => {
++  const handle = contro.pressedKeyOrButtonChanged
++  contro.pressedKeyOrButtonChanged = (codeOrButton, pressed, options) => {
++    if (!('code' in codeOrButton) || !/^Mouse\d+$/.test(codeOrButton.code)) return handle(codeOrButton, pressed, options)
++    const e = (window as any).event as Event | undefined
++    if (e instanceof MouseEvent && !e.isTrusted) return
++    // (a button's own default — the focus of the page, of its frame — is left as it was before buttons were bindings)
++    handle(codeOrButton, pressed, {})
++  }
++  // A button held down for contro-max takes no new press: its release reaches the bindings before anything on the page can
++  // stop it (an inventory's slot does, minecraft-inventory's Slot — the first click in game after a container did
++  // nothing), and a press whose release was lost all the same (outside the page) is released first.
++  const release = (button: number) => handle({ code: `Mouse${button}` as `Mouse${0 | 1 | 2 | 3 | 4}` }, false, {})
++  window.addEventListener('mouseup', (e) => {
++    if (e.isTrusted) release(e.button)
++  }, { capture: true })
++  window.addEventListener('mousedown', (e) => {
++    if (!e.isTrusted) return
++    for (const code of [...contro.pressedKeys] as string[]) {
++      const button = /^Mouse(\d+)$/.exec(code)?.[1]
++      if (button !== undefined && (Number(button) === e.button || !(e.buttons & buttonBit(Number(button))))) release(Number(button))
++    }
++  }, { capture: true })
++}
++
++/** a mouse button's bit in MouseEvent.buttons (the middle button's is 4, the right one's 2) */
++const buttonBit = (button: number) => [1, 4, 2][button] ?? 2 ** button
++
++/**
++ * Whether the command being pressed now is the mouse's click that gives the game the mouse (the pointer not locked yet):
++ * that click only grabs it, as the game's (MouseHandler.onPress), and attacks, uses or picks nothing.
++ */
++export const isUngrabbedMousePress = () => {
++  const e = (window as any).event as Event | undefined
++  return e instanceof MouseEvent && e.type === 'mousedown' && e.isTrusted && !document.pointerLockElement && !isCypress()
++}
++
++// ---------------------------------------------------------------- the debug keys
++/** the client's F3 combinations (controls.ts f3Keybinds, by the key they had) that are the game's debug keys */
++const DEBUG_COMBO_COMMANDS: Record<string, string> = {
++  KeyA: 'debug.reloadChunk',
++  KeyG: 'debug.showChunkBorders',
++  KeyH: 'debug.showAdvancedTooltips',
++  KeyT: 'debug.reloadResourcePacks',
++  F4: 'debug.switchGameMode',
++}
++
++/** the game's Debug Modifier Key held (F3 unless the player chose another) */
++export const debugModifierDown = (contro: Contro) => effectiveKeys(contro, 'debug.modifier').some(key => (contro.pressedKeys as ReadonlySet<string>).has(key))
++
++/** the key bound to one of the client's F3 combinations (its default key), the player's when it is a debug key of the game */
++const debugComboKey = (contro: Contro, key: string) => {
++  const command = DEBUG_COMBO_COMMANDS[key]
++  return command && mappingOfCommand.has(command) && contro.inputSchema.commands.debug?.[command.split('.')[1]] ? effectiveKeys(contro, command) : [key]
++}
++
++/** whether a key pressed with the debug modifier is that F3 combination's */
++export const debugComboMatches = (contro: Contro, key: string, e: KeyboardEvent) => debugComboKey(contro, key).includes(e.code)
++
++/**
++ * Whether the key being pressed is taken by one of the client's F3 combinations (`comboKeys`: their keys, as in
++ * controls.ts f3Keybinds) with the debug modifier held: the game's KeyboardHandler then presses no key mapping with it
++ * (F3 + F4 switches the game mode only, F3 + G shows the chunk borders only).
++ */
++export const keyTakenByDebugCombo = (contro: Contro, comboKeys: ReadonlyArray<string | undefined>) => {
++  const e = (window as any).event as Event | undefined
++  return e instanceof KeyboardEvent && e.type === 'keydown' && debugModifierDown(contro)
++    && comboKeys.some(key => key && debugComboMatches(contro, key, e))
++}
++
++/** an F3 combination as the player presses it ('F3 + Q' for chunk reloading on an AZERTY keyboard) */
++export const debugComboLabel = (contro: Contro, key: string) => {
++  const name = (code?: string) => bindingNameNow(code, gameText) || gameText('key.keyboard.unknown', 'Not Bound')
++  return `${name(effectiveKeys(contro, 'debug.modifier')[0])} + ${name(debugComboKey(contro, key)[0])}`
++}
++
++// ---------------------------------------------------------------- the game's other mappings
++/** what the key mappings hold down (Highlight Players: the renderer outlines players while it is held in spectator) */
++export const vanillaKeyState = proxy({
++  spectatorOutlines: false,
++})
++
++/** Quick Actions (key.quickActions): the server's quick actions dialogs, once the client shows a server's dialogs —
++ * nothing until then, as the game does with no such dialog */
++export const quickActions = {
++  open: undefined as undefined | (() => void),
++}
++
++/** the client's handlers of the game's mappings it had not (`debugComboKeys`: the keys of its F3 combinations), and the narrator */
++export const registerVanillaKeyActions = (contro: Contro, isCommandDisabled: (command: any) => boolean | undefined, debugComboKeys: () => ReadonlyArray<string | undefined>) => {
++  contro.on('trigger', ({ command }) => {
++    if (isCommandDisabled(command) || !isGameActive(true) || keyTakenByDebugCombo(contro, debugComboKeys())) return
++    switch (command) {
++      case 'general.toggleCinematicCamera':
++        toggleCinematicCamera()
++        break
++      case 'general.toggleSpectatorShaderEffects':
++        toggleSpectatorPostEffect()
++        break
++      case 'general.spectatorOutlines':
++        vanillaKeyState.spectatorOutlines = true
++        break
++      case 'general.quickActions':
++        quickActions.open?.()
++        break
++    }
++  })
++  contro.on('release', ({ command }) => {
++    if (command === 'general.spectatorOutlines') vanillaKeyState.spectatorOutlines = false
++  })
++  customEvents.on('gameLoaded', watchSpectatorEffects)
++  initNarrator()
++}

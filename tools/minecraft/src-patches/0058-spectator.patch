@@ -1,0 +1,757 @@
+diff --git a/src/controls.ts b/src/controls.ts
+index 9275974..351c1e4 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -37,6 +37,7 @@ import { type ActionType, type ActionHoldConfig, type CustomAction } from './app
+ import { playerState } from './mineflayer/playerState'
+ import { shouldBlockSprint, shouldSlowWhileUsing } from './mineflayer/movementWhileUsing'
+ import { changeSpectatorFlySpeed } from './mineflayer/spectatorFlySpeed'
++import { spectatorHotbarSelected, spectatorMenuScrolled, spectatorMiddleClick } from './mineflayer/spectatorMenu'
+ import { controlPress, createWheelAccumulator } from './vanillaInput'
+ import { setTalking, toggleTalking } from './voice/voiceChat'
+ import { voiceChatStatus } from './react/VoiceMicrophone'
+@@ -124,6 +125,8 @@ export const contro = new ControMax({
+       toggleCinematicCamera: [null],
+       toggleSpectatorShaderEffects: ['F4'],
+       spectatorOutlines: [null],
++      // (the game's key.spectatorHotbar, Select On Hotbar: the spectator menu's, on the middle button with Pick Block)
++      spectatorHotbar: ['Mouse1'],
+       quickActions: ['KeyG'],
+     },
+     // the game's debug keys, pressed with its Debug Modifier Key (vanillaKeys.ts: the ones the client does)
+@@ -920,6 +923,8 @@ contro.on('trigger', ({ command }) => {
+       case 'general.hotbar7':
+       case 'general.hotbar8':
+       case 'general.hotbar9': {
++        // (spectator mode: the spectator menu's slot, vanilla's SpectatorGui.onHotbarSelected)
++        if (isInRealGameSession() && bot.game?.gameMode === 'spectator') spectatorHotbarSelected(Number(command.slice('general.hotbar'.length)) - 1)
+         if (!isInRealGameSession() || isSpectatingEntity() || bot.game?.gameMode === 'spectator') break
+         const slot = Number(command.slice('general.hotbar'.length)) - 1
+         if (slot !== bot.quickBarSlot) bot.setQuickBarSlot(slot)
+@@ -940,6 +945,12 @@ contro.on('trigger', ({ command }) => {
+         // (the key or mouse button bound to Pick Block: mineflayer/pickBlock.ts; Ctrl as the key events last left it)
+         pickBlock(bot, pickKeyIncludeData())
+         break
++      case 'general.spectatorHotbar':
++        // (spectator mode: the spectator menu's selected slot used, else the menu opened — Minecraft.handleKeybinds,
++        // SpectatorGui.onHotbarActionKeyPressed; Pick Block, on the same button by default, does nothing there)
++        if (isUngrabbedMousePress() || !isInRealGameSession() || bot.game?.gameMode !== 'spectator') break
++        spectatorMiddleClick()
++        break
+       case 'general.nextHotbarSlot':
+         if (isSpectatingEntity()) break
+         cycleHotbarSlot(1)
+@@ -1328,7 +1339,8 @@ document.addEventListener('wheel', (e) => {
+   if (!steps) return
+   // (MouseHandler.onScroll: the same steps, up positive there)
+   if (spectator) {
+-    changeSpectatorFlySpeed(-steps)
++    // (the open spectator menu's selection, else the flying speed)
++    if (!spectatorMenuScrolled(steps)) changeSpectatorFlySpeed(-steps)
+     return
+   }
+   const newSlot = ((bot.quickBarSlot + steps) % 9 + 9) % 9
+diff --git a/src/mineflayer/spectatorFlySpeed.ts b/src/mineflayer/spectatorFlySpeed.ts
+index 62bf7a5..f9f34e7 100644
+--- a/src/mineflayer/spectatorFlySpeed.ts
++++ b/src/mineflayer/spectatorFlySpeed.ts
+@@ -1,8 +1,8 @@
+ /**
+- * Spectator mode's flying speed on the mouse wheel, as vanilla's MouseHandler.onScroll (no spectator menu here): the
+- * wheel's steps as the hotbar's (controls.ts: Scroll Sensitivity, Discrete Scrolling, a touchpad's moves added up), each
+- * one up adding 0.005, down taking it off, within 0 and 0.2. Client side only, as in vanilla: the server's next abilities
+- * (a game mode change…) set it back.
++ * Spectator mode's flying speed on the mouse wheel, as vanilla's MouseHandler.onScroll while the spectator menu is closed
++ * (spectatorMenu.ts): the wheel's steps as the hotbar's (controls.ts: Scroll Sensitivity, Discrete Scrolling, a touchpad's
++ * moves added up), each one up adding 0.005, down taking it off, within 0 and 0.2. Client side only, as in vanilla: the
++ * server's next abilities (a game mode change…) set it back.
+  */
+ export const changeSpectatorFlySpeed = (steps: number) => {
+   const abilities = (bot as { abilities?: { flyingSpeed?: number } }).abilities
+diff --git a/src/mineflayer/spectatorLocalServer.ts b/src/mineflayer/spectatorLocalServer.ts
+new file mode 100644
+index 0000000..eff9edf
+--- /dev/null
++++ b/src/mineflayer/spectatorLocalServer.ts
+@@ -0,0 +1,91 @@
++/**
++ * The browser's own single player (Space Squid) does for a spectator what vanilla's server does (ServerPlayer,
++ * ServerGamePacketListenerImpl): the spectator menu's teleport to a player (ServerboundTeleportToEntityPacket), and a click
++ * on an entity viewing through it (ServerPlayer.attack before 26.1, handleSpectateEntity since) — never an attack —, the
++ * view given back by the sneak key, when the entity is gone or out of spectator mode (ServerPlayer.tick, setGameMode).
++ * While the view is an entity's, the player is kept near it, which keeps its chunks sent (vanilla moves the player with
++ * its camera every tick).
++ */
++
++type Vec = { x: number, y: number, z: number, clone (): Vec, distanceTo (other: Vec): number }
++type LocalEntity = { id: number, position: Vec, world?: unknown }
++type LocalPlayer = LocalEntity & {
++  uuid: string
++  gameMode: number
++  crouching?: boolean
++  world: { dimensionId?: unknown }
++  _client: { on (event: string, listener: (packet: any) => void): void, write (name: string, data: any): void }
++  on (event: string, listener: (...args: any[]) => void): void
++  teleport (position: Vec): Promise<void>
++  changeWorld (world: unknown, options: { dimension?: unknown, position?: Vec }): Promise<void>
++}
++type LocalServer = {
++  players: LocalPlayer[]
++  entities: Record<number, LocalEntity | undefined>
++  on (event: string, listener: (...args: any[]) => void): void
++}
++
++const SPECTATOR = 3
++/** how far the viewed entity may go from the player before the player is moved to it (its chunks kept sent) */
++const FOLLOW_DISTANCE = 16
++
++const sameUuid = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.replaceAll('-', '').toLowerCase() === b.replaceAll('-', '').toLowerCase()
++
++const servers = new WeakSet<object>()
++
++export const installLocalServerSpectator = (server: LocalServer | undefined) => {
++  if (!server || servers.has(server)) return
++  servers.add(server)
++  server.on('newPlayer', (player: LocalPlayer) => spectatorPlayer(server, player))
++}
++
++const spectatorPlayer = (server: LocalServer, player: LocalPlayer) => {
++  let camera: LocalEntity | null = null
++  const moveTo = async (entity: LocalEntity) => {
++    if (entity.world && entity.world !== player.world) await player.changeWorld(entity.world, { dimension: (entity.world as { dimensionId?: unknown }).dimensionId, position: entity.position.clone() })
++    else await player.teleport(entity.position.clone())
++  }
++  /** ServerPlayer.setCamera: the player to the new camera's place, then the camera packet */
++  const setCamera = (entity: LocalEntity | null) => {
++    const next = entity && entity !== player ? entity : null
++    if (next === camera) return
++    camera = next
++    if (next) void moveTo(next).catch(() => {})
++    player._client.write('camera', { cameraId: (next ?? player).id })
++  }
++
++  // (a spectator hits nothing)
++  player.on('attack_cancel', (_data: unknown, cancel: () => void) => {
++    if (player.gameMode === SPECTATOR) cancel()
++  })
++  player._client.on('use_entity', (packet: { target: number, mouse: number | string }) => {
++    if (player.gameMode !== SPECTATOR || (packet.mouse !== 1 && packet.mouse !== 'attack')) return
++    const entity = server.entities[packet.target]
++    if (entity) setCamera(entity)
++  })
++  player._client.on('spectate_entity', (packet: { entityId: number }) => {
++    if (player.gameMode !== SPECTATOR) return
++    const entity = server.entities[packet.entityId]
++    if (entity) setCamera(entity)
++  })
++  // handleTeleportToEntityPacket: to the player of that UUID, whatever their world; the view the player's own again
++  player._client.on('spectate', (packet: { target: string }) => {
++    if (player.gameMode !== SPECTATOR) return
++    const target = server.players.find(other => sameUuid(other.uuid, packet.target))
++    if (!target || target === player) return
++    setCamera(null)
++    void moveTo(target).catch(() => {})
++  })
++
++  const tick = () => {
++    if (!camera) return
++    const gone = !server.entities[camera.id] && !server.players.includes(camera as LocalPlayer)
++    if (gone || player.gameMode !== SPECTATOR || player.crouching) {
++      setCamera(null)
++      return
++    }
++    if ((camera.world && camera.world !== player.world) || camera.position.distanceTo(player.position) > FOLLOW_DISTANCE) void moveTo(camera).catch(() => {})
++  }
++  const timer = setInterval(tick, 50)
++  player._client.on('end', () => clearInterval(timer))
++}
+diff --git a/src/mineflayer/spectatorMenu.test.ts b/src/mineflayer/spectatorMenu.test.ts
+new file mode 100644
+index 0000000..c6baa8d
+--- /dev/null
++++ b/src/mineflayer/spectatorMenu.test.ts
+@@ -0,0 +1,88 @@
++import { EventEmitter } from 'node:events'
++import { beforeAll, expect, test, vi } from 'vitest'
++
++vi.hoisted(() => {
++  const { EventEmitter } = require('node:events')
++  ;(globalThis as Record<string, any>).customEvents = new EventEmitter()
++})
++vi.mock('../globalState', () => ({ isGameActive: () => true }))
++
++type Written = Array<[string, any]>
++const makeBot = (players: Record<string, { uuid: string, gamemode: number, listed?: boolean }>, features: string[]) => {
++  const bot = new EventEmitter() as any
++  const written: Written = []
++  bot._client = { write: (name: string, data: any) => written.push([name, data]) }
++  bot.game = { gameMode: 'spectator' }
++  bot.players = Object.fromEntries(Object.entries(players).map(([username, p]) => [username, { username, ...p }]))
++  bot.teams = {}
++  bot.attacked = []
++  bot.attack = (target: unknown) => { bot.attacked.push(target) }
++  bot.supportFeature = (feature: string) => features.includes(feature)
++  bot.loadPlugin = (plugin: (b: unknown) => void) => { plugin(bot) }
++  ;(globalThis as Record<string, any>).bot = bot
++  ;(globalThis as Record<string, any>).customEvents.emit('mineflayerBotCreated')
++  return { bot, written }
++}
++
++let menu: typeof import('./spectatorMenu')
++beforeAll(async () => {
++  menu = await import('./spectatorMenu')
++})
++
++// a UUID of the player list with its first hex digit (Java's UUID order is signed: 8-f before 0-7)
++const uuid = (first: string, n: number) => `${first}0000000-0000-0000-0000-${String(n).padStart(12, '0')}`
++
++test('the spectator menu as vanilla: a key opens it, selects, uses; pages of 7 then 6; players in UUID order, no spectators', () => {
++  const players: Record<string, { uuid: string, gamemode: number, listed?: boolean }> = {
++    me: { uuid: uuid('1', 0), gamemode: 3 },
++    watcher: { uuid: uuid('2', 0), gamemode: 3 },
++    hidden: { uuid: uuid('3', 0), gamemode: 0, listed: false },
++  }
++  // 9 players: 'p8' (UUID 9…, negative most significant bits) comes first
++  for (let i = 0; i < 9; i++) players[`p${i}`] = { uuid: uuid(i === 8 ? '9' : '0', i), gamemode: 0 }
++  const { written } = makeBot(players, [])
++  const view = () => menu.currentSpectatorMenu()!
++
++  menu.spectatorHotbarSelected(0) // opens
++  expect(view().selectedSlot).toBe(-1)
++  expect(view().getItem(1).enabled).toBe(false) // no team with players
++  menu.spectatorHotbarSelected(0) // selects Teleport to Player
++  expect(view().actionText()).toEqual({ key: 'spectatorMenu.teleport', fallback: 'Teleport to Player' })
++  menu.spectatorHotbarSelected(0) // uses it
++  const names = () => view().getItems().map(item => ('text' in item.name ? item.name.text : 'key' in item.name ? item.name.key : ''))
++  expect(names()).toEqual(['p8', 'p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'spectatorMenu.next_page', 'spectatorMenu.close'])
++
++  // the wheel: from the first player to the next page's slot, then that page (its first slot the previous page's)
++  menu.spectatorMenuScrolled(1)
++  expect(view().selectedSlot).toBe(0)
++  menu.spectatorHotbarSelected(7)
++  menu.spectatorHotbarSelected(7)
++  expect(names()).toEqual(['spectatorMenu.previous_page', 'p6', 'p7', '', '', '', '', 'spectatorMenu.next_page', 'spectatorMenu.close'])
++  expect(view().getItem(7).enabled).toBe(false)
++  // the wheel skips the empty slots and the disabled next page, to Close
++  menu.spectatorMenuScrolled(1)
++  expect(view().selectedSlot).toBe(8)
++
++  // the middle button uses the selected slot: p7 selected, then teleported to
++  menu.spectatorHotbarSelected(2)
++  menu.spectatorMiddleClick()
++  expect(written).toEqual([['spectate', { target: uuid('0', 7) }]])
++  // (still open, as vanilla's; Close closes it)
++  menu.spectatorHotbarSelected(8)
++  menu.spectatorHotbarSelected(8)
++  expect(menu.currentSpectatorMenu()).toBe(null)
++})
++
++test('a click on an entity in spectator mode: 26.1 spectate_entity, no attack; the attack otherwise', () => {
++  const { bot, written } = makeBot({}, ['attackUsesOwnPacket'])
++  bot.attack({ id: 42 })
++  expect(written).toEqual([['spectate_entity', { entityId: 42 }]])
++  expect(bot.attacked).toEqual([])
++  bot.game.gameMode = 'survival'
++  bot.attack({ id: 43 })
++  expect(bot.attacked).toEqual([{ id: 43 }])
++  // (before 26.1 the attack packet: those servers set the camera on it from a spectator)
++  const old = makeBot({}, [])
++  old.bot.attack({ id: 44 })
++  expect(old.bot.attacked).toEqual([{ id: 44 }])
++})
+diff --git a/src/mineflayer/spectatorMenu.ts b/src/mineflayer/spectatorMenu.ts
+new file mode 100644
+index 0000000..81d400d
+--- /dev/null
++++ b/src/mineflayer/spectatorMenu.ts
+@@ -0,0 +1,297 @@
++import type { Bot, Player } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { proxy } from 'valtio'
++import { installLocalServerSpectator } from './spectatorLocalServer'
++
++/**
++ * Spectator mode as vanilla's client plays it (SpectatorGui, SpectatorMenu, RootSpectatorMenuCategory,
++ * TeleportToPlayerMenuCategory, TeleportToTeamMenuCategory): the spectator menu in place of the hotbar — a hotbar key or
++ * the middle mouse button opens it, a hotbar key selects a slot and the same key again uses it, the wheel moves the
++ * selection, the middle button uses the selected slot; it hides 5 s after the last selection (fading over the last 2 s:
++ * SpectatorHotbar.tsx) —, and a click on an entity, which views the game through it (26.1+: ServerboundSpectateEntityPacket;
++ * before, the attack packet, which those versions' servers take as that from a spectator). The sneak key gives the view back
++ * (the server's, from the player's input). With the menu closed, the wheel sets the flying speed (spectatorFlySpeed.ts).
++ */
++
++/** a text of the menu: the game's text of a key (in the player's language), a literal, or a text component */
++export type MenuText = { key: string, fallback: string } | { text: string } | { component: Record<string, any> }
++
++/** an icon: one of the game's spectator sprites (gui/sprites/spectator/*), or a player's face over a team's colour */
++export type MenuIcon = { sprite: 'teleport_to_player' | 'teleport_to_team' | 'close' | 'scroll_left' | 'scroll_right' }
++  | { face: Player, fill?: number }
++
++export interface MenuItem {
++  name: MenuText
++  icon: MenuIcon | null
++  /** vanilla isEnabled: a disabled item is drawn dimmed (brightness 0.25), may be selected, never used */
++  enabled: boolean
++  select (menu: SpectatorMenu): void
++}
++
++interface MenuCategory {
++  items: MenuItem[]
++  prompt: MenuText
++}
++
++const gameKey = (key: string, fallback: string): MenuText => ({ key, fallback })
++
++/** SpectatorMenu.EMPTY_SLOT */
++export const EMPTY_SLOT: MenuItem = { name: { text: '' }, icon: null, enabled: false, select () {} }
++const CLOSE_ITEM: MenuItem = { name: gameKey('spectatorMenu.close', 'Close Menu'), icon: { sprite: 'close' }, enabled: true, select: menu => menu.exit() }
++const scrollItem = (direction: -1 | 1, enabled: boolean): MenuItem => ({
++  name: direction < 0 ? gameKey('spectatorMenu.previous_page', 'Previous Page') : gameKey('spectatorMenu.next_page', 'Next Page'),
++  icon: { sprite: direction < 0 ? 'scroll_left' : 'scroll_right' },
++  enabled,
++  select (menu) {
++    menu.page += direction
++  },
++})
++const SCROLL_LEFT = scrollItem(-1, true)
++const SCROLL_RIGHT_ENABLED = scrollItem(1, true)
++const SCROLL_RIGHT_DISABLED = scrollItem(1, false)
++
++/** A UUID's two halves as Java's signed longs: UUID.compareTo's order (most significant first, each one signed) */
++const uuidHalves = (uuid: string) => {
++  const hex = uuid.replaceAll('-', '').padStart(32, '0')
++  return [BigInt.asIntN(64, BigInt(`0x${hex.slice(0, 16)}`)), BigInt.asIntN(64, BigInt(`0x${hex.slice(16, 32)}`))]
++}
++export const compareUuids = (a: string, b: string) => {
++  const [aMost, aLeast] = uuidHalves(a)
++  const [bMost, bLeast] = uuidHalves(b)
++  if (aMost !== bMost) return aMost < bMost ? -1 : 1
++  return aLeast === bLeast ? 0 : aLeast < bLeast ? -1 : 1
++}
++
++/** PlayerInfo.getGameMode() == SPECTATOR */
++const isSpectator = (player: Player) => player.gamemode === 3
++
++/** PlayerMenuItem: the player's name, their face; using it asks the server to teleport there (ServerboundTeleportToEntityPacket) */
++const playerItem = (bot: Bot, player: Player): MenuItem => ({
++  name: { text: player.username },
++  icon: { face: player },
++  enabled: true,
++  select () {
++    bot._client.write('spectate', { target: player.uuid })
++  },
++})
++
++/** TeleportToPlayerMenuCategory: the players given (the listed ones, or a team's), spectators left out, in their UUIDs' order */
++const teleportToPlayerCategory = (bot: Bot, players: Player[]): MenuCategory & MenuItem => {
++  const items = players.filter(player => !isSpectator(player) && player.uuid)
++    .sort((a, b) => compareUuids(a.uuid, b.uuid))
++    .map(player => playerItem(bot, player))
++  return {
++    items,
++    prompt: gameKey('spectatorMenu.teleport.prompt', 'Select a player to teleport to'),
++    name: gameKey('spectatorMenu.teleport', 'Teleport to Player'),
++    icon: { sprite: 'teleport_to_player' },
++    enabled: items.length > 0,
++    select (menu) {
++      menu.selectCategory(this)
++    },
++  }
++}
++
++/** ChatFormatting's colours (getColor), by mineflayer's team colour names; the formats and reset have none */
++const FORMATTING_COLORS: Record<string, number> = {
++  black: 0x00_00_00, dark_blue: 0x00_00_AA, dark_green: 0x00_AA_00, dark_aqua: 0x00_AA_AA, dark_red: 0xAA_00_00,
++  dark_purple: 0xAA_00_AA, gold: 0xFF_AA_00, gray: 0xAA_AA_AA, dark_gray: 0x55_55_55, blue: 0x55_55_FF, green: 0x55_FF_55,
++  aqua: 0x55_FF_FF, red: 0xFF_55_55, light_purple: 0xFF_55_FF, yellow: 0xFF_FF_55, white: 0xFF_FF_FF,
++}
++
++type Team = { team: string, name?: { json?: Record<string, any> }, color?: string, members: string[] }
++
++/**
++ * TeleportToTeamMenuCategory.TeamSelectionItem: a team with players in the game who are not spectators (looked up by name
++ * among all players, listed or not: getPlayerInfo), named by its display name, its icon a random member's face over the
++ * team's colour; using it lists those players.
++ */
++const teamItem = (bot: Bot, team: Team): MenuItem | undefined => {
++  const players = team.members.map(name => bot.players[name]).filter((player): player is Player => !!player && !isSpectator(player))
++  if (!players.length) return undefined
++  const face = players[Math.floor(Math.random() * players.length)]
++  return {
++    name: team.name?.json ? { component: team.name.json } : { text: team.team },
++    icon: { face, fill: FORMATTING_COLORS[team.color ?? ''] },
++    enabled: true,
++    select (menu) {
++      menu.selectCategory(teleportToPlayerCategory(bot, players))
++    },
++  }
++}
++
++/** TeleportToTeamMenuCategory: the scoreboard's teams that have such players */
++const teleportToTeamCategory = (bot: Bot): MenuCategory & MenuItem => {
++  const teams = Object.values((bot as unknown as { teams?: Record<string, Team> }).teams ?? {})
++  const items = teams.map(team => teamItem(bot, team)).filter((item): item is MenuItem => !!item)
++  return {
++    items,
++    prompt: gameKey('spectatorMenu.team_teleport.prompt', 'Select a team to teleport to'),
++    name: gameKey('spectatorMenu.team_teleport', 'Teleport to Team Member'),
++    icon: { sprite: 'teleport_to_team' },
++    enabled: items.length > 0,
++    select (menu) {
++      menu.selectCategory(this)
++    },
++  }
++}
++
++/** ClientPacketListener.getListedOnlinePlayers: the player list's listed entries (1.19.3+: update_listed; before, all) */
++const listedPlayers = (bot: Bot) => Object.values(bot.players).filter(player => (player as { listed?: boolean }).listed !== false)
++
++/** RootSpectatorMenuCategory: both categories, made (and their players taken) when the menu opens */
++const rootCategory = (bot: Bot): MenuCategory => ({
++  items: [teleportToPlayerCategory(bot, listedPlayers(bot)), teleportToTeamCategory(bot)],
++  prompt: gameKey('spectatorMenu.root.prompt', 'Press a key to select a command, and again to use it.'),
++})
++
++/** SpectatorMenu: a category's items on pages of 7 (then 6, after the previous page's slot), the next page's and Close's slots */
++export class SpectatorMenu {
++  category: MenuCategory
++  selectedSlot = -1
++  page = 0
++
++  constructor (bot: Bot, private readonly onExit: () => void) {
++    this.category = rootCategory(bot)
++  }
++
++  getItem (slot: number): MenuItem {
++    const index = slot + this.page * 6
++    if (this.page > 0 && slot === 0) return SCROLL_LEFT
++    if (slot === 7) return index < this.category.items.length ? SCROLL_RIGHT_ENABLED : SCROLL_RIGHT_DISABLED
++    if (slot === 8) return CLOSE_ITEM
++    return index >= 0 && index < this.category.items.length ? this.category.items[index] ?? EMPTY_SLOT : EMPTY_SLOT
++  }
++
++  getItems () {
++    return Array.from({ length: 9 }, (_, slot) => this.getItem(slot))
++  }
++
++  /** the text over the hotbar: the selected item's name, else the category's prompt */
++  actionText (): MenuText {
++    const item = this.getItem(this.selectedSlot)
++    return item === EMPTY_SLOT ? this.category.prompt : item.name
++  }
++
++  selectSlot (slot: number) {
++    const item = this.getItem(slot)
++    if (item === EMPTY_SLOT) return
++    if (this.selectedSlot === slot && item.enabled) item.select(this)
++    else this.selectedSlot = slot
++  }
++
++  selectCategory (category: MenuCategory) {
++    this.category = category
++    this.selectedSlot = -1
++    this.page = 0
++  }
++
++  exit () {
++    this.onExit()
++  }
++}
++
++// ---------------------------------------------------------------- SpectatorGui
++/** vanilla FADE_OUT_DELAY + FADE_OUT_TIME: the menu exits 5 s after the last selection, fading out over the last 2 s */
++export const MENU_FADE_DELAY_MS = 3000
++export const MENU_FADE_TIME_MS = 2000
++
++/** what the hotbar draws: changes bump `version`; `lastSelectionTime` (Date.now()) gives the fade */
++export const spectatorMenuState = proxy({ version: 0, open: false, lastSelectionTime: 0 })
++
++let menu: SpectatorMenu | null = null
++let exitTimer: ReturnType<typeof setTimeout> | undefined
++
++/** the open menu (null when closed): its slots, selected slot and text */
++export const currentSpectatorMenu = () => menu
++
++const changed = () => {
++  spectatorMenuState.open = !!menu
++  spectatorMenuState.version++
++}
++
++/** SpectatorGui.onSpectatorMenuClosed */
++export const closeSpectatorMenu = () => {
++  clearTimeout(exitTimer)
++  exitTimer = undefined
++  if (!menu && !spectatorMenuState.lastSelectionTime) return
++  menu = null
++  spectatorMenuState.lastSelectionTime = 0
++  changed()
++}
++
++/** a selection: the time the fade counts from (vanilla renders the menu out once its alpha is 0, 5 s on) */
++const selected = () => {
++  spectatorMenuState.lastSelectionTime = Date.now()
++  clearTimeout(exitTimer)
++  exitTimer = setTimeout(closeSpectatorMenu, MENU_FADE_DELAY_MS + MENU_FADE_TIME_MS)
++}
++
++const openMenu = () => {
++  menu = new SpectatorMenu(bot as unknown as Bot, closeSpectatorMenu)
++}
++
++/** SpectatorGui.onHotbarSelected: a hotbar key (slot 0-8) in spectator mode */
++export const spectatorHotbarSelected = (slot: number) => {
++  selected()
++  if (menu) menu.selectSlot(slot)
++  else openMenu()
++  changed()
++}
++
++/** SpectatorGui.onMouseScrolled: the wheel's steps (down positive) while the menu is open; false when it is closed */
++export const spectatorMenuScrolled = (amount: number) => {
++  if (!menu) return false
++  if (!amount) return true
++  let slot = menu.selectedSlot + amount
++  while (slot >= 0 && slot <= 8 && (menu.getItem(slot) === EMPTY_SLOT || !menu.getItem(slot).enabled)) slot += amount
++  if (slot >= 0 && slot <= 8) {
++    menu.selectSlot(slot)
++    selected()
++    changed()
++  }
++  return true
++}
++
++/** SpectatorGui.onMouseMiddleClick: the selected slot used, or the menu opened */
++export const spectatorMiddleClick = () => {
++  selected()
++  if (menu) {
++    if (menu.selectedSlot !== -1) menu.selectSlot(menu.selectedSlot)
++  } else {
++    openMenu()
++  }
++  changed()
++}
++
++// ---------------------------------------------------------------- the bot
++const spectatorPlugin = (bot: Bot) => {
++  // vanilla's click on an entity in spectator mode: 26.1's own packet (the server refuses an attack from a spectator,
++  // ServerGamePacketListenerImpl.handleAttack, and sets the camera on spectate_entity); no swing, no attack on the client
++  const attack = bot.attack as (target: Entity, swing?: boolean) => void
++  bot.attack = ((target: Entity, swing?: boolean) => {
++    if (bot.game?.gameMode === 'spectator' && bot.supportFeature('attackUsesOwnPacket' as any)) {
++      bot._client.write('spectate_entity', { entityId: target.id })
++      return
++    }
++    attack(target, swing)
++  }) as typeof bot.attack
++
++  // (out of spectator mode, the menu is gone; vanilla does not draw it there, and it is out when drawn again)
++  bot.on('game', () => {
++    if (bot.game?.gameMode !== 'spectator') closeSpectatorMenu()
++  })
++
++  // (in spectator mode the middle button is the menu's: the game's Select On Hotbar key, controls.ts general.spectatorHotbar —
++  // Pick Block, on the same button, has to do nothing in spectator mode)
++  bot.on('end', () => {
++    closeSpectatorMenu()
++  })
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  closeSpectatorMenu()
++  bot.loadPlugin(spectatorPlugin)
++  // (the browser's own single player: its server's side of it)
++  installLocalServerSpectator((globalThis as { localServer?: any }).localServer)
++})
+diff --git a/src/react/HotbarRenderApp.tsx b/src/react/HotbarRenderApp.tsx
+index 0a32d14..d472b26 100644
+--- a/src/react/HotbarRenderApp.tsx
++++ b/src/react/HotbarRenderApp.tsx
+@@ -17,6 +17,7 @@ import SharedHudVars from './SharedHudVars'
+ import HeldItemName from './HeldItemName'
+ import { useHotbarPickupPop } from './hotbarPickupPop'
+ import { textureConfig, buildItemMapper, clearInventoryCaches } from './inventory/sharedConnectorSetup'
++import SpectatorHotbar from './SpectatorHotbar'
+ 
+ export const BASE_HOTBAR_HEIGHT = 25
+ 
+@@ -113,8 +114,9 @@ export default () => {
+     bot.on('game', onGame)
+     return () => { bot.off('game', onGame) }
+   }, [])
+-  // (in spectator, without a hotbar, the wheel sets the flying speed: controls.ts)
+-  return gameMode === 'spectator' ? null : <HotbarInner />
++  // (in spectator, the spectator menu in its place: its keys, wheel and middle button in controls.ts and spectatorMenu.ts;
++  // with the menu closed, the wheel sets the flying speed)
++  return gameMode === 'spectator' ? <SpectatorHotbar /> : <HotbarInner />
+ }
+ 
+ // inside #game-ui so the hotbar is part of the VR UI panel
+diff --git a/src/react/SpectatorHotbar.tsx b/src/react/SpectatorHotbar.tsx
+new file mode 100644
+index 0000000..715f63b
+--- /dev/null
++++ b/src/react/SpectatorHotbar.tsx
+@@ -0,0 +1,163 @@
++import { useEffect, useReducer, useState } from 'react'
++import { createPortal } from 'react-dom'
++import { useSnapshot } from 'valtio'
++import type { Player } from 'mineflayer'
++import hotbarSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/hotbar.png'
++import hotbarSelectionSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/hotbar_selection.png'
++import closeSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/spectator/close.png'
++import scrollLeftSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/spectator/scroll_left.png'
++import scrollRightSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/spectator/scroll_right.png'
++import teleportToPlayerSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/spectator/teleport_to_player.png'
++import teleportToTeamSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/spectator/teleport_to_team.png'
++import { defaultSkinForUuid, profileTextureUrl } from 'minecraft-renderer/src/lib/utils/skins'
++import { activeModalStack, miscUiState } from '../globalState'
++import { useAppScale } from '../scaleInterface'
++import { gameText } from '../gameLanguage'
++import { currentSpectatorMenu, EMPTY_SLOT, MENU_FADE_DELAY_MS, MENU_FADE_TIME_MS, spectatorMenuState, type MenuIcon, type MenuItem, type MenuText } from '../mineflayer/spectatorMenu'
++import MessageFormattedString from './MessageFormattedString'
++import SharedHudVars from './SharedHudVars'
++
++// Vanilla SpectatorGui.renderHotbar and renderAction (spectatorMenu.ts has the menu): in spectator mode, the menu's
++// hotbar in the hotbar's place while it is open — its slots' icons (dimmed when disabled), the selection, each usable
++// slot's key — and the selected item's name, else the prompt, 35 GUI pixels over the screen's bottom. Opaque for 3 s
++// after the last selection, then fading out over 2 s while it slides down.
++
++const SPRITES = {
++  close: closeSprite,
++  scroll_left: scrollLeftSprite,
++  scroll_right: scrollRightSprite,
++  teleport_to_player: teleportToPlayerSprite,
++  teleport_to_team: teleportToTeamSprite,
++}
++
++/** SpectatorGui.getHotbarAlpha */
++const hotbarAlpha = (lastSelectionTime: number, now: number) => Math.min(Math.max((lastSelectionTime - now + MENU_FADE_DELAY_MS + MENU_FADE_TIME_MS) / MENU_FADE_TIME_MS, 0), 1)
++
++const textOf = (text: MenuText) => ('key' in text ? gameText(text.key, text.fallback) : 'text' in text ? text.text : text.component)
++
++/** The window in GUI pixels, rounded up as vanilla's Window.getGuiScaledWidth/Height do */
++const useGuiSize = (scale: number) => {
++  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
++  useEffect(() => {
++    const onResize = () => setSize({ width: window.innerWidth, height: window.innerHeight })
++    window.addEventListener('resize', onResize)
++    return () => window.removeEventListener('resize', onResize)
++  }, [])
++  return { width: Math.ceil(size.width / scale), height: Math.ceil(size.height / scale) }
++}
++
++/** drawn again each frame while the menu fades out (from 3 s after the last selection), not before */
++const useFadeFrames = (lastSelectionTime: number) => {
++  const [, frame] = useReducer((n: number) => n + 1, 0)
++  useEffect(() => {
++    if (!lastSelectionTime) return
++    const end = lastSelectionTime + MENU_FADE_DELAY_MS + MENU_FADE_TIME_MS
++    let request = 0
++    const loop = () => {
++      frame()
++      if (Date.now() < end) request = requestAnimationFrame(loop)
++    }
++    const timer = setTimeout(() => {
++      request = requestAnimationFrame(loop)
++    }, Math.max(0, lastSelectionTime + MENU_FADE_DELAY_MS - Date.now()))
++    return () => {
++      clearTimeout(timer)
++      cancelAnimationFrame(request)
++    }
++  }, [lastSelectionTime])
++}
++
++/** A player's skin as the game shows it: their profile's (through the configured texture proxy only), else their UUID's default */
++const skinUrl = (player: Player) => profileTextureUrl(player.skinData?.url, miscUiState.appConfig?.skinTexturesProxy) ?? defaultSkinForUuid(player.uuid).url
++
++/** PlayerFaceRenderer.draw(…, 2, 2, 12, …): the face (8×8 at 8, 8 of the skin) and its hat layer (at 40, 8), 12×12 */
++const PlayerFace = ({ player }: { player: Player }) => {
++  const url = skinUrl(player)
++  const layer = (u: number): React.CSSProperties => ({
++    position: 'absolute',
++    inset: 0,
++    width: 8,
++    height: 8,
++    transform: 'scale(1.5)',
++    transformOrigin: 'top left',
++    backgroundImage: `url(${JSON.stringify(url)})`,
++    backgroundSize: '64px auto',
++    backgroundPosition: `${-u}px -8px`,
++    imageRendering: 'pixelated',
++  })
++  return <div style={{ position: 'absolute', left: 2, top: 2, width: 12, height: 12 }}>
++    <div style={layer(8)} />
++    <div style={layer(40)} />
++  </div>
++}
++
++const ICON_SIZE: React.CSSProperties = { position: 'absolute', left: 0, top: 0, width: 16, height: 16 }
++
++const Icon = ({ icon }: { icon: MenuIcon }) => {
++  if ('sprite' in icon) return <img src={SPRITES[icon.sprite]} alt='' draggable={false} style={{ ...ICON_SIZE, imageRendering: 'pixelated' }} />
++  return <>
++    {/* (a team's colour: fill(1, 1, 15, 15)) */}
++    {icon.fill !== undefined && <div style={{ position: 'absolute', left: 1, top: 1, width: 14, height: 14, background: `#${icon.fill.toString(16).padStart(6, '0')}` }} />}
++    <PlayerFace player={icon.face} />
++  </>
++}
++
++const TEXT_STYLE: React.CSSProperties = { fontSize: 10, lineHeight: '9px', whiteSpace: 'nowrap', color: 'white', pointerEvents: 'none' }
++
++/** SpectatorGui.renderSlot: the icon at 3 + 20 × slot, then the slot's key at its bottom right while it can be used */
++const Slot = ({ item, slot, alpha }: { item: MenuItem, slot: number, alpha: number }) => {
++  if (item === EMPTY_SLOT || !item.icon) return null
++  const brightness = item.enabled ? 1 : 0.25
++  const textAlpha = Math.floor(alpha * 255)
++  return <>
++    <div style={{ position: 'absolute', left: 3 + 20 * slot, top: 3, width: 16, height: 16, opacity: alpha, filter: brightness < 1 ? `brightness(${brightness})` : undefined }}>
++      <Icon icon={item.icon} />
++    </div>
++    {textAlpha > 3 && item.enabled && <div className='spectator-hotbar-key' style={{ ...TEXT_STYLE, position: 'absolute', right: 162 - 20 * slot, top: 12, opacity: textAlpha / 255 }}>
++      <MessageFormattedString message={{ keybind: `key.hotbar.${slot + 1}` }} fallbackColor='white' />
++    </div>}
++  </>
++}
++
++export default () => {
++  const { version, open, lastSelectionTime } = useSnapshot(spectatorMenuState)
++  const hasModals = useSnapshot(activeModalStack).length
++  const scale = useAppScale()
++  const gui = useGuiSize(scale)
++  useFadeFrames(lastSelectionTime)
++  // (drawn again at each of the menu's changes)
++  void version
++  const menu = currentSpectatorMenu()
++  if (!open || !menu) return null
++  const alpha = hotbarAlpha(lastSelectionTime, Date.now())
++  if (alpha <= 0) return null
++  const textAlpha = Math.floor(alpha * 255)
++  const sprite = (src: string, style: React.CSSProperties) => <img src={src} alt='' draggable={false} style={{ position: 'absolute', imageRendering: 'pixelated', opacity: alpha, ...style }} />
++
++  const layer = <div
++    className='spectator-hotbar'
++    style={{
++      position: 'fixed',
++      left: 0,
++      bottom: 'var(--hud-bottom-raw)',
++      width: gui.width,
++      height: gui.height,
++      transform: `scale(${scale})`,
++      transformOrigin: 'bottom left',
++      zIndex: hasModals ? 1 : 8,
++      pointerEvents: 'none',
++      overflow: 'hidden',
++    }}
++  >
++    {/* (renderPage: y = floor(height - 22 × alpha), the hotbar sliding down as it fades) */}
++    <div style={{ position: 'absolute', left: Math.floor(gui.width / 2) - 91, bottom: Math.ceil(22 * alpha) - 22, width: 182, height: 22 }}>
++      {sprite(hotbarSprite, { left: 0, top: 0, width: 182, height: 22 })}
++      {menu.selectedSlot >= 0 && sprite(hotbarSelectionSprite, { left: -1 + menu.selectedSlot * 20, top: -1, width: 24, height: 23 })}
++      {menu.getItems().map((item, slot) => <Slot key={slot} item={item} slot={slot} alpha={alpha} />)}
++    </div>
++    {textAlpha > 3 && <div className='spectator-hotbar-action' style={{ ...TEXT_STYLE, position: 'absolute', left: 0, width: gui.width, top: gui.height - 35, textAlign: 'center', opacity: textAlpha / 255 }}>
++      <MessageFormattedString message={textOf(menu.actionText())} fallbackColor='white' />
++    </div>}
++  </div>
++  return <SharedHudVars>{createPortal(layer, document.getElementById('ui-portals') ?? document.body)}</SharedHudVars>
++}

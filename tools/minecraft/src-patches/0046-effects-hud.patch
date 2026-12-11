@@ -1,0 +1,1078 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 00ddb98..6f4bf0d 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -307,6 +307,79 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..03005f1f4643c278155109d0381084b1
+                  }
+              });
+          }
++diff --git a/dist/lib/modules/effects.js b/dist/lib/modules/effects.js
++index 390a6157f69b160ab42553993a0f46bfbcbf5ad4..1d0c08abf1386250538a9cf70877920115aa9b40 100644
++--- a/dist/lib/modules/effects.js
+++++ b/dist/lib/modules/effects.js
++@@ -8,6 +8,18 @@ const change_case_1 = require("change-case");
++ const user_error_1 = __importDefault(require("../user_error"));
++ const utils_1 = require("../utils");
++ const isPlayer = (entity) => entity.type === 'player';
+++/**
+++ * Orthros: the effect's flags as the game's server writes them (ClientboundUpdateMobEffectPacket): a `flags` byte since
+++ * 1.20.5, the same bits in the `hideParticles` byte from 1.9 (1 ambient, 2 particles, 4 the icon shown — since 1.14 —),
+++ * a boolean in 1.8. (A boolean in that byte was the ambient bit, and nothing in `flags` hid the effect's icon.)
+++ */
+++const effectFlags = (serv, particles) => {
+++    const fields = serv.mcData?.protocol?.play?.toClient?.types?.packet_entity_effect?.[1] ?? [];
+++    const field = fields.find(f => f.name === 'flags' || f.name === 'hideParticles');
+++    if (!field || field.type === 'bool')
+++        return { hideParticles: !particles };
+++    return { [field.name]: (particles ? 2 : 0) | 4 };
+++};
++ const entity = function (entity, serv) {
++     entity.effects = {};
++     for (let i = 1; i <= 23; i++) { // 23 in 1.8, 27 in 1.9
++@@ -24,7 +36,7 @@ const entity = function (entity, serv) {
++             effectId,
++             amplifier,
++             duration,
++-            hideParticles: !particles
+++            ...effectFlags(serv, particles)
++         };
++         serv._writeArray('entity_effect', data, sendTo.filter(isPlayer));
++     };
++@@ -46,7 +58,7 @@ const entity = function (entity, serv) {
++             entity.effects[effectId] = {
++                 amplifier: opt.amplifier || 0,
++                 duration: opt.duration || 30 * 20,
++-                particles: opt.particles || true,
+++                particles: opt.particles ?? true,
++                 end: Date.now() + (opt.duration || 30 * 20) * 1000 / 20, // 1000/20 === convert from ticks to milliseconds,
++                 timeout: opt.duration === -1 ? undefined : setTimeout(() => entity.removeEffect(effectId, {}), (opt.duration || 30 * 20) * 1000 / 20)
++             };
++@@ -67,6 +79,31 @@ const entity = function (entity, serv) {
++         entity.effects[effectId] = null;
++         entity.sendRemoveEffect(effectId, { ...opt, whitelist: [entity] });
++     };
+++    /**
+++     * Orthros: the player's active effects sent again after a respawn packet into another world (PlayerList
+++     * .sendActivePlayerEffects): the game's client makes a new player then, without effects.
+++     */
+++    entity.sendActiveEffects = () => {
+++        const now = Date.now();
+++        for (const [id, effect] of Object.entries(entity.effects)) {
+++            if (!effect)
+++                continue;
+++            // (ticks left; held while the game is stopped: tick.js)
+++            const duration = effect.duration === -1 ? -1
+++                : Math.max(1, Math.round((effect.pausedLeft ?? (effect.end - now)) / 50));
+++            entity.sendEffect(Number.isNaN(+id) ? id : +id, { amplifier: effect.amplifier, duration, particles: effect.particles, whitelist: [entity] });
+++        }
+++    };
+++    /** Orthros: no effect left after death, as the game's new player has none (its client clears them at the respawn). */
+++    entity.clearEffects = () => {
+++        for (const [id, effect] of Object.entries(entity.effects)) {
+++            if (!effect)
+++                continue;
+++            if (effect.timeout)
+++                clearTimeout(effect.timeout);
+++            entity.effects[id] = null;
+++        }
+++    };
++ };
++ exports.entity = entity;
++ const server = function (serv, options) {
+ diff --git a/dist/lib/modules/inventory.js b/dist/lib/modules/inventory.js
+ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..afa53ddbcba1373db111c05e5d5a50ba5433fe46 100644
+ --- a/dist/lib/modules/inventory.js
+@@ -1086,6 +1159,19 @@ index 75350ffb8ac75524acd46e418d41d7da670f5e41..c6300faf1069ad114fe8bc5e1426c077
+              await player.changeWorld(dest, { dimension: dest.dimensionId, position: pos });
+          }
+          catch (e) {
++diff --git a/dist/lib/modules/respawn.js b/dist/lib/modules/respawn.js
++index 0403ac6795f6839025e297f26e950ff2ebd10571..111f99c7c21394bfa84079011bb2afdb86ebe874 100644
++--- a/dist/lib/modules/respawn.js
+++++ b/dist/lib/modules/respawn.js
++@@ -96,6 +96,8 @@ const player = function (player, serv) {
++                     isFlat: false,
++                     copyMetadata: false
++                 });
+++                // Orthros: the game's new player after death has no effect (its client clears them)
+++                player.clearEffects?.();
++                 player.sendSelfPosition();
++                 player.updateHealth(20);
++                 player.nearbyEntities = [];
+ diff --git a/dist/lib/modules/spawn.js b/dist/lib/modules/spawn.js
+ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..80cc28290f974cfb499327b526b5bd75991b0351 100644
+ --- a/dist/lib/modules/spawn.js
+@@ -1413,7 +1499,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..00ce5f5fe25754f258e4333f84cef011
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..8de43cabe1593a4023f31b4d01c3aff46c9c0358 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..a7e0c3b1995791b3cdcc3bbe9788695738bc259b 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -665,6 +665,8 @@ const levelDatWriter = (serv, options) => {
+@@ -1425,3 +1511,12 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..8de43cabe1593a4023f31b4d01c3aff4
+              time: serv.time,
+              GameRules: serv.gamerules,
+          };
++@@ -917,6 +919,8 @@ const player = function (player, serv, settings) {
++                 isFlat: false,
++                 copyMetadata: true
++             });
+++        // Orthros: the client's new player has no effect: the active ones sent again (PlayerList.sendActivePlayerEffects)
+++        player.sendActiveEffects?.();
++         await player.findSpawnPoint();
++         // `player.spawnPoint` is the respawn point in the overworld: another world has its own standable entry point
++         player.position = opt.position ?? (world === serv.overworld || !serv.worldEntryPoint ? player.spawnPoint : await serv.worldEntryPoint(world, from, player.position));
+diff --git a/src/mineflayer/playerEffects.ts b/src/mineflayer/playerEffects.ts
+index c91a741..4b8756f 100644
+--- a/src/mineflayer/playerEffects.ts
++++ b/src/mineflayer/playerEffects.ts
+@@ -1,12 +1,190 @@
++// Orthros: the player's status effects as the game keeps them, in one place for all that reads them: what the HUD and the
++// inventory show (first part), and what they do to the view (the tracker, playerEffects(): fog, warp, lightmap).
++//
++// Kept from the server's packets from the bot's creation on (entity_effect with its flags: ambient — a beacon's or a
++// conduit's —, show icon; remove_entity_effect), cleared at each login and respawn packet as the game makes a new player
++// then (the server sends again those it keeps), counted down tick by tick between the server's updates as the game's
++// client does (at the local player's tick rate: the server's when it is slower than 20 per second; a frozen game does
++// not stop the player's ticks). What the HUD (IndicatorEffects: Hud.extractEffects) and the inventory
++// (inventory/InventoryEffects: EffectsInInventory) need of them is here, as 26.x does it: their order
++// (MobEffectInstance.compareTo), the icon's blink in the last 10 s, the duration's text (MobEffectUtil.formatDuration)
++// and the name with its level, in the player's language.
++import { proxy } from 'valtio'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { gameText } from '../gameLanguageState'
++import { images } from '../react/effectsImages'
++
++export type EffectType = {
++  id: number,
++  /** the game's name of the effect (speed, unluck…): its icon, its text key, its colour */
++  name: string,
++  image: string | null,
++  /** the amplifier (0: level I) */
++  level: number,
++  /** the ticks it had left when received (-1: infinite), and when (Date.now()) */
++  duration: number,
++  initialTime: number,
++  ambient: boolean,
++  showIcon: boolean,
++  /** MobEffectCategory.BENEFICIAL: the HUD's first row (harmful and neutral ones on the second) */
++  beneficial: boolean,
++}
++
++export const effectsState = proxy({
++  effects: [] as EffectType[],
++  /** the open screen shows the effects itself (the inventory, with room beside it): the HUD's are not drawn then */
++  shownByScreen: false,
++})
++
++/** The server's tick rate and whether its game is frozen (set_ticking_state: the client level's TickRateManager). */
++export const effectsClock = { tickRate: 20, frozen: false }
++
+ /**
+- * (Orthros) The local player's mob effects as the vanilla client (26.x) keeps them for what they do to the view (fog, warp,
+- * lightmap): set by update_mob_effect (entity_effect), removed by remove_mob_effect, all dropped at a respawn (a new
+- * LocalPlayer: the server sends again those it keeps), counted down on the client's tick. Each one's blend factor is
+- * MobEffectInstance.BlendState's: the effects that blend (Nausea, Darkness) fade in and out, a new one from 0 when the
+- * packet asks for blending (an effect added) and at once otherwise (an update keeps its factor), the others are there at
+- * once. One tracker per bot, on a 20 Hz clock, read by the camera environment (src/water.ts) and the lightmap's inputs
+- * (lightmapInputs.ts).
++ * Ticks per second the player's effects count down at: the local player's (Minecraft.getTickTargetMillis: the server's
++ * rate when it runs normally, at most 20; 20 when frozen, as TickRateManager.isEntityFrozen never freezes a player).
+  */
++const countdownRate = () => (effectsClock.frozen ? 20 : Math.min(20, effectsClock.tickRate))
++
++/** MobEffect.getColor (26.x), the last key of their order. */
++const EFFECT_COLORS: Record<string, number> = {
++  speed: 0x33_EB_FF, slowness: 0x8B_AF_E0, haste: 0xD9_C0_43, mining_fatigue: 0x4A_42_17, strength: 0xFF_C7_00,
++  instant_health: 0xF8_24_23, instant_damage: 0xA9_65_6A, jump_boost: 0xFD_FF_84, nausea: 0x55_1D_4A,
++  regeneration: 0xCD_5C_AB, resistance: 0x91_46_F0, fire_resistance: 0xFF_99_00, water_breathing: 0x98_DA_C0,
++  invisibility: 0xF6_F6_F6, blindness: 0x1F_1F_23, night_vision: 0xC2_FF_66, hunger: 0x58_76_53, weakness: 0x48_4D_48,
++  poison: 0x87_A3_63, wither: 0x73_61_56, health_boost: 0xF8_7D_23, absorption: 0x25_52_A5, saturation: 0xF8_24_23,
++  glowing: 0x94_A0_61, levitation: 0xCE_FF_FF, luck: 0x59_C1_06, unluck: 0xC0_A4_4D, slow_falling: 0xF3_CF_B9,
++  conduit_power: 0x1D_C2_D1, dolphins_grace: 0x88_A3_BE, bad_omen: 0x0B_61_38, hero_of_the_village: 0x44_FF_44,
++  darkness: 0x29_27_21, trial_omen: 0x16_A6_A6, raid_omen: 0xDE_40_58, wind_charged: 0xBD_C9_FF, weaving: 0x78_69_5A,
++  oozing: 0x99_FF_A3, infested: 0x8C_9B_8C, breath_of_the_nautilus: 0x00_FF_EE,
++}
++
++/** minecraft-data's name of an effect (CamelCase: BadLuck) as the game's (unluck). */
++const gameName = (dataName: string) => {
++  const name = dataName.replaceAll(/[A-Z]/g, letter => `_${letter.toLowerCase()}`).replace(/^_/, '')
++  return name === 'bad_luck' ? 'unluck' : name === 'good_luck' ? 'luck' : name
++}
++
++/** Ticks left at `now` (-1: infinite). */
++export const remainingTicks = (effect: EffectType, now = Date.now()) => {
++  if (effect.duration < 0) return -1
++  return Math.max(0, effect.duration - Math.floor((now - effect.initialTime) * countdownRate() / 1000))
++}
++
++/** The server's new tick rate: the ticks each running effect counted at the old rate kept (its countdown starts from now). */
++const setClock = (tickRate: number, frozen: boolean, now = Date.now()) => {
++  const before = countdownRate()
++  const after = frozen ? 20 : Math.min(20, tickRate)
++  if (after !== before) {
++    for (const effect of effectsState.effects) {
++      if (effect.duration < 0) continue
++      const elapsed = (now - effect.initialTime) * before / 1000
++      const ticks = Math.floor(elapsed)
++      if (ticks >= effect.duration) {
++        effect.duration = 0
++        effect.initialTime = now
++        continue
++      }
++      effect.duration -= ticks
++      // (the part of a tick already gone, at the new rate)
++      effect.initialTime = now - (elapsed - ticks) * 1000 / after
++    }
++  }
++  effectsClock.tickRate = tickRate
++  effectsClock.frozen = frozen
++}
++
++/** MobEffectInstance.compareTo at `now` (natural order; the HUD draws them in reverse, from the right). */
++export const compareEffects = (a: EffectType, b: EffectType, now = Date.now()) => {
++  const da = remainingTicks(a, now)
++  const db = remainingTicks(b, now)
++  const color = Math.sign((EFFECT_COLORS[a.name] ?? 0) - (EFFECT_COLORS[b.name] ?? 0))
++  const ambient = Number(a.ambient) - Number(b.ambient)
++  if ((da > 32_147 && db > 32_147) || (a.ambient && b.ambient)) return ambient || color
++  return ambient || (Number(da === -1) - Number(db === -1)) || Math.sign(da - db) || color
++}
++
++export const sortEffects = (effects: readonly EffectType[], now = Date.now(), reverse = false) => [...effects]
++  .sort((a, b) => (reverse ? -1 : 1) * compareEffects(a, b, now))
++
++/** The icon's alpha on the HUD (Hud.extractEffects): it blinks, more and more, in its last 200 ticks (not an ambient one). */
++export const iconAlpha = (effect: EffectType, now = Date.now()) => {
++  const m = remainingTicks(effect, now)
++  if (effect.ambient || m < 0 || m > 200) return 1
++  const n = 10 - Math.trunc(m / 20)
++  const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v))
++  return clamp(clamp(m / 10 / 5 * 0.5, 0.5) + Math.cos(m * Math.PI / 5) * clamp(n / 10 * 0.25, 0.25), 1)
++}
++
++/** When the HUD next changes (ms from `now`): a tick while an icon blinks, else when the next one starts to; Infinity. */
++export const nextIconChange = (effects: readonly EffectType[], now = Date.now()) => {
++  const msPerTick = 1000 / countdownRate()
++  let wait = Number.POSITIVE_INFINITY
++  for (const effect of effects) {
++    if (effect.ambient || !effect.showIcon) continue
++    const left = remainingTicks(effect, now)
++    if (left <= 0) continue
++    wait = Math.min(wait, left <= 200 ? msPerTick : (left - 200) * msPerTick)
++  }
++  return wait
++}
++
++const pad = (value: number) => String(value).padStart(2, '0')
++/** MobEffectUtil.formatDuration: 00:45, 01:02:03, or the game's ∞ (effect.duration.infinite). */
++export const effectDuration = (effect: EffectType, now = Date.now()) => {
++  const ticks = remainingTicks(effect, now)
++  if (ticks < 0) return gameText('effect.duration.infinite', '∞')
++  // (StringUtil.formatTickDuration, at the server's tick rate: TickRateManager.tickrate)
++  const seconds = Math.floor(ticks / effectsClock.tickRate)
++  const hours = Math.floor(seconds / 3600)
++  const mmss = `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
++  return hours > 0 ? `${pad(hours)}:${mmss}` : mmss
++}
++
++/** EffectsInInventory.getEffectName: the effect's name, with its level from II to X (enchantment.level.N). */
++export const effectName = (effect: EffectType) => {
++  const data = (globalThis as any).loadedData?.effectsArray?.find((entry: { id: number }) => entry.id === effect.id)
++  const name = gameText(`effect.minecraft.${effect.name}`, data?.displayName ?? effect.name)
++  if (effect.level < 1 || effect.level > 9) return name
++  return `${name} ${gameText(`enchantment.level.${effect.level + 1}`, String(effect.level + 1))}`
++}
++
++/** An entity_effect packet of the player's as an effect; null for one this version's data does not know (never shown). */
++const fromPacket = (packet: any): EffectType | null => {
++  const data = (globalThis as any).loadedData?.effectsArray?.find((entry: { id: number }) => entry.id === packet.effectId)
++  if (!data) return null
++  const name = gameName(data.name)
++  // (flags since 1.20.5, a byte of the same bits before — a boolean in 1.8 —: 1 ambient, 4 show icon, since 1.14)
++  const raw = packet.flags ?? packet.hideParticles
++  const bits = typeof raw === 'number' ? raw : 0
++  const iconBit = versionToNumber(bot.version) >= versionToNumber('1.14')
++  return {
++    id: packet.effectId,
++    name,
++    image: images[name] ?? null,
++    level: packet.amplifier,
++    duration: packet.duration,
++    initialTime: Date.now(),
++    ambient: Boolean(bits & 1),
++    showIcon: typeof raw !== 'number' || !iconBit || Boolean(bits & 4),
++    beneficial: data.type === 'good',
++  }
++}
++
++/**
++ * mineflayer leaves bot.entity out of bot.entities at a world switch (a respawn packet into another dimension) and never
++ * puts it back: the player's later packets then go to a new entity of the same id. Its effects are kept on bot.entity
++ * here then — mineflayer's physics, digging, the attack strength, the lightmap and the hearts read them there —, with
++ * mineflayer's events (it emits them for the other entity).
++ */
++const playerLeftOut = () => Boolean(bot.entity) && bot.entities[bot.entity.id] !== bot.entity
++
++// ---------------------------------------------------------------------------------------------------------------------
++// What the effects do to the view, as the vanilla client (26.x) keeps them for it (fog, warp, lightmap), counted down on
++// the client's tick. Each one's blend factor is MobEffectInstance.BlendState's: the effects that blend (Nausea, Darkness)
++// fade in and out, a new one from 0 when the packet asks for blending (an effect added) and at once otherwise (an update
++// keeps its factor), the others are there at once. One tracker per bot, on a 20 Hz clock, read by the camera environment
++// (src/water.ts) and the lightmap's inputs (lightmapInputs.ts); fed by the packets below from its first use on (the
++// effects the player has then: from bot.entity), all dropped for a new player.
+ 
+ export type TrackedEffect = {
+   /** the ticks it had when received (-1: infinite), and the tracker's tick then */
+@@ -45,23 +223,50 @@ const TICK_MS = 50
+ /** more ticks than any blend lasts (Nausea's 150 in) */
+ const MAX_BLEND_TICKS = 200
+ 
+-const trackers = new WeakMap<object, PlayerEffects>()
++/** A tracker, with what the packets below do to it */
++type Tracker = {
++  api: PlayerEffects,
++  effect (packet: any): void,
++  remove (packet: any): void,
++  clear (): void,
++}
++const trackers = new WeakMap<object, Tracker>()
+ 
+-/** The current bot's tracker, made on its first use (its listeners on the bot: the next bot has its own) */
++/** The current bot's tracker, made on its first use (its clock stops with the bot: the next bot has its own) */
+ export function playerEffects (): PlayerEffects {
+   const existing = trackers.get(bot)
+-  if (existing) return existing
++  if (existing) return existing.api
+ 
+   let ticks = 0
+   const effects = new Map<string, TrackedEffect>()
+   const remaining = (effect: TrackedEffect) => (effect.duration < 0 ? -1 : Math.max(0, effect.duration - (ticks - effect.appliedAt)))
+   const endsWithin = (effect: TrackedEffect, within: number) => effect.duration >= 0 && remaining(effect) <= within
+-  const tracker: PlayerEffects = {
+-    get: key => effects.get(key),
+-    has: key => effects.has(key),
+-    remaining,
+-    endsWithin,
+-    blendFactor: key => effects.get(key)?.blend ?? 0,
++  const tracker: Tracker = {
++    api: {
++      get: key => effects.get(key),
++      has: key => effects.has(key),
++      remaining,
++      endsWithin,
++      blendFactor: key => effects.get(key)?.blend ?? 0,
++    },
++    effect (packet) {
++      const key = effectKey(packet.effectId)
++      if (!key) return
++      const old = effects.get(key)
++      const durations = BLEND_DURATIONS[key]
++      // (LivingEntity.forceAddEffect: an update keeps the blend; a new effect blends in from 0 when the packet asks, else
++      // BlendState.setImmediate: 1, or 0 when it is already in its blend out)
++      const blend = typeof packet.flags === 'number' ? (packet.flags & EFFECT_FLAG_BLEND) !== 0 : true
++      const immediate = durations && packet.duration >= 0 && packet.duration <= durations.advance ? 0 : 1
++      effects.set(key, { duration: packet.duration, appliedAt: ticks, blend: old ? old.blend : blend && durations ? 0 : immediate })
++    },
++    remove (packet) {
++      const key = effectKey(packet.effectId)
++      if (key) effects.delete(key)
++    },
++    clear () {
++      effects.clear()
++    },
+   }
+   trackers.set(bot, tracker)
+ 
+@@ -70,26 +275,6 @@ export function playerEffects (): PlayerEffects {
+     const key = effectKey(effect.id)
+     if (key) effects.set(key, { duration: effect.duration, appliedAt: ticks, blend: 1 })
+   }
+-  bot._client.on('entity_effect', (packet: any) => {
+-    if (packet.entityId !== bot.entity?.id) return
+-    const key = effectKey(packet.effectId)
+-    if (!key) return
+-    const old = effects.get(key)
+-    const durations = BLEND_DURATIONS[key]
+-    // (LivingEntity.forceAddEffect: an update keeps the blend; a new effect blends in from 0 when the packet asks, else
+-    // BlendState.setImmediate: 1, or 0 when it is already in its blend out)
+-    const blend = typeof packet.flags === 'number' ? (packet.flags & EFFECT_FLAG_BLEND) !== 0 : true
+-    const immediate = durations && packet.duration >= 0 && packet.duration <= durations.advance ? 0 : 1
+-    effects.set(key, { duration: packet.duration, appliedAt: ticks, blend: old ? old.blend : blend && durations ? 0 : immediate })
+-  })
+-  bot._client.on('remove_entity_effect', (packet: any) => {
+-    if (packet.entityId !== bot.entity?.id) return
+-    const key = effectKey(packet.effectId)
+-    if (key) effects.delete(key)
+-  })
+-  bot._client.on('respawn', () => {
+-    effects.clear()
+-  })
+ 
+   const tick = () => {
+     ticks++
+@@ -120,5 +305,54 @@ export function playerEffects (): PlayerEffects {
+   bot.once('end', () => {
+     clearInterval(interval)
+   })
+-  return tracker
++  return tracker.api
+ }
++
++// ---------------------------------------------------------------------------------------------------------------------
++// The server's packets, for both: one set of listeners per bot.
++
++customEvents.on('mineflayerBotCreated', () => {
++  effectsState.effects.splice(0)
++  effectsClock.tickRate = 20
++  effectsClock.frozen = false
++  const owner = bot
++  const client = bot._client as any
++  client.on('entity_effect', (packet: any) => {
++    if (packet.entityId !== bot.entity?.id) return
++    trackers.get(owner)?.effect(packet)
++    if (playerLeftOut()) {
++      const entry = { id: packet.effectId, amplifier: packet.amplifier, duration: packet.duration }
++      bot.entity.effects[entry.id] = entry
++      bot.emit('entityEffect', bot.entity, entry)
++    }
++    const effect = fromPacket(packet)
++    if (!effect) return
++    const index = effectsState.effects.findIndex(e => e.id === effect.id)
++    if (index === -1) effectsState.effects.push(effect)
++    else effectsState.effects[index] = effect
++  })
++  client.on('remove_entity_effect', (packet: any) => {
++    if (packet.entityId !== bot.entity?.id) return
++    trackers.get(owner)?.remove(packet)
++    if (playerLeftOut()) {
++      const entry = bot.entity.effects[packet.effectId] ?? { id: packet.effectId, amplifier: -1, duration: -1 }
++      delete bot.entity.effects[packet.effectId]
++      bot.emit('entityEffectEnd', bot.entity, entry)
++    }
++    const index = effectsState.effects.findIndex(e => e.id === packet.effectId)
++    if (index !== -1) effectsState.effects.splice(index, 1)
++  })
++  // (ClientPacketListener.handleRespawn / handleLogin: a new player, without effects — mineflayer's too, which physics and
++  // digging read —; the server sends those the player keeps right after: PlayerList.respawn, ServerPlayer.teleport)
++  const newPlayer = () => {
++    trackers.get(owner)?.clear()
++    effectsState.effects.splice(0)
++    if (bot.entity?.effects) bot.entity.effects = {} as typeof bot.entity.effects
++  }
++  client.on('respawn', newPlayer)
++  client.on('login', newPlayer)
++  // (ClientPacketListener.handleTickingState; minecraft-data's fields are snake_case)
++  client.on('set_ticking_state', (packet: { tick_rate: number, is_frozen: boolean }) => {
++    setClock(packet.tick_rate > 0 ? packet.tick_rate : effectsClock.tickRate, Boolean(packet.is_frozen))
++  })
++})
+diff --git a/src/react/IndicatorEffects.css b/src/react/IndicatorEffects.css
+index 797b37e..a67ee68 100644
+--- a/src/react/IndicatorEffects.css
++++ b/src/react/IndicatorEffects.css
+@@ -11,74 +11,27 @@
+   font-size: 0.8em;
+ }
+ 
+-.effects-container {
+-  display: flex;
+-  flex-direction: column;
+-}
+-
+-.effect-box {
+-  position: relative;
+-  display: flex;
+-  align-items: center;
+-  background: rgba(40, 40, 40, 0.85);
+-  border-top: 1px solid #9f9f9f;
+-  border-left: 1px solid #9f9f9f;
+-  border-right: 1px solid #373737;
+-  border-bottom: 1px solid #373737;
+-  padding: 3px 9px 3px 4px;
+-  margin-bottom: 3px;
+-  min-width: 60px;
+-  min-height: 22px;
+-  box-sizing: border-box;
+-  overflow: hidden;
+-}
+-
+-.effect-box__progress-bg {
+-  position: absolute;
+-  left: 0;
++.effects-hud {
++  position: fixed;
+   top: 0;
+-  bottom: 0;
+-  background: linear-gradient(90deg, #b2b2b2 0%, #6b6b6b 100%);
+-  opacity: 0.18;
+-  z-index: 0;
+-  transition: width 0.3s linear;
+-}
+-
+-.effect-box__image {
+-  width: 16px;
+-  height: 16px;
+-  margin-right: 4px;
+-  z-index: 1;
+-}
+-
+-.effect-box__content {
+-  display: flex;
+-  flex-direction: column;
+-  justify-content: center;
+-  z-index: 1;
+-  flex: 1;
+-}
+-
+-.effect-box__title {
+-  color: #e0e0e0;
+-  font-size: 0.45rem;
+-  font-weight: 600;
+-  margin-bottom: 1px;
+-  text-shadow: 1px 1px 0 #222, 0 0 2px #000;
++  right: 0;
++  z-index: -2;
++  pointer-events: none;
+ }
+ 
+-.effect-box__time {
+-  color: #fff;
+-  font-size: 0.5rem;
+-  text-shadow: 1px 1px 0 #222, 0 0 2px #000;
++.effects-hud__frame {
++  position: absolute;
++  width: 24px;
++  height: 24px;
++  background-size: 24px 24px;
++  image-rendering: pixelated;
+ }
+ 
+-.effect-box__level {
++.effects-hud__icon {
+   position: absolute;
+-  right: 4px;
+-  top: 4px;
+-  color: #fff;
+-  font-size: 0.48rem;
+-  text-shadow: 1px 1px 0 #222, 0 0 2px #000;
+-  z-index: 2;
++  left: 3px;
++  top: 3px;
++  width: 18px;
++  height: 18px;
++  image-rendering: pixelated;
+ }
+diff --git a/src/react/IndicatorEffects.tsx b/src/react/IndicatorEffects.tsx
+index 50ece8d..ee235f5 100644
+--- a/src/react/IndicatorEffects.tsx
++++ b/src/react/IndicatorEffects.tsx
+@@ -1,64 +1,10 @@
+-import { useMemo, useEffect, useRef, useState } from 'react'
++import { useEffect, useState } from 'react'
++import { EffectType, iconAlpha, nextIconChange, sortEffects } from '../mineflayer/playerEffects'
+ import PixelartIcon, { pixelartIcons } from './PixelartIcon'
++import { effectFrames } from './effectsImages'
+ import './IndicatorEffects.css'
+ 
+-
+-
+-function formatTime (seconds: number): string {
+-  if (seconds < 0) return ''
+-  const minutes = Math.floor(seconds / 60)
+-  const remainingSeconds = Math.floor(seconds % 60)
+-  const formattedMinutes = String(minutes).padStart(2, '0')
+-  const formattedSeconds = String(remainingSeconds).padStart(2, '0')
+-  return `${formattedMinutes}:${formattedSeconds}`
+-}
+-
+-export type EffectType = {
+-  id: number,
+-  image: string,
+-  level: number,
+-  initialTime: number,
+-  duration: number,
+-  name: string,
+-}
+-
+-const EffectBox = ({ image, level, name, initialTime, duration }: Pick<EffectType, 'image' | 'level' | 'initialTime' | 'name' | 'duration'>) => {
+-  const [currentTime, setCurrentTime] = useState(Date.now())
+-
+-  useEffect(() => {
+-    const interval = setInterval(() => {
+-      setCurrentTime(Date.now())
+-    }, 100)
+-    return () => clearInterval(interval)
+-  }, [])
+-
+-  const timeElapsed = (currentTime - initialTime) / 1000
+-  const timeRemaining = Math.max(0, duration - timeElapsed)
+-  const progress = duration > 0 ? Math.max(0, Math.min(1, timeRemaining / duration)) : 0
+-  const formattedTime = useMemo(() => formatTime(timeRemaining), [timeRemaining])
+-
+-  // Convert level to Roman numerals
+-  const toRomanNumeral = (num: number): string => {
+-    if (num <= 0) return ''
+-    const romanNumerals = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
+-    return romanNumerals[num - 1] || `${num}`
+-  }
+-
+-  const levelText = level > 0 && level < 256 ? ` ${toRomanNumeral(level + 1)}` : ''
+-
+-  return (
+-    <div className='effect-box'>
+-      <div className='effect-box__progress-bg' style={{ width: `${progress * 100}%` }} />
+-      <img className='effect-box__image' src={image} alt='' />
+-      <div className='effect-box__content'>
+-        <div className='effect-box__title'>{name}{levelText}</div>
+-        {formattedTime && (
+-          <div className='effect-box__time'>{formattedTime}</div>
+-        )}
+-      </div>
+-    </div>
+-  )
+-}
++export type { EffectType } from '../mineflayer/playerEffects'
+ 
+ export const defaultIndicatorsState = {
+   chunksLoading: false,
+@@ -108,7 +54,7 @@ export default ({
+       key
+     }
+   })
+-  return <div className='indicators-container-outer'>
++  return <>{displayEffects && <EffectsHud effects={effects} />}<div className='indicators-container-outer'>
+     <div className='indicators-container'>
+       {
+         displayIndicators && indicatorsMapped.map((indicator) => <div
+@@ -123,17 +69,51 @@ export default ({
+         </div>)
+       }
+     </div>
+-    {displayEffects && <EffectsInner effects={effects} />}
+-  </div>
++  </div></>
+ }
+ 
+-const EffectsInner = ({ effects }: { effects: readonly EffectType[] }) => {
+-  return <div className='effects-container'>
+-    {effects.map((effect) => (
+-      <EffectBox
+-        key={`effectBox-${effect.id}`}
+-        {...effect}
+-      />
+-    ))}
++/**
++ * The game's effect icons at the top right (Hud.extractEffects), in the GUI's pixels: a 24x24 frame each (a beacon's or a
++ * conduit's: the ambient frame) with its 18x18 icon at +3,+3; beneficial ones from the right at y 1, the others (harmful,
++ * neutral) under them at y 27, 25 apart, in the reverse of the game's order of effects; those whose icon is hidden not
++ * shown. An icon blinks in its last 10 s (not an ambient one), redrawn at each tick then.
++ */
++const EffectsHud = ({ effects }: { effects: readonly EffectType[] }) => {
++  const [now, setNow] = useState(Date.now)
++  useEffect(() => {
++    let timer: ReturnType<typeof setTimeout> | undefined
++    const plan = () => {
++      const wait = nextIconChange(effects)
++      if (wait !== Number.POSITIVE_INFINITY) {
++        timer = setTimeout(() => {
++          setNow(Date.now())
++          plan()
++        // (at most a minute ahead: a timer's delay is a 32-bit number of ms, and a huge duration must not overflow it)
++        }, Math.min(60_000, Math.max(16, wait)))
++      }
++    }
++    setNow(Date.now())
++    plan()
++    return () => clearTimeout(timer)
++  }, [effects])
++
++  let beneficial = 0
++  let other = 0
++  return <div className='effects-hud'>
++    {sortEffects(effects, now, true).filter(effect => effect.showIcon).map(effect => {
++      const column = effect.beneficial ? ++beneficial : ++other
++      return <div
++        key={effect.id}
++        className='effects-hud__frame'
++        data-effect={effect.name}
++        style={{
++          right: 25 * column - 24,
++          top: effect.beneficial ? 1 : 27,
++          backgroundImage: `url(${effect.ambient ? effectFrames.hudFrameAmbient : effectFrames.hudFrame})`,
++        }}
++      >
++        {effect.image && <img className='effects-hud__icon' src={effect.image} alt='' style={{ opacity: iconAlpha(effect, now) }} />}
++      </div>
++    })}
+   </div>
+ }
+diff --git a/src/react/IndicatorEffectsProvider.tsx b/src/react/IndicatorEffectsProvider.tsx
+index e96e15a..70b0c3f 100644
+--- a/src/react/IndicatorEffectsProvider.tsx
++++ b/src/react/IndicatorEffectsProvider.tsx
+@@ -1,65 +1,17 @@
+ import { proxy, subscribe, useSnapshot } from 'valtio'
+-import { useEffect, useMemo, useState } from 'react'
++import { useEffect, useState } from 'react'
+ import { subscribeKey } from 'valtio/utils'
+-import { Effect } from 'mineflayer'
+-import { inGameError } from '../utils'
+ import { fsState } from '../loadSave'
+ import { gameAdditionalState, miscUiState } from '../globalState'
+-import IndicatorEffects, { EffectType, defaultIndicatorsState } from './IndicatorEffects'
+-import { images } from './effectsImages'
++// (the player's effects: kept from the server's packets there, from the bot's creation on)
++import { effectsState } from '../mineflayer/playerEffects'
++import IndicatorEffects, { defaultIndicatorsState } from './IndicatorEffects'
+ 
+ export const state = proxy({
+   indicators: {
+   },
+-  effects: [] as EffectType[]
+ })
+ 
+-export const addEffect = (newEffect: Effect) => {
+-  const effectData = loadedData.effectsArray.find(e => e.id === newEffect.id)
+-  const name = effectData?.name ?? `unknown: ${newEffect.id}`
+-  const nameKebab = name.replaceAll(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`).slice(1)
+-  const image = images[nameKebab] ?? null
+-  if (!image) {
+-    inGameError(`received unknown effect id ${newEffect.id}`)
+-    return
+-  }
+-
+-  const effectIndex = getEffectIndex({ id: newEffect.id })
+-  if (typeof effectIndex === 'number') {
+-    state.effects[effectIndex].initialTime = Date.now()
+-    state.effects[effectIndex].level = newEffect.amplifier
+-    state.effects[effectIndex].duration = newEffect.duration / 20 // convert ticks to seconds
+-  } else {
+-    const effect: EffectType = {
+-      id: newEffect.id,
+-      // (its name as the game shows it, in the player's language — not its data's id)
+-      name: effectData?.displayName ?? name,
+-      image,
+-      level: newEffect.amplifier,
+-      initialTime: Date.now(),
+-      duration: newEffect.duration / 20, // convert ticks to seconds
+-    }
+-    state.effects.push(effect)
+-  }
+-}
+-
+-const removeEffect = (id: number) => {
+-  for (const [index, effect] of (state.effects).entries()) {
+-    if (effect.id === id) {
+-      state.effects.splice(index, 1)
+-    }
+-  }
+-}
+-
+-const getEffectIndex = (newEffect: Pick<EffectType, 'id'>) => {
+-  for (const [index, effect] of (state.effects).entries()) {
+-    if (effect.id === newEffect.id) {
+-      return index
+-    }
+-  }
+-  return null
+-}
+-
+ export default ({ displayEffects = true, displayIndicators = true }: { displayEffects?: boolean, displayIndicators?: boolean }) => {
+   const [dummyState, setDummyState] = useState(false)
+   const stateIndicators = useSnapshot(state.indicators)
+@@ -81,7 +33,7 @@ export default ({ displayEffects = true, displayIndicators = true }: { displayEf
+     ...stateIndicators,
+   }
+ 
+-  const effects = useSnapshot(state.effects)
++  const { effects, shownByScreen } = useSnapshot(effectsState)
+ 
+   useEffect(() => {
+     // update bot related states
+@@ -91,37 +43,11 @@ export default ({ displayEffects = true, displayIndicators = true }: { displayEf
+     return () => clearInterval(interval)
+   }, [])
+ 
+-  useMemo(() => {
+-    const effectsImages = Object.fromEntries(loadedData.effectsArray.map((effect) => {
+-      const nameKebab = effect.name.replaceAll(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`).slice(1)
+-      return [effect.id, images[nameKebab]]
+-    }))
+-    const gotEffect = (entity: import('prismarine-entity').Entity, effect: Effect) => {
+-      if (entity.id !== bot.entity.id) return
+-      addEffect(effect)
+-    }
+-    bot.on('entityEffect', gotEffect)
+-
+-    // gotEffect(bot.entity, {
+-    //   id: 1,
+-    //   amplifier: 1,
+-    //   duration: 100,
+-    // })
+-
+-    for (const effect of Object.values(bot.entity.effects ?? {})) {
+-      gotEffect(bot.entity, effect)
+-    }
+-
+-    bot.on('entityEffectEnd', (entity, effect) => {
+-      if (entity.id !== bot.entity.id) return
+-      removeEffect(effect.id)
+-    })
+-  }, [])
+-
+   return <IndicatorEffects
+     indicators={allIndicators}
+     effects={effects}
+     displayIndicators={displayIndicators}
+-    displayEffects={displayEffects}
++    // (Hud.extractEffects: not while the open screen shows them, the inventory)
++    displayEffects={displayEffects && !shownByScreen}
+   />
+ }
+diff --git a/src/react/effectsImages.ts b/src/react/effectsImages.ts
+index 832d964..b264bb7 100644
+--- a/src/react/effectsImages.ts
++++ b/src/react/effectsImages.ts
+@@ -31,6 +31,21 @@ import mining_fatigue from 'mc-assets/dist/other-textures/latest/mob_effect/mini
+ import saturation from 'mc-assets/dist/other-textures/latest/mob_effect/saturation.png'
+ import water_breathing from 'mc-assets/dist/other-textures/latest/mob_effect/water_breathing.png'
+ import darkness from 'mc-assets/dist/other-textures/latest/mob_effect/darkness.png'
++// (the effects of 1.20.5 and later, and the frames the game draws the icons on: the HUD's 24x24 ones, the inventory's
++// nine-sliced 32x32 ones (border 4) — all from the pinned mc-assets, nothing fetched elsewhere)
++import trial_omen from 'mc-assets/dist/other-textures/latest/mob_effect/trial_omen.png'
++import raid_omen from 'mc-assets/dist/other-textures/latest/mob_effect/raid_omen.png'
++import wind_charged from 'mc-assets/dist/other-textures/latest/mob_effect/wind_charged.png'
++import weaving from 'mc-assets/dist/other-textures/latest/mob_effect/weaving.png'
++import oozing from 'mc-assets/dist/other-textures/latest/mob_effect/oozing.png'
++import infested from 'mc-assets/dist/other-textures/latest/mob_effect/infested.png'
++import breath_of_the_nautilus from 'mc-assets/dist/other-textures/latest/mob_effect/breath_of_the_nautilus.png'
++import hudFrame from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/effect_background.png'
++import hudFrameAmbient from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/effect_background_ambient.png'
++import inventoryFrame from 'mc-assets/dist/other-textures/latest/gui/sprites/container/inventory/effect_background.png'
++import inventoryFrameAmbient from 'mc-assets/dist/other-textures/latest/gui/sprites/container/inventory/effect_background_ambient.png'
++
++export const effectFrames = { hudFrame, hudFrameAmbient, inventoryFrame, inventoryFrameAmbient }
+ 
+ interface Images {
+   [key: string]: string;
+@@ -72,5 +87,12 @@ export const images: Images = {
+   mining_fatigue,
+   saturation,
+   water_breathing,
+-  darkness
++  darkness,
++  trial_omen,
++  raid_omen,
++  wind_charged,
++  weaving,
++  oozing,
++  infested,
++  breath_of_the_nautilus,
+ }
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index 1fae83f..c92bd2d 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -21,6 +21,7 @@ import { withWindowTypes } from '../../windowTypes'
+ import { PlayerModelViewer } from './PlayerModelViewer'
+ import { withMerchantTrades } from './merchant'
+ import { renderMountEntity, renderWindowLayer } from './WindowLayers'
++import { InventoryEffects } from './InventoryEffects'
+ import { buildItemMapper, textureConfig, clearInventoryCaches, formatWindowTitle } from './sharedConnectorSetup'
+ import { uiKeyText } from '../../uiLanguage'
+ 
+@@ -185,7 +186,10 @@ export const Inventory = () => {
+               renderLayer={renderWindowLayer}
+               enableNotes={inventoryNotesEnabled}
+               noWatermark
+-            />
++            >
++              {/* (the player's effects beside the window, as the game's inventory screens show them) */}
++              {(inventoryType === 'player' || inventoryType === 'creative') && <InventoryEffects active={isInventoryOnTop} />}
++            </InventoryOverlay>
+           </InventoryProvider>
+         </ScaleProvider>
+       </TextureProvider>
+diff --git a/src/react/inventory/InventoryEffects.css b/src/react/inventory/InventoryEffects.css
+new file mode 100644
+index 0000000..9c993ec
+--- /dev/null
++++ b/src/react/inventory/InventoryEffects.css
+@@ -0,0 +1,58 @@
++/* The effects beside the inventory (InventoryEffects.tsx), in the GUI's pixels: the box is scaled by the GUI scale. */
++.inventory-effects {
++  position: absolute;
++  width: 0;
++  height: 0;
++  transform-origin: top left;
++  pointer-events: none;
++  image-rendering: pixelated;
++  z-index: 2;
++}
++
++/* a nine-sliced frame (border 4); the text's line boxes 1 pixel above the game's y, so its capitals' tops are there */
++.inventory-effect {
++  position: absolute;
++  left: 0;
++  box-sizing: border-box;
++  width: max-content;
++  height: 32px;
++  padding: 2px 3px 0 28px;
++  border: 4px solid transparent;
++  border-image-slice: 4 fill;
++  border-image-width: 4px;
++  border-image-repeat: repeat;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  line-height: 9px;
++  white-space: nowrap;
++  pointer-events: auto;
++}
++
++/* (the icon alone: less than 120 pixels of room) */
++.inventory-effect--small {
++  width: 32px;
++  padding: 0;
++}
++
++.inventory-effect__icon {
++  position: absolute;
++  left: 3px;
++  top: 3px;
++  width: 18px;
++  height: 18px;
++}
++
++.inventory-effect__name {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  /* (room for the shadow of a descender, which overflow would cut) */
++  padding-bottom: 1px;
++  margin-bottom: -1px;
++  color: #ffffff;
++  text-shadow: 1px 1px 0 #3f3f3f;
++}
++
++.inventory-effect__time {
++  color: #808080;
++  text-shadow: 1px 1px 0 #202020;
++}
+diff --git a/src/react/inventory/InventoryEffects.tsx b/src/react/inventory/InventoryEffects.tsx
+new file mode 100644
+index 0000000..24c4d33
+--- /dev/null
++++ b/src/react/inventory/InventoryEffects.tsx
+@@ -0,0 +1,110 @@
++// Orthros: the player's effects beside the inventory, as the game's inventory screens show them (EffectsInInventory,
++// 26.x: InventoryScreen and CreativeModeInventoryScreen), drawn in the inventory overlay (its children) in the GUI's
++// pixels. Each effect is a nine-sliced 32-high frame (a beacon's or a conduit's: the ambient one) at the window's right
++// (x = its right + 2, from its top, 33 apart — squeezed into 132 past 5 effects), in the game's order of effects: with
++// 120 pixels of room, as wide as its name and time need (+39, at most the room - 7), the 18x18 icon at +7,+7, the name
++// with its level (white) at +32,+7 and the time left (grey) under it; with 32 to 119 pixels, the icon alone. A name cut
++// short, or an icon alone, shows the name and time in a tooltip under the mouse. With less room, nothing: the HUD keeps
++// showing the effects (Screen.showsActiveEffects).
++import { useEffect, useLayoutEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { Tooltip, useScale } from 'minecraft-inventory/src'
++import { effectFrames } from '../effectsImages'
++import { EffectType, effectDuration, effectName, effectsState, sortEffects } from '../../mineflayer/playerEffects'
++import './InventoryEffects.css'
++
++type Layout = { left: number, top: number, room: number }
++
++const EffectEntry = ({ effect, now, top, maxWidth, wide }: { effect: EffectType, now: number, top: number, maxWidth: number, wide: boolean }) => {
++  const [hovered, setHovered] = useState(false)
++  const [clipped, setClipped] = useState(false)
++  const nameRef = useRef<HTMLDivElement>(null)
++  const name = effectName(effect)
++  const duration = effectDuration(effect, now)
++  return <div
++    className={wide ? 'inventory-effect' : 'inventory-effect inventory-effect--small'}
++    data-effect={effect.name}
++    style={{ top, maxWidth, borderImageSource: `url(${effect.ambient ? effectFrames.inventoryFrameAmbient : effectFrames.inventoryFrame})` }}
++    onMouseEnter={() => {
++      const element = nameRef.current
++      setClipped(!!element && element.scrollWidth > element.clientWidth)
++      setHovered(true)
++    }}
++    onMouseLeave={() => setHovered(false)}
++  >
++    {effect.image && <img className='inventory-effect__icon' src={effect.image} alt='' />}
++    {wide && <>
++      <div ref={nameRef} className='inventory-effect__name'>{name}</div>
++      <div className='inventory-effect__time'>{duration}</div>
++    </>}
++    <Tooltip item={{ type: 0, count: 1, displayName: name, extraLines: [{ text: duration }] }} visible={hovered && (!wide || clipped)} />
++  </div>
++}
++
++export const InventoryEffects = ({ active }: { active: boolean }) => {
++  const { scale } = useScale()
++  const { effects } = useSnapshot(effectsState)
++  const rootRef = useRef<HTMLDivElement>(null)
++  const [layout, setLayout] = useState<Layout | null>(null)
++  const [now, setNow] = useState(Date.now)
++
++  // (the window's place: the overlay centres it — its size changes with the window's and the screen's)
++  useLayoutEffect(() => {
++    const overlay = rootRef.current?.parentElement?.closest('.mc-inv-overlay')
++    const content = overlay?.querySelector('.mc-inv-overlay-content')
++    if (!overlay || !content) return
++    const measure = () => {
++      const outer = overlay.getBoundingClientRect()
++      const box = content.getBoundingClientRect()
++      if (!outer.width || !box.width) return setLayout(null)
++      // (the room ends at the screen's edge, or at the item list's panel when it is on the right: creative)
++      const right = overlay.querySelector('.mc-inv-overlay-side-right')?.getBoundingClientRect().left ?? outer.right
++      const left = Math.round((box.right - outer.left) / scale) + 2
++      setLayout({ left, top: Math.round((box.top - outer.top) / scale), room: Math.floor((right - outer.left) / scale) - left })
++    }
++    measure()
++    const resized = new ResizeObserver(measure)
++    resized.observe(overlay)
++    resized.observe(content)
++    const panels = new MutationObserver(measure)
++    panels.observe(overlay, { childList: true })
++    return () => {
++      resized.disconnect()
++      panels.disconnect()
++    }
++  }, [scale])
++
++  const canSee = active && !!layout && layout.room >= 32
++  useEffect(() => {
++    effectsState.shownByScreen = canSee
++    return () => {
++      effectsState.shownByScreen = false
++    }
++  }, [canSee])
++
++  // (the times left: redrawn as they count down)
++  const showing = canSee && effects.length > 0
++  useEffect(() => {
++    if (!showing) return
++    const interval = setInterval(() => setNow(Date.now()), 100)
++    return () => clearInterval(interval)
++  }, [showing])
++
++  const sorted = showing ? sortEffects(effects, now) : []
++  const step = sorted.length > 5 ? Math.trunc(132 / (sorted.length - 1)) : 33
++  const wide = !!layout && layout.room >= 120
++  return <div
++    ref={rootRef}
++    className='inventory-effects'
++    style={{ transform: `scale(${scale})`, left: (layout?.left ?? 0) * scale, top: (layout?.top ?? 0) * scale }}
++  >
++    {layout && sorted.map((effect, index) => <EffectEntry
++      key={effect.id}
++      effect={effect}
++      now={now}
++      top={index * step}
++      maxWidth={wide ? layout.room - 7 : 32}
++      wide={wide}
++    />)}
++  </div>
++}

@@ -1,0 +1,886 @@
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index b002c22..bc19acc 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1,8 +1,130 @@
++diff --git a/index.d.ts b/index.d.ts
++index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..2ea4c3763d56aaa6c36665f24aada7d010a1f86a 100644
++--- a/index.d.ts
+++++ b/index.d.ts
++@@ -342,12 +342,21 @@ export interface Bot extends TypedEmitter<BotEvents> {
++     count: number | null
++   ) => Promise<void>
++ 
++-  dig: ((block: Block, forceLook?: boolean | 'ignore') => Promise<void>) & ((block: Block, forceLook: boolean | 'ignore', digFace: 'auto' | Vec3 | 'raycast') => Promise<void>)
+++  dig: ((block: Block, forceLook?: boolean | 'ignore') => Promise<void>) & ((block: Block, forceLook: boolean | 'ignore', digFace: 'auto' | Vec3 | 'raycast', face?: number, options?: { manual?: boolean }) => Promise<void>)
++ 
++   stopDigging: () => void
++ 
+++  /** a manual dig's end (dig's options.manual): the finish sent (unless sendFinish is false) and the block broken locally */
+++  finishDigging: (sendFinish?: boolean) => void
+++
++   digTime: (block: Block) => number
++ 
+++  /** the progress one tick of digging the block makes now: 1 or more breaks it at once, 0 never */
+++  digProgress: (block: Block) => number
+++
+++  /** the eyes in water, as dig times count them (Entity.isEyeInFluid(WATER)) */
+++  isEyeInWater: () => boolean
+++
++   placeBlock: (referenceBlock: Block, faceVector: Vec3) => Promise<void>
++ 
++   placeEntity: (referenceBlock: Block, faceVector: Vec3) => Promise<Entity>
+ diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
+-index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c61314db11724 100644
++index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067f35e9d7a 100644
+ --- a/lib/plugins/digging.js
+ +++ b/lib/plugins/digging.js
+-@@ -236,15 +236,14 @@ function inject (bot) {
++@@ -15,7 +15,11 @@ function inject (bot) {
++   bot.targetDigFace = null
++   bot.lastDigTime = null
++ 
++-  async function dig (block, forceLook, digFace, face) {
+++  // options.manual: the caller drives the dig as the game's client does (MultiPlayerGameMode), keeping its progress tick by
+++  // tick — it goes on when the rate changes: a jump, the eyes leaving the water, an effect — and swinging the arm itself: no
+++  // timer and no swing here. bot.finishDigging() then sends the end and breaks the block locally; finishDigging(false) only
+++  // breaks it (a block broken at once: the start is all the game sends). A block that never breaks is started all the same.
+++  async function dig (block, forceLook, digFace, face, options) {
++     if (block === null || block === undefined) {
++       throw new Error('dig was called with an undefined or null block')
++     }
++@@ -24,7 +28,8 @@ function inject (bot) {
++       digFace = 'auto'
++     }
++ 
++-    const waitTime = bot.digTime(block)
+++    const manual = options?.manual === true
+++    const waitTime = manual ? 0 : bot.digTime(block)
++     if (waitTime === Infinity) {
++       throw new Error(`dig time for ${block?.name ?? block} is Infinity`)
++     }
++@@ -133,20 +138,24 @@ function inject (bot) {
++       face: bot.targetDigFace, // default face is 1 (top)
++       sequence: bot._nextSequence()
++     })
++-    waitTimeout = setTimeout(finishDigging, waitTime)
+++    if (!manual) waitTimeout = setTimeout(finishDigging, waitTime)
++     bot.targetDigBlock = block
++-    bot.swingArm()
++-
++-    swingInterval = setInterval(() => {
+++    bot.finishDigging = finishDigging
+++    if (!manual) {
++       bot.swingArm()
++-    }, 350)
++ 
++-    function finishDigging () {
+++      swingInterval = setInterval(() => {
+++        bot.swingArm()
+++      }, 350)
+++    }
+++
+++    function finishDigging (sendFinish = true) {
++       clearInterval(swingInterval)
++       clearTimeout(waitTimeout)
++       swingInterval = null
++       waitTimeout = null
++-      if (bot.targetDigBlock) {
+++      bot.finishDigging = noFinish
+++      if (bot.targetDigBlock && sendFinish) {
++         bot._client.write('block_dig', {
++           status: 2, // finish digging
++           location: bot.targetDigBlock.position,
++@@ -177,6 +186,7 @@ function inject (bot) {
++       clearTimeout(waitTimeout)
++       swingInterval = null
++       waitTimeout = null
+++      bot.finishDigging = noFinish
++       bot._client.write('block_dig', {
++         status: 1, // cancel digging
++         location: bot.targetDigBlock.position,
++@@ -202,6 +212,7 @@ function inject (bot) {
++       clearTimeout(waitTimeout)
++       swingInterval = null
++       waitTimeout = null
+++      bot.finishDigging = noFinish
++       bot.targetDigBlock = null
++       bot.targetDigFace = null
++       bot.lastDigTime = performance.now()
++@@ -212,10 +223,10 @@ function inject (bot) {
++     await diggingTask.promise
++   }
++ 
+++  // a death stops the dig (the game's death screen: stopDestroyBlock); the dig events' listeners stay — removing them all
+++  // left every later break of the session without its listeners (the break's sound and particles)
++   bot.on('death', () => {
++     try {
++-      bot.removeAllListeners('diggingAborted')
++-      bot.removeAllListeners('diggingCompleted')
++       bot.stopDigging()
++     } catch (_) {}
++   })
++@@ -228,7 +239,9 @@ function inject (bot) {
++     )
++   }
++ 
++-  function digTime (block) {
+++  // what a dig depends on now (Player.getDestroySpeed): the held item, its enchantments and the helmet's (Aqua Affinity), the
+++  // eyes in water, the feet off the ground, the effects and the player's attributes — block.digTime's and digProgress's arguments
+++  function digConditions () {
++     let type = null
++     let enchantments = []
++ 
++@@ -236,35 +249,62 @@ function inject (bot) {
+      const currentlyHeldItem = bot.heldItem
+      if (currentlyHeldItem) {
+        type = currentlyHeldItem.type
+@@ -20,21 +142,48 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c6131
+      }
+  
+      const creative = bot.game.gameMode === 'creative'
+-@@ -254,7 +253,8 @@ function inject (bot) {
+-       ['water', 'flowing_water'].includes(bot._getBlockAtEyeLevel()?.name),
++-    return block.digTime(
+++    return [
++       type,
++       creative,
++-      ['water', 'flowing_water'].includes(bot._getBlockAtEyeLevel()?.name),
+++      bot.isEyeInWater(),
+        !bot.entity.onGround,
+        enchantments,
+ -      bot.entity.effects
++-    )
+ +      bot.entity.effects,
+ +      bot.entity.attributes
+-     )
+++    ]
+++  }
+++
+++  function digTime (block) {
+++    return block.digTime(...digConditions())
+++  }
+++
+++  // the progress one tick of digging makes now (BlockBehaviour.getDestroyProgress): 1 or more breaks the block at once
+++  function digProgress (block) {
+++    return block.digProgress(...digConditions())
+    }
+  
+-@@ -268,3 +268,14 @@ function inject (bot) {
++   bot._getBlockAtEyeLevel = () => bot.entity.position && bot.blockAt(bot.entity.position.offset(0, bot.entity.eyeHeight, 0))
+++  // the eyes in water (Entity.isEyeInFluid(WATER)), here the block at eye level named water: a client that knows its pose's
+++  // eye height and the water's surface replaces it
+++  bot.isEyeInWater = () => ['water', 'flowing_water'].includes(bot._getBlockAtEyeLevel()?.name)
++   bot.dig = dig
++   bot.stopDigging = noop
+++  bot.finishDigging = noFinish
++   bot.canDigBlock = canDigBlock
++   bot.digTime = digTime
+++  bot.digProgress = digProgress
++ }
++ 
+  function noop (err) {
+    if (err) throw err
+  }
+ +
+++function noFinish () {}
+++
+ +// An item's enchantments as a list, whatever the item: a shape this code does not expect must never stop digging (nor
+ +// the physics tick that asks for the dig time)
+ +function enchantsOf (item) {
+@@ -46,10 +195,37 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..9514cd8cf8f9e8ad266ce8ac6e3c6131
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..ff11a7fd29dc8ca516c8ad83912ef61c115d0c54 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..e57332922acda9e7a00531c20e84b01e27eea5b7 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+-@@ -1241,15 +1241,34 @@ function inject (bot) {
++@@ -124,6 +124,26 @@ function inject (bot) {
++     bot.entities = {}
++   })
++ 
+++  // A respawn (a death, the end's exit, a dimension change) keeps the player's entity, as the game's client does
+++  // (ClientPacketListener.handleRespawn: the new LocalPlayer takes the old one's id). A world switch (blocks.js, whose
+++  // listener runs before this one) emptied bot.entities: the player goes back there, so that the server's next updates of
+++  // it (attributes, effects, metadata) reach bot.entity, not a new entity. Its attributes keep their base values, their
+++  // modifiers only with the packet's KEEP_ATTRIBUTE_MODIFIERS (bit 1 of copyMetadata from 1.20.5, the whole flag from
+++  // 1.16, never before): a death drops them (an Efficiency tool's, an Aqua Affinity helmet's), and the server sends again
+++  // only those that change later.
+++  bot._client.on('respawn', (packet) => {
+++    const self = bot.entity
+++    if (!self) return
+++    if (bot.entities[self.id] !== self) {
+++      bot.entities[self.id] = self
+++      self.isValid = true
+++    }
+++    const keepModifiers = typeof packet.copyMetadata === 'number' ? (packet.copyMetadata & 1) !== 0 : packet.copyMetadata === true
+++    if (keepModifiers || !self.attributes) return
+++    for (const attribute of Object.values(self.attributes)) attribute.modifiers = []
+++    bot.emit('entityAttributes', self)
+++  })
+++
++   bot._client.on('entity_equipment', (packet) => {
++     // entity equipment
++     const entity = fetchEntity(packet.entityId)
++@@ -1241,15 +1261,34 @@ function inject (bot) {
+      }
+    }
+  
+diff --git a/patches/prismarine-block@1.23.0.patch b/patches/prismarine-block@1.23.0.patch
+index b194054..27157dc 100644
+--- a/patches/prismarine-block@1.23.0.patch
++++ b/patches/prismarine-block@1.23.0.patch
+@@ -1,5 +1,24 @@
++diff --git a/index.d.ts b/index.d.ts
++index 087464374af2c746e4d36b661b50b386fad6b13c..bcf5a9eaff01dd9eadb8e31d1854639db477fc2b 100644
++--- a/index.d.ts
+++++ b/index.d.ts
++@@ -163,7 +163,13 @@ export declare class Block {
++      * @param enchantments list of enchantments from the held item (from simplified nbt data)
++      * @param effects effects on the bot (bot.entity.effects)
++      */
++-    digTime(heldItemType: number | null, creative: boolean, inWater: boolean, notOnGround: boolean, enchantments?: NormalizedEnchant[], effects?: Effect[]): number;
+++    digTime(heldItemType: number | null, creative: boolean, inWater: boolean, notOnGround: boolean, enchantments?: NormalizedEnchant[], effects?: Effect[], attributes?: Record<string, unknown>): number;
+++
+++    /**
+++     * The progress one tick of digging the block makes under these conditions (the game's getDestroyProgress): it breaks when
+++     * the ticks' progress adds up to 1, at once from 1 on, never at 0. Same parameters as digTime.
+++     */
+++    digProgress(heldItemType: number | null, creative: boolean, inWater: boolean, notOnGround: boolean, enchantments?: NormalizedEnchant[], effects?: Effect[], attributes?: Record<string, unknown>): number;
++ 
++     static fromStateId(stateId: number, biomeId: number): Block;
++ 
+ diff --git a/index.js b/index.js
+-index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..467da4f7b360be0df5eff743a974bfce2dc9abd0 100644
++index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..0d8c77890315c8db58aa218ed71ff3f0a143e273 100644
+ --- a/index.js
+ +++ b/index.js
+ @@ -115,24 +115,34 @@ function provider (registry, { Biome, version }) {
+@@ -48,7 +67,7 @@ index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..467da4f7b360be0df5eff743a974bfce
+    function getMiningFatigueMultiplier (effectLevel) {
+      switch (effectLevel) {
+        case 0: return 1.0
+-@@ -424,7 +434,7 @@ function provider (registry, { Biome, version }) {
++@@ -424,9 +434,35 @@ function provider (registry, { Biome, version }) {
+      // http://minecraft.gamepedia.com/Breaking#Calculation
+      // for more concrete information, look up following Minecraft methods (assuming yarn mappings):
+      // AbstractBlock#calcBlockBreakingDelta, PlayerEntity#getBlockBreakingSpeed, PlayerEntity#canHarvest
+@@ -56,20 +75,64 @@ index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..467da4f7b360be0df5eff743a974bfce
+ +    digTime (heldItemType, creative, inWater, notOnGround, enchantments = [], effects = {}, attributes = {}) {
+        if (creative) return 0
+  
+++      const blockBreakingDelta = this.digProgress(heldItemType, creative, inWater, notOnGround, enchantments, effects, attributes)
+++
+++      // We will never be capable of breaking block if delta is zero, so abort now and return infinity
+++      if (blockBreakingDelta === 0.0) {
+++        return Infinity
+++      }
+++
+++      // If breaking delta is more than 1.0 per tick, the block is broken instantly, so return 0
+++      if (blockBreakingDelta >= 1.0) {
+++        return 0
+++      }
+++
+++      // Determine how many ticks breaking will take, then convert to millis and return result
+++      // We round ticks up because if progress is below 1.0, it will be finished next tick
+++
+++      const ticksToBreakBlock = Math.ceil(1.0 / blockBreakingDelta)
+++      return ticksToBreakBlock * 50
+++    }
+++
+++    // The progress one tick of digging makes (BlockBehaviour.getDestroyProgress: the breaking speed / the hardness / 30, or
+++    // 100 without the right tool): the block breaks when the ticks' progress adds up to 1 — at once from 1 on (in creative
+++    // too), never at 0. A digger whose conditions change while it digs (a jump, the eyes leaving the water, an effect) adds
+++    // up each tick's own progress, as the game's client does.
+++    digProgress (heldItemType, creative, inWater, notOnGround, enchantments = [], effects = {}, attributes = {}) {
+++      if (creative) return 1
+++
+        const materialToolMultipliers = registry.materials[this.material]
+-@@ -460,10 +470,18 @@ function provider (registry, { Biome, version }) {
++       const isBestTool = heldItemType && materialToolMultipliers && materialToolMultipliers[heldItemType]
++ 
++@@ -437,9 +473,13 @@ function provider (registry, { Biome, version }) {
++         blockBreakingSpeed = materialToolMultipliers[heldItemType]
++       }
++ 
++-      // Efficiency is applied if tools speed multiplier is more than 1.0
+++      // Efficiency is applied if tools speed multiplier is more than 1.0: 1.21+, the player's mining_efficiency attribute
+++      // (Efficiency one of its modifiers) when the server sent it, else the held item's enchantment
+++      const miningEfficiency = getAttributeValue(attributes, ['minecraft:mining_efficiency', 'mining_efficiency', 'player.mining_efficiency'], 0, 1024)
++       const efficiencyLevel = getEnchantmentLevel('efficiency', enchantments)
++-      if (efficiencyLevel > 0 && blockBreakingSpeed > 1.0) {
+++      if (miningEfficiency !== undefined) {
+++        if (blockBreakingSpeed > 1.0) blockBreakingSpeed += miningEfficiency
+++      } else if (efficiencyLevel > 0 && blockBreakingSpeed > 1.0) {
++         blockBreakingSpeed += efficiencyLevel * efficiencyLevel + 1
++       }
++ 
++@@ -460,10 +500,18 @@ function provider (registry, { Biome, version }) {
+          blockBreakingSpeed *= getMiningFatigueMultiplier(miningFatigueLevel)
+        }
+  
+ -      // Apply 5x breaking speed de-buff if we are submerged in water and do not have aqua affinity
+ +      // 1.20.5+: the player's block_break_speed attribute (1 unless a command or an item changes it)
+-+      blockBreakingSpeed *= getAttributeValue(attributes, ['minecraft:block_break_speed', 'player.block_break_speed', 'minecraft:player.block_break_speed'], 0, 1024) ?? 1
+++      blockBreakingSpeed *= getAttributeValue(attributes, ['minecraft:block_break_speed', 'player.block_break_speed', 'minecraft:player.block_break_speed', 'block_break_speed'], 0, 1024) ?? 1
+ +
+ +      // Apply 5x breaking speed de-buff if we are submerged in water and do not have aqua affinity: 1.21+, the player's
+-+      // submerged_mining_speed attribute (0.2, Aqua Affinity one of its modifiers) when the server sent it (only under its
+-+      // registry name: the older names of a version's table may not match the server's ids)
+++      // submerged_mining_speed attribute (0.2, Aqua Affinity one of its modifiers) when the server sent it (the client's
+++      // protocol data names the 1.21+ attributes by their registry ids: tools/minecraft's makeOptimizedMcData)
+        const aquaAffinityLevel = getEnchantmentLevel('aqua_affinity', enchantments)
+-+      const submergedMiningSpeed = getAttributeValue(attributes, ['minecraft:submerged_mining_speed'], 0, 20)
+++      const submergedMiningSpeed = getAttributeValue(attributes, ['minecraft:submerged_mining_speed', 'submerged_mining_speed', 'player.submerged_mining_speed'], 0, 20)
+  
+ -      if (inWater && aquaAffinityLevel === 0) {
+ +      if (inWater && submergedMiningSpeed !== undefined) {
+@@ -78,3 +141,34 @@ index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..467da4f7b360be0df5eff743a974bfce
+          blockBreakingSpeed /= 5.0
+        }
+  
++@@ -476,28 +524,12 @@ function provider (registry, { Biome, version }) {
++       const blockHardness = this.hardness
++       const matchingToolMultiplier = this.canHarvest(heldItemType) ? 30.0 : 100.0
++ 
++-      let blockBreakingDelta = blockBreakingSpeed / blockHardness / matchingToolMultiplier
++-
++       // Delta will always be zero if block has -1.0 durability
++       if (blockHardness === -1.0) {
++-        blockBreakingDelta = 0.0
++-      }
++-
++-      // We will never be capable of breaking block if delta is zero, so abort now and return infinity
++-      if (blockBreakingDelta === 0.0) {
++-        return Infinity
+++        return 0.0
++       }
++ 
++-      // If breaking delta is more than 1.0 per tick, the block is broken instantly, so return 0
++-      if (blockBreakingDelta >= 1.0) {
++-        return 0
++-      }
++-
++-      // Determine how many ticks breaking will take, then convert to millis and return result
++-      // We round ticks up because if progress is below 1.0, it will be finished next tick
++-
++-      const ticksToBreakBlock = Math.ceil(1.0 / blockBreakingDelta)
++-      return ticksToBreakBlock * 50
+++      return blockBreakingSpeed / blockHardness / matchingToolMultiplier
++     }
++   }
++ 
+diff --git a/src/mineflayer/blockBreaking.test.ts b/src/mineflayer/blockBreaking.test.ts
+new file mode 100644
+index 0000000..f050aef
+--- /dev/null
++++ b/src/mineflayer/blockBreaking.test.ts
+@@ -0,0 +1,149 @@
++import { EventEmitter } from 'node:events'
++import { expect, test } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import PrismarineBlock from 'prismarine-block'
++import PrismarineItem from 'prismarine-item'
++import { inject } from 'mineflayer-mouse/dist/mouse'
++import digging from 'mineflayer/lib/plugins/digging'
++import entities from 'mineflayer/lib/plugins/entities'
++import { isEyeInWater, vanillaBlockBreaking } from './blockBreaking'
++
++// Vanilla block breaking (blockBreaking.ts, mineflayer's manual dig, prismarine-block's digProgress): what a regression would
++// break is mining itself — a dig starting over at each jump (the bug this replaced), a finish the server refuses as too early,
++// a block that never breaks — and the 5× slower mining with the eyes in water.
++
++const registry = minecraftData('26.1')
++const Block = PrismarineBlock('26.1')
++const Item = PrismarineItem('26.1')
++
++const at = (name: string, pos: Vec3, properties?: Record<string, string | number | boolean>) => {
++  const block = properties ? Block.fromProperties(name, properties as Record<string, string | number>, 0) : Block.fromStateId(registry.blocksByName[name].defaultState, 0)
++  block.position = pos
++  return block
++}
++
++/** a survival player on the ground facing a stone block 2 blocks north, mineflayer's dig plugin, mineflayer-mouse, this module */
++const makeBot = () => {
++  const blocks = new Map<string, any>()
++  const target = new Vec3(0, 65, -2)
++  blocks.set(target.toString(), at('stone', target))
++  const written: Array<{ status: number, tick: number }> = []
++  const bot = Object.assign(new EventEmitter(), {
++    version: '26.1',
++    registry,
++    game: { gameMode: 'survival' },
++    controlState: {},
++    heldItem: new Item(registry.itemsByName.wooden_pickaxe.id, 1),
++    entity: { id: 1, position: new Vec3(0.5, 64, 0.5), yaw: 0, pitch: 0, onGround: true, effects: {}, attributes: {}, eyeHeight: 1.62, metadata: [] },
++    entities: {},
++    players: {},
++    inventory: { slots: [] },
++    getEquipmentDestSlot: () => 5,
++    supportFeature: () => false,
++    getControlState: () => false,
++    canDigBlock: () => true,
++    swingArm () {},
++    _nextSequence: () => 1,
++    blockAt: (pos: Vec3) => bot.world.getBlock(pos),
++    world: {
++      getBlock: (pos: Vec3) => blocks.get(pos.floored().toString()) ?? at('air', pos.floored()),
++      raycast (from: Vec3) {
++        const block = blocks.get(target.toString())
++        return block && Object.assign(block, { face: 3, intersect: new Vec3(0.5, from.y, -1) })
++      },
++    },
++    _updateBlockState (pos: Vec3, stateId: number) {
++      const old = bot.world.getBlock(pos)
++      if (stateId === 0) blocks.delete(pos.toString())
++      bot.emit(`blockUpdate:${pos.toString()}`, old, bot.world.getBlock(pos))
++    },
++    _client: new EventEmitter(),
++  }) as any
++  bot._client.write = (name: string, data: { status: number }) => {
++    if (name === 'block_dig') written.push({ status: data.status, tick: bot.mouse.tick })
++  }
++  digging(bot)
++  entities(bot)
++  bot.entities[bot.entity.id] = bot.entity
++  inject(bot, {})
++  vanillaBlockBreaking(bot)
++  return { bot, written, target, blocks }
++}
++
++test('mining goes on through jumps and breaks after the progress of each tick; another held item starts it over', () => {
++  const { bot, written, target, blocks } = makeBot()
++  const stone = blocks.get(target.toString())
++  const pickaxe = bot.heldItem.type
++  bot.leftClickStart()
++  expect(written).toEqual([{ status: 0, tick: 0 }])
++
++  // on the ground 5 ticks, in the air 10 (5× slower), on the ground again: the game's float sum of each tick's progress
++  const onGroundAt = (tick: number) => tick <= 5 || tick > 15
++  let progress = 0
++  let breakTick = 0
++  while (progress < 1) {
++    breakTick++
++    progress = Math.fround(progress + Math.fround(stone.digProgress(pickaxe, false, false, !onGroundAt(breakTick), [], {}, {})))
++  }
++  for (let tick = 1; tick <= breakTick; tick++) {
++    bot.entity.onGround = onGroundAt(tick)
++    bot.emit('physicsTick')
++    if (tick < breakTick) expect(written.length, `tick ${tick}`).toBe(1)
++  }
++  // the finish at that tick (not one restart, not the timer of one rate), the block broken locally
++  expect(written).toEqual([{ status: 0, tick: 0 }, { status: 2, tick: breakTick }])
++  expect(blocks.has(target.toString())).toBe(false)
++  expect(breakTick).toBeGreaterThan(23)
++
++  // the next block: started after the 5 ticks' delay, then the held item changes — the dig starts over (abort, start)
++  blocks.set(target.toString(), at('stone', target))
++  for (let i = 0; i < 9; i++) bot.emit('physicsTick')
++  expect(written.slice(2).map(packet => packet.status)).toEqual([0])
++  bot.heldItem = new Item(registry.itemsByName.stone_pickaxe.id, 1)
++  bot.emit('physicsTick')
++  expect(written.slice(2).map(packet => packet.status)).toEqual([0, 1, 0])
++
++  bot.leftClickEnd()
++  expect(written.at(-1)!.status).toBe(1)
++
++  // the server's mining_efficiency (an Efficiency V tool's +26): a dimension change (KEEP_ALL_DATA, after its world switch)
++  // keeps the player's entity and its modifiers, a death respawn (nothing kept) drops them as the game's client does — a
++  // stale one finished the digs too early for the server, which left ghost blocks
++  const plain = bot.digProgress(stone)
++  const efficiency = { key: 'mining_efficiency', value: 0, modifiers: [{ id: 'minecraft:enchantment.efficiency/mainhand', amount: 26, operation: 0 }] }
++  bot.emit('worldSwitch')
++  bot._client.emit('respawn', { copyMetadata: 3 })
++  bot._client.emit('entity_update_attributes', { entityId: bot.entity.id, properties: [efficiency] })
++  expect(bot.digProgress(stone)).toBeGreaterThan(plain * 5)
++  bot._client.emit('respawn', { copyMetadata: 0 })
++  expect(bot.digProgress(stone)).toBe(plain)
++})
++
++test('eyes in water: under the water surface of their block, as each version tests it', () => {
++  const blocks = new Map<string, any>()
++  const bot = (version: string) => ({ version, world: { getBlock: (pos: Vec3) => blocks.get(pos.toString()) ?? at('air', pos) } })
++  const water = (y: number, level = 0) => blocks.set(new Vec3(0, y, 0).toString(), at('water', new Vec3(0, y, 0), { level }))
++  const eye = (y: number) => new Vec3(0.5, y, 0.5)
++
++  // a source with air above: its surface 8/9 up
++  water(64)
++  expect(isEyeInWater(bot('26.1'), eye(64.85))).toBe(true)
++  expect(isEyeInWater(bot('26.1'), eye(64.95))).toBe(false)
++  // 1.13 to 1.21: the eye 1/9 lower
++  expect(isEyeInWater(bot('1.21.4'), eye(64.95))).toBe(true)
++  expect(isEyeInWater(bot('1.21.4'), eye(65.05))).toBe(false)
++  // more water above: the whole block
++  water(65, 4)
++  expect(isEyeInWater(bot('26.1'), eye(64.95))).toBe(true)
++  // flowing water, level 4: 4/9 up
++  expect(isEyeInWater(bot('26.1'), eye(65.5))).toBe(false)
++  expect(isEyeInWater(bot('26.1'), eye(65.4))).toBe(true)
++  // a waterlogged block and seagrass hold a source
++  blocks.set(new Vec3(0, 65, 0).toString(), at('oak_stairs', new Vec3(0, 65, 0), { waterlogged: true }))
++  expect(isEyeInWater(bot('26.1'), eye(65.85))).toBe(true)
++  blocks.set(new Vec3(0, 65, 0).toString(), at('seagrass', new Vec3(0, 65, 0)))
++  expect(isEyeInWater(bot('26.1'), eye(65.85))).toBe(true)
++  blocks.set(new Vec3(0, 65, 0).toString(), at('oak_stairs', new Vec3(0, 65, 0), { waterlogged: false }))
++  expect(isEyeInWater(bot('26.1'), eye(65.85))).toBe(false)
++})
+diff --git a/src/mineflayer/blockBreaking.ts b/src/mineflayer/blockBreaking.ts
+new file mode 100644
+index 0000000..4102418
+--- /dev/null
++++ b/src/mineflayer/blockBreaking.ts
+@@ -0,0 +1,314 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { getBotEyePosition } from 'mineflayer-mouse/dist/reach'
++import { isWaterBlock } from '../sounds/waterSounds'
++
++// Block breaking as vanilla's client does it (MultiPlayerGameMode.startDestroyBlock, continueDestroyBlock and
++// stopDestroyBlock, driven by Minecraft.startAttack and continueAttack), in place of mineflayer-mouse's timer that started the
++// block over whenever its dig time changed. The progress grows each tick by what that tick's conditions allow
++// (Player.getDestroySpeed: on the ground or not, the eyes in water or not, the effects, the attributes), so a jump, a landing,
++// the eyes leaving the water or a new effect only changes the pace. A dig starts over only when its target changes: another
++// block, or another held item (sameDestroyTarget). The finish (block_dig 2) goes at the tick the progress reaches 1, and the
++// block breaks locally then; 5 ticks pass before the next block (destroyDelay). A block whose first tick is enough breaks
++// at the start, without that delay; in creative every block does, with it.
++// The packets are mineflayer's dig in its manual mode (patches/mineflayer@8.0.0.patch), the tick's progress prismarine-block's
++// digProgress (patches/prismarine-block@1.23.0.patch); the eyes in water are tested here (isEyeInWater).
++
++declare module 'mineflayer' {
++  interface BotEvents {
++    /** vanilla Player.resetAttackStrengthTicker outside an attack: a dig stopped (stopDestroyBlock) */
++    attackStrengthReset: () => void
++  }
++}
++
++/** MultiPlayerGameMode.destroyDelay: the ticks after a block broken by its progress, or in creative */
++const DESTROY_DELAY_TICKS = 5
++const AIR_BLOCKS = new Set(['air', 'cave_air', 'void_air'])
++/** Entity.updateFluidOnEyes from 1.13 to 1.21: the eye tested 0.11111111F lower */
++const EYE_FLUID_OFFSET = Math.fround(0.111_111_11)
++/** a block face's direction, by its number (mineflayer-mouse's) */
++const FACE_VECTORS = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(0, 0, -1), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(1, 0, 0)]
++
++type WorldBot = Pick<Bot, 'version'> & { world: { getBlock (pos: Vec3): Block | null } }
++
++/**
++ * The water in a block, in eighths (FluidState.getAmount): 8 for a source or falling water, 8 − level for flowing water (a water
++ * block's only state is its level: its metadata, before 1.13 too), 8 for a block holding water (waterlogged, kelp, seagrass, a
++ * bubble column); 0 without water
++ */
++export const waterAmount = (block: Block | null | undefined): number => {
++  if (!block) return 0
++  if (block.name === 'water' || block.name === 'flowing_water') {
++    const level = block.metadata ?? 0
++    return level === 0 || level >= 8 ? 8 : 8 - level
++  }
++  return isWaterBlock(block) ? 8 : 0
++}
++
++/** The water's surface in a block, from its bottom (FlowingFluid.getHeight): the whole block under more water, else its amount in ninths */
++export const waterHeight = (bot: WorldBot, pos: Vec3): number => {
++  const amount = waterAmount(bot.world.getBlock(pos))
++  if (!amount) return 0
++  return waterAmount(bot.world.getBlock(pos.offset(0, 1, 0))) ? 1 : amount / 9
++}
++
++/**
++ * The eyes in water as the game tests them (Entity.isEyeInFluid(FluidTags.WATER)), the eye at the pose's height: from 26.1 at
++ * or under the water's surface in its block (EntityFluidInteraction); from 1.13 the eye 1/9 lower, under the surface of its
++ * block (updateFluidOnEyes); before, under the surface of water at the eye's block, level/9 below its top (isInsideOfMaterial)
++ */
++export const isEyeInWater = (bot: WorldBot, eye: Vec3): boolean => {
++  const version = versionToNumber(bot.version)
++  if (version < versionToNumber('1.13')) {
++    const pos = eye.floored()
++    const block = bot.world.getBlock(pos)
++    if (block?.name !== 'water' && block?.name !== 'flowing_water') return false
++    const level = block.metadata >= 8 ? 0 : block.metadata
++    return eye.y < pos.y + 1 - level / 9
++  }
++  if (version < versionToNumber('26.1')) {
++    const y = eye.y - EYE_FLUID_OFFSET
++    const pos = new Vec3(Math.floor(eye.x), Math.floor(y), Math.floor(eye.z))
++    return pos.y + waterHeight(bot, pos) > y
++  }
++  const pos = eye.floored()
++  const height = waterHeight(bot, pos)
++  return height > 0 && eye.y <= pos.y + height
++}
++
++/**
++ * Vanilla ItemStack.isSameItemSameComponents (before 1.20.5 the item and its tag, before 1.13 its data value too unless it has
++ * durability), as a key: the dig starts over when the held item's key changes, not its count
++ */
++const heldItemKey = (bot: Bot): string => {
++  const item = bot.heldItem as (Bot['heldItem'] & { components?: unknown, removedComponents?: unknown, maxDurability?: number }) | null
++  if (!item) return ''
++  const legacyData = versionToNumber(bot.version) < versionToNumber('1.13') && !item.maxDurability ? item.metadata : 0
++  try {
++    return JSON.stringify([item.type, legacyData, item.components ?? null, item.removedComponents ?? null, item.components ? null : item.nbt ?? null])
++  } catch {
++    // (data a JSON text cannot hold: the item alone)
++    return `${item.type}:${legacyData}`
++  }
++}
++
++/** mineflayer-mouse's MouseManager, what this reads and replaces of it */
++type Mouse = {
++  buttons: [boolean, boolean, boolean]
++  lastButtons: [boolean, boolean, boolean]
++  tick: number
++  missTime: number
++  lastSwingTick: number
++  breakStartTime: number | undefined
++  currentDigTime: number | null
++  prevBreakState: number | null
++  currentBreakBlock: { block: Block, stage: number } | null
++  debugDigStatus: string
++  settings: { noBreakPositiveUpdate?: boolean }
++  getCustomBreakTime (block: Block): number | undefined
++  resetDiggingVisual (block: Block): void
++  stopDiggingCompletely (reason: string, tempStopping?: boolean): void
++  update (): void
++  maybeStartBreaking (cursorBlock: Block | null, cursorBlockDiggable: Block | null, cursorChanged: boolean, cursorPositionChanged: boolean, canStartBreak: boolean, onGround: boolean): void
++  updateBreaking (cursorBlock: Block | null, cursorBlockDiggable: Block | null, cursorChanged: boolean, cursorPositionChanged: boolean): void
++}
++
++/** The dig state of MultiPlayerGameMode, next to mineflayer-mouse's (breakStartTime: a dig in progress, its visual state) */
++type DestroyState = {
++  /** destroyProgress, single precision as the game's */
++  progress: number
++  destroyTicks: number
++  destroyDelay: number
++  destroyPos: Vec3 | null
++  destroyingItem: string
++  /** the tick of mineflayer-mouse's update that last ran continueAttack */
++  lastTick: number
++}
++
++export function vanillaBlockBreaking (bot: Bot) {
++  const mouse = bot.mouse as unknown as Mouse
++  const state: DestroyState = { progress: 0, destroyTicks: 0, destroyDelay: 0, destroyPos: null, destroyingItem: '', lastTick: mouse.tick }
++
++  bot.isEyeInWater = () => !!bot.entity?.position && isEyeInWater(bot as unknown as WorldBot, getBotEyePosition(bot))
++
++  /** this tick's progress on the block (a server's custom break time, mineflayer-mouse's, in seconds: 1/20 of it a tick) */
++  const tickProgress = (block: Block) => {
++    const custom = mouse.getCustomBreakTime(block)
++    if (custom !== undefined) return custom > 0 ? 0.05 / custom : 1
++    return bot.digProgress(block)
++  }
++
++  const isDestroying = () => mouse.breakStartTime !== undefined && !!bot.targetDigBlock
++
++  // the arm swings each tick of the attack (continueAttack: LocalPlayer.swing, its packet), held on screen until the attack
++  // stops (mineflayer-mouse's lastSwingTick: its end at a release, at air, at an entity)
++  const swing = () => {
++    bot.swingArm('right')
++    mouse.lastSwingTick = mouse.tick
++  }
++
++  const showStage = (block: Block) => {
++    // (MultiPlayerGameMode.getDestroyStage: none until some progress)
++    const stage = state.progress > 0 ? Math.min(9, Math.floor(state.progress * 10)) : null
++    if (stage === mouse.prevBreakState) return
++    mouse.prevBreakState = stage
++    if (stage === null) {
++      if (mouse.currentBreakBlock) mouse.resetDiggingVisual(mouse.currentBreakBlock.block)
++      return
++    }
++    bot.emit('blockBreakProgressStage', block, stage)
++    mouse.currentBreakBlock = { block, stage }
++  }
++
++  // mineflayer's dig in its manual mode: the start sent, the finish and the swings ours
++  const sendStart = (block: Block & { face?: number }) => {
++    // (mineflayer-mouse's option: the server's own block updates only, no local break)
++    const botFields = bot as unknown as Record<string, unknown>
++    if (mouse.settings.noBreakPositiveUpdate && !botFields._updateBlockStateOld) {
++      botFields._updateBlockStateOld = botFields._updateBlockState
++      botFields._updateBlockState = () => { }
++    } else if (!mouse.settings.noBreakPositiveUpdate && botFields._updateBlockStateOld) {
++      botFields._updateBlockState = botFields._updateBlockStateOld
++      delete botFields._updateBlockStateOld
++    }
++    const face = block.face ?? 1
++    bot.dig(block, 'ignore', FACE_VECTORS[face] ?? 'auto', face, { manual: true }).catch((err: Error) => {
++      if (err.message === 'Digging aborted') return
++      throw err
++    })
++    bot.emit('startDigging', block)
++    bot.emit('botArmSwingStart', 'right')
++  }
++
++  /** MultiPlayerGameMode.startDestroyBlock (a block the mode may break): whether the block broke at once */
++  const startDestroy = (block: Block) => {
++    if (mouse.currentBreakBlock) mouse.resetDiggingVisual(mouse.currentBreakBlock.block)
++    mouse.prevBreakState = null
++    mouse.breakStartTime = undefined
++    state.progress = 0
++    state.destroyTicks = 0
++    if (bot.game.gameMode === 'creative') {
++      // the start breaks it (the server too): nothing else sent
++      sendStart(block)
++      bot.finishDigging(false)
++      state.destroyDelay = DESTROY_DELAY_TICKS
++      mouse.debugDigStatus = 'success'
++      return true
++    }
++    // (mineflayer's dig aborts the dig in progress first: block_dig 1, as the game does)
++    const progress = tickProgress(block)
++    sendStart(block)
++    if (progress >= 1) {
++      // at once (no delay after it); the finish sent too, as mineflayer always did: Space Squid breaks a block on its finish
++      // only, and a vanilla server just acknowledges it
++      bot.finishDigging()
++      mouse.debugDigStatus = 'success'
++      return true
++    }
++    mouse.breakStartTime = performance.now()
++    mouse.currentDigTime = progress > 0 ? 50 / progress : Infinity
++    mouse.debugDigStatus = 'breaking'
++    state.destroyPos = block.position.clone()
++    state.destroyingItem = heldItemKey(bot)
++    return false
++  }
++
++  /** MultiPlayerGameMode.continueDestroyBlock, each tick the attack is held on a block the mode may break */
++  const continueDestroy = (block: Block) => {
++    if (state.destroyDelay > 0) {
++      state.destroyDelay--
++      return
++    }
++    if (bot.game.gameMode === 'creative') {
++      startDestroy(block)
++      return
++    }
++    if (!isDestroying() || !state.destroyPos?.equals(block.position) || heldItemKey(bot) !== state.destroyingItem) {
++      startDestroy(block)
++      return
++    }
++    state.progress = Math.fround(state.progress + Math.fround(tickProgress(block)))
++    state.destroyTicks++
++    if (state.progress >= 1) {
++      mouse.breakStartTime = undefined
++      state.progress = 0
++      state.destroyTicks = 0
++      state.destroyDelay = DESTROY_DELAY_TICKS
++      mouse.debugDigStatus = 'success'
++      // (the block broken locally: mineflayer's diggingCompleted, mineflayer-mouse's reset of the visual)
++      bot.finishDigging()
++      if (mouse.currentBreakBlock) mouse.resetDiggingVisual(mouse.currentBreakBlock.block)
++      return
++    }
++    showStage(block)
++  }
++
++  // MultiPlayerGameMode.stopDestroyBlock (the button released, the crosshair on air or an entity): the dig aborted and the
++  // attack strength starting over; not when the crosshair goes to a block that does not break (the arm swings on)
++  const stopDiggingCompletely = mouse.stopDiggingCompletely.bind(mouse)
++  mouse.stopDiggingCompletely = (reason, tempStopping = false) => {
++    const destroying = isDestroying()
++    stopDiggingCompletely(reason, tempStopping)
++    state.progress = 0
++    if (destroying && !tempStopping) bot.emit('attackStrengthReset')
++  }
++
++  // (an abort makes mineflayer-mouse's handler call update() again, the button up then down, to start the dig over: from
++  // inside an update — a dig started over, the crosshair gone to an entity — the press it would see is not the player's, and
++  // the attack would hit that entity; that nested update does nothing, the next tick starts the dig over as the game does)
++  const update = mouse.update.bind(mouse)
++  let updating = false
++  mouse.update = () => {
++    if (updating) return
++    updating = true
++    try {
++      update()
++    } finally {
++      updating = false
++    }
++  }
++
++  mouse.updateBreaking = (cursorBlock, cursorBlockDiggable, cursorChanged, cursorPositionChanged) => {
++    const down = mouse.buttons[0]
++    const pressed = down && !mouse.lastButtons[0]
++    // (mineflayer-mouse updates on each tick, a click, a turn of the camera: continueAttack runs on the tick's)
++    const tick = state.lastTick !== mouse.tick
++    if (tick) state.lastTick = mouse.tick
++
++    if (!down) {
++      // continueAttack(false): stopDestroyBlock, and the arm's swing ends
++      if (mouse.lastButtons[0] || isDestroying()) mouse.stopDiggingCompletely('user stopped')
++      return
++    }
++    if (!cursorBlockDiggable) {
++      // a block that does not break or that the mode may not break, air, out of reach: the dig stops — the arm's swing too,
++      // unless at a block that does not break, where mineflayer-mouse swings it each tick — and mineflayer-mouse's press
++      // goes on there (a swing, a miss at air)
++      if (pressed || tick) {
++        // (continueDestroyBlock runs at any block that is not air, and spends the delay there first)
++        if (tick && mouse.missTime <= 0 && state.destroyDelay > 0 && cursorBlock && !AIR_BLOCKS.has(cursorBlock.name)) state.destroyDelay--
++        const { gameMode } = bot.game
++        const swingsOn = !!cursorBlock && !cursorBlock.diggable && gameMode !== 'adventure' && gameMode !== 'spectator'
++        if (isDestroying() || (!swingsOn && mouse.lastSwingTick >= 0)) mouse.stopDiggingCompletely('block change delay', swingsOn)
++        mouse.maybeStartBreaking(cursorBlock, null, cursorChanged, cursorPositionChanged, true, true)
++      }
++      return
++    }
++    // startAttack and continueAttack do nothing during the miss delay
++    if (mouse.missTime > 0) return
++    if (pressed) {
++      // startAttack: the dig starts (a block already dug goes on: sameDestroyTarget), the arm swings
++      const same = isDestroying() && state.destroyPos?.equals(cursorBlockDiggable.position) && heldItemKey(bot) === state.destroyingItem
++      const broke = same ? false : startDestroy(cursorBlockDiggable)
++      swing()
++      // (continueAttack runs that tick unless the block broke at once)
++      if (broke || !tick) return
++    } else if (!tick) {
++      return
++    }
++    continueDestroy(cursorBlockDiggable)
++    swing()
++  }
++}
+diff --git a/src/mineflayer/combat.ts b/src/mineflayer/combat.ts
+index ccdfbfc..ec8a5b7 100644
+--- a/src/mineflayer/combat.ts
++++ b/src/mineflayer/combat.ts
+@@ -89,6 +89,10 @@ const combatPlugin = (bot: Bot) => {
+   bot.on('botAttackMiss', () => {
+     ticker = 0
+   })
++  // (and a dig stopped: MultiPlayerGameMode.stopDestroyBlock, blockBreaking.ts)
++  bot.on('attackStrengthReset', () => {
++    ticker = 0
++  })
+   bot.on('respawn', () => {
+     ticker = 0
+   })
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index f5be684..0e0f7c6 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -17,6 +17,7 @@ import entityDimensions from '../entityDimensions'
+ import { itemAllowsBlock, trackBlockTags } from '../blockPredicate'
+ import { vanillaUseItem } from '../useItemHands'
+ import { predictPlacement } from '../placementPrediction'
++import { vanillaBlockBreaking } from '../blockBreaking'
+ 
+ /** Item.canDestroyBlock in creative: false for a tool component without can_destroy_blocks_in_creative (swords, the trident, the
+  * mace: the default components, which the server does not send, unless the stack's own components say otherwise) and the debug
+@@ -140,6 +141,9 @@ export default (bot: Bot) => {
+   // activateEntity, update's repeat, startUsingItem and stopUsingItem wrapped — none twice)
+   vanillaTargeting(bot)
+   vanillaUseItem(bot, () => playerState.completeUse())
++  // (its breaking: the progress of each tick, mineflayer's dig in its manual mode — last: its guard against a nested update
++  // wraps the use's update too)
++  vanillaBlockBreaking(bot)
+ 
+   domListeners(bot)
+   cursorBlockDisplay(bot)

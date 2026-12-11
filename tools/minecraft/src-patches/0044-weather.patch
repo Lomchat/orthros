@@ -1,0 +1,3404 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 925ef7c..00ddb98 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -1252,6 +1252,166 @@ index 75386c263323afad52b8d7f5b8fecf6da7438bf9..721bf6cf6d2866b310dba2b743598ce5
+ +    };
+  };
+  exports.server = server;
++diff --git a/dist/lib/modules/weather.js b/dist/lib/modules/weather.js
++index 9d777f38beef956bd396e076e7913792b9983bfb..00ce5f5fe25754f258e4333f84cef0111db1ae9a 100644
++--- a/dist/lib/modules/weather.js
+++++ b/dist/lib/modules/weather.js
++@@ -1,32 +1,141 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++-exports.server = void 0;
+++exports.player = exports.server = void 0;
+++// (Orthros) the weather as vanilla's ServerLevel keeps it (advanceWeatherCycle): the overworld's rain and thunder levels move by
+++// 0.01 a tick toward the weather (raining, thundering), its players are told each change (rain_level_change, thunder_level_change)
+++// and start / stop raining when the rain level passes 0.2; the weather cycle (rainTime, thunderTime, clearWeatherTime: the
+++// game's random durations) unless the doWeatherCycle game rule is off; /weather clear|rain|thunder [duration]; a player joining,
+++// respawning or coming back to the overworld is told the weather there (PlayerList.sendLevelInfo). The world's level.dat gives the
+++// weather it was saved with. (No lightning: the server's thunderstorms strike nothing here.)
+++const GAME_STATE = { START_RAINING: 1, STOP_RAINING: 2, RAIN_LEVEL_CHANGE: 7, THUNDER_LEVEL_CHANGE: 8 };
+++/** UniformInt.of(lo, hi) */
+++const uniform = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
+++const RAIN_DELAY = () => uniform(12000, 180000);
+++const RAIN_DURATION = () => uniform(12000, 24000);
+++const THUNDER_DELAY = () => uniform(12000, 180000);
+++const THUNDER_DURATION = () => uniform(3600, 15600);
+++const clamp01 = (value) => Math.min(1, Math.max(0, value));
+++/** a duration argument: ticks, or with a unit (t, s, d) */
+++const parseDuration = (text) => {
+++    const match = /^(\d+(?:\.\d+)?)([tsd]?)$/.exec(text);
+++    if (!match)
+++        return undefined;
+++    const value = Number(match[1]) * ({ '': 1, t: 1, s: 20, d: 24000 })[match[2]];
+++    return Number.isFinite(value) ? Math.round(value) : undefined;
+++};
++ const server = function (serv) {
+++    const saved = serv.levelData ?? {};
+++    const weather = serv.weather = {
+++        raining: !!saved.raining,
+++        thundering: !!saved.thundering,
+++        rainTime: Number(saved.rainTime) || 0,
+++        thunderTime: Number(saved.thunderTime) || 0,
+++        clearWeatherTime: Number(saved.clearWeatherTime) || 0,
+++        rainLevel: saved.raining ? 1 : 0,
+++        thunderLevel: saved.thundering ? 1 : 0
+++    };
+++    /** Level.isRaining */
+++    serv.isRaining = () => weather.rainLevel > 0.2;
+++    const inOverworld = () => serv.players.filter((player) => player.world === serv.overworld);
+++    const tell = (players, reason, value) => {
+++        for (const player of players)
+++            player._client.write('game_state_change', { reason, gameMode: value });
+++    };
+++    /** ServerLevel.setWeatherParameters */
+++    serv.setWeather = (clearTime, weatherTime, raining, thundering) => {
+++        weather.clearWeatherTime = clearTime;
+++        weather.rainTime = weatherTime;
+++        weather.thunderTime = weatherTime;
+++        weather.raining = raining;
+++        weather.thundering = thundering;
+++    };
+++    serv.on('tick', () => {
+++        const wasRaining = serv.isRaining();
+++        if (serv.gamerules?.doWeatherCycle !== false) {
+++            let { clearWeatherTime: clear, thunderTime, rainTime, thundering, raining } = weather;
+++            if (clear > 0) {
+++                clear--;
+++                thunderTime = thundering ? 0 : 1;
+++                rainTime = raining ? 0 : 1;
+++                thundering = false;
+++                raining = false;
+++            }
+++            else {
+++                if (thunderTime > 0) {
+++                    thunderTime--;
+++                    if (thunderTime === 0)
+++                        thundering = !thundering;
+++                }
+++                else
+++                    thunderTime = thundering ? THUNDER_DURATION() : THUNDER_DELAY();
+++                if (rainTime > 0) {
+++                    rainTime--;
+++                    if (rainTime === 0)
+++                        raining = !raining;
+++                }
+++                else
+++                    rainTime = raining ? RAIN_DURATION() : RAIN_DELAY();
+++            }
+++            Object.assign(weather, { clearWeatherTime: clear, thunderTime, rainTime, thundering, raining });
+++        }
+++        const oldThunder = weather.thunderLevel;
+++        weather.thunderLevel = clamp01(weather.thunderLevel + (weather.thundering ? 0.01 : -0.01));
+++        const oldRain = weather.rainLevel;
+++        weather.rainLevel = clamp01(weather.rainLevel + (weather.raining ? 0.01 : -0.01));
+++        const players = inOverworld();
+++        if (oldRain !== weather.rainLevel)
+++            tell(players, GAME_STATE.RAIN_LEVEL_CHANGE, weather.rainLevel);
+++        if (oldThunder !== weather.thunderLevel)
+++            tell(players, GAME_STATE.THUNDER_LEVEL_CHANGE, weather.thunderLevel);
+++        if (wasRaining !== serv.isRaining()) {
+++            tell(players, wasRaining ? GAME_STATE.STOP_RAINING : GAME_STATE.START_RAINING, 0);
+++            tell(players, GAME_STATE.RAIN_LEVEL_CHANGE, weather.rainLevel);
+++            tell(players, GAME_STATE.THUNDER_LEVEL_CHANGE, weather.thunderLevel);
+++        }
+++    });
++     serv.commands.add({
++         base: 'weather',
++         info: 'Sets the weather.',
++-        usage: '/weather <clear|rain>',
+++        usage: '/weather <clear|rain|thunder> [duration]',
++         tab: ['weather', 'number'],
++         op: true,
++         parse(str) {
++-            const args = str.split(' ');
++-            if (args.length !== 1) {
+++            const [condition, durationText, ...rest] = str.trim().split(/\s+/);
+++            if (rest.length || !['clear', 'rain', 'thunder'].includes(condition))
++                 return false;
++-            }
++-            const condition = args[0];
++-            if (['clear', 'rain'].indexOf(condition) === -1) {
+++            const duration = durationText === undefined ? undefined : parseDuration(durationText);
+++            if (durationText !== undefined && duration === undefined)
++                 return false;
++-            }
++-            return { condition };
+++            return { condition, duration };
++         },
++-        action({ condition }) {
++-            if (condition === 'rain') {
++-                serv._writeAll('game_state_change', { reason: 2, gameMode: 0 });
+++        action({ condition, duration }) {
+++            // WeatherCommand: each weather's default duration
+++            if (condition === 'clear') {
+++                serv.setWeather(duration ?? RAIN_DELAY(), 0, false, false);
+++                return 'Set the weather to clear';
++             }
++-            else if (condition === 'clear') {
++-                serv._writeAll('game_state_change', { reason: 1, gameMode: 0 });
+++            if (condition === 'rain') {
+++                serv.setWeather(0, duration ?? RAIN_DURATION(), true, false);
+++                return 'Set the weather to rain';
++             }
+++            serv.setWeather(0, duration ?? THUNDER_DURATION(), true, true);
+++            return 'Set the weather to rain & thunder';
++         }
++     });
++ };
++ exports.server = server;
+++const player = function (player, serv) {
+++    /** PlayerList.sendLevelInfo's weather: a player in the overworld while it rains */
+++    const sendWeather = () => {
+++        if (player.world !== serv.overworld || !serv.isRaining?.())
+++            return;
+++        const { rainLevel, thunderLevel } = serv.weather;
+++        player._client.write('game_state_change', { reason: GAME_STATE.START_RAINING, gameMode: 0 });
+++        player._client.write('game_state_change', { reason: GAME_STATE.RAIN_LEVEL_CHANGE, gameMode: rainLevel });
+++        player._client.write('game_state_change', { reason: GAME_STATE.THUNDER_LEVEL_CHANGE, gameMode: thunderLevel * rainLevel });
+++    };
+++    player.on('spawned', sendWeather);
+++    player.on('change_world', sendWeather);
+++    player.on('requestRespawn_done', sendWeather);
+++};
+++exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+ index da3339e628360f8b3dbacb33afed4ef90056bf27..8de43cabe1593a4023f31b4d01c3aff46c9c0358 100644
+ --- a/dist/lib/modules/world.js
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 9b5b701..1e0f274 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,8 +1,8 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..a13902b91bffb66331687af4ac97cc1163e612ab 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..7e51f6a768adaf0f83eef002b1b250cea9437f31 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+-@@ -76,9 +76,17 @@ export const defaultWorldRendererConfig = {
++@@ -76,9 +76,19 @@ export const defaultWorldRendererConfig = {
+    shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
+    /** Synced from player reactive state (dimension / nether) — consumed by mesher */
+    cardinalLight: 'default' as string,
+@@ -15,12 +15,14 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..a13902b91bffb66331687af4ac97cc11
+ +  brightness: 0.5,
+ +  /** Darkness Pulsing option, 0..1 */
+ +  darknessEffectScale: 1,
+-+  /** Hide Sky Flashes option: no lightning or End flash in the lightmap */
+++  /** Hide Sky Flashes option: no lightning or End flash in the lightmap, nor the lightning's in the sky colour */
+ +  hideLightningFlashes: false,
+++  /** Weather Effect Radius option (Options.weatherRadius): rain and snow drawn within it, 3..10 blocks */
+++  weatherRadius: 10,
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -109,9 +117,15 @@ export const defaultWorldRendererConfig = {
++@@ -109,9 +119,15 @@ export const defaultWorldRendererConfig = {
+    foreground: true,
+    fov: 75,
+    volume: 1,
+@@ -199,6 +201,181 @@ index a66eebab8cf0576c63d750b3e1a724792946d918..08b5bc25eefd94dbc22b491aa6e25f2f
+    destroy: () => void
+  }
+  
++diff --git a/src/lib/biomeClimate.ts b/src/lib/biomeClimate.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..9937501b8f03ec73791f99bc32526c4699d3c33b
++--- /dev/null
+++++ b/src/lib/biomeClimate.ts
++@@ -0,0 +1,169 @@
+++import { JavaRandom, PRECIPITATION_NONE, PRECIPITATION_RAIN, PRECIPITATION_SNOW, type Precipitation } from './weather'
+++
+++/**
+++ * Where it rains and where it snows, as vanilla's Biome.getPrecipitationAt (26.1): none in a biome without precipitation, else snow
+++ * where the temperature is under 0.15 — the biome's own, set to 0.2 in the frozen ocean's warmer patches (TemperatureModifier
+++ * FROZEN), lowered with the height above the sea level + 17 by 0.05 / 40 a block, with a noise that makes the snow line
+++ * uneven — else rain. Read from the biome entries of the server's registry (has_precipitation, temperature, temperature_modifier)
+++ * or of minecraft-data (precipitation 'none' / 'rain' / 'snow' before 1.19.4).
+++ */
+++
+++const SQRT_3 = Math.sqrt(3)
+++const F2 = 0.5 * (SQRT_3 - 1)
+++const G2 = (3 - SQRT_3) / 6
+++const GRADIENT = [
+++  [1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0], [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1],
+++  [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1], [1, 1, 0], [0, -1, 1], [-1, 1, 0], [0, -1, -1]
+++]
+++
+++/** SimplexNoise (2D part) */
+++class SimplexNoise {
+++  private readonly p = new Int32Array(512)
+++
+++  constructor(random: JavaRandom) {
+++    // xo, yo, zo: drawn, unused in 2D without offsets
+++    random.nextDouble()
+++    random.nextDouble()
+++    random.nextDouble()
+++    for (let i = 0; i < 256; i++) this.p[i] = i
+++    for (let l = 0; l < 256; l++) {
+++      const j = random.nextInt(256 - l)
+++      const k = this.p[l]!
+++      this.p[l] = this.p[j + l]!
+++      this.p[j + l] = k
+++    }
+++  }
+++
+++  private perm(index: number): number {
+++    return this.p[index & 255]!
+++  }
+++
+++  private static corner(gradient: number, x: number, y: number): number {
+++    let t = 0.5 - x * x - y * y
+++    if (t < 0) return 0
+++    t *= t
+++    const g = GRADIENT[gradient]!
+++    return t * t * (g[0]! * x + g[1]! * y)
+++  }
+++
+++  getValue(x: number, y: number): number {
+++    const skew = (x + y) * F2
+++    const i = Math.floor(x + skew)
+++    const j = Math.floor(y + skew)
+++    const unskew = (i + j) * G2
+++    const x0 = x - (i - unskew)
+++    const y0 = y - (j - unskew)
+++    const k = x0 > y0 ? 1 : 0
+++    const l = x0 > y0 ? 0 : 1
+++    const x1 = x0 - k + G2
+++    const y1 = y0 - l + G2
+++    const x2 = x0 - 1 + 2 * G2
+++    const y2 = y0 - 1 + 2 * G2
+++    const ii = i & 255
+++    const jj = j & 255
+++    const g0 = this.perm(ii + this.perm(jj)) % 12
+++    const g1 = this.perm(ii + k + this.perm(jj + l)) % 12
+++    const g2 = this.perm(ii + 1 + this.perm(jj + 1)) % 12
+++    return 70 * (SimplexNoise.corner(g0, x0, y0) + SimplexNoise.corner(g1, x1, y1) + SimplexNoise.corner(g2, x2, y2))
+++  }
+++}
+++
+++/** PerlinSimplexNoise of octaves up to 0 (the biome noises'), seeded as WorldgenRandom(LegacyRandomSource(seed)) */
+++class PerlinSimplexNoise {
+++  private readonly levels: Array<SimplexNoise | undefined>
+++  private readonly inputFactor: number
+++  private readonly valueFactor: number
+++
+++  constructor(seed: number, octaves: number[]) {
+++    const random = new JavaRandom().setSeedInt(seed)
+++    const first = -Math.min(...octaves)
+++    const last = Math.max(...octaves)
+++    if (last > 0) throw new Error('octaves above 0 are not needed here')
+++    const count = first + last + 1
+++    const base = new SimplexNoise(random)
+++    this.levels = new Array(count)
+++    if (last >= 0 && last < count && octaves.includes(0)) this.levels[last] = base
+++    for (let i = last + 1; i < count; i++) {
+++      // (a missing octave consumes 262 values: none of the biome noises has one)
+++      if (i >= 0 && octaves.includes(last - i)) this.levels[i] = new SimplexNoise(random)
+++    }
+++    this.inputFactor = 2 ** last
+++    this.valueFactor = 1 / (2 ** count - 1)
+++  }
+++
+++  getValue(x: number, y: number): number {
+++    let value = 0
+++    let input = this.inputFactor
+++    let factor = this.valueFactor
+++    for (const level of this.levels) {
+++      if (level) value += level.getValue(x * input, y * input) * factor
+++      input /= 2
+++      factor *= 2
+++    }
+++    return value
+++  }
+++}
+++
+++let noises: { temperature: PerlinSimplexNoise; frozen: PerlinSimplexNoise; info: PerlinSimplexNoise } | undefined
+++const biomeNoises = () => {
+++  noises ??= {
+++    temperature: new PerlinSimplexNoise(1234, [0]),
+++    frozen: new PerlinSimplexNoise(3456, [-2, -1, 0]),
+++    info: new PerlinSimplexNoise(2345, [0])
+++  }
+++  return noises
+++}
+++
+++/** Biome.TEMPERATURE_NOISE, FROZEN_TEMPERATURE_NOISE, BIOME_INFO_NOISE (exported for their test) */
+++export const biomeNoiseValues = (x: number, z: number) => {
+++  const n = biomeNoises()
+++  return {
+++    temperature: n.temperature.getValue(Math.fround(x / 8), Math.fround(z / 8)),
+++    frozen: n.frozen.getValue(x * 0.05, z * 0.05),
+++    info02: n.info.getValue(x * 0.2, z * 0.2),
+++    info009: n.info.getValue(x * 0.09, z * 0.09)
+++  }
+++}
+++
+++/** A biome as the registries give it (the server's network entry, or minecraft-data's) */
+++export type ClimateBiome = {
+++  has_precipitation?: boolean | number
+++  precipitation?: string
+++  temperature?: number
+++  temperature_modifier?: string
+++}
+++
+++/** Biome.TemperatureModifier: FROZEN sets 0.2 in patches of the frozen oceans */
+++function modifiedTemperature(biome: ClimateBiome, x: number, z: number, temperature: number): number {
+++  const modifier = biome.temperature_modifier
+++  if (modifier !== 'frozen' && modifier !== 'minecraft:frozen') return temperature
+++  const n = biomeNoises()
+++  const patch = n.frozen.getValue(x * 0.05, z * 0.05) * 7 + n.info.getValue(x * 0.2, z * 0.2)
+++  if (patch < 0.3 && n.info.getValue(x * 0.09, z * 0.09) < 0.8) return 0.2
+++  return temperature
+++}
+++
+++/** Biome.getHeightAdjustedTemperature (its cache aside) */
+++export function biomeTemperatureAt(biome: ClimateBiome, x: number, y: number, z: number, seaLevel: number): number {
+++  const base = typeof biome.temperature === 'number' ? biome.temperature : 0.5
+++  const temperature = modifiedTemperature(biome, x, z, base)
+++  const snowLine = seaLevel + 17
+++  if (y <= snowLine) return temperature
+++  const noise = Math.fround(biomeNoises().temperature.getValue(Math.fround(x / 8), Math.fround(z / 8)) * 8)
+++  return temperature - ((noise + y - snowLine) * 0.05) / 40
+++}
+++
+++/** Biome.hasPrecipitation: the 1.19.4+ flag, or the old precipitation type */
+++export function biomeHasPrecipitation(biome: ClimateBiome): boolean {
+++  const flag = biome.has_precipitation
+++  if (typeof flag === 'boolean') return flag
+++  if (typeof flag === 'number') return flag !== 0
+++  if (typeof biome.precipitation === 'string') return biome.precipitation !== 'none'
+++  return true
+++}
+++
+++/** Biome.getPrecipitationAt */
+++export function biomePrecipitationAt(biome: ClimateBiome | undefined, x: number, y: number, z: number, seaLevel: number): Precipitation {
+++  if (!biome || !biomeHasPrecipitation(biome)) return PRECIPITATION_NONE
+++  return biomeTemperatureAt(biome, x, y, z, seaLevel) >= 0.15 ? PRECIPITATION_RAIN : PRECIPITATION_SNOW
+++}
+ diff --git a/src/lib/blockEntityLightRegistry.test.ts b/src/lib/blockEntityLightRegistry.test.ts
+ index 70f25878dba953b84e7046a6f52c3843b6c19a1b..897a7fae588b593f8efc9de9e59393deacff720f 100644
+ --- a/src/lib/blockEntityLightRegistry.test.ts
+@@ -2598,6 +2775,344 @@ index 25bb99bf066d94d6738c2dddfd1033a2181602f9..ae66685fb4e63b7d73a2a620e948011e
+    const response = await fetch(skinUrl, {})
+    const arrayBuffer = await response.arrayBuffer()
+    const base64 = Buffer.from(arrayBuffer).toString('base64')
++diff --git a/src/lib/weather.test.ts b/src/lib/weather.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..2f1c8584c6869542ad126fd6aa73b60c31778884
++--- /dev/null
+++++ b/src/lib/weather.test.ts
++@@ -0,0 +1,48 @@
+++import { describe, expect, it } from 'vitest'
+++import { JavaRandom, PRECIPITATION_NONE, PRECIPITATION_RAIN, PRECIPITATION_SNOW, columnSeed, weatherFogColor, weatherSkyColor } from './weather'
+++import { biomeNoiseValues, biomePrecipitationAt } from './biomeClimate'
+++
+++// expected values printed by the game's own classes (26.1 client jar: SingleThreadedRandomSource, Biome's PerlinSimplexNoise)
+++describe('vanilla weather math', () => {
+++  it("draws java.util.Random's numbers, also from negative and 64-bit seeds", () => {
+++    const r = new JavaRandom().setSeedInt(-123_456_789)
+++    expect([r.nextInt(11), r.nextInt(31), r.nextFloat(), r.nextDouble()]).toEqual([5, 25, 0.965_398_967_266_082_8, 0.700_604_833_353_949_4])
+++    // (Java's StrictMath.log: the last digit may differ)
+++    expect(r.nextGaussian()).toBeCloseTo(-1.114_172_251_001_124_7, 12)
+++    expect(r.nextGaussian()).toBeCloseTo(1.857_741_067_928_237_1, 12)
+++    expect(r.nextInt(256)).toBe(86)
+++    const [high, low] = r.nextLong()
+++    expect(BigInt.asIntN(64, (BigInt(high) << 32n) + BigInt(low >>> 0))).toBe(8_350_317_816_680_798_160n)
+++    expect(columnSeed(5, 7)).toBe(205_925_982)
+++    expect(new JavaRandom().setSeedLong(0x12_34, 0x56_78_9a_bc).nextInt(11)).toBe(2)
+++  })
+++
+++  it("gives the biomes' temperature noises and snows where it is cold enough", () => {
+++    expect(biomeNoiseValues(-1234, 5678)).toEqual({
+++      temperature: 0.188_673_330_599_322_6,
+++      frozen: 0.335_565_715_763_918_2,
+++      info02: -0.264_891_255_446_109_4,
+++      info009: -0.401_340_683_340_198_7
+++    })
+++    const desert = { has_precipitation: 0, temperature: 2 }
+++    const hills = { has_precipitation: 1, temperature: 0.2 }
+++    expect(biomePrecipitationAt(desert, 0, 70, 0, 63)).toBe(PRECIPITATION_NONE)
+++    // windswept hills: rain below the snow line (sea level + 17 + (0.2 - 0.15) * 800 - the noise), snow above
+++    expect(biomePrecipitationAt(hills, 31, 100, 17, 63)).toBe(PRECIPITATION_RAIN)
+++    expect(biomePrecipitationAt(hills, 31, 140, 17, 63)).toBe(PRECIPITATION_SNOW)
+++    expect(biomePrecipitationAt({ precipitation: 'snow', temperature: 0 }, 0, 64, 0, 63)).toBe(PRECIPITATION_SNOW)
+++  })
+++
+++  it('greys the sky and darkens the fog with the rain, then the storm (WeatherAttributes)', () => {
+++    const sky = { r: 0.47, g: 0.65, b: 1 }
+++    weatherSkyColor(sky, 1, 0)
+++    // BLEND_TO_GRAY(0.6, 0.75): lerp(0.75, c, grey(c) * 0.6)
+++    const grey = (0.47 * 0.3 + 0.65 * 0.59 + 0.11) * 0.6
+++    expect(sky.r).toBeCloseTo(0.47 * 0.25 + grey * 0.75, 6)
+++    const fog = { r: 1, g: 1, b: 1 }
+++    weatherFogColor(fog, 1, 1)
+++    // a full storm: the thunder layer alone (the rain's weight is rain - thunder = 0)
+++    expect(fog.r).toBeCloseTo(0.25, 9)
+++    expect(fog.b).toBeCloseTo(0.3, 9)
+++  })
+++})
++diff --git a/src/lib/weather.ts b/src/lib/weather.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469fe383f89
++--- /dev/null
+++++ b/src/lib/weather.ts
++@@ -0,0 +1,278 @@
+++/**
+++ * The weather as the vanilla 26.1 client draws it — the pure part, shared by the weather module (three/modules/rain.ts), the sky
+++ * (skyboxRenderer.ts), the clouds and the lightning bolt:
+++ * - the rain and thunder layers of the environment attributes (WeatherAttributes: sky, fog, cloud and sunrise colours, star
+++ *   brightness), the lightning's sky flash (ClientLevel's SKY_COLOR layer);
+++ * - WeatherEffectRenderer's columns: which way each faces, how its texture scrolls, how transparent it is;
+++ * - java.util.Random's generator, which seeds each column's and each bolt's look.
+++ */
+++
+++export type Rgb = { r: number; g: number; b: number }
+++
+++/** Biome.Precipitation */
+++export const PRECIPITATION_NONE = 0
+++export const PRECIPITATION_RAIN = 1
+++export const PRECIPITATION_SNOW = 2
+++export type Precipitation = typeof PRECIPITATION_NONE | typeof PRECIPITATION_RAIN | typeof PRECIPITATION_SNOW
+++
+++/**
+++ * What the weather module needs from the world, around the camera (the client's world: src/mineflayer/weather.ts):
+++ * - `height`: Level.getHeight(MOTION_BLOCKING, x, z), the first block above the column's highest motion-blocking block;
+++ *   undefined while its chunk is not there;
+++ * - `precipitation`: Biome.getPrecipitationAt for the biome at x, y, z (none where the biome has none, snow where it is cold
+++ *   enough there, else rain); NONE while the chunk is not there;
+++ * - `revision`: changes when any of those may have (a block, a chunk, a biome): the module asks again.
+++ */
+++export interface WeatherColumnSource {
+++  height(x: number, z: number): number | undefined
+++  precipitation(x: number, y: number, z: number): Precipitation
+++  readonly revision: number
+++}
+++
+++/** The levels of the client's level: Level.getRainLevel, Level.getThunderLevel (the thunder level times the rain level). */
+++export function weatherLevels(rainLevel: number, thunderLevel: number): { rain: number; thunder: number } {
+++  const rain = clamp01(rainLevel)
+++  return { rain, thunder: clamp01(thunderLevel) * rain }
+++}
+++
+++const clamp01 = (value: number) => (value > 0 ? (value < 1 ? value : 1) : 0)
+++const lerp = (t: number, a: number, b: number) => a + (b - a) * t
+++
+++/** ARGB.greyscale(c) scaled by `brightness`, then srgbLerp(factor, c, grey): ColorModifier.BLEND_TO_GRAY. */
+++export function blendToGray(c: Rgb, brightness: number, factor: number): void {
+++  const grey = (c.r * 0.3 + c.g * 0.59 + c.b * 0.11) * brightness
+++  c.r = lerp(factor, c.r, grey)
+++  c.g = lerp(factor, c.g, grey)
+++  c.b = lerp(factor, c.b, grey)
+++}
+++
+++type ColorLayer = (c: Rgb) => void
+++
+++/**
+++ * WeatherAttributes.addLayer: the rain's change weighted by (rain - thunder), then the thunder's by the thunder level, each a
+++ * blend from the value to the changed value.
+++ */
+++function applyColorLayers(c: Rgb, rain: number, thunder: number, rainLayer: ColorLayer, thunderLayer: ColorLayer): void {
+++  const rainOnly = rain - thunder
+++  for (const [weight, layer] of [[rainOnly, rainLayer], [thunder, thunderLayer]] as const) {
+++    if (weight <= 0) continue
+++    const changed = { r: c.r, g: c.g, b: c.b }
+++    layer(changed)
+++    c.r = lerp(weight, c.r, changed.r)
+++    c.g = lerp(weight, c.g, changed.g)
+++    c.b = lerp(weight, c.b, changed.b)
+++  }
+++}
+++
+++const multiply = (r: number, g: number, b: number): ColorLayer => c => {
+++  c.r *= r
+++  c.g *= g
+++  c.b *= b
+++}
+++
+++/** SKY_COLOR: blend to grey 0.6 / 0.75 in rain, 0.24 / 0.94 in a storm. */
+++export function weatherSkyColor(c: Rgb, rain: number, thunder: number): void {
+++  applyColorLayers(c, rain, thunder, c2 => blendToGray(c2, 0.6, 0.75), c2 => blendToGray(c2, 0.24, 0.94))
+++}
+++
+++/** FOG_COLOR: × (0.5, 0.5, 0.6) in rain, × (0.25, 0.25, 0.3) in a storm. */
+++export function weatherFogColor(c: Rgb, rain: number, thunder: number): void {
+++  applyColorLayers(c, rain, thunder, multiply(0.5, 0.5, 0.6), multiply(0.25, 0.25, 0.3))
+++}
+++
+++/** SUNRISE_SUNSET_COLOR: its colour (not its alpha) × (0.5, 0.5, 0.6) in rain, × (0.25, 0.25, 0.3) in a storm. */
+++export const weatherSunriseColor = weatherFogColor
+++
+++/** CLOUD_COLOR: blend to grey 0.24 / 0.5 in rain, 0.095 / 0.94 in a storm. */
+++export function weatherCloudColor(c: Rgb, rain: number, thunder: number): void {
+++  applyColorLayers(c, rain, thunder, c2 => blendToGray(c2, 0.24, 0.5), c2 => blendToGray(c2, 0.095, 0.94))
+++}
+++
+++/** STAR_BRIGHTNESS: set to 0 by both layers. */
+++export function weatherStarBrightness(brightness: number, rain: number, thunder: number): number {
+++  const rainOnly = rain - thunder
+++  let value = brightness
+++  if (rainOnly > 0) value = lerp(rainOnly, value, 0)
+++  if (thunder > 0) value = lerp(thunder, value, 0)
+++  return value
+++}
+++
+++/**
+++ * AtmosphericFogEnvironment.applyWeatherDarken, on the sky colour the fog blends toward: × (1 - rain/2, 1 - rain/2,
+++ * 1 - 0.4 rain), then × (1 - thunder/2).
+++ */
+++export function weatherDarkenSkyForFog(c: Rgb, rain: number, thunder: number): void {
+++  if (rain > 0) {
+++    c.r *= 1 - rain * 0.5
+++    c.g *= 1 - rain * 0.5
+++    c.b *= 1 - rain * 0.4
+++  }
+++  if (thunder > 0) {
+++    c.r *= 1 - thunder * 0.5
+++    c.g *= 1 - thunder * 0.5
+++    c.b *= 1 - thunder * 0.5
+++  }
+++}
+++
+++/** ClientLevel's SKY_COLOR layer while a lightning bolt flashes the sky: srgbLerp(0.22, sky, #CCCCFF). */
+++export function lightningFlashSkyColor(c: Rgb): void {
+++  c.r = lerp(0.22, c.r, 0.8)
+++  c.g = lerp(0.22, c.g, 0.8)
+++  c.b = lerp(0.22, c.b, 1)
+++}
+++
+++// ---------------------------------------------------------------- java.util.Random
+++
+++const TWO_24 = 16_777_216
+++/** 0x5DEECE66D in two 24-bit halves */
+++const MULT_HI = 0x5_de
+++const MULT_LO = 0xec_e6_6d
+++
+++/**
+++ * java.util.Random's generator (the game's LegacyRandomSource / SingleThreadedRandomSource and MarsagliaPolarGaussian): 48 bits of
+++ * state in two 24-bit halves, exact in doubles — no BigInt, it is seeded hundreds of times a frame.
+++ */
+++export class JavaRandom {
+++  private hi = 0
+++  private lo = 0
+++  private nextNextGaussian = 0
+++  private haveNextNextGaussian = false
+++
+++  /** setSeed((long) seed) of a 32-bit int (sign-extended) */
+++  setSeedInt(seed: number): this {
+++    const s = seed | 0
+++    this.lo = (s & 0xff_ff_ff) ^ MULT_LO
+++    this.hi = (((s >>> 24) & 0xff) | (s < 0 ? 0xff_ff_00 : 0)) ^ MULT_HI
+++    this.haveNextNextGaussian = false
+++    return this
+++  }
+++
+++  /** setSeed of a 64-bit seed given as its high and low 32 bits (only its low 48 bits matter) */
+++  setSeedLong(high: number, low: number): this {
+++    const lo32 = low >>> 0
+++    this.lo = (lo32 & 0xff_ff_ff) ^ MULT_LO
+++    this.hi = ((lo32 >>> 24) | ((high & 0xff_ff) << 8)) ^ MULT_HI
+++    this.haveNextNextGaussian = false
+++    return this
+++  }
+++
+++  next(bits: number): number {
+++    const p = this.lo * MULT_LO + 0xb
+++    const lo = p % TWO_24
+++    const carry = (p - lo) / TWO_24
+++    this.hi = (this.hi * MULT_LO + this.lo * MULT_HI + carry) % TWO_24
+++    this.lo = lo
+++    // (int) (seed >>> (48 - bits))
+++    return Math.floor((this.hi * TWO_24 + this.lo) / 2 ** (48 - bits)) | 0
+++  }
+++
+++  nextInt(bound: number): number {
+++    if ((bound & -bound) === bound) return Math.floor((bound * this.next(31)) / 2_147_483_648)
+++    let bits: number
+++    let value: number
+++    do {
+++      bits = this.next(31)
+++      value = bits % bound
+++    } while (bits - value + (bound - 1) > 2_147_483_647)
+++    return value
+++  }
+++
+++  nextFloat(): number {
+++    // (5.9604645E-8F: 2^-24)
+++    return this.next(24) / 16_777_216
+++  }
+++
+++  nextDouble(): number {
+++    // (1.110223E-16F: 2^-53)
+++    return (this.next(26) * 134_217_728 + this.next(27)) / 9_007_199_254_740_992
+++  }
+++
+++  /** nextLong as its high and low 32 bits */
+++  nextLong(): [high: number, low: number] {
+++    const high = this.next(32)
+++    const low = this.next(32)
+++    // ((long) high << 32) + (long) low: a negative low borrows one from the high half
+++    return [(high + (low < 0 ? -1 : 0)) | 0, low | 0]
+++  }
+++
+++  nextGaussian(): number {
+++    if (this.haveNextNextGaussian) {
+++      this.haveNextNextGaussian = false
+++      return this.nextNextGaussian
+++    }
+++    let x: number
+++    let y: number
+++    let s: number
+++    do {
+++      x = 2 * this.nextDouble() - 1
+++      y = 2 * this.nextDouble() - 1
+++      s = x * x + y * y
+++    } while (s >= 1 || s === 0)
+++    const scale = Math.sqrt((-2 * Math.log(s)) / s)
+++    this.nextNextGaussian = y * scale
+++    this.haveNextNextGaussian = true
+++    return x * scale
+++  }
+++}
+++
+++// ---------------------------------------------------------------- WeatherEffectRenderer
+++
+++/** Options.weatherRadius: 3..10, 10 by default */
+++export const DEFAULT_WEATHER_RADIUS = 10
+++/** RAIN_TABLE_SIZE */
+++const TABLE_SIZE = 32
+++const HALF_TABLE = 16
+++
+++/** columnSizeX / columnSizeZ: the unit vector across each column, perpendicular to the direction from the camera's block. */
+++export const COLUMN_SIZE_X = new Float32Array(TABLE_SIZE * TABLE_SIZE)
+++export const COLUMN_SIZE_Z = new Float32Array(TABLE_SIZE * TABLE_SIZE)
+++for (let i = 0; i < TABLE_SIZE; i++) {
+++  for (let j = 0; j < TABLE_SIZE; j++) {
+++    const dx = j - HALF_TABLE
+++    const dz = i - HALF_TABLE
+++    const length = Math.sqrt(dx * dx + dz * dz)
+++    // (the camera's own column: 0 / 0, as in the game — its quad is not drawn)
+++    COLUMN_SIZE_X[i * TABLE_SIZE + j] = -dz / length
+++    COLUMN_SIZE_Z[i * TABLE_SIZE + j] = dx / length
+++  }
+++}
+++
+++/** extractRenderState: the column's random generator seed */
+++export const columnSeed = (x: number, z: number): number =>
+++  (Math.imul(Math.imul(x, x), 3121) + Math.imul(x, 45_238_971)) ^ (Math.imul(Math.imul(z, z), 418_711) + Math.imul(z, 13_761))
+++
+++export type ColumnLook = { uOffset: number; vOffset: number }
+++
+++/** createRainColumnInstance: the streaks fall 3 to 4 texture heights (of 32 ticks) per tick-length, each column its own speed. */
+++export function rainColumnLook(random: JavaRandom, ticks: number, partialTick: number, x: number, z: number, out: ColumnLook): ColumnLook {
+++  const i = ticks & 131_071
+++  const j = (Math.imul(Math.imul(x, x), 3121) + Math.imul(x, 45_238_971) + Math.imul(Math.imul(z, z), 418_711) + Math.imul(z, 13_761)) & 255
+++  const speed = 3 + random.nextFloat()
+++  out.uOffset = 0
+++  out.vOffset = ((-(i + j + partialTick) / 32) * speed) % 32
+++  return out
+++}
+++
+++/** createSnowColumnInstance: the flakes drift sideways and down slowly, each column its own way. */
+++export function snowColumnLook(random: JavaRandom, ticks: number, partialTick: number, out: ColumnLook): ColumnLook {
+++  const time = ticks + partialTick
+++  const u = random.nextDouble() + time * 0.01 * random.nextGaussian()
+++  const v = random.nextDouble() + time * random.nextGaussian() * 0.001
+++  out.uOffset = u
+++  out.vOffset = -((ticks & 511) + partialTick) / 512 + v
+++  return out
+++}
+++
+++/** createSnowColumnInstance: snow is lit a quarter of the way up to full light (LightCoordsUtil levels 0..15) */
+++export const snowLight = (level: number): number => Math.trunc((level * 3 + 15) / 4)
+++
+++/** renderInstances: the column's alpha, `amount` (rain 1, snow 0.8) near the camera down to half at the radius, times the rain level */
+++export function columnAlpha(distanceSq: number, radius: number, amount: number, rainLevel: number): number {
+++  return lerp(Math.min(distanceSq / (radius * radius), 1), amount, 0.5) * rainLevel
+++}
+++
+++/** tickRainParticles: how many columns a tick tries for splashes (and the rain sound), RAIN_PARTICLES_PER_BLOCK = 0.225 */
+++export function rainParticleAttempts(radius: number, rainLevel: number, decreased: boolean): number {
+++  const diameter = 2 * radius + 1
+++  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+++}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..f8315eee40415528dc0f2ff1e3942f20c8aeeaca 100644
+ --- a/src/lib/worldrendererCommon.ts
+@@ -5032,7 +5547,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b2f188920 100644
++index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf7323b01855a 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -5060,7 +5575,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,9 +72,30 @@ import {
++@@ -60,9 +72,31 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -5072,6 +5587,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+ +  createCrystalBeam,
+ +  createFallbackBox,
+ +  createLightningBolt,
+++  updateLightningBolt,
+ +  createPaintingMesh,
+ +  displayContextScale,
+ +  faceCamera,
+@@ -5092,7 +5608,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+  import { IndexedData } from 'minecraft-data'
+-@@ -83,6 +116,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +117,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -5102,7 +5618,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -319,8 +355,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +356,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -5113,7 +5629,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +398,13 @@ function getEntityMesh(
++@@ -362,24 +399,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -5145,7 +5661,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +417,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +418,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -5177,7 +5693,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +452,26 @@ export class Entities {
++@@ -402,10 +453,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -5205,7 +5721,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,7 +523,13 @@ export class Entities {
++@@ -457,7 +524,13 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -5220,7 +5736,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+  
+-@@ -477,13 +549,52 @@ export class Entities {
++@@ -477,13 +550,52 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -5274,7 +5790,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      this.currentSkinUrls = {}
+      this.playerVoiceStates = {}
+  
+-@@ -620,6 +731,9 @@ export class Entities {
++@@ -620,6 +732,9 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -5284,7 +5800,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -665,9 +779,114 @@ export class Entities {
++@@ -665,9 +780,114 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -5399,7 +5915,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -753,7 +972,8 @@ export class Entities {
++@@ -753,7 +973,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -5409,7 +5925,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      })
+    }
+  
+-@@ -889,7 +1109,8 @@ export class Entities {
++@@ -889,7 +1110,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -5419,7 +5935,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1154,7 @@ export class Entities {
++@@ -933,9 +1155,7 @@ export class Entities {
+        return
+      }
+  
+@@ -5430,7 +5946,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1210,23 @@ export class Entities {
++@@ -991,13 +1211,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -5456,7 +5972,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1277,8 @@ export class Entities {
++@@ -1048,6 +1278,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -5465,7 +5981,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1296,14 @@ export class Entities {
++@@ -1065,14 +1297,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -5483,7 +5999,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        return
+      }
+  
+-@@ -1091,7 +1322,7 @@ export class Entities {
++@@ -1091,7 +1323,7 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -5492,7 +6008,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      const playerObject =
+        entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : (this.getPlayerObject(entityPlayerId) ?? this.playerEntity?.playerObject)
+  
+-@@ -1139,6 +1370,8 @@ export class Entities {
++@@ -1139,6 +1371,8 @@ export class Entities {
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
+@@ -5501,7 +6017,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        return {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1396,15 @@ export class Entities {
++@@ -1163,9 +1397,15 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -5518,7 +6034,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1414,15 @@ export class Entities {
++@@ -1175,12 +1415,15 @@ export class Entities {
+        }
+        result.mesh.scale.set(SCALE, SCALE, SCALE)
+  
+@@ -5535,7 +6051,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      }
+    }
+  
+-@@ -1195,7 +1437,8 @@ export class Entities {
++@@ -1195,7 +1438,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -5545,7 +6061,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1446,12 @@ export class Entities {
++@@ -1203,6 +1447,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -5558,7 +6074,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1259,7 +1508,9 @@ export class Entities {
++@@ -1259,7 +1509,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -5569,17 +6085,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,6 +1543,9 @@ export class Entities {
++@@ -1292,6 +1544,9 @@ export class Entities {
+              }
+            }
+          }
+ +      } else if (SPECIAL_ENTITIES.has(entity.name)) {
+ +        // (drawn from their metadata below: paintings, display entities; lightning at once)
+-+        mesh = entity.name === 'lightning_bolt' ? createLightningBolt() : new THREE.Group()
+++        mesh = entity.name === 'lightning_bolt' ? createLightningBolt(entity.lightningSeed) : new THREE.Group()
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1308,14 +1562,15 @@ export class Entities {
++@@ -1308,14 +1563,15 @@ export class Entities {
+            applyPlayerNametagTransform(nametag, playerObject)
+          }
+        } else {
+@@ -5597,7 +6113,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1335,10 +1590,19 @@ export class Entities {
++@@ -1335,10 +1591,19 @@ export class Entities {
+        e = group
+        e.name = 'entity'
+        e['realName'] = entity.name
+@@ -5618,7 +6134,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,7 +1613,14 @@ export class Entities {
++@@ -1349,13 +1614,22 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -5634,7 +6150,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1378,12 +1649,8 @@ export class Entities {
++       }
++     } else {
++       mesh = e.children.find(c => c.name === 'mesh')
+++      // (a bolt's next flash: its new shape)
+++      if (entity.name === 'lightning_bolt' && mesh) updateLightningBolt(mesh, entity.lightningSeed)
++       if (entity.renderHints) {
++         e.originalEntity.renderHints = entity.renderHints
++       }
++@@ -1378,12 +1652,8 @@ export class Entities {
+        }
+      }
+      // ---
+@@ -5649,7 +6173,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      // entity specific meta
+      const textDisplayMeta = getSpecificEntityMetadata('text_display', entity, this.mcData)
+      const displayTextRaw = textDisplayMeta?.text || (meta.custom_name_visible && meta.custom_name)
+-@@ -1491,7 +1758,9 @@ export class Entities {
++@@ -1491,7 +1761,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -5660,7 +6184,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1769,7 @@ export class Entities {
++@@ -1500,9 +1772,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -5671,7 +6195,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1783,8 @@ export class Entities {
++@@ -1516,8 +1786,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -5682,7 +6206,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +1792,12 @@ export class Entities {
++@@ -1525,10 +1795,12 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -5697,7 +6221,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1814,8 @@ export class Entities {
++@@ -1545,6 +1817,8 @@ export class Entities {
+        }
+      }
+  
+@@ -5706,7 +6230,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1831,132 @@ export class Entities {
++@@ -1560,6 +1834,132 @@ export class Entities {
+      }
+    }
+  
+@@ -5839,7 +6363,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +2008,15 @@ export class Entities {
++@@ -1611,6 +2011,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -5855,7 +6379,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2127,65 @@ export class Entities {
++@@ -1721,29 +2130,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -5932,7 +6456,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2193,13 @@ export class Entities {
++@@ -1751,12 +2196,13 @@ export class Entities {
+      })
+    }
+  
+@@ -5951,7 +6475,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2209,8 @@ export class Entities {
++@@ -1766,7 +2212,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -5961,7 +6485,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2220,11 @@ export class Entities {
++@@ -1776,10 +2223,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -5975,7 +6499,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2240,6 @@ export class Entities {
++@@ -1795,12 +2243,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -5988,7 +6512,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +2264,9 @@ export class Entities {
++@@ -1825,7 +2267,9 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -5999,7 +6523,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      })
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1988,11 +2429,24 @@ export class Entities {
++@@ -1988,11 +2432,24 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -6027,7 +6551,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2459,7 @@ export class Entities {
++@@ -2005,7 +2462,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -6036,7 +6560,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2522,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2525,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -6075,7 +6599,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
+-@@ -2131,19 +2572,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2131,19 +2575,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+      }
+    }
+    if (armorMaterial === 'leather' && !overlay) {
+@@ -6101,7 +6625,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..1f714faca1d9010c30f8f1bebfaff14b
+    const group = new THREE.Object3D()
+    group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+    group.add(mesh)
+-@@ -2158,3 +2596,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++@@ -2158,3 +2599,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+      }
+    }
+  }
+@@ -7826,10 +8350,10 @@ index 0000000000000000000000000000000000000000..4b0f9a54d23330007ff7f5c61843c264
+ +}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
++index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a41be2697
+ --- /dev/null
+ +++ b/src/three/entity/specialEntities.ts
+-@@ -0,0 +1,464 @@
++@@ -0,0 +1,485 @@
+ +//@ts-nocheck
+ +// Entities the game draws without a model of parts: paintings, display entities, the block a minecart carries, the end
+ +// crystal's beam and lightning — each as the game's renderer draws it (PaintingRenderer, DisplayRenderer,
+@@ -7837,6 +8361,7 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
+ +import * as THREE from 'three'
+ +import { loadTexture } from '../threeJsUtils'
+ +import { VANILLA_PAINTINGS } from './vanillaModel'
+++import { JavaRandom } from '../../lib/weather'
+ +
+ +// ---------------------------------------------------------------- paintings
+ +
+@@ -8204,10 +8729,42 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
+ +
+ +/**
+ + * A lightning bolt (LightningBoltRenderer): four nested layers of jagged quads, eight sections of 16 blocks from the
+-+ * ground up with two branches, light blue and translucent, added to what is behind; its random shape its own.
+++ * ground up with two branches, light blue and translucent, added to what is behind; its shape drawn from the bolt's seed
+++ * (LightningBolt.seed: a new one at each of its flashes, src/mineflayer/lightmapInputs.ts), the game's random generator seeded
+++ * with it — a random one without.
+ + */
+-+export function createLightningBolt(): THREE.Mesh {
+-+  const random = (n: number) => Math.floor(Math.random() * n)
+++export function createLightningBolt(seed?: number): THREE.Mesh {
+++  const material = new THREE.MeshBasicMaterial({
+++    color: new THREE.Color(0.45, 0.45, 0.5),
+++    transparent: true,
+++    opacity: 0.3,
+++    blending: THREE.AdditiveBlending,
+++    depthWrite: false,
+++    // (the game's lightning pipeline culls back faces: each layer's four sides face out, counter-clockwise)
+++    side: THREE.FrontSide
+++  })
+++  material.userData.entityLightFullbright = true
+++  const mesh = new THREE.Mesh(lightningBoltGeometry(seed), material)
+++  mesh.name = 'lightning_bolt'
+++  mesh.frustumCulled = false
+++  mesh.userData.lightningSeed = seed
+++  return mesh
+++}
+++
+++/** A bolt's new flash: its new seed, its new shape. */
+++export function updateLightningBolt(mesh: THREE.Object3D, seed: number | undefined): void {
+++  if (!(mesh instanceof THREE.Mesh) || seed === undefined || mesh.userData.lightningSeed === seed) return
+++  mesh.userData.lightningSeed = seed
+++  mesh.geometry.dispose()
+++  mesh.geometry = lightningBoltGeometry(seed)
+++}
+++
+++function lightningBoltGeometry(seed: number | undefined): THREE.BufferGeometry {
+++  const generator = new JavaRandom()
+++  // (the seed's low 48 bits: all the generator keeps)
+++  if (seed === undefined) generator.setSeedLong(Math.floor(Math.random() * 65_536), Math.floor(Math.random() * 4_294_967_296))
+++  else generator.setSeedLong(Math.floor(seed / 4_294_967_296), seed % 4_294_967_296)
+++  const random = (n: number) => generator.nextInt(n)
+ +  // (the game draws the bolt twice from one seed: the main bolt's steps are those that placed its top, so that it ends
+ +  // at the entity; the branches' come after them in the same random sequence; the four layers have the same shape)
+ +  const steps: number[] = []
+@@ -8265,19 +8822,7 @@ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34
+ +  const geometry = new THREE.BufferGeometry()
+ +  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+ +  geometry.setIndex(indices)
+-+  const material = new THREE.MeshBasicMaterial({
+-+    color: new THREE.Color(0.45, 0.45, 0.5),
+-+    transparent: true,
+-+    opacity: 0.3,
+-+    blending: THREE.AdditiveBlending,
+-+    depthWrite: false,
+-+    side: THREE.DoubleSide
+-+  })
+-+  material.userData.entityLightFullbright = true
+-+  const mesh = new THREE.Mesh(geometry, material)
+-+  mesh.name = 'lightning_bolt'
+-+  mesh.frustumCulled = false
+-+  return mesh
+++  return geometry
+ +}
+ +
+ +// ---------------------------------------------------------------- unknown entities
+@@ -9204,18 +9749,19 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..142df6d0099bc7666ff271b7d2c09b9c299acbd0 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..d6a5027def48596ff4d58597876023ffe8e968ce 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+-@@ -15,6 +15,7 @@ import { ResourcesManager } from '../resourcesManager'
++@@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
+  import { FrameTimingCollector } from '../lib/frameTimingCollector'
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { BlockBreakParticlesModule } from './modules/blockBreakParticles'
+ +import type { ParticlesModule } from './modules/particles'
+++import type { WeatherColumnSource } from '../lib/weather'
+  import { DocumentRenderer, isWebWorker, ThreeRendererMainData } from './documentRenderer'
+  import { MenuBackgroundRenderer } from './menuBackground'
+  import type { MenuBackgroundOptions } from './menuBackground/types'
+-@@ -36,6 +37,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -36,6 +38,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+      getBlockInfo: worldRenderer.getBlockInfo.bind(worldRenderer),
+      playEntityAnimation: worldRenderer.entities.playAnimation.bind(worldRenderer.entities),
+      damageEntity: worldRenderer.entities.handleDamageEvent.bind(worldRenderer.entities),
+@@ -9223,7 +9769,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..142df6d0099bc7666ff271b7d2c09b9c
+      updatePlayerSkin: worldRenderer.entities.updatePlayerSkin.bind(worldRenderer.entities),
+      setPlayerVoiceState: worldRenderer.entities.setPlayerVoiceState.bind(worldRenderer.entities),
+      applyTemporaryPlayerSkinOverride: worldRenderer.entities.applyTemporaryPlayerSkinOverride.bind(worldRenderer.entities),
+-@@ -59,6 +61,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -59,6 +62,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+        delete worldRenderer.sectionsOffsetsAnimations[id]
+      },
+      shakeFromDamage: worldRenderer.cameraShake.shakeFromDamage.bind(worldRenderer.cameraShake),
+@@ -9231,16 +9777,21 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..142df6d0099bc7666ff271b7d2c09b9c
+      onPageInteraction: worldRenderer.media.onPageInteraction.bind(worldRenderer.media),
+      downloadMesherLog: worldRenderer.downloadMesherLog.bind(worldRenderer),
+      // Fireworks methods
+-@@ -75,6 +78,8 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -74,7 +78,13 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++     setSkyboxImage: worldRenderer.skyboxRenderer.setSkyboxImage.bind(worldRenderer.skyboxRenderer),
+      // Rain methods
+      setRain: worldRenderer.setRain.bind(worldRenderer),
+++    /** the world the rain and snow fall in (lib/weather.ts WeatherColumnSource), main-thread renderer only */
+++    setWeatherColumnSource(source: WeatherColumnSource | undefined) {
+++      worldRenderer.weatherColumnSource = source
+++    },
+      spawnBlockBreakParticles(x: number, y: number, z: number, blockName: string, floorMap: number[], biomeName?: string) {
+ +      // (the game's particle engine when it runs: lit by the world and colliding with its blocks)
+ +      if (worldRenderer.getModule<ParticlesModule>('particles')?.destroyBlock(x, y, z, blockName, biomeName)) return
+        const module = worldRenderer.getModule<BlockBreakParticlesModule>('blockBreakParticles')
+        module?.spawnBlockBreakParticles(x, y, z, blockName, floorMap, biomeName)
+      },
+-@@ -83,9 +88,42 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -83,9 +93,42 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+        module?.spawnItemParticles(x, y, z, itemName, particleCount, floorMap)
+      },
+      spawnBlockCrackParticle(x: number, y: number, z: number, face: number, blockName: string, floorMap: number[], biomeName?: string) {
+@@ -10504,10 +11055,18 @@ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..b3d7dd3f3194d7f4be5bbf66d1080980
+    if (blockName === 'grass_block') return [1, 1, 1]
+    if (blockName === 'redstone_wire') return [1, 1, 1]
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+-index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..de8a4aa08814565e291d7a7cf9d27766b727e021 100644
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51275bdfc35cb0ae423ffac7fb9d648299eb5b38 100644
+ --- a/src/three/modules/clouds.ts
+ +++ b/src/three/modules/clouds.ts
+-@@ -100,7 +100,8 @@ export class CloudsModule implements RendererModuleController {
++@@ -4,6 +4,7 @@ import cloudsPng from 'mc-assets/dist/other-textures/latest/environment/clouds.p
++ import type { WorldRendererThree } from '../worldRendererThree'
++ import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
++ import { vanillaCelestialAngle, vanillaDayBrightness } from '../../lib/skyLight'
+++import { weatherCloudColor } from '../../lib/weather'
++ import { loadCloudCover } from '../cloudCover'
++ import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGeometry'
++ 
++@@ -100,7 +101,8 @@ export class CloudsModule implements RendererModuleController {
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+@@ -10517,6 +11076,29 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..de8a4aa08814565e291d7a7cf9d27766
+    }
+  
+    updateTimeOfDay(time: number): void {
++@@ -219,17 +221,11 @@ export class CloudsModule implements RendererModuleController {
++     this.group.updateMatrixWorld(true)
++ 
++     const day = vanillaDayBrightness(vanillaCelestialAngle(this.timeOfDay))
++-    let r = day * 0.9 + 0.1
++-    let g = day * 0.9 + 0.1
++-    let b = day * 0.85 + 0.15
++-    if (worldRendererConfig.isRaining) {
++-      // Vanilla desaturates and darkens clouds toward grey while raining.
++-      const grey = (r * 0.3 + g * 0.59 + b * 0.11) * 0.6
++-      r = r * 0.05 + grey * 0.95
++-      g = g * 0.05 + grey * 0.95
++-      b = b * 0.05 + grey * 0.95
++-    }
++-    this.linearColor.setRGB(r, g, b, THREE.SRGBColorSpace)
+++    const color = { r: day * 0.9 + 0.1, g: day * 0.9 + 0.1, b: day * 0.85 + 0.15 }
+++    // CLOUD_COLOR's rain and thunder layers: toward grey, darker in a storm
+++    const sky = this.worldRenderer.skyboxRenderer
+++    weatherCloudColor(color, sky?.rainLevel ?? 0, sky?.thunderLevel ?? 0)
+++    this.linearColor.setRGB(color.r, color.g, color.b, THREE.SRGBColorSpace)
++     this.uniforms.color.value.copy(this.linearColor)
++   }
++ }
+ diff --git a/src/three/modules/index.ts b/src/three/modules/index.ts
+ index 8ef1b06ffd1eeea6c7afb5298cf83b3e018c789d..802e4bdc762f5e5b5812204b9eb694af6d363a80 100644
+ --- a/src/three/modules/index.ts
+@@ -13731,6 +14313,663 @@ index 0000000000000000000000000000000000000000..e29541d54115773ec740890f64097646
+ +  cannotBeDisabled: true,
+ +  requiresHeightmap: false
+ +}
++diff --git a/src/three/modules/rain.test.ts b/src/three/modules/rain.test.ts
++index 7490f70b866f4fcba31c88eac7059c94e3bfa126..fcb3b7d9313c7d6efee4ea91104c145e0311d440 100644
++--- a/src/three/modules/rain.test.ts
+++++ b/src/three/modules/rain.test.ts
++@@ -1,58 +1,32 @@
++ //@ts-nocheck
++-import * as THREE from 'three'
++ import { describe, expect, it } from 'vitest'
++-import { RainModule } from './rain'
+++import { PRECIPITATION_NONE, PRECIPITATION_RAIN, PRECIPITATION_SNOW } from '../../lib/weather'
+++import { collectWeatherColumns } from './rain'
++ 
++-const makeWorld = (camera: THREE.Vector3, ground: number) => {
++-  const lookups: string[] = []
++-  const heightmap = new Int16Array(256).fill(ground)
++-  const heightmaps = new Proxy({} as Record<string, Int16Array>, {
++-    get(_t, key) {
++-      if (typeof key === 'string') lookups.push(key)
++-      return heightmap
++-    }
++-  })
++-  const worldRenderer = {
++-    scene: new THREE.Scene(),
++-    worldRendererConfig: { rainColor: 'rgb(118, 148, 226)', rainOpacity: 0.5, isRaining: true },
++-    onReactiveConfigUpdated: () => () => {},
++-    getCameraPosition: () => camera,
++-    reactiveState: { world: { heightmaps } }
++-  }
++-  return { worldRenderer, lookups }
++-}
++-
++-describe('RainModule', () => {
++-  it('looks up each chunk heightmap at most once per frame, also far from 0,0', () => {
++-    const camera = new THREE.Vector3(-499_897, 70, 496_590)
++-    const { worldRenderer, lookups } = makeWorld(camera, 60)
++-    const rain = new RainModule(worldRenderer as never)
++-    rain.enable()
++-    for (let frame = 0; frame < 3; frame++) {
++-      lookups.length = 0
++-      rain.render!(1 / 30)
++-      // particles stay within RANGE (32 blocks) of the camera: a handful of chunks, each looked up once
++-      expect(lookups.length).toBeGreaterThan(0)
++-      expect(new Set(lookups).size).toBe(lookups.length)
++-      expect(lookups.length).toBeLessThanOrEqual(49)
++-    }
++-  })
++-
++-  it('respawns particles that reached the ground', () => {
++-    const camera = new THREE.Vector3(8, 70, 8)
++-    // ground just below the camera: every particle falling below it respawns at the top
++-    const { worldRenderer } = makeWorld(camera, 69)
++-    const rain = new RainModule(worldRenderer as never)
++-    rain.enable()
++-    for (let frame = 0; frame < 60; frame++) rain.render!(1 / 20)
++-    const mesh = worldRenderer.scene.children.find(c => c.name === 'rain-particles') as THREE.InstancedMesh
++-    const matrix = new THREE.Matrix4()
++-    const position = new THREE.Vector3()
++-    for (let i = 0; i < 50; i++) {
++-      mesh.getMatrixAt(i, matrix)
++-      position.setFromMatrixPosition(matrix)
++-      // camera-relative: never far below the ground (70 - 69 = 1 block below the camera, plus the despawn offset)
++-      expect(position.y).toBeGreaterThan(-6)
+++describe('collectWeatherColumns (WeatherEffectRenderer.extractRenderState)', () => {
+++  it('falls from the camera height range down to the highest motion-blocking block, not under a roof nor in a dry biome', () => {
+++    // camera block 0, 70, 0, radius 3: x = 1 under a roof (first free block 81), x = -1 on a block (72), x = 2 a desert, z = 3
+++    // not loaded, the ground at 64 elsewhere, snow on the row z = -3
+++    const source = {
+++      revision: 0,
+++      height: (x: number, z: number) => (z === 3 ? undefined : x === 1 ? 81 : x === -1 ? 72 : 64),
+++      precipitation: (x: number, _y: number, z: number) => (x === 2 ? PRECIPITATION_NONE : z === -3 ? PRECIPITATION_SNOW : PRECIPITATION_RAIN)
++     }
+++    const lit: Array<[number, number, number]> = []
+++    const columns = collectWeatherColumns(source, (x, y, z) => (lit.push([x, y, z]), { block: 2, sky: 9 }), 0, 70, 0, 3)
+++    const at = (x: number, z: number) => (z + 3) * 7 + x + 3
+++    // open ground: from camera - radius to camera + radius, lit at the camera's height
+++    expect(columns.precipitation[at(0, 0)]).toBe(PRECIPITATION_RAIN)
+++    expect([columns.bottom[at(0, 0)], columns.top[at(0, 0)]]).toEqual([67, 73])
+++    expect(lit).toContainEqual([0, 70, 0])
+++    // a block above the camera's feet, below the top of its range: from there up, lit there
+++    expect([columns.bottom[at(-1, 0)], columns.top[at(-1, 0)]]).toEqual([72, 73])
+++    expect(lit).toContainEqual([-1, 72, 0])
+++    expect(columns.skyLight[at(-1, 0)]).toBe(9)
+++    // a roof above the range, a dry biome, a missing chunk: nothing
+++    expect(columns.precipitation[at(1, 0)]).toBe(PRECIPITATION_NONE)
+++    expect(columns.precipitation[at(2, 0)]).toBe(PRECIPITATION_NONE)
+++    expect(columns.precipitation[at(0, 3)]).toBe(PRECIPITATION_NONE)
+++    expect(columns.precipitation[at(0, -3)]).toBe(PRECIPITATION_SNOW)
++   })
++ })
++diff --git a/src/three/modules/rain.ts b/src/three/modules/rain.ts
++index 6175c18055bbca527c480a8683de3a06767b1803..cb792d1189d2cf676422ab7ad2b3b36fc56f3fe6 100644
++--- a/src/three/modules/rain.ts
+++++ b/src/three/modules/rain.ts
++@@ -1,221 +1,380 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
+++import rainPng from 'mc-assets/dist/other-textures/latest/environment/rain.png'
+++import snowPng from 'mc-assets/dist/other-textures/latest/environment/snow.png'
++ import type { WorldRendererThree } from '../worldRendererThree'
++ import type { RendererModuleController, RendererModuleManifest } from '../rendererModuleSystem'
+++import { SAMPLE_LIGHTMAP_GLSL, setMaterialLightmap } from '../../lib/lightmap'
+++import {
+++  COLUMN_SIZE_X,
+++  COLUMN_SIZE_Z,
+++  DEFAULT_WEATHER_RADIUS,
+++  JavaRandom,
+++  PRECIPITATION_NONE,
+++  PRECIPITATION_RAIN,
+++  type ColumnLook,
+++  type WeatherColumnSource,
+++  columnAlpha,
+++  columnSeed,
+++  rainColumnLook,
+++  snowColumnLook,
+++  snowLight
+++} from '../../lib/weather'
+++import { loadThreeJsTextureFromUrlSync } from '../threeJsUtils'
+++
+++/**
+++ * Rain and snow as vanilla's WeatherEffectRenderer (26.1) draws them: one quad per column within the Weather Effect Radius of the
+++ * camera (10 by default), turned toward the camera's block, from max(camera Y - radius, the column's height) to
+++ * max(camera Y + radius, that height) — none above the highest motion-blocking block —, rain.png or snow.png as the column's
+++ * biome has it at the camera's height (none in a dry biome), its texture scrolling at the column's own speed, faded from 1 (snow
+++ * 0.8) near the camera to half at the radius, times the rain level, lit by the lightmap at the column's light. The columns come from
+++ * the client's world (`WeatherColumnSource`, src/mineflayer/weather.ts); without it nothing is drawn.
+++ */
+++
+++const MAX_RADIUS = 10
+++const MAX_COLUMNS = (MAX_RADIUS * 2 + 1) ** 2
+++/** columns, their light and biome are asked again at least this often (light changes are not signalled) */
+++const COLUMNS_REFRESH_MS = 500
+++const TICK_MS = 50
+++/** after the terrain and its translucent layer */
+++const WEATHER_RENDER_ORDER = 10
+++
+++const vertexShader = /* glsl */ `
+++uniform sampler2D u_lightmap;
+++attribute vec2 a_light;
+++attribute float a_alpha;
+++varying vec2 vUv;
+++varying vec4 vColor;
+++${SAMPLE_LIGHTMAP_GLSL}
+++#include <fog_pars_vertex>
+++#include <logdepthbuf_pars_vertex>
+++void main() {
+++  vUv = uv;
+++  // vanilla particle.vsh: the vertex colour times the lightmap at the column's light
+++  vColor = vec4(sampleLightmap(a_light.x, a_light.y), a_alpha);
+++  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+++  gl_Position = projectionMatrix * mvPosition;
+++  #include <logdepthbuf_vertex>
+++  #include <fog_vertex>
+++}
+++`
+++
+++const fragmentShader = /* glsl */ `
+++uniform sampler2D map;
+++varying vec2 vUv;
+++varying vec4 vColor;
+++#include <fog_pars_fragment>
+++#include <logdepthbuf_pars_fragment>
+++void main() {
+++  #include <logdepthbuf_fragment>
+++  vec4 color = texture2D(map, vUv) * vColor;
+++  if (color.a < 0.1) discard;
+++  gl_FragColor = color;
+++  #include <fog_fragment>
+++}
+++`
+++
+++const loadWeatherTexture = (url: string): THREE.Texture => {
+++  const { texture, promise } = loadThreeJsTextureFromUrlSync(url)
+++  void promise.catch(err => console.error('[weather] texture failed to load', url, err))
+++  texture.wrapS = THREE.RepeatWrapping
+++  texture.wrapT = THREE.RepeatWrapping
+++  texture.magFilter = THREE.NearestFilter
+++  texture.minFilter = THREE.NearestFilter
+++  texture.generateMipmaps = false
+++  // vanilla UV (0, 0) is the image's top left
+++  texture.flipY = false
+++  return texture
+++}
+++
+++/** One weather texture's quads: up to MAX_COLUMNS, rebuilt each frame. */
+++class WeatherLayer {
+++  readonly mesh: THREE.Mesh
+++  readonly positions = new Float32Array(MAX_COLUMNS * 4 * 3)
+++  readonly uvs = new Float32Array(MAX_COLUMNS * 4 * 2)
+++  readonly light = new Float32Array(MAX_COLUMNS * 4 * 2)
+++  readonly alpha = new Float32Array(MAX_COLUMNS * 4)
+++  count = 0
+++
+++  constructor(name: string, texture: THREE.Texture) {
+++    const geometry = new THREE.BufferGeometry()
+++    const attr = (array: Float32Array, size: number) => new THREE.BufferAttribute(array, size).setUsage(THREE.DynamicDrawUsage)
+++    geometry.setAttribute('position', attr(this.positions, 3))
+++    geometry.setAttribute('uv', attr(this.uvs, 2))
+++    geometry.setAttribute('a_light', attr(this.light, 2))
+++    geometry.setAttribute('a_alpha', attr(this.alpha, 1))
+++    const index = new Uint16Array(MAX_COLUMNS * 6)
+++    for (let q = 0; q < MAX_COLUMNS; q++) index.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3], q * 6)
+++    geometry.setIndex(new THREE.BufferAttribute(index, 1))
+++    geometry.setDrawRange(0, 0)
+++    const material = new THREE.ShaderMaterial({
+++      vertexShader,
+++      fragmentShader,
+++      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: null }, u_lightmap: { value: null } }]),
+++      transparent: true,
+++      depthWrite: false,
+++      depthTest: true,
+++      side: THREE.DoubleSide,
+++      fog: true
+++    })
+++    // (merged uniforms clone their textures)
+++    material.uniforms.map.value = texture
+++    this.mesh = new THREE.Mesh(geometry, material)
+++    this.mesh.name = name
+++    this.mesh.frustumCulled = false
+++    this.mesh.renderOrder = WEATHER_RENDER_ORDER
+++  }
+++
+++  /** a quad of vanilla's renderInstances: the top corners first (y `top`), then the bottom ones (y `bottom`) */
+++  quad(x0: number, z0: number, x1: number, z1: number, top: number, bottom: number, u0: number, vTop: number, vBottom: number, blockLight: number, skyLight: number, alpha: number) {
+++    const q = this.count++
+++    const p = this.positions
+++    const t = this.uvs
+++    const l = this.light
+++    let i = q * 12
+++    p[i++] = x0
+++    p[i++] = top
+++    p[i++] = z0
+++    p[i++] = x1
+++    p[i++] = top
+++    p[i++] = z1
+++    p[i++] = x1
+++    p[i++] = bottom
+++    p[i++] = z1
+++    p[i++] = x0
+++    p[i++] = bottom
+++    p[i++] = z0
+++    i = q * 8
+++    t[i++] = u0
+++    t[i++] = vTop
+++    t[i++] = u0 + 1
+++    t[i++] = vTop
+++    t[i++] = u0 + 1
+++    t[i++] = vBottom
+++    t[i++] = u0
+++    t[i++] = vBottom
+++    i = q * 8
+++    for (let v = 0; v < 4; v++) {
+++      l[i++] = blockLight
+++      l[i++] = skyLight
+++    }
+++    this.alpha.fill(alpha, q * 4, q * 4 + 4)
+++  }
+++
+++  commit() {
+++    const geometry = this.mesh.geometry
+++    geometry.setDrawRange(0, this.count * 6)
+++    for (const name of ['position', 'uv', 'a_light', 'a_alpha']) geometry.getAttribute(name).needsUpdate = true
+++    this.mesh.visible = this.count > 0
+++  }
++ 
++-interface RainParticleData {
++-  velocity: THREE.Vector3
++-  age: number
++-  despawnOffset: number
+++  dispose() {
+++    ;(this.mesh.material as THREE.ShaderMaterial).uniforms.map.value?.dispose()
+++    this.mesh.geometry.dispose()
+++    ;(this.mesh.material as THREE.ShaderMaterial).dispose()
+++  }
++ }
++ 
++-const PARTICLE_COUNT = 2000
++-const RANGE = 32
++-/** chunks around the camera chunk that particles can be in (RANGE blocks, plus drift) */
++-const HEIGHTMAP_GRID_RADIUS = Math.ceil(RANGE / 16) + 1
++-const HEIGHTMAP_GRID_SIZE = HEIGHTMAP_GRID_RADIUS * 2 + 1
++-const HEIGHT = 32
++-const FALL_SPEED_MIN = 12
++-const FALL_SPEED_MAX = 24
++-const HORIZONTAL_DRIFT = 1.2
++-const RESPAWN_BELOW = -5
+++/** The world around the camera as the columns need it, asked again when the camera's block or the world changes. */
+++export type WeatherColumns = {
+++  key: string
+++  radius: number
+++  /** per column (row by row, z then x): bottom and top Y where something falls; precipitation; light levels 0..15 */
+++  bottom: Float64Array
+++  top: Float64Array
+++  precipitation: Uint8Array
+++  blockLight: Uint8Array
+++  skyLight: Uint8Array
+++}
+++
+++/** extractRenderState's column pass (the part that reads the world), around the camera's block cx, cy, cz. */
+++export function collectWeatherColumns(
+++  source: WeatherColumnSource,
+++  light: (x: number, y: number, z: number) => { block: number; sky: number } | undefined,
+++  cx: number,
+++  cy: number,
+++  cz: number,
+++  radius: number,
+++  into?: WeatherColumns
+++): WeatherColumns {
+++  const size = (radius * 2 + 1) ** 2
+++  const out: WeatherColumns =
+++    into && into.radius === radius
+++      ? into
+++      : {
+++          key: '',
+++          radius,
+++          bottom: new Float64Array(size),
+++          top: new Float64Array(size),
+++          precipitation: new Uint8Array(size),
+++          blockLight: new Uint8Array(size),
+++          skyLight: new Uint8Array(size)
+++        }
+++  let n = 0
+++  for (let z = cz - radius; z <= cz + radius; z++) {
+++    for (let x = cx - radius; x <= cx + radius; x++, n++) {
+++      out.precipitation[n] = PRECIPITATION_NONE
+++      const height = source.height(x, z)
+++      if (height === undefined) continue
+++      const bottom = Math.max(cy - radius, height)
+++      const top = Math.max(cy + radius, height)
+++      if (top - bottom === 0) continue
+++      const precipitation = source.precipitation(x, cy, z)
+++      if (precipitation === PRECIPITATION_NONE) continue
+++      out.precipitation[n] = precipitation
+++      out.bottom[n] = bottom
+++      out.top[n] = top
+++      // LevelRenderer.getLightCoords at the camera's height or the column's top, whichever is higher
+++      const level = light(x, Math.max(cy, height), z)
+++      out.blockLight[n] = level?.block ?? 0
+++      out.skyLight[n] = level?.sky ?? 15
+++    }
+++  }
+++  return out
+++}
++ 
++ export class RainModule implements RendererModuleController {
++-  private instancedMesh?: THREE.InstancedMesh
++-  private geometry?: THREE.BoxGeometry
++-  private material?: THREE.MeshBasicMaterial
++-  private particles: RainParticleData[] = []
+++  private group?: THREE.Group
+++  private rain?: WeatherLayer
+++  private snow?: WeatherLayer
++   private enabled = false
++-  private readonly tempPosition = new THREE.Vector3()
++-  private readonly configUnsubs: Array<() => void> = []
++-  private readonly heightmapGrid: Array<Int16Array | undefined> = new Array(HEIGHTMAP_GRID_SIZE * HEIGHTMAP_GRID_SIZE)
++-  private readonly heightmapGridFilled = new Uint8Array(HEIGHTMAP_GRID_SIZE * HEIGHTMAP_GRID_SIZE)
++-
++-  constructor(private readonly worldRenderer: WorldRendererThree) {
++-    this.configUnsubs.push(
++-      this.worldRenderer.onReactiveConfigUpdated('rainColor', () => this.syncRainAppearance()),
++-      this.worldRenderer.onReactiveConfigUpdated('rainOpacity', () => this.syncRainAppearance())
++-    )
++-  }
+++  private columns?: WeatherColumns
+++  private columnsAt = 0
+++  private readonly random = new JavaRandom()
+++  private readonly look: ColumnLook = { uOffset: 0, vOffset: 0 }
+++  private readonly cameraPos = new THREE.Vector3()
+++  private readonly cameraLocal = new THREE.Vector3()
+++  private readonly startedAt = performance.now()
+++
+++  constructor(private readonly worldRenderer: WorldRendererThree) {}
++ 
++   enable(): void {
++     if (this.enabled) return
++     this.enabled = true
++-    if (!this.instancedMesh) {
++-      this.createRain()
++-    } else {
++-      this.instancedMesh.visible = true
++-      this.syncRainAppearance()
++-    }
+++    if (!this.group) this.create()
+++    this.group!.visible = true
++   }
++ 
++   disable(): void {
++     if (!this.enabled) return
++     this.enabled = false
++-    if (this.instancedMesh) {
++-      this.instancedMesh.visible = false
++-    }
+++    if (this.group) this.group.visible = false
++   }
++ 
++-  autoEnableCheck(): boolean {
++-    return this.worldRenderer.worldRendererConfig.isRaining === true
++-  }
++-
++-  render?: (deltaTime: number) => void = deltaTime => {
++-    if (!this.enabled || !this.instancedMesh || !this.material) return
++-
++-    const cameraPos = this.worldRenderer.getCameraPosition()
++-    this.instancedMesh.position.set(0, 0, 0)
++-
++-    const heightmaps = this.worldRenderer.reactiveState.world.heightmaps
++-
++-    const { tempPosition: position } = this
++-    // particles only move (no rotation or scale): read and write the translation of each instance matrix directly, a decompose and
++-    // compose per particle per frame was most of the rain's cost on a phone
++-    const matrices = this.instancedMesh.instanceMatrix.array as Float32Array
++-
++-    // Heightmap per chunk, looked up once per frame in a small grid around the camera: neighbouring particles are rarely in the same
++-    // chunk, and a string key (or a numeric key past the small-integer range, far from 0,0) per particle per frame was the biggest
++-    // allocation of the main thread while it rained (Mali-G57 phone)
++-    const camChunkX = Math.floor(cameraPos.x / 16)
++-    const camChunkZ = Math.floor(cameraPos.z / 16)
++-    const gridFilled = this.heightmapGridFilled
++-    const grid = this.heightmapGrid
++-    gridFilled.fill(0)
++-    let prevChunkX = NaN
++-    let prevChunkZ = NaN
++-    let cachedHeightmap: Int16Array | undefined
++-
++-    for (let i = 0; i < PARTICLE_COUNT; i++) {
++-      const particle = this.particles[i]
++-      const m = i * 16
++-      position.set(matrices[m + 12]!, matrices[m + 13]!, matrices[m + 14]!)
++-
++-      position.addScaledVector(particle.velocity, deltaTime)
++-
++-      const relativeY = position.y
++-      const horizontalDist = Math.sqrt(position.x * position.x + position.z * position.z)
++-
++-      // Convert camera-relative position to world coordinates
++-      const worldX = cameraPos.x + position.x
++-      const worldY = cameraPos.y + position.y
++-      const worldZ = cameraPos.z + position.z
++-
++-      // Look up heightmap for this world position (cached per chunk)
++-      const chunkX = Math.floor(worldX / 16)
++-      const chunkZ = Math.floor(worldZ / 16)
++-      if (chunkX !== prevChunkX || chunkZ !== prevChunkZ) {
++-        const gx = chunkX - camChunkX + HEIGHTMAP_GRID_RADIUS
++-        const gz = chunkZ - camChunkZ + HEIGHTMAP_GRID_RADIUS
++-        if (gx >= 0 && gx < HEIGHTMAP_GRID_SIZE && gz >= 0 && gz < HEIGHTMAP_GRID_SIZE) {
++-          const cell = gx * HEIGHTMAP_GRID_SIZE + gz
++-          if (!gridFilled[cell]) {
++-            grid[cell] = heightmaps[`${chunkX},${chunkZ}`]
++-            gridFilled[cell] = 1
++-          }
++-          cachedHeightmap = grid[cell]
++-        } else {
++-          cachedHeightmap = heightmaps[`${chunkX},${chunkZ}`]
++-        }
++-        prevChunkX = chunkX
++-        prevChunkZ = chunkZ
++-      }
++-
++-      const localX = ((Math.floor(worldX) % 16) + 16) % 16
++-      const localZ = ((Math.floor(worldZ) % 16) + 16) % 16
++-      const heightY = cachedHeightmap?.[localZ * 16 + localX]
+++  render?: (deltaTime: number) => void = () => {
+++    if (!this.enabled || !this.group || !this.rain || !this.snow) return
+++    const wr = this.worldRenderer
+++    const rainLevel = wr.skyboxRenderer?.rainLevel ?? 0
+++    const source = wr.weatherColumnSource as WeatherColumnSource | undefined
+++    if (!(rainLevel > 0) || !source) {
+++      this.group.visible = false
+++      return
+++    }
+++    this.group.visible = true
+++    const radius = Math.min(MAX_RADIUS, Math.max(3, Math.round(wr.worldRendererConfig.weatherRadius ?? DEFAULT_WEATHER_RADIUS)))
+++
+++    // the camera's world position (in third person: away from the player), the scene's origin being the player's eye
+++    const origin = wr.getCameraPosition(this.cameraPos)
+++    wr.camera.getWorldPosition(this.cameraLocal)
+++    const camX = origin.x + this.cameraLocal.x
+++    const camY = origin.y + this.cameraLocal.y
+++    const camZ = origin.z + this.cameraLocal.z
+++    const cx = Math.floor(camX)
+++    const cy = Math.floor(camY)
+++    const cz = Math.floor(camZ)
+++
+++    // the quads are built around the camera's block, the group placed there in the world (the scene's origin follows the camera:
+++    // the group with it, the next frame drawing them where they are)
+++    this.group.position.set(cx, cy, cz)
+++
+++    const now = performance.now()
+++    const key = `${cx},${cy},${cz},${radius},${source.revision}`
+++    if (!this.columns || this.columns.key !== key || now - this.columnsAt > COLUMNS_REFRESH_MS) {
+++      const cache = wr.rendererLightCache
+++      this.columns = collectWeatherColumns(source, (x, y, z) => cache?.getRawLight(x, y, z), cx, cy, cz, radius, this.columns)
+++      this.columns.key = key
+++      this.columnsAt = now
+++    }
+++    const columns = this.columns
++ 
++-      // Respawn when: out of range, hit heightmap surface (heightY + 1 = block top face), or fell too far
++-      const shouldRespawn =
++-        horizontalDist > RANGE || (heightY !== undefined && heightY !== -32768 && worldY <= heightY + 1 + particle.despawnOffset) || relativeY < RESPAWN_BELOW
+++    // the client's ticks (vanilla's LevelRenderer ticks) and the partial tick
+++    const elapsedTicks = (now - this.startedAt) / TICK_MS
+++    const ticks = Math.floor(elapsedTicks)
+++    const partialTick = elapsedTicks - ticks
++ 
++-      if (shouldRespawn) {
++-        this.respawnParticle(position)
++-        const speed = FALL_SPEED_MIN + Math.random() * (FALL_SPEED_MAX - FALL_SPEED_MIN)
++-        particle.velocity.set((Math.random() - 0.5) * HORIZONTAL_DRIFT, -speed, (Math.random() - 0.5) * HORIZONTAL_DRIFT)
++-        particle.despawnOffset = Math.random() * 0.5
+++    for (const layer of [this.rain, this.snow]) {
+++      setMaterialLightmap(layer.mesh.material as THREE.ShaderMaterial, wr.lightmap?.texture ?? null)
+++      layer.count = 0
+++    }
+++    let n = 0
+++    for (let z = cz - radius; z <= cz + radius; z++) {
+++      for (let x = cx - radius; x <= cx + radius; x++, n++) {
+++        const precipitation = columns.precipitation[n]
+++        if (precipitation === PRECIPITATION_NONE) continue
+++        const table = (z - cz + 16) * 32 + x - cx + 16
+++        const halfX = COLUMN_SIZE_X[table] / 2
+++        const halfZ = COLUMN_SIZE_Z[table] / 2
+++        // (the camera's own column: no direction, not drawn — vanilla's quad there is NaN)
+++        if (Number.isNaN(halfX)) continue
+++        const dx = x + 0.5 - camX
+++        const dz = z + 0.5 - camZ
+++        const bottom = columns.bottom[n]
+++        const top = columns.top[n]
+++        this.random.setSeedInt(columnSeed(x, z))
+++        const rain = precipitation === PRECIPITATION_RAIN
+++        const look = rain ? rainColumnLook(this.random, ticks, partialTick, x, z, this.look) : snowColumnLook(this.random, ticks, partialTick, this.look)
+++        const blockLevel = rain ? columns.blockLight[n] : snowLight(columns.blockLight[n])
+++        const skyLevel = rain ? columns.skyLight[n] : snowLight(columns.skyLight[n])
+++        const alpha = columnAlpha(dx * dx + dz * dz, radius, rain ? 1 : 0.8, rainLevel)
+++        // vertices relative to the camera's block
+++        const sx = x + 0.5 - cx
+++        const sz = z + 0.5 - cz
+++        ;(rain ? this.rain : this.snow).quad(
+++          sx - halfX,
+++          sz - halfZ,
+++          sx + halfX,
+++          sz + halfZ,
+++          top - cy,
+++          bottom - cy,
+++          look.uOffset,
+++          bottom * 0.25 + look.vOffset,
+++          top * 0.25 + look.vOffset,
+++          blockLevel / 15,
+++          skyLevel / 15,
+++          alpha
+++        )
++       }
++-
++-      matrices[m + 12] = position.x
++-      matrices[m + 13] = position.y
++-      matrices[m + 14] = position.z
++     }
++-
++-    this.instancedMesh.instanceMatrix.needsUpdate = true
+++    this.rain.commit()
+++    this.snow.commit()
++   }
++ 
++   dispose(): void {
++-    for (const unsub of this.configUnsubs) unsub()
++-    this.configUnsubs.length = 0
++-
++-    if (this.instancedMesh) {
++-      this.worldRenderer.scene.remove(this.instancedMesh)
+++    if (this.group) {
+++      this.worldRenderer.sceneOrigin.untrack(this.group)
+++      this.worldRenderer.scene.remove(this.group)
++     }
++-    this.geometry?.dispose()
++-    this.material?.dispose()
++-    this.instancedMesh = undefined
++-    this.geometry = undefined
++-    this.material = undefined
++-    this.particles = []
++-  }
++-
++-  private syncRainAppearance(): void {
++-    if (!this.material) return
++-
++-    const { rainColor, rainOpacity } = this.worldRenderer.worldRendererConfig
++-    this.material.color.set(rainColor)
++-    this.material.opacity = Math.max(0, Math.min(1, rainOpacity))
++-    this.material.needsUpdate = true
++-  }
++-
++-  private createRain(): void {
++-    const { rainColor, rainOpacity } = this.worldRenderer.worldRendererConfig
++-
++-    this.geometry = new THREE.BoxGeometry(0.03, 0.3, 0.03)
++-    this.material = new THREE.MeshBasicMaterial({
++-      color: rainColor,
++-      transparent: true,
++-      opacity: Math.max(0, Math.min(1, rainOpacity)),
++-      // Must write depth so log-depth blocks occlude rain correctly (see cubeBlockShader).
++-      depthWrite: true,
++-      fog: false
++-    })
++-
++-    this.instancedMesh = new THREE.InstancedMesh(this.geometry, this.material, PARTICLE_COUNT)
++-    this.instancedMesh.name = 'rain-particles'
++-    this.instancedMesh.frustumCulled = false
++-
++-    const dummy = new THREE.Matrix4()
++-    const position = new THREE.Vector3()
++-
++-    for (let i = 0; i < PARTICLE_COUNT; i++) {
++-      this.respawnParticle(position)
++-      position.y = Math.random() * HEIGHT
++-      dummy.setPosition(position)
++-      this.instancedMesh.setMatrixAt(i, dummy)
++-
++-      const speed = FALL_SPEED_MIN + Math.random() * (FALL_SPEED_MAX - FALL_SPEED_MIN)
++-      this.particles.push({
++-        velocity: new THREE.Vector3((Math.random() - 0.5) * HORIZONTAL_DRIFT, -speed, (Math.random() - 0.5) * HORIZONTAL_DRIFT),
++-        age: 0,
++-        despawnOffset: Math.random() * 0.5
++-      })
++-    }
++-
++-    this.instancedMesh.instanceMatrix.needsUpdate = true
++-    this.worldRenderer.scene.add(this.instancedMesh)
+++    this.rain?.dispose()
+++    this.snow?.dispose()
+++    this.group = undefined
+++    this.rain = undefined
+++    this.snow = undefined
+++    this.columns = undefined
++   }
++ 
++-  private respawnParticle(position: THREE.Vector3): void {
++-    const angle = Math.random() * Math.PI * 2
++-    const distance = Math.random() * RANGE
++-    position.set(Math.cos(angle) * distance, HEIGHT, Math.sin(angle) * distance)
+++  private create(): void {
+++    this.group = new THREE.Group()
+++    this.group.name = 'weather'
+++    this.rain = new WeatherLayer('weather-rain', loadWeatherTexture(rainPng))
+++    this.snow = new WeatherLayer('weather-snow', loadWeatherTexture(snowPng))
+++    this.group.add(this.rain.mesh, this.snow.mesh)
+++    this.worldRenderer.sceneOrigin.track(this.group)
+++    this.worldRenderer.scene.add(this.group)
++   }
++ }
++ 
++ export const rainManifest: RendererModuleManifest = {
++   id: 'rain',
++   controller: RainModule,
++-  enabledDefault: false,
++-  requiresHeightmap: true
+++  enabledDefault: true
++ }
+ diff --git a/src/three/modules/starfield.ts b/src/three/modules/starfield.ts
+ index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac804b2e0a 100644
+ --- a/src/three/modules/starfield.ts
+@@ -14029,19 +15268,56 @@ index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac
+ +  enabledDefault: true
+  }
+ diff --git a/src/three/modules/sunMoon.ts b/src/three/modules/sunMoon.ts
+-index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..44953d14a88a900ab46c0b71d41391143e027a73 100644
++index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..53c0cc726844ef033aef181fd6195f3485582bbc 100644
+ --- a/src/three/modules/sunMoon.ts
+ +++ b/src/three/modules/sunMoon.ts
+-@@ -69,7 +69,8 @@ export class SunMoonModule implements RendererModuleController {
++@@ -48,6 +48,10 @@ export class SunMoonModule implements RendererModuleController {
++   private enabled = false
++   private timeOfDay: number
++   private moonPhase = 0
+++  /** their opacity by their height, before the rain (applyTime) */
+++  private sunOpacity = 1
+++  private moonOpacity = 1
+++  private rainBrightness = 1
++ 
++   constructor(private readonly worldRenderer: WorldRendererThree) {
++     this.timeOfDay = worldRenderer.timeOfTheDay
++@@ -69,7 +73,16 @@ export class SunMoonModule implements RendererModuleController {
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+ -    return cfg.defaultSkybox && cfg.cardinalLight !== 'nether'
+ +    // vanilla draws them in the overworld's sky only (not in the Nether nor the End)
+ +    return cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
+++  }
+++
+++  /** SkyRenderState.rainBrightness: the sun and the moon fade out with the rain level (1 - rain) */
+++  render?: (deltaTime: number) => void = () => {
+++    const rainBrightness = 1 - (this.worldRenderer.skyboxRenderer?.rainLevel ?? 0)
+++    if (rainBrightness === this.rainBrightness) return
+++    this.rainBrightness = rainBrightness
+++    this.applyOpacity()
+    }
+  
+    updateTimeOfDay(time: number): void {
++@@ -142,8 +155,15 @@ export class SunMoonModule implements RendererModuleController {
++     // There is no horizon occluder on the flat sky planes, so fade bodies out as they sink
++     // below it instead of letting them shine through the void colour.
++     const sunHeight = Math.cos(theta)
++-    this.sun.material.opacity = THREE.MathUtils.smoothstep(sunHeight, -0.15, 0.02)
++-    this.moon.material.opacity = THREE.MathUtils.smoothstep(-sunHeight, -0.15, 0.02)
+++    this.sunOpacity = THREE.MathUtils.smoothstep(sunHeight, -0.15, 0.02)
+++    this.moonOpacity = THREE.MathUtils.smoothstep(-sunHeight, -0.15, 0.02)
+++    this.applyOpacity()
+++  }
+++
+++  private applyOpacity(): void {
+++    if (!this.sun || !this.moon) return
+++    this.sun.material.opacity = this.sunOpacity * this.rainBrightness
+++    this.moon.material.opacity = this.moonOpacity * this.rainBrightness
++   }
++ }
++ 
+ diff --git a/src/three/modules/sunShadows.ts b/src/three/modules/sunShadows.ts
+ index d9db1e242bdfe905f799b5c1db641084042fcb0f..cddc54161be071344460ed10dbdae8a9989b418f 100644
+ --- a/src/three/modules/sunShadows.ts
+@@ -14884,10 +16160,10 @@ index 8ec1af694d4f0c0eb826b55d4f1de8f3e9190cd5..bacdf6630515720e23d9188393368bae
+    })
+  })
+ diff --git a/src/three/skyboxRenderer.ts b/src/three/skyboxRenderer.ts
+-index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a7232f9be 100644
++index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed3b0fcab9 100644
+ --- a/src/three/skyboxRenderer.ts
+ +++ b/src/three/skyboxRenderer.ts
+-@@ -1,29 +1,179 @@
++@@ -1,29 +1,188 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ +import endSkyPng from 'mc-assets/dist/other-textures/latest/environment/end_sky.png'
+@@ -14897,6 +16173,16 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +import { type BiomeSky, type DimensionSky, defaultBiomeSky, resolveDimensionSky, skyColorFromTemperature } from '../lib/skyEnvironment'
+ +import { DEFAULT_WATER_FOG_COLOR, getWaterFogEnd } from './waterFog'
+ +import { setFogDistances } from './shaders/vanillaFogGlsl'
+++import {
+++  type Rgb,
+++  lightningFlashSkyColor,
+++  weatherDarkenSkyForFog,
+++  weatherFogColor,
+++  weatherLevels,
+++  weatherSkyColor,
+++  weatherStarBrightness,
+++  weatherSunriseColor
+++} from '../lib/weather'
+ +import { SmoothTimeOfDay } from './smoothTimeOfDay'
+ +import { loadThreeJsTextureFromUrlSync } from './threeJsUtils'
+  
+@@ -14906,10 +16192,6 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +export const SKY_RENDER_ORDER = -1e9
+ +/** vanilla `WaterFogEnvironment`: the water fog colour changes over 5 s after the camera's biome changed */
+ +const WATER_FOG_BLEND_MS = 5000
+-+/** vanilla server: the rain level moves by 0.01 per tick */
+-+const RAIN_LEVEL_PER_SECOND = 0.2
+-+/** the weather a server sends right after the join (or a dimension change) is taken at once, not faded in */
+-+const WEATHER_JOIN_MS = 3000
+ +
+ +const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+ +const red = (c: number) => ((c >> 16) & 0xff) / 255
+@@ -15058,8 +16340,6 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +  private waterFogFrom = DEFAULT_WATER_FOG_COLOR
+ +  private waterFogTo = DEFAULT_WATER_FOG_COLOR
+ +  private waterFogChangedAt = -Infinity
+-+  private raining = false
+-+  private weatherSince = performance.now()
+ +  private rainFogMultiplier = 0
+ +  /** wall clock of the last update: the weather moves with time, not with frames (the frame delta is capped) */
+ +  private lastUpdateAt = performance.now()
+@@ -15067,16 +16347,21 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +  private cameraY = 64
+ +  private readonly lookDirection = new THREE.Vector3(0, 0, -1)
+ +
+-+  /** what the sky modules (stars, sunrise glow) read each frame */
+++  /** what the sky modules (stars, sunrise glow, sun and moon, clouds, weather) read each frame */
+ +  celestialAngle = 0
+++  /** Level.getRainLevel, the client's level (the server's rain_level_change, 0.01 a tick) */
+ +  rainLevel = 0
+++  /** Level.getThunderLevel: the thunder level times the rain level */
+++  thunderLevel = 0
+++  /** ClientLevel.skyFlashTime > 0 (and the Hide Sky Flashes option off): a lightning bolt flashes the sky */
+++  skyFlash = false
+ +  starBrightness = 0
+ +  readonly sunrise: SunriseState = { visible: false, r: 0, g: 0, b: 0, a: 0, west: false }
+ +
+    /**
+     * One fog and one background colour, changed in place. A new THREE.Fog every frame made three.js look up the program of every
+     * material with fog (all chunk materials, entities) on every frame: it compares the fog by identity. ~20 % of the main thread on a
+-@@ -31,9 +181,9 @@ export class SkyboxRenderer {
++@@ -31,9 +190,9 @@ export class SkyboxRenderer {
+     */
+    private readonly fog = new THREE.Fog(0x00_00_00, 0, 1)
+    private readonly backgroundColor = new THREE.Color()
+@@ -15088,7 +16373,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+    debugGui: DebugGui
+  
+    constructor(
+-@@ -41,21 +191,13 @@ export class SkyboxRenderer {
++@@ -41,21 +200,13 @@ export class SkyboxRenderer {
+      public defaultSkybox: boolean,
+      public initialImage: string | null
+    ) {
+@@ -15115,7 +16400,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+      }
+      // this.debugGui.activate()
+    }
+-@@ -109,22 +251,48 @@ export class SkyboxRenderer {
++@@ -109,22 +260,48 @@ export class SkyboxRenderer {
+      }
+    }
+  
+@@ -15139,10 +16424,6 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +    const now = performance.now()
+ +    const elapsed = Math.min(Math.max((now - this.lastUpdateAt) / 1000, 0), 1)
+ +    this.lastUpdateAt = now
+-+    // the rain level follows the weather at the server's pace
+-+    const target = this.raining ? 1 : 0
+-+    const step = RAIN_LEVEL_PER_SECOND * elapsed
+-+    this.rainLevel = Math.abs(target - this.rainLevel) <= step ? target : this.rainLevel + Math.sign(target - this.rainLevel) * step
+ +    // vanilla AtmosphericFogEnvironment: the rain fog follows the rain where the camera sees the sky (sky light 8-15)
+ +    const skyExposure = clamp01((this.cameraSkyLight - 8) / 7)
+ +    const rainFogTarget = this.dimension.skybox === 'overworld' ? this.rainLevel * skyExposure * (this.biome.precipitation ? 1 : 0.5) : 0
+@@ -15165,15 +16446,19 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +    if (typeof skyLight === 'number' && Number.isFinite(skyLight)) this.cameraSkyLight = skyLight
+ +  }
+ +
+-+  setRaining(raining: boolean) {
+-+    if (raining === this.raining) return
+-+    this.raining = raining
+-+    // the weather sent with the join is there at once (vanilla sets the level from the server's packets), later changes fade
+-+    if (performance.now() - this.weatherSince < WEATHER_JOIN_MS) this.rainLevel = raining ? 1 : 0
+++  /**
+++   * The client level's weather, each frame: its rain and thunder levels as the server sends them (they move by 0.01 a tick there;
+++   * the client takes each as it comes), and whether a lightning bolt flashes the sky.
+++   */
+++  setWeather(rainLevel: number, thunderLevel: number, skyFlash: boolean) {
+++    const { rain, thunder } = weatherLevels(rainLevel, thunderLevel)
+++    this.rainLevel = rain
+++    this.thunderLevel = thunder
+++    this.skyFlash = skyFlash
+    }
+  
+    // Update world time
+-@@ -132,22 +300,73 @@ export class SkyboxRenderer {
++@@ -132,22 +309,72 @@ export class SkyboxRenderer {
+      if (this.debugGui.visible) return
+      this.worldTime = timeOfDay
+      this.partialTicks = partialTicks
+@@ -15209,7 +16494,6 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +      // the world view may have sent the new dimension's biome colours already
+ +      if (this.biomeDimension !== next.name) this.updateBiomeColours({ ...defaultBiomeSky(next), dimension: next.name })
+ +      this.rainFogMultiplier = 0
+-+      this.weatherSince = performance.now()
+ +    }
+ +    this.updateSkyColors()
+ +  }
+@@ -15250,7 +16534,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+    // Update water state
+    updateWaterState(inWater: boolean, waterBreathing: boolean) {
+      if (this.debugGui.visible) return
+-@@ -165,234 +384,199 @@ export class SkyboxRenderer {
++@@ -165,234 +392,198 @@ export class SkyboxRenderer {
+      this.updateSkyColors()
+    }
+  
+@@ -15271,21 +16555,6 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ -
+ -      this.skyMesh = new THREE.Mesh(geometry, material)
+ -      this.scene.add(this.skyMesh)
+--    }
+--
+--    {
+--      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
+--      geometry.rotateX(-Math.PI / 2)
+--      geometry.translate(0, -16, 0)
+--
+--      const material = new THREE.MeshBasicMaterial({
+--        color: 0xff_ff_ff,
+--        side: THREE.DoubleSide,
+--        depthTest: false
+--      })
+--
+--      this.voidMesh = new THREE.Mesh(geometry, material)
+--      this.scene.add(this.voidMesh)
+ +  private createVanillaSky() {
+ +    this.skyGroup.name = 'vanilla-sky'
+ +    this.skyDisc = new THREE.Mesh(buildSkyDisc(16), createSkyMaterial())
+@@ -15301,6 +16570,21 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +      this.skyGroup.add(mesh)
+      }
+ -
++-    {
++-      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
++-      geometry.rotateX(-Math.PI / 2)
++-      geometry.translate(0, -16, 0)
++-
++-      const material = new THREE.MeshBasicMaterial({
++-        color: 0xff_ff_ff,
++-        side: THREE.DoubleSide,
++-        depthTest: false
++-      })
++-
++-      this.voidMesh = new THREE.Mesh(geometry, material)
++-      this.scene.add(this.voidMesh)
++-    }
++-
+ +    this.scene.add(this.skyGroup)
+      this.updateSkyColors()
+    }
+@@ -15319,6 +16603,23 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ -    z *= rotation * 0.91 + 0.09
+ -
+ -    return new THREE.Vector3(x, y, z)
++-  }
++-
++-  private getSkyColor(x = 0, z = 0, partialTicks = 0): THREE.Vector3 {
++-    const angle = this.getCelestialAngle(partialTicks)
++-    let brightness = Math.cos(angle * 3.141_593 * 2) * 2 + 0.5
++-
++-    if (brightness < 0) brightness = 0
++-    if (brightness > 1) brightness = 1
++-
++-    const temperature = this.getTemperature(x, z)
++-    const rgb = this.getSkyColorByTemp(temperature)
++-
++-    const red = ((rgb >> 16) & 0xff) / 255
++-    const green = ((rgb >> 8) & 0xff) / 255
++-    const blue = (rgb & 0xff) / 255
++-
++-    return new THREE.Vector3(red * brightness, green * brightness, blue * brightness)
+ +  private ensureEndSky() {
+ +    if (this.endSky) return
+ +    const { texture, promise } = loadThreeJsTextureFromUrlSync(endSkyPng)
+@@ -15344,83 +16645,31 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +    this.skyGroup.add(this.endSky)
+    }
+  
+--  private getSkyColor(x = 0, z = 0, partialTicks = 0): THREE.Vector3 {
+--    const angle = this.getCelestialAngle(partialTicks)
+--    let brightness = Math.cos(angle * 3.141_593 * 2) * 2 + 0.5
+--
+--    if (brightness < 0) brightness = 0
+--    if (brightness > 1) brightness = 1
+--
+--    const temperature = this.getTemperature(x, z)
+--    const rgb = this.getSkyColorByTemp(temperature)
+--
+--    const red = ((rgb >> 16) & 0xff) / 255
+--    const green = ((rgb >> 8) & 0xff) / 255
+--    const blue = (rgb & 0xff) / 255
+--
+--    return new THREE.Vector3(red * brightness, green * brightness, blue * brightness)
+-+  private currentWaterFogColor(now: number): number {
+-+    const t = clamp01((now - this.waterFogChangedAt) / WATER_FOG_BLEND_MS)
+-+    if (t >= 1) return this.waterFogTo
+-+    const lerp = (shift: number) => {
+-+      const a = (this.waterFogFrom >> shift) & 0xff
+-+      const b = (this.waterFogTo >> shift) & 0xff
+-+      return Math.round(a + (b - a) * t) << shift
+-+    }
+-+    return lerp(16) | lerp(8) | lerp(0)
+-   }
+- 
+ -  private calculateCelestialAngle(time: number, partialTicks: number): number {
+ -    const modTime = time % 24_000
+ -    let angle = (modTime + partialTicks) / 24_000 - 0.25
+ -
+ -    if (angle < 0) {
+ -      angle++
+-+  private updateSkyColors() {
+-+    if (!this.skyDisc || !this.darkDisc) return
+-+
+-+    const dim = this.dimension
+-+    const renderDistance = this.viewDistance * 16
+-+    const angle = vanillaCelestialAngle(this.getSkyTime())
+-+    this.celestialAngle = angle
+-+    const cosAngle = Math.cos(angle * Math.PI * 2)
+-+    const dayBrightness = clamp01(cosAngle * 2 + 0.5)
+-+    const overworld = dim.skybox === 'overworld'
+-+    const rain = overworld ? this.rainLevel : 0
+-+
+-+    // ClientLevel.getSkyColor: the biomes' sky colour by the daylight, greyed by rain
+-+    let skyR = red(this.biomeSkyColor) * dayBrightness
+-+    let skyG = green(this.biomeSkyColor) * dayBrightness
+-+    let skyB = blue(this.biomeSkyColor) * dayBrightness
+-+    if (rain > 0) {
+-+      const grey = (skyR * 0.3 + skyG * 0.59 + skyB * 0.11) * 0.6
+-+      const k = 1 - rain * 0.75
+-+      skyR = skyR * k + grey * (1 - k)
+-+      skyG = skyG * k + grey * (1 - k)
+-+      skyB = skyB * k + grey * (1 - k)
+-     }
++-    }
+ -    if (angle > 1) {
+ -      angle--
+-+    this.skyColor.setRGB(skyR, skyG, skyB)
+-+
+-+    // the sunrise / sunset glow (overworld only)
+-+    const sunrise = this.sunrise
+-+    sunrise.visible = overworld && cosAngle >= -0.4 && cosAngle <= 0.4
+-+    if (sunrise.visible) {
+-+      const g = (cosAngle / 0.4) * 0.5 + 0.5
+-+      sunrise.r = g * 0.3 + 0.7
+-+      sunrise.g = g * g * 0.7 + 0.2
+-+      sunrise.b = 0.2
+-+      sunrise.a = (1 - (1 - Math.sin(g * Math.PI)) * 0.99) ** 2
+-+      sunrise.west = Math.sin(angle * Math.PI * 2) > 0
+++  private currentWaterFogColor(now: number): number {
+++    const t = clamp01((now - this.waterFogChangedAt) / WATER_FOG_BLEND_MS)
+++    if (t >= 1) return this.waterFogTo
+++    const lerp = (shift: number) => {
+++      const a = (this.waterFogFrom >> shift) & 0xff
+++      const b = (this.waterFogTo >> shift) & 0xff
+++      return Math.round(a + (b - a) * t) << shift
+      }
+ -
+ -    angle = 1 - (Math.cos(angle * Math.PI) + 1) / 2
+ -    angle += (angle - angle) / 3
+ -
+ -    return angle
+--  }
+--
+++    return lerp(16) | lerp(8) | lerp(0)
++   }
++ 
+ -  private getCelestialAngle(partialTicks: number): number {
+ -    return this.calculateCelestialAngle(this.worldTime, partialTicks)
+ -  }
+@@ -15455,9 +16704,41 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ -    let b = 0
+ -    if (saturation === 0) {
+ -      r = g = b = Math.floor(brightness * 255 + 0.5)
+-+    // vanilla getStarBrightness, hidden by rain
+++  private updateSkyColors() {
+++    if (!this.skyDisc || !this.darkDisc) return
+++
+++    const dim = this.dimension
+++    const renderDistance = this.viewDistance * 16
+++    const angle = vanillaCelestialAngle(this.getSkyTime())
+++    this.celestialAngle = angle
+++    const cosAngle = Math.cos(angle * Math.PI * 2)
+++    const dayBrightness = clamp01(cosAngle * 2 + 0.5)
+++    const overworld = dim.skybox === 'overworld'
+++    const rain = overworld ? this.rainLevel : 0
+++    const thunder = overworld ? this.thunderLevel : 0
+++
+++    // SKY_COLOR: the biomes' sky colour by the daylight, then the rain and thunder layers (grey), then a lightning flash
+++    const sky: Rgb = { r: red(this.biomeSkyColor) * dayBrightness, g: green(this.biomeSkyColor) * dayBrightness, b: blue(this.biomeSkyColor) * dayBrightness }
+++    weatherSkyColor(sky, rain, thunder)
+++    if (this.skyFlash && overworld) lightningFlashSkyColor(sky)
+++    this.skyColor.setRGB(sky.r, sky.g, sky.b)
+++
+++    // the sunrise / sunset glow (overworld only)
+++    const sunrise = this.sunrise
+++    sunrise.visible = overworld && cosAngle >= -0.4 && cosAngle <= 0.4
+++    if (sunrise.visible) {
+++      const g = (cosAngle / 0.4) * 0.5 + 0.5
+++      sunrise.r = g * 0.3 + 0.7
+++      sunrise.g = g * g * 0.7 + 0.2
+++      sunrise.b = 0.2
+++      sunrise.a = (1 - (1 - Math.sin(g * Math.PI)) * 0.99) ** 2
+++      sunrise.west = Math.sin(angle * Math.PI * 2) > 0
+++      // SUNRISE_SUNSET_COLOR's rain and thunder layers darken its colour
+++      weatherSunriseColor(sunrise, rain, thunder)
+++    }
+++    // STAR_BRIGHTNESS (getStarBrightness), to 0 in rain and storms
+ +    const starBase = clamp01(1 - (cosAngle * 2 + 0.25))
+-+    this.starBrightness = overworld ? starBase * starBase * 0.5 * (1 - rain) : 0
+++    this.starBrightness = overworld ? weatherStarBrightness(starBase * starBase * 0.5, rain, thunder) : 0
+ +
+ +    let envStart: number
+ +    let envEnd: number
+@@ -15511,7 +16792,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ -          g = Math.floor(p * 255 + 0.5)
+ -          b = Math.floor(q * 255 + 0.5)
+ -          break
+-+      // AirBasedFogEnvironment.getBaseColor
+++      // AtmosphericFogEnvironment.getBaseColor: FOG_COLOR (the biomes' by the daylight, its rain and thunder layers)...
+ +      fogR = red(this.biomeFogColor)
+ +      fogG = green(this.biomeFogColor)
+ +      fogB = blue(this.biomeFogColor)
+@@ -15519,6 +16800,11 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +        fogR *= dayBrightness * 0.94 + 0.06
+ +        fogG *= dayBrightness * 0.94 + 0.06
+ +        fogB *= dayBrightness * 0.91 + 0.09
+++        const fog: Rgb = { r: fogR, g: fogG, b: fogB }
+++        weatherFogColor(fog, rain, thunder)
+++        fogR = fog.r
+++        fogG = fog.g
+++        fogB = fog.b
+ +        if (this.viewDistance >= 4 && sunrise.visible) {
+ +          // looking toward the sun at dawn and dusk tints the fog with the glow
+ +          const facing = Math.max(0, this.lookDirection.x * (sunrise.west ? -1 : 1)) * sunrise.a
+@@ -15542,23 +16828,14 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ -      this.voidMesh.visible = false
+ -      if (this.mesh) {
+ -        this.mesh.visible = false
+++      // ...blended toward SKY_COLOR darkened by the weather (applyWeatherDarken), more so the shorter the render distance
+++      const skyForFog: Rgb = { r: sky.r, g: sky.g, b: sky.b }
+++      weatherDarkenSkyForFog(skyForFog, rain, thunder)
+ +      const towardSky = 1 - (0.25 + (0.75 * this.viewDistance) / 32) ** 0.25
+-+      fogR += (skyR - fogR) * towardSky
+-+      fogG += (skyG - fogG) * towardSky
+-+      fogB += (skyB - fogB) * towardSky
+-+      if (rain > 0) {
+-+        fogR *= 1 - rain * 0.5
+-+        fogG *= 1 - rain * 0.5
+-+        fogB *= 1 - rain * 0.4
+-       }
+--      return
+--    }
+- 
+--    // Show skybox meshes when default skybox is enabled
+--    this.skyMesh.visible = true
+--    this.voidMesh.visible = true
+--    if (this.mesh) {
+--      this.mesh.visible = true
+++      fogR += (skyForFog.r - fogR) * towardSky
+++      fogG += (skyForFog.g - fogG) * towardSky
+++      fogB += (skyForFog.b - fogB) * towardSky
+++
+ +      if (dim.fogStart !== null && dim.fogEnd !== null) {
+ +        // 26.x dimension attributes (the Nether: 10..96)
+ +        envStart = dim.fogStart
+@@ -15574,7 +16851,15 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+ +        envStart = -160 * this.rainFogMultiplier || 0
+ +        envEnd = 1024 - 256 * this.rainFogMultiplier
+ +        skyEnd = renderDistance
+-+      }
++       }
++-      return
++-    }
++-
++-    // Show skybox meshes when default skybox is enabled
++-    this.skyMesh.visible = true
++-    this.voidMesh.visible = true
++-    if (this.mesh) {
++-      this.mesh.visible = true
+      }
+  
+ -    // Update fog brightness with smooth transition
+@@ -15658,7 +16943,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..702643362a423654c5372dfffc681a9a
+      this.backgroundColor.copy(color)
+      if (this.scene.fog !== this.fog) this.scene.fog = this.fog
+      if (this.scene.background !== this.backgroundColor) this.scene.background = this.backgroundColor
+-@@ -407,15 +591,15 @@ export class SkyboxRenderer {
++@@ -407,15 +598,15 @@ export class SkyboxRenderer {
+        ;(this.mesh.material as THREE.Material).dispose()
+        this.scene.remove(this.mesh)
+      }
+@@ -15981,7 +17266,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5f4637137 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207c5ab3de4 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -42,7 +42,8 @@ import { Fountain } from './threeJsParticles'
+@@ -15994,16 +17279,17 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,6 +51,8 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,6 +51,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+ +import { LightmapController, type LightmapInputs } from '../lib/lightmap'
+++import type { WeatherColumnSource } from '../lib/weather'
+ +import { SmoothTimeOfDay } from './smoothTimeOfDay'
+  import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
+  import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
+  import { BUILTIN_MODULES } from './modules/index'
+-@@ -121,6 +124,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -121,6 +125,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -16022,7 +17308,16 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -244,8 +259,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -193,6 +209,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++   fireworksLegacy: FireworksRenderer
++   DEBUG_RAYCAST = false
++   skyboxRenderer: SkyboxRenderer
+++  /** the world around the camera the rain and snow fall in (the client's: src/mineflayer/weather.ts), modules/rain.ts */
+++  weatherColumnSource: WeatherColumnSource | undefined
++   fireworks: FireworksManager
++   sceneOrigin = new SceneOrigin(this.scene)
++   /** Camera world position stored in float64 (JS number) for precision */
++@@ -244,8 +262,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -16032,7 +17327,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +268,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +271,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -16052,7 +17347,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +544,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +547,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -16060,7 +17355,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+      })
+    }
+  
+-@@ -597,6 +607,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +610,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -16073,7 +17368,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -657,6 +673,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +676,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -16083,7 +17378,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +753,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +756,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -16096,7 +17391,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +842,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +845,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -16105,7 +17400,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +851,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +854,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -16181,7 +17476,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1527,19 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1530,25 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -16193,7 +17488,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+      // Update skybox position to follow camera
+      const cameraPos = this.getCameraPosition()
+ -    this.skyboxRenderer.update(cameraPos, this.viewDistance, deltaTime)
+-+    this.skyboxRenderer.setRaining(this.worldRendererConfig.isRaining === true)
+++    // the client level's weather (src/mineflayer/lightmapInputs.ts), as the lightmap reads it
+++    const weather = this.playerStateReactive
+++    this.skyboxRenderer.setWeather(
+++      weather?.rainLevel ?? 0,
+++      weather?.thunderLevel ?? 0,
+++      weather?.skyFlash === true && this.worldRendererConfig.hideLightningFlashes !== true
+++    )
+ +    // the rain fog thickens where the camera sees the sky
+ +    if (this.skyboxRenderer.rainLevel > 0) {
+ +      this.skyboxRenderer.setCameraSkyLight(this.rendererLightCache.getRawLight(Math.floor(cameraPos.x), Math.floor(cameraPos.y), Math.floor(cameraPos.z))?.sky)
+@@ -16202,7 +17503,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1602,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1611,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -16210,7 +17511,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1557,11 +1625,14 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1557,11 +1634,14 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+      if (
+        this.displayOptions.inWorldRenderingConfig.showHand &&
+@@ -16225,7 +17526,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,7 +1696,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,7 +1705,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -16234,7 +17535,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..c61b6796074b242e46b4499b2b5652e5
+      info.sunStrength = hasSun ? sunShadowStrength(info.sunDirection.y) : 0
+      if (cfg.vignette) {
+        const light = this.getLightingDebugInfo(info.cameraWorldPosition.x, info.cameraWorldPosition.y, info.cameraWorldPosition.z)
+-@@ -1803,6 +1874,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1803,6 +1883,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      super.destroy()
+      this.skyboxRenderer.dispose()
+      this.fireworks.dispose()
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 9f2f9a6..0240f9d 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1377,3 +1377,24 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cf
+  }
+  
+  module.exports = inject
++diff --git a/lib/plugins/rain.js b/lib/plugins/rain.js
++index 09cb64b8d3a413c0bbe6fbe53d193ed6075106e7..7a758ed0d9e92316b8bfb92896a29f106d5049f1 100644
++--- a/lib/plugins/rain.js
+++++ b/lib/plugins/rain.js
++@@ -11,6 +11,16 @@ function inject (bot) {
++     bot.emit('rain')
++   }
++ 
+++  // a new level (the login, a dimension change: blocks.js switchWorld) starts in clear weather, as the client's new ClientLevel
+++  // does; the server sends the weather it has again
+++  bot.on('worldSwitch', () => {
+++    const wasWet = bot.rainState > 0 || bot.thunderState > 0
+++    bot.rainState = 0
+++    bot.thunderState = 0
+++    if (wasWet) bot.emit('weatherUpdate')
+++    setRaining(false)
+++  })
+++
++   bot._client.on('game_state_change', (packet) => {
++     const reason = states[packet.reason] ?? packet.reason
++     if (reason === 'start_raining') {
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 8b3a15d..e717839 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -60,6 +60,10 @@ export const defaultOptions = {
+   brightness: 50,
+   /** vanilla's Particles (options.particles): All, Decreased (a third of the particles not made), Minimal (only those that must show) */
+   particles: 'all' as 'all' | 'decreased' | 'minimal',
++  /** vanilla Weather Effect Radius (options.weatherRadius, 3-10): rain and snow are drawn within it */
++  weatherRadius: 10,
++  /** vanilla Hide Sky Flashes (accessibility, options.hideLightningFlashes): lightning bolts do not flash the sky */
++  hideLightningFlashes: false,
+   // vanilla's Master Volume and Music: 100 %
+   volume: 100,
+   enableMusic: true,
+diff --git a/src/index.ts b/src/index.ts
+index 9f284c2..55a8f59 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -12,6 +12,7 @@ import customChannels from './customChannels'
+ import './globalDomListeners'
+ import './displayRotation'
+ import './mineflayer/maps'
++import './mineflayer/weather'
+ import './mineflayer/cameraShake'
+ import './shims/patchShims'
+ import './mineflayer/java-tester/index'
+diff --git a/src/mineflayer/lightmapInputs.ts b/src/mineflayer/lightmapInputs.ts
+index b36331c..d0a88fd 100644
+--- a/src/mineflayer/lightmapInputs.ts
++++ b/src/mineflayer/lightmapInputs.ts
+@@ -1,5 +1,6 @@
+ import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
+ import { nightVisionScale } from 'minecraft-renderer/src/lib/lightmap'
++import { reshapeLightningBolt } from './weather'
+ 
+ /**
+  * What the lightmap (minecraft-renderer lib/lightmap.ts) reads from the game, as the vanilla client has it each tick: the dimension,
+@@ -38,7 +39,8 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+   let bossDarkening = 0
+ 
+   const set = <K extends keyof PlayerStateReactive>(key: K, value: PlayerStateReactive[K]) => {
+-    if (typeof value === 'number' && typeof reactive[key] === 'number' && Math.abs(reactive[key] - value) < 1e-4) return
++    // (a level's last step to 0 always lands: the server's float ramp ends a hair above it, then 0 — the rain would never stop)
++    if (typeof value === 'number' && typeof reactive[key] === 'number' && value !== 0 && Math.abs(reactive[key] - value) < 1e-4) return
+     if (reactive[key] !== value) reactive[key] = value
+   }
+ 
+@@ -130,6 +132,8 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+         if (bolt.life < -Math.floor(Math.random() * 10)) {
+           bolt.flashes--
+           bolt.life = 1
++          // (a new seed: the bolt's new shape)
++          reshapeLightningBolt(id)
+         }
+       }
+       if (bolt.life >= 0) skyFlashTime = 2
+diff --git a/src/mineflayer/weather.test.ts b/src/mineflayer/weather.test.ts
+new file mode 100644
+index 0000000..960cfd2
+--- /dev/null
++++ b/src/mineflayer/weather.test.ts
+@@ -0,0 +1,60 @@
++import { EventEmitter } from 'node:events'
++import { afterAll, expect, test, vi } from 'vitest'
++
++vi.hoisted(() => {
++  const g = globalThis as Record<string, any>
++  const { EventEmitter } = require('node:events')
++  g.customEvents = new EventEmitter()
++  g.window = { addEventListener () {} }
++})
++vi.mock('../globalState', () => ({ miscUiState: { flyingSquid: false } }))
++vi.mock('../optionsStorage', () => ({ options: { weatherRadius: 10 } }))
++
++// What a regression would break: the rain falling through roofs (the server's MOTION_BLOCKING heightmap read wrong), and
++// the rain never stopping (its last level step, from a hair above 0 to 0, dropped).
++
++/** 26.1's packing: first free Y - minY per column, 9 bits for a 384-block world, 7 entries a long, none across two */
++const packHeightmap = (heights: number[]) => {
++  const longs: Array<[number, number]> = []
++  for (let i = 0; i < heights.length; i += 7) {
++    let value = 0n
++    for (let j = 0; j < 7 && i + j < heights.length; j++) value |= BigInt(heights[i + j]!) << BigInt(j * 9)
++    longs.push([Number(BigInt.asIntN(32, value >> 32n)), Number(BigInt.asIntN(32, value))])
++  }
++  return longs
++}
++
++test('reads the server\'s MOTION_BLOCKING heightmap (26.1\'s typed arrays, and the NBT of 1.14-1.21.4)', async () => {
++  const { decodeMotionBlockingHeightmap } = await import('./weather')
++  const heights = Array.from({ length: 256 }, (_, i) => (i * 37) % 384)
++  const data = packHeightmap(heights)
++  const decoded = decodeMotionBlockingHeightmap([{ type: 'world_surface', data: packHeightmap(heights.map(() => 1)) }, { type: 'motion_blocking', data }], 384)
++  expect([...decoded!]).toEqual(heights)
++  const nbt = { type: 'compound', name: '', value: { MOTION_BLOCKING: { type: 'longArray', value: data } } }
++  expect([...decodeMotionBlockingHeightmap(nbt, 384)!]).toEqual(heights)
++  // Space Squid's placeholder (all zero): none, the client computes it
++  expect(decodeMotionBlockingHeightmap({ value: { MOTION_BLOCKING: { value: packHeightmap(heights.map(() => 0)) } } }, 384)).toBeUndefined()
++})
++
++const fakeBot = new EventEmitter() as EventEmitter & Record<string, any>
++fakeBot._client = new EventEmitter()
++fakeBot.game = { dimension: 'overworld' }
++fakeBot.entity = { effects: {} }
++fakeBot.rainState = 0
++fakeBot.thunderState = 0
++afterAll(() => {
++  fakeBot.emit('end')
++})
++
++test('the rain level reaches 0 at the end of the server\'s ramp', async () => {
++  ;(globalThis as Record<string, any>).bot = fakeBot
++  const { watchLightmapInputs } = await import('./lightmapInputs')
++  const reactive: Record<string, any> = { rainLevel: 0, thunderLevel: 0, skyFlash: false, inWater: false }
++  watchLightmapInputs(reactive as any)
++  // (the vanilla server's float ramp down: ..., 0.0100007, 6.7e-7, 0)
++  for (const level of [0.010_000_67, 6.705_522_5e-7, 0]) {
++    fakeBot.rainState = level
++    fakeBot.emit('weatherUpdate')
++  }
++  expect(reactive.rainLevel).toBe(0)
++})
+diff --git a/src/mineflayer/weather.ts b/src/mineflayer/weather.ts
+new file mode 100644
+index 0000000..8a91781
+--- /dev/null
++++ b/src/mineflayer/weather.ts
+@@ -0,0 +1,411 @@
++import PrismarineBlock from 'prismarine-block'
++import {
++  JavaRandom,
++  PRECIPITATION_NONE,
++  PRECIPITATION_RAIN,
++  type Precipitation,
++  type WeatherColumnSource,
++  DEFAULT_WEATHER_RADIUS,
++  rainParticleAttempts
++} from 'minecraft-renderer/src/lib/weather'
++import { biomePrecipitationAt, type ClimateBiome } from 'minecraft-renderer/src/lib/biomeClimate'
++import { miscUiState } from '../globalState'
++import { options } from '../optionsStorage'
++
++/**
++ * The client side of the weather (the renderer draws it: minecraft-renderer modules/rain.ts, skyboxRenderer.ts):
++ * - the world the rain falls in, as WeatherEffectRenderer reads it: the MOTION_BLOCKING heightmap the server sends with each chunk,
++ *   kept up to date on block changes as vanilla's Heightmap.update does (computed from the blocks where the server sends none:
++ *   single player in the browser, versions before 1.14), and each column's precipitation (Biome.getPrecipitationAt);
++ * - tickRainParticles, each client tick: the splashes where the rain lands and the rain sound ('weather.rain', or
++ *   'weather.rain.above' under a roof), through `weatherOutputs`;
++ * - a lightning bolt's new shape at each of its flashes (LightningBolt.seed);
++ * - a rain level that follows start / stop raining 0.01 a tick where the server sends no levels.
++ */
++
++/** where the weather tick's splashes and sounds go: the particle system, the sound system (src/sounds/weatherSounds.ts) */
++export const weatherOutputs: {
++  splash?: (type: 'rain' | 'smoke', x: number, y: number, z: number) => void
++  sound?: (key: string, x: number, y: number, z: number, volume: number, pitch: number) => void
++} = {}
++
++// ---------------------------------------------------------------- the MOTION_BLOCKING heightmap
++
++/**
++ * BlockBehaviour.blocksMotion (its forced-solid blocks: signs, banners, pressure plates, dead corals…; its never-solid ones whatever
++ * their collision box: carpets, candles, heads, pots, ladders…) or a fluid (waterlogged blocks too): these two patterns and the
++ * collision boxes of minecraft-data give the game's own answer for every block state of 26.1 (checked by a probe of its classes,
++ * BlockState.blocksMotion and getFluidState).
++ */
++const MOTION_BLOCKING_ALWAYS = /(?:_sign|_banner|_pressure_plate)$|^dead_[a-z]+_coral(?:_wall_fan|_fan)?$|^moving_piston$|^sculk_vein$/
++const MOTION_BLOCKING_NEVER = new RegExp([
++  '(?:^|_)(?:candle|carpet)$|^potted_|^(?:creeper|dragon|piglin|player|zombie)(?:_wall)?_head$|_skull$|copper_golem_statue$',
++  '^(?:azalea|flowering_azalea|big_dripleaf|chorus_flower|chorus_plant|cocoa|comparator|repeater|end_rod|flower_pot|heavy_core|ladder|lily_pad',
++  'pitcher_crop|scaffolding|sea_pickle)$'
++].join('|'))
++const FLUIDS = new Set(['water', 'lava', 'flowing_water', 'flowing_lava', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'])
++/** Heightmap.Types: 4 is MOTION_BLOCKING in 1.21.5+'s array of heightmaps */
++const MOTION_BLOCKING_TYPE = 4
++
++type Long = [number, number] | { 0: number, 1: number }
++
++/**
++ * The MOTION_BLOCKING heightmap of a chunk packet, as first free Y - minY per column (z * 16 + x): 1.21.5+'s array of typed long
++ * arrays or the NBT compound of 1.14-1.21.4, entries packed without spanning longs (1.16+); undefined otherwise, or when it is a
++ * placeholder (all zero: Space Squid's).
++ */
++export function decodeMotionBlockingHeightmap (heightmaps: any, worldHeight: number): Int32Array | undefined {
++  let longs: Long[] | undefined
++  if (Array.isArray(heightmaps)) {
++    const entry = heightmaps.find(h => h?.type === 'motion_blocking' || h?.type === MOTION_BLOCKING_TYPE)
++    longs = entry?.data
++  } else {
++    const compound = heightmaps?.value ?? heightmaps
++    const field = compound?.MOTION_BLOCKING
++    longs = field?.value ?? field
++  }
++  if (!Array.isArray(longs)) return undefined
++  const bits = Math.ceil(Math.log2(worldHeight + 1))
++  const perLong = Math.floor(64 / bits)
++  if (longs.length !== Math.ceil(256 / perLong)) return undefined
++  const mask = 2 ** bits - 1
++  const out = new Int32Array(256)
++  let any = false
++  for (let i = 0; i < 256; i++) {
++    const long = longs[Math.floor(i / perLong)]!
++    const high = long[0] >>> 0
++    const low = long[1] >>> 0
++    const offset = (i % perLong) * bits
++    // (an entry within the low half, the high half, or across both)
++    const value = offset >= 32
++      ? (high >>> (offset - 32)) & mask
++      : (offset + bits <= 32 ? (low >>> offset) & mask : ((low >>> offset) | (high << (32 - offset))) & mask)
++    out[i] = value
++    if (value) any = true
++  }
++  return any ? out : undefined
++}
++
++const chunkKey = (cx: number, cz: number) => `${cx},${cz}`
++
++class WeatherWorld implements WeatherColumnSource {
++  revision = 0
++  seaLevel = 63
++  /**
++   * per chunk: each column's first free Y above its highest motion-blocking block (Level.getHeight(MOTION_BLOCKING)), from the
++   * server's heightmap or else from the blocks
++   */
++  private readonly heights = new Map<string, Int32Array>()
++  private motionBlocking = new Map<number, boolean>()
++  private registry: unknown
++  private Block: any
++
++  isMotionBlocking (stateId: number): boolean {
++    if (this.registry !== bot.registry) {
++      this.registry = bot.registry
++      this.motionBlocking = new Map()
++      this.Block = undefined
++    }
++    let value = this.motionBlocking.get(stateId)
++    if (value !== undefined) return value
++    const block = bot.registry.blocksByStateId?.[stateId]
++    if (!block) {
++      value = false
++    } else if (MOTION_BLOCKING_ALWAYS.test(block.name)) {
++      value = true
++    } else {
++      let waterlogged = false
++      if (block.states?.some(state => state.name === 'waterlogged')) {
++        this.Block ??= (PrismarineBlock as any)(bot.registry)
++        waterlogged = this.Block.fromStateId(stateId, 0).getProperties().waterlogged === true
++      }
++      value = MOTION_BLOCKING_NEVER.test(block.name) ? waterlogged : block.boundingBox === 'block' || FLUIDS.has(block.name) || waterlogged
++    }
++    this.motionBlocking.set(stateId, value)
++    return value
++  }
++
++  private get minY (): number {
++    const minY = (bot.game as any)?.minY
++    return Number.isFinite(minY) ? minY : 0
++  }
++
++  private get maxY (): number {
++    const height = (bot.game as any)?.height
++    return this.minY + (Number.isFinite(height) ? height : 256)
++  }
++
++  chunkPacket (packet: any) {
++    const heights = decodeMotionBlockingHeightmap(packet.heightmaps, this.maxY - this.minY)
++    const key = chunkKey(packet.x, packet.z)
++    if (heights) {
++      const { minY } = this
++      for (let i = 0; i < 256; i++) heights[i] += minY
++      this.heights.set(key, heights)
++    } else {
++      this.heights.delete(key)
++    }
++    this.revision++
++  }
++
++  chunkUnloaded (cx: number, cz: number) {
++    this.heights.delete(chunkKey(cx, cz))
++    this.revision++
++  }
++
++  clear () {
++    this.heights.clear()
++    this.revision++
++  }
++
++  private stateAt (column: any, x: number, y: number, z: number): number {
++    return column.getBlockStateId({ x: x & 15, y, z: z & 15 }) ?? 0
++  }
++
++  /** the first free Y above the highest motion-blocking block of a column, from its blocks (empty sections skipped) */
++  private scanColumn (column: any, x: number, z: number): number {
++    const { minY, maxY } = this
++    const { sections } = column as { sections?: any[] }
++    for (let y = maxY - 1; y >= minY; y--) {
++      const section = sections?.[(y - minY) >> 4]
++      if (sections && (!section || section.solidBlockCount === 0)) {
++        y -= (y - minY) & 15
++        continue
++      }
++      if (this.isMotionBlocking(this.stateAt(column, x, y, z))) return y + 1
++    }
++    return minY
++  }
++
++  /** Heightmap.update: a block changed at x, y, z */
++  blockChanged (x: number, y: number, z: number, stateId: number) {
++    const key = chunkKey(x >> 4, z >> 4)
++    const heights = this.heights.get(key)
++    if (!heights) return
++    const i = (z & 15) * 16 + (x & 15)
++    const first = heights[i]!
++    if (y <= first - 2) return
++    if (this.isMotionBlocking(stateId)) {
++      if (y >= first) {
++        heights[i] = y + 1
++        this.revision++
++      }
++    } else if (first - 1 === y) {
++      const column = bot.world.getColumn(x >> 4, z >> 4)
++      let height = this.minY
++      for (let below = y - 1; below >= this.minY; below--) {
++        if (column && this.isMotionBlocking(this.stateAt(column, x, below, z))) {
++          height = below + 1
++          break
++        }
++      }
++      heights[i] = height
++      this.revision++
++    }
++  }
++
++  height (x: number, z: number): number | undefined {
++    const cx = x >> 4
++    const cz = z >> 4
++    const column = bot.world?.getColumn(cx, cz)
++    if (!column) return undefined
++    const key = chunkKey(cx, cz)
++    let heights = this.heights.get(key)
++    if (!heights) {
++      // no heightmap from the server: the chunk's, from its blocks, once
++      heights = new Int32Array(256)
++      for (let lz = 0; lz < 16; lz++) {
++        for (let lx = 0; lx < 16; lx++) heights[lz * 16 + lx] = this.scanColumn(column, cx * 16 + lx, cz * 16 + lz)
++      }
++      this.heights.set(key, heights)
++    }
++    return heights[(z & 15) * 16 + (x & 15)]
++  }
++
++  /** the biome entry of a biome id of the chunks: the server's registry, or minecraft-data's for Space Squid's chunks */
++  private biome (id: number): ClimateBiome | undefined {
++    if (miscUiState.flyingSquid) {
++      const biome = (globalThis as any).loadedData?.biomes?.[id]
++      // (minecraft-data has no temperature modifier: the frozen oceans have the FROZEN one)
++      return biome && /^(?:deep_)?frozen_ocean$/.test(biome.name) ? { ...biome, temperature_modifier: 'frozen' } : biome
++    }
++    return bot.registry.biomes?.[id]
++  }
++
++  precipitation (x: number, y: number, z: number): Precipitation {
++    if (!bot.world?.getColumn(x >> 4, z >> 4)) return PRECIPITATION_NONE
++    const id = bot.world.getBiome({ x, y: Math.min(this.maxY - 1, Math.max(this.minY, y)), z } as any)
++    return biomePrecipitationAt(this.biome(id), x, y, z, this.seaLevel)
++  }
++}
++
++// ---------------------------------------------------------------- tickRainParticles
++
++const TICK_MS = 50
++/** SingleThreadedRandomSource(ticks * 312987231L)'s seed, of a long product */
++const tickSeed = (ticks: number) => BigInt.asUintN(64, BigInt(ticks) * 312_987_231n)
++
++const FLUID_NAMES = new Set(['water', 'lava', 'flowing_water', 'flowing_lava'])
++const SMOKING = new Set(['lava', 'flowing_lava', 'magma_block'])
++
++/**
++ * A splash on the block under the free space, at u, v across it: on top of its collision shape there (VoxelShape.max(Y)) or of
++ * its fluid (FluidState.getHeight: full under the same fluid, else its amount / 9); smoke on lava, magma and a lit campfire.
++ */
++function splash (pos: { x: number, y: number, z: number }, u: number, v: number): { y: number, smoke: boolean } {
++  const block: any = bot.world.getBlock(pos as any)
++  const name: string = block?.name ?? 'air'
++  let top = 0
++  for (const [x0, , z0, x1, y1, z1] of (block?.shapes ?? []) as number[][]) {
++    if (u >= x0 && u <= x1 && v >= z0 && v <= z1 && y1 > top) top = y1
++  }
++  const properties = block?.getProperties?.() ?? {}
++  if (FLUID_NAMES.has(name)) {
++    const above: any = bot.world.getBlock({ ...pos, y: pos.y + 1 } as any)
++    const level = Number(properties.level) || 0
++    top = Math.max(top, above?.name === name ? 1 : (level >= 8 ? 8 : 8 - level) / 9)
++  }
++  const smoke = SMOKING.has(name) || ((name === 'campfire' || name === 'soul_campfire') && properties.lit === true)
++  return { y: pos.y + top, smoke }
++}
++
++/** LightningBolt.seed: a new one at a bolt's new flash (src/mineflayer/lightmapInputs.ts), the renderer draws its new shape */
++export function reshapeLightningBolt (entityId: number) {
++  const entity = bot.entities[entityId]
++  if (!entity) return
++  ;(entity as any).lightningSeed = Math.floor(Math.random() * 2 ** 48)
++  bot.emit('entityUpdate', entity)
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  const current = new WeatherWorld()
++  const random = new JavaRandom()
++  let ticks = 0
++  let rainSoundTime = 0
++  // a server sending start / stop raining without the levels: the level follows 0.01 a tick (vanilla's server does that)
++  let rampTarget: number | undefined
++  let rampWait = 0
++
++  const spawnInfo = (packet: any) => packet?.worldState ?? packet
++  const readSeaLevel = (packet: any) => {
++    const seaLevel = spawnInfo(packet)?.seaLevel
++    current.seaLevel = typeof seaLevel === 'number' ? seaLevel : 63
++  }
++  bot._client.on('login', readSeaLevel)
++  bot._client.on('respawn', readSeaLevel)
++  bot._client.on('map_chunk', (packet: any) => current.chunkPacket(packet))
++  bot.on('chunkColumnUnload', (pos) => current.chunkUnloaded(Math.floor(pos.x / 16), Math.floor(pos.z / 16)))
++  bot.on('chunkColumnLoad', () => {
++    current.revision++
++  })
++  ;(bot as any).on('worldSwitch', () => {
++    current.clear()
++    // WeatherEffectRenderer.reset: a new level
++    rainSoundTime = 0
++    rampTarget = undefined
++  })
++  bot.on('blockUpdate', (_old, block) => {
++    if (!block?.position) return
++    current.blockChanged(block.position.x, block.position.y, block.position.z, block.stateId ?? 0)
++  })
++
++  bot._client.on('game_state_change', (packet: any) => {
++    switch (packet.reason) {
++      case 1:
++      case 'start_raining':
++        rampTarget = 1
++        rampWait = 2
++        break
++      case 2:
++      case 'stop_raining':
++        rampTarget = 0
++        rampWait = 2
++        break
++      case 7:
++      case 'rain_level_change':
++        // the server gives the levels: nothing to follow
++        rampTarget = undefined
++        break
++    }
++  })
++
++  // the renderer of the world being shown gets the column source (a new world, another renderer: again)
++  let rendererReady: Promise<void> | undefined
++  const watchRenderer = () => {
++    const { worldReady } = appViewer
++    if (worldReady === rendererReady) return
++    rendererReady = worldReady
++    void worldReady.then(() => {
++      if (rendererReady !== worldReady) return
++      appViewer.backend?.backendMethods?.setWeatherColumnSource?.(current)
++    })
++  }
++
++  const tick = () => {
++    ticks++
++    watchRenderer()
++    const { reactive } = appViewer.playerState
++    if (rampTarget !== undefined) {
++      if (rampWait > 0) {
++        rampWait--
++      } else {
++        const level = reactive.rainLevel ?? 0
++        const next = rampTarget > level ? Math.min(rampTarget, level + 0.01) : Math.max(rampTarget, level - 0.01)
++        reactive.rainLevel = next
++        if (next === rampTarget) rampTarget = undefined
++      }
++    }
++    const rainLevel = reactive.rainLevel ?? 0
++    if (rainLevel <= 0 || !bot.entity) return
++    tickRainParticles(rainLevel)
++  }
++
++  /** WeatherEffectRenderer.tickRainParticles (its particle status: All) */
++  const tickRainParticles = (rainLevel: number) => {
++    const seed = tickSeed(ticks)
++    random.setSeedLong(Number(BigInt.asIntN(32, seed >> 32n)), Number(BigInt.asIntN(32, seed)))
++    const eye = bot.entity.position
++    const camX = Math.floor(eye.x)
++    const camY = Math.floor(eye.y + ((bot.entity as any).eyeHeight ?? 1.62))
++    const camZ = Math.floor(eye.z)
++    const radius = Math.min(10, Math.max(3, Math.round(options.weatherRadius ?? DEFAULT_WEATHER_RADIUS)))
++    const diameter = 2 * radius + 1
++    const attempts = rainParticleAttempts(radius, rainLevel, false)
++    let hitX = 0
++    let hitY = 0
++    let hitZ = 0
++    let hit = false
++    for (let i = 0; i < attempts; i++) {
++      const x = camX + random.nextInt(diameter) - radius
++      const z = camZ + random.nextInt(diameter) - radius
++      const height = current.height(x, z)
++      if (height === undefined || height <= ((bot.game as any)?.minY ?? 0) || height > camY + 10 || height < camY - 10) continue
++      if (current.precipitation(x, height, z) !== PRECIPITATION_RAIN) continue
++      hit = true
++      hitX = x
++      hitY = height - 1
++      hitZ = z
++      const u = random.nextDouble()
++      const v = random.nextDouble()
++      if (weatherOutputs.splash) {
++        const { y, smoke } = splash({ x, y: hitY, z }, u, v)
++        weatherOutputs.splash(smoke ? 'smoke' : 'rain', x + u, y, z + v)
++      }
++    }
++    if (!hit || random.nextInt(3) >= rainSoundTime++) return
++    rainSoundTime = 0
++    if (!weatherOutputs.sound) return
++    // under a roof (the camera's column covered above it) and the rain above: muffled
++    const cameraHeight = current.height(camX, camZ)
++    if (hitY > camY + 1 && cameraHeight !== undefined && cameraHeight > camY) {
++      weatherOutputs.sound('weather.rain.above', hitX + 0.5, hitY + 0.5, hitZ + 0.5, 0.1, 0.5)
++    } else {
++      weatherOutputs.sound('weather.rain', hitX + 0.5, hitY + 0.5, hitZ + 0.5, 0.2, 1)
++    }
++  }
++
++  const interval = setInterval(tick, TICK_MS)
++  bot.once('end', () => {
++    clearInterval(interval)
++  })
++})
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 98c430e..b9dc79f 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -578,6 +578,7 @@ export const settingsTabs: SettingsTab[] = [
+       // vanilla's Brightness (options.gamma; options.gamma.min, .default, .max: Moody at 0 %, Default at 50 %, Bright at
+       // 100 %), in English as the rest of this screen (its texts handed to translate())
+       { option: 'brightness', text: 'Brightness', min: 0, max: 100, unit: '', valueText: (value) => (value === 0 ? 'Moody' : value === 50 ? 'Default' : value === 100 ? 'Bright' : `${value}`) },
++      gameOptionItem({ option: 'weatherRadius', min: 3, max: 10, unit: '' }, ['options.weatherRadius', 'Weather Effect Radius'], ['options.weatherRadius.tooltip', 'Radius of the area where rain and snow effects are visible. Very low performance impact.']),
+       { option: 'animatedTextures' },
+       // vanilla's Particles (options.particles: All, Decreased, Minimal)
+       { option: 'particles', text: 'Particles' },
+@@ -625,6 +626,7 @@ export const settingsTabs: SettingsTab[] = [
+       // (vanilla's texts, which translate() hands to the language layer: options.damageTiltStrength, its .tooltip, options.off)
+       { option: 'damageTiltStrength', text: 'Damage Tilt', tooltip: 'The amount of camera shake caused by being hurt.', min: 0, max: 100, valueText: (value) => (value === 0 ? 'OFF' : `${value}%`) },
+       gameOptionItem({ option: 'fovEffectScale' }, ['options.fovEffectScale', 'FOV Effects'], ['options.fovEffectScale.tooltip', 'Controls how much the field of view can change with gameplay effects.']),
++      gameOptionItem({ option: 'hideLightningFlashes' }, ['options.hideLightningFlashes', 'Hide Sky Flashes'], ['options.hideLightningFlashes.tooltip', 'Prevents Lightning Bolts or other environmental effects from making the sky flash. The sources of flashes themselves will still be visible.']),
+       { option: 'showHand', text: 'Show Hand' },
+       { section: 'Chat' },
+       { option: 'chatWidth', max: 320, unit: 'px' },
+diff --git a/src/particles/index.ts b/src/particles/index.ts
+index cec4c77..adc6c46 100644
+--- a/src/particles/index.ts
++++ b/src/particles/index.ts
+@@ -9,6 +9,7 @@ import type { SoundCategory } from '../sounds/soundMixer'
+ import { miscUiState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { watchUnloadForCleanup } from '../gameUnload'
++import { weatherOutputs } from '../mineflayer/weather'
+ import { registerParticleEvents } from './events'
+ import { registerAmbientParticles } from './ambient'
+ import { createParticleWorld } from './world'
+@@ -283,9 +284,13 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+ 
+   registerParticleEvents()
+   const stopAmbient = registerAmbientParticles()
++  // (the rain's splashes, and smoke where it lands on lava, magma or a lit campfire: the weather's tick —
++  // WeatherEffectRenderer.tickRainParticles, mineflayer/weather.ts —, drawn here)
++  weatherOutputs.splash = (type, x, y, z) => addParticle(type, x, y, z)
+   watchUnloadForCleanup(() => {
+     unsubscribe()
+     stopAmbient()
++    weatherOutputs.splash = undefined
+     pending = []
+     world.clear()
+     applyOptions = undefined
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 17d4409..7cc3074 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -16,6 +16,7 @@ import { loadEmbeddedSounds } from './embeddedSounds'
+ import { registerLevelEventSounds } from './levelEventSounds'
+ import { startSoundscape } from './soundscape'
+ import { categoryVolume, entitySoundCategory, type SoundCategory, soundCategoryOf } from './soundMixer'
++import { registerWeatherSounds } from './weatherSounds'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -201,8 +202,11 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     const unsubscribeUnderwater = subscribeKey(appViewer.playerState.reactive, 'inWater', () => {
+       void playHardcodedSound(appViewer.playerState.reactive.inWater ? UNDERWATER_ENTER_SOUND : UNDERWATER_EXIT_SOUND, undefined, 1, undefined, 'ambient')
+     })
++    // thunder, lightning impacts and the rain
++    const unregisterWeatherSounds = registerWeatherSounds(playHardcodedSound)
+     watchUnloadForCleanup(() => {
+       unsubscribeUnderwater()
++      unregisterWeatherSounds()
+       waterSoundTracker.reset()
+     })
+     bot._client.on('world_event', async ({ effectId, location, data, global: disablePosVolume }) => {
+diff --git a/src/sounds/weatherSounds.ts b/src/sounds/weatherSounds.ts
+new file mode 100644
+index 0000000..1613d8e
+--- /dev/null
++++ b/src/sounds/weatherSounds.ts
+@@ -0,0 +1,28 @@
++import { Vec3 } from 'vec3'
++import { weatherOutputs } from '../mineflayer/weather'
++import type { SoundCategory } from './soundMixer'
++
++/**
++ * The weather's sounds as the vanilla client plays them (SoundSource.WEATHER, client side, LightningBolt.tick at the bolt's first
++ * tick): a lightning bolt's thunder, heard over the whole world (volume 10000: its range 16 × 10000 blocks at full volume) with a
++ * pitch of 0.8-1.0, and its impact (volume 2, pitch 0.5-0.7); the rain where it lands near the camera ('weather.rain' 0.2, or
++ * 'weather.rain.above' 0.1 at pitch 0.5 under a roof: src/mineflayer/weather.ts, tickRainParticles). Played through the sound
++ * system's positional path.
++ */
++export function registerWeatherSounds (play: (key: string, position: Vec3, volume: number, pitch: number, category: SoundCategory) => unknown) {
++  // (all of them the WEATHER source: its volume slider, sounds/soundMixer.ts)
++  const boltSpawned = (entity: any) => {
++    if (entity?.name !== 'lightning_bolt' || !entity.position) return
++    const at = entity.position.clone()
++    void play('entity.lightning_bolt.thunder', at, 10_000, 0.8 + Math.random() * 0.2, 'weather')
++    void play('entity.lightning_bolt.impact', at, 2, 0.5 + Math.random() * 0.2, 'weather')
++  }
++  bot.on('entitySpawn', boltSpawned)
++  weatherOutputs.sound = (key, x, y, z, volume, pitch) => {
++    void play(key, new Vec3(x, y, z), volume, pitch, 'weather')
++  }
++  return () => {
++    bot.off('entitySpawn', boltSpawned)
++    weatherOutputs.sound = undefined
++  }
++}
+diff --git a/src/watchOptions.ts b/src/watchOptions.ts
+index 41abd21..7870911 100644
+--- a/src/watchOptions.ts
++++ b/src/watchOptions.ts
+@@ -54,6 +54,12 @@ export const watchOptionsAfterViewerInit = () => {
+     appViewer.inWorldRenderingConfig.brightness = Math.min(1, Math.max(0, (o.brightness ?? 50) / 100))
+   })
+ 
++  // Weather Effect Radius and Hide Sky Flashes: the renderer's rain and snow, its sky and lightmap
++  watchValue(options, o => {
++    appViewer.inWorldRenderingConfig.weatherRadius = Math.min(10, Math.max(3, Math.round(o.weatherRadius ?? 10)))
++    appViewer.inWorldRenderingConfig.hideLightningFlashes = o.hideLightningFlashes
++  })
++
+   // Volume — app-only (not in renderer sync)
+   watchValue(options, o => {
+     appViewer.inWorldRenderingConfig.volume = Math.max(o.volume / 100, 0)
+@@ -81,22 +87,6 @@ export const watchOptionsAfterViewerInit = () => {
+       options.newVersionsLighting,
+       bot.supportFeature('blockStateId')
+     )
+-
+-    const updateRaining = () => {
+-      if (bot.isRaining !== undefined) {
+-        appViewer.inWorldRenderingConfig.isRaining = bot.isRaining
+-      }
+-    }
+-
+-    updateRaining()
+-
+-    //@ts-expect-error - weatherUpdate is not in the type definition yet
+-    bot.on('weatherUpdate', () => {
+-      updateRaining()
+-    })
+-    bot.on('rain', () => {
+-      updateRaining()
+-    })
+   })
+ }
+ 

@@ -1,0 +1,1622 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index c96cc5a..547dc94 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -859,7 +859,7 @@ index ab6f8ad8ba471971c8ec2ce50cf7bc10a8f2b23d..b084a6394d3a58c483330548a3e156cd
+            {navStack.length > 1 && (
+              <span style={{ color: '#aaa', marginLeft: 4 * scale }}>
+ diff --git a/src/components/Slot/Slot.tsx b/src/components/Slot/Slot.tsx
+-index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63a7da4675 100644
++index 8a5e2305badd7964a539e6b056af50f457613469..9149a1dce6a68cd0ca8e028b3429b2595c374273 100644
+ --- a/src/components/Slot/Slot.tsx
+ +++ b/src/components/Slot/Slot.tsx
+ @@ -262,30 +262,7 @@ export function Slot({
+@@ -894,6 +894,18 @@ index 8a5e2305badd7964a539e6b056af50f457613469..486c2b9dd7732a7ded3292c6ff9acb63
+  
+    const handleTouchStart = useCallback(
+      (e: React.TouchEvent) => {
++@@ -637,8 +614,9 @@ function MobileSlotMenu({ item, x, y, onPickAll, onPickHalf, onDropOne, onDropAl
++         className={[tooltipStyles.tooltip, styles.mobileMenuInfo].join(' ')}
++         style={{
++           fontSize: Math.round(8 * scale),
++-          padding: Math.round(3 * scale),
++-          gap: Math.round(0.5 * scale),
+++          // (Orthros: the game's tooltip box, measured in its pixels: Tooltip.module.css)
+++          ['--mc-tooltip-unit' as string]: `${scale}px`,
+++          padding: `${2 * scale}px ${2 * scale}px 0`,
++           width: 'max-content',
++           maxWidth: 'min(90vw, 280px)',
++         }}
+ diff --git a/src/components/Text/MessageFormatted.tsx b/src/components/Text/MessageFormatted.tsx
+ index 89bde3e804fd3681ee7bcee65fce9655387399ea..bca11b0fdbc0af3d32b0868676b2c3ab0aa124e2 100644
+ --- a/src/components/Text/MessageFormatted.tsx
+@@ -993,7 +1005,7 @@ index 5f6504ddf95c42947476ec0416af4f404b49d877..1d790b26b6c394d5e8c6b4e681705ad7
+ +  return <MessageFormatted parts={parts} className={className} formatOptions={{ doShadow: shadow }} />
+  }
+ diff --git a/src/components/Tooltip/ItemTooltipBody.tsx b/src/components/Tooltip/ItemTooltipBody.tsx
+-index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc747fa1df 100644
++index c7f1e3477667a66c445f462b1021b39558965c4d..697e5717aa96bb8ac62c52c657b024e4f04de057 100644
+ --- a/src/components/Tooltip/ItemTooltipBody.tsx
+ +++ b/src/components/Tooltip/ItemTooltipBody.tsx
+ @@ -3,8 +3,18 @@ import type { ItemStack } from '../../types'
+@@ -1016,15 +1028,29 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc
+    return '#ffffff'
+  }
+  
+-@@ -19,6 +29,7 @@ export function getItemTooltipDisplayName(item: ItemStack): string {
++@@ -19,15 +29,25 @@ export function getItemTooltipDisplayName(item: ItemStack): string {
+  
+  /** Item name, enchantments, lore, durability, and type id — shared by desktop tooltip and mobile menu. */
+  export function ItemTooltipBody({ item }: { item: ItemStack }) {
+ +  if (item.hideTooltip) return null
+++  // (Orthros: the lines as the game makes them, each in its own styles — the name first, 2 pixels above the others)
+++  if (item.tooltipLines) {
+++    if (!item.tooltipLines.length) return null
+++    return (
+++      <>
+++        {item.tooltipLines.map((line, i) => (
+++          <div key={i} className={i === 0 ? styles.name : styles.line}>
+++            <MessageFormattedString text={line} />
+++          </div>
+++        ))}
+++      </>
+++    )
+++  }
+    const nameColor = getRarityColor(item)
+-   const hasDurability =
+-     item.durability !== undefined &&
+-@@ -27,7 +38,7 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++-  const hasDurability =
++-    item.durability !== undefined &&
++-    item.maxDurability !== undefined &&
++-    item.durability < item.maxDurability
+  
+    return (
+      <>
+@@ -1033,7 +1059,7 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc
+          <MessageFormattedString
+            text={getItemTooltipDisplayName(item)}
+            fallbackColor={nameColor}
+-@@ -37,8 +48,8 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++@@ -37,8 +57,8 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
+        {item.enchantments && item.enchantments.length > 0 && (
+          <div className={styles.section}>
+            {item.enchantments.map((e, i) => (
+@@ -1044,49 +1070,86 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..220dbd1bb61b45185f6a206237cc25dc
+              </div>
+            ))}
+          </div>
+-@@ -54,16 +65,24 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
++@@ -54,16 +74,12 @@ export function ItemTooltipBody({ item }: { item: ItemStack }) {
+          </div>
+        )}
+  
+ -      {hasDurability && (
++-        <div className={styles.durability}>
++-          Durability: {item.durability} / {item.maxDurability}
+ +      {item.extraLines?.map((line, i) => (
+ +        <div key={`extra-${i}`} className={styles.extraLine} style={line.color ? { color: line.color } : undefined}>
+ +          {line.text}
+-+        </div>
+-+      ))}
+-+
+-+      {!item.extraLines && hasDurability && (
+-         <div className={styles.durability}>
+-           Durability: {item.durability} / {item.maxDurability}
+          </div>
+-       )}
+- 
++-      )}
++-
+ -      <div className={styles.typeId}>
+ -        {item.name ?? `#${item.type}`}
+ -        {item.metadata !== undefined && item.metadata > 0 ? `:${item.metadata}` : ''}
+ -      </div>
+-+      {!item.extraLines && (
+-+        <div className={styles.typeId}>
+-+          {item.name ?? `#${item.type}`}
+-+          {item.metadata !== undefined && item.metadata > 0 ? `:${item.metadata}` : ''}
+-+        </div>
+-+      )}
+++      ))}
+++      {/* (Orthros: no durability nor item id line: the game shows them only with its advanced tooltips, as extraLines) */}
+      </>
+    )
+  }
+ diff --git a/src/components/Tooltip/Tooltip.module.css b/src/components/Tooltip/Tooltip.module.css
+-index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..d15c0272e42a8a22ded532c622c5c7d3775e110d 100644
++index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..51823299cec0590fa059d756b68d4a77d0e67be9 100644
+ --- a/src/components/Tooltip/Tooltip.module.css
+ +++ b/src/components/Tooltip/Tooltip.module.css
+-@@ -17,7 +17,6 @@
++@@ -1,25 +1,39 @@
++ .tooltip {
++-  background: #100010;
++-  border: 1px solid #100010;
++-  border-radius: 3px;
+++  /* (Orthros: the game's tooltip box — TooltipRenderUtil, its tooltip/background and tooltip/frame sprites: #100010 at 94 %,
+++     a frame of one pixel fading from #5000FF to #28007F at 31 %, the background one pixel beyond the frame on each side but
+++     not at the corners; the text 3 pixels inside it, a line every 10 pixels, the name 2 pixels above the others. One of
+++     the game's pixels: --mc-tooltip-unit, set by Tooltip.tsx) */
+++  --mc-tooltip-px: var(--mc-tooltip-unit, 1px);
+++  box-sizing: border-box;
+++  background: rgba(16, 0, 16, 0.94);
+++  border: var(--mc-tooltip-px) solid transparent;
+++  border-image: linear-gradient(to bottom, rgba(80, 0, 255, 0.314), rgba(40, 0, 127, 0.314)) 1;
+++  border-radius: 0;
+++  box-shadow:
+++    0 calc(-1 * var(--mc-tooltip-px)) 0 0 rgba(16, 0, 16, 0.94),
+++    0 var(--mc-tooltip-px) 0 0 rgba(16, 0, 16, 0.94),
+++    calc(-1 * var(--mc-tooltip-px)) 0 0 0 rgba(16, 0, 16, 0.94),
+++    var(--mc-tooltip-px) 0 0 0 rgba(16, 0, 16, 0.94);
++   display: flex;
++   flex-direction: column;
++   font-family: 'Minecraftia', 'Minecraft', monospace;
++   image-rendering: pixelated;
++-  line-height: 1.2;
++-  /* Gray inner border instead of classic purple */
++-  box-shadow:
++-    inset 0 1px 0 0 #555555,
++-    inset 1px 0 0 0 #555555,
++-    inset -1px 0 0 0 #555555,
++-    inset 0 -1px 0 0 #444444,
++-    0 0 0 1px #100010;
+++  line-height: calc(10 * var(--mc-tooltip-px));
+  }
+  
+  .name {
+ -  font-weight: bold;
+    white-space: nowrap;
+-   margin-bottom: 1px;
++-  margin-bottom: 1px;
+++  min-height: calc(10 * var(--mc-tooltip-px));
+++}
+++
+++.name:not(:last-child) {
+++  margin-bottom: calc(2 * var(--mc-tooltip-px));
+++}
+++
+++/* (Orthros: a line of the game's tooltip; an empty one keeps its height) */
+++.line {
+++  white-space: nowrap;
+++  min-height: calc(10 * var(--mc-tooltip-px));
+  }
+-@@ -28,25 +27,24 @@
++ 
++ .section {
++@@ -28,25 +42,24 @@
+  }
+  
+  .enchantment {
+@@ -1121,10 +1184,44 @@ index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..d15c0272e42a8a22ded532c622c5c7d3
+  
+  .typeId {
+ diff --git a/src/components/Tooltip/Tooltip.tsx b/src/components/Tooltip/Tooltip.tsx
+-index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f102ed9a66 100644
++index 43a528252f535f5137d2efd7b37f833bb31c78ee..9b839ec265952999a4f0263d7b86a3702c6b5640 100644
+ --- a/src/components/Tooltip/Tooltip.tsx
+ +++ b/src/components/Tooltip/Tooltip.tsx
+-@@ -51,7 +51,7 @@ export function Tooltip({ item, visible }: TooltipProps) {
++@@ -20,22 +20,21 @@ export function Tooltip({ item, visible }: TooltipProps) {
++   const applyPosition = () => {
++     const el = ref.current
++     if (!el) return
++-    const tw = el.offsetWidth
++-    const th = el.offsetHeight
+++    // (Orthros: placed as the game places it — DefaultTooltipPositioner: its text 12 pixels right of the pointer and 12
+++    // above, left of the pointer when it would leave the screen, moved up when it would pass the bottom; its box 3 pixels
+++    // around the text)
+++    const tw = el.offsetWidth - 6 * scale
+++    const th = el.offsetHeight - 6 * scale
++     const vw = window.innerWidth
++     const vh = window.innerHeight
++-    const gapX = 12
++-    const gapY = 2
++ 
++-    let x = globalMouse.x + gapX
++-    let y = globalMouse.y - th - gapY  // above cursor by default
+++    let x = globalMouse.x + 12 * scale
+++    let y = globalMouse.y - 12 * scale
+++    if (x + tw > vw) x = Math.max(x - 24 * scale - tw, 4 * scale)
+++    if (y + th + 3 * scale > vh) y = vh - th - 3 * scale
++ 
++-    if (x + tw > vw - 4) x = globalMouse.x - tw - gapX
++-    if (y < 4) y = globalMouse.y + gapY  // flip below if no space above
++-    if (y + th > vh - 4) y = vh - th - 4
++-
++-    el.style.left = `${x}px`
++-    el.style.top = `${y}px`
+++    el.style.left = `${x - 3 * scale}px`
+++    el.style.top = `${y - 3 * scale}px`
++     el.style.visibility = 'visible'
++   }
++ 
++@@ -51,11 +50,9 @@ export function Tooltip({ item, visible }: TooltipProps) {
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible, item, scale])
+  
+@@ -1132,7 +1229,23 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..448b84295a1a87760a3aec4a67de22f1
+ +  if (!visible || item.hideTooltip) return null
+  
+    const fs = Math.round(8 * scale)
+-   const pad = Math.round(3 * scale)
++-  const pad = Math.round(3 * scale)
++-  const gap2 = Math.round(0.5 * scale)
++ 
++   const tooltip = (
++     <div
++@@ -67,8 +64,9 @@ export function Tooltip({ item, visible }: TooltipProps) {
++         top: -9999,
++         zIndex: 10000,
++         fontSize: fs,
++-        padding: pad,
++-        gap: gap2,
+++        // (Orthros: one of the game's pixels, which the box's frame and lines are measured in: Tooltip.module.css)
+++        ['--mc-tooltip-unit' as string]: `${scale}px`,
+++        padding: `${2 * scale}px ${2 * scale}px 0`,
++         width: 'max-content',
++         // Start invisible; applyPosition sets visibility after measuring dimensions
++         visibility: 'hidden',
+ diff --git a/src/context/InventoryContext.tsx b/src/context/InventoryContext.tsx
+ index 08981044f131ef264fdccd0b62bf5fc9fe9c5d14..efa1aad1393edf88f6eaca4911ad83365a09e5f9 100644
+ --- a/src/context/InventoryContext.tsx
+@@ -1378,10 +1491,10 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..36a93f49dc1adae83ce57a666db2e1b4
+        ...hotbarSlots(142, 108),
+      ],
+ diff --git a/src/types.ts b/src/types.ts
+-index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..dd38df0d5cfd2f14edd703ce772236b57ce1efdd 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..6ea12096b53d0cdcfe28887c2e3ad99bf8974ad9 100644
+ --- a/src/types.ts
+ +++ b/src/types.ts
+-@@ -27,10 +27,25 @@ export interface ItemStack {
++@@ -27,10 +27,30 @@ export interface ItemStack {
+    metadata?: number
+    nbt?: Record<string, unknown>
+    displayName?: string
+@@ -1405,10 +1518,15 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..dd38df0d5cfd2f14edd703ce772236b5
+ +  extraLines?: Array<{ text: string; color?: string }>
+ +  /** No tooltip at all (the game's tooltip_display hide_tooltip). */
+ +  hideTooltip?: boolean
+++  /**
+++   * (Orthros) The whole tooltip as the game makes it, line by line (§ codes, §#rrggbb): the styled name first, then
+++   * every line in the game's order; an empty string an empty line. When set, it replaces the built-in sections.
+++   */
+++  tooltipLines?: string[]
+    /**
+     * Override texture lookup key. When set, this path is used instead of the item `name`
+     * to resolve the item texture. Useful for custom resource packs or items that share a
+-@@ -232,6 +247,11 @@ export interface TradeOffer {
++@@ -232,6 +252,11 @@ export interface TradeOffer {
+    priceMultiplier: number
+    demand: number
+    specialPrice: number
+@@ -1420,7 +1538,7 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..dd38df0d5cfd2f14edd703ce772236b5
+  }
+  
+  export interface VillagerWindowState extends InventoryWindowState {
+-@@ -241,6 +261,12 @@ export interface VillagerWindowState extends InventoryWindowState {
++@@ -241,6 +266,12 @@ export interface VillagerWindowState extends InventoryWindowState {
+    villagerXp: number
+    isRegularVillager: boolean
+    canRestock: boolean
+diff --git a/src/gameLanguage.ts b/src/gameLanguage.ts
+index e6e94fd..3122366 100644
+--- a/src/gameLanguage.ts
++++ b/src/gameLanguage.ts
+@@ -13,6 +13,7 @@ import { miscUiState } from './globalState'
+ import { getAppLanguage, options } from './optionsStorage'
+ import { onDataRestored } from './shims/minecraftData'
+ import { current, gameLanguageState, type Texts } from './gameLanguageState'
++import { applyRenamedKeys } from './gameLanguageRenames'
+ 
+ /** The region of a bare language, as the game names its files (fr → fr_fr, en → en_us). */
+ const MAIN_REGION: Record<string, string> = { en: 'us', ja: 'jp', ko: 'kr', zh: 'cn', pt: 'br', uk: 'ua', sv: 'se', cs: 'cz', da: 'dk', el: 'gr', he: 'il', hi: 'in', ar: 'sa', fa: 'ir', nb: 'no', nn: 'no', et: 'ee', vi: 'vn', ms: 'my', ga: 'ie', cy: 'gb', ca: 'es', gl: 'es', eu: 'es', sl: 'si' }
+@@ -61,6 +62,7 @@ const fetchTexts = async (locale: string) => {
+         if (!res.ok) throw new Error(`HTTP ${res.status}`)
+         const table = await res.json()
+         if (!table || typeof table !== 'object' || Array.isArray(table)) throw new Error('not a table of texts')
++        applyRenamedKeys(table)
+         return table as Texts
+       })
+       .catch(err => {
+@@ -107,6 +109,8 @@ const localize = (parts: DataParts, locale: string, texts: Texts | null) => {
+     Object.assign(language, en, texts ?? {})
+     inLocale.set(language, locale)
+   }
++  // (the keys the game renames as it loads a language: the client's English too)
++  applyRenamedKeys(language)
+   for (const [part, keysOf] of Object.entries(NAME_KEYS)) {
+     const list = parts[part as keyof typeof NAME_KEYS]
+     if (!Array.isArray(list)) continue
+diff --git a/src/gameLanguageRenames.ts b/src/gameLanguageRenames.ts
+new file mode 100644
+index 0000000..4c731ec
+--- /dev/null
++++ b/src/gameLanguageRenames.ts
+@@ -0,0 +1,14 @@
++import { RENAMED_KEYS } from './react/inventory/itemTooltipData'
++
++/**
++ * The game's renamed language keys applied to a language table, as the game does as it loads one (Language:
++ * lang/deprecated.json "renamed", 26.1): a smithing template is called after its upgrade ('Netherite Upgrade'), a banner
++ * pattern after its pattern, a shulker box's contents lines have the keys the game reads (item.container.item_count…).
++ * The old keys are kept for the client's own uses. Idempotent.
++ */
++export const applyRenamedKeys = (language: Record<string, string> | undefined) => {
++  if (!language) return
++  for (const [from, to] of Object.entries(RENAMED_KEYS)) {
++    if (typeof language[from] === 'string') language[to] = language[from]
++  }
++}
+diff --git a/src/mineflayer/blockPredicate.ts b/src/mineflayer/blockPredicate.ts
+index f52e2a1..f64f45e 100644
+--- a/src/mineflayer/blockPredicate.ts
++++ b/src/mineflayer/blockPredicate.ts
+@@ -46,6 +46,9 @@ export function itemHasTag (bot: Bot, tag: string, item: Item | null | undefined
+   return !!item && entries.has(item.type)
+ }
+ 
++/** The blocks of a block tag the server sent (their ids, in its order), undefined when it sent none of that name */
++export const blockTagIds = (bot: Bot | undefined, name: string): Set<number> | undefined => (bot ? blockTagsByBot.get(bot)?.get(tagKey(name)) : undefined)
++
+ const propertyOrder = (bot: Bot, block: Block, name: string, value: string): number => {
+   const state = (bot.registry.blocks[block.type] as any)?.states?.find((s: { name: string }) => s.name === name)
+   if (state?.type === 'int') return Number(value)
+diff --git a/src/react/HotbarRenderApp.tsx b/src/react/HotbarRenderApp.tsx
+index 6db4280..4aa9ebb 100644
+--- a/src/react/HotbarRenderApp.tsx
++++ b/src/react/HotbarRenderApp.tsx
+@@ -12,8 +12,8 @@ import {
+ } from 'minecraft-inventory/src'
+ import { activeModalStack, miscUiState } from '../globalState'
+ import { useAppScale } from '../scaleInterface'
+-import { getItemNameRaw } from '../mineflayer/items'
+ import { openPlayerInventory } from '../inventoryWindows'
++import { heldItemName } from './inventory/itemTooltipLines'
+ import MessageFormattedString from './MessageFormattedString'
+ import SharedHudVars from './SharedHudVars'
+ import { textureConfig, buildItemMapper, clearInventoryCaches } from './inventory/sharedConnectorSetup'
+@@ -39,12 +39,8 @@ const ItemName = ({ itemKey }: { itemKey: string }) => {
+   useEffect(() => {
+     const item = bot.heldItem
+     if (item) {
+-      const customDisplay = getItemNameRaw(item, appViewer.resourcesManager)
+-      if (customDisplay) {
+-        setItemName(customDisplay)
+-      } else {
+-        setItemName(item.displayName)
+-      }
++      // (as the game shows it: its name in its rarity's colour, italic when renamed)
++      setItemName(heldItemName(item as any))
+     } else {
+       setItemName('')
+     }
+diff --git a/src/react/inventory/itemTooltipData.ts b/src/react/inventory/itemTooltipData.ts
+new file mode 100644
+index 0000000..e858d5e
+--- /dev/null
++++ b/src/react/inventory/itemTooltipData.ts
+@@ -0,0 +1,267 @@
++// Generated by Orthros' tools/minecraft/item-tooltip-data.mjs from the official Minecraft: Java Edition
++// 26.1.2 server (its data generator's item reports, its registries read by DumpItemTooltipData.java, its
++// lang/deprecated.json): the item tooltips' and names' data the game keeps in its code — do not edit, run it again for
++// another version of the game.
++/* eslint-disable */
++
++export const TOOLTIP_DATA_VERSION = "26.1.2"
++
++/** The potions in their registry's order: [registry name, the name its item is called by, [effect, duration (ticks), amplifier][]] */
++export const POTIONS: Array<[string, string, Array<[string, number, number]>]> = [["water","water",[]],["mundane","mundane",[]],["thick","thick",[]],["awkward","awkward",[]],["night_vision","night_vision",[["night_vision",3600,0]]],["long_night_vision","night_vision",[["night_vision",9600,0]]],["invisibility","invisibility",[["invisibility",3600,0]]],["long_invisibility","invisibility",[["invisibility",9600,0]]],["leaping","leaping",[["jump_boost",3600,0]]],["long_leaping","leaping",[["jump_boost",9600,0]]],["strong_leaping","leaping",[["jump_boost",1800,1]]],["fire_resistance","fire_resistance",[["fire_resistance",3600,0]]],["long_fire_resistance","fire_resistance",[["fire_resistance",9600,0]]],["swiftness","swiftness",[["speed",3600,0]]],["long_swiftness","swiftness",[["speed",9600,0]]],["strong_swiftness","swiftness",[["speed",1800,1]]],["slowness","slowness",[["slowness",1800,0]]],["long_slowness","slowness",[["slowness",4800,0]]],["strong_slowness","slowness",[["slowness",400,3]]],["turtle_master","turtle_master",[["slowness",400,3],["resistance",400,2]]],["long_turtle_master","turtle_master",[["slowness",800,3],["resistance",800,2]]],["strong_turtle_master","turtle_master",[["slowness",400,5],["resistance",400,3]]],["water_breathing","water_breathing",[["water_breathing",3600,0]]],["long_water_breathing","water_breathing",[["water_breathing",9600,0]]],["healing","healing",[["instant_health",1,0]]],["strong_healing","healing",[["instant_health",1,1]]],["harming","harming",[["instant_damage",1,0]]],["strong_harming","harming",[["instant_damage",1,1]]],["poison","poison",[["poison",900,0]]],["long_poison","poison",[["poison",1800,0]]],["strong_poison","poison",[["poison",432,1]]],["regeneration","regeneration",[["regeneration",900,0]]],["long_regeneration","regeneration",[["regeneration",1800,0]]],["strong_regeneration","regeneration",[["regeneration",450,1]]],["strength","strength",[["strength",3600,0]]],["long_strength","strength",[["strength",9600,0]]],["strong_strength","strength",[["strength",1800,1]]],["weakness","weakness",[["weakness",1800,0]]],["long_weakness","weakness",[["weakness",4800,0]]],["luck","luck",[["luck",6000,0]]],["slow_falling","slow_falling",[["slow_falling",1800,0]]],["long_slow_falling","slow_falling",[["slow_falling",4800,0]]],["wind_charged","wind_charged",[["wind_charged",3600,0]]],["weaving","weaving",[["weaving",3600,0]]],["oozing","oozing",[["oozing",3600,0]]],["infested","infested",[["infested",3600,0]]]]
++
++/** Each mob effect: its category and the attribute modifiers it applies ([attribute, amount at amplifier 0, at 1, operation]) */
++export const EFFECTS: Record<string, [string, Array<[string, number, number, string]>]> = {
++  speed: ["beneficial",[["movement_speed",0.2,0.4,"add_multiplied_total"]]],
++  slowness: ["harmful",[["movement_speed",-0.15,-0.3,"add_multiplied_total"]]],
++  haste: ["beneficial",[["attack_speed",0.1,0.2,"add_multiplied_total"]]],
++  mining_fatigue: ["harmful",[["attack_speed",-0.1,-0.2,"add_multiplied_total"]]],
++  strength: ["beneficial",[["attack_damage",3,6,"add_value"]]],
++  instant_health: ["beneficial",[]],
++  instant_damage: ["harmful",[]],
++  jump_boost: ["beneficial",[["safe_fall_distance",1,2,"add_value"]]],
++  nausea: ["harmful",[]],
++  regeneration: ["beneficial",[]],
++  resistance: ["beneficial",[]],
++  fire_resistance: ["beneficial",[]],
++  water_breathing: ["beneficial",[]],
++  invisibility: ["beneficial",[["waypoint_transmit_range",-1,-2,"add_multiplied_total"]]],
++  blindness: ["harmful",[]],
++  night_vision: ["beneficial",[]],
++  hunger: ["harmful",[]],
++  weakness: ["harmful",[["attack_damage",-4,-8,"add_value"]]],
++  poison: ["harmful",[]],
++  wither: ["harmful",[]],
++  health_boost: ["beneficial",[["max_health",4,8,"add_value"]]],
++  absorption: ["beneficial",[["max_absorption",4,8,"add_value"]]],
++  saturation: ["beneficial",[]],
++  glowing: ["neutral",[]],
++  levitation: ["harmful",[]],
++  luck: ["beneficial",[["luck",1,2,"add_value"]]],
++  unluck: ["harmful",[["luck",-1,-2,"add_value"]]],
++  slow_falling: ["beneficial",[]],
++  conduit_power: ["beneficial",[]],
++  dolphins_grace: ["beneficial",[]],
++  bad_omen: ["neutral",[]],
++  hero_of_the_village: ["beneficial",[]],
++  darkness: ["harmful",[]],
++  trial_omen: ["neutral",[]],
++  raid_omen: ["neutral",[]],
++  wind_charged: ["harmful",[]],
++  weaving: ["harmful",[]],
++  oozing: ["harmful",[]],
++  infested: ["harmful",[]],
++  breath_of_the_nautilus: ["beneficial",[]],
++}
++
++/** Each attribute's sentiment (the colour of its modifiers' lines) */
++export const ATTRIBUTE_SENTIMENTS: Record<string, string> = {"armor":"positive","armor_toughness":"positive","attack_damage":"positive","attack_knockback":"positive","attack_speed":"positive","block_break_speed":"positive","block_interaction_range":"positive","burning_time":"negative","camera_distance":"positive","explosion_knockback_resistance":"positive","entity_interaction_range":"positive","fall_damage_multiplier":"negative","flying_speed":"positive","follow_range":"positive","gravity":"neutral","jump_strength":"positive","knockback_resistance":"positive","luck":"positive","max_absorption":"positive","max_health":"positive","mining_efficiency":"positive","movement_efficiency":"positive","movement_speed":"positive","oxygen_bonus":"positive","safe_fall_distance":"positive","scale":"neutral","sneaking_speed":"positive","spawn_reinforcements":"positive","step_height":"positive","submerged_mining_speed":"positive","sweeping_damage_ratio":"positive","tempt_range":"positive","water_movement_efficiency":"positive","waypoint_transmit_range":"neutral","waypoint_receive_range":"neutral"}
++
++/** The dyes' firework colours (a firework explosion's colour is named after the dye of that colour) */
++export const DYE_FIREWORK_COLORS: Record<number, string> = {"1973019":"black","2437522":"blue","2651799":"cyan","3887386":"green","4312372":"lime","4408131":"gray","5320730":"brown","6719955":"light_blue","8073150":"purple","11250603":"light_gray","11743532":"red","12801229":"magenta","14188952":"pink","14602026":"yellow","15435844":"orange","15790320":"white"}
++
++/** The equipment slot groups, in the order the tooltip lists their attribute modifiers */
++export const SLOT_GROUPS = ["any","mainhand","offhand","hand","feet","legs","chest","head","armor","body","saddle"]
++
++/** The player's base attack damage and speed, which the tooltip adds to an item's base modifiers */
++export const PLAYER_BASE: Record<string, number> = {"attack_damage":1,"attack_speed":4}
++export const BASE_MODIFIER_IDS = ["base_attack_damage","base_attack_speed"]
++
++/**
++ * Each item's default components its tooltip shows: attribute_modifiers [attribute, amount, operation, slot group, id,
++ * its display type when not the default (hidden)];
++ * a song, a flight duration, bees and honey, potion contents (1: empty), a potion duration scale, an ominous bottle's
++ * amplifier, an instrument, suspicious stew effects (1: none)
++ */
++export const ITEM_DEFAULTS: Record<string, {
++  attribute_modifiers?: Array<[string, number, string, string, string, string?]>, jukebox_playable?: string, fireworks?: number,
++  bees?: number, honey_level?: number, potion_contents?: number, potion_duration_scale?: number,
++  ominous_bottle_amplifier?: number, instrument?: string, suspicious_stew_effects?: number
++}> = {
++  bee_nest: {"bees":0,"honey_level":0},
++  beehive: {"bees":0,"honey_level":0},
++  carved_pumpkin: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  chainmail_boots: {"attribute_modifiers":[["armor",1,"add_value","feet","armor.boots"],["armor_toughness",0,"add_value","feet","armor.boots"]]},
++  chainmail_chestplate: {"attribute_modifiers":[["armor",5,"add_value","chest","armor.chestplate"],["armor_toughness",0,"add_value","chest","armor.chestplate"]]},
++  chainmail_helmet: {"attribute_modifiers":[["armor",2,"add_value","head","armor.helmet"],["armor_toughness",0,"add_value","head","armor.helmet"]]},
++  chainmail_leggings: {"attribute_modifiers":[["armor",4,"add_value","legs","armor.leggings"],["armor_toughness",0,"add_value","legs","armor.leggings"]]},
++  copper_axe: {"attribute_modifiers":[["attack_damage",8,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.200000047683716,"add_value","mainhand","base_attack_speed"]]},
++  copper_boots: {"attribute_modifiers":[["armor",1,"add_value","feet","armor.boots"],["armor_toughness",0,"add_value","feet","armor.boots"]]},
++  copper_chestplate: {"attribute_modifiers":[["armor",4,"add_value","chest","armor.chestplate"],["armor_toughness",0,"add_value","chest","armor.chestplate"]]},
++  copper_helmet: {"attribute_modifiers":[["armor",2,"add_value","head","armor.helmet"],["armor_toughness",0,"add_value","head","armor.helmet"]]},
++  copper_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-2,"add_value","mainhand","base_attack_speed"]]},
++  copper_horse_armor: {"attribute_modifiers":[["armor",4,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  copper_leggings: {"attribute_modifiers":[["armor",3,"add_value","legs","armor.leggings"],["armor_toughness",0,"add_value","legs","armor.leggings"]]},
++  copper_nautilus_armor: {"attribute_modifiers":[["armor",4,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  copper_pickaxe: {"attribute_modifiers":[["attack_damage",2,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  copper_shovel: {"attribute_modifiers":[["attack_damage",2.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  copper_spear: {"attribute_modifiers":[["attack_damage",1,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.8235294818878174,"add_value","mainhand","base_attack_speed"]]},
++  copper_sword: {"attribute_modifiers":[["attack_damage",4,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  creeper_head: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  diamond_axe: {"attribute_modifiers":[["attack_damage",8,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  diamond_boots: {"attribute_modifiers":[["armor",3,"add_value","feet","armor.boots"],["armor_toughness",2,"add_value","feet","armor.boots"]]},
++  diamond_chestplate: {"attribute_modifiers":[["armor",8,"add_value","chest","armor.chestplate"],["armor_toughness",2,"add_value","chest","armor.chestplate"]]},
++  diamond_helmet: {"attribute_modifiers":[["armor",3,"add_value","head","armor.helmet"],["armor_toughness",2,"add_value","head","armor.helmet"]]},
++  diamond_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",0,"add_value","mainhand","base_attack_speed"]]},
++  diamond_horse_armor: {"attribute_modifiers":[["armor",11,"add_value","body","armor.body"],["armor_toughness",2,"add_value","body","armor.body"]]},
++  diamond_leggings: {"attribute_modifiers":[["armor",6,"add_value","legs","armor.leggings"],["armor_toughness",2,"add_value","legs","armor.leggings"]]},
++  diamond_nautilus_armor: {"attribute_modifiers":[["armor",11,"add_value","body","armor.body"],["armor_toughness",2,"add_value","body","armor.body"]]},
++  diamond_pickaxe: {"attribute_modifiers":[["attack_damage",4,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  diamond_shovel: {"attribute_modifiers":[["attack_damage",4.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  diamond_spear: {"attribute_modifiers":[["attack_damage",3,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.0476189851760864,"add_value","mainhand","base_attack_speed"]]},
++  diamond_sword: {"attribute_modifiers":[["attack_damage",6,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  dragon_head: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  firework_rocket: {"fireworks":1},
++  goat_horn: {"instrument":"ponder_goat_horn"},
++  golden_axe: {"attribute_modifiers":[["attack_damage",6,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  golden_boots: {"attribute_modifiers":[["armor",1,"add_value","feet","armor.boots"],["armor_toughness",0,"add_value","feet","armor.boots"]]},
++  golden_chestplate: {"attribute_modifiers":[["armor",5,"add_value","chest","armor.chestplate"],["armor_toughness",0,"add_value","chest","armor.chestplate"]]},
++  golden_helmet: {"attribute_modifiers":[["armor",2,"add_value","head","armor.helmet"],["armor_toughness",0,"add_value","head","armor.helmet"]]},
++  golden_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  golden_horse_armor: {"attribute_modifiers":[["armor",7,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  golden_leggings: {"attribute_modifiers":[["armor",3,"add_value","legs","armor.leggings"],["armor_toughness",0,"add_value","legs","armor.leggings"]]},
++  golden_nautilus_armor: {"attribute_modifiers":[["armor",7,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  golden_pickaxe: {"attribute_modifiers":[["attack_damage",1,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  golden_shovel: {"attribute_modifiers":[["attack_damage",1.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  golden_spear: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.9473683834075928,"add_value","mainhand","base_attack_speed"]]},
++  golden_sword: {"attribute_modifiers":[["attack_damage",3,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  iron_axe: {"attribute_modifiers":[["attack_damage",8,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.0999999046325684,"add_value","mainhand","base_attack_speed"]]},
++  iron_boots: {"attribute_modifiers":[["armor",2,"add_value","feet","armor.boots"],["armor_toughness",0,"add_value","feet","armor.boots"]]},
++  iron_chestplate: {"attribute_modifiers":[["armor",6,"add_value","chest","armor.chestplate"],["armor_toughness",0,"add_value","chest","armor.chestplate"]]},
++  iron_helmet: {"attribute_modifiers":[["armor",2,"add_value","head","armor.helmet"],["armor_toughness",0,"add_value","head","armor.helmet"]]},
++  iron_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-1,"add_value","mainhand","base_attack_speed"]]},
++  iron_horse_armor: {"attribute_modifiers":[["armor",5,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  iron_leggings: {"attribute_modifiers":[["armor",5,"add_value","legs","armor.leggings"],["armor_toughness",0,"add_value","legs","armor.leggings"]]},
++  iron_nautilus_armor: {"attribute_modifiers":[["armor",5,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  iron_pickaxe: {"attribute_modifiers":[["attack_damage",3,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  iron_shovel: {"attribute_modifiers":[["attack_damage",3.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  iron_spear: {"attribute_modifiers":[["attack_damage",2,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.9473683834075928,"add_value","mainhand","base_attack_speed"]]},
++  iron_sword: {"attribute_modifiers":[["attack_damage",5,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  leather_boots: {"attribute_modifiers":[["armor",1,"add_value","feet","armor.boots"],["armor_toughness",0,"add_value","feet","armor.boots"]]},
++  leather_chestplate: {"attribute_modifiers":[["armor",3,"add_value","chest","armor.chestplate"],["armor_toughness",0,"add_value","chest","armor.chestplate"]]},
++  leather_helmet: {"attribute_modifiers":[["armor",1,"add_value","head","armor.helmet"],["armor_toughness",0,"add_value","head","armor.helmet"]]},
++  leather_horse_armor: {"attribute_modifiers":[["armor",3,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  leather_leggings: {"attribute_modifiers":[["armor",2,"add_value","legs","armor.leggings"],["armor_toughness",0,"add_value","legs","armor.leggings"]]},
++  lingering_potion: {"potion_contents":1,"potion_duration_scale":0.25},
++  mace: {"attribute_modifiers":[["attack_damage",5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  music_disc_11: {"jukebox_playable":"11"},
++  music_disc_13: {"jukebox_playable":"13"},
++  music_disc_5: {"jukebox_playable":"5"},
++  music_disc_blocks: {"jukebox_playable":"blocks"},
++  music_disc_cat: {"jukebox_playable":"cat"},
++  music_disc_chirp: {"jukebox_playable":"chirp"},
++  music_disc_creator: {"jukebox_playable":"creator"},
++  music_disc_creator_music_box: {"jukebox_playable":"creator_music_box"},
++  music_disc_far: {"jukebox_playable":"far"},
++  music_disc_lava_chicken: {"jukebox_playable":"lava_chicken"},
++  music_disc_mall: {"jukebox_playable":"mall"},
++  music_disc_mellohi: {"jukebox_playable":"mellohi"},
++  music_disc_otherside: {"jukebox_playable":"otherside"},
++  music_disc_pigstep: {"jukebox_playable":"pigstep"},
++  music_disc_precipice: {"jukebox_playable":"precipice"},
++  music_disc_relic: {"jukebox_playable":"relic"},
++  music_disc_stal: {"jukebox_playable":"stal"},
++  music_disc_strad: {"jukebox_playable":"strad"},
++  music_disc_tears: {"jukebox_playable":"tears"},
++  music_disc_wait: {"jukebox_playable":"wait"},
++  music_disc_ward: {"jukebox_playable":"ward"},
++  netherite_axe: {"attribute_modifiers":[["attack_damage",9,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  netherite_boots: {"attribute_modifiers":[["armor",3,"add_value","feet","armor.boots"],["armor_toughness",3,"add_value","feet","armor.boots"],["knockback_resistance",0.10000000149011612,"add_value","feet","armor.boots"]]},
++  netherite_chestplate: {"attribute_modifiers":[["armor",8,"add_value","chest","armor.chestplate"],["armor_toughness",3,"add_value","chest","armor.chestplate"],["knockback_resistance",0.10000000149011612,"add_value","chest","armor.chestplate"]]},
++  netherite_helmet: {"attribute_modifiers":[["armor",3,"add_value","head","armor.helmet"],["armor_toughness",3,"add_value","head","armor.helmet"],["knockback_resistance",0.10000000149011612,"add_value","head","armor.helmet"]]},
++  netherite_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",0,"add_value","mainhand","base_attack_speed"]]},
++  netherite_horse_armor: {"attribute_modifiers":[["armor",19,"add_value","body","armor.body"],["armor_toughness",3,"add_value","body","armor.body"],["knockback_resistance",0.10000000149011612,"add_value","body","armor.body"]]},
++  netherite_leggings: {"attribute_modifiers":[["armor",6,"add_value","legs","armor.leggings"],["armor_toughness",3,"add_value","legs","armor.leggings"],["knockback_resistance",0.10000000149011612,"add_value","legs","armor.leggings"]]},
++  netherite_nautilus_armor: {"attribute_modifiers":[["armor",19,"add_value","body","armor.body"],["armor_toughness",3,"add_value","body","armor.body"],["knockback_resistance",0.10000000149011612,"add_value","body","armor.body"]]},
++  netherite_pickaxe: {"attribute_modifiers":[["attack_damage",5,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  netherite_shovel: {"attribute_modifiers":[["attack_damage",5.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  netherite_spear: {"attribute_modifiers":[["attack_damage",4,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.13043475151062,"add_value","mainhand","base_attack_speed"]]},
++  netherite_sword: {"attribute_modifiers":[["attack_damage",7,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  ominous_bottle: {"ominous_bottle_amplifier":0},
++  piglin_head: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  player_head: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  potion: {"potion_contents":1},
++  skeleton_skull: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  splash_potion: {"potion_contents":1},
++  stone_axe: {"attribute_modifiers":[["attack_damage",8,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.200000047683716,"add_value","mainhand","base_attack_speed"]]},
++  stone_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-2,"add_value","mainhand","base_attack_speed"]]},
++  stone_pickaxe: {"attribute_modifiers":[["attack_damage",2,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  stone_shovel: {"attribute_modifiers":[["attack_damage",2.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  stone_spear: {"attribute_modifiers":[["attack_damage",1,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.666666626930237,"add_value","mainhand","base_attack_speed"]]},
++  stone_sword: {"attribute_modifiers":[["attack_damage",4,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  suspicious_stew: {"suspicious_stew_effects":1},
++  tipped_arrow: {"potion_contents":1,"potion_duration_scale":0.125},
++  trident: {"attribute_modifiers":[["attack_damage",8,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.9000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  turtle_helmet: {"attribute_modifiers":[["armor",2,"add_value","head","armor.helmet"],["armor_toughness",0,"add_value","head","armor.helmet"]]},
++  wither_skeleton_skull: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++  wolf_armor: {"attribute_modifiers":[["armor",11,"add_value","body","armor.body"],["armor_toughness",0,"add_value","body","armor.body"]]},
++  wooden_axe: {"attribute_modifiers":[["attack_damage",6,"add_value","mainhand","base_attack_damage"],["attack_speed",-3.200000047683716,"add_value","mainhand","base_attack_speed"]]},
++  wooden_hoe: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  wooden_pickaxe: {"attribute_modifiers":[["attack_damage",1,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.799999952316284,"add_value","mainhand","base_attack_speed"]]},
++  wooden_shovel: {"attribute_modifiers":[["attack_damage",1.5,"add_value","mainhand","base_attack_damage"],["attack_speed",-3,"add_value","mainhand","base_attack_speed"]]},
++  wooden_spear: {"attribute_modifiers":[["attack_damage",0,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4615384340286255,"add_value","mainhand","base_attack_speed"]]},
++  wooden_sword: {"attribute_modifiers":[["attack_damage",3,"add_value","mainhand","base_attack_damage"],["attack_speed",-2.4000000953674316,"add_value","mainhand","base_attack_speed"]]},
++  zombie_head: {"attribute_modifiers":[["waypoint_transmit_range",-1,"add_multiplied_total","head","waypoint_transmit_range_hide","hidden"]]},
++}
++
++/** The default components every item has */
++export const BASE_COMPONENTS = ["attribute_modifiers","break_sound","enchantments","item_model","item_name","lore","max_stack_size","rarity","repair_cost","swing_animation","tooltip_display","use_effects"]
++/** The other default components: [components, the items that have them] (names separated by spaces) */
++export const EXTRA_COMPONENTS: Array<[string, string]> = [
++  ["container","acacia_shelf bamboo_shelf barrel birch_shelf black_shulker_box blast_furnace blue_shulker_box brewing_stand brown_shulker_box campfire cherry_shelf chest chiseled_bookshelf crafter crimson_shelf cyan_shulker_box dark_oak_shelf dispenser dropper furnace gray_shulker_box green_shulker_box hopper jungle_shelf light_blue_shulker_box light_gray_shulker_box lime_shulker_box magenta_shulker_box mangrove_shelf oak_shelf orange_shulker_box pale_oak_shelf pink_shulker_box purple_shulker_box red_shulker_box shulker_box smoker soul_campfire spruce_shelf trapped_chest warped_shelf white_shulker_box yellow_shulker_box"],
++  ["entity_data","allay_spawn_egg armadillo_spawn_egg axolotl_spawn_egg bat_spawn_egg bee_spawn_egg blaze_spawn_egg bogged_spawn_egg breeze_spawn_egg camel_husk_spawn_egg camel_spawn_egg cat_spawn_egg cave_spider_spawn_egg chicken_spawn_egg cod_spawn_egg copper_golem_spawn_egg cow_spawn_egg creaking_spawn_egg creeper_spawn_egg dolphin_spawn_egg donkey_spawn_egg drowned_spawn_egg elder_guardian_spawn_egg ender_dragon_spawn_egg enderman_spawn_egg endermite_spawn_egg evoker_spawn_egg fox_spawn_egg frog_spawn_egg ghast_spawn_egg glow_squid_spawn_egg goat_spawn_egg guardian_spawn_egg happy_ghast_spawn_egg hoglin_spawn_egg horse_spawn_egg husk_spawn_egg iron_golem_spawn_egg llama_spawn_egg magma_cube_spawn_egg mooshroom_spawn_egg mule_spawn_egg nautilus_spawn_egg ocelot_spawn_egg panda_spawn_egg parched_spawn_egg parrot_spawn_egg phantom_spawn_egg pig_spawn_egg piglin_brute_spawn_egg piglin_spawn_egg pillager_spawn_egg polar_bear_spawn_egg pufferfish_spawn_egg rabbit_spawn_egg ravager_spawn_egg salmon_spawn_egg sheep_spawn_egg shulker_spawn_egg silverfish_spawn_egg skeleton_horse_spawn_egg skeleton_spawn_egg slime_spawn_egg sniffer_spawn_egg snow_golem_spawn_egg spider_spawn_egg squid_spawn_egg stray_spawn_egg strider_spawn_egg tadpole_spawn_egg trader_llama_spawn_egg tropical_fish_spawn_egg turtle_spawn_egg vex_spawn_egg villager_spawn_egg vindicator_spawn_egg wandering_trader_spawn_egg warden_spawn_egg witch_spawn_egg wither_skeleton_spawn_egg wither_spawn_egg wolf_spawn_egg zoglin_spawn_egg zombie_horse_spawn_egg zombie_nautilus_spawn_egg zombie_spawn_egg zombie_villager_spawn_egg zombified_piglin_spawn_egg"],
++  ["provides_trim_material","amethyst_shard copper_ingot diamond emerald gold_ingot iron_ingot lapis_lazuli quartz redstone resin_brick"],
++  ["damage_resistant","ancient_debris netherite_block netherite_scrap"],
++  ["consumable food","apple baked_potato beef beetroot bread carrot chicken cod cooked_beef cooked_chicken cooked_cod cooked_mutton cooked_porkchop cooked_rabbit cooked_salmon cookie dried_kelp glow_berries golden_apple golden_carrot melon_slice mutton poisonous_potato porkchop potato pufferfish pumpkin_pie rabbit rotten_flesh salmon spider_eye sweet_berries tropical_fish"],
++  ["bucket_entity_data","axolotl_bucket tadpole_bucket"],
++  ["bees block_state","bee_nest beehive"],
++  ["consumable food use_remainder","beetroot_soup honey_bottle mushroom_stew rabbit_stew"],
++  ["banner_patterns","black_banner blue_banner brown_banner cyan_banner gray_banner green_banner light_blue_banner light_gray_banner lime_banner magenta_banner orange_banner pink_banner purple_banner red_banner white_banner yellow_banner"],
++  ["bundle_contents","black_bundle blue_bundle brown_bundle bundle cyan_bundle gray_bundle green_bundle light_blue_bundle light_gray_bundle lime_bundle magenta_bundle orange_bundle pink_bundle purple_bundle red_bundle white_bundle yellow_bundle"],
++  ["equippable","black_carpet black_harness blue_carpet blue_harness brown_carpet brown_harness carved_pumpkin copper_horse_armor copper_nautilus_armor creeper_head cyan_carpet cyan_harness diamond_horse_armor diamond_nautilus_armor dragon_head golden_horse_armor golden_nautilus_armor gray_carpet gray_harness green_carpet green_harness iron_horse_armor iron_nautilus_armor leather_horse_armor light_blue_carpet light_blue_harness light_gray_carpet light_gray_harness lime_carpet lime_harness magenta_carpet magenta_harness orange_carpet orange_harness piglin_head pink_carpet pink_harness player_head purple_carpet purple_harness red_carpet red_harness saddle skeleton_skull white_carpet white_harness wither_skeleton_skull yellow_carpet yellow_harness zombie_head"],
++  ["dye","black_dye blue_dye brown_dye cyan_dye gray_dye green_dye light_blue_dye light_gray_dye lime_dye magenta_dye orange_dye pink_dye purple_dye red_dye white_dye yellow_dye"],
++  ["chicken/variant","blue_egg brown_egg egg"],
++  ["enchantable","book"],
++  ["provides_banner_patterns","bordure_indented_banner_pattern creeper_banner_pattern field_masoned_banner_pattern flow_banner_pattern flower_banner_pattern globe_banner_pattern guster_banner_pattern mojang_banner_pattern piglin_banner_pattern skull_banner_pattern"],
++  ["damage enchantable max_damage","bow fishing_rod"],
++  ["damage max_damage","brush carrot_on_a_stick flint_and_steel warped_fungus_on_a_stick"],
++  ["damage enchantable equippable max_damage repairable","chainmail_boots chainmail_chestplate chainmail_helmet chainmail_leggings copper_boots copper_chestplate copper_helmet copper_leggings diamond_boots diamond_chestplate diamond_helmet diamond_leggings golden_boots golden_chestplate golden_helmet golden_leggings iron_boots iron_chestplate iron_helmet iron_leggings leather_boots leather_chestplate leather_helmet leather_leggings turtle_helmet"],
++  ["consumable food use_cooldown","chorus_fruit"],
++  ["bucket_entity_data food","cod_bucket pufferfish_bucket salmon_bucket tropical_fish_bucket"],
++  ["damage enchantable max_damage repairable tool weapon","copper_axe copper_hoe copper_pickaxe copper_shovel copper_sword diamond_axe diamond_hoe diamond_pickaxe diamond_shovel diamond_sword golden_axe golden_hoe golden_pickaxe golden_shovel golden_sword iron_axe iron_hoe iron_pickaxe iron_shovel iron_sword mace stone_axe stone_hoe stone_pickaxe stone_shovel stone_sword wooden_axe wooden_hoe wooden_pickaxe wooden_shovel wooden_sword"],
++  ["block_state","copper_golem_statue exposed_copper_golem_statue light oxidized_copper_golem_statue test_block waxed_copper_golem_statue waxed_exposed_copper_golem_statue waxed_oxidized_copper_golem_statue waxed_weathered_copper_golem_statue weathered_copper_golem_statue"],
++  ["attack_range damage damage_type enchantable kinetic_weapon max_damage minimum_attack_charge piercing_weapon repairable weapon","copper_spear diamond_spear golden_spear iron_spear stone_spear wooden_spear"],
++  ["charged_projectiles damage enchantable max_damage","crossbow"],
++  ["debug_stick_state enchantment_glint_override","debug_stick"],
++  ["container pot_decorations","decorated_pot"],
++  ["damage equippable glider max_damage repairable","elytra"],
++  ["enchantment_glint_override stored_enchantments","enchanted_book"],
++  ["consumable enchantment_glint_override food","enchanted_golden_apple"],
++  ["enchantment_glint_override","end_crystal experience_bottle written_book"],
++  ["use_cooldown","ender_pearl wind_charge"],
++  ["map_color map_decorations","filled_map"],
++  ["fireworks","firework_rocket"],
++  ["instrument","goat_horn"],
++  ["recipes","knowledge_book"],
++  ["potion_contents potion_duration_scale","lingering_potion tipped_arrow"],
++  ["consumable use_remainder","milk_bucket"],
++  ["jukebox_playable","music_disc_11 music_disc_13 music_disc_5 music_disc_blocks music_disc_cat music_disc_chirp music_disc_creator music_disc_creator_music_box music_disc_far music_disc_lava_chicken music_disc_mall music_disc_mellohi music_disc_otherside music_disc_pigstep music_disc_precipice music_disc_relic music_disc_stal music_disc_strad music_disc_tears music_disc_wait music_disc_ward"],
++  ["damage_resistant enchantment_glint_override","nether_star"],
++  ["damage damage_resistant enchantable max_damage repairable tool weapon","netherite_axe netherite_hoe netherite_pickaxe netherite_shovel netherite_sword"],
++  ["damage damage_resistant enchantable equippable max_damage repairable","netherite_boots netherite_chestplate netherite_helmet netherite_leggings"],
++  ["damage_resistant equippable","netherite_horse_armor netherite_nautilus_armor"],
++  ["damage_resistant provides_trim_material","netherite_ingot"],
++  ["attack_range damage damage_resistant damage_type enchantable kinetic_weapon max_damage minimum_attack_charge piercing_weapon repairable weapon","netherite_spear"],
++  ["consumable ominous_bottle_amplifier","ominous_bottle"],
++  ["consumable potion_contents use_remainder","potion"],
++  ["damage max_damage tool","shears"],
++  ["banner_patterns blocks_attacks damage equippable max_damage repairable","shield"],
++  ["potion_contents","splash_potion"],
++  ["consumable food suspicious_stew_effects use_remainder","suspicious_stew"],
++  ["death_protection","totem_of_undying"],
++  ["damage enchantable max_damage tool weapon","trident"],
++  ["damage equippable max_damage repairable","wolf_armor"],
++  ["writable_book_content","writable_book"],
++]
++
++/** The language keys the game renames as it loads a language (lang/deprecated.json renamed): from → to */
++export const RENAMED_KEYS: Record<string, string> = {"item.minecraft.dune_armor_trim_smithing_template.new":"item.minecraft.dune_armor_trim_smithing_template","item.minecraft.eye_armor_trim_smithing_template.new":"item.minecraft.eye_armor_trim_smithing_template","item.minecraft.flow_armor_trim_smithing_template.new":"item.minecraft.flow_armor_trim_smithing_template","item.minecraft.bolt_armor_trim_smithing_template.new":"item.minecraft.bolt_armor_trim_smithing_template","item.minecraft.host_armor_trim_smithing_template.new":"item.minecraft.host_armor_trim_smithing_template","item.minecraft.netherite_upgrade_smithing_template.new":"item.minecraft.netherite_upgrade_smithing_template","item.minecraft.raiser_armor_trim_smithing_template.new":"item.minecraft.raiser_armor_trim_smithing_template","item.minecraft.rib_armor_trim_smithing_template.new":"item.minecraft.rib_armor_trim_smithing_template","item.minecraft.sentry_armor_trim_smithing_template.new":"item.minecraft.sentry_armor_trim_smithing_template","item.minecraft.shaper_armor_trim_smithing_template.new":"item.minecraft.shaper_armor_trim_smithing_template","item.minecraft.silence_armor_trim_smithing_template.new":"item.minecraft.silence_armor_trim_smithing_template","item.minecraft.snout_armor_trim_smithing_template.new":"item.minecraft.snout_armor_trim_smithing_template","item.minecraft.spire_armor_trim_smithing_template.new":"item.minecraft.spire_armor_trim_smithing_template","item.minecraft.tide_armor_trim_smithing_template.new":"item.minecraft.tide_armor_trim_smithing_template","item.minecraft.vex_armor_trim_smithing_template.new":"item.minecraft.vex_armor_trim_smithing_template","item.minecraft.ward_armor_trim_smithing_template.new":"item.minecraft.ward_armor_trim_smithing_template","item.minecraft.wayfinder_armor_trim_smithing_template.new":"item.minecraft.wayfinder_armor_trim_smithing_template","item.minecraft.wild_armor_trim_smithing_template.new":"item.minecraft.wild_armor_trim_smithing_template","item.minecraft.coast_armor_trim_smithing_template.new":"item.minecraft.coast_armor_trim_smithing_template","item.minecraft.creeper_banner_pattern.new":"item.minecraft.creeper_banner_pattern","item.minecraft.flow_banner_pattern.new":"item.minecraft.flow_banner_pattern","item.minecraft.flower_banner_pattern.new":"item.minecraft.flower_banner_pattern","item.minecraft.globe_banner_pattern.new":"item.minecraft.globe_banner_pattern","item.minecraft.guster_banner_pattern.new":"item.minecraft.guster_banner_pattern","item.minecraft.mojang_banner_pattern.new":"item.minecraft.mojang_banner_pattern","item.minecraft.piglin_banner_pattern.new":"item.minecraft.piglin_banner_pattern","item.minecraft.skull_banner_pattern.new":"item.minecraft.skull_banner_pattern","lanServer.port.unavailable.new":"lanServer.port.unavailable","lanServer.port.invalid.new":"lanServer.port.invalid","multiplayer.disconnect.invalid_public_key_signature.new":"multiplayer.disconnect.invalid_public_key_signature","selectWorld.allowCommands.new":"selectWorld.allowCommands","gui.abuseReport.reason.generic":"gui.abuseReport.reason.i_want_to_report_them","gui.abuseReport.reason.generic.description":"gui.abuseReport.reason.i_want_to_report_them.description","commands.drop.no_loot_table":"commands.drop.no_loot_table.entity","item.op_block_warning.line1":"item.op_warning.line1","item.op_block_warning.line2":"item.op_warning.line2","item.op_block_warning.line3":"item.op_warning.line3","container.shulkerBox.unknownContents":"item.container.loot_table.unknown","container.shulkerBox.itemCount":"item.container.item_count","container.shulkerBox.more":"item.container.more_items","advancements.nether.use_lodestone.description":"advancements.adventure.use_lodestone.description","advancements.nether.use_lodestone.title":"advancements.adventure.use_lodestone.title","subtitles.block.sand.wind":"subtitles.block.dry_grass.ambient","snbt.parser.undescore_not_allowed":"snbt.parser.underscore_not_allowed","commands.setworldspawn.success.new":"commands.setworldspawn.success","commands.spawnpoint.success.multiple.new":"commands.spawnpoint.success.multiple","commands.spawnpoint.success.single.new":"commands.spawnpoint.success.single","debug.crash.message.rebindable":"debug.crash.message","debug.profiling.start.rebindable":"debug.profiling.start","subtitles.item.underwater_saddle.equip":"subtitles.item.nautilus_saddle_underwater_equip","gamerule.mobGriefing":"gamerule.minecraft.mob_griefing","gamerule.keepInventory":"gamerule.minecraft.keep_inventory","gamerule.doMobSpawning":"gamerule.minecraft.spawn_mobs","gamerule.doMobLoot":"gamerule.minecraft.mob_drops","gamerule.projectilesCanBreakBlocks":"gamerule.minecraft.projectiles_can_break_blocks","gamerule.doTileDrops":"gamerule.minecraft.block_drops","gamerule.doEntityDrops":"gamerule.minecraft.entity_drops","gamerule.commandBlockOutput":"gamerule.minecraft.command_block_output","gamerule.naturalRegeneration":"gamerule.minecraft.natural_health_regeneration","gamerule.doDaylightCycle":"gamerule.minecraft.advance_time","gamerule.logAdminCommands":"gamerule.minecraft.log_admin_commands","gamerule.showDeathMessages":"gamerule.minecraft.show_death_messages","gamerule.randomTickSpeed":"gamerule.minecraft.random_tick_speed","gamerule.sendCommandFeedback":"gamerule.minecraft.send_command_feedback","gamerule.reducedDebugInfo":"gamerule.minecraft.reduced_debug_info","gamerule.spectatorsGenerateChunks":"gamerule.minecraft.spectators_generate_chunks","gamerule.spawnRadius":"gamerule.minecraft.respawn_radius","gamerule.maxEntityCramming":"gamerule.minecraft.max_entity_cramming","gamerule.doWeatherCycle":"gamerule.minecraft.advance_weather","gamerule.doLimitedCrafting":"gamerule.minecraft.limited_crafting","gamerule.maxCommandChainLength":"gamerule.minecraft.max_command_sequence_length","gamerule.maxCommandForkCount":"gamerule.minecraft.max_command_forks","gamerule.commandModificationBlockLimit":"gamerule.minecraft.max_block_modifications","gamerule.announceAdvancements":"gamerule.minecraft.show_advancement_messages","gamerule.doInsomnia":"gamerule.minecraft.spawn_phantoms","gamerule.doImmediateRespawn":"gamerule.minecraft.immediate_respawn","gamerule.playersNetherPortalDefaultDelay":"gamerule.minecraft.players_nether_portal_default_delay","gamerule.playersNetherPortalCreativeDelay":"gamerule.minecraft.players_nether_portal_creative_delay","gamerule.drowningDamage":"gamerule.minecraft.drowning_damage","gamerule.fallDamage":"gamerule.minecraft.fall_damage","gamerule.fireDamage":"gamerule.minecraft.fire_damage","gamerule.freezeDamage":"gamerule.minecraft.freeze_damage","gamerule.doPatrolSpawning":"gamerule.minecraft.spawn_patrols","gamerule.doTraderSpawning":"gamerule.minecraft.spawn_wandering_traders","gamerule.doWardenSpawning":"gamerule.minecraft.spawn_wardens","gamerule.forgiveDeadPlayers":"gamerule.minecraft.forgive_dead_players","gamerule.universalAnger":"gamerule.minecraft.universal_anger","gamerule.playersSleepingPercentage":"gamerule.minecraft.players_sleeping_percentage","gamerule.blockExplosionDropDecay":"gamerule.minecraft.block_explosion_drop_decay","gamerule.mobExplosionDropDecay":"gamerule.minecraft.mob_explosion_drop_decay","gamerule.tntExplosionDropDecay":"gamerule.minecraft.tnt_explosion_drop_decay","gamerule.snowAccumulationHeight":"gamerule.minecraft.max_snow_accumulation_height","gamerule.waterSourceConversion":"gamerule.minecraft.water_source_conversion","gamerule.lavaSourceConversion":"gamerule.minecraft.lava_source_conversion","gamerule.globalSoundEvents":"gamerule.minecraft.global_sound_events","gamerule.doVinesSpread":"gamerule.minecraft.spread_vines","gamerule.enderPearlsVanishOnDeath":"gamerule.minecraft.ender_pearls_vanish_on_death","gamerule.minecartMaxSpeed":"gamerule.minecraft.max_minecart_speed","gamerule.tntExplodes":"gamerule.minecraft.tnt_explodes","gamerule.locatorBar":"gamerule.minecraft.locator_bar","gamerule.pvp":"gamerule.minecraft.pvp","gamerule.allowEnteringNetherUsingPortals":"gamerule.minecraft.allow_entering_nether_using_portals","gamerule.spawnMonsters":"gamerule.minecraft.spawn_monsters","gamerule.commandBlocksEnabled":"gamerule.minecraft.command_blocks_work","gamerule.spawnerBlocksEnabled":"gamerule.minecraft.spawner_blocks_work","gamerule.allowFireTicksAwayFromPlayer.description":"gamerule.minecraft.spread_fire_far_from_player.description","gamerule.doMobSpawning.description":"gamerule.minecraft.spawn_mobs.description","gamerule.doMobLoot.description":"gamerule.minecraft.mob_drops.description","gamerule.projectilesCanBreakBlocks.description":"gamerule.minecraft.projectiles_can_break_blocks.description","gamerule.doTileDrops.description":"gamerule.minecraft.block_drops.description","gamerule.doEntityDrops.description":"gamerule.minecraft.entity_drops.description","gamerule.reducedDebugInfo.description":"gamerule.minecraft.reduced_debug_info.description","gamerule.spawnRadius.description":"gamerule.minecraft.respawn_radius.description","gamerule.doLimitedCrafting.description":"gamerule.minecraft.limited_crafting.description","gamerule.maxCommandChainLength.description":"gamerule.minecraft.max_command_sequence_length.description","gamerule.maxCommandForkCount.description":"gamerule.minecraft.max_command_forks.description","gamerule.commandModificationBlockLimit.description":"gamerule.minecraft.max_block_modifications.description","gamerule.playersNetherPortalDefaultDelay.description":"gamerule.minecraft.players_nether_portal_default_delay.description","gamerule.playersNetherPortalCreativeDelay.description":"gamerule.minecraft.players_nether_portal_creative_delay.description","gamerule.forgiveDeadPlayers.description":"gamerule.minecraft.forgive_dead_players.description","gamerule.playersSleepingPercentage.description":"gamerule.minecraft.players_sleeping_percentage.description","gamerule.blockExplosionDropDecay.description":"gamerule.minecraft.block_explosion_drop_decay.description","gamerule.mobExplosionDropDecay.description":"gamerule.minecraft.mob_explosion_drop_decay.description","gamerule.tntExplosionDropDecay.description":"gamerule.minecraft.tnt_explosion_drop_decay.description","gamerule.snowAccumulationHeight.description":"gamerule.minecraft.max_snow_accumulation_height.description","gamerule.waterSourceConversion.description":"gamerule.minecraft.water_source_conversion.description","gamerule.lavaSourceConversion.description":"gamerule.minecraft.lava_source_conversion.description","gamerule.globalSoundEvents.description":"gamerule.minecraft.global_sound_events.description","gamerule.doVinesSpread.description":"gamerule.minecraft.spread_vines.description","gamerule.enderPearlsVanishOnDeath.description":"gamerule.minecraft.ender_pearls_vanish_on_death.description","gamerule.minecartMaxSpeed.description":"gamerule.minecraft.max_minecart_speed.description","gamerule.locatorBar.description":"gamerule.minecraft.locator_bar.description","gamerule.pvp.description":"gamerule.minecraft.pvp.description","gamerule.allowEnteringNetherUsingPortals.description":"gamerule.minecraft.allow_entering_nether_using_portals.description","gamerule.spawnMonsters.description":"gamerule.minecraft.spawn_monsters.description","gamerule.category.chat":"gamerule.category.minecraft.chat","gamerule.category.drops":"gamerule.category.minecraft.drops","gamerule.category.misc":"gamerule.category.minecraft.misc","gamerule.category.mobs":"gamerule.category.minecraft.mobs","gamerule.category.player":"gamerule.category.minecraft.player","gamerule.category.spawning":"gamerule.category.minecraft.spawning","gamerule.category.updates":"gamerule.category.minecraft.updates","selecteWorld.backupRequiredTooltip":"selectWorld.backupRequiredTooltip","subtitles.entity.baby_chicken.hurts":"subtitles.entity.baby_chicken.hurt"}
+diff --git a/src/react/inventory/itemTooltipLines.test.ts b/src/react/inventory/itemTooltipLines.test.ts
+new file mode 100644
+index 0000000..e093163
+--- /dev/null
++++ b/src/react/inventory/itemTooltipLines.test.ts
+@@ -0,0 +1,62 @@
++// An item's tooltip must read as the game's (26.1): its name from its components, its lines in the game's order with
++// the game's colours, its type's default components (a sword's attack, which the server never sends) shown.
++import { test, expect } from 'vitest'
++import PrismarineRegistry from 'prismarine-registry'
++import { formatMessage } from '../../chatUtils'
++import { applyRenamedKeys } from '../../gameLanguageRenames'
++import { getItemTooltipDetails } from './itemComponents'
++import { componentToLegacy, itemTooltipComponents, stackOfSlot } from './itemTooltipLines'
++
++const registry: any = PrismarineRegistry('26.1')
++applyRenamedKeys(registry.language)
++;(globalThis as any).loadedData = registry
++
++/** The tooltip of an item of these components, each line as [text, colour of its first run] */
++const tooltip = (name: string, components: Array<{ type: string, data?: any }>, advanced = false) => {
++  const raw = { name, count: 1, components, removedComponents: [] }
++  const details = getItemTooltipDetails(raw, { name, maxDurability: registry.itemsByName[name].maxDurability }, { registry, language: registry.language, advanced })
++  const lines = itemTooltipComponents(stackOfSlot(raw, name), details, { registry, advanced })!
++  return lines.map(line => {
++    const parts = formatMessage(line)
++    return [parts.map(part => part.text).join(''), parts.find(part => part.text.trim())?.color]
++  })
++}
++
++test('names, default attributes, enchantments\' attributes, potions, as the game shows them', () => {
++  // (the sword's attack is its type's default, added to the player's base; an enchanted sword's name is aqua)
++  expect(tooltip('diamond_sword', [{ type: 'enchantments', data: { enchantments: [{ id: registry.enchantmentsByName.sharpness.id, level: 3 }] } }])).toEqual([
++    ['Diamond Sword', 'aqua'],
++    ['Sharpness III', 'gray'],
++    ['', undefined],
++    ['When in Main Hand:', 'gray'],
++    [' 7 Attack Damage', 'dark_green'],
++    [' 1.6 Attack Speed', 'dark_green'],
++  ])
++  // (Efficiency's mining_efficiency attribute effect, levels squared plus one; the advanced id and component count)
++  const pickaxe = tooltip('diamond_pickaxe', [{ type: 'enchantments', data: { enchantments: [{ id: registry.enchantmentsByName.efficiency.id, level: 5 }] } }], true)
++  expect(pickaxe.slice(-4)).toEqual([[' 1.2 Attack Speed', 'dark_green'], ['+26 Mining Efficiency', 'blue'], ['minecraft:diamond_pickaxe', 'dark_gray'], ['18 component(s)', 'dark_gray']])
++  // (a potion named after its potion; its effect's attribute change)
++  const swiftness = 13
++  expect(tooltip('splash_potion', [{ type: 'potion_contents', data: { potionId: swiftness, customEffects: [] } }])).toEqual([
++    ['Splash Potion of Swiftness', 'white'],
++    ['Speed (03:00)', 'blue'],
++    ['', undefined],
++    ['When Applied:', 'dark_purple'],
++    ['+20% Speed', 'blue'],
++  ])
++  // (a renamed item: italic, its own colour kept; its lore purple and italic unless a line says otherwise; the game's
++  // renamed keys: a smithing template is called after its upgrade)
++  const renamed = { type: 'custom_name', data: { type: 'compound', value: { text: { type: 'string', value: 'Balai' }, color: { type: 'string', value: 'gold' } } } }
++  const lore = { type: 'lore', data: [{ type: 'string', value: 'Volant' }, { type: 'compound', value: { text: { type: 'string', value: 'Rare' }, color: { type: 'string', value: 'green' }, italic: { type: 'byte', value: 0 } } }] }
++  const raw = { name: 'netherite_upgrade_smithing_template', count: 1, components: [renamed, lore], removedComponents: [] }
++  const details = getItemTooltipDetails(raw, { name: raw.name }, { registry, language: registry.language })
++  expect(itemTooltipComponents(stackOfSlot(raw, raw.name), details, { registry })!.map(componentToLegacy).slice(0, 4)).toEqual([
++    '§r§6§oBalai', '§r§7Smithing Template', '§r', '§r§7Applies to:',
++  ])
++  expect(itemTooltipComponents(stackOfSlot(raw, raw.name), details, { registry })!.map(componentToLegacy).slice(-2)).toEqual([
++    '§r§5§oVolant', '§r§aRare',
++  ])
++  expect(tooltip('netherite_upgrade_smithing_template', [])[0]).toEqual(['Netherite Upgrade', 'yellow'])
++  // (a head's default waypoint modifier is hidden: no "When on Head:" at all)
++  expect(tooltip('player_head', [{ type: 'profile', data: { type: 'partial', name: 'Notch', properties: [] } }])).toEqual([["Notch's Head", 'yellow']])
++})
+diff --git a/src/react/inventory/itemTooltipLines.ts b/src/react/inventory/itemTooltipLines.ts
+new file mode 100644
+index 0000000..a2eab1e
+--- /dev/null
++++ b/src/react/inventory/itemTooltipLines.ts
+@@ -0,0 +1,808 @@
++// An item's name and tooltip as the game makes them (26.1: ItemStack.getHoverName, getStyledHoverName, getTooltipLines),
++// as text components the player's language fills in:
++// - its name: a custom name (italic in the tooltip), a written book's title, else what its type calls it — a potion or a
++//   tipped arrow after its potion, a shield after its colour, a player's head after the player, a lodestone compass —,
++//   its item_name, its type's name; in its rarity's colour;
++// - its lines, in the game's order (ItemStack.addDetailsToTooltip): the item type's own (a smithing template's, a disc
++//   fragment's, a painting's), then each component's — instrument, map, bees, container loot and contents, banner layers,
++//   pot sherds, written book, crossbow projectiles, fireworks, firework star, potion effects, music disc, armour trim,
++//   enchantments, dye, lore —, the attribute modifiers per slot group (the item's and its enchantments'), Intangible,
++//   Unbreakable, an ominous bottle's and (creative) a suspicious stew's effects, a beehive's honey, the can break / can
++//   place on blocks, and with the advanced tooltips (F3+H) the durability, the item id and its component count.
++// An item's default components are not sent by the server (the game knows them): the tooltip reads the 26.1 game's own
++// (itemTooltipData.ts, made from the official server by Orthros' tools/minecraft/item-tooltip-data.mjs), and the data-driven
++// registries (trim materials and patterns, banner patterns, instruments, songs, paintings, enchantments' effects) from the
++// server's registry_data, else the version's own (minecraft-data's).
++// Before 1.20.5 (items with NBT): the name (custom name, potion), the enchantments, the lore, Unbreakable, the advanced lines.
++import nbt from 'prismarine-nbt'
++import type { ItemStack } from 'minecraft-inventory/src/types'
++import { formatMessage } from '../../chatUtils'
++import { blockTagIds } from '../../mineflayer/blockPredicate'
++import { ATTRIBUTE_SENTIMENTS, BASE_COMPONENTS, BASE_MODIFIER_IDS, EFFECTS, EXTRA_COMPONENTS, ITEM_DEFAULTS, PLAYER_BASE, POTIONS, SLOT_GROUPS, DYE_FIREWORK_COLORS } from './itemTooltipData'
++import { getItemTooltipDetails } from './itemComponents'
++
++/** a text component (JSON text) */
++type Text = any
++type Details = ReturnType<typeof getItemTooltipDetails>
++
++const global = globalThis as any
++
++// ---------------------------------------------------------------- the server's data-driven registries
++type RegistryEntries = Array<{ key: string, value?: any }>
++/** The registries the tooltip reads, as the server sent them (registry_data), by id; reset for each bot */
++const serverRegistries = new Map<string, RegistryEntries>()
++/** The maps the server described (map_item_data): their scale and whether they are locked */
++const mapStates = new Map<number, { scale: number, locked: boolean }>()
++const REGISTRIES = new Set(['trim_material', 'trim_pattern', 'banner_pattern', 'instrument', 'jukebox_song', 'painting_variant', 'enchantment'])
++const NBT_TYPES = new Set(['compound', 'list', 'string', 'byte', 'short', 'int', 'long', 'float', 'double', 'byteArray', 'intArray', 'longArray', 'bool', 'end'])
++/** a value of the protocol as plain data: an NBT tag simplified */
++const plain = (value: any) => (value && typeof value === 'object' && NBT_TYPES.has(value.type) && 'value' in value ? nbt.simplify(value) : value)
++const strip = (id: unknown) => String(id).replace(/^minecraft:/, '')
++
++if (global.customEvents) {
++  global.customEvents.on('mineflayerBotCreated', () => {
++    serverRegistries.clear()
++    mapStates.clear()
++    global.bot._client.on('registry_data', (packet: { id?: string, entries?: RegistryEntries }) => {
++      const id = strip(packet?.id)
++      if (!REGISTRIES.has(id) || !Array.isArray(packet.entries)) return
++      serverRegistries.set(id, packet.entries.map(entry => ({ key: entry.key, value: plain(entry.value) })))
++    })
++    global.bot._client.on('map', (packet: { itemDamage?: number, scale?: number, locked?: boolean }) => {
++      if (typeof packet?.itemDamage === 'number') mapStates.set(packet.itemDamage, { scale: packet.scale ?? 0, locked: !!packet.locked })
++    })
++  })
++}
++
++/** A registry's entries: the server's, else the version's own (minecraft-data's login packet) */
++const registryEntries = (registry: any, name: string): RegistryEntries => {
++  const server = serverRegistries.get(name)
++  if (server) return server
++  const own = registry?.loginPacket?.dimensionCodec?.[`minecraft:${name}`]?.entries
++  if (!Array.isArray(own)) return []
++  const entries = own.map((entry: any) => ({ key: entry.key, value: plain(entry.value) }))
++  serverRegistries.set(name, entries)
++  return entries
++}
++
++/** A registry entry a component names: { <id>: index } (registryEntryHolder), its data inline ({ data }), or its key */
++const holderEntry = (registry: any, name: string, holder: any, idField: string): { key?: string, value?: any } | undefined => {
++  if (holder === undefined || holder === null) return undefined
++  if (typeof holder === 'string') {
++    const key = holder.includes(':') ? holder : `minecraft:${holder}`
++    return registryEntries(registry, name).find(entry => entry.key === key) ?? { key }
++  }
++  if (typeof holder[idField] === 'number') return registryEntries(registry, name)[holder[idField]]
++  if (holder.data !== undefined) return { value: plain(holder.data) }
++  return undefined
++}
++
++// ---------------------------------------------------------------- language
++// (the game's renamed keys are applied to it as it loads: gameLanguageRenames.ts)
++const language = (): Record<string, string> => global.loadedData?.language ?? {}
++
++// ---------------------------------------------------------------- the item as the tooltip reads it
++/** An item stack: its type's name, its count, its components (those the server sent, the type's defaults beside) or its NBT */
++export interface TooltipStack {
++  name: string
++  count: number
++  /** the components the server sent (undefined: an item before 1.20.5, with NBT) */
++  components?: Map<string, any>
++  removed: Set<string>
++  nbt?: any
++}
++
++/** A slot's item (prismarine-item) as the tooltip reads it */
++export const stackOfSlot = (raw: { name?: string, count?: number, components?: Array<{ type: string, data?: any }>, removedComponents?: any[], nbt?: any }, name: string): TooltipStack => ({
++  name,
++  count: raw.count ?? 1,
++  components: Array.isArray(raw.components) ? new Map(raw.components.filter(c => c && typeof c.type === 'string').map(c => [strip(c.type), c.data])) : undefined,
++  removed: new Set((raw.removedComponents ?? []).map(c => strip(typeof c === 'string' ? c : c?.type))),
++  nbt: raw.nbt,
++})
++
++/** An item inside another (a container's, a crossbow's: ItemStackTemplate) as the tooltip reads it */
++const stackOfTemplate = (registry: any, template: any): TooltipStack | undefined => {
++  const name = registry?.items?.[template?.itemId]?.name
++  if (!name) return undefined
++  return {
++    name,
++    count: template.itemCount ?? 1,
++    components: new Map((template.components ?? []).map((c: any) => [strip(c.type), c.data])),
++    removed: new Set((template.removeComponents ?? []).map((c: any) => strip(c?.type ?? c))),
++  }
++}
++
++/** The raw item a stack is (getItemTooltipDetails' input) */
++const rawOfStack = (stack: TooltipStack) => ({
++  name: stack.name,
++  components: stack.components ? [...stack.components].map(([type, data]) => ({ type, data })) : undefined,
++  removedComponents: [...stack.removed].map(type => ({ type })),
++  nbt: stack.nbt,
++})
++
++const OPERATIONS: Record<string, string> = { add_value: 'add', add_multiplied_base: 'multiply_base', add_multiplied_total: 'multiply_total' }
++const NETWORK_SLOTS: Record<string, string> = { mainhand: 'main_hand', offhand: 'off_hand' }
++
++/** An item type's default component, in the protocol's shape (the game does not send an item's defaults) */
++const defaultComponent = (name: string, type: string): any => {
++  const d = ITEM_DEFAULTS[name]
++  if (!d) return undefined
++  switch (type) {
++    case 'attribute_modifiers': return d.attribute_modifiers?.map(([attribute, amount, operation, slot, id, display]) => ({
++      typeName: attribute, name: `minecraft:${id}`, value: amount, operation: OPERATIONS[operation] ?? operation, slot: NETWORK_SLOTS[slot] ?? slot, display: { type: display ?? 'default' },
++    }))
++    case 'jukebox_playable': return d.jukebox_playable === undefined ? undefined : { hasHolder: false, song: `minecraft:${d.jukebox_playable}` }
++    case 'fireworks': return d.fireworks === undefined ? undefined : { flightDuration: d.fireworks, explosions: [] }
++    case 'bees': return d.bees === undefined ? undefined : { bees: Array.from({ length: d.bees }) }
++    case 'block_state': return d.honey_level === undefined ? undefined : { properties: [{ name: 'honey_level', value: String(d.honey_level) }] }
++    case 'potion_contents': return d.potion_contents ? { customEffects: [] } : undefined
++    case 'potion_duration_scale': return d.potion_duration_scale
++    case 'ominous_bottle_amplifier': return d.ominous_bottle_amplifier
++    case 'instrument': return d.instrument === undefined ? undefined : { hasHolder: false, data: `minecraft:${d.instrument}` }
++    case 'suspicious_stew_effects': return d.suspicious_stew_effects ? { effects: [] } : undefined
++    default: return undefined
++  }
++}
++
++/** Whether the stack has a component: sent, or its type's default and not removed */
++const has = (stack: TooltipStack, type: string) => !!stack.components && (stack.components.has(type) || (!stack.removed.has(type) && defaultComponent(stack.name, type) !== undefined))
++/** A component of the stack: the one sent, else its type's default (not removed) */
++const get = (stack: TooltipStack, type: string) => {
++  if (!stack.components) return undefined
++  if (stack.components.has(type)) return stack.components.get(type)
++  return stack.removed.has(type) ? undefined : defaultComponent(stack.name, type)
++}
++
++/** A text the item carries (a name, a lore line): before 1.21.5 a JSON text (its NBT's before 1.20.5), then a component */
++const itemText = (registry: any, value: any): Text => {
++  value = plain(value)
++  if (typeof value === 'string') {
++    if (!registry?.version?.['>=']?.('1.21.5') && /^[[{"]/.test(value)) {
++      try {
++        return JSON.parse(value) ?? { text: value }
++      } catch {}
++    }
++    return { text: value }
++  }
++  return value ?? { text: '' }
++}
++
++const nbtData = (stack: TooltipStack) => (stack.nbt ? plain(stack.nbt) : undefined)
++
++// ---------------------------------------------------------------- names
++/** An item type's own name (its item_name default): item.minecraft.<name>, a block's block.minecraft.<name> */
++const typeName = (registry: any, name: string): Text => {
++  const lang = language()
++  const key = lang[`item.minecraft.${name}`] === undefined && lang[`block.minecraft.${name}`] !== undefined ? `block.minecraft.${name}` : `item.minecraft.${name}`
++  return { translate: key, fallback: registry?.itemsByName?.[name]?.displayName ?? name }
++}
++
++const POTION_ITEMS = new Set(['potion', 'splash_potion', 'lingering_potion', 'tipped_arrow'])
++
++/** A potion's name key (PotionContents.getName: its custom name, else its potion's name, else empty) */
++const potionNameKey = (contents: any) => {
++  if (typeof contents?.customName === 'string') return contents.customName
++  if (typeof contents?.potionId === 'number') return POTIONS[contents.potionId]?.[1] ?? 'empty'
++  return 'empty'
++}
++
++/** The item's custom name (ItemStack.getCustomName: its custom_name, else a written book's title) */
++const customName = (registry: any, stack: TooltipStack): Text | undefined => {
++  if (stack.components) {
++    if (stack.components.has('custom_name')) return itemText(registry, stack.components.get('custom_name'))
++    const title = stack.components.get('written_book_content')?.rawTitle
++    return typeof title === 'string' && title.trim() ? { text: title } : undefined
++  }
++  const data = nbtData(stack)
++  const name = data?.display?.Name
++  if (typeof name === 'string' && name) {
++    // (a JSON text from 1.13, plain text before)
++    try {
++      const parsed = JSON.parse(name)
++      return parsed && typeof parsed === 'object' ? parsed : { text: String(parsed) }
++    } catch {
++      return { text: name }
++    }
++  }
++  if (stack.name === 'written_book' && typeof data?.title === 'string' && data.title.trim()) return { text: data.title }
++  return undefined
++}
++
++/** What the item's type calls it (Item.getName and its overrides) */
++const itemName = (registry: any, stack: TooltipStack): Text => {
++  const { name } = stack
++  if (stack.components) {
++    if (POTION_ITEMS.has(name)) {
++      const contents = get(stack, 'potion_contents')
++      if (contents) return { translate: `item.minecraft.${name}.effect.${potionNameKey(contents)}` }
++    } else if (name === 'shield') {
++      const color = stack.components.get('base_color')
++      if (typeof color === 'string') return { translate: `item.minecraft.shield.${color}` }
++    } else if (name === 'player_head') {
++      const profileName = stack.components.get('profile')?.name
++      if (typeof profileName === 'string') return { translate: 'block.minecraft.player_head.named', with: [profileName] }
++    } else if (name === 'compass' && stack.components.has('lodestone_tracker')) {
++      return { translate: 'item.minecraft.lodestone_compass' }
++    }
++    if (stack.components.has('item_name')) return itemText(registry, stack.components.get('item_name'))
++  } else if (POTION_ITEMS.has(name)) {
++    // (1.9 to 1.20.4: the NBT's Potion)
++    const potion = nbtData(stack)?.Potion
++    if (typeof potion === 'string') {
++      const key = POTIONS.find(([id]) => id === strip(potion))?.[1] ?? strip(potion).replace(/^(long|strong)_/, '')
++      return { translate: `item.minecraft.${name}.effect.${key}`, fallback: registry?.itemsByName?.[name]?.displayName }
++    }
++  } else if (name === 'player_head' || name === 'skull') {
++    const owner = nbtData(stack)?.SkullOwner
++    const ownerName = typeof owner === 'string' ? owner : owner?.Name
++    if (typeof ownerName === 'string') return { translate: 'block.minecraft.player_head.named', with: [ownerName] }
++  }
++  return typeName(registry, name)
++}
++
++/** The item's name (ItemStack.getHoverName): its custom name, else what its type calls it */
++export const itemHoverName = (registry: any, stack: TooltipStack): Text => customName(registry, stack) ?? itemName(registry, stack)
++
++const RARITY_COLORS = { common: 'white', uncommon: 'yellow', rare: 'aqua', epic: 'light_purple' }
++
++/** Whether the name is the item's custom name (italic in its tooltip and above the hotbar) */
++const renamed = (stack: TooltipStack) => (stack.components ? stack.components.has('custom_name') : !!nbtData(stack)?.display?.Name)
++
++/** The item's name as its tooltip and the hotbar show it (getStyledHoverName): in its rarity's colour, italic when renamed */
++export const itemStyledName = (registry: any, stack: TooltipStack, rarity: string | undefined): Text => ({
++  text: '', color: RARITY_COLORS[rarity ?? 'common'] ?? 'white', ...renamed(stack) ? { italic: true } : {}, extra: [itemHoverName(registry, stack)],
++})
++
++/** The item's name in square brackets (ItemStack.getDisplayName) */
++const displayName = (registry: any, stack: TooltipStack, rarity: string | undefined): Text => ({
++  text: '', color: RARITY_COLORS[rarity ?? 'common'] ?? 'white', extra: ['[', { text: '', ...renamed(stack) ? { italic: true } : {}, extra: [itemHoverName(registry, stack)] }, ']'],
++})
++
++// ---------------------------------------------------------------- numbers as the game writes them
++/** DecimalFormat("#.##") (ItemAttributeModifiers.ATTRIBUTE_MODIFIER_FORMAT): at most two decimals, half even */
++export const formatAmount = (value: number) => {
++  const scaled = value * 100
++  const floor = Math.floor(scaled)
++  const fraction = scaled - floor
++  const rounded = fraction > 0.5 + 1e-9 ? floor + 1 : fraction < 0.5 - 1e-9 ? floor : (floor % 2 === 0 ? floor : floor + 1)
++  const result = rounded / 100
++  return result === 0 ? '0' : String(result)
++}
++
++/** An effect's duration (MobEffectUtil.formatDuration): infinite, else mm:ss or hh:mm:ss of game time */
++const formatDuration = (duration: number, scale: number): Text => {
++  if (duration === -1) return { translate: 'effect.duration.infinite' }
++  const seconds = Math.floor(Math.floor(duration * scale) / 20)
++  const pad = (n: number) => String(n).padStart(2, '0')
++  const hours = Math.floor(seconds / 3600)
++  return { text: hours > 0 ? `${pad(hours)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}` : `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}` }
++}
++
++// ---------------------------------------------------------------- effects and attributes
++/** An effect's game name from its id in the version's registry (minecraft-data's names: CamelCase, BadLuck the game's unluck) */
++const effectName = (registry: any, id: number): string | undefined => {
++  const data = registry?.effects?.[id]
++  if (data?.name) {
++    const snake = String(data.name).replaceAll(/[A-Z]/g, letter => `_${letter.toLowerCase()}`).replace(/^_/, '')
++    return snake === 'bad_luck' ? 'unluck' : snake
++  }
++  return Object.keys(EFFECTS)[id]
++}
++
++/** An attribute's game name from its id in the version's registry (the attribute_modifiers component's typeId) */
++const attributeName = (registry: any, modifier: any): string | undefined => {
++  if (typeof modifier.typeName === 'string') return modifier.typeName
++  const data = registry?.attributesArray?.[modifier.typeId]
++  return data ? strip(data.resource ?? data.name) : undefined
++}
++
++/** The colour of an attribute modifier's line (Attribute.getStyle): its sentiment, the change positive or not */
++const attributeColor = (attribute: string, positive: boolean) => {
++  const sentiment = ATTRIBUTE_SENTIMENTS[attribute.replace(/^(generic|player|zombie)\./, '')] ?? 'positive'
++  if (sentiment === 'neutral') return 'gray'
++  return (sentiment === 'positive') === positive ? 'blue' : 'red'
++}
++
++const OPERATION_IDS: Record<string, number> = { add: 0, add_value: 0, multiply_base: 1, add_multiplied_base: 1, multiply_total: 2, add_multiplied_total: 2 }
++
++type Effect = { effect: string, duration: number, amplifier: number }
++
++/** Effects' lines and the attribute changes they make (PotionContents.addPotionTooltip) */
++const addPotionTooltip = (effects: Effect[], add: (line: Text) => void, durationScale: number) => {
++  const modifiers: Array<[string, number, number]> = []
++  if (!effects.length) add({ translate: 'effect.none', color: 'gray' })
++  for (const { effect, duration, amplifier } of effects) {
++    let line: Text = { translate: `effect.minecraft.${effect}` }
++    if (amplifier > 0) line = { translate: 'potion.withAmplifier', with: [line, { translate: `potion.potency.${amplifier}` }] }
++    // (endsWithin(20): an instant effect shows no duration)
++    if (duration === -1 || duration > 20) line = { translate: 'potion.withDuration', with: [line, formatDuration(duration, durationScale)] }
++    const [category, attributes] = EFFECTS[effect] ?? ['beneficial', []]
++    add({ ...line, color: category === 'harmful' ? 'red' : 'blue' })
++    for (const [attribute, amount0, amount1, operation] of attributes) {
++      modifiers.push([attribute, amount0 + (amount1 - amount0) * amplifier, OPERATION_IDS[operation] ?? 0])
++    }
++  }
++  if (!modifiers.length) return
++  add({ text: '' })
++  add({ translate: 'potion.whenDrank', color: 'dark_purple' })
++  for (const [attribute, amount, operation] of modifiers) {
++    const shown = operation === 0 ? amount : amount * 100
++    const name = { translate: `attribute.name.${attribute}` }
++    if (amount > 0) add({ translate: `attribute.modifier.plus.${operation}`, with: [formatAmount(shown), name], color: 'blue' })
++    else if (amount < 0) add({ translate: `attribute.modifier.take.${operation}`, with: [formatAmount(-shown), name], color: 'red' })
++  }
++}
++
++/** A potion_contents component's effects: its potion's, then its own */
++const potionEffects = (registry: any, contents: any): Effect[] => {
++  const effects: Effect[] = []
++  const potion = typeof contents?.potionId === 'number' ? POTIONS[contents.potionId] : undefined
++  for (const [effect, duration, amplifier] of potion?.[2] ?? []) effects.push({ effect, duration, amplifier })
++  for (const custom of contents?.customEffects ?? []) {
++    const effect = effectName(registry, custom.id)
++    if (effect) effects.push({ effect, duration: custom.details?.duration ?? 0, amplifier: custom.details?.amplifier ?? 0 })
++  }
++  return effects
++}
++
++/** A level-based value of an enchantment's effect (LevelBasedValue.calculate) */
++const levelValue = (value: any, level: number): number => {
++  if (typeof value === 'number') return value
++  if (!value || typeof value !== 'object') return 0
++  switch (strip(value.type ?? 'constant')) {
++    case 'linear': return (value.base ?? 0) + (value.per_level_above_first ?? 0) * (level - 1)
++    case 'levels_squared': return level * level + (value.added ?? 0)
++    case 'clamped': return Math.min(Math.max(levelValue(value.value, level), value.min ?? -Infinity), value.max ?? Infinity)
++    case 'fraction': {
++      const denominator = levelValue(value.denominator, level)
++      return denominator === 0 ? 0 : levelValue(value.numerator, level) / denominator
++    }
++    case 'lookup': return level <= (value.values?.length ?? 0) ? value.values[level - 1] : levelValue(value.fallback, level)
++    case 'exponent': return levelValue(value.base, level) ** levelValue(value.power, level)
++    default: return typeof value.value === 'number' ? value.value : 0
++  }
++}
++
++type Modifier = { attribute: string, id: string, amount: number, operation: number, display?: any }
++
++/** The attribute modifiers of the item for a slot group: its attribute_modifiers', then its enchantments' (ItemStack.forEachModifier) */
++const modifiersFor = (registry: any, stack: TooltipStack, group: string): Modifier[] => {
++  const list: Modifier[] = []
++  const component = get(stack, 'attribute_modifiers')
++  const entries = Array.isArray(component) ? component : Array.isArray(component?.modifiers) ? component.modifiers : []
++  for (const m of entries) {
++    const slot = String(m.slot ?? 'any').replace('main_hand', 'mainhand').replace('off_hand', 'offhand')
++    const attribute = attributeName(registry, m)
++    if (slot !== group || !attribute) continue
++    list.push({ attribute, id: String(m.name ?? m.id ?? ''), amount: Number(m.value ?? m.amount ?? 0), operation: OPERATION_IDS[m.operation] ?? 0, display: m.display })
++  }
++  const enchantments = get(stack, 'enchantments')?.enchantments
++  if (Array.isArray(enchantments)) {
++    const registered = registryEntries(registry, 'enchantment')
++    for (const { id, level } of enchantments) {
++      const definition = registered[id]?.value
++      if (!definition || !(definition.slots ?? []).map(strip).includes(group)) continue
++      const effects = definition.effects?.['minecraft:attributes'] ?? definition.effects?.attributes ?? []
++      for (const effect of Array.isArray(effects) ? effects : []) {
++        list.push({ attribute: strip(effect.attribute), id: `${effect.id}.${group}`, amount: levelValue(effect.amount, level), operation: OPERATION_IDS[effect.operation] ?? 0 })
++      }
++    }
++  }
++  return list
++}
++
++/** A player's base value of an attribute (the tooltip adds it to an item's base attack damage and speed) */
++const playerBase = (attribute: string) => {
++  const attributes = global.bot?.entity?.attributes
++  const known = attributes?.[`minecraft:${attribute}`] ?? attributes?.[attribute] ?? attributes?.[`minecraft:generic.${attribute}`]
++  return typeof known?.value === 'number' ? known.value : PLAYER_BASE[attribute] ?? 0
++}
++
++/** A modifier's line (ItemAttributeModifiers.Display.Default): the item's base attack in dark green, else + or - */
++const addModifierLine = (modifier: Modifier, add: (line: Text) => void) => {
++  const { attribute, operation } = modifier
++  let { amount } = modifier
++  let base = false
++  const id = modifier.id.includes(':') ? modifier.id : `minecraft:${modifier.id}`
++  if (id === `minecraft:${BASE_MODIFIER_IDS[0]}`) {
++    amount += playerBase('attack_damage')
++    base = true
++  } else if (id === `minecraft:${BASE_MODIFIER_IDS[1]}`) {
++    amount += playerBase('attack_speed')
++    base = true
++  }
++  const shown = operation !== 0 ? amount * 100 : attribute === 'knockback_resistance' ? amount * 10 : amount
++  const name = { translate: `attribute.name.${attribute}` }
++  if (base) add({ text: ' ', color: 'dark_green', extra: [{ translate: `attribute.modifier.equals.${operation}`, with: [formatAmount(shown), name] }] })
++  else if (amount > 0) add({ translate: `attribute.modifier.plus.${operation}`, with: [formatAmount(shown), name], color: attributeColor(attribute, true) })
++  else if (amount < 0) add({ translate: `attribute.modifier.take.${operation}`, with: [formatAmount(-shown), name], color: attributeColor(attribute, false) })
++}
++
++// ---------------------------------------------------------------- the lines
++export interface TooltipContext {
++  /** the bot's registry (its version's data, the server's enchantments) */
++  registry: any
++  /** the advanced tooltips (F3+H) */
++  advanced?: boolean
++  /** in creative mode (a suspicious stew's effects, a hidden tooltip shown) */
++  creative?: boolean
++}
++
++/** What the tooltip leaves out (TooltipDisplay.shows; 1.20.5 to 1.21.4: a component's own show_in_tooltip) */
++const shownComponents = (registry: any, stack: TooltipStack) => {
++  const display = stack.components?.get('tooltip_display')
++  const typeNames = registry?.protocol?.types?.SlotComponentType?.[1]?.mappings as Record<string, string> | undefined
++  const hidden = new Set((Array.isArray(display?.hiddenComponents) ? display.hiddenComponents : [])
++    .map((id: any) => strip(typeof id === 'string' ? id : typeNames?.[id])))
++  return (type: string) => {
++    if (hidden.has(type)) return false
++    const value = stack.components?.get(type)
++    return value !== false && value?.showTooltip !== false && value?.showInTooltip !== false && value?.show_in_tooltip !== false
++  }
++}
++
++const SMITHING_UPGRADE = 'netherite_upgrade_smithing_template'
++
++/** The number of components the item has (its type's defaults with the server's changes): the advanced tooltips' count */
++const componentCount = (stack: TooltipStack) => {
++  const defaults = new Set(BASE_COMPONENTS)
++  for (const [names, items] of EXTRA_COMPONENTS) {
++    if (` ${items} `.includes(` ${stack.name} `)) for (const name of names.split(' ')) defaults.add(name)
++  }
++  let count = defaults.size
++  for (const type of stack.components?.keys() ?? []) if (!defaults.has(type)) count++
++  for (const type of stack.removed) if (defaults.has(type)) count--
++  return count
++}
++
++/**
++ * The item type's own lines, then its components' lines, as ItemStack.addDetailsToTooltip adds them under its name.
++ * `details`: the stack's durability, enchantment lines and rarity (itemComponents.ts getItemTooltipDetails).
++ */
++const addDetails = (stack: TooltipStack, details: Details, context: TooltipContext, add: (line: Text) => void, nested = false) => {
++  const { registry } = context
++  const shows = shownComponents(registry, stack)
++  const { name } = stack
++  const show = (type: string) => has(stack, type) && shows(type)
++
++  // ---- Item.appendHoverText
++  if (name.endsWith('_smithing_template')) {
++    const kind = name === SMITHING_UPGRADE ? 'netherite_upgrade' : 'armor_trim'
++    add({ translate: 'item.minecraft.smithing_template', color: 'gray' })
++    add({ text: '' })
++    add({ translate: 'item.minecraft.smithing_template.applies_to', color: 'gray' })
++    add({ text: ' ', extra: [{ translate: `item.minecraft.smithing_template.${kind}.applies_to`, color: 'blue' }] })
++    add({ translate: 'item.minecraft.smithing_template.ingredients', color: 'gray' })
++    add({ text: ' ', extra: [{ translate: `item.minecraft.smithing_template.${kind}.ingredients`, color: 'blue' }] })
++  } else if (name.startsWith('disc_fragment_')) {
++    add({ translate: `item.minecraft.${name}.desc`, color: 'gray' })
++  } else if (name === 'painting' && stack.components && shows('painting/variant')) {
++    const variant = holderEntry(registry, 'painting_variant', stack.components?.get('painting/variant'), 'variantId')
++    if (variant?.value) {
++      if (variant.value.title) add(itemText(registry, variant.value.title))
++      if (variant.value.author) add(itemText(registry, variant.value.author))
++      add({ translate: 'painting.dimensions', with: [variant.value.width, variant.value.height] })
++    } else if (context.creative) {
++      add({ translate: 'painting.random', color: 'gray' })
++    }
++  }
++
++  if (!stack.components) {
++    // (before 1.20.5: the enchantments and the lore the NBT has)
++    for (const line of details.enchantments ?? []) add({ text: line.text, color: line.curse ? 'red' : 'gray' })
++    const lore = nbtData(stack)?.display?.Lore
++    for (const line of Array.isArray(lore) ? lore : []) add({ text: '', color: 'dark_purple', italic: true, extra: [itemText(registry, line)] })
++    for (const line of details.extraLines ?? []) add({ text: line.text, color: line.color === '#5555ff' ? 'blue' : line.color === '#555555' ? 'dark_gray' : undefined })
++    return
++  }
++
++  // ---- the components' lines
++  if (show('instrument')) {
++    // ({ hasHolder, data }: the registry's entry, or its key)
++    const entry = holderEntry(registry, 'instrument', get(stack, 'instrument')?.data, 'instrumentId')
++    const description = entry?.value?.description ?? (entry?.key ? { translate: `instrument.${entry.key.replace(':', '.')}` } : undefined)
++    if (description) add({ text: '', color: 'gray', extra: [itemText(registry, description)] })
++  }
++  if (show('map_id')) {
++    const id = get(stack, 'map_id')
++    const map = mapStates.get(id)
++    if (map) {
++      const postProcessing = get(stack, 'map_post_processing')
++      if (postProcessing === undefined && !stack.components.has('custom_name')) add({ translate: 'filled_map.id', with: [id], color: 'gray' })
++      if (map.locked || postProcessing === 0) add({ translate: 'filled_map.locked', color: 'gray' })
++      if (context.advanced) {
++        const scale = Math.min(map.scale + (postProcessing === 1 ? 1 : 0), 4)
++        add({ translate: 'filled_map.scale', with: [2 ** scale], color: 'gray' })
++        add({ translate: 'filled_map.level', with: [scale, 4], color: 'gray' })
++      }
++    } else {
++      add({ translate: 'filled_map.unknown', color: 'gray' })
++    }
++  }
++  if (show('bees')) add({ translate: 'container.beehive.bees', with: [get(stack, 'bees')?.bees?.length ?? 0, 3], color: 'gray' })
++  if (show('container_loot')) add({ translate: 'item.container.loot_table.unknown' })
++  if (show('container')) {
++    let shown = 0
++    let more = 0
++    for (const template of get(stack, 'container')?.contents ?? []) {
++      const inner = template ? stackOfTemplate(registry, template) : undefined
++      if (!inner) continue
++      more++
++      if (shown > 4) continue
++      shown++
++      more--
++      add({ translate: 'item.container.item_count', with: [itemHoverName(registry, inner), inner.count] })
++    }
++    if (more > 0) add({ translate: 'item.container.more_items', with: [more], italic: true })
++  }
++  if (show('banner_patterns')) {
++    for (const layer of (get(stack, 'banner_patterns')?.layers ?? []).slice(0, 6)) {
++      const pattern = holderEntry(registry, 'banner_pattern', layer.pattern, 'patternId')
++      const key = pattern?.value?.translation_key ?? pattern?.value?.translationKey
++      const color = registry?.protocol?.types?.DyeColor?.[1]?.mappings?.[layer.colorId] ?? layer.color
++      if (key && color) add({ translate: `${key}.${color}`, color: 'gray' })
++    }
++  }
++  if (show('pot_decorations')) {
++    // ([back, left, right, front], each a sherd or a brick; shown front, left, right, back, unless all bricks)
++    const sides = get(stack, 'pot_decorations')?.decorations ?? []
++    const names = [3, 1, 2, 0].map(i => registry?.items?.[sides[i]]?.name ?? 'brick')
++    if (names.some(side => side !== 'brick')) {
++      add({ text: '' })
++      for (const side of names) add({ text: '', color: 'gray', extra: [typeName(registry, side)] })
++    }
++  }
++  if (show('written_book_content')) {
++    const book = get(stack, 'written_book_content')
++    if (typeof book?.author === 'string' && book.author.trim()) add({ translate: 'book.byAuthor', with: [book.author], color: 'gray' })
++    add({ translate: `book.generation.${book?.generation ?? 0}`, color: 'gray' })
++  }
++  if (show('charged_projectiles') && !nested) {
++    // (the same projectiles in a row counted together; each kind's own lines indented)
++    const projectiles = (get(stack, 'charged_projectiles')?.projectiles ?? []).map((template: any) => stackOfTemplate(registry, template)).filter(Boolean) as TooltipStack[]
++    const groups: Array<[TooltipStack, number]> = []
++    for (const projectile of projectiles) {
++      const last = groups.at(-1)
++      if (last && JSON.stringify(rawOfStack(last[0])) === JSON.stringify(rawOfStack(projectile))) last[1]++
++      else groups.push([projectile, 1])
++    }
++    for (const [projectile, count] of groups) {
++      const inner = getDetails(projectile, context)
++      const name = displayName(registry, projectile, inner.rarity)
++      add(count === 1
++        ? { translate: 'item.minecraft.crossbow.projectile.single', with: [name] }
++        : { translate: 'item.minecraft.crossbow.projectile.multiple', with: [count, name] })
++      addDetails(projectile, inner, { ...context, advanced: false }, line => add({ text: '  ', color: 'gray', extra: [line] }), true)
++    }
++  }
++  if (show('fireworks')) {
++    const fireworks = get(stack, 'fireworks')
++    if (fireworks?.flightDuration > 0) add({ translate: 'item.minecraft.firework_rocket.flight', color: 'gray', extra: [' ', String(fireworks.flightDuration)] })
++    const groups: Array<[any, number]> = []
++    for (const explosion of fireworks?.explosions ?? []) {
++      const last = groups.at(-1)
++      if (last && JSON.stringify(last[0]) === JSON.stringify(explosion)) last[1]++
++      else groups.push([explosion, 1])
++    }
++    for (const [explosion, count] of groups) {
++      const shape = { translate: `item.minecraft.firework_star.shape.${explosion.shape}` }
++      add(count === 1
++        ? { translate: 'item.minecraft.firework_rocket.single_star', with: [shape], color: 'gray' }
++        : { translate: 'item.minecraft.firework_rocket.multiple_stars', with: [count, shape], color: 'gray' })
++      addExplosionDetails(explosion, line => add({ text: '  ', extra: [line] }))
++    }
++  }
++  if (show('firework_explosion')) {
++    const explosion = get(stack, 'firework_explosion')
++    add({ translate: `item.minecraft.firework_star.shape.${explosion?.shape}`, color: 'gray' })
++    addExplosionDetails(explosion, add)
++  }
++  if (show('potion_contents')) {
++    addPotionTooltip(potionEffects(registry, get(stack, 'potion_contents')), add, get(stack, 'potion_duration_scale') ?? 1)
++  }
++  if (show('jukebox_playable')) {
++    const playable = get(stack, 'jukebox_playable')
++    const entry = holderEntry(registry, 'jukebox_song', playable?.song, 'songId')
++    const description = entry?.value?.description ?? (entry?.key ? { translate: `jukebox_song.${entry.key.replace(':', '.')}` } : undefined)
++    if (description) add({ text: '', color: 'gray', extra: [itemText(registry, description)] })
++  }
++  if (show('trim')) {
++    const trim = get(stack, 'trim')
++    const material = holderEntry(registry, 'trim_material', trim?.material, 'materialId')
++    const pattern = holderEntry(registry, 'trim_pattern', trim?.pattern, 'patternId')
++    const materialText = itemText(registry, material?.value?.description ?? (material?.key ? { translate: `trim_material.${material.key.replace(':', '.')}` } : { text: '' }))
++    const patternText = itemText(registry, pattern?.value?.description ?? (pattern?.key ? { translate: `trim_pattern.${pattern.key.replace(':', '.')}` } : { text: '' }))
++    add({ translate: 'item.minecraft.smithing_template.upgrade', color: 'gray' })
++    // (the pattern's name in the material's style: TrimPattern.copyWithStyle)
++    add({ text: ' ', extra: [{ text: '', extra: [patternText], ...styleOf(materialText) }] })
++    add({ text: ' ', extra: [materialText] })
++  }
++  // (stored, then own enchantments, each list in the game's order: itemComponents.ts)
++  for (const line of details.enchantments ?? []) add({ text: line.text, color: line.curse ? 'red' : 'gray' })
++  if (show('dyed_color')) {
++    const dyed = get(stack, 'dyed_color')
++    const rgb = typeof dyed === 'number' ? dyed : dyed?.color
++    if (context.advanced) add({ translate: 'item.color', with: [`#${((rgb ?? 0) >>> 0 & 0xff_ff_ff).toString(16).toUpperCase().padStart(6, '0')}`], color: 'gray' })
++    else add({ translate: 'item.dyed', color: 'gray', italic: true })
++  }
++  if (show('lore')) {
++    const lore = get(stack, 'lore')
++    const lines = Array.isArray(lore) ? lore : Array.isArray(lore?.lines) ? lore.lines : []
++    for (const line of lines) add({ text: '', color: 'dark_purple', italic: true, extra: [itemText(registry, line)] })
++  }
++
++  // ---- the attribute modifiers, per slot group
++  if (shows('attribute_modifiers')) {
++    for (const group of SLOT_GROUPS) {
++      let first = true
++      for (const modifier of modifiersFor(registry, stack, group)) {
++        const display = modifier.display?.type
++        if (display === 'hidden') continue
++        if (first) {
++          add({ text: '' })
++          add({ translate: `item.modifiers.${group}`, color: 'gray' })
++          first = false
++        }
++        if (display === 'override') add(itemText(registry, modifier.display.component))
++        else addModifierLine(modifier, add)
++      }
++    }
++  }
++
++  if (show('intangible_projectile')) add({ translate: 'item.intangible', color: 'gray' })
++  if (show('unbreakable')) add({ translate: 'item.unbreakable', color: 'blue' })
++  if (show('ominous_bottle_amplifier')) {
++    addPotionTooltip([{ effect: 'bad_omen', duration: 120_000, amplifier: get(stack, 'ominous_bottle_amplifier') ?? 0 }], add, 1)
++  }
++  if (show('suspicious_stew_effects') && context.creative) {
++    const effects = (get(stack, 'suspicious_stew_effects')?.effects ?? [])
++      .map((e: any) => ({ effect: effectName(registry, e.effect) ?? '', duration: e.duration ?? 0, amplifier: 0 }))
++      .filter((e: Effect) => e.effect)
++    addPotionTooltip(effects, add, 1)
++  }
++  if (show('block_state')) {
++    const honey = (get(stack, 'block_state')?.properties ?? []).find((p: any) => p.name === 'honey_level')
++    if (honey) add({ translate: 'container.beehive.honey', with: [Number(honey.value), 5], color: 'gray' })
++  }
++  for (const [type, header] of [['can_break', 'item.canBreak'], ['can_place_on', 'item.canPlace']]) {
++    if (!show(type)) continue
++    add({ text: '' })
++    add({ translate: header, color: 'gray' })
++    for (const line of predicateLines(registry, get(stack, type)?.predicates ?? [])) add(line)
++  }
++
++  if (context.advanced && !nested) {
++    if (details.durability !== undefined && details.maxDurability !== undefined && details.durability < details.maxDurability && shows('damage')) {
++      add({ translate: 'item.durability', with: [details.durability, details.maxDurability] })
++    }
++    add({ text: name.includes(':') ? name : `minecraft:${name}`, color: 'dark_gray' })
++    const count = componentCount(stack)
++    if (count > 0) add({ translate: 'item.components', with: [count], color: 'dark_gray' })
++  }
++}
++
++const STYLE_KEYS = ['color', 'bold', 'italic', 'underlined', 'strikethrough', 'obfuscated', 'font', 'shadow_color']
++/** A text component's own style (its colour and formats) */
++const styleOf = (component: Text) => (component && typeof component === 'object' && !Array.isArray(component)
++  ? Object.fromEntries(STYLE_KEYS.filter(key => component[key] !== undefined).map(key => [key, component[key]]))
++  : {})
++
++/** A firework explosion's colours, fade colours, trail and twinkle (FireworkExplosion.addAdditionalTooltip) */
++const addExplosionDetails = (explosion: any, add: (line: Text) => void) => {
++  const colorNames = (colors: number[]) => colors.flatMap((rgb, i) => {
++    const dye = DYE_FIREWORK_COLORS[rgb]
++    const name = dye ? { translate: `item.minecraft.firework_star.${dye}` } : { translate: 'item.minecraft.firework_star.custom_color' }
++    return i > 0 ? [', ', name] : [name]
++  })
++  if (explosion?.colors?.length) add({ text: '', color: 'gray', extra: colorNames(explosion.colors) })
++  if (explosion?.fadeColors?.length) add({ translate: 'item.minecraft.firework_star.fade_to', color: 'gray', extra: [' ', ...colorNames(explosion.fadeColors)] })
++  if (explosion?.hasTrail) add({ translate: 'item.minecraft.firework_star.trail', color: 'gray' })
++  if (explosion?.hasTwinkle) add({ translate: 'item.minecraft.firework_star.flicker', color: 'gray' })
++}
++
++/** An adventure mode predicate's lines (AdventureModePredicate.computeTooltip): the blocks named, or "Unknown" */
++const predicateLines = (registry: any, predicates: any[]): Text[] => {
++  const blocks: string[] = []
++  for (const predicate of predicates) {
++    const set = predicate?.blockSet
++    if (!set) return [{ translate: 'item.canUse.unknown', color: 'gray' }]
++    const ids: number[] = Array.isArray(set.blockIds) ? set.blockIds : [...blockTagIds(global.bot, String(set.name ?? '')) ?? []]
++    for (const id of ids) {
++      const name = registry?.blocks?.[id]?.name
++      if (name && !blocks.includes(name)) blocks.push(name)
++    }
++  }
++  return blocks.map(block => ({ translate: `block.minecraft.${block}`, fallback: registry?.blocksByName?.[block]?.displayName ?? block, color: 'dark_gray' }))
++}
++
++/** An item inside another (a crossbow's projectile): its durability, enchantment lines and rarity */
++const getDetails = (stack: TooltipStack, context: TooltipContext): Details => {
++  const type = context.registry?.itemsByName?.[stack.name]
++  return getItemTooltipDetails(rawOfStack(stack), { name: stack.name, maxDurability: type?.maxDurability }, {
++    registry: context.registry, language: language(), creative: context.creative,
++  })
++}
++
++/**
++ * The item's tooltip, as text components: its name, then its lines (undefined when its tooltip is hidden, as the game
++ * hides it outside creative mode).
++ */
++export const itemTooltipComponents = (stack: TooltipStack, details: Details, context: TooltipContext): Text[] | undefined => {
++  if (details.hideTooltip) return undefined
++  const lines: Text[] = [itemStyledName(context.registry, stack, details.rarity)]
++  addDetails(stack, details, context, line => lines.push(line))
++  return lines
++}
++
++// ---------------------------------------------------------------- as the inventory library draws text
++const LEGACY_CODES: Record<string, string> = { black: '0', dark_blue: '1', dark_green: '2', dark_aqua: '3', dark_red: '4', dark_purple: '5', gold: '6', gray: '7', dark_gray: '8', blue: '9', green: 'a', aqua: 'b', red: 'c', light_purple: 'd', yellow: 'e', white: 'f' }
++
++/**
++ * A text component as the inventory library's text (MessageFormattedString: § codes, a colour of its own as §#rrggbb):
++ * each run read as the chat reads it (formatMessage: translations in the player's language, inherited styles), then
++ * written as a reset, its colour and its formats.
++ */
++export const componentToLegacy = (component: Text) => formatMessage(component).map(part => {
++  const color = part.color ? `§${LEGACY_CODES[part.color] ?? part.color}` : ''
++  return `§r${color}${part.obfuscated ? '§k' : ''}${part.bold ? '§l' : ''}${part.strikethrough ? '§m' : ''}${part.underlined ? '§n' : ''}${part.italic ? '§o' : ''}${part.text}`
++}).join('') || '§r'
++
++/** A text component as plain text in the player's language */
++const plainText = (component: Text) => formatMessage(component).map(part => part.text).join('')
++
++/** The tooltip's context now: the bot's registry, the advanced tooltips (F3+H), the game mode */
++export const currentTooltipContext = (advanced: boolean): TooltipContext => ({
++  registry: global.bot?.registry ?? global.loadedData,
++  advanced,
++  creative: global.bot?.game?.gameMode === 'creative',
++})
++
++/**
++ * What the inventory library shows of a slot's item: its name (plain text in the player's language) and its tooltip's
++ * lines (§ codes; none when its tooltip is hidden). `details`: the item's getItemTooltipDetails.
++ */
++export const inventoryTooltip = (raw: Parameters<typeof stackOfSlot>[0], name: string, details: Details, context: TooltipContext) => {
++  const stack = stackOfSlot(raw, name)
++  const lines = itemTooltipComponents(stack, details, context)
++  return {
++    displayName: plainText(itemHoverName(context.registry, stack)),
++    tooltipLines: lines ? lines.map(componentToLegacy) : [],
++  }
++}
++
++/**
++ * An item of the recipe guide or the item list (no components: its type's defaults, as the game's creative inventory
++ * shows them): its tooltip's lines, made when the library first reads them.
++ */
++export const defineDefaultTooltip = (item: ItemStack & { name?: string }, advanced: () => boolean) => {
++  const { name } = item
++  if (!name) return
++  let made: ReturnType<typeof inventoryTooltip> | undefined
++  const make = () => {
++    if (made) return made
++    const context = currentTooltipContext(advanced())
++    const raw = { name, count: item.count, components: context.registry?.version?.['>=']?.('1.20.5') ? [] : undefined }
++    const type = context.registry?.itemsByName?.[name]
++    const details = getItemTooltipDetails(raw, { name, maxDurability: type?.maxDurability }, {
++      registry: context.registry, language: language(), advanced: context.advanced, creative: context.creative,
++    })
++    made = inventoryTooltip(raw, name, details, context)
++    return made
++  }
++  Object.defineProperty(item, 'tooltipLines', { get: () => make().tooltipLines, configurable: true, enumerable: true })
++}
++
++/**
++ * The held item's name as the game shows it above the hotbar once selected (Gui.renderSelectedItemName: its name in its
++ * rarity's colour, italic when renamed)
++ */
++export const heldItemName = (item: { name: string, count?: number, components?: any[], removedComponents?: any[], nbt?: any, displayName?: string, maxDurability?: number | null }): Text => {
++  try {
++    const context = currentTooltipContext(false)
++    const details = getItemTooltipDetails(item, item, { registry: context.registry, language: language() })
++    return itemStyledName(context.registry, stackOfSlot(item, item.name), details.rarity)
++  } catch {
++    return item.displayName ?? item.name
++  }
++}
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index 41a8b2c..83722cd 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -1,13 +1,13 @@
+ import type { ItemStack, BlockTextureRender } from 'minecraft-inventory/src/types'
+-import { flat } from '@xmcl/text-component'
+ import PItem from 'prismarine-item'
+ import type { Item } from 'prismarine-item'
+ import { renderSlot } from 'minecraft-renderer/src/three/renderSlot'
+-import { getItemLoreLines, getItemModelName, getItemNameRaw, RenderItem } from '../../mineflayer/items'
++import { getItemModelName, RenderItem } from '../../mineflayer/items'
+ import { formatMessage } from '../../chatUtils'
+ import { inventoryBundledConfig } from './inventoryTexturesConfig'
+ import { options } from '../../optionsStorage'
+ import { getItemTooltipDetails } from './itemComponents'
++import { currentTooltipContext, defineDefaultTooltip, inventoryTooltip } from './itemTooltipLines'
+ 
+ // ----- Atlas sprite extraction (for item textures with resource pack support) -----
+ 
+@@ -127,6 +127,7 @@ export function enrichItemStack (item: ItemStack & { name?: string; nbt?: any; c
+   const resolved = resolveItemTextures({ name: item.name, nbt: item.nbt, components: (item as any).components })
+   if (resolved.texture !== undefined) item.texture = resolved.texture
+   if (resolved.blockTexture !== undefined) item.blockTexture = resolved.blockTexture
++  defineDefaultTooltip(item, () => options.advancedItemTooltips)
+ }
+ 
+ /**
+@@ -143,6 +144,7 @@ export function enrichItemStackLazily (item: ItemStack & { name?: string; nbt?:
+   }
+   Object.defineProperty(item, 'texture', { get: () => resolve().texture, configurable: true, enumerable: true })
+   Object.defineProperty(item, 'blockTexture', { get: () => resolve().blockTexture, configurable: true, enumerable: true })
++  defineDefaultTooltip(item, () => options.advancedItemTooltips)
+ }
+ 
+ // ----- Item mapper – enriches raw bot slots with textures and display info -----
+@@ -163,26 +165,23 @@ export function buildItemMapper (version: string) {
+         components: raw.components,
+       })
+ 
+-      const nameRaw = getItemNameRaw(slot, appViewer.resourcesManager)
+-      const displayName = nameRaw
+-        ? flat(nameRaw).map((p: any) => (typeof p === 'string' ? p : p.text)).join('')
+-        : slot.displayName
++      // (durability, enchantments, rarity… from the item's components as the bot has them — the server's enchantment
++      // registry —, its type's durability the default)
++      const details = getItemTooltipDetails(raw as any, slot, {
++        registry: bot.registry,
++        language: (globalThis as any).loadedData?.language,
++        advanced: options.advancedItemTooltips,
++        creative: bot.game?.gameMode === 'creative',
++      })
+ 
+       return {
+         ...mapped,
+         name: slot.name,
+-        displayName,
+-        lore: getItemLoreLines(slot),
+         texture,
+         blockTexture,
+-        // (durability, enchantments, rarity… from the item's components as the bot has them — the server's enchantment
+-        // registry —, its type's durability the default)
+-        ...getItemTooltipDetails(raw as any, slot, {
+-          registry: bot.registry,
+-          language: (globalThis as any).loadedData?.language,
+-          advanced: options.advancedItemTooltips,
+-          creative: bot.game?.gameMode === 'creative',
+-        }),
++        ...details,
++        // (its name and its tooltip's lines as the game makes them: itemTooltipLines.ts)
++        ...inventoryTooltip(raw as any, slot.name, details, currentTooltipContext(options.advancedItemTooltips)),
+       }
+     } catch {
+       return mapped

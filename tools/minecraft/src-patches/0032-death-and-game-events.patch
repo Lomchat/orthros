@@ -1,0 +1,1351 @@
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index bc19acc..9e37f77 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1,8 +1,17 @@
+ diff --git a/index.d.ts b/index.d.ts
+-index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..2ea4c3763d56aaa6c36665f24aada7d010a1f86a 100644
++index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..66dc6347ebebf01ad196a91122bca34a0b8ac21f 100644
+ --- a/index.d.ts
+ +++ b/index.d.ts
+-@@ -342,12 +342,21 @@ export interface Bot extends TypedEmitter<BotEvents> {
++@@ -87,6 +87,8 @@ export interface BotEvents {
++   kicked: (reason: string, loggedIn: boolean) => Promise<void> | void
++   end: (reason: string) => Promise<void> | void
++   spawnReset: () => Promise<void> | void
+++  /** win_game (leaving the End the first time; 1 before 1.21): the End Poem and credits to show, then bot.respawnAfterWin() */
+++  winGame: () => Promise<void> | void
++   death: () => Promise<void> | void
++   health: () => Promise<void> | void
++   breath: () => Promise<void> | void
++@@ -342,12 +344,21 @@ export interface Bot extends TypedEmitter<BotEvents> {
+      count: number | null
+    ) => Promise<void>
+  
+@@ -25,6 +34,24 @@ index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..2ea4c3763d56aaa6c36665f24aada7d0
+    placeBlock: (referenceBlock: Block, faceVector: Vec3) => Promise<void>
+  
+    placeEntity: (referenceBlock: Block, faceVector: Vec3) => Promise<Entity>
++@@ -483,6 +494,8 @@ export interface Bot extends TypedEmitter<BotEvents> {
++   denyResourcePack: () => void
++ 
++   respawn: () => void
+++  /** the respawn after the End Poem and credits shown on 'winGame' */
+++  respawnAfterWin: () => void
++ }
++ 
++ export interface simpleClick {
++@@ -508,6 +521,8 @@ export interface GameState {
++   difficulty: Difficulty
++   maxPlayers: number
++   serverBrand: string
+++  /** false: a death respawns at once, without the death screen (login flag, game event 11) */
+++  enableRespawnScreen: boolean
++ }
++ 
++ export type LevelType =
+ diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
+ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067f35e9d7a 100644
+ --- a/lib/plugins/digging.js
+@@ -265,6 +292,52 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..e57332922acda9e7a00531c20e84b01e
+        } else {
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
++diff --git a/lib/plugins/game.js b/lib/plugins/game.js
++index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..9885105fa36a5b0572cbc7a4a2c3256f48e6845c 100644
++--- a/lib/plugins/game.js
+++++ b/lib/plugins/game.js
++@@ -101,9 +101,9 @@ function inject (bot, options) {
++     handleRespawnPacketData(packet.worldState || packet)
++ 
++     bot.game.maxPlayers = packet.maxPlayers
++-    if (packet.enableRespawnScreen) {
++-      bot.game.enableRespawnScreen = packet.enableRespawnScreen
++-    }
+++    // The death screen or an immediate respawn (the doImmediateRespawn game rule), as the game keeps it: the login's
+++    // flag (1.15+; always the screen before), then game event 11.
+++    bot.game.enableRespawnScreen = packet.enableRespawnScreen !== false
++     if (packet.viewDistance) {
++       bot.game.serverViewDistance = packet.viewDistance
++     }
++@@ -124,16 +124,27 @@ function inject (bot, options) {
++   function writePerformRespawn () {
++     bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
++   }
+++  bot.respawnAfterWin = writePerformRespawn
++ 
++   bot._client.on('game_state_change', (packet) => {
++     // WIN_GAME: leaving the End sends value 0 (skip credits) or 1 (show credits).
++     // Vanilla always sends PERFORM_RESPAWN — value 0 immediately, value 1 after credits.
+++    // From 1.21 the server sends it (with 0) only to a player who has not seen the credits, and the game shows them
+++    // whatever the value. When the credits show, a bot that listens to 'winGame' shows them and asks for the respawn
+++    // itself when they are closed (bot.respawnAfterWin); any other bot respawns at once.
++     if (packet.reason === 4 || packet.reason === 'win_game') {
++       const value = Math.floor((packet.gameMode ?? 0) + 0.5)
++-      if (value === 0 || value === 1) {
+++      const credits = value === 1 || bot.registry.isNewerOrEqualTo('1.21')
+++      if (credits && bot.listenerCount('winGame') > 0) {
+++        bot.emit('winGame')
+++      } else if (value === 0 || value === 1) {
++         writePerformRespawn()
++       }
++     }
+++    // IMMEDIATE_RESPAWN: 0 the death screen, 1 an immediate respawn (ClientPacketListener: setShowDeathScreen(value == 0))
+++    if (packet.reason === 11 || packet.reason === 'immediate_respawn') {
+++      bot.game.enableRespawnScreen = Math.floor((packet.gameMode ?? 0) + 0.5) === 0
+++    }
++     if ((packet.reason === 3) || (packet.reason === 'change_game_mode')) {
++       bot.game.gameMode = parseGameMode(packet.gameMode)
++       bot.emit('game')
+ diff --git a/lib/plugins/inventory.js b/lib/plugins/inventory.js
+ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..e16ea4c9e9a94a9171c34b079a725faa583b522c 100644
+ --- a/lib/plugins/inventory.js
+diff --git a/src/chatUtils.test.ts b/src/chatUtils.test.ts
+index 0042142..8c83dcf 100644
+--- a/src/chatUtils.test.ts
++++ b/src/chatUtils.test.ts
+@@ -1,7 +1,7 @@
+ import { test, expect } from 'vitest'
+ import mcData from 'minecraft-data'
+ import PrismarineChat from 'prismarine-chat'
+-import { formatMessage, isAllowedChatCharacter, isStringAllowed } from './chatUtils'
++import { formatMessage, isAllowedChatCharacter, isStringAllowed, textComponentOf } from './chatUtils'
+ 
+ //@ts-expect-error
+ globalThis.loadedData ??= mcData('1.20.1')
+@@ -45,6 +45,22 @@ test('formatMessage: vanilla style inheritance, positional arguments, 1.21.5+ ev
+   ])
+ })
+ 
++test('textComponentOf: the death message as 1.20.3+ (NBT) and older servers (JSON) send it', () => {
++  const text = (input: unknown) => formatMessage(textComponentOf(input)).map(part => part.text).join('')
++  const str = (value: string) => ({ type: 'string', value })
++  const nbt = {
++    type: 'compound',
++    name: '',
++    value: {
++      translate: str('death.attack.mob'),
++      with: { type: 'list', value: { type: 'compound', value: [{ text: str('Steve') }, { translate: str('entity.minecraft.zombie') }] } },
++    },
++  }
++  expect(text(nbt)).toBe('Steve was slain by Zombie')
++  expect(text(JSON.stringify({ translate: 'death.attack.mob', with: [{ text: 'Steve' }, { translate: 'entity.minecraft.zombie' }] }))).toBe('Steve was slain by Zombie')
++  expect(text({ type: 'string', value: 'Steve died' })).toBe('Steve died')
++})
++
+ test('isAllowedChatCharacter', () => {
+   expect(isAllowedChatCharacter('a')).toBe(true)
+   expect(isAllowedChatCharacter('a')).toBe(true)
+diff --git a/src/chatUtils.ts b/src/chatUtils.ts
+index 97160eb..8dbbb8a 100644
+--- a/src/chatUtils.ts
++++ b/src/chatUtils.ts
+@@ -364,6 +364,20 @@ export const formatMessage = (message: MessageInput | string | number | any[], m
+   return msglist
+ }
+ 
++/**
++ * A text component as a packet carries it, for formatMessage: a JSON string (before 1.20.3; plain text when it is not
++ * JSON), an NBT tag (1.20.3+: a string tag or a compound, which formatMessage reads), or a component already.
++ */
++export const textComponentOf = (input: unknown): MessageInput | string => {
++  if (input === null || input === undefined) return ''
++  if (typeof input !== 'string') return input as MessageInput
++  try {
++    return JSON.parse(input)
++  } catch {
++    return input
++  }
++}
++
+ export const messageToString = (message: MessageInput | string) => {
+   if (typeof message === 'string') {
+     return message
+diff --git a/src/gameEvents.ts b/src/gameEvents.ts
+new file mode 100644
+index 0000000..b55bb76
+--- /dev/null
++++ b/src/gameEvents.ts
+@@ -0,0 +1,106 @@
++// Game events the server sends the player, and what the game makes of them (vanilla's ClientPacketListener:
++// handleGameEvent, handleEntityEvent, handlePlayerCombatKill):
++// - a death respawns at once, without the death screen, when the server says so (the doImmediateRespawn game rule: the
++//   login's flag and game event 11, kept by mineflayer as bot.game.enableRespawnScreen);
++// - game event 0: the player's bed or respawn anchor was missing or obstructed ('block.minecraft.spawn.not_valid');
++// - game event 4 (win_game, leaving the End the first time: from 1.21 with 0, before with 1): the End Poem and the
++//   credits (WinScreen), the respawn asked once they are closed;
++// - game event 10: the elder guardian's curse, its model sweeping past the camera (ElderGuardianOverlay);
++// - entity event 35 for the player: the item that saved it (a totem) swirling in front of the camera (item activation).
++// Their sounds are the sound system's, their particles the particle system's.
++import { proxy, subscribe } from 'valtio'
++import { activeModalStack, showModal } from './globalState'
++import { displayClientChat } from './botUtils'
++
++export type ActivatedItem = { name: string, nbt?: any, components?: any[] }
++
++export const gameEventsState = proxy({
++  /** the End Poem and the credits shown (win_game), until closed (closeWinScreen) */
++  winScreen: false,
++  /** the elder guardian's curse (game event 10): when it last began (performance.now()), 0 never */
++  elderGuardianAt: 0,
++  /** the player's item activation (entity event 35): the item, the game's random offsets (-1..1), when it began */
++  itemActivation: null as null | { item: ActivatedItem, offX: number, offY: number, at: number },
++})
++
++/** the win screen's modal (its reactType) */
++export const WIN_SCREEN_MODAL = 'win-screen'
++
++// (the protocol's reasons by number, for a packet whose mapper left a number)
++const GAME_EVENTS = ['no_respawn_block_available', 'start_raining', 'stop_raining', 'change_game_mode', 'win_game', 'demo_event', 'play_arrow_hit_sound', 'rain_level_change', 'thunder_level_change', 'puffer_fish_sting', 'guardian_elder_effect', 'immediate_respawn', 'limited_crafting', 'level_chunks_load_start']
++
++/** LocalPlayer.respawn: client_command perform_respawn */
++export const performRespawn = () => {
++  bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
++}
++
++/** whether a death shows the death screen (LocalPlayer.shouldShowDeathScreen), else respawns at once */
++export const showsDeathScreen = () => bot.game?.enableRespawnScreen ?? true
++
++/** WinScreen.respawn: the poem and credits closed, the server asked to put the player back in the world */
++export const closeWinScreen = () => {
++  if (!gameEventsState.winScreen) return
++  gameEventsState.winScreen = false
++  try {
++    bot.respawnAfterWin()
++  } catch (err) {
++    console.warn(err)
++  }
++}
++
++/** ClientPacketListener.findTotem: the item in either hand that protects from death (death_protection), else a totem */
++const activatedItem = (): ActivatedItem => {
++  for (const item of [bot.heldItem, bot.inventory?.slots?.[45]]) {
++    if (!item) continue
++    const components = (item as any).components as any[] | undefined
++    if (item.name === 'totem_of_undying' || components?.some(c => c?.type === 'death_protection' || c?.type === 'minecraft:death_protection')) {
++      return { name: item.name, nbt: item.nbt, components }
++    }
++  }
++  return { name: 'totem_of_undying' }
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  gameEventsState.winScreen = false
++  gameEventsState.elderGuardianAt = 0
++  gameEventsState.itemActivation = null
++
++  // (an immediate respawn: on the death message, as vanilla's handlePlayerCombatKill, and on a health of 0, as its
++  // Minecraft.setScreen for a dead player without a screen; the server ignores a second one once the player lives)
++  const respawnAtOnce = () => {
++    if (showsDeathScreen()) return
++    performRespawn()
++  }
++  bot._client.on('death_combat_event', (packet: any) => {
++    if (packet.playerId === bot.entity?.id) respawnAtOnce()
++  })
++  bot._client.on('combat_event', (packet: any) => {
++    if ((packet.event === 2 || packet.event === 'entity_dead') && packet.playerId === bot.entity?.id) respawnAtOnce()
++  })
++  bot.on('death', respawnAtOnce)
++
++  bot._client.on('game_state_change', (packet: any) => {
++    const reason = typeof packet.reason === 'number' ? GAME_EVENTS[packet.reason] : packet.reason
++    if (reason === 'no_respawn_block_available') {
++      displayClientChat({ translate: 'block.minecraft.spawn.not_valid' })
++    } else if (reason === 'guardian_elder_effect') {
++      gameEventsState.elderGuardianAt = performance.now()
++    }
++  })
++
++  // (mineflayer leaves the respawn after the credits to the listener of 'winGame': bot.respawnAfterWin)
++  bot.on('winGame', () => {
++    gameEventsState.winScreen = true
++    showModal({ reactType: WIN_SCREEN_MODAL })
++  })
++
++  bot._client.on('entity_status', (packet: any) => {
++    if (packet.entityStatus !== 35 || packet.entityId !== bot.entity?.id) return
++    gameEventsState.itemActivation = { item: activatedItem(), offX: Math.random() * 2 - 1, offY: Math.random() * 2 - 1, at: performance.now() }
++  })
++})
++
++// (the win screen closed another way than its own end — Esc, the stack emptied —: WinScreen.onClose, the respawn)
++subscribe(activeModalStack, () => {
++  if (gameEventsState.winScreen && !activeModalStack.some(modal => modal.reactType === WIN_SCREEN_MODAL)) closeWinScreen()
++})
+diff --git a/src/react/DeathScreen.stories.tsx b/src/react/DeathScreen.stories.tsx
+index e194f4b..9e2ce31 100644
+--- a/src/react/DeathScreen.stories.tsx
++++ b/src/react/DeathScreen.stories.tsx
+@@ -11,14 +11,21 @@ type Story = StoryObj<typeof DeathScreen>
+ 
+ export const Primary: Story = {
+   args: {
+-    dieReasonMessage: [
++    reason: [
+       {
+         text: 'test',
+       }
+     ],
+-    respawnCallback () {
++    score: 12,
++    hardcore: false,
++    openedAt: 0,
++    confirmAt: 0,
++    respawnSent: false,
++    onRespawn () {
+     },
+-    disconnectCallback () {
++    onTitleScreen () {
++    },
++    onConfirmQuit () {
+     },
+   },
+ }
+diff --git a/src/react/DeathScreen.tsx b/src/react/DeathScreen.tsx
+index 7007a23..35cc3d1 100644
+--- a/src/react/DeathScreen.tsx
++++ b/src/react/DeathScreen.tsx
+@@ -1,39 +1,95 @@
++// Vanilla's DeathScreen, laid out as the game does in GUI pixels: the title at twice the size (y 30, scaled), the cause
++// at y 85, the score at y 100, two 200×20 buttons at height/4 + 72 and + 96, both inactive for 20 ticks (1 s); in
++// hardcore 'Game Over!' and Spectate World. Title Screen asks first outside hardcore (DeathScreen.TitleConfirmScreen:
++// the same background, Title Screen / Respawn, inactive for 20 ticks, Esc then the second choice).
+ import './deathScreen.css'
+-import type { MessageFormatPart } from '../chatUtils'
++import { useEffect, useState } from 'react'
++import { formatMessage, type MessageFormatPart } from '../chatUtils'
++import { gameText } from '../gameLanguage'
+ import MessageFormatted from './MessageFormatted'
+ import Button from './Button'
+ import { withInjectableUi } from './extendableSystem'
+-import { gameText } from '../gameLanguage'
+ 
+ type Props = {
+-  dieReasonMessage: MessageFormatPart[]
+-  respawnCallback: () => void
+-  disconnectCallback: () => void
++  /** the cause of death, null for none */
++  reason: readonly MessageFormatPart[] | null
++  score: number
++  hardcore: boolean
++  /** when the screen opened (performance.now()) */
++  openedAt: number
++  /** when the quit confirmation opened (performance.now()), 0 when it is not shown */
++  confirmAt: number
++  /** the respawn was asked already */
++  respawnSent: boolean
++  onRespawn: () => void
++  onTitleScreen: () => void
++  /** the confirmation's answer: true Title Screen, false Respawn */
++  onConfirmQuit: (quit: boolean) => void
++}
++
++/** the screens' delayTicker: true once `ms` have passed since `since` */
++const useElapsed = (since: number, ms: number) => {
++  const [, rerender] = useState(0)
++  const left = since + ms - performance.now()
++  useEffect(() => {
++    if (left <= 0) return
++    const timer = setTimeout(() => rerender(n => n + 1), left)
++    return () => clearTimeout(timer)
++  }, [since, left > 0])
++  return left <= 0
+ }
+ 
+-const DeathScreenBase = ({ dieReasonMessage, respawnCallback, disconnectCallback }: Props) => {
++const DELAY_MS = 20 * 50
++
++const TitleConfirm = ({ confirmAt, onConfirmQuit }: Pick<Props, 'confirmAt' | 'onConfirmQuit'>) => {
++  const active = useElapsed(confirmAt, DELAY_MS)
++  // (ConfirmScreen.keyPressed: once the delay is over, Esc is the second choice)
++  useEffect(() => {
++    if (!active) return
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code === 'Escape') onConfirmQuit(false)
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [active])
+   return (
+     <div className='deathScreen-container'>
+-      <div className="deathScreen">
+-        <h1 className='deathScreen-title'>{gameText('deathScreen.title', 'You Died!')}</h1>
+-        <h5 className='deathScreen-reason'>
+-          <MessageFormatted parts={dieReasonMessage} />
+-        </h5>
+-        <div className='deathScreen-buttons-grouped'>
+-          <Button
+-            label={gameText('deathScreen.respawn', 'Respawn')} onClick={() => {
+-              respawnCallback()
+-            }}
+-          />
+-          <Button
+-            label={gameText('deathScreen.titleScreen', 'Title Screen')} onClick={() => {
+-              disconnectCallback()
+-            }}
+-          />
++      <div className='deathScreen-confirm'>
++        <div className='deathScreen-line'>{gameText('deathScreen.quit.confirm', 'Are you sure you want to quit?')}</div>
++        <div className='deathScreen-confirm-buttons'>
++          <Button noTranslate disabled={!active} style={{ width: 150 }} label={gameText('deathScreen.titleScreen', 'Title Screen')} onClick={() => onConfirmQuit(true)} />
++          <Button noTranslate disabled={!active} style={{ width: 150 }} label={gameText('deathScreen.respawn', 'Respawn')} onClick={() => onConfirmQuit(false)} />
+         </div>
+       </div>
+     </div>
+   )
+ }
+ 
++const DeathScreenBase = ({ reason, score, hardcore, openedAt, confirmAt, respawnSent, onRespawn, onTitleScreen, onConfirmQuit }: Props) => {
++  const active = useElapsed(openedAt, DELAY_MS)
++  if (confirmAt) return <TitleConfirm confirmAt={confirmAt} onConfirmQuit={onConfirmQuit} />
++  const scoreLine = formatMessage({ translate: 'deathScreen.score.value', fallback: 'Score: %s', with: [{ text: String(score), color: 'yellow' }] })
++  return (
++    <div className='deathScreen-container'>
++      <div className='deathScreen-title'>{hardcore ? gameText('deathScreen.title.hardcore', 'Game Over!') : gameText('deathScreen.title', 'You Died!')}</div>
++      {reason && <div className='deathScreen-line deathScreen-reason'><MessageFormatted parts={reason} /></div>}
++      <div className='deathScreen-line deathScreen-score'><MessageFormatted parts={scoreLine} /></div>
++      <Button
++        noTranslate
++        className='deathScreen-button deathScreen-respawn'
++        disabled={!active || respawnSent}
++        label={hardcore ? gameText('deathScreen.spectate', 'Spectate World') : gameText('deathScreen.respawn', 'Respawn')}
++        onClick={onRespawn}
++      />
++      <Button
++        noTranslate
++        className='deathScreen-button deathScreen-title-screen'
++        disabled={!active}
++        label={gameText('deathScreen.titleScreen', 'Title Screen')}
++        onClick={onTitleScreen}
++      />
++    </div>
++  )
++}
++
+ export default withInjectableUi(DeathScreenBase, 'deathScreen')
+diff --git a/src/react/DeathScreenProvider.tsx b/src/react/DeathScreenProvider.tsx
+index d3b5986..5b7edfc 100644
+--- a/src/react/DeathScreenProvider.tsx
++++ b/src/react/DeathScreenProvider.tsx
+@@ -1,61 +1,122 @@
++// The death screen as the game opens and closes it (vanilla's DeathScreen): on the server's death message
++// (handlePlayerCombatKill, with its cause), else on a health of 0 (without one); never when the death respawns at once
++// (gameEvents.ts, doImmediateRespawn) or when the client respawns by itself (the Auto Respawn option); closed by the
++// respawn. Its state outlives the component, so that nothing — the modal shown again, a remount — resets the buttons'
++// delay or the quit confirmation; Esc does not close it (shouldCloseOnEsc false).
+ import { useEffect } from 'react'
+ import { proxy, useSnapshot } from 'valtio'
+ import { disconnect } from '../flyingSquidUtils'
+-import { MessageFormatPart, formatMessage } from '../chatUtils'
+-import { showModal, hideModal } from '../globalState'
++import { MessageFormatPart, formatMessage, textComponentOf } from '../chatUtils'
++import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from '../globalState'
++import { performRespawn, showsDeathScreen } from '../gameEvents'
+ import { options } from '../optionsStorage'
+ import DeathScreen from './DeathScreen'
+ import { useIsModalActive } from './utilsApp'
+ 
+-const dieReasonProxy = proxy({ value: null as MessageFormatPart[] | null })
++const MODAL = 'death-screen'
++notHideableModalsWithoutForce.add(MODAL)
+ 
+-export default () => {
+-  const { value: dieReasonMessage } = useSnapshot(dieReasonProxy)
+-  const isModalActive = useIsModalActive('death-screen')
++export const deathScreenState = proxy({
++  open: false,
++  /** the cause of death (the death message), null when the screen opened without one */
++  reason: null as MessageFormatPart[] | null,
++  /** the player's score when the screen opened (Player.getScore) */
++  score: 0,
++  hardcore: false,
++  /** when the screen opened (performance.now()): its buttons wait 20 ticks */
++  openedAt: 0,
++  /** when the quit confirmation opened (performance.now()), 0 when it is not shown */
++  confirmAt: 0,
++  /** the respawn asked (its button pressed): it stays inactive until the server answers */
++  respawnSent: false,
++})
+ 
+-  useEffect(() => {
+-    bot._client.on('death_combat_event', (data) => {
+-      try {
+-        if (data.playerId !== bot.entity.id) return
+-        const messageParsed = JSON.parse(data.message)
+-        const parts = formatMessage(messageParsed)
+-        dieReasonProxy.value = parts
+-      } catch (err) {
+-        console.error(err)
+-      }
+-    })
+-    bot.on('health', () => { // bot.isAlive can be already false so can't use death event (respawn packet)
+-      if (dieReasonProxy.value || bot.health > 0) return
+-      dieReasonProxy.value = []
+-    })
+-
+-    bot.on('respawn', () => {
+-      // todo don't close too early, instead wait for health event and make button disabled?
+-      dieReasonProxy.value = null
+-    })
+-
+-    if (bot.health === 0) {
+-      dieReasonProxy.value = []
++/** Player.getScore: the score of its entity data, which Space Squid does not send (there: its experience points) */
++const currentScore = () => {
++  const index = bot.registry?.entitiesByName?.player?.metadataKeys?.indexOf('score') ?? -1
++  const value = index >= 0 ? (bot.entity?.metadata as any[] | undefined)?.[index] : undefined
++  if (typeof value === 'number') return value
++  return miscUiState.flyingSquid ? bot.experience?.points ?? 0 : 0
++}
++
++const openDeathScreen = (reason: MessageFormatPart[] | null) => {
++  if (!showsDeathScreen() || options.autoRespawn || options.disabledUiParts.includes('death-screen')) return
++  Object.assign(deathScreenState, { open: true, reason, score: currentScore(), hardcore: !!bot.game?.hardcore, openedAt: performance.now(), confirmAt: 0, respawnSent: false })
++  if (activeModalStack.at(-1)?.reactType !== MODAL) showModal({ reactType: MODAL })
++}
++
++const closeDeathScreen = () => {
++  deathScreenState.open = false
++  deathScreenState.confirmAt = 0
++  while (activeModalStack.some(modal => modal.reactType === MODAL)) {
++    if (!hideModal({ reactType: MODAL }, undefined, { force: true })) break
++  }
++}
++
++const respawn = () => {
++  if (deathScreenState.respawnSent) return
++  deathScreenState.respawnSent = true
++  deathScreenState.confirmAt = 0
++  performRespawn()
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  closeDeathScreen()
++  const onDeathMessage = (packet: { playerId?: number, message?: unknown }) => {
++    if (packet.playerId !== bot.entity?.id) return
++    let reason: MessageFormatPart[] = []
++    try {
++      reason = formatMessage(textComponentOf(packet.message))
++    } catch (err) {
++      console.error(err)
+     }
+-  }, [])
++    openDeathScreen(reason)
++  }
++  bot._client.on('death_combat_event', onDeathMessage)
++  // (before 1.17: combat_event's entity_dead)
++  bot._client.on('combat_event', (packet: any) => {
++    if (packet.event === 2 || packet.event === 'entity_dead') onDeathMessage(packet)
++  })
++  // (bot.isAlive can be false already: the health, not mineflayer's death event)
++  bot.on('health', () => {
++    if (deathScreenState.open || bot.health > 0) return
++    openDeathScreen(null)
++  })
++  bot.on('respawn', closeDeathScreen)
++  bot.on('spawn', closeDeathScreen)
++})
+ 
++export default () => {
++  const state = useSnapshot(deathScreenState)
++  const isModalActive = useIsModalActive(MODAL)
++
++  // (another screen opened over it — a window the server opened —: the death screen comes back on top, as no other
++  // screen can replace it in the game while the player is dead)
+   useEffect(() => {
+-    if (dieReasonProxy.value) {
+-      if (!isModalActive) showModal({ reactType: 'death-screen' })
+-    } else if (isModalActive) {
+-      hideModal({ reactType: 'death-screen' })
+-    }
+-  }, [dieReasonMessage, isModalActive])
++    if (state.open && !isModalActive) showModal({ reactType: MODAL })
++  }, [state.open, isModalActive])
+ 
+-  if (!isModalActive || !dieReasonMessage || options.autoRespawn) return null
++  if (!state.open || !isModalActive) return null
+ 
+   return <DeathScreen
+-    dieReasonMessage={dieReasonMessage as MessageFormatPart[]}
+-    respawnCallback={() => {
+-      bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
++    reason={state.reason as MessageFormatPart[] | null}
++    score={state.score}
++    hardcore={state.hardcore}
++    openedAt={state.openedAt}
++    confirmAt={state.confirmAt}
++    respawnSent={state.respawnSent}
++    onRespawn={respawn}
++    onTitleScreen={() => {
++      // (DeathScreen.handleExitToTitleScreen: straight out in hardcore, else asked first)
++      if (deathScreenState.hardcore) {
++        void disconnect()
++      } else {
++        deathScreenState.confirmAt = performance.now()
++      }
+     }}
+-    disconnectCallback={() => {
+-      void disconnect()
++    onConfirmQuit={quit => {
++      if (quit) void disconnect()
++      else respawn()
+     }}
+   />
+ }
+diff --git a/src/react/GameEventOverlays.tsx b/src/react/GameEventOverlays.tsx
+new file mode 100644
+index 0000000..b33e046
+--- /dev/null
++++ b/src/react/GameEventOverlays.tsx
+@@ -0,0 +1,168 @@
++// What the game draws in front of the camera for some game events (gameEvents.ts): the elder guardian's curse
++// (ElderGuardianParticle: the elder guardian's model sweeping past, translucent, over 30 ticks), the player's item
++// activation (ScreenEffectRenderer.renderItemActivationAnimation: the totem that saved it swirling over 40 ticks, hidden
++// with the interface, F1) and the win screen (WinScreen.tsx).
++import './gameEventOverlays.css'
++import { useEffect, useRef } from 'react'
++import { useSnapshot } from 'valtio'
++import * as THREE from 'three'
++import { VanillaModel } from 'minecraft-renderer/src/three/entity/vanillaModel'
++import { gameEventsState, WIN_SCREEN_MODAL } from '../gameEvents'
++import { activeModalStack, miscUiState } from '../globalState'
++import { options } from '../optionsStorage'
++import { resolveItemTextures } from './inventory/sharedConnectorSetup'
++import { releaseWebGLRenderer } from './webglLifecycle'
++import WinScreen from './WinScreen'
++
++const TICK_MS = 50
++
++/** the game's vertical field of view in radians (the FOV option; its effects left out) */
++const fovRadians = () => (Number(options.fov) || 70) * Math.PI / 180
++
++/**
++ * ElderGuardianParticle (30 ticks): with f its progress, the model in the camera's space turned by 60 - 150f degrees
++ * about X, scaled by (1, -1, -1) / 2.35 and moved by (0, -0.56, 3.5) before it (the elder guardian's layer is 2.35
++ * times the guardian's), drawn translucent with an alpha of 0.05 + 0.5 sin(πf), at full brightness.
++ */
++const ElderGuardianCurse = ({ at }: { at: number }) => {
++  const host = useRef<HTMLDivElement>(null)
++  useEffect(() => {
++    if (!host.current) return
++    let renderer: THREE.WebGLRenderer
++    try {
++      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false })
++    } catch (err) {
++      console.warn('elder guardian curse:', err)
++      return
++    }
++    host.current.append(renderer.domElement)
++    const scene = new THREE.Scene()
++    const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 100)
++    const pose = new THREE.Group()
++    pose.matrixAutoUpdate = false
++    scene.add(pose)
++    let model: VanillaModel | undefined
++    try {
++      model = new VanillaModel([{ model: 'elder_guardian' }], 'plain')
++    } catch (err) {
++      // (a release without the game's model: nothing drawn)
++      console.warn('elder guardian curse:', err)
++    }
++    const materials: THREE.MeshBasicMaterial[] = []
++    for (const mesh of model?.meshes ?? []) {
++      // (entityTranslucent at full brightness: the texture as it is, its alpha times the particle's)
++      const old = mesh.material as THREE.MeshLambertMaterial
++      const material = new THREE.MeshBasicMaterial({ map: old.map, transparent: true, alphaTest: 0.01, side: THREE.DoubleSide })
++      old.dispose()
++      mesh.material = material
++      mesh.frustumCulled = false
++      materials.push(material)
++    }
++    if (model) pose.add(model.object)
++
++    const rotation = new THREE.Matrix4()
++    const scale = new THREE.Matrix4().makeScale(1 / 2.35, -1 / 2.35, -1 / 2.35)
++    const offset = new THREE.Matrix4().makeTranslation(0, -0.56, 3.5)
++    let frame = 0
++    let released = false
++    // (the curse over: its WebGL context let go at once, not when the next one comes)
++    const release = () => {
++      if (released) return
++      released = true
++      cancelAnimationFrame(frame)
++      for (const material of materials) material.dispose()
++      for (const mesh of model?.meshes ?? []) mesh.geometry.dispose()
++      releaseWebGLRenderer(renderer)
++    }
++    const draw = () => {
++      const f = (performance.now() - at) / (30 * TICK_MS)
++      if (f >= 1) {
++        release()
++        return
++      }
++      frame = requestAnimationFrame(draw)
++      const width = host.current?.clientWidth ?? 0
++      const height = host.current?.clientHeight ?? 0
++      if (!width || !height) return
++      // (the canvas at the screen's resolution: the GUI's scale and the device's pixels, the latter at most 2)
++      renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * ((host.current?.getBoundingClientRect().width ?? width) / width))
++      renderer.setSize(width, height, false)
++      renderer.domElement.style.width = '100%'
++      renderer.domElement.style.height = '100%'
++      camera.fov = fovRadians() * 180 / Math.PI
++      camera.aspect = width / height
++      camera.updateProjectionMatrix()
++      rotation.makeRotationX((60 - 150 * f) * Math.PI / 180)
++      pose.matrix.copy(rotation).multiply(scale).multiply(offset)
++      pose.matrixWorldNeedsUpdate = true
++      for (const material of materials) material.opacity = 0.05 + 0.5 * Math.sin(Math.max(0, f) * Math.PI)
++      renderer.render(scene, camera)
++    }
++    draw()
++    return release
++  }, [at])
++  return <div ref={host} className='game-event-overlay' />
++}
++
++/**
++ * renderItemActivationAnimation (40 ticks): with f its progress and g = π(10.25f⁵ - 24.95f⁴ + 25.5f³ - 13.8f² + 4f),
++ * the item 0.8 large at (0.3 offX aspect |sin 2g|, 0.3 offY |sin 2g|, -10 + 9 sin g) in the camera's space, turned
++ * 900|sin g| degrees about Y and 6cos(8f) about X and Z, in the item's FIXED display (turned 180 degrees about Y): here a
++ * flat sprite under the page's perspective.
++ */
++const ItemActivation = ({ activation }: { activation: NonNullable<typeof gameEventsState['itemActivation']> }) => {
++  const host = useRef<HTMLDivElement>(null)
++  const item = useRef<HTMLDivElement>(null)
++  const texture = resolveItemTextures(activation.item).texture ?? resolveItemTextures({ name: 'totem_of_undying' }).texture
++  useEffect(() => {
++    let frame = 0
++    const draw = () => {
++      const f = (performance.now() - activation.at) / (40 * TICK_MS)
++      if (f >= 1 || !host.current || !item.current) {
++        if (item.current) item.current.style.visibility = 'hidden'
++        return
++      }
++      frame = requestAnimationFrame(draw)
++      const width = host.current.clientWidth
++      const height = host.current.clientHeight
++      // (the focal length in GUI pixels: a block at a distance of 1 spans it)
++      const focal = height / 2 / Math.tan(fovRadians() / 2)
++      const f2 = f * f
++      const f3 = f * f2
++      const g = (10.25 * f3 * f2 - 24.95 * f2 * f2 + 25.5 * f3 - 13.8 * f2 + 4 * f) * Math.PI
++      const swing = Math.abs(Math.sin(g * 2))
++      const x = activation.offX * 0.3 * (width / height) * swing
++      const y = activation.offY * 0.3 * swing
++      const distance = 10 - 9 * Math.sin(g)
++      const wobble = 6 * Math.cos(f * 8)
++      host.current.style.perspective = `${focal}px`
++      const size = 0.8 * focal
++      Object.assign(item.current.style, {
++        visibility: 'visible',
++        width: `${size}px`,
++        height: `${size}px`,
++        marginLeft: `${-size / 2}px`,
++        marginTop: `${-size / 2}px`,
++        transform: `translate3d(${x * focal}px, ${-y * focal}px, ${focal - distance * focal}px) rotateY(${180 + 900 * Math.abs(Math.sin(g))}deg) rotateX(${-wobble}deg) rotateZ(${-wobble}deg)`,
++      })
++    }
++    draw()
++    return () => cancelAnimationFrame(frame)
++  }, [activation])
++  if (!texture) return null
++  return <div ref={host} className='game-event-overlay game-event-item-activation'>
++    <div ref={item} className='game-event-item' style={{ backgroundImage: `url(${texture})`, visibility: 'hidden' }} />
++  </div>
++}
++
++export default () => {
++  const { winScreen, elderGuardianAt, itemActivation } = useSnapshot(gameEventsState)
++  const { showUI } = useSnapshot(miscUiState)
++  const modals = useSnapshot(activeModalStack)
++  // (each effect ends by itself: its component stays until the next one replaces it)
++  return <>
++    {elderGuardianAt > 0 && <ElderGuardianCurse key={elderGuardianAt} at={elderGuardianAt} />}
++    {itemActivation && showUI && <ItemActivation key={itemActivation.at} activation={itemActivation as NonNullable<typeof gameEventsState['itemActivation']>} />}
++    {winScreen && modals.some(modal => modal.reactType === WIN_SCREEN_MODAL) && <WinScreen />}
++  </>
++}
+diff --git a/src/react/WinScreen.tsx b/src/react/WinScreen.tsx
+new file mode 100644
+index 0000000..ad3e574
+--- /dev/null
++++ b/src/react/WinScreen.tsx
+@@ -0,0 +1,222 @@
++// Vanilla's WinScreen after the dragon (win_game 1, gameEvents.ts): the End Poem, the credits, the poem's closing words,
++// scrolling half a GUI pixel a tick over the end portal (endPortalBackground.ts) under the credits' vignette, the
++// game's logo first. Space speeds it up five times (each Ctrl held with it adds fifteen), the up arrow scrolls back, Esc
++// leaves; at the end, or on leaving, the player is put back in the world (bot.respawnAfterWin). The texts are the game's
++// own files, which the release carries in vanilla-assets/ (lock.json vanillaAssets): one missing is left out, as the
++// game does with a file it cannot read.
++import './winScreen.css'
++import { useEffect, useMemo, useRef, useState } from 'react'
++import creditsVignettePng from 'mc-assets/dist/other-textures/latest/misc/credits_vignette.png'
++import { formatMessage, type MessageFormatPart } from '../chatUtils'
++import { closeWinScreen, WIN_SCREEN_MODAL } from '../gameEvents'
++import { hideModal } from '../globalState'
++import { startEndPortalBackground } from './endPortalBackground'
++import MessageFormatted from './MessageFormatted'
++
++type Line = { parts: MessageFormatPart[], centered?: boolean, poem?: boolean }
++type Credits = Array<{ section: string, disciplines: Array<{ discipline: string, titles: Array<{ title: string, names: string[] }> }> }>
++type Texts = { poem: string | null, credits: Credits | null, postcredits: string | null }
++
++const LINE_HEIGHT = 12
++// (unmodifiedScrollSpeed with the poem: GUI pixels a tick)
++const SCROLL_SPEED = 0.5
++const OBFUSCATE_TOKEN = '§f§k§a§b'
++const NAME_PREFIX = '           '
++const SECTION_HEADING: MessageFormatPart[] = [{ text: '============', color: 'white' }]
++const EMPTY: Line = { parts: [] }
++
++const fetched = async <T, >(name: string, read: (response: Response) => Promise<T>): Promise<T | null> => {
++  try {
++    const response = await fetch(`vanilla-assets/minecraft/texts/${name}`)
++    if (!response.ok) throw new Error(`${response.status}`)
++    return await read(response)
++  } catch (err) {
++    console.warn(`Couldn't load credits from file texts/${name}`, err)
++    return null
++  }
++}
++
++let texts: Promise<Texts> | undefined
++const loadTexts = async () => {
++  texts ??= Promise.all([
++    fetched('end.txt', async r => r.text()),
++    fetched('credits.json', async r => r.json() as Promise<Credits>),
++    fetched('postcredits.txt', async r => r.text()),
++  ]).then(([poem, credits, postcredits]) => ({ poem, credits, postcredits }))
++  const loaded = await texts
++  // (a failed file asked again next time)
++  if (!loaded.poem || !loaded.credits || !loaded.postcredits) texts = undefined
++  return loaded
++}
++
++/** the game's RandomSource with a seed (java.util.Random's generator): nextInt for the obfuscated words' lengths */
++const javaRandom = (seed: bigint) => {
++  const mask = (1n << 48n) - 1n
++  let state = (seed ^ 0x5_DE_EC_E6_6Dn) & mask
++  const next = (bits: number) => {
++    state = (state * 0x5_DE_EC_E6_6Dn + 0xBn) & mask
++    return Number(state >> BigInt(48 - bits))
++  }
++  return {
++    nextInt (bound: number) {
++      if ((bound & (bound - 1)) === 0) return Number((BigInt(bound) * BigInt(next(31))) >> 31n)
++      let bits: number
++      let value: number
++      do {
++        bits = next(31)
++        value = bits % bound
++      } while (bits - value + (bound - 1) > 0x7F_FF_FF_FF)
++      return value
++    }
++  }
++}
++
++/** WinScreen.addPoemFile: each line its paragraph (wrapped at 256), an empty line after it, eight at the end */
++const poemLines = (text: string, playerName: string): Line[] => {
++  const random = javaRandom(8_124_371n)
++  const lines: Line[] = []
++  if (text) {
++    for (let line of text.replace(/\r?\n$/, '').split(/\r?\n/)) {
++      line = line.replaceAll('PLAYERNAME', playerName)
++      let i: number
++      while ((i = line.indexOf(OBFUSCATE_TOKEN)) !== -1) {
++        line = `${line.slice(0, i)}§f§k${'XXXXXXXX'.slice(0, random.nextInt(4) + 3)}${line.slice(i + OBFUSCATE_TOKEN.length)}`
++      }
++      // (a line with nothing to draw makes no line of its own, as the game's Font.split: only the empty line after it)
++      const parts = formatMessage(line)
++      if (parts.length) lines.push({ parts, poem: true })
++      lines.push(EMPTY)
++    }
++  }
++  for (let j = 0; j < 8; j++) lines.push(EMPTY)
++  return lines
++}
++
++/** WinScreen.addCreditsFile */
++const creditsLines = (credits: Credits): Line[] => {
++  const lines: Line[] = []
++  for (const section of credits) {
++    lines.push({ parts: SECTION_HEADING, centered: true }, { parts: [{ text: section.section, color: 'yellow' }], centered: true }, { parts: SECTION_HEADING, centered: true }, EMPTY, EMPTY)
++    for (const discipline of section.disciplines ?? []) {
++      if (discipline.discipline) lines.push({ parts: [{ text: discipline.discipline, color: 'yellow' }], centered: true }, EMPTY, EMPTY)
++      for (const title of discipline.titles ?? []) {
++        lines.push({ parts: [{ text: title.title, color: 'gray' }] })
++        for (const name of title.names ?? []) lines.push({ parts: [{ text: `${NAME_PREFIX}${name}`, color: 'white' }] })
++        lines.push(EMPTY, EMPTY)
++      }
++    }
++  }
++  return lines
++}
++
++const WinScreenLines = ({ lines }: { lines: Line[] }) => {
++  return <>
++    {lines.map((line, i) => (
++      <div key={i} className={`winScreen-line${line.centered ? ' winScreen-centered' : ''}${line.poem ? ' winScreen-poem' : ''}`}>
++        {line.parts.length > 0 && <MessageFormatted parts={line.parts} />}
++      </div>
++    ))}
++  </>
++}
++
++export default () => {
++  const [loaded, setLoaded] = useState<Texts | null>(null)
++  const root = useRef<HTMLDivElement>(null)
++  const scroller = useRef<HTMLDivElement>(null)
++  const linesBox = useRef<HTMLDivElement>(null)
++  const canvas = useRef<HTMLCanvasElement>(null)
++
++  useEffect(() => {
++    let alive = true
++    void loadTexts().then(result => {
++      if (alive) setLoaded(result)
++    })
++    return () => {
++      alive = false
++    }
++  }, [])
++
++  const lines = useMemo(() => {
++    if (!loaded) return null
++    const playerName = bot?.username ?? ''
++    return [
++      ...loaded.poem === null ? [] : poemLines(loaded.poem, playerName),
++      ...loaded.credits === null ? [] : creditsLines(loaded.credits),
++      ...loaded.postcredits === null ? [] : poemLines(loaded.postcredits, playerName),
++    ]
++  }, [loaded])
++
++  // the background
++  useEffect(() => {
++    if (!canvas.current) return
++    const startAge = Number(bot?.time?.age ?? 0)
++    const startedAt = performance.now()
++    return startEndPortalBackground(canvas.current, () => ((startAge + (performance.now() - startedAt) / 50) % 24_000) / 24_000)
++  }, [])
++
++  // the scroll, its keys and its end
++  useEffect(() => {
++    if (!lines) return
++    let scroll = 0
++    let direction = 1
++    let speedup = false
++    const modifiers = new Set<string>()
++    const speed = () => (speedup ? SCROLL_SPEED * (5 + modifiers.size * 15) : SCROLL_SPEED) * direction
++    const onKey = (e: KeyboardEvent) => {
++      const down = e.type === 'keydown'
++      switch (e.code) {
++        case 'ArrowUp':
++          direction = down ? -1 : 1
++          break
++        case 'ControlLeft':
++        case 'ControlRight':
++          if (down) modifiers.add(e.code)
++          else modifiers.delete(e.code)
++          break
++        case 'Space':
++          speedup = down
++          break
++      }
++    }
++    window.addEventListener('keydown', onKey)
++    window.addEventListener('keyup', onKey)
++    let last = performance.now()
++    let frame = 0
++    const step = (now: number) => {
++      frame = requestAnimationFrame(step)
++      // (the game's frame delta in ticks)
++      scroll = Math.max(0, scroll + ((now - last) / 50) * speed())
++      last = now
++      const height = root.current?.clientHeight ?? 0
++      const total = Math.ceil(linesBox.current?.offsetHeight ?? lines.length * LINE_HEIGHT)
++      if (scroll > total + height + height + 24) {
++        cancelAnimationFrame(frame)
++        closeWinScreen()
++        hideModal({ reactType: WIN_SCREEN_MODAL }, undefined, { force: true })
++        return
++      }
++      if (scroller.current) scroller.current.style.transform = `translateY(${-scroll}px)`
++    }
++    frame = requestAnimationFrame(step)
++    return () => {
++      cancelAnimationFrame(frame)
++      window.removeEventListener('keydown', onKey)
++      window.removeEventListener('keyup', onKey)
++    }
++  }, [lines])
++
++  return (
++    <div ref={root} className='winScreen'>
++      <canvas ref={canvas} className='winScreen-background' />
++      <div className='winScreen-vignette' style={{ backgroundImage: `url(${creditsVignettePng})` }} />
++      <div ref={scroller} className='winScreen-scroll'>
++        <div className='winScreen-logo'>
++          <div className='winScreen-edition' />
++        </div>
++        <div ref={linesBox} className='winScreen-lines'>
++          {lines && <WinScreenLines lines={lines} />}
++        </div>
++      </div>
++    </div>
++  )
++}
+diff --git a/src/react/deathScreen.css b/src/react/deathScreen.css
+index 07d9eea..dd9051b 100644
+--- a/src/react/deathScreen.css
++++ b/src/react/deathScreen.css
+@@ -1,33 +1,72 @@
++/* vanilla's DeathScreen in GUI pixels (the #ui-root's scale): its gradient 0x60500000 → 0xA0803030 over the world */
+ .deathScreen-container {
+     position: fixed;
+     inset: 0;
+-    background: rgba(255, 0, 0, 0.5);
++    background: linear-gradient(to bottom, rgba(80, 0, 0, 0.376), rgba(128, 48, 48, 0.627));
+     z-index: 10;
++    color: white;
++    text-align: center;
++    white-space: nowrap;
+ }
+ 
+-.deathScreen {
+-    position: fixed;
+-    top: 20%;
++/* the title drawn at twice the size, its top at y 30 of the scaled pose */
++.deathScreen-title {
++    position: absolute;
++    top: 60px;
+     left: 0;
+     right: 0;
+-    display: flex;
+-    flex-direction: column;
+-    align-items: center;
++    font-size: 20px;
++    line-height: 18px;
++    text-shadow: 2px 2px #3f3f3f;
+ }
+ 
+-.deathScreen-title {
+-    color: white;
+-    margin-bottom: 10px;
++.deathScreen-line {
++    font-size: 10px;
++    line-height: 9px;
++    text-shadow: 1px 1px #3f3f3f;
++}
++
++.deathScreen-reason,
++.deathScreen-score {
++    position: absolute;
++    left: 0;
++    right: 0;
+ }
+ 
+ .deathScreen-reason {
+-    color: white;
+-    margin-bottom: 20px;
+-    font-weight: normal;
++    top: 85px;
+ }
+ 
+-.deathScreen-buttons-grouped {
++.deathScreen-score {
++    top: 100px;
++}
++
++.deathScreen-button {
++    position: absolute;
++    left: calc(50% - 100px);
++}
++
++.deathScreen-respawn {
++    top: calc(25% + 72px);
++}
++
++.deathScreen-title-screen {
++    top: calc(25% + 96px);
++}
++
++/* ConfirmScreen: title, message (none here), then the buttons 16 px lower, the whole centred */
++.deathScreen-confirm {
++    position: absolute;
++    inset: 0;
+     display: flex;
+     flex-direction: column;
+-    gap: 5px;
++    align-items: center;
++    justify-content: center;
++    gap: 8px;
++}
++
++.deathScreen-confirm-buttons {
++    display: flex;
++    gap: 4px;
++    margin-top: 25px;
+ }
+diff --git a/src/react/endPortalBackground.ts b/src/react/endPortalBackground.ts
+new file mode 100644
+index 0000000..ffd25bf
+--- /dev/null
++++ b/src/react/endPortalBackground.ts
+@@ -0,0 +1,122 @@
++// The win screen's background (vanilla WinScreen.extractBackground with the poem: the END_PORTAL pipeline over the
++// whole screen): the game's end portal shader (rendertype_end_portal.fsh, 15 layers of end_portal.png over end_sky.png,
++// projected from the screen), drawn on a canvas of its own with WebGL 2 while the screen is open.
++import endSkyPng from 'mc-assets/dist/other-textures/latest/environment/end_sky.png'
++import endPortalPng from 'mc-assets/dist/other-textures/latest/entity/end_portal/end_portal.png'
++
++const VERTEX = `#version 300 es
++in vec2 position;
++out vec4 texProj0;
++void main() {
++  gl_Position = vec4(position, 0.0, 1.0);
++  // (projection.glsl projection_from_position)
++  vec4 projection = gl_Position * 0.5;
++  projection.xy = vec2(projection.x + projection.w, projection.y + projection.w);
++  projection.zw = gl_Position.zw;
++  texProj0 = projection;
++}`
++
++const FRAGMENT = `#version 300 es
++precision highp float;
++uniform sampler2D Sampler0;
++uniform sampler2D Sampler1;
++uniform float GameTime;
++in vec4 texProj0;
++out vec4 fragColor;
++const vec3 COLORS[16] = vec3[](
++  vec3(0.022087, 0.098399, 0.110818), vec3(0.011892, 0.095924, 0.089485), vec3(0.027636, 0.101689, 0.100326),
++  vec3(0.046564, 0.109883, 0.114838), vec3(0.064901, 0.117696, 0.097189), vec3(0.063761, 0.086895, 0.123646),
++  vec3(0.084817, 0.111994, 0.166380), vec3(0.097489, 0.154120, 0.091064), vec3(0.106152, 0.131144, 0.195191),
++  vec3(0.097721, 0.110188, 0.187229), vec3(0.133516, 0.138278, 0.148582), vec3(0.070006, 0.243332, 0.235792),
++  vec3(0.196766, 0.142899, 0.214696), vec3(0.047281, 0.315338, 0.321970), vec3(0.204675, 0.390010, 0.302066),
++  vec3(0.080955, 0.314821, 0.661491)
++);
++const mat4 SCALE_TRANSLATE = mat4(0.5, 0.0, 0.0, 0.25, 0.0, 0.5, 0.0, 0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
++mat2 mat2_rotate_z(float radians) {
++  return mat2(cos(radians), -sin(radians), sin(radians), cos(radians));
++}
++mat4 end_portal_layer(float layer) {
++  mat4 translate = mat4(1.0, 0.0, 0.0, 17.0 / layer, 0.0, 1.0, 0.0, (2.0 + layer / 1.5) * (GameTime * 1.5), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
++  mat2 rotate = mat2_rotate_z(radians((layer * layer * 4321.0 + layer * 9.0) * 2.0));
++  mat2 scale = mat2((4.5 - layer / 4.0) * 2.0);
++  return mat4(scale * rotate) * translate * SCALE_TRANSLATE;
++}
++void main() {
++  vec3 color = textureProj(Sampler0, texProj0).rgb * COLORS[0];
++  for (int i = 0; i < 15; i++) {
++    color += textureProj(Sampler1, texProj0 * end_portal_layer(float(i + 1))).rgb * COLORS[i];
++  }
++  fragColor = vec4(color, 1.0);
++}`
++
++/**
++ * The shader drawn on `canvas` each frame until the returned function stops it; `gameTime()`: the game's GameTime
++ * uniform ((day ticks + partial tick) / 24000). Without WebGL 2 the canvas stays black, as the screen behind it.
++ */
++export const startEndPortalBackground = (canvas: HTMLCanvasElement, gameTime: () => number) => {
++  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false })
++  if (!gl) return () => {}
++  const shader = (type: number, source: string) => {
++    const s = gl.createShader(type)!
++    gl.shaderSource(s, source)
++    gl.compileShader(s)
++    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.warn('end portal shader:', gl.getShaderInfoLog(s))
++    return s
++  }
++  const program = gl.createProgram()!
++  gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX))
++  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT))
++  gl.linkProgram(program)
++  gl.useProgram(program)
++  const buffer = gl.createBuffer()
++  gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
++  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
++  const position = gl.getAttribLocation(program, 'position')
++  gl.enableVertexAttribArray(position)
++  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
++  const timeUniform = gl.getUniformLocation(program, 'GameTime')
++
++  const textures = [endSkyPng, endPortalPng].map((url, unit) => {
++    const texture = gl.createTexture()
++    gl.activeTexture(gl.TEXTURE0 + unit)
++    gl.bindTexture(gl.TEXTURE_2D, texture)
++    // (black until the image is there; the game's samplers: repeat, nearest)
++    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
++    gl.uniform1i(gl.getUniformLocation(program, `Sampler${unit}`), unit)
++    const image = new Image()
++    image.onload = () => {
++      if (gl.isContextLost()) return
++      gl.activeTexture(gl.TEXTURE0 + unit)
++      gl.bindTexture(gl.TEXTURE_2D, texture)
++      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
++    }
++    image.src = url
++    return texture
++  })
++
++  let frame = 0
++  const draw = () => {
++    frame = requestAnimationFrame(draw)
++    const width = Math.max(1, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 2)))
++    const height = Math.max(1, Math.round(canvas.clientHeight * Math.min(devicePixelRatio, 2)))
++    if (canvas.width !== width || canvas.height !== height) {
++      canvas.width = width
++      canvas.height = height
++    }
++    gl.viewport(0, 0, width, height)
++    gl.uniform1f(timeUniform, gameTime())
++    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
++  }
++  draw()
++  return () => {
++    cancelAnimationFrame(frame)
++    for (const texture of textures) gl.deleteTexture(texture)
++    gl.deleteBuffer(buffer)
++    gl.deleteProgram(program)
++    gl.getExtension('WEBGL_lose_context')?.loseContext()
++  }
++}
+diff --git a/src/react/gameEventOverlays.css b/src/react/gameEventOverlays.css
+new file mode 100644
+index 0000000..45affed
+--- /dev/null
++++ b/src/react/gameEventOverlays.css
+@@ -0,0 +1,21 @@
++/* drawn over the world and under the interface, as the game's particles and screen effects (FireRenderer's layer) */
++.game-event-overlay {
++    position: fixed;
++    inset: 0;
++    z-index: -1;
++    pointer-events: none;
++    overflow: hidden;
++}
++
++.game-event-item-activation {
++    perspective-origin: 50% 50%;
++}
++
++.game-event-item {
++    position: absolute;
++    left: 50%;
++    top: 50%;
++    background-size: 100% 100%;
++    image-rendering: pixelated;
++    backface-visibility: visible;
++}
+diff --git a/src/react/winScreen.css b/src/react/winScreen.css
+new file mode 100644
+index 0000000..2b4349b
+--- /dev/null
++++ b/src/react/winScreen.css
+@@ -0,0 +1,81 @@
++/* vanilla's WinScreen in GUI pixels (the #ui-root's scale), over everything in game */
++.winScreen {
++    position: fixed;
++    inset: 0;
++    z-index: 30;
++    overflow: hidden;
++    color: white;
++    background: black;
++}
++
++.winScreen-background {
++    position: absolute;
++    inset: 0;
++    width: 100%;
++    height: 100%;
++}
++
++/* credits_vignette.png with the VIGNETTE pipeline's blend (ZERO, ONE_MINUS_SRC_COLOR): what is under it times 1 - the
++   image, over the background only */
++.winScreen-vignette {
++    position: absolute;
++    inset: 0;
++    background-size: 100% 100%;
++    filter: invert(1);
++    mix-blend-mode: multiply;
++}
++
++/* the scrolled content starts a screen below: the logo at height + 50, the lines 100 lower */
++.winScreen-scroll {
++    position: absolute;
++    top: 100%;
++    left: 0;
++    right: 0;
++    will-change: transform;
++}
++
++/* LogoRenderer: the 256×44 logo centred, the edition 128×14 under it (7 px over it) */
++.winScreen-logo {
++    position: absolute;
++    top: 50px;
++    left: calc(50% - 128px);
++    width: 256px;
++    height: 44px;
++    background-image: var(--title-gui);
++    background-size: 256px;
++    background-repeat: no-repeat;
++}
++
++.winScreen-edition {
++    position: absolute;
++    top: 37px;
++    left: 64px;
++    width: 128px;
++    height: 14px;
++    background-image: url('../../assets/edition.png');
++    background-size: 128px;
++    background-repeat: no-repeat;
++}
++
++/* the lines from x = width/2 - 128, 12 px apart; the poem's wrapped at 256 */
++.winScreen-lines {
++    position: absolute;
++    top: 150px;
++    left: calc(50% - 128px);
++    width: 256px;
++    font-size: 10px;
++    line-height: 12px;
++}
++
++.winScreen-line {
++    min-height: 12px;
++    white-space: pre;
++}
++
++.winScreen-centered {
++    text-align: center;
++}
++
++.winScreen-poem {
++    white-space: pre-wrap;
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 6257731..522a6c9 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -75,6 +75,7 @@ import FullscreenTime from './react/FullscreenTime'
+ import StorageConflictModal from './react/StorageConflictModal'
+ import ProxiesList from './react/ProxiesList'
+ import FireRenderer from './react/FireRenderer'
++import GameEventOverlays from './react/GameEventOverlays'
+ import MonacoEditor from './react/MonacoEditor'
+ import IframeModal from './react/IframeModal'
+ import OverlayModelViewer from './react/OverlayModelViewer'
+@@ -192,6 +193,7 @@ const InGameUi = () => {
+       <PerComponentErrorBoundary>
+         {/* (burning: the flames stay in view with the interface hidden, F1, as in the game) */}
+         {!disabledUiParts.includes('fire') && <FireRenderer />}
++        <GameEventOverlays />
+         <PauseScreen />
+         <FullscreenTime />
+         <MineflayerPluginHud />

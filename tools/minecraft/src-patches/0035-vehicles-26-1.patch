@@ -1,0 +1,2820 @@
+diff --git a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+index eb286e6..e8f6d5d 100644
+--- a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
++++ b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+@@ -1,3 +1,41 @@
++diff --git a/src/index.ts b/src/index.ts
++index 1385194a652ac379bc1081be8a20447e02aaebd8..deecc6b93944880a2c53392318d5d6b625f91150 100644
++--- a/src/index.ts
+++++ b/src/index.ts
++@@ -28,6 +28,8 @@ export { EPhysicsCtx, PhysicsWorldSettings } from "./physics/settings";
++ export { BaseSimulator } from "./simulators";
++ export { EntityPhysics, BotcraftPhysics, BoatPhysics, HorsePhysics } from "./physics/engines";
++ export { EntityState, PlayerState, PlayerPoses, IEntityState, BoatState, BoatStatus, HorseState } from "./physics/states";
+++export { mountKindOf, isRideableJumping, riderInputOf, DASH_COOLDOWN_TICKS } from "./physics/states";
+++export type { MountKind } from "./physics/states";
++ export { ControlStateHandler } from "./physics/player";
++ 
++ export type { SimulationGoal, Controller, OnGoalReachFunction }from "./simulators";
++diff --git a/src/physics/engines/boatPhysics.ts b/src/physics/engines/boatPhysics.ts
++index 587dd23e74e4408db7464a9f1d99b39e1343969f..8ae760ae3e8e1d8a2b567233abd2385730d33e6c 100644
++--- a/src/physics/engines/boatPhysics.ts
+++++ b/src/physics/engines/boatPhysics.ts
++@@ -238,13 +238,13 @@ export class BoatPhysics extends EntityPhysics {
++             if (block.name === "lily_pad") continue;
++             const shapes = block.shapes;
++             if (!shapes?.length) continue;
++-            for (const shape of shapes) {
++-              const blockBB = new AABB(shape[0], shape[1], shape[2], shape[3], shape[4], shape[5]);
++-              blockBB.translate(cursor.x, cursor.y, cursor.z);
++-              if (blockBB.intersects(groundBB)) {
++-                frictionSum += this.blockSlipperiness[block.type] ?? cfg.defaultBlockFriction;
++-                count++;
++-              }
+++            // (Shapes.joinIsNotEmpty of the block's whole shape: a block counts once, whatever its boxes)
+++            const touches = shapes.some((shape) =>
+++              new AABB(shape[0], shape[1], shape[2], shape[3], shape[4], shape[5]).translate(cursor.x, cursor.y, cursor.z).intersects(groundBB),
+++            );
+++            if (touches) {
+++              frictionSum += this.blockSlipperiness[block.type] ?? cfg.defaultBlockFriction;
+++              count++;
++             }
++           }
++         }
+ diff --git a/src/physics/engines/botcraft.ts b/src/physics/engines/botcraft.ts
+ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..e9f2b49d3883e63419d1373d2bfd7a6b64d2c580 100644
+ --- a/src/physics/engines/botcraft.ts
+@@ -1192,6 +1230,723 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..8a77adce434811679b3b1cfbf0f5d677
+      const cursor = new Vec3(0, 0, 0);
+      for (cursor.y = Math.floor(bb.minY); cursor.y <= Math.floor(bb.maxY); cursor.y++) {
+        for (cursor.z = Math.floor(bb.minZ); cursor.z <= Math.floor(bb.maxZ); cursor.z++) {
++diff --git a/src/physics/engines/horsePhysics.ts b/src/physics/engines/horsePhysics.ts
++index 10672567f9c2bd7adeafeaddca4b350b91d53044..5d49f1fa92d176114a6dccb2bae917902db900af 100644
++--- a/src/physics/engines/horsePhysics.ts
+++++ b/src/physics/engines/horsePhysics.ts
++@@ -3,7 +3,7 @@ import md from "minecraft-data";
++ import { Block } from "prismarine-block";
++ import { Vec3 } from "vec3";
++ import { EPhysicsCtx } from "../settings/entityPhysicsCtx";
++-import { HorseState } from "../states/horseState";
+++import { DASH_COOLDOWN_TICKS, HorseState } from "../states/horseState";
++ import { IEntityState } from "../states";
++ import { EntityPhysics } from "./entityPhysics";
++ 
++@@ -11,20 +11,61 @@ type PhysicsWorld = {
++   getBlock(pos: Vec3): Block | null | undefined;
++ };
++ 
++-const GRAVITY = Math.fround(0.08);
+++type Input = { x: number; y: number; z: number };
+++
+++const DEG = Math.fround(0.017453292);
++ const VERTICAL_DRAG = Math.fround(0.98);
++-const AIR_HORIZONTAL_INERTIA = Math.fround(0.91);
++-const WATER_SLOWDOWN = Math.fround(0.8);
++-const WATER_INPUT_ACCEL = Math.fround(0.02);
++-const GROUND_FRICTION_MULTIPLIER = Math.fround(0.91);
+++const AIR_FRICTION = Math.fround(0.91);
++ const FRICTION_INFLUENCED_SPEED_FACTOR = Math.fround(0.21600002);
++ const DEFAULT_BLOCK_FRICTION = Math.fround(0.6);
++ const HONEY_JUMP_FACTOR = Math.fround(0.5);
+++const SOUL_SAND_SPEED_FACTOR = Math.fround(0.4);
+++const HONEY_SPEED_FACTOR = Math.fround(0.4);
+++/** AbstractHorse.executeRidersJump's forward impulse */
++ const FORWARD_JUMP_IMPULSE = Math.fround(0.4);
+++/** Camel.DASH_HORIZONTAL_MOMENTUM, DASH_VERTICAL_MOMENTUM, RUNNING_SPEED_BONUS */
+++const CAMEL_DASH_HORIZONTAL = Math.fround(22.2222);
+++const CAMEL_DASH_VERTICAL = Math.fround(1.4285);
+++const CAMEL_RUNNING_SPEED_BONUS = Math.fround(0.1);
+++/** AbstractNautilus: RIDDEN_SPEED_MODIFIER_IN_WATER / _ON_LAND, DASH_MOMENTUM_IN_WATER / _ON_LAND, NAUTILUS_WATER_RESISTANCE */
+++const NAUTILUS_SPEED_IN_WATER = Math.fround(0.0325);
+++const NAUTILUS_SPEED_ON_LAND = Math.fround(0.02);
+++const NAUTILUS_DASH_IN_WATER = Math.fround(1.2);
+++const NAUTILUS_DASH_ON_LAND = Math.fround(0.5);
+++const NAUTILUS_WATER_RESISTANCE = 0.9;
+++/** Pig.getRiddenSpeed, Strider.STEERING_MODIFIER / SUFFOCATE_STEERING_MODIFIER */
+++const PIG_STEERING = 0.225;
+++const STRIDER_STEERING = Math.fround(0.55);
+++const STRIDER_SUFFOCATE_STEERING = Math.fround(0.35);
+++/** HappyGhast.getRiddenInput's scale and travel's speed (flying speed × 5 / 3) */
+++const HAPPY_GHAST_INPUT_SCALE = 3.9000000953674316;
+++/** EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN (26.1) */
+++const FLOAT_WHILE_RIDDEN = new Set(["horse", "zombie_horse", "mule", "donkey", "camel", "camel_husk"]);
+++/** CollisionContext.isAbove's margin (1.0E-5F) */
+++const ABOVE_EPSILON = 9.999999747378752e-6;
++ 
+++/**
+++ * The local simulation of a mount its rider drives (vanilla 26.1 LivingEntity.aiStep's ridden part: travelRidden, with
+++ * each mount's getRiddenInput, tickRidden, getRiddenSpeed and travel; the mount's own tick after it), the state being a
+++ * HorseState of any MountKind. The client owns the mount's movement (Entity.isLocalInstanceAuthoritative) and sends its
+++ * position in vehicle_move; the server replays the move with its collisions and corrects it with vehicle_move when it
+++ * disagrees.
+++ */
++ export class HorsePhysics extends EntityPhysics {
+++  protected readonly lavaSourceStateId: number;
+++  /** The strider's feet height at the start of its move (CollisionContext.of(entity).entityBottom), while it moves */
+++  private standOnLavaBottom: number | null = null;
+++  protected readonly climbableIds: Set<number>;
+++
++   constructor(mcData: md.IndexedData) {
++     super(mcData);
+++    const lava = mcData.blocksByName.lava as any;
+++    this.lavaSourceStateId = lava?.minStateId ?? lava?.defaultState ?? -1;
+++    this.climbableIds = new Set(
+++      ["ladder", "vine", "scaffolding", "weeping_vines", "weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant"]
+++        .map((name) => mcData.blocksByName[name]?.id)
+++        .filter((id): id is number => id != null),
+++    );
++   }
++ 
++   simulate(simCtx: EPhysicsCtx, world: PhysicsWorld): IEntityState {
++@@ -39,29 +80,408 @@ export class HorsePhysics extends EntityPhysics {
++     }
++ 
++     state.worldReady = true;
++-    simCtx.stepHeight = 1.0;
++-    simCtx.gravity = GRAVITY;
++-    simCtx.airborneInertia = AIR_HORIZONTAL_INERTIA;
++-    simCtx.airborneAccel = Math.fround(state.movementSpeed * 0.1);
++-    simCtx.waterInertia = WATER_SLOWDOWN;
++-    simCtx.liquidAccel = WATER_INPUT_ACCEL;
+++    // (LivingEntity.maxUpStep: a mount a player drives steps at least a block)
+++    simCtx.stepHeight = Math.max(state.stepHeight, 1.0);
+++    simCtx.gravity = state.gravity;
++     simCtx.useControls = false;
++     simCtx.collisionBehavior = { blockEffects: true, affectedAfterCollision: true };
++ 
+++    // Entity.baseTick: the fluids around it, their current
++     this.updateFluidState(simCtx, state, world);
++-    this.applyGroundJump(state, world);
++ 
++-    const { strafe, forward } = state.getTravelInput();
++-    if (state.isInWater || state.isInLava) {
++-      this.travelInFluid(simCtx, state, strafe, forward, world);
++-    } else {
++-      this.travelInAir(simCtx, state, strafe, forward, world);
++-    }
+++    // LivingEntity.aiStep: a mob's negligible speeds dropped
+++    const vel = state.vel;
+++    if (Math.abs(vel.x) < 0.003) vel.x = 0;
+++    if (Math.abs(vel.y) < 0.003) vel.y = 0;
+++    if (Math.abs(vel.z) < 0.003) vel.z = 0;
+++
+++    // LivingEntity.travelRidden
+++    const input = this.getRiddenInput(state);
+++    this.tickRidden(state, input, world);
+++    const speed = this.getRiddenSpeed(state);
+++    this.travel(simCtx, state, input, speed, world);
+++
+++    // the mount's own tick, after its aiStep
+++    // (AbstractHorse.tick: a mount that is not rearing lets go of the stand sliding its rider's jump allowed)
+++    if ((state.kind === "horse" || state.kind === "camel") && !state.standing) state.allowStandSliding = false;
+++    if (state.kind === "strider") this.floatStrider(state, world);
+++    if (DASH_COOLDOWN_TICKS[state.kind] && state.jumpCooldown > 0) state.jumpCooldown--;
++ 
++     state.age++;
++     return state;
++   }
++ 
+++  /** getRiddenInput of each mount: (sideways, up, forward) */
+++  getRiddenInput(state: HorseState): Input {
+++    const { xxa, zza } = state.rider;
+++    switch (state.kind) {
+++      case "pig":
+++      case "strider":
+++        return { x: 0, y: 0, z: 1 };
+++      case "happy_ghast":
+++      case "nautilus": {
+++        let forward = 0;
+++        let up = 0;
+++        if (zza !== 0) {
+++          // (the rider's xRot: mineflayer's pitch is its opposite)
+++          const xRot = -state.riderPitch;
+++          let forwardLook = Math.fround(Math.cos(xRot));
+++          let upLook = Math.fround(-Math.sin(xRot));
+++          if (zza < 0) {
+++            forwardLook = Math.fround(forwardLook * -0.5);
+++            upLook = Math.fround(upLook * -0.5);
+++          }
+++          up = upLook;
+++          forward = forwardLook;
+++        }
+++        if (state.kind === "nautilus") return { x: xxa, y: up, z: forward };
+++        if (state.rider.jumping) up = Math.fround(up + 0.5);
+++        const scale = HAPPY_GHAST_INPUT_SCALE * state.flyingSpeed;
+++        return { x: xxa * scale, y: up * scale, z: forward * scale };
+++      }
+++      default: {
+++        // (Camel: none while it refuses to move; else AbstractHorse's)
+++        if (state.kind === "camel" && state.refuseToMove) return { x: 0, y: 0, z: 0 };
+++        if (state.onGround && state.jumpPendingScale === 0 && state.standing && !state.allowStandSliding) return { x: 0, y: 0, z: 0 };
+++        let forward = zza;
+++        if (forward <= 0) forward = Math.fround(forward * 0.25);
+++        return { x: Math.fround(xxa * 0.5), y: 0, z: forward };
+++      }
+++    }
+++  }
+++
+++  /** tickRidden of each mount: its rotation from the rider's, its rider's jump or dash, the boost's time */
+++  tickRidden(state: HorseState, input: Input, world: PhysicsWorld): void {
+++    switch (state.kind) {
+++      case "happy_ghast":
+++      case "nautilus": {
+++        const factor = state.kind === "happy_ghast" ? 0.08 : 0.5;
+++        state.yaw = state.yaw + wrapRadians(state.riderYaw - state.yaw) * factor;
+++        state.pitch = state.riderPitch * 0.5;
+++        if (state.kind === "nautilus") {
+++          if (state.jumpPendingScale > 0 && !state.isJumping) this.executeRidersJump(state, state.jumpPendingScale, input, world);
+++          state.jumpPendingScale = 0;
+++        }
+++        return;
+++      }
+++      case "pig":
+++      case "strider":
+++        state.yaw = state.riderYaw;
+++        state.pitch = state.riderPitch * 0.5;
+++        state.tickBoost();
+++        return;
+++      default:
+++        // (Camel.getRiddenRotation: a camel that refuses to move keeps its own)
+++        if (!(state.kind === "camel" && state.refuseToMove)) {
+++          state.yaw = state.riderYaw;
+++          state.pitch = state.riderPitch * 0.5;
+++        }
+++        if (state.onGround) {
+++          if (state.jumpPendingScale > 0 && !state.isJumping) this.executeRidersJump(state, state.jumpPendingScale, input, world);
+++          state.jumpPendingScale = 0;
+++        }
+++    }
+++  }
+++
+++  /** executeRidersJump: a horse's jump, a camel's or a nautilus' dash */
+++  executeRidersJump(state: HorseState, amount: number, input: Input, world: PhysicsWorld): void {
+++    const vel = state.vel;
+++    if (state.kind === "camel") {
+++      // (its look along the ground, normalized: its yaw's direction)
+++      const scale = CAMEL_DASH_HORIZONTAL * amount * state.movementSpeed * this.getBlockSpeedFactor(state, world);
+++      vel.x += -Math.sin(state.yaw) * scale;
+++      vel.z += -Math.cos(state.yaw) * scale;
+++      vel.y += CAMEL_DASH_VERTICAL * amount * this.getJumpPower(state, 1, world);
+++      state.jumpCooldown = DASH_COOLDOWN_TICKS.camel!;
+++      return;
+++    }
+++    if (state.kind === "nautilus") {
+++      // (the rider's look: Player.getLookAngle)
+++      const scale = (state.isInWater ? NAUTILUS_DASH_IN_WATER : NAUTILUS_DASH_ON_LAND) * amount * state.movementSpeed * this.getBlockSpeedFactor(state, world);
+++      const cosPitch = Math.cos(state.riderPitch);
+++      vel.x += -Math.sin(state.riderYaw) * cosPitch * scale;
+++      vel.y += Math.sin(state.riderPitch) * scale;
+++      vel.z += -Math.cos(state.riderYaw) * cosPitch * scale;
+++      state.jumpCooldown = DASH_COOLDOWN_TICKS.nautilus!;
+++      return;
+++    }
+++    vel.y = this.getJumpPower(state, amount, world);
+++    if (input.z > 0) {
+++      // (Mth.sin / cos of the vanilla yaw: sin(π - yaw), cos(π - yaw))
+++      const impulse = Math.fround(FORWARD_JUMP_IMPULSE * amount);
+++      vel.x += -impulse * Math.fround(Math.sin(state.yaw));
+++      vel.z += -impulse * Math.fround(Math.cos(state.yaw));
+++    }
+++  }
+++
+++  /** getRiddenSpeed of each mount */
+++  getRiddenSpeed(state: HorseState): number {
+++    switch (state.kind) {
+++      case "camel": {
+++        const bonus = state.rider.sprinting && state.jumpCooldown === 0 ? CAMEL_RUNNING_SPEED_BONUS : 0;
+++        return Math.fround(state.movementSpeed + bonus);
+++      }
+++      case "pig":
+++        return Math.fround(state.movementSpeed * PIG_STEERING * state.boostFactor());
+++      case "strider":
+++        return Math.fround(state.movementSpeed * (state.suffocating ? STRIDER_SUFFOCATE_STEERING : STRIDER_STEERING) * state.boostFactor());
+++      case "nautilus":
+++        return Math.fround((state.isInWater ? NAUTILUS_SPEED_IN_WATER : NAUTILUS_SPEED_ON_LAND) * state.movementSpeed);
+++      default:
+++        return state.movementSpeed;
+++    }
+++  }
+++
+++  /** travel of each mount (LivingEntity.travel, Camel's and HappyGhast's overrides) */
+++  travel(simCtx: EPhysicsCtx, state: HorseState, input: Input, speed: number, world: PhysicsWorld): void {
+++    if (state.kind === "happy_ghast") {
+++      const flying = Math.fround(Math.fround(state.flyingSpeed * 5) / 3);
+++      this.travelFlying(simCtx, state, input, flying, flying, flying, world);
+++      return;
+++    }
+++    if (state.kind === "camel" && state.refuseToMove && state.onGround) {
+++      state.vel.x = 0;
+++      state.vel.z = 0;
+++      input = { x: 0, y: input.y, z: 0 };
+++    }
+++    if ((state.isInWater || state.isInLava) && !this.canStandOnFluidAt(state, world)) {
+++      const isFalling = state.vel.y <= 0;
+++      const oldY = state.pos.y;
+++      if (state.isInWater) {
+++        this.travelInWater(simCtx, state, input, speed, isFalling, oldY, world);
+++        // LivingEntity.floatInWaterWhileRidden
+++        if (FLOAT_WHILE_RIDDEN.has(state.entityName) && state.waterHeight > this.getFluidJumpThreshold(simCtx)) state.vel.y += 0.03999999910593033;
+++      } else {
+++        this.travelInLava(simCtx, state, input, isFalling, oldY, world);
+++      }
+++      return;
+++    }
+++    this.travelInAir(simCtx, state, input, speed, world);
+++  }
+++
+++  /** LivingEntity.travelInAir */
+++  private travelInAir(simCtx: EPhysicsCtx, state: HorseState, input: Input, speed: number, world: PhysicsWorld): void {
+++    const blockFriction = state.onGround ? this.getBlockFriction(state, world) : Math.fround(1.0);
+++    const friction = Math.fround(blockFriction * AIR_FRICTION);
+++    // (getFrictionInfluencedSpeed; getFlyingSpeed: a speed tenth while a player drives it)
+++    const moveSpeed = state.onGround
+++      ? Math.fround(speed * Math.fround(FRICTION_INFLUENCED_SPEED_FACTOR / Math.fround(blockFriction * blockFriction * blockFriction)))
+++      : Math.fround(speed * 0.1);
+++    this.moveRelative(state, moveSpeed, input);
+++    const climbable = this.isClimbable(state, world);
+++    if (climbable) {
+++      // LivingEntity.handleOnClimbable
+++      state.vel.x = Math.min(Math.max(state.vel.x, -0.15000000596046448), 0.15000000596046448);
+++      state.vel.z = Math.min(Math.max(state.vel.z, -0.15000000596046448), 0.15000000596046448);
+++      state.vel.y = Math.max(state.vel.y, -0.15000000596046448);
+++    }
+++    this.move(simCtx, state, world);
+++    if (state.isCollidedHorizontally && climbable) state.vel.y = 0.2;
+++    state.vel.y -= state.gravity;
+++    state.vel.x *= friction;
+++    state.vel.y *= VERTICAL_DRAG;
+++    state.vel.z *= friction;
+++  }
+++
+++  /** LivingEntity.travelInWater, AbstractNautilus' own */
+++  private travelInWater(simCtx: EPhysicsCtx, state: HorseState, input: Input, speed: number, isFalling: boolean, oldY: number, world: PhysicsWorld): void {
+++    if (state.kind === "nautilus") {
+++      this.moveRelative(state, speed, input);
+++      this.move(simCtx, state, world);
+++      state.vel.scale(NAUTILUS_WATER_RESISTANCE);
+++      return;
+++    }
+++    // (getWaterSlowDown: the skeleton horse's 0.96; a mob never sprints)
+++    let slowDown = state.entityName === "skeleton_horse" ? Math.fround(0.96) : Math.fround(0.8);
+++    let waterSpeed = Math.fround(0.02);
+++    let waterWalker = state.waterMovementEfficiency;
+++    if (!state.onGround) waterWalker = Math.fround(waterWalker * 0.5);
+++    if (waterWalker > 0) {
+++      slowDown = Math.fround(slowDown + Math.fround(0.54600006 - slowDown) * waterWalker);
+++      waterSpeed = Math.fround(0.02 + Math.fround(speed - 0.02) * waterWalker);
+++    }
+++    this.moveRelative(state, waterSpeed, input);
+++    this.move(simCtx, state, world);
+++    if (state.isCollidedHorizontally && this.isClimbable(state, world)) state.vel.y = 0.2;
+++    state.vel.x *= slowDown;
+++    state.vel.y *= 0.800000011920929;
+++    state.vel.z *= slowDown;
+++    this.applyFluidFallingAdjustment(state, isFalling);
+++    this.jumpOutOfFluid(simCtx, state, oldY, world);
+++  }
+++
+++  /** LivingEntity.travelInLava */
+++  private travelInLava(simCtx: EPhysicsCtx, state: HorseState, input: Input, isFalling: boolean, oldY: number, world: PhysicsWorld): void {
+++    this.moveRelative(state, Math.fround(0.02), input);
+++    this.move(simCtx, state, world);
+++    if (state.lavaHeight <= this.getFluidJumpThreshold(simCtx)) {
+++      state.vel.x *= 0.5;
+++      state.vel.y *= 0.800000011920929;
+++      state.vel.z *= 0.5;
+++      this.applyFluidFallingAdjustment(state, isFalling);
+++    } else {
+++      state.vel.scale(0.5);
+++    }
+++    if (state.gravity !== 0) state.vel.y += -state.gravity / 4;
+++    this.jumpOutOfFluid(simCtx, state, oldY, world);
+++  }
+++
+++  /** LivingEntity.travelFlying */
+++  private travelFlying(simCtx: EPhysicsCtx, state: HorseState, input: Input, waterSpeed: number, lavaSpeed: number, airSpeed: number, world: PhysicsWorld): void {
+++    if (state.isInWater) {
+++      this.moveRelative(state, waterSpeed, input);
+++      this.move(simCtx, state, world);
+++      state.vel.scale(0.800000011920929);
+++    } else if (state.isInLava) {
+++      this.moveRelative(state, lavaSpeed, input);
+++      this.move(simCtx, state, world);
+++      state.vel.scale(0.5);
+++    } else {
+++      this.moveRelative(state, airSpeed, input);
+++      this.move(simCtx, state, world);
+++      state.vel.scale(0.9100000262260437);
+++    }
+++  }
+++
+++  /** LivingEntity.getFluidFallingAdjustedMovement (a mob never sprints) */
+++  private applyFluidFallingAdjustment(state: HorseState, isFalling: boolean): void {
+++    const gravity = state.gravity;
+++    if (gravity === 0) return;
+++    const vy = state.vel.y;
+++    state.vel.y = isFalling && Math.abs(vy - 0.005) >= 0.003 && Math.abs(vy - gravity / 16) < 0.003 ? -0.003 : vy - gravity / 16;
+++  }
+++
+++  /** LivingEntity.jumpOutOfFluid: against a wall it can climb out of, 0.3 up */
+++  private jumpOutOfFluid(simCtx: EPhysicsCtx, state: HorseState, oldY: number, world: PhysicsWorld): void {
+++    const vel = state.vel;
+++    if (state.isCollidedHorizontally && this.doesNotCollide(simCtx, state.pos.offset(vel.x, vel.y + 0.6000000238418579 - state.pos.y + oldY, vel.z), world)) {
+++      vel.y = 0.30000001192092896;
+++    }
+++  }
+++
+++  /** Entity.moveRelative (getInputVector): the input, at most a unit long, times the speed, turned by the yaw */
+++  moveRelative(state: HorseState, speed: number, input: Input): void {
+++    const lengthSqr = input.x * input.x + input.y * input.y + input.z * input.z;
+++    if (lengthSqr < 1.0e-7) return;
+++    const norm = lengthSqr > 1 ? Math.sqrt(lengthSqr) : 1;
+++    const x = (input.x / norm) * speed;
+++    const y = (input.y / norm) * speed;
+++    const z = (input.z / norm) * speed;
+++    // (the vanilla yaw is π - mineflayer's: sin the same, cos the opposite)
+++    const sin = Math.fround(Math.sin(state.yaw));
+++    const cos = Math.fround(-Math.cos(state.yaw));
+++    state.vel.x += x * cos - z * sin;
+++    state.vel.y += y;
+++    state.vel.z += z * cos + x * sin;
+++  }
+++
+++  /** Entity.move with its collisions; the strider stands on lava sources (LiquidBlock's collision shape for it) */
+++  private move(simCtx: EPhysicsCtx, state: HorseState, world: PhysicsWorld): void {
+++    this.standOnLavaBottom = state.kind === "strider" ? state.pos.y : null;
+++    try {
+++      this.moveEntity(simCtx, state.vel.x, state.vel.y, state.vel.z, world);
+++    } finally {
+++      this.standOnLavaBottom = null;
+++    }
+++    // (LivingEntity.getBlockSpeedFactor: lerped to 1 by the movement efficiency; moveEntity applied the bare factor)
+++    if (state.movementEfficiency > 0) {
+++      const factor = this.getBlockSpeedFactor(state, world);
+++      if (factor < 1 && factor > 0) {
+++        state.vel.x /= factor;
+++        state.vel.z /= factor;
+++        const lerped = factor + (1 - factor) * state.movementEfficiency;
+++        state.vel.x *= lerped;
+++        state.vel.z *= lerped;
+++      }
+++    }
+++  }
+++
+++  getSurroundingBBs(queryBB: AABB, world: any): AABB[] {
+++    const boxes = super.getSurroundingBBs(queryBB, world);
+++    const bottom = this.standOnLavaBottom;
+++    if (bottom == null) return boxes;
+++    // LiquidBlock.getCollisionShape: a lava source under an entity that can stand on lava (and no lava over it) is a
+++    // half-block high floor, once the entity is above it
+++    const cursor = new Vec3(0, 0, 0);
+++    for (cursor.y = Math.floor(queryBB.minY) - 1; cursor.y <= Math.floor(queryBB.maxY); cursor.y++) {
+++      if (!(bottom > cursor.y + 0.5 - ABOVE_EPSILON)) continue;
+++      for (cursor.z = Math.floor(queryBB.minZ); cursor.z <= Math.floor(queryBB.maxZ); cursor.z++) {
+++        for (cursor.x = Math.floor(queryBB.minX); cursor.x <= Math.floor(queryBB.maxX); cursor.x++) {
+++          const block = world.getBlock(cursor);
+++          if (!this.isLavaSource(block)) continue;
+++          if (world.getBlock(cursor.offset(0, 1, 0))?.type === this.lavaId) continue;
+++          boxes.push(new AABB(cursor.x, cursor.y, cursor.z, cursor.x + 1, cursor.y + 0.5, cursor.z + 1));
+++        }
+++      }
+++    }
+++    return boxes;
+++  }
+++
+++  private isLavaSource(block: Block | null | undefined): boolean {
+++    if (!block || block.type !== this.lavaId) return false;
+++    return Number((block.getProperties() as any).level ?? 0) === 0;
+++  }
+++
+++  /** Strider.canStandOnFluid: lava, at its feet's block */
+++  private canStandOnFluidAt(state: HorseState, world: PhysicsWorld): boolean {
+++    if (state.kind !== "strider") return false;
+++    return world.getBlock(state.pos.floored())?.type === this.lavaId;
+++  }
+++
+++  /** Strider.floatStrider: in lava and not standing on its surface, it rises */
+++  private floatStrider(state: HorseState, world: PhysicsWorld): void {
+++    if (!state.isInLava) return;
+++    const feet = state.pos.floored();
+++    const above = state.pos.y > feet.y + 0.5 - ABOVE_EPSILON;
+++    if (!above || world.getBlock(feet.offset(0, 1, 0))?.type === this.lavaId) {
+++      state.vel.scale(0.5);
+++      state.vel.y += 0.05;
+++    } else {
+++      state.onGround = true;
+++    }
+++  }
+++
+++  /** LivingEntity.getFluidJumpThreshold: 0.4, 0 for an eye under 0.4 (EntityType eyeHeight, else 0.85 × its height) */
+++  private getFluidJumpThreshold(simCtx: EPhysicsCtx): number {
+++    const state = simCtx.state as HorseState;
+++    const eyeHeight = state.kind === "nautilus" ? 0.2751 : state.height * 0.85;
+++    return eyeHeight < 0.4 ? 0 : 0.4;
+++  }
+++
+++  /** getBlockPosBelowThatAffectsMyMovement's block friction (Entity.getOnPos(0.500001)) */
+++  private getBlockFriction(state: HorseState, world: PhysicsWorld): number {
+++    const block = world.getBlock(new Vec3(state.pos.x, state.pos.y - 0.500001, state.pos.z));
+++    if (!block) return DEFAULT_BLOCK_FRICTION;
+++    return Math.fround(this.blockSlipperiness[block.type] ?? DEFAULT_BLOCK_FRICTION);
+++  }
+++
+++  /** Entity.getBlockSpeedFactor (soul sand, honey), lerped to 1 by the movement efficiency (LivingEntity) */
+++  private getBlockSpeedFactor(state: HorseState, world: PhysicsWorld): number {
+++    const speedOf = (block: Block | null | undefined) =>
+++      block?.type === this.soulsandId ? SOUL_SAND_SPEED_FACTOR : block?.type === this.honeyblockId ? HONEY_SPEED_FACTOR : 1;
+++    const here = world.getBlock(state.pos.floored());
+++    let factor = speedOf(here);
+++    if (factor === 1 && here?.type !== this.waterId && here?.type !== this.bubblecolumnId) {
+++      factor = speedOf(world.getBlock(new Vec3(state.pos.x, state.pos.y - 0.500001, state.pos.z)));
+++    }
+++    return factor + (1 - factor) * state.movementEfficiency;
+++  }
+++
+++  /** LivingEntity.getJumpPower(amount): jump strength × amount × the block's jump factor + the jump boost */
+++  private getJumpPower(state: HorseState, amount: number, world: PhysicsWorld): number {
+++    const jumpOf = (block: Block | null | undefined) => (block?.type === this.honeyblockId ? HONEY_JUMP_FACTOR : 1);
+++    const here = jumpOf(world.getBlock(state.pos.floored()));
+++    const factor = here === 1 ? jumpOf(world.getBlock(new Vec3(state.pos.x, state.pos.y - 0.500001, state.pos.z))) : here;
+++    const boost = state.jumpBoostLevel > 0 ? Math.fround(0.1 * state.jumpBoostLevel) : 0;
+++    return Math.fround(Math.fround(state.jumpStrength * amount) * factor + boost);
+++  }
+++
+++  /** LivingEntity.onClimbable for a mob: a climbable block at its feet */
+++  private isClimbable(state: HorseState, world: PhysicsWorld): boolean {
+++    const block = world.getBlock(state.pos.floored());
+++    return block != null && this.climbableIds.has(block.type);
+++  }
+++
++   private getHorseBB(simCtx: EPhysicsCtx, state: HorseState): AABB {
++     return this.getEntityBB(simCtx, state.pos);
++   }
++@@ -75,23 +495,17 @@ export class HorsePhysics extends EntityPhysics {
++     maxZ: number;
++   } {
++     const bb = this.getHorseBB(simCtx, state);
++-    const input = state.getTravelInput();
++-    const yaw = Math.PI - state.yaw;
++-    const sin = Math.sin(yaw);
++-    const cos = Math.cos(yaw);
++-    const dx = input.strafe * cos - input.forward * sin;
++-    const dz = input.forward * cos + input.strafe * sin;
++-    const swept = bb.clone().extend(dx, state.vel.y, dz);
++-    const stepBB = bb.clone().extend(dx, 1.0, dz);
+++    const reach = Math.max(1, Math.abs(state.vel.x) + Math.abs(state.vel.z));
+++    const swept = bb.clone().extend(state.vel.x, state.vel.y, state.vel.z);
++     const margin = 1;
++ 
++     return {
++-      minX: Math.floor(Math.min(bb.minX, swept.minX, stepBB.minX)) - margin,
++-      maxX: Math.ceil(Math.max(bb.maxX, swept.maxX, stepBB.maxX)) + margin,
++-      minY: Math.floor(Math.min(bb.minY, swept.minY, stepBB.minY)) - margin,
++-      maxY: Math.ceil(Math.max(bb.maxY, swept.maxY, stepBB.maxY)) + margin,
++-      minZ: Math.floor(Math.min(bb.minZ, swept.minZ, stepBB.minZ)) - margin,
++-      maxZ: Math.ceil(Math.max(bb.maxZ, swept.maxZ, stepBB.maxZ)) + margin,
+++      minX: Math.floor(Math.min(bb.minX, swept.minX) - reach) - margin,
+++      maxX: Math.ceil(Math.max(bb.maxX, swept.maxX) + reach) + margin,
+++      minY: Math.floor(Math.min(bb.minY, swept.minY)) - margin,
+++      maxY: Math.ceil(Math.max(bb.maxY, swept.maxY) + simCtx.stepHeight) + margin,
+++      minZ: Math.floor(Math.min(bb.minZ, swept.minZ) - reach) - margin,
+++      maxZ: Math.ceil(Math.max(bb.maxZ, swept.maxZ) + reach) + margin,
++     };
++   }
++ 
++@@ -111,119 +525,75 @@ export class HorsePhysics extends EntityPhysics {
++     return true;
++   }
++ 
+++  /**
+++   * Entity.updateFluidHeightAndDoFluidPushing for water and lava: the box (less 0.001) in each fluid, the fluid's height
+++   * over its feet, the water's current pushing it (a mob's push normalized, × 0.014)
+++   */
++   private updateFluidState(simCtx: EPhysicsCtx, state: HorseState, world: PhysicsWorld): void {
++-    const vel = state.vel;
++-    const waterBB = this.getHorseBB(simCtx, state).contract(0.001, state.vel.y < 0 ? 0.401 : 0.001, 0.001);
++-    const lavaBB = this.getHorseBB(simCtx, state).contract(0.1, state.vel.y < 0 ? 0.4 : 0, 0.1);
++-    state.isInWater = this.isInWaterApplyCurrent(waterBB, vel, world);
++-    state.isInLava = this.isMaterialInBB(lavaBB, this.lavaId, world);
++-  }
++-
++-  private getGroundFriction(simCtx: EPhysicsCtx, state: HorseState, world: PhysicsWorld): number {
++-    if (!state.onGround) return Math.fround(1.0);
++-    const blockPos = state.pos.floored().offset(0, -1, 0);
++-    const block = world.getBlock(blockPos);
++-    if (!block || block.boundingBox === "empty") return DEFAULT_BLOCK_FRICTION;
++-    return Math.fround(this.blockSlipperiness[block.type] ?? DEFAULT_BLOCK_FRICTION);
++-  }
++-
++-  private getBlockJumpFactor(simCtx: EPhysicsCtx, state: HorseState, world: PhysicsWorld): number {
++-    const posBlock = world.getBlock(state.pos.floored());
++-    const belowBlock = world.getBlock(state.pos.floored().offset(0, -1, 0));
++-    const posFactor = this.getBlockJumpFactorForBlock(posBlock);
++-    const belowFactor = this.getBlockJumpFactorForBlock(belowBlock);
++-    return posFactor === 1.0 ? belowFactor : posFactor;
++-  }
++-
++-  private getBlockJumpFactorForBlock(block: Block | null | undefined): number {
++-    if (!block) return 1.0;
++-    if (block.type === this.honeyblockId) return HONEY_JUMP_FACTOR;
++-    return 1.0;
++-  }
++-
++-  private applyGroundJump(state: HorseState, world: PhysicsWorld): void {
++-    if (!state.onGround) return;
++-    if (state.jumpPendingScale <= 0 || state.isJumping) return;
++-
++-    const blockJumpFactor = this.getBlockJumpFactor({} as EPhysicsCtx, state, world);
++-    const jumpBoostPower = state.jumpBoost > 0 ? Math.fround(0.1 * state.jumpBoost) : 0;
++-    const jumpVelocity = Math.fround(state.jumpStrength * state.jumpPendingScale * blockJumpFactor + jumpBoostPower);
++-    state.vel.y = Math.max(jumpVelocity, state.vel.y);
++-    state.isJumping = true;
++-    state.onGround = false;
++-
++-    const { forward } = state.getTravelInput();
++-    if (forward > 0) {
++-      const notchianYaw = Math.PI - state.yaw;
++-      const sin = Math.sin(notchianYaw);
++-      const cos = Math.cos(notchianYaw);
++-      const impulse = Math.fround(FORWARD_JUMP_IMPULSE * state.jumpPendingScale);
++-      state.vel.x = Math.fround(state.vel.x - impulse * sin);
++-      state.vel.z = Math.fround(state.vel.z + impulse * cos);
++-    }
++-
++-    state.jumpPendingScale = 0;
++-  }
++-
++-  private travelInAir(simCtx: EPhysicsCtx, state: HorseState, strafe: number, forward: number, world: PhysicsWorld): void {
++-    const groundFriction = this.getGroundFriction(simCtx, state, world);
++-    const horizontalFriction = Math.fround(groundFriction * GROUND_FRICTION_MULTIPLIER);
++-    const acceleration = state.onGround
++-      ? Math.fround(state.movementSpeed * (FRICTION_INFLUENCED_SPEED_FACTOR / (groundFriction * groundFriction * groundFriction)))
++-      : Math.fround(state.movementSpeed * 0.1);
++-
++-    this.applyHorseHeading(simCtx, strafe, forward, acceleration);
++-    this.moveEntity(simCtx, state.vel.x, state.vel.y, state.vel.z, world);
++-
++-    let dy = state.vel.y;
++-    dy = Math.fround(dy - GRAVITY);
++-    state.vel.x = Math.fround(state.vel.x * horizontalFriction);
++-    state.vel.y = Math.fround(dy * VERTICAL_DRAG);
++-    state.vel.z = Math.fround(state.vel.z * horizontalFriction);
++-
++-    if (!state.onGround && state.vel.y <= 0) {
++-      state.isJumping = false;
+++    const bb = this.getHorseBB(simCtx, state).contract(0.001, 0.001, 0.001);
+++    const cursor = new Vec3(0, 0, 0);
+++    let waterHeight = 0;
+++    let lavaHeight = 0;
+++    let inWater = false;
+++    let inLava = false;
+++    const push = new Vec3(0, 0, 0);
+++    let pushes = 0;
+++    for (cursor.x = Math.floor(bb.minX); cursor.x < Math.ceil(bb.maxX); cursor.x++) {
+++      for (cursor.y = Math.floor(bb.minY); cursor.y < Math.ceil(bb.maxY); cursor.y++) {
+++        for (cursor.z = Math.floor(bb.minZ); cursor.z < Math.ceil(bb.maxZ); cursor.z++) {
+++          const block = world.getBlock(cursor);
+++          if (!block) continue;
+++          const water = block.type === this.waterId || this.waterLike.has(block.type) || !!(block.getProperties() as any).waterlogged;
+++          const lava = block.type === this.lavaId;
+++          if (!water && !lava) continue;
+++          const top = cursor.y + this.fluidHeightOf(block, world, cursor, lava);
+++          if (top < bb.minY) continue;
+++          const height = top - bb.minY;
+++          if (lava) {
+++            inLava = true;
+++            lavaHeight = Math.max(lavaHeight, height);
+++            continue;
+++          }
+++          inWater = true;
+++          waterHeight = Math.max(waterHeight, height);
+++          if (block.type === this.waterId) {
+++            const flow = this.getFlow(block, world);
+++            if (height < 0.4) flow.scale(height);
+++            push.add(flow);
+++            pushes++;
+++          }
+++        }
+++      }
++     }
++-    if (state.onGround) {
++-      state.isJumping = false;
++-      state.clearGroundJumpPending();
+++    state.isInWater = inWater;
+++    state.isInLava = inLava;
+++    state.waterHeight = waterHeight;
+++    state.lavaHeight = lavaHeight;
+++    if (pushes > 0 && push.norm() > 0) {
+++      const scaled = push.scaled(1 / pushes).normalize().scaled(0.014);
+++      if (Math.abs(state.vel.x) < 0.003 && Math.abs(state.vel.z) < 0.003 && scaled.norm() < 0.0045) scaled.normalize().scale(0.0045);
+++      state.vel.add(scaled);
++     }
++   }
++ 
++-  private travelInFluid(simCtx: EPhysicsCtx, state: HorseState, strafe: number, forward: number, world: PhysicsWorld): void {
++-    const lastY = state.pos.y;
++-    this.applyHorseHeading(simCtx, strafe, forward, WATER_INPUT_ACCEL);
++-    this.moveEntity(simCtx, state.vel.x, state.vel.y, state.vel.z, world);
++-
++-    let dy = state.vel.y;
++-    if (state.isInWater) {
++-      dy = Math.fround(dy - GRAVITY);
++-      state.vel.x = Math.fround(state.vel.x * WATER_SLOWDOWN);
++-      state.vel.y = Math.fround(dy * WATER_SLOWDOWN);
++-      state.vel.z = Math.fround(state.vel.z * WATER_SLOWDOWN);
++-    } else {
++-      dy = Math.fround(dy - GRAVITY / 4);
++-      state.vel.x = Math.fround(state.vel.x * 0.5);
++-      state.vel.y = Math.fround(dy * 0.5);
++-      state.vel.z = Math.fround(state.vel.z * 0.5);
++-    }
++-
++-    if (
++-      state.isCollidedHorizontally &&
++-      this.doesNotCollide(simCtx, state.pos.offset(state.vel.x, 0.6 - state.pos.y + lastY, state.vel.z), world)
++-    ) {
++-      state.vel.y = Math.fround(0.3);
+++  /** FluidState.getHeight: a full block under the same fluid, else its own amount / 9 */
+++  private fluidHeightOf(block: Block, world: PhysicsWorld, pos: Vec3, lava: boolean): number {
+++    const above = world.getBlock(pos.offset(0, 1, 0));
+++    if (above) {
+++      const aboveSame = lava ? above.type === this.lavaId : above.type === this.waterId || this.waterLike.has(above.type) || !!(above.getProperties() as any).waterlogged;
+++      if (aboveSame) return 1;
++     }
+++    if (!lava) return 1 - this.getLiquidHeightPcent(block);
+++    const level = Number((block.getProperties() as any).level ?? 0);
+++    return (8 - (level >= 8 ? 0 : level)) / 9;
++   }
+++}
++ 
++-  private applyHorseHeading(simCtx: EPhysicsCtx, strafe: number, forward: number, acceleration: number): void {
++-    const state = simCtx.state as HorseState;
++-    const yaw = Math.PI - state.yaw;
++-    const sin = Math.sin(yaw);
++-    const cos = Math.cos(yaw);
++-    const offsetX = Math.fround(strafe * cos - forward * sin);
++-    const offsetZ = Math.fround(forward * cos + strafe * sin);
++-    state.vel.x = Math.fround(state.vel.x + offsetX * acceleration);
++-    state.vel.z = Math.fround(state.vel.z + offsetZ * acceleration);
++-  }
+++/** Mth.wrapDegrees, in radians */
+++function wrapRadians(angle: number): number {
+++  const full = Math.PI * 2;
+++  let a = angle % full;
+++  if (a >= Math.PI) a -= full;
+++  if (a < -Math.PI) a += full;
+++  return a;
++ }
+ diff --git a/src/physics/info/attributes.ts b/src/physics/info/attributes.ts
+ index 286c2d1ae5a5015dc1fac396c4b8116dfdedcfd9..e152a908b98fd6192026924b401ee3ba263ac56b 100644
+ --- a/src/physics/info/attributes.ts
+@@ -1302,6 +2057,512 @@ index 4609c8989cfedf1a8003808be6d06b12d864ce6f..b5036ef83dd6a4425724066f0ce9510a
+      public ladderMaxSpeed: number = 0.15;
+      public ladderClimbSpeed: number = 0.2;
+  
++diff --git a/src/physics/states/horseState.ts b/src/physics/states/horseState.ts
++index d58fa2541731d49e12df1963cda6d067c69e9963..fdaf42a1849e31186eabaa80ee84f6b276d9e45c 100644
++--- a/src/physics/states/horseState.ts
+++++ b/src/physics/states/horseState.ts
++@@ -4,12 +4,80 @@ import type { IPhysics } from "../engines";
++ import { ControlStateHandler } from "../player/playerControls";
++ import { EntityState } from "./entityState";
++ import * as attributes from "../info/attributes";
+++import { CheapEffects } from "../../util/physicsUtils";
++ 
++-const DEFAULT_MOVEMENT_SPEED = Math.fround(0.225);
++-const DEFAULT_JUMP_STRENGTH = Math.fround(0.7);
++-const INPUT_SCALE = Math.fround(0.9800000190734863);
++-const STRAFE_SCALE = Math.fround(INPUT_SCALE * 0.5);
++-const BACKWARD_SCALE = Math.fround(0.25);
+++/**
+++ * The living mounts a player drives, by the vanilla class whose riding code they run (26.1: LivingEntity.travelRidden
+++ * with each class's getRiddenInput, tickRidden, getRiddenSpeed and travel):
+++ * - horse: AbstractHorse (horse, donkey, mule, skeleton and zombie horses; llamas never take a saddle, so never driven)
+++ * - camel: Camel (camel, camel husk): a horse that sprints and dashes instead of jumping, and sits
+++ * - pig, strider: steered by an item on a stick (ItemBasedSteering), always walking forward, boosted
+++ * - happy_ghast: HappyGhast, flying where its rider looks
+++ * - nautilus: AbstractNautilus (nautilus, zombie nautilus), swimming where its rider looks, with a dash
+++ */
+++export type MountKind = "horse" | "camel" | "pig" | "strider" | "happy_ghast" | "nautilus";
+++
+++const MOUNT_KINDS: Record<string, MountKind> = {
+++  horse: "horse",
+++  donkey: "horse",
+++  mule: "horse",
+++  skeleton_horse: "horse",
+++  zombie_horse: "horse",
+++  llama: "horse",
+++  trader_llama: "horse",
+++  camel: "camel",
+++  camel_husk: "camel",
+++  pig: "pig",
+++  strider: "strider",
+++  happy_ghast: "happy_ghast",
+++  nautilus: "nautilus",
+++  zombie_nautilus: "nautilus",
+++};
+++
+++/** The mount kind of an entity type's name (minecraft: prefix or not), or null for anything else. */
+++export function mountKindOf(name: string | undefined | null): MountKind | null {
+++  if (!name) return null;
+++  return MOUNT_KINDS[name.replace(/^minecraft:/, "")] ?? null;
+++}
+++
+++/** PlayerRideableJumping: the mounts whose rider charges a jump (horses) or a dash (camels, nautiluses). */
+++export function isRideableJumping(kind: MountKind | null): boolean {
+++  return kind === "horse" || kind === "camel" || kind === "nautilus";
+++}
+++
+++/**
+++ * The entity types' own attributes (createAttributes of each class), used until the server has sent the entity's (the
+++ * single player's server sends none): movement speed, jump strength, step height, flying speed.
+++ */
+++const DEFAULT_ATTRIBUTES: Record<string, { speed: number; jump?: number; step?: number; flying?: number }> = {
+++  horse: { speed: 0.22499999403953552, jump: 0.7, step: 1 },
+++  skeleton_horse: { speed: 0.20000000298023224, jump: 0.7, step: 1 },
+++  zombie_horse: { speed: 0.22499999403953552, jump: 0.7, step: 1 },
+++  donkey: { speed: 0.17499999701976776, jump: 0.5, step: 1 },
+++  mule: { speed: 0.17499999701976776, jump: 0.5, step: 1 },
+++  llama: { speed: 0.17499999701976776, jump: 0.5, step: 1 },
+++  trader_llama: { speed: 0.17499999701976776, jump: 0.5, step: 1 },
+++  camel: { speed: 0.09000000357627869, jump: 0.41999998688697815, step: 1.5 },
+++  camel_husk: { speed: 0.09000000357627869, jump: 0.41999998688697815, step: 1.5 },
+++  pig: { speed: 0.25 },
+++  strider: { speed: 0.17499999701976776 },
+++  happy_ghast: { speed: 0.05, flying: 0.05 },
+++  nautilus: { speed: 1 },
+++  zombie_nautilus: { speed: 1 },
+++};
+++/** Attributes.* defaults (minecraft-data attributes.json, 26.1) */
+++const BASE_JUMP_STRENGTH = 0.41999998688697815;
+++const BASE_STEP_HEIGHT = 0.6;
+++const BASE_GRAVITY = 0.08;
+++const BASE_FLYING_SPEED = 0.4;
+++/** Strider.SUFFOCATING_MODIFIER: -34 % of the base speed out of warm blocks (ADD_MULTIPLIED_BASE) */
+++const STRIDER_SUFFOCATING_MODIFIER = -0.3400000035762787;
+++
+++/** ItemBasedSteering: the boost of a carrot or warped fungus on a stick */
+++const BOOST_FACTOR = Math.fround(1.15);
+++
+++/** The dash cooldowns: Camel.DASH_COOLDOWN_TICKS, AbstractNautilus.DASH_COOLDOWN_TICKS */
+++export const DASH_COOLDOWN_TICKS: Partial<Record<MountKind, number>> = { camel: 55, nautilus: 40 };
++ 
++ type AttributeProp = { value: number; modifiers: Array<{ uuid: string; operation: number; amount: number }> };
++ 
++@@ -18,17 +86,81 @@ export type HorseJumpRelease = {
++   jumpBoost: number;
++ };
++ 
+++/** What the rider's input is this tick, as LocalPlayer gives it to its vehicle (xxa, zza, jumping, sprinting). */
+++export type RiderInput = { xxa: number; zza: number; jumping: boolean; sprinting: boolean };
+++
+++/**
+++ * KeyboardInput's move vector (normalized), then LocalPlayer.modifyInput: × 0.98, then modifyInputSpeedForSquareMovement
+++ * (a diagonal back to the unit square's edge). A passenger never crouches, never uses an item's slowdown.
+++ */
+++export function riderInputOf(control: { forward: boolean; back: boolean; left: boolean; right: boolean }): { xxa: number; zza: number } {
+++  let x = (control.left ? 1 : 0) - (control.right ? 1 : 0);
+++  let z = (control.forward ? 1 : 0) - (control.back ? 1 : 0);
+++  if (x === 0 && z === 0) return { xxa: 0, zza: 0 };
+++  const length = Math.fround(Math.sqrt(x * x + z * z));
+++  x = Math.fround(Math.fround(x / length) * 0.98);
+++  z = Math.fround(Math.fround(z / length) * 0.98);
+++  const inputLength = Math.fround(Math.sqrt(x * x + z * z));
+++  const dx = Math.fround(x / inputLength);
+++  const dz = Math.fround(z / inputLength);
+++  const ax = Math.abs(dx);
+++  const az = Math.abs(dz);
+++  const tan = az > ax ? Math.fround(ax / az) : Math.fround(az / ax);
+++  const toSquare = Math.fround(Math.sqrt(Math.fround(1 + Math.fround(tan * tan))));
+++  const modified = Math.min(Math.fround(inputLength * toSquare), 1);
+++  return { xxa: Math.fround(dx * modified), zza: Math.fround(dz * modified) };
+++}
+++
+++/**
+++ * A ridden mount's state for its local simulation (HorsePhysics): the vanilla fields its riding code reads. Its name is
+++ * the first mount simulated (horses); every MountKind uses it.
+++ */
++ export class HorseState extends EntityState {
++-  movementSpeed = DEFAULT_MOVEMENT_SPEED;
++-  jumpStrength = DEFAULT_JUMP_STRENGTH;
+++  kind: MountKind = "horse";
+++  entityName = "horse";
+++
+++  movementSpeed = Math.fround(DEFAULT_ATTRIBUTES.horse.speed);
+++  jumpStrength = Math.fround(DEFAULT_ATTRIBUTES.horse.jump!);
+++  stepHeight = 1;
+++  gravity = BASE_GRAVITY;
+++  flyingSpeed = Math.fround(BASE_FLYING_SPEED);
+++  movementEfficiency = 0;
+++  waterMovementEfficiency = 0;
++ 
+++  /** LocalPlayer's jumpRidingTicks / jumpRidingScale (the charge the HUD's jump bar shows) */
++   jumpChargeTicks = 0;
++   jumpChargeScale = 0;
+++  /** AbstractHorse / AbstractNautilus playerJumpPendingScale */
++   jumpPendingScale = 0;
++   previousJumpInput = false;
+++  /** LivingEntity.jumping of the mount: never set while ridden on the client (no server AI) */
++   isJumping = false;
++   allowStandSliding = false;
++   saddled = false;
+++  /** AbstractHorse FLAG_STANDING (rearing) */
+++  standing = false;
+++
+++  /** Camel / AbstractNautilus dashCooldown (getJumpCooldown) */
+++  jumpCooldown = 0;
+++  /** Camel: sitting or standing up (refuseToMove), from its pose's metadata and the world's time */
+++  refuseToMove = false;
+++
+++  /** ItemBasedSteering (pig, strider) */
+++  boosting = false;
+++  boostTime = 0;
+++  boostTimeTotal = 0;
+++
+++  /** Strider: out of warm blocks (its synced flag), slower */
+++  suffocating = false;
+++
+++  /** The rider's input this tick (LocalPlayer.xxa, zza, jumping, isSprinting) */
+++  rider: RiderInput = { xxa: 0, zza: 0, jumping: false, sprinting: false };
+++
+++  /** Fluid heights over the mount's feet this tick (Entity.fluidHeight), for its fluid travel */
+++  waterHeight = 0;
+++  lavaHeight = 0;
+++  /** The jump boost effect's level on the mount (LivingEntity.getJumpBoostPower) */
+++  jumpBoostLevel = 0;
++ 
++   worldReady = true;
++   attributesReady = false;
++@@ -55,10 +187,11 @@ export class HorseState extends EntityState {
++     entity: Entity,
++     control: ControlStateHandler = ControlStateHandler.DEFAULT(),
++   ): HorseState {
+++    const type = entity.name ? (ctx.data.entitiesByName as any)[entity.name] : undefined;
++     const state = new HorseState(
++       ctx,
++-      entity.height ?? 1.6,
++-      (entity.width ?? 1.3964844) / 2,
+++      entity.height ?? type?.height ?? 1.6,
+++      (entity.width ?? type?.width ?? 1.3964844) / 2,
++       entity.position.clone(),
++       entity.velocity.clone(),
++       entity.onGround ?? false,
++@@ -66,92 +199,229 @@ export class HorseState extends EntityState {
++       entity.pitch,
++       control.clone(),
++     );
+++    state.entityName = entity.name ?? "horse";
+++    state.kind = mountKindOf(entity.name) ?? "horse";
++     state.updateFromHorseEntity(entity);
++     return state;
++   }
++ 
++-  public static getMovementSpeedFromAttributes(entityAttributes: Entity["attributes"] | undefined): number {
++-    const movementSpeedAttr = entityAttributes?.["generic.movement_speed"] as AttributeProp | undefined;
++-    if (!movementSpeedAttr) return DEFAULT_MOVEMENT_SPEED;
++-    return Math.fround(attributes.getAttributeValue(movementSpeedAttr));
+++  private static attribute(ctx: IPhysics | undefined, entityAttributes: Entity["attributes"] | undefined, name: string): AttributeProp | undefined {
+++    if (!entityAttributes) return undefined;
+++    const keys = attributes.attributeKeys(ctx?.data?.attributesByName as any, name);
+++    // (1.16-1.20.4 named the horses' jump strength horse.jump_strength)
+++    if (name === "jumpStrength") keys.push("horse.jump_strength", "minecraft:horse.jump_strength");
+++    return attributes.findAttribute(entityAttributes as any, keys) as AttributeProp | undefined;
+++  }
+++
+++  private static attributeValue(ctx: IPhysics | undefined, entityAttributes: Entity["attributes"] | undefined, name: string, fallback: number): number {
+++    const attribute = HorseState.attribute(ctx, entityAttributes, name);
+++    if (!attribute) return fallback;
+++    return Math.fround(attributes.getAttributeValue(attribute));
+++  }
+++
+++  public static getMovementSpeedFromAttributes(entityAttributes: Entity["attributes"] | undefined, ctx?: IPhysics, entityName = "horse"): number {
+++    return HorseState.attributeValue(ctx, entityAttributes, "movementSpeed", Math.fround((DEFAULT_ATTRIBUTES[entityName] ?? DEFAULT_ATTRIBUTES.horse).speed));
++   }
++ 
++-  public static getJumpStrengthFromAttributes(entityAttributes: Entity["attributes"] | undefined): number {
++-    const jumpStrengthAttr = entityAttributes?.["horse.jump_strength"] as AttributeProp | undefined;
++-    if (!jumpStrengthAttr) return DEFAULT_JUMP_STRENGTH;
++-    return Math.fround(attributes.getAttributeValue(jumpStrengthAttr));
+++  public static getJumpStrengthFromAttributes(entityAttributes: Entity["attributes"] | undefined, ctx?: IPhysics, entityName = "horse"): number {
+++    return HorseState.attributeValue(ctx, entityAttributes, "jumpStrength", Math.fround(DEFAULT_ATTRIBUTES[entityName]?.jump ?? BASE_JUMP_STRENGTH));
++   }
++ 
+++  /**
+++   * The saddle: from 1.21.5 on an equipment slot of its own (EquipmentSlot.SADDLE, the entity_equipment slot 7), which
+++   * counts only where the mount can use it (Mob.isSaddled: hasValidEquippableItemForSlot): a type the saddle fits
+++   * (EntityTypeTags.CAN_EQUIP_SADDLE: no llama) whose canUseSlot(SADDLE) accepts it; before, AbstractHorse's flags
+++   * (bit 4) or the pig's and strider's saddle flag in the metadata.
+++   */
+++  public static getSaddledFromEntity(entity: Entity, ctx?: IPhysics): boolean {
+++    const equipment = (entity as any).equipment as any[] | undefined;
+++    const keys: string[] | undefined = entity.name ? (ctx?.data?.entitiesByName as any)?.[entity.name]?.metadataKeys : undefined;
+++    const metadata = (key: string): unknown => {
+++      const index = keys?.indexOf(key) ?? -1;
+++      return index >= 0 ? entity.metadata?.[index] : undefined;
+++    };
+++    if (equipment?.[7] != null) {
+++      const name = entity.name?.replace(/^minecraft:/, "");
+++      const kind = mountKindOf(name);
+++      if (kind == null || name === "llama" || name === "trader_llama") return false;
+++      // canUseSlot(SADDLE) of each class: SkeletonHorse and ZombieHorse take any slot (no age or tame test)
+++      if (name === "skeleton_horse" || name === "zombie_horse") return true;
+++      if (metadata("baby") === true) return false;
+++      // (Camel.isTamed is always true: a wild camel or camel husk takes a saddle; other horses need AbstractHorse's
+++      // FLAG_TAME 2, a nautilus TamableAnimal's tame flag 4; a pig, strider or happy ghast only adulthood)
+++      if (kind === "camel") return true;
+++      const flags = metadata("flags");
+++      if (kind === "horse") return typeof flags === "number" && (flags & 0x02) !== 0;
+++      if (kind === "nautilus") return typeof flags === "number" && (flags & 0x04) !== 0;
+++      return true;
+++    }
+++    const version = (ctx?.data as any)?.version;
+++    if (typeof version?.[">="] === "function" && version[">="]("1.21.5")) return false;
+++    const saddleIndex = keys?.indexOf("saddle") ?? -1;
+++    if (saddleIndex >= 0) return (entity.metadata?.[saddleIndex] as unknown) === true;
+++    const flagsIndex = keys?.indexOf("flags") ?? -1;
+++    const flags = entity.metadata?.[flagsIndex >= 0 ? flagsIndex : 17];
+++    return typeof flags === "number" && (flags & 0x04) !== 0;
+++  }
+++
+++  /** Kept for callers of the 1.17.1 horse physics: the saddle as getSaddledFromEntity reads it. */
++   public static getSaddledFromMetadata(entity: Entity): boolean {
++-    const flags = entity.metadata?.[17];
++-    if (typeof flags !== "number") return false;
++-    return (flags & 0x04) !== 0;
+++    return HorseState.getSaddledFromEntity(entity);
++   }
++ 
+++  private metadataValue(entity: Entity, key: string): unknown {
+++    const keys: string[] | undefined = (this.ctx.data.entitiesByName as any)?.[this.entityName]?.metadataKeys;
+++    const index = keys?.indexOf(key) ?? -1;
+++    return index >= 0 ? entity.metadata?.[index] : undefined;
+++  }
+++
+++  /** The entity's attributes, saddle and synced flags, as the server last sent them. */
++   public updateFromHorseEntity(entity: Entity): HorseState {
++-    if (entity.attributes) {
++-      this.movementSpeed = HorseState.getMovementSpeedFromAttributes(entity.attributes);
++-      this.jumpStrength = HorseState.getJumpStrengthFromAttributes(entity.attributes);
++-      this.attributesReady = true;
+++    const ctx = this.ctx;
+++    const name = this.entityName;
+++    const defaults = DEFAULT_ATTRIBUTES[name] ?? DEFAULT_ATTRIBUTES.horse;
+++    const entityAttributes = entity.attributes;
+++    this.attributesReady = entityAttributes != null && Object.keys(entityAttributes).length > 0;
+++    this.movementSpeed = HorseState.getMovementSpeedFromAttributes(entityAttributes, ctx, name);
+++    this.jumpStrength = HorseState.getJumpStrengthFromAttributes(entityAttributes, ctx, name);
+++    this.stepHeight = HorseState.attributeValue(ctx, entityAttributes, "stepHeight", Math.fround(defaults.step ?? BASE_STEP_HEIGHT));
+++    this.gravity = HorseState.attributeValue(ctx, entityAttributes, "gravity", BASE_GRAVITY);
+++    this.flyingSpeed = HorseState.attributeValue(ctx, entityAttributes, "flyingSpeed", Math.fround(defaults.flying ?? BASE_FLYING_SPEED));
+++    this.movementEfficiency = HorseState.attributeValue(ctx, entityAttributes, "movementEfficiency", 0);
+++    this.waterMovementEfficiency = HorseState.attributeValue(ctx, entityAttributes, "waterMovementEfficiency", 0);
+++    this.saddled = HorseState.getSaddledFromEntity(entity, ctx);
+++
+++    const flags = this.metadataValue(entity, "flags");
+++    this.standing = this.kind === "horse" && typeof flags === "number" && (flags & 0x20) !== 0;
+++    if (this.kind === "strider") {
+++      this.suffocating = this.metadataValue(entity, "suffocating") === true;
+++      // (the server's attribute carries the suffocating modifier; without it, the client adds it as Strider.setSuffocating)
+++      if (this.suffocating && !HorseState.attribute(ctx, entityAttributes, "movementSpeed")) {
+++        this.movementSpeed = Math.fround(this.movementSpeed + defaults.speed * STRIDER_SUFFOCATING_MODIFIER);
+++      }
++     }
++-    this.saddled = HorseState.getSaddledFromMetadata(entity);
+++    const effects = (entity as any).effects;
+++    this.jumpBoostLevel = effects ? ctx.getEffectLevel(CheapEffects.JUMP_BOOST, effects) : 0;
++     return this;
++   }
++ 
++-  public updateControls(control: ControlStateHandler, riderYaw: number, riderPitch: number): HorseState {
+++  /** ItemBasedSteering.onSynced: the server set a boost (its boost_time metadata changed) */
+++  public onBoostSynced(boostTimeTotal: number): HorseState {
+++    this.boosting = true;
+++    this.boostTime = 0;
+++    this.boostTimeTotal = boostTimeTotal;
+++    return this;
+++  }
+++
+++  /** ItemBasedSteering.tickBoost */
+++  public tickBoost(): void {
+++    if (!this.boosting) return;
+++    if (this.boostTime++ > this.boostTimeTotal) this.boosting = false;
+++  }
+++
+++  /** ItemBasedSteering.boostFactor */
+++  public boostFactor(): number {
+++    // (a boost of no time, which the server never syncs, would make it NaN and the mount's position with it)
+++    if (!this.boosting || !(this.boostTimeTotal > 0)) return 1;
+++    const progress = Math.fround(Math.fround(this.boostTime / this.boostTimeTotal) * Math.fround(Math.PI));
+++    return Math.fround(1 + Math.fround(BOOST_FACTOR * Math.fround(Math.sin(progress))));
+++  }
+++
+++  /** Camel / AbstractNautilus onSyncedDataUpdated(DASH): the cooldown starts if it was not running */
+++  public onDashSynced(): HorseState {
+++    const cooldown = DASH_COOLDOWN_TICKS[this.kind];
+++    if (cooldown && this.jumpCooldown === 0) this.jumpCooldown = cooldown;
+++    return this;
+++  }
+++
+++  /** The rider's controls and look this tick (radians, mineflayer's convention). */
+++  public updateControls(control: ControlStateHandler, riderYaw: number, riderPitch: number, sprinting = false): HorseState {
++     this.control = control.clone();
++     this.riderYaw = riderYaw;
++     this.riderPitch = riderPitch;
++-    this.yaw = riderYaw;
++-    this.pitch = Math.fround(riderPitch * 0.5);
+++    const { xxa, zza } = riderInputOf(control);
+++    this.rider = { xxa, zza, jumping: !!control.jump, sprinting };
++     return this;
++   }
++ 
+++  /**
+++   * LocalPlayer.aiStep's riding jump, for a PlayerRideableJumping mount that can jump (canJump) and has no cooldown:
+++   * the charge grows while jump is held (jumpRidingScale), its release calls the mount's onPlayerJump and sends
+++   * START_RIDING_JUMP with floor(scale × 100).
+++   */
++   public updateJumpCharge(jumpInput: boolean): HorseJumpRelease {
++     const result: HorseJumpRelease = { released: false, jumpBoost: 0 };
+++    const wasJumping = this.previousJumpInput;
+++    this.previousJumpInput = jumpInput;
++ 
++-    if (!jumpInput && this.previousJumpInput) {
++-      this.jumpPendingScale = this.computePendingJumpScale(this.jumpChargeScale);
++-      result.released = true;
++-      result.jumpBoost = Math.floor(this.jumpChargeScale * 100);
+++    if (!isRideableJumping(this.kind) || !this.canJump() || this.jumpCooldown !== 0) {
+++      this.jumpChargeScale = 0;
+++      return result;
+++    }
+++
+++    if (this.jumpChargeTicks < 0) {
+++      this.jumpChargeTicks++;
+++      if (this.jumpChargeTicks === 0) this.jumpChargeScale = 0;
+++    }
+++
+++    if (wasJumping && !jumpInput) {
++       this.jumpChargeTicks = -10;
++-    } else if (jumpInput && !this.previousJumpInput) {
+++      result.released = true;
+++      result.jumpBoost = Math.floor(Math.fround(this.jumpChargeScale * 100));
+++      this.onPlayerJump(result.jumpBoost);
+++    } else if (!wasJumping && jumpInput) {
++       this.jumpChargeTicks = 0;
++       this.jumpChargeScale = 0;
++-    } else if (jumpInput) {
+++    } else if (wasJumping) {
++       this.jumpChargeTicks++;
++       this.jumpChargeScale = this.computeChargeScale(this.jumpChargeTicks);
++-    } else {
++-      this.jumpChargeScale = 0;
++     }
++-
++-    this.previousJumpInput = jumpInput;
++     return result;
++   }
++ 
+++  /** PlayerRideableJumping.canJump: a saddled horse or nautilus; a camel neither sitting nor standing up */
+++  public canJump(): boolean {
+++    if (this.kind === "camel") return !this.refuseToMove && this.saddled;
+++    return this.saddled;
+++  }
+++
+++  /** AbstractHorse / Camel / AbstractNautilus onPlayerJump */
+++  public onPlayerJump(jumpAmount: number): void {
+++    if (!this.saddled) return;
+++    if (this.kind === "camel" && (this.jumpCooldown > 0 || !this.onGround)) return;
+++    if (this.kind === "nautilus") {
+++      if (this.jumpCooldown > 0) return;
+++      this.jumpPendingScale = HorseState.pendingScaleOf(jumpAmount);
+++      return;
+++    }
+++    if (jumpAmount < 0) {
+++      jumpAmount = 0;
+++    } else {
+++      this.allowStandSliding = true;
+++    }
+++    this.jumpPendingScale = HorseState.pendingScaleOf(jumpAmount);
+++  }
+++
++   private computeChargeScale(ticks: number): number {
++     if (ticks < 10) {
++       return Math.fround(ticks * 0.1);
++     }
++-    return Math.fround(0.8 + (2.0 / (ticks - 9)) * 0.1);
+++    return Math.fround(0.8 + Math.fround(Math.fround(2.0 / (ticks - 9)) * 0.1));
++   }
++ 
++-  private computePendingJumpScale(chargeScale: number): number {
++-    const jumpBoost = Math.floor(chargeScale * 100);
++-    if (jumpBoost >= 90) {
+++  /** PlayerRideableJumping.getPlayerJumpPendingScale */
+++  public static pendingScaleOf(jumpAmount: number): number {
+++    if (jumpAmount >= 90) {
++       return Math.fround(1.0);
++     }
++-    return Math.fround(0.4 + 0.4 * (jumpBoost / 90));
+++    return Math.fround(0.4 + Math.fround(Math.fround(0.4 * jumpAmount) / 90));
++   }
++ 
+++  /** The old horse-only input (strafe, forward) of AbstractHorse.getRiddenInput, kept for callers. */
++   public getTravelInput(): { strafe: number; forward: number } {
++-    const control = this.control;
++-    const strafe = Math.fround(((control.left ? 1 : 0) - (control.right ? 1 : 0)) * STRAFE_SCALE);
++-    let forward = Math.fround(((control.forward ? 1 : 0) - (control.back ? 1 : 0)) * INPUT_SCALE);
++-    if (forward <= 0) {
++-      forward = Math.fround(forward * BACKWARD_SCALE);
++-    }
++-    return { strafe, forward };
+++    let forward = this.rider.zza;
+++    if (forward <= 0) forward = Math.fround(forward * 0.25);
+++    return { strafe: Math.fround(this.rider.xxa * 0.5), forward };
++   }
++ 
++   public clearGroundJumpPending(): void {
++@@ -185,9 +455,12 @@ export class HorseState extends EntityState {
++     const entityExtras = entity as Entity & {
++       isCollidedHorizontally?: boolean;
++       isCollidedVertically?: boolean;
+++      headYaw?: number;
++     };
++     entityExtras.isCollidedHorizontally = this.isCollidedHorizontally;
++     entityExtras.isCollidedVertically = this.isCollidedVertically;
+++    // (tickRidden: yHeadRot = yBodyRot = yRot)
+++    entityExtras.headYaw = this.yaw;
++     return this;
++   }
++ 
++@@ -203,8 +476,15 @@ export class HorseState extends EntityState {
++       this.pitch,
++       this.control.clone(),
++     );
+++    other.kind = this.kind;
+++    other.entityName = this.entityName;
++     other.movementSpeed = this.movementSpeed;
++     other.jumpStrength = this.jumpStrength;
+++    other.stepHeight = this.stepHeight;
+++    other.gravity = this.gravity;
+++    other.flyingSpeed = this.flyingSpeed;
+++    other.movementEfficiency = this.movementEfficiency;
+++    other.waterMovementEfficiency = this.waterMovementEfficiency;
++     other.jumpChargeTicks = this.jumpChargeTicks;
++     other.jumpChargeScale = this.jumpChargeScale;
++     other.jumpPendingScale = this.jumpPendingScale;
++@@ -212,6 +492,17 @@ export class HorseState extends EntityState {
++     other.isJumping = this.isJumping;
++     other.allowStandSliding = this.allowStandSliding;
++     other.saddled = this.saddled;
+++    other.standing = this.standing;
+++    other.jumpCooldown = this.jumpCooldown;
+++    other.refuseToMove = this.refuseToMove;
+++    other.boosting = this.boosting;
+++    other.boostTime = this.boostTime;
+++    other.boostTimeTotal = this.boostTimeTotal;
+++    other.suffocating = this.suffocating;
+++    other.rider = { ...this.rider };
+++    other.waterHeight = this.waterHeight;
+++    other.lavaHeight = this.lavaHeight;
+++    other.jumpBoostLevel = this.jumpBoostLevel;
++     other.worldReady = this.worldReady;
++     other.attributesReady = this.attributesReady;
++     other.riderYaw = this.riderYaw;
+ diff --git a/src/physics/states/playerState.ts b/src/physics/states/playerState.ts
+ index 958fae7a54ea591f70a387c3c85a032678418cdf..ef4cbc2a1664ea25103b99c518c3de1855acb6f8 100644
+ --- a/src/physics/states/playerState.ts
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 1ffed9d..c04679f 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -3947,7 +3947,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dcc538ce51 100644
++index b821d1897a4c4709676891643f85684014e4ff02..0197ba2dcadc8f103d456b5bfd24d92c389c2faa 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -4303,7 +4303,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -889,7 +1098,8 @@ export class Entities {
++@@ -753,7 +962,8 @@ export class Entities {
++       eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
++       vehicleName: sceneEntity['realName'] ?? originalEntity.name,
++       vehicleHeight: originalEntity.height ?? 1.6,
++-      verticalCameraLock: renderHints?.localVehicleVerticalCameraLock
+++      verticalCameraLock: renderHints?.localVehicleVerticalCameraLock,
+++      seatOffset: renderHints?.localVehicleSeatOffset
++     })
++   }
++ 
++@@ -889,7 +1099,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -4313,7 +4323,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1143,7 @@ export class Entities {
++@@ -933,9 +1144,7 @@ export class Entities {
+        return
+      }
+  
+@@ -4324,7 +4334,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1199,23 @@ export class Entities {
++@@ -991,13 +1200,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -4350,7 +4360,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1266,8 @@ export class Entities {
++@@ -1048,6 +1267,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -4359,7 +4369,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1195,7 +1415,8 @@ export class Entities {
++@@ -1195,7 +1416,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -4369,7 +4379,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1292,6 +1513,9 @@ export class Entities {
++@@ -1292,6 +1514,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -4379,7 +4389,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1315,7 +1539,8 @@ export class Entities {
++@@ -1315,7 +1540,8 @@ export class Entities {
+        const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
+        if (boatMeshYawOffset != null) {
+          mesh.rotation.y = boatMeshYawOffset
+@@ -4389,7 +4399,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1338,7 +1563,15 @@ export class Entities {
++@@ -1338,7 +1564,15 @@ export class Entities {
+        this.entities[entity.id] = e
+  
+        if (isPlayerModel) {
+@@ -4406,7 +4416,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,7 +1582,14 @@ export class Entities {
++@@ -1349,7 +1583,14 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -4422,7 +4432,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1491,7 +1731,9 @@ export class Entities {
++@@ -1491,7 +1732,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -4433,7 +4443,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1742,7 @@ export class Entities {
++@@ -1500,9 +1743,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -4444,7 +4454,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1756,8 @@ export class Entities {
++@@ -1516,8 +1757,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -4455,7 +4465,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1528,7 +1768,7 @@ export class Entities {
++@@ -1528,7 +1769,7 @@ export class Entities {
+              'minecraft:display_context': 'fixed'
+            })
+            if (itemMesh) {
+@@ -4464,7 +4474,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1785,8 @@ export class Entities {
++@@ -1545,6 +1786,8 @@ export class Entities {
+        }
+      }
+  
+@@ -4473,7 +4483,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1802,126 @@ export class Entities {
++@@ -1560,6 +1803,126 @@ export class Entities {
+      }
+    }
+  
+@@ -4600,7 +4610,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +1973,15 @@ export class Entities {
++@@ -1611,6 +1974,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -4616,7 +4626,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2092,65 @@ export class Entities {
++@@ -1721,29 +2093,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -4693,7 +4703,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2158,13 @@ export class Entities {
++@@ -1751,12 +2159,13 @@ export class Entities {
+      })
+    }
+  
+@@ -4712,7 +4722,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2174,8 @@ export class Entities {
++@@ -1766,7 +2175,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -4722,7 +4732,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2185,11 @@ export class Entities {
++@@ -1776,10 +2186,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -4736,7 +4746,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2205,6 @@ export class Entities {
++@@ -1795,12 +2206,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -4749,7 +4759,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1988,11 +2392,22 @@ export class Entities {
++@@ -1988,11 +2393,22 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -4775,7 +4785,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2420,7 @@ export class Entities {
++@@ -2005,7 +2421,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -4784,7 +4794,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dc
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2483,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2484,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -4995,6 +5005,48 @@ index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..8445f845efa0a426ec003aa81774df18
+      }
+    }
+  }
++diff --git a/src/three/entity/interpolationPolicy.ts b/src/three/entity/interpolationPolicy.ts
++index b12976c11ed54c88dbc564a8843dd20b90fa1559..9614973b355c0a22ecdfaacade7d8ad331159496 100644
++--- a/src/three/entity/interpolationPolicy.ts
+++++ b/src/three/entity/interpolationPolicy.ts
++@@ -17,6 +17,11 @@ export type Vec3Like = { x: number; y: number; z: number }
++ 
++ export type EntityRenderHints = {
++   localVehicle?: boolean
+++  /**
+++   * The local rider's feet relative to the vehicle it drives (its seat: vanilla Entity.positionRider), which the vehicle
+++   * drawn under the camera keeps (camera less the offset)
+++   */
+++  localVehicleSeatOffset?: Vec3Like
++   localVehicleVerticalCameraLock?: 'horse'
++   /** Render-only: lock locally controlled horse yaw to camera each frame. */
++   localVehicleYawLock?: 'horse'
++@@ -107,15 +112,21 @@ export function resolveLocalVehicleWorldPosition(args: {
++   vehicleName: string | undefined
++   vehicleHeight: number
++   verticalCameraLock?: 'horse'
+++  seatOffset?: Vec3Like
++ }): Vec3Like {
++-  const { cameraWorldPos, rawVehicleY, eyeHeight, vehicleName, vehicleHeight, verticalCameraLock } = args
+++  const { cameraWorldPos, rawVehicleY, eyeHeight, vehicleName, vehicleHeight, verticalCameraLock, seatOffset } = args
+++  // (the rider's seat, off the vehicle's centre for a camel, a chest boat, a happy ghast…: the vehicle is the camera less it)
+++  const offsetX = Number.isFinite(seatOffset?.x) ? seatOffset!.x : 0
+++  const offsetZ = Number.isFinite(seatOffset?.z) ? seatOffset!.z : 0
+++  const camera = { x: cameraWorldPos.x - offsetX, y: cameraWorldPos.y, z: cameraWorldPos.z - offsetZ }
++   if (verticalCameraLock === 'horse') {
++-    const y = cameraWorldPos.y - eyeHeight - getHorsePassengerFeetOffsetY(vehicleName, vehicleHeight)
+++    const feetOffset = Number.isFinite(seatOffset?.y) ? seatOffset!.y : getHorsePassengerFeetOffsetY(vehicleName, vehicleHeight)
+++    const y = cameraWorldPos.y - eyeHeight - feetOffset
++     if (Number.isFinite(y)) {
++-      return { x: cameraWorldPos.x, y, z: cameraWorldPos.z }
+++      return { x: camera.x, y, z: camera.z }
++     }
++   }
++-  return getLocalVehicleWorldPosition(cameraWorldPos, rawVehicleY)
+++  return getLocalVehicleWorldPosition(camera, rawVehicleY)
++ }
++ 
++ const RIDEABLE_MINECART_ENTITY_NAMES = new Set([
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..3023fd98b75777eeef99dab1577fbe34e93de81f
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 9e37f77..4c3a0cd 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -222,7 +222,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..58c0889d0d4e6114ee2124ce14a7e067
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..e57332922acda9e7a00531c20e84b01e27eea5b7 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..b648ae25d048b3838d0b77452c52651cf52984c5 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -124,6 +124,26 @@ function inject (bot) {
+@@ -252,7 +252,139 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..e57332922acda9e7a00531c20e84b01e
+    bot._client.on('entity_equipment', (packet) => {
+      // entity equipment
+      const entity = fetchEntity(packet.entityId)
+-@@ -1241,15 +1261,34 @@ function inject (bot) {
++@@ -434,7 +454,6 @@ function inject (bot) {
++   bot._client.on('entity_velocity', (packet) => {
++     // entity velocity
++     const entity = fetchEntity(packet.entityId)
++-    if (isControlledBoat(entity)) return
++     let notchVel
++     // bot.supportFeature('entityVelocityIsLpVec3') is broken for version 1.8.8
++     if (packet.velocity != null) {
++@@ -443,7 +462,8 @@ function inject (bot) {
++       notchVel = new Vec3(packet.velocityX, packet.velocityY, packet.velocityZ)
++     }
++     updateEntityVelocity(entity, conv.fromNotchVelocity(notchVel))
++-    if (isControlledHorse(entity)) {
+++    // (ClientPacketListener.handleSetEntityMotion: a driven vehicle takes the server's motion too, Entity.lerpMotion)
+++    if (isLocallyControlledVehicle(entity)) {
++       bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
++     }
++   })
++@@ -498,7 +518,24 @@ function inject (bot) {
++   bot._client.on('entity_teleport', (packet) => {
++     // entity teleport
++     const entity = fetchEntity(packet.entityId)
++-    if (isLocallyControlledVehicle(entity)) return
+++    if (isLocallyControlledVehicle(entity)) {
+++      // ClientPacketListener.handleTeleportEntity applies a teleport to the vehicle the client drives too (1.21.2+: its
+++      // relative coordinates and rotation flagged); the vehicle's simulation starts again from there
+++      if (packet.dx === undefined || packet.flags == null) return
+++      const flags = packet.flags
+++      const rel = (flag) => flags[flag] === true
+++      entity.position.set(
+++        (rel('x') ? entity.position.x : 0) + packet.x,
+++        (rel('y') ? entity.position.y : 0) + packet.y,
+++        (rel('z') ? entity.position.z : 0) + packet.z
+++      )
+++      entity.yaw = conv.fromNotchianYaw((rel('yaw') ? conv.toNotchianYaw(entity.yaw) : 0) + packet.yaw)
+++      entity.pitch = conv.fromNotchianPitch((rel('pitch') ? conv.toNotchianPitch(entity.pitch) : 0) + packet.pitch)
+++      entity.onGround = !!packet.onGround
+++      bot.emit('vehicleCorrection', entity, { kind: 'vehicle_move', replaceVelocity: false })
+++      bot.emit('entityMoved', entity)
+++      return
+++    }
++     if (bot.supportFeature('fixedPointPosition')) {
++       entity.position.set(packet.x / 32, packet.y / 32, packet.z / 32)
++     }
++@@ -514,32 +551,24 @@ function inject (bot) {
++     const vehicle = bot.vehicle
++     if (!vehicle) return
++ 
++-    if (bot.version === '1.17.1' && vehicle.name === 'boat' && isControlledBoat(vehicle)) {
++-      vehicle.position.set(packet.x, packet.y, packet.z)
++-      vehicle.yaw = conv.fromNotchianYaw(packet.yaw)
++-      vehicle.pitch = conv.fromNotchianPitch(packet.pitch)
++-      bot._client.write('vehicle_move', {
++-        x: packet.x,
++-        y: packet.y,
++-        z: packet.z,
++-        yaw: packet.yaw,
++-        pitch: packet.pitch
++-      })
++-      bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
++-      bot.emit('entityMoved', vehicle)
++-      return
++-    }
++-
++-    if (bot.version === '1.17.1' && isControlledHorse(vehicle)) {
++-      vehicle.position.set(packet.x, packet.y, packet.z)
++-      vehicle.yaw = conv.fromNotchianYaw(packet.yaw)
++-      vehicle.pitch = conv.fromNotchianPitch(packet.pitch)
+++    if (isLocallyControlledVehicle(vehicle)) {
+++      // ClientPacketListener.handleMoveVehicle: the server's correction of the vehicle the client drives (it disagreed
+++      // with its move), taken when it is more than 1e-5 away, then the vehicle's position sent back
+++      const dx = packet.x - vehicle.position.x
+++      const dy = packet.y - vehicle.position.y
+++      const dz = packet.z - vehicle.position.z
+++      if (Math.sqrt(dx * dx + dy * dy + dz * dz) > 9.999999747378752E-6) {
+++        vehicle.position.set(packet.x, packet.y, packet.z)
+++        vehicle.yaw = conv.fromNotchianYaw(packet.yaw)
+++        vehicle.pitch = conv.fromNotchianPitch(packet.pitch)
+++      }
++       bot._client.write('vehicle_move', {
++-        x: packet.x,
++-        y: packet.y,
++-        z: packet.z,
++-        yaw: packet.yaw,
++-        pitch: packet.pitch
+++        x: vehicle.position.x,
+++        y: vehicle.position.y,
+++        z: vehicle.position.z,
+++        yaw: Math.fround(conv.toNotchianYaw(vehicle.yaw)),
+++        pitch: Math.fround(conv.toNotchianPitch(vehicle.pitch)),
+++        onGround: !!vehicle.onGround
++       })
++       bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
++       bot.emit('entityMoved', vehicle)
++@@ -555,6 +584,8 @@ function inject (bot) {
++   // 1.21.3 - merges the packets above
++   bot._client.on('sync_entity_position', (packet) => {
++     const entity = fetchEntity(packet.entityId)
+++    // (ClientPacketListener.handleEntityPositionSync: not for the vehicle the client drives, whose position is its own)
+++    if (isLocallyControlledVehicle(entity)) return
++     entity.position.set(packet.x, packet.y, packet.z)
++     updateEntityVelocity(entity, new Vec3(packet.dx, packet.dy, packet.dz))
++     entity.yaw = conv.fromDegreesToYaw(packet.yaw)
++@@ -1035,24 +1066,11 @@ function inject (bot) {
++     bot.emit('mount')
++   }
++ 
++-  function isControlledBoat (entity) {
++-    return bot.version === '1.17.1' &&
++-      bot.vehicle === entity &&
++-      entity.name === 'boat' &&
++-      entity.passengers?.[0]?.id === bot.entity.id
++-  }
++-
++-  function isControlledHorse (entity) {
++-    return bot.version === '1.17.1' &&
++-      bot.vehicle === entity &&
++-      ['horse', 'donkey', 'mule', 'skeleton_horse', 'zombie_horse'].includes(entity.name) &&
++-      entity.passengers?.[0]?.id === bot.entity.id &&
++-      typeof entity.metadata?.[17] === 'number' &&
++-      (entity.metadata[17] & 0x04) !== 0
++-  }
++-
+++  // The vehicle the bot drives, its position simulated by the physics plugin (bot._isLocallyControlledVehicle: a boat
+++  // or raft, a saddled horse, a camel, a pig or strider steered by its item, a harnessed happy ghast, a nautilus): the
+++  // server's moves of it are not applied, its corrections are (vehicle_move)
++   function isLocallyControlledVehicle (entity) {
++-    return isControlledBoat(entity) || isControlledHorse(entity)
+++    return entity != null && typeof bot._isLocallyControlledVehicle === 'function' && bot._isLocallyControlledVehicle(entity)
++   }
++ 
++   function resolvePassengerEntity (passengerId) {
++@@ -1241,15 +1259,34 @@ function inject (bot) {
+      }
+    }
+  
+@@ -354,22 +486,647 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..e16ea4c9e9a94a9171c34b079a725faa
+        if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
+          toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+-index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda94092228 100644
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..f180b67f68f347f1caecaf2ac488d9cfb76ebbd6 100644
+ --- a/lib/plugins/physics.js
+ +++ b/lib/plugins/physics.js
+-@@ -768,9 +768,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -34,8 +34,10 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
++ const MIN_DELTA_DIST_SQUARED = 4.0E-8
++ const BOAT_DISMOUNT_YAW_OFFSETS = [0, Math.PI / 8, -Math.PI / 8, Math.PI / 4, -Math.PI / 4]
++ const MAX_BOAT_DISMOUNT_DISTANCE = 2.5
++-const BOAT_PHYSICS_VERSION = '1.17.1'
++-const HORSE_PHYSICS_VERSION = '1.17.1'
+++// The client simulates the vehicle it drives and sends its position in vehicle_move (vanilla: the vehicle is
+++// isLocalInstanceAuthoritative for its controlling passenger) from this version on, the first one checked; before, the
+++// server's position is echoed back as it was.
+++const LOCAL_VEHICLE_PHYSICS_MIN_VERSION = '1.17.1'
++ const BOAT_CORRECTION_LIMIT = 3
++ const BOAT_CORRECTION_WINDOW_MS = 1000
++ const HORSE_CORRECTION_LIMIT = 3
++@@ -83,9 +85,53 @@ function isRideableHorseEntity (entity) {
++   return entity != null && RIDEABLE_HORSE_ENTITY_NAMES.has(entity.name)
++ }
++ 
++-function horseSaddleFlag (entity) {
++-  const flags = entity?.metadata?.[17]
++-  return typeof flags === 'number' && (flags & 0x04) !== 0
+++// The mounts a player drives (@nxg-org/mineflayer-physics-util MountKind: horse, camel, pig, strider, happy_ghast,
+++// nautilus), by the vehicle's entity name; the horse family alone with a physics-util that does not know them.
+++function mountKindOf (entity) {
+++  if (entity?.name == null) return null
+++  if (typeof physicsUtil.mountKindOf === 'function') return physicsUtil.mountKindOf(entity.name)
+++  return RIDEABLE_HORSE_ENTITY_NAMES.has(entity.name) ? 'horse' : null
+++}
+++
+++function isChestBoatEntity (entity) {
+++  const name = entity?.name?.toLowerCase()
+++  return typeof name === 'string' && (name === 'chest_boat' || name.endsWith('_chest_boat') || name.endsWith('_chest_raft'))
+++}
+++
+++// Vanilla 26.1 EntityType.*.passengerAttachments (1.20.5+): the seat's height over the vehicle's feet, by entity name.
+++// Boats, minecarts and camels compute theirs (getPassengerAttachmentPoint); a vehicle not listed seats at its height.
+++const PASSENGER_ATTACHMENT_Y = {
+++  horse: 1.44375,
+++  donkey: 1.1125,
+++  mule: 1.2125,
+++  skeleton_horse: 1.31875,
+++  zombie_horse: 1.31875,
+++  pig: 0.86875,
+++  nautilus: 1.1375,
+++  zombie_nautilus: 1.1375
+++}
+++// The vehicles whose seats are off their axis, [x, y, z] by passenger index (the last for any further passenger)
+++const PASSENGER_ATTACHMENTS = {
+++  llama: [[0, 1.37, -0.3]],
+++  trader_llama: [[0, 1.37, -0.3]],
+++  happy_ghast: [[0, 4, 1.7], [-1.7, 4, 0], [0, 4, -1.7], [1.7, 4, 0]]
+++}
+++// Avatar.DEFAULT_VEHICLE_ATTACHMENT: a player's own attachment point, under its seat
+++const PLAYER_VEHICLE_ATTACHMENT_Y = 0.6
+++// Camel: its height less 0.375 standing; sitting, its sitting box's (1.43 lower) and the anchor's 0.2 rise
+++const CAMEL_STANDING_SEAT_Y = 2.375 - 0.375
+++const CAMEL_SITTING_SEAT_Y = 2.375 - 1.43 - 0.375 + 0.2
+++
+++// A long of an entity's metadata (a camel's last pose change tick), as a number: BigInt, [high, low] or a number
+++function longToNumber (value) {
+++  if (typeof value === 'bigint') return Number(value)
+++  if (Array.isArray(value) && value.length === 2) return value[0] * 4294967296 + (value[1] >>> 0)
+++  if (typeof value === 'number') return value
+++  if (value != null && typeof value.valueOf === 'function') {
+++    const v = value.valueOf()
+++    if (typeof v === 'number' || typeof v === 'bigint') return Number(v)
+++  }
+++  return null
++ }
++ 
++ function isServerAuthoritativeMinecart (vehicle) {
++@@ -471,36 +517,60 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     return vehicleRidingOffset + LEGACY_PLAYER_RIDING_OFFSET_Y
++   }
++ 
++-  function syncEntityWithHorse () {
++-    const vehicle = bot.vehicle
++-    if (!vehicle) return
++-
++-    bot.entity.position.set(
++-      vehicle.position.x,
++-      vehicle.position.y + getHorsePassengerFeetOffsetY(vehicle),
++-      vehicle.position.z
++-    )
++-
++-    const vehicleVelocity = vehicle.velocity
++-    bot.entity.velocity.set(
++-      vehicleVelocity?.x ?? 0,
++-      vehicleVelocity?.y ?? 0,
++-      vehicleVelocity?.z ?? 0
++-    )
++-    bot.entity.onGround = vehicle.onGround ?? false
+++  /**
+++   * >= 1.20.2: the bot's feet relative to its vehicle's position, as Entity.positionRider puts a passenger: the vehicle's
+++   * passenger attachment point (its seat for the bot's passenger index: getPassengerAttachmentPoint), turned by the
+++   * vehicle's yaw, less the player's own vehicle attachment point.
+++   */
+++  function getModernPassengerOffset (vehicle) {
+++    const passengers = vehicle.passengers ?? []
+++    const index = Math.max(0, passengers.findIndex((passenger) => passenger?.id === bot.entity.id))
+++    const name = vehicle.name
+++    let x = 0
+++    let y
+++    let z = 0
+++    if (isBoatEntity(vehicle)) {
+++      // AbstractBoat: rideHeight, and along its length the chest boat's single seat or the two seats
+++      y = (vehicle.height ?? 0.5625) * (isRaftEntity(vehicle) ? MODERN_RAFT_RIDE_HEIGHT_FACTOR : MODERN_BOAT_RIDE_HEIGHT_FACTOR)
+++      z = passengers.length > 1 ? (index === 0 ? 0.2 : -0.6) : (isChestBoatEntity(vehicle) ? 0.15 : 0)
+++    } else if (isRideableMinecartEntity(vehicle)) {
+++      y = MODERN_MINECART_PASSENGER_ATTACHMENT_Y
+++    } else if (name === 'camel' || name === 'camel_husk') {
+++      // Camel: the driver forward, a second rider behind; sitting (its pose's metadata), lower
+++      const lastPoseTick = longToNumber(entityMetadataValue(vehicle, 'last_pose_change_tick'))
+++      y = lastPoseTick != null && lastPoseTick < 0 ? CAMEL_SITTING_SEAT_Y : CAMEL_STANDING_SEAT_Y
+++      z = passengers.length > 1 && index !== 0 ? -0.7 : 0.5
+++    } else if (PASSENGER_ATTACHMENTS[name]) {
+++      const seats = PASSENGER_ATTACHMENTS[name];
+++      [x, y, z] = seats[Math.min(index, seats.length - 1)]
+++    } else if (PASSENGER_ATTACHMENT_Y[name] != null) {
+++      y = PASSENGER_ATTACHMENT_Y[name]
+++    } else {
+++      y = vehicle.height ?? 0
+++    }
+++    // (Vec3.yRot(-yRot) with the vanilla yaw, π − mineflayer's)
+++    const yaw = Number.isFinite(vehicle.yaw) ? vehicle.yaw : 0
+++    const cos = Math.cos(yaw)
+++    const sin = Math.sin(yaw)
+++    return { x: -x * cos - z * sin, y: y - PLAYER_VEHICLE_ATTACHMENT_Y, z: -z * cos + x * sin }
++   }
++ 
++   function syncEntityWithVehicle () {
++     const vehicle = bot.vehicle
++     if (!vehicle) return
++ 
++-    bot.entity.position.set(
++-      vehicle.position.x,
++-      // Boats and minecarts use vanilla seat offsets. Other vehicles retain the
++-      // existing behavior; see the separate issue for non-1.17.1 horse physics.
++-      vehicle.position.y + (getVehiclePassengerFeetOffsetY(vehicle) ?? (vehicle.height ?? 0)),
++-      vehicle.position.z
++-    )
+++    if (bot.registry.isNewerOrEqualTo('1.20.2')) {
+++      const offset = getModernPassengerOffset(vehicle)
+++      bot.entity.position.set(vehicle.position.x + offset.x, vehicle.position.y + offset.y, vehicle.position.z + offset.z)
+++    } else if (isRideableHorseEntity(vehicle)) {
+++      bot.entity.position.set(vehicle.position.x, vehicle.position.y + getHorsePassengerFeetOffsetY(vehicle), vehicle.position.z)
+++    } else {
+++      bot.entity.position.set(
+++        vehicle.position.x,
+++        vehicle.position.y + (getVehiclePassengerFeetOffsetY(vehicle) ?? (vehicle.height ?? 0)),
+++        vehicle.position.z
+++      )
+++    }
++ 
++     const vehicleVelocity = vehicle.velocity
++     bot.entity.velocity.set(
++@@ -611,36 +681,79 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     console.warn('[mineflayer] local horse physics unavailable: @nxg-org/mineflayer-physics-util does not export HorsePhysics/HorseState')
++   }
++ 
+++  function isLocalVehiclePhysicsVersion () {
+++    return bot.registry.isNewerOrEqualTo(LOCAL_VEHICLE_PHYSICS_MIN_VERSION)
+++  }
+++
++   function isBoatControllerCandidate () {
++-    return bot.version === BOAT_PHYSICS_VERSION &&
++-      bot.vehicle?.name === 'boat' &&
+++    return isLocalVehiclePhysicsVersion() &&
+++      isBoatEntity(bot.vehicle) &&
++       bot.vehicle.passengers?.[0]?.id === bot.entity.id
++   }
++ 
++-  function isHorseControllerCandidate () {
+++  function entityMetadataValue (entity, key) {
+++    const keys = bot.registry.entitiesByName[entity?.name]?.metadataKeys
+++    const index = keys?.indexOf(key) ?? -1
+++    return index >= 0 ? entity.metadata?.[index] : undefined
+++  }
+++
+++  // (HorseState reads its context's data only)
+++  const mountStateCtx = { data: bot.registry }
+++
+++  function isMountSaddled (entity) {
+++    if (typeof HorseState?.getSaddledFromEntity === 'function') return HorseState.getSaddledFromEntity(entity, mountStateCtx)
+++    const flags = entityMetadataValue(entity, 'flags')
+++    return typeof flags === 'number' && (flags & 0x04) !== 0
+++  }
+++
+++  // Player.isHolding: the main hand or the off hand (the player window's slot 45)
+++  function isHolding (itemName) {
+++    return bot.heldItem?.name === itemName || bot.inventory?.slots?.[45]?.name === itemName
+++  }
+++
+++  /**
+++   * The mount the bot drives, as vanilla's getControllingPassenger of each mount says it is the bot (its first
+++   * passenger): a saddled horse, donkey, mule, skeleton or zombie horse, camel or nautilus; a saddled pig while the bot
+++   * holds a carrot on a stick, a saddled strider while it holds a warped fungus on a stick; a happy ghast wearing a harness
+++   * that is not staying still. Its MountKind, else null (llamas take no saddle: never driven).
+++   */
+++  function getControlledMountKind () {
++     const vehicle = bot.vehicle
++-    return bot.version === HORSE_PHYSICS_VERSION &&
++-      vehicle &&
++-      isRideableHorseEntity(vehicle) &&
++-      vehicle.passengers?.[0]?.id === bot.entity.id &&
++-      horseSaddleFlag(vehicle)
+++    if (!vehicle || vehicle.passengers?.[0]?.id !== bot.entity.id) return null
+++    const kind = mountKindOf(vehicle)
+++    switch (kind) {
+++      case 'horse':
+++      case 'camel':
+++      case 'nautilus':
+++        return isMountSaddled(vehicle) ? kind : null
+++      case 'pig':
+++        return isMountSaddled(vehicle) && isHolding('carrot_on_a_stick') ? kind : null
+++      case 'strider':
+++        return isMountSaddled(vehicle) && isHolding('warped_fungus_on_a_stick') ? kind : null
+++      case 'happy_ghast':
+++        // (HappyGhast.isWearingBodyArmor: its harness counts on an adult only, canUseSlot)
+++        return vehicle.equipment?.[6] != null && entityMetadataValue(vehicle, 'baby') !== true &&
+++          entityMetadataValue(vehicle, 'stays_still') !== true ? kind : null
+++      default:
+++        return null
+++    }
+++  }
+++
+++  function isHorseControllerCandidate () {
+++    return isLocalVehiclePhysicsVersion() && getControlledMountKind() != null
++   }
++ 
++   function isHorsePhysicsVersion () {
++-    return bot.version === HORSE_PHYSICS_VERSION
+++    return isLocalVehiclePhysicsVersion()
++   }
++ 
++   function canUseLocalHorsePhysics () {
++     return horseCapabilityAvailable && isHorsePhysicsVersion()
++   }
++ 
+++  // The bot drives a mount (any MountKind: its simulation is HorsePhysics')
++   function isHorseController () {
++-    const vehicle = bot.vehicle
++-    return canUseLocalHorsePhysics() &&
++-      vehicle &&
++-      isRideableHorseEntity(vehicle) &&
++-      vehicle.passengers?.[0]?.id === bot.entity.id &&
++-      horseSaddleFlag(vehicle)
+++    return canUseLocalHorsePhysics() && getControlledMountKind() != null
++   }
++ 
++   function destroyHorseContext () {
++@@ -664,6 +777,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     const state = HorseState.CREATE_FROM_ENTITY(horsePhysics, vehicle, ControlStateHandler.COPY_BOT(bot))
++     horseCtx = EPhysicsCtx.FROM_ENTITY_STATE(horsePhysics, state, entityType)
++     horseVehicleId = vehicle.id
+++    camelStandUpAt = null
++     resetHorseCorrectionTracking()
++     pendingHorseCorrection = null
+      pendingHorseJumpRelease = null
++@@ -672,7 +786,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++   function ensureHorseContext () {
++     const vehicle = bot.vehicle
++-    if (!vehicle || !isRideableHorseEntity(vehicle) || !horseSaddleFlag(vehicle)) {
+++    if (!vehicle || getControlledMountKind() == null) {
++       destroyHorseContext()
++       return false
++     }
++@@ -715,15 +829,92 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     return true
++   }
++ 
+++  // LocalPlayer.aiStep's sprint for a rider: only a vehicle that can sprint (a camel) lets it start, with the forward key
+++  // and the sprint key; it lasts while forward is held
+++  let riderSprinting = false
+++  function updateRiderSprint (kind) {
+++    const forwardImpulse = controlState.forward && !controlState.back
+++    if (kind !== 'camel') {
+++      riderSprinting = false
+++    } else if (riderSprinting) {
+++      if (!forwardImpulse) riderSprinting = false
+++    } else if (forwardImpulse && controlState.sprint) {
+++      riderSprinting = true
+++    }
+++  }
+++
+++  // The world's game time, counted on from the server's last time update (a camel's pose time)
+++  let gameTimeBase = null
+++  let gameTimeTicks = 0
+++  bot.on('time', () => {
+++    gameTimeBase = Number.isFinite(bot.time?.age) ? bot.time.age : null
+++    gameTimeTicks = 0
+++  })
+++  function gameTime () {
+++    return gameTimeBase == null ? null : gameTimeBase + gameTimeTicks
+++  }
+++
+++  // Camel.tickRidden: the forward key stands up a camel sitting still (the server does too); the tick it did, until the
+++  // server's pose says it
+++  let camelStandUpAt = null
+++  function updateCamelPose (state, vehicle) {
+++    if (state.kind !== 'camel') return
+++    let lastPoseTick = longToNumber(entityMetadataValue(vehicle, 'last_pose_change_tick'))
+++    const now = gameTime()
+++    if (lastPoseTick == null || now == null) {
+++      state.refuseToMove = false
+++      return
+++    }
+++    if (camelStandUpAt != null) {
+++      if (lastPoseTick >= 0) camelStandUpAt = null
+++      else lastPoseTick = camelStandUpAt
+++    }
+++    // Camel.isCamelSitting (a negative tick), isInPoseTransition (40 ticks sitting down, 52 standing up): refuseToMove
+++    const sitting = lastPoseTick < 0
+++    const inTransition = now - Math.abs(lastPoseTick) < (sitting ? 40 : 52)
+++    if (sitting && !inTransition && state.rider?.zza > 0) {
+++      camelStandUpAt = now
+++      state.refuseToMove = true
+++      return
+++    }
+++    state.refuseToMove = sitting || inTransition
+++  }
+++
++   function syncControlsToHorseState () {
++     if (!horseCtx) return
++-    horseCtx.state.updateControls(
+++    const state = horseCtx.state
+++    state.updateFromHorseEntity(bot.vehicle)
+++    updateRiderSprint(state.kind)
+++    state.updateControls(
++       ControlStateHandler.COPY_BOT(bot),
++       bot.entity.yaw,
++-      bot.entity.pitch
+++      bot.entity.pitch,
+++      riderSprinting
++     )
++-    horseCtx.state.updateFromHorseEntity(bot.vehicle)
++-    pendingHorseJumpRelease = horseCtx.state.updateJumpCharge(controlState.jump)
+++    updateCamelPose(state, bot.vehicle)
+++  }
+++
+++  // LocalPlayer.sendRidingJump: the charge released, START_RIDING_JUMP with floor(charge × 100), in its aiStep
+++  function sendRidingJump (jumpRelease) {
+++    if (!jumpRelease?.released || bot.inConfigurationPhase) return
+++    // By the mapper's name: the action's number moves between versions (5 is open_inventory from 1.21.6 on).
+++    bot._client.write('entity_action', {
+++      entityId: bot.entity.id,
+++      actionId: 'start_riding_jump',
+++      jumpBoost: jumpRelease.jumpBoost
+++    })
+++  }
+++
+++  // ServerboundMoveVehiclePacket.fromEntity: the driven vehicle's position, rotation and, from 1.21.2, ground flag
+++  function sendVehicleMove (vehicle) {
+++    const x = vehicle.position.x
+++    const y = vehicle.position.y
+++    const z = vehicle.position.z
+++    const yaw = Math.fround(conv.toNotchianYaw(vehicle.yaw))
+++    const pitch = Math.fround(conv.toNotchianPitch(vehicle.pitch))
+++    if (![x, y, z, yaw, pitch].every(Number.isFinite)) return false
+++    bot._client.write('vehicle_move', { x, y, z, yaw, pitch, onGround: !!vehicle.onGround })
+++    return true
++   }
+  
+-     if (jumpRelease?.released) {
+-+      // By the mapper's name: the action's number moves between versions (5 is open_inventory from 1.21.6 on).
+-       bot._client.write('entity_action', {
+-         entityId: bot.entity.id,
++   function isValidHorseDismountPosition (x, y, z, horse) {
++@@ -764,54 +955,43 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++     ensureVehicleRotationDefaults(vehicle)
++ 
++-    const jumpRelease = pendingHorseJumpRelease
+++    // (the riding jump is sent in the tick, as LocalPlayer.aiStep does: sendRidingJump)
++     pendingHorseJumpRelease = null
++ 
++-    if (jumpRelease?.released) {
++-      bot._client.write('entity_action', {
++-        entityId: bot.entity.id,
+ -        actionId: 5,
+-+        actionId: 'start_riding_jump',
+-         jumpBoost: jumpRelease.jumpBoost
+-       })
++-        jumpBoost: jumpRelease.jumpBoost
++-      })
+++    // Before 1.21.2 the rider's input goes in steer_vehicle each tick; from 1.21.2 on it is player_input, which
+++    // updatePosition sends whole when it changes (a second, partial one here would clear its jump, shift and sprint).
+++    if (!bot.supportFeature('newPlayerInputPacket')) {
+++      const sideways = controlState.left ? 1 : controlState.right ? -1 : 0
+++      const forward = (controlState.forward ? 1 : 0) - (controlState.back ? 1 : 0)
+++      bot.moveVehicle(sideways, forward, controlState.jump)
++     }
++ 
++-    const sideways = controlState.left ? 1 : controlState.right ? -1 : 0
++-    const forward = (controlState.forward ? 1 : 0) - (controlState.back ? 1 : 0)
++-    bot.moveVehicle(sideways, forward, controlState.jump)
++-
++-    const x = vehicle.position.x
++-    const y = vehicle.position.y
++-    const z = vehicle.position.z
++-    const yaw = Math.fround(conv.toNotchianYaw(vehicle.yaw))
++-    const pitch = Math.fround(conv.toNotchianPitch(vehicle.pitch))
++-
++-    if (![x, y, z, yaw, pitch].every(Number.isFinite)) {
+++    if (!sendVehicleMove(vehicle)) {
++       disableHorsePhysicsWithLog('non-finite vehicle state')
++       return false
++     }
++-
++-    bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
++     return true
++   }
++ 
++   function isBoatPhysicsVersion () {
++-    return bot.version === BOAT_PHYSICS_VERSION
+++    return isLocalVehiclePhysicsVersion()
++   }
++ 
++   function canUseLocalBoatPhysics () {
++     return boatCapabilityAvailable && isBoatPhysicsVersion()
++   }
++ 
+++  // Any boat or raft, with or without a chest (AbstractBoat), its first passenger driving it
++   function isBoatController () {
++     return canUseLocalBoatPhysics() &&
++-      bot.vehicle?.name === 'boat' &&
+++      isBoatEntity(bot.vehicle) &&
++       bot.vehicle.passengers?.[0]?.id === bot.entity.id
++   }
++ 
++   function needsLegacyBoatPackets () {
++     const vehicle = bot.vehicle
++     return !canUseLocalBoatPhysics() &&
++-      vehicle?.name === 'boat' &&
+++      isBoatEntity(vehicle) &&
++       vehicle.passengers?.[0]?.id === bot.entity.id
++   }
++ 
++@@ -836,7 +1016,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++   function createBoatContext (vehicle) {
++     ensureVehicleRotationDefaults(vehicle)
++-    const entityType = bot.registry.entitiesByName.boat
+++    // (its own type: oak_boat, bamboo_raft…, whose size the simulation's box takes; 'boat' before 1.21.2)
+++    const entityType = bot.registry.entitiesByName[vehicle.name] ?? bot.registry.entitiesByName.boat
++     const state = BoatState.CREATE_FROM_ENTITY(boatPhysics, vehicle, ControlStateHandler.COPY_BOT(bot))
++     state.controllingPlayer = true
++     boatCtx = EPhysicsCtx.FROM_ENTITY_STATE(boatPhysics, state, entityType)
++@@ -848,7 +1029,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++   function ensureBoatContext () {
++     const vehicle = bot.vehicle
++-    if (!vehicle || vehicle.name !== 'boat') {
+++    if (!vehicle || !isBoatEntity(vehicle)) {
++       destroyBoatContext()
++       return false
++     }
++@@ -872,6 +1053,12 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     const correction = pendingBoatCorrection
++     pendingBoatCorrection = null
++ 
+++    // (ClientPacketListener.handleSetEntityMotion: the server's motion becomes the boat's, as Entity.lerpMotion)
+++    if (correction.kind === 'entity_velocity') {
+++      boatCtx.state.vel.set(bot.vehicle.velocity.x, bot.vehicle.velocity.y, bot.vehicle.velocity.z)
+++      return true
+++    }
+++
++     if (correction.kind !== 'vehicle_move') {
++       if (BOAT_PHYS_DEBUG) {
++         console.log(`[boat phys] ignoring correction kind=${correction.kind}`)
++@@ -927,26 +1114,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++     ensureVehicleRotationDefaults(vehicle)
++ 
++-    const x = vehicle.position.x
++-    const y = vehicle.position.y
++-    const z = vehicle.position.z
++-    const yaw = Math.fround(conv.toNotchianYaw(vehicle.yaw))
++-    const pitch = Math.fround(conv.toNotchianPitch(vehicle.pitch))
++-
++-    if (![x, y, z, yaw, pitch].every(Number.isFinite)) {
+++    // (the paddles went in the boat's tick: sendBoatPaddles; from 1.21.2 the rider's input is player_input, sent by
+++    // updatePosition when it changes)
+++    if (!bot.supportFeature('newPlayerInputPacket')) bot.moveVehicle(0, 0, false)
+++    if (!sendVehicleMove(vehicle)) {
++       disableBoatPhysicsWithLog('non-finite vehicle state')
++       return false
++     }
++-
++-    const paddles = boatPhysics.getPaddleState(boatCtx.state)
++-    bot._client.write('steer_boat', paddles)
++-    bot.moveVehicle(0, 0, false)
++-    bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
++     return true
++   }
++ 
+++  // AbstractBoat.tick: ServerboundPaddleBoatPacket each tick its rider drives it (the paddles controlBoat set)
+++  function sendBoatPaddles () {
+++    if (!boatCtx || bot.inConfigurationPhase) return
+++    bot._client.write('steer_boat', boatPhysics.getPaddleState(boatCtx.state))
+++  }
+++
++   bot.on('vehicleCorrection', (entity, correction) => {
++-    if (!canUseLocalBoatPhysics() || entity.name !== 'boat' || bot.vehicle !== entity) return
+++    if (!canUseLocalBoatPhysics() || !isBoatEntity(entity) || bot.vehicle !== entity) return
++     if (!isBoatController()) return
++ 
++     if (BOAT_PHYS_DEBUG) {
++@@ -964,8 +1149,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++         boatCorrectionCount = 0
++       }
++       boatCorrectionCount++
++-      if (boatCorrectionCount >= BOAT_CORRECTION_LIMIT) {
++-        disableBoatPhysicsWithLog(`${BOAT_CORRECTION_LIMIT} server corrections within ${BOAT_CORRECTION_WINDOW_MS}ms`)
+++      // (vanilla takes every correction and drives on: the count is for the debug log only, the boat stays driven)
+++      if (BOAT_PHYS_DEBUG && boatCorrectionCount >= BOAT_CORRECTION_LIMIT) {
+++        console.log(`[boat phys] ${boatCorrectionCount} server corrections within ${BOAT_CORRECTION_WINDOW_MS}ms`)
++       }
++     }
++ 
++@@ -973,7 +1159,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++   })
++ 
++   bot.on('vehicleCorrection', (entity, correction) => {
++-    if (!canUseLocalHorsePhysics() || !isRideableHorseEntity(entity) || bot.vehicle !== entity) return
+++    if (!canUseLocalHorsePhysics() || mountKindOf(entity) == null || bot.vehicle !== entity) return
++     if (!isHorseController()) return
++ 
++     if (correction.kind === 'vehicle_move') {
++@@ -982,12 +1168,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++         horseCorrectionWindowStart = now
++         horseCorrectionCount = 0
++       }
+++      // (vanilla takes every correction and rides on: counted, the mount stays driven)
++       horseCorrectionCount++
++-      if (horseCorrectionCount >= HORSE_CORRECTION_LIMIT) {
++-        disableHorsePhysicsWithLog(`${HORSE_CORRECTION_LIMIT} server corrections within ${HORSE_CORRECTION_WINDOW_MS}ms`)
++-      }
++     }
++ 
+++    // (a correction of the position keeps a velocity correction of the same tick, and the reverse)
+++    if (pendingHorseCorrection?.kind === 'entity_velocity' && correction.kind === 'vehicle_move') {
+++      correction = { ...correction, replaceVelocity: true }
+++    }
++     pendingHorseCorrection = correction
++   })
++ 
++@@ -1003,9 +1191,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     }
++ 
++     const oldPos = bot.entity.position.clone()
++-    if (isHorsePhysicsVersion() && isRideableHorseEntity(vehicle)) {
++-      syncEntityWithHorse()
++-    } else if (isBoatEntity(vehicle) || isRideableMinecartEntity(vehicle)) {
+++    // (a passenger sits on its vehicle's seat: Entity.positionRider; before the local vehicle physics' versions, the
+++    // boats and minecarts only, as before)
+++    if (isLocalVehiclePhysicsVersion() || isBoatEntity(vehicle) || isRideableMinecartEntity(vehicle)) {
++       syncEntityWithVehicle()
+      }
+-@@ -1175,7 +1176,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     if (!bot.entity.position.equals(oldPos)) {
++@@ -1041,6 +1229,22 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     horseCtx.state.updateFromHorseEntity(entity)
++   })
++ 
+++  // The driven mount's synced data its simulation follows: a pig's or strider's boost (ItemBasedSteering.onSynced, on
+++  // its boost time's update), a camel's or nautilus' dash (its cooldown starts: onSyncedDataUpdated(DASH))
+++  bot._client.on('entity_metadata', (packet) => {
+++    if (!horseCtx || packet.entityId !== horseVehicleId || !Array.isArray(packet.metadata)) return
+++    const keys = bot.registry.entitiesByName[bot.vehicle?.name]?.metadataKeys
+++    if (!keys) return
+++    for (const { key, value } of packet.metadata) {
+++      const name = keys[key]
+++      if (name === 'boost_time' && typeof horseCtx.state.onBoostSynced === 'function') {
+++        horseCtx.state.onBoostSynced(Number(value) || 0)
+++      } else if (name === 'dash' && typeof horseCtx.state.onDashSynced === 'function') {
+++        horseCtx.state.onDashSynced()
+++      }
+++    }
+++  })
+++
++   bot.on('entityMoved', (entity) => {
++     if (bot.vehicle !== entity) return
++     if (!isServerAuthoritativeMinecart(entity)) return
++@@ -1068,17 +1272,11 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++       destroyHorseContext()
++     }
++ 
++-    const horsePassengerSync =
++-      onVehicle &&
++-      isHorsePhysicsVersion() &&
++-      isRideableHorseEntity(bot.vehicle)
+++    gameTimeTicks++
++ 
++-    if (onVehicle && !boatController) {
++-      if (horsePassengerSync) {
++-        syncEntityWithHorse()
++-      } else {
++-        syncEntityWithVehicle()
++-      }
+++    // (a passenger on a vehicle it does not drive sits on its seat; the driven ones are synced after their move)
+++    if (onVehicle && !boatController && !horseController) {
+++      syncEntityWithVehicle()
++     }
++ 
++     if (bot.blockAt(bot.entity.position) == null) return
++@@ -1119,7 +1317,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++             if (boatCtx.state.worldReady) {
++               boatCtx.state.applyToEntity(bot.vehicle)
++               boatTickPacketsReady = true
++-              bot.emit('entityMoved', bot.vehicle)
+++              sendBoatPaddles()
+++              // AbstractBoat.positionRider: its rider turns with it (deltaRotation), then clampRotation below
+++              if (Number.isFinite(boatCtx.state.yawVelocity)) bot.entity.yaw += boatCtx.state.yawVelocity
++             }
++           }
++ 
++@@ -1134,6 +1334,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++           syncEntityWithVehicle()
++           clampPassengerYawRelativeToBoat()
+++          // (once its rider sits on its new seat: the renderer draws the boat under the camera, by the seat)
+++          if (boatTickPacketsReady) bot.emit('entityMoved', bot.vehicle)
++         }
++       } else if (horseController) {
++         if (ensureHorseContext()) {
++@@ -1145,11 +1347,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++             if (horseCtx.state.worldReady) {
++               horseCtx.state.applyToEntity(bot.vehicle)
++               horseTickPacketsReady = true
++-              bot.emit('entityMoved', bot.vehicle)
++             }
+++            // LocalPlayer.aiStep, after its vehicle's tick: the riding jump's charge, released into the mount's
+++            // onPlayerJump (it jumps or dashes next tick) and START_RIDING_JUMP
+++            pendingHorseJumpRelease = horseCtx.state.updateJumpCharge(controlState.jump)
+++            sendRidingJump(pendingHorseJumpRelease)
++           }
++ 
++-          syncEntityWithHorse()
+++          syncEntityWithVehicle()
+++          // (once its rider sits on its new seat: the renderer draws the mount under the camera, by the seat)
+++          if (horseTickPacketsReady) bot.emit('entityMoved', bot.vehicle)
++         }
++       } else if (!onVehicle) {
++         ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
++@@ -1175,7 +1382,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        bot.emit('entityPhysicsTick')
+      }
+  
+@@ -385,10 +1142,20 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda
+  
+      // move this afterward to sync inputs.
+      if (bot.physicsEnabled && shouldUsePhysics) {
+-@@ -1298,6 +1306,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1298,6 +1512,34 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
+    }
+  
+++  function sendSprintIfChanged (sprinting) {
+++    if (lastSent.sprintState === sprinting) return
+++    bot._client.write('entity_action', {
+++      entityId: bot.entity.id,
+++      actionId: sprinting ? 'start_sprinting' : 'stop_sprinting',
+++      jumpBoost: 0
+++    })
+++    lastSent.sprintState = sprinting
+++  }
+++
+ +  // 1.21.3+: the whole input (keys held), sent when it changes, as vanilla's LocalPlayer#tick does.
+ +  function sendPlayerInputIfChanged () {
+ +    if (!bot.supportFeature('newPlayerInputPacket')) return
+@@ -410,7 +1177,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda
+    function isEntityRemoved () {
+      if (bot.isAlive === true) deadTicks = 0
+      if (bot.isAlive === false && deadTicks <= 20) deadTicks++
+-@@ -1324,39 +1350,26 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1324,43 +1566,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      // elytra entity_action not to trail behind a movement packet.
+      tryStartPendingElytraFly(isJumpRisingEdge)
+  
+@@ -452,17 +1219,49 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda
+ -    }
+ +    sendPlayerInputIfChanged()
+  
+-     if (lastSent.sprintState !== actualSprint) {
+-       bot._client.write('entity_action', {
+-         entityId: bot.entity.id,
++-    if (lastSent.sprintState !== actualSprint) {
++-      bot._client.write('entity_action', {
++-        entityId: bot.entity.id,
+ -        actionId: bot.supportFeature('entityActionUsesStringMapper')
+ -          ? (actualSprint ? 'start_sprinting' : 'stop_sprinting')
+ -          : (actualSprint ? 3 : 4),
+-+        actionId: actualSprint ? 'start_sprinting' : 'stop_sprinting',
+-         jumpBoost: 0
+-       })
+-       lastSent.sprintState = actualSprint
+-@@ -1699,13 +1712,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++-        jumpBoost: 0
++-      })
++-      lastSent.sprintState = actualSprint
++-    }
+++    const onVehicle = !!bot.entity.vehicle
+++    // (a rider's sprint is sent after its vehicle's move, below)
+++    if (!onVehicle) sendSprintIfChanged(actualSprint)
++ 
++     const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
++     const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
++@@ -1377,7 +1601,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++     const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
++ 
++-    const onVehicle = !!bot.entity.vehicle
++     const onBoat = bot.vehicle?.name === 'boat'
++     const boatController = onVehicle && isBoatController()
++     const horseController = onVehicle && isHorseController()
++@@ -1419,11 +1642,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++         if (horseTickPacketsReady) {
++           sendControlledHorsePackets()
++         }
++-      } else if (isServerAuthoritativeMinecart(bot.vehicle)) {
+++      } else if (isLocalVehiclePhysicsVersion() || isServerAuthoritativeMinecart(bot.vehicle)) {
+++        // A passenger of a vehicle it does not drive sends its look and input only (LocalPlayer.tick): before 1.21.2
+++        // steer_vehicle each tick, since player_input when it changes. The vehicle's position is the server's.
++         sendPacketSteerVehicle()
++       } else if (!canUseLocalBoatPhysics() || !onBoat) {
++         sendPacketVehicleMove()
++       }
+++      // LocalPlayer.tick: the sprint of a rider whose vehicle it drives, after vehicle_move (sendIsSprintingIfNeeded); a
+++      // vehicle that can sprint (a camel) lets it, any other stops it
+++      if (boatController || horseController) sendSprintIfChanged(horseController ? riderSprinting : false)
++     }
++ 
++     if (lookUpdated) {
++@@ -1699,13 +1927,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    }
+  
+    bot.setControlState = (control, state) => {
+@@ -483,3 +1282,33 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..df875aae5d471116df659abd00a07fda
+      if (control === 'jump' && isElytraTakeoffControlActive()) return
+      if (controlState[control] === state) return
+  
++@@ -1994,7 +2228,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     respawnReply = null
++   }
++   bot.on('mount', () => {
+++    // (a passenger sends its look each tick, whatever its vehicle: LocalPlayer.tick; its vehicle's movement too when it
+++    // drives it, which may start later — a carrot on a stick taken in hand)
++     if (
+++      isLocalVehiclePhysicsVersion() ||
++       isBoatController() ||
++       isHorseController() ||
++       needsLegacyBoatPackets() ||
++@@ -2113,8 +2350,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++ 
++   bot._horsePhysics = {
++     getCtx () { return horseCtx },
++-    isDisabled () { return horsePhysicsDisabled }
+++    isDisabled () { return horsePhysicsDisabled },
+++    /** The driven mount's MountKind (horse, camel, pig, strider, happy_ghast, nautilus), else null */
+++    getKind () { return horseCtx?.state?.kind ?? null },
+++    /** LocalPlayer.getJumpRidingScale: the riding jump's charge (0-1), the jump bar's fill */
+++    getJumpChargeScale () { return horseCtx?.state?.jumpChargeScale ?? 0 }
++   }
+++
+++  // Whether the bot drives this vehicle (vanilla Entity.isLocalInstanceAuthoritative of its vehicle): its position is the
+++  // client's, the server's position updates of it are not applied (entities plugin)
+++  bot._isLocallyControlledVehicle = (entity) => entity != null && bot.vehicle === entity &&
+++    (isBoatController() || isHorseController())
++ }
++ 
++ module.exports = inject
+diff --git a/scripts/mineflayerPhysicsUtilEntry.ts b/scripts/mineflayerPhysicsUtilEntry.ts
+index 77d5fd4..24be9c2 100644
+--- a/scripts/mineflayerPhysicsUtilEntry.ts
++++ b/scripts/mineflayerPhysicsUtilEntry.ts
+@@ -30,6 +30,9 @@ export { EPhysicsCtx, PhysicsWorldSettings } from '../node_modules/@nxg-org/mine
+ export { BaseSimulator } from '../node_modules/@nxg-org/mineflayer-physics-util/src/simulators'
+ export { EntityPhysics, BotcraftPhysics, BoatPhysics, HorsePhysics } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines'
+ export { EntityState, PlayerState, PlayerPoses, BoatState, BoatStatus, HorseState } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
++// (Orthros: the mounts a rider drives, read by mineflayer's physics plugin)
++export { mountKindOf, isRideableJumping, riderInputOf, DASH_COOLDOWN_TICKS } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
++export type { MountKind } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
+ export type { IEntityState } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
+ export { ControlStateHandler } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/player'
+ export type { SimulationGoal, Controller, OnGoalReachFunction } from '../node_modules/@nxg-org/mineflayer-physics-util/src/simulators'
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 81b969f..5b42853 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -132,6 +132,9 @@ const connectAppWorldViewToBot = () => {
+       localBoatStatus: bot._boatPhysics?.getStatus?.() ?? null,
+       localBoatPaddleState: bot._boatPhysics?.getPaddleState?.() ?? null,
+       horseControllerActive: Boolean(bot._horsePhysics?.getCtx?.()),
++      localRider: bot.vehicle === e ? bot.entity : null,
++      localMountKind: (bot as any)._horsePhysics?.getKind?.() ?? null,
++      localMountRefusesToMove: (bot as any)._horsePhysics?.getCtx?.()?.state?.refuseToMove === true,
+       world: bot.world,
+       waterIds: {
+         waterId: bot.registry.blocksByName.water.id,
+diff --git a/src/boatRenderHints.ts b/src/boatRenderHints.ts
+index 54b1aa0..d2b782d 100644
+--- a/src/boatRenderHints.ts
++++ b/src/boatRenderHints.ts
+@@ -25,6 +25,8 @@ type WaterIds = {
+ 
+ export type VehicleRenderHints = {
+   localVehicle?: boolean
++  /** (Orthros) the local rider's feet less its vehicle's position: its seat, which the vehicle drawn under the camera keeps */
++  localVehicleSeatOffset?: { x: number, y: number, z: number }
+   localVehicleVerticalCameraLock?: 'horse'
+   localVehicleYawLock?: 'horse'
+   passengerIds?: number[]
+@@ -264,16 +266,30 @@ export function buildEntityRenderHints (
+     waterIds: WaterIds
+     version: string
+     entityMetadataKeys?: string[]
++    /** (Orthros) the local player, whose position is its seat on the vehicle it rides */
++    localRider?: { position: Vec3 } | null
++    /** (Orthros) the kind of mount the local player drives (mineflayer bot._horsePhysics.getKind()) */
++    localMountKind?: string | null
++    /** (Orthros) the driven camel sits or stands up (Camel.refuseToMove): it keeps its own yaw */
++    localMountRefusesToMove?: boolean
+   },
+ ): VehicleRenderHints {
+   const renderHints: VehicleRenderHints = {}
++  // (Orthros) any mount the local player drives is simulated locally (a camel, a pig, a strider, a happy ghast, a
++  // nautilus, as a horse): drawn under the camera like the others
++  const localMount = options.localVehicle === entity && options.horseControllerActive && options.localMountKind != null
+   const isLocalVehicle = options.localVehicle === entity && (
+     isBoatEntityName(entity.name) ||
+     isRideableMinecartEntityName(entity.name) ||
+-    isRideableHorseEntityName(entity.name)
++    isRideableHorseEntityName(entity.name) ||
++    localMount
+   )
+   if (isLocalVehicle) {
+     renderHints.localVehicle = true
++    const seat = options.localRider?.position
++    if (seat && entity.position) {
++      renderHints.localVehicleSeatOffset = { x: seat.x - entity.position.x, y: seat.y - entity.position.y, z: seat.z - entity.position.z }
++    }
+   }
+ 
+   const passengerIds = collectPassengerIds(entity)
+@@ -303,6 +319,15 @@ export function buildEntityRenderHints (
+       renderHints.localVehicleVerticalCameraLock = 'horse'
+       renderHints.localVehicleYawLock = 'horse'
+     }
++  } else if (localMount) {
++    // (Orthros) under the camera by its seat; turned with its rider where vanilla turns it so (camel, pig, strider:
++    // tickRidden sets its yaw to the rider's, but a camel sitting or standing up keeps its own: Camel.getRiddenRotation),
++    // at its own pace otherwise (happy ghast, nautilus)
++    renderHints.localVehicleVerticalCameraLock = 'horse'
++    const camelTurns = options.localMountKind === 'camel' && !options.localMountRefusesToMove
++    if (camelTurns || options.localMountKind === 'pig' || options.localMountKind === 'strider') {
++      renderHints.localVehicleYawLock = 'horse'
++    }
+   }
+ 
+   return renderHints
+diff --git a/src/mineflayer/vehiclePhysics.test.ts b/src/mineflayer/vehiclePhysics.test.ts
+new file mode 100644
+index 0000000..a4e806c
+--- /dev/null
++++ b/src/mineflayer/vehiclePhysics.test.ts
+@@ -0,0 +1,132 @@
++// Orthros: the vehicles a 26.1 rider drives (the patched @nxg-org/mineflayer-physics-util), against vanilla 26.1's
++// numbers: a boat on water and on ice, a horse's walk and charged jump, a pig on its carrot, a camel's dash. Their
++// speeds are what the server's checks see in vehicle_move.
++import { describe, expect, it } from 'vitest'
++import { Vec3 } from 'vec3'
++import minecraftData from 'minecraft-data'
++import prismarineBlock from 'prismarine-block'
++import { BoatPhysics } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines/boatPhysics'
++import { HorsePhysics } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines/horsePhysics'
++import { EPhysicsCtx } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/settings'
++import { BoatState, BoatStatus, HorseState } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
++import { ControlStateHandler } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/player'
++
++const VERSION = '26.1'
++const GROUND = 64
++const mcData = minecraftData(VERSION)
++const Block = (prismarineBlock as any)(VERSION)
++EPhysicsCtx.loadData(mcData)
++
++/** `floor` under GROUND (water: a sea, its surface at GROUND), air above. */
++const world = (floor: string) => ({
++  getBlock (pos: Vec3) {
++    const p = pos.floored()
++    const block = Block.fromStateId(p.y < GROUND ? mcData.blocksByName[floor].defaultState : mcData.blocksByName.air.defaultState, 0)
++    block.position = p
++    return block
++  },
++})
++
++const entity = (name: string, position: Vec3, extra: Record<string, unknown> = {}) => {
++  const type = mcData.entitiesByName[name]
++  return {
++    name, position, velocity: new Vec3(0, 0, 0), yaw: 0, pitch: 0, onGround: true, width: type.width, height: type.height,
++    metadata: [], equipment: [], attributes: {}, ...extra,
++  } as any
++}
++
++const controls = (keys: Partial<Record<'forward' | 'back' | 'left' | 'right' | 'jump' | 'sprint' | 'sneak', boolean>>) => {
++  const control: ControlStateHandler = ControlStateHandler.DEFAULT()
++  Object.assign(control, keys)
++  return control
++}
++
++/** A boat driven forward for `ticks` from rest on `floor`: its speed (blocks/tick) at the end. */
++const boatSpeed = (floor: string, ticks: number) => {
++  const physics = new BoatPhysics(mcData)
++  const y = floor === 'water' ? GROUND - 0.5625 / 3 : GROUND
++  const vehicle = entity('oak_boat', new Vec3(0.5, y, 0.5))
++  const state = BoatState.CREATE_FROM_ENTITY(physics, vehicle, controls({ forward: true }))
++  state.controllingPlayer = true
++  const ctx = EPhysicsCtx.FROM_ENTITY_STATE(physics, state, mcData.entitiesByName.oak_boat)
++  const w = world(floor)
++  for (let i = 0; i < ticks; i++) physics.simulate(ctx, w)
++  return { speed: Math.hypot(state.vel.x, state.vel.z), state }
++}
++
++/**
++ * A saddled mount driven by a rider holding `keys`, `ticks` ticks on stone: a horse tamed (its flags' bit 2), the others
++ * wild (a camel takes a saddle untamed: Camel.isTamed is always true).
++ */
++const ride = (name: string, keys: Parameters<typeof controls>[0], ticks: number, setup: (s: HorseState) => void = () => {}) => {
++  const physics = new HorsePhysics(mcData)
++  const metadata: unknown[] = []
++  if (name === 'horse') metadata[mcData.entitiesByName[name].metadataKeys!.indexOf('flags')] = 0x02
++  const vehicle = entity(name, new Vec3(0.5, GROUND, 0.5), { equipment: [, , , , , , , { name: 'saddle' }], metadata })
++  const state = HorseState.CREATE_FROM_ENTITY(physics, vehicle, controls(keys))
++  const ctx = EPhysicsCtx.FROM_ENTITY_STATE(physics, state, mcData.entitiesByName[name])
++  setup(state)
++  const w = world('stone')
++  let step = 0
++  for (let i = 0; i < ticks; i++) {
++    state.updateControls(controls(keys), 0, 0, false)
++    const before = state.pos.clone()
++    physics.simulate(ctx, w)
++    step = Math.hypot(state.pos.x - before.x, state.pos.z - before.z)
++  }
++  return { state, step, physics, ctx, w }
++}
++
++describe('vehicle physics (26.1)', () => {
++  it('a boat paddles to 0.4 blocks/tick on water (0.04 a tick, 0.9 kept), 2 on ice (0.98 kept), and floats', () => {
++    const water = boatSpeed('water', 100)
++    expect(water.speed).toBeCloseTo(0.4, 3)
++    expect(water.state.status).toBe(BoatStatus.IN_WATER)
++    expect(water.state.pos.y).toBeGreaterThan(GROUND - 0.5)
++    expect(water.state.pos.z).toBeLessThan(-10) // yaw 0 is north (-z)
++    const ice = boatSpeed('packed_ice', 400)
++    expect(ice.speed).toBeGreaterThan(1.9)
++    expect(ice.state.status).toBe(BoatStatus.ON_LAND)
++  })
++
++  it('a saddled horse walks at its speed attribute (0.225: 0.486 blocks/tick) and its full charged jump clears 3 blocks', () => {
++    const walk = ride('horse', { forward: true }, 60)
++    // (each tick it moves 0.2205 more than the 0.546 it kept: 0.2205 / (1 - 0.546))
++    expect(walk.step).toBeCloseTo(0.2205 / (1 - 0.546), 3)
++    expect(walk.state.pos.z).toBeLessThan(-20)
++
++    // (jump held 10 ticks: the charge at 0.9 or more is a full jump; released, it jumps on the next tick)
++    const charge = ride('horse', {}, 1)
++    const { state, physics, ctx, w } = charge
++    for (let i = 0; i < 12; i++) state.updateJumpCharge(true)
++    const release = state.updateJumpCharge(false)
++    expect(release.released).toBe(true)
++    expect(release.jumpBoost).toBeGreaterThanOrEqual(90)
++    let top = state.pos.y
++    for (let i = 0; i < 30; i++) {
++      physics.simulate(ctx, w)
++      top = Math.max(top, state.pos.y)
++    }
++    expect(top - GROUND).toBeGreaterThan(3)
++    expect(top - GROUND).toBeLessThan(3.3)
++    expect(state.onGround).toBe(true)
++  })
++
++  it('a pig on a carrot on a stick always walks forward at 0.225 × its speed, faster while boosted', () => {
++    const plain = ride('pig', {}, 80)
++    expect(plain.step).toBeCloseTo(0.05625 / (1 - 0.546), 3)
++    const boosted = ride('pig', {}, 80, (s) => s.onBoostSynced(200))
++    expect(boosted.step).toBeGreaterThan(plain.step * 1.5)
++  })
++
++  it('a camel dashes forward (22.2222 × charge × speed) and waits its 55-tick cooldown', () => {
++    const { state, physics, ctx, w } = ride('camel', {}, 2)
++    for (let i = 0; i < 12; i++) state.updateJumpCharge(true)
++    expect(state.updateJumpCharge(false).released).toBe(true)
++    physics.simulate(ctx, w)
++    expect(-state.vel.z).toBeGreaterThan(0.5) // 2 blocks/tick, less the ground's friction
++    expect(state.jumpCooldown).toBe(54)
++    for (let i = 0; i < 12; i++) state.updateJumpCharge(true)
++    expect(state.updateJumpCharge(false).released).toBe(false) // no charge while cooling down
++  })
++})
+diff --git a/src/react/JumpBar.tsx b/src/react/JumpBar.tsx
+new file mode 100644
+index 0000000..f71d16e
+--- /dev/null
++++ b/src/react/JumpBar.tsx
+@@ -0,0 +1,60 @@
++import { useEffect, useState } from 'react'
++import backgroundSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/jump_bar_background.png'
++import cooldownSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/jump_bar_cooldown.png'
++import progressSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/hud/jump_bar_progress.png'
++import SharedHudVars from './SharedHudVars'
++import styles from './XPBar.module.css'
++
++// (Orthros) vanilla Gui's JUMPABLE_VEHICLE contextual bar: riding a mount that can jump (LocalPlayer.jumpableVehicle: a
++// saddled horse, a camel not sitting, a nautilus), the jump bar takes the experience bar's place
++// (JumpableVehicleBarRenderer): its charge (LocalPlayer.getJumpRidingScale), or the whole bar greyed while a dash cools
++// down. The charge comes from the mount's local simulation (mineflayer's bot._horsePhysics).
++
++const WIDTH = 182
++
++export type JumpBarState = { scale: number, cooldown: boolean }
++
++const JUMPING_MOUNTS = new Set(['horse', 'camel', 'nautilus'])
++
++export const readJumpBar = (): JumpBarState | null => {
++  const state = (bot as any)?._horsePhysics?.getCtx?.()?.state
++  if (!state || !JUMPING_MOUNTS.has(state.kind) || !state.canJump?.()) return null
++  return { scale: state.jumpChargeScale ?? 0, cooldown: (state.jumpCooldown ?? 0) > 0 }
++}
++
++/** The jump bar's state while the player rides a mount that can jump, else null (the experience bar) */
++export const useJumpBar = () => {
++  const [jumpBar, setJumpBar] = useState<JumpBarState | null>(null)
++  useEffect(() => {
++    const update = () => setJumpBar((previous) => {
++      const next = readJumpBar()
++      return previous?.scale === next?.scale && previous?.cooldown === next?.cooldown ? previous : next
++    })
++    update()
++    bot.on('physicsTick', update)
++    bot.on('mount', update)
++    bot.on('dismount', update)
++    return () => {
++      bot.off('physicsTick', update)
++      bot.off('mount', update)
++      bot.off('dismount', update)
++    }
++  }, [])
++  return jumpBar
++}
++
++export default ({ scale, cooldown, level, showLevel }: JumpBarState & { level: number, showLevel: boolean }) => {
++  // (Mth.lerpDiscrete(scale, 0, 182): 1 to 182 pixels once there is a charge)
++  const progress = scale > 0 ? Math.floor(scale * (WIDTH - 1)) + 1 : 0
++  const sprite = (url: string) => ({ backgroundImage: `url(${url})`, backgroundSize: `${WIDTH}px 5px`, backgroundPosition: '0 0' })
++  return (
++    <SharedHudVars>
++      <div id="jump-bar-bg" className={styles['xp-bar-bg']} style={sprite(backgroundSprite)}>
++        {cooldown
++          ? <div className={styles['xp-bar']} style={sprite(cooldownSprite)} />
++          : <div className={styles['xp-bar']} style={{ ...sprite(progressSprite), width: `${progress}px`, display: progress > 0 ? 'block' : 'none' }} />}
++        <span className={styles['xp-label']} style={{ display: showLevel && level > 0 ? 'block' : 'none' }}>{level}</span>
++      </div>
++    </SharedHudVars>
++  )
++}
+diff --git a/src/react/XPBarProvider.tsx b/src/react/XPBarProvider.tsx
+index 4ee1a39..cbeed84 100644
+--- a/src/react/XPBarProvider.tsx
++++ b/src/react/XPBarProvider.tsx
+@@ -1,6 +1,7 @@
+ import { useState, useMemo } from 'react'
+ import { GameMode } from 'mineflayer'
+ import XPBar from './XPBar'
++import JumpBar, { useJumpBar } from './JumpBar'
+ 
+ 
+ export default () => {
+@@ -22,5 +23,8 @@ export default () => {
+     })
+   }, [])
+ 
++  // (Orthros: riding a mount that can jump, its jump bar instead, the level still shown where it counts)
++  const jumpBar = useJumpBar()
++  if (jumpBar) return <JumpBar {...jumpBar} level={level} showLevel={gamemode === 'survival' || gamemode === 'adventure'} />
+   return <XPBar progress={progress} level={level} gamemode={gamemode} />
+ }

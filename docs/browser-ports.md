@@ -4686,6 +4686,15 @@ no account of the game's publisher — single player (a signed-in player's priva
     position and rotation (no position packet after it, as `handleMovePlayer`; only the newest teleport answered),
     entity moves by steps, `sync_entity_position` stepped, the animation ids without the swings, the particles'
     speeds; the bed's 26.2 bounce for a 26.2+ client.
+  - **The other r5 packages on 26.3** (the integration's adaptation, in this patch; each version gate keeps 26.1 and
+    older as they were): the attack's swing each tick of a dig is the punch (`continueAttack`), a spectator's click on
+    an entity `spectator_action` (from 26.2), the critical hits' particles at 26.3's animation ids (1 and 2), the
+    server's particles with their speed per axis and their spread (`randomizationType`), the on-ground flag of stepped
+    entity moves (a bee's wings), the advancements' positions (`x`, `y`), an explosion's sound only when its packet asks
+    for it (`playSound`), and the Statistics screen's ids (26.2's are 26.1's; 26.3 adds `sleep_in_straw_bed`). Not
+    adapted: the other tables generated from 26.1.2 (block sounds, pick items, compostables, item tooltips, the command
+    arguments' parsers) lack 26.3's new blocks, items and parsers, which take their defaults (upstream's sound guess then
+    stone's, the item's own name, no prediction, a word).
   - **Entity models** (`entity-models.mjs`: their layers from the 26.3 client jar; the renderer's patch): the sulfur
     cube as `SulfurCubeRenderer` draws it — its inner cube under the translucent outer one, the small model for a baby,
     its size, and the block it holds (its body slot) in place of the inner cube —, and the cushion in its colour
@@ -4954,19 +4963,19 @@ no account of the game's publisher — single player (a signed-in player's priva
   language (`spectatorMenu.*`); shown 3 s after the last selection, then fading out over 2 s while it slides down, as
   vanilla's. A player is teleported to with `spectate` (the menu stays open, as the game's). With the menu closed, the
   wheel sets the flying speed ("The player's movement"). A click on an entity views through it: 26.1 sends
-  `spectate_entity` (the server refuses an attack from a spectator), older versions the attack, which their servers take
-  so; no swing. The sneak key gives the view back (the server's, from the input's shift). The camera packet now follows
-  an entity: the client read its own entity from `bot.player`, which mineflayer leaves unset for the player itself since
-  1.19.3 (the handler threw). Space Squid (single player for guests) does the server's side: a spectator hits nothing, a
-  click views through the entity (the player kept within 16 blocks of it, its chunks sent), sneaking, the entity gone or
-  another game mode give the view back, `spectate` teleports. Unit tests: `spectatorMenu.test.ts` (keys, pages, wheel,
-  middle button, the `spectate` and `spectate_entity` packets). Browser check of the dev build on a scratch vanilla
-  26.1.2 server with a second player in a team: the menu opens, selects and teleports (0.5, -58, 0.5 → the player's
-  40.5, -60, 40.5), Close, middle button, wheel to Teleport to Team Member and its team page, the wheel's flying speed
-  with the menu closed (0.05 → 0.055), a click on a pig gives the server's camera on it and sneaking gives it back; no
-  request outside the site. Space Squid's side by a Node run of the tree's Space Squid (camera on a pig without harm,
-  back on sneaking, a hit again in survival). Not done: touch screens and gamepads (vanilla has neither for it), a
-  resource pack's spectator sprites (the bundled ones are drawn).
+  `spectate_entity`, 26.2 and later `spectator_action` (the server refuses an attack from a spectator), older versions
+  the attack, which their servers take so; no swing. The sneak key gives the view back (the server's, from the input's
+  shift). The camera packet now follows an entity: the client read its own entity from `bot.player`, which mineflayer
+  leaves unset for the player itself since 1.19.3 (the handler threw). Space Squid (single player for guests) does the
+  server's side: a spectator hits nothing, a click views through the entity (the player kept within 16 blocks of it, its
+  chunks sent), sneaking, the entity gone or another game mode give the view back, `spectate` teleports. Unit tests:
+  `spectatorMenu.test.ts` (keys, pages, wheel, middle button, the `spectate`, `spectate_entity` and `spectator_action`
+  packets). Browser check of the dev build on a scratch vanilla 26.1.2 server with a second player in a team: the menu
+  opens, selects and teleports (0.5, -58, 0.5 → the player's 40.5, -60, 40.5), Close, middle button, wheel to Teleport
+  to Team Member and its team page, the wheel's flying speed with the menu closed (0.05 → 0.055), a click on a pig gives
+  the server's camera on it and sneaking gives it back; no request outside the site. Space Squid's side by a Node run of
+  the tree's Space Squid (camera on a pig without harm, back on sneaking, a hit again in survival). Not done: touch
+  screens and gamepads (vanilla has neither for it), a resource pack's spectator sprites (the bundled ones are drawn).
 - **Sneak, sprint and Shift out of a vehicle** reach the server as the game sends them
   (`src-patches/0006-entity-action-ids.patch`: dependency patches of mineflayer and Space Squid, 2026-12-10). mineflayer
   wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers, which 1.21.6 renumbered: on 26.1
@@ -5971,10 +5980,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   - The tables (`src/statsRegistry.ts`) are generated from Mojang's 26.1.2 server by
     `tools/minecraft/StatsRegistry.java` (Java's source launcher over the installed server's class path, see its
     header): the custom statistics' registry order (their ids on the wire) and formatters, and the blocks and items
-    whose counterpart has another name (Block#asItem, BlockItem#getBlock: wall torches, crops, seeds…). Only 26.1's
-    custom statistics are known: on the older versions offered, General is empty (Items and Mobs read the version's own
-    ids from minecraft-data). The pictures are Mojang's sprites as the client's mc-assets dependency carries them
-    (identical to 26.3's), bundled.
+    whose counterpart has another name (Block#asItem, BlockItem#getBlock: wall torches, crops, seeds…). 26.1's custom
+    statistics are known, 26.2's (the same) and 26.3's (the tool run on Mojang's 26.3 server: 26.1's tables with
+    `sleep_in_straw_bed` after `sleep_in_bed`, and the poplar signs and potted sapling, in `src/advancementsTree.ts`):
+    on the older versions offered, General is empty (Items and Mobs read the version's own ids from minecraft-data). The
+    pictures are Mojang's sprites as the client's mc-assets dependency carries them (identical to 26.3's), bundled.
   - Single player in the page (Space Squid) has no advancements and never answers the statistics request (the screen
     waits, as the game's would); the private worlds (Mojang's server) have both. Checked 2026-12-11 in a browser slot
     (dev build): on a scratch vanilla 26.1.2 server, advancements granted over RCON gave the three kinds of toast, the
@@ -6817,14 +6827,16 @@ no account of the game's publisher — single player (a signed-in player's priva
   disc's item id): its sound event streams from its file as it downloads (the game streams discs; an `<audio>` element
   through the renderer's listener, panner and volume, `ThreeJsSound.playStreamingSound` of the renderer's patch — a disc
   is 0.6 to 2.9 MB, decoded whole it would be ~70 MB and minutes late on a slow link) at the block's centre, volume 4
-  (heard to 64 blocks); "Lecture en cours : C418 - cat" (`record.nowPlaying` with the song's description, the game's
-  French) over the hotbar in the game's cycling colours (`Gui`'s `hsvToArgb(t / 50, 0.7, 0.6)`, 3 s); 1011, the jukebox
-  replaced, the world left or changed stop it. An explosion sounds its packet's sound (else `entity.generic.explode`:
-  before 1.20.3, Space Squid) at volume 4, pitch (1 + (r − r) × 0.2) × 0.7, at its centre. Not done: parrots dancing
-  near a playing jukebox, jukeboxes in Space Squid (it has none). Checked 2026-12-11 on a scratch vanilla 26.1.2 server
-  (dev server, RCON): a dispenser's fail and launch, a falling anvil, bone meal, a disc in and out of a jukebox
-  (streamed with a range request, "Lecture en cours : C418 - cat" in changing colours, stopped on 1011), honeycomb on a
-  copper block (heard once), TNT — each with the game's sound, volume and pitch, no outside request.
+  (heard to 64 blocks), in the mixer as a record (the Jukebox/Note Blocks slider, `stop_sound`: the song's tag, from
+  `src-patches/0043-music-mixer.patch`); "Lecture en cours : C418 - cat" (`record.nowPlaying` with the song's
+  description, the game's French) over the hotbar in the game's cycling colours (`Gui`'s `hsvToArgb(t / 50, 0.7, 0.6)`,
+  3 s); 1011, the jukebox replaced, the world left or changed stop it. An explosion sounds its packet's sound (else
+  `entity.generic.explode`: before 1.20.3, Space Squid) at volume 4, pitch (1 + (r − r) × 0.2) × 0.7, at its centre
+  (26.3: only when the packet's `playSound` says so). Not done: parrots dancing near a playing jukebox, jukeboxes in
+  Space Squid (it has none). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's
+  fail and launch, a falling anvil, bone meal, a disc in and out of a jukebox (streamed with a range request, "Lecture
+  en cours : C418 - cat" in changing colours, stopped on 1011), honeycomb on a copper block (heard once), TNT — each
+  with the game's sound, volume and pitch, no outside request.
 - **The ambient soundscape** (2026-12-11, the client's `src/sounds/soundscape.ts` and its modules,
   `src-patches/0042-ambient-soundscape.patch`) is what the game's client plays by itself, ticked with the game
   (mineflayer's `physicsTick`, 20 a second), its algorithms read from the decompiled 26.1 client (LocalPlayer's ambient

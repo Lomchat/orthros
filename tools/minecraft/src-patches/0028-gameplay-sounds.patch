@@ -1,0 +1,2868 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 6b2652b..925ef7c 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -308,7 +308,7 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..03005f1f4643c278155109d0381084b1
+              });
+          }
+ diff --git a/dist/lib/modules/inventory.js b/dist/lib/modules/inventory.js
+-index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..32135189aecd72bf7fc31a06f9bfd44415f26a13 100644
++index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..afa53ddbcba1373db111c05e5d5a50ba5433fe46 100644
+ --- a/dist/lib/modules/inventory.js
+ +++ b/dist/lib/modules/inventory.js
+ @@ -6,12 +6,99 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -823,7 +823,7 @@ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..32135189aecd72bf7fc31a06f9bfd444
+          const equipments = {
+              5: 4,
+              6: 3,
+-@@ -345,37 +495,39 @@ const player = function (player, serv, { version }) {
++@@ -345,37 +495,40 @@ const player = function (player, serv, { version }) {
+          }
+          player._client.write('set_slot', {
+              windowId: 0,
+@@ -878,7 +878,8 @@ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..32135189aecd72bf7fc31a06f9bfd444
+ +            collectorEntityId: player.id,
+ +            pickupItemCount: taken
+ +        });
+-+        player.playSoundAtSelf('random.pop');
+++        // (no sound of the server's: the game's clients play the pickup pop themselves on the collect packet — every player
+++        // near the item gets it, the collector too)
+ +        if (item.count <= 0)
+              collectEntity.destroy();
+ +        else {
+@@ -889,10 +890,22 @@ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..32135189aecd72bf7fc31a06f9bfd444
+      };
+  };
+ diff --git a/dist/lib/modules/placeBlock.js b/dist/lib/modules/placeBlock.js
+-index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..fc2f15c27f6a12cb2bd999cfe1b8d22676960155 100644
++index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c1ec9698e9339fbb0103b3a962f5c876f0f890a5 100644
+ --- a/dist/lib/modules/placeBlock.js
+ +++ b/dist/lib/modules/placeBlock.js
+-@@ -254,11 +254,12 @@ const player = function (player, serv, { version }) {
++@@ -239,8 +239,10 @@ const player = function (player, serv, { version }) {
++         }
++         player.emit('blockPlaced', blocks[id]);
++         const sound = 'dig.' + soundGroupOf(blocks[id]);
+++        // (the others hear it; the placer's client plays it itself, as the game's server leaves the placer out)
++         serv.playSound(sound, player.world, placedPosition.offset(0.5, 0.5, 0.5), {
++-            pitch: 0.8
+++            pitch: 0.8,
+++            blacklist: [player]
++         });
++         if (player.gameMode === 0) {
++             heldItem.count--;
++@@ -254,11 +256,12 @@ const player = function (player, serv, { version }) {
+          const stateId = serv.supportFeature('theFlattening') ? (blocks[id].minStateId + data) : (id << 4 | data);
+          player.setBlock(placedPosition, stateId);
+      });
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index d5b6e04..b3501d9 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -3936,7 +3936,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c74811c407 100644
++index b821d1897a4c4709676891643f85684014e4ff02..699f97520dae360505d11ee65f2879dcc538ce51 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -3990,7 +3990,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+  import { WorldRendererThree } from './worldRendererThree'
+  import type { EntityLightMeta } from '../lighting/entity/entityLightController'
+-@@ -319,8 +347,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -83,6 +111,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++ 
++ export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
++ 
+++/** (Orthros) a picked up entity's flight to its collector: vanilla ItemPickupParticle's 3 ticks */
+++const PICKUP_FLIGHT_MS = 150
+++
++ const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
++ 
++ function convert2sComplementToHex(complement: number) {
++@@ -319,8 +350,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -4001,7 +4011,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +390,13 @@ function getEntityMesh(
++@@ -362,24 +393,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -4033,7 +4043,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +409,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +412,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -4065,7 +4075,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,7 +444,11 @@ export class Entities {
++@@ -402,10 +447,24 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -4078,7 +4088,20 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    itemFrameMaps = {} as Record<number, Array<THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>>>
+    pendingModelOverrides = new Map<string, { parts: EntityModelOverridePart[] }>()
+    private boatPaddleScratch = createBoatPaddlePivotScratch()
+-@@ -457,7 +503,13 @@ export class Entities {
+++  /** (Orthros) the entities being picked up, drawn flying to their collector (pickUpEntity) */
+++  private pickups = [] as Array<{
+++    id: string
+++    mesh: SceneEntity
+++    from: { x: number; y: number; z: number }
+++    collectorId: string | null
+++    targetHeight: number
+++    start: number
+++  }>
+++  private pickupCopies = 0
++ 
++   get entitiesByName(): Record<string, SceneEntity[]> {
++     const byName: Record<string, SceneEntity[]> = {}
++@@ -457,7 +516,13 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -4093,7 +4116,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+  
+-@@ -477,7 +529,45 @@ export class Entities {
++@@ -477,13 +542,52 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -4137,9 +4160,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+ +    this.localPlayerUnsubs.forEach(unsub => unsub())
+ +    this.localPlayerUnsubs = []
+      this.worldRenderer.entityLightController?.clear()
+-     for (const mesh of Object.values(this.entities)) {
++-    for (const mesh of Object.values(this.entities)) {
+++    for (const mesh of [...Object.values(this.entities), ...this.pickups.map(pickup => pickup.mesh)]) {
+        this.worldRenderer.sceneOrigin.removeAndUntrack(mesh)
+-@@ -620,6 +710,8 @@ export class Entities {
++       disposeObject(mesh)
++     }
++     this.entities = {}
+++    this.pickups = []
++     this.currentSkinUrls = {}
++     this.playerVoiceStates = {}
++ 
++@@ -620,6 +724,8 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -4148,10 +4179,78 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -668,6 +760,44 @@ export class Entities {
++@@ -665,9 +771,112 @@ export class Entities {
++     this.applyRemoteBoatPassengerRotations()
++     this.applyLocalThirdPersonPlayerRotation()
++     this.updateBoatPaddleAnimations(dt)
+++    this.animatePickups()
+      this.applyEntityLights()
+    }
+  
+++  /**
+++   * (Orthros) An entity a player or a mob picks up (the game's take_item_entity packet): no longer drawn as that entity
+++   * id's, but flying to its collector — the collector's feet plus `targetHeight` (half its eye height: vanilla aims at the
+++   * middle of feet and eyes), the local player's when `collectorId` is null — over 3 ticks with vanilla's quadratic ease
+++   * (ItemPickupParticle), then removed as a removed entity is. The server's removal of the id finds nothing left; an update
+++   * of the id (a stack only partly picked up) draws it anew where it lies, as vanilla keeps it there.
+++   * `keep`: the entity stays drawn and a copy of it flies (an experience orb, which the game absorbs one at a time and keeps
+++   * until the server removes it).
+++   */
+++  pickUpEntity(entityId: string | number, collectorId: string | number | null, targetHeight: number, keep = false) {
+++    const id = String(entityId)
+++    const original = this.entities[id]
+++    const from = original && this.worldRenderer.sceneOrigin.getWorldPosition(original)
+++    if (!original || !from) return
+++    // (the copy: the entity drawn anew from its data, under an id of its own, where it is drawn now)
+++    const flightId = keep ? `pickup:${id}:${++this.pickupCopies}` : id
+++    if (keep) this.update({ ...original.originalEntity, id: flightId, pos: from, position: undefined } as unknown as SceneEntity['originalEntity'], {})
+++    const mesh = this.entities[flightId]
+++    if (!mesh) return
+++    mesh.userData._posTween?.stop()
+++    mesh.userData._rotTween?.stop()
+++    delete this.entities[flightId]
+++    this.pickups.push({ id: flightId, mesh, from, collectorId: collectorId === null ? null : String(collectorId), targetHeight, start: performance.now() })
+++  }
+++
+++  private animatePickups() {
+++    if (!this.pickups.length) return
+++    const now = performance.now()
+++    this.pickups = this.pickups.filter(pickup => {
+++      const t = (now - pickup.start) / PICKUP_FLIGHT_MS
+++      if (t >= 1) {
+++        // (removed as a delete of its id removes an entity; the id's entity drawn anew meanwhile, if any, kept)
+++        const current = this.entities[pickup.id]
+++        this.entities[pickup.id] = pickup.mesh
+++        this.update({ ...pickup.mesh.originalEntity, delete: true } as SceneEntity['originalEntity'], {})
+++        if (current) this.entities[pickup.id] = current
+++        return false
+++      }
+++      let target: { x: number; y: number; z: number } | undefined
+++      if (pickup.collectorId === null) {
+++        // (the local player: its model's feet when it is drawn — third person —, else the camera's eye less the eye height)
+++        const model = this.playerEntity && this.worldRenderer.playerStateReactive.perspective !== 'first_person'
+++          ? this.worldRenderer.sceneOrigin.getWorldPosition(this.playerEntity)
+++          : undefined
+++        const eye = this.worldRenderer.cameraWorldPos
+++        target = model
+++          ? { x: model.x, y: model.y + pickup.targetHeight, z: model.z }
+++          : { x: eye.x, y: eye.y - this.worldRenderer.playerStateReactive.eyeHeight + pickup.targetHeight, z: eye.z }
+++      } else {
+++        const collector = this.entities[pickup.collectorId]
+++        const feet = collector && this.worldRenderer.sceneOrigin.getWorldPosition(collector)
+++        if (feet) target = { x: feet.x, y: feet.y + pickup.targetHeight, z: feet.z }
+++      }
+++      target ??= pickup.from
+++      const f = t * t
+++      pickup.mesh.position.set(
+++        THREE.MathUtils.lerp(pickup.from.x, target.x, f),
+++        THREE.MathUtils.lerp(pickup.from.y, target.y, f),
+++        THREE.MathUtils.lerp(pickup.from.z, target.z, f)
+++      )
+++      return true
+++    })
+++  }
+++
+ +  /** A frame of the entities drawn as the game draws them: its models' animations (setupAnim), an end crystal's beam,
+ +   * a display entity turned to the camera, an ominous item turning. */
+ +  private animateSpecialEntity(entity: SceneEntity, walk: { limbSwing: number; limbSwingAmount: number } | undefined, dt: number) {
+@@ -4193,7 +4292,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -889,7 +1019,8 @@ export class Entities {
++@@ -889,7 +1098,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -4203,7 +4302,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1064,7 @@ export class Entities {
++@@ -933,9 +1143,7 @@ export class Entities {
+        return
+      }
+  
+@@ -4214,7 +4313,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1120,23 @@ export class Entities {
++@@ -991,13 +1199,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -4240,7 +4339,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1187,8 @@ export class Entities {
++@@ -1048,6 +1266,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -4249,7 +4348,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1195,7 +1336,8 @@ export class Entities {
++@@ -1195,7 +1415,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -4259,7 +4358,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1292,6 +1434,9 @@ export class Entities {
++@@ -1292,6 +1513,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -4269,7 +4368,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1315,7 +1460,8 @@ export class Entities {
++@@ -1315,7 +1539,8 @@ export class Entities {
+        const boatMeshYawOffset = getBoatMeshYawOffset(entity.name)
+        if (boatMeshYawOffset != null) {
+          mesh.rotation.y = boatMeshYawOffset
+@@ -4279,7 +4378,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1338,7 +1484,15 @@ export class Entities {
++@@ -1338,7 +1563,15 @@ export class Entities {
+        this.entities[entity.id] = e
+  
+        if (isPlayerModel) {
+@@ -4296,7 +4395,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,7 +1503,14 @@ export class Entities {
++@@ -1349,7 +1582,14 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -4312,7 +4411,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+        if (legRig) {
+          e.userData[LEG_RIG_USER_DATA_KEY] = legRig
+          e.userData[LEG_ANIMATION_USER_DATA_KEY] = e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? createHorseHeadAnimationState()
+-@@ -1491,7 +1652,9 @@ export class Entities {
++@@ -1491,7 +1731,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -4323,7 +4422,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1663,7 @@ export class Entities {
++@@ -1500,9 +1742,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -4334,7 +4433,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1677,8 @@ export class Entities {
++@@ -1516,8 +1756,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -4345,7 +4444,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1528,7 +1689,7 @@ export class Entities {
++@@ -1528,7 +1768,7 @@ export class Entities {
+              'minecraft:display_context': 'fixed'
+            })
+            if (itemMesh) {
+@@ -4354,7 +4453,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1706,8 @@ export class Entities {
++@@ -1545,6 +1785,8 @@ export class Entities {
+        }
+      }
+  
+@@ -4363,7 +4462,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1723,126 @@ export class Entities {
++@@ -1560,6 +1802,126 @@ export class Entities {
+      }
+    }
+  
+@@ -4490,7 +4589,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +1894,15 @@ export class Entities {
++@@ -1611,6 +1973,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -4506,7 +4605,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2013,65 @@ export class Entities {
++@@ -1721,29 +2092,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -4583,7 +4682,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2079,13 @@ export class Entities {
++@@ -1751,12 +2158,13 @@ export class Entities {
+      })
+    }
+  
+@@ -4602,7 +4701,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2095,8 @@ export class Entities {
++@@ -1766,7 +2174,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -4612,7 +4711,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2106,11 @@ export class Entities {
++@@ -1776,10 +2185,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -4626,7 +4725,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2126,6 @@ export class Entities {
++@@ -1795,12 +2205,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -4639,7 +4738,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1988,11 +2313,22 @@ export class Entities {
++@@ -1988,11 +2392,22 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -4665,7 +4764,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2341,7 @@ export class Entities {
++@@ -2005,7 +2420,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -4674,7 +4773,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..99ee01cc867640ba733637c28e5160c7
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2404,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2483,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -6075,10 +6174,18 @@ index 0000000000000000000000000000000000000000..fc689767860b4763b36bfc11bc706f6f
+ +  }
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..c07940da1b69d17be1607d065d15dbdf86265421 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f587acb264c3f1e06cf4e3c5ab02053881e05757 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+-@@ -59,6 +59,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -36,6 +36,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++     getBlockInfo: worldRenderer.getBlockInfo.bind(worldRenderer),
++     playEntityAnimation: worldRenderer.entities.playAnimation.bind(worldRenderer.entities),
++     damageEntity: worldRenderer.entities.handleDamageEvent.bind(worldRenderer.entities),
+++    pickUpEntity: worldRenderer.entities.pickUpEntity.bind(worldRenderer.entities),
++     updatePlayerSkin: worldRenderer.entities.updatePlayerSkin.bind(worldRenderer.entities),
++     setPlayerVoiceState: worldRenderer.entities.setPlayerVoiceState.bind(worldRenderer.entities),
++     applyTemporaryPlayerSkinOverride: worldRenderer.entities.applyTemporaryPlayerSkinOverride.bind(worldRenderer.entities),
++@@ -59,6 +60,7 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+        delete worldRenderer.sectionsOffsetsAnimations[id]
+      },
+      shakeFromDamage: worldRenderer.cameraShake.shakeFromDamage.bind(worldRenderer.cameraShake),
+diff --git a/src/basicSounds.ts b/src/basicSounds.ts
+index 4677b8b..b2219e9 100644
+--- a/src/basicSounds.ts
++++ b/src/basicSounds.ts
+@@ -75,7 +75,7 @@ export async function loadSound (path: string, contents = path): Promise<AudioBu
+ }
+ window.loadSound = loadSound
+ 
+-export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = options.remoteSoundsLoadTimeout, loop = false, isMusic = false) => {
++export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = options.remoteSoundsLoadTimeout, loop = false, isMusic = false, pitch = 1) => {
+   const soundBuffer = sounds[url]
+   if (!soundBuffer) {
+     const start = Date.now()
+@@ -83,10 +83,11 @@ export const loadOrPlaySound = async (url, soundVolume = 1, loadTimeout = option
+     if (!await loadSound(url) || Date.now() - start > loadTimeout) return
+   }
+ 
+-  return playSound(url, soundVolume, loop, isMusic)
++  return playSound(url, soundVolume, loop, isMusic, pitch)
+ }
+ 
+-async function playSound (url, soundVolume = 1, loop = false, isMusic = false) {
++/** `pitch`: the playback rate, as the game's, kept within 0.5 and 2 */
++async function playSound (url, soundVolume = 1, loop = false, isMusic = false, pitch = 1) {
+   const volume = soundVolume * (options.volume / 100) * (isMusic ? options.musicVolume / 100 : 1)
+ 
+   if (!volume) return
+@@ -108,6 +109,7 @@ async function playSound (url, soundVolume = 1, loop = false, isMusic = false) {
+   const source = audioContext.createBufferSource()
+   source.buffer = soundBuffer
+   source.loop = loop
++  source.playbackRate.value = Math.min(Math.max(pitch, 0.5), 2)
+   source.connect(gainNode)
+   gainNode.connect(audioContext.destination)
+   gainNode.gain.value = volume
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 719b17d..43cdecf 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -443,11 +443,15 @@ export class PlayerStateControllerMain {
+     // On the client it is the local player, so ClientLevel plays it locally.
+     // Re-enter botSoundSystem via soundEffectHeard; particles stay client-only.
+     const position = bot.entity?.position
++    // (Orthros: 26.1's Consumable.emitParticlesAndSounds — drinking at 0.5 and 0.9 to 1, eating at 0.5 or 1 and 1 ± 0.2;
++    // the burp at 0.5 and 0.9 to 1, FoodProperties.onConsume)
+     if (descriptor.sound && position) {
+-      bot.emit('soundEffectHeard', descriptor.sound, position, 0.5, 1)
++      const drink = session.action === 'DRINK'
++      const volume = drink || Math.random() < 0.5 ? 0.5 : 1
++      bot.emit('soundEffectHeard', descriptor.sound, position, volume, drink ? 0.9 + Math.random() * 0.1 : 1 + (Math.random() - Math.random()) * 0.2)
+     }
+     if (descriptor.burp && position) {
+-      bot.emit('soundEffectHeard', 'entity.player.burp', position, 0.5, 1)
++      bot.emit('soundEffectHeard', 'entity.player.burp', position, 0.5, 0.9 + Math.random() * 0.1)
+     }
+   }
+ 
+diff --git a/src/react/ButtonAppProvider.tsx b/src/react/ButtonAppProvider.tsx
+index 6f853a9..c156339 100644
+--- a/src/react/ButtonAppProvider.tsx
++++ b/src/react/ButtonAppProvider.tsx
+@@ -6,6 +6,7 @@ void loadSound('button_click.mp3', buttonClickMp3)
+ 
+ export default ({ children }) => {
+   return <ButtonProvider onClick={() => {
+-    window.playSound('button_click.mp3')
++    // (the game's ui.button.click: SimpleSoundInstance.forUI, volume 0.25 — the file is as loud as its random/click)
++    window.playSound('button_click.mp3', 0.25)
+   }}>{children}</ButtonProvider>
+ }
+diff --git a/src/sounds/blockSounds.json b/src/sounds/blockSounds.json
+new file mode 100644
+index 0000000..b0c023a
+--- /dev/null
++++ b/src/sounds/blockSounds.json
+@@ -0,0 +1,1309 @@
++{
++  "version": "26.1.2",
++  "types": [
++    ["block.stone.step","block.stone.break","block.stone.place","block.stone.hit","block.stone.fall",1,1],
++    ["block.grass.step","block.grass.break","block.grass.place","block.grass.hit","block.grass.fall",1,1],
++    ["block.gravel.step","block.gravel.break","block.gravel.place","block.gravel.hit","block.gravel.fall",1,1],
++    ["block.wood.step","block.wood.break","block.wood.place","block.wood.hit","block.wood.fall",1,1],
++    ["block.cherry_wood.step","block.cherry_wood.break","block.cherry_wood.place","block.cherry_wood.hit","block.cherry_wood.fall",1,1],
++    ["block.bamboo_wood.step","block.bamboo_wood.break","block.bamboo_wood.place","block.bamboo_wood.hit","block.bamboo_wood.fall",1,1],
++    ["block.cherry_sapling.step","block.cherry_sapling.break","block.cherry_sapling.place","block.cherry_sapling.hit","block.cherry_sapling.fall",1,1],
++    ["intentionally_empty","intentionally_empty","intentionally_empty","intentionally_empty","intentionally_empty",1,1],
++    ["block.sand.step","block.sand.break","block.sand.place","block.sand.hit","block.sand.fall",1,1],
++    ["block.suspicious_sand.step","block.suspicious_sand.break","block.suspicious_sand.place","block.suspicious_sand.hit","block.suspicious_sand.fall",1,1],
++    ["block.suspicious_gravel.step","block.suspicious_gravel.break","block.suspicious_gravel.place","block.suspicious_gravel.hit","block.suspicious_gravel.fall",1,1],
++    ["block.deepslate.step","block.deepslate.break","block.deepslate.place","block.deepslate.hit","block.deepslate.fall",1,1],
++    ["block.nether_gold_ore.step","block.nether_gold_ore.break","block.nether_gold_ore.place","block.nether_gold_ore.hit","block.nether_gold_ore.fall",1,1],
++    ["block.mangrove_roots.step","block.mangrove_roots.break","block.mangrove_roots.place","block.mangrove_roots.hit","block.mangrove_roots.fall",1,1],
++    ["block.muddy_mangrove_roots.step","block.muddy_mangrove_roots.break","block.muddy_mangrove_roots.place","block.muddy_mangrove_roots.hit","block.muddy_mangrove_roots.fall",1,1],
++    ["block.cherry_leaves.step","block.cherry_leaves.break","block.cherry_leaves.place","block.cherry_leaves.hit","block.cherry_leaves.fall",1,1],
++    ["block.azalea_leaves.step","block.azalea_leaves.break","block.azalea_leaves.place","block.azalea_leaves.hit","block.azalea_leaves.fall",1,1],
++    ["block.sponge.step","block.sponge.break","block.sponge.place","block.sponge.hit","block.sponge.fall",1,1],
++    ["block.wet_sponge.step","block.wet_sponge.break","block.wet_sponge.place","block.wet_sponge.hit","block.wet_sponge.fall",1,1],
++    ["block.glass.step","block.glass.break","block.glass.place","block.glass.hit","block.glass.fall",1,1],
++    ["block.metal.step","block.metal.break","block.metal.place","block.metal.hit","block.metal.fall",1,1.5],
++    ["block.cobweb.step","block.cobweb.break","block.cobweb.place","block.cobweb.hit","block.cobweb.fall",1,1],
++    ["block.wet_grass.step","block.wet_grass.break","block.wet_grass.place","block.wet_grass.hit","block.wet_grass.fall",1,1],
++    ["block.wool.step","block.wool.break","block.wool.place","block.wool.hit","block.wool.fall",1,1],
++    ["block.iron.step","block.iron.break","block.iron.place","block.iron.hit","block.iron.fall",1,1],
++    ["block.chiseled_bookshelf.step","block.chiseled_bookshelf.break","block.chiseled_bookshelf.place","block.chiseled_bookshelf.hit","block.chiseled_bookshelf.fall",1,1],
++    ["block.shelf.step","block.shelf.break","block.shelf.place","block.shelf.hit","block.shelf.fall",1,1],
++    ["block.spawner.step","block.spawner.break","block.spawner.place","block.spawner.hit","block.spawner.fall",1,1],
++    ["block.creaking_heart.step","block.creaking_heart.break","block.creaking_heart.place","block.creaking_heart.hit","block.creaking_heart.fall",1,1],
++    ["block.grass.step","block.crop.break","item.crop.plant","block.grass.hit","block.grass.fall",1,1],
++    ["block.ladder.step","block.ladder.break","block.ladder.place","block.ladder.hit","block.ladder.fall",1,1],
++    ["block.hanging_sign.step","block.hanging_sign.break","block.hanging_sign.place","block.hanging_sign.hit","block.hanging_sign.fall",1,1],
++    ["block.cherry_wood_hanging_sign.step","block.cherry_wood_hanging_sign.break","block.cherry_wood_hanging_sign.place","block.cherry_wood_hanging_sign.hit","block.cherry_wood_hanging_sign.fall",1,1],
++    ["block.nether_wood_hanging_sign.step","block.nether_wood_hanging_sign.break","block.nether_wood_hanging_sign.place","block.nether_wood_hanging_sign.hit","block.nether_wood_hanging_sign.fall",1,1],
++    ["block.bamboo_wood_hanging_sign.step","block.bamboo_wood_hanging_sign.break","block.bamboo_wood_hanging_sign.place","block.bamboo_wood_hanging_sign.hit","block.bamboo_wood_hanging_sign.fall",1,1],
++    ["block.snow.step","block.snow.break","block.snow.place","block.snow.hit","block.snow.fall",1,1],
++    ["intentionally_empty","block.cactus_flower.break","block.cactus_flower.place","intentionally_empty","intentionally_empty",1,1],
++    ["block.netherrack.step","block.netherrack.break","block.netherrack.place","block.netherrack.hit","block.netherrack.fall",1,1],
++    ["block.soul_sand.step","block.soul_sand.break","block.soul_sand.place","block.soul_sand.hit","block.soul_sand.fall",1,1],
++    ["block.soul_soil.step","block.soul_soil.break","block.soul_soil.place","block.soul_soil.hit","block.soul_soil.fall",1,1],
++    ["block.basalt.step","block.basalt.break","block.basalt.place","block.basalt.hit","block.basalt.fall",1,1],
++    ["block.packed_mud.step","block.packed_mud.break","block.packed_mud.place","block.packed_mud.hit","block.packed_mud.fall",1,1],
++    ["block.mud_bricks.step","block.mud_bricks.break","block.mud_bricks.place","block.mud_bricks.hit","block.mud_bricks.fall",1,1],
++    ["block.copper.step","block.copper.break","block.copper.place","block.copper.hit","block.copper.fall",1,1],
++    ["block.chain.step","block.chain.break","block.chain.place","block.chain.hit","block.chain.fall",1,1],
++    ["block.wood.step","block.wood.break","item.crop.plant","block.wood.hit","block.wood.fall",1,1],
++    ["block.vine.step","block.vine.break","block.vine.place","block.vine.hit","block.vine.fall",1,1],
++    ["block.vine.step","block.grass.break","block.grass.place","block.grass.hit","block.grass.fall",1,1],
++    ["block.resin.step","block.resin.break","block.resin.place","intentionally_empty","block.resin.fall",1,1],
++    ["block.big_dripleaf.step","block.big_dripleaf.break","block.lily_pad.place","block.big_dripleaf.hit","block.big_dripleaf.fall",1,1],
++    ["block.resin_bricks.step","block.resin_bricks.break","block.resin_bricks.place","block.resin_bricks.hit","block.resin_bricks.fall",1,1],
++    ["block.nether_bricks.step","block.nether_bricks.break","block.nether_bricks.place","block.nether_bricks.hit","block.nether_bricks.fall",1,1],
++    ["block.stone.step","block.nether_wart.break","item.nether_wart.plant","block.stone.hit","block.stone.fall",1,1],
++    ["block.anvil.step","block.anvil.break","block.anvil.place","block.anvil.hit","block.anvil.fall",0.3,1],
++    ["block.nether_ore.step","block.nether_ore.break","block.nether_ore.place","block.nether_ore.hit","block.nether_ore.fall",1,1],
++    ["block.slime_block.step","block.slime_block.break","block.slime_block.place","block.slime_block.hit","block.slime_block.fall",1,1],
++    ["block.wart_block.step","block.wart_block.break","block.wart_block.place","block.wart_block.hit","block.wart_block.fall",1,1],
++    ["block.bone_block.step","block.bone_block.break","block.bone_block.place","block.bone_block.hit","block.bone_block.fall",1,1],
++    ["block.dried_ghast.step","block.dried_ghast.break","intentionally_empty","intentionally_empty","block.dried_ghast.fall",1,1],
++    ["block.coral_block.step","block.coral_block.break","block.coral_block.place","block.coral_block.hit","block.coral_block.fall",1,1],
++    ["block.bamboo.step","block.bamboo_sapling.break","block.bamboo_sapling.place","block.bamboo_sapling.hit","block.bamboo.fall",1,1],
++    ["block.bamboo.step","block.bamboo.break","block.bamboo.place","block.bamboo.hit","block.bamboo.fall",1,1],
++    ["block.scaffolding.step","block.scaffolding.break","block.scaffolding.place","block.scaffolding.hit","block.scaffolding.fall",1,1],
++    ["block.lantern.step","block.lantern.break","block.lantern.place","block.lantern.hit","block.lantern.fall",1,1],
++    ["block.grass.step","block.sweet_berry_bush.break","block.sweet_berry_bush.place","block.grass.hit","block.grass.fall",1,1],
++    ["block.stem.step","block.stem.break","block.stem.place","block.stem.hit","block.stem.fall",1,1],
++    ["block.nylium.step","block.nylium.break","block.nylium.place","block.nylium.hit","block.nylium.fall",1,1],
++    ["block.fungus.step","block.fungus.break","block.fungus.place","block.fungus.hit","block.fungus.fall",1,1],
++    ["block.roots.step","block.roots.break","block.roots.place","block.roots.hit","block.roots.fall",1,1],
++    ["block.nether_sprouts.step","block.nether_sprouts.break","block.nether_sprouts.place","block.nether_sprouts.hit","block.nether_sprouts.fall",1,1],
++    ["block.shroomlight.step","block.shroomlight.break","block.shroomlight.place","block.shroomlight.hit","block.shroomlight.fall",1,1],
++    ["block.weeping_vines.step","block.weeping_vines.break","block.weeping_vines.place","block.weeping_vines.hit","block.weeping_vines.fall",1,1],
++    ["block.nether_wood.step","block.nether_wood.break","block.nether_wood.place","block.nether_wood.hit","block.nether_wood.fall",1,1],
++    ["block.honey_block.step","block.honey_block.break","block.honey_block.place","block.honey_block.hit","block.honey_block.fall",1,1],
++    ["block.netherite_block.step","block.netherite_block.break","block.netherite_block.place","block.netherite_block.hit","block.netherite_block.fall",1,1],
++    ["block.ancient_debris.step","block.ancient_debris.break","block.ancient_debris.place","block.ancient_debris.hit","block.ancient_debris.fall",1,1],
++    ["block.lodestone.step","block.lodestone.break","block.lodestone.place","block.lodestone.hit","block.lodestone.fall",1,1],
++    ["block.gilded_blackstone.step","block.gilded_blackstone.break","block.gilded_blackstone.place","block.gilded_blackstone.hit","block.gilded_blackstone.fall",1,1],
++    ["block.candle.step","block.candle.break","block.candle.place","block.candle.hit","block.candle.fall",1,1],
++    ["block.amethyst_block.step","block.amethyst_block.break","block.amethyst_block.place","block.amethyst_block.hit","block.amethyst_block.fall",1,1],
++    ["block.amethyst_cluster.step","block.amethyst_cluster.break","block.amethyst_cluster.place","block.amethyst_cluster.hit","block.amethyst_cluster.fall",1,1],
++    ["block.amethyst_cluster.step","block.medium_amethyst_bud.break","block.medium_amethyst_bud.place","block.amethyst_cluster.hit","block.amethyst_cluster.fall",1,1],
++    ["block.amethyst_cluster.step","block.large_amethyst_bud.break","block.large_amethyst_bud.place","block.amethyst_cluster.hit","block.amethyst_cluster.fall",1,1],
++    ["block.amethyst_cluster.step","block.small_amethyst_bud.break","block.small_amethyst_bud.place","block.amethyst_cluster.hit","block.amethyst_cluster.fall",1,1],
++    ["block.tuff.step","block.tuff.break","block.tuff.place","block.tuff.hit","block.tuff.fall",1,1],
++    ["block.polished_tuff.step","block.polished_tuff.break","block.polished_tuff.place","block.polished_tuff.hit","block.polished_tuff.fall",1,1],
++    ["block.tuff_bricks.step","block.tuff_bricks.break","block.tuff_bricks.place","block.tuff_bricks.hit","block.tuff_bricks.fall",1,1],
++    ["block.calcite.step","block.calcite.break","block.calcite.place","block.calcite.hit","block.calcite.fall",1,1],
++    ["block.powder_snow.step","block.powder_snow.break","block.powder_snow.place","block.powder_snow.hit","block.powder_snow.fall",1,1],
++    ["block.sculk_sensor.step","block.sculk_sensor.break","block.sculk_sensor.place","block.sculk_sensor.hit","block.sculk_sensor.fall",1,1],
++    ["block.sculk.step","block.sculk.break","block.sculk.place","block.sculk.hit","block.sculk.fall",1,1],
++    ["block.sculk_vein.step","block.sculk_vein.break","block.sculk_vein.place","block.sculk_vein.hit","block.sculk_vein.fall",1,1],
++    ["block.sculk_catalyst.step","block.sculk_catalyst.break","block.sculk_catalyst.place","block.sculk_catalyst.hit","block.sculk_catalyst.fall",1,1],
++    ["block.sculk_shrieker.step","block.sculk_shrieker.break","block.sculk_shrieker.place","block.sculk_shrieker.hit","block.sculk_shrieker.fall",1,1],
++    ["block.copper_grate.step","block.copper_grate.break","block.copper_grate.place","block.copper_grate.hit","block.copper_grate.fall",1,1],
++    ["block.copper_bulb.step","block.copper_bulb.break","block.copper_bulb.place","block.copper_bulb.hit","block.copper_bulb.fall",1,1],
++    ["block.copper_golem_statue.step","block.copper_golem_statue.break","block.copper_golem_statue.place","block.copper_golem_statue.hit","block.copper_golem_statue.fall",1,1],
++    ["block.pointed_dripstone.step","block.pointed_dripstone.break","block.pointed_dripstone.place","block.pointed_dripstone.hit","block.pointed_dripstone.fall",1,1],
++    ["block.dripstone_block.step","block.dripstone_block.break","block.dripstone_block.place","block.dripstone_block.hit","block.dripstone_block.fall",1,1],
++    ["block.cave_vines.step","block.cave_vines.break","block.cave_vines.place","block.cave_vines.hit","block.cave_vines.fall",1,1],
++    ["block.spore_blossom.step","block.spore_blossom.break","block.spore_blossom.place","block.spore_blossom.hit","block.spore_blossom.fall",1,1],
++    ["block.azalea.step","block.azalea.break","block.azalea.place","block.azalea.hit","block.azalea.fall",1,1],
++    ["block.flowering_azalea.step","block.flowering_azalea.break","block.flowering_azalea.place","block.flowering_azalea.hit","block.flowering_azalea.fall",1,1],
++    ["block.moss_carpet.step","block.moss_carpet.break","block.moss_carpet.place","block.moss_carpet.hit","block.moss_carpet.fall",1,1],
++    ["block.pink_petals.step","block.pink_petals.break","block.pink_petals.place","block.pink_petals.hit","block.pink_petals.fall",1,1],
++    ["block.leaf_litter.step","block.leaf_litter.break","block.leaf_litter.place","block.leaf_litter.hit","block.leaf_litter.fall",1,1],
++    ["block.moss.step","block.moss.break","block.moss.place","block.moss.hit","block.moss.fall",1,1],
++    ["block.big_dripleaf.step","block.big_dripleaf.break","block.big_dripleaf.place","block.big_dripleaf.hit","block.big_dripleaf.fall",1,1],
++    ["block.small_dripleaf.step","block.small_dripleaf.break","block.small_dripleaf.place","block.small_dripleaf.hit","block.small_dripleaf.fall",1,1],
++    ["block.hanging_roots.step","block.hanging_roots.break","block.hanging_roots.place","block.hanging_roots.hit","block.hanging_roots.fall",1,1],
++    ["block.rooted_dirt.step","block.rooted_dirt.break","block.rooted_dirt.place","block.rooted_dirt.hit","block.rooted_dirt.fall",1,1],
++    ["block.mud.step","block.mud.break","block.mud.place","block.mud.hit","block.mud.fall",1,1],
++    ["block.polished_deepslate.step","block.polished_deepslate.break","block.polished_deepslate.place","block.polished_deepslate.hit","block.polished_deepslate.fall",1,1],
++    ["block.deepslate_tiles.step","block.deepslate_tiles.break","block.deepslate_tiles.place","block.deepslate_tiles.hit","block.deepslate_tiles.fall",1,1],
++    ["block.deepslate_bricks.step","block.deepslate_bricks.break","block.deepslate_bricks.place","block.deepslate_bricks.hit","block.deepslate_bricks.fall",1,1],
++    ["block.froglight.step","block.froglight.break","block.froglight.place","block.froglight.hit","block.froglight.fall",1,1],
++    ["block.frogspawn.step","block.frogspawn.break","block.frogspawn.place","block.frogspawn.hit","block.frogspawn.fall",1,1],
++    ["block.decorated_pot.step","block.decorated_pot.shatter","block.decorated_pot.place","block.decorated_pot.hit","block.decorated_pot.fall",1,1],
++    ["block.decorated_pot.step","block.decorated_pot.break","block.decorated_pot.place","block.decorated_pot.hit","block.decorated_pot.fall",1,1],
++    ["block.trial_spawner.step","block.trial_spawner.break","block.trial_spawner.place","block.trial_spawner.hit","block.trial_spawner.fall",1,1],
++    ["block.vault.step","block.vault.break","block.vault.place","block.vault.hit","block.vault.fall",1,1],
++    ["block.heavy_core.step","block.heavy_core.break","block.heavy_core.place","block.heavy_core.hit","block.heavy_core.fall",1,1]
++  ],
++  "blocks": {
++    "air": 0,
++    "stone": 0,
++    "granite": 0,
++    "polished_granite": 0,
++    "diorite": 0,
++    "polished_diorite": 0,
++    "andesite": 0,
++    "polished_andesite": 0,
++    "grass_block": 1,
++    "dirt": 2,
++    "coarse_dirt": 2,
++    "podzol": 2,
++    "cobblestone": 0,
++    "oak_planks": 3,
++    "spruce_planks": 3,
++    "birch_planks": 3,
++    "jungle_planks": 3,
++    "acacia_planks": 3,
++    "cherry_planks": 4,
++    "dark_oak_planks": 3,
++    "pale_oak_wood": 3,
++    "pale_oak_planks": 3,
++    "mangrove_planks": 3,
++    "bamboo_planks": 5,
++    "bamboo_mosaic": 5,
++    "oak_sapling": 1,
++    "spruce_sapling": 1,
++    "birch_sapling": 1,
++    "jungle_sapling": 1,
++    "acacia_sapling": 1,
++    "cherry_sapling": 6,
++    "dark_oak_sapling": 1,
++    "pale_oak_sapling": 1,
++    "mangrove_propagule": 1,
++    "bedrock": 0,
++    "water": 7,
++    "lava": 7,
++    "sand": 8,
++    "suspicious_sand": 9,
++    "red_sand": 8,
++    "gravel": 2,
++    "suspicious_gravel": 10,
++    "gold_ore": 0,
++    "deepslate_gold_ore": 11,
++    "iron_ore": 0,
++    "deepslate_iron_ore": 11,
++    "coal_ore": 0,
++    "deepslate_coal_ore": 11,
++    "nether_gold_ore": 12,
++    "oak_log": 3,
++    "spruce_log": 3,
++    "birch_log": 3,
++    "jungle_log": 3,
++    "acacia_log": 3,
++    "cherry_log": 4,
++    "dark_oak_log": 3,
++    "pale_oak_log": 3,
++    "mangrove_log": 3,
++    "mangrove_roots": 13,
++    "muddy_mangrove_roots": 14,
++    "bamboo_block": 5,
++    "stripped_spruce_log": 3,
++    "stripped_birch_log": 3,
++    "stripped_jungle_log": 3,
++    "stripped_acacia_log": 3,
++    "stripped_cherry_log": 4,
++    "stripped_dark_oak_log": 3,
++    "stripped_pale_oak_log": 3,
++    "stripped_oak_log": 3,
++    "stripped_mangrove_log": 3,
++    "stripped_bamboo_block": 5,
++    "oak_wood": 3,
++    "spruce_wood": 3,
++    "birch_wood": 3,
++    "jungle_wood": 3,
++    "acacia_wood": 3,
++    "cherry_wood": 4,
++    "dark_oak_wood": 3,
++    "mangrove_wood": 3,
++    "stripped_oak_wood": 3,
++    "stripped_spruce_wood": 3,
++    "stripped_birch_wood": 3,
++    "stripped_jungle_wood": 3,
++    "stripped_acacia_wood": 3,
++    "stripped_cherry_wood": 4,
++    "stripped_dark_oak_wood": 3,
++    "stripped_pale_oak_wood": 3,
++    "stripped_mangrove_wood": 3,
++    "oak_leaves": 1,
++    "spruce_leaves": 1,
++    "birch_leaves": 1,
++    "jungle_leaves": 1,
++    "acacia_leaves": 1,
++    "cherry_leaves": 15,
++    "dark_oak_leaves": 1,
++    "pale_oak_leaves": 1,
++    "mangrove_leaves": 1,
++    "azalea_leaves": 16,
++    "flowering_azalea_leaves": 16,
++    "sponge": 17,
++    "wet_sponge": 18,
++    "glass": 19,
++    "lapis_ore": 0,
++    "deepslate_lapis_ore": 11,
++    "lapis_block": 0,
++    "dispenser": 0,
++    "sandstone": 0,
++    "chiseled_sandstone": 0,
++    "cut_sandstone": 0,
++    "note_block": 3,
++    "white_bed": 3,
++    "orange_bed": 3,
++    "magenta_bed": 3,
++    "light_blue_bed": 3,
++    "yellow_bed": 3,
++    "lime_bed": 3,
++    "pink_bed": 3,
++    "gray_bed": 3,
++    "light_gray_bed": 3,
++    "cyan_bed": 3,
++    "purple_bed": 3,
++    "blue_bed": 3,
++    "brown_bed": 3,
++    "green_bed": 3,
++    "red_bed": 3,
++    "black_bed": 3,
++    "powered_rail": 20,
++    "detector_rail": 20,
++    "sticky_piston": 0,
++    "cobweb": 21,
++    "short_grass": 1,
++    "fern": 1,
++    "dead_bush": 1,
++    "bush": 1,
++    "short_dry_grass": 1,
++    "tall_dry_grass": 1,
++    "seagrass": 22,
++    "tall_seagrass": 22,
++    "piston": 0,
++    "piston_head": 0,
++    "white_wool": 23,
++    "orange_wool": 23,
++    "magenta_wool": 23,
++    "light_blue_wool": 23,
++    "yellow_wool": 23,
++    "lime_wool": 23,
++    "pink_wool": 23,
++    "gray_wool": 23,
++    "light_gray_wool": 23,
++    "cyan_wool": 23,
++    "purple_wool": 23,
++    "blue_wool": 23,
++    "brown_wool": 23,
++    "green_wool": 23,
++    "red_wool": 23,
++    "black_wool": 23,
++    "moving_piston": 0,
++    "dandelion": 1,
++    "golden_dandelion": 1,
++    "torchflower": 1,
++    "poppy": 1,
++    "blue_orchid": 1,
++    "allium": 1,
++    "azure_bluet": 1,
++    "red_tulip": 1,
++    "orange_tulip": 1,
++    "white_tulip": 1,
++    "pink_tulip": 1,
++    "oxeye_daisy": 1,
++    "cornflower": 1,
++    "wither_rose": 1,
++    "lily_of_the_valley": 1,
++    "brown_mushroom": 1,
++    "red_mushroom": 1,
++    "gold_block": 20,
++    "iron_block": 24,
++    "bricks": 0,
++    "tnt": 1,
++    "bookshelf": 3,
++    "chiseled_bookshelf": 25,
++    "acacia_shelf": 26,
++    "bamboo_shelf": 26,
++    "birch_shelf": 26,
++    "cherry_shelf": 26,
++    "crimson_shelf": 26,
++    "dark_oak_shelf": 26,
++    "jungle_shelf": 26,
++    "mangrove_shelf": 26,
++    "oak_shelf": 26,
++    "pale_oak_shelf": 26,
++    "spruce_shelf": 26,
++    "warped_shelf": 26,
++    "mossy_cobblestone": 0,
++    "obsidian": 0,
++    "torch": 3,
++    "wall_torch": 3,
++    "fire": 23,
++    "soul_fire": 23,
++    "spawner": 27,
++    "creaking_heart": 28,
++    "oak_stairs": 3,
++    "chest": 3,
++    "redstone_wire": 0,
++    "diamond_ore": 0,
++    "deepslate_diamond_ore": 11,
++    "diamond_block": 20,
++    "crafting_table": 3,
++    "wheat": 29,
++    "farmland": 2,
++    "furnace": 0,
++    "oak_sign": 3,
++    "spruce_sign": 3,
++    "birch_sign": 3,
++    "acacia_sign": 3,
++    "cherry_sign": 4,
++    "jungle_sign": 3,
++    "dark_oak_sign": 3,
++    "pale_oak_sign": 3,
++    "mangrove_sign": 3,
++    "bamboo_sign": 5,
++    "oak_door": 3,
++    "ladder": 30,
++    "rail": 20,
++    "cobblestone_stairs": 0,
++    "oak_wall_sign": 3,
++    "spruce_wall_sign": 3,
++    "birch_wall_sign": 3,
++    "acacia_wall_sign": 3,
++    "cherry_wall_sign": 4,
++    "jungle_wall_sign": 3,
++    "dark_oak_wall_sign": 3,
++    "pale_oak_wall_sign": 3,
++    "mangrove_wall_sign": 3,
++    "bamboo_wall_sign": 5,
++    "oak_hanging_sign": 31,
++    "spruce_hanging_sign": 31,
++    "birch_hanging_sign": 31,
++    "acacia_hanging_sign": 31,
++    "cherry_hanging_sign": 32,
++    "jungle_hanging_sign": 31,
++    "dark_oak_hanging_sign": 31,
++    "pale_oak_hanging_sign": 31,
++    "crimson_hanging_sign": 33,
++    "warped_hanging_sign": 33,
++    "mangrove_hanging_sign": 31,
++    "bamboo_hanging_sign": 34,
++    "oak_wall_hanging_sign": 31,
++    "spruce_wall_hanging_sign": 31,
++    "birch_wall_hanging_sign": 31,
++    "acacia_wall_hanging_sign": 31,
++    "cherry_wall_hanging_sign": 32,
++    "jungle_wall_hanging_sign": 31,
++    "dark_oak_wall_hanging_sign": 31,
++    "pale_oak_wall_hanging_sign": 31,
++    "mangrove_wall_hanging_sign": 31,
++    "crimson_wall_hanging_sign": 33,
++    "warped_wall_hanging_sign": 33,
++    "bamboo_wall_hanging_sign": 34,
++    "lever": 0,
++    "stone_pressure_plate": 0,
++    "iron_door": 24,
++    "oak_pressure_plate": 3,
++    "spruce_pressure_plate": 3,
++    "birch_pressure_plate": 3,
++    "jungle_pressure_plate": 3,
++    "acacia_pressure_plate": 3,
++    "cherry_pressure_plate": 4,
++    "dark_oak_pressure_plate": 3,
++    "pale_oak_pressure_plate": 3,
++    "mangrove_pressure_plate": 3,
++    "bamboo_pressure_plate": 5,
++    "redstone_ore": 0,
++    "deepslate_redstone_ore": 11,
++    "redstone_torch": 3,
++    "redstone_wall_torch": 3,
++    "stone_button": 0,
++    "snow": 35,
++    "ice": 19,
++    "snow_block": 35,
++    "cactus": 23,
++    "cactus_flower": 36,
++    "clay": 2,
++    "sugar_cane": 1,
++    "jukebox": 3,
++    "oak_fence": 3,
++    "netherrack": 37,
++    "soul_sand": 38,
++    "soul_soil": 39,
++    "basalt": 40,
++    "polished_basalt": 40,
++    "soul_torch": 3,
++    "soul_wall_torch": 3,
++    "copper_torch": 3,
++    "copper_wall_torch": 3,
++    "glowstone": 19,
++    "nether_portal": 19,
++    "carved_pumpkin": 3,
++    "jack_o_lantern": 3,
++    "cake": 23,
++    "repeater": 0,
++    "white_stained_glass": 19,
++    "orange_stained_glass": 19,
++    "magenta_stained_glass": 19,
++    "light_blue_stained_glass": 19,
++    "yellow_stained_glass": 19,
++    "lime_stained_glass": 19,
++    "pink_stained_glass": 19,
++    "gray_stained_glass": 19,
++    "light_gray_stained_glass": 19,
++    "cyan_stained_glass": 19,
++    "purple_stained_glass": 19,
++    "blue_stained_glass": 19,
++    "brown_stained_glass": 19,
++    "green_stained_glass": 19,
++    "red_stained_glass": 19,
++    "black_stained_glass": 19,
++    "oak_trapdoor": 3,
++    "spruce_trapdoor": 3,
++    "birch_trapdoor": 3,
++    "jungle_trapdoor": 3,
++    "acacia_trapdoor": 3,
++    "cherry_trapdoor": 4,
++    "dark_oak_trapdoor": 3,
++    "pale_oak_trapdoor": 3,
++    "mangrove_trapdoor": 3,
++    "bamboo_trapdoor": 5,
++    "stone_bricks": 0,
++    "mossy_stone_bricks": 0,
++    "cracked_stone_bricks": 0,
++    "chiseled_stone_bricks": 0,
++    "packed_mud": 41,
++    "mud_bricks": 42,
++    "infested_stone": 0,
++    "infested_cobblestone": 0,
++    "infested_stone_bricks": 0,
++    "infested_mossy_stone_bricks": 0,
++    "infested_cracked_stone_bricks": 0,
++    "infested_chiseled_stone_bricks": 0,
++    "brown_mushroom_block": 3,
++    "red_mushroom_block": 3,
++    "mushroom_stem": 3,
++    "iron_bars": 24,
++    "copper_bars": 43,
++    "exposed_copper_bars": 43,
++    "weathered_copper_bars": 43,
++    "oxidized_copper_bars": 43,
++    "waxed_copper_bars": 43,
++    "waxed_exposed_copper_bars": 43,
++    "waxed_weathered_copper_bars": 43,
++    "waxed_oxidized_copper_bars": 43,
++    "iron_chain": 44,
++    "copper_chain": 44,
++    "exposed_copper_chain": 44,
++    "weathered_copper_chain": 44,
++    "oxidized_copper_chain": 44,
++    "waxed_copper_chain": 44,
++    "waxed_exposed_copper_chain": 44,
++    "waxed_weathered_copper_chain": 44,
++    "waxed_oxidized_copper_chain": 44,
++    "glass_pane": 19,
++    "pumpkin": 3,
++    "melon": 3,
++    "attached_pumpkin_stem": 3,
++    "attached_melon_stem": 3,
++    "pumpkin_stem": 45,
++    "melon_stem": 45,
++    "vine": 46,
++    "glow_lichen": 47,
++    "resin_clump": 48,
++    "oak_fence_gate": 3,
++    "brick_stairs": 0,
++    "stone_brick_stairs": 0,
++    "mud_brick_stairs": 42,
++    "mycelium": 1,
++    "lily_pad": 49,
++    "resin_block": 48,
++    "resin_bricks": 50,
++    "resin_brick_stairs": 50,
++    "resin_brick_slab": 50,
++    "resin_brick_wall": 50,
++    "chiseled_resin_bricks": 50,
++    "nether_bricks": 51,
++    "nether_brick_fence": 51,
++    "nether_brick_stairs": 51,
++    "nether_wart": 52,
++    "enchanting_table": 0,
++    "brewing_stand": 0,
++    "cauldron": 0,
++    "water_cauldron": 0,
++    "lava_cauldron": 0,
++    "powder_snow_cauldron": 0,
++    "end_portal": 0,
++    "end_portal_frame": 19,
++    "end_stone": 0,
++    "dragon_egg": 0,
++    "redstone_lamp": 19,
++    "cocoa": 3,
++    "sandstone_stairs": 0,
++    "emerald_ore": 0,
++    "deepslate_emerald_ore": 11,
++    "ender_chest": 0,
++    "tripwire_hook": 3,
++    "tripwire": 0,
++    "emerald_block": 20,
++    "spruce_stairs": 3,
++    "birch_stairs": 3,
++    "jungle_stairs": 3,
++    "command_block": 0,
++    "beacon": 0,
++    "cobblestone_wall": 0,
++    "mossy_cobblestone_wall": 0,
++    "flower_pot": 0,
++    "potted_torchflower": 0,
++    "potted_oak_sapling": 0,
++    "potted_spruce_sapling": 0,
++    "potted_birch_sapling": 0,
++    "potted_jungle_sapling": 0,
++    "potted_acacia_sapling": 0,
++    "potted_cherry_sapling": 0,
++    "potted_dark_oak_sapling": 0,
++    "potted_pale_oak_sapling": 0,
++    "potted_mangrove_propagule": 0,
++    "potted_fern": 0,
++    "potted_dandelion": 0,
++    "potted_golden_dandelion": 0,
++    "potted_poppy": 0,
++    "potted_blue_orchid": 0,
++    "potted_allium": 0,
++    "potted_azure_bluet": 0,
++    "potted_red_tulip": 0,
++    "potted_orange_tulip": 0,
++    "potted_white_tulip": 0,
++    "potted_pink_tulip": 0,
++    "potted_oxeye_daisy": 0,
++    "potted_cornflower": 0,
++    "potted_lily_of_the_valley": 0,
++    "potted_wither_rose": 0,
++    "potted_red_mushroom": 0,
++    "potted_brown_mushroom": 0,
++    "potted_dead_bush": 0,
++    "potted_cactus": 0,
++    "carrots": 29,
++    "potatoes": 29,
++    "oak_button": 3,
++    "spruce_button": 3,
++    "birch_button": 3,
++    "jungle_button": 3,
++    "acacia_button": 3,
++    "cherry_button": 4,
++    "dark_oak_button": 3,
++    "pale_oak_button": 3,
++    "mangrove_button": 3,
++    "bamboo_button": 5,
++    "skeleton_skull": 0,
++    "skeleton_wall_skull": 0,
++    "wither_skeleton_skull": 0,
++    "wither_skeleton_wall_skull": 0,
++    "zombie_head": 0,
++    "zombie_wall_head": 0,
++    "player_head": 0,
++    "player_wall_head": 0,
++    "creeper_head": 0,
++    "creeper_wall_head": 0,
++    "dragon_head": 0,
++    "dragon_wall_head": 0,
++    "piglin_head": 0,
++    "piglin_wall_head": 0,
++    "anvil": 53,
++    "chipped_anvil": 53,
++    "damaged_anvil": 53,
++    "trapped_chest": 3,
++    "light_weighted_pressure_plate": 20,
++    "heavy_weighted_pressure_plate": 24,
++    "comparator": 0,
++    "daylight_detector": 3,
++    "redstone_block": 20,
++    "nether_quartz_ore": 54,
++    "hopper": 20,
++    "quartz_block": 0,
++    "chiseled_quartz_block": 0,
++    "quartz_pillar": 0,
++    "quartz_stairs": 0,
++    "activator_rail": 20,
++    "dropper": 0,
++    "white_terracotta": 0,
++    "orange_terracotta": 0,
++    "magenta_terracotta": 0,
++    "light_blue_terracotta": 0,
++    "yellow_terracotta": 0,
++    "lime_terracotta": 0,
++    "pink_terracotta": 0,
++    "gray_terracotta": 0,
++    "light_gray_terracotta": 0,
++    "cyan_terracotta": 0,
++    "purple_terracotta": 0,
++    "blue_terracotta": 0,
++    "brown_terracotta": 0,
++    "green_terracotta": 0,
++    "red_terracotta": 0,
++    "black_terracotta": 0,
++    "white_stained_glass_pane": 19,
++    "orange_stained_glass_pane": 19,
++    "magenta_stained_glass_pane": 19,
++    "light_blue_stained_glass_pane": 19,
++    "yellow_stained_glass_pane": 19,
++    "lime_stained_glass_pane": 19,
++    "pink_stained_glass_pane": 19,
++    "gray_stained_glass_pane": 19,
++    "light_gray_stained_glass_pane": 19,
++    "cyan_stained_glass_pane": 19,
++    "purple_stained_glass_pane": 19,
++    "blue_stained_glass_pane": 19,
++    "brown_stained_glass_pane": 19,
++    "green_stained_glass_pane": 19,
++    "red_stained_glass_pane": 19,
++    "black_stained_glass_pane": 19,
++    "acacia_stairs": 3,
++    "cherry_stairs": 4,
++    "dark_oak_stairs": 3,
++    "pale_oak_stairs": 3,
++    "mangrove_stairs": 3,
++    "bamboo_stairs": 5,
++    "bamboo_mosaic_stairs": 5,
++    "slime_block": 55,
++    "barrier": 0,
++    "light": 0,
++    "iron_trapdoor": 24,
++    "prismarine": 0,
++    "prismarine_bricks": 0,
++    "dark_prismarine": 0,
++    "prismarine_stairs": 0,
++    "prismarine_brick_stairs": 0,
++    "dark_prismarine_stairs": 0,
++    "prismarine_slab": 0,
++    "prismarine_brick_slab": 0,
++    "dark_prismarine_slab": 0,
++    "sea_lantern": 19,
++    "hay_block": 1,
++    "white_carpet": 23,
++    "orange_carpet": 23,
++    "magenta_carpet": 23,
++    "light_blue_carpet": 23,
++    "yellow_carpet": 23,
++    "lime_carpet": 23,
++    "pink_carpet": 23,
++    "gray_carpet": 23,
++    "light_gray_carpet": 23,
++    "cyan_carpet": 23,
++    "purple_carpet": 23,
++    "blue_carpet": 23,
++    "brown_carpet": 23,
++    "green_carpet": 23,
++    "red_carpet": 23,
++    "black_carpet": 23,
++    "terracotta": 0,
++    "coal_block": 0,
++    "packed_ice": 19,
++    "sunflower": 1,
++    "lilac": 1,
++    "rose_bush": 1,
++    "peony": 1,
++    "tall_grass": 1,
++    "large_fern": 1,
++    "white_banner": 3,
++    "orange_banner": 3,
++    "magenta_banner": 3,
++    "light_blue_banner": 3,
++    "yellow_banner": 3,
++    "lime_banner": 3,
++    "pink_banner": 3,
++    "gray_banner": 3,
++    "light_gray_banner": 3,
++    "cyan_banner": 3,
++    "purple_banner": 3,
++    "blue_banner": 3,
++    "brown_banner": 3,
++    "green_banner": 3,
++    "red_banner": 3,
++    "black_banner": 3,
++    "white_wall_banner": 3,
++    "orange_wall_banner": 3,
++    "magenta_wall_banner": 3,
++    "light_blue_wall_banner": 3,
++    "yellow_wall_banner": 3,
++    "lime_wall_banner": 3,
++    "pink_wall_banner": 3,
++    "gray_wall_banner": 3,
++    "light_gray_wall_banner": 3,
++    "cyan_wall_banner": 3,
++    "purple_wall_banner": 3,
++    "blue_wall_banner": 3,
++    "brown_wall_banner": 3,
++    "green_wall_banner": 3,
++    "red_wall_banner": 3,
++    "black_wall_banner": 3,
++    "red_sandstone": 0,
++    "chiseled_red_sandstone": 0,
++    "cut_red_sandstone": 0,
++    "red_sandstone_stairs": 0,
++    "oak_slab": 3,
++    "spruce_slab": 3,
++    "birch_slab": 3,
++    "jungle_slab": 3,
++    "acacia_slab": 3,
++    "cherry_slab": 4,
++    "dark_oak_slab": 3,
++    "pale_oak_slab": 3,
++    "mangrove_slab": 3,
++    "bamboo_slab": 5,
++    "bamboo_mosaic_slab": 5,
++    "stone_slab": 0,
++    "smooth_stone_slab": 0,
++    "sandstone_slab": 0,
++    "cut_sandstone_slab": 0,
++    "petrified_oak_slab": 0,
++    "cobblestone_slab": 0,
++    "brick_slab": 0,
++    "stone_brick_slab": 0,
++    "mud_brick_slab": 42,
++    "nether_brick_slab": 51,
++    "quartz_slab": 0,
++    "red_sandstone_slab": 0,
++    "cut_red_sandstone_slab": 0,
++    "purpur_slab": 0,
++    "smooth_stone": 0,
++    "smooth_sandstone": 0,
++    "smooth_quartz": 0,
++    "smooth_red_sandstone": 0,
++    "spruce_fence_gate": 3,
++    "birch_fence_gate": 3,
++    "jungle_fence_gate": 3,
++    "acacia_fence_gate": 3,
++    "cherry_fence_gate": 4,
++    "dark_oak_fence_gate": 3,
++    "pale_oak_fence_gate": 3,
++    "mangrove_fence_gate": 3,
++    "bamboo_fence_gate": 5,
++    "spruce_fence": 3,
++    "birch_fence": 3,
++    "jungle_fence": 3,
++    "acacia_fence": 3,
++    "cherry_fence": 4,
++    "dark_oak_fence": 3,
++    "pale_oak_fence": 3,
++    "mangrove_fence": 3,
++    "bamboo_fence": 5,
++    "spruce_door": 3,
++    "birch_door": 3,
++    "jungle_door": 3,
++    "acacia_door": 3,
++    "cherry_door": 4,
++    "dark_oak_door": 3,
++    "pale_oak_door": 3,
++    "mangrove_door": 3,
++    "bamboo_door": 5,
++    "end_rod": 3,
++    "chorus_plant": 3,
++    "chorus_flower": 3,
++    "purpur_block": 0,
++    "purpur_pillar": 0,
++    "purpur_stairs": 0,
++    "end_stone_bricks": 0,
++    "torchflower_crop": 29,
++    "pitcher_crop": 29,
++    "pitcher_plant": 29,
++    "beetroots": 29,
++    "dirt_path": 1,
++    "end_gateway": 0,
++    "repeating_command_block": 0,
++    "chain_command_block": 0,
++    "frosted_ice": 19,
++    "magma_block": 0,
++    "nether_wart_block": 56,
++    "red_nether_bricks": 51,
++    "bone_block": 57,
++    "structure_void": 0,
++    "observer": 0,
++    "shulker_box": 0,
++    "white_shulker_box": 0,
++    "orange_shulker_box": 0,
++    "magenta_shulker_box": 0,
++    "light_blue_shulker_box": 0,
++    "yellow_shulker_box": 0,
++    "lime_shulker_box": 0,
++    "pink_shulker_box": 0,
++    "gray_shulker_box": 0,
++    "light_gray_shulker_box": 0,
++    "cyan_shulker_box": 0,
++    "purple_shulker_box": 0,
++    "blue_shulker_box": 0,
++    "brown_shulker_box": 0,
++    "green_shulker_box": 0,
++    "red_shulker_box": 0,
++    "black_shulker_box": 0,
++    "white_glazed_terracotta": 0,
++    "orange_glazed_terracotta": 0,
++    "magenta_glazed_terracotta": 0,
++    "light_blue_glazed_terracotta": 0,
++    "yellow_glazed_terracotta": 0,
++    "lime_glazed_terracotta": 0,
++    "pink_glazed_terracotta": 0,
++    "gray_glazed_terracotta": 0,
++    "light_gray_glazed_terracotta": 0,
++    "cyan_glazed_terracotta": 0,
++    "purple_glazed_terracotta": 0,
++    "blue_glazed_terracotta": 0,
++    "brown_glazed_terracotta": 0,
++    "green_glazed_terracotta": 0,
++    "red_glazed_terracotta": 0,
++    "black_glazed_terracotta": 0,
++    "white_concrete": 0,
++    "orange_concrete": 0,
++    "magenta_concrete": 0,
++    "light_blue_concrete": 0,
++    "yellow_concrete": 0,
++    "lime_concrete": 0,
++    "pink_concrete": 0,
++    "gray_concrete": 0,
++    "light_gray_concrete": 0,
++    "cyan_concrete": 0,
++    "purple_concrete": 0,
++    "blue_concrete": 0,
++    "brown_concrete": 0,
++    "green_concrete": 0,
++    "red_concrete": 0,
++    "black_concrete": 0,
++    "white_concrete_powder": 8,
++    "orange_concrete_powder": 8,
++    "magenta_concrete_powder": 8,
++    "light_blue_concrete_powder": 8,
++    "yellow_concrete_powder": 8,
++    "lime_concrete_powder": 8,
++    "pink_concrete_powder": 8,
++    "gray_concrete_powder": 8,
++    "light_gray_concrete_powder": 8,
++    "cyan_concrete_powder": 8,
++    "purple_concrete_powder": 8,
++    "blue_concrete_powder": 8,
++    "brown_concrete_powder": 8,
++    "green_concrete_powder": 8,
++    "red_concrete_powder": 8,
++    "black_concrete_powder": 8,
++    "kelp": 22,
++    "kelp_plant": 22,
++    "dried_kelp_block": 1,
++    "turtle_egg": 20,
++    "sniffer_egg": 20,
++    "dried_ghast": 58,
++    "dead_tube_coral_block": 0,
++    "dead_brain_coral_block": 0,
++    "dead_bubble_coral_block": 0,
++    "dead_fire_coral_block": 0,
++    "dead_horn_coral_block": 0,
++    "tube_coral_block": 59,
++    "brain_coral_block": 59,
++    "bubble_coral_block": 59,
++    "fire_coral_block": 59,
++    "horn_coral_block": 59,
++    "dead_tube_coral": 0,
++    "dead_brain_coral": 0,
++    "dead_bubble_coral": 0,
++    "dead_fire_coral": 0,
++    "dead_horn_coral": 0,
++    "tube_coral": 22,
++    "brain_coral": 22,
++    "bubble_coral": 22,
++    "fire_coral": 22,
++    "horn_coral": 22,
++    "dead_tube_coral_fan": 0,
++    "dead_brain_coral_fan": 0,
++    "dead_bubble_coral_fan": 0,
++    "dead_fire_coral_fan": 0,
++    "dead_horn_coral_fan": 0,
++    "tube_coral_fan": 22,
++    "brain_coral_fan": 22,
++    "bubble_coral_fan": 22,
++    "fire_coral_fan": 22,
++    "horn_coral_fan": 22,
++    "dead_tube_coral_wall_fan": 0,
++    "dead_brain_coral_wall_fan": 0,
++    "dead_bubble_coral_wall_fan": 0,
++    "dead_fire_coral_wall_fan": 0,
++    "dead_horn_coral_wall_fan": 0,
++    "tube_coral_wall_fan": 22,
++    "brain_coral_wall_fan": 22,
++    "bubble_coral_wall_fan": 22,
++    "fire_coral_wall_fan": 22,
++    "horn_coral_wall_fan": 22,
++    "sea_pickle": 55,
++    "blue_ice": 19,
++    "conduit": 0,
++    "bamboo_sapling": 60,
++    "bamboo": 61,
++    "potted_bamboo": 0,
++    "void_air": 0,
++    "cave_air": 0,
++    "bubble_column": 7,
++    "polished_granite_stairs": 0,
++    "smooth_red_sandstone_stairs": 0,
++    "mossy_stone_brick_stairs": 0,
++    "polished_diorite_stairs": 0,
++    "mossy_cobblestone_stairs": 0,
++    "end_stone_brick_stairs": 0,
++    "stone_stairs": 0,
++    "smooth_sandstone_stairs": 0,
++    "smooth_quartz_stairs": 0,
++    "granite_stairs": 0,
++    "andesite_stairs": 0,
++    "red_nether_brick_stairs": 51,
++    "polished_andesite_stairs": 0,
++    "diorite_stairs": 0,
++    "polished_granite_slab": 0,
++    "smooth_red_sandstone_slab": 0,
++    "mossy_stone_brick_slab": 0,
++    "polished_diorite_slab": 0,
++    "mossy_cobblestone_slab": 0,
++    "end_stone_brick_slab": 0,
++    "smooth_sandstone_slab": 0,
++    "smooth_quartz_slab": 0,
++    "granite_slab": 0,
++    "andesite_slab": 0,
++    "red_nether_brick_slab": 51,
++    "polished_andesite_slab": 0,
++    "diorite_slab": 0,
++    "brick_wall": 0,
++    "prismarine_wall": 0,
++    "red_sandstone_wall": 0,
++    "mossy_stone_brick_wall": 0,
++    "granite_wall": 0,
++    "stone_brick_wall": 0,
++    "mud_brick_wall": 42,
++    "nether_brick_wall": 51,
++    "andesite_wall": 0,
++    "red_nether_brick_wall": 51,
++    "sandstone_wall": 0,
++    "end_stone_brick_wall": 0,
++    "diorite_wall": 0,
++    "scaffolding": 62,
++    "loom": 3,
++    "barrel": 3,
++    "smoker": 0,
++    "blast_furnace": 0,
++    "cartography_table": 3,
++    "fletching_table": 3,
++    "grindstone": 0,
++    "lectern": 3,
++    "smithing_table": 3,
++    "stonecutter": 0,
++    "bell": 53,
++    "lantern": 63,
++    "soul_lantern": 63,
++    "copper_lantern": 63,
++    "exposed_copper_lantern": 63,
++    "weathered_copper_lantern": 63,
++    "oxidized_copper_lantern": 63,
++    "waxed_copper_lantern": 63,
++    "waxed_exposed_copper_lantern": 63,
++    "waxed_weathered_copper_lantern": 63,
++    "waxed_oxidized_copper_lantern": 63,
++    "campfire": 3,
++    "soul_campfire": 3,
++    "sweet_berry_bush": 64,
++    "warped_stem": 65,
++    "stripped_warped_stem": 65,
++    "warped_hyphae": 65,
++    "stripped_warped_hyphae": 65,
++    "warped_nylium": 66,
++    "warped_fungus": 67,
++    "warped_wart_block": 56,
++    "warped_roots": 68,
++    "nether_sprouts": 69,
++    "crimson_stem": 65,
++    "stripped_crimson_stem": 65,
++    "crimson_hyphae": 65,
++    "stripped_crimson_hyphae": 65,
++    "crimson_nylium": 66,
++    "crimson_fungus": 67,
++    "shroomlight": 70,
++    "weeping_vines": 71,
++    "weeping_vines_plant": 71,
++    "twisting_vines": 71,
++    "twisting_vines_plant": 71,
++    "crimson_roots": 68,
++    "crimson_planks": 72,
++    "warped_planks": 72,
++    "crimson_slab": 72,
++    "warped_slab": 72,
++    "crimson_pressure_plate": 72,
++    "warped_pressure_plate": 72,
++    "crimson_fence": 72,
++    "warped_fence": 72,
++    "crimson_trapdoor": 72,
++    "warped_trapdoor": 72,
++    "crimson_fence_gate": 72,
++    "warped_fence_gate": 72,
++    "crimson_stairs": 72,
++    "warped_stairs": 72,
++    "crimson_button": 72,
++    "warped_button": 72,
++    "crimson_door": 72,
++    "warped_door": 72,
++    "crimson_sign": 72,
++    "warped_sign": 72,
++    "crimson_wall_sign": 72,
++    "warped_wall_sign": 72,
++    "structure_block": 0,
++    "jigsaw": 0,
++    "test_block": 0,
++    "test_instance_block": 0,
++    "composter": 3,
++    "target": 1,
++    "bee_nest": 3,
++    "beehive": 3,
++    "honey_block": 73,
++    "honeycomb_block": 59,
++    "netherite_block": 74,
++    "ancient_debris": 75,
++    "crying_obsidian": 0,
++    "respawn_anchor": 0,
++    "potted_crimson_fungus": 0,
++    "potted_warped_fungus": 0,
++    "potted_crimson_roots": 0,
++    "potted_warped_roots": 0,
++    "lodestone": 76,
++    "blackstone": 0,
++    "blackstone_stairs": 0,
++    "blackstone_wall": 0,
++    "blackstone_slab": 0,
++    "polished_blackstone": 0,
++    "polished_blackstone_bricks": 0,
++    "cracked_polished_blackstone_bricks": 0,
++    "chiseled_polished_blackstone": 0,
++    "polished_blackstone_brick_slab": 0,
++    "polished_blackstone_brick_stairs": 0,
++    "polished_blackstone_brick_wall": 0,
++    "gilded_blackstone": 77,
++    "polished_blackstone_stairs": 0,
++    "polished_blackstone_slab": 0,
++    "polished_blackstone_pressure_plate": 0,
++    "polished_blackstone_button": 0,
++    "polished_blackstone_wall": 0,
++    "chiseled_nether_bricks": 51,
++    "cracked_nether_bricks": 51,
++    "quartz_bricks": 0,
++    "candle": 78,
++    "white_candle": 78,
++    "orange_candle": 78,
++    "magenta_candle": 78,
++    "light_blue_candle": 78,
++    "yellow_candle": 78,
++    "lime_candle": 78,
++    "pink_candle": 78,
++    "gray_candle": 78,
++    "light_gray_candle": 78,
++    "cyan_candle": 78,
++    "purple_candle": 78,
++    "blue_candle": 78,
++    "brown_candle": 78,
++    "green_candle": 78,
++    "red_candle": 78,
++    "black_candle": 78,
++    "candle_cake": 23,
++    "white_candle_cake": 23,
++    "orange_candle_cake": 23,
++    "magenta_candle_cake": 23,
++    "light_blue_candle_cake": 23,
++    "yellow_candle_cake": 23,
++    "lime_candle_cake": 23,
++    "pink_candle_cake": 23,
++    "gray_candle_cake": 23,
++    "light_gray_candle_cake": 23,
++    "cyan_candle_cake": 23,
++    "purple_candle_cake": 23,
++    "blue_candle_cake": 23,
++    "brown_candle_cake": 23,
++    "green_candle_cake": 23,
++    "red_candle_cake": 23,
++    "black_candle_cake": 23,
++    "amethyst_block": 79,
++    "budding_amethyst": 79,
++    "amethyst_cluster": 80,
++    "large_amethyst_bud": 81,
++    "medium_amethyst_bud": 82,
++    "small_amethyst_bud": 83,
++    "tuff": 84,
++    "tuff_slab": 84,
++    "tuff_stairs": 84,
++    "tuff_wall": 84,
++    "polished_tuff": 85,
++    "polished_tuff_slab": 85,
++    "polished_tuff_stairs": 85,
++    "polished_tuff_wall": 85,
++    "chiseled_tuff": 84,
++    "tuff_bricks": 86,
++    "tuff_brick_slab": 86,
++    "tuff_brick_stairs": 86,
++    "tuff_brick_wall": 86,
++    "chiseled_tuff_bricks": 86,
++    "calcite": 87,
++    "tinted_glass": 19,
++    "powder_snow": 88,
++    "sculk_sensor": 89,
++    "calibrated_sculk_sensor": 89,
++    "sculk": 90,
++    "sculk_vein": 91,
++    "sculk_catalyst": 92,
++    "sculk_shrieker": 93,
++    "copper_block": 43,
++    "exposed_copper": 43,
++    "weathered_copper": 43,
++    "oxidized_copper": 43,
++    "copper_ore": 0,
++    "deepslate_copper_ore": 11,
++    "oxidized_cut_copper": 43,
++    "weathered_cut_copper": 43,
++    "exposed_cut_copper": 43,
++    "cut_copper": 43,
++    "oxidized_chiseled_copper": 43,
++    "weathered_chiseled_copper": 43,
++    "exposed_chiseled_copper": 43,
++    "chiseled_copper": 43,
++    "waxed_oxidized_chiseled_copper": 43,
++    "waxed_weathered_chiseled_copper": 43,
++    "waxed_exposed_chiseled_copper": 43,
++    "waxed_chiseled_copper": 43,
++    "oxidized_cut_copper_stairs": 43,
++    "weathered_cut_copper_stairs": 43,
++    "exposed_cut_copper_stairs": 43,
++    "cut_copper_stairs": 43,
++    "oxidized_cut_copper_slab": 43,
++    "weathered_cut_copper_slab": 43,
++    "exposed_cut_copper_slab": 43,
++    "cut_copper_slab": 43,
++    "waxed_copper_block": 43,
++    "waxed_weathered_copper": 43,
++    "waxed_exposed_copper": 43,
++    "waxed_oxidized_copper": 43,
++    "waxed_oxidized_cut_copper": 43,
++    "waxed_weathered_cut_copper": 43,
++    "waxed_exposed_cut_copper": 43,
++    "waxed_cut_copper": 43,
++    "waxed_oxidized_cut_copper_stairs": 43,
++    "waxed_weathered_cut_copper_stairs": 43,
++    "waxed_exposed_cut_copper_stairs": 43,
++    "waxed_cut_copper_stairs": 43,
++    "waxed_oxidized_cut_copper_slab": 43,
++    "waxed_weathered_cut_copper_slab": 43,
++    "waxed_exposed_cut_copper_slab": 43,
++    "waxed_cut_copper_slab": 43,
++    "copper_door": 43,
++    "exposed_copper_door": 43,
++    "oxidized_copper_door": 43,
++    "weathered_copper_door": 43,
++    "waxed_copper_door": 43,
++    "waxed_exposed_copper_door": 43,
++    "waxed_oxidized_copper_door": 43,
++    "waxed_weathered_copper_door": 43,
++    "copper_trapdoor": 43,
++    "exposed_copper_trapdoor": 43,
++    "oxidized_copper_trapdoor": 43,
++    "weathered_copper_trapdoor": 43,
++    "waxed_copper_trapdoor": 43,
++    "waxed_exposed_copper_trapdoor": 43,
++    "waxed_oxidized_copper_trapdoor": 43,
++    "waxed_weathered_copper_trapdoor": 43,
++    "copper_grate": 94,
++    "exposed_copper_grate": 94,
++    "weathered_copper_grate": 94,
++    "oxidized_copper_grate": 94,
++    "waxed_copper_grate": 94,
++    "waxed_exposed_copper_grate": 94,
++    "waxed_weathered_copper_grate": 94,
++    "waxed_oxidized_copper_grate": 94,
++    "copper_bulb": 95,
++    "exposed_copper_bulb": 95,
++    "weathered_copper_bulb": 95,
++    "oxidized_copper_bulb": 95,
++    "waxed_copper_bulb": 95,
++    "waxed_exposed_copper_bulb": 95,
++    "waxed_weathered_copper_bulb": 95,
++    "waxed_oxidized_copper_bulb": 95,
++    "copper_chest": 43,
++    "exposed_copper_chest": 43,
++    "weathered_copper_chest": 43,
++    "oxidized_copper_chest": 43,
++    "waxed_copper_chest": 43,
++    "waxed_exposed_copper_chest": 43,
++    "waxed_weathered_copper_chest": 43,
++    "waxed_oxidized_copper_chest": 43,
++    "copper_golem_statue": 96,
++    "exposed_copper_golem_statue": 96,
++    "weathered_copper_golem_statue": 96,
++    "oxidized_copper_golem_statue": 96,
++    "waxed_copper_golem_statue": 96,
++    "waxed_exposed_copper_golem_statue": 96,
++    "waxed_weathered_copper_golem_statue": 96,
++    "waxed_oxidized_copper_golem_statue": 96,
++    "lightning_rod": 43,
++    "exposed_lightning_rod": 43,
++    "weathered_lightning_rod": 43,
++    "oxidized_lightning_rod": 43,
++    "waxed_lightning_rod": 43,
++    "waxed_exposed_lightning_rod": 43,
++    "waxed_weathered_lightning_rod": 43,
++    "waxed_oxidized_lightning_rod": 43,
++    "pointed_dripstone": 97,
++    "dripstone_block": 98,
++    "cave_vines": 99,
++    "cave_vines_plant": 99,
++    "spore_blossom": 100,
++    "azalea": 101,
++    "flowering_azalea": 102,
++    "moss_carpet": 103,
++    "pink_petals": 104,
++    "wildflowers": 104,
++    "leaf_litter": 105,
++    "moss_block": 106,
++    "big_dripleaf": 107,
++    "big_dripleaf_stem": 107,
++    "small_dripleaf": 108,
++    "hanging_roots": 109,
++    "rooted_dirt": 110,
++    "mud": 111,
++    "deepslate": 11,
++    "cobbled_deepslate": 11,
++    "cobbled_deepslate_stairs": 11,
++    "cobbled_deepslate_slab": 11,
++    "cobbled_deepslate_wall": 11,
++    "polished_deepslate": 112,
++    "polished_deepslate_stairs": 112,
++    "polished_deepslate_slab": 112,
++    "polished_deepslate_wall": 112,
++    "deepslate_tiles": 113,
++    "deepslate_tile_stairs": 113,
++    "deepslate_tile_slab": 113,
++    "deepslate_tile_wall": 113,
++    "deepslate_bricks": 114,
++    "deepslate_brick_stairs": 114,
++    "deepslate_brick_slab": 114,
++    "deepslate_brick_wall": 114,
++    "chiseled_deepslate": 114,
++    "cracked_deepslate_bricks": 114,
++    "cracked_deepslate_tiles": 113,
++    "infested_deepslate": 11,
++    "smooth_basalt": 40,
++    "raw_iron_block": 0,
++    "raw_copper_block": 0,
++    "raw_gold_block": 0,
++    "potted_azalea_bush": 0,
++    "potted_flowering_azalea_bush": 0,
++    "ochre_froglight": 115,
++    "verdant_froglight": 115,
++    "pearlescent_froglight": 115,
++    "frogspawn": 116,
++    "reinforced_deepslate": 11,
++    "decorated_pot": 118,
++    "crafter": 0,
++    "trial_spawner": 119,
++    "vault": 120,
++    "heavy_core": 121,
++    "pale_moss_block": 106,
++    "pale_moss_carpet": 103,
++    "pale_hanging_moss": 103,
++    "open_eyeblossom": 1,
++    "closed_eyeblossom": 1,
++    "potted_open_eyeblossom": 0,
++    "potted_closed_eyeblossom": 0,
++    "firefly_bush": 64
++  },
++  "states": {
++    "decorated_pot": {"property": "cracked", "values": {"true": 117}}
++  },
++  "tags": {
++    "climbable": ["cave_vines", "cave_vines_plant", "ladder", "scaffolding", "twisting_vines", "twisting_vines_plant", "vine", "weeping_vines", "weeping_vines_plant"],
++    "inside_step_sound_blocks": ["glow_lichen", "leaf_litter", "lily_pad", "pink_petals", "powder_snow", "sculk_vein", "small_amethyst_bud", "wildflowers"],
++    "combination_step_sound_blocks": ["black_carpet", "blue_carpet", "brown_carpet", "crimson_roots", "cyan_carpet", "gray_carpet", "green_carpet", "light_blue_carpet", "light_gray_carpet", "lime_carpet", "magenta_carpet", "moss_carpet", "nether_sprouts", "orange_carpet", "pale_moss_carpet", "pink_carpet", "purple_carpet", "red_carpet", "resin_clump", "snow", "warped_roots", "white_carpet", "yellow_carpet"],
++    "crystal_sound_blocks": ["amethyst_block", "budding_amethyst"],
++    "fences": ["acacia_fence", "bamboo_fence", "birch_fence", "cherry_fence", "crimson_fence", "dark_oak_fence", "jungle_fence", "mangrove_fence", "nether_brick_fence", "oak_fence", "pale_oak_fence", "spruce_fence", "warped_fence"],
++    "walls": ["andesite_wall", "blackstone_wall", "brick_wall", "cobbled_deepslate_wall", "cobblestone_wall", "deepslate_brick_wall", "deepslate_tile_wall", "diorite_wall", "end_stone_brick_wall", "granite_wall", "mossy_cobblestone_wall", "mossy_stone_brick_wall", "mud_brick_wall", "nether_brick_wall", "polished_blackstone_brick_wall", "polished_blackstone_wall", "polished_deepslate_wall", "polished_tuff_wall", "prismarine_wall", "red_nether_brick_wall", "red_sandstone_wall", "resin_brick_wall", "sandstone_wall", "stone_brick_wall", "tuff_brick_wall", "tuff_wall"],
++    "fence_gates": ["acacia_fence_gate", "bamboo_fence_gate", "birch_fence_gate", "cherry_fence_gate", "crimson_fence_gate", "dark_oak_fence_gate", "jungle_fence_gate", "mangrove_fence_gate", "oak_fence_gate", "pale_oak_fence_gate", "spruce_fence_gate", "warped_fence_gate"]
++  }
++}
+diff --git a/src/sounds/blockSounds.ts b/src/sounds/blockSounds.ts
+new file mode 100644
+index 0000000..23fe538
+--- /dev/null
++++ b/src/sounds/blockSounds.ts
+@@ -0,0 +1,51 @@
++// (Orthros) The game's block sound types, as its own server jar has them (blockSounds.json: generated by Orthros'
++// tools/minecraft/block-sounds.mjs, pinned in its lock.json `client.blockSounds`): each block's step, break, place, hit and
++// fall sound events, volume and pitch, and the block tags the game's step and fall sounds read.
++import table from './blockSounds.json'
++
++export type BlockSoundCategory = 'step' | 'break' | 'place' | 'hit' | 'fall'
++
++export interface BlockSoundType {
++  step: string
++  break: string
++  place: string
++  hit: string
++  fall: string
++  volume: number
++  pitch: number
++}
++
++/** The sound event the game gives a block that makes no sound (water, lava, light, structure void…) */
++export const NO_SOUND = 'intentionally_empty'
++
++const types: BlockSoundType[] = (table.types as Array<[string, string, string, string, string, number, number]>)
++  .map(([step, brk, place, hit, fall, volume, pitch]) => ({ step, break: brk, place, hit, fall, volume, pitch }))
++const blocks = table.blocks as Record<string, number>
++const states = table.states as Record<string, { property: string, values: Record<string, number> }>
++
++/** A block's sound type (by its state's properties when its sound depends on them), or undefined for a block the game has not */
++export const blockSoundType = (name: string, properties?: Record<string, unknown>): BlockSoundType | undefined => {
++  const index = blocks[name]
++  if (index === undefined) return undefined
++  const byState = states[name]
++  const value = byState && properties?.[byState.property]
++  const stateIndex = value === undefined ? undefined : byState.values[String(value)]
++  return types[stateIndex ?? index]
++}
++
++const tag = (name: string) => new Set<string>(table.tags[name] ?? [])
++export const blockTags = {
++  /** ladders, vines, scaffolding: climbed (a step counts the vertical distance, no fall) */
++  climbable: tag('climbable'),
++  /** a block in the feet's block whose step is heard instead of the one below (powder snow, lily pad, petals…) */
++  insideStep: tag('inside_step_sound_blocks'),
++  /** a thin block on top whose step is heard over the muffled step of the block below (carpets, snow layers…) */
++  combinationStep: tag('combination_step_sound_blocks'),
++  /** blocks that chime when stepped on (amethyst) */
++  crystal: tag('crystal_sound_blocks'),
++  fences: tag('fences'),
++  walls: tag('walls'),
++  fenceGates: tag('fence_gates'),
++}
++
++export const isAirBlock = (name: string | undefined) => !name || name === 'air' || name === 'cave_air' || name === 'void_air'
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 48fe1df..1a8754c 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -10,6 +10,7 @@ import { getActiveResourcepackBasePath, resourcePackState } from '../resourcePac
+ import { watchUnloadForCleanup } from '../gameUnload'
+ import { createSoundMap, SoundMap, soundKeyOf } from './soundsMap'
+ import { isWaterBlock, UNDERWATER_ENTER_SOUND, UNDERWATER_EXIT_SOUND, WaterSoundTracker } from './waterSounds'
++import { registerGameplaySounds } from './gameplaySounds'
+ import { musicSystem } from './musicSystem'
+ import { loadEmbeddedSounds } from './embeddedSounds'
+ import './customSoundSystem'
+@@ -94,7 +95,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+       }
+     } else {
+       if (!isMuted) {
+-        await loadOrPlaySound(soundData.url, volume, soundData.timeout ?? LATE_SOUND_MS)
++        // (the variant's volume and pitch too, as a positional sound's: the game's gain at most 1, pitch within 0.5 and 2)
++        await loadOrPlaySound(soundData.url, Math.min(soundData.volume, 1), soundData.timeout ?? LATE_SOUND_MS, false, false, (pitch ?? 1) * soundData.pitch)
+       }
+       lastPlayedSounds.lastClientPlayed.push(soundKey)
+       if (lastPlayedSounds.lastClientPlayed.length > 10) {
+@@ -186,39 +188,13 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     await playGeneralSound(sound.key, entity.position.clone(), packet.volume, packet.pitch)
+   })
+ 
+-  bot.on('entityHurt', async (entity) => {
+-    if (entity.id === bot.entity.id) {
+-      await playHardcodedSound('entity.player.hurt')
+-    }
+-  })
+-
+-  let lastStepSound = 0
+-  const movementHappening = async () => {
+-    if (!bot.entity || !soundMap) return // no info yet
+-    if (appViewer.playerState.reactive.gameMode === 'spectator') return // Don't play step sounds in spectator mode
+-    const VELOCITY_THRESHOLD = 0.1
+-    const RUN_THRESHOLD = 0.15
+-    const { x, z, y } = bot.entity.velocity
+-    if (bot.entity.onGround && (Math.abs(x) > VELOCITY_THRESHOLD || Math.abs(z) > VELOCITY_THRESHOLD)) {
+-      const isRunning = (Math.abs(x) > RUN_THRESHOLD || Math.abs(z) > RUN_THRESHOLD)
+-      // movement happening
+-      if (Date.now() - lastStepSound > (isRunning ? 100 : 300)) {
+-        const blockUnder = bot.world.getBlock(bot.entity.position.offset(0, -1, 0))
+-        if (blockUnder) {
+-          const stepSound = soundMap.getStepSound(blockUnder.name)
+-          if (stepSound) {
+-            await playHardcodedSound(stepSound, undefined, 0.6)
+-            lastStepSound = Date.now()
+-          }
+-        }
+-      }
+-    }
+-  }
+-
+-  const playBlockBreak = async (blockName: string, position?: Vec3) => {
++  // (Orthros: a block's break sound as the game's level event 2001: its sound type's, (v + 1) / 2 and p × 0.8, at the
++  // block's centre; the player's own hurt sound, steps and other own sounds are gameplaySounds.ts')
++  const playBlockBreak = async (blockName: string, position?: Vec3, properties?: Record<string, unknown>) => {
+     if (!soundMap) return
+-    const sound = soundMap.getBreakSound(blockName)
+-    await playHardcodedSound(sound, position, 0.6, 1)
++    const sound = soundMap.blockSound(blockName, 'break', properties)
++    if (!sound) return
++    await playHardcodedSound(sound.key, position?.offset(0.5, 0.5, 0.5), (sound.volume + 1) / 2, sound.pitch * 0.8)
+   }
+ 
+   const waterSoundTracker = new WaterSoundTracker()
+@@ -226,14 +202,14 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     if (!bot.entity || !soundMap) return
+     if (appViewer.playerState.reactive.gameMode === 'spectator') return
+     const inWater = isWaterBlock(bot.world.getBlock(bot.entity.position.floored()))
+-    for (const { sound, volume, pitch } of waterSoundTracker.update(bot.entity.position, bot.entity.velocity, inWater)) {
++    for (const { sound, volume, pitch } of waterSoundTracker.update(bot.entity.velocity, inWater)) {
+       void playHardcodedSound(sound, undefined, volume, pitch)
+     }
+   }
+ 
+   const registerEvents = () => {
++    registerGameplaySounds(playHardcodedSound, soundMap!)
+     bot.on('move', () => {
+-      void movementHappening()
+       waterMovementHappening()
+     })
+     // Camera going under/over the surface (separate from the body-in-water state used for splashes).
+@@ -287,7 +263,7 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+     })
+     bot.on('diggingCompleted', async () => {
+       if (diggingBlock) {
+-        await playBlockBreak(diggingBlock.name, diggingBlock.position)
++        await playBlockBreak(diggingBlock.name, diggingBlock.position, diggingBlock.getProperties?.())
+       }
+     })
+ 
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+new file mode 100644
+index 0000000..d9b0c9a
+--- /dev/null
++++ b/src/sounds/gameplaySounds.ts
+@@ -0,0 +1,261 @@
++// (Orthros) The sounds the game's client plays itself for its player — a server never sends them to that player (it
++// leaves the player out: Player.playSound → level.playSound(player, …)) —, as Minecraft 26.1's client plays them: steps,
++// swimming strokes and landings (stepSounds.ts), placing a block (BlockItem.place), mining hits
++// (MultiPlayerGameMode.continueDestroyBlock), the player's hurt sound by damage type (LivingEntity.handleDamageEvent),
++// picking up items and experience (ClientPacketListener.handleTakeItemEntity, with ItemPickupParticle's flight drawn by the
++// renderer), the totem (entity event 35), the game events' sounds (arrow hit, pufferfish sting, elder guardian curse) and
++// the nether portal's trigger (LocalPlayer.handlePortalTransitionEffect). Registered by botSoundSystem.ts for each world.
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
++import { itemToBlockRemaps } from 'mineflayer-mouse/dist/itemBlocksStatic'
++import type { SoundMap } from './soundsMap'
++import { isAirBlock, type BlockSoundCategory } from './blockSounds'
++import { FallSoundTracker, StepSoundTracker, type BlockAt, type FallState, type MovementSound, type StepBlock } from './stepSounds'
++
++type Play = (sound: string, position?: Vec3, volume?: number, pitch?: number) => Promise<void> | void
++
++/** The player's hurt sound by its damage type's `effects` (DamageEffects) */
++const HURT_SOUNDS: Record<string, string> = {
++  hurt: 'entity.player.hurt',
++  thorns: 'enchant.thorns.hit',
++  drowning: 'entity.player.hurt_drown',
++  burning: 'entity.player.hurt_on_fire',
++  poking: 'entity.player.hurt_sweet_berry_bush',
++  freezing: 'entity.player.hurt_freeze',
++}
++/** the game's damage types with other effects than `hurt` (its data pack), for a registry entry sent without its data */
++const DAMAGE_EFFECTS: Record<string, string> = {
++  campfire: 'burning',
++  fireball: 'burning',
++  hot_floor: 'burning',
++  in_fire: 'burning',
++  lava: 'burning',
++  on_fire: 'burning',
++  unattributed_fireball: 'burning',
++  drown: 'drowning',
++  freeze: 'freezing',
++  sweet_berry_bush: 'poking',
++  thorns: 'thorns',
++}
++/** game_state_change's reasons by number (before 1.20.5 a number, a name since) */
++const GAME_EVENTS: Record<number, string> = { 6: 'play_arrow_hit_sound', 9: 'puffer_fish_sting', 10: 'guardian_elder_effect' }
++
++/** The server's damage types (registry_data, 1.20.5+), in registry order: damage_event names them by index */
++let damageTypes: Array<{ name: string, effects?: string }> = []
++customEvents.on('mineflayerBotCreated', () => {
++  damageTypes = []
++  const client = bot._client as unknown as import('events').EventEmitter
++  client.on('registry_data', (packet: any) => {
++    if (String(packet?.id ?? '').replace(/^minecraft:/, '') !== 'damage_type' || !Array.isArray(packet.entries)) return
++    damageTypes = packet.entries.map((entry: any) => ({
++      name: String(entry.key).replace(/^minecraft:/, ''),
++      // (the entry's NBT, unless it is of a pack the client said it knows)
++      effects: entry.value?.value?.effects?.value
++    }))
++  })
++})
++
++/** An attribute's value with its modifiers (vanilla AttributeInstance), under any of the protocol's spellings of its name */
++const attributeValue = (name: string, base: number) => {
++  const attributes = (bot.entity as any)?.attributes ?? {}
++  const camel = name.replaceAll(/_([a-z])/g, (_, c: string) => c.toUpperCase())
++  const attribute = [`minecraft:${name}`, name, `generic.${name}`, `minecraft:generic.${name}`, `player.${name}`, `generic.${camel}`]
++    .map(key => attributes[key]).find(Boolean)
++  if (typeof attribute?.value !== 'number') return base
++  const modifiers = (attribute.modifiers ?? []) as Array<{ amount: number, operation: number | string }>
++  const is = (modifier: { operation: number | string }, index: number, name: string) => modifier.operation === index || modifier.operation === name
++  let value = attribute.value as number
++  for (const modifier of modifiers) if (is(modifier, 0, 'add_value')) value += modifier.amount
++  let total = value
++  for (const modifier of modifiers) if (is(modifier, 1, 'add_multiplied_base')) total += value * modifier.amount
++  for (const modifier of modifiers) if (is(modifier, 2, 'add_multiplied_total')) total *= 1 + modifier.amount
++  return total
++}
++
++/** Whether the player has an effect, under any of its names (minecraft-data's: SlowFalling, Levitation) */
++const hasEffect = (...names: string[]) => names.some(name => {
++  const id = bot.registry.effectsByName?.[name]?.id
++  return id !== undefined && !!(bot.entity as any)?.effects?.[id]
++})
++
++/** An experience orb's entity name in minecraft-data (1.8: XPOrb; 1.9-1.12: xp_orb) */
++const EXPERIENCE_ORBS = new Set(['experience_orb', 'xp_orb', 'XPOrb'])
++
++export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
++  const { random } = Math
++  const blockAt: BlockAt = (x, y, z) => bot.world.getBlock(new Vec3(x, y, z)) as StepBlock | null
++  /** A block's sound of a category, its sound type's volume and pitch turned into the played ones */
++  const playBlock = (block: StepBlock, category: BlockSoundCategory, position: Vec3, volume: (v: number) => number, pitch: (p: number) => number) => {
++    const sound = soundMap.blockSound(block.name, category, block.getProperties?.())
++    if (sound) void play(sound.key, position, volume(sound.volume), pitch(sound.pitch))
++  }
++  const playMovement = (sound: MovementSound) => {
++    const at = bot.entity.position.clone()
++    if ('block' in sound) playBlock(sound.block, sound.category, at, v => v * sound.volume, p => p * sound.pitch)
++    else void play(sound.sound, at, sound.volume, sound.pitch)
++  }
++
++  // steps, strokes and landings, each physics tick
++  const steps = new StepSoundTracker()
++  const falls = new FallSoundTracker()
++  let dig: { pos: Vec3, ticks: number } | undefined
++  let portalIntensity = 0
++  const reset = () => {
++    steps.reset()
++    falls.reset()
++    portalIntensity = 0
++  }
++  bot.on('forcedMove', reset)
++  bot.on('respawn', reset)
++  bot.on('physicsTick', () => {
++    const entity = bot.entity as any
++    if (!entity?.position) return
++    const { gameMode } = bot.game
++    if (gameMode === 'spectator') {
++      reset()
++      return
++    }
++    const flying = !!entity.flying
++    const inWater = !!entity.isInWater
++    const feet = bot.world.getBlock(entity.position.floored())
++    const state: FallState = {
++      position: entity.position,
++      velocity: entity.velocity,
++      onGround: !!entity.onGround,
++      supportingBlockPos: entity.supportingBlockPos,
++      inWater,
++      // (Player.isSwimming: the physics' updateSwimming, else sprinting in water)
++      swimming: typeof entity.swimming === 'boolean' ? entity.swimming : bot.getControlState('sprint') && inWater,
++      crouching: bot.getControlState('sneak') && !flying,
++      flying,
++      passenger: !!bot.vehicle,
++      inLava: !!entity.isInLava,
++      onClimbable: !!entity.onClimbable,
++      stuck: !!entity.isInWeb || !!entity.isInPowderSnow || feet?.name === 'sweet_berry_bush',
++      slowFalling: hasEffect('SlowFalling', 'slow_falling') || hasEffect('Levitation', 'levitation'),
++      gliding: !!entity.elytraFlying || !!entity.fallFlying,
++      mayFly: gameMode === 'creative' || !!entity.canFly,
++      safeFallDistance: attributeValue('safe_fall_distance', 3),
++      fallDamageMultiplier: attributeValue('fall_damage_multiplier', 1),
++    }
++    for (const sound of steps.update(state, blockAt)) playMovement(sound)
++    for (const sound of falls.update(state, blockAt)) playMovement(sound)
++
++    // a mining hit every 4 ticks (the first one when the mining starts)
++    if (dig) {
++      const target = bot.targetDigBlock
++      if (!target || !target.position.equals(dig.pos)) dig = undefined
++      else if (++dig.ticks % 4 === 0) mineHit(dig.pos)
++    }
++
++    // the nether portal's trigger, entering it once its effect has faded (+0.0125 a tick inside, -0.05 outside)
++    if (insideBlock(entity, 'nether_portal')) {
++      if (portalIntensity === 0) void play('block.portal.trigger', undefined, 0.25, 0.8 + random() * 0.4)
++      portalIntensity = Math.min(1, portalIntensity + 0.0125)
++    } else {
++      portalIntensity = Math.max(0, portalIntensity - 0.05)
++    }
++  })
++
++  // placing a block: the placed block's place sound, (v + 1) / 2 and p × 0.8, at its centre
++  bot.on('mouseBlockPlaced', (cursorBlock, direction, _delta, offhand) => {
++    const held = offhand ? bot.inventory.slots[45] : bot.heldItem
++    const blockName = held && bot.registry.blocksByName[itemToBlockRemaps[held.name] ?? held.name]?.name
++    if (!blockName || !cursorBlock?.position || !direction) return
++    const pos = cursorBlock.shapes?.length === 0 ? cursorBlock.position : cursorBlock.position.plus(direction)
++    // (the block the placement predicted; else the item's)
++    const predicted = bot.world.getBlock(pos)
++    const placed = predicted && !isAirBlock(predicted.name) && predicted.name !== cursorBlock.name ? predicted : { name: blockName }
++    playBlock(placed, 'place', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 2, p => p * 0.8)
++  })
++
++  // mining: a hit at (v + 1) / 8 and p × 0.5 at once and every 4 ticks, but in creative and for a block broken at once
++  const mineHit = (pos: Vec3) => {
++    const block = bot.world.getBlock(pos)
++    if (!block || isAirBlock(block.name)) {
++      dig = undefined
++      return
++    }
++    playBlock(block, 'hit', pos.offset(0.5, 0.5, 0.5), v => (v + 1) / 8, p => p * 0.5)
++  }
++  bot.on('startDigging', (block) => {
++    dig = undefined
++    if (!block?.position || bot.game.gameMode === 'creative' || bot.digTime(block) === 0) return
++    dig = { pos: block.position.clone(), ticks: 0 }
++    mineHit(dig.pos)
++  })
++  bot.on('diggingCompleted', () => {
++    dig = undefined
++  })
++  bot.on('diggingAborted', () => {
++    dig = undefined
++  })
++
++  // the player hurt: its damage type's sound, pitch 1 ± 0.2 (from 1.19.4 the damage event, before the hurt status)
++  const ownHurt = (typeId?: number) => {
++    const type = typeId === undefined ? undefined : damageTypes[typeId]
++    const effects = type?.effects ?? (type && DAMAGE_EFFECTS[type.name]) ?? 'hurt'
++    void play(HURT_SOUNDS[effects] ?? HURT_SOUNDS.hurt, bot.entity.position.clone(), 1, 1 + (random() - random()) * 0.2)
++  }
++  if (versionToNumber(bot.version) >= versionToNumber('1.19.4')) {
++    bot._client.on('damage_event', (packet: { entityId: number, sourceTypeId: number }) => {
++      if (packet.entityId === bot.entity?.id) ownHurt(packet.sourceTypeId)
++    })
++  } else {
++    bot.on('entityHurt', (entity) => {
++      if (entity?.id === bot.entity?.id) ownHurt()
++    })
++  }
++
++  // a pickup by anyone near: the pop or the experience ding where the item was, and its flight to the collector
++  bot.on('playerCollect', (collector, collected) => {
++    if (!collected?.name || !collected.position) return
++    const orb = EXPERIENCE_ORBS.has(collected.name)
++    void play(
++      orb ? 'entity.experience_orb.pickup' : 'entity.item.pickup',
++      collected.position.clone(),
++      orb ? 0.1 : 0.2,
++      orb ? (random() - random()) * 0.35 + 0.9 : (random() - random()) * 1.4 + 2
++    )
++    // (an unknown collector: the player, as the game takes it; an orb stays until the server removes it, a copy flies)
++    const own = !collector?.name || collector.id === bot.entity?.id
++    const eyeHeight = own ? (bot.entity as any).eyeHeight ?? 1.62 : collector.type === 'player' ? 1.62 : (collector.height ?? 0) * 0.85
++    void getThreeJsRendererMethods()?.pickUpEntity(collected.id, own ? null : collector.id, eyeHeight / 2, orb)
++  })
++
++  // a totem saving an entity
++  bot._client.on('entity_status', ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => {
++    if (entityStatus !== 35) return
++    const entity = entityId === bot.entity?.id ? bot.entity : bot.entities[entityId]
++    if (entity?.position) void play('item.totem.use', entity.position.clone(), 1, 1)
++  })
++
++  // the game events' sounds, at the player
++  bot._client.on('game_state_change', ({ reason, gameMode: value }: { reason: number | string, gameMode: number }) => {
++    const event = typeof reason === 'number' ? GAME_EVENTS[reason] : reason
++    const position = bot.entity?.position
++    if (!position) return
++    if (event === 'play_arrow_hit_sound') {
++      void play('entity.arrow.hit_player', position.offset(0, (bot.entity as any).eyeHeight ?? 1.62, 0), 0.18, 0.45)
++    } else if (event === 'puffer_fish_sting') {
++      void play('entity.puffer_fish.sting', position.clone(), 1, 1)
++    } else if (event === 'guardian_elder_effect' && value === 1) {
++      void play('entity.elder_guardian.curse', position.clone(), 1, 1)
++    }
++  })
++}
++
++/** Whether a block of this name is in the player's box */
++const insideBlock = (entity: { position: Vec3, height?: number }, name: string) => {
++  const half = 0.3
++  const { x, y, z } = entity.position
++  for (let bx = Math.floor(x - half); bx <= Math.floor(x + half); bx++) {
++    for (let by = Math.floor(y); by <= Math.floor(y + (entity.height ?? 1.8)); by++) {
++      for (let bz = Math.floor(z - half); bz <= Math.floor(z + half); bz++) {
++        if (bot.world.getBlock(new Vec3(bx, by, bz))?.name === name) return true
++      }
++    }
++  }
++  return false
++}
+diff --git a/src/sounds/soundsMap.test.ts b/src/sounds/soundsMap.test.ts
+index 744cdc1..c734f20 100644
+--- a/src/sounds/soundsMap.test.ts
++++ b/src/sounds/soundsMap.test.ts
+@@ -162,3 +162,23 @@ describe('SoundMap versions and names', () => {
+     expect((await new SoundMap(soundData, '1.21.4').getSoundUrl('block.stone.step'))?.url).toBe('/sounds/pack/minecraft/sounds/step/stone1.ogg')
+   })
+ })
++
++describe('SoundMap.blockSound', () => {
++  const map = (events: string[]) => new SoundMap({
++    allSoundsMap: { '26.1': Object.fromEntries(events.map((event, i) => [`${i};${event}`, `1;${event.replaceAll('.', '/')};1`])) },
++    soundsLegacyMap: {},
++    soundsMeta: { format: 'ogg', baseUrl: '/sounds/pack/' }
++  }, '26.1')
++
++  it('plays the game\'s sound type of a block, else an older map\'s counterpart, else stone; none for water', () => {
++    const newer = map(['block.wood.step', 'block.cherry_wood.step', 'block.metal.step', 'block.wool.step', 'block.stone.step'])
++    expect(newer.blockSound('cherry_planks', 'step')).toEqual({ key: 'block.cherry_wood.step', volume: 1, pitch: 1 })
++    expect(newer.blockSound('gold_block', 'step')).toEqual({ key: 'block.metal.step', volume: 1, pitch: 1.5 })
++    expect(newer.blockSound('red_carpet', 'step')?.key).toBe('block.wool.step')
++    expect(newer.blockSound('water', 'step')).toBeUndefined()
++    const older = map(['block.wood.step', 'block.metal.step', 'block.stone.step'])
++    expect(older.blockSound('cherry_planks', 'step')?.key).toBe('block.wood.step')
++    expect(older.blockSound('iron_block', 'step')?.key).toBe('block.metal.step')
++    expect(older.blockSound('sculk', 'step')?.key).toBe('block.stone.step')
++  })
++})
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index 302e518..b1dd484 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -7,6 +7,7 @@ import { musicSystem } from './musicSystem'
+ import { computeEffectiveVolume, DEFAULT_ATTENUATION_DISTANCE } from './soundAttenuation'
+ import { parseSoundMapVariant, type SoundEntry } from './soundMapFormat'
+ import { getEmbeddedSoundUrl } from './embeddedSounds'
++import { blockSoundType, NO_SOUND, type BlockSoundCategory } from './blockSounds'
+ 
+ interface SoundMeta {
+   format: string
+@@ -285,12 +286,21 @@ export class SoundMap {
+     return this.soundsPerName[key] ? key : fallback
+   }
+ 
+-  getStepSound (blockName: string): string {
+-    return this.getBlockSound(blockName, 'step', 'block.stone.step')
+-  }
+-
+-  getBreakSound (blockName: string): string {
+-    return this.getBlockSound(blockName, 'break', 'block.stone.break')
++  /**
++   * (Orthros) A block's sound of a category as the game plays it: the event of its sound type (blockSounds.json, the
++   * game's own table), the type's volume and pitch; undefined for a block that makes none (water, light…). A version
++   * whose map lacks the event (an older one) gets the event its old alias names, else the older group's, else stone's.
++   */
++  blockSound (blockName: string, category: BlockSoundCategory, properties?: Record<string, unknown>): { key: string, volume: number, pitch: number } | undefined {
++    const type = blockSoundType(blockName, properties)
++    const key = type?.[category]
++    if (key === NO_SOUND) return undefined
++    const volume = type?.volume ?? 1
++    const pitch = type?.pitch ?? 1
++    if (key && this.soundsPerName[key]) return { key, volume, pitch }
++    const older = key && !blockSoundAliases[blockName] ? olderSoundGroups[key.split('.')[1]] : undefined
++    if (older && this.soundsPerName[`block.${older}.${category}`]) return { key: `block.${older}.${category}`, volume, pitch }
++    return { key: this.getBlockSound(blockName, category, `block.stone.${category}`), volume, pitch }
+   }
+ 
+   quit () {
+@@ -313,6 +323,32 @@ export function createSoundMap (version: string): SoundMap | null {
+   }, version)
+ }
+ 
++/** (Orthros) the sound groups of newer versions an older version's map has not, and the one it had for them */
++const olderSoundGroups: Record<string, string> = {
++  iron: 'metal',
++  copper: 'metal',
++  cherry_wood: 'wood',
++  bamboo_wood: 'wood',
++  nether_wood: 'wood',
++  cherry_leaves: 'grass',
++  azalea_leaves: 'grass',
++  cherry_sapling: 'grass',
++  hanging_sign: 'wood',
++  nether_wood_hanging_sign: 'wood',
++  bamboo_wood_hanging_sign: 'wood',
++  deepslate: 'stone',
++  deepslate_bricks: 'stone',
++  deepslate_tiles: 'stone',
++  polished_deepslate: 'stone',
++  tuff: 'stone',
++  calcite: 'stone',
++  mud_bricks: 'stone',
++  packed_mud: 'gravel',
++  mud: 'gravel',
++  moss: 'grass',
++  moss_carpet: 'wool',
++}
++
+ // Block name mappings for sound effects
+ const blockSoundAliases: BlockSoundMap = {
+   // Grass-like blocks
+diff --git a/src/sounds/stepSounds.test.ts b/src/sounds/stepSounds.test.ts
+new file mode 100644
+index 0000000..f7d5676
+--- /dev/null
++++ b/src/sounds/stepSounds.test.ts
+@@ -0,0 +1,79 @@
++import { expect, test } from 'vitest'
++import { FallSoundTracker, StepSoundTracker, type BlockAt, type FallState, type MovementSound } from './stepSounds'
++
++// a flat world: `floor` at y 63, and what lies on it at y 64
++const world = (floor: string, onTop?: string): BlockAt => (_x, y) => {
++  if (y === 63) return { name: floor }
++  if (y === 64 && onTop) return { name: onTop }
++  return { name: 'air' }
++}
++
++const state = (x: number, y: number, z: number, more: Partial<FallState> = {}): FallState => ({
++  position: { x, y, z },
++  velocity: { x: 0, y: 0, z: 0 },
++  onGround: true,
++  supportingBlockPos: { x: Math.floor(x), y: 63, z: Math.floor(z) },
++  inWater: false,
++  swimming: false,
++  crouching: false,
++  flying: false,
++  passenger: false,
++  inLava: false,
++  onClimbable: false,
++  stuck: false,
++  slowFalling: false,
++  gliding: false,
++  mayFly: false,
++  safeFallDistance: 3,
++  fallDamageMultiplier: 1,
++  ...more
++})
++
++/** the step sounds of 10 s (200 ticks) at `speed` blocks per second, heading diagonally */
++const walk = (speed: number, blockAt: BlockAt, more: Partial<FallState> = {}) => {
++  const tracker = new StepSoundTracker(() => 0.5)
++  const perTick = speed / 20 / Math.SQRT2
++  const sounds = [] as MovementSound[]
++  for (let tick = 0; tick <= 200; tick++) sounds.push(...tracker.update(state(0.5 + tick * perTick, 64, 0.5 + tick * perTick, more), blockAt))
++  return sounds
++}
++
++test('steps come with the distance walked, as the game counts it: ~2.6 a second walking, ~3.4 sprinting, none sneaking or flying', () => {
++  const walking = walk(4.317, world('stone'))
++  expect(walking.length).toBeGreaterThanOrEqual(25)
++  expect(walking.length).toBeLessThanOrEqual(26)
++  expect(walking[0]).toMatchObject({ block: { name: 'stone' }, category: 'step', volume: 0.15, pitch: 1 })
++  const sprinting = walk(5.612, world('stone'))
++  expect(sprinting.length).toBeGreaterThanOrEqual(33)
++  expect(sprinting.length).toBeLessThanOrEqual(34)
++  expect(walk(4.317, world('stone'), { crouching: true })).toEqual([])
++  expect(walk(10, world('stone'), { flying: true, onGround: false, supportingBlockPos: null })).toEqual([])
++})
++
++test('a carpet is heard over a muffled step of the block under it, a lily pad instead of it', () => {
++  const [carpet, under] = walk(4.317, world('stone', 'red_carpet'))
++  expect(carpet).toMatchObject({ block: { name: 'red_carpet' }, volume: 0.15, pitch: 1 })
++  expect(under).toMatchObject({ block: { name: 'stone' }, volume: 0.05, pitch: 0.8 })
++  const pads = walk(4.317, world('water', 'lily_pad'))
++  expect(pads[0]).toMatchObject({ block: { name: 'lily_pad' }, volume: 0.15 })
++  expect(pads.every(sound => 'block' in sound && sound.block.name === 'lily_pad')).toBe(true)
++})
++
++test('a landing makes the fall sounds only with fall damage: small up to 4, big over, a hay bale softens it', () => {
++  const land = (height: number, floor = 'stone', more: Partial<FallState> = {}) => {
++    const tracker = new FallSoundTracker()
++    const blockAt = world(floor)
++    for (let y = 64 + height; y > 64; y--) {
++      expect(tracker.update(state(0.5, y, 0.5, { onGround: false, supportingBlockPos: null }), blockAt)).toEqual([])
++    }
++    return tracker.update(state(0.5, 64, 0.5, more), blockAt)
++  }
++  expect(land(3)).toEqual([])
++  expect(land(5)).toEqual([
++    { sound: 'entity.player.small_fall', volume: 1, pitch: 1 },
++    { block: { name: 'stone' }, category: 'fall', volume: 0.5, pitch: 0.75 }
++  ])
++  expect(land(10)[0]).toMatchObject({ sound: 'entity.player.big_fall' })
++  expect(land(10, 'hay_block')[0]).toMatchObject({ sound: 'entity.player.small_fall' })
++  expect(land(10, 'stone', { mayFly: true })).toEqual([])
++})
+diff --git a/src/sounds/stepSounds.ts b/src/sounds/stepSounds.ts
+new file mode 100644
+index 0000000..4b12d69
+--- /dev/null
++++ b/src/sounds/stepSounds.ts
+@@ -0,0 +1,253 @@
++// (Orthros) The sounds the local player makes moving, as the game's client makes them for its player: steps, swimming
++// strokes, amethyst chimes and landings — ports of Entity.move's sound side (applyMovementEmissionAndPlaySound,
++// vibrationAndSoundEffectsFromBlock, Player.playStepSound, getPrimaryStepSoundBlockPos, playCombinationStepSounds,
++// playMuffledStepSound, waterSwimSound, playAmethystStepSound; checkFallDamage, Block.fallOn and its overrides,
++// LivingEntity.causeFallDamage, playBlockFallSound) of Minecraft 26.1. Fed once per physics tick with the player's
++// state after it; the sounds come out with the block they are of, the caller resolving its sound type.
++import { blockTags, isAirBlock } from './blockSounds'
++import { SWIM_SOUND, swimVolume, type Vec3Like } from './waterSounds'
++
++export interface StepBlock {
++  name: string
++  getProperties?: () => Record<string, unknown>
++}
++
++export type BlockAt = (x: number, y: number, z: number) => StepBlock | null | undefined
++
++/**
++ * A sound the move makes: of a block's sound type (`block`: its `category` event, at the type's volume and pitch times
++ * these) or a sound event itself (`sound`, at this volume and pitch). Played at the player's position.
++ */
++export type MovementSound =
++  | { block: StepBlock, category: 'step' | 'fall', volume: number, pitch: number }
++  | { sound: string, volume: number, pitch: number }
++
++/** The player after a physics tick */
++export interface MoveState {
++  position: Vec3Like
++  /** blocks per tick, after the tick (the swim stroke's loudness) */
++  velocity: Vec3Like
++  onGround: boolean
++  /** the block the player stands on (the physics' supportingBlockPos), when on the ground */
++  supportingBlockPos?: Vec3Like | null
++  inWater: boolean
++  /** swimming (sprinting in water): no steps */
++  swimming: boolean
++  /** crouching (sneaking): no steps on the ground */
++  crouching: boolean
++  /** flying (creative, spectator): neither steps nor falls */
++  flying: boolean
++  /** riding: neither steps nor falls */
++  passenger: boolean
++}
++
++export interface FallState extends MoveState {
++  inLava: boolean
++  /** on a ladder, vine, scaffolding (the physics' onClimbable) */
++  onClimbable: boolean
++  /** held by a cobweb, a sweet berry bush or powder snow (Entity.makeStuckInBlock) */
++  stuck: boolean
++  /** Slow Falling or Levitation */
++  slowFalling: boolean
++  /** gliding with an elytra */
++  gliding: boolean
++  /** creative, spectator, or a server's mayfly: no fall damage */
++  mayFly: boolean
++  /** the safe_fall_distance attribute's value (3) */
++  safeFallDistance: number
++  /** the fall_damage_multiplier attribute's value (1) */
++  fallDamageMultiplier: number
++}
++
++/** a move longer than this is a teleport: no step, no fall */
++const TELEPORT_DISTANCE = 8
++
++const { floor } = Math
++
++const sameBlock = (a: Vec3Like, b: Vec3Like) => a.x === b.x && a.y === b.y && a.z === b.z
++
++/**
++ * Entity.getOnPos(offset): the block under the player's feet — its supporting block when on the ground (at the feet's
++ * height minus the offset, but for a fence, wall or gate, whose top is above it), else the block `offset` below the feet.
++ */
++export function onPos (state: MoveState, offset: number, blockAt: BlockAt): Vec3Like {
++  const support = state.onGround ? state.supportingBlockPos : undefined
++  if (support) {
++    const pos = { x: floor(support.x), y: floor(support.y), z: floor(support.z) }
++    if (offset <= 1e-5) return pos
++    const name = blockAt(pos.x, pos.y, pos.z)?.name ?? ''
++    if ((offset <= 0.5 && blockTags.fences.has(name)) || blockTags.walls.has(name) || blockTags.fenceGates.has(name)) return pos
++    return { x: pos.x, y: floor(state.position.y - offset), z: pos.z }
++  }
++  return { x: floor(state.position.x), y: floor(state.position.y - offset), z: floor(state.position.z) }
++}
++
++const isClimbable = (block: StepBlock | null | undefined) => !!block && (blockTags.climbable.has(block.name) || block.name === 'powder_snow')
++
++export class StepSoundTracker {
++  private lastPosition: Vec3Like | undefined
++  /** Entity.moveDist: 0.6 per block walked (3D on a climbable block), a step at each whole number past nextStep */
++  private moveDist = 0
++  private nextStep = 1
++  private tickCount = 0
++  private crystalIntensity = 0
++  private lastCrystalTick = 0
++
++  constructor (private readonly random: () => number = Math.random) {}
++
++  reset () {
++    this.lastPosition = undefined
++  }
++
++  update (state: MoveState, blockAt: BlockAt): MovementSound[] {
++    const last = this.lastPosition
++    this.lastPosition = { x: state.position.x, y: state.position.y, z: state.position.z }
++    this.tickCount++
++    if (!last) return []
++    const move = { x: state.position.x - last.x, y: state.position.y - last.y, z: state.position.z - last.z }
++    const length = Math.hypot(move.x, move.y, move.z)
++    if (length > TELEPORT_DISTANCE || length === 0) return []
++    // (Player.getMovementEmission: nothing flying, nor crouching on the ground; Entity.move: nothing riding)
++    if (state.flying || (state.onGround && state.crouching) || state.passenger) return []
++
++    const legacyPos = onPos(state, 0.2, blockAt)
++    const legacyBlock = blockAt(legacyPos.x, legacyPos.y, legacyPos.z)
++    const pos = onPos(state, 1e-5, blockAt)
++    const block = blockAt(pos.x, pos.y, pos.z)
++    this.moveDist += (isClimbable(block) ? length : Math.hypot(move.x, move.z)) * 0.6
++    if (this.moveDist <= this.nextStep || !block || isAirBlock(block.name)) return []
++
++    const sounds = [] as MovementSound[]
++    let stepped = this.stepFrom(legacyPos, legacyBlock, true, state, move, blockAt, sounds)
++    if (!sameBlock(pos, legacyPos)) stepped = this.stepFrom(pos, block, false, state, move, blockAt, sounds) || stepped
++    if (stepped) {
++      this.nextStep = Math.trunc(this.moveDist) + 1
++    } else if (state.inWater) {
++      this.nextStep = Math.trunc(this.moveDist) + 1
++      sounds.push(this.swimStroke(state))
++    }
++    return sounds
++  }
++
++  /** vibrationAndSoundEffectsFromBlock: whether the block takes a step (heard when `heard`) */
++  private stepFrom (pos: Vec3Like, block: StepBlock | null | undefined, heard: boolean, state: MoveState, move: Vec3Like, blockAt: BlockAt, sounds: MovementSound[]) {
++    if (!block || isAirBlock(block.name)) return false
++    if (!(state.onGround || isClimbable(block) || (state.crouching && move.y === 0)) || state.swimming) return false
++    if (heard) {
++      this.playStepSound(pos, block, state, blockAt, sounds)
++      if (blockTags.crystal.has(block.name) && this.tickCount >= this.lastCrystalTick + 20) {
++        this.crystalIntensity *= 0.997 ** (this.tickCount - this.lastCrystalTick)
++        this.crystalIntensity = Math.min(1, this.crystalIntensity + 0.07)
++        sounds.push({
++          sound: 'block.amethyst_block.chime',
++          volume: 0.1 + this.crystalIntensity * 1.2,
++          pitch: 0.5 + this.crystalIntensity * this.random() * 1.2
++        })
++        this.lastCrystalTick = this.tickCount
++      }
++    }
++    return true
++  }
++
++  /** Player.playStepSound: a stroke and a muffled step in water; else the block on top that is heard instead, or with */
++  private playStepSound (pos: Vec3Like, block: StepBlock, state: MoveState, blockAt: BlockAt, sounds: MovementSound[]) {
++    if (state.inWater) {
++      sounds.push(this.swimStroke(state), { block, category: 'step', volume: 0.05, pitch: 0.8 })
++      return
++    }
++    const above = blockAt(pos.x, pos.y + 1, pos.z)
++    if (above && blockTags.combinationStep.has(above.name)) {
++      sounds.push({ block: above, category: 'step', volume: 0.15, pitch: 1 }, { block, category: 'step', volume: 0.05, pitch: 0.8 })
++    } else if (above && blockTags.insideStep.has(above.name)) {
++      sounds.push({ block: above, category: 'step', volume: 0.15, pitch: 1 })
++    } else {
++      sounds.push({ block, category: 'step', volume: 0.15, pitch: 1 })
++    }
++  }
++
++  private swimStroke (state: MoveState): MovementSound {
++    return { sound: SWIM_SOUND, volume: swimVolume(state.velocity), pitch: 1 + (this.random() - this.random()) * 0.4 }
++  }
++}
++
++export class FallSoundTracker {
++  private lastPosition: Vec3Like | undefined
++  /** Entity.fallDistance */
++  private fallDistance = 0
++
++  reset () {
++    this.lastPosition = undefined
++    this.fallDistance = 0
++  }
++
++  update (state: FallState, blockAt: BlockAt, sneaking = state.crouching): MovementSound[] {
++    const last = this.lastPosition
++    this.lastPosition = { x: state.position.x, y: state.position.y, z: state.position.z }
++    if (!last) return []
++    const dy = state.position.y - last.y
++    if (Math.hypot(state.position.x - last.x, dy, state.position.z - last.z) > TELEPORT_DISTANCE) {
++      this.fallDistance = 0
++      return []
++    }
++    // (before the move: flying, riding, Slow Falling or Levitation, climbing, swimming forget the fall; lava halves it;
++    // a glide keeps it at 1 while not diving)
++    if (state.flying || state.passenger || state.slowFalling || state.onClimbable || state.inWater) this.fallDistance = 0
++    if (state.inLava) this.fallDistance *= 0.5
++    if (state.gliding && state.velocity.y > -0.5 && this.fallDistance > 1) this.fallDistance = 1
++    // (Entity.checkFallDamage)
++    if (!state.inWater && dy < 0) this.fallDistance -= dy
++    let sounds = [] as MovementSound[]
++    if (state.onGround) {
++      if (this.fallDistance > 0) sounds = this.land(state, blockAt, sneaking)
++      this.fallDistance = 0
++    }
++    // (after it: a cobweb, a berry bush, powder snow hold the player and forget the fall)
++    if (state.stuck) this.fallDistance = 0
++    return sounds
++  }
++
++  /** Block.fallOn of the block landed on, then LivingEntity.causeFallDamage */
++  private land (state: FallState, blockAt: BlockAt, sneaking: boolean): MovementSound[] {
++    const sounds = [] as MovementSound[]
++    const on = onPos(state, 0.2, blockAt)
++    const landedOn = blockAt(on.x, on.y, on.z)
++    const name = landedOn?.name ?? ''
++    let distance = this.fallDistance
++    let multiplier = 1
++    let honey = false
++    if (name.endsWith('_bed')) distance *= 0.5
++    switch (name) {
++      case 'hay_block':
++        multiplier = 0.2
++        break
++      case 'slime_block':
++        if (!sneaking) multiplier = 0
++        break
++      case 'honey_block':
++        sounds.push({ sound: 'block.honey_block.slide', volume: 1, pitch: 1 })
++        multiplier = 0.2
++        honey = true
++        break
++      case 'pointed_dripstone': {
++        const properties = landedOn?.getProperties?.() ?? {}
++        if (properties.vertical_direction === 'up' && properties.thickness === 'tip') {
++          distance += 2.5
++          multiplier = 2
++        }
++        break
++      }
++      case 'powder_snow':
++        if (distance >= 4) sounds.push({ sound: distance < 7 ? 'entity.player.small_fall' : 'entity.player.big_fall', volume: 1, pitch: 1 })
++        return sounds
++    }
++    if (state.mayFly) return sounds
++    const damage = floor((distance + 1e-6 - state.safeFallDistance) * multiplier * state.fallDamageMultiplier)
++    if (damage <= 0) return sounds
++    sounds.push({ sound: damage > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', volume: 1, pitch: 1 })
++    // (playBlockFallSound: the block 0.2 under the feet, not the supporting one)
++    const under = blockAt(floor(state.position.x), floor(state.position.y - 0.2), floor(state.position.z))
++    if (under && !isAirBlock(under.name)) sounds.push({ block: under, category: 'fall', volume: 0.5, pitch: 0.75 })
++    if (honey && landedOn) sounds.push({ block: landedOn, category: 'fall', volume: 0.5, pitch: 0.75 })
++    return sounds
++  }
++}
+diff --git a/src/sounds/waterSounds.test.ts b/src/sounds/waterSounds.test.ts
+index deadb69..f4f240b 100644
+--- a/src/sounds/waterSounds.test.ts
++++ b/src/sounds/waterSounds.test.ts
+@@ -1,53 +1,30 @@
+ import { expect, test } from 'vitest'
+-import { isWaterBlock, SPLASH_HIGH_SPEED_SOUND, SPLASH_SOUND, SWIM_SOUND, WaterSoundTracker } from './waterSounds'
++import { isWaterBlock, SPLASH_HIGH_SPEED_SOUND, SPLASH_SOUND, WaterSoundTracker } from './waterSounds'
+ 
+ const still = { x: 0, y: 0, z: 0 }
+ const mid = () => 0.5 // pitch becomes exactly 1
+ 
+ test('gentle entry plays the normal splash, a fast fall the high speed one', () => {
+   const gentle = new WaterSoundTracker(mid)
+-  expect(gentle.update({ x: 0, y: 64, z: 0 }, { x: 0.05, y: -0.1, z: 0 }, false)).toEqual([])
+-  const [soft] = gentle.update({ x: 0, y: 63.9, z: 0 }, { x: 0.05, y: -0.1, z: 0 }, true)
++  expect(gentle.update({ x: 0.05, y: -0.1, z: 0 }, false)).toEqual([])
++  const [soft] = gentle.update({ x: 0.05, y: -0.1, z: 0 }, true)
+   expect(soft.sound).toBe(SPLASH_SOUND)
+   expect(soft.pitch).toBe(1)
+ 
+   const fast = new WaterSoundTracker(mid)
+-  fast.update({ x: 0, y: 80, z: 0 }, still, false)
+-  const [hard] = fast.update({ x: 0, y: 64, z: 0 }, { x: 0, y: -3, z: 0 }, true)
++  fast.update(still, false)
++  const [hard] = fast.update({ x: 0, y: -3, z: 0 }, true)
+   expect(hard.sound).toBe(SPLASH_HIGH_SPEED_SOUND)
+   expect(hard.volume).toBeCloseTo(0.6)
+ })
+ 
+ test('splash only fires on the transition, not every tick in the water', () => {
+   const tracker = new WaterSoundTracker(mid)
+-  tracker.update(still, still, false)
+-  expect(tracker.update(still, still, true)).toHaveLength(1)
+-  expect(tracker.update(still, still, true)).toHaveLength(0)
+-  tracker.update(still, still, false)
+-  expect(tracker.update(still, still, true)).toHaveLength(1)
+-})
+-
+-test('swim sound plays once per ~1.67 blocks travelled in water and never on land', () => {
+-  const tracker = new WaterSoundTracker(mid)
+-  const velocity = { x: 0.2, y: 0, z: 0 }
+-  tracker.update({ x: 0, y: 64, z: 0 }, velocity, true) // splash
+-  let swims = 0
+-  for (let i = 1; i <= 55; i++) {
+-    swims += tracker.update({ x: i * 0.2, y: 64, z: 0 }, velocity, true).filter(s => s.sound === SWIM_SOUND).length
+-  }
+-  // 11 blocks * 0.6 = 6.6 -> 6 whole crossings
+-  expect(swims).toBe(6)
+-
+-  const land = new WaterSoundTracker(mid)
+-  land.update(still, velocity, false)
+-  expect(land.update({ x: 5, y: 0, z: 0 }, velocity, false)).toEqual([])
+-})
+-
+-test('swim volume follows vanilla formula and is capped at 1', () => {
+-  const tracker = new WaterSoundTracker(mid)
+-  tracker.update(still, still, true)
+-  const sounds = tracker.update({ x: 0, y: -2, z: 0 }, { x: 0, y: -5, z: 0 }, true)
+-  expect(sounds.find(s => s.sound === SWIM_SOUND)?.volume).toBe(1)
++  tracker.update(still, false)
++  expect(tracker.update(still, true)).toHaveLength(1)
++  expect(tracker.update(still, true)).toHaveLength(0)
++  tracker.update(still, false)
++  expect(tracker.update(still, true)).toHaveLength(1)
+ })
+ 
+ test('water detection covers waterlogged blocks and water plants', () => {
+diff --git a/src/sounds/waterSounds.ts b/src/sounds/waterSounds.ts
+index 80d175c..8bb7139 100644
+--- a/src/sounds/waterSounds.ts
++++ b/src/sounds/waterSounds.ts
+@@ -4,8 +4,6 @@ export const SPLASH_HIGH_SPEED_SOUND = 'entity.player.splash.high_speed'
+ export const UNDERWATER_ENTER_SOUND = 'ambient.underwater.enter'
+ export const UNDERWATER_EXIT_SOUND = 'ambient.underwater.exit'
+ 
+-/** Vanilla `Entity.moveDist` grows by 0.6 per block moved and a swim sound plays each time it crosses the next whole number. */
+-const MOVE_DIST_PER_BLOCK = 0.6
+ const SWIM_VOLUME_FACTOR = 0.35
+ const SPLASH_VOLUME_FACTOR = 0.2
+ 
+@@ -18,27 +16,24 @@ const speedScale = (velocity: Vec3Like) => Math.sqrt(velocity.x * velocity.x * 0
+ 
+ const randomPitch = (random: () => number) => 1 + (random() - random()) * 0.4
+ 
++/** (Orthros) A swimming stroke's volume (vanilla `Entity.waterSwimSound`); strokes come with the steps (stepSounds.ts) */
++export const swimVolume = (velocity: Vec3Like) => Math.min(1, speedScale(velocity) * SWIM_VOLUME_FACTOR)
++
+ /**
+- * Port of vanilla `Entity.doWaterSplashEffect` + `waterSwimSound`.
++ * Port of vanilla `Entity.doWaterSplashEffect`.
+  * Feed it one sample per physics tick while the body-in-water state is known.
+  */
+ export class WaterSoundTracker {
+   private wasInWater = false
+-  private lastPosition: Vec3Like | undefined
+-  private moveDist = 0
+ 
+   constructor (private readonly random: () => number = Math.random) {}
+ 
+   reset () {
+     this.wasInWater = false
+-    this.lastPosition = undefined
+-    this.moveDist = 0
+   }
+ 
+-  update (position: Vec3Like, velocity: Vec3Like, inWater: boolean): WaterSound[] {
++  update (velocity: Vec3Like, inWater: boolean): WaterSound[] {
+     const sounds: WaterSound[] = []
+-    const last = this.lastPosition
+-    this.lastPosition = { x: position.x, y: position.y, z: position.z }
+ 
+     if (inWater && !this.wasInWater) {
+       const volume = Math.min(1, speedScale(velocity) * SPLASH_VOLUME_FACTOR)
+@@ -47,21 +42,8 @@ export class WaterSoundTracker {
+         volume,
+         pitch: randomPitch(this.random)
+       })
+-      this.moveDist = 0
+     }
+     this.wasInWater = inWater
+-
+-    if (!inWater || !last) return sounds
+-
+-    const before = Math.floor(this.moveDist)
+-    this.moveDist += Math.hypot(position.x - last.x, position.y - last.y, position.z - last.z) * MOVE_DIST_PER_BLOCK
+-    if (Math.floor(this.moveDist) > before) {
+-      sounds.push({
+-        sound: SWIM_SOUND,
+-        volume: Math.min(1, speedScale(velocity) * SWIM_VOLUME_FACTOR),
+-        pitch: randomPitch(this.random)
+-      })
+-    }
+     return sounds
+   }
+ }

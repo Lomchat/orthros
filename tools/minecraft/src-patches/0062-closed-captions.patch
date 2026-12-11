@@ -1,0 +1,393 @@
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 00142a2..e84066d 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -107,6 +107,8 @@ export const defaultOptions = {
+   /** …and its music: Music Frequency (the longest wait between tracks: 20 min, 10, none) and Music Toast */
+   musicFrequency: 'default' as 'default' | 'frequent' | 'constant',
+   musicToast: 'never' as 'never' | 'pauseMenu' | 'pauseMenuAndToast',
++  /** vanilla Closed Captions (Music & Sounds, Accessibility): the sounds' subtitles at the bottom right, off (sounds/subtitles.ts) */
++  showSubtitles: false,
+   defaultPerspective: 'first_person' as 'first_person' | 'third_person_back' | 'third_person_front',
+   /** vanilla Attack Indicator: under the crosshair, beside the hotbar, or none */
+   attackIndicator: 'crosshair' as 'crosshair' | 'hotbar' | 'off',
+@@ -431,6 +433,7 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   chatHeight: { text: 'Focused Height', min: 20, max: 180, unit: 'px' },
+   chatHeightUnfocused: { text: 'Unfocused Height', min: 20, max: 180, unit: 'px' },
+   onlyShowSecureChat: { text: 'Only Show Secure Chat' },
++  showSubtitles: { text: 'Closed Captions', tooltip: 'Enables captions for sounds played in the game.' },
+   saveLoginPassword: {
+     possibleValues: ['prompt', 'always', 'never']
+   },
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index e396053..b792d81 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -795,6 +795,8 @@ export const settingsTabs: SettingsTab[] = [
+       musicFrequencyItem,
+       musicToastItem,
+       custom('Sound Muffler', () => <ActionRow label='Sound Muffler' description='Mute or quiet down single sounds that annoy you.' buttonLabel='Open...' onClick={() => showModal({ reactType: 'sound-muffler' })} />, 'mute sounds'),
++      // (vanilla's row of Music & Sounds and Accessibility: options.showSubtitles, its .tooltip — "Sous-titres" in French)
++      gameOptionItem({ option: 'showSubtitles' }, ['options.showSubtitles', 'Closed Captions'], ['options.showSubtitles.tooltip', 'Enables captions for sounds played in the game.']),
+       { section: 'Voice Chat' },
+       { option: 'voiceChatEnabled', text: 'Voice Chat', tooltip: 'Join voice chat when a server offers it.' },
+       // (Orthros) the game's Narrator and Narrator Hotkey (its Accessibility Settings: narrator.ts)
+diff --git a/src/react/SubtitlesOverlay.css b/src/react/SubtitlesOverlay.css
+new file mode 100644
+index 0000000..110b584
+--- /dev/null
++++ b/src/react/SubtitlesOverlay.css
+@@ -0,0 +1,51 @@
++/* Orthros: the game's closed captions (SubtitleOverlay), in GUI pixels (#ui-root is scaled): each line 10 px high, the
++   first one's bottom 30 px above the screen's, the box's right edge 1 px from the screen's; the box as wide as the widest
++   text plus the arrows' room ('<' and ' ', ' ' and '>': 9 px a side) and its 1 px edge; Mojangles at the game's size. */
++.subtitles-overlay {
++  position: absolute;
++  right: 1px;
++  bottom: 30px;
++  display: flex;
++  flex-direction: column-reverse;
++  align-items: stretch;
++  pointer-events: none;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++}
++
++.subtitles-line {
++  position: relative;
++  height: 10px;
++  line-height: 10px;
++  padding: 0 10px;
++  text-align: center;
++  white-space: pre;
++  background: rgba(0, 0, 0, 0.8);
++  /* (the age of the place it is shown for: white to the game's 75/255 grey, its shadow a quarter of it) */
++  animation: subtitles-fade 3000ms linear forwards;
++}
++
++.subtitles-arrow {
++  position: absolute;
++  top: 0;
++}
++
++.subtitles-arrow-left {
++  left: 1px;
++}
++
++.subtitles-arrow-right {
++  right: 1px;
++}
++
++@keyframes subtitles-fade {
++  from {
++    color: rgb(255, 255, 255);
++    text-shadow: 1px 1px 0 rgb(63, 63, 63);
++  }
++
++  to {
++    color: rgb(75, 75, 75);
++    text-shadow: 1px 1px 0 rgb(18, 18, 18);
++  }
++}
+diff --git a/src/react/SubtitlesOverlay.tsx b/src/react/SubtitlesOverlay.tsx
+new file mode 100644
+index 0000000..d4aff67
+--- /dev/null
++++ b/src/react/SubtitlesOverlay.tsx
+@@ -0,0 +1,69 @@
++import { useEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { options } from '../optionsStorage'
++import { gameText } from '../gameLanguage'
++import { clearSubtitles, onSubtitle, SUBTITLE_MS, subtitleLines, type SubtitleLine } from '../sounds/subtitles'
++import './SubtitlesOverlay.css'
++
++// Orthros: the game's closed captions (sounds/subtitles.ts), drawn as its SubtitleOverlay: at the bottom right, one line
++// per subtitle on a black 80 % background, all as wide as the widest, the oldest at the bottom; the text centred, white
++// fading to grey over 3 s (CSS: no render per frame), a '<' or '>' at the edge of the side the sound is on. The lines
++// follow the camera (its arrows, a sound going out of reach) at the game's 20 ticks a second.
++
++/** how often the lines follow the camera while there are some: a game tick */
++const UPDATE_MS = 50
++
++export default () => {
++  const { showSubtitles } = useSnapshot(options)
++  const [lines, setLines] = useState<SubtitleLine[]>([])
++  /** each line's age when it was first drawn (`key time`): its fade starts there, never moved after */
++  const ages = useRef(new Map<string, number>())
++
++  useEffect(() => {
++    if (!showSubtitles) return
++    let timer: ReturnType<typeof setTimeout> | undefined
++    let shown = ''
++    const update = () => {
++      timer = undefined
++      const now = Date.now()
++      const next = subtitleLines(now)
++      const signature = next.map(line => `${line.key} ${line.time} ${line.arrow}`).join('\n')
++      if (signature !== shown) {
++        shown = signature
++        const seen = new Set<string>()
++        for (const line of next) {
++          const id = `${line.key} ${line.time}`
++          seen.add(id)
++          if (!ages.current.has(id)) ages.current.set(id, Math.min(Math.max(now - line.time, 0), SUBTITLE_MS))
++        }
++        for (const id of ages.current.keys()) if (!seen.has(id)) ages.current.delete(id)
++        setLines(next)
++      }
++      if (next.length) timer = setTimeout(update, UPDATE_MS)
++    }
++    // (sounds come in bursts: one update for them, at once when none is due)
++    const off = onSubtitle(() => {
++      timer ??= setTimeout(update, 0)
++    })
++    update()
++    return () => {
++      off()
++      clearTimeout(timer)
++      clearSubtitles()
++      ages.current.clear()
++      setLines([])
++    }
++  }, [showSubtitles])
++
++  if (!showSubtitles || !lines.length) return null
++  return <div className='subtitles-overlay'>
++    {lines.map(line => {
++      const id = `${line.key} ${line.time}`
++      return <div key={id} className='subtitles-line' style={{ animationDelay: `-${ages.current.get(id) ?? 0}ms` }}>
++        {line.arrow === '<' && <span className='subtitles-arrow subtitles-arrow-left'>{'<'}</span>}
++        {gameText(line.key, line.key)}
++        {line.arrow === '>' && <span className='subtitles-arrow subtitles-arrow-right'>{'>'}</span>}
++      </div>
++    })}
++  </div>
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 86f0490..6b6e595 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -54,6 +54,7 @@ import BookProvider from './react/BookProvider'
+ import LecternProvider from './react/LecternProvider'
+ import { options } from './optionsStorage'
+ import BossBarOverlayProvider from './react/BossBarOverlayProvider'
++import SubtitlesOverlay from './react/SubtitlesOverlay'
+ import VoiceChatConsentProvider from './react/VoiceChatConsentProvider'
+ import VoiceChatMenuProvider from './react/VoiceChatMenuProvider'
+ import ModsPage from './react/ModsPage'
+@@ -190,6 +191,7 @@ const InGameUi = () => {
+           {!disabledUiParts.includes('books') && <BookProvider />}
+           {!disabledUiParts.includes('books') && <LecternProvider />}
+           {!disabledUiParts.includes('bossbars') && displayBossBars && <BossBarOverlayProvider />}
++          {!disabledUiParts.includes('subtitles') && <SubtitlesOverlay />}
+           <VoiceMicrophone />
+           <ChunksDebugScreen />
+           <RecipeEditorScreen />
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 7cc3074..a6dc10d 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -17,6 +17,7 @@ import { registerLevelEventSounds } from './levelEventSounds'
+ import { startSoundscape } from './soundscape'
+ import { categoryVolume, entitySoundCategory, type SoundCategory, soundCategoryOf } from './soundMixer'
+ import { registerWeatherSounds } from './weatherSounds'
++import { soundSubtitle } from './subtitles'
+ import './customSoundSystem'
+ 
+ let soundMap: SoundMap | undefined
+@@ -63,6 +64,8 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+   /** `category`: the sound's source (the server's, else the game's for that sound): its volume slider, stop_sound's */
+   const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'master') => {
+     const soundKey = soundKeyOf(soundName)
++    // (its closed caption, before any volume is looked at: the game captions a muted sound too)
++    if (soundMap) soundSubtitle(soundMap, soundKey, position, volume)
+     if (!options.volume || !soundMap) return
+     if (OWN_AND_SERVER_SOUNDS.has(soundKey) && (!position || (bot.entity && getDistance(bot.entity.position, position) < 2))) {
+       if (Date.now() - (ownHeard.get(soundKey) ?? 0) < 1000) return
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index 91e7754..ef33010 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -23,6 +23,8 @@ interface SoundMapData {
+   allSoundsMap: Record<string, Record<string, string>>
+   soundsLegacyMap: Record<string, string[]>
+   soundsMeta: SoundMeta
++  /** each event's subtitle key without its `subtitles.` ('': `subtitles.<event>`), sounds.js allSoundsSubtitles */
++  subtitles?: Record<string, string>
+ }
+ 
+ interface BlockSoundMap {
+@@ -44,6 +46,9 @@ interface ResourcePackSound {
+   category: string
+   /** an entry may be a bare file name */
+   sounds: Array<ResourcePackSoundEntry | string>
++  /** the event's closed caption (a language key), its own in place of the game's when it replaces the event */
++  subtitle?: string
++  replace?: boolean
+ }
+ 
+ interface ResourcePackSoundsJson {
+@@ -284,6 +289,26 @@ export class SoundMap {
+     return [...new Set((this.soundsPerName[soundKeyOf(soundName)] ?? []).map(s => this.getFileUrl(s.file)))]
+   }
+ 
++  /**
++   * (closed captions) What the game's subtitle overlay is told when it plays a sound event: its subtitle — a language key,
++   * sounds.json `subtitle` — and its sound's attenuation distance; undefined for an event without one, or one this map
++   * does not play (unknown, or without a sound: the game shows nothing either). A resource pack's sounds.json gives an event
++   * of its own its subtitle, and one it replaces (`replace`) its own or none, as the game's SoundManager registers them.
++   */
++  subtitleOf (soundName: string): { key: string, attenuationDistance: number } | undefined {
++    const soundKey = soundKeyOf(soundName)
++    const own = this.soundsPerName[soundKey]
++    const pack = this.activeResourcePackSoundsJson?.[soundKey]
++    if (pack && (pack.replace || !own?.length)) {
++      const first = pack.sounds?.[0]
++      if (!first || !pack.subtitle) return undefined
++      return { key: pack.subtitle, attenuationDistance: (typeof first === 'string' ? undefined : first.attenuation_distance) ?? DEFAULT_ATTENUATION_DISTANCE }
++    }
++    const subtitle = this.soundData.subtitles?.[soundKey]
++    if (subtitle === undefined || !own?.length) return undefined
++    return { key: `subtitles.${subtitle || soundKey}`, attenuationDistance: own[0].attenuationDistance }
++  }
++
+   /** The oldest version folder at or above this version that has the file (the files a version had that newer ones changed or dropped) */
+   private getVersionedSound (item: string): string | undefined {
+     const verNumber = versionToNumber(this.version)
+@@ -323,13 +348,15 @@ export function createSoundMap (version: string): SoundMap | null {
+   const globalObject = window as {
+     allSoundsMap?: Record<string, Record<string, string>>,
+     allSoundsVersionedMap?: Record<string, string[]>,
+-    allSoundsMeta?: { format: string, baseUrl: string }
++    allSoundsMeta?: { format: string, baseUrl: string },
++    allSoundsSubtitles?: Record<string, string>
+   }
+   if (!globalObject.allSoundsMap) return null
+   return new SoundMap({
+     allSoundsMap: globalObject.allSoundsMap,
+     soundsLegacyMap: globalObject.allSoundsVersionedMap ?? {},
+-    soundsMeta: globalObject.allSoundsMeta!
++    soundsMeta: globalObject.allSoundsMeta!,
++    subtitles: globalObject.allSoundsSubtitles
+   }, version)
+ }
+ 
+diff --git a/src/sounds/subtitles.ts b/src/sounds/subtitles.ts
+new file mode 100644
+index 0000000..efcca90
+--- /dev/null
++++ b/src/sounds/subtitles.ts
+@@ -0,0 +1,112 @@
++// Orthros: closed captions, as the game's SubtitleOverlay (Options > Music & Sounds / Accessibility > Closed Captions,
++// options.showSubtitles, off by default). While the option is on, every sound the game plays tells it its subtitle — the
++// sound event's sounds.json `subtitle`, a language key (SoundMap.subtitleOf) — before any volume is looked at: a muted
++// sound, master volume 0 included, is captioned all the same (SoundEngine.play tells its listeners first). The sound's
++// subtitle is one line: played again, the line is refreshed, the new place added to those it was heard at. A line lasts
++// 3 s after its place's last play (the closest place to the listener: its age fades the text from white to grey);
++// it is shown while that place is within the sound's reach (max(volume, 1) × its attenuation distance) and, when the
++// sound is not in front of the camera (the cosine with the look direction ≤ 0.5), with a '<' or '>' on its side.
++// src/react/SubtitlesOverlay.tsx draws the lines.
++import { options } from '../optionsStorage'
++import type { SoundMap } from './soundsMap'
++
++/** the game's 3000 ms (× Notification Time, 1 by default: the client has no such option) */
++export const SUBTITLE_MS = 3000
++
++interface PlayedAt { x: number, y: number, z: number, time: number }
++interface Subtitle {
++  /** its language key */
++  key: string
++  /** how far it is heard: infinite for a sound without attenuation */
++  range: number
++  playedAt: PlayedAt[]
++}
++
++/** a line of the overlay: its key, its arrow, the time of the place it is shown for (its fade) */
++export interface SubtitleLine { key: string, arrow: '' | '<' | '>', time: number }
++
++/** the lines, oldest first (drawn at the bottom) */
++const subtitles: Subtitle[] = []
++const listeners = new Set<() => void>()
++
++/** called when a subtitle comes or is refreshed */
++export const onSubtitle = (listener: () => void) => {
++  listeners.add(listener)
++  return () => {
++    listeners.delete(listener)
++  }
++}
++
++export const clearSubtitles = () => {
++  subtitles.length = 0
++}
++
++/**
++ * A sound the game plays (botSoundSystem.ts playGeneralSound): its subtitle shown, if it has one and the option is on.
++ * `position`: where it is played; a sound of the client's own player without one (its steps, its hurt sound) is where
++ * the player is, as the game plays them at its entity.
++ */
++export const soundSubtitle = (soundMap: SoundMap, soundKey: string, position: { x: number, y: number, z: number } | undefined, volume: number) => {
++  if (!options.showSubtitles) return
++  const subtitle = soundMap.subtitleOf(soundKey)
++  const at = position ?? bot?.entity?.position
++  if (!subtitle || !at) return
++  const played = { x: at.x, y: at.y, z: at.z, time: Date.now() }
++  const line = subtitles.find(s => s.key === subtitle.key)
++  if (line) {
++    line.playedAt = line.playedAt.filter(p => p.x !== played.x || p.y !== played.y || p.z !== played.z)
++    line.playedAt.push(played)
++  } else {
++    subtitles.push({ key: subtitle.key, range: Math.max(volume, 1) * subtitle.attenuationDistance, playedAt: [played] })
++  }
++  for (const listener of listeners) listener()
++}
++
++/** The camera as the game's sound listener has it: its place, its look direction, its right (horizontal). */
++const listenerTransform = () => {
++  const { entity } = bot
++  if (!entity?.position) return
++  const { yaw, pitch } = entity
++  const reactive = appViewer?.playerState?.reactive
++  const position = { x: entity.position.x, y: entity.position.y + (reactive?.eyeHeight ?? 1.62), z: entity.position.z }
++  // (mineflayer's yaw: 0 facing north, -z; the camera of the third person from the front looks back at the player)
++  const back = reactive?.perspective === 'third_person_front' ? -1 : 1
++  const forward = { x: -Math.sin(yaw) * Math.cos(pitch) * back, y: Math.sin(pitch) * back, z: -Math.cos(yaw) * Math.cos(pitch) * back }
++  const right = { x: Math.cos(yaw) * back, y: 0, z: -Math.sin(yaw) * back }
++  return { position, forward, right }
++}
++
++/** The overlay's lines now (old places dropped, lines without one removed), oldest first. */
++export const subtitleLines = (now = Date.now()): SubtitleLine[] => {
++  for (let i = subtitles.length - 1; i >= 0; i--) {
++    subtitles[i].playedAt = subtitles[i].playedAt.filter(p => now - p.time <= SUBTITLE_MS)
++    if (!subtitles[i].playedAt.length) subtitles.splice(i, 1)
++  }
++  const camera = subtitles.length ? listenerTransform() : undefined
++  if (!camera) return []
++  const lines = [] as SubtitleLine[]
++  for (const subtitle of subtitles) {
++    let closest: PlayedAt | undefined
++    let closestDistance = Infinity
++    for (const p of subtitle.playedAt) {
++      const distance = Math.hypot(p.x - camera.position.x, p.y - camera.position.y, p.z - camera.position.z)
++      if (distance < closestDistance) {
++        closest = p
++        closestDistance = distance
++      }
++    }
++    if (!closest || (Number.isFinite(subtitle.range) && closestDistance >= subtitle.range)) continue
++    // (the game's Vec3.normalize: a sound at the camera has no direction, so no arrow)
++    let arrow: SubtitleLine['arrow'] = ''
++    if (closestDistance >= 1e-5) {
++      const dx = (closest.x - camera.position.x) / closestDistance
++      const dy = (closest.y - camera.position.y) / closestDistance
++      const dz = (closest.z - camera.position.z) / closestDistance
++      const inView = camera.forward.x * dx + camera.forward.y * dy + camera.forward.z * dz > 0.5
++      const rightDot = camera.right.x * dx + camera.right.z * dz
++      if (!inView) arrow = rightDot > 0 ? '>' : rightDot < 0 ? '<' : ''
++    }
++    lines.push({ key: subtitle.key, arrow, time: closest.time })
++  }
++  return lines
++}

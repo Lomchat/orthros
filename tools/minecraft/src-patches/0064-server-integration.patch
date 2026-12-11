@@ -1,0 +1,1502 @@
+diff --git a/patches/minecraft-protocol@1.68.0.patch b/patches/minecraft-protocol@1.68.0.patch
+index 06882da..453a59d 100644
+--- a/patches/minecraft-protocol@1.68.0.patch
++++ b/patches/minecraft-protocol@1.68.0.patch
+@@ -73,6 +73,21 @@ index 63cc2bd9615100bd2fd63dfe14c094aa6b8cd1c9..36df57d1196af9761d920fa285ac48f8
+        }
+  
+        function onJoinServerResponse (err) {
++diff --git a/src/client/play.js b/src/client/play.js
++index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..e0a43638374be2b7092140680bd42ff797e7aa1a 100644
++--- a/src/client/play.js
+++++ b/src/client/play.js
++@@ -76,7 +76,9 @@ module.exports = function (client, options) {
++         client.write('select_known_packs', { packs: [] })
++       })
++       client.once('code_of_conduct', () => {
++-        client.write('accept_code_of_conduct', {})
+++        // (Orthros: a client that shows the code of conduct to its player — accepted, or the connection left — says so
+++        // with showsCodeOfConduct; any other accepts it at once, as before)
+++        if (!client.showsCodeOfConduct) client.write('accept_code_of_conduct', {})
++       })
++       // Server should send finish_configuration on its own right after sending the client a dimension codec
++       // for login (that has data about world height, world gen, etc) after getting a login success from client
+ diff --git a/src/client/pluginChannels.js b/src/client/pluginChannels.js
+ index 671eb452f31e6b5fcd57d715f1009d010160c65f..7f69f511c8fb97d431ec5125c851b49be8e2ab76 100644
+ --- a/src/client/pluginChannels.js
+@@ -86,6 +101,20 @@ index 671eb452f31e6b5fcd57d715f1009d010160c65f..7f69f511c8fb97d431ec5125c851b49b
+            return
+          }
+        }
++diff --git a/src/client/setProtocol.js b/src/client/setProtocol.js
++index 3842f45ae2c82a813cc3ce33bdbcf50db8158a45..686b7904df926a52aa96966dbb83273e0cb1e7c2 100644
++--- a/src/client/setProtocol.js
+++++ b/src/client/setProtocol.js
++@@ -22,7 +22,8 @@ module.exports = function (client, options) {
++         protocolVersion: options.protocolVersion,
++         serverHost: taggedHost,
++         serverPort: options.port,
++-        nextState: 2
+++        // (Orthros: 3, the game's TRANSFER intention, for a connection a server's transfer packet asked for)
+++        nextState: client.transferIntent ? 3 : 2
++       })
++       client.state = states.LOGIN
++       client.write('login_start', {
+ diff --git a/src/client.js b/src/client.js
+ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c3060fb96 100644
+ --- a/src/client.js
+diff --git a/src/chatUtils.ts b/src/chatUtils.ts
+index 2ddb250..0363fa0 100644
+--- a/src/chatUtils.ts
++++ b/src/chatUtils.ts
+@@ -7,6 +7,8 @@ import { keybindComponent } from './keybindNames'
+ 
+ export interface MessageFormatOptions {
+   doShadow?: boolean
++  /** a click on a run with a click event, handled by its screen instead (a server dialog's text runs it as the dialog's action) */
++  onClickEvent?: (event: MessageClickEvent) => void
+ }
+ 
+ // (their action any: vanilla's, older ones and the client's own; the shape of @xmcl/text-component's events, which the
+diff --git a/src/controls.ts b/src/controls.ts
+index 44799bb..4c29ebe 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -47,12 +47,13 @@ import { openRecipeEditor } from './core/recipeChannels'
+ import { displayClientChat } from './botUtils'
+ import { closeAdvancementsScreenByKey, openAdvancementsScreen } from './advancements'
+ import { dropEmptyKeys, migrateMouseBindings } from './keyMappings'
+-import { debugComboLabel, debugComboMatches, installMouseBindings, isUngrabbedMousePress, registerVanillaKeyActions } from './vanillaKeys'
++import { debugComboLabel, debugComboMatches, installMouseBindings, isUngrabbedMousePress, quickActions, registerVanillaKeyActions } from './vanillaKeys'
+ import {
+   closeGameModeSwitcher, copyLocation, copyRecreateCommand, debugFeedback, debugKeys, debugScreenHooks, debugScreenState, hasGameModePermission,
+   nextSwitcherMode, openGameModeSwitcher, requestGameMode, showOnlyReducedInfo, toggleDebugEntry, toggleSpectator
+ } from './debugScreen'
+ import { socialInteractionsKey } from './socialInteractions'
++import { openQuickActions } from './serverIntegration'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
+ // (Orthros) a key bound beside the mouse's buttons when they were not bindings stays beside them; an empty key an older
+@@ -195,6 +196,8 @@ export const isCommandDisabled = (command: Command) => {
+ 
+ onControInit()
+ registerVanillaKeyActions(contro, isCommandDisabled, () => f3Keybinds.filter(keybind => keybind.enabled?.() ?? true).map(keybind => keybind.key))
++// (the Quick Actions key: the server's quick_actions dialogs, serverIntegration.ts)
++quickActions.open = () => openQuickActions()
+ 
+ updateBinds(customKeymaps)
+ 
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index 32030eb..847af74 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -28,7 +28,7 @@ export type ServerWorld = {
+ export type NewServerWorld = { name: string, seed: string, type: string, gameMode: string, difficulty: string, cheats: boolean, structures: boolean, bonusChest: boolean }
+ 
+ /** The Orthros version (its manifest) whose client this page is: /ports/minecraft/<manifest>/app/… */
+-const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
++export const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
+ const api = `/api/minecraft/${encodeURIComponent(manifestId)}/worlds`
+ 
+ export const serverWorldsState = proxy({
+diff --git a/src/react/AppStatusProvider.tsx b/src/react/AppStatusProvider.tsx
+index 463f7ee..beac109 100644
+--- a/src/react/AppStatusProvider.tsx
++++ b/src/react/AppStatusProvider.tsx
+@@ -19,6 +19,7 @@ import { showOptionsModal } from './SelectOption'
+ import LoadingChunks from './LoadingChunks'
+ import MessageFormattedString from './MessageFormattedString'
+ import { withInjectableUi } from './extendableSystem'
++import { ReportToServerButton } from './ServerDialogScreen'
+ 
+ const initialState = {
+   status: '',
+@@ -175,9 +176,11 @@ const AppStatusProviderBase = () => {
+       actionsSlot={
+         <>
+           {/* (Orthros: not on the game's disconnect screen, its one button — a reason that names a proxy or asks to
+-              authenticate gave the client's Microsoft sign-in or proxy bypass a second one) */}
++              authenticate gave the client's Microsoft sign-in or proxy bypass a second one; the game's own second one: Report To
++              Server, when the server gave a bug report link) */}
+           {displayAuthButton && !disconnectScreen && <Button label='Authenticate' onClick={authReconnectAction} />}
+           {displayVpnButton && !disconnectScreen && <PossiblyVpnBypassProxyButton reconnect={quickDevReconnect} />}
++          <ReportToServerButton />
+           {replayActive && <Button label={`Download Packets Replay ${replayLogger?.contents.split('\n').length}L`} onClick={downloadPacketsReplay} />}
+           {/* (Orthros: no button to inspect the last packets on a disconnect screen — the client's developers' tool) */}
+         </>
+diff --git a/src/react/MessageFormatted.tsx b/src/react/MessageFormatted.tsx
+index 19f6eee..f390f83 100644
+--- a/src/react/MessageFormatted.tsx
++++ b/src/react/MessageFormatted.tsx
+@@ -4,6 +4,7 @@ import { isAllowedChatCharacter, MessageClickEvent, MessageFormatOptions, Messag
+ import { lastConnectOptions } from '../appStatus'
+ import { options } from '../optionsStorage'
+ import { runAuthFlow } from '../core/authModal'
++import { runChatClickEvent } from '../serverIntegration'
+ import { chatInputValueGlobal } from './Chat'
+ import './MessageFormatted.css'
+ import { showOptionsModal } from './SelectOption'
+@@ -54,7 +55,7 @@ const versionAtLeast = (version: string) => !!(globalThis as any).loadedData?.is
+  * command that signs its arguments (refused, without a screen); before, the value sent as if typed in the chat. The
+  * characters chat cannot carry (§, controls) are left out, as vanilla's SharedConstants.filterText does.
+  */
+-const runCommand = async (value: string) => {
++export const runCommand = async (value: string) => {
+   const text = [...value].filter(isAllowedChatCharacter).join('')
+   if (!versionAtLeast('1.19.1')) {
+     if (text) bot.chat(text)
+@@ -80,7 +81,7 @@ const runCommand = async (value: string) => {
+  * open_url: only http(s), after vanilla's confirmation (ConfirmLinkScreen: open, copy, or not); nothing with the Chat
+  * Settings' Web Links off, at once with Prompt on Links off (Screen#clickUrlAction)
+  */
+-const openUrl = async (url: string) => {
++export const openUrl = async (url: string) => {
+   if (!/^https?:\/\//i.test(url) || !options.chatLinks) return
+   if (!options.chatLinksPrompt) {
+     openURL(url)
+@@ -111,7 +112,10 @@ const clickAction = (clickEvent: MessageClickEvent | undefined): (() => void) |
+     case 'suggest_command': return () => { chatInputValueGlobal.value = clickEvent.value }
+     case 'open_url': return () => { void openUrl(clickEvent.value) }
+     case 'copy_to_clipboard': return () => { void navigator.clipboard.writeText(clickEvent.value) }
+-    // (open_file is never accepted from a server; change_page is a book's; show_dialog and custom have nothing here)
++    // (a server's dialog, its custom action: serverIntegration.ts)
++    case 'show_dialog':
++    case 'custom': return () => runChatClickEvent(clickEvent.action, clickEvent.value, clickEvent.payload)
++    // (open_file is never accepted from a server; change_page is a book's)
+     case 'open_auto_fill_login':
+     case 'open_auto_fill_register':
+     case 'open_change_password':
+@@ -191,7 +195,7 @@ export const MessagePart = ({ part, formatOptions, ...props }: { part: MessageFo
+     return () => document.removeEventListener('pointerlockchange', hide)
+   }, [pointer !== undefined])
+ 
+-  const action = clickAction(clickEvent)
++  const action = clickEvent && formatOptions?.onClickEvent ? () => formatOptions.onClickEvent!(clickEvent) : clickAction(clickEvent)
+   const onClick = action || insertion ? (e: MouseEvent) => {
+     if (e.shiftKey) {
+       // (vanilla: with shift held, a click inserts the run's insertion, and does nothing else)
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 2ac34bd..be2473d 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -36,6 +36,7 @@ import { DiscordButton } from './DiscordButton'
+ import { showNotification } from './NotificationProvider'
+ import { appStatusState, reconnectReload } from './AppStatusProvider'
+ import PauseLinkButtons from './PauseLinkButtons'
++import { PauseScreenDialogButton } from './ServerDialogScreen'
+ import { pixelartIcons } from './PixelartIcon'
+ import { voiceChatStatus } from './VoiceMicrophone'
+ import { handlePointerLockLoss } from '../debugScreen'
+@@ -270,6 +271,8 @@ export default () => {
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'statistics' })}>{gameText('gui.stats', 'Statistics')}</Button>
+       </div>
+       <PauseLinkButtons />
++      {/* (the server's links or its pause_screen_additions dialog: "Server Links...") */}
++      <PauseScreenDialogButton />
+       {/* (the game's row: Options... beside Open to LAN — through Orthros, OpenToLanScreen — until the world is open, else
+           beside Player Reporting — its Social Interactions screen — in multiplayer) */}
+       <div className={styles.row}>
+diff --git a/src/react/ServerDialogScreen.tsx b/src/react/ServerDialogScreen.tsx
+new file mode 100644
+index 0000000..5f96a17
+--- /dev/null
++++ b/src/react/ServerDialogScreen.tsx
+@@ -0,0 +1,406 @@
++// Orthros: the screens a server shows (serverIntegration.ts), drawn as the game draws them (26.1, read in its classes):
++// its dialogs (DialogScreen: the title with the warning button, the body and inputs scrolling, the buttons below —
++// SimpleDialogScreen's in the footer, ButtonListDialogScreen's in columns —), the screen waiting for the server's answer
++// (WaitingForResponseScreen), the warning about custom screens, the code of conduct (CodeOfConductScreen); the pause
++// menu's button opening the server's dialog (its links, its pause_screen_additions) and the disconnect screen's "Report
++// To Server".
++import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { TextureProvider, ScaleProvider, ItemCanvas } from 'minecraft-inventory/src'
++import warningButtonSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/dialog/warning_button.png'
++import warningButtonHighlightedSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/dialog/warning_button_highlighted.png'
++import { activeModalStack, miscUiState } from '../globalState'
++import { formatMessage, MessageClickEvent } from '../chatUtils'
++import { gameText } from '../gameLanguage'
++import { currentServerWorld, pauseServerWorld } from '../orthrosWorlds'
++import {
++  answerCodeOfConduct, closeCustomScreenWarning, closeServerScreen, CODE_OF_CONDUCT_MODAL, externalTitle, leaveServer, pauseScreenDialog,
++  resolveDialogSet, runDialogAction, SERVER_DIALOG_MODAL, serverIntegrationState, showCustomScreenWarning, showDialog, syncServerModals
++} from '../serverIntegration'
++import {
++  actionClick, Dialog, DialogBody, DialogButton, DialogInput, escapeWithoutQuotes, floatText, InputValue, rangeInitialSlider, rangeValue, toTag
++} from '../serverDialogs'
++import { useIsModalActive } from './utilsApp'
++import Screen from './Screen'
++import Button from './Button'
++import Slider from './Slider'
++import Input from './Input'
++import McCheckbox from './worldDrop/McCheckbox'
++import MessageFormattedString from './MessageFormattedString'
++import { hoverTooltipLines, TextHoverTooltip } from './TextHoverTooltip'
++import MessageFormatted, { openUrl, runCommand } from './MessageFormatted'
++import { chatInputValueGlobal } from './Chat'
++import { enrichItemStack, textureConfig } from './inventory/sharedConnectorSetup'
++
++/** a component's text without its styles (a slider's or a cycle button's label) */
++const plainText = (component: any) => {
++  try {
++    return formatMessage(component ?? '').map(part => part.text).join('')
++  } catch {
++    return ''
++  }
++}
++const translated = (key: string, fallback: string, ...args: any[]) => ({ translate: key, fallback, with: args })
++const translatedText = (key: string, fallback: string, ...args: any[]) => plainText(translated(key, fallback, ...args.map(String)))
++
++/** what the dialog's actions open, as the chat opens them (their confirmations: MessageFormatted) */
++const handlers = {
++  openUrl (url: string) { void openUrl(url) },
++  runCommand (command: string) { void runCommand(command) },
++  // (Screen#insertText on the screen the dialog left for: the chat's, else nothing)
++  suggestCommand (command: string) {
++    if (activeModalStack.at(-1)?.reactType === 'chat') chatInputValueGlobal.value = command
++  },
++}
++
++/** the server's screen is the one shown (not under another screen — a link's confirmation —, where it stays as it was) */
++const OnTop = createContext(true)
++
++/** a tooltip under the pointer while it is over `children` */
++const WithTooltip = ({ tooltip, children, style }: { tooltip?: any, children: React.ReactNode, style?: React.CSSProperties }) => {
++  const [pointer, setPointer] = useState<{ x: number, y: number }>()
++  const onTop = useContext(OnTop)
++  const lines = useMemo(() => (tooltip === undefined ? undefined : hoverTooltipLines({ action: 'show_text', value: tooltip })), [tooltip])
++  if (!lines) return <>{children}</>
++  return <div
++    style={{ display: 'inline-flex', ...style }}
++    onMouseEnter={e => setPointer({ x: e.clientX, y: e.clientY })}
++    onMouseMove={e => setPointer({ x: e.clientX, y: e.clientY })}
++    onMouseLeave={() => setPointer(undefined)}
++  >
++    {children}
++    {pointer && onTop && <TextHoverTooltip lines={lines} x={pointer.x} y={pointer.y} render={parts => <MessageFormatted parts={parts} />} />}
++  </div>
++}
++
++const DialogButtonView = ({ button, onPress }: { button: DialogButton, onPress: () => void }) => <WithTooltip tooltip={button.tooltip}>
++  <Button style={{ width: button.width }} onClick={onPress}>
++    <MessageFormattedString message={button.label} />
++  </Button>
++</WithTooltip>
++
++/** buttons in columns (DialogScreen#packControlsIntoColumns: 2 px apart, the last row centred) */
++const Columns = ({ children, columns }: { children: React.ReactNode[], columns: number }) => {
++  const full = children.length - (children.length % columns)
++  return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
++    {full > 0 && <div style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, auto)`, gap: 2, justifyItems: 'center' }}>{children.slice(0, full)}</div>}
++    {full < children.length && <div style={{ display: 'flex', gap: 2, justifyContent: 'center' }}>{children.slice(full)}</div>}
++  </div>
++}
++
++/** a body's text: centred, as wide as it says; its click events run as the dialog's actions */
++const DialogText = ({ contents, width, onClickEvent }: { contents: any, width: number, onClickEvent: (event: MessageClickEvent) => void }) => <div
++  style={{ maxWidth: width, textAlign: 'center', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 10, color: 'white', lineHeight: '9px' }}
++>
++  <MessageFormattedString message={contents} formatOptions={{ onClickEvent }} />
++</div>
++
++/** an item body (ItemDisplayWidget: the item in the middle of its box, its count and durability, its tooltip) */
++const DialogItem = ({ body }: { body: Extract<DialogBody, { type: 'item' }> }) => {
++  const stack = useMemo(() => {
++    const name = body.item.id.replace(/^minecraft:/, '')
++    const item: any = { type: (globalThis as any).loadedData?.itemsByName?.[name]?.id ?? 0, count: body.item.count, name }
++    enrichItemStack(item)
++    return item
++  }, [body])
++  const tooltip = body.showTooltip ? { action: 'show_item', value: { id: body.item.id, count: body.item.count, components: body.item.components } } : undefined
++  const [pointer, setPointer] = useState<{ x: number, y: number }>()
++  const onTop = useContext(OnTop)
++  const lines = useMemo(() => (pointer && tooltip ? hoverTooltipLines(tooltip) : undefined), [pointer !== undefined, body])
++  return <div
++    style={{ width: body.width, height: body.height, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
++    onMouseEnter={e => setPointer({ x: e.clientX, y: e.clientY })}
++    onMouseMove={e => setPointer({ x: e.clientX, y: e.clientY })}
++    onMouseLeave={() => setPointer(undefined)}
++  >
++    <TextureProvider config={textureConfig}>
++      <ScaleProvider scale={1}>
++        <ItemCanvas item={stack} size={16} noCount={!body.showDecorations} noDurability={!body.showDecorations} />
++      </ScaleProvider>
++    </TextureProvider>
++    {pointer && lines && onTop && <TextHoverTooltip lines={lines} x={pointer.x} y={pointer.y} render={parts => <MessageFormatted parts={parts} />} />}
++  </div>
++}
++
++/** a dialog's input, its value given to `values` (DialogControlSet#addInput) */
++const DialogInputView = ({ input, values }: { input: DialogInput, values: Record<string, InputValue> }) => {
++  const [text, setText] = useState(input.type === 'text' ? input.initial.slice(0, input.maxLength) : '')
++  const [checked, setChecked] = useState(input.type === 'boolean' ? input.initial : false)
++  const [option, setOption] = useState(() => (input.type === 'single_option' ? Math.max(0, input.options.findIndex(o => o.initial)) : 0))
++  const [slider, setSlider] = useState(() => (input.type === 'number_range' ? Math.min(Math.max(rangeInitialSlider(input), 0), 1) : 0))
++  switch (input.type) {
++    case 'text':
++      values[input.key] = { template: () => escapeWithoutQuotes(text), tag: () => ({ type: 'string', value: text }) }
++      break
++    case 'boolean':
++      values[input.key] = { template: () => (checked ? input.onTrue : input.onFalse), tag: () => ({ type: 'byte', value: checked ? 1 : 0 }) }
++      break
++    case 'single_option':
++      values[input.key] = { template: () => input.options[option].id, tag: () => ({ type: 'string', value: input.options[option].id }) }
++      break
++    case 'number_range': {
++      const value = rangeValue(input, slider)
++      values[input.key] = { template: () => floatText(value), tag: () => ({ type: 'float', value }) }
++      break
++    }
++  }
++
++  if (input.type === 'text') {
++    const field = input.multiline
++      ? <textarea
++        value={text}
++        maxLength={input.maxLength}
++        onChange={e => setText(input.multiline?.maxLines ? e.target.value.split('\n').slice(0, input.multiline.maxLines).join('\n') : e.target.value)}
++        spellCheck={false}
++        style={{
++          width: input.width, height: input.multiline.height ?? Math.min(9 * (input.multiline.maxLines ?? 4) + 8, 512), resize: 'none', boxSizing: 'border-box',
++          background: 'black', border: '1px solid #a0a0a0', color: 'white', fontFamily: 'minecraft, mojangles, monospace', fontSize: 10, lineHeight: '9px',
++          padding: 4, outline: 'none',
++        }}
++      />
++      : <Input width={input.width} value={text} maxLength={input.maxLength} onChange={e => setText(e.target.value)} />
++    if (!input.labelVisible) return field
++    // (CommonLayouts.labeledElement: the label above, 4 px over the field)
++    return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
++      <span style={{ fontSize: 10, color: 'white' }}><MessageFormattedString message={input.label} /></span>
++      {field}
++    </div>
++  }
++  if (input.type === 'boolean') {
++    return <McCheckbox checked={checked} label={plainText(input.label)} onChange={setChecked} />
++  }
++  if (input.type === 'single_option') {
++    const entry = input.options[option]
++    const shown = entry.display ?? { text: entry.id }
++    // (CycleButton: a click the next option, with Shift the previous one)
++    return <Button
++      style={{ width: input.width }}
++      onClick={e => setOption(i => (i + (e.shiftKey ? input.options.length - 1 : 1)) % input.options.length)}
++      onContextMenu={e => {
++        e.preventDefault()
++        setOption(i => (i + input.options.length - 1) % input.options.length)
++      }}
++    >
++      <MessageFormattedString message={input.labelVisible ? translated('options.generic_value', '%s: %s', input.label, shown) : shown} />
++    </Button>
++  }
++  const value = rangeValue(input, slider)
++  const label = plainText({ translate: input.labelFormat, fallback: '%s: %s', with: [input.label, floatText(value)] })
++  return <Slider
++    label=''
++    unit=''
++    width={input.width}
++    min={0}
++    max={1000}
++    value={Math.round(slider * 1000)}
++    valueDisplay={label}
++    updateValue={v => setSlider(v / 1000)}
++  />
++}
++
++/** the dialog's warning button, right of its title: the warning about custom screens */
++const WarningButton = () => {
++  const [hover, setHover] = useState(false)
++  return <WithTooltip tooltip={translated('menu.custom_screen_info.tooltip', 'This is a custom screen. Click here to learn more.')}>
++    <button
++      type='button'
++      aria-label={gameText('menu.custom_screen_info.button_narration', 'This is a custom screen. Learn more.')}
++      onClick={showCustomScreenWarning}
++      onMouseEnter={() => setHover(true)}
++      onMouseLeave={() => setHover(false)}
++      style={{ width: 20, height: 20, padding: 0, border: 'none', background: `url(${hover ? warningButtonHighlightedSprite : warningButtonSprite}) 0 0 / 100% 100%`, imageRendering: 'pixelated', cursor: 'pointer', flexShrink: 0 }}
++    />
++  </WithTooltip>
++}
++
++/** the background of a server's screen: the world under it blurred, else the menus' */
++const useBackdrop = () => (useSnapshot(miscUiState).gameLoaded ? true : 'dirt')
++
++/** the inputs' values of the dialog shown, for its cancel action (DialogControlSet#bindAction: Escape runs it with them) */
++const shownValues = new WeakMap<Dialog, Record<string, InputValue>>()
++
++/** a dialog (DialogScreen and its kinds), its inputs' values kept while it is shown */
++const DialogView = ({ dialog }: { dialog: Dialog }) => {
++  const values = useRef<Record<string, InputValue>>({}).current
++  shownValues.set(dialog, values)
++  const backdrop = useBackdrop()
++  const { revision } = useSnapshot(serverIntegrationState)
++  const run = (button: DialogButton | undefined, after = dialog.afterAction) => runDialogAction(actionClick(button?.action, values), after, handlers)
++  // (a text's click event: the dialog's action)
++  const onClickEvent = (event: MessageClickEvent) => {
++    const click = event.action === 'show_dialog' ? { action: 'show_dialog', dialog: event.payload }
++      : event.action === 'custom' ? { action: 'custom', id: event.value, payload: event.payload === undefined ? undefined : toTag(event.payload) }
++        : { action: event.action, value: event.value }
++    runDialogAction(click, dialog.afterAction, handlers)
++  }
++  // (a pausing dialog in a private world freezes it, as single player pauses — not under the pause menu, which does)
++  useEffect(() => {
++    const world = currentServerWorld()
++    if (!world || !dialog.pause || activeModalStack.some(m => m.reactType === 'pause-screen')) return
++    pauseServerWorld(world, true)
++    return () => pauseServerWorld(world, false)
++  }, [dialog])
++  // (the body's buttons: a multi_action's own, a server_links' links, a dialog_list's dialogs — as the screen opens)
++  const listButtons = useMemo((): DialogButton[] => {
++    if (dialog.type === 'multi_action') return dialog.actions
++    if (dialog.type === 'server_links') {
++      return serverIntegrationState.links.map(link => ({ label: link.label, width: dialog.buttonWidth, action: { type: 'open_url', url: link.url } }))
++    }
++    if (dialog.type === 'dialog_list') {
++      return resolveDialogSet(dialog.dialogs).map(d => ({ label: externalTitle(d), width: dialog.buttonWidth, action: { type: 'show_dialog', dialog: d } }))
++    }
++    return []
++  }, [dialog, revision])
++  const footer = dialog.type === 'notice' || dialog.type === 'confirmation' ? dialog.mainActions : dialog.exitAction ? [dialog.exitAction] : []
++
++  return <div>
++    {backdrop === 'dirt' ? <div className='dirt-bg' /> : <div className='backdrop' />}
++    <div className='fullscreen server-dialog' style={{ flexDirection: 'column' }}>
++      {/* the header: 33 px, the title and the warning button 10 px apart */}
++      <div style={{ height: 33, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
++        <span className='screen-title' style={{ marginBottom: 0 }}><MessageFormattedString message={dialog.title} /></span>
++        <WarningButton />
++      </div>
++      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '4px 0' }}>
++        {dialog.body.map((body, i) => (body.type === 'plain_message'
++          ? <DialogText key={i} contents={body.contents} width={body.width} onClickEvent={onClickEvent} />
++          : <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
++            <DialogItem body={body} />
++            {body.description && <DialogText contents={body.description.contents} width={body.description.width} onClickEvent={onClickEvent} />}
++          </div>))}
++        {dialog.inputs.map(input => <DialogInputView key={input.key} input={input} values={values} />)}
++        {listButtons.length > 0 && <Columns columns={dialog.columns}>
++          {listButtons.map((button, i) => <DialogButtonView key={i} button={button} onPress={() => run(button)} />)}
++        </Columns>}
++      </div>
++      {/* the footer: 33 px (5 without a button), its buttons 8 px apart */}
++      <div style={{ height: footer.length ? 33 : 5, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
++        {footer.map((button, i) => <DialogButtonView key={i} button={button} onPress={() => run(button)} />)}
++      </div>
++    </div>
++  </div>
++}
++
++/** waiting for the server's answer (WaitingForResponseScreen): its Back shown after 1 s, usable after 5 */
++const WaitingView = ({ since }: { since: number }) => {
++  const backdrop = useBackdrop()
++  const [, tick] = useState(0)
++  useEffect(() => {
++    const timer = setInterval(() => tick(t => t + 1), 50)
++    return () => clearInterval(timer)
++  }, [])
++  const step = Math.min(Math.floor((Date.now() - since) / 1000), 5)
++  return <Screen title={gameText('gui.waitingForResponse.title', 'Waiting for Server')} backdrop={backdrop}>
++    <Button
++      style={{ width: 200, visibility: step >= 1 ? 'visible' : 'hidden' }}
++      disabled={step < 5}
++      onClick={closeServerScreen}
++    >
++      {step >= 5 ? gameText('gui.back', 'Back') : translatedText('gui.waitingForResponse.button.inactive', 'Back (%ss)', 5 - step)}
++    </Button>
++  </Screen>
++}
++
++/** the warning about custom screens (DialogScreen.WarningScreen): leave the server, or back to the dialog */
++const CustomScreenWarningView = () => {
++  const backdrop = useBackdrop()
++  return <Screen title={gameText('menu.custom_screen_info.title', 'Note about custom screens')} backdrop={backdrop}>
++    <div style={{ maxWidth: 'min(100% - 50px, 400px)', textAlign: 'center', whiteSpace: 'pre-wrap', fontSize: 10, color: 'white' }}>
++      <MessageFormattedString message={translated('menu.custom_screen_info.contents', 'The contents of this screen are controlled by third-party servers and maps that are not owned, operated, or supervised by Mojang Studios or Microsoft.\n\nHandle with care! Always be careful when following links and never give away your personal information, including login details.\n\nIf this screen prevents you from playing, you can also disconnect from the current server by using the button below.')} />
++    </div>
++    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
++      <Button style={{ width: 150 }} onClick={() => leaveServer('menu.custom_screen_info.disconnect', 'Custom screen rejected')}>{gameText('menu.disconnect', 'Disconnect')}</Button>
++      <Button style={{ width: 150 }} onClick={closeCustomScreenWarning}>{gameText('gui.back', 'Back')}</Button>
++    </div>
++  </Screen>
++}
++
++/** the code of conduct (CodeOfConductScreen): acknowledged — "Do not notify again for this Code of Conduct" —, or the server left */
++const CodeOfConductView = () => {
++  const { codeOfConduct } = useSnapshot(serverIntegrationState)
++  const [remember, setRemember] = useState(false)
++  const backdrop = useBackdrop()
++  if (!codeOfConduct) return null
++  return <Screen title={<b>{gameText('multiplayer.codeOfConduct.title', 'Server Code of Conduct')}</b>} backdrop={backdrop}>
++    <div style={{ maxWidth: 'min(100vw - 100px, 400px)', maxHeight: '55vh', overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 10, color: 'white', textAlign: 'center' }}>
++      <MessageFormattedString message={codeOfConduct.text} />
++    </div>
++    <McCheckbox checked={remember} label={gameText('multiplayer.codeOfConduct.check', 'Do not notify again for this Code of Conduct')} onChange={setRemember} />
++    <div style={{ display: 'flex', gap: 8 }}>
++      <Button style={{ width: 150 }} onClick={() => answerCodeOfConduct(true, remember)}>{gameText('gui.acknowledge', 'Acknowledge')}</Button>
++      <Button style={{ width: 150 }} onClick={() => answerCodeOfConduct(false, remember)}>{gameText('menu.disconnect', 'Disconnect')}</Button>
++    </div>
++  </Screen>
++}
++
++/**
++ * the server's screens, over what is shown (the loading screen while the client configures); under another screen (a
++ * link's confirmation) the server's stays as it is — its inputs' values, its world's pause —, not shown
++ */
++export default () => {
++  const serverScreen = useIsModalActive(SERVER_DIALOG_MODAL, true)
++  const codeOfConduct = useIsModalActive(CODE_OF_CONDUCT_MODAL)
++  const stack = useSnapshot(activeModalStack)
++  const onTop = stack.at(-1)?.reactType === SERVER_DIALOG_MODAL
++  const state = useSnapshot(serverIntegrationState)
++  // (the screen itself, not its snapshot: a dialog is kept as it came — valtio's ref)
++  const { screen } = serverIntegrationState
++  // (a modal of the server's with nothing to show — put back by the client's menus from a stack they kept —: hidden, never
++  // an empty screen that does not close)
++  useEffect(() => {
++    syncServerModals()
++  }, [stack, state])
++
++  // (Escape: a dialog's cancel action when it allows it, the waiting screen's Back once usable, the warning's Back; nothing on
++  // the code of conduct — before the client's own handler, which would close the screen under it)
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code !== 'Escape') return
++      const top = activeModalStack.at(-1)?.reactType
++      if (top !== SERVER_DIALOG_MODAL && top !== CODE_OF_CONDUCT_MODAL) return
++      e.stopImmediatePropagation()
++      e.preventDefault()
++      const current = serverIntegrationState.screen
++      if ((top === CODE_OF_CONDUCT_MODAL && !serverIntegrationState.codeOfConduct) || (top === SERVER_DIALOG_MODAL && !current)) syncServerModals()
++      if (top === CODE_OF_CONDUCT_MODAL || !current) return
++      if (current.kind === 'dialog') {
++        if (!current.dialog.canCloseWithEscape) return
++        runDialogAction(actionClick(current.dialog.onCancel, shownValues.get(current.dialog) ?? {}), 'close', handlers)
++      } else if (current.kind === 'waiting') {
++        if (Date.now() - current.since >= 5000) closeServerScreen()
++      } else {
++        closeCustomScreenWarning()
++      }
++    }
++    window.addEventListener('keydown', onKey, { capture: true })
++    return () => window.removeEventListener('keydown', onKey, { capture: true })
++  }, [])
++
++  return <>
++    {serverScreen && screen && <OnTop.Provider value={onTop}>
++      <div style={{ display: onTop ? 'contents' : 'none' }}>
++        {screen.kind === 'dialog' ? <DialogView key={screen.serial} dialog={screen.dialog} />
++          : screen.kind === 'waiting' ? <WaitingView key={screen.serial} since={screen.since} />
++            : <CustomScreenWarningView key={screen.serial} />}
++      </div>
++    </OnTop.Provider>}
++    {codeOfConduct && <CodeOfConductView />}
++  </>
++}
++
++/** the pause menu's button of the server's dialog: its pause_screen_additions, else its links ("Server Links...") */
++export const PauseScreenDialogButton = () => {
++  useSnapshot(serverIntegrationState)
++  const dialog = pauseScreenDialog()
++  if (!dialog) return null
++  return <Button className='button' style={{ width: '204px' }} onClick={() => showDialog(dialog)}>
++    <MessageFormattedString message={externalTitle(dialog)} />
++  </Button>
++}
++
++/** the disconnect screen's "Report To Server" (DisconnectedScreen, after the game's network protocol error): the server's bug report link */
++export const ReportToServerButton = () => {
++  const { reportLink } = useSnapshot(serverIntegrationState)
++  if (!reportLink) return null
++  return <Button label={gameText('gui.report_to_server', 'Report To Server')} onClick={() => { void openUrl(reportLink) }} />
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 6b6e595..1b531d9 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -11,6 +11,7 @@ import MainMenuRenderApp from './react/MainMenuRenderApp'
+ import SingleplayerProvider from './react/SingleplayerProvider'
+ import CreateWorldProvider from './react/CreateWorldProvider'
+ import AppStatusProvider from './react/AppStatusProvider'
++import ServerDialogScreen from './react/ServerDialogScreen'
+ import SelectOption from './react/SelectOption'
+ import SettingReloadModal from './react/SettingReloadModal'
+ import DroppedWorldScreen from './react/worldDrop/DroppedWorldScreen'
+@@ -269,6 +270,8 @@ const AppBase = () => {
+             <SingleplayerProvider />
+             <CreateWorldProvider />
+             <AppStatusProvider />
++            {/* (a server's dialogs and code of conduct: over the loading screen too) */}
++            <ServerDialogScreen />
+             <KeybindingsScreenProvider />
+             <VoiceChatConsentProvider />
+             <VoiceChatMenuProvider />
+diff --git a/src/serverDialogs.test.ts b/src/serverDialogs.test.ts
+new file mode 100644
+index 0000000..adb5abf
+--- /dev/null
++++ b/src/serverDialogs.test.ts
+@@ -0,0 +1,52 @@
++import { describe, expect, test } from 'vitest'
++import { actionClick, customClickActionPacket, escapeWithoutQuotes, InputValue, parseDialog, plainNbt } from './serverDialogs'
++
++const str = (value: string) => ({ type: 'string', value })
++
++describe('server dialogs as the game reads and writes them', () => {
++  test('custom_click_action: id, then a length-prefixed optional tag (not minecraft-data\'s boolean + tag)', () => {
++    // (no payload: an end tag, its length 1)
++    expect([...customClickActionPacket(0x41, 'x')!]).toEqual([0x41, 11, ...Buffer.from('minecraft:x'), 1, 0])
++    // (a compound { a: 1 (int) }: type 10, the int named a, its end)
++    const payload = { type: 'compound', value: { a: { type: 'int', value: 1 } } }
++    expect([...customClickActionPacket(0x41, 'mod:act', payload)!]).toEqual([0x41, 7, ...Buffer.from('mod:act'), 10, 10, 3, 0, 1, 0x61, 0, 0, 0, 1, 0])
++  })
++
++  test('actions: templates filled as the game fills them, custom payloads keep their tags\' types', () => {
++    const dialog = parseDialog(plainNbt({
++      type: 'compound',
++      value: {
++        type: str('minecraft:multi_action'),
++        title: str('T'),
++        after_action: str('none'),
++        pause: { type: 'byte', value: 0 },
++        actions: {
++          type: 'list',
++          value: {
++            type: 'compound',
++            value: [
++              { label: str('run'), action: { type: 'compound', value: { type: str('dynamic/run_command'), template: str('say $(name) $(ok)!') } } },
++              { label: str('send'), action: { type: 'compound', value: { type: str('dynamic/custom'), id: str('mod:form'), additions: { type: 'compound', value: { v: { type: 'short', value: 7 } } } } } },
++              { label: str('static'), action: { type: 'compound', value: { type: str('custom'), id: str('mod:x'), payload: { type: 'long', value: [0, 5] } } } },
++            ],
++          },
++        },
++      },
++    }))!
++    expect(dialog.type).toBe('multi_action')
++    expect(dialog.actions.map(a => a.width)).toEqual([150, 150, 150])
++    const values: Record<string, InputValue> = {
++      name: { template: () => escapeWithoutQuotes('a"b\n'), tag: () => str('a"b\n') },
++      ok: { template: () => 'yes', tag: () => ({ type: 'byte', value: 1 }) },
++    }
++    expect(actionClick(dialog.actions[0].action, values)).toEqual({ action: 'run_command', value: 'say a\\"b\\n yes!' })
++    expect(actionClick(dialog.actions[1].action, values)).toEqual({
++      action: 'custom',
++      id: 'mod:form',
++      payload: { type: 'compound', value: { v: { type: 'short', value: 7 }, name: str('a"b\n'), ok: { type: 'byte', value: 1 } } },
++    })
++    expect(actionClick(dialog.actions[2].action, {})!.payload).toEqual({ type: 'long', value: [0, 5] })
++    // (a dialog that pauses must unpause after an action: refused, as the game's codec refuses it)
++    expect(parseDialog({ type: 'notice', title: 'T', after_action: 'none' })).toBeUndefined()
++  })
++})
+diff --git a/src/serverDialogs.ts b/src/serverDialogs.ts
+new file mode 100644
+index 0000000..a6d9cce
+--- /dev/null
++++ b/src/serverDialogs.ts
+@@ -0,0 +1,346 @@
++// Orthros: a server's dialogs, links and custom actions as the game reads and writes them (26.1, read in its classes):
++// the dialog codecs' fields and defaults (net.minecraft.server.dialog: CommonDialogData, NoticeDialog, ConfirmationDialog,
++// MultiActionDialog, ServerLinksDialog, DialogListDialog, their bodies, inputs and actions), the inputs' values as the
++// client gives them to an action (InputControlHandlers, Action.ValueGetter, StringTemplate), custom_click_action's
++// encoding (ServerboundCustomClickActionPacket). No state, no screen: serverIntegration.ts keeps the connection's,
++// react/ServerDialogScreen.tsx draws them.
++import nbt from 'prismarine-nbt'
++
++/** a text component, as formatMessage reads it */
++export type TextComponent = any
++/** a dialog's action: its type (open_url, run_command, suggest_command, change_page, copy_to_clipboard, show_dialog, custom, dynamic/run_command, dynamic/custom) and fields */
++export type DialogAction = { type: string, [key: string]: any }
++export type DialogButton = { label: TextComponent, tooltip?: TextComponent, width: number, action?: DialogAction }
++export type DialogBody = { type: 'plain_message', contents: TextComponent, width: number }
++  | { type: 'item', item: { id: string, count: number, components?: Record<string, any> }, description?: { contents: TextComponent, width: number }, showDecorations: boolean, showTooltip: boolean, width: number, height: number }
++export type DialogInput = { key: string } & (
++  | { type: 'text', width: number, label: TextComponent, labelVisible: boolean, initial: string, maxLength: number, multiline?: { maxLines?: number, height?: number } }
++  | { type: 'boolean', label: TextComponent, initial: boolean, onTrue: string, onFalse: string }
++  | { type: 'single_option', width: number, label: TextComponent, labelVisible: boolean, options: Array<{ id: string, display?: TextComponent, initial: boolean }> }
++  | { type: 'number_range', width: number, label: TextComponent, labelFormat: string, start: number, end: number, step?: number, initial?: number })
++export type Dialog = {
++  type: 'notice' | 'confirmation' | 'multi_action' | 'server_links' | 'dialog_list'
++  title: TextComponent
++  externalTitle?: TextComponent
++  canCloseWithEscape: boolean
++  pause: boolean
++  afterAction: 'close' | 'none' | 'wait_for_response'
++  body: DialogBody[]
++  inputs: DialogInput[]
++  /** notice, confirmation: the footer's buttons */
++  mainActions: DialogButton[]
++  /** multi_action, server_links, dialog_list: the body's buttons, in columns, and the footer's exit button */
++  columns: number
++  buttonWidth: number
++  actions: DialogButton[]
++  dialogs?: unknown
++  exitAction?: DialogButton
++  /** what Escape runs */
++  onCancel?: DialogAction
++}
++/** what a button runs, as the game's ClickEvent */
++export type ClickAction = { action: string, value?: string, dialog?: unknown, id?: string, payload?: any }
++/** an input's value, as the game's Action.ValueGetter: in a command template, and as a tag of a custom action */
++export type InputValue = { template: () => string, tag: () => any }
++// ---------------------------------------------------------------- network NBT
++const RAW = Symbol('nbt')
++/** a network tag (prismarine-nbt's typed form) as plain values — numbers kept, a byte as its number —, each compound keeping its tag for the actions that send it back */
++export const plainNbt = (tag: any): any => {
++  if (!tag || typeof tag !== 'object' || typeof tag.type !== 'string') return tag
++  switch (tag.type) {
++    case 'compound': {
++      const out = {} as Record<string, any>
++      for (const [key, value] of Object.entries(tag.value ?? {})) out[key] = plainNbt(value)
++      Object.defineProperty(out, RAW, { value: tag })
++      return out
++    }
++    case 'list': return (tag.value?.value ?? []).map((value: any) => plainNbt({ type: tag.value.type, value }))
++    case 'long': return Number(BigInt.asIntN(64, (BigInt(tag.value[0]) << 32n) | BigInt(tag.value[1] >>> 0)))
++    case 'byteArray':
++    case 'intArray': return [...tag.value]
++    case 'longArray': return tag.value.map((v: number[]) => Number(BigInt.asIntN(64, (BigInt(v[0]) << 32n) | BigInt(v[1] >>> 0))))
++    default: return tag.value
++  }
++}
++/** a value as a network tag: its own when it came as one, else guessed from its kind (a click event's payload read from a chat message, whose types are gone) */
++export const toTag = (value: any): any => {
++  if (value && typeof value === 'object' && value[RAW]) return value[RAW]
++  if (typeof value === 'string') return { type: 'string', value }
++  if (typeof value === 'boolean') return { type: 'byte', value: value ? 1 : 0 }
++  if (typeof value === 'number') return Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31 ? { type: 'int', value } : { type: 'double', value }
++  if (Array.isArray(value)) {
++    const items = value.map(toTag)
++    const type = items[0]?.type ?? 'end'
++    return { type: 'list', value: { type, value: items.map(t => t.value) } }
++  }
++  if (value && typeof value === 'object') return { type: 'compound', value: Object.fromEntries(Object.entries(value).map(([k, v]) => [k, toTag(v)])) }
++  return undefined
++}
++const rawField = (plain: any, key: string) => (plain && typeof plain === 'object' ? plain[RAW]?.value?.[key] : undefined)
++
++// ---------------------------------------------------------------- dialogs as the game reads them (its codecs' fields and defaults)
++export const ns = (id: unknown) => {
++  const s = String(id ?? '')
++  return s.includes(':') ? s : `minecraft:${s}`
++}
++export const short = (id: unknown) => ns(id).replace(/^minecraft:/, '')
++const bool = (value: unknown, fallback: boolean) => (value === undefined || value === null ? fallback : value === 'true' ? true : value === 'false' ? false : Boolean(value))
++const int = (value: unknown, fallback: number, min = -Infinity, max = Infinity) => {
++  const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
++  return Math.min(Math.max(n, min), max)
++}
++const float = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? Math.fround(value) : undefined)
++export const listOf = (value: unknown): any[] => (value === undefined || value === null ? [] : Array.isArray(value) ? value : [value])
++/** a text component: a string is its text */
++export const textOf = (value: unknown): TextComponent => (typeof value === 'string' ? { text: value } : value)
++
++/** a command template ($(name) its variables, StringTemplate): its segments and variables */
++export const parseTemplate = (template: string) => {
++  const segments = [] as string[]
++  const variables = [] as string[]
++  let at = 0
++  for (let i = template.indexOf('$'); i !== -1; i = template.indexOf('$', i + 1)) {
++    if (template[i + 1] !== '(') continue
++    const end = template.indexOf(')', i + 1)
++    if (end === -1) throw new Error('Unterminated macro variable')
++    const name = template.slice(i + 2, end)
++    if (!/^[\p{L}\p{N}_]+$/u.test(name)) throw new Error(`Invalid macro variable name '${name}'`)
++    segments.push(template.slice(at, i))
++    variables.push(name)
++    at = end + 1
++    i = end
++  }
++  if (!variables.length) throw new Error('No variables in macro')
++  if (at !== template.length) segments.push(template.slice(at))
++  return { segments, variables }
++}
++export const instantiateTemplate = (template: string, values: Record<string, string>) => {
++  const { segments, variables } = parseTemplate(template)
++  let out = ''
++  for (const [i, name] of variables.entries()) out += segments[i] + (values[name] ?? '')
++  return variables.length < segments.length ? out + segments.at(-1)! : out
++}
++
++const parseAction = (value: any): DialogAction | undefined => {
++  if (!value || typeof value !== 'object') return undefined
++  const type = short(value.type ?? value.action)
++  if (type === 'dynamic/run_command') parseTemplate(String(value.template ?? ''))
++  // (a dialog that did not come as a network tag — a chat click event's, its types gone — has its tags guessed: toTag)
++  const additions = rawField(value, 'additions') ?? (value.additions === undefined ? undefined : toTag(value.additions))
++  return {
++    ...value,
++    type,
++    payloadTag: rawField(value, 'payload') ?? (value.payload === undefined ? undefined : toTag(value.payload)),
++    additionsTag: additions?.type === 'compound' ? additions : undefined,
++  }
++}
++const parseButton = (value: any, defaultWidth = 150): DialogButton | undefined => {
++  if (!value || typeof value !== 'object') return undefined
++  return { label: textOf(value.label), tooltip: value.tooltip === undefined ? undefined : textOf(value.tooltip), width: int(value.width, defaultWidth, 1, 1024), action: parseAction(value.action) }
++}
++const plainMessage = (value: any) => (value && typeof value === 'object' && !Array.isArray(value) && 'contents' in value
++  ? { contents: textOf(value.contents), width: int(value.width, 200, 1, 1024) }
++  : { contents: textOf(value), width: 200 })
++const parseBody = (value: any): DialogBody | undefined => {
++  const type = short(value?.type)
++  if (type === 'plain_message') return { type, ...plainMessage(value) }
++  if (type === 'item') {
++    const item = typeof value.item === 'string' ? { id: value.item } : value.item
++    if (!item?.id) return undefined
++    return {
++      type,
++      item: { id: ns(item.id), count: int(item.count, 1, 1, 99), components: item.components },
++      description: value.description === undefined ? undefined : plainMessage(value.description),
++      showDecorations: bool(value.show_decorations, true),
++      showTooltip: bool(value.show_tooltip, true),
++      width: int(value.width, 16, 1, 256),
++      height: int(value.height, 16, 1, 256),
++    }
++  }
++  return undefined
++}
++const parseInput = (value: any): DialogInput | undefined => {
++  const type = short(value?.type)
++  const key = String(value?.key ?? '')
++  if (!/^[\p{L}\p{N}_]+$/u.test(key)) return undefined
++  if (type === 'text') {
++    const multiline = value.multiline && typeof value.multiline === 'object' ? { maxLines: value.multiline.max_lines, height: value.multiline.height } : undefined
++    return { key, type, width: int(value.width, 200, 1, 1024), label: textOf(value.label), labelVisible: bool(value.label_visible, true), initial: String(value.initial ?? ''), maxLength: int(value.max_length, 32, 1), multiline }
++  }
++  if (type === 'boolean') return { key, type, label: textOf(value.label), initial: bool(value.initial, false), onTrue: String(value.on_true ?? 'true'), onFalse: String(value.on_false ?? 'false') }
++  if (type === 'single_option') {
++    const options = listOf(value.options).map(o => (typeof o === 'string' ? { id: o, initial: false } : { id: String(o?.id ?? ''), display: o?.display === undefined ? undefined : textOf(o.display), initial: bool(o?.initial, false) }))
++    if (!options.length) return undefined
++    return { key, type, width: int(value.width, 200, 1, 1024), label: textOf(value.label), labelVisible: bool(value.label_visible, true), options }
++  }
++  if (type === 'number_range') {
++    const start = float(value.start) ?? 0
++    const end = float(value.end) ?? 0
++    return { key, type, width: int(value.width, 200, 1, 1024), label: textOf(value.label), labelFormat: String(value.label_format ?? 'options.generic_value'), start, end, step: float(value.step), initial: float(value.initial) }
++  }
++  return undefined
++}
++
++const PARSED = Symbol('dialog')
++/** a dialog as the game decodes it, or undefined (logged) where its codec would refuse it */
++export const parseDialog = (value: any): Dialog | undefined => {
++  if (value?.[PARSED]) return value
++  try {
++    if (!value || typeof value !== 'object') throw new Error('not a dialog')
++    const type = short(value.type) as Dialog['type']
++    if (!['notice', 'confirmation', 'multi_action', 'server_links', 'dialog_list'].includes(type)) throw new Error(`unknown dialog type ${value.type}`)
++    const afterAction = String(value.after_action ?? 'close') as Dialog['afterAction']
++    if (!['close', 'none', 'wait_for_response'].includes(afterAction)) throw new Error(`after_action ${afterAction}`)
++    const pause = bool(value.pause, true)
++    // (CommonDialogData: "Dialogs that pause the game must use after_action values that unpause it after user action!")
++    if (pause && afterAction === 'none') throw new Error('a dialog that pauses the game must unpause it after an action')
++    const dialog: Dialog = {
++      type,
++      title: textOf(value.title),
++      externalTitle: value.external_title === undefined ? undefined : textOf(value.external_title),
++      canCloseWithEscape: bool(value.can_close_with_escape, true),
++      pause,
++      afterAction,
++      body: listOf(value.body).map(parseBody).filter(Boolean) as DialogBody[],
++      inputs: listOf(value.inputs).map(parseInput).filter(Boolean) as DialogInput[],
++      mainActions: [],
++      columns: int(value.columns, 2, 1),
++      buttonWidth: int(value.button_width, 150, 1, 1024),
++      actions: [],
++      exitAction: parseButton(value.exit_action),
++    }
++    if (type === 'notice') {
++      const action = parseButton(value.action) ?? { label: { translate: 'gui.ok' }, width: 150 }
++      dialog.mainActions = [action]
++      dialog.onCancel = action.action
++    } else if (type === 'confirmation') {
++      const yes = parseButton(value.yes)
++      const no = parseButton(value.no)
++      if (!yes || !no) throw new Error('a confirmation needs yes and no')
++      dialog.mainActions = [yes, no]
++      dialog.onCancel = no.action
++    } else {
++      if (type === 'multi_action') {
++        dialog.actions = listOf(value.actions).map(b => parseButton(b)).filter(Boolean) as DialogButton[]
++        if (!dialog.actions.length) throw new Error('multi_action without actions')
++      }
++      if (type === 'dialog_list') dialog.dialogs = value.dialogs
++      dialog.onCancel = dialog.exitAction?.action
++    }
++    Object.defineProperty(dialog, PARSED, { value: true })
++    return dialog
++  } catch (err) {
++    console.warn('[server dialog] not shown:', err.message, value)
++    return undefined
++  }
++}
++
++/** the game's ServerLinks.KnownLinkType names (known_server_link.<name>), by the protocol's names */
++export const KNOWN_LINKS: Record<string, string> = { bug_report: 'report_bug' }
++/** a server link's address, when the game accepts it (Util.parseAndValidateUntrustedUri: http or https) */
++export const untrustedUri = (link: string) => {
++  try {
++    const url = new URL(link)
++    return url.protocol === 'http:' || url.protocol === 'https:' ? link : undefined
++  } catch {
++    return undefined
++  }
++}
++
++/** a dialog action's click event, its inputs' values put in (Action#createAction) */
++export const actionClick = (action: DialogAction | undefined, values: Record<string, InputValue>): ClickAction | undefined => {
++  if (!action) return undefined
++  switch (action.type) {
++    case 'open_url': return { action: 'open_url', value: String(action.url ?? action.value ?? '') }
++    case 'run_command':
++    case 'suggest_command': return { action: action.type, value: String(action.command ?? action.value ?? '') }
++    case 'copy_to_clipboard': return { action: action.type, value: String(action.value ?? '') }
++    case 'change_page': return { action: action.type, value: String(action.page ?? '') }
++    case 'show_dialog': return { action: action.type, dialog: action.dialog }
++    case 'custom': return { action: 'custom', id: ns(action.id), payload: action.payloadTag }
++    case 'dynamic/run_command': {
++      const substitutions = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.template()]))
++      return { action: 'run_command', value: instantiateTemplate(String(action.template ?? ''), substitutions) }
++    }
++    case 'dynamic/custom': {
++      const compound = { type: 'compound', value: { ...action.additionsTag?.value } }
++      for (const [k, v] of Object.entries(values)) compound.value[k] = v.tag()
++      return { action: 'custom', id: ns(action.id), payload: compound }
++    }
++    default: return undefined
++  }
++}
++
++const varInt = (value: number) => {
++  const out = [] as number[]
++  let v = value >>> 0
++  do {
++    let b = v & 0x7f
++    v >>>= 7
++    if (v) b |= 0x80
++    out.push(b)
++  } while (v)
++  return Buffer.from(out)
++}
++const mcString = (text: string) => {
++  const bytes = Buffer.from(text, 'utf8')
++  return Buffer.concat([varInt(bytes.length), bytes])
++}
++
++/**
++ * custom_click_action's body as the game writes it (ServerboundCustomClickActionPacket): its packet id, its id, then its
++ * payload — an optional tag, an end tag when none — prefixed by its length (65536 at most: undefined when longer).
++ * minecraft-data's 26.1 definition (a boolean, then a tag) is not the game's: a server reads it as a broken packet.
++ */
++export const customClickActionPacket = (packetId: number, id: string, payload?: { type: string, value: any }) => {
++  const bytes = nbt.protos.big.createPacketBuffer('anonOptionalNbt', payload ?? undefined) as Buffer
++  if (bytes.length > 65_536) return undefined
++  return Buffer.concat([varInt(packetId), mcString(ns(id)), varInt(bytes.length), bytes])
++}
++
++/** Java's Float#toString of a float the game shows or sends (an integer without its fraction: NumberRangeHandler#valueToString) */
++export const floatText = (value: number) => {
++  const f = Math.fround(value)
++  if (Math.trunc(f) === f && Math.abs(f) < 2 ** 31) return String(f)
++  let digits = 1
++  while (digits < 9 && Math.fround(Number(f.toPrecision(digits))) !== f) digits++
++  const shortest = Number(f.toPrecision(digits))
++  if (Math.abs(f) >= 1e-3 && Math.abs(f) < 1e7) return String(shortest).includes('.') ? String(shortest) : `${shortest}.0`
++  const [mantissa, exponent] = shortest.toExponential().split('e')
++  return `${mantissa.includes('.') ? mantissa : `${mantissa}.0`}E${Number(exponent)}`
++}
++/** a number range's value at a slider position, 0 to 1 (NumberRangeInput.RangeInfo#computeScaledValue) */
++export const rangeValue = (input: Extract<DialogInput, { type: 'number_range' }>, slider: number) => {
++  const { start, end, step } = input
++  const value = Math.fround(start + slider * (end - start))
++  if (!step) return value
++  const initial = input.initial ?? Math.fround((start + end) / 2)
++  const toSlider = (v: number) => (start === end ? 0.5 : (v - start) / (end - start))
++  // (Java's Math.round of a float: half up)
++  const steps = Math.floor((value - initial) / step + 0.5)
++  const stepped = Math.fround(initial + steps * step)
++  const inRange = toSlider(stepped) >= 0 && toSlider(stepped) <= 1
++  return inRange ? stepped : Math.fround(initial + (steps - Math.sign(steps)) * step)
++}
++/** a number range's slider position at its initial value (RangeInfo#initialSliderValue) */
++export const rangeInitialSlider = (input: Extract<DialogInput, { type: 'number_range' }>) => {
++  const initial = input.initial ?? Math.fround((input.start + input.end) / 2)
++  return input.start === input.end ? 0.5 : (initial - input.start) / (input.end - input.start)
++}
++/** a text input's value in a command template (StringTag#escapeWithoutQuotes) */
++export const escapeWithoutQuotes = (text: string) => [...text].map(c => {
++  if (c === '"' || c === '\'' || c === '\\') return `\\${c}`
++  const code = c.codePointAt(0)!
++  const named = { 8: 'b', 9: 't', 10: 'n', 12: 'f', 13: 'r' }[code]
++  if (named) return `\\${named}`
++  return code < 32 ? `\\x${code.toString(16).toUpperCase().padStart(2, '0')}` : c
++}).join('')
++
++/** Java's String#hashCode, as the game keeps an acknowledged code of conduct (ServerData#acceptCodeOfConduct) */
++export const javaHash = (text: string) => {
++  let h = 0
++  // (over its UTF-16 units, as Java's)
++  // eslint-disable-next-line unicorn/prefer-code-point
++  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) & 0xFF_FF_FF_FF
++  return h
++}
+diff --git a/src/serverIntegration.ts b/src/serverIntegration.ts
+new file mode 100644
+index 0000000..d0f2b98
+--- /dev/null
++++ b/src/serverIntegration.ts
+@@ -0,0 +1,455 @@
++// Orthros: what a server tells the client about itself beyond its world, handled as vanilla 26.1 handles it
++// (ClientCommonPacketListenerImpl and its configuration and play listeners, read in the game's classes):
++// - cookies (store_cookie; cookie_request in the login, configuration and play states): kept in memory for the
++//   connection and carried to the one a transfer opens, as the game's TransferState carries them (across the page's
++//   reload in this tab's sessionStorage, read back and removed as it starts); written nowhere else;
++// - transfer: the connection left and a new one opened with the game's TRANSFER intention (minecraft-protocol's patch:
++//   client.transferIntent), through Orthros' gateway — to a server of this version only, named by its address or its
++//   public one; any other host is refused with the game's connect.failed.transfer (the gateway reaches nothing else).
++//   The new connection starts as the client's own Reconnect does (the page reloaded: a connection opened again in
++//   the same page leaves the in-game interface's unmount with no bot — HotbarRenderApp — and the page's interface
++//   gone); mineflayer's velocity.js, which stops the player's physics on a transfer, has no say: the connection ends;
++// - server_links: kept for the pause menu's dialog button (the server_links dialog) and the game's "Report To Server"
++//   after a connection lost to a client error (its bug_report link);
++// - dialogs: show_dialog and clear_dialog, the minecraft:dialog registry (registry_data) and its quick_actions and
++//   pause_screen_additions tags (tags), shown by react/ServerDialogScreen.tsx, their actions run as the game's
++//   DialogScreen runs them; custom_click_action written as the game encodes it (minecraft-data's 26.1 definition of its
++//   payload is not the game's: a length-prefixed optional tag);
++// - the code of conduct (configuration): shown before joining — acknowledged, or the connection left — unless the
++//   player acknowledged this very text of this server with "Do not notify again" (kept as the game keeps it in its
++//   servers list: by the text's hash).
++// Nothing here makes a request of its own but Orthros' status (a transfer's destination); a link opens on a click only,
++// after the game's confirmation.
++import { proxy, ref } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
++import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from './globalState'
++import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
++import { reconnectReload } from './react/AppStatusProvider'
++import { gameText } from './gameLanguage'
++import { getAppLanguage } from './optionsStorage'
++import { manifestId } from './orthrosWorlds'
++import type { ConnectOptions } from './connect'
++import {
++  ClickAction, customClickActionPacket, Dialog, javaHash, KNOWN_LINKS, listOf, ns, parseDialog, plainNbt, TextComponent, textOf, toTag, untrustedUri
++} from './serverDialogs'
++
++/** the server's screen in the 'server-dialog' modal (it replaces itself, the screen under it stays) */
++export type ServerScreen = { kind: 'dialog', dialog: Dialog, serial: number } | { kind: 'waiting', since: number, serial: number } | { kind: 'warning', back: ServerScreen | null, serial: number }
++
++export const serverIntegrationState = proxy({
++  /** the server's links (server_links): their name and address */
++  links: [] as Array<{ label: TextComponent, url: string, known?: string }>,
++  screen: null as null | ServerScreen,
++  /** the code of conduct waiting for the player's answer */
++  codeOfConduct: null as null | { text: string, server: string },
++  /** the connection was lost to an error of the client's (the game's network protocol error): its server's bug report link */
++  reportLink: null as null | string,
++  /** what the pause menu's dialog button opens changed (registry, tags, links) */
++  revision: 0,
++})
++
++export const SERVER_DIALOG_MODAL = 'server-dialog'
++export const CODE_OF_CONDUCT_MODAL = 'code-of-conduct'
++// (Escape and hideCurrentModal leave them to their own rules: react/ServerDialogScreen.tsx)
++notHideableModalsWithoutForce.add(SERVER_DIALOG_MODAL)
++notHideableModalsWithoutForce.add(CODE_OF_CONDUCT_MODAL)
++
++// ---------------------------------------------------------------- Orthros' own texts (the game has none for these)
++const ORTHROS_TEXTS = {
++  en: { transferElsewhere: 'Orthros joins only this version\'s servers: %s is not one of them.' },
++  fr: { transferElsewhere: 'Orthros ne rejoint que les serveurs de cette version : %s n’en fait pas partie.' },
++}
++const orthrosText = (key: keyof typeof ORTHROS_TEXTS.en, arg: string) => (/^fr/i.test(getAppLanguage() ?? '') ? ORTHROS_TEXTS.fr : ORTHROS_TEXTS.en)[key].replace('%s', arg)
++
++// ---------------------------------------------------------------- the connection's state
++let client: any
++/** the connection's cookies (store_cookie), carried to a transfer's connection */
++let cookies = new Map<string, Buffer>()
++/** the dialog registry (registry_data minecraft:dialog: its entries in order, a holder's id their index) and its tags */
++let registry: Array<{ key: string, value: any, dialog?: Dialog | null }> = []
++let tags: Record<string, number[]> = {}
++let serial = 0
++/** a transfer being followed: the connection it opens, its cookies — from the page that left for it (its reload) */
++const TRANSFER_STORAGE = 'orthros-mc-transfer'
++let pendingTransfer: null | { server: string, cookies: Map<string, Buffer> } = (() => {
++  try {
++    const kept = JSON.parse(sessionStorage.getItem(TRANSFER_STORAGE) ?? 'null')
++    sessionStorage.removeItem(TRANSFER_STORAGE)
++    // (the client's own reconnect options are used within 2 minutes: index.ts)
++    if (!kept || typeof kept.server !== 'string' || typeof kept.at !== 'number' || Date.now() - kept.at >= 2 * 60_000) return null
++    return { server: kept.server, cookies: new Map((kept.cookies ?? []).map(([key, value]: [string, string]) => [key, Buffer.from(value, 'base64')])) }
++  } catch {
++    return null
++  }
++})()
++
++const registryEntry = (index: number) => {
++  const entry = registry[index]
++  if (!entry) return undefined
++  if (entry.dialog === undefined) entry.dialog = entry.value === undefined ? null : parseDialog(entry.value) ?? null
++  return entry.dialog ?? undefined
++}
++const registryIndex = (key: string) => registry.findIndex(e => e.key === ns(key))
++/** a dialog holder (a registry id or index, or the dialog itself) as its dialog */
++export const resolveDialog = (holder: unknown): Dialog | undefined => {
++  if (typeof holder === 'number') return registryEntry(holder)
++  if (typeof holder === 'string') return registryEntry(registryIndex(holder))
++  if (holder && typeof holder === 'object') return parseDialog(holder)
++  return undefined
++}
++/** a tag of the dialog registry, as its dialogs */
++const tagDialogs = (name: string) => (tags[ns(name)] ?? []).map(registryEntry).filter(Boolean) as Dialog[]
++/** a dialog set (a dialog_list's dialogs: a tag, an id, a list of ids or dialogs, a dialog) */
++export const resolveDialogSet = (set: unknown): Dialog[] => {
++  if (typeof set === 'string' && set.startsWith('#')) return tagDialogs(set.slice(1))
++  return listOf(set).map(resolveDialog).filter(Boolean) as Dialog[]
++}
++/** a dialog's name on a button that opens it (CommonDialogData.computeExternalTitle) */
++export const externalTitle = (dialog: Dialog) => dialog.externalTitle ?? dialog.title
++
++// ---------------------------------------------------------------- screens
++/**
++ * the server's screen can be shown: in the configuration phase over the loading screen; in play once the world is shown.
++ * Before that the screen waits (the game's level loading screen gives way to a dialog sent on joining; here the loading
++ * ends by putting away every screen but its own — index.ts hideCurrentScreens — and its messages would stack over it)
++ */
++const screenCanShow = () => client?.state !== 'play' || miscUiState.gameLoaded
++/** the 'server-dialog' modal as the server's screen says: shown when there is one (and it can show), else hidden */
++const syncScreenModal = () => {
++  const shown = activeModalStack.some(m => m.reactType === SERVER_DIALOG_MODAL)
++  if (serverIntegrationState.screen && !shown && screenCanShow()) showModal({ reactType: SERVER_DIALOG_MODAL })
++  if (!serverIntegrationState.screen && shown) hideModal({ reactType: SERVER_DIALOG_MODAL }, undefined, { force: true })
++}
++/** shows a server screen: in place of the one shown (the screen under it stays), else over what is shown */
++const setScreen = (screen: ServerScreen | null) => {
++  serverIntegrationState.screen = screen ? ref(screen) as ServerScreen : null
++  syncScreenModal()
++}
++// (the world shown: the screen that waited for it. valtio tells after the loading's synchronous end — hideCurrentScreens
++// included —, not during it)
++subscribeKey(miscUiState, 'gameLoaded', syncScreenModal)
++/** the server's modals as its state says: one with nothing to show (put back from a stack the client kept) hidden */
++export const syncServerModals = () => {
++  syncScreenModal()
++  if (!serverIntegrationState.codeOfConduct && activeModalStack.some(m => m.reactType === CODE_OF_CONDUCT_MODAL)) {
++    hideModal({ reactType: CODE_OF_CONDUCT_MODAL }, undefined, { force: true })
++  }
++}
++export const currentServerScreen = () => serverIntegrationState.screen
++
++/** a dialog shown (ClientCommonPacketListenerImpl#showDialog): over the warning about custom screens it becomes what that returns to */
++export const showDialog = (dialog: Dialog | undefined) => {
++  if (!dialog) return
++  const shown: ServerScreen = { kind: 'dialog', dialog: ref(dialog) as Dialog, serial: ++serial }
++  const current = serverIntegrationState.screen
++  if (current?.kind === 'warning' && activeModalStack.some(m => m.reactType === SERVER_DIALOG_MODAL)) {
++    setScreen({ ...current, back: shown })
++    return
++  }
++  setScreen(shown)
++}
++/** clear_dialog: a dialog closed (the screen under it back); under the warning about custom screens, it returns there */
++export const clearDialog = () => {
++  const current = serverIntegrationState.screen
++  if (current?.kind === 'dialog') setScreen(null)
++  else if (current?.kind === 'warning' && current.back?.kind === 'dialog') setScreen({ ...current, back: null })
++}
++/** the warning about custom screens (the dialog's warning button), its Back returning to the dialog */
++export const showCustomScreenWarning = () => {
++  const current = serverIntegrationState.screen
++  if (current?.kind === 'dialog') setScreen({ kind: 'warning', back: current, serial: ++serial })
++}
++/** the warning's Back */
++export const closeCustomScreenWarning = () => {
++  const current = serverIntegrationState.screen
++  setScreen(current?.kind === 'warning' ? current.back : null)
++}
++/** the waiting screen's Back, or Escape once it allows */
++export const closeServerScreen = () => setScreen(null)
++
++/**
++ * the connection ended by the client, the disconnect screen giving `reason` (the game's DisconnectedScreen). The session
++ * ends first, with it (index.ts's end handler shows it, then closes the connection): bot.end(reason) alone lost it — the
++ * gateway's WebSocket, closed at once, ends the session as "WebSocket connection closed with unknown reason" (index.ts)
++ * a second before minecraft-protocol says why
++ */
++const endSession = (reason: string) => {
++  if (!bot) return
++  bot.emit('end', reason)
++  bot.end(reason)
++}
++
++/** the server's bug report link (server_links report_bug), for the disconnect screen's "Report To Server" */
++const serverReportLink = () => serverIntegrationState.links.find(l => l.known === 'report_bug')?.url ?? null
++/** the game's network protocol error (ClientCommonPacketListenerImpl#createDisconnectionInfo): the connection ended, the disconnect screen offering the server's bug report link */
++const protocolError = () => {
++  serverIntegrationState.reportLink = serverReportLink()
++  endSession(gameText('disconnect.packetError', 'Network Protocol Error'))
++}
++/** a cookie's largest payload (ClientboundStoreCookiePacket's codec) */
++const MAX_COOKIE_BYTES = 5120
++
++/** the connection left by the player's choice in a server's screen (the dialog's warning, the code of conduct) */
++export const leaveServer = (reasonKey: string, fallback: string) => {
++  setScreen(null)
++  serverIntegrationState.codeOfConduct = null
++  endSession(gameText(reasonKey, fallback))
++}
++
++/**
++ * A dialog's action run (DialogScreen#runAction): the screen it leaves for — itself (after_action none), the one under
++ * it (close), the waiting screen (wait_for_response) —, then its click event, run as the game runs it from a dialog.
++ * `handlers` runs what the screens do (the link's and the commands' confirmations: MessageFormatted).
++ */
++export const runDialogAction = (click: ClickAction | undefined, after: Dialog['afterAction'], handlers: { openUrl: (url: string) => void, runCommand: (command: string) => void, suggestCommand: (command: string) => void }) => {
++  if (after === 'close') setScreen(null)
++  else if (after === 'wait_for_response') setScreen({ kind: 'waiting', since: Date.now(), serial: ++serial })
++  if (!click) return
++  switch (click.action) {
++    case 'run_command':
++      // (not in the configuration phase: ClientConfigurationPacketListenerImpl's dialogs run no command)
++      if (client?.state === 'play') handlers.runCommand(String(click.value ?? '').replace(/^\//, ''))
++      break
++    case 'show_dialog': showDialog(resolveDialog(click.dialog)); break
++    case 'custom': sendCustomClickAction(String(click.id ?? ''), click.payload); break
++    case 'open_url': if (untrustedUri(String(click.value))) handlers.openUrl(String(click.value)); break
++    case 'copy_to_clipboard': void navigator.clipboard?.writeText(String(click.value ?? '')).catch(() => {}); break
++    // (into the screen it leaves for when that is the chat — Screen#insertText —, else nowhere)
++    case 'suggest_command': handlers.suggestCommand(String(click.value ?? '')); break
++    default: break
++  }
++}
++
++/**
++ * the game's own minecraft:server_links dialog (its data pack), for a version before dialogs (1.21 to 1.21.5: server
++ * links without a dialog registry — their ServerLinksScreen looks the same)
++ */
++const BUILT_IN_SERVER_LINKS = {
++  type: 'minecraft:server_links',
++  title: { translate: 'menu.server_links.title' },
++  external_title: { translate: 'menu.server_links' },
++  exit_action: { label: { translate: 'gui.back' }, width: 200 },
++  columns: 1,
++  button_width: 310,
++}
++/** the pause menu's dialog (PauseScreen#getCustomAdditions): its pause_screen_additions, one or all (custom_options), else the server's links (server_links) */
++export const pauseScreenDialog = (): Dialog | undefined => {
++  const additions = tags[ns('pause_screen_additions')] ?? []
++  if (additions.length === 1) return registryEntry(additions[0])
++  if (additions.length > 1) return resolveDialog('minecraft:custom_options')
++  if (!serverIntegrationState.links.length) return undefined
++  return registry.length ? resolveDialog('minecraft:server_links') : parseDialog(BUILT_IN_SERVER_LINKS)
++}
++/** the Quick Actions key (G): its quick_actions dialog, one or all (Minecraft#getQuickActionsDialog) */
++export const openQuickActions = () => {
++  if (!client || client.state !== 'play') return
++  const actions = tags[ns('quick_actions')] ?? []
++  if (actions.length === 1) showDialog(registryEntry(actions[0]))
++  else if (actions.length > 1) showDialog(resolveDialog('minecraft:quick_actions'))
++}
++
++// ---------------------------------------------------------------- packets the client writes
++/** a packet's id in the connection's state, from the version's protocol */
++const serverboundId = (state: string, name: string) => {
++  const mappings = (globalThis as any).loadedData?.protocol?.[state]?.toServer?.types?.packet?.[1]?.[0]?.type?.[1]?.mappings ?? {}
++  const found = Object.entries(mappings).find(([, n]) => n === name)
++  return found ? Number(found[0]) : undefined
++}
++/** custom_click_action written as the game writes it (serverDialogs.ts: not as minecraft-data's 26.1 definition would) */
++export const sendCustomClickAction = (id: string, payload?: { type: string, value: any }) => {
++  if (!client || (client.state !== 'play' && client.state !== 'configuration')) return
++  const packetId = serverboundId(client.state, 'custom_click_action')
++  const packet = packetId === undefined ? undefined : customClickActionPacket(packetId, id, payload)
++  if (packet) client.writeRaw(packet)
++}
++
++// ---------------------------------------------------------------- the code of conduct
++const COC_STORAGE = 'orthros-mc-code-of-conduct'
++const acknowledged = (): Record<string, number> => {
++  try {
++    return JSON.parse(localStorage.getItem(COC_STORAGE) ?? '{}') ?? {}
++  } catch {
++    return {}
++  }
++}
++/** the player's answer to the code of conduct (CodeOfConductScreen#onResult): acknowledged — remembered for this text when asked — or not (the connection left) */
++export const answerCodeOfConduct = (accepted: boolean, remember: boolean) => {
++  const coc = serverIntegrationState.codeOfConduct
++  if (!coc) return
++  const kept = acknowledged()
++  if (accepted && remember) kept[coc.server] = javaHash(coc.text)
++  else delete kept[coc.server]
++  try {
++    localStorage.setItem(COC_STORAGE, JSON.stringify(kept))
++  } catch { }
++  if (!accepted) {
++    leaveServer('multiplayer.disconnect.code_of_conduct', 'Server requires accepting the Code of Conduct')
++    hideModal({ reactType: CODE_OF_CONDUCT_MODAL }, undefined, { force: true })
++    return
++  }
++  serverIntegrationState.codeOfConduct = null
++  hideModal({ reactType: CODE_OF_CONDUCT_MODAL }, undefined, { force: true })
++  client?.write('accept_code_of_conduct', {})
++}
++
++// ---------------------------------------------------------------- transfers
++type StatusServer = { id: string, address: string, public: string | null }
++/** a transfer's destination as this version's server it names (its address, or its public name and port), or undefined */
++const versionServerAt = async (host: string, port: number) => {
++  const servers: StatusServer[] = await fetch(`/api/minecraft/${encodeURIComponent(manifestId)}/status`, { cache: 'no-store' })
++    .then(async r => (r.ok ? r.json() : { servers: [] })).then(s => s.servers ?? []).catch(() => [])
++  const name = host.toLowerCase().replace(/\.$/, '')
++  for (const server of servers) {
++    if (name === server.address.split(':')[0]) return server.address
++    if (server.public) {
++      const [publicHost, publicPort = '25565'] = server.public.toLowerCase().split(':')
++      if (name === publicHost && port === Number(publicPort)) return server.address
++    }
++  }
++  return undefined
++}
++
++/**
++ * transfer (ClientCommonPacketListenerImpl#handleTransfer): this connection left, then one to the destination with the
++ * game's TRANSFER intention and this connection's cookies — the destination server decides (a server without
++ * accepts-transfers refuses it: "This server does not accept transfers") —, through Orthros' gateway: a server of this
++ * version only. The game's connecting screen while the page reloads to open it, as the client's Reconnect does (index.ts
++ * reads its options back); this connection closes with the page.
++ */
++const transfer = async (packet: { host: string, port: number }) => {
++  const current = client
++  if (!current || current.transferring) return
++  current.transferring = true
++  const options = lastConnectOptions.value
++  const target = `${packet.host}:${packet.port}`
++  const failed = gameText('connect.failed.transfer', 'Connection failed while transferring to the server')
++  // (single player: the game's "Cannot transfer to server from singleplayer" — the connection ends rather than the
++  // player stopped by velocity.js)
++  if (!options?.server || options.singleplayer) {
++    endSession(failed)
++    return
++  }
++  const address = await versionServerAt(String(packet.host), Number(packet.port)).catch(() => undefined)
++  if (current !== client) return
++  if (!address) {
++    endSession(`${failed}\n\n${orthrosText('transferElsewhere', target)}`)
++    return
++  }
++  try {
++    sessionStorage.setItem(TRANSFER_STORAGE, JSON.stringify({ server: address, at: Date.now(), cookies: [...cookies].map(([key, value]) => [key, value.toString('base64')]) }))
++  } catch { }
++  // (a screen over the game first: the page then leaves without the client's "the game is running" confirmation)
++  setLoadingScreenStatus(gameText('connect.connecting', 'Connecting to the server...'))
++  const next: ConnectOptions = { ...options, server: address, saveServerToHistory: false }
++  lastConnectOptions.value = next
++  reconnectReload()
++}
++
++// ---------------------------------------------------------------- the connection's packets
++customEvents.on('mineflayerBotCreated', () => {
++  client = bot._client as any
++  const thisClient = client
++  // (a transfer's connection: its TRANSFER intention, the cookies of the one it came from)
++  const transferred = pendingTransfer && lastConnectOptions.value?.server === pendingTransfer.server ? pendingTransfer : null
++  pendingTransfer = null
++  cookies = transferred ? transferred.cookies : new Map()
++  if (transferred) thisClient.transferIntent = true
++  // (minecraft-protocol's patch: the code of conduct is answered by the player)
++  thisClient.showsCodeOfConduct = true
++  registry = []
++  tags = {}
++  serverIntegrationState.links = []
++  serverIntegrationState.reportLink = null
++  serverIntegrationState.codeOfConduct = null
++  serverIntegrationState.revision++
++  serverIntegrationState.screen = null
++  syncServerModals()
++
++  const on = (name: string, listener: (packet: any) => void, first = false) => thisClient[first ? 'prependListener' : 'on'](name, (packet: any) => {
++    if (client !== thisClient) return
++    try {
++      listener(packet)
++    } catch (err) {
++      console.warn(`[server integration] ${name}`, err)
++    }
++  })
++  // (a level joined — the play phase's login, every respawn —: the server's screen gone, as the game's level loading
++  // screen replaces it — ClientPacketListener#startWaitingForNewLevel —; before the client's own handlers, whose loading
++  // messages would stack over it)
++  on('login', () => setScreen(null), true)
++  on('respawn', () => setScreen(null), true)
++  on('cookie_request', (packet: { cookie: string }) => {
++    thisClient.write('cookie_response', { key: ns(packet.cookie), value: cookies.get(ns(packet.cookie)) })
++  })
++  on('store_cookie', (packet: { key: string, value: Buffer }) => {
++    // (the game's codec reads 5 KiB at most: more is its network protocol error)
++    if (packet.value.length > MAX_COOKIE_BYTES) {
++      protocolError()
++      return
++    }
++    cookies.set(ns(packet.key), Buffer.from(packet.value))
++  })
++  on('transfer', (packet: { host: string, port: number }) => {
++    void transfer(packet)
++  })
++  on('server_links', (packet: { links: Array<{ hasKnownType: boolean, knownType?: string, unknownType?: any, link: string }> }) => {
++    serverIntegrationState.links = (packet.links ?? []).flatMap(entry => {
++      const url = untrustedUri(String(entry.link))
++      if (!url) return []
++      const known = entry.hasKnownType ? KNOWN_LINKS[entry.knownType!] ?? entry.knownType : undefined
++      return [{ label: known ? { translate: `known_server_link.${known}` } : textOf(plainNbt(entry.unknownType)), url, known }]
++    })
++    serverIntegrationState.revision++
++  })
++  on('registry_data', (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
++    if (ns(packet.id) !== 'minecraft:dialog') return
++    registry = (packet.entries ?? []).map(entry => ({ key: ns(entry.key), value: entry.value === undefined ? undefined : plainNbt(entry.value) }))
++    serverIntegrationState.revision++
++  })
++  on('tags', (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
++    for (const set of packet.tags ?? []) {
++      if (ns(set.tagType) !== 'minecraft:dialog') continue
++      tags = Object.fromEntries(set.tags.map(tag => [ns(tag.tagName.replace(/^#/, '')), [...tag.entries]]))
++      serverIntegrationState.revision++
++    }
++  })
++  // (configuration: the dialog itself; play: a registry id, or the dialog)
++  on('show_dialog', (packet: { dialog: any }) => {
++    const { dialog } = packet
++    if (typeof dialog?.type === 'string' && 'value' in dialog) showDialog(parseDialog(plainNbt(dialog)))
++    else if (typeof dialog?.dialog === 'number') showDialog(registryEntry(dialog.dialog))
++    else if (dialog?.data) showDialog(parseDialog(plainNbt(dialog.data)))
++  })
++  on('clear_dialog', () => clearDialog())
++  on('code_of_conduct', (packet: { contents: string }) => {
++    const text = String(packet.contents ?? '')
++    const server = lastConnectOptions.value?.server ?? ''
++    if (acknowledged()[server] === javaHash(text)) {
++      thisClient.write('accept_code_of_conduct', {})
++      return
++    }
++    serverIntegrationState.codeOfConduct = { text, server }
++    showModal({ reactType: CODE_OF_CONDUCT_MODAL })
++  })
++  // (the game's network protocol error: its disconnect screen offers the server's bug report link — an error that ends
++  // the connection: before the world is shown, index.ts's handleError)
++  bot.on('error', () => {
++    if (client !== thisClient || miscUiState.gameLoaded) return
++    serverIntegrationState.reportLink = serverReportLink()
++  })
++  // (the connection over: its screens gone — index.ts's handlers leave the screens that Escape does not close)
++  const closeScreens = () => {
++    if (client !== thisClient) return
++    serverIntegrationState.screen = null
++    serverIntegrationState.codeOfConduct = null
++    syncServerModals()
++  }
++  bot.on('kicked', closeScreens)
++  bot.on('end', closeScreens)
++})
++
++/** a chat click event the chat itself does not run (MessageFormatted): show_dialog and custom, as the game runs them from the chat screen */
++export const runChatClickEvent = (action: string, value: string, payload: unknown) => {
++  if (action === 'show_dialog') showDialog(resolveDialog(typeof payload === 'string' ? payload : payload && typeof payload === 'object' ? payload : undefined))
++  else if (action === 'custom') sendCustomClickAction(value, payload === undefined || payload === null ? undefined : toTag(payload))
++}

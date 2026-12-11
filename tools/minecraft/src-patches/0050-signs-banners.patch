@@ -1,0 +1,2673 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index a832dbe..283399d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -4388,6 +4388,35 @@ index 0000000000000000000000000000000000000000..fc2ae9a57038e7592c6203491367fae1
+ +  }
+ +  return gl
+ +}
++diff --git a/src/mesher-shared/blockEntityMetadata.ts b/src/mesher-shared/blockEntityMetadata.ts
++index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..aea3c88b00306a68ece8c81dd0ae14b7314be553 100644
++--- a/src/mesher-shared/blockEntityMetadata.ts
+++++ b/src/mesher-shared/blockEntityMetadata.ts
++@@ -5,6 +5,9 @@ export interface SignMeta {
++   isWall: boolean
++   isHanging: boolean
++   rotation: number
+++  /** (Orthros: the sign's light, which its text without glow ink takes — as a banner's) */
+++  blockLightNorm: number
+++  skyLightNorm: number
++ }
++ export interface HeadMeta {
++   isWall: boolean
++@@ -54,10 +57,13 @@ export function collectBlockEntityMetadata(
++     }
++     const isWall = block.name.endsWith('wall_sign') || block.name.endsWith('wall_hanging_sign')
++     const isHanging = block.name.endsWith('hanging_sign')
+++    const light = world?.getChannelLightNorm(new Vec3(x, y, z)) ?? { block: 0, sky: 1 }
++     target.signs[key] = {
++       isWall,
++       isHanging,
++-      rotation: isWall ? facingRotationMap[props.facing] : +props.rotation
+++      rotation: isWall ? facingRotationMap[props.facing] : +props.rotation,
+++      blockLightNorm: light.block,
+++      skyLightNorm: light.sky
++     }
++   } else if (block.name === 'player_head' || block.name === 'player_wall_head') {
++     const key = `${x},${y},${z}`
+ diff --git a/src/mesher-shared/faceOcclusion.ts b/src/mesher-shared/faceOcclusion.ts
+ index f4389c87da07b183c5f03594827de0bf3773154c..d8ffc162d3c4ae37054b0a3d1032d87cb00f92d6 100644
+ --- a/src/mesher-shared/faceOcclusion.ts
+@@ -5195,6 +5224,709 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..5a86551840b5ac685f44109be29eb109
+ +    ...getItemModelProperties(playerState?.itemModelContext, item, specificProperties, playerState?.mainHand)
+    }
+  }
++diff --git a/src/sign-renderer/fontWidths.ts b/src/sign-renderer/fontWidths.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..19bd5a39ecf9015634cecb8d0ef075648852906c
++--- /dev/null
+++++ b/src/sign-renderer/fontWidths.ts
++@@ -0,0 +1,72 @@
+++// Orthros: vanilla's default font advances, in font pixels (font/include/default.json: the bitmap providers ascii.png,
+++// accented.png and nonlatin_european.png — the glyph's last non-empty column + 1, then + 1 —, the space 4 from
+++// include/space.json), as the game measures a sign's lines with them (Font#width): the editor's limit (90 pixels, 60 on a
+++// hanging sign) and where a longer line is cut (Font#split). Read from the 26.3 client's glyph sheets; a character not
+++// listed is 6 pixels wide (most letters, accented ones included), 9 when it is a wide one (CJK, from the unifont), and a
+++// bold one is 1 pixel wider. The client draws with its own font (Mojangles), whose few wider glyphs (f, k, l, space) only
+++// change how wide a line looks, never what fits on it.
+++const GROUPS: Record<number, string> = {
+++  2: "!',.:;i|¡¦·ıǀǃ",
+++  3: '`l´ìíįĺļ‘’',
+++  4: ' "()*I[]t{}¨­¹ÌÍÎÏîïĪīĮİľŀţŧſƖƗƚƫƭǁǏǐțȴ',
+++  5: '<>fkª°²³ºĨĩĬĭĳķĸłťƙǩȊȋȶ“”',
+++  7: '@~«¶»ÐĐđħŁƀƄƅƇƈƉƑƓƝƬƳǤǥȽɃɇɈɉɊɋɌɍ–€',
+++  8: '¤©®¼½¾ďĦŉƁƊƠơƢƣƤƯưƴǉȡȵɄɎɏ…',
+++  9: 'ƕǶ—',
+++  10: 'ÆæŒœǄǅǆǇǈǊǋǌǢǣǱǲǳǼǽȸȹ'
+++}
+++
+++const ADVANCES = new Map<number, number>()
+++for (const [advance, chars] of Object.entries(GROUPS)) {
+++  for (const char of chars) ADVANCES.set(char.codePointAt(0)!, Number(advance))
+++}
+++
+++/** a wide character, which the game draws from its unifont at 16 pixels (8 font pixels) */
+++const isWide = (codePoint: number) =>
+++  (codePoint >= 0x11_00 && codePoint <= 0x11_ff) ||
+++  (codePoint >= 0x2e_80 && codePoint <= 0xa4_cf) ||
+++  (codePoint >= 0xac_00 && codePoint <= 0xd7_a3) ||
+++  (codePoint >= 0xf9_00 && codePoint <= 0xfa_ff) ||
+++  (codePoint >= 0xfe_30 && codePoint <= 0xfe_4f) ||
+++  (codePoint >= 0xff_00 && codePoint <= 0xff_60) ||
+++  (codePoint >= 0xff_e0 && codePoint <= 0xff_e6) ||
+++  codePoint >= 0x1_f3_00
+++
+++/** how far one character moves the pen, in font pixels */
+++export const charAdvance = (codePoint: number, bold = false): number => {
+++  if (codePoint === 10 || codePoint === 13 || codePoint === 0x20_0c) return 0
+++  const advance = ADVANCES.get(codePoint) ?? (isWide(codePoint) ? 9 : 6)
+++  return bold ? advance + 1 : advance
+++}
+++
+++/** a text's width in font pixels, as Font#width measures it */
+++export const textWidth = (text: string, bold = false): number => {
+++  let width = 0
+++  for (const char of text) width += charAdvance(char.codePointAt(0)!, bold)
+++  return width
+++}
+++
+++/** the widest line a sign takes (SignBlockEntity#getMaxTextLineWidth, HangingSignBlockEntity: 60) */
+++export const signMaxLineWidth = (isHanging: boolean) => (isHanging ? 60 : 90)
+++
+++/**
+++ * Where vanilla's line breaking (StringSplitter.LineBreakFinder) ends the first line of a text at most `maxWidth` pixels
+++ * wide: at a line feed, else before the last space when a character goes past the width, else before that character (the
+++ * first character always stays). `boldAt(i)`: whether the character at code unit i is bold.
+++ */
+++export const firstLineEnd = (text: string, maxWidth: number, boldAt: (index: number) => boolean = () => false): number => {
+++  let width = 0
+++  let lastSpace = -1
+++  let hadWidth = false
+++  for (let i = 0; i < text.length; ) {
+++    const codePoint = text.codePointAt(i)!
+++    if (codePoint === 10) return i
+++    if (codePoint === 32) lastSpace = i
+++    const advance = charAdvance(codePoint, boldAt(i))
+++    width += advance
+++    if (hadWidth && width > maxWidth) return lastSpace === -1 ? i : lastSpace
+++    hadWidth ||= advance !== 0
+++    i += codePoint > 0xff_ff ? 2 : 1
+++  }
+++  return text.length
+++}
++diff --git a/src/sign-renderer/index.ts b/src/sign-renderer/index.ts
++index 3a03d9b3a364c846f61b3ac62bea145315908600..bb462caa5b5c66f6243e8711899b360a2693c02f 100644
++--- a/src/sign-renderer/index.ts
+++++ b/src/sign-renderer/index.ts
++@@ -1,6 +1,16 @@
++ //@ts-nocheck
++ import type { ChatMessage } from 'prismarine-chat'
++ import { createCanvas } from '../lib/utils'
+++import { firstLineEnd, signMaxLineWidth } from './fontWidths'
+++
+++export { charAdvance, textWidth, signMaxLineWidth, firstLineEnd } from './fontWidths'
+++
+++type SignText = {
+++  color?: string
+++  /** JSON strings before 1.21.5, text components (a string: plain text) since */
+++  messages: unknown[]
+++  has_glowing_text?: 0 | 1
+++}
++ 
++ type SignBlockEntity =
++   | {
++@@ -12,18 +22,14 @@ type SignBlockEntity =
++       Text4?: string
++     }
++   | {
++-      // todo
++       is_waxed?: 0 | 1
++-      front_text: {
++-        color: string
++-        messages: string[]
++-        // todo
++-        has_glowing_text?: 0 | 1
++-      }
++-      // todo
++-      // back_text: {}
+++      front_text: SignText
+++      back_text?: SignText
++     }
++ 
+++/** a sign's side: its text on the front, or on the back since 1.20 */
+++export type SignSide = 'front_text' | 'back_text'
+++
++ type JsonEncodedType = string | null | Record<string, any>
++ 
++ const parseSafe = (text: string, task: string) => {
++@@ -54,42 +60,176 @@ const LEGACY_COLORS = {
++   white: '#FFFFFF'
++ }
++ 
++-export const renderSign = (
++-  blockEntity: SignBlockEntity,
++-  isHanging: boolean,
++-  PrismarineChat: typeof ChatMessage,
++-  ctxHook = ctx => {},
++-  canvasCreator = (width, height): OffscreenCanvas => {
++-    return createCanvas(width, height)
+++/** Orthros: DyeColor's text colours (DyeColor#getTextColor), which a dyed sign's text takes */
+++export const DYE_TEXT_COLORS: Record<string, number> = {
+++  white: 0xff_ff_ff,
+++  orange: 0xff_68_1f,
+++  magenta: 0xff_00_ff,
+++  light_blue: 0x9a_c0_cd,
+++  yellow: 0xff_ff_00,
+++  lime: 0xbf_ff_00,
+++  pink: 0xff_69_b4,
+++  gray: 0x80_80_80,
+++  light_gray: 0xd3_d3_d3,
+++  cyan: 0x00_ff_ff,
+++  purple: 0xa0_20_f0,
+++  blue: 0x00_00_ff,
+++  brown: 0x8b_45_13,
+++  green: 0x00_ff_00,
+++  red: 0xff_00_00,
+++  black: 0x00_00_00
+++}
+++
+++const hexColor = (rgb: number) => `#${(rgb & 0xff_ff_ff).toString(16).padStart(6, '0')}`
+++
+++/** the dye's text colour (black when none or unknown, as a sign without dye) */
+++export const dyeTextColor = (dye: unknown) => DYE_TEXT_COLORS[String(dye ?? 'black').replace(/^minecraft:/, '')] ?? 0
+++
+++/**
+++ * Orthros: a sign's text colours, as SignRenderer draws them: without glow ink the dye's colour darkened to 40 %
+++ * (getDarkColor — black stays black); with it the dye's own colour, outlined in the darkened one (cream for black text).
+++ */
+++export const signTextColors = (dye: unknown, glowing: boolean): { fill: string; outline?: string } => {
+++  const text = dyeTextColor(dye)
+++  const channel = (shift: number) => Math.floor(((text >> shift) & 0xff) * 0.4) << shift
+++  const dark = glowing && text === 0 ? 0xf0_eb_cc : channel(16) | channel(8) | channel(0)
+++  return glowing ? { fill: hexColor(text), outline: hexColor(dark) } : { fill: hexColor(dark) }
+++}
+++
+++/**
+++ * Orthros: one side of a sign as the game keeps it, null when the sign has no such side (an old sign — Text1-4, Color,
+++ * GlowingText — has only a front).
+++ */
+++export const readSignSide = (blockEntity: any, side: SignSide = 'front_text') => {
+++  if (!blockEntity) return null
+++  if ('front_text' in blockEntity || 'back_text' in blockEntity) {
+++    const text = blockEntity[side]
+++    if (!text) return null
+++    return { messages: (Array.isArray(text.messages) ? text.messages : []) as unknown[], color: text.color ?? 'black', glowing: !!text.has_glowing_text }
++   }
++-) => {
++-  // todo don't use texture rendering, investigate the font rendering when possible
++-  // or increase factor when needed
++-  const factor = 40
++-  const fontSize = 1.6 * factor
++-  const signboardY = [16, 9]
++-  const heightOffset = signboardY[0] - signboardY[1]
++-  const heightScalar = heightOffset / 16
++-  // todo the text should be clipped based on it's render width (needs investigate)
++-
++-  const texts =
++-    'front_text' in blockEntity ? /* > 1.20 */ blockEntity.front_text.messages : [blockEntity.Text1, blockEntity.Text2, blockEntity.Text3, blockEntity.Text4]
++-
++-  if (!texts.some(text => text !== 'null')) {
++-    return undefined
+++  if (side !== 'front_text') return null
+++  return {
+++    messages: [blockEntity.Text1, blockEntity.Text2, blockEntity.Text3, blockEntity.Text4] as unknown[],
+++    color: blockEntity.Color ?? 'black',
+++    glowing: !!blockEntity.GlowingText
++   }
+++}
+++
+++type Formatting = {
+++  color?: string
+++  bold?: boolean
+++  italic?: boolean
+++  underlined?: boolean
+++  strikethrough?: boolean
+++  obfuscated?: boolean
+++}
+++
+++export type TextPart = Formatting & { text: string }
++ 
++-  const canvas = canvasCreator(16 * factor, heightOffset * factor)
+++type Message = ChatMessage &
+++  Formatting & { text?: string; translate?: string; fallback?: string; with?: Message[]; keybind?: string; selector?: string; extra?: Message[] }
++ 
++-  const _ctx = canvas.getContext('2d')!
+++/**
+++ * Orthros: the client's reader of text components — the chat's (its chatUtils formatMessage: styles inherited as vanilla's,
+++ * translations in the player's language, keybinds named after the player's keys, § codes) —, so that the text of signs and
+++ * name tags reads as the chat does. Without one (this package alone), prismarine-chat's below.
+++ */
+++let componentReader: ((component: unknown) => TextPart[] | undefined) | undefined
+++export const setTextComponentReader = (reader: ((component: unknown) => TextPart[] | undefined) | undefined) => {
+++  componentReader = reader
+++}
+++
+++/** (characters of Unicode's private use area: where a translation's arguments go in its text) */
+++const ARGUMENT_MARK = 0xe0_00
++ 
++-  ctxHook(_ctx)
++-  const defaultColor = ('front_text' in blockEntity ? blockEntity.front_text.color : blockEntity.Color) || 'black'
++-  for (const [lineNum, text] of texts.slice(0, 4).entries()) {
++-    if (text === 'null') continue
++-    renderComponent(text, PrismarineChat, canvas, fontSize, defaultColor, fontSize * (lineNum + 1) + (isHanging ? 0 : -8))
+++/**
+++ * Orthros: a text component's text, part by part with its style, read with prismarine-chat (when the client gave no
+++ * reader): each part's style over its parent's, a translation in the registry's language with each argument in its own
+++ * style between the translation's pieces. Line feeds are kept in the parts' text.
+++ */
+++export const componentParts = (message: Message, PrismarineChat: typeof ChatMessage): TextPart[] => {
+++  const parts: TextPart[] = []
+++  let budget = 4096
+++  const walk = (component: Message | undefined, parent: Formatting, depth: number) => {
+++    if (!component || depth > 32 || --budget < 0) return
+++    const style: Formatting = {
+++      color: component.color ?? parent.color,
+++      bold: component.bold ?? parent.bold,
+++      italic: component.italic ?? parent.italic,
+++      underlined: component.underlined ?? parent.underlined,
+++      strikethrough: component.strikethrough ?? parent.strikethrough,
+++      obfuscated: component.obfuscated ?? parent.obfuscated
+++    }
+++    if (component.text !== null && component.text !== undefined) {
+++      const text = String(component.text)
+++      if (text) parts.push({ ...style, text })
+++    } else if (typeof component.translate === 'string') {
+++      const args = (component.with ?? []).slice(0, 64)
+++      const format = new PrismarineChat({
+++        translate: component.translate,
+++        ...(typeof component.fallback === 'string' ? { fallback: component.fallback } : {}),
+++        with: args.map((_, i) => String.fromCharCode(ARGUMENT_MARK + i))
+++      }).toString()
+++      let literal = ''
+++      for (const char of format) {
+++        const index = char.charCodeAt(0) - ARGUMENT_MARK
+++        if (char.length === 1 && index >= 0 && index < args.length) {
+++          if (literal) parts.push({ ...style, text: literal })
+++          literal = ''
+++          walk(args[index], style, depth + 1)
+++        } else {
+++          literal += char
+++        }
+++      }
+++      if (literal) parts.push({ ...style, text: literal })
+++    } else if (typeof component.keybind === 'string') {
+++      parts.push({ ...style, text: component.keybind })
+++    } else if (typeof component.selector === 'string') {
+++      parts.push({ ...style, text: component.selector })
+++    }
+++    for (const child of component.extra ?? []) walk(child, style, depth + 1)
++   }
++-  return canvas
+++  walk(message, {}, 0)
+++  return parts
+++}
+++
+++/**
+++ * a text as the game stores it (a JSON string — `jsonStrings`: a sign's line before 1.21.5, an entity's name before
+++ * 1.20.3 —, a component since: a string then is plain text), undefined when there is none. A JSON string that does not
+++ * parse is plain text, as the game reads it (Component.literal of the string).
+++ */
+++const parseComponent = (text: unknown, jsonStrings: boolean): unknown => {
+++  if (text === undefined || text === null) return undefined
+++  let parsed = text
+++  if (typeof text === 'string') {
+++    if (text === 'null') return undefined
+++    if (jsonStrings && (text.startsWith('{') || text.startsWith('"') || text.startsWith('['))) parsed = parseSafe(text, 'sign text') ?? text
+++  }
+++  if (parsed === null || parsed === undefined || (typeof parsed !== 'object' && typeof parsed !== 'string' && typeof parsed !== 'number')) return undefined
+++  return parsed
+++}
+++
+++/** a component's styled parts: by the client's reader, else prismarine-chat's */
+++const readParts = (component: unknown, PrismarineChat: typeof ChatMessage): TextPart[] => {
+++  try {
+++    if (componentReader) return componentReader(component) ?? []
+++    return componentParts(new PrismarineChat(component) as Message, PrismarineChat)
+++  } catch (err) {
+++    console.warn('Failed to read a text component', err)
+++    return []
+++  }
+++}
+++
+++/**
+++ * Orthros: a text component's text as renderComponent draws it (its parts' text, line feeds kept, the client's reader:
+++ * the player's language, keybinds, § codes) — what the plate it is drawn on is measured from.
+++ */
+++export const componentPlainText = (text: unknown, PrismarineChat: typeof ChatMessage, jsonStrings = true): string => {
+++  const component = parseComponent(text, jsonStrings)
+++  if (component === undefined) return ''
+++  return readParts(component, PrismarineChat)
+++    .map(part => part.text)
+++    .join('')
++ }
++ 
++ export const renderComponent = (
++@@ -98,31 +238,20 @@ export const renderComponent = (
++   canvas: OffscreenCanvas,
++   fontSize: number,
++   defaultColor: string,
++-  offset = 0
+++  offset = 0,
+++  // (Orthros: strings are JSON — an entity's name before 1.20.3 —; since, a string is plain text)
+++  jsonStrings = true
++ ) => {
++   let textRendered = false
++   // todo: in pre flatenning it seems the format was not json
++-  const parsed = typeof text === 'string' && (text?.startsWith('{') || text?.startsWith('"')) ? parseSafe(text ?? '""', 'sign text') : text
++-  if (!parsed || (typeof parsed !== 'object' && typeof parsed !== 'string')) return
++-  // todo fix type
+++  const component = parseComponent(text, jsonStrings)
+++  if (component === undefined) return
++ 
++   const ctx = canvas.getContext('2d')!
++   if (!ctx) throw new Error('Could not get 2d context')
++   ctx.imageSmoothingEnabled = false
++   ctx.font = `${fontSize}px mojangles`
++ 
++-  type Formatting = {
++-    color: string | undefined
++-    underlined: boolean | undefined
++-    strikethrough: boolean | undefined
++-    bold: boolean | undefined
++-    italic: boolean | undefined
++-  }
++-
++-  type Message = ChatMessage & Formatting & { text: string }
++-
++-  const message = new PrismarineChat(parsed) as Message
++-
++   const toRenderCanvas: Array<{
++     fontStyle: string
++     fillStyle: string
++@@ -133,43 +262,16 @@ export const renderComponent = (
++   }> = []
++   let visibleFormatting = false
++   let plainText = ''
+++  let allText = ''
++   let textOffset = offset
++   const textWidths: number[] = []
++ 
++-  const renderText = (component: Message, parentFormatting?: Formatting | undefined) => {
++-    if (component.text !== null && component.text !== undefined && typeof component.text !== 'string') {
++-      console.warn('renderText received non-string text value:', typeof component.text, component.text)
++-    }
++-    const text = component.text === null || component.text === undefined ? undefined : String(component.text)
++-    const formatting = {
++-      color: component.color ?? parentFormatting?.color,
++-      underlined: component.underlined ?? parentFormatting?.underlined,
++-      strikethrough: component.strikethrough ?? parentFormatting?.strikethrough,
++-      bold: component.bold ?? parentFormatting?.bold,
++-      italic: component.italic ?? parentFormatting?.italic
++-    }
++-    visibleFormatting = visibleFormatting || formatting.underlined || formatting.strikethrough || false
++-    if (text?.includes('\n')) {
++-      for (const line of text.split('\n')) {
++-        addTextPart(line, formatting)
++-        textOffset += fontSize
++-        plainText = ''
++-      }
++-    } else if (text) {
++-      addTextPart(text, formatting)
++-    }
++-    if (component.extra) {
++-      for (const child of component.extra) {
++-        renderText(child as Message, formatting)
++-      }
++-    }
++-  }
++-
++   const addTextPart = (text: string, formatting: Formatting) => {
++     if (!textRendered) {
++       textRendered = text.trim() !== ''
++     }
++     plainText += text
+++    allText += text
++     textWidths[textOffset] = ctx.measureText(plainText).width
++     let color = formatting.color ?? defaultColor
++     if (!color.startsWith('#')) {
++@@ -185,10 +287,21 @@ export const renderComponent = (
++     })
++   }
++ 
++-  renderText(message)
+++  // (Orthros: the parts of the component as vanilla shows them — translations and keybinds too —, a line feed starting
+++  // the next line)
+++  for (const part of readParts(component, PrismarineChat)) {
+++    visibleFormatting = visibleFormatting || part.underlined || part.strikethrough || false
+++    for (const [i, line] of part.text.split('\n').entries()) {
+++      if (i > 0) {
+++        textOffset += fontSize
+++        plainText = ''
+++      }
+++      if (line) addTextPart(line, part)
+++    }
+++  }
++ 
++   // skip rendering empty lines
++-  if (!visibleFormatting && !message.toString().trim()) return
+++  if (!visibleFormatting && !allText.trim()) return
++ 
++   let renderedWidth = 0
++   let previousOffsetY = 0
++@@ -224,3 +337,142 @@ export const renderComponent = (
++ 
++   return textRendered
++ }
+++
+++// ---------------------------------------------------------------- signs (Orthros: as SignRenderer / HangingSignRenderer)
+++
+++/** a sign's text layout in font pixels: line height and widest line (SignRenderer: 10 and 90; HangingSignRenderer: 9 and 60) */
+++export const signTextLayout = (isHanging: boolean) => ({ lineHeight: isHanging ? 9 : 10, maxWidth: signMaxLineWidth(isHanging) })
+++
+++/**
+++ * The canvas a sign's side is drawn on, in font pixels: the widest line the game draws, with room on each side for the
+++ * client font's few wider glyphs and the glow outline, by 4 lines and the outline's pixel above and below. Its centre is
+++ * the text's origin (the lines run from 2 line heights above it to 2 below).
+++ */
+++export const signCanvasFontSize = (isHanging: boolean) => {
+++  const { lineHeight, maxWidth } = signTextLayout(isHanging)
+++  return { width: maxWidth + 2 * Math.ceil(maxWidth / 10), height: 4 * lineHeight + 2 }
+++}
+++
+++/** canvas pixels per font pixel of a sign's texture: an even number keeps the glyphs (Mojangles: 100 units a pixel) on whole pixels */
+++export const SIGN_TEXTURE_SCALE = 6
+++
+++/**
+++ * A sign line's parts as the game draws it: its component's first line no wider than the sign allows (Font#split: cut
+++ * at the last space before the limit, else before the character that passes it; at a line feed).
+++ */
+++export const signLineParts = (text: unknown, PrismarineChat: typeof ChatMessage, jsonStrings: boolean, maxWidth: number): TextPart[] => {
+++  const component = parseComponent(text, jsonStrings)
+++  if (component === undefined) return []
+++  const parts = readParts(component, PrismarineChat)
+++  const bold: boolean[] = []
+++  for (const part of parts) for (let i = 0; i < part.text.length; i++) bold.push(!!part.bold)
+++  let end = firstLineEnd(parts.map(p => p.text).join(''), maxWidth, i => bold[i])
+++  const kept: TextPart[] = []
+++  for (const part of parts) {
+++    if (end <= 0) break
+++    kept.push(part.text.length <= end ? part : { ...part, text: part.text.slice(0, end) })
+++    end -= part.text.length
+++  }
+++  return kept
+++}
+++
+++const partColor = (part: TextPart, fallback: string) => {
+++  const { color } = part
+++  if (!color) return fallback
+++  if (color.startsWith('#')) return color
+++  return LEGACY_COLORS[color.toLowerCase()] ?? fallback
+++}
+++
+++/**
+++ * Draws one line centred on `centerX` with its top at `top` (canvas pixels), `k` canvas pixels a font pixel, as the
+++ * game's font does: no shadow, bold as a second copy one pixel right (and one pixel wider a character), strikethrough and
+++ * underline as one-pixel bars (Font.StringRenderOutput: 3.5 and 8 pixels below the top, from one pixel left of the
+++ * text). With an outline (glow ink): first the line's glyphs in the outline's colour at the 8 neighbouring pixels
+++ * (Font#drawInBatch8xOutline: no bars), then the line itself.
+++ */
+++const drawSignLine = (ctx: OffscreenCanvasRenderingContext2D, parts: TextPart[], centerX: number, top: number, k: number, fill: string, outline?: string) => {
+++  if (!parts.length) return
+++  const fontFor = (part: TextPart) => `${part.italic ? 'italic ' : ''}${10 * k}px mojangles`
+++  const runs = parts.map(part => {
+++    ctx.font = fontFor(part)
+++    return { part, width: ctx.measureText(part.text).width + (part.bold ? [...part.text].length * k : 0) }
+++  })
+++  const total = runs.reduce((sum, run) => sum + run.width, 0)
+++  const startX = Math.round((centerX - total / 2) / (k / 2)) * (k / 2)
+++  const baseline = top + 7 * k
+++  const pass = (dx: number, dy: number, color: string | undefined) => {
+++    let x = startX + dx
+++    for (const { part, width } of runs) {
+++      ctx.font = fontFor(part)
+++      ctx.fillStyle = color ?? partColor(part, fill)
+++      if (part.bold) {
+++        // (each character and its bold copy, the next one a pixel further)
+++        let charX = x
+++        for (const char of part.text) {
+++          ctx.fillText(char, charX, baseline + dy)
+++          ctx.fillText(char, charX + k, baseline + dy)
+++          charX += ctx.measureText(char).width + k
+++        }
+++      } else {
+++        ctx.fillText(part.text, x, baseline + dy)
+++      }
+++      // (the outline is the glyphs' only: Font#drawInBatch8xOutline draws no effects)
+++      if (part.strikethrough && !color) ctx.fillRect(x - k, top + dy + 3.5 * k, width + k, k)
+++      if (part.underlined && !color) ctx.fillRect(x - k, top + dy + 8 * k, width + k, k)
+++      x += width
+++    }
+++  }
+++  if (outline) {
+++    for (let dy = -1; dy <= 1; dy++) {
+++      for (let dx = -1; dx <= 1; dx++) {
+++        if (dx || dy) pass(dx * k, dy * k, outline)
+++      }
+++    }
+++  }
+++  pass(0, 0, undefined)
+++}
+++
+++export type RenderSignOptions = {
+++  /** the side drawn (the front by default) */
+++  side?: SignSide
+++  /** its messages are JSON strings (before 1.21.5); since, a string is plain text */
+++  jsonStrings?: boolean
+++  /** canvas pixels per font pixel */
+++  scale?: number
+++}
+++
+++/**
+++ * Orthros: a side of a sign drawn as the game draws it (SignRenderer#renderSignText): its 4 lines centred, each cut to the
+++ * sign's width, in its dye's colour — darkened without glow ink, outlined with it —, parts with their own colours and
+++ * styles. Undefined when the side shows nothing. The canvas is signCanvasFontSize × scale, its centre the text's origin.
+++ */
+++export const renderSign = (
+++  blockEntity: SignBlockEntity,
+++  isHanging: boolean,
+++  PrismarineChat: typeof ChatMessage,
+++  ctxHook = ctx => {},
+++  canvasCreator = (width, height): OffscreenCanvas => {
+++    return createCanvas(width, height)
+++  },
+++  { side = 'front_text', jsonStrings = true, scale = SIGN_TEXTURE_SCALE }: RenderSignOptions = {}
+++) => {
+++  const signSide = readSignSide(blockEntity, side)
+++  if (!signSide) return undefined
+++  const { lineHeight, maxWidth } = signTextLayout(isHanging)
+++  const lines = signSide.messages.slice(0, 4).map(text => signLineParts(text, PrismarineChat, jsonStrings, maxWidth))
+++  if (!lines.some(parts => parts.some(part => part.text.trim() || part.underlined || part.strikethrough))) return undefined
+++
+++  const size = signCanvasFontSize(isHanging)
+++  const canvas = canvasCreator(size.width * scale, size.height * scale)
+++  const ctx = canvas.getContext('2d')!
+++  ctxHook(ctx)
+++  ctx.imageSmoothingEnabled = false
+++  ctx.textBaseline = 'alphabetic'
+++  ctx.textAlign = 'left'
+++  if ('fontKerning' in ctx) ctx.fontKerning = 'none'
+++  const { fill, outline } = signTextColors(signSide.color, signSide.glowing)
+++  for (const [i, parts] of lines.entries()) {
+++    drawSignLine(ctx, parts, (size.width * scale) / 2, (1 + i * lineHeight) * scale, scale, fill, outline)
+++  }
+++  return canvas
+++}
++diff --git a/src/sign-renderer/tests.test.ts b/src/sign-renderer/tests.test.ts
++index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e6dcf4d26 100644
++--- a/src/sign-renderer/tests.test.ts
+++++ b/src/sign-renderer/tests.test.ts
++@@ -1,9 +1,9 @@
++ //@ts-nocheck
++ import { test, expect } from 'vitest'
++ import PrismarineChatLoader from 'prismarine-chat'
++-import { renderSign } from '.'
+++import { renderSign, signTextColors, signLineParts, componentPlainText } from '.'
++ 
++-const PrismarineChat = PrismarineChatLoader({ language: {} } as any)
+++const PrismarineChat = PrismarineChatLoader({ language: { 'sign.test': 'Bonjour %s !', 'item.minecraft.diamond': 'Diamant' } } as any)
++ let ctxTexts = [] as any[]
++ 
++ globalThis.document = {
++@@ -12,10 +12,11 @@ globalThis.document = {
++       getContext() {
++         return {
++           fillText(text, x, y) {
++-            ctxTexts.push({ text, x, y })
+++            ctxTexts.push({ text, x, y, fillStyle: this.fillStyle })
++           },
++-          measureText() {
++-            return 0
+++          fillRect() {},
+++          measureText(text) {
+++            return { width: text.length * 36 }
++           }
++         }
++       }
++@@ -23,51 +24,48 @@ globalThis.document = {
++   }
++ } as any
++ 
++-const render = entity => {
+++/** [line, text, colour] of each piece drawn (a standing sign: lines 10 font pixels apart, baselines 7 below their tops) */
+++const render = (entity, side = 'front_text', jsonStrings = true) => {
++   ctxTexts = []
++-  renderSign(entity, true, PrismarineChat)
++-  return ctxTexts.map(({ text, y }) => [y / 64, text])
+++  renderSign(entity, false, PrismarineChat, undefined, undefined, { side, jsonStrings })
+++  return ctxTexts.map(({ text, y, fillStyle }) => [(y / 6 - 8) / 10, text, fillStyle])
++ }
++ 
++-test('sign renderer', () => {
++-  let blockEntity = {
++-    GlowingText: 0,
++-    Color: 'black',
++-    Text4: '{"text":""}',
++-    Text3: '{"text":""}',
++-    Text2: '{"text":""}',
++-    Text1: '{"extra":[{"color":"dark_green","text":"Minecraft "},{"text":"Tools"}],"text":""}'
++-  } as any
++-  expect(render(blockEntity)).toMatchInlineSnapshot(`
++-    [
++-      [
++-        1,
++-        "Minecraft ",
++-      ],
++-      [
++-        1,
++-        "Tools",
++-      ],
++-    ]
++-  `)
+++test('sign text: both sides, old signs, dye and glow ink', () => {
+++  // (pre-1.20: Text1-4, its front only)
+++  expect(render({ Text1: 'Welcome to', Text2: '', Text3: 'null', Text4: '"Version 2.1"' })).toEqual([
+++    [0, 'Welcome to', '#000000'],
+++    [3, 'Version 2.1', '#000000']
+++  ])
+++  const sign = {
+++    front_text: { messages: ['{"text":"Front"}', '""', '""', '""'], color: 'red', has_glowing_text: 0 },
+++    back_text: { messages: ['""', '{"text":"Back","color":"aqua"}', '""', '""'], color: 'black', has_glowing_text: 0 }
+++  }
+++  expect(render(sign)).toEqual([[0, 'Front', '#660000']])
+++  expect(render(sign, 'back_text')).toEqual([[1, 'Back', '#55FFFF']])
+++  expect(signTextColors('black', true)).toEqual({ fill: '#000000', outline: '#f0ebcc' })
+++  expect(signTextColors('white', true)).toEqual({ fill: '#ffffff', outline: '#666666' })
+++  expect(signTextColors('light_blue', false)).toEqual({ fill: '#3d4c52' })
+++})
+++
+++test('sign text: translations, plain strings since 1.21.5, lines cut at 90 pixels', () => {
+++  const parts = signLineParts({ translate: 'sign.test', with: [{ translate: 'item.minecraft.diamond', color: 'aqua' }] }, PrismarineChat, false, 90)
+++  expect(parts.map(p => [p.text, p.color])).toEqual([
+++    ['Bonjour ', undefined],
+++    ['Diamant', 'aqua'],
+++    [' !', undefined]
+++  ])
+++  // (a string is plain text since 1.21.5: its quotes stay)
+++  expect(signLineParts('"quoted"', PrismarineChat, false, 90).map(p => p.text)).toEqual(['"quoted"'])
+++  // (16 letters of 6 pixels pass 90: cut before the last word; a word alone is cut at the character)
+++  expect(signLineParts('aaaaaaaa aaaaaaaa', PrismarineChat, false, 90).map(p => p.text)).toEqual(['aaaaaaaa'])
+++  expect(signLineParts('a'.repeat(20), PrismarineChat, false, 90).map(p => p.text)).toEqual(['a'.repeat(15)])
+++})
++ 
++-  blockEntity = {
++-    // pre flatenning
++-    Text1: 'Welcome to',
++-    Text2: '',
++-    Text3: 'null',
++-    Text4: '"Version 2.1"'
++-  } as const
++-  expect(render(blockEntity)).toMatchInlineSnapshot(`
++-    [
++-      [
++-        1,
++-        "Welcome to",
++-      ],
++-      [
++-        4,
++-        "Version 2.1",
++-      ],
++-    ]
++-  `)
+++test('name tags: text that is not JSON stays plain text', () => {
+++  // (a text display or custom name "[Shop]": not drawn at all when a failed JSON parse dropped it)
+++  expect(componentPlainText('[Shop]', PrismarineChat, true)).toBe('[Shop]')
+++  expect(componentPlainText('{"text":"Shop"}', PrismarineChat, true)).toBe('Shop')
+++  // (since 1.20.3 a name is a component: a string is kept as written)
+++  expect(componentPlainText('{"text":"Shop"}', PrismarineChat, false)).toBe('{"text":"Shop"}')
++ })
+ diff --git a/src/three/appShared.ts b/src/three/appShared.ts
+ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..765a5cb5c8610bd82d87b6c6bcdf3f016f6ae37a 100644
+ --- a/src/three/appShared.ts
+@@ -5233,35 +5965,443 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..765a5cb5c8610bd82d87b6c6bcdf3f01
+      }
+  
+ diff --git a/src/three/bannerRenderer.ts b/src/three/bannerRenderer.ts
+-index 6c8c569144c2c5071b9e2e21373524968987ca0a..998ff20dedefa40646a833c94b29fa56575f2a30 100644
++index 6c8c569144c2c5071b9e2e21373524968987ca0a..ad9ce9f1bcf522de64e32d5585b82a9ffd630109 100644
+ --- a/src/three/bannerRenderer.ts
+ +++ b/src/three/bannerRenderer.ts
+-@@ -3,6 +3,7 @@ import * as THREE from 'three'
++@@ -1,188 +1,198 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
+  import { Vec3 } from 'vec3'
+- import { createCanvas } from '../lib/utils'
++-import { createCanvas } from '../lib/utils'
+++import { createCanvas, loadImageFromUrl, versionToNumber } from '../lib/utils'
+  import { tintBannerMaterial } from '../lib/blockEntityLightRegistry'
+ +import type { Lightmap } from '../lib/lightmap'
+  import type { WorldRendererThree } from './worldRendererThree'
+  
+- type BannerBlockEntity = {
+-@@ -211,7 +212,7 @@ export function createBannerMesh(
++-type BannerBlockEntity = {
++-  Patterns?: Array<{
++-    Color?: number
++-    Pattern?: string
++-  }>
++-}
+++// Orthros: a banner's patterns drawn as BannerRenderer#renderPatterns draws them over its cloth — each layer the pattern's
+++// mask (textures/entity/banner/<pattern>.png, the release's own, from this server) tinted by its dye, at most 16 —, the
+++// cloth itself and its base colour being the block's model. The layers as the game keeps them: since 1.20.5 `patterns`
+++// ({ pattern: its id or an inline { asset_id }, color: the dye's name }), before `Patterns` ({ Pattern: a short code,
+++// Color: the dye's id — before 1.13 its damage value —; then the base colour `Base` too, the banner being one block).
+++
+++type BannerLayer = { pattern: string; color: string }
++ 
++-// Banner cloth size is 20x40
+++// Banner cloth size is 20x40 (the front of the flag at 1,1 in the 64x64 pattern textures, its back at 22,1: the texture
+++// drawn holds both, front on the left)
++ const BANNER_WIDTH = 20
++ const BANNER_HEIGHT = 40
+++const FLAG_FACES = [1, 22]
++ 
++-// Map banner block names to base color IDs
++-const BANNER_NAME_TO_COLOR: Record<string, number> = {
++-  white_banner: 15,
++-  orange_banner: 14,
++-  magenta_banner: 13,
++-  light_blue_banner: 12,
++-  yellow_banner: 11,
++-  lime_banner: 10,
++-  pink_banner: 9,
++-  gray_banner: 8,
++-  light_gray_banner: 7,
++-  cyan_banner: 6,
++-  purple_banner: 5,
++-  blue_banner: 4,
++-  brown_banner: 3,
++-  green_banner: 2,
++-  red_banner: 1,
++-  black_banner: 0
++-}
+++/** DyeColor by id (DyeColor#getId) */
+++const DYE_NAMES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
++ 
++-// Basic Minecraft banner colors (DyeColor enum values)
++-const BANNER_COLORS: Record<number, string> = {
++-  0: '#1d1d21', // black
++-  1: '#b02e26', // red
++-  2: '#5e7c16', // green
++-  3: '#835432', // brown
++-  4: '#3c44aa', // blue
++-  5: '#8932b8', // purple
++-  6: '#169c9c', // cyan
++-  7: '#9d9d97', // light_gray
++-  8: '#474f52', // gray
++-  9: '#f38baa', // pink
++-  10: '#80c71f', // lime
++-  11: '#fed83d', // yellow
++-  12: '#3ab3da', // light_blue
++-  13: '#c74ebd', // magenta
++-  14: '#f9801d', // orange
++-  15: '#f9fffe' // white
+++/** DyeColor's texture diffuse colours (DyeColor#getTextureDiffuseColor), which tint a pattern */
+++const DYE_DIFFUSE_COLORS: Record<string, number> = {
+++  white: 0xf9_ff_fe,
+++  orange: 0xf9_80_1d,
+++  magenta: 0xc7_4e_bd,
+++  light_blue: 0x3a_b3_da,
+++  yellow: 0xfe_d8_3d,
+++  lime: 0x80_c7_1f,
+++  pink: 0xf3_8b_aa,
+++  gray: 0x47_4f_52,
+++  light_gray: 0x9d_9d_97,
+++  cyan: 0x16_9c_9c,
+++  purple: 0x89_32_b8,
+++  blue: 0x3c_44_aa,
+++  brown: 0x83_54_32,
+++  green: 0x5e_7c_16,
+++  red: 0xb0_2e_26,
+++  black: 0x1d_1d_21
++ }
++ 
++-// Extract base color from banner block name
++-function getBannerBaseColor(blockName: string): number {
++-  // Remove _wall_banner suffix if present
++-  const baseName = blockName.replace('_wall_banner', '_banner')
++-  return BANNER_NAME_TO_COLOR[baseName] ?? 15 // Default to white
+++/** the pattern codes of the block entity's data before 1.20.5 (BannerPattern's hash names), by the pattern's texture */
+++const LEGACY_PATTERNS: Record<string, string> = {
+++  b: 'base',
+++  bl: 'square_bottom_left',
+++  br: 'square_bottom_right',
+++  tl: 'square_top_left',
+++  tr: 'square_top_right',
+++  bs: 'stripe_bottom',
+++  ts: 'stripe_top',
+++  ls: 'stripe_left',
+++  rs: 'stripe_right',
+++  cs: 'stripe_center',
+++  ms: 'stripe_middle',
+++  drs: 'stripe_downright',
+++  dls: 'stripe_downleft',
+++  ss: 'small_stripes',
+++  cr: 'cross',
+++  sc: 'straight_cross',
+++  bt: 'triangle_bottom',
+++  tt: 'triangle_top',
+++  bts: 'triangles_bottom',
+++  tts: 'triangles_top',
+++  ld: 'diagonal_left',
+++  rd: 'diagonal_up_right',
+++  lud: 'diagonal_up_left',
+++  rud: 'diagonal_right',
+++  mc: 'circle',
+++  mr: 'rhombus',
+++  vh: 'half_vertical',
+++  hh: 'half_horizontal',
+++  vhr: 'half_vertical_right',
+++  hhb: 'half_horizontal_bottom',
+++  bo: 'border',
+++  cbo: 'curly_border',
+++  gra: 'gradient',
+++  gru: 'gradient_up',
+++  bri: 'bricks',
+++  glb: 'globe',
+++  cre: 'creeper',
+++  sku: 'skull',
+++  flo: 'flower',
+++  moj: 'mojang',
+++  pig: 'piglin'
++ }
++ 
++-// Basic pattern rendering (simplified - just solid colors for now)
++-const renderPattern = (ctx: OffscreenCanvasRenderingContext2D, pattern: string, color: string, x: number, y: number, width: number, height: number) => {
++-  ctx.fillStyle = color
++-  // For now, just render basic patterns as solid colors
++-  // TODO: Implement actual pattern shapes (stripes, crosses, etc.)
++-  switch (pattern) {
++-    case 'bs': // Base
++-      ctx.fillRect(x, y, width, height)
++-      break
++-    case 'ls': // Left stripe
++-      ctx.fillRect(x, y, width / 3, height)
++-      break
++-    case 'rs': // Right stripe
++-      ctx.fillRect(x + (width * 2) / 3, y, width / 3, height)
++-      break
++-    case 'ts': // Top stripe
++-      ctx.fillRect(x, y, width, height / 3)
++-      break
++-    case 'ms': // Middle stripe
++-      ctx.fillRect(x, y + height / 3, width, height / 3)
++-      break
++-    case 'drs': // Down-right stripe
++-      ctx.fillRect(x, y, width / 2, height / 2)
++-      break
++-    case 'dls': // Down-left stripe
++-      ctx.fillRect(x + width / 2, y, width / 2, height / 2)
++-      break
++-    case 'ss': // Small stripes
++-      for (let i = 0; i < width; i += 2) {
++-        ctx.fillRect(x + i, y, 1, height)
++-      }
++-      break
++-    case 'cr': // Cross
++-      ctx.fillRect(x, y + height / 3, width, height / 3)
++-      ctx.fillRect(x + width / 3, y, width / 3, height)
++-      break
++-    case 'sc': // Straight cross
++-      ctx.fillRect(x, y + height / 2 - 1, width, 2)
++-      ctx.fillRect(x + width / 2 - 1, y, 2, height)
++-      break
++-    default:
++-      // Default: fill entire area
++-      ctx.fillRect(x, y, width, height)
+++const dyeName = (color: unknown) => String(color ?? 'white').replace(/^minecraft:/, '')
+++const isTextureName = (name: string) => /^[a-z0-9_./-]+$/.test(name) && !name.includes('..')
+++
+++/** a banner's pattern layers, bottom first (at most 16, as the game draws them) */
+++export function bannerLayers(blockEntity: any, version?: string): BannerLayer[] {
+++  const layers: BannerLayer[] = []
+++  if (Array.isArray(blockEntity?.patterns)) {
+++    for (const layer of blockEntity.patterns) {
+++      const raw = layer?.pattern
+++      const id = typeof raw === 'string' ? raw : raw?.asset_id
+++      if (typeof id !== 'string') continue
+++      // (an asset id is the texture's path under entity/banner/: minecraft:creeper → entity/banner/creeper.png)
+++      const name = id.replace(/^minecraft:/, '')
+++      if (isTextureName(name)) layers.push({ pattern: name, color: dyeName(layer.color) })
+++    }
+++  } else if (blockEntity?.Patterns || blockEntity?.Base !== undefined) {
+++    // (before 1.13 a colour is the dye's damage value, black first)
+++    const damageColors = !!version && versionToNumber(version) < versionToNumber('1.13')
+++    const dye = (id: unknown) => DYE_NAMES[damageColors ? 15 - Number(id) : Number(id)] ?? 'white'
+++    if (damageColors && blockEntity.Base !== undefined) layers.push({ pattern: 'base', color: dye(blockEntity.Base) })
+++    for (const layer of Array.isArray(blockEntity.Patterns) ? blockEntity.Patterns : []) {
+++      const name = LEGACY_PATTERNS[layer?.Pattern]
+++      if (name) layers.push({ pattern: name, color: dye(layer.Color ?? 0) })
+++    }
++   }
+++  return layers.slice(0, 16)
++ }
++ 
++-// Create a cache key from banner content (base color + patterns)
++-function createBannerCacheKey(baseColor: number, patterns: Array<{ Color?: number; Pattern?: string }> | undefined): string {
++-  if (!patterns || patterns.length === 0) {
++-    return `banner_${baseColor}_empty`
+++/** the patterns' masks, loaded once each (null: not loaded — none such in this release, or the request failed) */
+++const patternImages = new Map<string, Promise<ImageBitmap | null>>()
+++const PATTERN_RETRY_MS = 30_000
+++const patternImage = (name: string) => {
+++  let image = patternImages.get(name)
+++  if (!image) {
+++    image = loadImageFromUrl(`textures/entity/banner/${name}.png`).catch(err => {
+++      console.warn(`Banner pattern ${name} not loaded`, err)
+++      // (a failure is not kept for good: a banner drawn with it later loads it again — not at once, so that a pattern
+++      // this release lacks, a data pack's, is not asked for again by every banner)
+++      setTimeout(() => {
+++        if (patternImages.get(name) === image) patternImages.delete(name)
+++      }, PATTERN_RETRY_MS)
+++      return null
+++    })
+++    patternImages.set(name, image)
++   }
++-  const patternStr = patterns.map(p => `${p.Pattern ?? 'bs'}_${p.Color ?? 0}`).join(',')
++-  return `banner_${baseColor}_${patternStr}`
+++  return image
++ }
++ 
++-export const renderBanner = (
++-  baseColor: number,
++-  blockEntity: BannerBlockEntity,
++-  canvasCreator = (width: number, height: number): OffscreenCanvas => {
++-    return createCanvas(width, height)
++-  }
++-) => {
++-  // Create canvas with banner cloth size (20x40)
++-  const scale = 1
++-  const canvas = canvasCreator(BANNER_WIDTH * scale, BANNER_HEIGHT * scale)
+++/** draws the layers on the cloth's canvas: each mask's front and back of the flag tinted by its dye (texture colour × dye colour) */
+++export const renderBanner = async (layers: BannerLayer[], canvas: OffscreenCanvas) => {
+++  const images = await Promise.all(layers.map(layer => patternImage(layer.pattern)))
++   const ctx = canvas.getContext('2d')!
++-
++-  if (!ctx) {
++-    console.warn('Failed to get 2d context for banner rendering')
++-    return undefined
++-  }
++-
+++  const width = BANNER_WIDTH * FLAG_FACES.length
+++  const layerCanvas = createCanvas(width, BANNER_HEIGHT)
+++  const layerCtx = layerCanvas.getContext('2d', { willReadFrequently: true })!
+++  if (!ctx || !layerCtx) return
++   ctx.imageSmoothingEnabled = false
++-
++-  // Base color rendering disabled
++-  // // Always render base color first (even if no patterns)
++-  // const baseColorHex = BANNER_COLORS[baseColor] || BANNER_COLORS[15]
++-  // ctx.fillStyle = baseColorHex
++-  // ctx.fillRect(0, 0, BANNER_WIDTH * scale, BANNER_HEIGHT * scale)
++-
++-  // Render patterns on top of base color (if any)
++-  if (blockEntity?.Patterns && blockEntity.Patterns.length > 0) {
++-    for (const patternData of blockEntity.Patterns) {
++-      const colorId = patternData.Color ?? 0
++-      const pattern = patternData.Pattern ?? 'bs'
++-      const color = BANNER_COLORS[colorId] || BANNER_COLORS[0]
++-
++-      // Render each pattern on top of previous ones
++-      renderPattern(ctx, pattern, color, 0, 0, BANNER_WIDTH * scale, BANNER_HEIGHT * scale)
+++  layerCtx.imageSmoothingEnabled = false
+++  for (const [i, layer] of layers.entries()) {
+++    const image = images[i]
+++    if (!image) continue
+++    const tint = DYE_DIFFUSE_COLORS[layer.color] ?? DYE_DIFFUSE_COLORS.white
+++    layerCtx.clearRect(0, 0, width, BANNER_HEIGHT)
+++    const scale = image.width / 64
+++    for (const [face, u] of FLAG_FACES.entries()) {
+++      layerCtx.drawImage(image, u * scale, scale, BANNER_WIDTH * scale, BANNER_HEIGHT * scale, face * BANNER_WIDTH, 0, BANNER_WIDTH, BANNER_HEIGHT)
++     }
+++    const pixels = layerCtx.getImageData(0, 0, width, BANNER_HEIGHT)
+++    const { data } = pixels
+++    const r = (tint >> 16) & 0xff
+++    const g = (tint >> 8) & 0xff
+++    const b = tint & 0xff
+++    for (let p = 0; p < data.length; p += 4) {
+++      data[p] = (data[p] * r) / 255
+++      data[p + 1] = (data[p + 1] * g) / 255
+++      data[p + 2] = (data[p + 2] * b) / 255
+++    }
+++    layerCtx.putImageData(pixels, 0, 0)
+++    ctx.drawImage(layerCanvas, 0, 0)
++   }
++-
++-  return canvas
++ }
++ 
++ // Banner texture cache with reference counting
++ const bannerTextureCache = new Map<string, { texture: THREE.Texture; refCount: number }>()
++ 
+++/** the banner's patterns as a texture shared by every banner with the same ones (drawn once their masks are loaded); none for a plain banner */
++ export function getBannerTexture(worldRenderer: WorldRendererThree, blockName: string, blockEntity: any): THREE.Texture | undefined {
++-  // Extract base color from block name
++-  const baseColor = getBannerBaseColor(blockName)
+++  const layers = bannerLayers(blockEntity, worldRenderer?.version)
+++  if (!layers.length) return undefined
+++  const cacheKey = layers.map(layer => `${layer.pattern}:${layer.color}`).join(',')
++ 
++-  // Create cache key from banner content (not position)
++-  const cacheKey = createBannerCacheKey(baseColor, blockEntity?.Patterns)
++-
++-  // Check cache
++   const cached = bannerTextureCache.get(cacheKey)
++   if (cached) {
++     cached.refCount++
++     return cached.texture
++   }
++ 
++-  // Render new banner
++-  const canvas = renderBanner(baseColor, blockEntity)
++-  if (!canvas) return undefined
++-
+++  const canvas = createCanvas(BANNER_WIDTH * FLAG_FACES.length, BANNER_HEIGHT)
++   const tex = new THREE.Texture(canvas)
++   tex.magFilter = THREE.NearestFilter
++   tex.minFilter = THREE.NearestFilter
++   tex.needsUpdate = true
+++  void renderBanner(layers, canvas).then(() => {
+++    if (bannerTextureCache.get(cacheKey)?.texture === tex) tex.needsUpdate = true
+++  })
++ 
++   // Store in cache with reference count
++   bannerTextureCache.set(cacheKey, { texture: tex, refCount: 1 })
++@@ -204,6 +214,25 @@ export function releaseBannerTexture(texture: THREE.Texture): void {
++   }
++ }
++ 
+++/** the gap between the cloth's face and the patterns drawn over it (as a sign's text: clear of the depth noise) */
+++const PATTERN_DEPTH_GAP = 0.004
+++
+++/** a plane of the flag's size showing one face of the texture (0: the front, the left half; 1: the back) */
+++const flagPlane = (width: number, height: number, face: number, material: THREE.Material) => {
+++  const geometry = new THREE.PlaneGeometry(width, height)
+++  const uv = geometry.getAttribute('uv')
+++  for (let i = 0; i < uv.count; i++) uv.setX(i, (face + uv.getX(i)) / FLAG_FACES.length)
+++  const mesh = new THREE.Mesh(geometry, material)
+++  mesh.renderOrder = 999
+++  return mesh
+++}
+++
+++/**
+++ * The patterns' planes over the cloth of the block's model (block/banner/banner_*, block/wall_banner: 40/3 by 80/3
+++ * pixels; standing from 8/3 to 88/3 pixels high, its front 4/3 pixels in front of the pole's centre and its back 2/3; on
+++ * a wall from -40/3 to 40/3, its front 25/12 pixels off the wall — its back against the wall is left out), turned as the
+++ * banner: the front, and a standing banner's back (the masks' back of the flag, as the game draws it seen from behind).
+++ */
++ export function createBannerMesh(
++   position: Vec3,
++   rotation: number,
++@@ -211,49 +240,32 @@ export function createBannerMesh(
+    texture: THREE.Texture,
+    blockLightNorm = 0,
+    skyLightNorm = 1,
+ -  skyLevel = 1
+ +  lightmap?: Lightmap
+  ): THREE.Group & { bannerTexture?: THREE.Texture; bannerMaterial?: THREE.MeshBasicMaterial } {
+-   const bannerWidth = 13.6 / 16
+-   const bannerHeight = 28 / 16
+-@@ -234,7 +235,7 @@ export function createBannerMesh(
+-   }
++-  const bannerWidth = 13.6 / 16
++-  const bannerHeight = 28 / 16
++-  const clothXOffset = 0
++-
++-  let clothYOffset: number
++-  let clothZPosition: number
++-  let heightOffset: number
++-
++-  if (isWall) {
++-    // Wall banner: Cloth from [1.2, -14.6, 14.5] to [14.8, 13.4, 15]
++-    clothYOffset = (-14.6 + 13.4) / 2 / 16 - 0.5
++-    clothZPosition = 1 - 14.75 / 16 - 0.5
++-    heightOffset = 1 / 2
++-  } else {
++-    // Standing banner: Cloth from [1.2, 1.4, 7] to [14.8, 29.4, 7.5]
++-    clothYOffset = (1.4 + 29.4) / 2 / 16
++-    clothZPosition = 1 - 7.25 / 16 - 0.5
++-    heightOffset = 0
++-  }
+++  const bannerWidth = 40 / 3 / 16
+++  const bannerHeight = 80 / 3 / 16
+  
+    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true })
+ -  tintBannerMaterial(material, blockLightNorm, skyLightNorm, skyLevel)
++-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bannerWidth, bannerHeight), material)
++-  mesh.renderOrder = 999
++-
++-  const thickness = 0.5 / 16
++-  const wallSpacing = 0.25 / 16
++-  if (isWall) {
++-    mesh.position.set(clothXOffset, clothYOffset, clothZPosition + wallSpacing + 0.004)
++-  } else {
++-    mesh.position.set(clothXOffset, clothYOffset, clothZPosition + thickness / 2 + 0.004)
++-  }
+ +  tintBannerMaterial(material, blockLightNorm, skyLightNorm, lightmap)
+-   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bannerWidth, bannerHeight), material)
+-   mesh.renderOrder = 999
+  
++   const group = new THREE.Group() as THREE.Group & {
++     bannerTexture?: THREE.Texture
++     bannerMaterial?: THREE.MeshBasicMaterial
++   }
++   group.rotation.set(0, -THREE.MathUtils.degToRad(rotation * (isWall ? 90 : 45 / 2)), 0)
++-  group.add(mesh)
+++  const front = flagPlane(bannerWidth, bannerHeight, 0, material)
+++  if (isWall) {
+++    front.position.set(0, 0, -0.5 + 25 / 12 / 16 + PATTERN_DEPTH_GAP)
+++  } else {
+++    front.position.set(0, 1, 4 / 3 / 16 + PATTERN_DEPTH_GAP)
+++    const back = flagPlane(bannerWidth, bannerHeight, 1, material)
+++    back.rotation.y = Math.PI
+++    back.position.set(0, 1, 2 / 3 / 16 - PATTERN_DEPTH_GAP)
+++    group.add(back)
+++  }
+++  group.add(front)
++   group.bannerTexture = texture
++   group.bannerMaterial = material
++-  group.position.set(position.x + 0.5, position.y + heightOffset, position.z + 0.5)
+++  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
++   return group
++ }
+ diff --git a/src/three/cameraEnvironment.ts b/src/three/cameraEnvironment.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..787c7c5ab2be6798339f9a432a23f8170f187db5
+@@ -5626,7 +6766,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..64692ff74d5f096eff24d094bd4589be
+      const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
+  
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+-index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703fef035ed 100644
++index a660b3d0af893a2ac119c117db40f67efce68c6c..8d2211f1811323ac72ff3d409a018cd55cbd9380 100644
+ --- a/src/three/chunkMeshManager.ts
+ +++ b/src/three/chunkMeshManager.ts
+ @@ -4,22 +4,13 @@ import * as nbt from 'prismarine-nbt'
+@@ -5653,17 +6793,18 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+    type RenderOrigin
+  } from './shaders/legacyBlockShader'
+  import { sectionBoxInFrustum, setupLegacySectionMatrix, updateLegacySectionCullState } from './legacySectionCull'
+-@@ -33,7 +24,9 @@ import { armorModel } from './entity/armorModels'
++@@ -33,7 +24,10 @@ import { armorModel } from './entity/armorModels'
+  import { disposeObject } from './threeJsUtils'
+  import { getBannerTexture, createBannerMesh, releaseBannerTexture } from './bannerRenderer'
+  import { getSignTexture, releaseSignTexture, disposeAllSignTextures } from './signTextureCache'
+++import { readSignSide, signCanvasFontSize, type SignSide } from '../sign-renderer'
+ +import { playerHeadSkinUrl } from '../lib/utils/skins'
+  import { BlockEntityLightRegistry } from '../lib/blockEntityLightRegistry'
+ +import { setMaterialLightmap, type Lightmap } from '../lib/lightmap'
+  import { isClientLightTraceEnabled, recordClientLightTraceGpuSample } from '../lighting/debug/clientLightTrace'
+  import { SectionOcclusionCull, hsvToRgb } from './occlusion/sectionOcclusionCull'
+  import { SectionFadePass } from './sectionFadePass'
+-@@ -208,6 +201,7 @@ export class ChunkMeshManager {
++@@ -208,6 +202,7 @@ export class ChunkMeshManager {
+    ) {
+      this.updateViewDistance(viewDistance)
+      this.signHeadsRenderer = new SignHeadsRenderer(worldRenderer)
+@@ -5671,7 +6812,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+  
+      this.initializePool()
+    }
+-@@ -250,6 +244,7 @@ export class ChunkMeshManager {
++@@ -250,6 +245,7 @@ export class ChunkMeshManager {
+      if (!mat) return
+      const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+      mat.uniforms.u_atlas.value = atlas
+@@ -5679,7 +6820,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+      const resources = getShaderCubeResources()
+      if (!resources) return
+      const { tintPalette } = resources
+-@@ -263,37 +258,32 @@ export class ChunkMeshManager {
++@@ -263,37 +259,32 @@ export class ChunkMeshManager {
+  
+    syncLegacyShaderUniforms(): void {
+      const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+@@ -5727,7 +6868,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+    }
+  
+    setShadingTheme(theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
+-@@ -301,17 +291,6 @@ export class ChunkMeshManager {
++@@ -301,17 +292,6 @@ export class ChunkMeshManager {
+      if (cube) setCubeShadingTheme(cube, theme, cardinalLight)
+    }
+  
+@@ -5745,7 +6886,48 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+    private getLegacyShaderMaterial(): THREE.ShaderMaterial {
+      if (!this.legacyShaderMaterial) {
+        this.legacyShaderMaterial = createLegacyBlockMaterial()
+-@@ -1154,8 +1133,7 @@ export class ChunkMeshManager {
++@@ -934,10 +914,16 @@ export class ChunkMeshManager {
++ 
++   private disposeBlockEntityObject(object: THREE.Object3D) {
++     const reuse = object.userData.blockEntityReuse as BlockEntityReuse | undefined
++-    const withTextures = object as THREE.Object3D & { bannerMaterial?: THREE.MeshBasicMaterial; bannerTexture?: THREE.Texture; signTexture?: THREE.Texture }
+++    const withTextures = object as THREE.Object3D & {
+++      bannerMaterial?: THREE.MeshBasicMaterial
+++      bannerTexture?: THREE.Texture
+++      signTextures?: THREE.Texture[]
+++      signMaterials?: THREE.MeshBasicMaterial[]
+++    }
++     if (withTextures.bannerMaterial) this.blockEntityLightRegistry.unregister(withTextures.bannerMaterial)
++     if (withTextures.bannerTexture) this.releaseBlockEntityTexture(releaseBannerTexture, withTextures.bannerTexture)
++-    if (withTextures.signTexture) this.releaseBlockEntityTexture(releaseSignTexture, withTextures.signTexture)
+++    for (const material of withTextures.signMaterials ?? []) this.blockEntityLightRegistry.unregister(material)
+++    for (const texture of withTextures.signTextures ?? []) this.releaseBlockEntityTexture(releaseSignTexture, texture)
++     this.worldRenderer.sceneOrigin.removeAndUntrackAll(object)
++     object.removeFromParent()
++     // sign and banner textures are shared (released above), head skins belong to the head
++@@ -1091,10 +1077,10 @@ export class ChunkMeshManager {
++         const signsContainer = new THREE.Group()
++         signsContainer.name = 'signs'
++         signsContainer.matrixAutoUpdate = false
++-        for (const [posKey, { isWall, isHanging, rotation }] of Object.entries(geometryData.signs)) {
+++        for (const [posKey, { isWall, isHanging, rotation, blockLightNorm = 0, skyLightNorm = 1 }] of Object.entries(geometryData.signs)) {
++           const signBlockEntity = this.worldRenderer.blockEntities[posKey]
++           if (!signBlockEntity) continue
++-          const signature = `${isWall}|${isHanging}|${rotation}`
+++          const signature = `${isWall}|${isHanging}|${rotation}|${blockLightNorm}|${skyLightNorm}`
++           const reused = this.takeReusableBlockEntity('sign', posKey, signature, signBlockEntity)
++           if (reused) {
++             signsContainer.add(reused)
++@@ -1103,6 +1089,8 @@ export class ChunkMeshManager {
++           const [x, y, z] = posKey.split(',')
++           const sign = this.signHeadsRenderer.renderSign(new Vec3(+x, +y, +z), rotation, isWall, isHanging, nbt.simplify(signBlockEntity))
++           if (!sign) continue
+++          // (text without glow ink takes the sign's light, as banners do; glowing text stays full bright)
+++          for (const material of sign.signMaterials ?? []) this.blockEntityLightRegistry.register({ material, blockLightNorm, skyLightNorm })
++           sign.userData.blockEntityReuse = { kind: 'sign', posKey, signature, entity: signBlockEntity } satisfies BlockEntityReuse
++           signsContainer.add(sign)
++         }
++@@ -1154,8 +1142,7 @@ export class ChunkMeshManager {
+            const [x, y, z] = posKey.split(',')
+            const bannerTexture = getBannerTexture(this.worldRenderer, blockName, nbt.simplify(bannerBlockEntity))
+            if (!bannerTexture) continue
+@@ -5755,7 +6937,19 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.register({
+                material: banner.bannerMaterial,
+-@@ -1942,21 +1920,10 @@ class SignHeadsRenderer {
++@@ -1349,8 +1336,9 @@ export class ChunkMeshManager {
++       // Release shared sign textures (refcount) before disposing meshes
++       if (sectionObject.signsContainer) {
++         for (const child of sectionObject.signsContainer.children) {
++-          const sign = child as THREE.Group & { signTexture?: THREE.Texture }
++-          if (sign.signTexture) this.releaseBlockEntityTexture(releaseSignTexture, sign.signTexture)
+++          const sign = child as THREE.Group & { signTextures?: THREE.Texture[]; signMaterials?: THREE.MeshBasicMaterial[] }
+++          for (const material of sign.signMaterials ?? []) this.blockEntityLightRegistry.unregister(material)
+++          for (const texture of sign.signTextures ?? []) this.releaseBlockEntityTexture(releaseSignTexture, texture)
++         }
++         this.disposeContainer(sectionObject.signsContainer, false)
++       }
++@@ -1942,21 +1930,10 @@ class SignHeadsRenderer {
+    }
+  
+    renderHead(position: Vec3, rotation: number, isWall: boolean, blockEntity) {
+@@ -5780,8 +6974,84 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..13217563d5e59a23ae8a2dca04d59703
+  
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
++@@ -1976,36 +1953,51 @@ class SignHeadsRenderer {
++     }
++   }
++ 
+++  /**
+++   * Orthros: a sign's text as SignRenderer / HangingSignRenderer place it: the front's and — standing and hanging signs; a
+++   * wall sign's back is against its wall — the back's, turned half a turn, each a plane of its side's texture (none when
+++   * the side shows nothing) centred on the text's origin, just off the board's face, a font pixel 1/96 of a block (a
+++   * hanging sign's 0.9/64). `signTextures`: the shared textures to release; `signMaterials`: the materials the sign's
+++   * light tints (a side with glow ink is full bright).
+++   */
++   renderSign(position: Vec3, rotation: number, isWall: boolean, isHanging: boolean, blockEntity) {
++-    const tex = getSignTexture(this.worldRendererThree, blockEntity, isHanging)
++-
++-    if (!tex) return
++-
++-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
++-    mesh.renderOrder = 999
++-
++-    const lineHeight = 7 / 16
++-    const scaleFactor = isHanging ? 1.3 : 1
++-    mesh.scale.set(1 * scaleFactor, lineHeight * scaleFactor, 1 * scaleFactor)
++-
+++    const sides: SignSide[] = isWall && !isHanging ? ['front_text'] : ['front_text', 'back_text']
+++    const group = new THREE.Group() as THREE.Group & { signTextures?: THREE.Texture[]; signMaterials?: THREE.MeshBasicMaterial[] }
+++    const textures: THREE.Texture[] = []
+++    const litMaterials: THREE.MeshBasicMaterial[] = []
+++    const fontPixel = isHanging ? 0.9 / 64 : 1 / 96
+++    const canvasSize = signCanvasFontSize(isHanging)
++     const thickness = (isHanging ? 2 : 1.5) / 16
++     const wallSpacing = 0.25 / 16
++-    if (isWall && !isHanging) {
++-      mesh.position.set(0, 0, -0.5 + thickness + wallSpacing + SIGN_TEXT_DEPTH_GAP)
++-    } else {
++-      mesh.position.set(0, 0, thickness / 2 + SIGN_TEXT_DEPTH_GAP)
+++    const depth = isWall && !isHanging ? -0.5 + thickness + wallSpacing + SIGN_TEXT_DEPTH_GAP : thickness / 2 + SIGN_TEXT_DEPTH_GAP
+++    for (const side of sides) {
+++      const tex = getSignTexture(this.worldRendererThree, blockEntity, isHanging, side === 'back_text')
+++      if (!tex) continue
+++      const material = new THREE.MeshBasicMaterial({ map: tex, transparent: true })
+++      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
+++      mesh.renderOrder = 999
+++      mesh.scale.set(canvasSize.width * fontPixel, canvasSize.height * fontPixel, 1)
+++      if (side === 'back_text') {
+++        mesh.rotation.y = Math.PI
+++        mesh.position.set(0, 0, -depth)
+++      } else {
+++        mesh.position.set(0, 0, depth)
+++      }
+++      // static: matrices computed once (and again when the scene origin moves), not composed every frame
+++      mesh.matrixAutoUpdate = false
+++      mesh.updateMatrix()
+++      group.add(mesh)
+++      textures.push(tex)
+++      if (!readSignSide(blockEntity, side)?.glowing) litMaterials.push(material)
++     }
+++    if (!textures.length) return
++ 
++-    const group = new THREE.Group() as THREE.Group & { signTexture?: THREE.Texture }
++     group.rotation.set(0, -THREE.MathUtils.degToRad(rotation * (isWall ? 90 : 45 / 2)), 0)
++-    group.add(mesh)
++-    group.signTexture = tex
++-    const height = (isHanging ? 10 : 8) / 16
++-    const heightOffset = (isHanging ? 0 : isWall ? 4.333 : 9.333) / 16
++-    const textPosition = height / 2 + heightOffset
++-    // static: matrices computed once (and again when the scene origin moves), not composed every frame
++-    mesh.matrixAutoUpdate = false
++-    mesh.updateMatrix()
+++    group.signTextures = textures
+++    group.signMaterials = litMaterials
+++    // (the text's origin: the board's centre — standing 0.75 × 2/3 + 1/3, on a wall 0.3125 lower; a hanging sign's
+++    // 0.9375 - 0.3125 - 0.32)
+++    const textPosition = isHanging ? 0.305 : isWall ? 0.5 - 0.3125 + 1 / 3 : 0.5 + 1 / 3
++     group.matrixAutoUpdate = false
++     this.worldRendererThree.sceneOrigin.track(group, { updateMatrix: true })
++     group.position.set(position.x + 0.5, position.y + textPosition, position.z + 0.5)
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf7323b01855a 100644
++index b821d1897a4c4709676891643f85684014e4ff02..dc2d3ca374bc55b7a1263ab153179c3696b600b5 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,23 @@ import { snakeCase } from 'change-case'
+@@ -5789,6 +7059,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  import { Team } from 'mineflayer'
+  import PrismarineChatLoader from 'prismarine-chat'
+ -import { loadSkinFromUsername, loadSkinImage, stevePngUrl } from '../lib/utils/skins'
++-import { renderComponent } from '../sign-renderer'
++-import { createCanvas } from '../lib/utils'
+ +import {
+ +  ALL_MODEL_PARTS,
+ +  applyModelParts,
+@@ -5801,8 +7073,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+ +  skinModelType,
+ +  stevePngUrl
+ +} from '../lib/utils/skins'
+- import { renderComponent } from '../sign-renderer'
+- import { createCanvas } from '../lib/utils'
+++import { componentPlainText, renderComponent } from '../sign-renderer'
+++import { createCanvas, versionToNumber } from '../lib/utils'
+  import { configurePlayerSkinMaterials, PlayerObjectType } from '../lib/createPlayerObject'
+  import { getBlockMeshFromModel } from './holdingBlock'
+ +import { getItemMapId, MAP_IMAGE_EXTENT } from './heldMap'
+@@ -5852,7 +7124,53 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -319,8 +356,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -202,6 +239,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++   ctx.restore()
++ }
++ 
+++/** (Orthros: an entity's name or a text display's text is a JSON string before 1.20.3, a component since — a string then is plain text) */
+++const nameJsonStrings = (version: string | undefined) => !version || versionToNumber(version) < versionToNumber('1.20.3')
+++
++ function getUsernameTexture(
++   { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
++   { fontFamily = 'mojangles' }: any,
++@@ -209,6 +249,7 @@ function getUsernameTexture(
++ ) {
++   const measureCanvas = createCanvas(64, 64)
++   const PrismarineChat = PrismarineChatLoader(version)
+++  const jsonStrings = nameJsonStrings(version)
++ 
++   const measureCtx = measureCanvas.getContext('2d')
++   if (!measureCtx) throw new Error('Could not get 2d context')
++@@ -217,7 +258,8 @@ function getUsernameTexture(
++   const padding = 5
++   measureCtx.font = `${fontSize}px ${fontFamily}`
++ 
++-  const plainLines = String(typeof username === 'string' ? username : new PrismarineChat(username).toString()).split('\n')
+++  // (Orthros: measured from the text drawn — the same reader as renderComponent's: language, keybinds, § codes)
+++  const plainLines = componentPlainText(username, PrismarineChat, jsonStrings).split('\n')
++   let textWidth = 0
++   for (const line of plainLines) {
++     const width = measureCtx.measureText(line).width + padding * 2
++@@ -236,7 +278,7 @@ function getUsernameTexture(
++   if (!textCtx) throw new Error('Could not get 2d context')
++ 
++   textCtx.globalAlpha = nameTagTextOpacity / 255
++-  const textRendered = renderComponent(username, PrismarineChat, textCanvas, fontSize, 'white', -padding + fontSize)
+++  const textRendered = renderComponent(username, PrismarineChat, textCanvas, fontSize, 'white', -padding + fontSize, jsonStrings)
++   if (!textRendered) return undefined
++   textCtx.globalAlpha = 1
++ 
++@@ -273,7 +315,7 @@ const addNametag = (entity, options: { fontFamily: string }, mesh, version: stri
++   }
++   if (entity.username === undefined || entity.username === null) return
++ 
++-  const plainUsername = typeof entity.username === 'string' ? entity.username : new (PrismarineChatLoader(version))(entity.username).toString()
+++  const plainUsername = componentPlainText(entity.username, PrismarineChatLoader(version), nameJsonStrings(version))
++   if (plainUsername.startsWith('EMPTY')) return
++ 
++   const canvas = getUsernameTexture(entity, options, version)
++@@ -319,8 +361,8 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -5863,7 +7181,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -362,24 +399,13 @@ function getEntityMesh(
++@@ -362,24 +404,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -5895,7 +7213,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +418,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +423,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -5927,7 +7245,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +453,26 @@ export class Entities {
++@@ -402,10 +458,26 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -5955,7 +7273,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,7 +524,13 @@ export class Entities {
++@@ -457,7 +529,13 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -5970,7 +7288,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      }
+      this.playerEntity.originalEntity = { ...playerData, name: 'player' } as SceneEntity['originalEntity']
+  
+-@@ -477,13 +550,52 @@ export class Entities {
++@@ -477,13 +555,52 @@ export class Entities {
+      this.invalidateEntityLight(this.playerEntity)
+    }
+  
+@@ -6024,7 +7342,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      this.currentSkinUrls = {}
+      this.playerVoiceStates = {}
+  
+-@@ -620,6 +732,9 @@ export class Entities {
++@@ -620,6 +737,9 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -6034,7 +7352,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        if (!isPlayerEntity && playerObject) {
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+-@@ -665,9 +780,114 @@ export class Entities {
++@@ -665,9 +785,114 @@ export class Entities {
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+      this.updateBoatPaddleAnimations(dt)
+@@ -6149,7 +7467,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+    private applyRemoteBoatPassengerRotations() {
+      processRemoteBoatPassengerRotations({
+        entities: this.entities as Record<string, RemoteBoatPassengerEntity>,
+-@@ -753,7 +973,8 @@ export class Entities {
++@@ -753,7 +978,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -6159,7 +7477,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      })
+    }
+  
+-@@ -889,7 +1110,8 @@ export class Entities {
++@@ -889,7 +1115,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -6169,7 +7487,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1155,7 @@ export class Entities {
++@@ -933,9 +1160,7 @@ export class Entities {
+        return
+      }
+  
+@@ -6180,7 +7498,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -991,13 +1211,23 @@ export class Entities {
++@@ -991,13 +1216,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -6206,7 +7524,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1048,6 +1278,8 @@ export class Entities {
++@@ -1048,6 +1283,8 @@ export class Entities {
+        if (!playerObject.backEquipment) {
+          playerObject.backEquipment = 'cape'
+        }
+@@ -6215,7 +7533,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1297,14 @@ export class Entities {
++@@ -1065,14 +1302,14 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -6233,7 +7551,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        return
+      }
+  
+-@@ -1091,7 +1323,7 @@ export class Entities {
++@@ -1091,7 +1328,7 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -6242,7 +7560,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      const playerObject =
+        entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : (this.getPlayerObject(entityPlayerId) ?? this.playerEntity?.playerObject)
+  
+-@@ -1139,6 +1371,8 @@ export class Entities {
++@@ -1139,6 +1376,8 @@ export class Entities {
+        mesh.scale.set(SCALE, SCALE, SCALE)
+        const outerGroup = new THREE.Group()
+        outerGroup.add(mesh)
+@@ -6251,7 +7569,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        return {
+          mesh: outerGroup,
+          isBlock: true,
+-@@ -1163,9 +1397,15 @@ export class Entities {
++@@ -1163,9 +1402,15 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -6268,7 +7586,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1175,12 +1415,15 @@ export class Entities {
++@@ -1175,12 +1420,15 @@ export class Entities {
+        }
+        result.mesh.scale.set(SCALE, SCALE, SCALE)
+  
+@@ -6285,7 +7603,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      }
+    }
+  
+-@@ -1195,7 +1438,8 @@ export class Entities {
++@@ -1195,7 +1443,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -6295,7 +7613,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1447,12 @@ export class Entities {
++@@ -1203,6 +1452,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -6308,7 +7626,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1259,7 +1509,9 @@ export class Entities {
++@@ -1259,7 +1514,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -6319,7 +7637,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1292,6 +1544,9 @@ export class Entities {
++@@ -1292,6 +1549,9 @@ export class Entities {
+              }
+            }
+          }
+@@ -6329,7 +7647,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        } else if (isPlayerModel) {
+          const wrapper = new THREE.Group()
+          const playerObject = this.setupPlayerObject(entity, wrapper, overrides)
+-@@ -1308,14 +1563,15 @@ export class Entities {
++@@ -1308,14 +1568,15 @@ export class Entities {
+            applyPlayerNametagTransform(nametag, playerObject)
+          }
+        } else {
+@@ -6347,7 +7665,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        }
+        // set initial position so there are no weird jumps update after
+        const pos = entity.pos ?? entity.position
+-@@ -1335,10 +1591,19 @@ export class Entities {
++@@ -1335,10 +1596,19 @@ export class Entities {
+        e = group
+        e.name = 'entity'
+        e['realName'] = entity.name
+@@ -6368,7 +7686,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,13 +1614,22 @@ export class Entities {
++@@ -1349,13 +1619,22 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -6392,7 +7710,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+        if (entity.renderHints) {
+          e.originalEntity.renderHints = entity.renderHints
+        }
+-@@ -1378,12 +1652,8 @@ export class Entities {
++@@ -1378,12 +1657,8 @@ export class Entities {
+        }
+      }
+      // ---
+@@ -6407,7 +7725,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      // entity specific meta
+      const textDisplayMeta = getSpecificEntityMetadata('text_display', entity, this.mcData)
+      const displayTextRaw = textDisplayMeta?.text || (meta.custom_name_visible && meta.custom_name)
+-@@ -1491,7 +1761,9 @@ export class Entities {
++@@ -1491,7 +1766,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -6418,7 +7736,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +1772,7 @@ export class Entities {
++@@ -1500,9 +1777,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -6429,7 +7747,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,8 +1786,8 @@ export class Entities {
++@@ -1516,8 +1791,8 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -6440,7 +7758,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+            // TODO: Use proper larger item frame model when a map exists
+            mesh!.scale.set(16 / 12, 16 / 12, 1)
+            // Handle map rotation (4 possibilities, 90° increments)
+-@@ -1525,10 +1795,12 @@ export class Entities {
++@@ -1525,10 +1800,12 @@ export class Entities {
+          } else {
+            // Handle regular item rotation (8 possibilities, 45° increments)
+            const itemMesh = this.getItemMesh(item, {
+@@ -6455,7 +7773,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+              if (itemMesh.isBlock) {
+                itemMesh.mesh.scale.set(0.25, 0.25, 0.25)
+              } else {
+-@@ -1545,6 +1817,8 @@ export class Entities {
++@@ -1545,6 +1822,8 @@ export class Entities {
+        }
+      }
+  
+@@ -6464,7 +7782,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1560,6 +1834,132 @@ export class Entities {
++@@ -1560,6 +1839,132 @@ export class Entities {
+      }
+    }
+  
+@@ -6597,7 +7915,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+      if (entity.renderHints) {
+        const hints = entity.renderHints as EntityRenderHints
+-@@ -1611,6 +2011,15 @@ export class Entities {
++@@ -1611,6 +2016,15 @@ export class Entities {
+        e.userData._horseHeadYaw = typeof headYaw === 'number' && Number.isFinite(headYaw) ? headYaw : entity.yaw
+        e.userData._horseBodyYaw = typeof entity.yaw === 'number' && Number.isFinite(entity.yaw) ? entity.yaw : 0
+      }
+@@ -6613,7 +7931,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1721,29 +2130,65 @@ export class Entities {
++@@ -1721,29 +2135,65 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -6690,7 +8008,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2196,13 @@ export class Entities {
++@@ -1751,12 +2201,13 @@ export class Entities {
+      })
+    }
+  
+@@ -6709,7 +8027,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +2212,8 @@ export class Entities {
++@@ -1766,7 +2217,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -6719,7 +8037,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +2223,11 @@ export class Entities {
++@@ -1776,10 +2228,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -6733,7 +8051,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,12 +2243,6 @@ export class Entities {
++@@ -1795,12 +2248,6 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -6746,7 +8064,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+    addItemModel(entityMesh: SceneEntity, hand: 'left' | 'right', item: EquipmentItem, isPlayer = false) {
+      const bedrockParentName = `bone_${hand}item`
+      const itemName = `custom_item_${hand}`
+-@@ -1825,7 +2267,9 @@ export class Entities {
++@@ -1825,7 +2272,9 @@ export class Entities {
+      if (!item) return
+  
+      const itemObject = this.getItemMesh(item, {
+@@ -6757,7 +8075,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      })
+      if (itemObject?.mesh) {
+        let added = false
+-@@ -1988,11 +2432,24 @@ export class Entities {
++@@ -1988,11 +2437,24 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -6785,7 +8103,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+      addArmorModel(this.worldRenderer, entityMesh, 'feet', entity.equipment[2])
+      addArmorModel(this.worldRenderer, entityMesh, 'legs', entity.equipment[3], 2)
+      addArmorModel(this.worldRenderer, entityMesh, 'chest', entity.equipment[4])
+-@@ -2005,7 +2462,7 @@ export class Entities {
++@@ -2005,7 +2467,7 @@ export class Entities {
+        if (playerObject.backEquipment === 'elytra') {
+          void this.loadAndApplyCape(entity.id, elytraTexture)
+        }
+@@ -6794,7 +8112,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+          playerObject.cape.visible = false
+        }
+      }
+-@@ -2068,31 +2525,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2068,31 +2530,18 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+    const isPlayerHead = slotType === 'head' && item.name === 'player_head'
+    if (isPlayerHead) {
+      removeArmorModel(entityMesh, slotType)
+@@ -6833,7 +8151,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+    }
+    const armorMaterial = itemParts[0]
+    if (!texturePath) {
+-@@ -2131,19 +2575,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
++@@ -2131,19 +2580,16 @@ function addArmorModel(worldRenderer: WorldRendererThree, entityMesh: THREE.Obje
+      }
+    }
+    if (armorMaterial === 'leather' && !overlay) {
+@@ -6859,7 +8177,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b63f53f0ad805a04dd5753e65b9bf732
+    const group = new THREE.Object3D()
+    group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+    group.add(mesh)
+-@@ -2158,3 +2599,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
++@@ -2158,3 +2604,7 @@ function removeArmorModel(entityMesh: THREE.Object3D, slotType: string) {
+      }
+    }
+  }
+@@ -16489,6 +17807,77 @@ index 0000000000000000000000000000000000000000..0a0dba911fe5d97cf1bf9134f2ae7698
+ +}
+ +
+ +installVanillaFog()
++diff --git a/src/three/signTextureCache.ts b/src/three/signTextureCache.ts
++index 86955976e6330593d3f978fdd0b0157cd0ef3cc7..0aece86a25d80d77d54863f638c6a85ff7b3bcc8 100644
++--- a/src/three/signTextureCache.ts
+++++ b/src/three/signTextureCache.ts
++@@ -1,38 +1,49 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
++ import PrismarineChatLoader from 'prismarine-chat'
++-import { renderSign } from '../sign-renderer'
+++import { readSignSide, renderSign, type SignSide } from '../sign-renderer'
+++import { versionToNumber } from '../lib/utils'
++ import type { WorldRendererThree } from './worldRendererThree'
++ 
++ const signTextureCache = new Map<string, { texture: THREE.Texture; refCount: number }>()
++ 
+++/** (prismarine-chat for a version: its registry is made once, not for every sign) */
+++const chatByVersion = new Map<string, any>()
+++const chatFor = (version: string) => {
+++  let chat = chatByVersion.get(version)
+++  if (!chat) {
+++    chat = PrismarineChatLoader(version)
+++    chatByVersion.set(version, chat)
+++  }
+++  return chat
+++}
+++
+++/** (a sign's messages are JSON strings before 1.21.5, text components since — a string then is plain text) */
+++const jsonStringsFor = (version: string | undefined) => !version || versionToNumber(version) < versionToNumber('1.21.5')
+++
++ // Build the key ONLY from fields that change rendered pixels, so two signs
++ // with identical visible text share a texture even if other NBT differs.
++-function createSignCacheKey(blockEntity: any, isHanging: boolean, backSide: boolean): string {
++-  let lines: string[]
++-  let color: string
++-  if (blockEntity && 'front_text' in blockEntity) {
++-    // 1.20+
++-    lines = blockEntity.front_text?.messages ?? []
++-    color = blockEntity.front_text?.color || 'black'
++-  } else {
++-    // legacy
++-    lines = [blockEntity?.Text1, blockEntity?.Text2, blockEntity?.Text3, blockEntity?.Text4]
++-    color = blockEntity?.Color || 'black'
++-  }
+++// (Orthros: the side's lines — components as JSON, not "[object Object]" —, dye and glow ink)
+++function createSignCacheKey(blockEntity: any, isHanging: boolean, side: SignSide, jsonStrings: boolean): string | undefined {
+++  const text = readSignSide(blockEntity, side)
+++  if (!text) return undefined
+++  const lines = text.messages.map(line => (typeof line === 'string' ? line : JSON.stringify(line) ?? ''))
++   // \0 separator: cannot appear in JSON text components, so no key collisions
++-  return `${isHanging ? 1 : 0}|${backSide ? 1 : 0}|${color}|${lines.join('\0')}`
+++  return `${isHanging ? 1 : 0}|${side}|${jsonStrings ? 1 : 0}|${text.color}|${text.glowing ? 1 : 0}|${lines.join('\0')}`
++ }
++ 
++ export function getSignTexture(worldRenderer: WorldRendererThree, blockEntity: any, isHanging: boolean, backSide = false): THREE.Texture | undefined {
++-  const cacheKey = createSignCacheKey(blockEntity, isHanging, backSide)
+++  const side: SignSide = backSide ? 'back_text' : 'front_text'
+++  const jsonStrings = jsonStringsFor(worldRenderer.version)
+++  const cacheKey = createSignCacheKey(blockEntity, isHanging, side, jsonStrings)
+++  if (cacheKey === undefined) return undefined
++   const cached = signTextureCache.get(cacheKey)
++   if (cached) {
++     cached.refCount++
++     return cached.texture
++   }
++-  const PrismarineChat = PrismarineChatLoader(worldRenderer.version)
++-  const canvas = renderSign(blockEntity, isHanging, PrismarineChat)
+++  const PrismarineChat = chatFor(worldRenderer.version)
+++  const canvas = renderSign(blockEntity, isHanging, PrismarineChat, undefined, undefined, { side, jsonStrings })
++   if (!canvas) return undefined
++   const tex = new THREE.Texture(canvas)
++   tex.magFilter = THREE.NearestFilter
+ diff --git a/src/three/skyboxFog.test.ts b/src/three/skyboxFog.test.ts
+ index 8ec1af694d4f0c0eb826b55d4f1de8f3e9190cd5..bacdf6630515720e23d9188393368baea1b3e53b 100644
+ --- a/src/three/skyboxFog.test.ts
+@@ -17441,6 +18830,29 @@ index 0000000000000000000000000000000000000000..360716ee33eb42daa934a146aa97a18c
+ +  expect(projection.elements[0]).toBeCloseTo(1 / k)
+ +  expect(projection.elements[5]).toBeCloseTo(1)
+ +})
++diff --git a/src/three/tests/signTextureCache.test.ts b/src/three/tests/signTextureCache.test.ts
++index d551cde3a2cf0122dd5b867f29c270cd137b5dc0..b64d76d7f9690f758819b2843872ea20322c31ce 100644
++--- a/src/three/tests/signTextureCache.test.ts
+++++ b/src/three/tests/signTextureCache.test.ts
++@@ -3,7 +3,8 @@ import { test, expect, vi, beforeEach } from 'vitest'
++ import * as THREE from 'three'
++ 
++ const renderSignMock = vi.fn()
++-vi.mock('../../sign-renderer', () => ({
+++vi.mock('../../sign-renderer', async importOriginal => ({
+++  ...(await importOriginal<any>()),
++   renderSign: (...args: unknown[]) => renderSignMock(...args)
++ }))
++ 
++@@ -86,7 +87,7 @@ test('getSignTexture: key ignores irrelevant NBT fields', () => {
++   const base = { Text1: '{"text":"Hello"}', Color: 'black' }
++ 
++   const tex1 = getSignTexture(wr, base, false)!
++-  const tex2 = getSignTexture(wr, { ...base, GlowingText: 1, is_waxed: 1 }, false)!
+++  const tex2 = getSignTexture(wr, { ...base, is_waxed: 1 }, false)!
++ 
++   expect(tex2).toBe(tex1)
++   expect(renderSignMock).toHaveBeenCalledTimes(1)
+ diff --git a/src/three/tests/threeJsSound.test.ts b/src/three/tests/threeJsSound.test.ts
+ index 996311b9cf3e0b6da2ebd887ba5be0eefb4e6f6a..7d2a1bffcf530410699c731f68daab4411d6a2f0 100644
+ --- a/src/three/tests/threeJsSound.test.ts
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index 925b5dd..1069e90 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -16,6 +16,7 @@ import { watchOptionsAfterWorldViewInit } from './watchOptions'
+ import { updateLightRemeshBlockKey } from './mineflayer/updateLightRemeshKey'
+ import { buildEntityRenderHints } from './boatRenderHints'
+ import { mobLookOf } from './mobVariants'
++import { redrawBlockEntity } from './blockEntities'
+ 
+ // do not import this. Use global appViewer instead (without window prefix).
+ export const appViewer = new AppViewer()
+@@ -240,6 +241,10 @@ const connectAppWorldViewToBot = () => {
+       const stateId = newBlock.stateId ?? ((newBlock.type << 4) | newBlock.metadata)
+       appViewer.worldView?.emit('blockUpdate', { pos: oldBlock.position, stateId })
+     },
++    // (Orthros: a sign's text, dye or glow, a banner, a head changed in place: drawn again at once — blockEntities.ts)
++    blockEntityData (block: any) {
++      redrawBlockEntity(block)
++    },
+     time () {
+       appViewer.worldView?.emit('time', bot.time.timeOfDay)
+     },
+diff --git a/src/blockEntities.ts b/src/blockEntities.ts
+new file mode 100644
+index 0000000..ac8fe7e
+--- /dev/null
++++ b/src/blockEntities.ts
+@@ -0,0 +1,95 @@
++// Orthros: signs, banners and the other block entities as the game shows them (docs/browser-ports.md, "Minecraft ports").
++// - Their data changed in place (a sign written, dyed or glow-inked, a banner's patterns, a head's owner): mineflayer's
++//   blockEntityData — its section drawn again at once (the renderer reuses a sign, head or banner only while its block
++//   entity object is the same; nothing else redrew it until the section was meshed again for another reason).
++// - The text of signs and name tags is read as the chat reads it (chatUtils: translations in the player's language,
++//   keybinds named after the player's keys, § codes): the renderer's reader set to it.
++// - The sign editor's helpers: a side's lines as plain text (vanilla's Component#getString) and its width limit
++//   (vanilla's Font#width with the default font's advances: 90 pixels, 60 on a hanging sign).
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { setTextComponentReader, signMaxLineWidth, signTextColors, textWidth } from 'minecraft-renderer/src/sign-renderer'
++import nbt from 'prismarine-nbt'
++import { formatMessage, isAllowedChatCharacter } from './chatUtils'
++
++setTextComponentReader(component => formatMessage(component as any))
++
++// ---------------------------------------------------------------- block entity data changed: its section again
++const sectionsToRedraw = new Set<string>()
++
++/** mineflayer's blockEntityData (a tile_entity_data packet): the block's section meshed again in full, once per task */
++export const redrawBlockEntity = (block: { position?: { x: number, y: number, z: number } } | null | undefined) => {
++  const pos = block?.position
++  const world = (globalThis as any).world
++  if (!pos || !world?.requestFullGeometry) return
++  const height = world.getSectionHeight?.() ?? 16
++  if (sectionsToRedraw.size === 0) {
++    queueMicrotask(() => {
++      // (requestFullGeometry: the mesher may not answer "unchanged" — the blocks are the same, their entity is not)
++      for (const key of sectionsToRedraw) (globalThis as any).world?.requestFullGeometry?.(key)
++      sectionsToRedraw.clear()
++    })
++  }
++  sectionsToRedraw.add(`${Math.floor(pos.x / 16) * 16},${Math.floor(pos.y / height) * height},${Math.floor(pos.z / 16) * 16}`)
++}
++
++// ---------------------------------------------------------------- the sign editor
++export type SignLook = {
++  /** the wood (its entity texture: textures/entity/signs/<wood>.png, hanging/<wood>.png) */
++  wood: string
++  kind: 'standing' | 'wall' | 'hanging'
++  /** the colour the editor writes in ('#rrggbb'): the side's, as the sign shows it (AbstractSignEditScreen: the dye's
++   * colour with glow ink, else darkened) */
++  color: string
++}
++
++const WOODS = new Set(['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak', 'bamboo', 'crimson', 'warped'])
++
++const simplified = (entity: any) => (entity && typeof entity === 'object' && typeof entity.type === 'string' && 'value' in entity ? nbt.simplify(entity) : entity)
++
++/** a side's messages as the game keeps them (an old sign: Text1-4, a front only) */
++const sideOf = (entity: any, isFrontText: boolean) => {
++  const sign = simplified(entity)
++  if (sign?.front_text || sign?.back_text) return sign[isFrontText ? 'front_text' : 'back_text'] as { messages?: unknown[], color?: string, has_glowing_text?: number } | undefined
++  if (sign && isFrontText) return { messages: [sign.Text1, sign.Text2, sign.Text3, sign.Text4], color: sign.Color, has_glowing_text: sign.GlowingText }
++  return undefined
++}
++
++/** one line as plain text: a JSON string before 1.21.5, a text component since (a string: plain text) */
++const plainLine = (message: unknown, jsonStrings: boolean) => {
++  if (message === undefined || message === null || message === 'null') return ''
++  let component = message
++  if (typeof message === 'string') {
++    if (!jsonStrings || !/^[{["]/.test(message)) return message
++    try {
++      component = JSON.parse(message)
++    } catch {
++      return message
++    }
++  }
++  return formatMessage(component as any).map(part => part.text).join('')
++}
++
++/** the 4 lines a sign's side shows, as the editor opens with them (vanilla: its messages' getString) */
++export const signEditorLines = (entity: any, isFrontText: boolean, version: string): string[] => {
++  const messages = sideOf(entity, isFrontText)?.messages ?? []
++  const jsonStrings = versionToNumber(version) < versionToNumber('1.21.5')
++  return [0, 1, 2, 3].map(i => plainLine(messages[i], jsonStrings))
++}
++
++/** how the editor shows a sign: its wood, standing, on a wall or hanging, its text's colour */
++export const signLook = (block: { name?: string, entity?: any } | null | undefined, isFrontText: boolean): SignLook => {
++  const name = block?.name ?? 'oak_sign'
++  const wood = name.replace(/_?(wall_)?(hanging_)?sign$/, '')
++  const side = sideOf(block?.entity, isFrontText)
++  return {
++    wood: WOODS.has(wood) ? wood : 'oak',
++    kind: name.endsWith('hanging_sign') ? 'hanging' : name.includes('wall_') ? 'wall' : 'standing',
++    color: signTextColors(side?.color, !!side?.has_glowing_text).fill
++  }
++}
++
++/** what can be typed on a sign (vanilla's StringUtil.isAllowedChatCharacter: no §, no control character) */
++export const signTypedText = (text: string) => [...text].filter(isAllowedChatCharacter).join('')
++
++/** a line that fits on the sign (vanilla's editor refuses an edit past it) */
++export const signLineFits = (text: string, isHanging: boolean) => textWidth(text) <= signMaxLineWidth(isHanging)
+diff --git a/src/react/SignEditor.css b/src/react/SignEditor.css
+index ae7e874..88e8985 100644
+--- a/src/react/SignEditor.css
++++ b/src/react/SignEditor.css
+@@ -1,115 +1,63 @@
+-.signs-editor-container {
+-  position: fixed;
+-  inset: 0;
+-  background-color: rgba(0, 0, 0, 0.4);
+-  display: flex;
+-  justify-content: center;
+-  align-items: center;
+-}
+-
+-.signs-editor-inner-container {
+-  position: relative;
+-  width: 700px;
+-  aspect-ratio: 2;
+-  display: flex;
+-  flex-direction: column;
+-  justify-content: center;
+-  align-items: center;
++/* Orthros: vanilla's sign editing screen in GUI pixels (in #ui-root, scaled as every screen: SignEditor.tsx), its parts
++   placed from the screen's top and centre */
++.sign-edit-title {
++  position: absolute;
++  top: 40px;
++  left: 0;
++  right: 0;
+ }
+ 
+-.signs-editor-bg-image {
++.sign-edit-texture {
+   position: absolute;
+-  z-index: -1;
+-  width: 100%;
+-  height: 100%;
++  left: 50%;
++  background-repeat: no-repeat;
+   image-rendering: pixelated;
+ }
+ 
+-.sign-editor {
+-  font: inherit;
+-  font-size: 420%;
+-  width: 90%;
+-  max-height: 90%;
+-  background-color: rgba(255, 255, 255, 0);
+-  border-width: 0px;
+-  overflow: auto;
++.sign-edit-line {
++  position: absolute;
++  left: 50%;
++  margin: 0;
++  padding: 0;
++  border: none;
+   outline: none;
+-  -webkit-box-shadow: none;
+-  -moz-box-shadow: none;
++  background: transparent;
+   box-shadow: none;
+-  box-sizing: border-box;
+-  resize: none;
+-  text-align: center;
+-}
+-
+-/* @media (min-width: 1200px) { */
+-/*   .sign-editor { */
+-/*     font-size: 400%; */
+-/*   } */
+-/* } */
+-
+-.ProseMirror p {
+-  font-size: 420%;
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  font-kerning: none;
+   text-align: center;
++  text-shadow: none;
+ }
+ 
+-@media (max-width: 850px) {
+-  .ProseMirror p {
+-    font-size: 310%;
+-  }
+-  .sign-editor {
+-    font-size: 310%;
+-  }
+-  .signs-editor-inner-container {
+-    width: 500px;
+-  }
++.sign-edit-line::selection {
++  background: #0000ff;
++  color: #ffffff;
+ }
+ 
+-@media (max-width: 550px) {
+-  .ProseMirror p {
+-    font-size: 180%;
+-  }
+-  .sign-editor {
+-    font-size: 180%;
+-  }
+-  .signs-editor-inner-container {
+-    width: 300px;
+-  }
+-}
+-
+-@media (max-width: 350px) {
+-  .ProseMirror p {
+-    font-size: 130%;
+-  }
+-  .sign-editor {
+-    font-size: 130%;
+-  }
+-  .signs-editor-inner-container {
+-    width: 220px;
+-  }
++.sign-edit-done {
++  position: absolute;
++  top: calc(25% + 144px);
++  left: calc(50% - 100px);
++  width: 200px;
+ }
+ 
+ .wysiwyg-editor {
++  position: absolute;
++  left: 50%;
+   color: black;
+-  max-height: 100%;
+   overflow: hidden;
+-  width: 90%;
+   margin: 0px;
+   white-space: pre-wrap;
+   border: 1px solid #ccc;
+ }
+ 
+-.sign-editor-button {
+-  position: absolute;
+-  right: 0px;
+-  bottom: 0px;
+-  width: 75px;
++.ProseMirror p {
++  font-family: mojangles, minecraft, monospace;
++  font-size: 10px;
++  text-align: center;
+ }
+ 
+ .ProseMirror-menubar {
+   background-color: rgba(255, 255, 255, 0.7);
+ }
+-
+-.ProseMirror {
+-
+-}
+diff --git a/src/react/SignEditor.stories.tsx b/src/react/SignEditor.stories.tsx
+index 00f9404..9bfbac1 100644
+--- a/src/react/SignEditor.stories.tsx
++++ b/src/react/SignEditor.stories.tsx
+@@ -19,7 +19,7 @@ type Story = StoryObj<typeof SignEditor>
+ 
+ export const Primary: Story = {
+   args: {
+-    handleInput () {},
++    initialLines: ['Bienvenue', '', '', ''],
+     ProseMirrorView
+   },
+   parameters: {
+diff --git a/src/react/SignEditor.tsx b/src/react/SignEditor.tsx
+index 797d13d..dfc870f 100644
+--- a/src/react/SignEditor.tsx
++++ b/src/react/SignEditor.tsx
+@@ -1,19 +1,23 @@
+-import { useEffect, useRef } from 'react'
+-import { focusable } from 'tabbable'
++import { useEffect, useRef, useState } from 'react'
++import { createPortal } from 'react-dom'
+ import markdownToFormattedText from '../markdownToFormattedText'
++import { gameText } from '../gameLanguage'
++import { signLineFits, signTypedText, type SignLook } from '../blockEntities'
+ import type { ProseMirrorView } from './prosemirror-markdown'
+ import Button from './Button'
+ import 'prosemirror-view/style/prosemirror.css'
+ import 'prosemirror-menu/style/menu.css'
+ import './SignEditor.css'
+ 
+-
+-const imageSource = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAMCAYAAAB4MH11AAABbElEQVR4AY3BQY6cMBBA0Q+yQZZVi+ndcJVcKGfMgegdvShKVtuokzGSWwwiUd7rfv388Vst0UgMXCobmgsSA5VaQmKgUks0EgNHji8SA9W8GJCQwVNpLhzJ4KFs4B1HEgPVvBiQkMFTaS44tYTEQDXdIkfiHbuyobmguaDPFzIWGrWExEA13SJH4h1uzS/WbPyvroM1v6jWbFRrNv7GfX5EdmXjzTvUEjJ4zjQXjiQGdmXjzTvUEjJ4HF/UEt/kQqW5UEkMzIshY08jg6dRS3yTC5XmgpsXY7pFztQSEgPNJCNv3lGpJVSfTLfImVpCYsB1HdwfxpU1G9eeNF0H94dxZc2G+/yI7MoG3vEv82LI2NNIDLyVDbzjzFE2mnkxZOy5IoNnkpFGc2FXNpp5MWTsOXJ4h1qikrGnkhjYlY1m1icy9lQSA+TCzjvUEpWMPZXEwK5suPvDOFuzcdZ1sOYX1ZqNas3GlTUbzR+jQbEAcs8ZQAAAAABJRU5ErkJggg=='
+-
+ type Props = {
+-  handleInput: (target: HTMLInputElement) => void,
+-  ProseMirrorView: typeof ProseMirrorView,
++  ProseMirrorView?: typeof ProseMirrorView,
+   handleClick?: (view: ResultType) => void
++  /** Orthros: the lines the sign's side has (the screen opens with them) */
++  initialLines?: string[]
++  /** Orthros: its wood, standing, on a wall or hanging, and its text's colour */
++  look?: SignLook
++  /** Orthros: the lines as they are typed */
++  onLinesChange?: (lines: string[]) => void
+ }
+ 
+ export type ResultType = {
+@@ -21,10 +25,43 @@ export type ResultType = {
+   dataText?: string[]
+ }
+ 
+-export default ({ handleInput, ProseMirrorView, handleClick }: Props) => {
++const DEFAULT_LOOK: SignLook = { wood: 'oak', kind: 'standing', color: '#000000' }
++
++/** (GUI pixels a texel of the sign's texture takes: SignEditScreen's 3.9 — a board of 24 by 12 texels —, a hanging
++ * sign's 4.5 as HangingSignEditScreen's) */
++const TEXEL = { standing: 3.9, wall: 3.9, hanging: 4.5 }
++/** the text's origin, from the screen's top (getSignYOffset: 90, a hanging sign's 125) */
++const TEXT_ORIGIN_Y = { standing: 90, wall: 90, hanging: 125 }
++
++/** a part of the sign's entity texture (64 by 32 texels) as a block `scale` GUI pixels a texel, its top at `top` */
++const texturePart = (url: string, u: number, v: number, width: number, height: number, scale: number, top: number): React.CSSProperties => ({
++  top,
++  width: width * scale,
++  height: height * scale,
++  marginLeft: -width * scale / 2,
++  backgroundImage: `url(${url})`,
++  backgroundSize: `${64 * scale}px ${32 * scale}px`,
++  backgroundPosition: `${-u * scale}px ${-v * scale}px`
++})
++
++/**
++ * Orthros: vanilla's sign editing screen (26.x's SignEditScreen, HangingSignEditScreen), in GUI pixels: over the game, its
++ * title 40 pixels down (a hanging sign's own), the sign drawn large in its wood (a standing sign with its post: the
++ * board's top 27 - 13 × 3.9 pixels from the text's origin; a hanging sign's board around it) — the entity texture's
++ * front, the release having no textures/gui/signs —, 4 lines 10 pixels apart (a hanging sign's 9) around the text's
++ * origin 90 pixels down (125), in the colour the sign shows, each taking only what fits on the sign (90 font pixels, 60
++ * on a hanging sign), Up, Down and Enter moving round the lines, Done (200 by 20) 144 pixels under a quarter of the
++ * height.
++ */
++export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOOK, onLinesChange }: Props) => {
+   const isWysiwyg = !!ProseMirrorView
+   const prosemirrorContainer = useRef(null)
+   const editorView = useRef<ProseMirrorView | null>(null)
++  const inputs = useRef<Array<HTMLInputElement | null>>([])
++  const [lines, setLines] = useState(() => [0, 1, 2, 3].map(i => initialLines?.[i] ?? ''))
++  const isHanging = look.kind === 'hanging'
++  const lineHeight = isHanging ? 9 : 10
++  const maxWidth = isHanging ? 60 : 90
+ 
+   useEffect(() => {
+     if (isWysiwyg) {
+@@ -32,42 +69,96 @@ export default ({ handleInput, ProseMirrorView, handleClick }: Props) => {
+     }
+   }, [isWysiwyg])
+ 
+-  return <div
+-    className='signs-editor-container'
+-    onKeyDown={(e) => {
+-      // arrow down/up, Enter to navigate between lines
+-      if (isWysiwyg) return // todo
+-      let { code } = e
+-      if ((e.target as HTMLElement).matches('input') && e.key === 'Enter') code = 'ArrowDown'
+-      if (code === 'ArrowDown' || code === 'ArrowUp') {
+-        e.preventDefault()
+-        const dir = code === 'ArrowDown' ? 1 : -1
+-        const elements = focusable(e.currentTarget)
+-        const focusedElemIndex = elements.indexOf(document.activeElement as HTMLElement)
+-        if (focusedElemIndex === -1) return
+-        const nextElem = elements[focusedElemIndex + dir]
+-        nextElem?.focus()
+-      }
+-    }}
+-  >
+-    <div className='signs-editor-inner-container'>
+-      <img className='signs-editor-bg-image' src={imageSource} alt='' />
++  /** a line focused, its cursor at its end (vanilla's setCursorToEnd) */
++  const focusLine = (line: number) => {
++    const input = inputs.current[(line + 4) % 4]
++    if (!input) return
++    input.focus()
++    input.setSelectionRange(input.value.length, input.value.length)
++  }
++
++  useEffect(() => {
++    if (!isWysiwyg) focusLine(0)
++  }, [isWysiwyg])
++
++  const setLine = (line: number, value: string) => {
++    const typed = signTypedText(value)
++    // (vanilla's editor refuses an edit that makes the line wider than the sign)
++    if (!signLineFits(typed, isHanging)) return
++    const next = lines.map((old, i) => (i === line ? typed : old))
++    setLines(next)
++    onLinesChange?.(next)
++  }
++
++  const texture = isHanging ? `textures/entity/signs/hanging/${look.wood}.png` : `textures/entity/signs/${look.wood}.png`
++  const texel = TEXEL[look.kind]
++  const originY = TEXT_ORIGIN_Y[look.kind]
++  const boardTop = isHanging ? originY - 5 * texel : originY + 27 - 13 * texel
++
++  const screen = <>
++    <div className='backdrop' />
++    <div
++      className='fullscreen sign-edit-screen'
++      onKeyDown={(e) => {
++        if (isWysiwyg) return // todo
++        const line = inputs.current.indexOf(e.target as HTMLInputElement)
++        if (line === -1) return
++        // (vanilla: Up the line above, Down and Enter the line below, round the 4)
++        if (e.key === 'ArrowUp') {
++          e.preventDefault()
++          focusLine(line - 1)
++        } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
++          e.preventDefault()
++          focusLine(line + 1)
++        }
++      }}
++    >
++      <div className='screen-title sign-edit-title'>
++        {isHanging ? gameText('hanging_sign.edit', 'Edit Hanging Sign Message') : gameText('sign.edit', 'Edit Sign Message')}
++      </div>
++      {isHanging
++        ? <div className='sign-edit-texture' style={texturePart(texture, 2, 14, 14, 10, texel, boardTop)} />
++        : <>
++          <div className='sign-edit-texture' style={texturePart(texture, 2, 2, 24, 12, texel, boardTop)} />
++          {look.kind === 'standing' && <div className='sign-edit-texture' style={texturePart(texture, 2, 16, 2, 14, texel, boardTop + 12 * texel)} />}
++        </>}
+       {isWysiwyg ? (
+-        <p ref={prosemirrorContainer} className='wysiwyg-editor' />
+-      ) : [1, 2, 3, 4].map((value, index) => {
++        <p
++          ref={prosemirrorContainer}
++          className='wysiwyg-editor'
++          style={{ top: originY - 2 * lineHeight, width: maxWidth + 8, marginLeft: -(maxWidth + 8) / 2 }}
++        />
++      ) : lines.map((value, index) => {
+         return <input
+-          className='sign-editor'
++          className='sign-edit-line'
+           key={index}
+-          data-key={index}
+-          maxLength={15} // overriden by handleInput
++          ref={(input) => {
++            inputs.current[index] = input
++          }}
++          value={value}
++          spellCheck={false}
++          autoComplete='off'
++          style={{
++            // (the line's top, the client font's baseline 1.5 pixels lower than the game's in a 10-pixel line)
++            top: originY + (index - 2) * lineHeight - 1.5,
++            height: lineHeight,
++            lineHeight: `${lineHeight}px`,
++            width: maxWidth + 8,
++            marginLeft: -(maxWidth + 8) / 2,
++            color: look.color,
++            caretColor: look.color
++          }}
+           onChange={(e) => {
+-            handleInput(e.currentTarget)
++            setLine(index, e.currentTarget.value)
+           }}
+         />
+       })}
+-      <Button
+-        onClick={async () => {
+-          if (handleClick) {
++      <div className='sign-edit-done'>
++        <Button
++          noTranslate
++          label={gameText('gui.done', 'Done')}
++          onClick={async () => {
++            if (!handleClick) return
+             if (isWysiwyg) {
+               const formattedText = markdownToFormattedText(editorView.current!.content)
+               const plainText = formattedText
+@@ -75,15 +166,15 @@ export default ({ handleInput, ProseMirrorView, handleClick }: Props) => {
+                 .map((t) => (Array.isArray(t) ? t.map((t) => t.text).join('') : t))
+               handleClick({ dataText: formattedText, plainText })
+             } else {
+-              const text = [] as string[]
+-              for (const input of document.getElementsByClassName('sign-editor')) {
+-                text.push((input as HTMLInputElement).value)
+-              }
+-              handleClick({ plainText: text })
++              handleClick({ plainText: lines })
+             }
+-          }
+-        }} className='sign-editor-button' label="Done"
+-      />
++          }}
++        />
++      </div>
+     </div>
+-  </div>
++  </>
++
++  // (in the interface's root, scaled as every screen is: GUI pixels)
++  const root = document.getElementById('ui-root')
++  return root ? createPortal(screen, root) : screen
+ }
+diff --git a/src/react/SignEditorProvider.tsx b/src/react/SignEditorProvider.tsx
+index 7c8051b..7c0ebd0 100644
+--- a/src/react/SignEditorProvider.tsx
++++ b/src/react/SignEditorProvider.tsx
+@@ -1,6 +1,8 @@
+ import { useMemo, useEffect, useState, useRef } from 'react'
+-import { showModal, hideModal } from '../globalState'
++import { Vec3 } from 'vec3'
++import { showModal, hideModal, activeModalStack } from '../globalState'
+ import { options } from '../optionsStorage'
++import { signEditorLines, signLook, type SignLook } from '../blockEntities'
+ import { useIsModalActive } from './utilsApp'
+ import SignEditor, { ResultType } from './SignEditor'
+ 
+@@ -16,24 +18,65 @@ const isWysiwyg = async () => {
+   return false
+ }
+ 
++/** Orthros: the sign being edited, as vanilla's sign editing screen opens it */
++type EditedSign = {
++  location: { x: number, y: number, z: number }
++  isFrontText: boolean
++  /** the side's lines when the screen opened (its text kept: Done no longer erases it) */
++  lines: string[]
++  look: SignLook
++  /** (a screen opened again for another sign: a new editor) */
++  id: number
++}
++
+ export default () => {
+-  const [location, setLocation] = useState<{ x: number, y: number, z: number } | null>(null)
+-  const [isFrontText, setIsFrontText] = useState(true)
++  const [sign, setSign] = useState<EditedSign | null>(null)
+   const text = useRef<string[]>(['', '', '', ''])
++  // (the sign whose lines are still to be sent)
++  const unsent = useRef<EditedSign | null>(null)
+   const [enableWysiwyg, setEnableWysiwyg] = useState(false)
+   const isModalActive = useIsModalActive('signs-editor-screen')
+   const [proseMirrorView, setProseMirrorView] = useState(null as any)
+ 
++  /** vanilla's SignEditScreen#removed: the lines go to the server however the screen closes (Done, Escape, anything else) */
++  const sendLines = () => {
++    const edited = unsent.current
++    if (!edited) return
++    unsent.current = null
++    // (closed by a disconnection: nothing to send it to)
++    if (!(globalThis as any).bot?._client || bot._client.ended) return
++    const lines = text.current.map(line => (bot.supportFeature('sendStringifiedSignText') ? JSON.stringify(line) : line))
++    try {
++      bot._client.write('update_sign', {
++        location: edited.location,
++        isFrontText: edited.isFrontText,
++        text1: lines[0],
++        text2: lines[1],
++        text3: lines[2],
++        text4: lines[3]
++      })
++    } catch (err) {
++      console.warn('Sign text not sent:', err)
++    }
++  }
++
++  useEffect(() => {
++    // (the stack as it is now: a sign's screen opened again since this render is not ended)
++    if (isModalActive || activeModalStack.at(-1)?.reactType === 'signs-editor-screen') return
++    sendLines()
++    // (vanilla: a screen that replaces the sign's — a window the server opens — ends its edit: it never comes back,
++    // with the lines it opened with, once that screen closes)
++    setSign(null)
++    if (activeModalStack.some(modal => modal.reactType === 'signs-editor-screen')) {
++      hideModal({ reactType: 'signs-editor-screen' }, undefined, { restorePrevious: false })
++    }
++  }, [isModalActive])
++
+   const handleClick = (result: ResultType) => {
++    text.current = [0, 1, 2, 3].map(i => result.plainText[i] ?? '')
++    const location = unsent.current?.location
++    sendLines()
+     hideModal({ reactType: 'signs-editor-screen' })
+-    bot._client.write('update_sign', {
+-      location,
+-      isFrontText,
+-      text1: result.plainText[0],
+-      text2: result.plainText[1],
+-      text3: result.plainText[2],
+-      text4: result.plainText[3]
+-    })
+ 
+     if (result.dataText) {
+       if (!location) return
+@@ -42,26 +85,21 @@ export default () => {
+     }
+   }
+ 
+-  const handleInput = (target: HTMLInputElement) => {
+-    const smallSymbols = /[()[\]{} ]/
+-    const largeSymbols = /[;|',.]/
+-    let addLength = 0
+-    for (const letter of target.value) {
+-      if (smallSymbols.test(letter)) {
+-        addLength += 1 - 1 / 1.46
+-      } else if (largeSymbols.test(letter)) {
+-        addLength += 1 - 1 / 3
+-      }
+-    }
+-    text.current[Number(target.dataset.key)] = target.value
+-    target.setAttribute('maxlength', `${15 + Math.ceil(addLength)}`)
+-  }
+-
+   useMemo(() => {
++    let opened = 0
+     bot._client.on('open_sign_entity', (packet) => {
+       if (!options.autoSignEditor) return
+-      setIsFrontText((packet as any).isFrontText ?? true)
+-      setLocation(prev => packet.location)
++      // (a screen open already: its lines sent first, as vanilla's replaced screen does)
++      sendLines()
++      const { location } = packet
++      const isFrontText = (packet as any).isFrontText ?? true
++      // (the side's text as the sign shows it, in the editor from the start — vanilla's screen opens with it)
++      const block = bot.blockAt(new Vec3(location.x, location.y, location.z))
++      const lines = signEditorLines(block?.entity, isFrontText, bot.version)
++      text.current = [...lines]
++      const edited = { location, isFrontText, lines, look: signLook(block, isFrontText), id: ++opened }
++      unsent.current = edited
++      setSign(edited)
+       showModal({ reactType: 'signs-editor-screen' })
+       if (options.wysiwygSignEditor === 'auto') {
+         void isWysiwyg().then((value) => {
+@@ -73,6 +111,13 @@ export default () => {
+         setEnableWysiwyg(false)
+       }
+     })
++    // (vanilla's screen closes when its sign is gone)
++    bot.on('blockUpdate', (_oldBlock, newBlock) => {
++      const edited = unsent.current
++      const pos = newBlock?.position
++      if (!edited || !pos || pos.x !== edited.location.x || pos.y !== edited.location.y || pos.z !== edited.location.z) return
++      if (!newBlock.name.includes('sign')) hideModal({ reactType: 'signs-editor-screen' })
++    })
+ 
+     if (!process.env.SINGLE_FILE_BUILD) {
+       void import('./prosemirror-markdown').then(({ ProseMirrorView }) => {
+@@ -81,6 +126,15 @@ export default () => {
+     }
+   }, [])
+ 
+-  if (!isModalActive) return null
+-  return <SignEditor ProseMirrorView={enableWysiwyg ? proseMirrorView : undefined} handleInput={handleInput} handleClick={handleClick} />
++  if (!isModalActive || !sign) return null
++  return <SignEditor
++    key={sign.id}
++    ProseMirrorView={enableWysiwyg ? proseMirrorView : undefined}
++    initialLines={sign.lines}
++    look={sign.look}
++    onLinesChange={(lines) => {
++      text.current = lines
++    }}
++    handleClick={handleClick}
++  />
+ }

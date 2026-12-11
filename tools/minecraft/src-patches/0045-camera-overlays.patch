@@ -1,0 +1,2301 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 1e0f274..a832dbe 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1,8 +1,8 @@
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..7e51f6a768adaf0f83eef002b1b250cea9437f31 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..6a0f4eb4abe6dfae6dd167714fa340e161a1a70d 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+-@@ -76,9 +76,19 @@ export const defaultWorldRendererConfig = {
++@@ -76,9 +76,21 @@ export const defaultWorldRendererConfig = {
+    shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
+    /** Synced from player reactive state (dimension / nether) — consumed by mesher */
+    cardinalLight: 'default' as string,
+@@ -15,6 +15,8 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..7e51f6a768adaf0f83eef002b1b250ce
+ +  brightness: 0.5,
+ +  /** Darkness Pulsing option, 0..1 */
+ +  darknessEffectScale: 1,
+++  /** Distortion Effects option (vanilla screenEffectScale), 0..1: the Nausea and Nether portal warp (three/cameraEnvironment.ts) */
+++  screenEffectScale: 1,
+ +  /** Hide Sky Flashes option: no lightning or End flash in the lightmap, nor the lightning's in the sky colour */
+ +  hideLightningFlashes: false,
+ +  /** Weather Effect Radius option (Options.weatherRadius): rain and snow drawn within it, 3..10 blocks */
+@@ -22,7 +24,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..7e51f6a768adaf0f83eef002b1b250ce
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -109,9 +119,15 @@ export const defaultWorldRendererConfig = {
++@@ -109,9 +121,15 @@ export const defaultWorldRendererConfig = {
+    foreground: true,
+    fov: 75,
+    volume: 1,
+@@ -39,7 +41,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..7e51f6a768adaf0f83eef002b1b250ce
+    handRenderer: 'vanilla' as 'vanilla' | 'legacy',
+    renderEars: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..ec5a281cd667b3f016f37f73d9a890a45a6c36d2 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..48b6c48cf1f4aeab882c095a4df7283f58474a2d 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+ @@ -13,6 +13,8 @@ import type { UseItemSession } from '../playerState/types'
+@@ -51,7 +53,7 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..ec5a281cd667b3f016f37f73d9a890a4
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -36,7 +38,23 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -36,7 +38,32 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      username: '',
+      onlineMode: false,
+      cardinalLight: 'default',
+@@ -72,6 +74,15 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..ec5a281cd667b3f016f37f73d9a890a4
+ +    bossDarkening: 0,
+ +    /** a boss bar creates world fog */
+ +    bossFog: false,
+++    /** camera environment (three/cameraEnvironment.ts, playerState/playerState.ts) */
+++    cameraFluid: null,
+++    waterVision: 0,
+++    fireResistance: false,
+++    blindness: 0,
+++    darkness: false,
+++    nauseaIntensity: 0,
+++    portalIntensity: 0,
+++    borderWarning: 0,
+      shouldHideHand: false,
+      heldItemMain: undefined,
+      heldItemOff: undefined,
+@@ -5098,7 +5109,7 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e965581
+      //@ts-expect-error
+      block.biome = this.biomeCache[column.getBiome(locInChunk)] ?? this.biomeCache[1] ?? this.biomeCache[0]
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..2016feea1969d54f57c1f39fc308f64691fc3702 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..5a86551840b5ac685f44109be29eb109609b330c 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -5120,7 +5131,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..2016feea1969d54f57c1f39fc308f646
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -57,7 +62,24 @@ export const getInitialPlayerState = () =>
++@@ -57,7 +62,40 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+@@ -5142,10 +5153,26 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..2016feea1969d54f57c1f39fc308f646
+ +    bossDarkening: 0,
+ +    /** a boss bar creates world fog */
+ +    bossFog: false,
+++    /**
+++     * Camera environment (three/cameraEnvironment.ts), filled by the client (src/water.ts): the fluid the camera is in
+++     * (vanilla Camera.getFluidInCamera), the water vision (LocalPlayer.getWaterVision, 0..1: the water fog), Fire Resistance
+++     * (lava fog), Blindness (min(1, remaining ticks / 20), 0 without it), Darkness present, Nausea's blend factor and the
+++     * Nether portal's effect intensity (0..1)
+++     */
+++    cameraFluid: null as 'water' | 'lava' | 'powder_snow' | null,
+++    waterVision: 0,
+++    fireResistance: false,
+++    blindness: 0,
+++    darkness: false,
+++    nauseaIntensity: 0,
+++    portalIntensity: 0,
+++    /** the world border's warning factor, 0..1 (vanilla Hud.extractVignette): the vignette turns red (three/vignetteMath.ts) */
+++    borderWarning: 0,
+++    /** no first-person hand nor held item (vanilla: while looking through a spyglass) */
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+-@@ -68,6 +90,10 @@ export const getInitialPlayerState = () =>
++@@ -68,6 +106,10 @@ export const getInitialPlayerState = () =>
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+  
+@@ -5156,7 +5183,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..2016feea1969d54f57c1f39fc308f646
+      team: undefined as Team | undefined
+    })
+  
+-@@ -96,8 +122,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++@@ -96,8 +138,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+@@ -5235,6 +5262,213 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..998ff20dedefa40646a833c94b29fa56
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bannerWidth, bannerHeight), material)
+    mesh.renderOrder = 999
+  
++diff --git a/src/three/cameraEnvironment.ts b/src/three/cameraEnvironment.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..787c7c5ab2be6798339f9a432a23f8170f187db5
++--- /dev/null
+++++ b/src/three/cameraEnvironment.ts
++@@ -0,0 +1,201 @@
+++//@ts-nocheck
+++import * as THREE from 'three'
+++
+++/**
+++ * What the camera is in and what the player's effects do to the view, as the vanilla client draws it (26.x):
+++ * - `Camera.getFluidInCamera`: water, lava or powder snow (the client works it out: src/water.ts, `cameraFluid`);
+++ * - `FogRenderer` and its environments, in their order — lava, powder snow, Blindness, Darkness, water, the atmosphere —:
+++ *   the first that applies sets the fog distances, the first that has a colour gives it (the mob effects have none); the
+++ *   void darkness, made at least Blindness's or Darkness's, darkens it outside lava and powder snow; a boss bar darkens it
+++ *   (0.7, 0.6, 0.6); the water vision under water, Night Vision without Darkness, brighten it;
+++ * - the sky pass skipped in lava and powder snow and with Blindness or Darkness (`doesMobEffectBlockSky`);
+++ * - `GameRenderer`'s screen distortion: the Nether portal's and Nausea's warp of the projection, scaled by Distortion
+++ *   Effects (`screenEffectScale`).
+++ */
+++
+++export type CameraFluid = 'water' | 'lava' | 'powder_snow' | null
+++
+++/** `LavaFogEnvironment.COLOR` (0x991A00) and `PowderedSnowFogEnvironment.COLOR` (0x9FBACC) */
+++export const LAVA_FOG_COLOR = 0x99_1a_00
+++export const POWDER_SNOW_FOG_COLOR = 0x9f_ba_cc
+++
+++export interface CameraEffects {
+++  /** the fluid the camera is in (null: the atmosphere); undefined: not given, the renderer's inWater decides */
+++  cameraFluid: CameraFluid | undefined
+++  /** vanilla `LocalPlayer.getWaterVision`, 0..1 (0 with the eyes out of water), from the client's tick clock (src/water.ts) */
+++  waterVision: number
+++  spectator: boolean
+++  fireResistance: boolean
+++  /** Blindness: min(1, its remaining ticks / 20), 1 when infinite; 0 without it */
+++  blindness: number
+++  /** the player has Darkness (it hides the sky as soon as it is there), and its blend factor (lightmapInputs.ts) */
+++  darkness: boolean
+++  darknessFactor: number
+++  /** Night Vision's scale (flicker included), 0..1 */
+++  nightVision: number
+++  /** a boss bar's darkening of the world, 0..1 */
+++  bossDarkening: number
+++  /** a boss bar asks for world fog (the Ender Dragon) */
+++  bossFog: boolean
+++}
+++
+++export const createCameraEffects = (): CameraEffects => ({
+++  cameraFluid: undefined,
+++  waterVision: 0,
+++  spectator: false,
+++  fireResistance: false,
+++  blindness: 0,
+++  darkness: false,
+++  darknessFactor: 0,
+++  nightVision: 0,
+++  bossDarkening: 0,
+++  bossFog: false
+++})
+++
+++/** The player state's fields (playerState.ts) copied into `out`, every frame: the blend factors change every tick. */
+++export function readCameraEffects(state: Record<string, any>, out: CameraEffects): CameraEffects {
+++  const fluid = state.cameraFluid
+++  out.cameraFluid = fluid === 'water' || fluid === 'lava' || fluid === 'powder_snow' || fluid === null ? fluid : undefined
+++  out.waterVision = Math.min(1, Math.max(0, Number(state.waterVision) || 0))
+++  out.spectator = state.gameMode === 'spectator'
+++  out.fireResistance = state.fireResistance === true
+++  out.blindness = Math.min(1, Math.max(0, Number(state.blindness) || 0))
+++  out.darknessFactor = Math.min(1, Math.max(0, Number(state.darknessFactor) || 0))
+++  out.darkness = state.darkness === true || out.darknessFactor > 0
+++  out.nightVision = Math.min(1, Math.max(0, Number(state.nightVision) || 0))
+++  out.bossDarkening = Math.min(1, Math.max(0, Number(state.bossDarkening) || 0))
+++  out.bossFog = state.bossFog === true
+++  return out
+++}
+++
+++/** The fluid whose fog applies: the client's camera fluid, else (a client that does not give it) the eyes in water. */
+++export const fogFluid = (effects: CameraEffects, inWater: boolean): CameraFluid =>
+++  effects.cameraFluid === undefined ? (inWater ? 'water' : null) : effects.cameraFluid
+++
+++/** vanilla: the sky pass is skipped in lava and powder snow, and with Blindness or Darkness */
+++export const skyBlocked = (effects: CameraEffects, fluid: CameraFluid): boolean =>
+++  fluid === 'lava' || fluid === 'powder_snow' || effects.blindness > 0 || effects.darkness
+++
+++export interface FogDistances {
+++  envStart: number
+++  envEnd: number
+++  skyEnd: number
+++  cloudEnd: number
+++}
+++
+++/**
+++ * vanilla `FogRenderer.setupFog`: the distances of the first of lava, powder snow, Blindness and Darkness that applies
+++ * (written to `out`, returned); undefined when none does (water's or the atmosphere's then). `renderDistance` in blocks.
+++ */
+++export function effectFogDistances(effects: CameraEffects, fluid: CameraFluid, renderDistance: number, out: FogDistances): FogDistances | undefined {
+++  if (fluid === 'lava' || fluid === 'powder_snow') {
+++    if (effects.spectator) {
+++      out.envStart = -8
+++      out.envEnd = renderDistance * 0.5
+++    } else if (fluid === 'powder_snow') {
+++      out.envStart = 0
+++      out.envEnd = 2
+++    } else if (effects.fireResistance) {
+++      out.envStart = 0
+++      out.envEnd = 5
+++    } else {
+++      out.envStart = 0.25
+++      out.envEnd = 1
+++    }
+++    out.skyEnd = out.envEnd
+++    out.cloudEnd = out.envEnd
+++    return out
+++  }
+++  if (effects.blindness > 0) {
+++    // BlindnessFogEnvironment: lerp(min(1, duration / 20), renderDistance, 5)
+++    const d = renderDistance + (5 - renderDistance) * effects.blindness
+++    out.envStart = d * 0.25
+++    out.envEnd = d
+++    out.skyEnd = d * 0.8
+++    out.cloudEnd = d * 0.8
+++    return out
+++  }
+++  if (effects.darkness) {
+++    // DarknessFogEnvironment: lerp(blend factor, renderDistance, 15)
+++    const d = renderDistance + (15 - renderDistance) * effects.darknessFactor
+++    out.envStart = d * 0.75
+++    out.envEnd = d
+++    out.skyEnd = d
+++    out.cloudEnd = d
+++    return out
+++  }
+++  return undefined
+++}
+++
+++/**
+++ * vanilla `FogRenderer.computeFogColor` after the base colour (in `color`, changed in place): the void darkness (0..1), at
+++ * least Blindness's (min(1, duration / 20)) or else Darkness's blend factor, squared out of lava and powder snow; a boss
+++ * bar's darkening toward (0.7, 0.6, 0.6); brightened toward its brightest channel by the water vision under water, by
+++ * Night Vision elsewhere without Darkness.
+++ */
+++export function finishFogColor(color: THREE.Color, effects: CameraEffects, fluid: CameraFluid, voidDarkness: number, waterVision: number): THREE.Color {
+++  let darkness = voidDarkness
+++  if (effects.blindness > 0) darkness = Math.max(effects.blindness, darkness)
+++  else if (effects.darkness) darkness = Math.max(effects.darknessFactor, darkness)
+++  if (darkness > 0 && fluid !== 'lava' && fluid !== 'powder_snow') {
+++    const k = (1 - darkness) * (1 - darkness)
+++    color.r *= k
+++    color.g *= k
+++    color.b *= k
+++  }
+++  const boss = effects.bossDarkening
+++  if (boss > 0) {
+++    color.r *= 1 - 0.3 * boss
+++    color.g *= 1 - 0.4 * boss
+++    color.b *= 1 - 0.4 * boss
+++  }
+++  const brighten = fluid === 'water' ? waterVision : effects.darkness ? 0 : effects.nightVision
+++  if (brighten > 0 && color.r !== 0 && color.g !== 0 && color.b !== 0) {
+++    const scale = 1 / Math.max(color.r, color.g, color.b)
+++    color.r += (color.r * scale - color.r) * brighten
+++    color.g += (color.g * scale - color.g) * brighten
+++    color.b += (color.b * scale - color.b) * brighten
+++  }
+++  return color
+++}
+++
+++/** vanilla `LocalPlayer.tickSpinningEffect`: the warp turns 20° a tick in a portal, 7° with Nausea, weighted when both */
+++export const spinningSpeed = (portal: number, nausea: number): number =>
+++  portal > 0 || nausea > 0 ? (portal * 20 + nausea * 7) / (portal + nausea) : 0
+++
+++const DISTORTION_AXIS = new THREE.Vector3(0, Math.SQRT1_2, Math.SQRT1_2)
+++
+++/**
+++ * vanilla `GameRenderer.renderLevel`: with i = max(portal, Nausea) × Distortion Effects², the projection (post-multiplied:
+++ * view space) is rotated by the spinning angle around (0, √½, √½), its x scaled by 1 / (5 / (i² + 5) - 0.04 i)², and rotated
+++ * back. False, nothing changed, when i is 0.
+++ */
+++export function applyScreenDistortion(projection: THREE.Matrix4, portal: number, nausea: number, screenEffectScale: number, angleDegrees: number, tmp = new THREE.Matrix4()): boolean {
+++  const intensity = Math.max(portal, nausea) * screenEffectScale * screenEffectScale
+++  if (!(intensity > 0)) return false
+++  let k = 5 / (intensity * intensity + 5) - intensity * 0.04
+++  k *= k
+++  const angle = (angleDegrees * Math.PI) / 180
+++  projection.multiply(tmp.makeRotationAxis(DISTORTION_AXIS, angle))
+++  projection.multiply(tmp.makeScale(1 / k, 1, 1))
+++  projection.multiply(tmp.makeRotationAxis(DISTORTION_AXIS, -angle))
+++  return true
+++}
+++
+++/** The warp's angle, turning at the spinning speed between frames, and the camera's projection warped for the world pass. */
+++export class ScreenDistortion {
+++  private angle = 0
+++  private readonly tmp = new THREE.Matrix4()
+++
+++  /** Before the world pass: true when the camera's projection was warped (`restore` after the pass, before the hand). */
+++  apply(camera: THREE.PerspectiveCamera, portal: number, nausea: number, screenEffectScale: number, deltaSeconds: number): boolean {
+++    this.angle = (this.angle + spinningSpeed(portal, nausea) * deltaSeconds * 20) % 360
+++    if (!applyScreenDistortion(camera.projectionMatrix, portal, nausea, screenEffectScale, this.angle, this.tmp)) return false
+++    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+++    return true
+++  }
+++
+++  restore(camera: THREE.PerspectiveCamera): void {
+++    camera.updateProjectionMatrix()
+++  }
+++}
+ diff --git a/src/three/cameraShake.ts b/src/three/cameraShake.ts
+ index b3c2e881242198368bea9cec9a4304b4df1b6663..64692ff74d5f096eff24d094bd4589be052dabad 100644
+ --- a/src/three/cameraShake.ts
+@@ -11055,7 +11289,7 @@ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..b3d7dd3f3194d7f4be5bbf66d1080980
+    if (blockName === 'grass_block') return [1, 1, 1]
+    if (blockName === 'redstone_wire') return [1, 1, 1]
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+-index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51275bdfc35cb0ae423ffac7fb9d648299eb5b38 100644
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..c0c47f75c2e8fcabb0045bf9640aacaec1c42a8d 100644
+ --- a/src/three/modules/clouds.ts
+ +++ b/src/three/modules/clouds.ts
+ @@ -4,6 +4,7 @@ import cloudsPng from 'mc-assets/dist/other-textures/latest/environment/clouds.p
+@@ -11076,9 +11310,16 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51275bdfc35cb0ae423ffac7fb9d6482
+    }
+  
+    updateTimeOfDay(time: number): void {
+-@@ -219,17 +221,11 @@ export class CloudsModule implements RendererModuleController {
++@@ -218,18 +220,18 @@ export class CloudsModule implements RendererModuleController {
++     )
+      this.group.updateMatrixWorld(true)
+  
+++    // vanilla fogs the clouds out at the cloud fog end (cameraEnvironment.ts: in water, lava, powder snow, with Blindness,
+++    // Darkness or a boss fog): when the slab is farther than it, none is left in view (alpha 0: both passes discard)
+++    const cameraY = this.worldRenderer.cameraWorldPos?.y ?? sceneOrigin.y
+++    const slabDistance = Math.max(0, bottom - cameraY, cameraY - (bottom + 4))
+++    this.uniforms.opacity.value = (this.worldRenderer.skyboxRenderer?.cloudFogEnd ?? Infinity) <= slabDistance ? 0 : OPACITY
+++
+      const day = vanillaDayBrightness(vanillaCelestialAngle(this.timeOfDay))
+ -    let r = day * 0.9 + 0.1
+ -    let g = day * 0.9 + 0.1
+@@ -15268,7 +15509,7 @@ index c09ebef228e788c3f475d56c3db4c971541b244c..438f859e4480dfb92f91ea714ce498ac
+ +  enabledDefault: true
+  }
+ diff --git a/src/three/modules/sunMoon.ts b/src/three/modules/sunMoon.ts
+-index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..53c0cc726844ef033aef181fd6195f3485582bbc 100644
++index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..2e9859114b84c221fe8a2e3b0c73b8da5f08945b 100644
+ --- a/src/three/modules/sunMoon.ts
+ +++ b/src/three/modules/sunMoon.ts
+ @@ -48,6 +48,10 @@ export class SunMoonModule implements RendererModuleController {
+@@ -15282,7 +15523,7 @@ index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..53c0cc726844ef033aef181fd6195f34
+  
+    constructor(private readonly worldRenderer: WorldRendererThree) {
+      this.timeOfDay = worldRenderer.timeOfTheDay
+-@@ -69,7 +73,16 @@ export class SunMoonModule implements RendererModuleController {
++@@ -69,7 +73,20 @@ export class SunMoonModule implements RendererModuleController {
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+@@ -15291,8 +15532,12 @@ index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..53c0cc726844ef033aef181fd6195f34
+ +    return cfg.defaultSkybox && cfg.cardinalLight !== 'nether' && (cfg.skybox ?? 'overworld') === 'overworld'
+ +  }
+ +
+-+  /** SkyRenderState.rainBrightness: the sun and the moon fade out with the rain level (1 - rain) */
+++  /**
+++   * After each frame: the sun and moon are drawn with the sky, not in lava or powder snow, nor with Blindness or Darkness;
+++   * SkyRenderState.rainBrightness: they fade out with the rain level (1 - rain)
+++   */
+ +  render?: (deltaTime: number) => void = () => {
+++    if (this.pivot) this.pivot.visible = this.enabled && !this.worldRenderer.skyboxRenderer?.skyHidden
+ +    const rainBrightness = 1 - (this.worldRenderer.skyboxRenderer?.rainLevel ?? 0)
+ +    if (rainBrightness === this.rainBrightness) return
+ +    this.rainBrightness = rainBrightness
+@@ -15300,7 +15545,7 @@ index 33dcd96ef346c1f6d2b46e54c1b62bf705db52c4..53c0cc726844ef033aef181fd6195f34
+    }
+  
+    updateTimeOfDay(time: number): void {
+-@@ -142,8 +155,15 @@ export class SunMoonModule implements RendererModuleController {
++@@ -142,8 +159,15 @@ export class SunMoonModule implements RendererModuleController {
+      // There is no horizon occluder on the flat sky planes, so fade bodies out as they sink
+      // below it instead of letting them shine through the void colour.
+      const sunHeight = Math.cos(theta)
+@@ -15477,6 +15722,96 @@ index 0000000000000000000000000000000000000000..7c1f3809225a12c0b2c85efce97c2696
+ +  controller: SunriseGlowModule,
+ +  enabledDefault: true
+ +}
++diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
++index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307c683a96b 100644
++--- a/src/three/postProcessing.ts
+++++ b/src/three/postProcessing.ts
++@@ -2,7 +2,9 @@
++ import * as THREE from 'three'
++ import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js'
++ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
++-import { VIGNETTE_MAX_STRENGTH, easeVignette, vignetteTarget } from './vignetteMath'
+++import vignettePng from 'mc-assets/dist/other-textures/latest/misc/vignette.png'
+++import { easeVignette, vignetteColor, vignetteTarget } from './vignetteMath'
+++import { loadThreeJsTextureFromUrlSync } from './threeJsUtils'
++ import {
++   BLOOM_PREFILTER_FRAGMENT,
++   BLUR_FRAGMENT,
++@@ -43,6 +45,10 @@ export type PostFrameInfo = {
++   sunStrength: number
++   /** Vanilla's max(block light, sky light - night darkening) at the eyes, 0..15, undefined when not known (see vignetteMath.ts). */
++   eyeLight?: number
+++  /** The world border's warning factor, 0..1: the vignette turns red (vignetteMath.ts vignetteColor) */
+++  borderWarning?: number
+++  /** The interface hidden (F1): no vignette, as vanilla draws it with the HUD */
+++  vignetteHidden?: boolean
++ }
++ 
++ export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur
++@@ -154,7 +160,7 @@ export class PostProcessing {
++   afterWorld(renderer: THREE.WebGLRenderer, frame: PostFrameInfo): void {
++     if (!this.active) return
++     const s = this.settings
++-    if (s.vignette) this.updateVignette(frame.eyeLight)
+++    if (s.vignette) this.updateVignette(frame.eyeLight, frame.borderWarning, frame.vignetteHidden)
++     const rays = s.godRays && !frame.inWater && frame.sunStrength > 0 ? this.sunScreenPosition(frame) : undefined
++     const blur = s.motionBlur ? this.motionBlurMatrix(frame) : undefined
++     if (!s.bloom && !rays && !blur) return
++@@ -240,6 +246,8 @@ export class PostProcessing {
++     this.materials.clear()
++     this.quad?.dispose()
++     this.quad = undefined
+++    this.vignetteTexture?.dispose()
+++    this.vignetteTexture = undefined
++     this.prev = undefined
++     this.active = false
++   }
++@@ -349,13 +357,20 @@ export class PostProcessing {
++ 
++   private vignetteLevel: number | undefined
++   private vignetteAt = 0
+++  private vignetteBorder = 0
+++  private vignetteHidden = false
+++  /** vanilla's misc/vignette.png (black until loaded: no vignette) */
+++  private vignetteTexture?: THREE.Texture
+++  private readonly vignetteRgb = [0, 0, 0]
++ 
++   /** Vanilla eases the vignette towards "how dark it is here" over seconds; the first value is taken as it is. */
++-  private updateVignette(eyeLight: number | undefined): void {
+++  private updateVignette(eyeLight: number | undefined, borderWarning = 0, hidden = false): void {
++     const now = performance.now()
++     const target = vignetteTarget(eyeLight)
++     this.vignetteLevel = this.vignetteLevel === undefined ? target : easeVignette(this.vignetteLevel, target, now - this.vignetteAt)
++     this.vignetteAt = now
+++    this.vignetteBorder = borderWarning
+++    this.vignetteHidden = hidden
++   }
++ 
++   private finalMaterial(): PassMaterial {
++@@ -363,9 +378,21 @@ export class PostProcessing {
++     const final = this.material('final', FINAL_FRAGMENT, {
++       tSource: { value: null },
++       aspect: { value: 1 },
++-      vignette: { value: 0 }
+++      tVignette: { value: null },
+++      vignetteColor: { value: new THREE.Vector3() }
++     })
++-    final.uniforms.vignette!.value = VIGNETTE_MAX_STRENGTH * (this.vignetteLevel ?? 0)
+++    if (s.vignette && !this.vignetteTexture) {
+++      const { texture, promise } = loadThreeJsTextureFromUrlSync(vignettePng)
+++      void promise.catch(err => console.error('[post] vignette.png failed to load', err))
+++      // (its .mcmeta: blur, linear filtering)
+++      texture.minFilter = THREE.LinearFilter
+++      texture.magFilter = THREE.LinearFilter
+++      texture.generateMipmaps = false
+++      this.vignetteTexture = texture
+++    }
+++    final.uniforms.tVignette!.value = this.vignetteTexture ?? null
+++    const [r, g, b] = this.vignetteHidden ? [0, 0, 0] : vignetteColor(this.vignetteLevel ?? 0, this.vignetteBorder, this.vignetteRgb)
+++    ;(final.uniforms.vignetteColor!.value as THREE.Vector3).set(r, g, b)
++     setDefines(final, { VIGNETTE: s.vignette })
++     return final
++   }
+ diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
+ index f0ada5d58d5c914715acc583b224f6144dcee14d..ad4b47e117dae09b480d592ea9c82abb3082a443 100644
+ --- a/src/three/shaders/cubeBlockShader.ts
+@@ -15895,6 +16230,30 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..dfe751c7a26654d94f5d2f2856bcc889
+ -    if (u) u.value = params.gamma
+ -  }
+ -}
++diff --git a/src/three/shaders/postEffectsGlsl.ts b/src/three/shaders/postEffectsGlsl.ts
++index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3dab525c7 100644
++--- a/src/three/shaders/postEffectsGlsl.ts
+++++ b/src/three/shaders/postEffectsGlsl.ts
++@@ -199,14 +199,16 @@ in vec2 vUv;
++ out vec4 outColor;
++ 
++ #ifdef VIGNETTE
++-uniform float vignette;
+++uniform sampler2D tVignette;
+++uniform vec3 vignetteColor;
++ #endif
++ 
++ void main() {
++     vec3 color = texture(tSource, vUv).rgb;
++ #ifdef VIGNETTE
++-    vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
++-    color *= 1.0 - vignette * smoothstep(0.35, 0.95, length(d));
+++    // vanilla Hud.extractVignette: misc/vignette.png over the whole screen, blended (ZERO, ONE_MINUS_SRC_COLOR) with its
+++    // colour (vignetteMath.ts vignetteColor: grey by darkness, red near the world border)
+++    color *= 1.0 - texture(tVignette, vUv).rgb * vignetteColor;
++ #endif
++     outColor = vec4(color, 1.0);
++ }
+ diff --git a/src/three/shaders/tintPalette.ts b/src/three/shaders/tintPalette.ts
+ index a406f6dea07f4e82967742532b4c83904853acf2..4ef6fc859d7bc43d0618e56670f5d3811f21b0da 100644
+ --- a/src/three/shaders/tintPalette.ts
+@@ -16160,10 +16519,10 @@ index 8ec1af694d4f0c0eb826b55d4f1de8f3e9190cd5..bacdf6630515720e23d9188393368bae
+    })
+  })
+ diff --git a/src/three/skyboxRenderer.ts b/src/three/skyboxRenderer.ts
+-index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed3b0fcab9 100644
++index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..b73a48fd8b2c1c4f058429126d7e5056e8a2aa04 100644
+ --- a/src/three/skyboxRenderer.ts
+ +++ b/src/three/skyboxRenderer.ts
+-@@ -1,29 +1,188 @@
++@@ -1,29 +1,208 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ +import endSkyPng from 'mc-assets/dist/other-textures/latest/environment/end_sky.png'
+@@ -16172,6 +16531,17 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ +import { vanillaCelestialAngle } from '../lib/skyLight'
+ +import { type BiomeSky, type DimensionSky, defaultBiomeSky, resolveDimensionSky, skyColorFromTemperature } from '../lib/skyEnvironment'
+ +import { DEFAULT_WATER_FOG_COLOR, getWaterFogEnd } from './waterFog'
+++import {
+++  type CameraEffects,
+++  type FogDistances,
+++  LAVA_FOG_COLOR,
+++  POWDER_SNOW_FOG_COLOR,
+++  createCameraEffects,
+++  effectFogDistances,
+++  finishFogColor,
+++  fogFluid,
+++  skyBlocked
+++} from './cameraEnvironment'
+ +import { setFogDistances } from './shaders/vanillaFogGlsl'
+ +import {
+ +  type Rgb,
+@@ -16324,12 +16694,22 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -  private temperature = DEFAULT_TEMPERATURE
+    private inWater = false
+    private waterBreathing = false
+-   private underwaterSeconds = 0
++-  private underwaterSeconds = 0
+ -  private readonly waterFogColor = DEFAULT_WATER_FOG_COLOR
+ -  private fogBrightness = 0
+ -  private prevFogBrightness = 0
+ -  private readonly fogOrangeness = 0 // Debug property to control sky color orangeness
+ -  private readonly distanceFactor = 2.7
+++  /**
+++   * The camera's fluid and the player's effects (cameraEnvironment.ts), copied from the player state by the world
+++   * renderer every frame
+++   */
+++  readonly effects: CameraEffects = createCameraEffects()
+++  private readonly effectFog: FogDistances = { envStart: 0, envEnd: 0, skyEnd: 0, cloudEnd: 0 }
+++  /** the sky is not drawn (lava, powder snow, Blindness, Darkness): the sun and moon module follows it */
+++  skyHidden = false
+++  /** vanilla's cloud fog end: the clouds farther than it are fogged out (clouds module) */
+++  cloudFogEnd = Infinity
+ +  private dimension: DimensionSky = resolveDimensionSky('overworld', undefined)
+ +  private biome: BiomeSky = defaultBiomeSky(this.dimension)
+ +  /** sky / fog colours of the biomes around the camera, blended (worldView) */
+@@ -16361,7 +16741,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+    /**
+     * One fog and one background colour, changed in place. A new THREE.Fog every frame made three.js look up the program of every
+     * material with fog (all chunk materials, entities) on every frame: it compares the fog by identity. ~20 % of the main thread on a
+-@@ -31,9 +190,9 @@ export class SkyboxRenderer {
++@@ -31,9 +210,9 @@ export class SkyboxRenderer {
+     */
+    private readonly fog = new THREE.Fog(0x00_00_00, 0, 1)
+    private readonly backgroundColor = new THREE.Color()
+@@ -16373,7 +16753,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+    debugGui: DebugGui
+  
+    constructor(
+-@@ -41,21 +200,13 @@ export class SkyboxRenderer {
++@@ -41,21 +220,13 @@ export class SkyboxRenderer {
+      public defaultSkybox: boolean,
+      public initialImage: string | null
+    ) {
+@@ -16400,20 +16780,20 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+      }
+      // this.debugGui.activate()
+    }
+-@@ -109,22 +260,48 @@ export class SkyboxRenderer {
++@@ -109,22 +280,47 @@ export class SkyboxRenderer {
+      }
+    }
+  
+ -  update(cameraPosition: THREE.Vector3, newViewDistance: number, deltaSeconds = 0) {
++-    if (this.inWater) this.underwaterSeconds += deltaSeconds
++-    if (newViewDistance !== this.viewDistance) {
++-      this.viewDistance = newViewDistance
++-      this.updateSkyColors()
+ +  /**
+ +   * Once per frame before drawing. `cameraPosition` is the camera's world position; `camera` (when given) centres the sky on it and
+ +   * gives the look direction (the sunrise tint of the fog).
+ +   */
+ +  update(cameraPosition: THREE.Vector3, newViewDistance: number, deltaSeconds = 0, camera?: THREE.Camera) {
+-     if (this.inWater) this.underwaterSeconds += deltaSeconds
+--    if (newViewDistance !== this.viewDistance) {
+--      this.viewDistance = newViewDistance
+--      this.updateSkyColors()
+ +    if (!this.debugGui.visible) this.viewDistance = newViewDistance
+ +    this.cameraY = cameraPosition.y
+ +    if (camera) {
+@@ -16458,7 +16838,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+    }
+  
+    // Update world time
+-@@ -132,22 +309,72 @@ export class SkyboxRenderer {
++@@ -132,27 +328,75 @@ export class SkyboxRenderer {
+      if (this.debugGui.visible) return
+      this.worldTime = timeOfDay
+      this.partialTicks = partialTicks
+@@ -16524,6 +16904,8 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+      this.updateSkyColors()
+    }
+  
++-  // Update water state
++-  updateWaterState(inWater: boolean, waterBreathing: boolean) {
+ +  // Update temperature (for biome support): servers whose biomes have no colours
+ +  updateTemperature(temperature: number) {
+ +    if (this.debugGui.visible) return
+@@ -16531,10 +16913,15 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ +    this.updateBiomeColours({ sky: skyColorFromTemperature(temperature) })
+ +  }
+ +
+-   // Update water state
+-   updateWaterState(inWater: boolean, waterBreathing: boolean) {
+++  // Update water state: the eyes in water. Water Breathing does not change the fog in vanilla (its vision: effects.waterVision).
+++  updateWaterState(inWater: boolean, waterBreathing = false) {
+      if (this.debugGui.visible) return
+-@@ -165,234 +392,198 @@ export class SkyboxRenderer {
++-    // Vanilla restarts the vision ramp every time the camera leaves the water.
++-    if (!inWater) this.underwaterSeconds = 0
++     this.inWater = inWater
++     this.waterBreathing = waterBreathing
++     this.updateSkyColors()
++@@ -165,234 +409,226 @@ export class SkyboxRenderer {
+      this.updateSkyColors()
+    }
+  
+@@ -16555,20 +16942,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -
+ -      this.skyMesh = new THREE.Mesh(geometry, material)
+ -      this.scene.add(this.skyMesh)
+-+  private createVanillaSky() {
+-+    this.skyGroup.name = 'vanilla-sky'
+-+    this.skyDisc = new THREE.Mesh(buildSkyDisc(16), createSkyMaterial())
+-+    this.darkDisc = new THREE.Mesh(buildSkyDisc(-16), createSkyMaterial())
+-+    // vanilla draws the dark disc 12 blocks higher than it builds it
+-+    this.darkDisc.position.y = 12
+-+    ;(this.darkDisc.material as THREE.ShaderMaterial).uniforms.u_color.value.setRGB(0, 0, 0)
+-+    // vanilla's sky pass: the sky disc, the sunrise glow (+2), the stars (+3), the dark disc last, over what is under the horizon
+-+    this.skyDisc.renderOrder = SKY_RENDER_ORDER
+-+    this.darkDisc.renderOrder = SKY_RENDER_ORDER + 4
+-+    for (const mesh of [this.skyDisc, this.darkDisc]) {
+-+      mesh.frustumCulled = false
+-+      this.skyGroup.add(mesh)
+-     }
++-    }
+ -
+ -    {
+ -      const geometry = new THREE.PlaneGeometry(size * scale * 2, size * scale * 2)
+@@ -16583,7 +16957,20 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -
+ -      this.voidMesh = new THREE.Mesh(geometry, material)
+ -      this.scene.add(this.voidMesh)
+--    }
+++  private createVanillaSky() {
+++    this.skyGroup.name = 'vanilla-sky'
+++    this.skyDisc = new THREE.Mesh(buildSkyDisc(16), createSkyMaterial())
+++    this.darkDisc = new THREE.Mesh(buildSkyDisc(-16), createSkyMaterial())
+++    // vanilla draws the dark disc 12 blocks higher than it builds it
+++    this.darkDisc.position.y = 12
+++    ;(this.darkDisc.material as THREE.ShaderMaterial).uniforms.u_color.value.setRGB(0, 0, 0)
+++    // vanilla's sky pass: the sky disc, the sunrise glow (+2), the stars (+3), the dark disc last, over what is under the horizon
+++    this.skyDisc.renderOrder = SKY_RENDER_ORDER
+++    this.darkDisc.renderOrder = SKY_RENDER_ORDER + 4
+++    for (const mesh of [this.skyDisc, this.darkDisc]) {
+++      mesh.frustumCulled = false
+++      this.skyGroup.add(mesh)
++     }
+ -
+ +    this.scene.add(this.skyGroup)
+      this.updateSkyColors()
+@@ -16667,17 +17054,17 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -    angle += (angle - angle) / 3
+ -
+ -    return angle
+-+    return lerp(16) | lerp(8) | lerp(0)
+-   }
+- 
++-  }
++-
+ -  private getCelestialAngle(partialTicks: number): number {
+ -    return this.calculateCelestialAngle(this.worldTime, partialTicks)
+ -  }
+ -
+ -  private getTemperature(x: number, z: number): number {
+ -    return this.temperature
+--  }
+--
+++    return lerp(16) | lerp(8) | lerp(0)
++   }
++ 
+ -  private getSkyColorByTemp(temperature: number): number {
+ -    temperature /= 3
+ -    if (temperature < -1) temperature = -1
+@@ -16743,18 +17130,32 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ +    let envStart: number
+ +    let envEnd: number
+ +    let skyEnd: number
+++    let cloudEnd = Infinity
+ +    let fogR: number
+ +    let fogG: number
+ +    let fogB: number
+-+    if (this.inWater) {
+++    // vanilla FogRenderer: the camera's fluid (lava, powder snow, water) or the atmosphere gives the colour
+++    const effects = this.effects
+++    const fluid = fogFluid(effects, this.inWater)
+++    if (fluid === 'lava' || fluid === 'powder_snow') {
+++      const color = fluid === 'lava' ? LAVA_FOG_COLOR : POWDER_SNOW_FOG_COLOR
+++      fogR = red(color)
+++      fogG = green(color)
+++      fogB = blue(color)
+++      // (their distances below)
+++      envStart = 0
+++      envEnd = 1
+++      skyEnd = 1
+++    } else if (fluid === 'water') {
+ +      // vanilla WaterFogEnvironment
+ +      const color = this.currentWaterFogColor(performance.now())
+ +      fogR = red(color)
+ +      fogG = green(color)
+ +      fogB = blue(color)
+ +      envStart = -8
+-+      envEnd = getWaterFogEnd(this.underwaterSeconds, this.waterBreathing) * this.biome.waterFogEndScale
+++      envEnd = getWaterFogEnd(effects.waterVision) * this.biome.waterFogEndScale
+ +      skyEnd = envEnd
+++      cloudEnd = envEnd
+      } else {
+ -      const h = (hue - Math.floor(hue)) * 6
+ -      const f = h - Math.floor(h)
+@@ -16851,6 +17252,13 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ +        envStart = -160 * this.rainFogMultiplier || 0
+ +        envEnd = 1024 - 256 * this.rainFogMultiplier
+ +        skyEnd = renderDistance
+++      }
+++      if (effects.bossFog) {
+++        // AtmosphericFogEnvironment: a boss bar's world fog (the Ender Dragon), 26.x
+++        envStart = Math.min(envStart, 10)
+++        envEnd = Math.min(envEnd, 96)
+++        skyEnd = envEnd
+++        cloudEnd = envEnd
+        }
+ -      return
+ -    }
+@@ -16861,7 +17269,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -    if (this.mesh) {
+ -      this.mesh.visible = true
+      }
+- 
++-
+ -    // Update fog brightness with smooth transition
+ -    this.prevFogBrightness = this.fogBrightness
+ -    const renderDistance = this.viewDistance / 32
+@@ -16878,13 +17286,13 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -      ;(this.skyMesh.material as THREE.MeshBasicMaterial).color.copy(fogColor)
+ -      ;(this.voidMesh.material as THREE.MeshBasicMaterial).color.copy(fogColor)
+ -      return
+-+    // vanilla void darkness: the fog darkens under the bottom of the world
+-+    const voidDarkness = clamp01((dim.voidDarknessRange + dim.minY - this.cameraY) / dim.voidDarknessRange)
+-+    if (voidDarkness > 0) {
+-+      const k = (1 - voidDarkness) ** 2
+-+      fogR *= k
+-+      fogG *= k
+-+      fogB *= k
+++    // the first of lava, powder snow, Blindness and Darkness that applies sets the distances instead
+++    const effectFog = effectFogDistances(effects, fluid, renderDistance, this.effectFog)
+++    if (effectFog) {
+++      envStart = effectFog.envStart
+++      envEnd = effectFog.envEnd
+++      skyEnd = effectFog.skyEnd
+++      cloudEnd = effectFog.cloudEnd
+      }
+ -
+ -    // Normal sky colors
+@@ -16908,7 +17316,13 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ -    this.applyFog(this.tempColor.setRGB(red, green, blue), 0.0025, viewDistance * this.distanceFactor)
+ -    ;(this.skyMesh.material as THREE.MeshBasicMaterial).color.setRGB(skyColor.x, skyColor.y, skyColor.z)
+ -    ;(this.voidMesh.material as THREE.MeshBasicMaterial).color.setRGB(skyColor.x * 0.2 + 0.04, skyColor.y * 0.2 + 0.04, skyColor.z * 0.6 + 0.1)
+++    this.cloudFogEnd = cloudEnd
+++
+++    // vanilla void darkness: the fog darkens under the bottom of the world (Blindness and Darkness darken it more), a boss
+++    // bar darkens it, the water vision and Night Vision brighten it
+++    const voidDarkness = clamp01((dim.voidDarknessRange + dim.minY - this.cameraY) / dim.voidDarknessRange)
+ +    this.fogColor.setRGB(fogR, fogG, fogB)
+++    finishFogColor(this.fogColor, effects, fluid, voidDarkness, effects.waterVision)
+ +
+ +    // the render-distance band, fully opaque at the world's edge
+ +    const band = Math.min(64, Math.max(4, renderDistance / 10))
+@@ -16922,8 +17336,10 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ +    darkMaterial.uniforms.u_fogColor.value.copy(this.fogColor)
+ +    darkMaterial.uniforms.u_skyEnd.value = Math.max(skyEnd, 0.001)
+ +
+-+    // the "Default skybox" option off hides the sky, the fog stays
+-+    this.skyGroup.visible = this.defaultSkybox
+++    // the "Default skybox" option off hides the sky, the fog stays; lava, powder snow, Blindness and Darkness hide it (the
+++    // clear colour is the fog's)
+++    this.skyHidden = skyBlocked(effects, fluid)
+++    this.skyGroup.visible = this.defaultSkybox && !this.skyHidden
+ +    if (this.mesh) this.mesh.visible = this.defaultSkybox
+ +    this.skyDisc.visible = overworld
+ +    this.darkDisc.visible = overworld && this.cameraY - dim.horizonHeight < 0
+@@ -16943,7 +17359,7 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+      this.backgroundColor.copy(color)
+      if (this.scene.fog !== this.fog) this.scene.fog = this.fog
+      if (this.scene.background !== this.backgroundColor) this.scene.background = this.backgroundColor
+-@@ -407,15 +598,15 @@ export class SkyboxRenderer {
++@@ -407,15 +643,15 @@ export class SkyboxRenderer {
+        ;(this.mesh.material as THREE.Material).dispose()
+        this.scene.remove(this.mesh)
+      }
+@@ -16968,6 +17384,63 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..6c255ab2f94ba2fe62b78ae4c170e1ed
+ +    this.endSky = null
+    }
+  }
++diff --git a/src/three/tests/cameraEnvironment.test.ts b/src/three/tests/cameraEnvironment.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..360716ee33eb42daa934a146aa97a18c81942a48
++--- /dev/null
+++++ b/src/three/tests/cameraEnvironment.test.ts
++@@ -0,0 +1,51 @@
+++//@ts-nocheck
+++import * as THREE from 'three'
+++import { expect, test } from 'vitest'
+++import { applyScreenDistortion, createCameraEffects, effectFogDistances, finishFogColor, skyBlocked } from '../cameraEnvironment'
+++
+++const effects = (overrides = {}) => ({ ...createCameraEffects(), ...overrides })
+++const out = () => ({ envStart: 0, envEnd: 0, skyEnd: 0, cloudEnd: 0 })
+++
+++test('fog distances: lava, powder snow, Blindness, Darkness in vanilla order (FogRenderer.FOG_ENVIRONMENTS)', () => {
+++  const rd = 160
+++  expect(effectFogDistances(effects(), 'lava', rd, out())).toMatchObject({ envStart: 0.25, envEnd: 1 })
+++  expect(effectFogDistances(effects({ fireResistance: true }), 'lava', rd, out())).toMatchObject({ envStart: 0, envEnd: 5 })
+++  expect(effectFogDistances(effects({ spectator: true }), 'powder_snow', rd, out())).toMatchObject({ envStart: -8, envEnd: 80 })
+++  // lava wins over Blindness
+++  expect(effectFogDistances(effects({ blindness: 1 }), 'lava', rd, out())).toMatchObject({ envEnd: 1 })
+++  // Blindness: lerp(min(1, ticks / 20), rd, 5), from a quarter of it, the sky at 0.8; it wins over Darkness and water
+++  expect(effectFogDistances(effects({ blindness: 1, darkness: true, darknessFactor: 1 }), 'water', rd, out())).toMatchObject({ envStart: 1.25, envEnd: 5, skyEnd: 4 })
+++  expect(effectFogDistances(effects({ blindness: 0.5 }), null, rd, out())).toMatchObject({ envEnd: 82.5 })
+++  // Darkness: lerp(blend, rd, 15), from three quarters of it
+++  expect(effectFogDistances(effects({ darkness: true, darknessFactor: 1 }), null, rd, out())).toMatchObject({ envStart: 11.25, envEnd: 15, skyEnd: 15 })
+++  expect(effectFogDistances(effects(), 'water', rd, out())).toBeUndefined()
+++  expect(skyBlocked(effects({ darkness: true }), null)).toBe(true)
+++  expect(skyBlocked(effects(), 'water')).toBe(false)
+++})
+++
+++test('fog colour: darkness squared (not in lava), boss darkening, water vision and Night Vision brightening', () => {
+++  // Blindness at full strength: black, but not in lava
+++  expect(finishFogColor(new THREE.Color(0.5, 0.6, 0.7), effects({ blindness: 1 }), null, 0, 0).getHex()).toBe(0)
+++  expect(finishFogColor(new THREE.Color(0.6, 0.1, 0), effects({ blindness: 1 }), 'lava', 0, 0).r).toBeCloseTo(0.6)
+++  // Darkness half blended: (1 - 0.5)² = 0.25
+++  expect(finishFogColor(new THREE.Color(0.8, 0.8, 0.8), effects({ darkness: true, darknessFactor: 0.5 }), null, 0, 0).r).toBeCloseTo(0.2)
+++  const boss = finishFogColor(new THREE.Color(1, 1, 1), effects({ bossDarkening: 1 }), null, 0, 0)
+++  expect([boss.r, boss.g, boss.b].map(v => +v.toFixed(3))).toEqual([0.7, 0.6, 0.6])
+++  // full water vision: toward 1 / the brightest channel (the default water fog 0x050533 becomes (0.098, 0.098, 1))
+++  const water = finishFogColor(new THREE.Color(5 / 255, 5 / 255, 51 / 255), effects(), 'water', 0, 1)
+++  expect(water.b).toBeCloseTo(1)
+++  expect(water.r).toBeCloseTo(5 / 51)
+++  // Night Vision brightens, not with Darkness
+++  expect(finishFogColor(new THREE.Color(0.2, 0.4, 0.4), effects({ nightVision: 1 }), null, 0, 0).g).toBeCloseTo(1)
+++  expect(finishFogColor(new THREE.Color(0.2, 0.4, 0.4), effects({ nightVision: 1, darkness: true }), null, 0, 0).g).toBeCloseTo(0.4)
+++})
+++
+++test('screen distortion: x scaled by 1 / (5 / (i² + 5) - 0.04 i)² at angle 0, nothing without intensity', () => {
+++  const projection = new THREE.Matrix4()
+++  expect(applyScreenDistortion(projection, 0, 0, 1, 30)).toBe(false)
+++  expect(applyScreenDistortion(projection, 0.5, 0, 0, 30)).toBe(false)
+++  expect(applyScreenDistortion(projection, 1, 0.2, 1, 0)).toBe(true)
+++  const k = (5 / 6 - 0.04) ** 2
+++  expect(projection.elements[0]).toBeCloseTo(1 / k)
+++  expect(projection.elements[5]).toBeCloseTo(1)
+++})
+ diff --git a/src/three/tests/threeJsSound.test.ts b/src/three/tests/threeJsSound.test.ts
+ index 996311b9cf3e0b6da2ebd887ba5be0eefb4e6f6a..7d2a1bffcf530410699c731f68daab4411d6a2f0 100644
+ --- a/src/three/tests/threeJsSound.test.ts
+@@ -16981,6 +17454,41 @@ index 996311b9cf3e0b6da2ebd887ba5be0eefb4e6f6a..7d2a1bffcf530410699c731f68daab44
+      camera: { add: vi.fn() },
+      cameraWorldPos: { x: 0, y: 64, z: 0 },
+      sceneOrigin: {
++diff --git a/src/three/tests/waterFog.test.ts b/src/three/tests/waterFog.test.ts
++index 7eae287c7743f5441696a3d57b69d7c8dea7d33f..b7e145e562daed11fd04de1e5542b3e27cec06f3 100644
++--- a/src/three/tests/waterFog.test.ts
+++++ b/src/three/tests/waterFog.test.ts
++@@ -2,19 +2,20 @@
++ import { expect, test } from 'vitest'
++ import { getWaterFogEnd, getWaterVision, waterFogColorToRgb } from '../waterFog'
++ 
++-test('water vision ramps with sqrt over 30 seconds and then stays at 1', () => {
+++test('water vision: 0.6 over the first 100 ticks, the rest over 500 more, then 1 (LocalPlayer.getWaterVision)', () => {
++   expect(getWaterVision(0)).toBe(0)
++-  expect(getWaterVision(7.5)).toBeCloseTo(0.5)
++-  expect(getWaterVision(30)).toBe(1)
++-  expect(getWaterVision(300)).toBe(1)
++-  expect(getWaterVision(-5)).toBe(0)
+++  expect(getWaterVision(50)).toBeCloseTo(0.3)
+++  expect(getWaterVision(100)).toBeCloseTo(0.6)
+++  expect(getWaterVision(350)).toBeCloseTo(0.8)
+++  expect(getWaterVision(600)).toBe(1)
+++  expect(getWaterVision(6000)).toBe(1)
+++  expect(getWaterVision(-100)).toBe(0)
++ })
++ 
++-test('fog distance starts at 24 blocks, reaches 96 and breathing skips the ramp', () => {
++-  expect(getWaterFogEnd(0, false)).toBe(24)
++-  expect(getWaterFogEnd(7.5, false)).toBeCloseTo(48)
++-  expect(getWaterFogEnd(30, false)).toBe(96)
++-  expect(getWaterFogEnd(0, true)).toBe(96)
+++test('fog distance starts at 24 blocks and reaches 96, Water Breathing or not', () => {
+++  expect(getWaterFogEnd(0)).toBe(24)
+++  expect(getWaterFogEnd(0.6)).toBeCloseTo(57.6)
+++  expect(getWaterFogEnd(1)).toBe(96)
++ })
++ 
++ test('default water fog colour is the vanilla dark navy', () => {
+ diff --git a/src/three/threeJsSound.ts b/src/three/threeJsSound.ts
+ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..564b806430280bba77b7b71a3d8da32cf951c29c 100644
+ --- a/src/three/threeJsSound.ts
+@@ -17186,6 +17694,65 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..564b806430280bba77b7b71a3d8da32c
+      }
+    }
+  
++diff --git a/src/three/vignetteMath.ts b/src/three/vignetteMath.ts
++index b898e07f11c5f6afb824c593d33be1277e6fb987..850397789215eb309106f9236f4ee97a9d14e5e6 100644
++--- a/src/three/vignetteMath.ts
+++++ b/src/three/vignetteMath.ts
++@@ -35,3 +35,17 @@ export function easeVignette(current: number, target: number, dtMs: number): num
++ 
++ /** How dark the screen edges get at full strength (multiplied into the final pass). */
++ export const VIGNETTE_MAX_STRENGTH = 0.5
+++
+++/**
+++ * Vanilla `Hud.extractVignette`'s colour, by which misc/vignette.png darkens the frame (blend ZERO, ONE_MINUS_SRC_COLOR):
+++ * grey at the eased level, or, near the world border (its warning factor f > 0), red kept and green and blue darkened:
+++ * (level × (1 - f), level + (1 - level) × f, the same). Written to `out` ([r, g, b]).
+++ */
+++export function vignetteColor(level: number, borderWarning: number, out: number[]): number[] {
+++  const h = Math.min(1, Math.max(0, level))
+++  const f = Math.min(1, Math.max(0, borderWarning || 0))
+++  out[0] = f > 0 ? h * (1 - f) : h
+++  out[1] = f > 0 ? h + (1 - h) * f : h
+++  out[2] = out[1]
+++  return out
+++}
++diff --git a/src/three/waterFog.ts b/src/three/waterFog.ts
++index 482fe17869dc0f46cbc337273e06ef52b77df6d2..84807b3b291f21e19993cb9c4f26eb15e789a40f 100644
++--- a/src/three/waterFog.ts
+++++ b/src/three/waterFog.ts
++@@ -8,18 +8,23 @@ export const WATER_FOG_FULL_DISTANCE = 96
++ export const WATER_FOG_MIN_VISION = 0.25
++ /** `LocalPlayer.waterVisionTime` caps at 600 ticks (30s at 20 TPS). */
++ export const WATER_VISION_TICKS = 600
++-export const TICKS_PER_SECOND = 20
+++/** `LocalPlayer.aiStep`: out of the water the vision time goes back by 10 ticks every tick (it is not reset) */
+++export const WATER_VISION_DECAY = 10
++ 
++-/** Vanilla `LocalPlayer.getWaterVision`: sqrt ramp from 0 to 1 over 30s spent underwater. */
++-export function getWaterVision(secondsUnderwater: number): number {
++-  const ticks = Math.min(Math.max(secondsUnderwater, 0) * TICKS_PER_SECOND, WATER_VISION_TICKS)
++-  return Math.sqrt(ticks / WATER_VISION_TICKS)
+++/**
+++ * Vanilla `LocalPlayer.getWaterVision` of its `waterVisionTime` (ticks; the client keeps that clock: src/water.ts): 0.6 of
+++ * it over the first 100 ticks under water, the last 0.4 over the next 500 (full at 600 ticks, 30 s). Water Breathing has no
+++ * part in it: the fog depends only on the time under water.
+++ */
+++export function getWaterVision(waterVisionTicks: number): number {
+++  const ticks = Math.max(waterVisionTicks, 0)
+++  if (ticks >= WATER_VISION_TICKS) return 1
+++  return Math.min(1, ticks / 100) * 0.6 + (ticks < 100 ? 0 : Math.min(1, (ticks - 100) / 500)) * 0.4
++ }
++ 
++-/** Distance at which water fog is fully opaque. Conduit-like water breathing gives full vision at once. */
++-export function getWaterFogEnd(secondsUnderwater: number, waterBreathing: boolean): number {
++-  const vision = waterBreathing ? 1 : getWaterVision(secondsUnderwater)
++-  return WATER_FOG_FULL_DISTANCE * Math.max(WATER_FOG_MIN_VISION, vision)
+++/** Vanilla `WaterFogEnvironment`: the fog is opaque at 96 blocks × max(0.25, water vision). */
+++export function getWaterFogEnd(waterVision: number): number {
+++  return WATER_FOG_FULL_DISTANCE * Math.max(WATER_FOG_MIN_VISION, waterVision)
++ }
++ 
++ /** 0xRRGGBB to 0..1 components (same raw-component convention the land fog already uses). */
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+ index 19902a246463afea10c5fd6f3564c57d495e224d..500705c35fe41348f5a846567f47ed5f7221a00c 100644
+ --- a/src/three/world/cursorBlock.ts
+@@ -17266,20 +17833,21 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207c5ab3de4 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..3e68c27d7a1f15fbe53a408b3e1e9f43b5240055 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+-@@ -42,7 +42,8 @@ import { Fountain } from './threeJsParticles'
++@@ -42,7 +42,9 @@ import { Fountain } from './threeJsParticles'
+  import { WaypointsRenderer } from './waypoints'
+  import { FireworksRenderer } from './fireworksRenderer'
+  import { CinimaticScriptRunner, CinimaticScript } from './cinimaticScript'
+ -import { DEFAULT_TEMPERATURE, SkyboxRenderer } from './skyboxRenderer'
+ +import { SkyboxRenderer } from './skyboxRenderer'
+++import { ScreenDistortion, readCameraEffects } from './cameraEnvironment'
+ +import type { BiomeSky } from '../lib/skyEnvironment'
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,6 +51,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,6 +52,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+@@ -17289,7 +17857,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+  import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
+  import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
+  import { BUILTIN_MODULES } from './modules/index'
+-@@ -121,6 +125,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -121,6 +126,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -17308,7 +17876,16 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -193,6 +209,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -132,6 +149,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++   readonly postProcessing = new PostProcessing()
++   private readonly postEffectSettings: PostEffectSettings = { ...POST_EFFECTS_OFF }
++   private postFrameInfo?: PostFrameInfo
+++  /** the Nether portal's and Nausea's warp of the projection (cameraEnvironment.ts) */
+++  private readonly screenDistortion = new ScreenDistortion()
++   cursorBlock: CursorBlock
++   onRender: Array<(deltaTime: number) => void> = []
++   private lastRenderTime = 0
++@@ -193,6 +212,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -17317,7 +17894,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +262,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +265,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -17327,7 +17904,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +271,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +274,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -17347,7 +17924,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +547,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +550,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -17355,7 +17932,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+      })
+    }
+  
+-@@ -597,6 +610,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +613,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -17368,7 +17945,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -657,6 +676,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +679,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -17378,7 +17955,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +756,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +759,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -17391,7 +17968,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +845,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +848,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -17400,7 +17977,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +854,64 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +857,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -17476,7 +18053,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -1468,11 +1530,25 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1533,27 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -17499,11 +18076,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+ +    if (this.skyboxRenderer.rainLevel > 0) {
+ +      this.skyboxRenderer.setCameraSkyLight(this.rendererLightCache.getRawLight(Math.floor(cameraPos.x), Math.floor(cameraPos.y), Math.floor(cameraPos.z))?.sky)
+ +    }
+++    // (the camera's fluid and the effects' fog: their blend factors change every tick)
+++    readCameraEffects(this.playerStateReactive, this.skyboxRenderer.effects)
+ +    this.skyboxRenderer.update(cameraPos, this.viewDistance, deltaTime, this.camera)
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1611,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1616,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -17511,13 +18090,35 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1557,11 +1634,14 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1630,36 @@ export class WorldRendererThree extends WorldRendererCommon {
++     this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
++     this.syncSectionFade(start)
++     this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+++    // the Nether portal's and Nausea's warp, of the world's projection only (vanilla: not the hand's)
+++    const distorted =
+++      !this.renderer.xr.isPresenting &&
+++      this.screenDistortion.apply(
+++        this.camera,
+++        this.playerStateReactive.portalIntensity ?? 0,
+++        this.playerStateReactive.nauseaIntensity ?? 0,
+++        this.worldRendererConfig.screenEffectScale ?? 1,
+++        deltaTime
+++      )
++     if (this.postProcessing.begin(this.renderer, postEffects)) {
++       this.renderer.render(this.scene, cam)
++       this.postProcessing.afterWorld(this.renderer, this.updatePostFrameInfo(cam))
++     } else {
++       this.renderer.render(this.scene, cam)
++     }
+++    if (distorted) this.screenDistortion.restore(this.camera)
+  
+      if (
+        this.displayOptions.inWorldRenderingConfig.showHand &&
+ +      !this.displayOptions.inWorldRenderingConfig.hideGui &&
+        this.playerStateReactive.gameMode !== 'spectator' &&
+        this.playerStateReactive.perspective === 'first_person' &&
+++      // (vanilla: no hand nor held item while looking through a spyglass)
+++      !this.playerStateReactive.shouldHideHand &&
+        // !this.freeFlyMode &&
+        !this.renderer.xr.isPresenting
+      ) {
+@@ -17526,7 +18127,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,7 +1705,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1723,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -17535,7 +18136,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d2d57f7fbbe1429614bf6ebb1890a207
+      info.sunStrength = hasSun ? sunShadowStrength(info.sunDirection.y) : 0
+      if (cfg.vignette) {
+        const light = this.getLightingDebugInfo(info.cameraWorldPosition.x, info.cameraWorldPosition.y, info.cameraWorldPosition.z)
+-@@ -1803,6 +1883,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++       info.eyeLight = rawLightAtEyes(light.block, light.sky, hasSun ? calculateSkyLightSimple(this.timeOfTheDay) : 15)
+++      info.borderWarning = this.playerStateReactive.borderWarning ?? 0
+++      info.vignetteHidden = cfg.hideGui === true
++     }
++     return info
++   }
++@@ -1803,6 +1903,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      super.destroy()
+      this.skyboxRenderer.dispose()
+      this.fireworks.dispose()
+diff --git a/src/cameraRotationControls.ts b/src/cameraRotationControls.ts
+index f0d7df2..dc10414 100644
+--- a/src/cameraRotationControls.ts
++++ b/src/cameraRotationControls.ts
+@@ -7,6 +7,7 @@ import { hideNotification, notificationProxy } from './react/NotificationProvide
+ import { pointerLock } from './utils'
+ import { updateMotion, initMotionTracking } from './react/uiMotion'
+ import { NON_MOUSE_LOOK_SCALE, sensitivityRadiansPerCount } from './vanillaInput'
++import { isScopingFirstPerson } from './spyglassScope'
+ 
+ export type CameraMoveEvent = {
+   movementX: number
+@@ -22,7 +23,9 @@ export function onCameraMove (e: MouseEvent | CameraMoveEvent) {
+   if (getPlayerStateUtils(appViewer.playerState.reactive).isSpectatingEntity()) return
+   // (Orthros) every movement counts, as the game adds up all of the mouse's movement (the client dropped a move that
+   // came under 4 ms after the last one); at the game's speed: Sensitivity's curve, Invert Mouse X/Y
+-  const perUnit = sensitivityRadiansPerCount(options.mouseSensitivity) * (e.type === 'mousemove' ? 1 : NON_MOUSE_LOOK_SCALE)
++  const perUnit = sensitivityRadiansPerCount(options.mouseSensitivity) * (e.type === 'mousemove' ? 1 : NON_MOUSE_LOOK_SCALE) *
++    // (through a spyglass, in first person: MouseHandler.turnPlayer leaves out its ×8)
++    (isScopingFirstPerson(appViewer.playerState.reactive) ? 1 / 8 : 1)
+   moveCameraRawHandler({
+     x: e.movementX * perUnit * (options.invertMouseX ? -1 : 1),
+     y: e.movementY * perUnit * (options.invertMouseY ? -1 : 1)
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index e717839..8bac4ae 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -48,6 +48,9 @@ export const defaultOptions = {
+   useMode: 'hold' as 'hold' | 'toggle',
+   sprintWindow: 7,
+   fovEffectScale: 100,
++  /** (Orthros) the game's Distortion Effects and Darkness Pulsing (Accessibility, 0-100 %): the Nausea and portal warp, Darkness' pulse */
++  screenEffectScale: 100,
++  darknessEffectScale: 100,
+   chatWidth: 320,
+   chatHeight: 180,
+   chatScale: 100,
+@@ -384,6 +387,8 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+   directionalAudio: { text: 'Directional Audio' },
+   musicFrequency: { text: 'Music Frequency', possibleValues: [['default', 'Default'], ['frequent', 'Frequent'], ['constant', 'Constant']] },
+   musicToast: { text: 'Music Toast', possibleValues: [['never', 'Never'], ['pauseMenu', 'Pause Menu'], ['pauseMenuAndToast', 'Pause Menu and Toast']] },
++  screenEffectScale: { text: 'Distortion Effects', min: 0, max: 100 },
++  darknessEffectScale: { text: 'Darkness Pulsing', min: 0, max: 100 },
+   saveLoginPassword: {
+     possibleValues: ['prompt', 'always', 'never']
+   },
+diff --git a/src/mineflayer/lightmapInputs.ts b/src/mineflayer/lightmapInputs.ts
+index d0a88fd..246bd62 100644
+--- a/src/mineflayer/lightmapInputs.ts
++++ b/src/mineflayer/lightmapInputs.ts
+@@ -1,41 +1,29 @@
+ import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
+ import { nightVisionScale } from 'minecraft-renderer/src/lib/lightmap'
+ import { reshapeLightningBolt } from './weather'
++import { playerEffects } from './playerEffects'
+ 
+ /**
+  * What the lightmap (minecraft-renderer lib/lightmap.ts) reads from the game, as the vanilla client has it each tick: the dimension,
+  * the rain and thunder levels (ClientPacketListener.handleGameEvent), a lightning bolt's sky flash (LightningBolt.tick and
+- * ClientLevel.skyFlashTime), night vision or conduit power's water vision (GameRenderer.nightVisionScale, LocalPlayer.getWaterVision),
+- * the Darkness effect's blend factor (MobEffectInstance.BlendState, 22 ticks in and out) and a boss bar's darkening and fog
++ * ClientLevel.skyFlashTime), night vision or conduit power's water vision (GameRenderer.nightVisionScale, LocalPlayer.getWaterVision:
++ * src/water.ts), the Darkness effect's blend factor (MobEffectInstance.BlendState: playerEffects.ts) and a boss bar's darkening and fog
+  * (GameRenderer.bossOverlayWorldDarkening). Written to the renderer's player state only when a value changes.
+  */
+ 
+ const TICK_MS = 50
+-/** MobEffects.DARKNESS: setBlendDuration(22) */
+-const DARKNESS_BLEND_TICKS = 22
+-/** LocalPlayer.waterVisionTime: up to 600 ticks with the eye in water */
+-const WATER_VISION_TICKS = 600
+ 
+-type TrackedEffect = { duration: number, appliedAt: number }
+ type Bolt = { life: number, flashes: number }
+ 
+-const effectKey = (id: number): string | undefined => {
+-  const name = (globalThis as any).loadedData?.effects?.[id]?.name as string | undefined
+-  return name?.replaceAll(/[\s_]/g, '').toLowerCase()
+-}
+-
+ const weatherReason = (reason: unknown): string | undefined => {
+   if (typeof reason === 'string') return reason
+   return ({ 1: 'start_raining', 2: 'stop_raining', 7: 'rain_level_change', 8: 'thunder_level_change' } as Record<number, string>)[reason as number]
+ }
+ 
+ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+-  let ticks = 0
+-  const effects = new Map<string, TrackedEffect>()
++  const effects = playerEffects()
+   const bolts = new Map<number, Bolt>()
+   let skyFlashTime = 0
+-  let darknessFactor = 0
+-  let waterVisionTime = 0
+   let bossDarkening = 0
+ 
+   const set = <K extends keyof PlayerStateReactive>(key: K, value: PlayerStateReactive[K]) => {
+@@ -44,10 +32,6 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+     if (reactive[key] !== value) reactive[key] = value
+   }
+ 
+-  const remaining = (effect: TrackedEffect) => (effect.duration < 0 ? -1 : effect.duration - (ticks - effect.appliedAt))
+-  /** MobEffectInstance.endsWithin */
+-  const endsWithin = (effect: TrackedEffect, within: number) => effect.duration >= 0 && remaining(effect) <= within
+-
+   const updateDimension = () => {
+     set('dimension', bot.game?.dimension ?? 'overworld')
+   }
+@@ -61,23 +45,16 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+   }
+   updateDimension()
+   readWeather()
+-  // effects the player has already
+-  for (const effect of Object.values(bot.entity?.effects ?? {})) {
+-    const key = effectKey(effect.id)
+-    if (key) effects.set(key, { duration: effect.duration, appliedAt: 0 })
+-  }
+ 
+   bot._client.on('login', () => {
+     updateDimension()
+   })
+   bot._client.on('respawn', () => {
+-    // a new ClientLevel: weather, flashes and the player's effects start over (the server sends them again)
++    // a new ClientLevel: weather and flashes start over (the server sends the weather again)
+     weatherKnown = false
+     readWeather()
+-    effects.clear()
+     bolts.clear()
+     skyFlashTime = 0
+-    darknessFactor = 0
+     updateDimension()
+   })
+ 
+@@ -94,21 +71,6 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+     readWeather()
+   })
+ 
+-  bot.on('entityEffect', (entity, effect) => {
+-    if (entity !== bot.entity) return
+-    const key = effectKey(effect.id)
+-    if (key === 'nightvision' || key === 'darkness' || key === 'conduitpower') {
+-      effects.set(key, { duration: effect.duration, appliedAt: ticks })
+-    }
+-  })
+-  bot.on('entityEffectEnd', (entity, effect) => {
+-    if (entity !== bot.entity) return
+-    const key = effectKey(effect.id)
+-    if (key) effects.delete(key)
+-    // LivingEntity.getEffectBlendFactor is 0 without the effect
+-    if (key === 'darkness') darknessFactor = 0
+-  })
+-
+   bot.on('entitySpawn', (entity) => {
+     // LightningBolt: life 2, then 1 to 3 more flashes
+     if (entity.name === 'lightning_bolt') bolts.set(entity.id, { life: 2, flashes: Math.floor(Math.random() * 3) + 1 })
+@@ -118,8 +80,6 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+   })
+ 
+   const tick = () => {
+-    ticks++
+-
+     // ClientLevel.tick, then each bolt's tick
+     if (skyFlashTime > 0) skyFlashTime--
+     for (const [id, bolt] of bolts) {
+@@ -140,24 +100,14 @@ export function watchLightmapInputs (reactive: PlayerStateReactive) {
+     }
+     set('skyFlash', skyFlashTime > 0)
+ 
+-    const darkness = effects.get('darkness')
+-    const darknessTarget = darkness && !endsWithin(darkness, DARKNESS_BLEND_TICKS) ? 1 : 0
+-    const step = 1 / DARKNESS_BLEND_TICKS
+-    darknessFactor += Math.min(step, Math.max(-step, darknessTarget - darknessFactor))
+-    set('darknessFactor', darkness ? darknessFactor : 0)
++    set('darknessFactor', effects.blendFactor('darkness'))
+ 
+-    const eyeInWater = reactive.inWater
+-    waterVisionTime = eyeInWater
+-      ? Math.min(WATER_VISION_TICKS, waterVisionTime + (reactive.gameMode === 'spectator' ? 10 : 1))
+-      : Math.max(0, waterVisionTime - 10)
+     const nightVision = effects.get('nightvision')
+     let vision = 0
+     if (nightVision) {
+-      vision = nightVisionScale(remaining(nightVision))
+-    } else if (eyeInWater && effects.has('conduitpower')) {
+-      vision = waterVisionTime >= WATER_VISION_TICKS
+-        ? 1
+-        : Math.min(1, waterVisionTime / 100) * 0.6 + (waterVisionTime < 100 ? 0 : Math.min(1, (waterVisionTime - 100) / 500)) * 0.4
++      vision = nightVisionScale(effects.remaining(nightVision))
++    } else if (reactive.waterVision > 0 && effects.has('conduitpower')) {
++      vision = reactive.waterVision
+     }
+     set('nightVision', vision)
+ 
+diff --git a/src/mineflayer/playerEffects.ts b/src/mineflayer/playerEffects.ts
+new file mode 100644
+index 0000000..c91a741
+--- /dev/null
++++ b/src/mineflayer/playerEffects.ts
+@@ -0,0 +1,124 @@
++/**
++ * (Orthros) The local player's mob effects as the vanilla client (26.x) keeps them for what they do to the view (fog, warp,
++ * lightmap): set by update_mob_effect (entity_effect), removed by remove_mob_effect, all dropped at a respawn (a new
++ * LocalPlayer: the server sends again those it keeps), counted down on the client's tick. Each one's blend factor is
++ * MobEffectInstance.BlendState's: the effects that blend (Nausea, Darkness) fade in and out, a new one from 0 when the
++ * packet asks for blending (an effect added) and at once otherwise (an update keeps its factor), the others are there at
++ * once. One tracker per bot, on a 20 Hz clock, read by the camera environment (src/water.ts) and the lightmap's inputs
++ * (lightmapInputs.ts).
++ */
++
++export type TrackedEffect = {
++  /** the ticks it had when received (-1: infinite), and the tracker's tick then */
++  duration: number,
++  appliedAt: number,
++  /** MobEffectInstance.BlendState's factor, 0..1 */
++  blend: number,
++}
++
++export type PlayerEffects = {
++  /** an effect by its key (effectKey: nausea, darkness, nightvision…) */
++  get (key: string): TrackedEffect | undefined,
++  has (key: string): boolean,
++  /** its ticks left (-1: infinite; 0 once run out, until the server removes it) */
++  remaining (effect: TrackedEffect): number,
++  /** MobEffectInstance.endsWithin */
++  endsWithin (effect: TrackedEffect, ticks: number): boolean,
++  /** LivingEntity.getEffectBlendFactor: 0 without the effect */
++  blendFactor (key: string): number,
++}
++
++/** An effect's key from its id in the version's data: its name, lower case, without spaces or underscores */
++export const effectKey = (id: number): string | undefined => {
++  const name = (globalThis as any).loadedData?.effects?.[id]?.name as string | undefined
++  return name?.replaceAll(/[\s_]/g, '').toLowerCase()
++}
++
++/** MobEffect.setBlendDuration (MobEffects): ticks to blend in, to blend out, and before the end the blend out starts */
++const BLEND_DURATIONS: Record<string, { in: number, out: number, advance: number }> = {
++  nausea: { in: 150, out: 20, advance: 60 },
++  darkness: { in: 22, out: 22, advance: 22 },
++}
++/** update_mob_effect's flags: FLAG_BLEND */
++const EFFECT_FLAG_BLEND = 8
++const TICK_MS = 50
++/** more ticks than any blend lasts (Nausea's 150 in) */
++const MAX_BLEND_TICKS = 200
++
++const trackers = new WeakMap<object, PlayerEffects>()
++
++/** The current bot's tracker, made on its first use (its listeners on the bot: the next bot has its own) */
++export function playerEffects (): PlayerEffects {
++  const existing = trackers.get(bot)
++  if (existing) return existing
++
++  let ticks = 0
++  const effects = new Map<string, TrackedEffect>()
++  const remaining = (effect: TrackedEffect) => (effect.duration < 0 ? -1 : Math.max(0, effect.duration - (ticks - effect.appliedAt)))
++  const endsWithin = (effect: TrackedEffect, within: number) => effect.duration >= 0 && remaining(effect) <= within
++  const tracker: PlayerEffects = {
++    get: key => effects.get(key),
++    has: key => effects.has(key),
++    remaining,
++    endsWithin,
++    blendFactor: key => effects.get(key)?.blend ?? 0,
++  }
++  trackers.set(bot, tracker)
++
++  // effects the player has already
++  for (const effect of Object.values(bot.entity?.effects ?? {})) {
++    const key = effectKey(effect.id)
++    if (key) effects.set(key, { duration: effect.duration, appliedAt: ticks, blend: 1 })
++  }
++  bot._client.on('entity_effect', (packet: any) => {
++    if (packet.entityId !== bot.entity?.id) return
++    const key = effectKey(packet.effectId)
++    if (!key) return
++    const old = effects.get(key)
++    const durations = BLEND_DURATIONS[key]
++    // (LivingEntity.forceAddEffect: an update keeps the blend; a new effect blends in from 0 when the packet asks, else
++    // BlendState.setImmediate: 1, or 0 when it is already in its blend out)
++    const blend = typeof packet.flags === 'number' ? (packet.flags & EFFECT_FLAG_BLEND) !== 0 : true
++    const immediate = durations && packet.duration >= 0 && packet.duration <= durations.advance ? 0 : 1
++    effects.set(key, { duration: packet.duration, appliedAt: ticks, blend: old ? old.blend : blend && durations ? 0 : immediate })
++  })
++  bot._client.on('remove_entity_effect', (packet: any) => {
++    if (packet.entityId !== bot.entity?.id) return
++    const key = effectKey(packet.effectId)
++    if (key) effects.delete(key)
++  })
++  bot._client.on('respawn', () => {
++    effects.clear()
++  })
++
++  const tick = () => {
++    ticks++
++    // MobEffectInstance.BlendState.tick
++    for (const [key, durations] of Object.entries(BLEND_DURATIONS)) {
++      const effect = effects.get(key)
++      if (!effect) continue
++      const out = endsWithin(effect, durations.advance)
++      const step = 1 / (out ? durations.out : durations.in)
++      effect.blend += Math.min(step, Math.max(-step, (out ? 0 : 1) - effect.blend))
++    }
++  }
++  // (a clock of its own, not the physics tick: that one stops while the player rides a vehicle it does not steer, or is
++  // dead. It catches up with the time a busy or hidden page made its timer late, as the game's client ticks do.)
++  let last = performance.now()
++  let late = 0
++  const interval = setInterval(() => {
++    const now = performance.now()
++    late += now - last
++    last = now
++    const due = Math.floor(late / TICK_MS)
++    late -= due * TICK_MS
++    // (after a long wait the blends have long reached their ends: only the last ticks are run, the clock takes them all)
++    const run = Math.min(due, MAX_BLEND_TICKS)
++    ticks += due - run
++    for (let i = 0; i < run; i++) tick()
++  }, TICK_MS)
++  bot.once('end', () => {
++    clearInterval(interval)
++  })
++  return tracker
++}
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 9c23289..918d262 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -10,6 +10,7 @@ import { gameAdditionalState } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { getCameraMovementMode } from '../cameraMovementMode'
+ import { updateMountedBobState, updateMountedMovementState } from '../mountedPlayerState'
++import { isScopingFirstPerson } from '../spyglassScope'
+ import { buildUseEffectBoundaries, getCrossedUseEffectBoundaries, getUseEffectDescriptor, type UseEffectPhase } from './useItemEffects'
+ import { canUseItemAtHunger } from './useHungerGate'
+ import { watchSkyEnvironment } from './skyEnvironment'
+@@ -145,11 +146,17 @@ const updateFovMultiplier = () => {
+     fovModifier *= 1 - usageProgress * usageProgress * 0.15
+   }
+ 
+-  fovModifier = 1 + (fovModifier - 1) * Math.min(Math.max(options.fovEffectScale / 100, 0), 1)
++  const fovEffectScale = Math.min(Math.max(options.fovEffectScale / 100, 0), 1)
++  fovModifier = 1 + (fovModifier - 1) * fovEffectScale
++  // (looking through a spyglass in first person: 0.1, FOV Effects left out)
++  if (isScopingFirstPerson(playerState.reactive)) fovModifier = 0.1
+   fovModifier = Math.min(Math.max(fovModifier, 0.1), 1.5)
++  // (GameRenderer.getFov: the camera in water or lava, × lerp(FOV Effects, 1, 6/7))
++  const { cameraFluid } = playerState.reactive
++  const fluidFov = cameraFluid === 'water' || cameraFluid === 'lava' ? 1 - fovEffectScale / 7 : 1
+ 
+   const baseFov = gameAdditionalState.isZooming ? ZOOM_FOV : options.fov
+-  playerState.reactive.fovMultiplier = (baseFov / options.fov) * fovModifier
++  playerState.reactive.fovMultiplier = (baseFov / options.fov) * fovModifier * fluidFov
+ }
+ 
+ const startFovMultiplierUpdates = () => {
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index b9dc79f..42442ed 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -626,6 +626,9 @@ export const settingsTabs: SettingsTab[] = [
+       // (vanilla's texts, which translate() hands to the language layer: options.damageTiltStrength, its .tooltip, options.off)
+       { option: 'damageTiltStrength', text: 'Damage Tilt', tooltip: 'The amount of camera shake caused by being hurt.', min: 0, max: 100, valueText: (value) => (value === 0 ? 'OFF' : `${value}%`) },
+       gameOptionItem({ option: 'fovEffectScale' }, ['options.fovEffectScale', 'FOV Effects'], ['options.fovEffectScale.tooltip', 'Controls how much the field of view can change with gameplay effects.']),
++      // (the game's Accessibility sliders: the Nausea and Nether portal warp, Darkness' pulse)
++      gameOptionItem({ option: 'screenEffectScale', min: 0, max: 100, valueText: (value) => (value === 0 ? gameOptionText('options.off', 'OFF') : `${value}%`) }, ['options.screenEffectScale', 'Distortion Effects'], ['options.screenEffectScale.tooltip', 'Strength of Nausea and Nether Portal screen distortion effects.\nAt lower values, the Nausea effect is replaced with a green overlay.']),
++      gameOptionItem({ option: 'darknessEffectScale', min: 0, max: 100, valueText: (value) => (value === 0 ? gameOptionText('options.off', 'OFF') : `${value}%`) }, ['options.darknessEffectScale', 'Darkness Pulsing'], ['options.darknessEffectScale.tooltip', 'Controls how much the Darkness effect pulses when a Warden or Sculk Shrieker gives it to you.']),
+       gameOptionItem({ option: 'hideLightningFlashes' }, ['options.hideLightningFlashes', 'Hide Sky Flashes'], ['options.hideLightningFlashes.tooltip', 'Prevents Lightning Bolts or other environmental effects from making the sky flash. The sources of flashes themselves will still be visible.']),
+       { option: 'showHand', text: 'Show Hand' },
+       { section: 'Chat' },
+diff --git a/src/react/CameraOverlays.tsx b/src/react/CameraOverlays.tsx
+new file mode 100644
+index 0000000..75cc23a
+--- /dev/null
++++ b/src/react/CameraOverlays.tsx
+@@ -0,0 +1,274 @@
++import { useEffect, useRef, useState } from 'react'
++import { createPortal } from 'react-dom'
++import { useSnapshot } from 'valtio'
++import { getLoadedImage } from 'mc-assets/dist/utils'
++import pumpkinBlurPng from 'mc-assets/dist/other-textures/latest/misc/pumpkinblur.png'
++import spyglassScopePng from 'mc-assets/dist/other-textures/latest/misc/spyglass_scope.png'
++import powderSnowOutlinePng from 'mc-assets/dist/other-textures/latest/misc/powder_snow_outline.png'
++import nauseaPng from 'mc-assets/dist/other-textures/latest/misc/nausea.png'
++import underwaterPng from 'mc-assets/dist/other-textures/latest/misc/underwater.png'
++import blocksAnimationsAtlasPng from 'mc-assets/dist/blocksAnimationsAtlas.png'
++import blocksAnimations from 'mc-assets/dist/blocksAnimations.json'
++import { miscUiState } from '../globalState'
++import { options } from '../optionsStorage'
++import { cameraOverlays, TICKS_REQUIRED_TO_FREEZE } from '../water'
++
++/**
++ * (Orthros) The game's screen overlays over the world, from the game's own textures (bundled, nothing fetched elsewhere),
++ * under the whole interface (z-index 1 on the page, the interface's root is above):
++ * - the screen effects (ScreenEffectRenderer), shown with the interface hidden too: the block the eyes are in (its
++ *   particle texture at a tenth of its brightness) and, in first person, the water (misc/underwater.png, 4 tiles across,
++ *   moving with the view, at 0.1 by the light at the eyes);
++ * - the HUD's camera overlays (Hud.extractCameraOverlays), hidden with it (F1): in first person the spyglass scope
++ *   (misc/spyglass_scope.png in a square growing from half to 1.125 of the screen's short side, black around) or a carved
++ *   pumpkin's blur; the frost of powder snow (misc/powder_snow_outline.png at the frozen share); the Nether portal (its
++ *   animated texture over the screen) or, below Distortion Effects 100 %, Nausea's green overlay (misc/nausea.png added).
++ * The vignette is the renderer's (its final pass); the fire is FireRenderer's.
++ */
++
++const full: React.CSSProperties = { position: 'fixed', inset: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 1 }
++/** (the HUD's overlays over the screen effects, as the game draws them) */
++const hud: React.CSSProperties = { ...full, zIndex: 2 }
++const TICK_MS = 50
++
++/** vanilla's yaw (getYRot) and pitch (getXRot) in degrees, from mineflayer's radians */
++const vanillaYawPitch = () => ({
++  yaw: 180 - (bot.entity.yaw * 180) / Math.PI,
++  pitch: (-bot.entity.pitch * 180) / Math.PI
++})
++
++/** The particle texture of a block state's model (its "particle" texture, parents and #references followed). */
++const blockParticleTexture = (name: string, properties: Record<string, unknown>): string => {
++  const models = appViewer.resourcesManager.currentResources?.blockstatesModels
++  const states = models?.blockstates?.latest?.[name]
++  let modelName: string | undefined
++  if (states?.variants) {
++    const entries = Object.entries(states.variants)
++    const match = entries.find(([key]) => key === '' || key.split(',').every(pair => {
++      const [k, v] = pair.split('=')
++      return String(properties[k]) === v
++    })) ?? entries[0]
++    const variant = match?.[1]
++    modelName = (Array.isArray(variant) ? variant[0] : variant)?.model
++  } else if (states?.multipart) {
++    const apply = states.multipart[0]?.apply
++    modelName = (Array.isArray(apply) ? apply[0] : apply)?.model
++  }
++  let textures: Record<string, string> = {}
++  for (let i = 0, model = modelName; model && i < 16; i++) {
++    const data = models?.models?.latest?.[model.replace(/^minecraft:/, '')]
++    if (!data) break
++    textures = { ...data.textures, ...textures }
++    model = data.parent
++  }
++  let texture = textures.particle
++  for (let i = 0; texture?.includes('#') && i < 16; i++) texture = textures[texture.slice(texture.indexOf('#') + 1)]
++  return texture?.replace(/^(minecraft:)?(block\/)?/, '') ?? name
++}
++
++/** One texture of the blocks atlas in a 16×16 canvas, stretched over the screen without smoothing. */
++const AtlasTextureCanvas = ({ texture, style }: { texture: string, style: React.CSSProperties }) => {
++  const ref = useRef<HTMLCanvasElement>(null)
++  useEffect(() => {
++    let cancelled = false
++    void (async () => {
++      const parser = appViewer.resourcesManager.blocksAtlasParser
++      const info = parser?.getTextureInfo(texture) as { u: number, v: number, width?: number, height?: number } | undefined
++      if (!parser?.atlas?.latest || !info || !parser.latestImage) return
++      const image = await getLoadedImage(parser.latestImage)
++      const canvas = ref.current
++      if (cancelled || !canvas) return
++      const { tileSize, width, height } = parser.atlas.latest
++      const w = info.width ?? tileSize
++      const h = info.height ?? tileSize
++      canvas.width = w
++      canvas.height = h
++      canvas.getContext('2d')?.drawImage(image, info.u * width, info.v * height, w, h, 0, 0, w, h)
++    })()
++    return () => {
++      cancelled = true
++    }
++  }, [texture])
++  return <canvas ref={ref} data-overlay='in-wall' style={{ ...full, imageRendering: 'pixelated', ...style }} />
++}
++
++/** the eyes in water: underwater.png tiled 4 times across, mirrored, shifted by the yaw and pitch ÷ 64 */
++const UnderwaterOverlay = ({ brightness }: { brightness: number }) => {
++  const ref = useRef<HTMLDivElement>(null)
++  useEffect(() => {
++    let frame = 0
++    const update = () => {
++      const el = ref.current
++      if (el && bot?.entity) {
++        const { yaw, pitch } = vanillaYawPitch()
++        const u = (-yaw / 64) % 1
++        const v = (pitch / 64) % 1
++        el.style.backgroundPosition = `${-u * 25}vw ${-v * 25}vh`
++      }
++      frame = requestAnimationFrame(update)
++    }
++    frame = requestAnimationFrame(update)
++    return () => cancelAnimationFrame(frame)
++  }, [])
++  return (
++    <div
++      ref={ref}
++      data-overlay='underwater'
++      style={{
++        ...full,
++        backgroundImage: `url(${underwaterPng})`,
++        backgroundSize: '25vw 25vh',
++        imageRendering: 'pixelated',
++        transform: 'scaleX(-1)',
++        opacity: 0.1,
++        filter: `brightness(${brightness})`
++      }}
++    />
++  )
++}
++
++/** the spyglass: its scope grows toward 1.125 of the short side (Mth.lerp(0.5 × elapsed ticks, scale, 1.125)), black around */
++const SpyglassOverlay = () => {
++  const ref = useRef<HTMLDivElement>(null)
++  useEffect(() => {
++    let scale = 0.5
++    let last = performance.now()
++    let frame = 0
++    const update = (now: number) => {
++      scale += (1.125 - scale) * Math.min(1, (0.5 * (now - last)) / TICK_MS)
++      last = now
++      const el = ref.current
++      if (el) {
++        const size = `${Math.floor(Math.min(window.innerWidth, window.innerHeight) * scale)}px`
++        el.style.width = size
++        el.style.height = size
++      }
++      frame = requestAnimationFrame(update)
++    }
++    frame = requestAnimationFrame(update)
++    return () => cancelAnimationFrame(frame)
++  }, [])
++  return (
++    <div data-overlay='spyglass' style={{ ...hud, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
++      <div
++        ref={ref}
++        style={{
++          flex: 'none',
++          backgroundImage: `url(${spyglassScopePng})`,
++          backgroundSize: '100% 100%',
++          imageRendering: 'pixelated',
++          boxShadow: '0 0 0 100vmax black'
++        }}
++      />
++    </div>
++  )
++}
++
++const portalAnimation = (blocksAnimations).latest?.nether_portal as
++  | { x: number, y: number, frameWidth: number, frameHeight: number, frametime?: number, frames?: Array<{ index: number, time: number }> }
++  | undefined
++let portalAtlas: Promise<HTMLImageElement> | undefined
++
++/** standing in a Nether portal: its animated texture over the screen, at alpha a < 1 → a⁴ × 0.8 + 0.2 */
++const PortalOverlay = ({ intensity }: { intensity: number }) => {
++  const ref = useRef<HTMLCanvasElement>(null)
++  useEffect(() => {
++    if (!portalAnimation) return
++    let timer: ReturnType<typeof setInterval> | undefined
++    let cancelled = false
++    portalAtlas ??= getLoadedImage(blocksAnimationsAtlasPng)
++    void portalAtlas.then(image => {
++      if (cancelled) return
++      const { x, y, frameWidth: w, frameHeight: h } = portalAnimation
++      const frames = portalAnimation.frames?.length ? portalAnimation.frames : [{ index: 0, time: portalAnimation.frametime ?? 1 }]
++      const total = frames.reduce((sum, f) => sum + (f.time || 1), 0)
++      const draw = () => {
++        const canvas = ref.current
++        const ctx = canvas?.getContext('2d')
++        if (!canvas || !ctx) return
++        let tick = Math.floor(performance.now() / TICK_MS) % total
++        let { index } = frames[0]
++        for (const f of frames) {
++          if (tick < (f.time || 1)) {
++            index = f.index
++            break
++          }
++          tick -= f.time || 1
++        }
++        canvas.width = w
++        canvas.height = h
++        ctx.clearRect(0, 0, w, h)
++        ctx.drawImage(image, x, y + index * h, w, h, 0, 0, w, h)
++      }
++      draw()
++      timer = setInterval(draw, TICK_MS)
++    })
++    return () => {
++      cancelled = true
++      if (timer) clearInterval(timer)
++    }
++  }, [])
++  let alpha = intensity
++  if (alpha < 1) alpha = alpha ** 4 * 0.8 + 0.2
++  return <canvas ref={ref} data-overlay='portal' style={{ ...hud, imageRendering: 'pixelated', opacity: alpha }} />
++}
++
++/** Nausea with Distortion Effects below 100 %: nausea.png × (0.2, 0.4, 0.2) × its strength, added, scaled from 2 to 1 */
++const NauseaOverlay = ({ strength }: { strength: number }) => {
++  const c = (k: number) => Math.round(k * strength * 255)
++  return (
++    <div
++      data-overlay='nausea'
++      style={{
++        ...hud,
++        backgroundImage: `url(${nauseaPng})`,
++        backgroundSize: '100% 100%',
++        backgroundColor: `rgb(${c(0.2)}, ${c(0.4)}, ${c(0.2)})`,
++        backgroundBlendMode: 'multiply',
++        mixBlendMode: 'plus-lighter',
++        transform: `scale(${2 - strength})`
++      }}
++    />
++  )
++}
++
++/** the screen effects: the block the eyes are in, the water (first person); with the interface hidden too */
++export const ScreenEffectOverlays = () => {
++  const { wallBlock, underwater, underwaterBrightness } = useSnapshot(cameraOverlays)
++  const [texture, setTexture] = useState<string | null>(null)
++  useEffect(() => {
++    setTexture(wallBlock ? blockParticleTexture(wallBlock.name, wallBlock.properties as Record<string, unknown>) : null)
++  }, [wallBlock])
++  if (!wallBlock && !underwater) return null
++  return createPortal(
++    <>
++      {wallBlock && texture && <AtlasTextureCanvas texture={texture} style={{ filter: 'brightness(0.098)' }} />}
++      {underwater && <UnderwaterOverlay brightness={underwaterBrightness} />}
++    </>,
++    document.body
++  )
++}
++
++/** the HUD's camera overlays: spyglass or pumpkin (first person), frost, Nether portal or Nausea; hidden with the HUD (F1) */
++export const CameraOverlays = () => {
++  const { showUI } = useSnapshot(miscUiState)
++  const { perspective, portalIntensity, nauseaIntensity } = useSnapshot(appViewer.playerState.reactive)
++  const { pumpkin, scoping, ticksFrozen } = useSnapshot(cameraOverlays)
++  const { screenEffectScale } = useSnapshot(options)
++  const firstPerson = perspective === 'first_person'
++  const frozen = Math.min(ticksFrozen, TICKS_REQUIRED_TO_FREEZE) / TICKS_REQUIRED_TO_FREEZE
++  const distortion = Math.min(1, Math.max(0, (screenEffectScale ?? 100) / 100))
++  const nausea = portalIntensity > 0 || distortion >= 1 ? 0 : nauseaIntensity * (1 - distortion)
++  if (!showUI) return null
++  if (!(firstPerson && (scoping || pumpkin)) && ticksFrozen <= 0 && portalIntensity <= 0 && nausea <= 0) return null
++  return createPortal(
++    <>
++      {firstPerson && scoping && <SpyglassOverlay />}
++      {firstPerson && !scoping && pumpkin && <img src={pumpkinBlurPng} alt='' data-overlay='pumpkin' style={{ ...hud, objectFit: 'fill' }} />}
++      {ticksFrozen > 0 && <img src={powderSnowOutlinePng} alt='' data-overlay='frost' style={{ ...hud, objectFit: 'fill', imageRendering: 'pixelated', opacity: frozen }} />}
++      {portalIntensity > 0 && <PortalOverlay intensity={portalIntensity} />}
++      {nausea > 0 && <NauseaOverlay strength={nausea} />}
++    </>,
++    document.body
++  )
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index d934060..7fcac51 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -78,6 +78,7 @@ import StorageConflictModal from './react/StorageConflictModal'
+ import ProxiesList from './react/ProxiesList'
+ import FireRenderer from './react/FireRenderer'
+ import GameEventOverlays from './react/GameEventOverlays'
++import { CameraOverlays, ScreenEffectOverlays } from './react/CameraOverlays'
+ import MonacoEditor from './react/MonacoEditor'
+ import IframeModal from './react/IframeModal'
+ import OverlayModelViewer from './react/OverlayModelViewer'
+@@ -196,7 +197,11 @@ const InGameUi = () => {
+       <PerComponentErrorBoundary>
+         {/* (burning: the flames stay in view with the interface hidden, F1, as in the game) */}
+         {!disabledUiParts.includes('fire') && <FireRenderer />}
++        {/* (the game's screen overlays: in-wall, underwater, spyglass, pumpkin, frost, portal, nausea — the screen effects,
++            then the item activation and the elder guardian's curse over the world, then the HUD's camera overlays) */}
++        <ScreenEffectOverlays />
+         <GameEventOverlays />
++        <CameraOverlays />
+         <PauseScreen />
+         <FullscreenTime />
+         <MineflayerPluginHud />
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+index c6da13e..2fe8659 100644
+--- a/src/sounds/gameplaySounds.ts
++++ b/src/sounds/gameplaySounds.ts
+@@ -3,8 +3,9 @@
+ // swimming strokes and landings (stepSounds.ts), placing a block (BlockItem.place), mining hits
+ // (MultiPlayerGameMode.continueDestroyBlock), the player's hurt sound by damage type (LivingEntity.handleDamageEvent),
+ // picking up items and experience (ClientPacketListener.handleTakeItemEntity, with ItemPickupParticle's flight drawn by the
+-// renderer), the totem (entity event 35), the game events' sounds (arrow hit, pufferfish sting, elder guardian curse) and
+-// the nether portal's trigger (LocalPlayer.handlePortalTransitionEffect). Registered by botSoundSystem.ts for each world.
++// renderer), the totem (entity event 35) and the game events' sounds (arrow hit, pufferfish sting, elder guardian curse);
++// the nether portal's trigger is water.ts' (LocalPlayer.handlePortalTransitionEffect, with the portal's overlay).
++// Registered by botSoundSystem.ts for each world.
+ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+@@ -105,11 +106,9 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+   const steps = new StepSoundTracker()
+   const falls = new FallSoundTracker()
+   let dig: { pos: Vec3, ticks: number } | undefined
+-  let portalIntensity = 0
+   const reset = () => {
+     steps.reset()
+     falls.reset()
+-    portalIntensity = 0
+   }
+   bot.on('forcedMove', reset)
+   bot.on('respawn', reset)
+@@ -153,14 +152,6 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+       if (!target || !target.position.equals(dig.pos)) dig = undefined
+       else if (++dig.ticks % 4 === 0) mineHit(dig.pos)
+     }
+-
+-    // the nether portal's trigger, entering it once its effect has faded (+0.0125 a tick inside, -0.05 outside)
+-    if (insideBlock(entity, 'nether_portal')) {
+-      if (portalIntensity === 0) void play('block.portal.trigger', undefined, 0.25, 0.8 + random() * 0.4, 'ambient')
+-      portalIntensity = Math.min(1, portalIntensity + 0.0125)
+-    } else {
+-      portalIntensity = Math.max(0, portalIntensity - 0.05)
+-    }
+   })
+ 
+   // placing a block: the placed block's place sound, (v + 1) / 2 and p × 0.8, at its centre
+@@ -250,17 +241,3 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+     }
+   })
+ }
+-
+-/** Whether a block of this name is in the player's box */
+-const insideBlock = (entity: { position: Vec3, height?: number }, name: string) => {
+-  const half = 0.3
+-  const { x, y, z } = entity.position
+-  for (let bx = Math.floor(x - half); bx <= Math.floor(x + half); bx++) {
+-    for (let by = Math.floor(y); by <= Math.floor(y + (entity.height ?? 1.8)); by++) {
+-      for (let bz = Math.floor(z - half); bz <= Math.floor(z + half); bz++) {
+-        if (bot.world.getBlock(new Vec3(bx, by, bz))?.name === name) return true
+-      }
+-    }
+-  }
+-  return false
+-}
+diff --git a/src/spyglassScope.ts b/src/spyglassScope.ts
+new file mode 100644
+index 0000000..77cf693
+--- /dev/null
++++ b/src/spyglassScope.ts
+@@ -0,0 +1,13 @@
++import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
++
++/**
++ * (Orthros) A spyglass looked through (LocalPlayer.isScoping: the item in use is a spyglass). In first person vanilla shows
++ * its scope (react/CameraOverlays.tsx), hides the hand (water.ts), narrows the field of view to ×0.1 (playerState.ts) and
++ * turns the camera 8 times slower (MouseHandler.turnPlayer without its ×8: cameraRotationControls.ts).
++ */
++export const isScoping = (reactive: PlayerStateReactive) => {
++  const session = reactive.itemUseSession
++  return session?.status === 'active' && session.itemSnapshot.name === 'spyglass'
++}
++
++export const isScopingFirstPerson = (reactive: PlayerStateReactive) => reactive.perspective === 'first_person' && isScoping(reactive)
+diff --git a/src/water.ts b/src/water.ts
+index 96acd91..9fa03e0 100644
+--- a/src/water.ts
++++ b/src/water.ts
+@@ -1,39 +1,285 @@
+-import { ref } from 'valtio'
++import { proxy } from 'valtio'
++import { Vec3 } from 'vec3'
++import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
++import { vanillaCelestialAngle } from 'minecraft-renderer/src/lib/skyLight'
++import { WATER_VISION_DECAY, WATER_VISION_TICKS, getWaterVision } from 'minecraft-renderer/src/three/waterFog'
+ import { watchUnloadForCleanup } from './gameUnload'
+ import { isWaterBlock } from './sounds/waterSounds'
++import { options, watchValue } from './optionsStorage'
++import { isScoping } from './spyglassScope'
++import { playerEffects } from './mineflayer/playerEffects'
++import type { SoundCategory } from './sounds/soundMixer'
+ 
+-let inWater = false
++/**
++ * (Orthros) The camera's surroundings and the player's state as the vanilla client (26.x) reads them every tick, for the
++ * renderer's fog, sky and warp (minecraft-renderer three/cameraEnvironment.ts) and the screen overlays
++ * (react/CameraOverlays.tsx):
++ * - the eyes in water (EntityFluidInteraction: the fluid's height for the camera at the eyes' block): `inWater`, and the
++ *   water vision it gives (LocalPlayer.waterVisionTime and getWaterVision: the water fog, conduit power's lightmap):
++ *   `waterVision`; the camera's fluid (Camera.getFluidInCamera: water at the camera, lava or powder snow at a point of its
++ *   near plane): `cameraFluid` (the camera taken at the eyes, in third person too);
++ * - from the player's effects (mineflayer/playerEffects.ts): Blindness (its remaining ticks: the fog), Darkness, Fire
++ *   Resistance (the lava fog), Nausea's blend factor;
++ * - the Nether portal's effect intensity (LocalPlayer.handlePortalTransitionEffect: +0.0125 a tick inside one, -0.05 out
++ *   of it, block.portal.trigger when it starts from 0; kept across a respawn: a dimension change);
++ * - for the overlays: the frozen ticks, the view-blocking block at the eyes (in-wall), the light at the eyes (underwater),
++ *   a carved pumpkin worn, a spyglass looked through (in first person: no hand, field of view ×0.1, the mouse 8 times
++ *   slower — playerState.ts, cameraRotationControls.ts —, its sounds).
++ * Water Breathing changes nothing of this (the client's shortcut giving full vision under water with it is gone: vanilla's
++ * water fog depends only on the time spent under water).
++ */
++
++/** What the screen overlays read (react/CameraOverlays.tsx), changed only when a value changes */
++export const cameraOverlays = proxy({
++  /** the player's frozen ticks (entity data ticks_frozen; 140 to freeze) */
++  ticksFrozen: 0,
++  /** the opaque block the eyes are in (no spectator): its name and properties, for its particle texture */
++  wallBlock: null as { name: string, properties: Record<string, unknown> } | null,
++  /** the eyes in water, first person, not a spectator: the underwater overlay, and its brightness (the light at the eyes) */
++  underwater: false,
++  underwaterBrightness: 1,
++  /** a carved pumpkin on the head */
++  pumpkin: false,
++  /** looking through a spyglass in first person */
++  scoping: false,
++})
++
++/** Entity.getTicksRequiredToFreeze */
++export const TICKS_REQUIRED_TO_FREEZE = 140
++
++type FluidKind = 'water' | 'lava' | null
++type WorldBlock = { name: string, getProperties?: () => Record<string, unknown>, boundingBox?: string, transparent?: boolean, shapes?: number[][], light?: number, skyLight?: number } | null
++
++const fluidOf = (block: WorldBlock): FluidKind => {
++  if (!block) return null
++  if (block.name === 'lava') return 'lava'
++  return isWaterBlock(block) ? 'water' : null
++}
++
++const fluidLevel = (block: WorldBlock) => Number(block?.getProperties?.().level ?? 0) || 0
++
++/** a block whose bottom face is full and solid (Block.isFaceSturdy DOWN), as near as the client's data tells */
++const sturdyBottom = (block: WorldBlock) => !!block && block.boundingBox === 'block' && block.shapes?.length === 1 &&
++  block.shapes[0][0] === 0 && block.shapes[0][2] === 0 && block.shapes[0][3] === 1 && block.shapes[0][5] === 1 && block.shapes[0][1] === 0
++
++/**
++ * FluidState.getHeightForCamera: a source under a sturdy bottom face is full; else getHeight — full under the same
++ * fluid, its own height (amount / 9: a source or a falling fluid 8/9, a flowing one (8 - level) / 9) otherwise.
++ */
++const fluidHeightForCamera = (block: WorldBlock, above: WorldBlock) => {
++  const fluid = fluidOf(block)
++  const level = block?.name === 'water' || block?.name === 'lava' ? fluidLevel(block) : 0
++  if (level === 0 && sturdyBottom(above)) return 1
++  if (fluidOf(above) === fluid) return 1
++  return (level === 0 || level >= 8 ? 8 : 8 - level) / 9
++}
++
++/** the fluid at a point: its kind when the point is under the fluid's camera height */
++const fluidAtPoint = (x: number, y: number, z: number): FluidKind => {
++  const pos = new Vec3(Math.floor(x), Math.floor(y), Math.floor(z))
++  const block = bot.world.getBlock(pos) as WorldBlock
++  const fluid = fluidOf(block)
++  if (!fluid) return null
++  return y <= pos.y + fluidHeightForCamera(block, bot.world.getBlock(pos.offset(0, 1, 0)) as WorldBlock) ? fluid : null
++}
++
++/**
++ * BlockState.isViewBlocking (its default: blocks motion with a full collision shape; glass, ice, leaves and the like
++ * excepted, soul sand, mud, farmland and paths included)
++ */
++const VIEW_BLOCKING_ANYWAY = new Set(['soul_sand', 'mud', 'farmland', 'dirt_path'])
++const isViewBlocking = (block: WorldBlock) => {
++  if (!block) return false
++  if (VIEW_BLOCKING_ANYWAY.has(block.name)) return true
++  return block.boundingBox === 'block' && !block.transparent && block.shapes?.length === 1 &&
++    block.shapes[0].join(',') === '0,0,0,1,1,1'
++}
++
++/** Lightmap.getBrightness: the light curve, lifted by the dimension's ambient light (the Nether 0.1) */
++const lightBrightness = (level: number, ambient: number) => {
++  const f = Math.min(15, Math.max(0, level)) / 15
++  const g = f / (4 - 3 * f)
++  return ambient + (1 - ambient) * g
++}
++
++let rendererOptionsWatched = false
+ 
+ customEvents.on('gameLoaded', () => {
+-  const cleanup = () => {
+-    appViewer.playerState.reactive.inWater = false
+-  }
+-  watchUnloadForCleanup(cleanup)
+-
+-  const updateInWater = () => {
+-    const waterBr = Object.keys(bot.entity.effects).find((effect: any) => loadedData.effects[effect.id]?.name === 'water_breathing')
+-    if (inWater) {
+-      appViewer.playerState.reactive.inWater = true
+-      appViewer.playerState.reactive.waterBreathing = waterBr !== undefined
+-    } else {
+-      cleanup()
++  const { reactive } = appViewer.playerState
++  if (!rendererOptionsWatched) {
++    rendererOptionsWatched = true
++    // Distortion Effects and Darkness Pulsing (Accessibility, 0-100 %): the renderer's warp and lightmap
++    watchValue(options, o => {
++      appViewer.inWorldRenderingConfig.screenEffectScale = Math.min(1, Math.max(0, (o.screenEffectScale ?? 100) / 100))
++      appViewer.inWorldRenderingConfig.darknessEffectScale = Math.min(1, Math.max(0, (o.darknessEffectScale ?? 100) / 100))
++    })
++  }
++
++  const effects = playerEffects()
++  let portal = 0
++  let waterVisionTime = 0
++  let wasScoping = false
++  const frozenIndex = () => (bot.registry?.entitiesByName?.player?.metadataKeys)?.indexOf('ticks_frozen') ?? -1
++
++  const set = <K extends keyof PlayerStateReactive>(key: K, value: PlayerStateReactive[K]) => {
++    if (reactive[key] !== value) reactive[key] = value
++  }
++  const setOverlay = <K extends keyof typeof cameraOverlays>(key: K, value: (typeof cameraOverlays)[K]) => {
++    if (cameraOverlays[key] !== value) cameraOverlays[key] = value
++  }
++
++  const reset = () => {
++    portal = 0
++    waterVisionTime = 0
++    set('cameraFluid', null)
++    set('inWater', false)
++    set('waterVision', 0)
++    set('blindness', 0)
++    set('darkness', false)
++    set('fireResistance', false)
++    set('nauseaIntensity', 0)
++    set('portalIntensity', 0)
++    set('shouldHideHand', false)
++    Object.assign(cameraOverlays, { ticksFrozen: 0, wallBlock: null, underwater: false, underwaterBrightness: 1, pumpkin: false, scoping: false })
++  }
++  watchUnloadForCleanup(reset)
++
++  bot._client.on('respawn', () => {
++    // a new LocalPlayer (ClientPacketListener.handleRespawn): its water vision starts over; it takes the old one's portal
++    // effect intensity (a dimension change through a portal: the overlay and the warp go on, no second trigger sound)
++    waterVisionTime = 0
++  })
++
++  /** Camera.getNearPlane: the forward point and the four corners, 0.05 ahead, by the FOV option and the window */
++  const nearPlanePoints = (eye: Vec3) => {
++    const { yaw, pitch } = bot.entity
++    const forward = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
++    const left = new Vec3(-Math.cos(yaw), 0, Math.sin(yaw))
++    const up = forward.cross(left).normalize()
++    const half = Math.tan(((options.fov || 70) * Math.PI) / 360) * 0.05
++    const aspect = window.innerWidth / Math.max(1, window.innerHeight)
++    const center = eye.plus(forward.scaled(0.05))
++    const points = [center]
++    for (const sx of [-1, 1]) for (const sy of [-1, 1]) points.push(center.plus(left.scaled(sx * half * aspect)).plus(up.scaled(sy * half)))
++    return points
++  }
++
++  const cameraFluidAt = (eye: Vec3): PlayerStateReactive['cameraFluid'] => {
++    if (fluidAtPoint(eye.x, eye.y, eye.z) === 'water') return 'water'
++    for (const point of nearPlanePoints(eye)) {
++      const pos = point.floored()
++      const block = bot.world.getBlock(pos) as WorldBlock
++      if (block?.name === 'lava') {
++        if (point.y <= pos.y + fluidHeightForCamera(block, bot.world.getBlock(pos.offset(0, 1, 0)) as WorldBlock)) return 'lava'
++      } else if (block?.name === 'powder_snow') {
++        return 'powder_snow'
++      }
++    }
++    return null
++  }
++
++  /** the player's box overlaps a Nether portal (the client's entityInside), the box deflated by 1e-5 */
++  const insideNetherPortal = () => {
++    const { position } = bot.entity
++    const half = 0.3
++    const height = Math.max(0.6, (reactive.eyeHeight || 1.62) / 0.9)
++    const e = 1e-5
++    for (let x = Math.floor(position.x - half + e); x <= Math.floor(position.x + half - e); x++) {
++      for (let y = Math.floor(position.y + e); y <= Math.floor(position.y + height - e); y++) {
++        for (let z = Math.floor(position.z - half + e); z <= Math.floor(position.z + half - e); z++) {
++          if (bot.world.getBlock(new Vec3(x, y, z))?.name === 'nether_portal') return true
++        }
++      }
++    }
++    return false
++  }
++
++  /** the view-blocking block at one of vanilla's 8 points around the eyes (LevelExtractor.getViewBlockingState) */
++  const viewBlockingBlock = (eye: Vec3): WorldBlock => {
++    if (reactive.gameMode === 'spectator') return null
++    const width = 0.6
++    for (let i = 0; i < 8; i++) {
++      const x = eye.x + ((i % 2) - 0.5) * width * 0.8
++      const y = eye.y + (((i >> 1) % 2) - 0.5) * 0.1
++      const z = eye.z + (((i >> 2) % 2) - 0.5) * width * 0.8
++      const block = bot.world.getBlock(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z))) as WorldBlock
++      if (isViewBlocking(block)) return block
++    }
++    return null
++  }
++
++  /** Level.getMaxLocalRawBrightness at the eyes, through Lightmap.getBrightness */
++  const brightnessAt = (eye: Vec3) => {
++    const block = bot.world.getBlock(eye.floored()) as WorldBlock
++    const dimension = bot.game?.dimension ?? 'overworld'
++    let skyDarken = 0
++    if (dimension.endsWith('overworld')) {
++      // Level.updateSkyBrightness
++      const rain = 1 - (reactive.rainLevel ?? 0) * 5 / 16
++      const thunder = 1 - (reactive.thunderLevel ?? 0) * (reactive.rainLevel ?? 0) * 5 / 16
++      const angle = vanillaCelestialAngle(((bot.time?.timeOfDay ?? 6000) % 24_000 + 24_000) % 24_000)
++      const day = 0.5 + 2 * Math.min(0.25, Math.max(-0.25, Math.cos(angle * Math.PI * 2)))
++      skyDarken = Math.floor((1 - day * rain * thunder) * 11)
+     }
+-    updateBackground()
++    const raw = Math.max(block?.light ?? 0, Math.max(0, (block?.skyLight ?? 15) - skyDarken))
++    return lightBrightness(raw, dimension.endsWith('the_nether') ? 0.1 : 0)
++  }
++
++  /** `category`: the sound's source (its volume slider, sounds/soundMixer.ts): the player's own unless said */
++  const playSound = (sound: string, volume: number, pitch: number, category: SoundCategory = 'player') => {
++    bot.emit('soundEffectHeard' as any, sound, bot.entity.position.offset(0, reactive.eyeHeight || 1.62, 0), volume, pitch, category)
+   }
++
+   bot.on('physicsTick', () => {
+-    // Underwater effects (fog, ambience) follow the camera, so test the block at eye level.
+-    const eyeHeight = appViewer.playerState.reactive.eyeHeight ?? 1.62
+-    const _inWater = isWaterBlock(bot.world.getBlock(bot.entity.position.offset(0, eyeHeight, 0).floored()))
+-    if (_inWater !== inWater) {
+-      inWater = _inWater
+-      updateInWater()
++    if (!bot.entity) return
++    const eye = bot.entity.position.offset(0, reactive.eyeHeight || 1.62, 0)
++
++    // the eyes in water (water vision, the underwater sounds and overlay), the camera's fluid (the fog)
++    const eyesInWater = fluidAtPoint(eye.x, eye.y, eye.z) === 'water'
++    set('inWater', eyesInWater)
++    // LocalPlayer.aiStep: +1 a tick with the eyes in water (+10 for a spectator), up to 600; -10 a tick out of it
++    waterVisionTime = eyesInWater
++      ? Math.min(WATER_VISION_TICKS, waterVisionTime + (reactive.gameMode === 'spectator' ? 10 : 1))
++      : Math.max(0, waterVisionTime - WATER_VISION_DECAY)
++    set('waterVision', eyesInWater ? Math.round(getWaterVision(waterVisionTime) * 1e4) / 1e4 : 0)
++    set('cameraFluid', cameraFluidAt(eye))
++
++    // the effects
++    set('nauseaIntensity', Math.round(effects.blendFactor('nausea') * 1e4) / 1e4)
++    const blindness = effects.get('blindness')
++    set('blindness', blindness ? (blindness.duration < 0 ? 1 : Math.max(1e-3, Math.min(1, effects.remaining(blindness) / 20))) : 0)
++    set('darkness', effects.has('darkness'))
++    set('fireResistance', effects.has('fireresistance'))
++
++    // LocalPlayer.handlePortalTransitionEffect: a Nether portal (not an End portal nor gateway), the player alive and not riding
++    if (insideNetherPortal() && !bot.vehicle && (bot.health ?? 20) > 0) {
++      // (SimpleSoundInstance.forLocalAmbience: AMBIENT)
++      if (portal === 0) playSound('block.portal.trigger', 0.25, 0.8 + Math.random() * 0.4, 'ambient')
++      portal = Math.min(1, portal + 0.0125)
++    } else if (portal > 0) {
++      portal = Math.max(0, portal - 0.05)
++    }
++    set('portalIntensity', Math.round(portal * 1e4) / 1e4)
++
++    // the overlays
++    const index = frozenIndex()
++    setOverlay('ticksFrozen', index >= 0 ? Number(bot.entity.metadata?.[index] ?? 0) || 0 : 0)
++    const wall = viewBlockingBlock(eye)
++    const current = cameraOverlays.wallBlock
++    if ((wall?.name ?? null) !== (current?.name ?? null)) {
++      cameraOverlays.wallBlock = wall ? { name: wall.name, properties: wall.getProperties?.() ?? {} } : null
+     }
++    const firstPerson = reactive.perspective === 'first_person'
++    const underwater = eyesInWater && firstPerson && reactive.gameMode !== 'spectator'
++    setOverlay('underwater', underwater)
++    if (underwater) setOverlay('underwaterBrightness', Math.round(brightnessAt(eye) * 100) / 100)
++    setOverlay('pumpkin', bot.inventory.slots[5]?.name === 'carved_pumpkin')
++
++    // the spyglass: its sounds (Player.playSound: heard by the player alone), the scope in first person
++    const scoping = isScoping(reactive)
++    if (scoping !== wasScoping) playSound(scoping ? 'item.spyglass.use' : 'item.spyglass.stop_using', 1, 1)
++    wasScoping = scoping
++    setOverlay('scoping', scoping && firstPerson)
++    set('shouldHideHand', scoping && firstPerson)
+   })
+ })
+-
+-let sceneBg = { r: 0, g: 0, b: 0 }
+-export const updateBackground = (newSceneBg = sceneBg) => {
+-  sceneBg = newSceneBg
+-  const color: [number, number, number] = inWater ? [0, 0, 1] : [sceneBg.r, sceneBg.g, sceneBg.b]
+-  appViewer.playerState.reactive.backgroundColor = ref(color)
+-}
