@@ -6052,10 +6052,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   still had in flight is dropped: a sound loaded after the leave (the client's sound system checks the world is still
   there; the renderer's, that its listener is), a section to mesh with no mesher worker (the renderer: both threw on
   FC2M2, where sounds and block changes keep coming). A late error or kick of a session already over (cancelled, left)
-  is only logged: the menus stay. A server row's Join takes no focus on press: focusing selected its row, and the
-  selected row above it (the first, selected as the list opens — once a server is joined, the client saves it there
-  again, a second row showing its address) lost its line of actions, so the row moved up under the pointer and the
-  click was lost (the browser check's rejoin after a disconnect, 2026-12-11). Timeouts: the game's read timeout (30 s
+  is only logged: the menus stay. (A server row's Join took no focus on press: focusing selected its row, and the
+  selected row above it — the first, selected as the list opens; once a server was joined, the client saved it there
+  again, a second row showing its address — lost its line of actions, so the row moved up under the pointer and the
+  click was lost: the browser check's rejoin after a disconnect, 2026-12-11. The game's multiplayer screen since has
+  no Join on its rows, no line of actions and saves no server joined: "The multiplayer screen".) Timeouts: the game's read timeout (30 s
   without any data, decided a second later so messages a stalled page queued come first) and a server's keep-alive
   missing for 45 s (it was 240 s: a dead connection stayed on screen for 4 minutes; its end is the game's "Délai de
   connexion expiré", not an error the client reports); a hidden or covered tab keeps its connection by default (Stay
