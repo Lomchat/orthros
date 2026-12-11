@@ -5553,6 +5553,38 @@ no account of the game's publisher — single player (a signed-in player's priva
   joining that server, the bars read from the page and clipped): each icon a 9×9 box, its sprites drawn whole beside
   the crosshair's atlas, and every state above drawn as in the game (a death left to the check without a browser). Not
   done: the horse's jump bar (the XP bar's place).
+- **Status effects** as the game shows them (the `effects-hud` src-patch, 2026-12-11; read in the 26.3 client's classes:
+  `Hud.extractEffects`, `EffectsInInventory`, `MobEffectInstance.compareTo`, `MobEffectUtil.formatDuration`), where the
+  client had a text list at the top left with its own boxes and times. At the top right, in the GUI's pixels, a 24x24
+  frame per effect (`hud/effect_background`; a beacon's or a conduit's effect, ambient, on `effect_background_ambient`)
+  with its 18x18 icon: beneficial effects on the first row, harmful and neutral ones on the second, right to left in the
+  game's order (ambient first, then infinite, then the longest; the effects' colours last). An icon blinks in its last
+  10 s by the game's alpha formula, redrawn at each tick then (not an ambient one); an effect the server sends without
+  its show-icon flag has no icon there. Every effect up to 26.x has its icon (`effectsImages.ts`, from the pinned
+  mc-assets): the seven of 1.20.5 and later (trial and raid omens, wind charged, weaving, oozing, infested, breath of
+  the nautilus) were dropped and lit the client's error indicator. Beside the player's inventory
+  (`inventory/InventoryEffects.tsx`, in the inventory overlay), the game's list: from the window's right + 2 and its top,
+  33 apart (squeezed into 132 past five), in the game's order, each a nine-sliced 32-high frame
+  (`container/inventory/effect_background`, ambient too) — with 120 pixels of room as wide as its text needs (at most the
+  room - 7), the icon, the name with its level II to X (`effect.minecraft.*`, `enchantment.level.*`, the player's
+  language) in white and the time left in grey (00:45, 01:02:03, `effect.duration.infinite` ∞), a name cut short shown
+  whole in a tooltip; with 32 to 119 pixels the icon alone, its name and time in a tooltip. While the inventory shows
+  them the HUD does not (`Screen.showsActiveEffects`). The effects are kept from the server's packets
+  (`src/react/mobEffects.ts`: `entity_effect` with its flags, `remove_entity_effect`) from the bot's creation on,
+  counted down between the server's updates at the local player's tick rate (`set_ticking_state`: the server's when it
+  is slower than 20 per second, 20 when it is frozen — the game never freezes a player —; the time shown is read at the
+  server's rate, as `EffectsInInventory` does), and cleared at each respawn and login packet as the game makes a new
+  player then — mineflayer's `bot.entity.effects` too, which its physics and digging read, so an effect a player died
+  with no longer stays —; the server sends those kept right after (`PlayerList.respawn`, `ServerPlayer.teleport`).
+  mineflayer leaves `bot.entity` out of `bot.entities` at a dimension change (its world switch) and the player's later
+  packets go to another entity of the same id: the player's effects are then kept on `bot.entity` by `mobEffects.ts`,
+  with mineflayer's `entityEffect` / `entityEffectEnd` events (the lightmap's night vision, the hearts) — the player's
+  attributes and metadata still go to that other entity (a mineflayer fix for another change). Space Squid (the
+  single player, `@zardoy/flying-squid` patch) does what the game's server does: the effects' flags of each version
+  (the icon shown; a boolean in the byte of 1.9 to 1.20.4 was the ambient bit, `flags` of 1.20.5+ was left empty, so
+  no icon showed), the active effects sent again after a change of world, none left after death. Not done: in creative
+  the item list (JEI) takes the window's right, so there is no room for the list — the HUD keeps the effects, under
+  that panel (this client has no creative inventory screen).
 - **Sky and fog** as the game draws them (`src-patches/0013-sky-fog.patch`: the renderer's `lib/skyEnvironment.ts`,
   `three/skyboxRenderer.ts`, `three/shaders/vanillaFogGlsl.ts`, the client's `src/mineflayer/skyEnvironment.ts`): the
   fog is vanilla's two straight-line fades, the larger winning — the environmental fog over the spherical distance
