@@ -5140,6 +5140,53 @@ no account of the game's publisher — single player (a signed-in player's priva
   hid is gone. Not done: a bundle's contents picture and fill bar, the tropical fish bucket's pattern, a spawn egg's
   "Disabled in Peaceful", a dynamic player profile's line; show_item hovers in the chat keep their own lines
   (`TextHoverTooltip.tsx`).
+- **Screens the inventory library lacked** (src-patch window-types, 2026-12-11; `src/windowTypes.ts`): a mount's
+  inventory, which failed with an English "[client error] … open a pull request on github.com" chat line, opens with
+  the game's own menus' shape (HorseInventoryMenu, NautilusInventoryMenu of the 26.1 server jar): open_horse_window's
+  count is the chest's columns from 1.21 (1.20.5-1.20.6: the container's size without the body slot, before: with it),
+  mineflayer took it for a slot count, so the window is reshaped there — saddle 0, body 1, the chest from 2, the
+  player's inventory after (a donkey with a chest: 53 slots, inventory from 17) — and laid out per animal and column
+  count, registered at run time (`mount_<slots>_<columns>`): the saddle slot for the `can_equip_saddle` animals, the body
+  slot for a horse (a zombie horse from 1.21.11), a llama's carpet (no saddle) and a nautilus' armour, their frames,
+  empty-slot icons and the chest grid sprite drawn on the window (`src/react/inventory/WindowLayers.tsx`, through a
+  `renderLayer` property the minecraft-inventory patch adds to InventoryWindow and InventoryOverlay), the title the
+  animal's name ("Âne"), and its panel the mount itself (`MountModelViewer.tsx`: a copy of the world renderer's mesh
+  sharing its geometries and textures, with materials of its own at their colour before the world's light — the game
+  draws it at full brightness, the world's are dark at night or under a roof —, 17 GUI pixels a block, turned towards
+  the mouse as `renderEntityInInventoryFollowsMouse`, drawn by one renderer for the session: three.js hangs a dispose
+  listener of each renderer on the world's shared geometries and textures, so a renderer per opening stayed reachable;
+  the library's picture when it has none). The inventory key while riding a horse,
+  donkey, mule, llama, camel, nautilus or a chest boat or raft asks the server (`entity_action`
+  `open_inventory`, as the game's `isServerControlledInventory`) instead of opening the player's own. The lectern: its
+  window (prismarine-windows patch: one slot, no player inventory — closing it used to copy 36 empty slots over the
+  hotbar view; the HUD's hotbar reads the player's own inventory meanwhile, minecraft-inventory's connector) opens its book on the server's page (data slot 0) in the book screen (`src/react/LecternProvider.tsx`):
+  the arrows ask the server (`container_button_click` 1 and 2), Take Book (3, only for a player who may build),
+  Done and Esc close the window, the server's close hides it. The crafter: its window's ranges (prismarine-windows:
+  inventory 9-44, the result shown at 45, which takes no click) and layout as CrafterMenu's; a click on an empty grid
+  slot turns it off with nothing carried, on when off (a number key holding something too), `set_slot_state`, the
+  disabled-slot sprite, the redstone indicator and the "Cliquez pour désactiver la case" tooltip, the button click
+  pitched as the game's. Each window's data slots are kept from its first `container_set_data` (the library's
+  connector, made once the screen shows, missed those sent with the opening). Books (`src/bookContent.ts`,
+  `src/react/BookScreen.tsx`, `BookProvider.tsx`): pages read from 1.20.5's components (`written_book_content` text
+  components, `writable_book_content`), NBT before — a written book never opened on 26.1, a book and quill opened empty
+  and Done then wiped it —; the game's screens: one page of gui/book.png, "Page 1 sur 3" (`book.pageIndicator`), the
+  page arrows (Page Up/Down), Done for a written book; Sign and Done for a book and quill (1024 characters and 14 lines a
+  page, 100 pages, the trailing empty ones dropped, `edit_book` sent only when changed, slot 40 for the off hand; before
+  1.17.1 as each protocol sends it: 1.13-1.17 the whole item, with the hand up to 1.16.3 and the slot from 1.16.4,
+  up to 1.12 mineflayer's plugin channel, which the server writes into the main hand's book only — an off-hand book and
+  quill opens read-only there; the upstream sign call had the title and author swapped); the sign screen's title (15
+  characters), "par <name>", the warning, Sign and Close and Cancel — all the game's texts in the player's language.
+  Unknown windows close with a console line only. Checked 2026-12-11 in a browser on a scratch
+  vanilla 26.1.2 server (the dev build, one slot): a chested donkey (E while riding, 53 slots), a strength-3 llama, a
+  horse and a camel, E on foot; a lectern's next page and Take Book (the book in the inventory, the lectern empty); a
+  crafter's slot off and on again (the block's `disabled_slots`); a book and quill edited, saved and reopened; a written
+  book's two pages; the player's inventory unchanged after each screen; after the review's fixes, a horse's screen at
+  midnight under a stone roof (its preview in the texture's own colours, about 3.4 times brighter than the build before
+  them at night) and three openings drawn on one preview canvas. Unit test `src/windowTypes.test.ts` (vitest:
+  the mount window shapes 26.1 to 1.20.4, the crafter's and lectern's ranges). Not done: the nautilus screen was not
+  opened in a browser; mount windows of 1.8-1.13 (`EntityHorse` in open_window) keep the library's horse layout; a
+  written book's `change_page` click events; the written book's name and author/generation tooltip lines (package
+  item-tooltips-names); the lectern and crafter in the client's single player (Space Squid has no logic for them).
 - **Text components** are read and drawn as the game does (`src-patches/0016-text-components.patch`, 2026-12-10), by the
   one reader the chat, titles, action bar, tab list, scoreboard, boss bars, books, death screen and container titles
   share (`src/chatUtils.ts` `formatMessage`): each component's style inherited from its parent key by key (a join
