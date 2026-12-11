@@ -6525,7 +6525,12 @@ no account of the game's publisher — single player (a signed-in player's priva
   dependency patch: `playerLogin.js`, `respawn.js`, `world.js`'s `sendLevelChunksLoadStart`): it sent none, so a guest
   of a browser world opened to LAN and every respawn in single player would have stayed on the screen until its 30 s
   timeout (still so for a guest whose host's page is of a release before this patch: its Space Squid sends no event, so
-  each join and respawn there waits the 30 s until the host loads its page again). Space Squid also answers a respawn
+  each join and respawn there waits the 30 s until the host loads its page again). A browser world's LAN guests get the
+  LAN game mode in their login, as the game forces it (`PlayerList.placeNewPlayer`; the client's
+  `localServerMultiplayer.ts`, the same patch: set once Space Squid has read the guest's saved data, before the login
+  packet): it was given at their spawn, which Space Squid sends after all their first chunks, so with the screen closing
+  on the camera's section a guest played its saved mode meanwhile (survival for 3.2 s in the integration's browser run,
+  `check-lan.mjs` now reading the mode the moment the world shows). Space Squid also answers a respawn
   asked by name (`respawn.js`: `client_command`'s action is a mapper in every version's protocol, so a parsed packet — a
   LAN guest's — says `perform_respawn` where the page's own player's in-memory one says 0): a guest of a browser world
   never came back from the death screen, and the client's Auto Respawn option (mineflayer's own respawn, by name) did
@@ -6680,7 +6685,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   Measured after (same conditions, 2026-12-11): at 85 KB/s with an immediate Join the title screen at 38.7 s (r5 41.7),
   the player in the world (spawned) at 58.5 s (r5 114.4; r4 joined at 90 s), the world shown at 71.8 s (r5 128.7),
   4.6 MB over HTTP before it (r5 11.3); at 3.9 MB/s 3.5 s, 10.5-11 s (r5 11.7) and 4.6 MB (r5 7.2); 26.1 (FC2M2
-  through ViaBackwards: the private worlds' version) at 3.9 MB/s shown at 10.6 s; no request outside the site. Not
+  through ViaBackwards: the private worlds' version) at 3.9 MB/s shown at 10.6 s; no request outside the site. With the
+  whole of r6 (the 14 wave-3 patches, 2026-12-11, `check.mjs --net 85`, FC2M2 on 26.3): joined and spawned at 59.3 s,
+  the world shown at 72.4 s, 4.3 MB over HTTP before it; what `index.html` loads before the title screen, its scripts
+  and styles each brotli-compressed at quality 11, 2.93 MB (r5 2.96, this patch alone 2.84: the other packages add 82
+  KB). Not
   done: (1) the scripts before the title screen (2.65 MB in brotli, 31 s at 85 KB/s) still hold the single player's
   code (Space Squid, deepslate, minecraft-worldgen: ~2 MB of the 10 MB before compression), which many modules import;
   splitting it out is a refactor of its own. (2) The terrain screen still takes 13 s at 85 KB/s (2.5-4 s at 3.9 MB/s):
@@ -8049,7 +8058,8 @@ no account of the game's publisher — single player (a signed-in player's priva
     listed under it); each guest's connection is a channel of it — binary messages `[channel id, u32 big-endian][the
     game's bytes]`, text `{ type: 'hello', code }`, `{ type: 'open', id, name }`, `{ type: 'close', id }` — handed to
     the local server as a connection of its own (as the client's own sharing did); guests get the chosen mode at each
-    join and are operators only with commands (Space Squid makes everybody one), and keep their name's case (Space Squid
+    join — from their login on, as the game forces it (r6: before, from their spawn) — and are operators only with
+    commands (Space Squid makes everybody one), and keep their name's case (Space Squid
     lowercased a guest's: its `customGetUsername`, a second login of the same name still refused). Limits: one open
     world a host (another closes the first), 64 on the server, 8 connections a world, 4 MB/s a world (bursts of 4 s; the
     host's channel waits beyond), a guest that takes in less than its host sends dropped past 8 MB, a host that stops
@@ -8065,7 +8075,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   the host was in its world (its screen included), the guest in the world 12-15 s after the code (its page's load
   included); the world not in the guest's servers list nor its history — only in the client's `lastConnectOptions`, its
   development reconnect aid, which every join writes. The second run's guest had no player list yet 3 s after spawning:
-  the check now waits up to 20 s for both lists. The client's own sharing is gone: its "Copy Join Link", QR and share
+  the check now waits up to 20 s for both lists. On the r6 candidate (2026-12-11, the check made for 0073's Create New
+  World: a superflat survival world, Open to LAN with Creative for the others): the guest in creative the moment its
+  world showed, the host in survival, the code 8.6 s after the host was in its world, the guest in the world 10.9 s
+  after the code (its page's load included). The client's own sharing is gone: its "Copy Join Link", QR and share
   buttons, `/share` and `/close`, the `?connectPeer=` join links and their peer-to-peer join (Trystero over its authors'
   relay `wss://p2p.mcraft.fun`, with Google's and Cloudflare's STUN servers) — nothing of it is in the bundle. Not done:
   a list of chosen players (any player of the version may join, as anyone on a local network), the game's "Scanning for
