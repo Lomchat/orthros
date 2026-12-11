@@ -21,10 +21,14 @@
 //     the tree's minecraft-data (checked against the vanilla 26.1 server's registries report: id − 1 is the protocol id
 //     for all 1902 sound events), their variants from the version's sounds.json, an event that names another (`type:
 //     event`) replaced by that event's variants as the game resolves it (its volume and pitch multiplied, the weights
-//     the named event's) —, the older versions' own files (allSoundsVersionedMap), the pack's address on this site
+//     the named event's, each variant marked with the entry it came through: the game draws that entry first, then a
+//     variant in the named event, with the same seeded random) —, the older versions' own files (allSoundsVersionedMap),
+//     the pack's address on this site
 //     (allSoundsMeta.baseUrl: /ports/minecraft/<manifest>/sounds/<id>/, src/server/ports/minecraft.js soundPackFile) and
 //     each event's subtitle (allSoundsSubtitles: the closed captions' language key, sounds.json `subtitle`).
-// A variant is written `volume;file;weight;attenuation distance[;pitch]` (the client's soundMapFormat.ts).
+// A variant is written `volume;file;weight;attenuation distance[;pitch[;via]]` (the client's soundMapFormat.ts): `via`, for
+// a variant of a named event, the index of the entry that names it in the event's list (`>` then the next ones when that
+// event names another), its pitch then written even when 1 ('').
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,18 +50,21 @@ const num = (x) => String(Math.round(x * 10000) / 10000);
 /**
  * A sound event's variants as the game picks them (SoundManager: an entry `type: event` stands for the named event — its
  * total weight in this one's draw, its own volume and pitch multiplied into the variant drawn there): [{ file, volume,
- * weight, attenuation, pitch }]; a file named `minecraft:x` is `x`. An event that names none it can resolve: [].
+ * weight, attenuation, pitch, via? }]; a file named `minecraft:x` is `x`; `via`, a named event's variant: the indexes of
+ * the entries it came through, this event's first (WeighedSoundEvents.getSound draws the entry, then the named event's
+ * variant with the same random: the client needs the grouping to draw as the game). An event that names none it can
+ * resolve: [].
  */
 export function variantsOf(events, name, seen = new Set()) {
   const event = events[name];
   if (!event || seen.has(name)) return [];
   seen.add(name);
   const out = [];
-  for (const raw of event.sounds ?? []) {
+  for (const [index, raw] of (event.sounds ?? []).entries()) {
     const s = typeof raw === 'string' ? { name: raw } : raw;
     const volume = s.volume ?? 1, pitch = s.pitch ?? 1;
     if (s.type === 'event') {
-      for (const v of variantsOf(events, String(s.name).replace(/^minecraft:/, ''), new Set(seen))) out.push({ ...v, volume: v.volume * volume, pitch: v.pitch * pitch });
+      for (const v of variantsOf(events, String(s.name).replace(/^minecraft:/, ''), new Set(seen))) out.push({ ...v, volume: v.volume * volume, pitch: v.pitch * pitch, via: [index, ...(v.via ?? [])] });
     } else {
       out.push({ file: String(s.name).replace(/^minecraft:/, ''), volume, weight: s.weight ?? 1, attenuation: s.attenuation_distance ?? 16, pitch });
     }
@@ -66,7 +73,7 @@ export function variantsOf(events, name, seen = new Set()) {
 }
 
 /** A variant as the client's map writes it. */
-export const packVariant = (v) => `${num(v.volume)};${v.file};${v.weight};${num(v.attenuation)}${v.pitch === 1 ? '' : `;${num(v.pitch)}`}`;
+export const packVariant = (v) => `${num(v.volume)};${v.file};${v.weight};${num(v.attenuation)}${v.via?.length ? `;${v.pitch === 1 ? '' : num(v.pitch)};${v.via.join('>')}` : v.pitch === 1 ? '' : `;${num(v.pitch)}`}`;
 
 /**
  * The client's map of a version: { '<protocol id>;<event>': '<variant>,<variant>…' } in registry order, then the events

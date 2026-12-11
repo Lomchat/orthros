@@ -7776,10 +7776,11 @@ no account of the game's publisher — single player (a signed-in player's priva
   version's library rules as its page), Chrome decodes the Ogg Vorbis itself. The map's 26.1 version (`sounds.mjs map`,
   "Built from its sources"): each sound event's protocol id from the client's minecraft-data (`pc/26.1/sounds.json`, id
   − 1: checked against the vanilla 26.1 server's registries report for all 1902 events — its 1.20.4 ids, by contrast,
-  start at 0), its variants from 26.1's `sounds.json` as `volume;file;weight;attenuation distance[;pitch]`, an event
-  that names another (`type: event`: a mob head's note block, a parrot's imitations, the creative music) replaced by
-  that one's variants as the game resolves them; the events sent only by name (`entity.chicken_picky.step`) without an
-  id. The client (`src-patches/0004-sound-core.patch`): the map of its version, else the newest one before it (1.20.4
+  start at 0), its variants from 26.1's `sounds.json` as `volume;file;weight;attenuation distance[;pitch[;via]]`, an
+  event that names another (`type: event`: a mob head's note block, a parrot's imitations, the creative music) replaced
+  by that one's variants as the game resolves them, each marked (`via`) with the entry it came through — the game draws
+  that entry, then the variant ("Every sound routed as the game routes it", below) —; the events sent only by name
+  (`entity.chicken_picky.step`) without an id. The client (`src-patches/0004-sound-core.patch`): the map of its version, else the newest one before it (1.20.4
   takes 1.20.3's, 1.16.5 1.16.2's, 1.12.2 1.12's; never the empty 1.8 one; no more "No exact sound ID mappings" notice);
   the server's sounds by id (`sound_effect`, `entity_sound_effect` — at the entity — from 1.19.3 a holder whose id is
   already the registry's), those given by name through mineflayer's `soundEffectHeard` (never twice), `minecraft:` names
@@ -7788,9 +7789,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   eater too); each file fetched once (a second play of a file still loading waits for it; a sound later than 1.5 s after
   its event is not played then, its file kept), the common ones (steps, digging, hurt, pick-up) fetched ahead at low
   priority 10 s after joining; only the renderer on the page's thread (its worker one plays no sound from a place in the
-  world; a player who chose it gets the other). Not done: a sound following its entity (it stays where the entity was),
-  the packet's seed choosing the variant (`stop_sound`, the sources' volumes and music: "Music and the sound mixer",
-  below). Checked 2026-12-10
+  world; a player who chose it gets the other). A sound following its entity and the packet's seed choosing the variant:
+  "Every sound routed as the game routes it"; `stop_sound`, the sources' volumes and music: "Music and the sound mixer",
+  below. Checked 2026-12-10
   on FC2M2 with two guests (one at 26.1, one at 1.21.4; then both at 26.1, one on an 85 KB/s link from its arrival in
   the world): the server's sounds named right in both versions (sheep and chicken steps and calls, a skeleton's shots, a
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
@@ -7893,9 +7894,9 @@ no account of the game's publisher — single player (a signed-in player's priva
     0.21 to 0.26 ms of the page's thread a tick (10 ms once at most), no outside request. Not checked in a browser: a
     whole elytra glide (the test's glide was not confirmed by the server: the sound started and stopped with it), a
     sniffer digging, the desert's and the pale garden's sounds, trial spawners and vaults.
-  - Not done: the lasting sounds' subtitles (`soundscape.loops()` lists them), the categories' volumes
-    (`SoundLoops.categoryVolume`: the master volume for now), the server's `stop_sound` wired to `soundscape.stop`, the
-    vault's display item (its state stands for it).
+  - The categories' volumes and the server's `stop_sound` reach the lasting sounds ("Music and the sound mixer"), their
+    subtitles and the listener at the camera: "Every sound routed as the game routes it". Not done: the vault's display
+    item (its state stands for it).
 - **Music and the sound mixer** (2026-12-11, `src-patches/0043-music-mixer.patch`, with a change of the dependency
   minecraft-renderer, `src/three/threeJsSound.ts`) are the game's, read in its 26.3 classes (`MusicManager`,
   `Minecraft.getSituationalMusic`, `SoundEngine`, `SoundOptionsScreen`, `NowPlayingToast`):
@@ -7952,17 +7953,19 @@ no account of the game's publisher — single player (a signed-in player's priva
   The overlay (`src/react/SubtitlesOverlay.tsx`, `src/sounds/subtitles.ts`) is drawn in GUI pixels, the game's
   measurements. It has one 10 px line per subtitle, the oldest at the bottom: the first line's bottom is 30 px above the
   screen's, the box 1 px from its right edge, black at 80 %. All lines are as wide as the widest text plus 9 px a side
-  for the arrows, and the text is centred. A sound played again refreshes its line and adds its new place; a line lasts
-  3 s after its place's last play. The place used is the one closest to the camera: its age fades the text from white to
-  the game's 75/255 grey (a CSS animation, no render per frame). A line is shown only while that place is within the
-  sound's reach, max(volume, 1) × its attenuation distance. When the sound is not in front of the camera (cosine with
-  the look direction ≤ 0.5), a '<' or '>' at the box's edge shows its side, from the camera's right vector; the camera's
-  direction is reversed in the third person from the front. The lines follow the camera at 20 updates a second. They are
-  hidden with the rest of the HUD (F1), and `disabledUiParts` `subtitles` turns them off. Not done: the game's
-  Notification Time (accessibility, the 3 s multiplier) and Text Background Opacity, which the client has not; the
-  camera's place in the third person (the player's eyes are used, the direction is right); older versions' own subtitle
-  keys for events 26.1 renamed (1.12.2's `entity.zombie_pigman.*` show nothing); jukebox songs, which the client does
-  not play. Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with
+  for the arrows, and the text is centred. A sound played again refreshes its line and adds its new place; a place lasts
+  3 s after its last play, a line keeps its row and the reach of the sound that made it first (the game never drops one).
+  The place used is the line's most recent one within the sound's reach of the camera (Subtitle.getBestSubtitleCandidate;
+  its only one if it has one): its age fades the text from white to the game's 75/255 grey (a CSS animation, no render
+  per frame; a lasting sound's line stays white its first 0.5 s). A line is shown only while that place is within the
+  sound's reach, max(volume, 1) × its attenuation distance (any distance for a sound without attenuation). When the
+  sound is not in front of the camera (cosine with the look direction ≤ 0.5), a '<' or '>' at the box's edge shows its
+  side, from the camera's right vector. The listener is the camera itself ("Every sound routed as the game routes it"):
+  in the third person behind the player, or in front looking back. The lines follow the camera at 20 updates a second.
+  They are hidden with the rest of the HUD (F1), and `disabledUiParts` `subtitles` turns them off. Not done: the game's
+  Notification Time (accessibility, the 3 s multiplier) and Text Background Opacity, which the client has not; older
+  versions' own subtitle keys for events 26.1 renamed (1.12.2's `entity.zombie_pigman.*` show nothing). Jukebox songs
+  have no subtitle in the game's `sounds.json` (the "Now Playing" line stands for it). Checked 2026-12-11 on FC2M2 with a French guest at 26.1, turning the option on from its switch, with
   sounds given to the client as the server's packets: "Grognement de zombie >" behind and to the right, "Cliquetis de
   squelette" with '<' behind and to the left, "Sifflement de Creeper" in front without an arrow. A sound played twice
   stays one line, and a sound played at master volume 0 is captioned ("Zombie blessé"). A bell 4 blocks to the right
@@ -7970,6 +7973,69 @@ no account of the game's publisher — single player (a signed-in player's priva
   Lines leave after 3 s, and with the option off nothing is drawn. The server's own sounds were captioned too: sheep, a
   happy ghast, a zombie, a wandering trader, blocks breaking, the player's own steps ("Bruits de pas", no arrow) and
   hurt. No request left the site.
+- **Every sound routed as the game routes it** (2026-12-11, `src-patches/00NN-audio-routing-leftovers.patch`, read in
+  the 26.3 client's `SoundEngine`, `WeighedSoundEvents`, `EntityBoundSoundInstance`, `SubtitleOverlay`, the tickable
+  sound instances, `Minecraft.getSituationalMusic`, `WinScreen`, `LivingEntity`/`ZombieVillager.handleEntityEvent`,
+  `KineticWeapon` and `InstrumentItem`; no renderer patch):
+  - **Seeded variants** (`src/sounds/soundRandom.ts`): a server's `sound_effect` and `entity_sound_effect` carry a seed,
+    and the variant is drawn with `RandomSource.create(seed)` — java.util.Random's generator, the renderer's
+    BigInt-free `JavaRandom` — as `WeighedSoundEvents.getSound` draws it: an entry by its weight, an event the list
+    names (its variants marked `via` in the map, `sounds.mjs`) as one entry of their total weight, then its variant with
+    the same random. Every player hears the variant every other player hears. The seed comes in every form a packet
+    gives it (protodef's `[high, low]`, a bigint, digits), also for a sound given by name (`/playsound`: mineflayer's
+    `soundEffectHeard`, the packet's seed kept beside its source). The client's own sounds stay unseeded. A resource
+    pack's entries are drawn by their weights too (an event's entry by that event's total). Space Squid (single player,
+    and its LAN guests) sends a random seed with each sound, one for every player who hears it, as the game's
+    `Level.playSound` (`threadSafeRandom.nextLong()`; its dependency patch: it sent 0, every play of an event the same
+    file). Unit test: `src/sounds/soundRandom.test.ts` (java.util.Random's own picks for six seeds).
+  - **Sounds that follow their entity** (`entityBoundSounds.ts`, EntityBoundSoundInstance): an `entity_sound_effect` —
+    a Riptide launch with its player, another player's goat horn, a goat's ram — plays through the soundscape's lasting
+    sounds at the entity's feet every tick, and stops once the entity is removed from the world (a respawn replaces the
+    player, a dimension change all of them) or goes silent; a silent entity's are not played nor captioned. The client's
+    own, with no packet: the player's goat horn when its use starts (its instrument's sound, range / 16, the record
+    source; the server leaves the player out of the sound it sends the others), a spear's kinetic hit (entity event 2,
+    1.21.11+: the hit sound of the kinetic_weapon component of the item the entity uses — its stack's, else the spears'
+    own `item.spear[_wood].hit` —, at most once in 10 ticks per entity). A zombie villager's cure starting (entity
+    event 16) plays `entity.zombie_villager.cure` at its eyes, volume 1-2, pitch 0.3-1.0 (`entityEventSounds.ts`).
+  - **Lasting sounds** (`soundLoops.ts`): each is captioned when it starts (where the game's instance is then: 0 0 0 for
+    those its constructor does not place — a guardian's beam, the elytra —), a looped one again every 10 ticks while its
+    volume is above 0 (SoundEngine.tickInGameSound): "Bourdonnement d'abeille", "Wagonnet qui roule"… A sound that ends by
+    itself starts once its file is there wherever it is (heard as it comes in range), unless its volume is 0 then. The
+    elytra's wind is at the player (attenuated: heard from the camera), a ride's sounds at the mount and following it
+    without attenuation (RidingEntitySoundInstance's tick places it, except while it is the other medium's sound — the
+    underwater one above water, or the reverse —, held at its lowest volume), as the game's instances. A stopped loop
+    (`stop_sound`, a source's volume) is not started again by its owner. A jukebox's disc does not start while the Jukebox/Note Blocks slider (or the master volume) is at 0.
+  - **The camera is the listener** (`soundListener.ts`): the renderer's audio listener rides its camera, and what
+    measures from the listener reads the camera's place and look from its world matrix — the closed captions' reach and
+    arrows (behind the player in the third person, reversed in the front view), the rain's columns and sounds
+    (WeatherEffectRenderer.tickRainParticles: around the camera), the music's biome and the lasting sounds' range (the
+    player's eyes until the renderer has placed its camera, after a world change too).
+  - **Credits music**: while the End Poem shows (`gameEventsState.winScreen`), `music.credits` replaces the track at full
+    volume (WinScreen.getBackgroundMusic); closing it stops it, the next track after the situation's delay
+    (WinScreen.removed).
+  - Kept apart from 26.3 on purpose: a source turned down to 0 stops its sounds (26.3 leaves them playing silently, so a
+    disc or a track comes back when the slider goes up): stopping spares a slow link a stream nobody hears. The lasting
+    sounds that end by themselves (a sound bound to its entity, the sniffer's digging, the underwater additions) end the
+    same way, as the client's other one-off sounds.
+  - Checked 2026-12-11 in a browser (a dev build, French guest, a scratch vanilla 26.3 server, flat, RCON; one run):
+    twelve `/playsound` seeds (`entity.zombie.ambient`, `entity.parrot.imitate.zombie`) drew the variants java.util.Random
+    draws for them, the parrot's after its entry's draw (`say2 say3 say1 say1 say1 say2`, `say2 say3 say3 say1 say2
+    say2`); a 7.5 s goat horn sound bound to a pig followed it (3.5 → 9.5 −3.5), `/stopsound @p record` and the pig's
+    removal ended it; a jukebox's disc stopped by Records at 0 and by `/stopsound @p record`, not started at 0; the
+    underwater loop and its additions stopped by `/stopsound @p ambient` and not started again under water; captions:
+    a zombie behind-left read "<Grognement de zombie" in first person and no arrow from the third-person camera behind
+    (in view), a sound ahead of the player no arrow in the front view, one east of the front camera '<'; the credits
+    music while the End Poem showed, stopped when it closed (next delay 21586 ticks); the player's goat horn
+    (`item.goat_horn.sound.3`, "feel") following the player across a teleport; two kinetic hits in a tick heard once
+    ("Impact de lance"); a cure at the zombie villager's eyes (y + 1.74, hostile; "Zombie-villageois qui s'agite"); no
+    page error, no outside request. Space Squid's seeds, the same day: in a browser single player (a new superflat
+    world, French guest), 14 sounds of its own (`serv.playSound`, `player.playSound`) came with 14 different seeds, and
+    ten `entity.zombie.ambient` drew `say1 say3 say2 say2 say2 say1 say1 say1 say2 say2`, java.util.Random's picks for
+    their seeds; a Node run of the tree's Space Squid (joined in memory as `squid-check.mjs` does) likewise, its
+    packet serialized and parsed by the protocol as a LAN guest's connection gets it, the seed unchanged.
+    Not checked in a browser: a real Riptide or another player's horn (the same path as the injected entity sound), the
+    rain's centre (8 rain sounds in 8 s: too few to tell the camera's 4 blocks), the lasting sounds' captions every 10
+    ticks (a minecart, bees, the elytra).
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
