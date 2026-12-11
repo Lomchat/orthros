@@ -137,7 +137,13 @@ about the game that let the client behave as it does, no file of the game:
   `CustomHeadLayer`, `CopperGolemModel.translateToHand`), the horses', llamas', wolves' and striders' `setupAnim`
   (`AbstractEquineModel`, `EquineSaddleModel`, `LlamaModel`, `WolfModel`, `StriderModel`) with the horse's client
   animations (`AbstractHorse.tick`), read in the 26.3 client (the mob-equipment-layers patch; its models are the game's
-  own, read at each build as above).
+  own, read at each build as above);
+- the banners' sway (`BannerRenderer`, `BannerFlagModel`), the banner and shield items' patterns
+  (`BannerRenderer.submitPatterns`, `ShieldSpecialRenderer`) and the GUI's flat item lighting they are shown with
+  (`Lighting`'s `ITEMS_FLAT` directions, `shaders/include/light.glsl`), the signs' glow outline distance
+  (`AbstractSignRenderer.isOutlineVisible`) and the sign editors' pictures' places (`SignEditScreen`, `HangingSignEditScreen`),
+  read in the 26.3 client (the banners-shields-signs patch of wave 4; the pattern masks and the editors'
+  `textures/gui/signs` and `hanging_signs` pictures it draws are mc-assets', as the client's dependency ships them).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
