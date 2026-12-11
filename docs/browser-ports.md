@@ -4822,6 +4822,41 @@ no account of the game's publisher — single player (a signed-in player's priva
   on top). The sprint stop, the W-tap and the hit's slowdown are covered by the client's unit tests (`combat.test.ts`)
   only: the test players spawned apart; the mouse patch's swings (bedrock held then a mob under the cursor, a block out
   of reach, adventure) by a Node check of the patched package with a stand-in bot.
+- **Breaking a block** goes as in the game's client (`src-patches/0025-mining-progress.patch`, 2026-12-11;
+  `src/mineflayer/blockBreaking.ts`, MultiPlayerGameMode's start/continue/stopDestroyBlock): the progress grows each tick
+  by that tick's own rate (the game's `getDestroyProgress`, summed in single precision), so a jump (5× slower in the
+  air), a landing, the eyes leaving the water or an effect changes the pace and no longer starts the block over —
+  mineflayer-mouse timed a dig from its start and restarted it whenever its time changed, so a player jumping or
+  bobbing at the water's surface could not mine. The dig starts over only for another block or another held item (the
+  game's `sameDestroyTarget`: the item and its components, not its count); the finish goes at the tick the progress
+  reaches 1, the block broken locally then, and the next block waits 5 ticks (`destroyDelay`, counted only while the
+  attack is held on a block, so a click soon after a break spends what is left); a block whose first tick is enough
+  breaks at its start without that delay (the finish sent too, as before: Space Squid breaks a block on the finish only,
+  a vanilla server acknowledges it), in creative every block at its start (the start alone) every 5 ticks. The arm
+  swings each tick of the attack, as the game sends it; a dig stopped (released, the crosshair on air or an entity)
+  restarts the attack strength (`stopDestroyBlock`). The packets are mineflayer's `dig` in a manual mode
+  (`patches/mineflayer@8.0.0.patch`: no timer, `bot.finishDigging()`, `bot.digProgress()`), the tick's rate
+  prismarine-block's `digProgress` (`digTime` derives from it). The eyes in water are the game's test at the pose's eye
+  height (`isEyeInWater`): the eye under the water's surface in its block — 8/9 of a source, (8 − level)/9 of flowing
+  water, the whole block under more water; waterlogged blocks, kelp, seagrass and bubble columns hold a source — from
+  26.1 the eye itself, 1.13 to 1.21 the eye 1/9 lower, before 1.13 the old `isInsideOfMaterial` (the block's name only
+  before). Efficiency is the `mining_efficiency` attribute a 1.21+ server syncs with the tool's modifier, else the
+  enchantment's level² + 1 (single player: Space Squid sends no attributes); `submerged_mining_speed` is read under the
+  name the client's protocol data now gives it (`makeOptimizedMcData`'s attribute ids). Those attributes must not go
+  stale (the same patch, `entities.js`): a respawn drops the player's attribute modifiers unless the packet keeps them
+  (the game's `handleRespawn`, `KEEP_ATTRIBUTE_MODIFIERS`) — after a death the server sends again only those that change,
+  and a dead player's Efficiency modifier made the next digs finish too early for the server (ghost blocks) — and the
+  player's entity goes back into mineflayer's list after a dimension change's world switch, where its later attributes,
+  effects and metadata reached a stray entity instead. A death no longer removes every dig listener either (mineflayer's
+  `digging.js` did: no break sound nor particles after the first death). Checked 2026-12-11 on a scratch vanilla 26.1.2
+  server (client 26.1, the dev build in a browser slot): the block under the feet mined while jumping without a stop —
+  stone with a wooden pickaxe one start and one finish 85 ticks apart (7 on the ground), dirt under Mining Fatigue 192
+  (16) — and broken by the server; an Efficiency V pickaxe (attribute +26) on stone 2 ticks, under water 113 ticks after
+  the 2 left of the previous dig's delay, the server's air back within 0.3 s each time (no delayed destroy); killed
+  holding the Efficiency V pickaxe then respawned, the modifier gone and the dig listeners kept, stone with a new stone
+  pickaxe in its own 12 ticks, broken by the server 0.25 s after the finish. Not done: no attack while an item is used
+  (the game skips startAttack/continueAttack then), the hit sound every 4 ticks and the crack particles each tick of a
+  dig (one particle per crack stage), the boat's exemption from the eyes-in-water test.
 - **Sneak, sprint and Shift out of a vehicle** reach the server as the game sends them
   (`src-patches/0006-entity-action-ids.patch`: dependency patches of mineflayer and Space Squid, 2026-12-10). mineflayer
   wrote the `entity_action` (player command) actions by their 1.8-1.21.5 numbers, which 1.21.6 renumbered: on 26.1
@@ -4977,9 +5012,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   `showInTooltip` before 1.21.5) and a `max_damage` over its type's durability; prismarine-registry 1.11.0
   (mineflayer's) keeps the server's enchantment registry from registry_data (1.21+: items name an enchantment by its
   index there, which a datapack's enchantments shift); mineflayer's and prismarine-block's dig times take any other
-  shape as no enchantment, prismarine-block applies the player's `block_break_speed` attribute and, under its registry
-  name only (`minecraft:submerged_mining_speed`: the 26.1 attribute table's older names do not match the server's ids
-  above 19), the submerged mining speed in place of the Aqua Affinity test; minecraft-inventory draws the durability bar
+  shape as no enchantment, prismarine-block applies the player's `block_break_speed` attribute and the submerged mining
+  speed in place of the Aqua Affinity test (under its registry name, which the client's protocol data gives it since
+  its attribute ids were fixed; "Breaking a block"); minecraft-inventory draws the durability bar
   as the game (width round(13 − damage × 13 / max), colour hsv(remaining / 3, 1, 1)) and the tooltip as the game's: the
   name in its rarity's colour (an enchanted item's raised: common and uncommon to aqua, rare to light purple), in
   italics when renamed, the enchantments grey (curses red) in the game's order (from 1.21 the `tooltip_order` tag's,
