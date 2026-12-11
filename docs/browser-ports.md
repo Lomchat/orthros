@@ -5303,16 +5303,18 @@ no account of the game's publisher — single player (a signed-in player's priva
   golden apples, rotten flesh, raw chicken, spider eyes, poisonous potatoes, pufferfish, suspicious stew; chorus fruit's
   teleport, milk clearing the effects, honey curing poison; the bowl, bottle or bucket back. *Effects* act, counted in
   ticks (held by the pause): Regeneration, Poison (never under 1 HP), Wither every 50, 25, 40 ticks halved by level,
-  Hunger, Saturation, Instant Health and Damage, Absorption's hearts (taken first), Health Boost (`max_health`),
-  Strength and Weakness on hits, Resistance, Fire Resistance, Slow Falling and Jump Boost against falls; a stronger
-  effect replaces a weaker one; `/effect give <targets> <effect> [seconds|infinite] [amplifier] [hideParticles]`,
-  `/effect clear [targets] [effect]` (the old form still works). *Damage* by the game's damage types: the difficulty's
-  scaling of mobs' and explosions' (none in Peaceful, halved + 1 in Easy, × 1.5 in Hard), armour with its toughness, the
-  Protection enchantments, the `fall_damage`, `fire_damage`, `pvp`, `drowning_damage` rules; falls ceil(distance − 3 −
-  Jump Boost) (a move's onGround also read from its 1.21.2+ flags: a LAN guest's serialized packets have nothing else);
-  air under water (300, one a tick — Respiration, Water Breathing —, drowning 2 at −20, back 4 a tick: the client's
-  bubbles); the void (4 a tick, creative too). *Death*: the game's message (`death.attack.*`, the attacker or whoever
-  hurt the player within 5 s, `death.fell.*`) on the death screen (`death_combat_event`) and, unless
+  Hunger, Saturation, Instant Health and Damage, Absorption's hearts (taken first; a reload keeps the hearts left, it
+  refilled them), Health Boost (`max_health`), Strength and Weakness on hits, Resistance, Fire Resistance, Slow Falling
+  and Jump Boost against falls; a stronger effect replaces a weaker one; `/effect give <targets> <effect>
+  [seconds|infinite] [amplifier] [hideParticles]`, `/effect clear [targets] [effect]` (the old form still works; players
+  and mobs only). *Damage* by the game's damage types: the difficulty's scaling of mobs' and explosions' (none in
+  Peaceful, halved + 1 in Easy, × 1.5 in Hard), armour with its toughness, the Protection enchantments (neither they nor
+  Resistance against starvation: `bypasses_effects`), the `fall_damage`, `fire_damage`, `pvp`, `drowning_damage` rules;
+  falls ceil(distance − 3 − Jump Boost) (a move's onGround also read from its 1.21.2+ flags: a LAN guest's serialized
+  packets have nothing else); air under water (300, one a tick — Respiration, Water Breathing —, drowning 2 at −20,
+  back 4 a tick: the client's bubbles); the void (creative too: 4 a tick, which the half second of hurt immunity makes 4
+  every 10 ticks, as the game — no damage type skips that immunity). *Death*: the game's message (`death.attack.*`, the
+  attacker or whoever hurt the player within 5 s, `death.fell.*`) on the death screen (`death_combat_event`) and, unless
   `show_death_messages` is off, in the chat; unless `keep_inventory`, the inventory thrown around (the cursor and the
   2x2 grid with it, Curse of Vanishing destroyed) and 7 experience points a level, 100 at most, as experience orbs (the
   game's sizes, drawn to a player within 8 blocks, picked up one every 2 ticks) — a mob killed by a player leaves orbs
@@ -5320,30 +5322,33 @@ no account of the game's publisher — single player (a signed-in player's priva
   as a spectator); a living player's respawn request ignored. *Explosions* (ServerExplosion): rays over a 16×16×16
   grid's surface through each block's blast resistance (obsidian stands, bedrock and the like never break; it was a
   sphere of everything), the drops with the explosion decay (`mob_explosion_drop_decay`, `block_explosion_drop_decay`),
-  a container's items spilled, entities hurt by how much of them it sees (no longer through walls) and pushed — a player
-  by the explosion packet —, items and orbs destroyed; a bed outside the overworld explodes (power 5, "Intentional Game
-  Design"). *Game rules*: all of 26.1's, typed (true/false or a whole number) with their defaults, by their 26.x id
-  (with or without `minecraft:`) or old name, stored as level.dat has them; `/gamerule <rule> [value]` answered as the
-  game; `advance_time` (`doDaylightCycle`, which was read back inverted: a reloaded world's time stood still),
-  `advance_weather`, `block_drops`, `mob_drops`, `mob_griefing`, `fall_damage`, `fire_damage`, `pvp`,
-  `spawner_blocks_work`, `send_command_feedback`, `reduced_debug_info`, `immediate_respawn`, `keep_inventory`,
+  a container's items spilled (whatever `block_drops`), entities hurt by how much of them it sees (no longer through
+  walls) and pushed — a player by the explosion packet, less with Blast Protection (0.15 a level) —, items and orbs
+  destroyed; a bed outside the overworld explodes (power 5, "Intentional Game Design"). *Game rules*: all of 26.1's,
+  typed (true/false or a whole number) with their defaults, by their 26.x id (with or without `minecraft:`) or old name,
+  stored as level.dat has them; `/gamerule <rule> [value]` answered as the game; `advance_time` (`doDaylightCycle`, now
+  the only switch of the day: a second copy of it was read back inverted, then kept a reloaded world's day still once
+  the rule was set again), `advance_weather`, `block_drops`, `mob_drops`, `mob_griefing`, `fall_damage`, `fire_damage`,
+  `pvp`, `spawner_blocks_work`, `send_command_feedback`, `reduced_debug_info`, `immediate_respawn`, `keep_inventory`,
   `show_death_messages`, `natural_health_regeneration`, `drowning_damage`, `players_sleeping_percentage` act. *Time and
   weather*: the day time never wraps (it did each day: the moon was always full; the client's moon now follows the day
   count, `src/appViewer.ts`), the game time counts, both saved; `/time set day|noon|night|midnight|<time>`, `/time add`,
   `/time query daytime|gametime|day` (t, s, d units); the weather cycle (`weather.js` as the `weather` package rewrote
   it — ServerLevel.advanceWeatherCycle, `/weather clear|rain|thunder [duration]` — with the game's answers, its state
   saved in level.dat and read back, and lightning in a storm: 1 in 100000 a chunk a tick, 5 damage and fire within 3
-  blocks, the clients playing its thunder). *Sleeping*: by day, too far, obstructed or with monsters near, the game's
-  refusal above the hotbar; else the player lies down (`sleeping_pos`: the client's in-bed screen and fade) and after
-  100 ticks the night is skipped to the next morning (the day count goes on), a storm cleared; day coming, the bed
-  broken, a hit or Leave Bed wakes him; the count of sleepers only with other players in the world, as the game.
+  blocks, the clients playing its thunder). *Sleeping*: by day, too far, obstructed or with monsters near (any monster,
+  endermen too; a zombified piglin only when angry at the player), the game's refusal above the hotbar; else the player
+  lies down (`sleeping_pos`: the client's in-bed screen and fade) and after 100 ticks the night is skipped to the next
+  morning (the day count goes on), a storm cleared; day coming, the bed broken, a hit or Leave Bed wakes him; the count
+  of sleepers only with other players in the world, as the game.
   *Difficulty*: a new world is Normal (the client's default was Peaceful); Peaceful has no monster (gone, spawners make
   none); `/difficulty [peaceful|easy|normal|hard]`; saved in level.dat. *Texts*: joining and leaving, the commands'
   answers (`commands.*`, white: no forced green), refusals (red), the bed's, deaths, as the game's translatable
   components (the client shows them in French); Space Squid's chat now carries a JSON component as its NBT form (it sent
   its JSON source as text). Checked without a browser by `squid-check.mjs` (sprinting drains the bar and a full one
   heals, bread, a potion of regeneration, poison never kills, an explosion, a death and `keep_inventory`, rain, the day
-  count and the typed rules after the world is loaded again, air under water; a sprint's moves carrying onGround only in
+  count and the typed rules after the world is loaded again — the day stopped there, then going on once
+  `advance_time` is set again —, air under water; a sprint's moves carrying onGround only in
   their flags) and in a browser (2026-12-11, SwiftShader, fr-FR, a world made from the main menu: Normal on the server
   and the client; `/gamemode survival`, `/effect give @s minecraft:hunger 20 255` — the food bar down to 17 —, `/weather
   rain` — the client's rain level rising —, `/time add 1d` — the moon's phase 0 → 1 — answered in French; `/kill`: the

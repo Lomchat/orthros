@@ -411,7 +411,9 @@ async function survival() {
   assert.equal(serv.time, 25000, 'the day time does not wrap');
   await until('the moon of the next day', () => bot.time.day === 1 && bot.time.moonPhase === 1, 3000);
 
-  // ---- saved, loaded again: the rules typed, the time running (doDaylightCycle 'true' was read backwards), food kept
+  // ---- saved, loaded again: the rules typed, the day stopped then going on again (doDaylightCycle was read backwards,
+  // then a second copy of it kept the day still once the rule was set again), food kept
+  await command('gamerule advance_time false');
   player.food = 13;
   await serv.writeLevelDat();
   await serv.savePlayersSingleplayer();
@@ -420,10 +422,11 @@ async function survival() {
   ({ serv, bot, player, stop } = await start(world, { difficulty: 0 }));
   await settle();
   assert.equal(serv.difficulty, 2, 'the world\'s difficulty, saved');
-  assert.deepEqual([serv.gameRule('keep_inventory'), serv.gameRule('random_tick_speed'), serv.gameRule('advance_time')], [true, 5, true], 'the rules, typed');
+  assert.deepEqual([serv.gameRule('keep_inventory'), serv.gameRule('random_tick_speed'), serv.gameRule('advance_time')], [true, 5, false], 'the rules, typed');
   assert.ok(serv.time >= 25000 && serv.weather.raining, 'the day count and the rain, saved');
   const t = serv.time;
-  await until('the day goes on', () => serv.time > t, 2500);
+  await command('gamerule advance_time true');
+  await until('the day goes on once the rule is set again', () => serv.time > t, 2500);
   assert.equal(player.food, 13, 'the food level, saved');
   await stop();
 }
