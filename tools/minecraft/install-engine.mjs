@@ -2,9 +2,10 @@
 // Installs the Minecraft ports' web client (docs/browser-ports.md, "Minecraft ports") from tools/minecraft/lock.json:
 // the release's self-host archive, checked by its SHA-256, its built client (dist/) as data/engines/<id>/app/ with
 // Orthros' textual patches applied (lock.json `patches`: tools/minecraft/patches.json — each a regular expression and
-// the number of matches it must have), a brotli copy beside each text and WebAssembly file (the server sends it to browsers that take it: the client is
-// ~12 MB of scripts), release.json, and the pinned sources as data/engines/src/<id>.tar.gz. Nothing is run from the
-// archives: they are read with bsdtar into a new, empty folder.
+// the number of matches it must have), a brotli copy beside each file that compresses (brotli-copies.mjs: scripts, game
+// data, fonts…; the server sends it to browsers that take it: the client is ~12 MB of scripts), release.json, and the
+// pinned sources as data/engines/src/<id>.tar.gz. Nothing is run from the archives: they are read with bsdtar into a
+// new, empty folder.
 // Or a client built here from its sources (tools/minecraft/build.sh: --dist <its dist/> --id <release id>
 // --patches-dir <its source patches>): installed the same way, release.json naming the source patches and their
 // digests; the textual patches of patches.json are for the upstream archive only. A build without its sound map
@@ -41,8 +42,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { brotliCopies } from './brotli-copies.mjs';
 import { install as installSounds } from './sounds.mjs';
 import { installLanguages, LANG_CACHE } from './lang.mjs';
 import { extractVanillaAssets } from './vanilla-assets.mjs';
@@ -117,13 +118,7 @@ try {
   // (the game's texts in other languages: app/lang/, before the brotli copies)
   const languages = lock.languages ? installLanguages(app, { langLock: lock.languages, viaBackwardsJar: arg('--viabackwards-jar'), cache: arg('--lang-cache') ?? LANG_CACHE }) : null;
   for (const f of languages?.files ?? []) if (!files.includes(f)) files.push(f);
-  let raw = 0, br = 0;
-  for (const f of files) {
-    if (!/\.(js|json|html|css|wasm|svg|txt)$/.test(f) || f.endsWith('.map')) continue;
-    const bytes = fs.readFileSync(f); if (bytes.length < 1024) continue;
-    const packed = zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
-    if (packed.length < bytes.length * 0.9) { fs.writeFileSync(f + '.br', packed); raw += bytes.length; br += packed.length; }
-  }
+  const { raw, br } = await brotliCopies(files);
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
   const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches, vanillaAssets: { version: assets.version, files: assets.files } } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), ...(languages ? { languages: languages.release } : {}), ...(panorama ? { panorama: panorama.release } : {}), installed: new Date().toISOString() };

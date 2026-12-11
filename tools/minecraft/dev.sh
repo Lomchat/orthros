@@ -15,7 +15,8 @@
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
 #                                                 the game's languages, vanilla assets (lock.json vanillaAssets) and
 #                                                 title-screen panorama (lock.json panorama) when the builds' caches have
-#                                                 them or Mojang can be reached (else the live release's vanilla-assets/);
+#                                                 them or Mojang can be reached (else the live release's vanilla-assets/),
+#                                                 brotli copies as an install makes them (brotli-copies.mjs);
 #                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered),
 #                                                 $ORTHROS_MC_SERVER_PORT (a scratch server in place of the first one) and
 #                                                 $ORTHROS_MC_SERVER_PACKS (its resource packs: a JSON list of { url, sha1 },
@@ -152,6 +153,10 @@ case $cmd in
     # install puts them —; optional the same way: without it the client draws its own older one)
     node "$root/tools/minecraft/panorama.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
       echo "dev.sh: no game panorama in this dev release (panorama.mjs failed): the client's own older one" >&2
+    # (brotli copies, as an install makes them — after every file of the release is in place —: a measurement on a slow
+    # link sees the bytes players get — those of a build before kept by their digests, so a rebuild compresses only what
+    # changed)
+    node "$root/tools/minecraft/brotli-copies.mjs" "$rel/app" --cache "$dir/brotli-cache"
     printf '{"id":"minecraft-web-client-dev","builtFromSources":true,"tree":"%s"}\n' "$tree" > "$rel/release.json"
     # (the sound pack its map plays, linked from where it is installed: the live engines folder, else
     # $ORTHROS_MC_SOUNDS_ENGINES — a scratch one, sounds.mjs install --engines-dir)

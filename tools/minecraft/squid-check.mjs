@@ -8,7 +8,8 @@
 // pattern at the top of its grid), a 64 stack and a worn pickaxe picked up whole, more than 100 entities, the pause (no
 // tick, deadlines moved on), and the inventory after the world is saved and loaded again. Then survival in a Normal world:
 // sprinting drains the food bar and a full one heals, eating bread, a potion of regeneration
-// and a poisonous one, a death (the death message, the inventory on the ground, nothing kept) and keep_inventory, the
+// and a poisonous one, a death (the death message, the inventory on the ground, nothing kept, the level event after the
+// respawn as after the login, a LAN guest's request by name) and keep_inventory, the
 // rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
 // stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
 // in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
@@ -84,7 +85,13 @@ async function start(worldFolder, options = {}) {
   });
   serv.looseProtocolMode = true;
   if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));
-  const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, plugins: { physics: false } });
+  // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
+  // Squid answers since a LAN guest's request does too)
+  const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+  // (the game event LEVEL_CHUNKS_LOAD_START, which the client's level loading screen waits for after the login and each
+  // respawn — without it, "Chargement du terrain..." stays its 30 s)
+  bot.levelChunksLoadStarts = 0;
+  bot._client.on('game_state_change', (p) => { if ([13, 'level_chunks_load_start'].includes(p.reason)) bot.levelChunksLoadStarts++; });
   // (the physics plugin's, which activateBlock calls: nothing to turn here)
   bot.lookAt = bot.look = async () => {};
   const supportFeature = bot.supportFeature;
@@ -93,6 +100,7 @@ async function start(worldFolder, options = {}) {
   bot._client.emit('connect');
   await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
   await until('the player on the server', () => serv.players[0]);
+  assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
   const stop = async () => { bot.end(); await Promise.race([serv.quit().catch(() => {}), sleep(1000)]); };
   return { serv, bot, player: serv.players[0], stop };
 }
@@ -387,8 +395,10 @@ async function survival() {
   assert.equal(orbs.reduce((a, o) => a + o.xpValue, 0), Math.min(player.level * 7, 100), 'experience left as orbs (7 a level, 100 at most)');
   for (const e of Object.values(serv.entities)) if (e.name === 'item' || e.name === 'experience_orb') e.destroy();
   player.food = 3;
+  const levelEvents = bot.levelChunksLoadStarts;
   respawn();
   await until('respawned', () => player.health === 20 && !player.dead);
+  await until('the respawn says the level\'s chunks come (game event 13)', () => bot.levelChunksLoadStarts === levelEvents + 1);
   assert.deepEqual([player.food, player.xp], [20, 0], 'a respawn: full food, no experience');
 
   // ---- keep_inventory, typed rules
@@ -403,8 +413,9 @@ async function survival() {
   await command('kill');
   await until('dead', () => player.dead);
   assert.equal(inv().slots[36]?.count, 3, 'keep_inventory: the inventory is kept');
-  respawn();
-  await until('respawned', () => !player.dead);
+  // (the action by name, as a serialized packet — a LAN guest's — has it)
+  bot._client.write('client_command', { actionId: 'perform_respawn' });
+  await until('respawned (a LAN guest\'s request)', () => !player.dead);
 
   // ---- rain, the day count
   await command('weather rain');
