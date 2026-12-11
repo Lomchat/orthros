@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, private worlds (their routes, settings, console); their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, entity models' and biome colours' jars — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs` and `check-worlds.mjs` (browser checks), `squid-check.mjs` (single player, without a browser) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, entity models' and biome colours' jars — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs` and `check-worlds.mjs` (browser checks), `squid-check.mjs` (single player, without a browser) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` (the game's sounds it plays) and `minecraft-server-26.1.2` (Mojang's server of private worlds) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources) | no |
@@ -5247,6 +5247,30 @@ no account of the game's publisher — single player (a signed-in player's priva
   happy ghast — a ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own
   steps, music; every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in
   374 ms (median), 631 ms at most: none played late.
+- **The player's own sounds** (src-patch gameplay-sounds, 2026-12-11) are the ones the game's client plays itself —
+  a server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked (`Entity.moveDist`,
+  0.6 per block, 3D on a ladder or vine; none sneaking on the ground, flying or riding: ~2.6 a second walking, ~3.4
+  sprinting, every heading), from the block under the feet as the game finds it (the supporting block, a fence's top, a
+  carpet or snow layer heard over a muffled step of the block below, a lily pad or petals instead of it, amethyst
+  chiming), at 0.15 of the block's volume; swimming strokes on the same count; placing a block (its place sound, (v+1)/2
+  and pitch × 0.8, at its centre); a mining hit every 4 ticks ((v+1)/8, pitch × 0.5; not in creative nor for a block
+  broken at once); breaking at (v+1)/2 and pitch × 0.8; landings with fall damage (small up to 4, big over; the block's
+  fall sound; hay, beds, slime, honey, pointed dripstone, powder snow; safe_fall_distance and fall_damage_multiplier
+  read); the hurt sound by the damage type the server's registry gives (burning, drowning, freezing, berry bush, thorns;
+  pitch 1 ± 0.2); pick-ups by anyone near (the pop at 0.2, the experience ding at 0.1, the item flying to its collector
+  for 3 ticks as the game's ItemPickupParticle — the renderer's patch); the totem; the arrow-hit, pufferfish and elder
+  guardian game events; the nether portal's trigger; eating and drinking at the game's random volume and pitch; a
+  sound played without a position with its variant's volume and pitch; the interface click at 0.25. Each block's sound
+  type is the game's own table (`src/sounds/blockSounds.json` of the patch: every block's step, break, place, hit and
+  fall events, volume and pitch, and the tags its steps read), read from the vanilla server jar of `lock.json` `server`
+  by `node tools/minecraft/block-sounds.mjs --out <file>` (with `DumpBlockSounds.java`, Java 25: the jar's own bootstrap
+  and data pack) and checked by `lock.json` `client.blockSounds` (`--check <file>`); an older client version whose map
+  lacks a newer event gets the older group's (iron → metal, cherry wood → wood), else stone's. Space Squid (single player
+  for guests) no longer sends the placer its own place sound nor a pick-up pop of its own (its dependency patch). Checked
+  2026-12-11 on a scratch vanilla 26.1.2 server (RCON): sand, wool and carpet steps (2.4 a second walking, 3.5
+  sprinting), placing and mining oak planks (16 hits, the break), an item and an orb picked up (the flight, then the
+  entity gone), a 10-block fall (big fall, stone's fall sound, the hurt sound), an `on_fire` damage (the burning hurt
+  sound), a totem, a portal.
 - **Single player** is the client's local server, Space Squid (`@zardoy/flying-squid` 0.0.141, 1.21.4), in the page — a
   signed-in player's own worlds run on the game's server instead ("Private worlds"). Orthros'
   `src-patches/0008-squid-blocking-fixes.patch` (2026-12-10: dependency patches of `@zardoy/flying-squid`,
