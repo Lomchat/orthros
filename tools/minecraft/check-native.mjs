@@ -72,6 +72,10 @@ try {
     const url = new URL(request.url());
     if (/^https?:$/.test(url.protocol) && url.origin !== base) external.add(url.origin);
   });
+  page.on('websocket', socket => {
+    const url = new URL(socket.url());
+    if (url.origin.replace(/^ws/, 'http') !== base) external.add(url.origin);
+  });
   page.on('response', response => {
     if (response.status() >= 400) consoleLog.write(`http ${response.status()} ${new URL(response.url()).pathname}\n`);
   });
