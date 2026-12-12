@@ -1,0 +1,111 @@
+diff --git a/src/react/AppStatus.tsx b/src/react/AppStatus.tsx
+index f81d27d4f42e3f6d497948a26ec0fe14ce7644fd..81c5a68b50429896bc38a886835d096cfce7494e 100644
+--- a/src/react/AppStatus.tsx
++++ b/src/react/AppStatus.tsx
+@@ -43,22 +43,10 @@ const AppStatusBase = ({
+   }, [stalled])
+ 
+   useEffect(() => {
+-    const statusRunner = async () => {
+-      const timer = async (ms) => new Promise((resolve) => { setTimeout(resolve, ms) })
+-
+-      const load = async () => {
+-        // eslint-disable-next-line no-constant-condition
+-        while (true) {
+-          setLoadingDotIndex(i => (i + 1) % 4)
+-          await timer(500) // eslint-disable-line no-await-in-loop
+-        }
+-      }
+-
+-      void load()
+-    }
+-
+-    void statusRunner()
+-  }, [])
++    if (hideDots) return
++    const timer = setInterval(() => setLoadingDotIndex(i => (i + 1) % 4), 500)
++    return () => clearInterval(timer)
++  }, [hideDots])
+ 
+   const lockConnect = appQueryParams.lockConnect === 'true'
+   const connectOptions = lastConnectOptions.value
+diff --git a/src/react/AppStatusProvider.tsx b/src/react/AppStatusProvider.tsx
+index 85c92eb4885e5574ffae58c84c390e16cba6c253..ae8a17793d89c11db6bf573662301ff6b977f8a3 100644
+--- a/src/react/AppStatusProvider.tsx
++++ b/src/react/AppStatusProvider.tsx
+@@ -1,5 +1,5 @@
+ import { proxy, useSnapshot } from 'valtio'
+-import { useEffect, useRef, useState } from 'react'
++import { useEffect, useState } from 'react'
+ import { activeModalStack, activeModalStacks, hideModal, insertActiveModalStack, maybeCleanupAfterDisconnect, miscUiState } from '../globalState'
+ import { guessProblem } from '../errorLoadingScreenHelpers'
+ import type { ConnectOptions } from '../connect'
+@@ -11,7 +11,6 @@ import { connectionExits } from '../connectionExits'
+ import { loadingProgressState } from '../loadingProgress'
+ import { useLoadingStall } from './useLoadingStall'
+ import AppStatus from './AppStatus'
+-import DiveTransition from './DiveTransition'
+ import { useIsModalActive } from './utilsApp'
+ import Button from './Button'
+ import { updateAuthenticatedAccountData, updateLoadedServerData, AuthenticatedAccount } from './serversStorage'
+@@ -85,19 +84,13 @@ export const quickDevReconnect = () => {
+ }
+ 
+ const AppStatusProviderBase = () => {
+-  const lastState = useRef(JSON.parse(JSON.stringify(appStatusState)))
+   const currentState = useSnapshot(appStatusState)
+   const { active: replayActive } = useSnapshot(packetsRecordingState)
+   const loadingProgress = useSnapshot(loadingProgressState)
+ 
+   const isOpen = useIsModalActive('app-status')
+ 
+-  if (isOpen) {
+-    lastState.current = JSON.parse(JSON.stringify(currentState))
+-  }
+-
+-  const usingState = (isOpen ? currentState : lastState.current) as typeof currentState
+-  const { isError, lastStatus, maybeRecoverable, status, hideDots, descriptionHint, loadingChunksData, loadingChunksDataPlayerChunk, minecraftJsonMessage, showReconnect, disconnectScreen, cancellable } = usingState
++  const { isError, lastStatus, maybeRecoverable, status, hideDots, descriptionHint, loadingChunksData, loadingChunksDataPlayerChunk, minecraftJsonMessage, showReconnect, disconnectScreen, cancellable } = currentState
+   // (Orthros: a server's connecting and terrain screens, a world of this browser's loading and "Saving world" screens and
+   // every disconnect screen are the game's: a plain bar, no client details)
+   const vanilla = !!disconnectScreen || (!isError && !!lastConnectOptions.value)
+@@ -152,8 +145,8 @@ const AppStatusProviderBase = () => {
+       }
+     }
+   }
+-  // (no fade when it closes: the game's screens go at once)
+-  return <DiveTransition open={isOpen} isError>
++  if (!isOpen) return null
++  return (
+     <AppStatus
+       progress={loadingProgress.active ? { value: loadingProgress.value, label: loadingProgress.label, detail: loadingProgress.detail, step: progressStep } : undefined}
+       stalledSeconds={vanilla ? undefined : stalledSeconds}
+@@ -189,7 +182,7 @@ const AppStatusProviderBase = () => {
+       {loadingChunksData && <LoadingChunks regionFiles={Object.keys(loadingChunksData)} stateMap={loadingChunksData} playerChunk={loadingChunksDataPlayerChunk} />}
+       {isOpen && <DisplayingIndicator />}
+     </AppStatus>
+-  </DiveTransition>
++  )
+ }
+ 
+ export default withInjectableUi(AppStatusProviderBase, 'appStatusProvider')
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index b55ddf028151a401040d123e3fc410fa64414ab5..26984769e7c06330bb84461c66e16d630266d5c2 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -338,7 +338,14 @@ const ServersListBase = ({
+   // Entering from the title screen puts keyboard focus in the list even before a server was selected.
+   // Tab remains the browser's: it reaches each row and then the footer's native buttons.
+   useEffect(() => {
+-    if (!hidden && !isTextEditingTarget(document.activeElement) && !listRef.current?.contains(document.activeElement) && selectedKey === undefined) listRef.current?.focus()
++    if (hidden) return
++    const frame = requestAnimationFrame(() => {
++      const active = document.activeElement
++      if (!listRef.current?.contains(active) && (active === document.body || active?.matches('[data-test-id="servers-screen-button"]'))) {
++        listRef.current?.focus({ preventScroll: true })
++      }
++    })
++    return () => cancelAnimationFrame(frame)
+   }, [hidden])
+ 
+   // (F5: Refresh, as the game's screen)

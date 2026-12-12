@@ -1,0 +1,81 @@
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 7984a8a1bb9386a4cbda56ddab6f253c1c2ae79e..6fa8c21ee587840e36731114fc08e0305557c699 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -41,6 +41,7 @@ export const defaultOptions = {
+   mouseSensitivity: 100,
+   invertMouseX: false,
+   invertMouseY: false,
++  rotateWithMinecart: false,
+   mouseWheelSensitivity: 1,
+   discreteMouseScroll: false,
+   sneakMode: 'hold' as 'hold' | 'toggle',
+@@ -353,7 +354,6 @@ export const serverSafeSettings: Partial<Record<keyof typeof defaultOptions, tru
+   remoteContentNotSameOrigin: true, // allow server to change remote content not same origin policy
+   renderEars: true,
+   viewBobbing: true,
+-  rotateWithMinecart: false,
+   mouseRawInput: true,
+   preciseMouseInput: true,
+   showHand: true,
+diff --git a/src/minecartCamera.test.ts b/src/minecartCamera.test.ts
+index d32bb6801f57c9eb8f42dbb67db5b1db60f6182f..60a448397b05bc2fb9ee0e8ed17c184e7d9badbb 100644
+--- a/src/minecartCamera.test.ts
++++ b/src/minecartCamera.test.ts
+@@ -4,11 +4,15 @@ import { connectMinecartCamera } from './minecartCamera'
+ 
+ const rad = (degrees: number) => degrees * Math.PI / 180
+ const fixture = () => {
+-  const bot = Object.assign(new EventEmitter(), {
+-    entity: { yaw: .5, pitch: .2 },
+-    vehicle: { name: 'minecart', yaw: rad(179), position: { x: 0, y: 0, z: 0 } } as any,
+-    look(yaw: number, pitch: number) { this.entity.yaw = yaw; this.entity.pitch = pitch; return Promise.resolve() }
+-  })
++  type Vehicle = { name: string, yaw: number, position: { x: number, y: number, z: number } }
++  const bot = new EventEmitter() as EventEmitter & {
++    entity: { yaw: number, pitch: number }
++    vehicle: Vehicle | null
++    look: (yaw: number, pitch: number) => Promise<void>
++  }
++  bot.entity = { yaw: .5, pitch: .2 }
++  bot.vehicle = { name: 'minecart', yaw: rad(179), position: { x: 0, y: 0, z: 0 } }
++  bot.look = async (yaw, pitch) => { bot.entity = { yaw, pitch } }
+   let enabled = false
+   let cameraUpdates = 0
+   connectMinecartCamera(bot as any, () => enabled, () => { cameraUpdates++ })
+@@ -18,16 +22,16 @@ const fixture = () => {
+ test('enabled minecart turns follow the short yaw arc, preserving mouse look and pitch; disabled riding never turns', () => {
+   const f = fixture()
+   f.tick()
+-  f.bot.vehicle.yaw = rad(-179)
+-  f.bot.vehicle.position.x = 1
++  f.bot.vehicle!.yaw = rad(-179)
++  f.bot.vehicle!.position.x = 1
+   f.tick()
+   expect(f.bot.entity.yaw).toBe(.5)
+   expect(f.updates()).toBe(0)
+ 
+   f.enable(true)
+   f.tick() // enabling establishes the current cart orientation, no catch-up from while it was off
+-  f.bot.vehicle.yaw = rad(179)
+-  f.bot.vehicle.position.x = 2
++  f.bot.vehicle!.yaw = rad(179)
++  f.bot.vehicle!.position.x = 2
+   f.tick()
+   expect(f.bot.entity.yaw).toBeCloseTo(.5 - rad(1))
+   f.bot.entity.yaw += .2 // mouse look remains relative to the cart, not overwritten with the cart's absolute yaw
+@@ -41,11 +45,11 @@ test('stationary cart yaw, a dismount and another vehicle do not drag the camera
+   const f = fixture()
+   f.enable(true)
+   f.tick()
+-  f.bot.vehicle.yaw = 0
++  f.bot.vehicle!.yaw = 0
+   f.tick() // stationary rotation does not count as a track turn
+   expect(f.updates()).toBe(0)
+-  f.bot.vehicle.yaw = .4
+-  f.bot.vehicle.position.x = 1
++  f.bot.vehicle!.yaw = .4
++  f.bot.vehicle!.position.x = 1
+   f.tick()
+   expect(f.bot.entity.yaw).toBeCloseTo(.7)
+   f.bot.emit('dismount')

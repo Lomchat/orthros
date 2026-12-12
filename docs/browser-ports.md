@@ -4511,6 +4511,10 @@ Source patches `0104`–`0123` extend the browser client and its pinned dependen
 
 Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighting clocks, notification duration, stronger block outlines, and keyboard focus for the server list. The cloud distance follows the render distance until a player sets a distance or chooses a graphics preset. Adult sheep graze using their animation clock, including the wool layer.
 
+### Minecraft client r10
+
+Source patches `0130`–`0134` add the first-play tutorial and the one-time social interactions hint. The accessibility option for minecart camera rotation starts off and preserves free look when enabled. The loading screen unmounts with its modal so it releases pointer input immediately. Builds with the optional world-generation extension disabled skip its HTTP probe.
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.

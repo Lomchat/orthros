@@ -1,0 +1,428 @@
+diff --git a/src/cameraRotationControls.ts b/src/cameraRotationControls.ts
+index 98ee025a6bc470b1aa3e32308901acbc412a6266..ab019b9e729dbe069e117d1342a6e84910884806 100644
+--- a/src/cameraRotationControls.ts
++++ b/src/cameraRotationControls.ts
+@@ -10,6 +10,7 @@ import { NON_MOUSE_LOOK_SCALE, sensitivityRadiansPerCount } from './vanillaInput
+ import { isScopingFirstPerson } from './spyglassScope'
+ import { cinematicLook } from './cinematicCamera'
+ import { handlePointerLockLoss } from './debugScreen'
++import { tutorialInput } from './tutorial'
+ 
+ export type CameraMoveEvent = {
+   movementX: number
+@@ -23,6 +24,7 @@ export function onCameraMove (e: MouseEvent | CameraMoveEvent) {
+   if (e.type === 'mousemove' && !document.pointerLockElement) return
+   e.stopPropagation?.()
+   if (getPlayerStateUtils(appViewer.playerState.reactive).isSpectatingEntity()) return
++  tutorialInput.look(e.movementX, e.movementY)
+   // (Orthros) every movement counts, as the game adds up all of the mouse's movement (the client dropped a move that
+   // came under 4 ms after the last one); at the game's speed: Sensitivity's curve, Invert Mouse X/Y
+   const perUnit = sensitivityRadiansPerCount(options.mouseSensitivity) * (e.type === 'mousemove' ? 1 : NON_MOUSE_LOOK_SCALE)
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 6c8de26f1c027de1b8db14e544010f5d2e931e56..3f6e02fcdc674e6147c441a61d9f1b34bfb16aca 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -3,6 +3,7 @@ import {
+   RENDERER_OPTIONS_META
+ } from 'minecraft-renderer/src/graphicsBackend/rendererDefaultOptions'
+ import { detectGpuRenderer, isWeakMobileGpu } from 'minecraft-renderer/src/graphicsBackend/gpuTier'
++import type { TutorialStep } from './tutorialLogic'
+ 
+ /** iPhone / iPad (an iPad asks for the desktop site and calls itself a Mac, but has a touch screen) */
+ const isIosDevice = typeof navigator !== 'undefined' &&
+@@ -61,6 +62,9 @@ export const defaultOptions = {
+   /** Accessibility: toast durations (0.5–10×) and the widgets' pointer/text cursors. */
+   notificationDisplayTime: 1,
+   allowCursorChanges: true,
++  // New profiles explicitly start at movement (optionsStorage); returning profiles never get the new tutorial again.
++  tutorialStep: 'none' as TutorialStep,
++  joinedFirstServer: false,
+   // (Orthros) the game's Chat Settings (src/chatDisplay.ts): Chat (Shown, Commands Only, Hidden: sent to the server),
+   // Colors (the § codes of chat lines), Web Links and Prompt on Links, Chat Text Opacity (chatOpacity: 10-100 % of the
+   // text), Text Background Opacity, Chat Text Size (chatScale), Line Spacing (%), Chat Delay (seconds), Width, Focused
+diff --git a/src/inventoryWindows.ts b/src/inventoryWindows.ts
+index d9166050e3bde81d2de792fa0b5d2a4d2c724ae2..b4d301756b5cf787be7861007aff05bf6c1ad511 100644
+--- a/src/inventoryWindows.ts
++++ b/src/inventoryWindows.ts
+@@ -9,6 +9,7 @@ import type { RecipeGuide, ItemStack as InventoryItemStack } from 'minecraft-inv
+ import type { JEIItem } from 'minecraft-inventory/src/components/JEI/JEI'
+ import { activeModalStack, hideCurrentModal, hideModal, miscUiState, showModal } from './globalState'
+ import { options } from './optionsStorage'
++import { tutorialInput } from './tutorial'
+ import { getItemDescription } from './itemsDescriptions'
+ import { MessageFormatPart } from './chatUtils'
+ import { getItemNameRaw, RenderItem } from './mineflayer/items'
+@@ -136,6 +137,7 @@ const getItemName = (slot: Item | RenderItem | null) => {
+ export const openPlayerInventory = () => {
+   // (riding a horse, a llama, a chest boat…: the server opens its inventory, as the game's inventory key does)
+   if (openVehicleInventory()) return
++  tutorialInput.openInventory()
+   // (Orthros: in creative, the game's creative inventory — react/inventory/CreativeInventoryMount.tsx)
+   showModal({ reactType: bot.game?.gameMode === 'creative' ? 'player_win:creative' : 'player_win:player' })
+ }
+diff --git a/src/optionsStorage.ts b/src/optionsStorage.ts
+index 213e08b5f77726295acfc4f2dc8ebf1c8eebd9b6..ed85a686dc3c7c49f1ffc38526d8d677baba3bdc 100644
+--- a/src/optionsStorage.ts
++++ b/src/optionsStorage.ts
+@@ -4,7 +4,8 @@ import { omitObj } from '@zardoy/utils'
+ import { migrateRendererOptions } from 'minecraft-renderer/src/graphicsBackend/rendererDefaultOptions'
+ import { appQueryParams, appQueryParamsArray } from './appParams'
+ import type { AppConfig } from './appConfig'
+-import { appStorage } from './react/appStorageProvider'
++import { appStorage, hadStoredClientProfile } from './react/appStorageProvider'
++import { initialTutorialStep } from './tutorialLogic'
+ import { miscUiState } from './globalState'
+ import { defaultOptions } from './defaultOptions'
+ import { migrateMouseSensitivity } from './vanillaInput'
+@@ -46,6 +47,8 @@ const isDeepEqual = (a: any, b: any): boolean => {
+ const PREVIOUS_DEFAULT_TOUCH_POSITIONS = { action: [70, 76], sneak: [84, 76], break: [70, 57], jump: [84, 57] }
+ 
+ const migrateOptions = (options: Partial<AppOptions & Record<string, any>>) => {
++  options.tutorialStep = initialTutorialStep(options.tutorialStep, hadStoredClientProfile)
++  options.joinedFirstServer ??= hadStoredClientProfile
+   // `options` are the saved changes: this used to copy the default layout into them for every player, which froze it (a new default never
+   // reached anyone). A saved layout that is just a default (empty, or the previous default) is dropped, so the current default applies.
+   if (Object.keys(options.touchControlsPositions ?? {}).length === 0 || isDeepEqual(options.touchControlsPositions, PREVIOUS_DEFAULT_TOUCH_POSITIONS)) {
+diff --git a/src/react/AdvancementsStatsUi.tsx b/src/react/AdvancementsStatsUi.tsx
+index 573d0bc4752518e83d9621ad60de52acff6dba9f..a4f36b8113fb6a6c5ceec34375077695ebf03772 100644
+--- a/src/react/AdvancementsStatsUi.tsx
++++ b/src/react/AdvancementsStatsUi.tsx
+@@ -2,6 +2,7 @@
+ import AdvancementsScreen from './AdvancementsScreen'
+ import StatisticsScreen from './StatisticsScreen'
+ import Toasts from './Toasts'
++import './TutorialToast'
+ 
+ export default () => <>
+   <AdvancementsScreen />
+diff --git a/src/react/TutorialToast.tsx b/src/react/TutorialToast.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..74501643899fba28876c895340c8783826249294
+--- /dev/null
++++ b/src/react/TutorialToast.tsx
+@@ -0,0 +1,69 @@
++// TutorialToast shares ToastManager's stack, wrapping, slide and sounds. Its icons already belong to the client's
++// pinned assets; its progress approaches the current value over 100ms, as the game's TutorialToast does.
++import background from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/tutorial.png'
++import movement from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/movement_keys.png'
++import mouse from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/mouse.png'
++import tree from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/tree.png'
++import recipe from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/recipe_book.png'
++import planks from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/wooden_planks.png'
++import social from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/social_interactions.png'
++import { formatMessage } from '../chatUtils'
++import { notificationDuration } from '../notificationTime'
++import { tutorialDisplay } from '../tutorial'
++import { addToast } from './Toasts'
++import { GuiLine, NineSlice } from './guiDraw'
++import { splitLines } from './guiText'
++
++const icons = { move: movement, look: mouse, find_tree: tree, punch_tree: tree, open_inventory: recipe, craft_planks: planks, socialInteractions: social }
++const key = (name: string) => ({ keybind: `key.${name}`, bold: true })
++const args = {
++  move: { title: ['forward', 'left', 'back', 'right'].map(key), description: [key('jump')] },
++  punch_tree: { description: [key('attack')] }, open_inventory: { description: [key('inventory')] },
++  socialInteractions: { description: [key('socialInteractions')] },
++}
++const create = (id: string, initialProgress?: number, timed = false) => {
++  const keys = args[id] ?? {}
++  const title = splitLines(formatMessage({ translate: `tutorial.${id}.title`, with: keys.title, color: '#500050' }), 126)
++  const description = splitLines(formatMessage({ translate: `tutorial.${id}.description`, with: keys.description }), 126)
++  const lines = [...title, ...description]
++  const height = 10 + Math.max(2, lines.length) * 11
++  const state = { hidden: false, progress: initialProgress }
++  let smoothed = 0
++  let last = 0
++  addToast({
++    kind: 'tutorial', token: id, width: 160, height,
++    wantedVisibility: ms => (!state.hidden && (!timed || ms < notificationDuration(8000)) ? 'show' : 'hide'),
++    render (ms) {
++      const target = timed ? Math.min(1, ms / notificationDuration(8000)) : state.progress
++      const increasing = target === undefined || target >= smoothed
++      if (target !== undefined) smoothed += (target - smoothed) * Math.min(1, Math.max(0, ms - last) / 100)
++      last = ms
++      const top = 7 + (Math.max(2, lines.length) * 11 - lines.length * 11) / 2
++      return <div style={{ position: 'relative', width: 160, height }}>
++        <NineSlice url={background} x={0} y={0} width={160} height={height} border={[3, 3, 3, 3]} />
++        <img src={icons[id]} alt='' draggable={false} style={{ position: 'absolute', left: 6, top: 6, width: 18, height: 18, imageRendering: 'pixelated' }} />
++        {lines.map((parts, i) => <GuiLine key={i} parts={parts} x={30} y={top + 11 * i} color='#000000' shadow={false} />)}
++        {target !== undefined && <div style={{ position: 'absolute', left: 3, bottom: 4, width: 154, height: 1, background: '#FFFFFF' }}>
++          <div style={{ width: Math.trunc(154 * smoothed), height: 1, background: increasing ? '#005500' : '#550000' }} />
++        </div>}
++      </div>
++    },
++  })
++  return state
++}
++
++const active = new Map<string, ReturnType<typeof create>>()
++tutorialDisplay.update = hints => {
++  const ids = new Set(hints.map(hint => hint.id))
++  for (const [id, state] of active) if (!ids.has(id)) { state.hidden = true; active.delete(id) }
++  for (const hint of hints) {
++    const state = active.get(hint.id)
++    if (state) state.progress = hint.progress
++    else active.set(hint.id, create(hint.id, hint.progress))
++  }
++}
++let socialToast: ReturnType<typeof create> | undefined
++tutorialDisplay.social = show => {
++  if (show) socialToast = create('socialInteractions', undefined, true)
++  else { if (socialToast) socialToast.hidden = true; socialToast = undefined }
++}
+diff --git a/src/react/appStorageProvider.ts b/src/react/appStorageProvider.ts
+index b0265631f8773811ad2cf7b68f8be5d7e56374e3..15b25832e7137dbba4ae9ec67f9cd7d9baf4bfe3 100644
+--- a/src/react/appStorageProvider.ts
++++ b/src/react/appStorageProvider.ts
+@@ -79,6 +79,10 @@ const getCookieValue = (key: string): string | null => {
+   return null
+ }
+ 
++/** Read before the store writes defaults: even an empty saved settings object identifies a returning client. */
++export const hadStoredClientProfile = ['changedSettings', 'serversHistory', 'serverConnectionHistory', 'username']
++  .some(key => localStorage.getItem(`${localStoragePrefix}${key}`) !== null || getCookieValue(key) !== null)
++
+ const topLevelDomain = window.location.hostname.split('.').slice(-2).join('.')
+ const cookieBase = `; Domain=.${topLevelDomain}; Path=/; SameSite=Strict; Secure`
+ 
+diff --git a/src/socialInteractions.ts b/src/socialInteractions.ts
+index 00a85c65709d4113d32056269e6ca653e1f9ed89..3b7c64829538981fbd9fd0574dd78dd99f26842b 100644
+--- a/src/socialInteractions.ts
++++ b/src/socialInteractions.ts
+@@ -9,6 +9,7 @@ import { miscUiState, showModal } from './globalState'
+ import { options } from './optionsStorage'
+ import { currentServerWorld } from './orthrosWorlds'
+ import { displayClientChat } from './botUtils'
++import { hideSocialTutorial } from './tutorial'
+ 
+ /** A UUID as one form: lower case, with its dashes (the protocol's strings may differ in case or lack the dashes). */
+ export const normalizeUuid = (uuid: unknown): string => {
+@@ -56,6 +57,7 @@ export const openSocialInteractions = () => showModal({ reactType: 'social-inter
+ 
+ /** The key (P): the screen, or in single player the game's line in the action bar. */
+ export const socialInteractionsKey = () => {
++  hideSocialTutorial()
+   if (!isMultiplayerServer()) {
+     bot.emit('actionBar' as any, { translate: 'multiplayer.socialInteractions.not_available', fallback: 'Social Interactions are only available in Multiplayer worlds' })
+     return
+diff --git a/src/tutorial.ts b/src/tutorial.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab5c5299927d4bf4f1f076e42abb82f4b3661c41
+--- /dev/null
++++ b/src/tutorial.ts
+@@ -0,0 +1,83 @@
++// Tutorial glue: the client's ticks/input, server tags, inventory and statistics feed one saved tutorial state.
++import { options } from './optionsStorage'
++import { gameTicks } from './gameClock'
++import { miscUiState } from './globalState'
++import { blockTagIds, itemTagIds } from './mineflayer/blockPredicate'
++import { stats } from './advancements'
++import { isMultiplayerServer } from './socialInteractions'
++import { TutorialController, type TutorialHint } from './tutorialLogic'
++
++export const tutorialDisplay = {
++  update: (_hints: TutorialHint[]) => {},
++  social: (_show: boolean) => {},
++}
++export const tutorialInput = { look: (_x: number, _y: number) => {}, openInventory: () => {} }
++export const hideSocialTutorial = () => tutorialDisplay.social(false)
++
++customEvents.on('mineflayerBotCreated', () => {
++  tutorialDisplay.update([])
++  tutorialDisplay.social(false)
++  const current = bot
++  // The page narrows bot.world's interface; the tag tracker only uses its identity as a WeakMap key.
++  const tagBot = current as unknown as import('mineflayer').Bot
++  const tutorial = new TutorialController(options.tutorialStep, step => { options.tutorialStep = step })
++  let looked = false
++  const tagged = (value: { type: number, name: string } | null | undefined, tag: string, block = false) => {
++    if (!value) return false
++    const ids = block ? blockTagIds(tagBot, tag) : itemTagIds(tagBot, tag)
++    if (ids) return ids.has(value.type)
++    // Before tags arrive (and older protocols): the vanilla tags' ordinary tree items.
++    if (tag === 'planks') return /(?:^|_)planks$/.test(value.name)
++    if (tag === 'logs') return /(?:^|_)(?:logs?|wood|stem|hyphae)2?$/.test(value.name)
++    return /(?:^|_)(?:logs?|wood|stem|hyphae|leaves)2?$/.test(value.name)
++  }
++  const inventory = () => {
++    const items = current.inventory.items()
++    const blocks = blockTagIds(tagBot, 'completes_find_tree_tutorial') ?? []
++    const planks = itemTagIds(tagBot, 'planks') ?? []
++    return {
++      tree: items.some(item => tagged(item, 'completes_find_tree_tutorial')),
++      logs: items.some(item => tagged(item, 'logs')),
++      planks: items.some(item => tagged(item, 'planks')),
++      minedTree: [...blocks].some(id => stats.get('mined', id) > 0),
++      craftedPlanks: [...planks].some(id => stats.get('crafted', id) > 0),
++    }
++  }
++  tutorialInput.look = (x, y) => { if (Math.abs(x) > 0.01 || Math.abs(y) > 0.01) looked = true }
++  tutorialInput.openInventory = () => tutorial.openInventory()
++  const tick = () => {
++    if (!miscUiState.gameLoaded || gameTicks.paused) return
++    const controls = current.controlState
++    tutorial.tick(current.game.gameMode === 'survival', {
++      moved: !!(controls.forward || controls.back || controls.left || controls.right || controls.jump), looked,
++    }, tutorial.waiting === 0 ? inventory() : { tree: false, logs: false, planks: false })
++    looked = false
++    if (tutorial.step === 'find_tree' && tagged(current.blockAtCursor(5), 'completes_find_tree_tutorial', true)) tutorial.lookAtTree()
++    tutorialDisplay.update(tutorial.hints())
++  }
++  const acquired = (_slot: number, before: any, after: any) => {
++    if (!after || (before?.type === after.type && before.count >= after.count)) return
++    tutorial.getItem(tagged(after, 'completes_find_tree_tutorial'), tagged(after, 'logs'), tagged(after, 'planks'))
++  }
++  current.on('physicsTick', tick)
++  current.inventory.on('updateSlot', acquired)
++  current.on('blockBreakProgressStage' as any, (block, stage) => tutorial.breakTree(tagged(block, 'logs', true), stage < 0 ? 0 : Math.max(Number.EPSILON, stage / 10)))
++  current.on('diggingAborted', block => tutorial.breakTree(tagged(block, 'logs', true), 0))
++  current.on('diggingCompleted', block => tutorial.breakTree(tagged(block, 'logs', true), 1))
++  current.once('spawn', () => {
++    if (isMultiplayerServer() && !options.joinedFirstServer) {
++      options.joinedFirstServer = true
++      tutorialDisplay.social(true)
++    }
++  })
++  current.once('end', () => {
++    current.off('physicsTick', tick)
++    current.inventory.off('updateSlot', acquired)
++    if (bot === current) {
++      tutorialDisplay.update([])
++      tutorialDisplay.social(false)
++      tutorialInput.look = () => {}
++      tutorialInput.openInventory = () => {}
++    }
++  })
++})
+diff --git a/src/tutorialLogic.test.ts b/src/tutorialLogic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4590a630ba4c408b266dd6f81f6e68b377347d59
+--- /dev/null
++++ b/src/tutorialLogic.test.ts
+@@ -0,0 +1,46 @@
++import { expect, test } from 'vitest'
++import { initialTutorialStep, TutorialController } from './tutorialLogic'
++
++const empty = { tree: false, logs: false, planks: false }
++test('new profiles learn movement, looking, a tree, inventory and crafting; returning profiles stay completed', () => {
++  expect(initialTutorialStep(undefined, true)).toBe('none')
++  expect(initialTutorialStep(undefined, false)).toBe('movement')
++  expect(initialTutorialStep('punch_tree', true)).toBe('punch_tree')
++  const saved: string[] = []
++  const tutorial = new TutorialController('movement', step => saved.push(step))
++  const tick = (count: number, moved = false, looked = false) => {
++    for (let i = 0; i < count; i++) tutorial.tick(true, { moved, looked }, empty)
++  }
++  tick(99)
++  expect(tutorial.hints()).toEqual([])
++  tick(1)
++  expect(tutorial.hints()).toEqual([{ id: 'move', progress: 0 }])
++  tick(41, true)
++  expect(tutorial.hints()).toEqual([])
++  tick(20)
++  expect(tutorial.hints()).toEqual([{ id: 'look', progress: 0 }])
++  tick(41, false, true)
++  expect(tutorial.step).toBe('find_tree')
++  tick(5999)
++  expect(tutorial.hints()).toEqual([])
++  tick(1)
++  expect(tutorial.hints()).toEqual([{ id: 'find_tree' }])
++  tutorial.lookAtTree()
++  tutorial.breakTree(true, 1)
++  expect(tutorial.step).toBe('open_inventory')
++  tutorial.openInventory()
++  tutorial.getItem(false, false, true)
++  expect(saved).toEqual(['find_tree', 'punch_tree', 'open_inventory', 'craft_planks', 'none'])
++  expect(tutorial.hints()).toEqual([])
++})
++
++test('initial inventory and statistics skip completed tree/crafting steps; changing game mode clears later hints', () => {
++  const tutorial = new TutorialController('find_tree', () => {})
++  tutorial.tick(true, { moved: false, looked: false }, { ...empty, minedTree: true })
++  expect(tutorial.step).toBe('craft_planks')
++  tutorial.tick(true, { moved: false, looked: false }, { ...empty, craftedPlanks: true })
++  expect(tutorial.step).toBe('none')
++  const resumed = new TutorialController('punch_tree', () => {})
++  resumed.tick(false, { moved: false, looked: false }, empty)
++  expect(resumed.step).toBe('none')
++})
+diff --git a/src/tutorialLogic.ts b/src/tutorialLogic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9b6afe3bb1c00c7278055068d3dc313cd1948b8
+--- /dev/null
++++ b/src/tutorialLogic.ts
+@@ -0,0 +1,74 @@
++// The tutorial's state machine (26.3 client TutorialStepInstances), independent of the page and the protocol.
++export type TutorialStep = 'movement' | 'find_tree' | 'punch_tree' | 'open_inventory' | 'craft_planks' | 'none'
++export type TutorialHint = { id: string, progress?: number }
++export const initialTutorialStep = (saved: TutorialStep | undefined, returning: boolean): TutorialStep => saved ?? (returning ? 'none' : 'movement')
++
++export class TutorialController {
++  waiting = 0
++  moved = 0
++  looked = 0
++  moveCompleted = -1
++  lookCompleted = -1
++  resets = 0
++  progress = 0
++  constructor(public step: TutorialStep, private readonly changed: (step: TutorialStep) => void) {}
++
++  private set(step: TutorialStep) {
++    if (step === this.step) return
++    this.step = step
++    this.waiting = 0
++    this.resets = 0
++    this.progress = 0
++    this.changed(step)
++  }
++
++  tick(survival: boolean, input: { moved: boolean, looked: boolean }, inventory: { tree: boolean, logs: boolean, planks: boolean, minedTree?: boolean, craftedPlanks?: boolean }) {
++    if (this.step === 'none') return
++    this.waiting++
++    if (this.step === 'movement') {
++      if (input.moved) this.moved++
++      if (input.looked) this.looked++
++      if (this.moveCompleted === -1 && this.moved > 40) this.moveCompleted = this.waiting
++      if (this.lookCompleted === -1 && this.looked > 40) this.lookCompleted = this.waiting
++      if (this.moveCompleted !== -1 && this.lookCompleted !== -1) this.set(survival ? 'find_tree' : 'none')
++      return
++    }
++    if (!survival) { this.set('none'); return }
++    if (this.waiting === 1) {
++      if (this.step === 'find_tree' && (inventory.tree || inventory.minedTree)) this.set('craft_planks')
++      else if (this.step === 'punch_tree' && (inventory.logs || inventory.minedTree)) this.set('craft_planks')
++      else if (this.step === 'craft_planks' && (inventory.planks || inventory.craftedPlanks)) this.set('none')
++    }
++  }
++
++  lookAtTree() { if (this.step === 'find_tree') this.set('punch_tree') }
++  breakTree(log: boolean, progress: number) {
++    if (this.step !== 'punch_tree') return
++    if (log && progress > 0) {
++      this.progress = progress
++      if (progress >= 1) this.set('open_inventory')
++    } else {
++      if (this.waiting < 600 && this.resets <= 3 && log) this.resets++
++      this.progress = 0
++    }
++  }
++  openInventory() { if (this.step === 'open_inventory') this.set('craft_planks') }
++  getItem(tree: boolean, log: boolean, planks: boolean) {
++    if ((this.step === 'find_tree' && tree) || (this.step === 'punch_tree' && log)) this.set('craft_planks')
++    else if (this.step === 'craft_planks' && planks) this.set('none')
++  }
++  hints(): TutorialHint[] {
++    switch (this.step) {
++      case 'movement': {
++        if (this.waiting < 100) return []
++        if (this.moveCompleted === -1) return [{ id: 'move', progress: Math.min(1, this.moved / 40) }]
++        return this.lookCompleted === -1 && this.waiting - this.moveCompleted >= 20 ? [{ id: 'look', progress: Math.min(1, this.looked / 40) }] : []
++      }
++      case 'find_tree': return this.waiting >= 6000 ? [{ id: 'find_tree' }] : []
++      case 'punch_tree': return this.waiting >= 600 || this.resets > 3 ? [{ id: 'punch_tree', progress: this.progress }] : []
++      case 'open_inventory': return this.waiting >= 600 ? [{ id: 'open_inventory' }] : []
++      case 'craft_planks': return this.waiting >= 1200 ? [{ id: 'craft_planks' }] : []
++      default: return []
++    }
++  }
++}

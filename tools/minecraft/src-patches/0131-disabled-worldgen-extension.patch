@@ -1,0 +1,25 @@
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index a205a037cdcfcace5971576e26ec8773c1bed1fe..38414e8493097c879c2f8dd6f8220954f77ae407 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -229,6 +229,7 @@ const appConfig = defineConfig({
+             'process.env.RELEASE_TAG': JSON.stringify(releaseTag),
+             'process.env.RELEASE_LINK': JSON.stringify(releaseLink),
+             'process.env.RELEASE_CHANGELOG': JSON.stringify(releaseChangelog),
++            'process.env.GENDATA_EXT_DISABLED': JSON.stringify(String(process.env.GENDATA_EXT_URL === 'off')),
+             'process.env.DISABLE_SERVICE_WORKER': JSON.stringify(disableServiceWorker),
+             'process.env.INLINED_APP_CONFIG': JSON.stringify(configSource === 'BUNDLED' ? configJson : null),
+             'process.env.ENABLE_COOKIE_STORAGE': JSON.stringify(process.env.ENABLE_COOKIE_STORAGE || true),
+diff --git a/src/worldgen/datapack.ts b/src/worldgen/datapack.ts
+index 482d1a76ae82e90fc5362251ba23f5b817345496..2bf47480178dbf0e68a96c6ea4af7fa645e45dfc 100644
+--- a/src/worldgen/datapack.ts
++++ b/src/worldgen/datapack.ts
+@@ -43,7 +43,7 @@ const setExtra = (pack: StoredPack | undefined) => {
+ 
+ let builtinExtUrl: string | undefined
+ const detectBuiltinExt = async () => {
+-  if (process.env.SINGLE_FILE_BUILD === 'true') return
++  if (process.env.SINGLE_FILE_BUILD === 'true' || process.env.GENDATA_EXT_DISABLED === 'true') return
+   try {
+     const url = new URL('gendata-ext.zip', globalThis.location?.href).href
+     const res = await fetch(url, { method: 'HEAD' })

@@ -1,0 +1,176 @@
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 3f6e02fcdc674e6147c441a61d9f1b34bfb16aca..7984a8a1bb9386a4cbda56ddab6f253c1c2ae79e 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -353,6 +353,7 @@ export const serverSafeSettings: Partial<Record<keyof typeof defaultOptions, tru
+   remoteContentNotSameOrigin: true, // allow server to change remote content not same origin policy
+   renderEars: true,
+   viewBobbing: true,
++  rotateWithMinecart: false,
+   mouseRawInput: true,
+   preciseMouseInput: true,
+   showHand: true,
+diff --git a/src/index.ts b/src/index.ts
+index 431d2151fd3ee297ba914f672fbc890a51871583..07671bcdeabbc32a5ba8bac0a5bd63ae4f379212 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -120,6 +120,7 @@ import { versionToNumber } from 'mc-assets/dist/utils'
+ import { isPlayground } from './playgroundIntegration'
+ import { appLoadBackend } from './appViewerLoad'
+ import { getCameraMovementMode, shouldSnapCameraOnMount } from './cameraMovementMode'
++import { connectMinecartCamera } from './minecartCamera'
+ import { FORBIDDEN_VERSION_THRESHOLD } from './supportedVersions.mjs'
+ import { Vec3 } from 'vec3'
+ import { connectionExits } from './connectionExits'
+@@ -1180,6 +1181,7 @@ export async function connect (connectOptions: ConnectOptions) {
+         )
+         void appViewer.worldView?.updatePosition(bot.entity.position)
+       }
++      connectMinecartCamera(bot, () => options.rotateWithMinecart, () => botPosition())
+       bot.on('move', () => botPosition())
+       bot.on('forcedMove', () => botPosition(true))
+       bot.on('mount', () => {
+diff --git a/src/minecartCamera.test.ts b/src/minecartCamera.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d32bb6801f57c9eb8f42dbb67db5b1db60f6182f
+--- /dev/null
++++ b/src/minecartCamera.test.ts
+@@ -0,0 +1,58 @@
++import { EventEmitter } from 'node:events'
++import { expect, test } from 'vitest'
++import { connectMinecartCamera } from './minecartCamera'
++
++const rad = (degrees: number) => degrees * Math.PI / 180
++const fixture = () => {
++  const bot = Object.assign(new EventEmitter(), {
++    entity: { yaw: .5, pitch: .2 },
++    vehicle: { name: 'minecart', yaw: rad(179), position: { x: 0, y: 0, z: 0 } } as any,
++    look(yaw: number, pitch: number) { this.entity.yaw = yaw; this.entity.pitch = pitch; return Promise.resolve() }
++  })
++  let enabled = false
++  let cameraUpdates = 0
++  connectMinecartCamera(bot as any, () => enabled, () => { cameraUpdates++ })
++  return { bot, enable: (value: boolean) => { enabled = value }, updates: () => cameraUpdates, tick: () => bot.emit('physicsTickBegin') }
++}
++
++test('enabled minecart turns follow the short yaw arc, preserving mouse look and pitch; disabled riding never turns', () => {
++  const f = fixture()
++  f.tick()
++  f.bot.vehicle.yaw = rad(-179)
++  f.bot.vehicle.position.x = 1
++  f.tick()
++  expect(f.bot.entity.yaw).toBe(.5)
++  expect(f.updates()).toBe(0)
++
++  f.enable(true)
++  f.tick() // enabling establishes the current cart orientation, no catch-up from while it was off
++  f.bot.vehicle.yaw = rad(179)
++  f.bot.vehicle.position.x = 2
++  f.tick()
++  expect(f.bot.entity.yaw).toBeCloseTo(.5 - rad(1))
++  f.bot.entity.yaw += .2 // mouse look remains relative to the cart, not overwritten with the cart's absolute yaw
++  f.tick()
++  expect(f.bot.entity.yaw).toBeCloseTo(.7 - rad(1.5))
++  expect(f.bot.entity.pitch).toBe(.2)
++  expect(f.updates()).toBe(2)
++})
++
++test('stationary cart yaw, a dismount and another vehicle do not drag the camera', () => {
++  const f = fixture()
++  f.enable(true)
++  f.tick()
++  f.bot.vehicle.yaw = 0
++  f.tick() // stationary rotation does not count as a track turn
++  expect(f.updates()).toBe(0)
++  f.bot.vehicle.yaw = .4
++  f.bot.vehicle.position.x = 1
++  f.tick()
++  expect(f.bot.entity.yaw).toBeCloseTo(.7)
++  f.bot.emit('dismount')
++  f.bot.vehicle = null
++  f.tick()
++  f.bot.vehicle = { name: 'boat', yaw: 2, position: { x: 2, y: 0, z: 0 } }
++  f.tick()
++  expect(f.bot.entity.yaw).toBeCloseTo(.7)
++  expect(f.updates()).toBe(1)
++})
+diff --git a/src/minecartCamera.ts b/src/minecartCamera.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d45be5b188d3ae0b0d214affedca9f80bddf69af
+--- /dev/null
++++ b/src/minecartCamera.ts
+@@ -0,0 +1,62 @@
++// Optional passenger look: follow the cart's turn while preserving the player's own look relative to it.
++// This uses the existing mounted player's yaw and camera update path; vehicle movement remains server-owned.
++import type { Bot } from 'mineflayer'
++import { normalizeYawDelta } from 'minecraft-renderer/src/three/entity/boatPassengerRotation'
++import { isRideableMinecartEntityName } from './boatRenderHints'
++
++type Vehicle = { name?: string; yaw: number; position: { x: number; y: number; z: number } }
++
++export class MinecartCameraTurn {
++  private vehicle?: Vehicle
++  private yaw = 0
++  private position = { x: 0, y: 0, z: 0 }
++  private cartTurn = 0
++  private playerTurn = 0
++
++  reset () {
++    this.vehicle = undefined
++    this.cartTurn = this.playerTurn = 0
++  }
++
++  /** Delta to add to the rider's current look, radians; half the remaining turn per client tick (Minecart.positionRider). */
++  next (vehicle: Vehicle | null | undefined, enabled: boolean): number {
++    if (!enabled || !vehicle || !isRideableMinecartEntityName(vehicle.name) || !Number.isFinite(vehicle.yaw)) {
++      this.reset()
++      return 0
++    }
++    if (this.vehicle !== vehicle) {
++      this.reset()
++      this.vehicle = vehicle
++      this.yaw = vehicle.yaw
++      this.position = { ...vehicle.position }
++      return 0
++    }
++    const p = vehicle.position
++    // Minecart.tick accumulates a turn only while the cart actually moves (> 0.01 block).
++    if (Math.hypot(p.x - this.position.x, p.y - this.position.y, p.z - this.position.z) > .01) {
++      this.cartTurn += normalizeYawDelta(this.yaw, vehicle.yaw)
++    }
++    this.yaw = vehicle.yaw
++    this.position = { ...p }
++    const delta = normalizeYawDelta(this.playerTurn, this.cartTurn) * .5
++    this.playerTurn += delta
++    return delta
++  }
++}
++
++/** Installed with the connection's other camera callbacks. No shared listeners survive this bot's lifetime. */
++export const connectMinecartCamera = (bot: Pick<Bot, 'entity' | 'vehicle' | 'look' | 'on'>, enabled: () => boolean, updateCamera: () => void) => {
++  const turn = new MinecartCameraTurn()
++  bot.on('physicsTickBegin', () => {
++    const delta = turn.next(bot.vehicle, enabled())
++    if (!bot.entity || Math.abs(delta) < 1e-8) return
++    // look(force) keeps mineflayer's angle state and the player's next mouse movement in agreement.
++    void bot.look(bot.entity.yaw + delta, bot.entity.pitch, true)
++    updateCamera()
++  })
++  const reset = () => turn.reset()
++  bot.on('mount', reset)
++  bot.on('dismount', reset)
++  bot.on('forcedMove', reset)
++  bot.on('respawn', reset)
++}
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 5c346f115fb6a2db99a4e875dbdf815ac2dba607..43685897bc6f02c75ea1e37d8854e2bf28f58b19 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -521,6 +521,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+         bool('showAutosaveIndicator', ['options.autosaveIndicator', 'Autosave Indicator']),
+         bool('viewBobbing', ['options.viewBobbing', 'View Bobbing']),
+         bool('highContrastBlockOutline', ['options.accessibility.high_contrast_block_outline', 'High Contrast Block Outlines']),
++        bool('rotateWithMinecart', ['options.rotateWithMinecart', 'Rotate with Minecarts']),
+         slider('screenEffectScale', 0, 100, (v) => percentOrOffLabel(text(['options.screenEffectScale', 'Distortion Effects']), v), {
+           tooltip: optionTooltip(['options.screenEffectScale.tooltip', 'Strength of Nausea and Nether Portal screen distortion effects.\nAt lower values, the Nausea effect is replaced with a green overlay.']),
+         }),
