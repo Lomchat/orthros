@@ -1,0 +1,148 @@
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 7bc0f07..412ef04 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -73,17 +73,18 @@ index 36a72d80f91491ff4f95a4142392bffb3d952e3b..974d67f70ec0fbc771f798c2985a8ade
+        } else {
+ diff --git a/lib/playerActionIds.js b/lib/playerActionIds.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..a0e3b3d0d4e53763b39225d5b84e6d724b5cf6f9
++index 0000000000000000000000000000000000000000..1fc2929af00b8ae126647f1c78ac457df4da6949
+ --- /dev/null
+ +++ b/lib/playerActionIds.js
+-@@ -0,0 +1,19 @@
++@@ -0,0 +1,20 @@
+ +// The ids of ServerboundPlayerActionPacket.Action (block_dig's status): START_DESTROY_BLOCK, ABORT_DESTROY_BLOCK,
+ +// STOP_DESTROY_BLOCK, DROP_ALL_ITEMS, DROP_ITEM, RELEASE_USE_ITEM, SWAP_ITEM_WITH_OFFHAND, STAB; 26.3 inserted
+-+// CHANGE_DESTROY_DIRECTION at 1, every later one shifted by one (minecraft-data feature playerActionHasChangeDestroyDirection)
+++// CHANGE_DESTROY_DIRECTION at 1. In 26.4, CANCEL_USE_ITEM is inserted before SWAP_ITEM_WITH_OFFHAND.
+ +module.exports = { getPlayerActionIds }
+ +
+ +function getPlayerActionIds (bot) {
+ +  const shift = bot.supportFeature('playerActionHasChangeDestroyDirection') ? 1 : 0
+++  const cancelUse = bot.registry && bot.registry.version['>=']('26.4') ? 1 : 0
+ +  return {
+ +    start: 0,
+ +    changeDirection: shift ? 1 : undefined,
+@@ -92,8 +93,8 @@ index 0000000000000000000000000000000000000000..a0e3b3d0d4e53763b39225d5b84e6d72
+ +    dropAll: 3 + shift,
+ +    drop: 4 + shift,
+ +    releaseUseItem: 5 + shift,
+-+    swapWithOffhand: 6 + shift,
+-+    stab: 7 + shift
+++    swapWithOffhand: 6 + shift + cancelUse,
+++    stab: 7 + shift + cancelUse
+ +  }
+ +}
+ diff --git a/lib/plugins/blocks.js b/lib/plugins/blocks.js
+@@ -348,7 +349,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..c4892fb12839c146788878afba06d2132a7f9d53 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..b5ad5089d1e6e6c6e5771c3d9d29ad13a8e383a7 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -28,6 +28,13 @@ const animationEvents = {
+@@ -427,12 +428,22 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..c4892fb12839c146788878afba06d213
+      let notchVel
+      // bot.supportFeature('entityVelocityIsLpVec3') is broken for version 1.8.8
+      if (packet.velocity != null) {
+-@@ -443,7 +484,8 @@ function inject (bot) {
++@@ -443,7 +484,18 @@ function inject (bot) {
+        notchVel = new Vec3(packet.velocityX, packet.velocityY, packet.velocityZ)
+      }
+      updateEntityVelocity(entity, conv.fromNotchVelocity(notchVel))
+ -    if (isControlledHorse(entity)) {
+ +    // (ClientPacketListener.handleSetEntityMotion: a driven vehicle takes the server's motion too, Entity.lerpMotion)
+++    if (isLocallyControlledVehicle(entity)) {
+++      bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
+++    }
+++  })
+++
+++  // 26.4 sends impulses, including explosion knockback, separately from absolute velocity.
+++  bot._client.on('add_entity_motion', ({ entityId, impulse }) => {
+++    const entity = bot.entities[entityId]
+++    if (!entity) return
+++    updateEntityVelocity(entity, entity.velocity.offset(impulse.x, impulse.y, impulse.z))
+ +    if (isLocallyControlledVehicle(entity)) {
+        bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
+      }
+@@ -543,14 +554,14 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..c4892fb12839c146788878afba06d213
+        })
+        bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
+        bot.emit('entityMoved', vehicle)
+-@@ -555,8 +614,17 @@ function inject (bot) {
++@@ -555,10 +624,20 @@ function inject (bot) {
+    // 1.21.3 - merges the packets above
+    bot._client.on('sync_entity_position', (packet) => {
+      const entity = fetchEntity(packet.entityId)
+ -    entity.position.set(packet.x, packet.y, packet.z)
+ -    updateEntityVelocity(entity, new Vec3(packet.dx, packet.dy, packet.dz))
+-+    // (ClientPacketListener.handleEntityPositionSync: not for the vehicle the client drives, whose position is its own)
+-+    if (isLocallyControlledVehicle(entity)) return
+++    // The local player and vehicles it drives remain authoritative in 26.4.
+++    if (isLocallyControlledVehicle(entity) || (packet.headYaw !== undefined && entity === bot.entity)) return
+ +    if (packet.positionType === 'stepped') {
+ +      // (26.3: absolute positions, the last one where the entity ends)
+ +      const last = packet.steps[packet.steps.length - 1]
+@@ -562,7 +573,10 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..c4892fb12839c146788878afba06d213
+ +    if (packet.positionType === undefined) updateEntityVelocity(entity, new Vec3(packet.dx, packet.dy, packet.dz))
+      entity.yaw = conv.fromDegreesToYaw(packet.yaw)
+      entity.pitch = conv.fromDegreesToPitch(packet.pitch)
+++    if (packet.headYaw !== undefined) entity.headYaw = conv.fromDegreesToYaw(packet.headYaw)
+      bot.emit('entityMoved', entity)
++   })
++ 
+ @@ -578,7 +646,9 @@ function inject (bot) {
+        applyFishingBobberRetractImpulse(entity)
+      }
+diff --git a/src/entities.ts b/src/entities.ts
+index acba156..37d2c74 100644
+--- a/src/entities.ts
++++ b/src/entities.ts
+@@ -250,11 +250,7 @@ customEvents.on('gameLoaded', () => {
+       updateCamera(e)
+     }
+   })
+-  bot._client.on('entity_velocity', (packet) => {
+-    const e = bot.entities[packet.entityId]
+-    if (!e) return
+-    checkEntityData(e)
+-  })
++  bot.on('entityVelocity', checkEntityData)
+ 
+   for (const entity of Object.values(bot.entities)) {
+     if (entity !== bot.entity) {
+diff --git a/src/particles/events.ts b/src/particles/events.ts
+index a944e90..1f1b655 100644
+--- a/src/particles/events.ts
++++ b/src/particles/events.ts
+@@ -700,7 +700,8 @@ export const registerParticleEvents = () => {
+   bot._client.on('explosion', (packet: any) => {
+     const center = packet.center ?? { x: packet.x, y: packet.y, z: packet.z }
+     if (center?.x === undefined) return
+-    const own = decodeParticle(packet.explosionParticle ?? { type: (packet.radius ?? 0) >= 2 ? 'explosion_emitter' : 'explosion' }, center)
++    const defaultParticle = bot.registry.version['>=']('26.4') ? undefined : { type: (packet.radius ?? 0) >= 2 ? 'explosion_emitter' : 'explosion' }
++    const own = decodeParticle(packet.explosionParticle ?? defaultParticle, center)
+     if (own) addParticle(own.type, center.x, center.y, center.z, 1, 0, 0, own.data)
+     const entries: any[] = packet.blockParticles ?? []
+     if (!entries.length || options.particles === 'decreased' || options.particles === 'minimal') return
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+index 857b9b4..7fb9aa8 100644
+--- a/src/sounds/levelEventSounds.ts
++++ b/src/sounds/levelEventSounds.ts
+@@ -228,10 +228,11 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+ 
+   // (an explosion: its packet's sound — 1.20.3+; before, and when this client cannot name it, the generic one —, volume 4,
+   // pitch (1 + (random − random) × 0.2) × 0.7, at its centre; 26.1's packet has `center`, older ones x, y, z; 26.3's says
+-  // whether to play it at all: playSound, ClientPacketListener.handleExplosion)
++  // whether to play it at all. In 26.4, the sound is absent on silent explosions (ClientPacketListener.handleExplosion).
+   bot._client.on('explosion', (packet: any) => {
+     const center = packet.center ?? packet
+-    if (typeof center?.x !== 'number' || packet.playSound === false) return
++    if (typeof center?.x !== 'number' || packet.playSound === false ||
++        (bot.registry.version['>=']('26.4') && packet.sound == null)) return
+     const named = packet.sound ? soundOf(packet)?.key : undefined
+     const sound = named && !/^https?:/.test(named) ? named : 'entity.generic.explode'
+     void play(sound, new Vec3(center.x, center.y, center.z), 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, 'block')
