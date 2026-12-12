@@ -13,13 +13,14 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 import { managerRequest } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
+import { readWorldUpload } from './minecraft-world-upload.js';
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
 /** A world's id: 12 hexadecimal digits. */
 export const WORLD_ID = /^[0-9a-f]{12}$/;
 /** A player's name as the game takes it in offline mode (minecraft.js NAME). */
-const PLAYER = /^[A-Za-z0-9_]{3,16}$/;
+export const WORLD_PLAYER = /^[A-Za-z0-9_]{3,16}$/;
 /** The world types the game's own world creation offers (its `level-type`), the debug one aside. */
 export const WORLD_TYPES = { normal: 'minecraft:normal', flat: 'minecraft:flat', large_biomes: 'minecraft:large_biomes', amplified: 'minecraft:amplified', single_biome_surface: 'minecraft:single_biome_surface' };
 export const GAME_MODES = ['survival', 'hardcore', 'creative'];
@@ -295,12 +296,38 @@ export function managerStream(port, where, res) {
   });
 }
 
+/** Upload to the manager on loopback. A conversion can take longer than a JSON request. */
+function managerImport(port, owner, player, bytes, signal) {
+  const query = new URLSearchParams({ owner, player });
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port, path: `/worlds/import?${query}`, method: 'POST', timeout: 110_000, signal,
+      headers: { 'Content-Type': 'application/zip', 'Content-Length': bytes.length },
+    }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 16_384) res.destroy(new Error('world import: invalid manager response'));
+      });
+      res.on('error', reject);
+      res.on('end', () => {
+        try { resolve([res.statusCode, JSON.parse(body)]); } catch (error) { reject(error); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('world import: manager timeout')));
+    req.on('error', reject);
+    req.end(bytes);
+  });
+}
+
 /**
  * /api/minecraft/<manifest>/worlds…, for a signed-in player (a named Orthros account; a guest: 401 — the client's own
  * single player is theirs), asked of the version's worlds' manager (tools/minecraft/worlds.mjs, on 127.0.0.1:<worlds.control>)
  * for that account, the game in its library:
  *   GET    worlds                  { worlds: [...], usage, maxWorlds, running, maxRunning, clientVersion }
  *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest }   201 { world }
+ *   POST   worlds/import           a browser world's application/zip export, copied into a new private world
  *   GET    worlds/<id>             { world } (its state while it starts: starting, running, stopped, failed)
  *   PATCH  worlds/<id> { name }    renamed
  *   DELETE worlds/<id>             gone, files and all
@@ -320,17 +347,25 @@ export function managerStream(port, where, res) {
  */
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
+  let importing = false;
   const handle = (req, res, url) => {
-    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize))?)?$/.exec(url.pathname);
+    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/(import)|\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize))?)?$/.exec(url.pathname);
     if (!m) return false;
-    const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
-    const version = decodeURIComponent(m[1]), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
+    const [, versionId, upload, id, action] = m;
+    const send = (code, body) => {
+      if (res.destroyed) return;
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      if (upload && !req.complete) headers.Connection = 'close';
+      res.writeHead(code, headers);
+      res.end(JSON.stringify(body));
+    };
+    const version = decodeURIComponent(versionId), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
     if (!mc?.worlds) { send(404, { error: 'none' }); return true; }
     const user = identify(req);
     if (!user) { send(401, { error: 'signin' }); return true; }
     // (a game in the player's library only: a world costs this machine a JVM and its disk)
     if (!allowed(req, version)) { send(403, { error: 'library' }); return true; }
-    const owner = `u:${user.id}`, w = mc.worlds, [, , id, action] = m, q = `owner=${encodeURIComponent(owner)}`;
+    const owner = `u:${user.id}`, w = mc.worlds, q = `owner=${encodeURIComponent(owner)}`;
     const ask = (method, where, body) => request(w.control, method, body, where).then(([status, out]) => send(status, out), () => send(503, { error: 'offline' }));
     const withBody = (max, then) => {
       let body = '';
@@ -340,7 +375,8 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     if (req.method === 'GET') {
       // (the version its worlds join with: the one of the server its manager runs — the manifest's only from a manager
       // that does not say, while the manifest may already name the next one)
-      if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: out?.clientVersion ?? w.clientVersion } : out), () => send(503, { error: 'offline' }));
+      if (upload) send(405, { error: 'method' });
+      else if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: out?.clientVersion ?? w.clientVersion } : out), () => send(503, { error: 'offline' }));
       else if (action === 'export') stream(w.control, `/worlds/${id}/export?${q}`, res).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); else res.destroy(); });
       else if (!action) ask('GET', `/worlds/${id}?${q}`);
       else send(405, { error: 'method' });
@@ -353,7 +389,20 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     if ((!light && busy.has(owner)) || list.length >= (light ? 120 : 30)) { send(429, { error: 'wait' }); return true; }
     list.push(t); recent.set(key, list); if (recent.size > 5000) recent.delete(recent.keys().next().value);
     if (!light) { busy.add(owner); res.on('close', () => busy.delete(owner)); }
-    if (!id && req.method === 'POST') {
+    if (upload) {
+      if (req.method !== 'POST') { send(405, { error: 'method' }); return true; }
+      const player = registry.mine(version, { account: owner, guest: null })[0];
+      if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
+      if (importing) { send(409, { error: 'busy' }); return true; }
+      importing = true;
+      const cancel = new AbortController();
+      res.once('close', () => cancel.abort());
+      readWorldUpload(req, cancel.signal).then(async ({ status, error, bytes }) => {
+        if (error) { send(status, { error }); return; }
+        const [code, out] = await managerImport(w.control, owner, player, bytes, cancel.signal);
+        send(code, out);
+      }).catch(() => send(503, { error: 'offline' })).finally(() => { importing = false; });
+    } else if (!id && req.method === 'POST') {
       withBody(2048, (body) => {
         const checked = worldRequest(body);
         if (checked.error) { send(400, checked); return; }
@@ -366,7 +415,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     } else if (id && action === 'play' && req.method === 'POST') {
       // (the name the account plays with: the one it chose on the page — the gateway lets only that one in)
       const player = registry.mine(version, { account: owner, guest: null })[0];
-      if (!player || !PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
+      if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
       ask('POST', `/worlds/${id}/play`, { owner, player });
     } else if (id && action === 'optimize' && req.method === 'POST') {
       withBody(256, (body) => ask('POST', `/worlds/${id}/optimize`, { owner, backup: body?.backup === true, eraseCache: body?.eraseCache === true }));
@@ -396,7 +445,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     return request(control(version), 'POST', { owner, gameMode, commands }, `/worlds/${id}/lan`);
   };
   const admit = async (version, id, owner, player) => {
-    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !PLAYER.test(player ?? ''))) return null;
+    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !WORLD_PLAYER.test(player ?? ''))) return null;
     const [status, out] = await request(control(version), 'POST', { owner, player }, `/worlds/${id}/admit`);
     return status === 200 && Number.isInteger(out?.port) ? out.port : null;
   };

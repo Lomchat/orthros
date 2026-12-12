@@ -57,7 +57,7 @@ export function readJson(req, max = 4096) {
  */
 export function controlServer(port, route, { host = '127.0.0.1', log = (m) => console.error(m) } = {}) {
   const server = http.createServer((req, res) => {
-    const send = (status, body) => { if (res.headersSent) return; res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+    const send = (status, body) => { if (res.headersSent || res.destroyed) return; res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
     let url; try { url = new URL(req.url ?? '/', 'http://control'); } catch { send(400, { error: 'path' }); return; }
     Promise.resolve().then(() => route(req, url, res)).then((out) => { if (out) send(out[0], out[1]); }, (error) => {
       if (!error?.status) log(`control ${req.method} ${url.pathname}: ${error?.stack ?? error}`);

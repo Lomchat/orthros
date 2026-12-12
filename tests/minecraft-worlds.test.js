@@ -9,7 +9,8 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 import { acceptWebSocket } from '../src/server/lan.js';
 import { minecraftGateway, nameRegistry, packet, varInt } from '../src/server/ports/minecraft.js';
-import { admission, levelDatVersion, offlineUuid, runningFit, serverLogProgress, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
+import { admission, levelDatVersion, minecraftWorlds, offlineUuid, runningFit, serverLogProgress, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
+import { WORLD_IMPORT_ZIP_MAX } from '../src/server/ports/minecraft-world-upload.js';
 import { freeSlot, idleFor } from '../src/server/ports/supervisor.js';
 import { wsConnect } from './ws-client.js';
 
@@ -95,4 +96,71 @@ test('the gateway opens a private world to its owner only, running, and its toke
   const ws = await wsConnect(`${base}/api/vm/net/socket?token=${token2}`, base, { 'X-User': '1' });
   try { const back = ws.receive(); ws.send(login('Alice')); assert.deepEqual(await back, login('Alice')); } finally { ws.close(); }
   assert.equal(conns.length, 1);
+});
+
+test('a browser world upload is bounded and bound to the signed-in library account and its reserved name', async (t) => {
+  const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
+  let arrived, reply;
+  const observed = new Promise((resolve) => { arrived = resolve; });
+  const wait = new Promise((resolve) => { reply = resolve; });
+  const manager = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    arrived({ path: req.url, body: Buffer.concat(chunks) });
+    await wait;
+    res.writeHead(201, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ world: { id: '0123456789ab' } }));
+  });
+  await new Promise((resolve) => manager.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { reply(); manager.closeAllConnections(); manager.close(resolve); }));
+  const registry = nameRegistry();
+  registry.claim('mc', 'Alice', { account: 'u:1', guest: null });
+  registry.claim('mc', 'Bob', { account: 'u:2', guest: null });
+  const api = minecraftWorlds({
+    getManifest: () => ({ runtime: 'minecraft', minecraft: { worlds: { control: manager.address().port } } }),
+    registry, identify: (req) => req.headers['x-user'] ? { id: Number(req.headers['x-user']) } : null,
+    allowed: (req) => req.headers['x-user'] !== '3',
+  });
+  const server = http.createServer((req, res) => {
+    if (!api.handle(req, res, new URL(req.url, 'http://test'))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const url = `${base}/api/minecraft/mc/worlds/import?owner=u:999&player=Admin`;
+  const upload = (user, origin = base, type = 'application/zip') => fetch(url, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': type, ...(user ? { 'X-User': user } : {}) }, body: zip,
+  });
+  for (const [call, status, error] of [
+    [() => upload(null), 401, 'signin'],
+    [() => upload('1', 'https://other.invalid'), 403, 'forbidden'],
+    [() => upload('3'), 403, 'library'],
+    [() => upload('4'), 409, 'name'],
+    [() => upload('1', base, 'application/json'), 415, 'importType'],
+  ]) {
+    const res = await call();
+    assert.equal(res.status, status);
+    assert.deepEqual(await res.json(), { error });
+  }
+  const large = await new Promise((resolve, reject) => {
+    const req = http.request(url, {
+      method: 'POST', headers: { Origin: base, 'X-User': '1', 'Content-Type': 'application/zip', 'Content-Length': WORLD_IMPORT_ZIP_MAX + 1 },
+    }, resolve);
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(large.statusCode, 413);
+  const chunks = [];
+  for await (const chunk of large) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { error: 'importSize' });
+
+  const first = upload('1');
+  assert.deepEqual(await observed, { path: '/worlds/import?owner=u%3A1&player=Alice', body: zip });
+  const other = await upload('2');
+  assert.equal(other.status, 409);
+  assert.deepEqual(await other.json(), { error: 'busy' });
+  reply();
+  const completed = await first;
+  assert.equal(completed.status, 201);
+  assert.deepEqual(await completed.json(), { world: { id: '0123456789ab' } });
 });

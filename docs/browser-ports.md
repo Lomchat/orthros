@@ -9508,6 +9508,17 @@ no account of the game's publisher — single player (a signed-in player's priva
     (`src-patches/0080-private-worlds-26-3.patch`): a world is joined with its own `clientVersion` (the manager's), the
     loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
     Optimize World (`src/react/OptimizeWorld.tsx`).
+  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`): in Singleplayer, open
+    **In this browser**, select a compatible 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
+    sends the existing ZIP export and selects the new world in the private list when the copy succeeds. Local play
+    and export still use the same local files. The manager announces support in the account's list as
+    `browserImport`; `POST /api/minecraft/<manifest>/worlds/import` takes `application/zip` (up to 32 MiB), and returns
+    `201 { world }`. The server binds the copy to the signed-in account and its reserved Minecraft name.
+    The 26.3 manager converts one archive at a time in a staging directory. It applies the private-world count and
+    disk quotas and shares its memory budget with running worlds. Only complete copies appear in the private list.
+    The exact uploaded ZIP is kept beside the world as `browser-source.zip`, included in the quota and the server's
+    backups. The conversion and supported save data are documented in
+    [world-import.md](../tools/minecraft/world-import.md).
   - **Install** (as root): `node tools/minecraft/install-server.mjs` (into `data/engines/`), the `worlds` entry in the
     version's manifest, `install -m 644 tools/minecraft/orthros-minecraft@.service /etc/systemd/system/`, `systemctl
     daemon-reload`, `systemctl enable --now orthros-minecraft@minecraft-survie`, then the Orthros server restarted (it

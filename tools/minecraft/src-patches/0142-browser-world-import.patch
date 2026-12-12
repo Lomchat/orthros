@@ -1,0 +1,421 @@
+diff --git a/src/builtinCommands.ts b/src/builtinCommands.ts
+index 6fec290..cfbcc87 100644
+--- a/src/builtinCommands.ts
++++ b/src/builtinCommands.ts
+@@ -1,6 +1,5 @@
+ import fs from 'fs'
+-import { join } from 'path'
+-import JSZip from 'jszip'
++import { createWorldZip } from './worldArchive'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { fsState, readLevelDat } from './loadSave'
+ import { LAN_GAME_MODES, LanGameMode, lanDefaults, startLanWorld } from './localServerMultiplayer'
+@@ -14,34 +13,11 @@ const notImplemented = () => {
+   return 'Not implemented yet'
+ }
+ 
+-async function addFolderToZip (folderPath, zip, relativePath) {
+-  const entries = await fs.promises.readdir(folderPath)
+-
+-  for (const entry of entries) {
+-    const entryPath = join(folderPath, entry)
+-    const stats = await fs.promises.stat(entryPath)
+-
+-    const zipEntryPath = join(relativePath, entry)
+-
+-    if (stats.isDirectory()) {
+-      const subZip = zip.folder(zipEntryPath)
+-      await addFolderToZip(entryPath, subZip, zipEntryPath)
+-    } else {
+-      const fileData = await fs.promises.readFile(entryPath)
+-      zip.file(entry, fileData)
+-    }
+-  }
+-}
+-
+ export const exportWorld = async (path: string, type: 'zip' | 'folder', zipName = 'world-prismarine-exported') => {
+   try {
+     if (type === 'zip') {
+       setLoadingScreenStatus('Generating zip, this may take a few minutes')
+-      const zip = new JSZip()
+-      await addFolderToZip(path, zip, '')
+-
+-      // Generate the ZIP archive content
+-      const zipContent = await zip.generateAsync({ type: 'blob' })
++      const zipContent = await createWorldZip(path)
+ 
+       // Create a download link and trigger the download
+       const downloadLink = document.createElement('a')
+diff --git a/src/orthrosWorldImport.test.ts b/src/orthrosWorldImport.test.ts
+new file mode 100644
+index 0000000..78647f4
+--- /dev/null
++++ b/src/orthrosWorldImport.test.ts
+@@ -0,0 +1,54 @@
++import { afterEach, beforeEach, expect, test, vi } from 'vitest'
++const shared = vi.hoisted(() => ({ texts: { fr: {} as Record<string, string> } }))
++vi.mock('./uiLanguageTexts', () => ({ ORTHROS_TEXTS: shared.texts }))
++vi.mock('./uiLanguage', () => ({ formatText: (text: string) => text, translateUi: (text: string) => shared.texts.fr[text] ?? text, uiText: (_key: string, text: string) => text }))
++vi.mock('./appStatus', () => ({ lastConnectOptions: { value: null }, setLoadingScreenStatus() {} }))
++vi.mock('./react/ServersList', () => ({ getConnectProxy() {}, getCurrentUsername() {} }))
++const candidate = { version: '1.21.4', creation: { type: 'flat' } }
++const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
++let fetchMock: ReturnType<typeof vi.fn>
++beforeEach(() => {
++  vi.resetModules()
++  vi.stubGlobal('location', { pathname: '/ports/minecraft/minecraft-survie/app/index.html' })
++  fetchMock = vi.fn(async (_url, init) => response(init?.method === 'POST' ? { world: { id: '123456abcdef', name: 'Copied world' } } : { worlds: [], clientVersion: '26.3', browserImport: true }, init?.method === 'POST' ? 201 : 200))
++  vi.stubGlobal('fetch', fetchMock)
++})
++afterEach(() => { vi.unstubAllGlobals() })
++
++test('the action requires the explicit authenticated capability and a compatible local summary; missing capability revokes it', async () => {
++  const api = await import('./orthrosWorlds')
++  await api.serverWorldsAvailable()
++  expect(api.canImportBrowserWorld(candidate)).toBe(true)
++  expect(api.canImportBrowserWorld({ ...candidate, version: '26.3' })).toBe(false)
++  expect(api.canImportBrowserWorld({ ...candidate, creation: { type: 'normal' } })).toBe(false)
++  fetchMock.mockResolvedValueOnce(response({ worlds: [], clientVersion: '26.3' }))
++  await api.listServerWorlds()
++  expect(api.canImportBrowserWorld(candidate)).toBe(false)
++})
++
++test('the POST sends the actual Blob with session credentials and application/zip, and never sends an oversize body', async () => {
++  const api = await import('./orthrosWorlds')
++  await api.serverWorldsAvailable()
++  const zip = new Blob(['PK archive bytes'])
++  expect((await api.importServerWorld(zip)).world?.id).toBe('123456abcdef')
++  const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
++  const [url, init] = posts()[0]!
++  expect(url).toBe('/api/minecraft/minecraft-survie/worlds/import')
++  expect(init.body).toBe(zip)
++  expect(init.headers).toEqual({ 'Content-Type': 'application/zip' })
++  expect(init.credentials).toBe('same-origin')
++  expect((await api.importServerWorld({ size: api.MAX_BROWSER_IMPORT_ZIP_BYTES + 1 } as Blob)).error).toBe('importSize')
++  expect(posts()).toHaveLength(1)
++})
++
++test('structured refusals and offline failures stay recoverable and show French text, with a safe fallback for new codes', async () => {
++  const api = await import('./orthrosWorlds')
++  await api.serverWorldsAvailable()
++  fetchMock.mockResolvedValueOnce(response({ error: 'importUnsupported' }, 400))
++  expect((await api.importServerWorld(new Blob(['zip']))).error).toBe('importUnsupported')
++  expect(api.importErrorText('importUnsupported')).toContain('copie du navigateur est conservée')
++  expect(api.importErrorText('brandNewCode')).toBe('Le monde n’a pas pu être importé. La copie du navigateur est conservée.')
++  fetchMock.mockRejectedValueOnce(new Error('network'))
++  expect((await api.importServerWorld(new Blob(['zip']))).error).toBe('offline')
++  expect(api.importErrorText('offline')).toContain('injoignable')
++})
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index a7258ac..6f60cea 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -52,6 +52,8 @@ export const serverWorldsState = proxy({
+   available: null as null | boolean,
+   /** the client version that joins them (their server's protocol) */
+   clientVersion: '',
++  /** Explicit capability returned by GET worlds for this authenticated session. */
++  browserImport: false,
+ })
+ 
+ // the texts of these screens, in English: the game's own (its en_us) where it has them, Orthros' own otherwise
+@@ -67,6 +69,17 @@ const EN = {
+   'mode.survival': 'Survival Mode', 'mode.hardcore': 'Hardcore Mode', 'mode.creative': 'Creative Mode', version: 'Version:',
+   returnToMenu: 'Save and Quit to Title', savingLevel: 'Saving world', preparing: 'Preparing spawn area: %s%%', connecting: 'Connecting to the server...',
+   backingUp: 'Creating Backup', upgrading: 'Upgrading World Files',
++  browserImport: 'Copy to Orthros', browserImportPacking: 'Preparing the world archive...', browserImportSending: 'Sending and importing the world...',
++  browserImportInfo: 'Compatible 1.21.4 superflat Overworld only. Unsupported content is refused; the browser copy is kept.',
++  'error.importUnsupported': 'This world is not supported: only compatible 1.21.4 superflat Overworld worlds can be copied. The browser copy is kept.',
++  'error.importSize': 'The ZIP archive exceeds 32 MiB. The browser copy is kept.',
++  'error.importType': 'The world must be sent as a ZIP archive.',
++  'error.importTimeout': 'The import took too long. The browser copy is kept: try again later.',
++  'error.storage': 'The copy could not be saved on Orthros. The browser copy is kept.',
++  'error.library': 'Open Minecraft from your Orthros game library before copying a world.',
++  'error.importBusy': 'Another operation is in progress. Try again once it is done.',
++  'error.importOffline': 'Orthros cannot be reached right now. The browser copy is kept.',
++  'error.importFailed': 'The world could not be imported. The browser copy is kept.',
+   'error.full': 'Too many worlds are being played on Orthros right now: try again in a few minutes, or play in this browser.',
+   'error.memory': "Orthros' server is short of memory right now: try again in a few minutes, or play in this browser.",
+   'error.start': "The world's server could not start.", 'error.offline': "Orthros' worlds cannot be reached right now: play in this browser meanwhile.",
+@@ -98,6 +111,19 @@ const GAME_KEYS: Partial<Record<keyof typeof EN, string>> = {
+ Object.assign(ORTHROS_TEXTS.fr ??= {}, {
+   [EN['error.room']]: "Votre compte n'a plus la place de garder une copie de ce monde, faite avant sa mise à niveau ou son optimisation : supprimez d'abord un monde.",
+   [EN['error.busy']]: "Ce monde est en cours d'optimisation ou d'enregistrement : réessayez une fois l'opération terminée.",
++  [EN.browserImport]: 'Copier vers Orthros',
++  [EN.browserImportPacking]: 'Préparation de l’archive du monde…',
++  [EN.browserImportSending]: 'Envoi et importation du monde…',
++  [EN.browserImportInfo]: 'Overworld superplat 1.21.4 compatible uniquement. Les contenus non pris en charge sont refusés ; la copie du navigateur est conservée.',
++  [EN['error.importUnsupported']]: 'Ce monde n’est pas pris en charge : seuls les Overworlds superplats 1.21.4 compatibles peuvent être copiés. La copie du navigateur est conservée.',
++  [EN['error.importSize']]: 'L’archive ZIP dépasse 32 Mio. La copie du navigateur est conservée.',
++  [EN['error.importType']]: 'Le monde doit être envoyé sous forme d’archive ZIP.',
++  [EN['error.importTimeout']]: 'L’importation a pris trop de temps. La copie du navigateur est conservée : réessayez plus tard.',
++  [EN['error.storage']]: 'La copie n’a pas pu être enregistrée sur Orthros. La copie du navigateur est conservée.',
++  [EN['error.library']]: 'Ouvrez Minecraft depuis votre bibliothèque de jeux Orthros avant de copier un monde.',
++  [EN['error.importBusy']]: 'Une autre opération est en cours. Réessayez une fois celle-ci terminée.',
++  [EN['error.importOffline']]: 'Orthros est actuellement injoignable. La copie du navigateur est conservée.',
++  [EN['error.importFailed']]: 'Le monde n’a pas pu être importé. La copie du navigateur est conservée.',
+ })
+ /** A text of these screens in the player's language, formatted as the game's (Java's String.format): `%s` is `arg`, `%%` a percent sign. */
+ export const tr = (key: keyof typeof EN, arg?: string | number) => {
+@@ -106,13 +132,22 @@ export const tr = (key: keyof typeof EN, arg?: string | number) => {
+ }
+ /** What a refusal means for the player. */
+ export const errorText = (error: string | undefined) => (error && `error.${error}` in EN ? tr(`error.${error}` as keyof typeof EN) : `${tr('error.start')} (${error ?? '?'})`)
++/** Import refusals are shown in the existing Edit World screen, without exposing raw new server codes. */
++export const importErrorText = (error: string | undefined) => error === 'busy' ? tr('error.importBusy') : error === 'offline' ? tr('error.importOffline')
++  : error && `error.${error}` in EN ? errorText(error) : tr('error.importFailed')
++
++export const MAX_BROWSER_IMPORT_ZIP_BYTES = 32 * 1024 * 1024
++export const browserImportCandidate = (world: { version?: string; creation: { type: string } } | undefined) => world?.version === '1.21.4' && world.creation.type === 'flat'
++export const canImportBrowserWorld = (world: Parameters<typeof browserImportCandidate>[0]) =>
++  serverWorldsState.available === true && serverWorldsState.browserImport && browserImportCandidate(world)
+ 
+ const call = async (method: string, path = '', body?: unknown) => {
+   const res = await fetch(`${api}${path}`, {
+     method,
+     cache: 'no-store',
+-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+-    body: body === undefined ? undefined : JSON.stringify(body),
++    credentials: 'same-origin',
++    headers: body === undefined ? {} : { 'Content-Type': body instanceof Blob ? 'application/zip' : 'application/json' },
++    body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
+   })
+   const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+   return { status: res.status, ...out }
+@@ -125,12 +160,15 @@ export const listServerWorlds = async (): Promise<{ worlds: ServerWorld[] | null
+     if (out.status === 200 && Array.isArray(out.worlds)) {
+       serverWorldsState.available = true
+       serverWorldsState.clientVersion = out.clientVersion
++      serverWorldsState.browserImport = out.browserImport === true
+       return { worlds: out.worlds }
+     }
++    serverWorldsState.browserImport = false
+     // (a guest, a version without private worlds, a game not in the library: this browser's single player only)
+     if ([401, 403, 404].includes(out.status)) serverWorldsState.available = false
+     return { worlds: null, error: out.error ?? `HTTP ${out.status}` }
+   } catch (err) {
++    serverWorldsState.browserImport = false
+     return { worlds: null, error: 'offline' }
+   }
+ }
+@@ -159,6 +197,16 @@ export const currentServerWorld = () => {
+ }
+ 
+ export const createServerWorld = async (world: NewServerWorld) => call('POST', '', world)
++/** The ZIP body is sent directly, with the same same-origin session as the other world APIs. Never JSON/base64. */
++export const importServerWorld = async (zip: Blob): Promise<{ world?: ServerWorld; error?: string; status: number }> => {
++  if (zip.size > MAX_BROWSER_IMPORT_ZIP_BYTES) return { status: 413, error: 'importSize' }
++  try {
++    const out = await call('POST', '/import', zip)
++    if (out.status === 201 && out.world) return out
++    return { status: out.status, error: out.error ?? 'importFailed' }
++  } catch { return { status: 0, error: 'offline' } }
++}
++
+ export const deleteServerWorld = async (id: string) => call('DELETE', `/${id}`)
+ export const renameServerWorld = async (id: string, name: string) => call('PATCH', `/${id}`, { name })
+ export const exportServerWorld = (id: string) => {
+diff --git a/src/react/EditWorld.tsx b/src/react/EditWorld.tsx
+index e27f8b3..b0f1bcd 100644
+--- a/src/react/EditWorld.tsx
++++ b/src/react/EditWorld.tsx
+@@ -30,6 +30,8 @@ export type EditedWorld = {
+   backup: () => Promise<boolean | void>
+   /** the game's Optimize World (its question, then its progress: OptimizeWorld.tsx) — a private world's only */
+   optimize?: () => void
++  /** Optional copy into a private world; the browser world stays intact. The existing screen owns progress/errors. */
++  importToServer?: { label: string; description: string; action: (progress: (text: string) => void) => Promise<void> }
+ }
+ 
+ type Pending =
+@@ -76,6 +78,7 @@ const EditWorldScreen = ({ world }: { world: EditedWorld }) => {
+   const [hasIcon, setHasIcon] = useState(world.hasIcon)
+   const [busy, setBusy] = useState(false)
+   const [error, setError] = useState('')
++  const [progress, setProgress] = useState('')
+   // (a second click before the first one's state is drawn)
+   const running = useRef(false)
+   /** `action`, then (`close`, unless it answers false) back to the list; a failure shown with the game's `failure` text */
+@@ -133,10 +136,16 @@ const EditWorldScreen = ({ world }: { world: EditedWorld }) => {
+       </Button>
+       <Button noTranslate style={{ width: 200 }} disabled={busy} onClick={() => { void run(world.backup, true, ['selectWorld.edit.backupFailed', 'Backup failed']) }}>{uiText('selectWorld.edit.backup', 'Make Backup')}</Button>
+       {world.optimize && <Button noTranslate style={{ width: 200 }} disabled={busy} onClick={world.optimize}>{uiText('selectWorld.edit.optimize', 'Optimize World')}</Button>}
++      {world.importToServer && <>
++        <Button noTranslate style={{ width: 200 }} disabled={busy} onClick={() => {
++          void run(() => world.importToServer!.action(setProgress), true, ['selectWorld.access_failure', 'Failed to access world']).finally(() => setProgress(''))
++        }}>{world.importToServer.label}</Button>
++        <div role={progress ? 'status' : undefined} style={{ fontSize: 9, color: '#c0c0c0', maxWidth: 200, textAlign: 'center' }}>{progress || world.importToServer.description}</div>
++      </>}
+       {errorLine(error)}
+       <div style={{ display: 'flex', gap: 4, marginTop: 15 }}>
+         <Button noTranslate style={{ width: 98 }} disabled={!name.trim() || busy} onClick={save}>{uiText('selectWorld.edit.save', 'Save')}</Button>
+-        <Button noTranslate style={{ width: 98 }} onClick={() => hideCurrentModal()}>{uiText('gui.cancel', 'Cancel')}</Button>
++        <Button noTranslate style={{ width: 98 }} disabled={busy} onClick={() => hideCurrentModal()}>{uiText('gui.cancel', 'Cancel')}</Button>
+       </div>
+     </div>
+   </>
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index dad78fe..68b4094 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -7,6 +7,7 @@ import { activeModalStack, hideCurrentModal, showModal } from '../globalState'
+ import { haveDirectoryPicker } from '../utils'
+ import { setLoadingScreenStatus } from '../appStatus'
+ import { exportWorld } from '../builtinCommands'
++import { createWorldZip, WorldArchiveSizeError } from '../worldArchive'
+ import { options } from '../optionsStorage'
+ import { nameToMcOfflineUUID } from '../flyingSquidUtils'
+ import { hasWorldIcon, readLocalWorld, renameLocalWorld, resetWorldIcon, watchWorldIcons, worldDateLine, worldInfoParts, type WorldCreation, type WorldType } from '../worldScreens'
+@@ -17,7 +18,7 @@ import Input from './Input'
+ import { prefillCreatingWorld } from './CreateWorld'
+ import { WorldActionError, WorldEditScreens, backupName, confirmDeleteWorld, openEditWorld } from './EditWorld'
+ import { OptimizeWorldScreens, openOptimizeWorld } from './OptimizeWorld'
+-import { deleteServerWorld, errorText, exportServerWorld, listServerWorlds, optimizeServerWorld, playServerWorld, renameServerWorld, serverWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
++import { browserImportCandidate, canImportBrowserWorld, importServerWorld, importErrorText, MAX_BROWSER_IMPORT_ZIP_BYTES, deleteServerWorld, errorText, exportServerWorld, listServerWorlds, optimizeServerWorld, playServerWorld, renameServerWorld, serverWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
+ 
+ const worldsProxy = proxy({
+   value: null as null | WorldProps[],
+@@ -26,6 +27,7 @@ const worldsProxy = proxy({
+   // 'local', this browser's worlds (the client's own single player)
+   selectedProvider: 'local' as 'local' | 'orthros',
+   error: '',
++  importedWorldId: '',
+ })
+ 
+ // Orthros: the list opens on the private worlds when the player has them (known at the start, or once Orthros answers;
+@@ -242,7 +244,7 @@ export default () => {
+ 
+ const Inner = () => {
+   const worlds = useSnapshot(worldsProxy).value as WorldProps[] | null
+-  const { selectedProvider, error, brokenWorlds } = useSnapshot(worldsProxy)
++  const { selectedProvider, error, brokenWorlds, importedWorldId } = useSnapshot(worldsProxy)
+   const readWorldsAbortController = useRef(new AbortController())
+ 
+   // like vanilla: with no worlds there is nothing to pick, so go straight to "Create New World" (its Cancel returns to the title screen).
+@@ -309,6 +311,8 @@ const Inner = () => {
+     providers={serverWorldsShown ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
+     worldData={worlds}
+     activeProvider={selectedProvider}
++    selectedRow={importedWorldId && worlds ? worlds.findIndex(world => world.name === importedWorldId) : undefined}
++    onRowSelect={() => { worldsProxy.importedWorldId = '' }}
+     setActiveProvider={(provider) => {
+       worldsProxy.selectedProvider = provider as any
+     }}
+@@ -385,12 +389,34 @@ const Inner = () => {
+         })
+       }
+       if (action === 'edit') {
++        const [hasIcon, summary] = await Promise.all([
++          hasWorldIcon(worldPath),
++          readLocalWorld(getWorldsPath(), worldName, nameToMcOfflineUUID(options.localUsername), false).catch(() => undefined),
++        ])
++        // Refresh the explicit authenticated capability rather than showing an action from a stale earlier session.
++        if (browserImportCandidate(summary)) await listServerWorlds()
+         openEditWorld({
+           name: title,
+-          hasIcon: await hasWorldIcon(worldPath),
++          hasIcon,
+           rename: async name => renameLocalWorld(worldPath, name),
+           resetIcon: async () => resetWorldIcon(worldPath),
+           backup: async () => exportLocalWorld(worldPath, backupName(worldName)),
++          importToServer: canImportBrowserWorld(summary) ? {
++            label: tr('browserImport'),
++            description: tr('browserImportInfo'),
++            async action (progress) {
++              progress(tr('browserImportPacking'))
++              let zip: Blob
++              try { zip = await createWorldZip(worldPath, MAX_BROWSER_IMPORT_ZIP_BYTES) }
++              catch (error) { throw new WorldActionError(importErrorText(error instanceof WorldArchiveSizeError ? 'importSize' : undefined)) }
++              progress(tr('browserImportSending'))
++              const out = await importServerWorld(zip)
++              if (out.error || !out.world) throw new WorldActionError(importErrorText(out.error))
++              // Closing Edit World remounts the normal private list, which re-reads GET worlds and focuses this copy.
++              worldsProxy.importedWorldId = out.world.id
++              worldsProxy.selectedProvider = 'orthros'
++            },
++          } : undefined,
+         })
+       }
+       if (action === 'recreate') {
+diff --git a/src/worldArchive.test.ts b/src/worldArchive.test.ts
+new file mode 100644
+index 0000000..091b22c
+--- /dev/null
++++ b/src/worldArchive.test.ts
+@@ -0,0 +1,37 @@
++import { beforeEach, expect, test, vi } from 'vitest'
++import JSZip from 'jszip'
++const io = vi.hoisted(() => ({ readdir: vi.fn(), stat: vi.fn(), readFile: vi.fn() }))
++vi.mock('fs', () => ({ default: { promises: io } }))
++import { createWorldZip, WorldArchiveSizeError } from './worldArchive'
++
++const files = new Map([
++  ['/world/level.dat', Buffer.from('level metadata')],
++  ['/world/region/r.0.0.mca', Buffer.from('region data')],
++  ['/world/DIM1/region/r.0.0.mca', Buffer.from('nested region data')],
++])
++const directories = new Map([
++  ['/world', ['level.dat', 'region', 'DIM1']], ['/world/region', ['r.0.0.mca']],
++  ['/world/DIM1', ['region']], ['/world/DIM1/region', ['r.0.0.mca']],
++])
++beforeEach(() => {
++  vi.clearAllMocks()
++  io.readdir.mockImplementation(async path => directories.get(path))
++  io.stat.mockImplementation(async path => ({ size: files.get(path)?.length ?? 0, isDirectory: () => directories.has(path) }))
++  io.readFile.mockImplementation(async path => files.get(path))
++})
++
++test('the same read-only export creates a real root ZIP and keeps nested paths and local contents intact', async () => {
++  const before = [...files].map(([path, bytes]) => [path, bytes.toString('hex')])
++  const blob = await createWorldZip('/world')
++  const zip = await JSZip.loadAsync(Buffer.from(await blob.arrayBuffer()))
++  expect(Object.keys(zip.files).filter(path => !zip.files[path]!.dir).sort()).toEqual(['DIM1/region/r.0.0.mca', 'level.dat', 'region/r.0.0.mca'])
++  expect(await zip.file('DIM1/region/r.0.0.mca')!.async('string')).toBe('nested region data')
++  expect([...files].map(([path, bytes]) => [path, bytes.toString('hex')])).toEqual(before)
++})
++
++test('the limit rejects raw oversize before reading file data, and also counts actual ZIP overhead', async () => {
++  await expect(createWorldZip('/world', 1)).rejects.toBeInstanceOf(WorldArchiveSizeError)
++  expect(io.readFile).not.toHaveBeenCalled()
++  const rawSize = [...files.values()].reduce((sum, file) => sum + file.length, 0)
++  await expect(createWorldZip('/world', rawSize)).rejects.toBeInstanceOf(WorldArchiveSizeError)
++})
+diff --git a/src/worldArchive.ts b/src/worldArchive.ts
+new file mode 100644
+index 0000000..b75d0c5
+--- /dev/null
++++ b/src/worldArchive.ts
+@@ -0,0 +1,33 @@
++// The browser world's real ZIP export, shared by backups and the copy to Orthros. Read-only BrowserFS operations.
++import fs from 'fs'
++import { join } from 'path'
++import JSZip from 'jszip'
++
++export class WorldArchiveSizeError extends Error {
++  constructor () { super('World ZIP exceeds the size limit'); this.name = 'WorldArchiveSizeError' }
++}
++
++/** No compression, as the existing browser export: its raw file size is a safe lower bound for its ZIP size. */
++export const createWorldZip = async (worldPath: string, maxBytes?: number): Promise<Blob> => {
++  const zip = new JSZip()
++  let bytes = 0
++  const addFolder = async (folder: string, relative = '') => {
++    for (const entry of await fs.promises.readdir(folder)) {
++      const source = join(folder, entry)
++      const archive = relative ? `${relative}/${entry}` : entry
++      const stat = await fs.promises.stat(source)
++      if (stat.isDirectory()) {
++        zip.folder(archive)
++        await addFolder(source, archive)
++      } else {
++        bytes += stat.size
++        if (maxBytes !== undefined && bytes > maxBytes) throw new WorldArchiveSizeError()
++        zip.file(archive, await fs.promises.readFile(source))
++      }
++    }
++  }
++  await addFolder(worldPath)
++  const blob = await zip.generateAsync({ type: 'blob' })
++  if (maxBytes !== undefined && blob.size > maxBytes) throw new WorldArchiveSizeError()
++  return blob
++}

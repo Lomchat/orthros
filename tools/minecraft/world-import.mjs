@@ -1,14 +1,14 @@
-// Offline, fail-closed intake for Space Squid browser-world exports. This deliberately does NOT register a private
-// world: level.dat world generation, player conversion and a vanilla-server round trip must be proved first.
-// The only supported source is the current 1.21.4 Overworld export. Every source byte and the original ZIP are kept.
+// Validate the current Space Squid 1.21.4 Overworld export. Offline inspection and staging keep the original
+// archive and all source files. The private-world manager uses the same validation before materializing a copy.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { crc32, gunzipSync, inflateSync, inflateRawSync, gzipSync, deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { readNbt } from '../../src/server/ports/minecraft-worlds.js';
+import { WORLD_IMPORT_ZIP_MAX } from '../../src/server/ports/minecraft-world-upload.js';
 
-export const IMPORT_LIMITS = Object.freeze({ zipBytes: 32 * 1024 * 1024, expandedBytes: 128 * 1024 * 1024,
+export const IMPORT_LIMITS = Object.freeze({ zipBytes: WORLD_IMPORT_ZIP_MAX, expandedBytes: 128 * 1024 * 1024,
   fileBytes: 32 * 1024 * 1024, entries: 4096, nbtBytes: 2 * 1024 * 1024, totalNbtBytes: 64 * 1024 * 1024, chunks: 8192 });
 const SOURCE_VERSION = '1.21.4', SOURCE_DATA_VERSION = 4189;
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
@@ -20,10 +20,10 @@ const need = (condition, code, detail) => { if (!condition) refuse(code, detail)
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const worldFile = new RegExp(`^(level\\.dat(_old)?|icon\\.png|session\\.lock|region/r\\.-?\\d+\\.-?\\d+\\.mca|playerdata/${uuid}\\.dat|stats/${uuid}\\.json)$`);
 const auxiliaryFile = new RegExp(`^(flyingsquid-worlds\\.json|flyingsquid-portals\\.json|playerdata/${uuid}\\.json)$`);
-// The current exporter creates these empty dimension folders even before visiting them, with a duplicated prefix.
-// Accept only directory records here, never dimension files: those need a separate conversion/validation path.
+// The exporter creates these empty dimension folders even before visiting them. Older ZIPs duplicate the prefix.
+// Dimension files need a separate conversion and validation path.
 const worldDir = /^(region|playerdata|stats)\/$/;
-const emptyDimensionDir = /^(DIM-1\/(DIM-1\/(region\/)?)?|DIM1\/(DIM1\/(region\/)?)?)$/;
+const emptyDimensionDir = /^(DIM-1\/(?:DIM-1\/)?(?:region\/)?|DIM1\/(?:DIM1\/)?(?:region\/)?)$/;
 
 /** ZIP32 only, STORE or DEFLATE, no descriptors/encryption/links/duplicates/hidden local records. JSZip's current
  * export uses these forms. Reject unknown paths and dimensions rather than guessing how to repair a damaged export. */
@@ -219,8 +219,8 @@ export function inspectBrowserWorldZip(input) {
     zipSha256: sha256(zip), bytes: zip.length, expandedBytes: [...files.values()].reduce((n, b) => n + b.length, 0),
     files: [...files].map(([name, b]) => ({ name, bytes: b.length, sha256: sha256(b) })), regions,
     player: { position: data.Player.Pos, inventoryEntries: data.Player.Inventory?.length ?? 0 },
-    requiredBeforeActivation: ['vanilla level.dat WorldGenSettings and game-rule conversion', 'vanilla player format, UUID and inventory conversion', 'block-entity inventory stacks must be checked/converted independently of chunk DataVersion',
-      'quota/ownership/serialized admission and upload route', 'vanilla upgrade and block/chest/inventory round trip'],
+    requiredBeforeActivation: ['materialize the supported superflat subset with the 26.3 file and player fixers',
+      'publish the complete copy through the private-world manager under its owner and quota'],
   } };
 }
 

@@ -52,10 +52,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalog.js';
 import { DEFAULT_ENGINES_DIR, engineFile } from '../../src/server/ports/goldsrc.js';
 import { serverStatus } from '../../src/server/ports/minecraft.js';
-import { admission, backupFileName, levelDatVersion, offlineUuid, rconClient, runningFit, serverLogProgress, serverProperties, worldRequest, worldsSettings, WORLD_ID } from '../../src/server/ports/minecraft-worlds.js';
+import { admission, backupFileName, levelDatVersion, offlineUuid, rconClient, runningFit, serverLogProgress, serverProperties, worldRequest, worldsSettings, WORLD_ID, WORLD_PLAYER } from '../../src/server/ports/minecraft-worlds.js';
+import { readWorldUpload } from '../../src/server/ports/minecraft-world-upload.js';
 import { LAN_GAME_MODES } from '../../src/server/ports/minecraft-lan.js';
 import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
 
@@ -95,8 +97,15 @@ const cgroupLimitMB = () => {
   return limit;
 };
 // (as many JVMs as the unit's MemoryMax holds — a JVM the kernel kills for memory loses its player's last minutes)
-const MAX_RUNNING = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: cgroupLimitMB() });
-if (MAX_RUNNING < W.maxRunning) console.error(`${id}: ${MAX_RUNNING} worlds at most, not ${W.maxRunning}: the memory limit (${Math.round(cgroupLimitMB())} MB) holds no more of ${W.heapMB} MB heaps (× 1.5, + 512 MB)`);
+const LIMIT_MB = cgroupLimitMB();
+const MAX_RUNNING = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: LIMIT_MB });
+if (MAX_RUNNING < W.maxRunning) console.error(`${id}: ${MAX_RUNNING} worlds at most, not ${W.maxRunning}: the memory limit (${Math.round(LIMIT_MB)} MB) holds no more of ${W.heapMB} MB heaps (× 1.5, + 512 MB)`);
+// The converter's JVM, validation process and the upload buffers share the unit with running worlds.
+const IMPORT_MB = 3072;
+const MAX_DURING_IMPORT = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: LIMIT_MB - IMPORT_MB });
+const BROWSER_IMPORT = release.version === '26.3' && release.dataVersion === 5023 && LIMIT_MB >= IMPORT_MB + 512;
+const IMPORT_RUNNER = fileURLToPath(new URL('./world-import-run.mjs', import.meta.url));
+const IMPORT_DIR = /^\.import-[a-zA-Z0-9]{6}$/;
 const META = 'orthros-world.json';
 /**
  * @type {Map<string, any>} the worlds by id: { id, owner, dir, meta, state, child, port, rcon, error, idleSince, players,
@@ -104,6 +113,7 @@ const META = 'orthros-world.json';
  */
 const worlds = new Map();
 let shuttingDown = false;
+let importing = null;
 
 const ownerDir = (owner) => owner.replace(/[^a-zA-Z0-9]/g, '-');
 const readMeta = (dir) => JSON.parse(fs.readFileSync(path.join(dir, META), 'utf8'));
@@ -122,7 +132,10 @@ const readLevel = (w) => {
 for (const o of fs.existsSync(root) ? fs.readdirSync(root) : []) {
   for (const wid of fs.readdirSync(path.join(root, o))) {
     const dir = path.join(root, o, wid);
-    if (!WORLD_ID.test(wid)) { if (/\.deleted-\d+$/.test(wid) && !args.includes('--report')) fs.rmSync(dir, { recursive: true, force: true }); continue; }
+    if (!WORLD_ID.test(wid)) {
+      if (!args.includes('--report') && (/\.deleted-\d+$/.test(wid) || IMPORT_DIR.test(wid))) fs.rmSync(dir, { recursive: true, force: true });
+      continue;
+    }
     try { const meta = readMeta(dir), w = { id: wid, owner: meta.owner, dir, meta, state: 'stopped', child: null, size: null }; w.level = readLevel(w); worlds.set(wid, w); } catch (e) { console.error(`${dir}: ${e.message}`); }
     // (a copy left half-written by a manager stopped while it zipped: not a copy, and not counted in the margin)
     if (!args.includes('--report')) for (const f of (() => { try { return fs.readdirSync(path.join(dir, 'backups')); } catch { return []; } })()) if (f.endsWith('.part')) fs.rmSync(path.join(dir, 'backups', f), { force: true });
@@ -397,7 +410,12 @@ async function probe(w) {
 }
 
 /** Why one more JVM may not start, `minus` of the running ones stopped first ('full', 'memory'), or null. */
-const room = (minus) => admission({ running: running().length - minus, maxRunning: MAX_RUNNING, availableMB: availableMB(), heapMB: W.heapMB, floorMB: FLOOR_MB });
+const room = (minus) => admission({
+  running: running().length - minus,
+  maxRunning: importing ? MAX_DURING_IMPORT : MAX_RUNNING,
+  availableMB: availableMB() - (importing ? IMPORT_MB : 0),
+  heapMB: W.heapMB, floorMB: FLOOR_MB,
+});
 
 /**
  * How a stopped world's data compares with this server's release, for a start: { level, upgrade, upgradeCopy } —
@@ -433,7 +451,13 @@ function startTurn(w, { others, copy, reason, why, start, failed }) {
     // (asked again, the others stopped: worlds of other accounts may have started meanwhile — maxRunning holds)
     const late = room(0);
     if (late) { w.error = late; console.log(`world ${w.id}: not started (${late})`); failed(); return; }
-    if (copy) { w.stage = 'backup'; await makeBackup(w, reason); }
+    if (copy) {
+      w.stage = 'backup';
+      await makeBackup(w, reason);
+      if (shuttingDown || worlds.get(w.id) !== w) { failed(); return; }
+      const afterCopy = room(0);
+      if (afterCopy) { w.error = afterCopy; failed(); return; }
+    }
     start();
   })().catch((e) => { w.state = 'failed'; w.error = e.error ?? 'start'; console.error(`world ${w.id}: ${e.message}`); failed(); })
     .finally(() => { w.pending = false; if (!w.child) w.stage = null; });
@@ -524,12 +548,121 @@ async function exportZip(w, res) {
   }
 }
 
+/** Run validation and conversion in a killable process group (Node and its DataFixer JVM). */
+function convertBrowserWorld(archive, worldDir, player, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      '--max-old-space-size=384', IMPORT_RUNNER, archive, worldDir, player, java, releaseFile,
+    ], { detached: true, cwd: path.dirname(archive), stdio: ['ignore', 'pipe', 'pipe'] });
+    const stop = () => {
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') console.error(error); }
+      }
+    };
+    let output = '', stderr = '', failure;
+    const timer = setTimeout(() => {
+      failure = Object.assign(new Error('world conversion timed out'), { status: 504, error: 'importTimeout' });
+      stop();
+    }, 100_000);
+    signal.addEventListener('abort', stop, { once: true });
+    child.stdout.on('data', (data) => {
+      output += data;
+      if (output.length > 16_384) { failure = new Error('invalid world conversion response'); stop(); }
+    });
+    child.stderr.on('data', (data) => { stderr = (stderr + data).slice(-2000); });
+    child.on('error', (error) => { failure ??= error; });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      if (failure) reject(failure);
+      else if (signal.aborted) reject(signal.reason);
+      else if (code !== 0) reject(new Error(`world conversion exited (${code}): ${stderr.trim()}`));
+      else {
+        try { resolve(JSON.parse(output)); } catch (error) { reject(error); }
+      }
+    });
+  });
+}
+
+function importQuota(owner, bytes) {
+  if ([...worlds.values()].filter((w) => w.owner === owner).length >= W.maxWorlds) return 'many';
+  return usage(owner) + bytes >= QUOTA ? 'quota' : null;
+}
+
+/** Publish a private world only once its data and the original archive are on disk. */
+async function importBrowserWorld(req, res, owner, player) {
+  if (!BROWSER_IMPORT) return [422, { error: 'importUnsupported' }];
+  if (!/^u:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(owner ?? '') || !WORLD_PLAYER.test(player ?? '')) return [400, { error: 'name' }];
+  if (shuttingDown) return [503, { error: 'offline' }];
+  if (importing) return [409, { error: 'busy' }];
+  if (running().length > MAX_DURING_IMPORT) return [503, { error: 'full' }];
+  if (availableMB() - IMPORT_MB < FLOOR_MB) return [503, { error: 'memory' }];
+  const cancel = new AbortController();
+  importing = cancel;
+  const abort = () => cancel.abort();
+  res.once('close', abort);
+  let stage;
+  try {
+    const quota = importQuota(owner, 0);
+    if (quota) return [409, { error: quota }];
+    const { error, status, bytes } = await readWorldUpload(req, cancel.signal);
+    if (error) return [status, { error }];
+    cancel.signal.throwIfAborted();
+    const accountDir = path.join(root, ownerDir(owner));
+    fs.mkdirSync(accountDir, { recursive: true, mode: 0o700 });
+    stage = fs.mkdtempSync(path.join(accountDir, '.import-'));
+    const archive = path.join(stage, 'browser-source.zip');
+    await fs.promises.writeFile(archive, bytes, { flag: 'wx', mode: 0o600, signal: cancel.signal });
+    const result = await convertBrowserWorld(archive, path.join(stage, 'world'), player, cancel.signal);
+    cancel.signal.throwIfAborted();
+    if (result.refused) {
+      console.log(`browser world import refused for ${owner}: ${result.refused}`);
+      return [422, { error: 'importUnsupported' }];
+    }
+    const checked = worldRequest(result.settings);
+    if (checked.error) throw new Error(`imported world settings: ${checked.error}`);
+    let wid, dir;
+    do {
+      wid = randomBytes(6).toString('hex');
+      dir = path.join(accountDir, wid);
+    } while (worlds.has(wid) || fs.existsSync(dir));
+    const meta = { id: wid, owner, player, name: checked.world.name, created: Date.now(), version: release.version, settings: checked.world };
+    const w = { id: wid, owner, dir: stage, meta, state: 'stopped', child: null, size: null };
+    w.level = readLevel(w);
+    if (w.level?.dataVersion !== release.dataVersion) throw new Error('imported world has an unexpected data version');
+    fs.writeFileSync(path.join(stage, META), JSON.stringify(meta, null, 2), { flag: 'wx', mode: 0o600 });
+    w.size = sizeOf(stage);
+    const finalQuota = importQuota(owner, w.size);
+    if (finalQuota) return [409, { error: finalQuota }];
+    fs.renameSync(stage, dir);
+    stage = undefined;
+    w.dir = dir;
+    worlds.set(wid, w);
+    console.log(`world ${wid} imported from browser for ${owner}`);
+    return [201, { world: view(w) }];
+  } catch (error) {
+    if (cancel.signal.aborted) return [503, { error: 'offline' }];
+    console.error(`browser world import for ${owner}: ${error.message}`);
+    return [error.status ?? 500, { error: error.error ?? 'storage' }];
+  } finally {
+    res.removeListener('close', abort);
+    if (stage) await fs.promises.rm(stage, { recursive: true, force: true }).catch((error) => console.error(`browser world cleanup: ${error.message}`));
+    importing = null;
+  }
+}
+
 const control = controlServer(W.control, async (req, url, res) => {
   const owner = url.searchParams.get('owner');
   if (url.pathname === '/worlds' && req.method === 'GET') {
     if (!owner) return [400, { error: 'owner' }];
     const mine = [...worlds.values()].filter((w) => w.owner === owner).map(view).sort((a, b) => (b.lastPlayed ?? b.created) - (a.lastPlayed ?? a.created));
-    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: QUOTA }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: MAX_RUNNING, clientVersion: W.clientVersion }];
+    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: QUOTA }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: MAX_RUNNING, clientVersion: W.clientVersion, browserImport: BROWSER_IMPORT }];
+  }
+  if (url.pathname === '/worlds/import' && req.method === 'POST') {
+    const result = await importBrowserWorld(req, res, owner, url.searchParams.get('player'));
+    if (!req.complete) res.setHeader('Connection', 'close');
+    return result;
   }
   if (url.pathname === '/worlds' && req.method === 'POST') {
     const body = await readJson(req, 4096), checked = worldRequest(body?.world);
@@ -622,9 +755,9 @@ const control = controlServer(W.control, async (req, url, res) => {
 control.on('error', (e) => { console.error(`control: ${e.message}`); process.exit(1); });
 
 onShutdown({
-  before: () => { shuttingDown = true; clearInterval(poll); control.close(); },
+  before: () => { shuttingDown = true; importing?.abort(); clearInterval(poll); control.close(); },
   stopAll: () => { for (const w of running()) halt(w, 'the manager stops'); },
-  alive: () => running().length > 0,
+  alive: () => running().length > 0 || importing !== null,
   killAll: () => { for (const w of running()) w.child?.kill('SIGKILL'); },
   graceMs: 90000,
 });

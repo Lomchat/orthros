@@ -1,9 +1,31 @@
-# Preparing a browser world for import
+# Importing a browser world
+
+On a named Orthros account, open **Singleplayer → In this browser**, select a supported
+world, then choose **Edit → Copy to Orthros**. The private copy opens with Minecraft 26.3.
+The browser's copy stays playable in the local tab. Uploads are limited to 32 MiB and the
+exact uploaded archive remains in the private copy's storage as `browser-source.zip`.
+
+The importer accepts a subset of Space Squid 1.21.4 superflat Overworld saves. It verifies
+the default flat layer layout from terrain that has not been edited and uses the save's
+seed, biome, game mode, difficulty, rules and spawn. It copies edited chunks, the supported
+single-player inventory, position, health, experience and statistics to the reserved
+Minecraft name of the signed-in account. Supported block entities are ordinary chests
+with plain stacks of the checked items. Enchanted or damaged items, extra players, visited
+dimensions, custom terrain and other entity data require their own conversion. The import
+refuses unsupported data before publishing a world.
+
+The manager runs `world-import-materialize.mjs` and `WorldImportMaterialize.java` in a
+bounded subprocess. Mojang's 26.3 DataFixer writes the vanilla world, moves its regions
+into `dimensions/minecraft/overworld/region` and separates game rules and generation
+settings into `data/minecraft`. The source archive and complete copy are published
+together under the account, within its world count and storage quotas.
+
+## Inspecting a source offline
 
 `world-import.mjs` validates the current Space Squid 1.21.4 Overworld export. It accepts full
 Anvil chunks at DataVersion 4189 and worlds using the normal, noise or flat generator.
-Both inspection and staging run offline. Opening the world on the private server requires
-the remaining conversions and checks below.
+Both inspection and diagnostic staging run offline. The private importer applies the
+additional superflat and content checks described above.
 
 ```sh
 node tools/minecraft/world-import.mjs browser-world.zip
@@ -56,7 +78,7 @@ planks, undamaged diamond pickaxe and emerald.
 It requires an Overworld player with empty effects, ender inventory and saved recipes.
 The output uses exclusive creation, with cleanup of an incomplete file on write failure.
 
-## Validation and activation
+## Validation
 
 Run `node --test tests/minecraft-world-import.test.js`. The real export fixture used
 `squid-check.mjs` and the client's `addFolderToZip`/JSZip exporter. It contained four
@@ -67,7 +89,6 @@ On a scratch 26.3 server, a fresh flat world opened one repaired region. The che
 offline player at `0 5 0` and received all seven inventory stacks. The server generated
 the scratch world's own world-generation settings.
 
-Activation requires complete vanilla world-generation settings, spawn and rules, support for
-more player and block-entity items, authenticated ownership, upload and disk quotas, and a
-vanilla upgrade and reload check that verifies blocks, chest contents, inventory and player
-position.
+An authenticated API test rejected a truncated ZIP, copied the original 625-chunk export
+into its owner's private list in about 11 seconds and returned 404 when a different
+account attempted to play it. The private copy retained the source archive byte for byte.

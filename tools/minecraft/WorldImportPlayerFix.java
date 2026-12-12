@@ -1,5 +1,5 @@
-// Offline conversion of the narrowly validated Space Squid player subset. Compile/run against the pinned 26.3
-// server and its release.json classpath. This is diagnostic tooling, never loaded by Orthros or exposed as a route.
+// Conversion of the validated Space Squid player subset against the pinned 26.3 server's classpath.
+// The private-world import process reuses the same converter as the standalone diagnostic command.
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.SharedConstants;
