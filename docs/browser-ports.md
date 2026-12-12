@@ -9820,6 +9820,29 @@ no account of the game's publisher — single player (a signed-in player's priva
   Whether the site may serve the sounds (422 MB for 26.1's pack, more with 26.3's), the language files and the credits
   to its players is the owner's decision (DECISIONS.md), as for the textures the client bundles — and, since r6, the
   title screen's panorama, splashes and edition logo and the pack icon.
+- **Native version check.** Start a pinned vanilla Java server and a separate Orthros gateway on loopback. `RELEASE`
+  points to the built client's release directory, with `release.json` and `app/`. Use `--version 26.3` with its release
+  for a control. Use distinct scratch paths and ports for `--terrain normal` and `flat`.
+
+  ```sh
+  tools/disk-check.sh
+  tools/mem-check.sh
+  node tools/minecraft/check-native-stage.mjs --version 26.4 --terrain flat \
+    --dir /tmp/orthros-scratch/minecraft-native-flat --game-port 26314 --rcon-port 26414 \
+    --http-port 26301 --release "$RELEASE"
+  ```
+
+  After the stage's `minecraft.log` reports `Done`, run the browser check in another terminal.
+
+  ```sh
+  tools/with-browser-slot.sh navig timeout 180 node tools/minecraft/check-native.mjs \
+    /tmp/orthros-scratch/minecraft-native-flat
+  ```
+
+  The check signs in with a generated name, joins from the multiplayer menu and verifies rendered chunks, movement,
+  survival block placement and digging, mouse clicks in the inventory, and persistence after disconnect and rejoin.
+  It reads Java's actual block and player state through loopback RCON. The normal terrain run samples generated
+  sections and biomes. The browser log records decoding errors and the check rejects external HTTP requests.
 - **Check**: `tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> --url <server> [--players 2]
   [--version v] [--net KB/s] [--hidden minutes]` — a reserved name refused on the page, then each guest (a context each)
   goes from the client's main menu to its multiplayer list, selects the first server and joins it; outside requests
