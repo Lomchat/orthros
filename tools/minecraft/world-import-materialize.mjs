@@ -9,7 +9,6 @@ import { inspectBrowserWorldZip, WorldImportError } from './world-import.mjs';
 import { readNbt, offlineUuid, worldRequest } from '../../src/server/ports/minecraft-worlds.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const need = (condition, code) => { if (!condition) throw new WorldImportError(code); };
-const SIMPLE_ITEMS = new Set(['minecraft:stone', 'minecraft:stick', 'minecraft:crafting_table', 'minecraft:cobblestone', 'minecraft:oak_planks', 'minecraft:diamond_pickaxe', 'minecraft:emerald', 'minecraft:dirt']);
 
 function* chunksOf(checked) {
   for (const region of checked.convertedRegions.values()) {
@@ -35,8 +34,8 @@ function validateChest(entity) {
   need(Array.isArray(entity.Items) && entity.Items.length <= 27, 'source-block-entity');
   const slots = new Set();
   for (const item of entity.Items) {
-    need(Object.keys(item).every(k => ['id', 'Slot', 'count'].includes(k)) && SIMPLE_ITEMS.has(item.id), 'source-block-entity-item');
-    need(Number.isInteger(item.count) && item.count > 0 && item.count <= (item.id === 'minecraft:diamond_pickaxe' ? 1 : 64) &&
+    need(Object.keys(item).every(k => ['id', 'Slot', 'count'].includes(k)) && typeof item.id === 'string' && /^minecraft:[a-z0-9_]+$/.test(item.id), 'source-block-entity-item');
+    need(Number.isInteger(item.count) && item.count > 0 && item.count <= 99 /* absolute format bound; vanilla's per-item bound is checked by Java */ &&
       Number.isInteger(item.Slot) && item.Slot >= 0 && item.Slot < 27 && !slots.has(item.Slot), 'source-block-entity-item');
     slots.add(item.Slot);
   }
@@ -74,7 +73,7 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const portals = checked.files.get('flyingsquid-portals.json');
   need(!portals || Object.keys(JSON.parse(portals.toString('utf8'))).length === 0, 'source-portals');
   let biome, playerChunk = false, witnessChunks = 0;
-  const states = new Map();
+  const states = new Map(), stacks = new Map();
   const px = Math.floor(level.Player.Pos[0] / 16), pz = Math.floor(level.Player.Pos[2] / 16);
   for (const chunk of chunksOf(checked)) {
     if (chunk.xPos === px && chunk.zPos === pz) playerChunk = true;
@@ -101,11 +100,12 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
         Math.floor(entity.x / 16) === chunk.xPos && Math.floor(entity.z / 16) === chunk.zPos && entity.y >= -64 && entity.y < 320, 'source-block-entity');
       need(blockAt(sections.get(Math.floor(entity.y / 16)), (entity.y & 15) * 256 + (entity.z & 15) * 16 + (entity.x & 15)) === 'minecraft:chest', 'source-block-entity');
       validateChest(entity);
+      for (const { id, count } of entity.Items) stacks.set(`${id}/${count}`, { id, count });
     }
   }
   need(playerChunk, 'source-player-chunk');
   need(witnessChunks > 0, 'source-flat-layout');
-  return { checked, level, sourceUuid, uuid, biome, states: [...states.values()], settings: requested.world };
+  return { checked, level, sourceUuid, uuid, biome, states: [...states.values()], stacks: [...stacks.values()], settings: requested.world };
 }
 
 function run(command, args, { signal, deadline, cwd }) {
@@ -153,7 +153,7 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.chmod(work, 0o700);
     await fs.writeFile(path.join(work, 'source-level.dat'), plan.checked.files.get('level.dat'), { mode: 0o600 });
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(plan.checked.playerNbt), { mode: 0o600 });
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...plan.settings, uuid: plan.uuid, biome: plan.biome, states: plan.states }), { mode: 0o600 });
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...plan.settings, uuid: plan.uuid, biome: plan.biome, states: plan.states, stacks: plan.stacks }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       path.join(here, 'WorldImportPlayerFix.java'), path.join(here, 'WorldImportMaterialize.java')], options);

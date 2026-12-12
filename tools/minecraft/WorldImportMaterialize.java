@@ -42,6 +42,11 @@ class WorldImportMaterialize {
         }
       } catch (Exception failure) { throw new IllegalArgumentException("unsupported browser block state: " + element, failure); }
     }
+    WorldImportPlayerFix.initializeItems();
+    for (JsonElement element : config.getAsJsonArray("stacks")) {
+      JsonObject stack = element.getAsJsonObject();
+      WorldImportPlayerFix.simpleStack(stack.get("id").getAsString(), stack.get("count").getAsInt());
+    }
     UUID uuid = UUID.fromString(config.get("uuid").getAsString());
     CompoundTag source = NbtIo.readCompressed(sourceLevel, NbtAccounter.create(2 * 1024 * 1024)).getCompoundOrEmpty("Data");
     CompoundTag player = WorldImportPlayerFix.convertPlayer(NbtIo.readCompressed(sourcePlayer, NbtAccounter.create(2 * 1024 * 1024)));

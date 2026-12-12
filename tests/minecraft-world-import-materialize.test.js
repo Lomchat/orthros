@@ -7,7 +7,7 @@ import { offlineUuid } from '../src/server/ports/minecraft-worlds.js';
 import { nbt, zip } from './fixtures/minecraft-world-import.js';
 
 // One untouched flat witness and one played chunk with the exact hole/chest case of the real 625-chunk export.
-function source(overrides = {}, { oldChestCount = false } = {}) {
+function source(overrides = {}, { oldChestCount = false, chestId = 'minecraft:dirt', chestExtra = {} } = {}) {
   const player = { Dimension: [8, 'minecraft:overworld'], Pos: [9, [6, [0, 5, 0]]], UUIDMost: [4, 1], UUIDLeast: [4, 2], Inventory: [9, [10, []]] };
   const level = gzipSync(nbt({ Data: [10, { Version: [10, { Name: [8, '1.21.4'] }], LevelName: [8, 'Imported'], generatorName: [8, 'flat'],
     RandomSeed: [4, -123], GameType: [3, 0], Difficulty: [1, 0], MapFeatures: [1, 1], allowCommands: [1, 1],
@@ -24,7 +24,7 @@ function source(overrides = {}, { oldChestCount = false } = {}) {
     const palette = ['air', 'bedrock', 'dirt', 'grass_block', 'chest'].map(name => ({ Name: [8, 'minecraft:' + name] }));
     const sections = [-4, -3, -2, -1].map(y => ({ Y: [1, y], block_states: [10, { palette: [9, [10, [palette[0]]]] }], biomes: [10, { palette: [9, [8, ['minecraft:badlands']]] }] }));
     sections.push({ Y: [1, 0], block_states: [10, { palette: [9, [10, palette]], data: [12, longs] }], biomes: [10, { palette: [9, [8, ['minecraft:badlands']]] }] });
-    const items = [{ id: [8, 'minecraft:dirt'], Slot: [1, 0], [oldChestCount ? 'Count' : 'count']: [3, 10] }];
+    const items = [{ id: [8, chestId], Slot: [1, 0], [oldChestCount ? 'Count' : 'count']: [3, 10], ...chestExtra }];
     const entities = x === 0 ? [{ id: [8, 'minecraft:chest'], x: [3, 2], y: [3, 5], z: [3, 0], Items: [9, [10, items]] }] : [];
     const raw = nbt({ DataVersion: [3, 4189], xPos: [3, x], zPos: [3, 0], Status: [8, 'full'], sections: [9, [10, sections]], block_entities: [9, [10, entities]] });
     const packed = deflateSync(raw), record = Buffer.alloc(4096);
@@ -40,9 +40,10 @@ test('materialization keeps played columns, derives settings from source and bin
   assert.equal(plan.uuid, offlineUuid('ImportDest'));
   assert.equal(plan.biome, 'minecraft:badlands');
   assert.deepEqual(plan.settings, { name: 'Imported', seed: '-123', type: 'flat', gameMode: 'survival', difficulty: 'peaceful', cheats: true, structures: true, bonusChest: false });
+  assert.deepEqual(browserWorldMaterializationPlan(source({}, { chestId: 'minecraft:snowball' }), 'ImportDest').stacks, [{ id: 'minecraft:snowball', count: 10 }]);
   for (const [overrides, options, code] of [
     [{ generatorName: [8, 'default'] }, {}, 'source-generator'], [{ GameType: [3, 3] }, {}, 'source-game-mode'],
-    [{ SpawnY: [3, 999] }, {}, 'source-spawn'], [{}, { oldChestCount: true }, 'source-block-entity-item'],
+    [{ SpawnY: [3, 999] }, {}, 'source-spawn'], [{}, { chestExtra: { components: [10, {}] } }, 'source-block-entity-item'], [{}, { oldChestCount: true }, 'source-block-entity-item'],
   ]) assert.throws(() => browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'), { code });
 });
 

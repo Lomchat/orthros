@@ -3,17 +3,44 @@
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.nbt.*;
 import net.minecraft.util.datafix.*;
+import net.minecraft.util.datafix.fixes.References;
 
 class WorldImportPlayerFix {
-  // These plain stacks were checked with the real saved fixture. More items/components require separate proof.
-  static final Set<String> ITEMS = Set.of("minecraft:stone", "minecraft:stick", "minecraft:crafting_table",
-    "minecraft:cobblestone", "minecraft:oak_planks", "minecraft:diamond_pickaxe", "minecraft:emerald");
   static void need(boolean condition, String reason) {
     if (!condition) throw new IllegalArgumentException("unsupported browser player: " + reason);
   }
-  static void inventory(CompoundTag source) {
+  static void initializeItems() {
+    SharedConstants.tryDetectVersion(); net.minecraft.server.Bootstrap.bootStrap();
+    if (!BuiltInRegistries.ITEM.getOptional(Identifier.parse("minecraft:stone")).orElseThrow().builtInRegistryHolder().areComponentsBound()) {
+      var lookup = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
+      BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup).forEach(pending -> pending.apply());
+    }
+  }
+  // Squid labels the player 1343 but writes 1.21.4 item identifiers. Upgrade these stacks separately
+  // from 4189 so item migration uses the actual identifier schema, independently of the player envelope.
+  static CompoundTag simpleStack(String id, int count) {
+    need(id.matches("minecraft:[a-z0-9_]+"), "item identifier");
+    var item = BuiltInRegistries.ITEM.getOptional(Identifier.parse(id)).orElseThrow(() -> new IllegalArgumentException("unsupported browser player: unknown item " + id));
+    need(item.isEnabled(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS), "disabled item " + id);
+    var defaults = item.getDefaultInstance();
+    need(!defaults.isEmpty() && count > 0 && count <= defaults.getMaxStackSize(), "item/count " + id);
+    CompoundTag input = new CompoundTag(); input.putString("id", id); input.putInt("count", count);
+    CompoundTag fixed = (CompoundTag)DataFixers.getDataFixer().update(References.ITEM_STACK, new com.mojang.serialization.Dynamic<Tag>(NbtOps.INSTANCE, input), 4189, 5023).getValue();
+    need(id.equals(fixed.getStringOr("id", "")) && count == fixed.getIntOr("count", 0), "changed item/count " + id);
+    need(Set.of("id", "count", "components").containsAll(fixed.keySet()), "extra converted item fields");
+    need(!fixed.contains("components") || fixed.getCompound("components").orElseThrow().isEmpty(), "converted item components");
+    var ops = net.minecraft.resources.RegistryOps.create(NbtOps.INSTANCE,
+      net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
+    var decoded = net.minecraft.world.item.ItemStack.CODEC.parse(ops, fixed).getOrThrow();
+    need(decoded.getItem() == item && decoded.getCount() == count && decoded.getCount() <= decoded.getMaxStackSize(), "decoded item/count");
+    return fixed;
+  }
+  static ListTag inventory(CompoundTag source) {
+    ListTag converted = new ListTag();
     need(source.getList("Inventory").isPresent(), "inventory type");
     ListTag inventory = source.getListOrEmpty("Inventory");
     need(inventory.size() <= 37, "inventory size");
@@ -22,19 +49,23 @@ class WorldImportPlayerFix {
       need(tag instanceof CompoundTag, "inventory entry");
       CompoundTag item = (CompoundTag)tag;
       need(Set.of("id", "Count", "Slot", "tag").containsAll(item.keySet()), "extra item fields/components");
+      need(item.get("id") instanceof StringTag && item.get("Count") instanceof ByteTag && item.get("Slot") instanceof ByteTag, "item field types");
       String id = item.getStringOr("id", "");
       byte slot = item.getByteOr("Slot", (byte)-1), count = item.getByteOr("Count", (byte)0);
-      need(ITEMS.contains(id) && count > 0 && count <= (id.equals("minecraft:diamond_pickaxe") ? 1 : 64), "item/count");
+      CompoundTag fixed = simpleStack(id, count);
       need((slot >= 0 && slot <= 35 || slot == -106) && slots.add(slot), "slot");
       if (item.contains("tag")) {
         CompoundTag data = item.getCompound("tag").orElseThrow();
-        need(data.keySet().equals(Set.of("Damage")) && data.getIntOr("Damage", -1) == 0, "item NBT");
+        need(data.keySet().equals(Set.of("Damage")) && data.get("Damage") instanceof IntTag && data.getIntOr("Damage", -1) == 0 &&
+          BuiltInRegistries.ITEM.getOptional(Identifier.parse(id)).orElseThrow().getDefaultInstance().isDamageableItem(), "item NBT");
       }
+      fixed.putByte("Slot", slot); converted.add(fixed);
     }
     need(source.getListOrEmpty("EnderItems").isEmpty(), "ender items");
     need(source.getListOrEmpty("active_effects").isEmpty() && source.getListOrEmpty("ActiveEffects").isEmpty(), "effects");
     CompoundTag recipes = source.getCompoundOrEmpty("recipeBook");
     need(recipes.getListOrEmpty("recipes").isEmpty() && recipes.getListOrEmpty("toBeDisplayed").isEmpty(), "recipes");
+    return converted;
   }
   static CompoundTag convertPlayer(CompoundTag source) throws Exception {
     need(source.getIntOr("DataVersion", -1) == 1343, "source player DataVersion");
@@ -46,11 +77,13 @@ class WorldImportPlayerFix {
     need(food >= 0 && food <= 20, "food");
     ListTag pos = source.getListOrEmpty("Pos");
     for (int i = 0; i < 3; i++) need(Double.isFinite(pos.getDouble(i).orElse(Double.NaN)), "position");
-    inventory(source);
-    SharedConstants.tryDetectVersion();
+    initializeItems();
+    ListTag convertedInventory = inventory(source);
     int target = SharedConstants.getCurrentVersion().dataVersion().version();
     need(target == 5023, "requires pinned 26.3 DataFixer");
-    CompoundTag fixed = DataFixTypes.PLAYER.updateToCurrentVersion(DataFixers.getDataFixer(), source.copy(), 1343);
+    CompoundTag body = source.copy(); body.put("Inventory", new ListTag());
+    CompoundTag fixed = DataFixTypes.PLAYER.updateToCurrentVersion(DataFixers.getDataFixer(), body, 1343);
+    fixed.put("Inventory", convertedInventory);
     for (String key : List.of("Pos", "Rotation", "Motion", "Dimension", "Health", "OnGround", "foodLevel", "foodSaturationLevel",
       "foodExhaustionLevel", "XpLevel", "XpP", "XpTotal", "SelectedItemSlot", "abilities")) {
       need(Objects.equals(source.get(key), fixed.get(key)), "changed " + key);

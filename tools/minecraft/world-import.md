@@ -10,7 +10,7 @@ the default flat layer layout from terrain that has not been edited and uses the
 seed, biome, game mode, difficulty, rules and spawn. It copies edited chunks, the supported
 single-player inventory, position, health, experience and statistics to the reserved
 Minecraft name of the signed-in account. Supported block entities are ordinary chests
-with plain stacks of the checked items. Enchanted or damaged items, extra players, visited
+with plain vanilla stacks validated against the official item registry and stack limits. Enchanted or damaged items, extra players, visited
 dimensions, custom terrain and other entity data require their own conversion. The import
 refuses unsupported data before publishing a world.
 
@@ -71,10 +71,39 @@ nice -n 15 timeout 70 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx1500m -cp 
 ```
 
 The player export carries DataVersion 1343 and legacy item counts. Its chunk data carries
-DataVersion 4189. The converter starts from the player version and stamps the target 5023
-after checking UUID, position, rotation, motion, health, food, XP, abilities and stack IDs,
-counts and slots. The fixture verifies stone, stick, crafting table, cobblestone, oak
-planks, undamaged diamond pickaxe and emerald.
+DataVersion 4189. Squid writes modern 1.21.4 item identifiers even inside the legacy
+player structure. The converter removes the inventory before fixing the player from
+1343, upgrades plain item stacks separately from 4189 with the official ITEM_STACK
+DataFixer, then stamps target 5023. This avoids applying pre-flattening item renames to
+modern names. It checks UUID, position, rotation, motion, health, food, XP, abilities,
+stack identifiers, counts and slots after conversion.
+
+Both player and chest stacks use the official 26.3 ITEM registry, vanilla feature flags
+and default maximum stack size. Identifiers must remain stable through migration;
+renamed or unknown identifiers are refused in this subset. 26.3's DATA_COMPONENT_INITIALIZERS are applied against
+VanillaRegistries.createWorldLookup before reading defaults. The converted stack must
+retain its exact identifier/count, add no nonempty component patch and decode through
+the official ItemStack codec. Source components and custom tags remain unsupported;
+only the player's legacy Damage=0 tag on a damageable item is accepted. Nonzero damage
+is refused rather than discarded. Chest chunks stay byte-identical before vanilla load;
+every distinct plain chest stack is checked through the same item upgrader.
+
+The offline JVM fixture covers oak log, iron ingot, bread, torch, cooked beef, water bucket,
+snowball, iron pickaxe, shield and netherite ingot. It checks limits 1/16/64, unknown/air
+identifiers, damaged and customized stacks, and source immutability. Run it explicitly
+against the installed server classpath after the memory/disk checks (the regular fast
+Node suite does not require Java):
+
+```sh
+scratch_dir=/tmp/orthros-scratch/import-stacks-check
+mkdir -p "$scratch_dir"
+nice -n 15 timeout 30 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx256m -XX:ActiveProcessorCount=2 \
+  -m jdk.compiler/com.sun.tools.javac.Main -cp "$classpath" -d "$scratch_dir" \
+  tools/minecraft/WorldImportPlayerFix.java tests/fixtures/WorldImportStacksCheck.java
+nice -n 15 timeout 60 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx1500m -XX:ActiveProcessorCount=2 \
+  -cp "$scratch_dir:$classpath" WorldImportStacksCheck
+```
+
 It requires an Overworld player with empty effects, ender inventory and saved recipes.
 The output uses exclusive creation, with cleanup of an incomplete file on write failure.
 
