@@ -114,7 +114,7 @@ mc_biome_colormaps() { # <tree>
   command cp -f --remove-destination "$_mc_c" "$_mc_out"
 }
 
-# The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2, 26.3) in
+# The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2 through 26.4) in
 # <tree>/vendor/, where its lockfile takes it (a `file:` dependency, the tarball's sha512 its integrity): the archive kept
 # with the engines' sources (data/engines/src/<file>, backed up: the pieces it is made of live in an open pull request's
 # branch), else the builds' cache, else made by minecraft-data.mjs build on this machine (its pieces fetched once from npm
@@ -133,7 +133,8 @@ mc_minecraft_data() { # <tree>
   fi
   mkdir -p "$1/vendor"; command cp -f --remove-destination "$_mc_src" "$1/vendor/$_mc_f"
   grep -qx '/vendor/' "$1/.git/info/exclude" 2>/dev/null || printf '/vendor/\n' >> "$1/.git/info/exclude"
-  echo "minecraft-data: vendor/$_mc_f ($(mc_lock minecraftData.output.version), versions $(python3 -c 'import json, sys; print(", ".join(json.load(open(sys.argv[1]))["client"]["minecraftData"]["versions"]))' "$lock") added)"
+  _mc_versions=$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1]))["client"]["minecraftData"]; print(", ".join([*data["versions"], *data.get("derived", {})]))' "$lock")
+  echo "minecraft-data: vendor/$_mc_f ($(mc_lock minecraftData.output.version), versions $_mc_versions added)"
 }
 
 # The metadata pnpm rewrites in place (node_modules/.modules.yaml, .pnpm/lock.yaml, the .bin shims…) made the tree's
