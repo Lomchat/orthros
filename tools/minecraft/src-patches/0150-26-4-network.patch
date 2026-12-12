@@ -1,0 +1,430 @@
+diff --git a/patches/minecraft-protocol@1.68.0.patch b/patches/minecraft-protocol@1.68.0.patch
+index 330476c..b9cda57 100644
+--- a/patches/minecraft-protocol@1.68.0.patch
++++ b/patches/minecraft-protocol@1.68.0.patch
+@@ -56,6 +56,78 @@ index e23f25fccbb4e1f70959dbc63948c658ef28ef62..a1e1f7b0c9cf2093905197552d4f82a4
+          signedPreview: options.didPreview,
+          previousMessages: client._lastSeenMessages.map((e) => ({
+            messageSender: e.sender,
++diff --git a/src/client/compress.js b/src/client/compress.js
++index 1f99b005e0a82d35a0f35ac4f659e725ec2cc556..e9c282c22c2fd35593bcaa00ee5bea4562d59a15 100644
++--- a/src/client/compress.js
+++++ b/src/client/compress.js
++@@ -1,9 +1,65 @@
+++const COMPRESSION = 0x02
+++
++ module.exports = function (client, options) {
++-  client.once('compress', onCompressionRequest)
++-  client.on('set_compression', onCompressionRequest)
+++  if (options.version === false) {
+++    client.once('connect_allowed', setupCompression)
+++  } else {
+++    setupCompression()
+++  }
+++
+++  function setupCompression () {
+++    if (client.version === '26.4') {
+++      negotiateConnectionOptions(client)
+++    } else {
+++      client.once('compress', onCompressionRequest)
+++      client.on('set_compression', onCompressionRequest)
+++    }
+++  }
++ 
++   function onCompressionRequest (packet) {
++     client.compressionThreshold = packet.threshold
++   }
++   // TODO: refactor with transforms/compression.js -- enable it here
++ }
+++
+++// Java 26.4 separates the threshold announcement from the option activation.
+++// The acknowledgement uses the current outgoing framing. Incoming framing
+++// changes first so a configuration packet can arrive in the same socket read.
+++function negotiateConnectionOptions (client) {
+++  let pendingThreshold
+++  client.on('compress', ({ threshold }) => {
+++    pendingThreshold = threshold
+++  })
+++  client.once('login_key', () => fail('Encrypted Minecraft 26.4 login is unsupported'))
+++
+++  client.applyConnectionOptions = (options, acknowledgement) => {
+++    if ((options & ~COMPRESSION) !== 0) return fail('Unsupported Minecraft 26.4 login options')
+++    const compress = (options & COMPRESSION) !== 0
+++    if (compress) {
+++      if (!Number.isInteger(pendingThreshold) || pendingThreshold < 0) {
+++        return fail('Minecraft 26.4 compression was enabled without a valid threshold')
+++      }
+++      client.setInboundCompressionThreshold(pendingThreshold)
+++    }
+++
+++    const params = {}
+++    const packet = client.serializer.createPacketBuffer({ name: acknowledgement, params })
+++    client.emit('writePacket', acknowledgement, params)
+++    client.writeRaw(packet)
+++    if (compress) {
+++      client.setOutboundCompressionThreshold(pendingThreshold)
+++      pendingThreshold = undefined
+++    }
+++    return true
+++  }
+++
+++  client.on('apply_options', ({ options }) => {
+++    client.applyConnectionOptions(options, 'options_applied')
+++  })
+++
+++  function fail (message) {
+++    client.end(message)
+++    client.emit('error', new Error(message))
+++    return false
+++  }
+++}
+ diff --git a/src/client/encrypt.js b/src/client/encrypt.js
+ index 63cc2bd9615100bd2fd63dfe14c094aa6b8cd1c9..36df57d1196af9761d920fa285ac48f85410eaef 100644
+ --- a/src/client/encrypt.js
+@@ -74,10 +146,23 @@ index 63cc2bd9615100bd2fd63dfe14c094aa6b8cd1c9..36df57d1196af9761d920fa285ac48f8
+  
+        function onJoinServerResponse (err) {
+ diff --git a/src/client/play.js b/src/client/play.js
+-index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..861e9d8a89df8170d0bea5116e86680fb6f27a2e 100644
++index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..01447149f180ab4928bb8c820f117f7ea59d10a4 100644
+ --- a/src/client/play.js
+ +++ b/src/client/play.js
+-@@ -53,6 +53,18 @@ module.exports = function (client, options) {
++@@ -37,7 +37,11 @@ module.exports = function (client, options) {
++     client.username = packet.username
++ 
++     if (mcData.supportFeature('hasConfigurationState')) {
++-      client.write('login_acknowledged', {})
+++      if (client.applyConnectionOptions) {
+++        if (!client.applyConnectionOptions(packet.options, 'login_acknowledged')) return
+++      } else {
+++        client.write('login_acknowledged', {})
+++      }
++       enterConfigState(onReady)
++       // Server can tell client to re-enter config state
++       client.on('start_configuration', () => enterConfigState())
++@@ -53,6 +57,18 @@ module.exports = function (client, options) {
+          client.write('configuration_acknowledged', {})
+        }
+        client.state = states.CONFIGURATION
+@@ -96,7 +181,7 @@ index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..861e9d8a89df8170d0bea5116e86680f
+        // Mirror the vanilla client, which sends Client Information during the
+        // configuration phase. Some servers (e.g. Hypixel) wait for it before
+        // sending finish_configuration and will close the socket otherwise.
+-@@ -61,7 +73,7 @@ module.exports = function (client, options) {
++@@ -61,7 +77,7 @@ module.exports = function (client, options) {
+        // the play state (e.g. mineflayer on its 'login' event) still takes
+        // precedence there, exactly as the vanilla client re-sends settings. (#3623)
+        const clientSettings = options.clientSettings || {}
+@@ -105,7 +190,7 @@ index 221f14c4a0addcac7bae8f61f67d2e12e9f0fcbd..861e9d8a89df8170d0bea5116e86680f
+          locale: clientSettings.locale ?? 'en_us',
+          viewDistance: clientSettings.viewDistance ?? 10,
+          chatFlags: clientSettings.chatFlags ?? 0,
+-@@ -76,7 +88,9 @@ module.exports = function (client, options) {
++@@ -76,7 +92,9 @@ module.exports = function (client, options) {
+          client.write('select_known_packs', { packs: [] })
+        })
+        client.once('code_of_conduct', () => {
+@@ -144,7 +229,7 @@ index 3842f45ae2c82a813cc3ce33bdbcf50db8158a45..686b7904df926a52aa96966dbb83273e
+        client.state = states.LOGIN
+        client.write('login_start', {
+ diff --git a/src/client.js b/src/client.js
+-index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c3060fb96 100644
++index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..2e832bc512aea6ddae10e2e6448c7d8aa1106af9 100644
+ --- a/src/client.js
+ +++ b/src/client.js
+ @@ -54,7 +54,7 @@ class Client extends EventEmitter {
+@@ -170,11 +255,12 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+        let parts = []
+        if (e.field) {
+          parts = e.field.split('.')
+-@@ -75,7 +72,39 @@ class Client extends EventEmitter {
++@@ -75,8 +72,41 @@ class Client extends EventEmitter {
+        }
+        const deserializerDirection = this.isServer ? 'toServer' : 'toClient'
+        e.field = [this.protocolState, deserializerDirection].concat(parts).join('.')
+ -      e.message = e.buffer ? `Parse error for ${e.field} (${e.buffer?.length} bytes, ${e.buffer?.toString('hex').slice(0, 6)}...) : ${e.message}` : `Parse error for ${e.field}: ${e.message}`
++-      if (!this.compressor) { this.splitter.pipe(this.deserializer) } else { this.decompressor.pipe(this.deserializer) }
+ +      e.message = e.buffer
+ +        ? `Parse error for ${e.field} (${e.buffer?.length} bytes, ${e.buffer?.toString('hex').slice(0, 6)}...) : ${e.message}`
+ +        : `Parse error for ${e.field}: ${e.message}`
+@@ -208,10 +294,12 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+ +
+ +    this.deserializer.on('error', (e) => {
+ +      parseError(e)
+-       if (!this.compressor) { this.splitter.pipe(this.deserializer) } else { this.decompressor.pipe(this.deserializer) }
+++      const source = this.decompressor ?? this.splitter
+++      source.pipe(this.deserializer)
+        this.emit('error', e)
+      })
+-@@ -111,7 +140,13 @@ class Client extends EventEmitter {
++     this._mcBundle = []
++@@ -111,7 +141,13 @@ class Client extends EventEmitter {
+            this._hasBundlePacket = false
+          }
+        } else {
+@@ -226,7 +314,42 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+        }
+      })
+    }
+-@@ -169,7 +204,10 @@ class Client extends EventEmitter {
++@@ -121,27 +157,19 @@ class Client extends EventEmitter {
++     this.protocolState = newProperty
++ 
++     if (this.serializer) {
++-      if (!this.compressor) {
++-        this.serializer.unpipe()
++-        this.splitter.unpipe(this.deserializer)
++-      } else {
++-        this.serializer.unpipe(this.compressor)
++-        this.decompressor.unpipe(this.deserializer)
++-      }
+++      const writeTarget = this.compressor ?? this.framer
+++      const readSource = this.decompressor ?? this.splitter
+++      this.serializer.unpipe(writeTarget)
+++      readSource.unpipe(this.deserializer)
++ 
++       this.serializer.removeAllListeners()
++       this.deserializer.removeAllListeners()
++     }
++     this.setSerializer(this.protocolState)
++ 
++-    if (!this.compressor) {
++-      this.serializer.pipe(this.framer)
++-      this.splitter.pipe(this.deserializer)
++-    } else {
++-      this.serializer.pipe(this.compressor)
++-      if (globalThis.debugNMP) this.decompressor.on('data', (data) => { console.log('DES>', data.toString('hex')) })
++-      this.decompressor.pipe(this.deserializer)
++-    }
+++    const readSource = this.decompressor ?? this.splitter
+++    this.serializer.pipe(this.compressor ?? this.framer)
+++    readSource.pipe(this.deserializer)
++ 
++     this.emit('state', newProperty, oldProperty)
++   }
++@@ -169,7 +197,10 @@ class Client extends EventEmitter {
+      }
+  
+      const onFatalError = (err) => {
+@@ -238,7 +361,7 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+        endSocket()
+      }
+  
+-@@ -198,6 +236,10 @@ class Client extends EventEmitter {
++@@ -198,6 +229,10 @@ class Client extends EventEmitter {
+      serializer -> framer -> socket -> splitter -> deserializer */
+      if (this.serializer) {
+        this.serializer.end()
+@@ -249,7 +372,53 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+      } else {
+        if (this.socket) this.socket.end()
+      }
+-@@ -243,6 +285,7 @@ class Client extends EventEmitter {
++@@ -222,19 +257,33 @@ class Client extends EventEmitter {
++   }
++ 
++   setCompressionThreshold (threshold) {
++-    if (this.compressor == null) {
++-      this.compressor = compression.createCompressor(threshold)
++-      this.compressor.on('error', (err) => this.emit('error', err))
++-      this.serializer.unpipe(this.framer)
++-      this.serializer.pipe(this.compressor).pipe(this.framer)
++-      this.decompressor = compression.createDecompressor(threshold, this.hideErrors)
++-      this.decompressor.on('error', (err) => this.emit('error', err))
++-      this.splitter.unpipe(this.deserializer)
++-      this.splitter.pipe(this.decompressor).pipe(this.deserializer)
++-    } else {
++-      this.decompressor.threshold = threshold
++-      this.compressor.threshold = threshold
+++    this.setOutboundCompressionThreshold(threshold)
+++    this.setInboundCompressionThreshold(threshold)
+++  }
+++
+++  setOutboundCompressionThreshold (threshold) {
+++    if (this.compressor) {
+++      this.compressor.compressionThreshold = threshold
+++      return
+++    }
+++
+++    this.compressor = compression.createCompressor(threshold)
+++    this.compressor.on('error', (err) => this.emit('error', err))
+++    this.serializer.unpipe(this.framer)
+++    this.serializer.pipe(this.compressor).pipe(this.framer)
+++  }
+++
+++  setInboundCompressionThreshold (threshold) {
+++    if (this.decompressor) {
+++      this.decompressor.compressionThreshold = threshold
+++      return
++     }
+++
+++    this.decompressor = compression.createDecompressor(threshold, this.hideErrors)
+++    this.decompressor.on('error', (err) => this.emit('error', err))
+++    if (globalThis.debugNMP) this.decompressor.on('data', (data) => { console.log('DES>', data.toString('hex')) })
+++    this.splitter.unpipe(this.deserializer)
+++    this.splitter.pipe(this.decompressor).pipe(this.deserializer)
++   }
++ 
++   write (name, params) {
++@@ -243,6 +292,7 @@ class Client extends EventEmitter {
+        debug('writing packet ' + this.state + '.' + name)
+        debug(params)
+      }
+@@ -258,36 +427,39 @@ index e369e77d055ba919e8f9da7b8e8b5dc879c74cf4..a9f97e607abc875a33567cc942f8792c
+    }
+  
+ diff --git a/src/datatypes/compiler-minecraft.js b/src/datatypes/compiler-minecraft.js
+-index e74e8d7fa06903fa027b7e019b504cc5b540b235..108146156b01b53ce9b5303ea6eb3ee4b8df61e6 100644
++index e74e8d7fa06903fa027b7e019b504cc5b540b235..37d3824651bead214880273da4e4cc57699101e9 100644
+ --- a/src/datatypes/compiler-minecraft.js
+ +++ b/src/datatypes/compiler-minecraft.js
+-@@ -71,7 +71,8 @@ if (n !== 0) {
++@@ -71,7 +71,9 @@ if (n !== 0) {
+    }
+      `.trim())
+      }],
+ -    lpVec3: ['native', minecraft.lpVec3[0]]
+ +    lpVec3: ['native', minecraft.lpVec3[0]],
+-+    entityDelta: ['native', minecraft.entityDelta[0]]
+++    entityDelta: ['native', minecraft.entityDelta[0]],
+++    entityDelta26_4: ['native', minecraft.entityDelta26_4[0]]
+    },
+    Write: {
+      varlong: ['native', minecraft.varlong[1]],
+-@@ -137,7 +138,8 @@ if (${baseName} != null) {
++@@ -137,7 +139,9 @@ if (${baseName} != null) {
+  return offset
+      `.trim())
+      }],
+ -    lpVec3: ['native', minecraft.lpVec3[1]]
+ +    lpVec3: ['native', minecraft.lpVec3[1]],
+-+    entityDelta: ['native', minecraft.entityDelta[1]]
+++    entityDelta: ['native', minecraft.entityDelta[1]],
+++    entityDelta26_4: ['native', minecraft.entityDelta26_4[1]]
+    },
+    SizeOf: {
+      varlong: ['native', minecraft.varlong[2]],
+-@@ -197,6 +199,7 @@ if (${baseName} != null) {
++@@ -197,6 +201,8 @@ if (${baseName} != null) {
+  return size
+        `.trim())
+      }],
+ -    lpVec3: ['native', minecraft.lpVec3[2]]
+ +    lpVec3: ['native', minecraft.lpVec3[2]],
+-+    entityDelta: ['native', minecraft.entityDelta[2]]
+++    entityDelta: ['native', minecraft.entityDelta[2]],
+++    entityDelta26_4: ['native', minecraft.entityDelta26_4[2]]
+    }
+  }
+ diff --git a/src/datatypes/lpVec3.js b/src/datatypes/lpVec3.js
+@@ -305,16 +477,21 @@ index 006679381d13cb7ebf4c3cf6251e2609c2fe4d1d..56370bc3663dc734d836ad1bf48b7f0b
+    }
+  
+ diff --git a/src/datatypes/minecraft.js b/src/datatypes/minecraft.js
+-index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..b54caec31cb114eec92e6252ab4253127fb0abac 100644
++index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..32a97be4d380be6966a574a59c6ca6efcc5a4a41 100644
+ --- a/src/datatypes/minecraft.js
+ +++ b/src/datatypes/minecraft.js
+-@@ -13,20 +13,148 @@ module.exports = {
++@@ -13,20 +13,161 @@ module.exports = {
+    restBuffer: [readRestBuffer, writeRestBuffer, sizeOfRestBuffer],
+    entityMetadataLoop: [readEntityMetadata, writeEntityMetadata, sizeOfEntityMetadata],
+    topBitSetTerminatedArray: [readTopBitSetTerminatedArray, writeTopBitSetTerminatedArray, sizeOfTopBitSetTerminatedArray],
+ -  lpVec3: [readLpVec3, writeLpVec3, sizeOfLpVec3]
+ +  lpVec3: [readLpVec3, writeLpVec3, sizeOfLpVec3],
+-+  entityDelta: [readEntityDelta, writeEntityDelta, sizeOfEntityDelta]
+++  entityDelta: [readEntityDelta, writeEntityDelta, sizeOfEntityDelta],
+++  entityDelta26_4: [
+++    (buffer, offset) => readEntityDelta(buffer, offset, true),
+++    (value, buffer, offset) => writeEntityDelta(value, buffer, offset, true),
+++    (value) => sizeOfEntityDelta(value, true)
+++  ]
+  }
+  const PartialReadError = require('protodef').utils.PartialReadError
+  
+@@ -336,15 +513,21 @@ index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..b54caec31cb114eec92e6252ab425312
+ +// Parsed shape (uniform regardless of wire variant so downstream code never has to branch):
+ +//   { onGround: boolean, steps: [{ dX, dY, dZ, ticks }, ...] }
+ +// For the flat/Linear wire format this is always a single-element array with ticks: 0.
+-+function readEntityDelta (buffer, offset) {
+++function readEntityDelta (buffer, offset, hasStartImmediately = false) {
+ +  let cursor = offset
+ +  const props = readVarInt(buffer, cursor)
+ +  cursor += props.size
+ +  const onGround = (props.value & 1) !== 0
+ +  const stepCount = props.value >>> 1
+ +
+-+  const steps = []
+-+  if (stepCount <= 0) {
+++  const move = { onGround, steps: [] }
+++  const { steps } = move
+++  if (hasStartImmediately && stepCount > 0) {
+++    if (cursor >= buffer.length) throw new PartialReadError('Unexpected buffer end while reading entityDelta start flag')
+++    move.startImmediately = buffer[cursor++] !== 0
+++  }
+++
+++  if (stepCount === 0) {
+ +    if (cursor + 6 > buffer.length) throw new PartialReadError('Unexpected buffer end while reading entityDelta (linear)')
+ +    steps.push({
+ +      dX: buffer.readInt16BE(cursor),
+@@ -368,16 +551,17 @@ index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..b54caec31cb114eec92e6252ab425312
+ +    }
+ +  }
+ +
+-+  return { value: { onGround, steps }, size: cursor - offset }
+++  return { value: move, size: cursor - offset }
+ +}
+ +
+-+function writeEntityDelta (value, buffer, offset) {
+++function writeEntityDelta (value, buffer, offset, hasStartImmediately = false) {
+ +  const { onGround, steps } = value
+-+  const useLinear = steps.length === 1 && steps[0].ticks === 0
+++  const useLinear = steps.length === 1 && steps[0].ticks === 0 && (!hasStartImmediately || value.startImmediately === undefined)
+ +  const stepCount = useLinear ? 0 : steps.length
+ +  const properties = (onGround ? 1 : 0) | (stepCount << 1)
+ +
+ +  offset = writeVarInt(properties, buffer, offset)
+++  if (hasStartImmediately && stepCount > 0) buffer[offset++] = value.startImmediately ? 1 : 0
+ +  if (useLinear) {
+ +    buffer.writeInt16BE(steps[0].dX, offset)
+ +    buffer.writeInt16BE(steps[0].dY, offset + 2)
+@@ -395,13 +579,14 @@ index 1b61618620b94b8d8b26bbf70bd158c93cc856ff..b54caec31cb114eec92e6252ab425312
+ +  return offset
+ +}
+ +
+-+function sizeOfEntityDelta (value) {
+++function sizeOfEntityDelta (value, hasStartImmediately = false) {
+ +  const { onGround, steps } = value
+-+  const useLinear = steps.length === 1 && steps[0].ticks === 0
+++  const useLinear = steps.length === 1 && steps[0].ticks === 0 && (!hasStartImmediately || value.startImmediately === undefined)
+ +  const stepCount = useLinear ? 0 : steps.length
+ +  const properties = (onGround ? 1 : 0) | (stepCount << 1)
+ +
+ +  let size = sizeOfVarInt(properties)
+++  if (hasStartImmediately && stepCount > 0) size += 1
+ +  if (useLinear) {
+ +    size += 6
+ +  } else {
+diff --git a/src/mineflayer/playerActionIds.ts b/src/mineflayer/playerActionIds.ts
+index 1a55736..e5788ed 100644
+--- a/src/mineflayer/playerActionIds.ts
++++ b/src/mineflayer/playerActionIds.ts
+@@ -1,10 +1,13 @@
+ /**
+  * The ids of the game's player actions (ServerboundPlayerActionPacket.Action, the `block_dig` packet's status) the client
+  * sends itself: START_DESTROY_BLOCK, ABORT_DESTROY_BLOCK, STOP_DESTROY_BLOCK, DROP_ALL_ITEMS, DROP_ITEM, RELEASE_USE_ITEM,
+- * SWAP_ITEM_WITH_OFFHAND, STAB — 26.3 inserted CHANGE_DESTROY_DIRECTION at 1, every later one shifted by one (minecraft-data
+- * feature playerActionHasChangeDestroyDirection; mineflayer's own in its lib/playerActionIds.js).
++ * SWAP_ITEM_WITH_OFFHAND, STAB. 26.3 added CHANGE_DESTROY_DIRECTION at 1. 26.4 added CANCEL_USE_ITEM at 7,
++ * shifting SWAP_ITEM_WITH_OFFHAND and STAB again (mineflayer's own lookup is in lib/playerActionIds.js).
+  */
+ const BEFORE_26_3 = { dropAll: 3, drop: 4, releaseUseItem: 5, swapWithOffhand: 6, stab: 7 }
+ 
+-export const playerActionId = (action: keyof typeof BEFORE_26_3) =>
+-  BEFORE_26_3[action] + (bot.supportFeature('playerActionHasChangeDestroyDirection' as any) ? 1 : 0)
++export const playerActionId = (action: keyof typeof BEFORE_26_3) => {
++  const changeDirection = bot.supportFeature('playerActionHasChangeDestroyDirection' as any) ? 1 : 0
++  const cancelUse = bot.version === '26.4' && (action === 'swapWithOffhand' || action === 'stab') ? 1 : 0
++  return BEFORE_26_3[action] + changeDirection + cancelUse
++}
