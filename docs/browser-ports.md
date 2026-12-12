@@ -6000,8 +6000,10 @@ no account of the game's publisher — single player (a signed-in player's priva
   wandering trader's screen without level nor bar; no error, nothing requested outside the site. A unit test (vitest,
   `src/react/inventory/merchantOffers.test.ts`: a 26.1 trade list through the version's serializer and reader, the
   prices, out of stock, a shift-click's trades). The client-side move of the payment before the server's (the game's
-  `tryMoveItems`): "The inventory screens' slot rules and timing" below. Not done: trading in the client's single player
-  (Space Squid has no villager trading), and the screen's keyboard focus navigation (Tab, arrows).
+  `tryMoveItems`): "The inventory screens' slot rules and timing" below. Villager trades use the Java server.
+  In r15 (`src-patches/0144-profession-keyboard.patch`), Tab reaches the offer list as one group, up and down focus
+  and reveal its offers, and Enter or Space selects the focused offer through the same action as the mouse.
+  The focus has a white outline and the local narrator reads the cost and result.
 - **Item tooltips and names** as the game's (`src-patches/0033-item-tooltips-names.patch`, 2026-12-11;
   `src/react/inventory/itemTooltipLines.ts`): an item's name is its custom name (italic), a written book's title, else
   what its type calls it — a potion, splash or lingering potion and a tipped arrow after its potion
@@ -6470,7 +6472,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`textures/entity/banner`, the release's), its name in the dye on hover (`block.minecraft.banner.<pattern>.<dye>`),
   the scroller past 16; the banner the result will be at (141, 8), its base colour and layers tinted as the world's
   banners (`bannerRenderer.ts` `renderBanner`); the error mark around the result on a banner of six layers. The result
-  slot is at (143, 57), the middle of its frame (minecraft-inventory's registry had 58). **Smithing table** (1.20+): the
+  slot is at (143, 57), the middle of its frame (minecraft-inventory's registry had 58). Since r15, Tab reaches the
+  pattern grid, the arrows navigate and scroll it, and Enter or Space applies the focused pattern. **Smithing table** (1.20+): the
   error mark at (65, 46) from the server's data slot (1.21.2+; three inputs and no result before), its tooltip, and the
   hints over the empty template slot and, with a template, the base and addition slots (`container.upgrade.*`,
   `item.minecraft.smithing_template.*`, cut at 115 pixels). Its window was one slot short in prismarine-windows (the
@@ -7222,6 +7225,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   Background on: the client's silent sound keeps the browser from slowing the tab's timers; server connections only, not
   single player's). A server's packet may be up to 8 MiB uncompressed, the game's limit (the client dropped those over 2
   MiB). No "Loading world chunks" toast by default (Options > Client Settings... > Loading Messages).
+  In r15 (`src-patches/0143-proxy-disconnect-stream.patch`), the browser TCP adapter destroys the Duplex through its
+  stream API. The close event detaches the outgoing framer promptly, including when a gateway closes the WebSocket
+  during movement. The disconnect screen shows the server's reason when available and “End of stream” for a silent cut.
 - **The connection's own packets** as the game's (`src-patches/0094-connection-and-settings-packets.patch`, 2026-12-11,
   read in the 26.3 client and server jars: ClientHandshakePacketListenerImpl.handleLoginFinished,
   Options.buildPlayerInformation, ClientPacketListener's clientLoaded and notifyPlayerLoaded, LocalPlayer.tick,

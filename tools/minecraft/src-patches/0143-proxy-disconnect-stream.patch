@@ -1,0 +1,30 @@
+diff --git a/patches/net-browserify@0.2.4.patch b/patches/net-browserify@0.2.4.patch
+new file mode 100644
+index 0000000..504f6ac
+--- /dev/null
++++ b/patches/net-browserify@0.2.4.patch
+@@ -0,0 +1,24 @@
++diff --git a/browser.js b/browser.js
++index 62d624a06ed40dc6137c3aefff79a55a928d651a..d5e8ef7c0c9941cc4b3c0116ca383be0cdcb9456 100644
++--- a/browser.js
+++++ b/browser.js
++@@ -249,7 +249,7 @@ Socket.prototype.destroy = function(exception) {
++ 	debug('destroy', exception);
++ 
++ 	if (this.destroyed) {
++-		return;
+++		return this;
++ 	}
++ 
++ 	this._connecting = false;
++@@ -260,7 +260,9 @@ Socket.prototype.destroy = function(exception) {
++ 
++ 	debug('close');
++ 
++-	this.destroyed = true;
+++	// Let Duplex close its pipes. Otherwise a framer can write to the
+++	// destroyed socket while the client is still processing the disconnect.
+++	return stream.Duplex.prototype.destroy.call(this, exception);
++ };
++ 
++ Socket.prototype.remoteAddress = null;

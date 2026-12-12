@@ -1,0 +1,446 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index aca69e8..ae6aae4 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -1345,10 +1345,10 @@ index d2b1e5cb20dad7f299c4b6e0fbedec33b771a27d..adaeb50c9c0235cfe1ae940073e289a5
+          position: 'absolute',
+          left: (x + visibleX) * scale,
+ diff --git a/src/components/InventoryWindow/VillagerTradeList.tsx b/src/components/InventoryWindow/VillagerTradeList.tsx
+-index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc74dff6944 100644
++index 95face0120cdbccb64cccab5c077b72a7db42374..9a59bf494fab4dc49a2b9ac5d8b9d6ad841584d2 100644
+ --- a/src/components/InventoryWindow/VillagerTradeList.tsx
+ +++ b/src/components/InventoryWindow/VillagerTradeList.tsx
+-@@ -1,136 +1,424 @@
++@@ -1,136 +1,446 @@
+ -import React, { useState } from 'react'
+ -import type { TradeOffer } from '../../types'
+ +import React, { useEffect, useRef, useState } from 'react'
+@@ -1361,6 +1361,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +import { MessageFormattedString } from '../Text/MessageFormattedString'
+ +import { bundleItemsToShow } from '../Tooltip/BundleTooltip'
+ +import { vanillaTextStyle } from './vanillaText'
+++import { useChoiceNavigation } from '../../hooks/useChoiceNavigation'
+  
+ -interface TradeRowProps {
+ -  trade: TradeOffer
+@@ -1459,7 +1460,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+      <div
+ -      onClick={handleClick}
+ +      className={className}
+-+      style={{
++       style={{
+ +        position: 'absolute',
+ +        top: LABEL_Y * scale,
+ +        left: centerX * scale,
+@@ -1479,7 +1480,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +  const shadow = Math.max(1, Math.round(pixelSize))
+ +  return (
+ +    <span
+-       style={{
+++      style={{
+ +        position: 'absolute',
+ +        left: x * scale,
+ +        top: y * scale,
+@@ -1656,6 +1657,17 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +  const scroll = Math.min(scrollOff, maxScroll)
+ +  const scrollRef = useRef({ scroll, maxScroll, canScroll })
+ +  scrollRef.current = { scroll, maxScroll, canScroll }
+++  const choices = useChoiceNavigation({ root: rootRef, count: trades.length, columns: 1, rows: OFFER_BUTTONS, startRow: scroll, scrollTo: setScrollOff })
+++  const choose = (index: number) => {
+++    setShopItem(index)
+++    void sendAction({ type: 'trade', tradeIndex: index })
+++  }
+++  const offerLabel = (index: number) => {
+++    const trade = trades[index]
+++    const item = (stack: ItemStack) => `${stack.count} ${stack.displayName ?? stack.name ?? stack.type}`.replace(/§[0-9a-fk-orx]/gi, '')
+++    const cost = [item(trade.inputItem1), trade.inputItem2 && item(trade.inputItem2)].filter(Boolean).join(' + ')
+++    return `${state?.tradesLabel ?? 'Trades'} ${index + 1}/${trades.length}: ${cost} → ${item(trade.outputItem)}${isOutOfStock(trade) && state?.outOfStockTooltip ? `. ${state.outOfStockTooltip}` : ''}`
+++  }
+ +
+ +  // The wheel anywhere on the screen scrolls the list (mouseScrolled), the side panels (item list, notes) aside — and a
+ +  // bundle with items under the pointer, whose own wheel picks its item first (AbstractContainerScreen.mouseScrolled:
+@@ -1679,7 +1691,10 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +    target.addEventListener('wheel', onWheel, { passive: false })
+ +    return () => target.removeEventListener('wheel', onWheel)
+ +  }, [])
+-+
++ 
++-  const villagerState = windowState as (typeof windowState & {
++-    trades?: TradeOffer[]
++-  }) | null
+ +  // The scroller dragged (mouseDragged): the row whose place on the bar is under the scroller's middle
+ +  useEffect(() => {
+ +    if (!dragging) return
+@@ -1699,7 +1714,9 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +      window.removeEventListener('mouseup', onUp)
+ +    }
+ +  }, [dragging, scale])
+-+
++ 
++-  const trades = villagerState?.trades ?? []
++-  if (trades.length === 0) return null
+ +  const selected = trades.length ? trades[shopItem] : undefined
+ +
+ +  const onButtonDown = (row: number) => (e: React.MouseEvent) => {
+@@ -1708,8 +1725,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +    const index = row + scroll
+ +    if (index >= trades.length) return
+ +    setFocusedRow(row)
+-+    setShopItem(index)
+-+    void sendAction({ type: 'trade', tradeIndex: index })
+++    choose(index)
+ +  }
+ +
+ +  const onButtonMove = (row: number) => (e: React.MouseEvent) => {
+@@ -1724,10 +1740,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +    e.stopPropagation()
+ +    if (e.button === 0) setDragging(true)
+ +  }
+- 
+--  const villagerState = windowState as (typeof windowState & {
+--    trades?: TradeOffer[]
+--  }) | null
+++
+ +  // The scroller (extractScroller): its place by the first row shown, disabled while all offers fit
+ +  const steps = trades.length + 1 - OFFER_BUTTONS
+ +  let scroller: React.ReactNode
+@@ -1749,9 +1762,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +  } else {
+ +    scroller = <Sprite path={`${SPRITES}/scroller_disabled.png`} x={SCROLL_BAR_X} y={SCROLL_BAR_Y} w={SCROLLER_WIDTH} h={SCROLLER_HEIGHT} />
+ +  }
+- 
+--  const trades = villagerState?.trades ?? []
+--  if (trades.length === 0) return null
+++
+ +  const hovered = hover ? trades[hover.row + scroll] : undefined
+ +  let tooltipItem: ItemStack | null = null
+ +  if (hovered && hover?.part === 'costA') tooltipItem = hovered.inputItem1
+@@ -1774,6 +1785,8 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ -      }}
+ +      ref={rootRef}
+ +      className="mc-inv-villager-trades"
+++      role="group"
+++      aria-label={state?.tradesLabel ?? 'Trades'}
+ +      data-chosen={shopItem}
+ +      data-scroll={scroll}
+ +      style={{ position: 'absolute', left: 0, top: 0, width: IMAGE_WIDTH * scale, height: IMAGE_HEIGHT * scale, pointerEvents: 'none' }}
+@@ -1811,9 +1824,18 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +        <>
+ +          {/* Offer buttons, one a row while there are offers */}
+ +          {Array.from({ length: Math.min(OFFER_BUTTONS, trades.length) }, (_, row) => (
+-+            <div
+++            <button
+++              type="button"
+ +              key={`button-${row}`}
+-+              className="mc-inv-villager-trade-button"
+++              className="mc-inv-villager-trade-button mc-inv-profession-choice"
+++              data-profession-choice="trade"
+++              data-choice-index={row + scroll}
+++              tabIndex={choices.tabIndex(row + scroll)}
+++              aria-label={offerLabel(row + scroll)}
+++              aria-pressed={shopItem === row + scroll}
+++              onFocus={() => { choices.focus(row + scroll); setFocusedRow(row) }}
+++              onKeyDown={e => choices.keyDown(e, row + scroll)}
+++              onClick={e => { if (e.detail === 0) { e.stopPropagation(); choose(row + scroll) } }}
+ +              data-offer={row + scroll}
+ +              data-out-of-stock={trades[row + scroll] && isOutOfStock(trades[row + scroll]) ? '' : undefined}
+ +              style={{
+@@ -1823,14 +1845,14 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..1ffb8cf3f74e52e91e22d57e45523bc7
+ +                width: BUTTON_WIDTH * scale,
+ +                height: BUTTON_HEIGHT * scale,
+ +                pointerEvents: 'auto',
+-+                cursor: 'pointer',
+++                cursor: 'pointer', padding: 0, border: 0, background: 'transparent',
+ +              }}
+ +              onMouseDown={onButtonDown(row)}
+ +              onMouseMove={onButtonMove(row)}
+ +              onMouseLeave={() => setHover(prev => (prev?.row === row ? null : prev))}
+ +            >
+ +              <ButtonBackground highlighted={hover?.row === row || focusedRow === row} />
+-+            </div>
+++            </button>
+ +          ))}
+ +
+ +          {/* The rows' offers, over their buttons: costs, arrow (crossed out of stock), result */}
+@@ -4701,6 +4723,49 @@ index d96bdd0ae38305fa84c7d7bca4b1f4be1a6e1d82..34ef9c53f09794bb02bf336e7b16cf84
+    shulker_box: 'gui/container/shulker_box.png',
+    barrel: 'gui/container/shulker_box.png',
+    cartography_table: 'gui/container/cartography_table.png',
++diff --git a/src/hooks/useChoiceNavigation.ts b/src/hooks/useChoiceNavigation.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..481bc4c349bb03fa4d8a8a581cc2587dda5a0bcc
++--- /dev/null
+++++ b/src/hooks/useChoiceNavigation.ts
++@@ -0,0 +1,37 @@
+++import { type KeyboardEvent, type RefObject, useLayoutEffect, useRef, useState } from 'react'
+++import { choiceIndexForKey, choiceStartRow } from '../utils/choiceNavigation'
+++
+++/** One Tab stop per choice list; arrows scroll and focus an absolute option, never select or trade it. */
+++export const useChoiceNavigation = ({ root, count, columns, rows, startRow, scrollTo }: {
+++  root: RefObject<HTMLElement>; count: number; columns: number; rows: number; startRow: number; scrollTo: (row: number) => void
+++}) => {
+++  const [focused, setFocused] = useState(0)
+++  const wanted = useRef<number>()
+++  useLayoutEffect(() => {
+++    if (wanted.current === undefined) return
+++    if (wanted.current >= count) { wanted.current = undefined; return }
+++    const button = root.current?.querySelector<HTMLElement>(`[data-choice-index="${wanted.current}"]`)
+++    if (!button) return
+++    wanted.current = undefined
+++    button.focus({ preventScroll: true })
+++  }, [focused, startRow, count])
+++  const first = startRow * columns
+++  const tabIndex = Math.max(first, Math.min(Math.min(count, first + rows * columns) - 1, focused))
+++  return {
+++    focus: setFocused,
+++    tabIndex: (index: number) => index === tabIndex ? 0 : -1,
+++    keyDown: (event: KeyboardEvent<HTMLElement>, index: number) => {
+++      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+++      // Native buttons activate Enter on keydown: holding it must not repeatedly move a villager's payment.
+++      if (event.key === 'Enter' && event.repeat) { event.preventDefault(); event.stopPropagation(); return }
+++      const next = choiceIndexForKey(event.key, index, count, columns, rows)
+++      if (next === undefined) return // Escape/Tab/activation keep the existing inventory/native button handling.
+++      event.preventDefault()
+++      event.stopPropagation()
+++      if (next === index) return
+++      wanted.current = next
+++      setFocused(next)
+++      scrollTo(choiceStartRow(next, startRow, count, columns, rows))
+++    },
+++  }
+++}
+ diff --git a/src/hooks/useKeyboardShortcuts.ts b/src/hooks/useKeyboardShortcuts.ts
+ index b7bab06b4cd3df6b6934f74c5ad86080b4fc081d..665a008ac34b8e5e165d4a3bcbefb1d2d5275d65 100644
+ --- a/src/hooks/useKeyboardShortcuts.ts
+@@ -5519,6 +5584,36 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..63eefbf3aceb86947363050491d8548d
+  }
+  
+  export interface EnchantingWindowState extends InventoryWindowState {
++diff --git a/src/utils/choiceNavigation.ts b/src/utils/choiceNavigation.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..90f57e6ed60dba3174459d41f1311e016b415862
++--- /dev/null
+++++ b/src/utils/choiceNavigation.ts
++@@ -0,0 +1,24 @@
+++/** Absolute option index for a list/grid key. Focus moves without activating a choice. */
+++export const choiceIndexForKey = (key: string, current: number, count: number, columns: number, rows: number): number | undefined => {
+++  if (!count) return undefined
+++  const last = count - 1
+++  const index = Math.max(0, Math.min(last, current))
+++  switch (key) {
+++    case 'ArrowUp': return index < columns ? index : index - columns
+++    case 'ArrowDown': return Math.floor(index / columns) === Math.floor(last / columns) ? index : Math.min(last, index + columns)
+++    case 'ArrowLeft': return index % columns ? index - 1 : index
+++    case 'ArrowRight': return index % columns < columns - 1 ? Math.min(last, index + 1) : index
+++    case 'Home': return 0
+++    case 'End': return last
+++    case 'PageUp': return Math.max(0, Math.floor(index / columns) - rows) * columns + index % columns
+++    case 'PageDown': return Math.min(last, Math.min(Math.floor(last / columns), Math.floor(index / columns) + rows) * columns + index % columns)
+++    default: return undefined
+++  }
+++}
+++
+++/** First visible row needed to reveal the focused option, bounded by the actual list/grid. */
+++export const choiceStartRow = (index: number, start: number, count: number, columns: number, rows: number): number => {
+++  const row = Math.floor(index / columns)
+++  const next = row < start ? row : row >= start + rows ? row - rows + 1 : start
+++  return Math.max(0, Math.min(Math.max(0, Math.ceil(count / columns) - rows), next))
+++}
+ diff --git a/src/utils/enchantTable.ts b/src/utils/enchantTable.ts
+ index bfb3d5135de24f138e5fec4c39c3c64660c6f984..8cda719cece28b4e4aa98f13265a32102c5033ee 100644
+ --- a/src/utils/enchantTable.ts
+diff --git a/src/react/inventory/InventoryKeyboard.css b/src/react/inventory/InventoryKeyboard.css
+index a28a787..d38d0f5 100644
+--- a/src/react/inventory/InventoryKeyboard.css
++++ b/src/react/inventory/InventoryKeyboard.css
+@@ -1,6 +1,7 @@
+ .mc-inv-overlay-window > .mc-inv-root .mc-inv-slot-wrapper > [data-slot]:focus-visible,
+ .creative-inventory .mc-inv-slot-wrapper > [data-slot]:focus-visible,
+-.creative-tab:focus-visible {
++.creative-tab:focus-visible,
++.mc-inv-profession-choice:focus-visible {
+   outline: 1px solid white;
+   z-index: 1;
+ }
+@@ -10,3 +11,7 @@
+   border: 0;
+   background: transparent;
+ }
++
++.mc-inv-profession-choice:focus-visible {
++  outline-offset: -1px;
++}
+diff --git a/src/react/inventory/InventoryKeyboard.tsx b/src/react/inventory/InventoryKeyboard.tsx
+index c16b405..6b65031 100644
+--- a/src/react/inventory/InventoryKeyboard.tsx
++++ b/src/react/inventory/InventoryKeyboard.tsx
+@@ -97,7 +97,7 @@ export const InventoryKeyboard = ({ root, inventoryType, creative = false }: {
+     const tabToGroup = (e: KeyboardEvent, target: HTMLElement | null, currentSlot: HTMLElement | null) => {
+       const groups = new Set<string>()
+       const controls = Array.from(container.querySelectorAll<HTMLElement>(controlSelector)).filter(control => {
+-        if (!visible(control)) return false
++        if (!visible(control) || control.tabIndex < 0) return false
+         if (!slotIn(control)) return true
+         const group = groupOf(control)
+         if (groups.has(group)) return false
+@@ -105,8 +105,10 @@ export const InventoryKeyboard = ({ root, inventoryType, creative = false }: {
+         return true
+       })
+       if (!controls.length) return
++      const currentChoice = target?.closest<HTMLElement>('[data-profession-choice]')
+       const current = currentSlot ? controls.findIndex(control => slotIn(control) && groupOf(control) === groupOf(currentSlot))
+-        : target ? controls.indexOf(target) : -1
++        : currentChoice ? controls.findIndex(control => control.dataset.professionChoice === currentChoice.dataset.professionChoice)
++          : target ? controls.indexOf(target) : -1
+       const fromGame = current === -1 && !e.shiftKey
+       const book = container.querySelector<HTMLElement>('[data-recipe-book="button"], [data-recipe-book="panel"] input')
+       const selectedTab = container.querySelector<HTMLElement>('.creative-tab[aria-pressed="true"]')
+@@ -192,7 +194,12 @@ export const InventoryKeyboard = ({ root, inventoryType, creative = false }: {
+     }
+     const focus = (e: FocusEvent) => {
+       if (!active()) return
+-      const slot = slotIn(e.target instanceof HTMLElement ? e.target : null)
++      const target = e.target instanceof HTMLElement ? e.target : null
++      if (target?.matches('[data-profession-choice]:focus-visible')) {
++        narrateFocusedWidget(target.getAttribute('aria-label') ?? '')
++        return
++      }
++      const slot = slotIn(target)
+       if (!slot?.matches(':focus-visible')) return
+       const id = slotId(slot)
+       const item = latest.current.getSlot(id)?.item
+diff --git a/src/react/inventory/StationLayers.tsx b/src/react/inventory/StationLayers.tsx
+index 28f6dec..6907cc2 100644
+--- a/src/react/inventory/StationLayers.tsx
++++ b/src/react/inventory/StationLayers.tsx
+@@ -13,6 +13,7 @@
+ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+ import { ItemCanvas, Tooltip, useInventoryContext, useScale } from 'minecraft-inventory/src'
+ import { bundleItemsToShow } from 'minecraft-inventory/src/components/Tooltip/BundleTooltip'
++import { useChoiceNavigation } from 'minecraft-inventory/src/hooks/useChoiceNavigation'
+ import type { InventoryTypeDefinition, ItemStack } from 'minecraft-inventory/src/types'
+ import PItem from 'prismarine-item'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+@@ -232,11 +233,13 @@ const TextTooltip = ({ text, maxWidth }: { text: string, maxWidth?: number }) =>
+ }
+ 
+ /** The layer's root: the screen's size, the mouse passing through but where its parts take it */
+-const LayerRoot = ({ definition, children, rootRef, testId }: { definition: InventoryTypeDefinition, children: React.ReactNode, rootRef: React.RefObject<HTMLDivElement>, testId: string }) => {
++const LayerRoot = ({ definition, children, rootRef, testId, label }: { definition: InventoryTypeDefinition, children: React.ReactNode, rootRef: React.RefObject<HTMLDivElement>, testId: string, label?: string }) => {
+   const { scale } = useScale()
+   return <div
+     ref={rootRef}
+     data-test-id={testId}
++    role={label ? 'group' : undefined}
++    aria-label={label}
+     style={{ position: 'absolute', left: 0, top: 0, width: definition.backgroundWidth * scale, height: definition.backgroundHeight * scale, pointerEvents: 'none' }}
+   >{children}</div>
+ }
+@@ -432,6 +435,8 @@ const LoomLayer = ({ definition, win }: LayerProps) => {
+   const active = display && patterns.length > PATTERN_COLUMNS * PATTERN_ROWS
+   const [scroll, setScroll] = useState({ offs: 0, startRow: 0 })
+   const [scrolling, setScrolling] = useState(false)
++  const choices = useChoiceNavigation({ root, count: display ? patterns.length : 0, columns: PATTERN_COLUMNS, rows: PATTERN_ROWS, startRow: scroll.startRow,
++    scrollTo: row => setScroll({ startRow: row, offs: offRows > 0 ? row / offRows : 0 }) })
+   // (containerChanged: a list shorter than the row shown first is shown from its top)
+   useEffect(() => {
+     if (scroll.startRow && scroll.startRow >= totalRows) setScroll({ offs: 0, startRow: 0 })
+@@ -462,15 +467,19 @@ const LoomLayer = ({ definition, win }: LayerProps) => {
+   const dyeName = dyeOf(dye && { ...dye, name: lookups.itemName(dye.type) }) ?? 'white'
+   const tooltip = hovered && hovered.index !== selected ? translateText(`${patterns[hovered.index].translationKey}.${dyeName}`) : undefined
+ 
++  const choosePattern = (index: number) => {
++    if (!display || index < 0 || index >= patterns.length) return
++    predictData(win, 0, index)
++    uiSound('ui.loom.select_pattern')
++    sendButton(win, index)
++  }
+   const onGridDown = (e: React.MouseEvent) => {
+     const point = guiPoint(root.current, e, scale)
+     if (!point || !display) return
+     for (const button of buttons) {
+       if (point.x < button.x || point.y < button.y || point.x >= button.x + PATTERN_SIZE || point.y >= button.y + PATTERN_SIZE) continue
+       // (LoomMenu.clickMenuButton: a pattern of the list, chosen at once, the server told — the one chosen again too)
+-      predictData(win, 0, button.index)
+-      uiSound('ui.loom.select_pattern')
+-      sendButton(win, button.index)
++      choosePattern(button.index)
+       return
+     }
+   }
+@@ -478,7 +487,7 @@ const LoomLayer = ({ definition, win }: LayerProps) => {
+   const resultLayers = result ? bannerItemLayers(result, entries) : undefined
+   const resultBase = result ? bannerColorOf(lookups.itemName(result.type)) : undefined
+ 
+-  return <LayerRoot definition={definition} rootRef={root} testId='loom-patterns'>
++  return <LayerRoot definition={definition} rootRef={root} testId='loom-patterns' label={translateText('container.loom', 'Loom')}>
+     <Sprite
+       src={active ? sprite('gui/sprites/container/loom/scroller.png', loomScroller) : sprite('gui/sprites/container/loom/scroller_disabled.png', loomScrollerDisabled)}
+       x={SCROLLER_X} y={PATTERNS_Y + Math.trunc(41 * scroll.offs)} w={SCROLLER_W} h={SCROLLER_H} scale={scale}
+@@ -486,15 +495,31 @@ const LoomLayer = ({ definition, win }: LayerProps) => {
+     {resultLayers && resultBase && !hasMaxPatterns && <BannerPreview base={resultBase} blockEntity={resultLayers.blockEntity} x={141} y={8} />}
+     {/* (5 pixels around the result slot, the game's at 143, 57) */}
+     {hasMaxPatterns && <Sprite src={sprite('gui/sprites/container/loom/error.png', loomError)} x={138} y={52} w={26} h={26} scale={scale} />}
++    {/* The background still swallows blank-grid mouse presses; real choice buttons sit above it. */}
++    <Area x={PATTERNS_X} y={PATTERNS_Y} w={PATTERN_SIZE * PATTERN_COLUMNS} h={PATTERN_SIZE * PATTERN_ROWS} cursor={hovered ? 'pointer' : undefined} onMouseDown={onGridDown} />
+     {buttons.map(({ index, x, y }) => {
+       const [name, bundled] = index === selected ? ['pattern_selected', loomPatternSelected]
+         : index === hovered?.index ? ['pattern_highlighted', loomPatternHighlighted] : ['pattern', loomPattern]
+       return <div key={index} data-pattern={patterns[index].key}>
+         <Sprite src={sprite(`gui/sprites/container/loom/${name}.png`, bundled)} x={x} y={y} w={PATTERN_SIZE} h={PATTERN_SIZE} scale={scale} />
+         <ButtonBanner assetId={patterns[index].assetId} x={x} y={y} />
++        <button
++          type='button'
++          className='mc-inv-profession-choice'
++          data-profession-choice='loom'
++          data-choice-index={index}
++          tabIndex={choices.tabIndex(index)}
++          aria-label={`${translateText(`${patterns[index].translationKey}.${dyeName}`)}, ${index + 1}/${patterns.length}`}
++          aria-pressed={index === selected}
++          onFocus={() => choices.focus(index)}
++          onKeyDown={e => choices.keyDown(e, index)}
++          onMouseDown={e => { e.stopPropagation(); if (e.button === 0) choosePattern(index) }}
++          onClick={e => { if (e.detail === 0) { e.stopPropagation(); choosePattern(index) } }}
++          style={{ position: 'absolute', left: x * scale, top: y * scale, width: PATTERN_SIZE * scale, height: PATTERN_SIZE * scale, pointerEvents: 'auto', cursor: 'pointer', padding: 0, border: 0, background: 'transparent' }}
++        />
+       </div>
+     })}
+-    <Area x={PATTERNS_X} y={PATTERNS_Y} w={PATTERN_SIZE * PATTERN_COLUMNS} h={PATTERN_SIZE * PATTERN_ROWS} cursor={hovered ? 'pointer' : undefined} onMouseDown={onGridDown} />
++
+     {/* (the scroll bar takes a press from 9 to 65 pixels down, as the game's) */}
+     <Area x={SCROLLER_X} y={9} w={SCROLLER_W} h={LOOM_TRACK} cursor={active ? (scrolling ? 'ns-resize' : 'pointer') : 'not-allowed'} onMouseDown={() => setScrolling(true)} />
+     {tooltip && <TextTooltip text={tooltip} />}
+diff --git a/src/react/inventory/professionNavigation.test.ts b/src/react/inventory/professionNavigation.test.ts
+new file mode 100644
+index 0000000..8dec531
+--- /dev/null
++++ b/src/react/inventory/professionNavigation.test.ts
+@@ -0,0 +1,28 @@
++import { expect, test } from 'vitest'
++import { choiceIndexForKey, choiceStartRow } from 'minecraft-inventory/src/utils/choiceNavigation'
++
++test('merchant navigation preserves absolute offer indices across the seven visible rows without activating offers', () => {
++  const next = choiceIndexForKey('ArrowDown', 6, 12, 1, 7)!
++  expect(next).toBe(7)
++  expect(choiceStartRow(next, 0, 12, 1, 7)).toBe(1)
++  expect(choiceIndexForKey('End', next, 12, 1, 7)).toBe(11)
++  expect(choiceStartRow(11, 1, 12, 1, 7)).toBe(5)
++  expect(choiceIndexForKey('ArrowDown', 11, 12, 1, 7)).toBe(11)
++  expect(choiceIndexForKey('PageUp', 11, 12, 1, 7)).toBe(4)
++  expect(choiceIndexForKey('Enter', 7, 12, 1, 7)).toBeUndefined()
++  expect(choiceIndexForKey('Escape', 7, 12, 1, 7)).toBeUndefined()
++})
++
++test('loom navigation stays in its four-column rows, scrolls to the last partial row and returns to the first motif', () => {
++  expect(choiceIndexForKey('ArrowRight', 3, 21, 4, 4)).toBe(3)
++  expect(choiceIndexForKey('ArrowLeft', 4, 21, 4, 4)).toBe(4)
++  expect(choiceIndexForKey('ArrowDown', 3, 21, 4, 4)).toBe(7)
++  expect(choiceIndexForKey('ArrowUp', 2, 21, 4, 4)).toBe(2)
++  expect(choiceIndexForKey('ArrowDown', 21, 23, 4, 4)).toBe(21)
++  const last = choiceIndexForKey('End', 7, 21, 4, 4)!
++  expect(last).toBe(20)
++  expect(choiceStartRow(last, 0, 21, 4, 4)).toBe(2)
++  expect(choiceIndexForKey('ArrowDown', 19, 21, 4, 4)).toBe(20)
++  expect(choiceStartRow(choiceIndexForKey('Home', last, 21, 4, 4)!, 2, 21, 4, 4)).toBe(0)
++  expect(choiceIndexForKey('ArrowDown', 0, 0, 4, 4)).toBeUndefined()
++})

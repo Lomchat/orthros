@@ -43,7 +43,7 @@ The observed run received 39 configuration packets (brand, enabled features, kno
 
 The server log confirmed the player joined and immediately disconnected. Result JSON is explicitly `phaseReached: "play", playable: false`; it retains registry key/ID metadata and packet hashes, not registry NBT copies. Large incoming packets are hashed instead of hex-dumped. The probe has a 30-second total deadline, a 10-second socket inactivity timeout and a 256-configuration-packet budget. This is a network progression proof, not a validation of Play field semantics or a working web client.
 
-The JVM exited cleanly (code 0), port 26645 released, peak RSS **635.63 MiB**, minimum available memory **47158.24 MiB**. CPU count remained 2, heap cap 1 GiB. One attempt before the server's `Done` closed normally; the retry after readiness produced the result above. Evidence was retained in `/tmp/orthros-scratch/login-26-4-play-r15/{play-probe.json,server.log,server-memory.json}`. The five CPU tests include a synthetic nested-NBT registry alignment fixture and malformed/truncated/absent-data rejection; they require no server.
+The JVM exited cleanly (code 0), port 26645 released, peak RSS **635.63 MiB**, minimum available memory **47158.24 MiB**. CPU count remained 2, heap cap 1 GiB. One attempt before the server's `Done` closed normally. The retry after readiness produced the result above. The probe trace and memory measurements are archived in `data/proof/minecraft-2026-12-10/advance-2026-12-12/r15/`. The five CPU tests include a synthetic nested-NBT registry alignment fixture and malformed, truncated and absent data rejection.
 
 ## Remaining web-client blockers and primary references
 
