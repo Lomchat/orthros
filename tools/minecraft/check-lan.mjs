@@ -72,17 +72,30 @@ try {
   step('host in its world');
   await host.page.waitForTimeout(3000);
   const lanButton = host.frame.getByText('Open to LAN', { exact: true });
-  for (let i = 0; i < 5 && !await lanButton.isVisible(); i++) {
+  const worldOptions = host.frame.getByText('World Options...', { exact: true });
+  const lanMenu = lanButton.or(worldOptions).first();
+  for (let i = 0; i < 5 && !await lanMenu.isVisible(); i++) {
     await host.frame.evaluate(() => { if (window.activeModalStack.at(-1)?.reactType !== 'pause-screen') window.showModal({ reactType: 'pause-screen' }); });
-    await lanButton.waitFor({ timeout: 3000 }).catch(() => {});
+    await lanMenu.waitFor({ timeout: 3000 }).catch(() => {});
   }
-  await lanButton.click({ timeout: 10000 });
-  const mode = host.frame.getByText(/^Game Mode: /);
-  await mode.waitFor({ timeout: 10000 });
-  for (let i = 0; i < 4 && !/Creative/.test(await mode.textContent()); i++) await mode.click();
-  console.log('LAN SCREEN', JSON.stringify(await host.frame.locator('.screen-content').first().innerText()));
-  await host.page.screenshot({ path: `${out}/1-lan-screen.png` });
-  await host.frame.getByText('Start LAN World', { exact: true }).click();
+  if (await worldOptions.isVisible()) {
+    await worldOptions.click();
+    const commands = host.frame.getByText(/^(?:Allow )?Commands: (Off|No)$/i).first();
+    if (await commands.isVisible()) await commands.click();
+    const mode = host.frame.getByText(/^Default Game Mode: /).first();
+    for (let i = 0; i < 4 && !/Creative/.test(await mode.textContent()); i++) await mode.click();
+    await host.frame.getByText(/^LAN: (Off|No)$/i).first().click();
+    await host.page.screenshot({ path: `${out}/1-lan-screen.png` });
+    await host.frame.getByText('Apply Changes', { exact: true }).click();
+  } else {
+    await lanButton.click({ timeout: 10000 });
+    const mode = host.frame.getByText(/^Game Mode: /);
+    await mode.waitFor({ timeout: 10000 });
+    for (let i = 0; i < 4 && !/Creative/.test(await mode.textContent()); i++) await mode.click();
+    console.log('LAN SCREEN', JSON.stringify(await host.frame.locator('.screen-content').first().innerText()));
+    await host.page.screenshot({ path: `${out}/1-lan-screen.png` });
+    await host.frame.getByText('Start LAN World', { exact: true }).click();
+  }
   await host.frame.getByText(/Local game hosted with the code/).first().waitFor({ state: 'attached', timeout: 20000 });
   const line = await host.frame.evaluate(() => /Local game hosted with the code \S*/.exec(document.body.textContent)?.[0] ?? '');
   const code = /\[([A-Z0-9]{6})\]/.exec(line)?.[1];
