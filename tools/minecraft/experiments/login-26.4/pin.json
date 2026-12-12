@@ -1,0 +1,12 @@
+{
+  "version": "26.4",
+  "protocol": 778,
+  "versionJson": "https://piston-meta.mojang.com/v1/packages/f28593f100192e4ff35c66734d29aad86fc7afd8/26.4.json",
+  "versionJsonSha1": "f28593f100192e4ff35c66734d29aad86fc7afd8",
+  "server": { "url": "https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar", "sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27", "size": 64185881 },
+  "client": { "url": "https://piston-data.mojang.com/v1/objects/4c2bf9e253762186ec9d85a4583ace96caa2a82e/client.jar", "sha1": "4c2bf9e253762186ec9d85a4583ace96caa2a82e", "size": 42626456 },
+  "javaMajor": 25,
+  "loginPackets": { "toClient": { "setupCompression": 3, "loginFinished": 2, "applyOptions": 6 }, "toServer": { "loginAcknowledged": 3, "optionsApplied": 5 } },
+  "flags": { "encryption": 1, "compression": 2 },
+  "references": ["LoginProtocols", "ConnectionOptionsPacket", "ClientHandshakePacketListenerImpl.handleCompression", "ClientHandshakePacketListenerImpl.applyConnectionOptions", "ServerLoginPacketListenerImpl.handleOptionsEnabled", "ServerLoginPacketListenerImpl.handleLoginAcknowledgement"]
+}
