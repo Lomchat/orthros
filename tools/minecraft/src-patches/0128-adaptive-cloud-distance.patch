@@ -1,0 +1,110 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 3a4cfe86456ba26a084ea83b194c9461974b6bc1..ecd0ea27676d2bf992a01bc0c718ea129d778b59 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -37,7 +37,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..68eb2f0898dda0a5591351b678dc087e7b554522 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..413340e55c4cd936ad0faec7a39ce829e2af23a5 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -85,7 +85,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..68eb2f0898dda0a5591351b678dc087e
+ +  /** Entity Distance (Options.entityDistanceScaling, 0.5-5): the entities' render distance (Entity.shouldRenderAtSqrDistance) */
+ +  entityDistanceScaling: 1,
+ +  /** Cloud Distance (Options.cloudRange, 2-128 chunks): clouds built and faded out within it */
+-+  cloudRange: 64,
+++  cloudRange: 0,
+ +  /** Clouds Fast (CloudStatus.FAST): flat clouds, one face per cell */
+ +  cloudsFast: false,
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+@@ -30160,7 +30160,7 @@ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..3a15fcc0210b17824e187dcd8e64c994
+    const localY = -Math.random() * 0.6 - 0.3
+    _itemParticleOffset.set(localX, localY, -0.6).applyQuaternion(camQuat)
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+-index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..0bdf9d2ebd074177bbab7553b81309263d40e77c 100644
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f4776adf10e 100644
+ --- a/src/three/modules/clouds.ts
+ +++ b/src/three/modules/clouds.ts
+ @@ -3,7 +3,6 @@ import * as THREE from 'three'
+@@ -30270,7 +30270,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..0bdf9d2ebd074177bbab7553b8130926
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
+      geometry.setAttribute('shade', new THREE.BufferAttribute(data.shades, 1))
+-@@ -179,9 +177,10 @@ export class CloudsModule implements RendererModuleController {
++@@ -179,9 +177,13 @@ export class CloudsModule implements RendererModuleController {
+      old.dispose()
+    }
+  
+@@ -30279,11 +30279,14 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..0bdf9d2ebd074177bbab7553b8130926
+    private cloudRadius(): number {
+ -    return THREE.MathUtils.clamp(this.worldRenderer.viewDistance * 16 * 2, MIN_RADIUS, MAX_RADIUS)
+ +    const range = Number(this.worldRenderer.worldRendererConfig.cloudRange)
+-+    return THREE.MathUtils.clamp(Number.isFinite(range) ? Math.round(range) : DEFAULT_CLOUD_RANGE, 2, 128) * 16
+++    if (!Number.isFinite(range) || range <= 0) {
+++      return THREE.MathUtils.clamp(this.worldRenderer.viewDistance * 32, 256, 576)
+++    }
+++    return THREE.MathUtils.clamp(Math.round(range), 2, 128) * 16
+    }
+  
+    /** Rebuild the geometry when the camera or the drifting pattern left the cell it is centred on. Only call between frames. */
+-@@ -192,21 +191,22 @@ export class CloudsModule implements RendererModuleController {
++@@ -192,21 +194,22 @@ export class CloudsModule implements RendererModuleController {
+      const centerX = Math.floor((sceneOrigin.x + this.drift) / CLOUD_CELL_SIZE)
+      const centerZ = Math.floor(sceneOrigin.z / CLOUD_CELL_SIZE)
+      const radiusCells = Math.ceil(this.cloudRadius() / CLOUD_CELL_SIZE)
+@@ -30311,7 +30314,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..0bdf9d2ebd074177bbab7553b8130926
+  
+      // Compute in doubles so the GPU only ever sees camera-relative offsets. The cell is the one the installed geometry
+      // was built around, which may lag the camera by a frame, the geometry covers far more than that.
+-@@ -218,18 +218,18 @@ export class CloudsModule implements RendererModuleController {
++@@ -218,18 +221,18 @@ export class CloudsModule implements RendererModuleController {
+      )
+      this.group.updateMatrixWorld(true)
+  
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index cf51a70352f38ee95f06bbc1875d986a45153b49..6c8de26f1c027de1b8db14e544010f5d2e931e56 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -105,8 +105,8 @@ export const defaultOptions = {
+   mipmapLevels: 0,
+   /** Entity Distance (entityDistanceScaling, 0.5-5) */
+   entityDistanceScaling: 1,
+-  /** Cloud Distance (cloudRange, 2-128 chunks) */
+-  cloudRange: lowEndDevice ? 32 : 64,
++  /** Cloud Distance (cloudRange, 2-128 chunks), 0 follows render distance */
++  cloudRange: 0,
+   /** Clouds: Fast (flat) rather than Fancy, when cloudsRendering */
+   cloudsFast: false,
+   /** See-Through Leaves (cutoutLeaves) */
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 8f2c879bfd17488ca518ead490cb68421a552545..5c346f115fb6a2db99a4e875dbdf815ac2dba607 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -380,7 +380,10 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+           set (p) { options.entityDistanceScaling = p / 4 },
+         }),
+         menuBlur,
+-        slider('cloudRange', 2, 128, (v) => valueLabel(text(['options.renderCloudsDistance', 'Cloud Distance']), text(['options.chunks', '%s Chunks'], v))),
++        slider('cloudRange', 1, 128, (v) => valueLabel(text(['options.renderCloudsDistance', 'Cloud Distance']), v === 1 ? text(['options.guiScale.auto', 'Auto']) : text(['options.chunks', '%s Chunks'], v)), {
++          position: () => options.cloudRange || 1,
++          set (v) { options.cloudRange = v === 1 ? 0 : v },
++        }),
+         bool('cutoutLeaves', ['options.cutoutLeaves', 'See-Through Leaves'], {
+           tooltip: optionTooltip(['options.cutoutLeaves.tooltip', 'Allows you to see through gaps in leaves. Disabling improves performance.']),
+         }),
+diff --git a/src/videoSettings.ts b/src/videoSettings.ts
+index 7426701cc02c6c849b975cf3eadd3c67801f8e05..6424de61cd0e0010a8aeaa1b1147b11e22535713 100644
+--- a/src/videoSettings.ts
++++ b/src/videoSettings.ts
+@@ -168,7 +168,7 @@ export const watchVideoSettings = () => {
+     config.textureFiltering = o.textureFiltering
+     config.maxAnisotropyBit = Math.min(3, Math.max(1, Math.round(o.maxAnisotropyBit)))
+     config.entityDistanceScaling = Math.min(5, Math.max(0.5, o.entityDistanceScaling))
+-    config.cloudRange = Math.min(128, Math.max(2, Math.round(o.cloudRange)))
++    config.cloudRange = o.cloudRange > 0 ? Math.min(128, Math.max(2, Math.round(o.cloudRange))) : 0
+     config.cloudsFast = o.cloudsFast
+   })
+   // (Options: biomeBlendRadius and cutoutLeaves call LevelExtractor.allChanged)

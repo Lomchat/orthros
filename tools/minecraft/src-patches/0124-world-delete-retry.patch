@@ -1,0 +1,157 @@
+diff --git a/src/browserfs.ts b/src/browserfs.ts
+index 4c13cdee50421b60df12f1cb8cebb36cccf7b3ed..b24a43e25a72429c8a8434866cc5720c74136fcd 100644
+--- a/src/browserfs.ts
++++ b/src/browserfs.ts
+@@ -1,4 +1,5 @@
+ import { join } from 'path'
++import { removeDirectoryTree } from './removeDirectoryTree'
+ import { promisify } from 'util'
+ import fs from 'fs'
+ import sanitizeFilename from 'sanitize-filename'
+@@ -276,38 +277,9 @@ export const mountExportFolder = async () => {
+ //   return true
+ // }
+ 
+-export async function removeFileRecursiveAsync (path, removeDirectoryItself = true) {
+-  const errors = [] as Array<[string, Error]>
+-  try {
+-    const files = await fs.promises.readdir(path)
+-
+-    // Use Promise.all to parallelize file/directory removal
+-    await Promise.all(files.map(async (file) => {
+-      const curPath = join(path, file)
+-      const stats = await fs.promises.stat(curPath)
+-      if (stats.isDirectory()) {
+-        // Recurse
+-        await removeFileRecursiveAsync(curPath)
+-      } else {
+-        // Delete file
+-        await fs.promises.unlink(curPath)
+-      }
+-    }))
+-
+-    // After removing all files/directories, remove the current directory
+-    if (removeDirectoryItself) {
+-      await fs.promises.rmdir(path)
+-    }
+-  } catch (error) {
+-    errors.push([path, error])
+-  }
+-
+-  if (errors.length) {
+-    setTimeout(() => {
+-      console.error(errors)
+-      throw new Error(`Error removing directories/files: ${errors.map(([path, err]) => `${path}: ${err.message}`).join(', ')}`)
+-    })
+-  }
++/** Errors reach the world's deletion screen; a retry continues after a partial deletion. */
++export async function removeFileRecursiveAsync (path: string, removeDirectoryItself = true) {
++  await removeDirectoryTree(fs.promises, path, removeDirectoryItself)
+ }
+ 
+ 
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index d260c05df69dd9e357ec08b73e8c5baae9db65b8..dad78fe1dfc02e94ce01abf6852857412516db9f 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -380,7 +380,7 @@ const Inner = () => {
+         // (the question's screen shows the deletion going on — the game's ProgressScreen has no text either)
+         confirmDeleteWorld(title, async () => {
+           await removeFileRecursiveAsync(worldPath)
+-          // (it keeps its failures to itself: a world still there was not deleted)
++          // (verify the storage backend removed the directory before reporting success)
+           if (await fs.promises.stat(worldPath).then(() => true, () => false)) throw new Error(`${worldPath} not deleted`)
+         })
+       }
+diff --git a/src/removeDirectoryTree.test.ts b/src/removeDirectoryTree.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d241f2cf49d9e8df612c3eaee41e4a8df76eb470
+--- /dev/null
++++ b/src/removeDirectoryTree.test.ts
+@@ -0,0 +1,42 @@
++import { expect, test } from 'vitest'
++import { removeDirectoryTree } from './removeDirectoryTree'
++
++test('partial deletion rejects, stops further writes and can be retried without overlapping removals', async () => {
++  const dirs = new Map([['/world', ['first.dat', 'region']], ['/world/region', ['second.dat', 'third.dat']]])
++  const files = new Set(['/world/first.dat', '/world/region/second.dat', '/world/region/third.dat'])
++  const absent = () => Object.assign(new Error('missing'), { code: 'ENOENT' })
++  const failure = Object.assign(new Error('storage write refused'), { code: 'EACCES' })
++  let fail = true
++  let writing = false
++  const fs = {
++    async readdir(path: string) { const entries = dirs.get(path); if (!entries) throw absent(); return [...entries] },
++    async stat(path: string) { if (!dirs.has(path) && !files.has(path)) throw absent(); return { isDirectory: () => dirs.has(path) } },
++    async unlink(path: string) {
++      expect(writing).toBe(false)
++      writing = true
++      try {
++        await Promise.resolve()
++        if (path.endsWith('second.dat') && fail) { fail = false; throw failure }
++        if (!files.delete(path)) throw absent()
++        const parent = path.slice(0, path.lastIndexOf('/'))
++        dirs.set(parent, dirs.get(parent)!.filter(name => `${parent}/${name}` !== path))
++      } finally { writing = false }
++    },
++    async rmdir(path: string) {
++      if (!dirs.has(path)) throw absent()
++      expect(dirs.get(path)).toEqual([])
++      dirs.delete(path)
++      const parent = path.slice(0, path.lastIndexOf('/'))
++      if (dirs.has(parent)) dirs.set(parent, dirs.get(parent)!.filter(name => `${parent}/${name}` !== path))
++    },
++  }
++  await expect(removeDirectoryTree(fs, '/world')).rejects.toBe(failure)
++  expect(files).toEqual(new Set(['/world/region/second.dat', '/world/region/third.dat']))
++  await removeDirectoryTree(fs, '/world')
++  expect(files.size).toBe(0)
++  expect(dirs.size).toBe(0)
++  await removeDirectoryTree(fs, '/world') // already removed: the same deletion can be retried
++  dirs.set('/keep', [])
++  await removeDirectoryTree(fs, '/keep', false)
++  expect(dirs.has('/keep')).toBe(true)
++})
+diff --git a/src/removeDirectoryTree.ts b/src/removeDirectoryTree.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..94578dd5c1ed64a8fbd719215c98a508ce751388
+--- /dev/null
++++ b/src/removeDirectoryTree.ts
+@@ -0,0 +1,38 @@
++import { join } from 'path'
++
++type RemovalFs = {
++  readdir(path: string): Promise<string[]>
++  stat(path: string): Promise<{ isDirectory(): boolean }>
++  unlink(path: string): Promise<void>
++  rmdir(path: string): Promise<void>
++}
++const missing = (error: unknown) => (error as { code?: string })?.code === 'ENOENT'
++
++/** Delete one browser FS tree at a time. Failures reject the awaited operation; missing entries make a partial
++ * deletion safe to retry. Keep the root when clearing a directory's contents. */
++export async function removeDirectoryTree(fs: RemovalFs, path: string, removeDirectoryItself = true): Promise<void> {
++  let files: string[]
++  try {
++    files = await fs.readdir(path)
++  } catch (error) {
++    if (missing(error)) return
++    throw error
++  }
++  for (const file of files) {
++    const child = join(path, file)
++    try {
++      const stats = await fs.stat(child)
++      if (stats.isDirectory()) await removeDirectoryTree(fs, child)
++      else await fs.unlink(child)
++    } catch (error) {
++      if (!missing(error)) throw error
++    }
++  }
++  if (removeDirectoryItself) {
++    try {
++      await fs.rmdir(path)
++    } catch (error) {
++      if (!missing(error)) throw error
++    }
++  }
++}

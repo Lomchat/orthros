@@ -1,0 +1,249 @@
+diff --git a/src/narrator.focus.test.ts b/src/narrator.focus.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b2792d6a1a1114692b183280084bf1395857923
+--- /dev/null
++++ b/src/narrator.focus.test.ts
+@@ -0,0 +1,28 @@
++import { expect, test, vi } from 'vitest'
++vi.mock('./optionsStorage', () => ({ options: { narrator: 'off' } }))
++vi.mock('./gameLanguage', () => ({ gameLocale: () => 'fr_fr', gameText: (_key: string, fallback: string) => fallback }))
++vi.mock('./react/NotificationProvider', () => ({ showNotification: () => {} }))
++import { options } from './optionsStorage'
++import { narrateFocusedWidget } from './narrator'
++
++test('focus narration speaks only in All and only through a local voice', () => {
++  const local = { localService: true, lang: 'fr-FR' }
++  const remote = { localService: false, lang: 'fr-FR' }
++  let voices = [remote, local]
++  const speak = vi.fn(), cancel = vi.fn()
++  vi.stubGlobal('speechSynthesis', { getVoices: () => voices, speak, cancel })
++  vi.stubGlobal('SpeechSynthesisUtterance', class { voice: unknown; lang = ''; constructor(public text: string) {} })
++  try {
++    for (const status of ['off', 'chat', 'system'] as const) {
++      options.narrator = status
++      narrateFocusedWidget('Multijoueur')
++    }
++    expect(speak).not.toHaveBeenCalled()
++    options.narrator = 'all'
++    narrateFocusedWidget('Multijoueur')
++    expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Multijoueur', voice: local })
++    voices = [remote]
++    narrateFocusedWidget('Serveur')
++    expect(speak).toHaveBeenCalledTimes(1)
++  } finally { vi.unstubAllGlobals() }
++})
+diff --git a/src/narrator.ts b/src/narrator.ts
+index 2d3077a6c3c85e78b66bcc0db3bb9f43507d2db4..f8b02fad1387bbf5d2978c20aca9d19ccec65d2d 100644
+--- a/src/narrator.ts
++++ b/src/narrator.ts
+@@ -3,7 +3,7 @@
+ // sends the text away — Chrome's Google voices — is never used), one of the game's language: the players' chat read as
+ // the game reads it ("<name> dit <message>", chat.type.text.narrate) and the system messages, by the setting. Its
+ // hotkey (Narrator Hotkey): Ctrl+B — ⌘+B on a Mac — goes to the next setting, with the game's toast and the setting
+-// said aloud (GameNarrator.updateNarratorStatus). Not done: the screens' narration (buttons and fields as focus moves).
++// said aloud (GameNarrator.updateNarratorStatus). Buttons and server options narrate their names on focus in Narrates All; full screen narration remains incomplete.
+ import { options } from './optionsStorage'
+ import { gameLocale, gameText } from './gameLanguage'
+ import { showNotification } from './react/NotificationProvider'
+@@ -50,6 +50,11 @@ const say = (text: string, interrupt = false) => {
+   speech.speak(utterance)
+ }
+ 
++/** A focused screen control's name, with the same local-only voice policy as chat. Never reads an input value. */
++export const narrateFocusedWidget = (label: string) => {
++  if (options.narrator === 'all') say(label, true)
++}
++
+ /** Ctrl+B: the next setting, said and shown as the game does */
+ export const cycleNarrator = () => {
+   const index = STATUSES.findIndex(([id]) => id === options.narrator)
+diff --git a/src/react/Button.tsx b/src/react/Button.tsx
+index ae4cad97be910c02425b8194ca2a5e1e23e4e383..5b88f36853ba84f1ab4805a259242bf322ca421c 100644
+--- a/src/react/Button.tsx
++++ b/src/react/Button.tsx
+@@ -2,6 +2,7 @@ import classNames from 'classnames'
+ import { createContext, FC, Ref, useContext, useLayoutEffect, useRef } from 'react'
+ import { translateTextNodes, useUiLanguage } from '../uiLanguage'
+ import buttonCss from './button.module.css'
++import { narrateFocusedWidget } from '../narrator'
+ import SharedHudVars from './SharedHudVars'
+ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
+@@ -97,6 +98,11 @@ const ButtonBase = (({ label, icon, children, inScreen, rootRef, type = 'button'
+       style={style}
+       className={classNames(buttonCss.button, args.className)}
+       onClick={onClick}
++      onFocus={(event) => {
++        args.onFocus?.(event)
++        const button = event.currentTarget
++        narrateFocusedWidget(button.getAttribute('aria-label') || button.textContent || button.title)
++      }}
+       type={type}
+     >
+       {icon && <PixelartIcon className={buttonCss.icon} iconName={icon} styles={iconStyles} />}
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index 54314a3ac379c286ca6721b8803d3875c3043227..b55ddf028151a401040d123e3fc410fa64414ab5 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -45,6 +45,8 @@ import MessageFormatted from './MessageFormatted'
+ import { TextHoverTooltip } from './TextHoverTooltip'
+ import { splitLines } from './guiText'
+ import styles from './serversList.module.css'
++import { activatesListOption, isTextEditingTarget, listNavigationDirection } from './focusNavigation'
++import { narrateFocusedWidget } from '../narrator'
+ 
+ export const getDefaultProxies = () => {
+   const { defaultProxies, defaultProxy } = miscUiState.appConfig ?? {}
+@@ -220,14 +222,15 @@ const ServerRow = ({ server, index, tick, selected, canMoveUp, canMoveDown, tool
+     ref={rowRef}
+     role='option'
+     aria-selected={selected}
++    aria-label={server.title}
+     tabIndex={0}
+     className={`${styles.row} ${selected ? styles.selected : ''} server-row`}
+-    onFocus={onSelect}
++    onFocus={() => { onSelect(); narrateFocusedWidget(server.title) }}
+     onMouseDown={onSelect}
+     onDoubleClick={() => onAction('load')}
+     onKeyDown={(e) => {
+       // (KeyEvent#isSelection: Enter, Space, the keypad's Enter)
+-      if (e.target === e.currentTarget && ['Enter', 'Space', 'NumpadEnter'].includes(e.code) && !e.shiftKey) {
++      if (activatesListOption(e)) {
+         e.preventDefault()
+         onAction('load')
+       }
+@@ -315,6 +318,7 @@ const ServersListBase = ({
+ }: Props) => {
+   useUiLanguage()
+   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
++  const listRef = useRef<HTMLDivElement>(null)
+   const [tooltipShown, setTooltipShown] = useState<Tooltip>()
+   // (the pinging bars and the scanning dots: their frame every 100 ms while the screen is shown)
+   const [tick, setTick] = useState(0)
+@@ -327,10 +331,16 @@ const ServersListBase = ({
+   useEffect(() => {
+     if (selectedKey === undefined || hidden) return
+     const el = rowRefs.current[selectedKey]
+-    if (el && document.activeElement !== el && !(document.activeElement instanceof HTMLInputElement)) el.focus({ preventScroll: true })
++    if (el && document.activeElement !== el && !isTextEditingTarget(document.activeElement)) el.focus({ preventScroll: true })
+     el?.scrollIntoView({ block: 'nearest' })
+   }, [selectedKey, retriggerFocusCounter, hidden])
+ 
++  // Entering from the title screen puts keyboard focus in the list even before a server was selected.
++  // Tab remains the browser's: it reaches each row and then the footer's native buttons.
++  useEffect(() => {
++    if (!hidden && !isTextEditingTarget(document.activeElement) && !listRef.current?.contains(document.activeElement) && selectedKey === undefined) listRef.current?.focus()
++  }, [hidden])
++
+   // (F5: Refresh, as the game's screen)
+   useEffect(() => {
+     if (hidden) return
+@@ -395,10 +405,13 @@ const ServersListBase = ({
+         <div
+           className={styles.scroll}
+           role='listbox'
++          aria-label={text('multiplayer.title', 'Play Multiplayer')}
++          tabIndex={0}
++          ref={listRef}
+           onKeyDown={(e) => {
+-            if (e.code !== 'ArrowDown' && e.code !== 'ArrowUp') return
++            const dir = listNavigationDirection(e)
++            if (dir === undefined) return
+             e.preventDefault()
+-            const dir = e.code === 'ArrowDown' ? 1 : -1
+             if (e.shiftKey) {
+               if (selected?.editable && onMove) onMove(selected.key, dir)
+               return
+diff --git a/src/react/button.module.css b/src/react/button.module.css
+index e940c2240ef0633c034d3dfa60351d7341210b48..622f9ad4d35d8e20c5fc8d2f0ee8e6d245923e5b 100644
+--- a/src/react/button.module.css
++++ b/src/react/button.module.css
+@@ -75,3 +75,9 @@
+     --scale: 1.1;
+   }
+ }
++
++/* Keyboard focus remains visible on touch-only devices as well. */
++.button:focus-visible {
++  outline: 1px solid white;
++  outline-offset: 1px;
++}
+diff --git a/src/react/focusNavigation.test.ts b/src/react/focusNavigation.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f8a71e6179ae3d93953434b290c0145de90468d
+--- /dev/null
++++ b/src/react/focusNavigation.test.ts
+@@ -0,0 +1,19 @@
++import { expect, test } from 'vitest'
++import { activatesListOption, listNavigationDirection } from './focusNavigation'
++
++test('list arrows belong only to the list and its options; fields and modified shortcuts keep their keys', () => {
++  const list = {}, row = { getAttribute: () => 'option' }
++  const event = { key: 'ArrowDown', code: 'ArrowDown', target: row, currentTarget: list }
++  expect(listNavigationDirection(event)).toBe(1)
++  expect(listNavigationDirection({ ...event, key: 'ArrowUp' })).toBe(-1)
++  for (const target of [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'SELECT' }, { isContentEditable: true }, {}]) {
++    expect(listNavigationDirection({ ...event, target })).toBeUndefined()
++  }
++  for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'defaultPrevented']) {
++    expect(listNavigationDirection({ ...event, [modifier]: true })).toBeUndefined()
++  }
++  expect(activatesListOption({ ...event, target: row, currentTarget: row, key: 'Enter', code: '' })).toBe(true)
++  expect(activatesListOption({ ...event, target: row, currentTarget: row, key: ' ', code: '' })).toBe(true)
++  expect(activatesListOption({ ...event, target: row, currentTarget: row, key: 'Enter', repeat: true })).toBe(false)
++  expect(activatesListOption({ ...event, key: 'Enter' })).toBe(false)
++})
+diff --git a/src/react/focusNavigation.ts b/src/react/focusNavigation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5a5850e29c60347c8f449a7fccef71bfc494c25
+--- /dev/null
++++ b/src/react/focusNavigation.ts
+@@ -0,0 +1,34 @@
++/** Local list keyboard handling only: native fields, modified shortcuts and events already handled keep their keys. */
++type KeyEvent = {
++  key: string
++  code: string
++  defaultPrevented?: boolean
++  repeat?: boolean
++  shiftKey?: boolean
++  ctrlKey?: boolean
++  metaKey?: boolean
++  altKey?: boolean
++  target: unknown
++  currentTarget: unknown
++}
++const unmodified = (event: KeyEvent) => !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey
++type FocusTarget = { tagName?: string, isContentEditable?: boolean, getAttribute?: (name: string) => string | null } | null
++export const isTextEditingTarget = (value: unknown) => {
++  const target = value as FocusTarget
++  return !!target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
++}
++const listTarget = (event: KeyEvent) => {
++  const target = event.target as FocusTarget
++  if (isTextEditingTarget(target)) return false
++  return event.target === event.currentTarget || target?.getAttribute?.('role') === 'option'
++}
++
++export const listNavigationDirection = (event: KeyEvent): 1 | -1 | undefined => {
++  if (!unmodified(event) || !listTarget(event)) return undefined
++  const key = event.key || event.code
++  return key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : undefined
++}
++
++/** An option's own Enter/Space activation (native buttons retain their browser handling). */
++export const activatesListOption = (event: KeyEvent) => unmodified(event) && !event.repeat && !event.shiftKey &&
++  event.target === event.currentTarget && ['Enter', ' ', 'Space', 'NumpadEnter'].includes(event.key || event.code)
+diff --git a/src/react/serversList.module.css b/src/react/serversList.module.css
+index 933e6719128a3f3d8b319d947c5a4a586380bbe9..5e9e6634ccbd77adf724792aa50614394902a010 100644
+--- a/src/react/serversList.module.css
++++ b/src/react/serversList.module.css
+@@ -244,3 +244,9 @@
+     transform: translateX(var(--overflow));
+   }
+ }
++
++/* The initially focused list has no selected row yet. */
++.scroll:focus-visible {
++  outline: 1px solid white;
++  outline-offset: -1px;
++}

@@ -278,7 +278,8 @@
       "minecraft-web-client-3.3.0-orthros-r4": "built from its sources with src-patches 0001 to 0024: the client as close to the game's own as the owner asked (docs/browser-ports.md, \"Minecraft ports\"), with the game's sound pack, languages and text fonts",
       "minecraft-web-client-3.3.0-orthros-r5": "built from its sources with src-patches 0001 to 0065: r4's, then the second wave's 41 (docs/browser-ports.md, \"Minecraft ports\"), the last one speaking 26.2 and 26.3 natively (minecraftData, the sound pack minecraft-sounds-26.3)",
       "minecraft-web-client-3.3.0-orthros-r6": "built from its sources with src-patches 0001 to 0079: r5's, then the third wave's 14 (docs/browser-ports.md, \"Minecraft ports\"), the last one a first join on a slow link (the game data in parts, brotli copies of every file that compresses); its install adds the title screen's panorama (panorama), splashes, edition logo and pack icon (vanillaAssets)",
-      "minecraft-web-client-3.3.0-orthros-r8": "built with source patches 0001 to 0123; browser controls, rendering, operator tools, resource packs, video settings and in-browser server protocol"
+      "minecraft-web-client-3.3.0-orthros-r8": "built with source patches 0001 to 0123; browser controls, rendering, operator tools, resource packs, video settings and in-browser server protocol",
+      "minecraft-web-client-3.3.0-orthros-r9": "r8 with follow-up controls for accessibility, adaptive cloud defaults, light phase clocks and retryable browser-world deletion"
     }
   },
   "server": {

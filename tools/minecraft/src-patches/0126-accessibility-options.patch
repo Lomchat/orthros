@@ -1,0 +1,618 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 2f5e6bac7a02c0ff972ecc14d68ba7a9e220db38..3a4cfe86456ba26a084ea83b194c9461974b6bc1 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -37,7 +37,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..71bce2455421fd883108d7a6c785ec96fd123749 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..68eb2f0898dda0a5591351b678dc087e7b554522 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -91,7 +91,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..71bce2455421fd883108d7a6c785ec96
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -105,13 +139,25 @@ export const defaultWorldRendererConfig = {
++@@ -105,17 +139,30 @@ export const defaultWorldRendererConfig = {
+    /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
+    cloudHeight: 192,
+    renderEntities: true,
+@@ -118,6 +118,11 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..71bce2455421fd883108d7a6c785ec96
+    viewBobbing: false,
+    handRenderer: 'vanilla' as 'vanilla' | 'legacy',
+    renderEars: true,
++   highlightBlockColor: 'blue' as 'blue' | 'classic' | 'auto' | undefined,
+++  highContrastBlockOutline: false,
++ 
++   // Player models
++   fetchPlayerSkins: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+ index 00d26a2574810dd39ee925570dbc790f4ec56491..b24bbc1d70e561055a053247bebd6519baaa841b 100644
+ --- a/src/graphicsBackend/playerState.ts
+@@ -197,7 +202,7 @@ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436
+        if (typeof value === 'number') continue
+        expect(value === false || value === 'off', `${key}=${String(value)}`).toBe(true)
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.ts b/src/graphicsBackend/rendererDefaultOptions.ts
+-index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df5463440057e6ab9f 100644
++index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88eb647f0e 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.ts
+ +++ b/src/graphicsBackend/rendererDefaultOptions.ts
+ @@ -62,7 +62,8 @@ export function rendererShaderCubeDebugModeToValue(mode: RendererShaderCubeDebug
+@@ -227,7 +232,15 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+    renderDebug: 'basic' as 'none' | 'basic' | 'advanced',
+    frameLimit: GPU_DEFAULTS.frameLimit,
+    /** canvas pixel ratio: auto = at most 2x and lowered while the GPU can't keep up (phones report 3x) */
+-@@ -125,7 +129,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
++@@ -116,6 +120,7 @@ export const RENDERER_DEFAULT_OPTIONS = {
++   vrPageGameRendering: false as boolean,
++   clipWorldBelowY: undefined as number | undefined,
++   highlightBlockColor: 'auto' as 'auto' | 'blue' | 'classic',
+++  highContrastBlockOutline: false,
++   loadPlayerSkins: true as boolean,
++   renderEars: true as boolean,
++   showHand: true as boolean,
++@@ -125,7 +130,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
+    gpuPreference: 'default' as RendererGpuPreference,
+    /** WebGL preserveDrawingBuffer: keeps the last frame readable so a screenshot (F2) can copy it; off saves GPU work (memory and a copy per frame on tiled GPUs) */
+    preserveDrawingBuffer: true as boolean,
+@@ -237,7 +250,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+  } as const
+  
+  export type RendererDefaultOptionKey = keyof typeof RENDERER_DEFAULT_OPTIONS
+-@@ -152,13 +157,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
++@@ -152,13 +158,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
+  export type RendererVisualProfileId = 'vanilla' | 'default' | 'maximum'
+  
+  /**
+@@ -254,7 +267,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+      options: {
+        wavingGrass: false,
+        colorGrading: 'off',
+-@@ -168,12 +174,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
++@@ -168,12 +175,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
+        antialiasing: 'off',
+        bloom: false,
+        godRays: false,
+@@ -270,7 +283,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+      description:
+        GPU_DEFAULTS.sunShadows === 'off'
+          ? 'Cheap effects for this GPU: waving grass (shadows and colour grading cost too much here)'
+-@@ -316,6 +323,12 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++@@ -316,6 +324,12 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
+      max: 200,
+      unit: '%'
+    },
+@@ -283,7 +296,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+    rendererWorldPerformance: {
+      text: 'World performance',
+      tooltip: 'Background workers for chunk geometry. Recreates mesher workers and reloads chunks.',
+-@@ -466,6 +479,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++@@ -466,6 +480,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
+    renderEntities: {
+      text: 'Render entities'
+    },
+@@ -293,7 +306,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+    renderDebug: {
+      possibleValues: ['advanced', 'basic', 'none']
+    },
+-@@ -600,6 +616,7 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
++@@ -600,6 +617,7 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
+        'disableBlockEntityTextures',
+        'showChunkBorders',
+        'renderEntities',
+@@ -301,7 +314,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+        'smoothLighting',
+        'vanillaLook',
+        'newVersionsLighting',
+-@@ -634,7 +651,8 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
++@@ -634,7 +652,8 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
+        'menuBackgroundV2Camera',
+        'menuBackgroundV2BlockGroup',
+        'menuBackgroundV2CameraSpeed',
+@@ -312,7 +325,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..2a07c7c0c512d4eda38a21df54634400
+    },
+    {
+ diff --git a/src/graphicsBackend/rendererOptionsSync.ts b/src/graphicsBackend/rendererOptionsSync.ts
+-index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..3b94e5466d02bd53a23c292e5bb6c0df4fa9116a 100644
++index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..7bf81cf153852b45172b5e48b16c6d1f471e0f8f 100644
+ --- a/src/graphicsBackend/rendererOptionsSync.ts
+ +++ b/src/graphicsBackend/rendererOptionsSync.ts
+ @@ -51,6 +51,7 @@ export function menuBackgroundOptionsFromStorage(
+@@ -363,6 +376,14 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..3b94e5466d02bd53a23c292e5bb6c0df
+    cfg.enableEntityLighting = o.entityLighting
+    cfg.enableClientLight = clientLightUrlOverride() ?? o.clientLighting
+    cfg.animatedTextures = o.animatedTextures
++@@ -173,6 +178,7 @@ export function applyRendererOptions(appViewer: AppViewer, o: RendererStorageOpt
++   cfg.extraBlockRenderers = !o.disableBlockEntityTextures
++   cfg.fetchPlayerSkins = o.loadPlayerSkins
++   cfg.highlightBlockColor = o.highlightBlockColor
+++  cfg.highContrastBlockOutline = o.highContrastBlockOutline
++   cfg.wasmMesher = wasmActive
++   cfg.shaderCubeBlocks = wasmActive
++   cfg.disableMesherConversionCache = !!ctx.isSafari
+ diff --git a/src/graphicsBackend/types.ts b/src/graphicsBackend/types.ts
+ index a66eebab8cf0576c63d750b3e1a724792946d918..08b5bc25eefd94dbc22b491aa6e25f2f541cf94c 100644
+ --- a/src/graphicsBackend/types.ts
+@@ -38922,7 +38943,7 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
+ +  }
+ +}
+ diff --git a/src/three/world/cursorBlock.ts b/src/three/world/cursorBlock.ts
+-index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d51c42fbf 100644
++index 19902a246463afea10c5fd6f3564c57d495e224d..a36a9258e9f442009a9f07b1ae83a5b908e748d0 100644
+ --- a/src/three/world/cursorBlock.ts
+ +++ b/src/three/world/cursorBlock.ts
+ @@ -15,6 +15,7 @@ import destroyStage7 from '../../assets/destroy_stage_7.png'
+@@ -38933,8 +38954,12 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+  
+  export class CursorBlock {
+    _cursorLinesHidden = false
+-@@ -31,8 +32,8 @@ export class CursorBlock {
++@@ -29,10 +30,12 @@ export class CursorBlock {
++   }
++ 
+    cursorLineMaterial!: LineMaterial
+++  borderLineMaterial?: LineMaterial
+++  prevHighContrast = false
+    interactionLines: null | { blockPos: Vec3; mesh: THREE.Group; shapePositions: BlocksShapes | undefined } = null
+    prevColor: string | undefined
+ -  blockBreakMesh: THREE.Mesh
+@@ -38944,7 +38969,7 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+  
+    constructor(public readonly worldRenderer: WorldRendererThree) {
+      // Initialize break mesh and textures
+-@@ -49,25 +50,11 @@ export class CursorBlock {
++@@ -49,25 +52,11 @@ export class CursorBlock {
+        destroyStage9
+      ]
+  
+@@ -38975,10 +39000,13 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+  
+      this.worldRenderer.onReactivePlayerStateUpdated('gameMode', () => {
+        this.updateLineMaterial()
+-@@ -89,48 +76,49 @@ export class CursorBlock {
++@@ -89,48 +78,58 @@ export class CursorBlock {
+      if (this.cursorLineMaterial) {
+        this.cursorLineMaterial.dispose()
+      }
+++    this.borderLineMaterial?.dispose()
+++    this.borderLineMaterial = undefined
+++    const highContrast = !!this.worldRenderer.worldRendererConfig.highContrastBlockOutline
+ +    const color = (() => {
+ +      switch (this.worldRenderer.worldRendererConfig.highlightBlockColor) {
+ +        case 'blue':
+@@ -38989,7 +39017,7 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+ +          return inCreative ? 0x40_80_ff : 0x00_00_00
+ +      }
+ +    })()
+-+    this.vanillaOutline = color === 0x00_00_00
+++    this.vanillaOutline = highContrast || color === 0x00_00_00
+      this.cursorLineMaterial = new LineMaterial({
+ -      color: (() => {
+ -        switch (this.worldRenderer.worldRendererConfig.highlightBlockColor) {
+@@ -39002,22 +39030,25 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+ -        }
+ -      })(),
+ -      linewidth: Math.max(pixelRatio * 0.7, 1) * 2
+-+      color,
+++      // LevelRenderer.submitBlockOutline: opaque mint, with a 7-pixel opaque black secondary outline beneath it.
+++      color: highContrast ? 0x57_ff_e1 : color,
+ +      linewidth: Math.max(pixelRatio * 0.7, 1) * 2,
+ +      // vanilla's outline colour is 0x66000000: black at 40 % opacity
+-+      ...(this.vanillaOutline ? { transparent: true, opacity: 0.4 } : {})
+++      ...(highContrast ? { depthWrite: false } : this.vanillaOutline ? { transparent: true, opacity: 0.4 } : {})
+        // dashed: true,
+        // dashSize: 5,
+      })
+++    if (highContrast) this.borderLineMaterial = new LineMaterial({ color: 0x00_00_00, linewidth: 7, depthWrite: false })
+      this.prevColor = this.worldRenderer.worldRendererConfig.highlightBlockColor
+++    this.prevHighContrast = highContrast
+++    // Existing lines otherwise keep the old, disposed material after an option change.
+++    if (this.interactionLines) this.setHighlightCursorBlock(this.interactionLines.blockPos, this.interactionLines.shapePositions, true)
+    }
+  
+ -  updateBreakAnimation(blockPosition: { x: number; y: number; z: number } | undefined, stage: number | null, mergedShape?: BlockShape) {
+ -    this.hideBreakAnimation()
+ -    if (stage === null || !blockPosition || !mergedShape) return
+-+  /** the black outline is drawn as vanilla's: 40 % opacity, and Window.getAppropriateLineWidth's width (2.5 px, more above 1920 px) */
+-+  private vanillaOutline = false
+- 
++-
+ -    const { position: _position, width, height, depth } = mergedShape
+ -    const position = new Vec3(_position.x, _position.y, _position.z)
+ -    this.blockBreakMesh.scale.set(width * 1.001, height * 1.001, depth * 1.001)
+@@ -39026,6 +39057,9 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+ -    this.blockBreakMesh.visible = true
+ -    ;(this.blockBreakMesh.material as THREE.MeshBasicMaterial).map = this.breakTextures[stage] ?? this.breakTextures.at(-1)
+ -    ;(this.blockBreakMesh.material as THREE.MeshBasicMaterial).needsUpdate = true
+++  /** the black outline is drawn as vanilla's: 40 % opacity, and Window.getAppropriateLineWidth's width (2.5 px, more above 1920 px) */
+++  private vanillaOutline = false
+++
+ +  /** the player's own crack: on the block's model (its name and properties), else on its merged shape */
+ +  updateBreakAnimation(blockPosition: { x: number; y: number; z: number } | undefined, stage: number | null, mergedShape?: BlockShape, block?: CrackBlock) {
+ +    if (stage === null || !blockPosition || (!mergedShape && !block)) {
+@@ -39047,14 +39081,42 @@ index 19902a246463afea10c5fd6f3564c57d495e224d..c40c20240c8ee6fd52f62e038efc3a3d
+        const { renderer } = this.worldRenderer
+        this.cursorLineMaterial.resolution.set(renderer.domElement.width, renderer.domElement.height)
+ +      if (this.vanillaOutline) this.cursorLineMaterial.linewidth = Math.max(2.5, (renderer.domElement.width / 1920) * 2.5)
+++      if (this.borderLineMaterial) this.borderLineMaterial.resolution.copy(this.cursorLineMaterial.resolution)
+        this.cursorLineMaterial.dashOffset = performance.now() / 750
+      }
+    }
+-@@ -182,6 +170,7 @@ export class CursorBlock {
++@@ -169,6 +168,14 @@ export class CursorBlock {
++       const wireframe = new Wireframe(lines, this.cursorLineMaterial)
++       wireframe.position.set(position.x, position.y, position.z)
++       wireframe.computeLineDistances()
+++      if (this.borderLineMaterial) {
+++        const border = new Wireframe(lines.clone(), this.borderLineMaterial)
+++        border.position.copy(wireframe.position)
+++        border.computeLineDistances()
+++        border.renderOrder = 1
+++        wireframe.renderOrder = 2
+++        group.add(border)
+++      }
++       group.add(wireframe)
++     }
++     this.worldRenderer.sceneOrigin.addAndTrack(group)
++@@ -178,10 +185,18 @@ export class CursorBlock {
++   }
++ 
++   render() {
++-    if (this.prevColor !== this.worldRenderer.worldRendererConfig.highlightBlockColor) {
+++    if (this.prevColor !== this.worldRenderer.worldRendererConfig.highlightBlockColor || this.prevHighContrast !== !!this.worldRenderer.worldRendererConfig.highContrastBlockOutline) {
+        this.updateLineMaterial()
+      }
+      this.updateDisplay()
+ +    this.cracks.render()
+++  }
+++
+++  dispose() {
+++    this.setHighlightCursorBlock(null)
+++    this.cursorLineMaterial?.dispose()
+++    this.borderLineMaterial?.dispose()
+++    this.cracks.dispose()
+    }
+  }
+  
+@@ -39083,7 +39145,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..0481ada17bc2b3217be488d386add0b5bea5c170 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..1e4cdf3f8fbfee3a060333a037352f35c9494916 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,16 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -39761,7 +39823,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..0481ada17bc2b3217be488d386add0b5
+      this.chunkMeshManager.dispose()
+ +    this.blockEntityAnimations.dispose()
+ +    this.blockEntityOverlays.dispose()
+-+    this.cursorBlock.cracks.dispose()
+++    this.cursorBlock.dispose()
+      this.blockAnimations?.dispose()
+ +    // (Orthros: the hands too — their watch of the page's player state, the skin's hand, held each world renderer left,
+ +    // its world view and bot with it)
+diff --git a/src/cursorChanges.css b/src/cursorChanges.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..567856c1af5115fa4a8f8bf916977f598716e937
+--- /dev/null
++++ b/src/cursorChanges.css
+@@ -0,0 +1,12 @@
++/* Pointer and text-entry widgets use the OS cursors; disabling cursor changes keeps the normal arrow everywhere.
++   Pointer Lock still hides the cursor in the world through the browser's own lock, independently of these rules. */
++:root[data-allow-cursor-changes='true'] :is(button:not(:disabled), a[href], input:is([type='button'], [type='submit'], [type='checkbox'], [type='radio'], [type='range']):not(:disabled), [role='button']:not([aria-disabled='true'])) {
++  cursor: pointer;
++}
++:root[data-allow-cursor-changes='true'] :is(input:not([type]):not(:disabled), input:is([type='text'], [type='password'], [type='search'], [type='email'], [type='url'], [type='number']):not(:disabled), textarea:not(:disabled), [contenteditable='true']) {
++  cursor: text;
++}
++:root[data-allow-cursor-changes='false'],
++:root[data-allow-cursor-changes='false'] * {
++  cursor: default !important;
++}
+diff --git a/src/cursorChanges.ts b/src/cursorChanges.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..55fa9b7be4bcc264b404781a0858aa809e63dd34
+--- /dev/null
++++ b/src/cursorChanges.ts
+@@ -0,0 +1,7 @@
++// Options.allowCursorChanges: use the same setting for the game's widgets and the client's other screens.
++import { options, watchValue } from './optionsStorage'
++import './cursorChanges.css'
++
++watchValue(options, o => {
++  document.documentElement.dataset.allowCursorChanges = String(o.allowCursorChanges)
++})
+diff --git a/src/cursorOutline.test.ts b/src/cursorOutline.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..416a6d9d4dcf9f812bcedfe62b06cbd1166df7d4
+--- /dev/null
++++ b/src/cursorOutline.test.ts
+@@ -0,0 +1,38 @@
++import { expect, test } from 'vitest'
++import * as THREE from 'three'
++import { Vec3 } from 'vec3'
++import { CursorBlock } from 'minecraft-renderer/src/three/world/cursorBlock'
++
++test('changing outline options replaces the active target materials and frees its previous geometry', () => {
++  // Only CPU-side scene/material work: no textures, browser, renderer or GPU needed for this regression.
++  const scene = new THREE.Group()
++  const outline = Object.create(CursorBlock.prototype) as CursorBlock
++  const config = { highlightBlockColor: 'classic', highContrastBlockOutline: false }
++  Object.assign(outline as any, {
++    interactionLines: null,
++    cracks: { render () {}, dispose () {} },
++    worldRenderer: {
++      worldRendererConfig: config, playerStateReactive: { gameMode: 'survival' },
++      renderer: { getPixelRatio: () => 1, domElement: { width: 1280, height: 720 } },
++      sceneOrigin: { addAndTrack: object => scene.add(object), removeAndUntrack: object => scene.remove(object) },
++    },
++  })
++  outline.updateLineMaterial()
++  outline.setHighlightCursorBlock(new Vec3(2, 3, 4), [{ position: { x: 0.5, y: 0.5, z: 0.5 }, width: 1, height: 1, depth: 1 }])
++  const first = outline.interactionLines!.mesh.children[0] as THREE.Mesh
++  let freed = false
++  first.geometry.addEventListener('dispose', () => { freed = true })
++  config.highContrastBlockOutline = true
++  outline.render()
++  expect(freed).toBe(true)
++  expect(scene.children).toHaveLength(1)
++  expect(outline.interactionLines!.mesh.children.map((line: any) => line.material))
++    .toEqual([outline.borderLineMaterial, outline.cursorLineMaterial])
++  expect(outline.borderLineMaterial?.linewidth).toBe(7)
++  config.highContrastBlockOutline = false
++  outline.render()
++  expect(outline.interactionLines!.mesh.children).toHaveLength(1)
++  expect(outline.borderLineMaterial).toBeUndefined()
++  outline.dispose()
++  expect(scene.children).toHaveLength(0)
++})
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index b6df765646aef0d01a0bed827e8b317831fe38cc..cf51a70352f38ee95f06bbc1875d986a45153b49 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -58,6 +58,9 @@ export const defaultOptions = {
+   // Ctrl+B (Narrator Hotkey)
+   narrator: 'off' as 'off' | 'all' | 'chat' | 'system',
+   narratorHotkey: true,
++  /** Accessibility: toast durations (0.5–10×) and the widgets' pointer/text cursors. */
++  notificationDisplayTime: 1,
++  allowCursorChanges: true,
+   // (Orthros) the game's Chat Settings (src/chatDisplay.ts): Chat (Shown, Commands Only, Hidden: sent to the server),
+   // Colors (the § codes of chat lines), Web Links and Prompt on Links, Chat Text Opacity (chatOpacity: 10-100 % of the
+   // text), Text Background Opacity, Chat Text Size (chatScale), Line Spacing (%), Chat Delay (seconds), Width, Focused
+diff --git a/src/notificationTime.ts b/src/notificationTime.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf71bfcc63ea2d7a5df622808395d396994835ae
+--- /dev/null
++++ b/src/notificationTime.ts
+@@ -0,0 +1,5 @@
++// ToastManager.getNotificationDisplayTimeMultiplier: durations change, not the toast's slide animation. Keep the
++// multiplier shared by every toast and Hud's held item name (40 ticks times the multiplier, then its usual fade).
++import { options } from './optionsStorage'
++
++export const notificationDuration = (baseMs: number) => baseMs * Math.max(0.5, Math.min(10, options.notificationDisplayTime))
+diff --git a/src/react/HeldItemName.tsx b/src/react/HeldItemName.tsx
+index 9cf254c7c45b38abe6d068cf9138263f8afb4e84..f9140e0f2ac2b6c018071ad8e6a69926eccc8ba9 100644
+--- a/src/react/HeldItemName.tsx
++++ b/src/react/HeldItemName.tsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useRef, useState } from 'react'
+ import { followClientClock } from '../gameClock'
++import { notificationDuration } from '../notificationTime'
+ import { heldItemName } from './inventory/itemTooltipLines'
+ import MessageFormattedString from './MessageFormattedString'
+ 
+@@ -53,11 +54,12 @@ export default function HeldItemName () {
+ 
+   useEffect(() => {
+     if (!shown) return
+-    const fade = element.current?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0.1 }], { duration: SHOW_MS, easing: 'linear', fill: 'forwards' })
++    const duration = notificationDuration(SHOW_MS)
++    const fade = element.current?.animate([{ opacity: 1 }, { opacity: 1, offset: 1 - 500 / duration }, { opacity: 0.1 }], { duration, easing: 'linear', fill: 'forwards' })
+     const hide = () => setShown(current => (current === shown ? null : current))
+     const unfollow = fade && followClientClock(fade)
+     if (fade) fade.onfinish = hide
+-    const timer = fade ? undefined : setTimeout(hide, SHOW_MS)
++    const timer = fade ? undefined : setTimeout(hide, duration)
+     return () => {
+       unfollow?.()
+       fade?.cancel()
+diff --git a/src/react/NowPlayingToast.tsx b/src/react/NowPlayingToast.tsx
+index b0f135fedbdd1d608c807200cef4cd3001d9b1e5..655cc13c35ddfd9832abaccff6db8e0a0fa823fa 100644
+--- a/src/react/NowPlayingToast.tsx
++++ b/src/react/NowPlayingToast.tsx
+@@ -7,6 +7,7 @@ import nowPlayingSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/t
+ import musicNotesSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/music_notes.png'
+ import { activeModalStack } from '../globalState'
+ import { options } from '../optionsStorage'
++import { notificationDuration } from '../notificationTime'
+ import { nowPlaying } from '../sounds/musicSystem'
+ import './NowPlayingToast.css'
+ 
+@@ -15,20 +16,20 @@ const TOAST_MS = 5000
+ 
+ export default () => {
+   const { title, toastSince } = useSnapshot(nowPlaying)
+-  const { musicToast } = useSnapshot(options)
++  const { musicToast, notificationDisplayTime } = useSnapshot(options)
+   const modals = useSnapshot(activeModalStack)
+   const [now, setNow] = useState(Date.now())
+   useEffect(() => {
+     if (!toastSince) return
+-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, toastSince + TOAST_MS - Date.now()) + 20)
++    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, toastSince + notificationDuration(TOAST_MS) - Date.now()) + 20)
+     return () => clearTimeout(timer)
+-  }, [toastSince])
++  }, [toastSince, notificationDisplayTime])
+   // (the title kept while the toast slides out)
+   const shownTitle = useRef('')
+   if (title) shownTitle.current = title
+ 
+   const onPauseScreen = modals.at(-1)?.reactType === 'pause-screen' && musicToast !== 'never'
+-  const toast = musicToast === 'pauseMenuAndToast' && !!toastSince && Math.max(now, Date.now()) - toastSince < TOAST_MS
++  const toast = musicToast === 'pauseMenuAndToast' && !!toastSince && Math.max(now, Date.now()) - toastSince < notificationDuration(TOAST_MS)
+   const visible = !!title && (onPauseScreen || toast)
+   if (!shownTitle.current) return null
+ 
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index e77c6c97019a089c4c2866c102e365b6ec66233d..8f2c879bfd17488ca518ead490cb68421a552545 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -19,6 +19,7 @@ import inworldListBackground from 'mc-assets/dist/other-textures/latest/gui/inwo
+ import accessibilityIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/accessibility.png'
+ import { hideCurrentModal, miscUiState, showModal } from '../globalState'
+ import { disabledSettings, options } from '../optionsStorage'
++import '../cursorChanges'
+ import { chooseGameLanguage } from '../gameLanguageChoice'
+ import { gameFontState } from '../gameFont'
+ import { translateUi, uiText, useUiLanguage } from '../uiLanguage'
+@@ -443,7 +444,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       ),
+     ],
+   },
+-  // MouseSettingsScreen (Allow Cursor Changes: the client changes no cursor)
++  // MouseSettingsScreen
+   mouse: {
+     title: ['options.mouse_settings.title', 'Mouse Settings'],
+     rows: () => [small(
+@@ -461,6 +462,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       bool('discreteMouseScroll', ['options.discrete_mouse_scroll', 'Discrete Scrolling']),
+       bool('invertMouseX', ['options.invertMouseX', 'Invert Mouse X']),
+       bool('invertMouseY', ['options.invertMouseY', 'Invert Mouse Y']),
++      bool('allowCursorChanges', ['options.allowCursorChanges', 'Allow Cursor Changes']),
+     )],
+   },
+   // ChatOptionsScreen
+@@ -494,8 +496,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       }),
+     )],
+   },
+-  // AccessibilityOptionsScreen: the Narrator and Controls... first, then its options that this client has (not:
+-  // Notification Time, Monochrome Logo, Rotate with Minecarts and High Contrast Block Outlines).
++  // AccessibilityOptionsScreen: the Narrator and Controls... first; options whose feature is implemented below.
+   accessibility: {
+     title: ['options.accessibility.title', 'Accessibility Settings'],
+     rows: () => [
+@@ -509,7 +510,14 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+         chatOpacity,
+         chatLineSpacing,
+         chatDelay,
++        slider('notificationDisplayTime', 5, 100, () => valueLabel(text(['options.notifications.display_time', 'Notification Time']), `${options.notificationDisplayTime.toFixed(1)}x`), {
++          position: () => Math.round(options.notificationDisplayTime * 10),
++          set (p) { options.notificationDisplayTime = p / 10 },
++        }),
++        bool('allowCursorChanges', ['options.allowCursorChanges', 'Allow Cursor Changes']),
++        bool('showAutosaveIndicator', ['options.autosaveIndicator', 'Autosave Indicator']),
+         bool('viewBobbing', ['options.viewBobbing', 'View Bobbing']),
++        bool('highContrastBlockOutline', ['options.accessibility.high_contrast_block_outline', 'High Contrast Block Outlines']),
+         slider('screenEffectScale', 0, 100, (v) => percentOrOffLabel(text(['options.screenEffectScale', 'Distortion Effects']), v), {
+           tooltip: optionTooltip(['options.screenEffectScale.tooltip', 'Strength of Nausea and Nether Portal screen distortion effects.\nAt lower values, the Nausea effect is replaced with a green overlay.']),
+         }),
+diff --git a/src/react/RecipeToast.tsx b/src/react/RecipeToast.tsx
+index 84176d1851df2b88d0b31f67c490a357fd42649f..030169a9319f1dc12943f750bfe13a8120239aef 100644
+--- a/src/react/RecipeToast.tsx
++++ b/src/react/RecipeToast.tsx
+@@ -5,6 +5,7 @@
+ import recipeToastSprite from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/recipe.png'
+ import { formatMessage } from '../chatUtils'
+ import { gameText } from '../gameLanguage'
++import { notificationDuration } from '../notificationTime'
+ import { displayContext, recipeToast } from '../core/recipeBook'
+ import { resolveSlotDisplay, type RecipeDisplay, type ShownStack } from '../core/recipeBookLogic'
+ import { addToast, getToast, type Toast } from './Toasts'
+@@ -32,11 +33,11 @@ const createRecipeToast = (): RecipeToastInstance => {
+         lastChanged = fullyVisibleMs
+         changed = false
+       }
+-      return items.length && fullyVisibleMs - lastChanged < DISPLAY_MS ? 'show' : 'hide'
++      return items.length && fullyVisibleMs - lastChanged < notificationDuration(DISPLAY_MS) ? 'show' : 'hide'
+     },
+     render (fullyVisibleMs) {
+       const n = Math.max(items.length, 1)
+-      const entry = items[Math.floor(fullyVisibleMs / Math.max(1, DISPLAY_MS / n)) % n] ?? {}
++      const entry = items[Math.floor(fullyVisibleMs / Math.max(1, notificationDuration(DISPLAY_MS) / n)) % n] ?? {}
+       return <div style={{ position: 'relative', width: 160, height: 32, background: `url(${recipeToastSprite}) 0 0 / 160px 32px` }}>
+         <GuiLine parts={formatMessage({ text: gameText('recipe.toast.title', 'New Recipes Unlocked!') })} x={30} y={7} color='#500050' shadow={false} />
+         <GuiLine parts={formatMessage({ text: gameText('recipe.toast.description', 'Check your recipe book') })} x={30} y={18} color='#000000' shadow={false} />
+diff --git a/src/react/ServerPackPrompt.tsx b/src/react/ServerPackPrompt.tsx
+index fb9371ecaa859cb359601b208fc4f899893f383f..a9779486f0b106d6433538e7cec765d4b0b3aeed 100644
+--- a/src/react/ServerPackPrompt.tsx
++++ b/src/react/ServerPackPrompt.tsx
+@@ -9,6 +9,7 @@ import toastSystemPng from 'mc-assets/dist/other-textures/latest/gui/sprites/toa
+ import { activeModalStack } from '../globalState'
+ import { formatMessage, MessageFormatPart } from '../chatUtils'
+ import { gameText } from '../gameLanguage'
++import { notificationDuration } from '../notificationTime'
+ import { parseFormattedMessagePacket } from '../botUtils'
+ import {
+   answerServerPackPrompt, packDownloadToast, SERVER_PACK_PROMPT_MODAL, serverPackPromptState, serverPackPromptTexts
+@@ -85,7 +86,7 @@ const showSystemToast = (title: string, message: string) => {
+   addToast({
+     kind: 'system',
+     token: 'pack-download',
+-    wantedVisibility: () => (!toast.hidden && performance.now() - toast.changedAt < SYSTEM_TOAST_MS ? 'show' : 'hide'),
++    wantedVisibility: () => (!toast.hidden && performance.now() - toast.changedAt < notificationDuration(SYSTEM_TOAST_MS) ? 'show' : 'hide'),
+     render: () => <div className='mcrp-toast' style={{ borderImageSource: `url(${toastSystemPng})` }}>
+       <div className='mcrp-text' style={{ left: 14, top: 3, color: '#ffff00' }}>{toast.title}</div>
+       <div className='mcrp-text' style={{ left: 14, top: 14, color: '#ffffff' }}>{toast.message}</div>
+diff --git a/src/react/SystemToast.tsx b/src/react/SystemToast.tsx
+index 13bddfac33fb0e6e059a851e0242b642366690e7..c3c9ddb412b8059ee663804fdbd0bf6c5c4249f6 100644
+--- a/src/react/SystemToast.tsx
++++ b/src/react/SystemToast.tsx
+@@ -6,6 +6,7 @@
+ // last changed; one toast per id, adding it again while it is there changes it (SystemToast.addOrUpdate).
+ import toastSystemPng from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/system.png'
+ import { formatMessage, MessageFormatPart } from '../chatUtils'
++import { notificationDuration } from '../notificationTime'
+ import { addToast, getToast, type Toast } from './Toasts'
+ import { splitLines, textWidth } from './guiText'
+ import { GuiLine, NineSlice } from './guiDraw'
+@@ -72,7 +73,7 @@ export const addOrUpdateSystemToast = (id: string, title: Text, message?: Text,
+         toast.lastChanged = fullyVisibleMs
+         toast.changed = false
+       }
+-      return fullyVisibleMs - toast.lastChanged < toast.displayMs ? 'show' : 'hide'
++      return fullyVisibleMs - toast.lastChanged < notificationDuration(toast.displayMs) ? 'show' : 'hide'
+     },
+     render: () => <SystemToastView toast={toast} />,
+   }
+diff --git a/src/react/Toasts.tsx b/src/react/Toasts.tsx
+index 0294ffb66657740bb1f5256e0dbb4808352a89a5..23bd01fca858a3baf1750c7b96a8113960972dd0 100644
+--- a/src/react/Toasts.tsx
++++ b/src/react/Toasts.tsx
+@@ -11,6 +11,7 @@ import { miscUiState } from '../globalState'
+ import { advancementToast } from '../advancements'
+ import type { Advancement } from '../advancementsTree'
+ import { gameText } from '../gameLanguage'
++import { notificationDuration } from '../notificationTime'
+ import MessageFormatted from './MessageFormatted'
+ import { GuiItem } from './GuiItem'
+ import { splitLines } from './guiText'
+@@ -172,11 +173,11 @@ const AdvancementToastContent = ({ advancement, fullyVisibleMs }: { advancement:
+       <ToastText parts={header} x={30} y={7} color={color} />
+       <ToastText parts={lines[0]} x={30} y={18} color='#FFFFFF' />
+     </>
+-  } else if (fullyVisibleMs < 1500) {
+-    const alpha = Math.floor(Math.min(Math.max((1500 - fullyVisibleMs) / 300, 0), 1) * 255) / 255
++  } else if (fullyVisibleMs < notificationDuration(1500)) {
++    const alpha = Math.floor(Math.min(Math.max((notificationDuration(1500) - fullyVisibleMs) / 300, 0), 1) * 255) / 255
+     text = <ToastText parts={header} x={30} y={11} color={color} alpha={alpha} />
+   } else {
+-    const alpha = Math.floor(Math.min(Math.max((fullyVisibleMs - 1500) / 300, 0), 1) * 252) / 255
++    const alpha = Math.floor(Math.min(Math.max((fullyVisibleMs - notificationDuration(1500)) / 300, 0), 1) * 252) / 255
+     const top = 16 - Math.trunc(lines.length * 9 / 2)
+     text = lines.map((line, i) => <ToastText key={i} parts={line} x={30} y={top + i * 9} color='#FFFFFF' alpha={alpha} />)
+   }
+@@ -190,7 +191,7 @@ export const addAdvancementToast = (advancement: Advancement) => {
+   addToast({
+     kind: 'advancement',
+     sound: advancement.display?.frame === 'challenge' ? 'ui.toast.challenge_complete' : undefined,
+-    wantedVisibility: ms => (advancement.display && ms < ADVANCEMENT_DISPLAY_MS ? 'show' : 'hide'),
++    wantedVisibility: ms => (advancement.display && ms < notificationDuration(ADVANCEMENT_DISPLAY_MS) ? 'show' : 'hide'),
+     render: ms => <AdvancementToastContent advancement={advancement} fullyVisibleMs={ms} />,
+   })
+ }

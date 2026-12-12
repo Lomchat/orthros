@@ -4507,6 +4507,10 @@ Source patches `0104`–`0123` extend the browser client and its pinned dependen
 - Video settings apply to terrain, clouds, entity distance and local simulation. Texture filtering and mipmaps retain the previous sampling defaults until the player chooses a setting or preset. The mesher uses light levels 0–15 and custom biomes use the climate colormaps generated at build time.
 
 
+### Minecraft client r9
+
+Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighting clocks, notification duration, stronger block outlines, and keyboard focus for the server list. The cloud distance follows the render distance until a player sets a distance or chooses a graphics preset. Adult sheep graze using their animation clock, including the wool layer.
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.

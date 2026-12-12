@@ -1,0 +1,236 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 92214c712fa7c10e0b7e241baabdb1bcb4453fd5..2f5e6bac7a02c0ff972ecc14d68ba7a9e220db38 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -119,7 +119,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..71bce2455421fd883108d7a6c785ec96
+    handRenderer: 'vanilla' as 'vanilla' | 'legacy',
+    renderEars: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..a5b581c73948d2081f448f0c5d63b22ce5dc31eb 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..b24bbc1d70e561055a053247bebd6519baaa841b 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+ @@ -13,6 +13,8 @@ import type { UseItemSession } from '../playerState/types'
+@@ -131,7 +131,7 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..a5b581c73948d2081f448f0c5d63b22c
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -36,7 +38,37 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -36,7 +38,39 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      username: '',
+      onlineMode: false,
+      cardinalLight: 'default',
+@@ -154,6 +154,8 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..a5b581c73948d2081f448f0c5d63b22c
+ +    bossFog: false,
+ +    /** (Orthros) when the local player was made (join, respawn: LocalPlayer.tickCount 0), Date.now() ms; 0 unknown (lib/gameClocks.ts) */
+ +    playerSpawnedAt: 0,
+++    /** Captured shared player clock: Darkness holds still during a paused browser world. */
+++    playerClock: null as { ticks: number; rate: number; at: number } | null,
+ +    /** (Orthros) the level's default clock (the End's: EndFlashState) at `at` (Date.now() ms), advancing `rate` ticks a tick (lib/gameClocks.ts) */
+ +    levelClock: null as { ticks: number; rate: number; at: number } | null,
+ +    /** camera environment (three/cameraEnvironment.ts, playerState/playerState.ts) */
+@@ -169,7 +171,7 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..a5b581c73948d2081f448f0c5d63b22c
+      shouldHideHand: false,
+      heldItemMain: undefined,
+      heldItemOff: undefined,
+-@@ -44,6 +76,10 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -44,6 +78,10 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      onFire: false,
+      fovMultiplier: 1,
+      cameraSpectatingEntity: undefined,
+@@ -1462,12 +1464,31 @@ index 0000000000000000000000000000000000000000..f1c221a59eb1a9121e435d863ee336d0
+ +/** The tracks of these attributes only (a smaller list to evaluate each frame). */
+ +export const tracksOf = (tracks: readonly TimelineTrack[] | null | undefined, attributes: readonly string[]) =>
+ +  (tracks ?? []).filter(track => attributes.includes(track.attribute))
++diff --git a/src/lib/gameClocks.test.ts b/src/lib/gameClocks.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..0f2d03980f0ee91adf2429bba820407d889b5b4a
++--- /dev/null
+++++ b/src/lib/gameClocks.test.ts
++@@ -0,0 +1,13 @@
+++import { expect, test } from 'vitest'
+++import { captureClockRate, gameClockTicks } from './gameClocks'
+++
+++test('captured clocks count the delta before and after a rate change exactly once, across JSON transport', () => {
+++  const original = { ticks: 100, rate: 1, at: 1000 }
+++  // Ten ticks accrued before the pause capture; wall time while paused adds none.
+++  const paused = captureClockRate(original, 1500, 0)
+++  expect(paused.ticks).toBe(110)
+++  expect(gameClockTicks({ playerClock: paused, levelClock: paused }, 2000)).toEqual({ playerTicks: 110, clockTicks: 110 })
+++  // Resume at half rate: ten more wall ticks add five, without replaying the pre-capture delta.
+++  const resumed = JSON.parse(JSON.stringify(captureClockRate(paused, 2000, .5)))
+++  expect(gameClockTicks({ playerClock: resumed, levelClock: resumed }, 2500)).toEqual({ playerTicks: 115, clockTicks: 115 })
+++})
+ diff --git a/src/lib/gameClocks.ts b/src/lib/gameClocks.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..5dd179003cbd282497f51f3d74df21dce8d30098
++index 0000000000000000000000000000000000000000..36b74afd64b907c9733a08045633a11732a31800
+ --- /dev/null
+ +++ b/src/lib/gameClocks.ts
+-@@ -0,0 +1,23 @@
++@@ -0,0 +1,35 @@
+ +//@ts-nocheck
+ +/**
+ + * (Orthros) The game's own clocks for the lightmap's phases, from what the client writes in the player state (its
+@@ -1476,7 +1497,10 @@ index 0000000000000000000000000000000000000000..5dd179003cbd282497f51f3d74df21dc
+ + * world clock in 26.x (ClientLevel.tick: EndFlashState.tick(getDefaultClockTime())), the day time before —, extrapolated
+ + * from the server's last time packet at its rate. Wall-clock ms (Date.now()): the same on the page and in a renderer worker.
+ + */
+++export type ClockSnapshot = { ticks: number; rate: number; at: number }
+++
+ +export type GameClockState = {
+++  playerClock?: ClockSnapshot | null
+ +  playerSpawnedAt?: number
+ +  levelClock?: { ticks: number; rate: number; at: number } | null
+ +}
+@@ -1484,13 +1508,22 @@ index 0000000000000000000000000000000000000000..5dd179003cbd282497f51f3d74df21dc
+ +const TICK_MS = 50
+ +
+ +export function gameClockTicks(state: GameClockState | undefined, nowMs: number): { playerTicks?: number; clockTicks?: number } {
+++  const player = state?.playerClock
+ +  const spawned = state?.playerSpawnedAt
+ +  const clock = state?.levelClock
+ +  return {
+-+    playerTicks: spawned && spawned > 0 ? Math.max(0, (nowMs - spawned) / TICK_MS) : undefined,
+-+    clockTicks: clock && Number.isFinite(clock.ticks) ? clock.ticks + (clock.rate || 0) * Math.max(0, (nowMs - clock.at) / TICK_MS) : undefined
+++    playerTicks: player && Number.isFinite(player.ticks) ? clockTicksAt(player, nowMs) : spawned && spawned > 0 ? Math.max(0, (nowMs - spawned) / TICK_MS) : undefined,
+++    clockTicks: clock && Number.isFinite(clock.ticks) ? clockTicksAt(clock, nowMs) : undefined
+ +  }
+ +}
+++
+++/** The delta since the capture only: ticks already contains all elapsed time before `at`. */
+++export const clockTicksAt = (clock: ClockSnapshot, wall: number): number =>
+++  clock.ticks + (clock.rate || 0) * Math.max(0, (wall - clock.at) / TICK_MS)
+++
+++/** Capture the old rate's elapsed ticks before changing rate (pause/resume or a slower client tick). */
+++export const captureClockRate = (clock: ClockSnapshot, wall: number, rate: number): ClockSnapshot =>
+++  ({ ticks: clockTicksAt(clock, wall), rate, at: wall })
+ diff --git a/src/lib/itemDisplay.ts b/src/lib/itemDisplay.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..aff1af55904ebc54f81ba398f0e305eb5cc0f573
+@@ -7823,7 +7856,7 @@ index 0461c46afb3956a9ce2d04274db02d68d274b789..999e8fb9b8635efbef795b60e05a767c
+    })
+  })
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..27e13dbead6da534be068fac44016c7dfac286dd 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..606e7bd1c76fa17301f42c6524928b4ef5c9f7e7 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -7854,7 +7887,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..27e13dbead6da534be068fac44016c7d
+          }
+        | undefined,
+      movementState: 'NOT_MOVING' as MovementState,
+-@@ -57,7 +64,49 @@ export const getInitialPlayerState = () =>
++@@ -57,7 +64,51 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+@@ -7878,6 +7911,8 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..27e13dbead6da534be068fac44016c7d
+ +    bossFog: false,
+ +    /** (Orthros) when the local player was made (join, respawn: LocalPlayer.tickCount 0), Date.now() ms; 0 unknown (lib/gameClocks.ts) */
+ +    playerSpawnedAt: 0,
+++    /** Captured shared player clock: Darkness holds still during a paused browser world. */
+++    playerClock: null as { ticks: number; rate: number; at: number } | null,
+ +    /** (Orthros) the level's default clock (the End's: EndFlashState) at `at` (Date.now() ms), advancing `rate` ticks a tick (lib/gameClocks.ts) */
+ +    levelClock: null as { ticks: number; rate: number; at: number } | null,
+ +    /**
+@@ -7904,7 +7939,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..27e13dbead6da534be068fac44016c7d
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+-@@ -67,10 +116,29 @@ export const getInitialPlayerState = () =>
++@@ -67,10 +118,29 @@ export const getInitialPlayerState = () =>
+      fovMultiplier: 1,
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+@@ -7934,7 +7969,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..27e13dbead6da534be068fac44016c7d
+  export const getPlayerStateUtils = (reactive: PlayerStateReactive) => ({
+    isSpectator() {
+      return reactive.gameMode === 'spectator'
+-@@ -96,8 +164,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++@@ -96,8 +166,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+diff --git a/src/mineflayer/gameClocks.ts b/src/mineflayer/gameClocks.ts
+index 73b7a4e963edab51fa5a4a1dbe7d25512202e487..14bfb35fb44c65aaa2f400570938640e93c4a40e 100644
+--- a/src/mineflayer/gameClocks.ts
++++ b/src/mineflayer/gameClocks.ts
+@@ -1,4 +1,7 @@
+ import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/playerState'
++import { captureClockRate } from 'minecraft-renderer/src/lib/gameClocks'
++import { subscribe } from 'valtio'
++import { clientClock, playerClock, gameTicks } from '../gameClock'
+ 
+ /**
+  * (Orthros) The game's clocks the lightmap's phases run on (renderer lib/gameClocks.ts), written to the player state:
+@@ -12,12 +15,22 @@ import type { PlayerStateReactive } from 'minecraft-renderer/src/playerState/pla
+ 
+ const stripNamespace = (name: string) => name.replace(/^minecraft:/, '')
+ 
+-type Clock = { ticks: number, rate: number, at: number }
++type Clock = { ticks: number, rate: number, at: number, sourceRate: number }
+ 
+ export function watchGameClocks (reactive: PlayerStateReactive) {
+   let clockNames: string[] = []
+   const clocks = new Map<string, Clock>()
+   let dayClock: Clock | null = null
++  let playerMadeAt = playerClock.now()
++  // The clock packet's rate is per level tick. ClientLevel stops during pause/freeze and follows a slower tick rate.
++  const levelRate = () => gameTicks.runsNormally ? clientClock.rate : 0
++  const capture = (clock: Clock, wall: number): Clock => ({
++    ...captureClockRate(clock, wall, clock.sourceRate * levelRate()), sourceRate: clock.sourceRate
++  })
++  const publishPlayer = () => {
++    const at = Date.now()
++    reactive.playerClock = { ticks: Math.max(0, (playerClock.at(at) - playerMadeAt) / 50), rate: playerClock.rate, at }
++  }
+ 
+   const defaultClock = (): string | undefined => {
+     const types = (bot.game as any)?.dimensionTypes as Map<string, any> | undefined
+@@ -43,19 +56,25 @@ export function watchGameClocks (reactive: PlayerStateReactive) {
+     for (const update of packet.clockUpdates) {
+       const name = clockNames[update?.id]
+       const ticks = Number(update?.totalTicks) + (Number(update?.partialTick) || 0)
+-      if (name && Number.isFinite(ticks)) clocks.set(name, { ticks, rate: Number(update.rate) || 0, at })
++      if (name && Number.isFinite(ticks)) {
++        const sourceRate = Number(update.rate) || 0
++        clocks.set(name, { ticks, rate: sourceRate * levelRate(), sourceRate, at })
++      }
+     }
+     publish()
+   })
+   // (before 26.x: mineflayer's reading of the time packet)
+   bot.on('time', () => {
+     if (clocks.size || !Number.isFinite(bot.time?.time)) return
+-    dayClock = { ticks: bot.time.time, rate: bot.time.doDaylightCycle ? 1 : 0, at: Date.now() }
++    const sourceRate = bot.time.doDaylightCycle ? 1 : 0
++    dayClock = { ticks: bot.time.time, rate: sourceRate * levelRate(), sourceRate, at: Date.now() }
+     publish()
+   })
+ 
+   const playerMade = () => {
+     reactive.playerSpawnedAt = Date.now()
++    playerMadeAt = playerClock.now()
++    publishPlayer()
+     // (another dimension: its own default clock)
+     publish()
+   }
+@@ -63,4 +82,16 @@ export function watchGameClocks (reactive: PlayerStateReactive) {
+   bot._client.on('login', playerMade)
+   bot._client.on('respawn', playerMade)
+   bot.on('game', publish)
++
++  const syncLevelRate = () => {
++    const at = Date.now()
++    // Capture elapsed ticks at the PREVIOUS rate before publishing a paused/resumed clock.
++    for (const [name, clock] of clocks) clocks.set(name, capture(clock, at))
++    if (dayClock) dayClock = capture(dayClock, at)
++    publish()
++  }
++  const offPlayer = playerClock.onRate(publishPlayer)
++  const offClient = clientClock.onRate(syncLevelRate)
++  const offTicks = subscribe(gameTicks, syncLevelRate)
++  bot.once('end', () => { offPlayer(); offClient(); offTicks() })
+ }

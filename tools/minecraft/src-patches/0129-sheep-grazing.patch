@@ -1,0 +1,159 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index ecd0ea27676d2bf992a01bc0c718ea129d778b59..f5b37362acab73ce6dc82896feea24f1a426e6c2 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -21765,10 +21765,10 @@ index 0000000000000000000000000000000000000000..7d935b3180632218c557591b8dc16cea
+ +}
+ diff --git a/src/three/entity/mobAnimation.ts b/src/three/entity/mobAnimation.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..89892ed9a14cd5dd6ef6351c6201207843378eac
++index 0000000000000000000000000000000000000000..e9e13553753cb2dc75569b8ed3f0d9136166b6ae
+ --- /dev/null
+ +++ b/src/three/entity/mobAnimation.ts
+-@@ -0,0 +1,1079 @@
++@@ -0,0 +1,1073 @@
+ +//@ts-nocheck
+ +// The mobs' model animations as the game sets them up each frame (their models' setupAnim, javaModelPose.ts), on the
+ +// renderer's own mob models: its OBJ models (parts as named groups of meshes, in the game's rendered frame: x to the
+@@ -21779,6 +21779,7 @@ index 0000000000000000000000000000000000000000..89892ed9a14cd5dd6ef6351c62012078
+ +// GhastModel, BlazeModel, SquidModel, BatModel (its older model, the renderer's), PhantomModel, BeeModel, VexModel,
+ +// AllayModel, ParrotModel, fish models) and their renderers.
+ +import * as THREE from 'three'
+++import { sheepGrazingPose } from './sheepGrazing'
+ +import {
+ +  animateZombieArms,
+ +  createHumanoidParts,
+@@ -22476,17 +22477,10 @@ index 0000000000000000000000000000000000000000..89892ed9a14cd5dd6ef6351c62012078
+ +  headLook(rig, c)
+ +  const head = rig.pose.head
+ +  if (!head) return
+-+  const since = rig.sinceEvent(10)
+-+  if (since >= 40) return
+-+  const tick = 40 - since
+-+  const pos = tick >= 4 && tick <= 36 ? 1 : tick < 4 ? tick / 4 : -(tick - 40) / 4
+-+  let angle: number
+-+  if (tick > 4 && tick <= 36) {
+-+    const f = (tick - 4) / 32
+-+    angle = PI / 5 + 0.21991149 * Math.sin(f * 28.7)
+-+  } else angle = PI / 5
+-+  head.y += pos * 9 * (c.isBaby ? 0.5 : 1)
+-+  head.xRot = angle
+++  const grazing = sheepGrazingPose(rig.sinceEvent(10))
+++  if (!grazing) return
+++  head.y += grazing.down * 9 * (c.isBaby ? 0.5 : 1)
+++  head.xRot = grazing.pitch
+ +}
+ +
+ +/** VillagerModel: an unhappy villager shakes its head (unhappy_counter) */
+@@ -24015,10 +24009,10 @@ index 0000000000000000000000000000000000000000..0cd749784cc83e79aa04beba4c1862ba
+ +export const _forTests = { resolveLook, mobModelKey, isShaking, isUpsideDown, plainText }
+ diff --git a/src/three/entity/mobModels.ts b/src/three/entity/mobModels.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..5b0beb413ca6e9eede0b9a35dec89fd1151ff16a
++index 0000000000000000000000000000000000000000..07928db2c86c7568eabb44183c1cbf7c8cc5827c
+ --- /dev/null
+ +++ b/src/three/entity/mobModels.ts
+-@@ -0,0 +1,373 @@
++@@ -0,0 +1,384 @@
+ +//@ts-nocheck
+ +// Mobs drawn with the game's own models (vanillaModel.ts) for their variants and as babies (mobLook.ts chooses which):
+ +// the farm animals of 26.1, whose cold and warm variants have models of their own (the cows, the cold pig and chicken),
+@@ -24033,6 +24027,7 @@ index 0000000000000000000000000000000000000000..5b0beb413ca6e9eede0b9a35dec89fd1
+ +import { llamaDecor } from './mountModels'
+ +import { animateZombieArms, createHumanoidParts, defaultHumanoidState, part, setupHumanoidAnim, skeletonMeleeArms, type ArmPose, type HumanoidParts } from './javaModelPose'
+ +import { piglinArmPose, piglinPose } from './humanoidPoses'
+++import { SHEEP_GRAZING, sheepGrazingPose } from './sheepGrazing'
+ +
+ +const DEG = Math.PI / 180
+ +const { PI, cos, sin } = Math
+@@ -24309,7 +24304,17 @@ index 0000000000000000000000000000000000000000..5b0beb413ca6e9eede0b9a35dec89fd1
+ +  }),
+ +  chicken: spec([{ model: 'chicken' }], chicken),
+ +  cold_chicken: spec([{ model: 'cold_chicken' }], chicken),
+-+  sheep: spec([{ model: 'sheep' }, { model: 'sheep_wool' }], (m, s) => quadruped(m, s)),
+++  sheep: {
+++    ...spec([{ model: 'sheep' }, { model: 'sheep_wool' }], (m, s) => {
+++      quadruped(m, s)
+++      const start = s.animations?.vars.sheepEatAt
+++      const grazing = start === undefined ? undefined : sheepGrazingPose(s.ageTicks - start)
+++      if (!grazing) return
+++      // Both the bare head and its wool layer move from their own rest pose (reset each frame).
+++      each(m, 'head', p => { p.y += grazing.down * 9; p.xRot = grazing.pitch })
+++    }),
+++    keyframes: SHEEP_GRAZING
+++  },
+ +  creeper: spec([{ model: 'creeper' }, { model: 'creeper_armor', kind: 'swirl' }], (m, s) => quadruped(m, s)),
+ +  // (Orthros) the bogged with its mushrooms and its clothes (SkeletonClothingLayer), the parched in its own clothes, each
+ +  // with its armour model set (BoggedRenderer, ParchedRenderer)
+@@ -25171,6 +25176,71 @@ index 0000000000000000000000000000000000000000..be556d3a207445a426ac0f3788459e1f
+ +  }
+ +  return false
+ +}
++diff --git a/src/three/entity/sheepGrazing.test.ts b/src/three/entity/sheepGrazing.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..077dfd92992a2be4ad7dc5d0020af9de1750a6cf
++--- /dev/null
+++++ b/src/three/entity/sheepGrazing.test.ts
++@@ -0,0 +1,34 @@
+++import { expect, test, vi } from 'vitest'
+++// The pose only needs bone transforms; the actual model assets are generated at client build time.
+++vi.mock('./vanillaModel', () => ({ applyVanillaAnimation() {}, applyVanillaWalk() {} }))
+++import { SHEEP_GRAZING, sheepGrazingPose } from './sheepGrazing'
+++import { MOB_MODELS } from './mobModels'
+++
+++test('grazing starts only on event 10, lowers and raises the head over 40 entity ticks, then releases the pose', () => {
+++  const state = { tick: 20, vars: {} as Record<string, number> }
+++  SHEEP_GRAZING.event!(state as any, 4)
+++  expect(state.vars.sheepEatAt).toBeUndefined()
+++  SHEEP_GRAZING.event!(state as any, 10)
+++  expect(state.vars.sheepEatAt).toBe(20)
+++  const at = (age: number) => sheepGrazingPose(age - state.vars.sheepEatAt)
+++  expect(at(20)?.down).toBe(0)
+++  expect(at(22)?.down).toBe(.5)
+++  expect(at(24)?.down).toBe(1)
+++  expect(at(58)?.down).toBe(.5)
+++  expect(at(60)).toBeUndefined()
+++  state.tick = 70
+++  SHEEP_GRAZING.event!(state as any, 10)
+++  expect(at(72)?.down).toBe(.5)
+++})
+++
+++test('the vanilla sheep wires event 10 to both the bare head and its wool layer', () => {
+++  const heads = [0, 1].map(() => ({ userData: { pose: { xRot: 0, yRot: 0, y: 6 } } }))
+++  const model = { parts: new Map([['head', heads]]) }
+++  const animations = { tick: 10, vars: {} }
+++  MOB_MODELS.sheep!.keyframes!.event!(animations as any, 10)
+++  MOB_MODELS.sheep!.animate!(model as any, { ageTicks: 18, walkPos: 0, walkSpeed: 0, headPitch: 0, headYaw: 0, meta: {}, equipment: [], animations } as any)
+++  for (const head of heads) {
+++    expect(head.userData.pose.y).toBe(15)
+++    expect(head.userData.pose.xRot).toBeCloseTo(sheepGrazingPose(8)!.pitch)
+++  }
+++})
++diff --git a/src/three/entity/sheepGrazing.ts b/src/three/entity/sheepGrazing.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..e4a97474411bd37ab953997b4e5a7f0bb8d01bf5
++--- /dev/null
+++++ b/src/three/entity/sheepGrazing.ts
++@@ -0,0 +1,19 @@
+++import type { KeyframeLogic } from './keyframeAnimations'
+++
+++/** Sheep.handleEntityEvent(10): grazing starts for 40 client ticks, on the entity's existing animation clock. */
+++export const SHEEP_GRAZING: KeyframeLogic = {
+++  event(a, id) {
+++    if (id === 10) a.vars.sheepEatAt = a.tick
+++  }
+++}
+++
+++/** Sheep.getHeadEatPositionScale / getHeadEatAngleScale, shared by both model pipelines. */
+++export const sheepGrazingPose = (since: number): { down: number; pitch: number } | undefined => {
+++  if (!Number.isFinite(since) || since < 0 || since >= 40) return undefined
+++  const remaining = 40 - since
+++  const down = remaining >= 4 && remaining <= 36 ? 1 : remaining < 4 ? remaining / 4 : (40 - remaining) / 4
+++  const pitch = remaining > 4 && remaining <= 36
+++    ? Math.PI / 5 + 0.21991149 * Math.sin(((remaining - 4) / 32) * 28.7)
+++    : Math.PI / 5
+++  return { down, pitch }
+++}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a41be2697
