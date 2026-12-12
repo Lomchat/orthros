@@ -1,8 +1,25 @@
 diff --git a/patches/prismarine-chunk@1.41.0.patch b/patches/prismarine-chunk@1.41.0.patch
-index ce5246d..71f138c 100644
+index ce5246d..5b793ab 100644
 --- a/patches/prismarine-chunk@1.41.0.patch
 +++ b/patches/prismarine-chunk@1.41.0.patch
-@@ -14,20 +14,90 @@ index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..30340d5a5bd8fcda2a2c9c4a4a94fdf8
+@@ -1,33 +1,104 @@
+ diff --git a/src/index.js b/src/index.js
+-index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..30340d5a5bd8fcda2a2c9c4a4a94fdf81895f8e7 100644
++index 921d9d9..9135596 100644
+ --- a/src/index.js
+ +++ b/src/index.js
+-@@ -18,7 +18,9 @@ const chunkImplementations = {
++@@ -18,7 +18,10 @@ const chunkImplementations = {
+      1.19: () => require('./pc/1.18/chunk'),
+      '1.20': () => require('./pc/1.18/chunk'),
+      1.21: () => require('./pc/1.18/chunk'),
+ -    26.1: () => require('./pc/1.18/chunk')
+ +    26.1: () => require('./pc/1.18/chunk'),
+ +    26.2: () => require('./pc/1.18/chunk'),
+-+    26.3: () => require('./pc/1.18/chunk')
+++    26.3: () => require('./pc/1.18/chunk'),
+++    26.4: () => require('./pc/1.18/chunk')
+    },
     bedrock: {
       0.14: () => require('./bedrock/0.14/chunk'),
  diff --git a/src/pc/1.18/ChunkColumn.js b/src/pc/1.18/ChunkColumn.js
@@ -96,7 +113,7 @@ index ce5246d..71f138c 100644
       loadParsedLight(skyLight, blockLight, skyLightMask, blockLightMask, emptySkyLightMask, emptyBlockLightMask) {
         function readSection(sections, data, lightMask, pLightMask, emptyMask, pEmptyMask) {
           let currentSectionIndex = 0;
-@@ -38,7 +108,16 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..be4ab0345fb1fddaf3e31f138f38e428
+@@ -38,7 +109,16 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..be4ab0345fb1fddaf3e31f138f38e428
   
           for (let y = 0; y < sections.length; y++) {
             const isEmpty = incomingEmptyMask.get(y);
@@ -114,7 +131,7 @@ index ce5246d..71f138c 100644
         return {
           skyLight,
           blockLight,
-@@ -88,3 +167,154 @@ index 8d40c9d302db32fb4521e9d87b137825133b533a..b23b47c3edc9ce036e85f46032145d0d
+@@ -88,3 +168,154 @@ index 8d40c9d302db32fb4521e9d87b137825133b533a..b23b47c3edc9ce036e85f46032145d0d
     static fromLongArray (array, bitsPerValue) {
       const bitArray = new BitArray({
         capacity: Math.floor(64 / bitsPerValue) * array.length,
@@ -299,6 +316,18 @@ index daad96d..a5c1921 100644
       windows['minecraft:furnace'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
       windows['minecraft:grindstone'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
       windows['minecraft:hopper'] = { type: protocolId++, inventory: { start: 5, end: 40 }, slots: 41, craft: -1, requireConfirmation: true }
+diff --git a/src/inventoryWindows.ts b/src/inventoryWindows.ts
+index b4d3017..e29e9d1 100644
+--- a/src/inventoryWindows.ts
++++ b/src/inventoryWindows.ts
+@@ -82,6 +82,7 @@ export const onGameLoad = () => {
+     const remap: Record<string, string> = {
+       generic_5x1: 'hopper',
+       generic_3x3: 'dispenser',
++      jukebox: 'generic_9x3',
+       crafting: 'crafting_table',
+       crafting3x3: 'crafting_table',
+     }
 diff --git a/src/mineflayer/plugins/serverState.ts b/src/mineflayer/plugins/serverState.ts
 index 4541383..7cd0677 100644
 --- a/src/mineflayer/plugins/serverState.ts
