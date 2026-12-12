@@ -1,0 +1,330 @@
+diff --git a/patches/prismarine-chunk@1.41.0.patch b/patches/prismarine-chunk@1.41.0.patch
+index ce5246d..71f138c 100644
+--- a/patches/prismarine-chunk@1.41.0.patch
++++ b/patches/prismarine-chunk@1.41.0.patch
+@@ -14,20 +14,90 @@ index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..30340d5a5bd8fcda2a2c9c4a4a94fdf8
+    bedrock: {
+      0.14: () => require('./bedrock/0.14/chunk'),
+ diff --git a/src/pc/1.18/ChunkColumn.js b/src/pc/1.18/ChunkColumn.js
+-index a7672ea87982c9c2d918b5f75e118b377cbc0058..be4ab0345fb1fddaf3e31f138f38e428edfe432b 100644
++index a7672ea87982c9c2d918b5f75e118b377cbc0058..b0fd2aac8b25c7e2ce3aef221745136cf86964fb 100644
+ --- a/src/pc/1.18/ChunkColumn.js
+ +++ b/src/pc/1.18/ChunkColumn.js
+-@@ -13,6 +13,9 @@ module.exports = (Block, mcData) => {
++@@ -13,6 +13,13 @@ module.exports = (Block, mcData) => {
+    // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
+    const noSizePrefix = mcData.version['>=']('1.21.5')
+    const hasFluidCount = mcData.version['>=']('26.1')
+ +  // 26.3+ (protocol 777): the light masks of map_chunk and update_light are byte arrays (ByteBufCodecs.BIT_SET: a varint
+ +  // count of bytes, java.util.BitSet.valueOf(byte[])), no longer arrays of longs
+ +  const lightMasksAreByteArrays = mcData.version['>=']('26.3')
+++  // 26.4 sends 16×16×16 biomes per section, with the old quart zoom already applied on the server.
+++  const fullResolution = mcData.version.dataVersion >= 5136
+++  const biomePos = fullResolution ? toSectionPos : toBiomePos
+++  const biomeFormat = { noSizePrefix, fullResolution }
+    const ChunkSection = require('../common/PaletteChunkSection')(Block)
+    return class ChunkColumn extends CommonChunkColumn {
+      static get section () { return ChunkSection }
+-@@ -286,8 +289,8 @@ module.exports = (Block, mcData) => {
++@@ -23,12 +30,13 @@ module.exports = (Block, mcData) => {
++       this.numSections = this.worldHeight >> 4
++       this.maxBitsPerBlock = neededBits(Object.values(mcData.blocks).reduce((high, block) => Math.max(high, block.maxStateId), 0))
++       this.maxBitsPerBiome = neededBits(Object.values(mcData.biomes).length)
+++      this.biomeOptions = { ...biomeFormat, maxBitsPerBiome: this.maxBitsPerBiome }
++ 
++       this.sections = options?.sections ?? Array.from(
++         { length: this.numSections }, _ => new ChunkSection({ noSizePrefix, hasFluidCount, maxBitsPerBlock: this.maxBitsPerBlock })
++       )
++       this.biomes = options?.biomes ?? Array.from(
++-        { length: this.numSections }, _ => new BiomeSection({ noSizePrefix })
+++        { length: this.numSections }, _ => new BiomeSection(this.biomeOptions)
++       )
++ 
++       this.skyLightMask = options?.skyLightMask ?? new BitArray({
++@@ -84,7 +92,7 @@ module.exports = (Block, mcData) => {
++         minY: parsed.minY,
++ 
++         sections: parsed.sections.map(s => ChunkSection.fromJson(s)),
++-        biomes: parsed.biomes.map(s => BiomeSection.fromJson(s)),
+++        biomes: parsed.biomes.map(s => BiomeSection.fromJson(s, biomeFormat)),
++         blockEntities: parsed.blockEntities,
++ 
++         skyLightMask: BitArray.fromLongArray(parsed.skyLightMask, 1),
++@@ -190,7 +198,7 @@ module.exports = (Block, mcData) => {
++ 
++     getBiome (pos) {
++       const biome = this.biomes[(pos.y - this.minY) >> 4]
++-      return biome ? biome.get(toBiomePos(pos, this.minY)) : 0
+++      return biome ? biome.get(biomePos(pos, this.minY)) : 0
++     }
++ 
++     setBlockType (pos, id) {
++@@ -249,7 +257,7 @@ module.exports = (Block, mcData) => {
++ 
++     setBiome (pos, biomeId) {
++       const biome = this.biomes[(pos.y - this.minY) >> 4]
++-      if (biome) { biome.set(toBiomePos(pos, this.minY), biomeId) }
+++      if (biome) { biome.set(biomePos(pos, this.minY), biomeId) }
++     }
++ 
++     getMask () {
++@@ -269,25 +277,29 @@ module.exports = (Block, mcData) => {
++     }
++ 
++     loadBiomes (biomes) {
+++      const reader = SmartBuffer.fromBuffer(biomes)
+++      this.biomes = this.biomes.map(() => BiomeSection.read(reader, this.biomeOptions))
++     }
++ 
++-    dumpBiomes (biomes) {
++-      return undefined
+++    dumpBiomes () {
+++      const buffer = new SmartBuffer()
+++      for (const biome of this.biomes) biome.write(buffer)
+++      return buffer.toBuffer()
++     }
++ 
++     load (data) {
++       const reader = SmartBuffer.fromBuffer(data)
++       for (let i = 0; i < this.numSections; ++i) {
++         this.sections[i] = ChunkSection.read(reader, this.maxBitsPerBlock, noSizePrefix, hasFluidCount)
++-        this.biomes[i] = BiomeSection.read(reader, this.maxBitsPerBiome, noSizePrefix)
+++        this.biomes[i] = BiomeSection.read(reader, this.biomeOptions)
++       }
++     }
++ 
+      loadParsedLight(skyLight, blockLight, skyLightMask, blockLightMask, emptySkyLightMask, emptyBlockLightMask) {
+        function readSection(sections, data, lightMask, pLightMask, emptyMask, pEmptyMask) {
+          let currentSectionIndex = 0;
+@@ -38,7 +108,16 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..be4ab0345fb1fddaf3e31f138f38e428
+  
+          for (let y = 0; y < sections.length; y++) {
+            const isEmpty = incomingEmptyMask.get(y);
+-@@ -479,10 +482,10 @@ module.exports = (Block, mcData) => {
++@@ -445,7 +457,7 @@ module.exports = (Block, mcData) => {
++       })
++ 
++       this.biomes[y + minCY] = BiomeSection.fromLocalPalette({
++-        noSizePrefix,
+++        ...this.biomeOptions,
++         data: BitArray.fromLongArray(biomes.data || {}, biomes.bitsPerBiome),
++         palette: biomes.palette
++           .map(e => mcData.biomesByName[e.replace('minecraft:', '')] ?? raiseUnknownBiome(e))
++@@ -479,10 +491,10 @@ module.exports = (Block, mcData) => {
+        return {
+          skyLight,
+          blockLight,
+@@ -88,3 +167,154 @@ index 8d40c9d302db32fb4521e9d87b137825133b533a..b23b47c3edc9ce036e85f46032145d0d
+    static fromLongArray (array, bitsPerValue) {
+      const bitArray = new BitArray({
+        capacity: Math.floor(64 / bitsPerValue) * array.length,
++diff --git a/src/pc/common/PaletteBiome.js b/src/pc/common/PaletteBiome.js
++index d38896e6338930c463ea4ddcc8ba2eae0369f14f..567e39acad0760421ccf5bf5c98c2c51dc8ccc31 100644
++--- a/src/pc/common/PaletteBiome.js
+++++ b/src/pc/common/PaletteBiome.js
++@@ -5,19 +5,22 @@ const SingleValueContainer = paletteContainer.SingleValueContainer
++ const IndirectPaletteContainer = paletteContainer.IndirectPaletteContainer
++ const DirectPaletteContainer = paletteContainer.DirectPaletteContainer
++ 
++-function getBiomeIndex (pos) {
++-  return (pos.y << 4) | (pos.z << 2) | pos.x
+++function paletteOptions ({ fullResolution, noSizePrefix, maxBitsPerBiome } = {}) {
+++  return {
+++    noSizePrefix,
+++    capacity: fullResolution ? constants.BLOCK_SECTION_VOLUME : constants.BIOME_SECTION_VOLUME,
+++    maxBits: fullResolution ? 8 : constants.MAX_BITS_PER_BIOME,
+++    maxBitsPerBlock: maxBitsPerBiome
+++  }
++ }
++ 
++ class BiomeSection {
++   constructor (options) {
++-    this.noSizePrefix = options?.noSizePrefix // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
+++    this.coordinateBits = options?.fullResolution ? 4 : 2
++     this.data = options?.data ?? new SingleValueContainer({
++-      noSizePrefix: this.noSizePrefix,
+++      ...paletteOptions(options),
++       value: options?.singleValue ?? 0,
++-      bitsPerValue: constants.MIN_BITS_PER_BIOME,
++-      capacity: constants.BIOME_SECTION_VOLUME,
++-      maxBits: constants.MAX_BITS_PER_BIOME
+++      bitsPerValue: constants.MIN_BITS_PER_BIOME
++     })
++   }
++ 
++@@ -25,36 +28,29 @@ class BiomeSection {
++     return this.data.toJson()
++   }
++ 
++-  static fromJson (j) {
++-    return new BiomeSection({
++-      data: paletteContainer.fromJson(j)
++-    })
+++  static fromJson (j, options) {
+++    const data = paletteContainer.fromJson(j)
+++    if (options?.fullResolution) data.noSizePrefix = options.noSizePrefix
+++    return new BiomeSection({ ...options, data })
+++  }
+++
+++  index (pos) {
+++    return (pos.y << (2 * this.coordinateBits)) | (pos.z << this.coordinateBits) | pos.x
++   }
++ 
++   get (pos) {
++-    return this.data.get(getBiomeIndex(pos))
+++    return this.data.get(this.index(pos))
++   }
++ 
++   set (pos, biomeId) {
++-    this.data = this.data.set(getBiomeIndex(pos), biomeId)
+++    this.data = this.data.set(this.index(pos), biomeId)
++   }
++ 
++-  static fromLocalPalette ({ palette, data, noSizePrefix }) {
+++  static fromLocalPalette ({ palette, data, ...options }) {
+++    if (palette.length === 1) return new BiomeSection({ ...options, singleValue: palette[0] })
++     return new BiomeSection({
++-      noSizePrefix,
++-      data: palette.length === 1
++-        ? new SingleValueContainer({
++-          noSizePrefix,
++-          value: palette[0],
++-          bitsPerValue: constants.MIN_BITS_PER_BIOME,
++-          capacity: constants.BIOME_SECTION_VOLUME,
++-          maxBits: constants.MAX_BITS_PER_BIOME
++-        })
++-        : new IndirectPaletteContainer({
++-          noSizePrefix,
++-          palette,
++-          data
++-        })
+++      ...options,
+++      data: new IndirectPaletteContainer({ ...paletteOptions(options), palette, data })
++     })
++   }
++ 
++@@ -62,28 +58,26 @@ class BiomeSection {
++     this.data.write(smartBuffer)
++   }
++ 
++-  static read (smartBuffer, maxBitsPerBiome = constants.GLOBAL_BITS_PER_BIOME, noSizePrefix) {
+++  static read (smartBuffer, options) {
++     const bitsPerBiome = smartBuffer.readUInt8()
++-    if (bitsPerBiome > 8) throw new Error(`Bits per biome is too big: ${bitsPerBiome}`)
+++    const paletteConfig = paletteOptions(options)
+++    const { noSizePrefix, fullResolution, maxBitsPerBiome = constants.GLOBAL_BITS_PER_BIOME } = options
+++    if (bitsPerBiome > (fullResolution ? 31 : 8)) throw new Error(`Bits per biome is too big: ${bitsPerBiome}`)
++ 
++     // Case 1: Single Value Container (all biomes in the section are the same)
++     if (bitsPerBiome === 0) {
++-      const section = new BiomeSection({
++-        noSizePrefix,
++-        singleValue: varInt.read(smartBuffer)
++-      })
+++      const section = new BiomeSection({ ...options, singleValue: varInt.read(smartBuffer) })
++       if (!noSizePrefix) smartBuffer.readUInt8()
++       return section
++     }
++ 
++-    // Case 2: Direct Palette (global palette)
++-    if (bitsPerBiome > constants.MAX_BITS_PER_BIOME) {
+++    // Case 2: Direct Palette (global palette). The wire width includes dynamically registered biomes.
+++    if (bitsPerBiome > paletteConfig.maxBits) {
++       return new BiomeSection({
++-        noSizePrefix,
+++        ...options,
++         data: new DirectPaletteContainer({
++-          noSizePrefix,
++-          bitsPerValue: maxBitsPerBiome,
++-          capacity: constants.BIOME_SECTION_VOLUME
+++          ...paletteConfig,
+++          bitsPerValue: fullResolution ? bitsPerBiome : maxBitsPerBiome
++         }).readBuffer(smartBuffer, bitsPerBiome)
++       })
++     }
++@@ -96,11 +90,10 @@ class BiomeSection {
++     }
++ 
++     return new BiomeSection({
+++      ...options,
++       data: new IndirectPaletteContainer({
++-        noSizePrefix,
+++        ...paletteConfig,
++         bitsPerValue: bitsPerBiome,
++-        capacity: constants.BIOME_SECTION_VOLUME,
++-        maxBits: constants.MAX_BITS_PER_BIOME,
++         palette
++       }).readBuffer(smartBuffer, bitsPerBiome)
++     })
++diff --git a/src/pc/common/PaletteContainer.js b/src/pc/common/PaletteContainer.js
++index 131e08c2ec70075cd76489faf7d20d52da091c88..2a4d90461c3129bdd4d51dd0cdda31c59b462b79 100644
++--- a/src/pc/common/PaletteContainer.js
+++++ b/src/pc/common/PaletteContainer.js
++@@ -6,7 +6,7 @@ const varInt = require('./varInt')
++ class DirectPaletteContainer {
++   constructor (options) {
++     this.noSizePrefix = options?.noSizePrefix // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
++-    this.data = new BitArray({
+++    this.data = options?.data ?? new BitArray({
++       bitsPerValue: options?.bitsPerValue ?? constants.GLOBAL_BITS_PER_BLOCK,
++       capacity: options?.capacity ?? constants.BLOCK_SECTION_VOLUME
++     })
+diff --git a/patches/prismarine-windows.patch b/patches/prismarine-windows.patch
+index daad96d..a5c1921 100644
+--- a/patches/prismarine-windows.patch
++++ b/patches/prismarine-windows.patch
+@@ -1,18 +1,22 @@
+ diff --git a/index.js b/index.js
+-index ff509874f2bed313f139c537d72f7d01a52b4647..c2305c8eb0b8829848384f3d0180209be532ddf9 100644
++index ff509874f2bed313f139c537d72f7d01a52b4647..1285b93f02ff766d3863239c8967a96dedb2162e 100644
+ --- a/index.js
+ +++ b/index.js
+-@@ -17,7 +17,8 @@ function loader (registryOrVersion) {
++@@ -17,7 +17,12 @@ function loader (registryOrVersion) {
+      windows['minecraft:generic_9x6'] = { type: protocolId++, inventory: { start: 6 * 9, end: 6 * 9 + 35 }, slots: 6 * 9 + 36, craft: -1, requireConfirmation: true }
+      windows['minecraft:generic_3x3'] = { type: protocolId++, inventory: { start: 3 * 3, end: 3 * 3 + 35 }, slots: 3 * 3 + 36, craft: -1, requireConfirmation: true }
+      if (registry.version['>=']('1.20.3')) {
+ -      windows['minecraft:crafter_3x3'] = { type: protocolId++, inventory: { start: 10, end: 45 }, slots: 46, craft: -1, requireConfirmation: true }
+ +      // (Orthros: the game's CrafterMenu — its 3x3 grid 0-8, the player's inventory 9-44, the result shown at 45)
+ +      windows['minecraft:crafter_3x3'] = { type: protocolId++, inventory: { start: 9, end: 44 }, slots: 46, craft: -1, requireConfirmation: true }
+++    }
+++    if (registry.version.dataVersion >= 5136) {
+++      // 26.4 inserts JukeboxMenu after the crafter; it has the same 27 storage slots as a small chest.
+++      windows['minecraft:jukebox'] = { ...windows['minecraft:generic_9x3'], type: protocolId++ }
+      }
+      windows['minecraft:anvil'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:beacon'] = { type: protocolId++, inventory: { start: 1, end: 36 }, slots: 37, craft: -1, requireConfirmation: true }
+-@@ -28,12 +29,17 @@ function loader (registryOrVersion) {
++@@ -28,12 +33,17 @@ function loader (registryOrVersion) {
+      windows['minecraft:furnace'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:grindstone'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:hopper'] = { type: protocolId++, inventory: { start: 5, end: 40 }, slots: 41, craft: -1, requireConfirmation: true }
+diff --git a/src/mineflayer/plugins/serverState.ts b/src/mineflayer/plugins/serverState.ts
+index 4541383..7cd0677 100644
+--- a/src/mineflayer/plugins/serverState.ts
++++ b/src/mineflayer/plugins/serverState.ts
+@@ -6,7 +6,6 @@
+  * - chunk_biomes (`/fillbiome`): the columns' biomes replaced, and the columns drawn again with them.
+  * (set_ticking_state / step_tick — `/tick rate`, `/tick freeze`, `/tick step` —: gameClock.ts, the player's tick included.)
+  */
+-import { SmartBuffer } from 'smart-buffer'
+ import { Vec3 } from 'vec3'
+ import { appViewer } from '../../appViewer'
+ import { applyServerViewDistance } from '../../utils'
+@@ -48,15 +47,11 @@ export default () => {
+ 
+   // ---- chunk_biomes: each column's biome containers, one per section, as in the chunk packet (LevelChunk.replaceBiomes)
+   bot._client.on('chunk_biomes' as any, ({ biomes }: { biomes: Array<{ position: { x: number, z: number }, data: Buffer }> }) => {
+-    const noSizePrefix = bot.registry.version['>=']('1.21.5')
+     for (const { position: { x, z }, data } of biomes) {
+       const column = (bot.world as any).getColumn(x, z)
+       if (!column?.biomes?.length) continue
+-      const BiomeSection = column.biomes[0].constructor
+       try {
+-        const reader = SmartBuffer.fromBuffer(Buffer.from(data))
+-        const sections = column.biomes.map(() => BiomeSection.read(reader, column.maxBitsPerBiome, noSizePrefix))
+-        column.biomes = sections
++        column.loadBiomes(Buffer.from(data))
+       } catch (error) {
+         console.warn(`chunk_biomes: column ${x},${z} not read`, error)
+         continue
