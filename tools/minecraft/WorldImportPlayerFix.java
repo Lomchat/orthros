@@ -36,12 +36,7 @@ class WorldImportPlayerFix {
     CompoundTag recipes = source.getCompoundOrEmpty("recipeBook");
     need(recipes.getListOrEmpty("recipes").isEmpty() && recipes.getListOrEmpty("toBeDisplayed").isEmpty(), "recipes");
   }
-  public static void main(String[] args) throws Exception {
-    need(args.length == 2, "usage: source-player.dat NEW-player.dat");
-    Path input = Path.of(args[0]), output = Path.of(args[1]);
-    need(Files.size(input) <= 2 * 1024 * 1024 && !Files.exists(output, LinkOption.NOFOLLOW_LINKS), "file size/output exists");
-    byte[] original = Files.readAllBytes(input);
-    CompoundTag source = NbtIo.readCompressed(input, NbtAccounter.create(2 * 1024 * 1024));
+  static CompoundTag convertPlayer(CompoundTag source) throws Exception {
     need(source.getIntOr("DataVersion", -1) == 1343, "source player DataVersion");
     need(source.getStringOr("Dimension", "").equals("minecraft:overworld"), "dimension");
     need(source.getListOrEmpty("Pos").size() == 3 && source.getListOrEmpty("Rotation").size() == 2, "pose");
@@ -72,6 +67,15 @@ class WorldImportPlayerFix {
     }
     // DataFixTypes does not stamp this field; the caller must stamp the version it actually converted to.
     fixed.putInt("DataVersion", target);
+    return fixed;
+  }
+  public static void main(String[] args) throws Exception {
+    need(args.length == 2, "usage: source-player.dat NEW-player.dat");
+    Path input = Path.of(args[0]), output = Path.of(args[1]);
+    need(Files.size(input) <= 2 * 1024 * 1024 && !Files.exists(output, LinkOption.NOFOLLOW_LINKS), "file size/output exists");
+    byte[] original = Files.readAllBytes(input);
+    CompoundTag source = NbtIo.readCompressed(input, NbtAccounter.create(2 * 1024 * 1024));
+    CompoundTag fixed = convertPlayer(source);
     need(Arrays.equals(original, Files.readAllBytes(input)), "source changed");
     boolean created = false;
     try (var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
@@ -85,6 +89,6 @@ class WorldImportPlayerFix {
       }
       throw failure;
     }
-    System.out.println("PLAYER_CONVERTED source=1343 target=" + target + " stacks=" + after.size() + " UUID/pose/health/food/XP preserved; NOT REGISTERED");
+    System.out.println("PLAYER_CONVERTED source=1343 target=" + fixed.getIntOr("DataVersion", -1) + " stacks=" + fixed.getListOrEmpty("Inventory").size() + " UUID/pose/health/food/XP preserved; NOT REGISTERED");
   }
 }
