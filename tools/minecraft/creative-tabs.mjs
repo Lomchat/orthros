@@ -61,7 +61,7 @@ for (const version of versions) {
   let dump
   try {
     // (the game's log goes to stdout too: the JSON is its last line)
-    const stdout = execFileSync(java, ['-Xmx1500m', '-cp', classpath.join(':'), path.join(here, 'DumpCreativeTabs.java')],
+    const stdout = execFileSync(java, ['-Xmx1500m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), path.join(here, 'DumpCreativeTabs.java')],
       { cwd: work, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] })
     dump = JSON.parse(stdout.trim().split('\n').at(-1))
   } finally {

@@ -70,16 +70,18 @@
       "about": "the client copies the renderer's worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js) prebuilt from its npm package's dist/; with a patch of the renderer they are rebuilt from the patched src/ by these build scripts of its release, with its tsconfig.json (not in the npm package: strict mode, ES2022 class fields, decorators, react-jsx) at the build's root (tools/minecraft/renderer-workers.mjs)"
     },
     "languages": {
-      "about": "the game's own texts in other languages than the client's English (minecraft-data's en_us, built in): Mojang's lang files of the client's version (26.1, its data) and of the servers' (26.3), the later over the earlier, with ViaBackwards' English texts of newer keys mapped back; put in a release as app/lang/<locale>.json at its install (tools/minecraft/lang.mjs), never fetched by players' browsers from another site. Each file is followed from its version's JSON (piston-meta, by its SHA-1) to the version's asset index (SHA-1) to the object (resources.download.minecraft.net, SHA-1 and SHA-256 below)",
+      "about": "the game's own texts in other languages than the client's English (minecraft-data's en_us, built in): Mojang's language files, the later over the earlier, with ViaBackwards' English texts of newer keys mapped back; put in a release as app/lang/<locale>.json at its install (tools/minecraft/lang.mjs), fetched by players' browsers from Orthros. Each file is followed from its version's JSON (piston-meta, by its SHA-1) to the version's asset index (SHA-1) to the object (resources.download.minecraft.net, SHA-1 and SHA-256 below)",
       "versions": {
         "26.1": { "url": "https://piston-meta.mojang.com/v1/packages/fd586a6602775d7cfa68bfddc6047a2b0868ef6a/26.1.json", "sha1": "fd586a6602775d7cfa68bfddc6047a2b0868ef6a", "assetIndex": "32d1b5650c60aaada37e214e5fc1909de6e8120f" },
-        "26.3": { "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json", "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7", "assetIndex": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1" }
+        "26.3": { "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json", "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7", "assetIndex": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1" },
+        "26.4": { "url": "https://piston-meta.mojang.com/v1/packages/f28593f100192e4ff35c66734d29aad86fc7afd8/26.4.json", "sha1": "f28593f100192e4ff35c66734d29aad86fc7afd8", "assetIndex": "cfd8fc68af4ec633025523be2214337b2c1aa96f" }
       },
       "builtIn": { "en_us": "English (United States)" },
       "locales": {
         "fr_fr": {
           "26.1": { "sha1": "c5907265126a41dbef6f843cddddcfefc2d3b022", "sha256": "fb2fc11a18ee60ba9a8cca1b3cee6e81b1ccfdb28540d73cfae30e6b4bf6533d" },
-          "26.3": { "sha1": "c5907265126a41dbef6f843cddddcfefc2d3b022", "sha256": "fb2fc11a18ee60ba9a8cca1b3cee6e81b1ccfdb28540d73cfae30e6b4bf6533d" }
+          "26.3": { "sha1": "c5907265126a41dbef6f843cddddcfefc2d3b022", "sha256": "fb2fc11a18ee60ba9a8cca1b3cee6e81b1ccfdb28540d73cfae30e6b4bf6533d" },
+          "26.4": { "sha1": "ea603eaf3e664295c68e066c2f26fee4d8b50ece", "sha256": "60ad86091207b16c4054f1959fe43099bbb99735777b7c0e3bcb9752f2467fdc" }
         }
       },
       "viaBackwards": {
@@ -169,6 +171,11 @@
       "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (src-patches/0067-creative-inventory.patch), one chunk each, loaded when the creative inventory first opens",
       "about": "the creative inventory's tabs — their place, background, name key and icon, their items in order with the data components the game gives them (each potion, splash and lingering potion and tipped arrow, enchanted books of every level, goat horns, paintings, fireworks, light levels, ominous bottles, suspicious stews, the ominous banner, the test blocks) and the items each gives the search tab —, and the registries those components name entries of (potions, mob effects; enchantments, paintings, goat horns and banner patterns as the vanilla data pack orders them, the server's own registry_data taking precedence); one table per version the client speaks natively, the nearest one (filtered to the items the version has) for the others; no player's browser fetches anything from Mojang",
       "versions": {
+        "26.4": {
+          "server": { "url": "https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar", "sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27", "size": 64185881 },
+          "javaMajor": 25,
+          "sha256": "fd8ea2dd88b22520d57f01bcb0aaada533aab6ade058d3af6250e73ed4064eac"
+        },
         "26.3": {
           "server": { "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar", "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c", "size": 62294556, "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json (downloads.server)" },
           "javaMajor": 25,
