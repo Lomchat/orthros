@@ -21,7 +21,7 @@ function* chunksOf(checked) {
   }
 }
 const blockAt = (section, index) => {
-  const blocks = section.block_states, palette = blocks?.palette;
+  const blocks = section?.block_states, palette = blocks?.palette;
   need(Array.isArray(palette) && palette.length > 0, 'source-flat-layout');
   if (palette.length === 1) return palette[0].Name;
   const bits = Math.max(4, Math.ceil(Math.log2(palette.length))), perLong = Math.floor(64 / bits);
@@ -74,27 +74,38 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const portals = checked.files.get('flyingsquid-portals.json');
   need(!portals || Object.keys(JSON.parse(portals.toString('utf8'))).length === 0, 'source-portals');
   let biome, playerChunk = false, witnessChunks = 0;
+  const states = new Map();
   const px = Math.floor(level.Player.Pos[0] / 16), pz = Math.floor(level.Player.Pos[2] / 16);
   for (const chunk of chunksOf(checked)) {
     if (chunk.xPos === px && chunk.zPos === pz) playerChunk = true;
     need(!(chunk.entities?.length || chunk.Entities?.length), 'source-entities');
     const sections = new Map(chunk.sections.map(s => [s.Y, s]));
+    for (const section of chunk.sections) for (const state of section.block_states?.palette ?? []) {
+      need(typeof state.Name === 'string' && Object.keys(state).every(k => ['Name', 'Properties'].includes(k)) &&
+        (!state.Properties || (typeof state.Properties === 'object' && Object.values(state.Properties).every(v => typeof v === 'string'))), 'source-block-state');
+      states.set(JSON.stringify(state), state);
+    }
+    let witness = true, witnessBiome;
     for (let y = -4; y < 0; y++) {
       const section = sections.get(y), palette = section?.block_states?.palette, biomes = section?.biomes?.palette;
-      need(palette?.length === 1 && palette[0].Name === 'minecraft:air' && biomes?.length === 1 && ['minecraft:badlands', 'minecraft:plains'].includes(biomes[0]), 'source-flat-layout');
-      biome ??= biomes[0]; need(biome === biomes[0], 'source-flat-layout');
+      if (!(palette?.length === 1 && palette[0].Name === 'minecraft:air' && biomes?.length === 1 && ['minecraft:badlands', 'minecraft:plains'].includes(biomes[0]))) witness = false;
+      else { witnessBiome ??= biomes[0]; if (witnessBiome !== biomes[0]) witness = false; }
     }
     const floor = sections.get(0);
-    let witness = true;
     for (let y = 0; y < 5; y++) for (let i = 0; i < 256; i++) {
       if (blockAt(floor, y * 256 + i) !== (y === 0 ? 'minecraft:bedrock' : y === 4 ? 'minecraft:grass_block' : 'minecraft:dirt')) witness = false;
     }
-    if (witness) witnessChunks++; // changed columns remain untouched; they do not redefine the source generator
-    for (const entity of chunk.block_entities) validateChest(entity);
+    if (witness) { biome ??= witnessBiome; need(biome === witnessBiome, 'source-flat-layout'); witnessChunks++; } // changed columns remain untouched; they do not redefine the source generator
+    for (const entity of chunk.block_entities) {
+      need(Number.isInteger(entity.x) && Number.isInteger(entity.y) && Number.isInteger(entity.z) &&
+        Math.floor(entity.x / 16) === chunk.xPos && Math.floor(entity.z / 16) === chunk.zPos && entity.y >= -64 && entity.y < 320, 'source-block-entity');
+      need(blockAt(sections.get(Math.floor(entity.y / 16)), (entity.y & 15) * 256 + (entity.z & 15) * 16 + (entity.x & 15)) === 'minecraft:chest', 'source-block-entity');
+      validateChest(entity);
+    }
   }
   need(playerChunk, 'source-player-chunk');
   need(witnessChunks > 0, 'source-flat-layout');
-  return { checked, level, sourceUuid, uuid, biome, settings: requested.world };
+  return { checked, level, sourceUuid, uuid, biome, states: [...states.values()], settings: requested.world };
 }
 
 function run(command, args, { signal, deadline, cwd }) {
@@ -113,6 +124,7 @@ function run(command, args, { signal, deadline, cwd }) {
       if (stopped) reject(new Error(signal?.aborted ? 'world import aborted' : 'world import timeout'));
       else if (code !== 0) {
         if (/unsupported browser player:/.test(log)) reject(new WorldImportError('source-player'));
+        else if (/unsupported browser block state:/.test(log)) reject(new WorldImportError('source-block-state'));
         else if (/unsupported browser rules:/.test(log)) reject(new WorldImportError('source-rules'));
         else reject(new Error(`world import helper failed (${code}): ${log}`));
       } else resolve(log);
@@ -141,7 +153,7 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.chmod(work, 0o700);
     await fs.writeFile(path.join(work, 'source-level.dat'), plan.checked.files.get('level.dat'), { mode: 0o600 });
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(plan.checked.playerNbt), { mode: 0o600 });
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...plan.settings, uuid: plan.uuid, biome: plan.biome }), { mode: 0o600 });
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...plan.settings, uuid: plan.uuid, biome: plan.biome, states: plan.states }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       path.join(here, 'WorldImportPlayerFix.java'), path.join(here, 'WorldImportMaterialize.java')], options);

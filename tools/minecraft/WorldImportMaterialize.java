@@ -4,6 +4,7 @@ import java.nio.file.*;
 import java.util.*;
 import com.google.gson.*;
 import net.minecraft.SharedConstants;
+import net.minecraft.resources.Identifier;
 import net.minecraft.nbt.*;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.flag.FeatureFlags;
@@ -31,6 +32,16 @@ class WorldImportMaterialize {
     net.minecraft.server.Bootstrap.bootStrap();
     Path sourceLevel = Path.of(args[0]), sourcePlayer = Path.of(args[1]), configPath = Path.of(args[2]), world = Path.of(args[3]);
     JsonObject config = JsonParser.parseString(Files.readString(configPath)).getAsJsonObject();
+    for (JsonElement element : config.getAsJsonArray("states")) {
+      try {
+        JsonObject state = element.getAsJsonObject();
+        var block = BuiltInRegistries.BLOCK.getOptional(Identifier.parse(state.get("Name").getAsString())).orElseThrow();
+        if (state.has("Properties")) for (var entry : state.getAsJsonObject("Properties").entrySet()) {
+          var property = block.getStateDefinition().getProperty(entry.getKey());
+          if (property == null || property.getValue(entry.getValue().getAsString()).isEmpty()) throw new IllegalArgumentException("property");
+        }
+      } catch (Exception failure) { throw new IllegalArgumentException("unsupported browser block state: " + element, failure); }
+    }
     UUID uuid = UUID.fromString(config.get("uuid").getAsString());
     CompoundTag source = NbtIo.readCompressed(sourceLevel, NbtAccounter.create(2 * 1024 * 1024)).getCompoundOrEmpty("Data");
     CompoundTag player = WorldImportPlayerFix.convertPlayer(NbtIo.readCompressed(sourcePlayer, NbtAccounter.create(2 * 1024 * 1024)));
