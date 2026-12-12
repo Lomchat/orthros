@@ -10,7 +10,9 @@
 //   (java net.minecraft.data.Main --reports: reports/minecraft/components/item/*.json);
 // - the potions (their registry's order, their name key, their effects), the mob effects (category, attribute
 //   modifiers), the attributes' sentiment, the dyes' firework colours, the slot groups' order, the player's base attack
-//   damage and speed — DumpItemTooltipData.java, by reflection on the server's own registries;
+//   damage and speed, the entity types not allowed in peaceful and those (and the block entity types) whose data only an
+//   operator may set, the block entity types' order, the tropical fish's patterns and named variants —
+//   DumpItemTooltipData.java, by reflection on the server's own registries;
 // - the language keys the game renames when it loads a language (assets/minecraft/lang/deprecated.json "renamed": a
 //   smithing template's and a banner pattern's names, a shulker box's contents lines…);
 // - each item's default value of the components the client acts on (COMBAT_COMPONENTS: a spear's reach, stab, charge,
@@ -130,6 +132,7 @@ try {
     if (c('ominous_bottle_amplifier') !== undefined) d.ominous_bottle_amplifier = c('ominous_bottle_amplifier')
     if (typeof c('instrument') === 'string') d.instrument = strip(c('instrument'))
     if (c('suspicious_stew_effects') !== undefined) d.suspicious_stew_effects = 1
+    if (typeof c('entity_data')?.id === 'string') d.entity_data = strip(c('entity_data').id)
     if (Object.keys(d).length) defaults[name] = d
   }
 
@@ -202,15 +205,30 @@ try {
     ' * Each item\'s default components its tooltip shows: attribute_modifiers [attribute, amount, operation, slot group, id,',
     ' * its display type when not the default (hidden)];',
     ' * a song, a flight duration, bees and honey, potion contents (1: empty), a potion duration scale, an ominous bottle\'s',
-    ' * amplifier, an instrument, suspicious stew effects (1: none)',
+    ' * amplifier, an instrument, suspicious stew effects (1: none), a spawn egg\'s entity type (entity_data)',
     ' */',
     'export const ITEM_DEFAULTS: Record<string, {',
     '  attribute_modifiers?: Array<[string, number, string, string, string, string?]>, jukebox_playable?: string, fireworks?: number,',
     '  bees?: number, honey_level?: number, potion_contents?: number, potion_duration_scale?: number,',
-    '  ominous_bottle_amplifier?: number, instrument?: string, suspicious_stew_effects?: number',
+    '  ominous_bottle_amplifier?: number, instrument?: string, suspicious_stew_effects?: number, entity_data?: string',
     '}> = {',
     ...Object.entries(defaults).map(([name, d]) => `  ${name}: ${json(d)},`),
     '}',
+    '',
+    '/** The entity types not allowed in peaceful (a spawn egg of one: "Disabled in Peaceful") */',
+    `export const NOT_IN_PEACEFUL = ${json(dump.entityTypes.filter(([, peaceful]) => !peaceful).map(([name]) => strip(name)))}`,
+    '/** The entity types whose data only an operator may set (a spawn egg carrying such data: the operator warning) */',
+    `export const OP_ONLY_ENTITY_DATA = ${json(dump.entityTypes.filter(([, , op]) => op).map(([name]) => strip(name)))}`,
+    '/** The block entity types in their registry\'s order (a block_entity_data component names its type by that index) */',
+    `export const BLOCK_ENTITY_TYPES = ${json(dump.blockEntityTypes.map(([name]) => strip(name)))}`,
+    '/** The block entity types whose data only an operator may set (a block item carrying such data: the operator warning) */',
+    `export const OP_ONLY_BLOCK_ENTITY_DATA = ${json(dump.blockEntityTypes.filter(([, op]) => op).map(([name]) => strip(name)))}`,
+    '',
+    '/** The tropical fish\'s patterns: [name, network id] */',
+    `export const TROPICAL_FISH_PATTERNS: Array<[string, number]> = ${json(dump.tropicalFishPatterns)}`,
+    '/** Its common variants in order (a bucket of one is named entity.minecraft.tropical_fish.predefined.<index>): [pattern, base colour, pattern colour] */',
+    `export const TROPICAL_FISH_VARIANTS: Array<[string, string, string]> = ${json(dump.tropicalFishVariants)}`,
+    `export const TROPICAL_FISH_DEFAULT: [string, string, string] = ${json(dump.tropicalFishDefault)}`,
     '',
     '/** The default components every item has */',
     `export const BASE_COMPONENTS = ${json(base)}`,

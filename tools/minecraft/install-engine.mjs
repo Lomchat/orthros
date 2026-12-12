@@ -29,7 +29,9 @@
 // the digest of for it: 26.3's credits and splashes). So is the title screen's panorama (lock.json panorama: its six faces, objects of the
 // version's asset index, each checked by its SHA-1, kept in --lang-cache), as WebP (panorama.mjs), and the game's default
 // font (lock.json fonts: its sheets and definitions from the same jar, GNU Unifont from the asset index), made into
-// TrueType fonts in app/fonts/ (fonts.mjs).
+// TrueType fonts in app/fonts/ (fonts.mjs), and the game's built-in resource packs (lock.json builtInPacks: Programmer
+// Art and High Contrast, asset index objects, each checked by its SHA-1) in app/vanilla-assets/resourcepacks/
+// (builtin-packs.mjs).
 // Players' browsers get them from this server only.
 //
 //   node tools/minecraft/install-engine.mjs [--engines-dir <dir>] [--archive <self-host.zip>] [--sources <tar.gz>]
@@ -51,6 +53,7 @@ import { installLanguages, LANG_CACHE } from './lang.mjs';
 import { extractVanillaAssets } from './vanilla-assets.mjs';
 import { installPanorama } from './panorama.mjs';
 import { installFonts } from './fonts.mjs';
+import { installBuiltInPacks } from './builtin-packs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -95,6 +98,8 @@ try {
   }
   // (a build of ours: the title screen's panorama, WebP faces in app/vanilla-assets/ — panorama.mjs)
   const panorama = built && lock.panorama ? installPanorama(app, { pin: lock.panorama, cache: arg('--lang-cache') ?? LANG_CACHE }) : null;
+  // (a build of ours: the game's built-in resource packs in app/vanilla-assets/resourcepacks/ — builtin-packs.mjs)
+  const builtInPacks = built && lock.builtInPacks ? installBuiltInPacks(app, { pin: lock.builtInPacks, cache: arg('--lang-cache') ?? LANG_CACHE }) : null;
   // (every file of the built client a plain file inside it: no link out)
   const files = [];
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); else throw new Error(`${p}: not a plain file`); } };
@@ -127,7 +132,7 @@ try {
   const { raw, br } = await brotliCopies(files);
   // (a build of ours: the source patches it was made with, each with its digest)
   const sourcePatches = built && arg('--patches-dir') ? fs.readdirSync(arg('--patches-dir')).filter((f) => f.endsWith('.patch')).sort().map((f) => ({ file: f, sha256: sha256(path.join(arg('--patches-dir'), f)) })) : undefined;
-  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches, vanillaAssets: { version: assets.version, files: assets.files } } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), ...(languages ? { languages: languages.release } : {}), ...(panorama ? { panorama: panorama.release } : {}), ...(fonts ? { fonts: fonts.release } : {}), installed: new Date().toISOString() };
+  const release = { id, upstream: lock.upstream, tag: lock.tag, commit: lock.commit, license: lock.license, ...(built ? { builtFromSources: true, sourcePatches, vanillaAssets: { version: assets.version, files: assets.files } } : { artifact: lock.artifact, patches: applied }), soundsMap: { sha256: soundsMap }, ...(built ? { sounds: lock.sounds.id } : {}), ...(languages ? { languages: languages.release } : {}), ...(panorama ? { panorama: panorama.release } : {}), ...(fonts ? { fonts: fonts.release } : {}), ...(builtInPacks ? { builtInPacks: builtInPacks.release } : {}), installed: new Date().toISOString() };
   // (the pinned sources, for reference and the licence, and the renderer's: data/engines/src/ — in place first)
   const archives = [
     { file: `minecraft-web-client-${lock.tag.replace(/^v/, '')}.tar.gz`, given: arg('--sources'), pin: lock.sources, what: `the sources at ${lock.commit}` },

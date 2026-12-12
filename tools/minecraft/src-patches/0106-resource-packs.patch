@@ -1,0 +1,1125 @@
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index 1c113165f777a64a24c36207a100b994f81d5149..a205a037cdcfcace5971576e26ec8773c1bed1fe 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -253,6 +253,27 @@ const appConfig = defineConfig({
+         cssExtract: {
+             loaderOptions: { publicPath: 'auto' },
+         },
++        // (Orthros: the game's interface textures the client carries — mc-assets' latest gui/, mob_effect/ and misc/ —,
++        // inlined with their texture's path in the address, data:image/png;mc=<path>;base64,…: where the interface draws
++        // one, a resource pack's file of that path takes its place, src/packTextures.ts. The scripts' only: a style sheet's
++        // images are made while the sheet is run at build time — CssExtract's importModule —, where rspack cannot call back
++        // into this function, its build stopping)
++        bundlerChain (chain, { CHAIN_ID }) {
++            if (SINGLE_FILE_BUILD) return
++            const image = chain.module.rule(CHAIN_ID.RULE.IMAGE)
++            image.oneOf('mc-texture').before(`${CHAIN_ID.RULE.IMAGE}-asset`)
++                .test(/[\\/]mc-assets[\\/]dist[\\/]other-textures[\\/]latest[\\/](?:gui|mob_effect|misc)[\\/][\w./-]+\.png$/)
++                .issuer(/\.[cm]?[jt]sx?$/)
++                .type('asset')
++                .parser({ dataUrlCondition: { maxSize: 50 * 1024 } })
++                .set('generator', {
++                    ...image.oneOf(`${CHAIN_ID.RULE.IMAGE}-asset`).get('generator'),
++                    dataUrl: (content: Buffer, { filename }: { filename: string }) => {
++                        const path = /other-textures[\\/]latest[\\/]([\w./\\-]+)\.png$/.exec(filename)?.[1].replaceAll('\\', '/')
++                        return `data:image/png${path ? `;mc=${path}` : ''};base64,${content.toString('base64')}`
++                    },
++                })
++        },
+     },
+     plugins: [
+         pluginTypedCSSModules(),
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index f40ed991399c8cd64995f012dabd9f5cd058ead8..f74d6b1ad2c70eb6be4cf1ecbb76121fb18575c0 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -165,8 +165,9 @@ export const defaultOptions = {
+   enabledResourcepack: null as string | null,
+   /** (Orthros) the player's selected resource packs, as the game's options.txt resourcePacks: `file/<name>`, the lowest first (resourcePack.ts) */
+   resourcePacks: [] as string[],
++  /** (Orthros) Accessibility's High Contrast: the game's built-in high_contrast pack selected (resourcePack.ts) */
++  highContrast: false,
+   useVersionsTextures: 'latest',
+-  serverResourcePacks: 'prompt' as 'prompt' | 'always' | 'never',
+   displayRecordButton: true,
+   packetsLoggerPreset: 'all' as 'all' | 'no-buffers',
+   serversAutoVersionSelect: 'auto' as 'auto' | 'latest' | '1.20.4' | string,
+@@ -374,9 +375,6 @@ export const optionsMeta: Partial<Record<keyof typeof defaultOptions, OptionMeta
+       ['threejs', 'Three.js (stable)'],
+     ]
+   },
+-  serverResourcePacks: {
+-    possibleValues: ['prompt', 'always', 'never']
+-  },
+   showMinimap: {
+     possibleValues: ['always', 'singleplayer', 'never']
+   },
+diff --git a/src/packTextures.ts b/src/packTextures.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..03448e9c98805cbe5acc347c9d1060b8e1ccd7a2
+--- /dev/null
++++ b/src/packTextures.ts
+@@ -0,0 +1,233 @@
++// Orthros: the game's interface textures as the resource packs in use give them. The game draws its whole interface —
++// its GUI sprites (textures/gui/sprites/…), its screens' textures (textures/gui/…: the advancements' window and
++// backgrounds, the recipe book, the menus' lists and separators…), the effects' icons (textures/mob_effect/…) and a
++// few of textures/misc/ — from its texture manager, over every pack in use: the highest pack's file, else the game's
++// own. The client carries the game's own (mc-assets, bundled into the release); the build marks each of these bundled
++// images its scripts use with its texture's path (rsbuild.config.ts: data:image/png;mc=<path>;base64,…), so that
++// wherever the interface draws one — an image, an element's style —, the packs' file of that path is put in its place:
++// this module reads the packs in use when they change (applyPackTextures, from resourcePack.ts), replaces the marked
++// images of the page — the ones there, the ones drawn later (watched while any pack replaces one) —, and puts them back
++// when no pack has them any more. The buttons and sliders, which the client draws from the game's
++// older widgets atlas (button.module.css, slider.module.css: the very pixels of the game's widget sprites, checked), get
++// the packs' widget/button* and widget/slider* sprites drawn into that atlas. Nothing is fetched: blob: addresses of the
++// packs' own bytes.
++import fs from 'fs'
++import { join } from 'path'
++import { proxy } from 'valtio'
++import { appReplacableResources } from './generated/resources'
++import { STACK_ROOT, stackLayers } from './resourcePackStack'
++
++/** the texture folders whose bundled images carry their path (rsbuild.config.ts) */
++export const MARKED_FOLDERS = ['gui', 'mob_effect', 'misc'] as const
++/** a bundled image of the game's, its texture's path in it (`mc=`: [a-z0-9_./-], textures/<path>.png of minecraft) */
++const MARKED = /data:image\/png;mc=([\d_a-z./-]+);base64,[\d+/=A-Za-z]+/g
++const MARK = ';mc='
++const ELEMENTS = `[src*="${MARK}"],[style*="${MARK}"]`
++
++/** changes with the textures the packs give (a screen that wants to draw again then) */
++export const packTexturesState = proxy({ revision: 0 })
++
++/** the packs' files by texture path (gui/sprites/widget/button…), the highest pack's */
++let files = new Map<string, Blob>()
++/** the address put in place of each bundled image, and back */
++let addressOf = new Map<string, string>()
++let bundledOf = new Map<string, string>()
++
++/** a bundled image's texture path (undefined: not one of the game's marked textures) */
++export const markedTexturePath = (url: string) => (url.startsWith('data:image/png;mc=') ? /^data:image\/png;mc=([\d_a-z./-]+);/.exec(url)?.[1] : undefined)
++
++/** the image to draw for a bundled one: the packs' file of its texture, else itself */
++export const packTextureUrl = (url: string): string => {
++  const path = markedTexturePath(url)
++  const file = path && files.get(path)
++  if (!file) return url
++  let address = addressOf.get(url)
++  if (!address) {
++    address = URL.createObjectURL(file)
++    addressOf.set(url, address)
++    bundledOf.set(address, url)
++  }
++  return address
++}
++
++/** a text (an attribute, a style's value) with each marked image replaced by the packs' file of its texture */
++export const replaceMarkedImages = (text: string, replace: (url: string) => string = packTextureUrl) => (text.includes(MARK) ? text.replaceAll(MARKED, replace) : text)
++/** the same text with this module's addresses given back their bundled images */
++const restoreBundled = (text: string, bundled: ReadonlyMap<string, string>) => (text.includes('blob:') ? text.replaceAll(/blob:[^\s"')]+/g, address => bundled.get(address) ?? address) : text)
++
++// ---------------------------------------------------------------- the page
++const swapElement = (element: Element, bundled: ReadonlyMap<string, string> = bundledOf) => {
++  for (const attribute of ['src', 'style']) {
++    const value = element.getAttribute(attribute)
++    if (!value) continue
++    const next = replaceMarkedImages(restoreBundled(value, bundled))
++    if (next !== value) element.setAttribute(attribute, next)
++  }
++}
++
++let watching: MutationObserver | undefined
++const watch = (on: boolean) => {
++  if (!on) {
++    watching?.disconnect()
++    watching = undefined
++    return
++  }
++  if (watching || typeof MutationObserver === 'undefined') return
++  watching = new MutationObserver((records) => {
++    for (const record of records) {
++      if (record.type === 'attributes') {
++        swapElement(record.target as Element)
++        continue
++      }
++      for (const node of record.addedNodes) {
++        if (node.nodeType !== Node.ELEMENT_NODE) continue
++        const element = node as Element
++        if (element.matches(ELEMENTS)) swapElement(element)
++        for (const inner of element.querySelectorAll(ELEMENTS)) swapElement(inner)
++      }
++    }
++    // (the records of this module's own writes: nothing left to replace in them)
++    watching?.takeRecords()
++  })
++  watching.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'style'] })
++}
++
++// ---------------------------------------------------------------- the widgets atlas (buttons, sliders)
++/** the game's widget sprites the client draws from its older atlas: their row in it (200 × 20 at x 0) */
++const BUTTON_ROWS = { 'gui/sprites/widget/button_disabled': 46, 'gui/sprites/widget/button': 66, 'gui/sprites/widget/button_highlighted': 86 }
++const SLIDER_ROWS = { 'gui/sprites/widget/slider': 46 }
++/** a slider's handle (8 × 20): its left 4 pixels at the row's start, its right 4 at its end (the CSS's two halves) */
++const HANDLE_ROWS = { 'gui/sprites/widget/slider_handle': 66, 'gui/sprites/widget/slider_handle_highlighted': 86 }
++
++const loadImage = async (url: string) => {
++  const image = new Image()
++  image.src = url
++  await image.decode()
++  return image
++}
++let atlasAddresses = [] as string[]
++/** the widgets atlas with the packs' sprites drawn in (null: no pack has any) */
++const widgetAtlas = async (base: string, rows: Record<string, number>, handles: Record<string, number> = {}) => {
++  const canvas = document.createElement('canvas')
++  canvas.width = 256
++  canvas.height = 256
++  const context = canvas.getContext('2d')!
++  context.imageSmoothingEnabled = false
++  context.drawImage(await loadImage(base), 0, 0, 256, 256)
++  for (const [path, y] of Object.entries(rows)) {
++    const file = files.get(path)
++    if (!file) continue
++    const url = URL.createObjectURL(file)
++    try {
++      context.clearRect(0, y, 200, 20)
++      // (a pack's sprite of another resolution: drawn at the game's size, as the game scales a sprite to its widget)
++      context.drawImage(await loadImage(url), 0, y, 200, 20)
++    } finally {
++      URL.revokeObjectURL(url)
++    }
++  }
++  for (const [path, y] of Object.entries(handles)) {
++    const file = files.get(path)
++    if (!file) continue
++    const url = URL.createObjectURL(file)
++    try {
++      const image = await loadImage(url)
++      const half = image.width / 2
++      context.clearRect(0, y, 4, 20)
++      context.clearRect(196, y, 4, 20)
++      context.drawImage(image, 0, 0, half, image.height, 0, y, 4, 20)
++      context.drawImage(image, half, 0, half, image.height, 196, y, 4, 20)
++    } finally {
++      URL.revokeObjectURL(url)
++    }
++  }
++  const blob = await new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/png') })
++  if (!blob) return null
++  const address = URL.createObjectURL(blob)
++  atlasAddresses.push(address)
++  return address
++}
++
++const setWidgetAtlases = async () => {
++  const old = atlasAddresses
++  atlasAddresses = []
++  const has = (rows: Record<string, number>) => Object.keys(rows).some(path => files.has(path))
++  const widgets = Object.values(appReplacableResources).find(resource => resource.cssVar === '--widgets-gui-atlas')
++  try {
++    // (no pack has any: the atlas resourcePack.ts set — the game's, or an older pack's gui/widgets.png —, the slider's the same)
++    if (!widgets || (!has(BUTTON_ROWS) && !has(SLIDER_ROWS) && !has(HANDLE_ROWS))) {
++      document.body.style.removeProperty('--slider-gui-atlas')
++      return
++    }
++    const base = String(widgets.content)
++    const buttons = has(BUTTON_ROWS) ? await widgetAtlas(base, BUTTON_ROWS) : null
++    if (buttons) document.body.style.setProperty('--widgets-gui-atlas', `url(${buttons})`)
++    // (the slider: the game's own track and handle — the atlas' rows as the game has them — under the packs' ones)
++    const slider = await widgetAtlas(base, SLIDER_ROWS, HANDLE_ROWS)
++    if (slider) document.body.style.setProperty('--slider-gui-atlas', `url(${slider})`)
++  } catch (err) {
++    console.warn('resource packs: the widgets\' sprites not drawn', err)
++  } finally {
++    // (the earlier atlases once the new ones are in place)
++    for (const address of old) URL.revokeObjectURL(address)
++  }
++}
++
++// ---------------------------------------------------------------- the packs read
++/** a folder's textures under the packs in use, each a path without .png (folders: the names without a dot) */
++const listTextures = async (dir: string, prefix: string, out: string[]) => {
++  let names: string[]
++  try {
++    names = await fs.promises.readdir(dir)
++  } catch {
++    return
++  }
++  for (const name of names) {
++    if (name.endsWith('.png')) out.push(`${prefix}${name.slice(0, -4)}`)
++    // eslint-disable-next-line no-await-in-loop
++    else if (!name.includes('.')) await listTextures(join(dir, name), `${prefix}${name}/`, out)
++  }
++}
++
++let applying = Promise.resolve()
++/**
++ * The packs in use read again (resourcePack.ts, each time they change): their files of the marked folders, the page's
++ * images made to show them — or the game's own again —, the widgets atlas drawn again
++ */
++export const applyPackTextures = async () => {
++  const run = applying.then(async () => {
++    const next = new Map<string, Blob>()
++    if (stackLayers().length) {
++      const textures = STACK_ROOT + '/assets/minecraft/textures'
++      for (const folder of MARKED_FOLDERS) {
++        const paths = [] as string[]
++        // eslint-disable-next-line no-await-in-loop
++        await listTextures(`${textures}/${folder}`, `${folder}/`, paths)
++        // eslint-disable-next-line no-await-in-loop
++        await Promise.all(paths.map(async (path) => {
++          try {
++            const bytes = await fs.promises.readFile(`${textures}/${path}.png`)
++            next.set(path, new Blob([bytes as Uint8Array], { type: 'image/png' }))
++          } catch (err) {
++            console.warn(`resource pack texture ${path} not read`, err)
++          }
++        }))
++      }
++    }
++    const before = { addresses: addressOf, bundled: bundledOf, any: files.size > 0 }
++    files = next
++    addressOf = new Map()
++    bundledOf = new Map()
++    if (typeof document === 'undefined') return
++    // (the page as it is: what showed the packs' files shows the new ones, or the game's own)
++    if (before.any || files.size) {
++      for (const element of document.querySelectorAll(`${ELEMENTS},[src^="blob:"],[style*="blob:"]`)) swapElement(element, before.bundled)
++    }
++    watch(files.size > 0)
++    for (const address of before.addresses.values()) URL.revokeObjectURL(address)
++    await setWidgetAtlases()
++    packTexturesState.revision++
++  })
++  applying = run.catch(() => {})
++  return run
++}
+diff --git a/src/react/AddServerOrConnect.tsx b/src/react/AddServerOrConnect.tsx
+index a0372481d9207925387a701319df20ae0bf624fe..fcf5b49a4e14c6eabd26bd4db5f67762114e72c3 100644
+--- a/src/react/AddServerOrConnect.tsx
++++ b/src/react/AddServerOrConnect.tsx
+@@ -116,12 +116,14 @@ interface Props {
+   parseQs?: boolean
+   onQsConnect?: (server: BaseServerInfo) => void
+   placeholders?: Pick<BaseServerInfo, 'proxyOverride' | 'usernameOverride'>
++  /** (Orthros) one of the version's servers: its name and address shown, not editable — its resource packs' setting only */
++  packOnly?: boolean
+   accounts?: string[]
+   authenticatedAccounts?: number
+   versions?: string[]
+ }
+ 
+-const AddServerOrConnectBase = ({ mode = 'add', onBack, onConfirm, title, initialData, parseQs, onQsConnect }: Props) => {
++const AddServerOrConnectBase = ({ mode = 'add', onBack, onConfirm, title, initialData, parseQs, onQsConnect, packOnly = false }: Props) => {
+   useUiLanguage()
+   const [root, [width, height]] = useSize()
+   const qsParamName = parseQs ? appQueryParams.name : undefined
+@@ -211,13 +213,13 @@ const AddServerOrConnectBase = ({ mode = 'add', onBack, onConfirm, title, initia
+           <Label text={shownTitle} x={Math.floor(width / 2)} y={17} center color='#FFFFFF' />
+           <Label text={uiText('manageServer.enterName', 'Server Name')} x={x + 1} y={53} />
+           {field(serverName, setServerName, 66, {
+-            autoFocus: !lockConnect,
+-            disabled: lockConnect,
++            autoFocus: !lockConnect && !packOnly,
++            disabled: lockConnect || packOnly,
+             maxLength: 32,
+             'aria-label': uiText('manageServer.enterName', 'Server Name'),
+           })}
+           <Label text={uiText('manageServer.enterIp', 'Server Address')} x={x + 1} y={94} />
+-          {field(serverIp, setServerIp, 106, { disabled: lockConnect && !!qsParamIp, 'aria-label': uiText('manageServer.enterIp', 'Server Address') })}
++          {field(serverIp, setServerIp, 106, { disabled: (lockConnect && !!qsParamIp) || packOnly, 'aria-label': uiText('manageServer.enterIp', 'Server Address') })}
+           {/* (a CycleButton: its name and value, options.generic_value; Enabled, Disabled, Prompt in turn) */}
+           {button(
+             uiText('options.generic_value', '%s: %s', uiText('manageServer.resourcePack', 'Server Resource Packs'), uiText(...PACK_LABELS[packStatus])),
+diff --git a/src/react/AdvancementsScreen.tsx b/src/react/AdvancementsScreen.tsx
+index 09c2ef802263f4deea0b63b5cebff858ba75beb2..f1731cdf0cf50eaff2a79db61b366c996b63ee19 100644
+--- a/src/react/AdvancementsScreen.tsx
++++ b/src/react/AdvancementsScreen.tsx
+@@ -21,6 +21,8 @@ import { GuiItem } from './GuiItem'
+ import { splitLines, textWidth } from './guiText'
+ import { fill, GuiLine, NineSlice, sprite, useScreenSize } from './guiDraw'
+ import { ADVANCEMENT_BACKGROUNDS, ADVANCEMENT_BOX, ADVANCEMENT_FRAMES, ADVANCEMENT_TABS, ADVANCEMENT_WINDOW } from './guiSprites'
++import { cameraOverlayTexture } from './cameraOverlayTextures'
++import { resourcePackState } from '../resourcePack'
+ import { useIsModalActive } from './utilsApp'
+ 
+ type Lines = MessageFormatPart[][]
+@@ -93,6 +95,8 @@ interface Tab {
+   type: typeof TAB_TYPES[number]
+   index: number
+   background: string | null
++  /** (Orthros) its background texture's identifier (namespace:path), found later when it is not the game's own */
++  backgroundId: string
+   widgets: Widget[]
+   minX: number
+   minY: number
+@@ -123,7 +127,7 @@ const buildTabs = (): Tab[] => {
+     const root = makeWidget(advancement)
+     if (!type || !root) continue
+     const tab: Tab = {
+-      root, type, index, background: backgroundOf(advancement.display.background), widgets: [],
++      root, type, index, background: backgroundOf(advancement.display.background), backgroundId: textureId(advancement.display.background), widgets: [],
+       minX: Number.MAX_SAFE_INTEGER, minY: Number.MAX_SAFE_INTEGER, maxX: Number.MIN_SAFE_INTEGER, maxY: Number.MIN_SAFE_INTEGER,
+     }
+     tabs.push(tab)
+@@ -156,7 +160,13 @@ const buildTabs = (): Tab[] => {
+ // the missing texture (16 × 16, magenta and black squares of 8): a background the client does not have
+ const MISSING_TEXTURE = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#000"/><rect width="8" height="8" fill="#f800f8"/><rect x="8" y="8" width="8" height="8" fill="#f800f8"/></svg>')}")`
+ 
+-/** a root's background: the game's own, else the missing texture (a data pack's texture is a resource pack's) */
++/** a texture's identifier as namespace:path (the packet's path, textures/ and .png left out: texturePath) */
++const textureId = (path: string) => {
++  const [namespace, texture] = path.includes(':') ? [path.slice(0, path.indexOf(':')), path.slice(path.indexOf(':') + 1)] : ['minecraft', path]
++  return `${namespace}:${texture.replace(/^textures\//, '').replace(/\.png$/, '')}`
++}
++
++/** a root's background: the game's own (a resource pack's in its place: packTextures.ts), else null — a data pack's, found later */
+ const backgroundOf = (path: string) => {
+   const match = /^gui\/advancements\/backgrounds\/([a-z_]+)$/.exec(path)
+   const url = match && ADVANCEMENT_BACKGROUNDS[match[1]]
+@@ -286,6 +296,20 @@ const AdvancementsScreenView = () => {
+   const leftPos = Math.trunc((width - WINDOW_WIDTH) / 2)
+   const topPos = Math.trunc((height - WINDOW_HEIGHT) / 2)
+   const selected = tabs.find(tab => tab.root.advancement.id === selectedId) ?? null
++  // (Orthros: a data pack's tab background, as the game's texture manager finds it — the resource packs' texture of that
++  // name, else the game's own, its blocks' and items' among them —, else the missing texture: cameraOverlayTextures.ts)
++  const [lateBackgrounds, setLateBackgrounds] = useState<Record<string, string>>({})
++  const lateId = selected && !selected.background ? selected.backgroundId : null
++  useEffect(() => {
++    if (!lateId || lateBackgrounds[lateId]) return
++    let live = true
++    void cameraOverlayTexture(lateId, resourcePackState.revision).then((texture) => {
++      if (live) setLateBackgrounds(found => ({ ...found, [lateId]: `url(${texture.url})` }))
++    })
++    return () => {
++      live = false
++    }
++  }, [lateId])
+ 
+   const select = (id: string) => {
+     sendOpenedTab(id)
+@@ -421,7 +445,7 @@ const AdvancementsScreenView = () => {
+     {/* the tab's inside */}
+     <div style={{ position: 'absolute', left: leftPos + INSIDE_X, top: topPos + INSIDE_Y, width: INSIDE_WIDTH, height: INSIDE_HEIGHT, overflow: 'hidden', background: '#000000' }}>
+       {selected ? <>
+-        <div style={{ position: 'absolute', inset: 0, background: `${selected.background ?? MISSING_TEXTURE} ${x}px ${y}px / 16px 16px repeat` }} />
++        <div style={{ position: 'absolute', inset: 0, background: `${selected.background ?? lateBackgrounds[selected.backgroundId] ?? MISSING_TEXTURE} ${x}px ${y}px / 16px 16px repeat` }} />
+         {order.map(widget => <Fragment key={'s' + widget.advancement.id}>{connector(widget, x, y, true)}</Fragment>)}
+         {order.map(widget => <Fragment key={'w' + widget.advancement.id}>{connector(widget, x, y, false)}</Fragment>)}
+         {order.map(widget => {
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 1538bc47047a8e6bba6772b489f13c8b1b845b68..b80d8251187352a5fb99747e30fea2b8a9888a50 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -37,6 +37,7 @@ import { splitLines, textWidth } from './guiText'
+ import { GuiLine, NineSlice, tiled, useScreenSize } from './guiDraw'
+ import { MENU_SPRITES } from './guiSprites'
+ import { openResourcePacksScreen } from './ResourcePacksScreen'
++import { builtInPackMissing, HIGH_CONTRAST } from '../resourcePack'
+ import './optionsScreens.css'
+ 
+ // ---------------------------------------------------------------- the pages
+@@ -150,6 +151,11 @@ const narratorHotkey = bool('narratorHotkey', ['options.accessibility.narrator_h
+     : text(['options.accessibility.narrator_hotkey.tooltip', 'Allows the Narrator to be toggled on and off with \'Ctrl + B\'.'])),
+ })
+ const closedCaptions = bool('showSubtitles', ['options.showSubtitles', 'Closed Captions'], { tooltip: optionTooltip(['options.showSubtitles.tooltip', 'Enables captions for sounds played in the game.']) })
++// (Orthros: the game's built-in High Contrast pack selected or not, resourcePack.ts; inactive in a release without it)
++const highContrast = bool('highContrast', ['options.accessibility.high_contrast', 'High Contrast'], {
++  tooltip: optionTooltip(['options.accessibility.high_contrast.tooltip', 'Enhances the contrast of UI elements.']),
++  inactive: () => (builtInPackMissing(HIGH_CONTRAST) ? text(['options.accessibility.high_contrast.error.tooltip', 'High Contrast resource pack is not available.']) : undefined),
++})
+ /** an option the title screen's patch adds (menuBackgroundBlurriness, menuBackgroundPanoramaSpeed, hideSplashTexts),
+  * its row shown once it is there */
+ const hasOption = (option: string) => () => option in options
+@@ -422,7 +428,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+     )],
+   },
+   // AccessibilityOptionsScreen: the Narrator and Controls... first, then its options that this client has (not:
+-  // High Contrast, Background for Chat Only, Notification Time, Glint Speed and Strength, Monochrome Logo, Rotate with
++  // Background for Chat Only, Notification Time, Glint Speed and Strength, Monochrome Logo, Rotate with
+   // Minecarts, High Contrast Block Outlines); the Accessibility Guide (a site) left out
+   accessibility: {
+     title: ['options.accessibility.title', 'Accessibility Settings'],
+@@ -430,6 +436,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       small(narrator, pageButton('controls', ['options.controls', 'Controls...'])),
+       small(
+         closedCaptions,
++        highContrast,
+         menuBlur,
+         textBackgroundOpacity,
+         chatOpacity,
+diff --git a/src/react/ResourcePacksScreen.tsx b/src/react/ResourcePacksScreen.tsx
+index 94c4bdc8e40042df66dad3fdbb295b65d7be102c..19105468871b6374d6a23756937958e3d652f948 100644
+--- a/src/react/ResourcePacksScreen.tsx
++++ b/src/react/ResourcePacksScreen.tsx
+@@ -36,7 +36,7 @@ import { formatMessage } from '../chatUtils'
+ import { getAppLanguage } from '../optionsStorage'
+ import { createFullScreenProgressReporter } from '../core/progressReporter'
+ import {
+-  addLocalPackZip, deleteLocalPack, listLocalPacks, PackFile, PackInfo, selectedLocalPacks, serverPackInfos, setSelectedLocalPacks
++  addPackFile, deleteLocalPack, listBuiltInPacks, listLocalPacks, PackFile, PackInfo, selectedLocalPacks, serverPackInfos, setSelectedLocalPacks
+ } from '../resourcePack'
+ import MessageFormatted from './MessageFormatted'
+ import Button from './Button'
+@@ -72,12 +72,15 @@ const vanillaPack = (): PackInfo => ({
+   fixed: true,
+ })
+ 
+-/** a pack's title as the list shows it (a server's: the game's name for them) */
+-const titleOf = (pack: PackInfo) => (pack.kind === 'server' ? t('resourcePack.server.name', 'World Specific Resources') : pack.title)
++/** the game's names of its built-in packs (ClientPackSource SPECIAL_PACK_NAMES) */
++const BUILT_IN_NAMES: Record<string, string> = { programmer_art: 'Programmer Art', high_contrast: 'High Contrast' }
++/** a pack's title as the list shows it (a server's: the game's name for them; a built-in one's, its name) */
++const titleOf = (pack: PackInfo) => (pack.kind === 'server' ? t('resourcePack.server.name', 'World Specific Resources')
++  : pack.kind === 'builtin' ? t(`resourcePack.${pack.id}.name`, BUILT_IN_NAMES[pack.id] ?? pack.title) : pack.title)
+ /** its description with its source (PackSource.decorate: built-in, server; the player's own undecorated) */
+ const descriptionParts = (pack: PackInfo) => {
+   const description = formatMessage(typeof pack.description === 'string' ? { text: pack.description } : pack.description ?? '')
+-  const source = pack.kind === 'vanilla' ? t('pack.source.builtin', 'built-in') : pack.kind === 'server' ? t('pack.source.server', 'server') : null
++  const source = pack.kind === 'vanilla' || pack.kind === 'builtin' ? t('pack.source.builtin', 'built-in') : pack.kind === 'server' ? t('pack.source.server', 'server') : null
+   if (!source) return description
+   const [before = '', after = ''] = format(t('pack.nameAndSource', '%s (%s)'), '\u0000', source).split('\u0000')
+   // (decorated in gray as a whole: the description's own colours kept)
+@@ -241,14 +244,12 @@ const matches = (pack: PackInfo, query: string) => {
+   return titleOf(pack).toLowerCase().includes(query) || plain(descriptionParts(pack) as any).includes(query)
+ }
+ 
+-/** files read as packs: the zips added (a pack.mcmeta at their root), the names of the others */
++/** files read as packs: the zips and folders added (a pack.mcmeta at their root), the names of the others */
+ const addPackFiles = async (files: PackFile[]) => {
+   const rejected = [] as string[]
+   for (const file of files) {
+     // eslint-disable-next-line no-await-in-loop
+-    const data = await file.data().catch(() => undefined)
+-    // eslint-disable-next-line no-await-in-loop
+-    const id = data ? await addLocalPackZip(data, file.name).catch(() => undefined) : undefined
++    const id = await addPackFile(file).catch(() => undefined)
+     if (!id) rejected.push(file.name)
+   }
+   return rejected
+@@ -271,7 +272,9 @@ const ResourcePacksScreen = () => {
+   state.current.local = local
+ 
+   const reload = async () => {
+-    const [packs, server] = await Promise.all([listLocalPacks(), serverPackInfos()])
++    // (the player's, then the game's built-in ones: the game lists its packs by id, file/… before high_contrast, programmer_art)
++    const [own, builtIn, server] = await Promise.all([listLocalPacks(), listBuiltInPacks(), serverPackInfos()])
++    const packs = [...own, ...builtIn]
+     setLocal(packs)
+     setServerPacks(server)
+     // (a pack gone from the folder: out of the selection)
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index ee1b851eb0b251c7b5bd3f21062b34fccc10ad5f..54314a3ac379c286ca6721b8803d3875c3043227 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -115,6 +115,8 @@ export interface ServerListItem {
+   lan?: boolean
+   /** the player's own entry: edited, deleted and moved */
+   editable?: boolean
++  /** (Orthros) one of the version's servers: its Edit changes its Server Resource Packs only (AddServerOrConnect packOnly) */
++  packEditable?: boolean
+ }
+ 
+ export type ServerAction = 'load' | 'edit' | 'delete'
+@@ -420,7 +422,7 @@ const ServersListBase = ({
+           </div>
+         </div>
+         <div className={styles.footerRow}>
+-          <Button noTranslate style={{ width: 74 }} disabled={!selected?.editable} onClick={() => selected && onServerAction('edit', selected.key)}>{text('selectServer.edit', 'Edit')}</Button>
++          <Button noTranslate style={{ width: 74 }} disabled={!selected?.editable && !selected?.packEditable} onClick={() => selected && onServerAction('edit', selected.key)}>{text('selectServer.edit', 'Edit')}</Button>
+           <Button noTranslate style={{ width: 74 }} disabled={!selected?.editable} onClick={() => selected && onServerAction('delete', selected.key)}>{text('selectServer.delete', 'Delete')}</Button>
+           <Button noTranslate style={{ width: 74 }} onClick={onRefresh}>{text('selectServer.refresh', 'Refresh')}</Button>
+           <Button noTranslate style={{ width: 74 }} onClick={onClose}>{text('gui.back', 'Back')}</Button>
+diff --git a/src/react/ServersListProvider.tsx b/src/react/ServersListProvider.tsx
+index 2b7eaec50e0f819007c53e344c9a96e20626dcea..60e4948d0166f489ae6bd12a4108e0450fef1bde 100644
+--- a/src/react/ServersListProvider.tsx
++++ b/src/react/ServersListProvider.tsx
+@@ -20,6 +20,7 @@ import { useCopyKeybinding } from './simpleHooks'
+ import { AuthenticatedAccount, setNewServersList } from './serversStorage'
+ import { appStorage, StoreServerItem } from './appStorageProvider'
+ import { isLanAddress, useLanWorlds } from './lanWorlds'
++import { serverPackStatus, setServerPackStatus } from '../serverResourcePacks'
+ 
+ const firstProtocolVersion = versionToNumber(supportedVersions[0])
+ const lastProtocolVersion = versionToNumber(supportedVersions.at(-1)!)
+@@ -237,8 +238,12 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+     return str
+   })
+ 
++  // (Orthros: one of the version's servers, which the player cannot rename nor readdress: its resource packs' setting only,
++  // kept by its address as its question's answer is — serverResourcePacks.ts)
++  const packOnly = !!serverEditScreen && serverEditScreen !== 'add' && serverEditScreen !== 'direct' && !!serverEditScreen.isRecommended
+   const editModalJsx = isEditScreenModal ? <AddServerOrConnect
+     mode={serverEditScreen === 'direct' ? 'direct' : serverEditScreen && serverEditScreen !== 'add' ? 'edit' : 'add'}
++    packOnly={packOnly}
+     placeholders={{
+       proxyOverride: getCurrentProxy(),
+       usernameOverride: getCurrentUsername(),
+@@ -249,6 +254,11 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+     }}
+     onConfirm={(info) => {
+       if (!serverEditScreen) return
++      if (packOnly && typeof serverEditScreen === 'object') {
++        setServerPackStatus(info.resourcePackStatus ?? 'prompt', normalizeIp(serverEditScreen.ip))
++        setServerEditScreen(null)
++        return
++      }
+       if (serverEditScreen === 'direct') {
+         rememberDirectAddress(info.ip)
+         setServerEditScreen(null)
+@@ -266,7 +276,9 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+       }
+       setServerEditScreen(null)
+     }}
+-    initialData={serverEditScreen && serverEditScreen !== 'add' && serverEditScreen !== 'direct' ? serverEditScreen : undefined}
++    initialData={serverEditScreen && serverEditScreen !== 'add' && serverEditScreen !== 'direct'
++      ? packOnly ? { ...serverEditScreen, resourcePackStatus: serverPackStatus(normalizeIp(serverEditScreen.ip)) } : serverEditScreen
++      : undefined}
+     onQsConnect={(info) => {
+       if (!isReachableAddress(info.ip)) return
+       const connectOptions: ConnectOptions = {
+@@ -360,6 +372,12 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+         joinServer({ ip: key }, {})
+         return
+       }
++      // (Orthros: one of the version's servers — after the player's own in the list —, its packs' setting only)
++      const shown = serversListSorted[index]
++      if (action === 'edit' && shown?.isRecommended && !customServersList) {
++        setServerEditScreen(shown)
++        return
++      }
+       const server = serversListProvided[index]
+       if (!server || customServersList || lockedServers) return
+       if (action === 'edit') {
+@@ -399,6 +417,7 @@ const Inner = ({ hidden, customServersList }: { hidden?: boolean, customServersL
+         playerNames: additional?.playerNames,
+         lan,
+         editable: !server.isRecommended && !customServersList && !lockedServers,
++        packEditable: !!server.isRecommended && !lan && !customServersList,
+       }
+     })}
+     hidden={hidden}
+diff --git a/src/react/slider.module.css b/src/react/slider.module.css
+index d568dd4af0b4da66b6fe78181484ca9a87db8a4f..2da3fc5bf2c8f12a81f501c8e1201d63ff2d78e4 100644
+--- a/src/react/slider.module.css
++++ b/src/react/slider.module.css
+@@ -34,7 +34,8 @@
+     left: 0;
+     width: 50%;
+     height: 20px;
+-    background: var(--widgets-gui-atlas);
++    /* (Orthros: the packs' slider sprites, src/packTextures.ts) */
++    background: var(--slider-gui-atlas, var(--widgets-gui-atlas));
+     background-size: 256px;
+     background-position-y: var(--txrV);
+     z-index: -1;
+@@ -49,7 +50,8 @@
+     left: 50%;
+     width: 50%;
+     height: 20px;
+-    background: var(--widgets-gui-atlas);
++    /* (Orthros: the packs' slider sprites, src/packTextures.ts) */
++    background: var(--slider-gui-atlas, var(--widgets-gui-atlas));
+     background-size: 256px;
+     background-position-x: calc(-200px + 100%);
+     background-position-y: var(--txrV);
+diff --git a/src/resourcePack.ts b/src/resourcePack.ts
+index 32850f7a3ecc002b54bedd17b9fcf9f5469a4a4c..04e4ceb4a305eafe0ca41e7cb08a80368d6741d1 100644
+--- a/src/resourcePack.ts
++++ b/src/resourcePack.ts
+@@ -3,6 +3,7 @@ import { join, dirname, basename } from 'path'
+ import fs from 'fs'
+ import JSZip from 'jszip'
+ import { proxy } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
+ import { armorTextures } from 'minecraft-renderer/src/three/entity/armorModels'
+ import { allTexturePaths } from 'minecraft-inventory/src/bundledTexturesConfig'
+ import { mkdirRecursive, mountResourcePackZip, removeFileRecursiveAsync, unmountResourcePackZip } from './browserfs'
+@@ -13,6 +14,7 @@ import { gameAdditionalState } from './globalState'
+ import { createConsoleLogProgressReporter, createFullScreenProgressReporter, ProgressReporter } from './core/progressReporter'
+ import { inventoryBundledConfig } from './react/inventory/inventoryTexturesConfig'
+ import { PackLayer, setStackLayers, STACK_ROOT, stackLayers } from './resourcePackStack'
++import { applyPackTextures } from './packTextures'
+ 
+ export const resourcePackState = proxy({
+   /** some resource pack is in use (the player's, a server's) */
+@@ -50,7 +52,7 @@ export interface PackInfo {
+   id: string
+   /** the folder or zip name in /data/resourcePacks */
+   entry?: string
+-  kind: 'zip' | 'folder' | 'server' | 'vanilla'
++  kind: 'zip' | 'folder' | 'server' | 'vanilla' | 'builtin'
+   /** its title (a pack of the player's: its file name) and description (pack.mcmeta: a text component) */
+   title: string
+   description: any
+@@ -199,6 +201,8 @@ export const addLocalPackZip = async (data: ArrayBuffer, fileName: string): Prom
+ export const deleteLocalPack = async (id: string) => {
+   const entry = id.replace(/^file\//, '')
+   if (!entry || entry.includes('/')) return
++  // (a pack not in use: nothing to make again — the textures are rebuilt only when the packs in use change)
++  const inUse = selectedLocalPacks().includes(id) || mountedZips.has(id)
+   if (selectedLocalPacks().includes(id)) options.resourcePacks = selectedLocalPacks().filter(p => p !== id)
+   const path = join(PACKS_DIR, entry)
+   const stat = await fs.promises.stat(path).catch(() => null)
+@@ -211,18 +215,88 @@ export const deleteLocalPack = async (id: string) => {
+   if (stat?.isDirectory()) await removeFileRecursiveAsync(path)
+   else if (stat) await fs.promises.unlink(path)
+   zipInfos.delete(entry)
+-  await applyResourcePacks()
++  if (inUse) await applyResourcePacks()
+ }
+ 
+-/** the selected packs of the player's, in the game's order (the lowest first), as options.resourcePacks says */
+-export const selectedLocalPacks = (): string[] => (Array.isArray(options.resourcePacks) ? options.resourcePacks : []).filter(id => typeof id === 'string' && id.startsWith('file/'))
++/** the selected packs of the player's and the game's built-in ones, in the game's order (the lowest first), as options.resourcePacks says */
++export const selectedLocalPacks = (): string[] => (Array.isArray(options.resourcePacks) ? options.resourcePacks : []).filter(id => typeof id === 'string' && (id.startsWith('file/') || isBuiltInPack(id)))
+ 
+ /** the player's selection set (the game's options.resourcePacks after its pack screen), the lowest first, and applied */
+ export const setSelectedLocalPacks = async (lowestFirst: string[], progressReporter?: ProgressReporter) => {
+   options.resourcePacks = [...lowestFirst]
++  // (the High Contrast option follows its pack: PackSelectionModel.EntryBase.updateHighContrastOptionInstance)
++  options.highContrast = lowestFirst.includes(HIGH_CONTRAST)
+   await applyResourcePacks(progressReporter)
+ }
+ 
++// ---------------------------------------------------------------- the game's built-in packs
++// (Orthros) As the game's ClientPackSource offers them besides its own: Programmer Art and High Contrast, the asset
++// index's resourcepacks/*.zip (ids programmer_art, high_contrast; PackSource.BUILT_IN, not required, put on top when
++// selected), here files of the release — tools/minecraft/builtin-packs.mjs installs them, their icons and an index of
++// their pack.mcmeta in vanilla-assets/resourcepacks/ —, fetched from this site when one is in use (a zip read whole,
++// checked by its SHA-1, mounted as a player's zip is), never before.
++export const HIGH_CONTRAST = 'high_contrast'
++const BUILT_IN_DIR = 'vanilla-assets/resourcepacks'
++type BuiltInPack = { id: string, file: string, sha1: string, size: number, icon?: string, pack: any }
++let builtInIndex: Promise<BuiltInPack[]> | undefined
++let builtInIds: Set<string> | undefined
++/** the release's built-in packs (an older release without them: none) */
++export const builtInPacks = async (): Promise<BuiltInPack[]> => {
++  builtInIndex ??= fetch(`${BUILT_IN_DIR}/index.json`)
++    .then(async response => (response.ok ? response.json() : { packs: [] }))
++    .then((index) => {
++      const packs: BuiltInPack[] = Array.isArray(index?.packs) ? index.packs.filter(p => isBuiltInPack(p?.id ?? '') && typeof p.file === 'string') : []
++      builtInIds = new Set(packs.map(p => p.id))
++      return packs
++    })
++    .catch((err) => {
++      // (asked again next time)
++      builtInIndex = undefined
++      console.warn('the built-in resource packs not listed', err)
++      return []
++    })
++  return builtInIndex
++}
++/** whether the release has not a built-in pack (false until its list is read — asked for then) */
++export const builtInPackMissing = (id: string) => {
++  if (!builtInIds) void builtInPacks()
++  return !!builtInIds && !builtInIds.has(id)
++}
++/** a built-in pack's id (ClientPackSource's SPECIAL_PACK_NAMES: no `file/`) */
++export const isBuiltInPack = (id: string) => id === 'programmer_art' || id === HIGH_CONTRAST
++/** the built-in packs as the pack screen lists them (its title the game's name for it: ResourcePacksScreen) */
++export const listBuiltInPacks = async (): Promise<PackInfo[]> => (await builtInPacks()).map(pack => ({
++  id: pack.id,
++  kind: 'builtin',
++  title: pack.id,
++  description: pack.pack?.description ?? '',
++  icon: pack.icon ? `${BUILT_IN_DIR}/${pack.icon}` : undefined,
++  compatibility: packCompatibility({ pack: pack.pack }),
++}))
++const sha1Hex = async (data: ArrayBuffer) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', data))].map(b => b.toString(16).padStart(2, '0')).join('')
++const mountBuiltInZip = async (id: string) => {
++  const kept = mountedZips.get(id)
++  if (kept) return kept.base
++  const pack = (await builtInPacks()).find(p => p.id === id)
++  if (!pack) throw new Error(`no built-in pack ${id} in this release`)
++  const response = await fetch(`${BUILT_IN_DIR}/${pack.file}`)
++  if (!response.ok) throw new Error(`${pack.file}: HTTP ${response.status}`)
++  const data = await response.arrayBuffer()
++  if (await sha1Hex(data) !== pack.sha1) throw new Error(`${pack.file}: not the release's (SHA-1)`)
++  const base = await mountResourcePackZip(data)
++  mountedZips.set(id, { base, data })
++  return base
++}
++
++// (the game's High Contrast option, Accessibility: its pack selected on top, or unselected — Options.highContrast)
++subscribeKey(options, 'highContrast', (on) => {
++  const selected = selectedLocalPacks()
++  if (!!on === selected.includes(HIGH_CONTRAST)) return
++  options.resourcePacks = on ? [...selected, HIGH_CONTRAST] : selected.filter(id => id !== HIGH_CONTRAST)
++  const reporter = createFullScreenProgressReporter()
++  void applyResourcePacks(reporter).catch(err => console.warn('resource packs not applied', err)).finally(() => reporter.end())
++})
++
+ // (an earlier release's one pack — options.enabledResourcepack, the folder 'default' — as the selection's)
+ const migrateEnabledPack = () => {
+   if (typeof options.enabledResourcepack === 'string' && options.enabledResourcepack) {
+@@ -231,20 +305,44 @@ const migrateEnabledPack = () => {
+   }
+ }
+ 
+-/** a file offered as a pack (dropped, picked): its name and its bytes when asked */
+-export type PackFile = { name: string, data: () => Promise<ArrayBuffer | undefined> }
++/** a file offered as a pack (dropped, picked): its name and its bytes when asked; a dropped folder, its handle */
++export type PackFile = { name: string, data: () => Promise<ArrayBuffer | undefined>, folder?: FileSystemDirectoryHandle }
+ 
+-/** a dropped folder as a zip (the game copies a folder pack as it is; the browser keeps packs as zips) */
+-const zipDirectory = async (dir: FileSystemDirectoryHandle) => {
+-  const zip = new JSZip()
+-  const walk = async (handle: FileSystemDirectoryHandle, prefix: string) => {
++/**
++ * A dropped folder that is a pack (pack.mcmeta at its root) copied as it is among the player's packs, under its own name
++ * (PackSelectionScreen.copyPacks copies a folder as a folder: its id `file/<its name>`); its id, or undefined when it is
++ * no pack
++ */
++export const addLocalPackFolder = async (dir: FileSystemDirectoryHandle): Promise<string | undefined> => {
++  if (!await dir.getFileHandle('pack.mcmeta').catch(() => null)) return undefined
++  await mkdirRecursive(PACKS_DIR)
++  // (its name — another pack of that name: a number after it)
++  // eslint-disable-next-line no-control-regex
++  const clean = dir.name.replaceAll(/[\\/:*?"<>|\u0000-\u001F]/g, '_').replace(/^\.+/, '').slice(-120) || 'pack'
++  let entry = clean
++  // eslint-disable-next-line no-await-in-loop
++  for (let i = 1; await existsAsync(join(PACKS_DIR, entry)); i++) entry = `${clean} (${i})`
++  const copy = async (handle: FileSystemDirectoryHandle, to: string) => {
++    await mkdirRecursive(to)
+     for await (const [name, child] of (handle as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
+-      if (child.kind === 'file') zip.file(prefix + name, await (await (child as FileSystemFileHandle).getFile()).arrayBuffer())
+-      else await walk(child as FileSystemDirectoryHandle, `${prefix}${name}/`)
++      if (child.kind === 'file') await fs.promises.writeFile(join(to, name), Buffer.from(await (await (child as FileSystemFileHandle).getFile()).arrayBuffer()) as any)
++      else await copy(child as FileSystemDirectoryHandle, join(to, name))
+     }
+   }
+-  await walk(dir, '')
+-  return zip.generateAsync({ type: 'arraybuffer' })
++  try {
++    await copy(dir, join(PACKS_DIR, entry))
++  } catch (err) {
++    await removeFileRecursiveAsync(join(PACKS_DIR, entry)).catch(() => {})
++    throw err
++  }
++  return `file/${entry}`
++}
++
++/** a pack offered added to the player's (a zip, or a dropped folder): its id, or undefined when it is no pack */
++export const addPackFile = async (file: PackFile) => {
++  if (file.folder) return addLocalPackFolder(file.folder)
++  const data = await file.data()
++  return data ? addLocalPackZip(data, file.name) : undefined
+ }
+ 
+ /**
+@@ -259,7 +357,7 @@ export const packFilesFromDrop = async (transfer: DataTransfer): Promise<PackFil
+   const files = [] as PackFile[]
+   for (const { handle, file } of items) {
+     const h = await handle?.catch(() => null)
+-    if (h?.kind === 'directory') files.push({ name: `${h.name}.zip`, data: async () => zipDirectory(h as FileSystemDirectoryHandle) })
++    if (h?.kind === 'directory') files.push({ name: h.name, data: async () => undefined, folder: h as FileSystemDirectoryHandle })
+     else if (file) files.push({ name: file.name, data: async () => file.arrayBuffer() })
+   }
+   return files
+@@ -289,6 +387,16 @@ const localLayers = async () => {
+   const layers = [] as PackLayer[]
+   const used = new Set<string>()
+   for (const id of [...selectedLocalPacks()].reverse()) {
++    if (isBuiltInPack(id)) {
++      try {
++        // eslint-disable-next-line no-await-in-loop
++        layers.push({ id, base: await mountBuiltInZip(id) })
++        used.add(id)
++      } catch (err) {
++        console.warn(`resource pack ${id} not mounted`, err)
++      }
++      continue
++    }
+     const entry = id.slice('file/'.length)
+     const path = join(PACKS_DIR, entry)
+     // eslint-disable-next-line no-await-in-loop
+@@ -309,7 +417,7 @@ const localLayers = async () => {
+   }
+   // (zips no longer selected: unmounted)
+   for (const [id, { base }] of mountedZips) {
+-    if (id.startsWith('file/') && !used.has(id)) {
++    if ((id.startsWith('file/') || isBuiltInPack(id)) && !used.has(id)) {
+       unmountResourcePackZip(base)
+       mountedZips.delete(id)
+     }
+@@ -777,6 +885,9 @@ const updateAllReplacableTextures = async () => {
+     }
+   }
+   inventoryBundledConfig.resetRenderedSlots()
++  // (Orthros: every other interface texture of the game's — the screens' sprites, the effects' icons, the buttons' —
++  // through the packs in use: packTextures.ts)
++  await applyPackTextures().catch(err => console.warn('resource packs: the interface\'s textures not applied', err))
+ }
+ 
+ const repeatArr = (arr, i) => Array.from({ length: i }, () => arr)
+diff --git a/src/serverResourcePacks.ts b/src/serverResourcePacks.ts
+index f772064033fef2371244979ced9bee7830874e17..53a048f912b7696fedfdb1eb1c1ba793cc13d3e2 100644
+--- a/src/serverResourcePacks.ts
++++ b/src/serverResourcePacks.ts
+@@ -21,7 +21,6 @@ import { proxy, ref } from 'valtio'
+ import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from './globalState'
+ import { lastConnectOptions } from './appStatus'
+ import { appStorage } from './react/appStorageProvider'
+-import { options } from './optionsStorage'
+ import { gameText } from './gameLanguage'
+ import { leaveServer } from './serverIntegration'
+ import { reportResourcePackDownload } from './loadingProgress'
+@@ -50,11 +49,12 @@ const keptStatuses = (): Record<string, ServerPackStatus> => {
+ /**
+  * A server's "Server Resource Packs" (the game's servers list: Prompt by default): its saved entry's
+  * (StoreServerItem.resourcePackStatus), else the one kept for its address (a server of the version's list, which the
+- * player does not save), else the client's older global option (Server Resource Packs: always / never), else Prompt.
++ * player does not save: its Edit screen sets it too, AddServerOrConnect.tsx), else Prompt — the client's older global
++ * option (always / never) is gone, as the game has none.
+  */
+ export const serverPackStatus = (ip = lastConnectOptions.value?.server ?? ''): ServerPackStatus => {
+   const saved = appStorage.serversList?.find(s => s.ip === ip)
+-  return statusOf(saved?.resourcePackStatus) ?? statusOf(keptStatuses()[ip]) ?? statusOf(options.serverResourcePacks) ?? 'prompt'
++  return statusOf(saved?.resourcePackStatus) ?? statusOf(keptStatuses()[ip]) ?? 'prompt'
+ }
+ /** a server's setting changed (the game's answer to its question saves it: PackConfirmScreen) */
+ export const setServerPackStatus = (status: ServerPackStatus, ip = lastConnectOptions.value?.server ?? '') => {
+diff --git a/src/sounds/soundsMap.test.ts b/src/sounds/soundsMap.test.ts
+index 4ee051153cf94e897ec899aee27cc53fc3a7ddc1..1307e2ebd2a4e4cacd73461dbe9a3f50c62093f8 100644
+--- a/src/sounds/soundsMap.test.ts
++++ b/src/sounds/soundsMap.test.ts
+@@ -109,6 +109,7 @@ describe('SoundMap.getSoundUrl', () => {
+       }
+       return Buffer.from('audio')
+     })
++    const statSpy = vi.spyOn(fs.promises, 'stat').mockImplementation(async () => ({}) as any)
+     const map = new SoundMap(soundData, '1.21.4')
+     await map.updateActiveResourcePackBasePath('/resourcepack')
+ 
+@@ -118,6 +119,41 @@ describe('SoundMap.getSoundUrl', () => {
+       attenuationDistance: 7
+     })
+     readFileSpy.mockRestore()
++    statSpy.mockRestore()
++  })
++
++  it('adds a pack\'s variants to the game\'s event unless it replaces it, as SoundManager registers them', async () => {
++    // (the pack: one variant more for stone, a file of the game's for the bell, the beacon replaced by a missing file)
++    const readFileSpy = vi.spyOn(fs.promises, 'readFile').mockImplementation(async (filePath) => {
++      if (String(filePath).endsWith('sounds.json')) {
++        return JSON.stringify({
++          'block.stone.break': { sounds: [{ name: 'custom/crack', weight: 3 }] },
++          'block.bell.use': { sounds: ['dig/stone1'] },
++          'block.beacon.activate': { replace: true, sounds: ['custom/missing'] },
++        })
++      }
++      if (String(filePath).endsWith('.mp3')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
++      return Buffer.from('audio')
++    })
++    const statSpy = vi.spyOn(fs.promises, 'stat').mockImplementation(async (file) => {
++      if (String(file).endsWith('custom/crack.ogg')) return {} as any
++      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
++    })
++    try {
++      const map = new SoundMap(soundData, '1.21.4')
++      await map.updateActiveResourcePackBasePath('/resourcepack')
++      const draw = (index: number) => ({ nextInt: (bound: number) => Math.min(index, bound - 1) })
++      // (stone: the game's dig/stone1 weighing 1, then the pack's weighing 3)
++      expect((await map.getSoundUrl('block.stone.break', 1, 0, draw(0)))?.url).toContain('dig/stone1.mp3')
++      expect((await map.getSoundUrl('block.stone.break', 1, 0, draw(1)))?.url).toBe(`data:audio/ogg;base64,${Buffer.from('audio').toString('base64')}`)
++      // (the bell: its own variant, then the game's dig/stone1 the pack names)
++      expect((await map.getSoundUrl('block.bell.use', 1, 0, draw(1)))?.url).toContain('dig/stone1.mp3')
++      // (the beacon: replaced by a file no pack has — nothing left, nothing played)
++      expect(await map.getSoundUrl('block.beacon.activate')).toBeUndefined()
++    } finally {
++      readFileSpy.mockRestore()
++      statSpy.mockRestore()
++    }
+   })
+ })
+ 
+diff --git a/src/sounds/soundsMap.ts b/src/sounds/soundsMap.ts
+index 74ca22fffe871ad7812bbc3ddefe1a7db2d3b3a6..808f7e29654d1c97486681e7f7a90b96fe90f1da 100644
+--- a/src/sounds/soundsMap.ts
++++ b/src/sounds/soundsMap.ts
+@@ -42,6 +42,8 @@ interface ResourcePackSoundEntry {
+   pitch?: number
+   timeout?: number
+   attenuation_distance?: number
++  /** (Orthros) a file no pack has that the game's own sounds have: that file played (packSoundsChecked) */
++  game?: boolean
+ }
+ 
+ interface ResourcePackSound {
+@@ -158,6 +160,7 @@ export class SoundMap {
+   }
+ 
+   async updateActiveResourcePackBasePath (basePath: string | undefined) {
++    const generation = ++this.packGeneration
+     this.activeResourcePackBasePath = basePath
+     // (the events of the packs in use now only: none kept from packs no longer in use, when these have no sounds.json)
+     this.activeResourcePackSoundsJson = undefined
+@@ -168,13 +171,66 @@ export class SoundMap {
+       const soundsJsonPath = path.join(basePath, 'assets/minecraft/sounds.json')
+       soundsJsonContent = await fs.promises.readFile(soundsJsonPath, 'utf8')
+     } catch (err) {}
++    let parsed: ResourcePackSoundsJson | undefined
+     try {
+-      if (soundsJsonContent) {
+-        this.activeResourcePackSoundsJson = JSON.parse(soundsJsonContent)
+-      }
++      if (soundsJsonContent) parsed = JSON.parse(soundsJsonContent)
+     } catch (err) {
+       console.warn('Failed to parse sounds.json from resourcepack', err)
+-      this.activeResourcePackSoundsJson = undefined
++    }
++    if (!parsed) return
++    const checked = await this.packSoundsChecked(parsed, basePath)
++    // (the packs changed meanwhile: the newer call's)
++    if (generation === this.packGeneration) this.activeResourcePackSoundsJson = checked
++  }
++
++  /** each change of the packs' sounds.json, numbered: a slower earlier read never wins over a later one */
++  private packGeneration = 0
++  /** the game's own sound files (this version's map's), which a pack's sounds.json may name too */
++  private gameFiles: Set<string> | undefined
++
++  /**
++   * (Orthros) The packs' sounds.json as the game's SoundManager registers it: each entry that names a file kept only when
++   * that file is there (SoundManager.validateSoundResource: assets/<namespace>/sounds/<path>.ogg in a pack in use, else
++   * the game's own — a pack may add a variant playing one of the game's files —; the game logs and leaves out the
++   * others), an entry naming another event kept as it is (resolved when played), and the entries as objects.
++   */
++  private async packSoundsChecked (json: ResourcePackSoundsJson, basePath: string): Promise<ResourcePackSoundsJson> {
++    const exists = async (file: string) => fs.promises.stat(path.join(basePath, file)).then(() => true, () => false)
++    const formats = [...new Set([this.soundData.soundsMeta.format, 'ogg'])]
++    this.gameFiles ??= new Set(Object.values(this.soundsPerName).flat().map(variant => variant.file))
++    const checked: ResourcePackSoundsJson = {}
++    for (const [event, definition] of Object.entries(json ?? {})) {
++      if (!definition || typeof definition !== 'object') continue
++      const sounds = [] as ResourcePackSoundEntry[]
++      for (const raw of Array.isArray(definition.sounds) ? definition.sounds : []) {
++        const entry = typeof raw === 'string' ? { name: raw } as ResourcePackSoundEntry : raw
++        if (!entry || typeof entry.name !== 'string') continue
++        if (entry.type === 'event') {
++          sounds.push(entry)
++          continue
++        }
++        if (!packSoundFile(entry.name, 'ogg')) continue
++        // eslint-disable-next-line no-await-in-loop
++        if ((await Promise.all(formats.map(async format => exists(packSoundFile(entry.name, format)!)))).some(Boolean)) {
++          sounds.push(entry)
++        } else if (!entry.name.includes(':') || entry.name.startsWith('minecraft:')) {
++          const file = entry.name.replace(/^minecraft:/, '')
++          if (this.gameFiles.has(file)) sounds.push({ ...entry, name: file, game: true })
++          else console.warn(`resource pack sound ${entry.name} does not exist, not added to ${event}`)
++        }
++      }
++      checked[event] = { ...definition, sounds }
++    }
++    return checked
++  }
++
++  /** a variant of the game's own sounds: its file's address (the release's sound pack, or embedded), its volume × `volume` */
++  private gameSoundUrl (sound: SoundEntry, volume: number) {
++    return {
++      url: getEmbeddedSoundUrl(sound.file) ?? this.getFileUrl(sound.file),
++      volume: computeEffectiveVolume(sound.volume, volume),
++      attenuationDistance: sound.attenuationDistance,
++      pitch: sound.pitch
+     }
+   }
+ 
+@@ -210,28 +266,46 @@ export class SoundMap {
+     // First check resource pack sounds.json
+     if (this.activeResourcePackSoundsJson && soundKey in this.activeResourcePackSoundsJson) {
+       const rpSound = this.activeResourcePackSoundsJson[soundKey]
+-      // (Orthros) an entry that names no file a pack can hold — an address, no resource location — is none, as the game
+-      // drops it: the event's other entries; none left, nothing when it replaces the game's event, else the game's. An
+-      // entry drawn by its weight, as the game's: a file's own, an event's the total of that event's — the pack's, else
+-      // the game's
+-      const entriesOf = (event: ResourcePackSound | undefined) => {
+-        const listed = event?.sounds
+-        return (Array.isArray(listed) ? listed : [])
+-          .filter(s => (typeof s === 'string' ? packSoundFile(s, 'ogg') : s?.type === 'event' || packSoundFile(s?.name, 'ogg')))
+-          .map(entry => (typeof entry === 'string' ? { name: entry } as ResourcePackSoundEntry : entry))
+-      }
+-      const entries = entriesOf(rpSound)
+-      if (!entries.length && rpSound?.replace) return undefined
++      // (Orthros) the event as the game's SoundManager builds it from the packs (packSoundsChecked: only entries whose file
++      // is there; an address, no resource location, is none): the game's own variants, then the packs' entries added to
++      // them — or the packs' alone when the event says `replace` (nothing left: nothing played) —, one drawn by its weight
++      // (WeighedSoundEvents.getSound): a file's own, a named event's the total of that event's, the game's variants of a
++      // named event (`via`) one entry weighing their total
++      const entriesOf = (event: ResourcePackSound | undefined) => (Array.isArray(event?.sounds) ? event.sounds : []) as ResourcePackSoundEntry[]
+       const fileWeight = (entry: ResourcePackSoundEntry) => Math.max(Math.trunc((entry as { weight?: number }).weight ?? 1), 0)
++      const gameWeight = (key: string) => (this.soundsPerName[this.eventName(key)] ?? []).reduce((sum, v) => sum + v.weight, 0)
+       const eventWeight = (name: string, nesting = 0): number => {
+         const key = soundKeyOf(name)
+         const pack = this.activeResourcePackSoundsJson?.[key]
+         // (the game's: this version's map's, under its name there — eventName)
+-        if (!pack) return (this.soundsPerName[this.eventName(key)] ?? []).reduce((sum, v) => sum + v.weight, 0)
++        if (!pack) return gameWeight(key)
+         // (an event it names in turn weighs that one's total, as far as the sound itself is followed)
+-        return nesting >= 8 ? 0 : entriesOf(pack).reduce((sum, entry) => sum + (entry.type === 'event' ? eventWeight(entry.name, nesting + 1) : fileWeight(entry)), 0)
++        if (nesting >= 8) return 0
++        return (pack.replace ? 0 : gameWeight(key)) + entriesOf(pack).reduce((sum, entry) => sum + (entry.type === 'event' ? eventWeight(entry.name, nesting + 1) : fileWeight(entry)), 0)
+       }
+-      const sound = pickVariant(entries.map(entry => ({ entry, weight: entry.type === 'event' ? eventWeight(entry.name) : fileWeight(entry) })), random)?.entry
++      type Choice = { weight: number, via?: number, game?: SoundEntry[], pack?: ResourcePackSoundEntry }
++      const choices = [] as Choice[]
++      for (const variant of rpSound?.replace ? [] : this.soundsPerName[this.eventName(soundKey)] ?? []) {
++        const via = variant.via?.[0]
++        const last = choices.at(-1)
++        if (via !== undefined && last?.game && last.via === via) {
++          last.game.push(variant)
++          last.weight += variant.weight
++        } else {
++          choices.push({ weight: variant.weight, via, game: [variant] })
++        }
++      }
++      for (const entry of entriesOf(rpSound)) choices.push({ weight: entry.type === 'event' ? eventWeight(entry.name) : fileWeight(entry), pack: entry })
++      const total = choices.reduce((sum, choice) => sum + choice.weight, 0)
++      // (nothing weighs: the game's empty sound, nothing played)
++      if (total <= 0) return undefined
++      let index = random.nextInt(total)
++      const chosen = choices.find(choice => (index -= choice.weight) < 0)
++      if (chosen?.game) {
++        const variant = chosen.via === undefined ? chosen.game[0] : pickVariant(chosen.game, random, 1)
++        return variant ? this.gameSoundUrl(variant, volume) : undefined
++      }
++      const sound = chosen?.pack
+       const soundVolume = sound?.volume ?? 1
+       const attenuationDistance = sound?.attenuation_distance ?? DEFAULT_ATTENUATION_DISTANCE
+       const pitch = sound?.pitch ?? 1
+@@ -240,6 +314,9 @@ export class SoundMap {
+       if (sound?.type === 'event' && depth < 8) {
+         const named = await this.getSoundUrl(sound.name, volume * soundVolume, depth + 1, random)
+         if (named) return { ...named, pitch: named.pitch * pitch }
++      } else if (sound?.game) {
++        // (one of the game's own files, this entry's volume, distance and pitch)
++        return { url: getEmbeddedSoundUrl(sound.name) ?? this.getFileUrl(sound.name), volume: effectiveVolume(soundVolume), attenuationDistance, pitch }
+       } else if (sound && this.activeResourcePackBasePath) {
+         const tryFormat = async (format: string) => {
+           try {
+@@ -275,23 +352,7 @@ export class SoundMap {
+     // (WeighedSoundEvents.getSound: by the variants' weights — an event it names drawn first as one —; none weighs: silent)
+     const sound = pickVariant(sounds, random)
+     if (!sound) return undefined
+-
+-    const embeddedUrl = getEmbeddedSoundUrl(sound.file)
+-    if (embeddedUrl) {
+-      return {
+-        url: embeddedUrl,
+-        volume: effectiveVolume(sound.volume),
+-        attenuationDistance: sound.attenuationDistance,
+-        pitch: sound.pitch
+-      }
+-    }
+-
+-    return {
+-      url: this.getFileUrl(sound.file),
+-      volume: effectiveVolume(sound.volume),
+-      attenuationDistance: sound.attenuationDistance,
+-      pitch: sound.pitch
+-    }
++    return this.gameSoundUrl(sound, volume)
+   }
+ 
+   private getFileUrl (file: string) {

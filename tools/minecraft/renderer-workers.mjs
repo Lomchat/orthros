@@ -18,11 +18,13 @@
 // 4.2 MB; prismarine-block once, prismarine-chat 1.13, -nbt 2.8, protodef 1.18 in mesher.js, 872 KB against 877 KB).
 //   node renderer-workers.mjs        (in the build container, the client's tree as the current directory)
 // The WebAssembly mesher's binary (src/wasm-mesher/runtime-build, from Rust) is not rebuilt: a change there needs the
-// renderer's wasm-pack build, which this does not do.
+// renderer's wasm-pack build, which this does not do. Its copy in dist/ has its light lift taken out (mesher-light.mjs:
+// the patched renderer's shaders read its light levels as the game's), checked by meshing a probe.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkMesherLight, unliftMesherWasm } from './mesher-light.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const lock = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'utf8')).client.renderer;
@@ -57,6 +59,10 @@ const entityModels = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'u
 for (const made of [entityModels?.output, entityModels?.animations]) {
   if (made && fs.existsSync(made.file)) fs.copyFileSync(made.file, path.join(stage, made.rendererFile));
 }
+// The full climate colormaps, likewise generated rather than carried in the source patch.
+const colormaps = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'utf8')).client.biomeColormaps;
+if (!colormaps || !fs.existsSync(colormaps.file)) fail('missing generated biome colormaps (lib.sh mc_biome_colormaps)');
+fs.copyFileSync(colormaps.file, path.join(stage, colormaps.rendererFile));
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)
 fs.symlinkSync(path.dirname(installed), path.join(stage, 'node_modules'));
@@ -72,3 +78,15 @@ for (const name of BUNDLES) {
   fs.copyFileSync(from, to);
 }
 console.log(`renderer workers: ${BUNDLES.filter((n) => !n.endsWith('.map')).join(', ')} rebuilt from ${lock.package} ${version}${patched ? ' (patched)' : ''}`);
+// (the binary the client's build copied next to the workers — scripts/copyMesherWorkers.ts)
+const wasmFile = path.join('dist', path.basename(lock.wasmMesher.file));
+if (!fs.existsSync(wasmFile)) fail(`the build made no ${wasmFile}`);
+try {
+  const unlifted = unliftMesherWasm(fs.readFileSync(wasmFile), lock.wasmMesher);
+  await checkMesherLight(unlifted, path.join(installed, 'src/wasm-mesher/runtime-build/wasm_mesher.js'));
+  fs.rmSync(wasmFile, { force: true });
+  fs.writeFileSync(wasmFile, unlifted);
+} catch (err) {
+  fail(`the mesher's light: ${err.message}`);
+}
+console.log(`renderer workers: ${wasmFile} gives the game's light levels (0-15 checked)`);

@@ -60,6 +60,13 @@
         "scripts/buildThreeWorker.mjs": "7fd45127560e732cc33e1128f61efadd566efe086debb9a829f556e1d08617ea",
         "scripts/esbuildDataPlugin.mjs": "c229a1ecfa041d6d71d804c97758a5514a8468a12aeb2b4dfb06c4d97c2ce558"
       },
+      "wasmMesher": {
+        "file": "src/wasm-mesher/runtime-build/wasm_mesher_bg.wasm",
+        "sha256": "4c2187f2c32bd54e233f1b41291400b9a46c03ec60a03ce7c006419a39ad4009",
+        "liftSites": [10992, 11244, 11274, 11319, 11599, 11743, 11773, 11966],
+        "unliftedSha256": "7e021f86a2d026e7a83b785a95bf7333196a21b1413a02e7ba4f3e6055932d5b",
+        "about": "the package's WebAssembly mesher (Rust, not rebuilt) lifts each light sample by 2 (wasm-mesher/src/lighting.rs brighten_light_nibble: min(15, level + 2)): the 8 f32.const 2.0 of its one lighting function, at these file offsets (the opcode; all of the module's), made 0.0 in the client's dist/ (tools/minecraft/mesher-light.mjs, run by renderer-workers.mjs), so it gives the game's levels"
+      },
       "about": "the client copies the renderer's worker bundles (mesher.js, mesherWasm.js, lightOwnerWorker.js, threeWorker.js) prebuilt from its npm package's dist/; with a patch of the renderer they are rebuilt from the patched src/ by these build scripts of its release, with its tsconfig.json (not in the npm package: strict mode, ES2022 class fields, decorators, react-jsx) at the build's root (tools/minecraft/renderer-workers.mjs)"
     },
     "languages": {
@@ -95,7 +102,7 @@
       "output": {
         "file": "generated/vanillaModels.json",
         "rendererFile": "src/three/entity/vanillaModels.json",
-        "sha256": "4433a64a63c227ff0c7c8410c9e9fbdac63214d1f54d68b5b52aeb1064b13d11"
+        "sha256": "a670b5fffd4d55a5d1ee4ad0b6a2eec60e6e0dc79adb0cfb500ebf37bc3632bf"
       },
       "animations": {
         "file": "generated/vanillaAnimations.json",
@@ -103,6 +110,12 @@
         "sha256": "8ce7760bb77bc56d1481ee4d57f0757dff74eb62d9acb1e5dae19ca1c87a1927"
       },
       "about": "the game's entity models the renderer lacked (model layers, the paintings' sizes, the entity sizes its leads, fishing lines and beams attach by) and every keyframe animation of the client (net.minecraft.client.animation.definitions), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json and generated/vanillaAnimations.json, each checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch, 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, 0088-keyframe-animations.patch — the warden, frog, sniffer, bat and adult rabbit, every mob's keyframe animations —, 0089-mob-equipment-layers.patch — the mounts' models and equipment layers, the elytra's wings, the bogged's and the parched's own models — and 0097-leads-and-beams.patch — the entity sizes —, are written against them), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json and vanillaAnimations.json (the animations a chunk of their own, loaded once the world shows): nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+    },
+    "biomeColormaps": {
+      "file": "generated/biomeColormaps.json",
+      "rendererFile": "src/mesher-shared/biomeColormaps.json",
+      "sha256": "edd0f4dd4ad1d07193e9699b95f6d2745422127f87a8e5c09ff62c4ada8874a5",
+      "about": "Full 256x256 grass, foliage and dry foliage climate colormaps from entityModels.clientJar, generated at build time by biome-colormaps.mjs; no game assets in Git. Base64 RGB pixels sampled by the shared mesher and item tint code."
     },
     "biomeColors": {
       "version": "26.1",
@@ -247,6 +260,15 @@
         "minecraft/font/unifont_jp.zip": "590470ab0f17afb73a4e41d9cb56fdbe069d275a"
       }
     },
+    "builtInPacks": {
+      "about": "the game's built-in resource packs, offered beside its own as its client offers them (ClientPackSource: Programmer Art, programmer_art; High Contrast, high_contrast — the Accessibility screen's High Contrast selects it): objects of the version's asset index (resources.download.minecraft.net, each checked by its SHA-1), put as they are in a release's app/vanilla-assets/resourcepacks/ with their pack.png and an index of their pack.mcmeta by tools/minecraft/builtin-packs.mjs (install-engine.mjs; dev.sh serve); a player's browser fetches a zip from this site when the player selects the pack (src-patches: src/resourcePack.ts), never from Mojang. 26.3's (26.1's index has other bytes): Programmer Art for pack formats 97 to 98, High Contrast for 29 to 98",
+      "version": "26.3",
+      "assetIndex": { "id": "34", "sha1": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1", "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json" },
+      "objects": {
+        "minecraft/resourcepacks/high_contrast.zip": "3d50584e5111fa2a9d28ab07a5383f9e577ab63e",
+        "minecraft/resourcepacks/programmer_art.zip": "13ab19f0b4dfe3571f8247561f08ea5d98b0dcfa"
+      }
+    },
     "patches": "tools/minecraft/patches.json",
     "releases": {
       "minecraft-web-client-3.3.0": "the upstream build as released",
@@ -255,7 +277,8 @@
       "minecraft-web-client-3.3.0-orthros-r3": "built from its sources (tools/minecraft/build.sh) with src-patches 0001 and 0002 (the versions offered end at 26.1; the lore fix as a source patch)",
       "minecraft-web-client-3.3.0-orthros-r4": "built from its sources with src-patches 0001 to 0024: the client as close to the game's own as the owner asked (docs/browser-ports.md, \"Minecraft ports\"), with the game's sound pack, languages and text fonts",
       "minecraft-web-client-3.3.0-orthros-r5": "built from its sources with src-patches 0001 to 0065: r4's, then the second wave's 41 (docs/browser-ports.md, \"Minecraft ports\"), the last one speaking 26.2 and 26.3 natively (minecraftData, the sound pack minecraft-sounds-26.3)",
-      "minecraft-web-client-3.3.0-orthros-r6": "built from its sources with src-patches 0001 to 0079: r5's, then the third wave's 14 (docs/browser-ports.md, \"Minecraft ports\"), the last one a first join on a slow link (the game data in parts, brotli copies of every file that compresses); its install adds the title screen's panorama (panorama), splashes, edition logo and pack icon (vanillaAssets)"
+      "minecraft-web-client-3.3.0-orthros-r6": "built from its sources with src-patches 0001 to 0079: r5's, then the third wave's 14 (docs/browser-ports.md, \"Minecraft ports\"), the last one a first join on a slow link (the game data in parts, brotli copies of every file that compresses); its install adds the title screen's panorama (panorama), splashes, edition logo and pack icon (vanillaAssets)",
+      "minecraft-web-client-3.3.0-orthros-r8": "built with source patches 0001 to 0123; browser controls, rendering, operator tools, resource packs, video settings and in-browser server protocol"
     }
   },
   "server": {

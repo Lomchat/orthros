@@ -1,0 +1,1350 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 09d1c2760e60e390e71e8e7713ef0df68428aa65..8ca644979e0a1f10570a3917b62de35d6b098f9a 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -37,7 +37,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..57d2319182f523f0c2ee8cb01098e4af8bb197d2 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..ba9157751dbe39e32490eb5e5b8714bce337ec9f 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -74,12 +74,15 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..57d2319182f523f0c2ee8cb01098e4af
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -105,13 +122,22 @@ export const defaultWorldRendererConfig = {
++@@ -105,13 +122,25 @@ export const defaultWorldRendererConfig = {
+    /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
+    cloudHeight: 192,
+    renderEntities: true,
+ +  /** vanilla's Entity Shadows: the round shadow under each entity (entity/entityShadows.ts) */
+ +  entityShadows: true,
+++  /** (Orthros) the name tags' and text displays' default background opacity: Options.getBackgroundOpacity(0.25) — the Text
+++   * Background Opacity option when Background for Chat Only is set to Everywhere (the client's textBackground.ts) */
+++  nameTagBackgroundOpacity: 0.25,
+    extraBlockRenderers: true,
+    foreground: true,
+ -  fov: 75,
+@@ -13127,7 +13130,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf84eab2a7e 100644
++index b821d1897a4c4709676891643f85684014e4ff02..b40d6c48c4147c16356bb65096f45e1218e282df 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -13205,10 +13208,10 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  import { IndexedData } from 'minecraft-data'
+  import { ItemSpecificContextProperties } from '../playerState/types'
+ +import {
+-+  NAMETAG_BACKGROUND,
+++  BELOW_NAME_DISTANCE,
+ +  NAMETAG_CENTER_ABOVE,
+-+  NAMETAG_THROUGH_TEXT_ALPHA,
+ +  createTwoPassNameTag,
+++  nameTagColors,
+ +  setNameTagPasses,
+ +  shouldShowNameTag,
+ +  teamColor,
+@@ -13394,7 +13397,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +440,45 @@ function getUsernameTexture(
++@@ -265,17 +440,47 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -13425,9 +13428,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    if (plainUsername.startsWith('EMPTY')) return
+  
+ +  if (!entity.nameTagFixed && !entity.nameTagSingle) {
+-+    // (an entity's name: the game's two passes — see-through, then with the depth test —, the below-name line under it)
+++    // (an entity's name: the game's two passes — see-through, then with the depth test —, the below-name line under it;
+++    // their background and see-through text from the Text Background Opacity option, by version: nameTagColors)
+++    const colors = entity.nameTagColors ?? nameTagColors(0.25, version)
+ +    const passes = (text: unknown) => {
+-+      const through = getUsernameTexture({ ...entity, username: text, nameTagBackgroundColor: NAMETAG_BACKGROUND, nameTagTextOpacity: NAMETAG_THROUGH_TEXT_ALPHA }, options, version)
+++      const through = getUsernameTexture({ ...entity, username: text, nameTagBackgroundColor: colors.background, nameTagTextOpacity: colors.throughTextAlpha }, options, version)
+ +      const normal = getUsernameTexture({ ...entity, username: text, nameTagBackgroundColor: 'rgba(0, 0, 0, 0)', nameTagTextOpacity: 255 }, options, version)
+ +      return through && normal ? { through, normal } : undefined
+ +    }
+@@ -13443,7 +13448,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +522,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +524,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -13470,6 +13475,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +  localTeam: Team | undefined
+ +  /** the entity a spectator sees from */
+ +  spectatedId: number | undefined
+++  /** the name tags' background opacity (the Text Background Opacity option: config nameTagBackgroundOpacity) */
+++  nameTagOpacity: number
+ +}
+ +
+ +const SHADOW_OF_PLAYER = { radius: 0.5, strength: 1 }
+@@ -13495,7 +13502,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -340,7 +584,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
++@@ -340,7 +588,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
+    return undefined
+  }
+  
+@@ -13505,7 +13512,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    mcData: IndexedData | undefined,
+    entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
+    world: WorldRendererThree,
+-@@ -362,24 +607,13 @@ function getEntityMesh(
++@@ -362,24 +611,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -13537,7 +13544,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +626,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +630,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -13569,7 +13576,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +661,77 @@ export class Entities {
++@@ -402,10 +665,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -13648,7 +13655,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +783,25 @@ export class Entities {
++@@ -457,9 +787,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -13675,7 +13682,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +815,63 @@ export class Entities {
++@@ -473,19 +819,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -13740,7 +13747,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +891,46 @@ export class Entities {
++@@ -505,20 +895,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -13796,7 +13803,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,10 +973,16 @@ export class Entities {
++@@ -561,10 +977,16 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -13816,7 +13823,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      const botPos = this.worldRenderer.viewerChunkPosition
+      const VISIBLE_DISTANCE = 10 * 10
+  
+-@@ -572,6 +990,12 @@ export class Entities {
++@@ -572,6 +994,12 @@ export class Entities {
+        if (!entity) continue
+  
+        const isPlayerEntity = entityIdRaw === 'player_entity'
+@@ -13829,7 +13836,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,8 +1009,14 @@ export class Entities {
++@@ -585,8 +1013,14 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -13844,7 +13851,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +1029,6 @@ export class Entities {
++@@ -599,7 +1033,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -13852,7 +13859,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +1049,14 @@ export class Entities {
++@@ -620,7 +1053,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -13868,7 +13875,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -664,8 +1100,335 @@ export class Entities {
++@@ -664,8 +1104,335 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -14205,7 +14212,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1464,41 @@ export class Entities {
++@@ -701,41 +1468,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -14275,7 +14282,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1516,8 @@ export class Entities {
++@@ -753,7 +1520,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -14285,7 +14292,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      })
+    }
+  
+-@@ -771,72 +1535,12 @@ export class Entities {
++@@ -771,72 +1539,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -14363,7 +14370,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1567,8 @@ export class Entities {
++@@ -863,13 +1571,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -14379,7 +14386,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1588,8 @@ export class Entities {
++@@ -889,7 +1592,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -14389,7 +14396,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1633,7 @@ export class Entities {
++@@ -933,9 +1637,7 @@ export class Entities {
+        return
+      }
+  
+@@ -14400,7 +14407,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1651,12 @@ export class Entities {
++@@ -953,8 +1655,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -14415,7 +14422,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1693,23 @@ export class Entities {
++@@ -991,13 +1697,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -14441,7 +14448,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1752,24 @@ export class Entities {
++@@ -1040,14 +1756,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -14468,7 +14475,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1787,15 @@ export class Entities {
++@@ -1065,14 +1791,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -14487,7 +14494,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        return
+      }
+  
+-@@ -1091,12 +1814,31 @@ export class Entities {
++@@ -1091,12 +1818,31 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -14524,7 +14531,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1120,7 +1862,21 @@ export class Entities {
++@@ -1120,7 +1866,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -14547,7 +14554,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1892,22 @@ export class Entities {
++@@ -1136,14 +1896,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -14572,7 +14579,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +1916,11 @@ export class Entities {
++@@ -1152,6 +1920,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -14584,7 +14591,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +1932,14 @@ export class Entities {
++@@ -1163,9 +1936,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -14600,7 +14607,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1947,49 @@ export class Entities {
++@@ -1173,17 +1951,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -14654,7 +14661,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2001,8 @@ export class Entities {
++@@ -1195,7 +2005,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -14664,7 +14671,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2010,12 @@ export class Entities {
++@@ -1203,6 +2014,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -14677,7 +14684,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2051,17 @@ export class Entities {
++@@ -1238,8 +2055,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -14697,7 +14704,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +2081,9 @@ export class Entities {
++@@ -1259,7 +2085,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -14708,7 +14715,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1280,7 +2104,7 @@ export class Entities {
++@@ -1280,7 +2108,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -14717,7 +14724,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+                }
+              }
+  
+-@@ -1292,53 +2116,54 @@ export class Entities {
++@@ -1292,53 +2120,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -14794,7 +14801,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2174,36 @@ export class Entities {
++@@ -1349,16 +2178,36 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -14832,7 +14839,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +2214,24 @@ export class Entities {
++@@ -1369,28 +2218,32 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -14868,8 +14875,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +    if (!textDisplayMeta) this.refreshNameTag(e, entity)
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+++      // (its own background colour, else — the default background flag, 0x04 — black at the Text Background Opacity
+++      // option's opacity: TextDisplayRenderer, getBackgroundOpacity(0.25))
+        const nameTagBackgroundColor =
+-@@ -1403,6 +2248,7 @@ export class Entities {
++-        textDisplayMeta && (parseInt(textDisplayMeta.style_flags, 10) & 0x04) === 0 ? toRgba(textDisplayMeta.background_color) : undefined
+++        textDisplayMeta && (parseInt(textDisplayMeta.style_flags, 10) & 0x04) === 0
+++          ? toRgba(textDisplayMeta.background_color)
+++          : nameTagColors(this.worldRenderer.worldRendererConfig.nameTagBackgroundOpacity ?? 0.25).background
++       let nameTagTextOpacity: any
++       if (textDisplayMeta?.text_opacity) {
++         const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
++@@ -1403,6 +2256,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -14877,7 +14893,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2262,10 @@ export class Entities {
++@@ -1416,69 +2270,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -14948,7 +14964,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2278,9 @@ export class Entities {
++@@ -1491,7 +2286,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -14959,7 +14975,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2289,7 @@ export class Entities {
++@@ -1500,9 +2297,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -14970,7 +14986,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2303,45 @@ export class Entities {
++@@ -1516,35 +2311,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -15032,7 +15048,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2355,182 @@ export class Entities {
++@@ -1558,6 +2363,182 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -15215,7 +15231,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1605,12 +2578,37 @@ export class Entities {
++@@ -1605,12 +2586,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -15253,7 +15269,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2618,8 @@ export class Entities {
++@@ -1620,7 +2626,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -15263,7 +15279,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2634,14 @@ export class Entities {
++@@ -1635,13 +2642,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -15279,7 +15295,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1653,16 +2653,20 @@ export class Entities {
++@@ -1653,16 +2661,20 @@ export class Entities {
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+        targetYaw = entity.yaw
+      }
+@@ -15303,7 +15319,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        }
+      }
+  
+-@@ -1721,29 +2725,67 @@ export class Entities {
++@@ -1721,29 +2733,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -15382,7 +15398,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2793,451 @@ export class Entities {
++@@ -1751,12 +2801,473 @@ export class Entities {
+      })
+    }
+  
+@@ -15400,8 +15416,9 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +
+ +  /**
+ +   * An entity's name tag (not a text display's text) made again when what it shows changes: a player's name, a custom name,
+-+   * in its team's colours with its prefix and suffix, a player's below-name score line (`belowNameDisplay`, from the client),
+-+   * its voice chat glyph. Whether it is shown is decided each frame (updateNameTag).
+++   * in its team's colours with its prefix and suffix, its below-name line (`belowNameDisplay`, from the client: a score, a
+++   * mannequin's description; drawn only with the name, as the game's), its voice chat glyph, its background (the Text
+++   * Background Opacity option). Whether it is shown is decided each frame (updateNameTag).
+ +   */
+ +  refreshNameTag(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+ +    const mesh = e.children.find(c => c.name === 'mesh')
+@@ -15421,14 +15438,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +        }
+ +        hasCustomName = name !== undefined && name !== null && name !== ''
+ +      }
+-+    }
++     }
+ +    e.userData._hasCustomName = hasCustomName
+ +    const component = name === undefined || name === null || name === '' ? undefined : teamFormattedName(entity.team, name)
+-+    const scoreText = isPlayer ? (entity as { belowNameDisplay?: unknown }).belowNameDisplay : undefined
+++    const scoreText = (entity as { belowNameDisplay?: unknown }).belowNameDisplay
+ +    const voiceState = isPlayer ? this.playerVoiceStates[entity.id] : undefined
+++    const opacity = this.worldRenderer.worldRendererConfig.nameTagBackgroundOpacity ?? 0.25
+++    e.userData._nameTagOpacity = opacity
+ +    let key = ''
+ +    try {
+-+      key = component === undefined ? '' : JSON.stringify([component, scoreText ?? null, voiceState ?? null], (_k, v) => (typeof v === 'bigint' ? String(v) : v))
+++      key = component === undefined ? '' : JSON.stringify([component, scoreText ?? null, voiceState ?? null, opacity], (_k, v) => (typeof v === 'bigint' ? String(v) : v))
+ +    } catch {
+ +      key = String(Math.random())
+ +    }
+@@ -15438,17 +15457,33 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +    if (old) disposeNameTag(old)
+ +    e.userData._nameTag = undefined
+ +    if (component === undefined) return
+-+    const tag = addNametag({ username: component, scoreText, voiceState, height: 0 }, this.entitiesOptions, mesh, this.worldRenderer.version)
+++    const tag = addNametag(
+++      { username: component, scoreText, voiceState, height: 0, nameTagColors: nameTagColors(opacity, this.worldRenderer.version) },
+++      this.entitiesOptions,
+++      mesh,
+++      this.worldRenderer.version
+++    )
+ +    if (!tag) return
+ +    tag.visible = false
+ +    e.userData._nameTag = tag
+ +    this.invalidateEntityLight(e)
+ +  }
+ +
+-+  /** The name tag of `e` this frame: shown or not (shouldShowNameTag), its passes, its height (a player's pose), its size. */
+++  /**
+++   * The name tag of `e` this frame: shown or not (shouldShowNameTag, within its name distance), its below-name line (within its
+++   * below-name distance), its passes, its height (a player's pose), its size. The distances: a living entity's
+++   * name_tag_distance and below_name_distance attributes (26.2+), as the client gives them (`nameTagDistance`,
+++   * `belowNameDistance`), else the game's 64 and 10 blocks.
+++   */
+ +  private updateNameTag(e: SceneEntity, latest: SceneEntity['originalEntity'], frame: DetailsFrame) {
+-+    const tag = e.userData._nameTag as THREE.Object3D | undefined
+++    let tag = e.userData._nameTag as THREE.Object3D | undefined
+ +    if (!tag) return
+++    // (the Text Background Opacity option changed: the tag made again with its new background)
+++    if (e.userData._nameTagOpacity !== frame.nameTagOpacity) {
+++      this.refreshNameTag(e, latest)
+++      tag = e.userData._nameTag as THREE.Object3D | undefined
+++      if (!tag) return
+++    }
+ +    const world = this.worldRenderer.sceneOrigin.getWorldPosition(e)
+ +    if (!world || !e.visible) {
+ +      tag.visible = false
+@@ -15471,6 +15506,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +      shouldShowNameTag({
+ +        kind,
+ +        distanceSq,
+++        nameDistance: (latest as { nameTagDistance?: number }).nameTagDistance,
+ +        discrete: crouching,
+ +        invisible: (flags & 0x20) !== 0,
+ +        hasCustomName: e.userData._hasCustomName === true,
+@@ -15484,7 +15520,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +      })
+ +    tag.visible = shown
+ +    if (!shown) return
+-+    setNameTagPasses(tag, crouching, distanceSq < 100)
+++    const belowNameDistance = (latest as { belowNameDistance?: number }).belowNameDistance ?? BELOW_NAME_DISTANCE
+++    setNameTagPasses(tag, crouching, distanceSq < belowNameDistance * belowNameDistance)
+ +    // (the tag's centre 0.4 over the entity's height — a player's as its pose has it —, its size the game's whatever the
+ +    // entity's scale or its model's)
+ +    const scale = e.scale.y || 1
+@@ -15629,7 +15666,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +      hudHidden: !!wr.displayOptions.inWorldRenderingConfig.hideGui,
+ +      lookingAt: state.lookingAtEntityId,
+ +      localTeam: state.team,
+-+      spectatedId: localSpectator ? state.cameraSpectatingEntity : undefined
+++      spectatedId: localSpectator ? state.cameraSpectatingEntity : undefined,
+++      nameTagOpacity: wr.worldRendererConfig.nameTagBackgroundOpacity ?? 0.25
+ +    }
+ +    const atlas = wr.resourcesManager.currentResources?.blocksAtlasJson
+ +    const atlasTexture = wr.material.map
+@@ -15729,7 +15767,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+ +        ageTicks: since === undefined ? undefined : (this.entityNow(e.userData) - since) / 50,
+ +        object: e
+ +      }
+-     }
+++    }
+ +    // (the entities a line or a beam starts from, then those they end at)
+ +    const wanted = new Set<number>()
+ +    const involved: SceneEntity[] = []
+@@ -15839,7 +15877,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3247,8 @@ export class Entities {
++@@ -1766,7 +3277,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -15849,7 +15887,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3258,11 @@ export class Entities {
++@@ -1776,10 +3288,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -15863,7 +15901,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3276,24 @@ export class Entities {
++@@ -1793,21 +3306,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -15896,7 +15934,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3308,58 @@ export class Entities {
++@@ -1822,11 +3338,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -15957,7 +15995,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3447,16 @@ export class Entities {
++@@ -1914,33 +3477,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -16000,7 +16038,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,25 +3504,138 @@ export class Entities {
++@@ -1988,25 +3534,138 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -16151,7 +16189,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf8
+        }
+      }
+    }
+-@@ -2058,103 +3687,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3717,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -24321,17 +24359,18 @@ index 0000000000000000000000000000000000000000..fff411a97346044c97e4130b73a4f730
+ +}
+ diff --git a/src/three/entity/nameTags.ts b/src/three/entity/nameTags.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ba736356620fc5adde633e6d78451365a0d90817
++index 0000000000000000000000000000000000000000..a995326d64400161de10bf1a322d26c9cb793ef4
+ --- /dev/null
+ +++ b/src/three/entity/nameTags.ts
+-@@ -0,0 +1,211 @@
++@@ -0,0 +1,237 @@
+ +//@ts-nocheck
+ +// Entity name tags as the game draws them (EntityRenderer.submitNameDisplay, LivingEntityRenderer.shouldShowName): two passes —
+-+// one seen through blocks (the text at 0x20 alpha over the 25 % black background), one with the depth test (the text opaque) —,
+-+// a single dimmed pass behind blocks while the entity sneaks (isDiscrete), the team's prefix, colour and suffix, the below-name
+-+// score line, and who shows a name: players, mobs whose custom name is always shown or that are under the crosshair, armour
+-+// stands whose custom name is shown; never past 64 blocks (32 sneaking), never an invisible entity's (but to a spectator or
+-+// a team mate that sees friendly invisibles).
+++// one seen through blocks (the text translucent over the 25 % black background: nameTagColors), one with the depth test (the
+++// text opaque) —, a single dimmed pass behind blocks while the entity sneaks (isDiscrete), the team's prefix, colour and suffix,
+++// the below-name line under it (within 10 blocks), and who shows a name: players, mobs whose custom name is always shown or
+++// that are under the crosshair, armour stands whose custom name is shown; never past 64 blocks (32 sneaking; a living
+++// entity's name_tag_distance and below_name_distance attributes since 26.2), never an invisible entity's (but to a spectator
+++// or a team mate that sees friendly invisibles).
+ +import * as THREE from 'three'
+ +import { createNameTagSpriteMaterial } from './entityMaterials'
+ +
+@@ -24344,6 +24383,27 @@ index 0000000000000000000000000000000000000000..ba736356620fc5adde633e6d78451365
+ +/** The game's text colours behind the tags: the see-through pass's text (0x20FFFFFF), its background (getBackgroundOpacity 0.25). */
+ +export const NAMETAG_THROUGH_TEXT_ALPHA = 0x20
+ +export const NAMETAG_BACKGROUND = 'rgba(0, 0, 0, 0.25)'
+++/** The game's name tag and below-name distances (EntityRenderer.extractNameTags: 64 and 10 blocks; a living entity's
+++ * name_tag_distance and below_name_distance attributes since 26.2, their defaults the same). */
+++export const NAMETAG_DISTANCE = 64
+++export const BELOW_NAME_DISTANCE = 10
+++
+++/** ARGB.as8BitChannel: a 0-1 value as a byte (floored) */
+++const channel = (value: number) => Math.floor(Math.min(1, Math.max(0, value)) * 255)
+++
+++/**
+++ * The tags' background and see-through text as the game makes them from the Text Background Opacity option
+++ * (`backgroundOpacity`: Options.getBackgroundOpacity(0.25) — 0.25, or the option's value when Background for Chat Only
+++ * is set to Everywhere): the background black at that opacity; the see-through pass's text (and a sneaking entity's
+++ * dimmed text) 0x20FFFFFF up to 1.21.4, 0x80FFFFFF in 26.1, max((opacity + 0.75) / 2, 0.5) in 26.3
+++ * (SubmitNodeCollection.submitNameTag; 26.1's NameTagFeatureRenderer).
+++ */
+++export function nameTagColors(backgroundOpacity = 0.25, version?: string): { background: string; throughTextAlpha: number } {
+++  const [major = 0, minor = 0] = String(version ?? '').split('.').map(Number)
+++  const since = (a: number, b: number) => major > a || (major === a && minor >= b)
+++  const throughTextAlpha = !version || since(26, 3) ? channel(Math.max((backgroundOpacity + 0.75) * 0.5, 0.5)) : since(26, 1) ? 0x80 : NAMETAG_THROUGH_TEXT_ALPHA
+++  return { background: `rgba(0, 0, 0, ${channel(backgroundOpacity) / 255})`, throughTextAlpha }
+++}
+ +
+ +export type NameTagCanvases = { through: OffscreenCanvas | HTMLCanvasElement; normal: OffscreenCanvas | HTMLCanvasElement }
+ +
+@@ -24382,7 +24442,8 @@ index 0000000000000000000000000000000000000000..ba736356620fc5adde633e6d78451365
+ +
+ +/**
+ + * A two-pass tag as the entity's state wants it: sneaking (discrete), one pass with the depth test, the dimmed text over its
+-+ * background; else the see-through pass and the opaque text over it. `scoreShown`: its below-name line (within 10 blocks).
+++ * background; else the see-through pass and the opaque text over it. `scoreShown`: its below-name line (within its
+++ * below-name distance: 10 blocks, or a living entity's below_name_distance attribute since 26.2).
+ + */
+ +export function setNameTagPasses(group: THREE.Object3D, discrete: boolean, scoreShown: boolean) {
+ +  if (!group.userData.twoPass) return
+@@ -24488,6 +24549,8 @@ index 0000000000000000000000000000000000000000..ba736356620fc5adde633e6d78451365
+ +  /** player (a player's name always), armor_stand (its custom name when shown, nothing else), living (a mob), other */
+ +  kind: 'player' | 'armor_stand' | 'living' | 'other'
+ +  distanceSq: number
+++  /** how far the name shows (a living entity's name_tag_distance attribute, 26.2+; else NAMETAG_DISTANCE) */
+++  nameDistance?: number
+ +  /** sneaking (isDiscrete) */
+ +  discrete: boolean
+ +  invisible: boolean
+@@ -24506,7 +24569,8 @@ index 0000000000000000000000000000000000000000..ba736356620fc5adde633e6d78451365
+ +
+ +/** Whether the game shows an entity's name tag (EntityRenderer.extractNameTags and the renderers' shouldShowName). */
+ +export function shouldShowNameTag(s: NameTagRuleInput): boolean {
+-+  if (s.distanceSq >= 64 * 64) return false
+++  const distance = s.nameDistance ?? NAMETAG_DISTANCE
+++  if (s.distanceSq >= distance * distance) return false
+ +  if (s.kind === 'armor_stand') return s.customNameVisible
+ +  if (s.kind === 'other') return s.customNameVisible || (s.hasCustomName && s.lookedAt)
+ +  // (LivingEntityRenderer)
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 6fb1be95548757d8990955f6488ee8b634e7b22e..43180a7bc07a439661118a1c57ffdacc88894e90 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -73,6 +73,8 @@ export const defaultOptions = {
+   chatOpacity: 100,
+   chatOpacityOpened: 100,
+   textBackgroundOpacity: 50,
++  // (the game's Text Background, Accessibility Settings: Chat — true — or Everywhere: textBackground.ts)
++  backgroundForChatOnly: true,
+   chatLineSpacing: 0,
+   chatDelay: 0,
+   onlyShowSecureChat: false,
+diff --git a/src/entityNameTags.test.ts b/src/entityNameTags.test.ts
+index 7e428912e1f4604ecdd9b2e10b61c444f6bcc900..68442e4b750df18255327aeeb7362c3c0c89bb1f 100644
+--- a/src/entityNameTags.test.ts
++++ b/src/entityNameTags.test.ts
+@@ -20,6 +20,9 @@ test('name tags follow the game: teams, invisibility, sneaking, custom names', (
+   const blue = { team: 'blue', nameTagVisibility: 'always' }
+   expect(shouldShowNameTag(base)).toBe(true)
+   expect(shouldShowNameTag({ ...base, distanceSq: 64 * 64 })).toBe(false)
++  // (26.2's name_tag_distance attribute: nearer or farther than 64)
++  expect(shouldShowNameTag({ ...base, distanceSq: 100, nameDistance: 5 })).toBe(false)
++  expect(shouldShowNameTag({ ...base, distanceSq: 100 * 100, nameDistance: 128 })).toBe(true)
+   // (sneaking: no farther than 32 blocks)
+   expect(shouldShowNameTag({ ...base, discrete: true, distanceSq: 31 * 31 })).toBe(true)
+   expect(shouldShowNameTag({ ...base, discrete: true, distanceSq: 33 * 33 })).toBe(false)
+diff --git a/src/entityRenderDetails.ts b/src/entityRenderDetails.ts
+index 703adabca25ef1862d0b9c89880ed283d63d2359..56b01b986cefe67e71a15c0d657986abed87215b 100644
+--- a/src/entityRenderDetails.ts
++++ b/src/entityRenderDetails.ts
+@@ -1,12 +1,28 @@
+ // (Orthros) The client's part of the entity details the renderer draws as the game does (minecraft-renderer's
+ // three/entities.ts and three/entity/nameTags.ts): the entity under the crosshair, whose custom name the game shows
+-// (EntityRenderDispatcher.crosshairPickEntity), and each player's below-name line (Entity.belowNameDisplay: their score in
++// (EntityRenderDispatcher.crosshairPickEntity), and each entity's below-name line (Entity.belowNameDisplay: its score in
+ // the objective shown below names, in its number format, then the objective's name — scoreboardCompat.ts belowNameLine;
+-// none without a score since 1.20.3, 0 before), kept on the player's entity (`belowNameDisplay`) and sent again as it
+-// changes.
++// none without a score since 1.20.3, 0 before; a player's only up to 1.21.4, any entity's — a mob by its UUID — since 26.1;
++// a mannequin's description instead, ClientMannequin), kept on the entity (`belowNameDisplay`) and sent again as it
++// changes; with how far its name and that line show (a living entity's name_tag_distance and below_name_distance
++// attributes, 26.2+: `nameTagDistance`, `belowNameDistance`). The renderer draws the line only with the name, as the game
++// (its attachment point is the name's).
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { getCursorEntity } from './mineflayer/cursorEntity'
+-import { belowNameLine } from './mineflayer/scoreboardCompat'
++import { belowNameLine, textComponent } from './mineflayer/scoreboardCompat'
++import { attributeValue, findAttribute } from './mineflayer/attackStrength'
++
++/** a holder of a score: a player's name, another entity's UUID (Entity.getScoreboardName) */
++const scoreHolder = (entity: any): string | undefined => (entity.type === 'player' ? entity.username : entity.uuid)
++
++/** RangedAttribute.sanitizeValue of name_tag_distance and below_name_distance: 0-512 */
++const distanceAttribute = (entity: any, name: string, defaultValue: number) => {
++  const attribute = findAttribute(entity.attributes, name)
++  if (!attribute) return undefined
++  const value = attributeValue(attribute, defaultValue)
++  const sane = Number.isNaN(value) ? 0 : Math.min(512, Math.max(0, value))
++  return sane === defaultValue ? undefined : sane
++}
+ 
+ customEvents.on('mineflayerBotCreated', () => {
+   // (the entity under the crosshair, from the mouse plugin's per-tick raycast)
+@@ -18,35 +34,63 @@ customEvents.on('mineflayerBotCreated', () => {
+     appViewer.playerState.reactive.lookingAtEntityId = id
+   })
+ 
+-  const belowName = (username: string | undefined): unknown => {
++  // (26.1+: Entity.belowNameDisplay, any entity's; before, PlayerRenderer's, a player's)
++  const everyEntity = () => versionToNumber(bot.version) >= versionToNumber('26.1')
++
++  const belowName = (entity: any): unknown => {
++    // (a mannequin: its description, "NPC" until the server sends another — none when it hides it)
++    if (entity.name === 'mannequin') {
++      const index = bot.registry.entitiesByName.mannequin?.metadataKeys?.indexOf('description') ?? -1
++      if (index === -1) return undefined
++      if (!(index in (entity.metadata ?? {}))) return { translate: 'entity.minecraft.mannequin.label' }
++      return textComponent(entity.metadata[index]) ?? undefined
++    }
+     const objective = (bot.scoreboard as any)?.belowName
+-    if (!objective || !username) return undefined
+-    const line = belowNameLine(username)
++    const holder = scoreHolder(entity)
++    if (!objective || !holder) return undefined
++    const line = belowNameLine(holder)
+     if (line) return line
+     // (before 1.20.3 the game made a score of 0 for a player without one: Scoreboard.getOrCreatePlayerScore)
+     return versionToNumber(bot.version) < versionToNumber('1.20.3') ? { text: '', extra: ['0', ' ', objective.title ?? ''] } : undefined
+   }
+ 
+   const refresh = (entity: any) => {
+-    if (!entity || entity.type !== 'player' || entity === bot.entity) return
+-    const next = belowName(entity.username)
++    if (!entity || entity === bot.entity || (entity.type !== 'player' && !everyEntity())) return
++    const next = belowName(entity)
+     const key = next === undefined ? '' : JSON.stringify(next)
+-    if ((entity._belowNameKey ?? '') === key) return
++    // (how far its name and that line show: LivingEntityRenderer.extractNameTags, the attributes as the server synced them)
++    const nameTagDistance = distanceAttribute(entity, 'name_tag_distance', 64)
++    const belowNameDistance = distanceAttribute(entity, 'below_name_distance', 10)
++    if ((entity._belowNameKey ?? '') === key && entity.nameTagDistance === nameTagDistance && entity.belowNameDistance === belowNameDistance) return
+     entity._belowNameKey = key
+     entity.belowNameDisplay = next
++    entity.nameTagDistance = nameTagDistance
++    entity.belowNameDistance = belowNameDistance
+     bot.emit('entityUpdate', entity)
+   }
+   const refreshAll = () => {
+     for (const entity of Object.values(bot.entities)) refresh(entity)
+   }
+   const isBelowName = (scoreboard: unknown) => scoreboard && scoreboard === (bot.scoreboard as any)?.belowName
++  /** the entity a score's holder is: a player by name, another entity by UUID (26.1+) */
++  const holderEntity = (holder: string | undefined) => {
++    if (!holder) return undefined
++    const player = bot.players[holder]?.entity
++    if (player || !everyEntity() || holder.length !== 36) return player
++    return Object.values(bot.entities).find(entity => entity.uuid === holder)
++  }
+ 
+   bot.on('entitySpawn', refresh)
++  bot.on('entityAttributes', refresh)
+   bot.on('scoreUpdated', (scoreboard: any, item: any) => {
+-    if (isBelowName(scoreboard)) refresh(bot.players[item?.name]?.entity)
++    if (isBelowName(scoreboard)) refresh(holderEntity(item?.name))
+   })
+   bot.on('scoreRemoved', (scoreboard: any, item: any) => {
+-    if (isBelowName(scoreboard)) refresh(bot.players[item?.name]?.entity)
++    if (isBelowName(scoreboard)) refresh(holderEntity(item?.name))
++  })
++  // (a mannequin's description changed: its metadata)
++  bot.on('entityUpdate', (entity: any) => {
++    if (entity?.name === 'mannequin') refresh(entity)
+   })
+   bot.on('scoreboardTitleChanged', (scoreboard: any) => {
+     if (isBelowName(scoreboard)) refreshAll()
+diff --git a/src/mineflayer/spectatorMenu.ts b/src/mineflayer/spectatorMenu.ts
+index 394f6e3e3a0d8e7fd963811ec3ffa34744ce3a39..3cf07a18013acc82cded123cde7f9a56684971fc 100644
+--- a/src/mineflayer/spectatorMenu.ts
++++ b/src/mineflayer/spectatorMenu.ts
+@@ -3,6 +3,7 @@ import type { Entity } from 'prismarine-entity'
+ import { proxy } from 'valtio'
+ import { versionToNumber } from '../supportedVersions.mjs'
+ import { installLocalServerSpectator } from './spectatorLocalServer'
++import { orderedTeams } from './teamOrder'
+ 
+ /**
+  * Spectator mode as vanilla's client plays it (SpectatorGui, SpectatorMenu, RootSpectatorMenuCategory,
+@@ -122,9 +123,9 @@ const teamItem = (bot: Bot, team: Team): MenuItem | undefined => {
+   }
+ }
+ 
+-/** TeleportToTeamMenuCategory: the scoreboard's teams that have such players */
++/** TeleportToTeamMenuCategory: the scoreboard's teams that have such players, in the game's order (teamOrder.ts) */
+ const teleportToTeamCategory = (bot: Bot): MenuCategory & MenuItem => {
+-  const teams = Object.values((bot as unknown as { teams?: Record<string, Team> }).teams ?? {})
++  const teams = orderedTeams((bot as unknown as { teams?: Record<string, Team> }).teams ?? {})
+   const items = teams.map(team => teamItem(bot, team)).filter((item): item is MenuItem => !!item)
+   return {
+     items,
+diff --git a/src/mineflayer/teamOrder.ts b/src/mineflayer/teamOrder.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1ca772edab2db75969619959f06f046a5783447
+--- /dev/null
++++ b/src/mineflayer/teamOrder.ts
+@@ -0,0 +1,161 @@
++// (Orthros) The scoreboard's teams in the order the game's client iterates them (Scoreboard.getPlayerTeams: the values of
++// its teamsByName map) — the spectator menu's Teleport to Team Member lists them so (TeleportToTeamMenuCategory). That map
++// is fastutil's Object2ObjectOpenHashMap since 1.20.3 (checked in the 1.20.4, 26.1 and 26.3 clients) and a
++// java.util.HashMap before: its order follows each team name's String.hashCode, the table's size and the teams' comings
++// and goings, so the client keeps the same table beside mineflayer's teams (which keep their insertion order).
++import { versionToNumber } from '../supportedVersions.mjs'
++
++/** Java's String.hashCode (its UTF-16 code units) */
++export const javaStringHash = (text: string) => {
++  let hash = 0
++  for (let i = 0; i < text.length; i++) hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0
++  return hash
++}
++
++/** HashCommon.mix */
++const mix = (hash: number) => {
++  const h = Math.imul(hash, 0x9E_37_79_B9 | 0)
++  return h ^ (h >>> 16)
++}
++/** HashCommon.nextPowerOfTwo, arraySize, maxFill */
++const nextPowerOfTwo = (x: number) => (x <= 1 ? 1 : 2 ** Math.ceil(Math.log2(x)))
++const arraySize = (expected: number, f: number) => Math.max(2, nextPowerOfTwo(Math.ceil(expected / f)))
++const maxFill = (n: number, f: number) => Math.min(Math.ceil(n * f), n - 1)
++
++/**
++ * The keys of fastutil's Object2ObjectOpenHashMap (8.5: open addressing, linear probing on mix(hashCode); grown to
++ * arraySize(size + 1) once more than maxFill keys are in, shrunk by half when under a quarter of it — never below its
++ * first size —; a removal shifts the next keys back; iterated from the table's last slot down to its first).
++ */
++export class OpenHashKeys {
++  private key: Array<string | undefined>
++  private mask: number
++  private n: number
++  private readonly minN: number
++  private maxFill: number
++  private size = 0
++
++  constructor (expected = 16, private readonly f = 0.75) {
++    this.n = this.minN = arraySize(expected, f)
++    this.mask = this.n - 1
++    this.maxFill = maxFill(this.n, f)
++    this.key = Array.from({ length: this.n })
++  }
++
++  private slot (k: string) {
++    return mix(javaStringHash(k)) & this.mask
++  }
++
++  add (k: string) {
++    let pos = this.slot(k)
++    while (this.key[pos] !== undefined) {
++      if (this.key[pos] === k) return
++      pos = (pos + 1) & this.mask
++    }
++    this.key[pos] = k
++    if (this.size++ >= this.maxFill) this.rehash(arraySize(this.size + 1, this.f))
++  }
++
++  delete (k: string) {
++    let pos = this.slot(k)
++    while (this.key[pos] !== k) {
++      if (this.key[pos] === undefined) return
++      pos = (pos + 1) & this.mask
++    }
++    this.size--
++    this.shiftKeys(pos)
++    if (this.n > this.minN && this.size < Math.trunc(this.maxFill / 4) && this.n > 16) this.rehash(this.n / 2)
++  }
++
++  private shiftKeys (pos: number) {
++    for (;;) {
++      const last = pos
++      pos = (last + 1) & this.mask
++      let curr: string | undefined
++      for (;;) {
++        curr = this.key[pos]
++        if (curr === undefined) {
++          this.key[last] = undefined
++          return
++        }
++        const slot = this.slot(curr)
++        if (last <= pos ? last >= slot || slot > pos : last >= slot && slot > pos) break
++        pos = (pos + 1) & this.mask
++      }
++      this.key[last] = curr
++    }
++  }
++
++  private rehash (newN: number) {
++    const old = this.key
++    const mask = newN - 1
++    const key: Array<string | undefined> = Array.from({ length: newN })
++    for (let i = this.n, j = this.size; j-- !== 0;) {
++      while (old[--i] === undefined);
++      let pos = mix(javaStringHash(old[i]!)) & mask
++      while (key[pos] !== undefined) pos = (pos + 1) & mask
++      key[pos] = old[i]
++    }
++    this.n = newN
++    this.mask = mask
++    this.maxFill = maxFill(newN, this.f)
++    this.key = key
++  }
++
++  keys (): string[] {
++    const out: string[] = []
++    for (let pos = this.n; pos-- > 0;) {
++      const k = this.key[pos]
++      if (k !== undefined) out.push(k)
++    }
++    return out
++  }
++}
++
++/**
++ * The keys of a java.util.HashMap (16 buckets at first, doubled once more than 3/4 full, never shrunk): by bucket — the
++ * hash spread (h ^ h >>> 16) and masked by the table's size —, then in the order they came into it.
++ */
++export class JavaHashKeys {
++  private readonly sequence = new Map<string, number>()
++  private next = 0
++  private capacity = 16
++
++  add (k: string) {
++    if (this.sequence.has(k)) return
++    this.sequence.set(k, this.next++)
++    if (this.sequence.size > this.capacity * 0.75) this.capacity *= 2
++  }
++
++  delete (k: string) {
++    this.sequence.delete(k)
++  }
++
++  keys (): string[] {
++    const mask = this.capacity - 1
++    const bucket = (k: string) => {
++      const h = javaStringHash(k)
++      return (h ^ (h >>> 16)) & mask
++    }
++    return [...this.sequence.keys()].sort((a, b) => bucket(a) - bucket(b) || this.sequence.get(a)! - this.sequence.get(b)!)
++  }
++}
++
++/** the team names as the game's client keeps them, for the bot of this connection */
++let teamKeys: OpenHashKeys | JavaHashKeys = new OpenHashKeys()
++
++// (a new connection: a new client scoreboard, its map's kind by the version spoken — known once mineflayer's plugins are in)
++customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
++  teamKeys = versionToNumber(bot.version) >= versionToNumber('1.20.3') ? new OpenHashKeys() : new JavaHashKeys()
++  // (Scoreboard.addPlayerTeam keeps a team already there; removePlayerTeam)
++  bot.on('teamCreated', (team: { team: string }) => teamKeys.add(team.team))
++  bot.on('teamRemoved', (team: { team: string }) => teamKeys.delete(team.team))
++}))
++
++/** the bot's teams in the game's order (Scoreboard.getPlayerTeams) */
++export const orderedTeams = <T>(teams: Record<string, T>): T[] => {
++  const ordered = teamKeys.keys().filter(name => Object.hasOwn(teams, name)).map(name => teams[name])
++  // (any team the table missed — none — after them)
++  const seen = new Set(ordered)
++  return [...ordered, ...Object.values(teams).filter(team => !seen.has(team))]
++}
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index bd74a707f124e0baf24e732f3ef23c728a4245d7..bf7f415dfc2cd0dc9a6ef91a9acbd65369b9e6df 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -164,6 +164,13 @@ const menuBlur = slider('menuBackgroundBlurriness' as OptionKey, 0, 10, (v) => v
+   tooltip: optionTooltip(['options.accessibility.menu_background_blurriness.tooltip', 'Changes the blurriness of menu backgrounds.']),
+ })
+ const textBackgroundOpacity = slider('textBackgroundOpacity', 0, 100, (v) => percentLabel(text(['options.accessibility.text_background_opacity', 'Text Background Opacity']), v))
++// (Text Background: Chat — the default, the other texts' backgrounds their own — or Everywhere — at Text Background
++// Opacity: the player list, the sidebar, name tags, subtitles…: textBackground.ts)
++const backgroundForChatOnly = bool('backgroundForChatOnly', ['options.accessibility.text_background', 'Text Background'], {
++  label: () => valueLabel(text(['options.accessibility.text_background', 'Text Background']), options.backgroundForChatOnly === false
++    ? text(['options.accessibility.text_background.everywhere', 'Everywhere'])
++    : text(['options.accessibility.text_background.chat', 'Chat'])),
++})
+ // (the text's alpha: 10 % at the left)
+ const chatOpacity = slider('chatOpacity', 0, 100, (v) => percentLabel(text(['options.chat.opacity', 'Chat Text Opacity']), 0.9 * v + 10))
+ const chatLineSpacing = slider('chatLineSpacing', 0, 100, (v) => percentLabel(text(['options.chat.line_spacing', 'Line Spacing']), v))
+@@ -428,7 +435,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+     )],
+   },
+   // AccessibilityOptionsScreen: the Narrator and Controls... first, then its options that this client has (not:
+-  // Background for Chat Only, Notification Time, Monochrome Logo, Rotate with Minecarts and High Contrast Block Outlines).
++  // Notification Time, Monochrome Logo, Rotate with Minecarts and High Contrast Block Outlines).
+   accessibility: {
+     title: ['options.accessibility.title', 'Accessibility Settings'],
+     rows: () => [
+@@ -438,6 +445,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+         highContrast,
+         menuBlur,
+         textBackgroundOpacity,
++        backgroundForChatOnly,
+         chatOpacity,
+         chatLineSpacing,
+         chatDelay,
+diff --git a/src/react/PlayerListOverlay.css b/src/react/PlayerListOverlay.css
+index a777d4e30bac7ff7105c7c03784378dde2f6e66a..b6b87cf0a098775517742e092ec7fef96c11c364 100644
+--- a/src/react/PlayerListOverlay.css
++++ b/src/react/PlayerListOverlay.css
+@@ -49,8 +49,8 @@
+ .playerlist-entry {
+   position: relative;
+   height: 8px;
+-  /* 0x20FFFFFF */
+-  background-color: rgba(255, 255, 255, 0.125);
++  /* 0x20FFFFFF, or black at Text Background Opacity when the text backgrounds are everywhere (textBackground.ts) */
++  background-color: var(--text-background-player-list-row, rgba(255, 255, 255, 0.125));
+ }
+ 
+ .playerlist-head {
+@@ -64,6 +64,11 @@
+   image-rendering: pixelated;
+ }
+ 
++/* Dinnerbone's and Grumm's face, upside down (PlayerFaceExtractor: its rows drawn bottom up) */
++.playerlist-head.upside-down {
++  transform: scaleY(-1);
++}
++
+ .playerlist-name {
+   position: absolute;
+   left: var(--playerlist-head);
+diff --git a/src/react/PlayerListOverlay.tsx b/src/react/PlayerListOverlay.tsx
+index 72114ff0e25864144f79bc3588be2e4fbbb18006..22356ee91b81d71b3858df8be4b7f1d63ac092ea 100644
+--- a/src/react/PlayerListOverlay.tsx
++++ b/src/react/PlayerListOverlay.tsx
+@@ -23,8 +23,8 @@ export type PlayerListEntry = {
+   spectator: boolean
+   /** latency in ms (negative: unknown) */
+   ping: number
+-  /** the player's face: its skin, and whether the hat layer shows */
+-  head?: { skin: string, hat: boolean }
++  /** the player's face: its skin, whether the hat layer shows, whether it is drawn upside down (Dinnerbone, Grumm) */
++  head?: { skin: string, hat: boolean, upsideDown?: boolean }
+   /** the list objective's score as a text component (null: none shown) */
+   score?: any
+   /** the list objective's hearts: the score, the value shown while they blink, blinking now */
+@@ -124,7 +124,7 @@ export default ({ entries, rows, columns, heads, scores, header, footer, style }
+       {entries.map(entry => (
+         <div key={entry.key} className='playerlist-entry'>
+           {entry.head && <span
+-            className='playerlist-head'
++            className={`playerlist-head${entry.head.upsideDown ? ' upside-down' : ''}`}
+             style={{
+               backgroundImage: entry.head.hat ? `url(${entry.head.skin}), url(${entry.head.skin})` : `url(${entry.head.skin})`,
+               backgroundPosition: entry.head.hat ? '-40px -8px, -8px -8px' : '-8px -8px',
+diff --git a/src/react/PlayerListOverlayProvider.tsx b/src/react/PlayerListOverlayProvider.tsx
+index 85b81ee73062333ce37bc821d51092c2b108b6db..a6eeed52c5231553ec2daef1de28a95f0a3daa1c 100644
+--- a/src/react/PlayerListOverlayProvider.tsx
++++ b/src/react/PlayerListOverlayProvider.tsx
+@@ -4,6 +4,8 @@ import { defaultSkinForUuid, profileTextureUrl } from 'minecraft-renderer/src/li
+ import { miscUiState } from '../globalState'
+ import { currentServerWorld } from '../orthrosWorlds'
+ import { messageToString } from '../chatUtils'
++import { versionToNumber } from '../supportedVersions.mjs'
++import '../textBackground'
+ import { formatNameForTeam, formatRowScore, showsHearts } from '../mineflayer/scoreboardCompat'
+ import type { ListedPlayer } from '../mineflayer/playerListCompat'
+ import '../mineflayer/playerListCompat'
+@@ -64,6 +66,18 @@ const shownText = (message: any) => {
+   }
+ }
+ 
++/**
++ * A face drawn upside down (PlayerTabOverlay, AvatarRenderer.isPlayerUpsideDown): the player's entity in the world and
++ * named Dinnerbone or Grumm; up to 1.21.4 also showing its cape (LivingEntityRenderer.isEntityUpsideDown)
++ */
++const faceUpsideDown = (player: ListedPlayer) => {
++  const entity = player.entity as { metadata?: Record<number, unknown> } | undefined
++  if (!entity || (player.username !== 'Dinnerbone' && player.username !== 'Grumm')) return false
++  if (versionToNumber(bot.version) >= versionToNumber('26.1')) return true
++  const index = bot.registry.entitiesByName.player?.metadataKeys?.indexOf('player_mode_customisation') ?? -1
++  return index !== -1 && (Number(entity.metadata?.[index] ?? 0) & 0x01) !== 0
++}
++
+ /** a name in italics (PlayerTabOverlay.decorateName, a spectator's) */
+ const italic = (name: any) => {
+   if (name && typeof name === 'object' && !Array.isArray(name) && !('json' in name)) return { ...name, italic: true }
+@@ -144,6 +158,7 @@ export default () => {
+       entry.head = {
+         skin: profileTextureUrl(player.skinData?.url, texturesProxy) ?? defaultSkinForUuid(player.uuid).url,
+         hat: player.showHat ?? true,
++        upsideDown: faceUpsideDown(player),
+       }
+     }
+     if (objective) {
+diff --git a/src/react/Scoreboard.css b/src/react/Scoreboard.css
+index c11bdd0d456211860a64cd61686091c6016ba206..c91965776323036fd45ed7f836528e758849c4d2 100644
+--- a/src/react/Scoreboard.css
++++ b/src/react/Scoreboard.css
+@@ -14,18 +14,19 @@
+   line-height: 7px;
+ }
+ 
+-/* the title's line: black at 40 %, the text 1 pixel down, centred over the names (2 pixels on each side) */
++/* the title's line: black at 40 %, the text 1 pixel down, centred over the names (2 pixels on each side); 40 % and 30 % are
++   the backgrounds' for the chat only: Text Background Opacity when they are everywhere (textBackground.ts) */
+ .scoreboard-title {
+   height: 8px;
+   padding: 1px 2px 0;
+-  background-color: rgba(0, 0, 0, 0.4);
++  background-color: var(--text-background-sidebar-title, rgba(0, 0, 0, 0.4));
+   text-align: center;
+ }
+ 
+ /* the rows: black at 30 % (76/255), 1 pixel above the first */
+ .scoreboard-items {
+   padding-top: 1px;
+-  background-color: rgba(0, 0, 0, 0.298);
++  background-color: var(--text-background-sidebar-rows, rgba(0, 0, 0, 0.298));
+ }
+ 
+ .item-container {
+diff --git a/src/textBackground.css b/src/textBackground.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..45ff36d556add607ae57f9506a6705785269cae0
+--- /dev/null
++++ b/src/textBackground.css
+@@ -0,0 +1,22 @@
++/* (Orthros) the game's text backgrounds that follow Text Background Opacity and Background for Chat Only (textBackground.ts
++   sets the variables; the player list's and the sidebar's are in their own stylesheets) */
++
++/* the subtitles' box (SubtitleOverlay: getBackgroundColor(0.8)) — over SubtitlesOverlay.css' fixed 80 % */
++.subtitles-overlay .subtitles-line {
++  background: var(--text-background-subtitles, rgba(0, 0, 0, 0.8));
++}
++
++/* the chat's input box (ChatScreen: getBackgroundColor(0x80000000)) — over Chat.css' fixed 50 % */
++input#chatinput {
++  background-color: var(--text-background-chat-input, rgba(0, 0, 0, 0.5));
++}
++
++/* the title, the subtitle and the action bar (GuiGraphicsExtractor.textWithBackdrop: getBackgroundColor(0), none by default):
++   a box 2 of the text's pixels around it and 2 below its line (its top: the font box's, 0.2em over the capitals), fading
++   with the text */
++.message-title > .formatted-message,
++.message-subtitle > .formatted-message,
++.message-action-bar > .formatted-message {
++  background-color: var(--text-background-backdrop, transparent);
++  padding: 0 0.2em 0.2em;
++}
+diff --git a/src/textBackground.ts b/src/textBackground.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..55c8892eacf27075d80ad5ed6e557329e3b587af
+--- /dev/null
++++ b/src/textBackground.ts
+@@ -0,0 +1,40 @@
++// (Orthros) The game's text backgrounds and the two Accessibility Settings that set them — Text Background Opacity and
++// Text Background (Chat, Everywhere: Background for Chat Only) — as Options.getBackgroundOpacity(d) and
++// getBackgroundColor(d) make them: the place's own default while the backgrounds are for the chat only (the default), black
++// at the Text Background Opacity elsewhere too. Where the game applies them (26.3): the player list's rows
++// (PlayerTabOverlay: 0x20FFFFFF by default), the sidebar's title and rows (Hud: 40 %, 30 %), the subtitles (SubtitleOverlay:
++// 80 %), the chat's input box (ChatScreen: 0x80000000), the title, subtitle and action bar (textWithBackdrop: no backdrop by
++// default), and in the world the name tags' and text displays' default background (25 %: the renderer's config
++// nameTagBackgroundOpacity, three/entity/nameTags.ts nameTagColors). The chat's lines take Text Background Opacity alone
++// (watchOptions.ts --chatBackgroundOpacity). The page's parts read CSS variables set here (textBackground.css).
++import { options, watchValue } from './optionsStorage'
++import './textBackground.css'
++
++const unit = (value: number) => Math.min(1, Math.max(0, value))
++/** Options.getBackgroundOpacity: the place's default, or Text Background Opacity when the backgrounds are everywhere */
++export const backgroundOpacity = (chatOnlyDefault: number) => (options.backgroundForChatOnly === false ? unit((options.textBackgroundOpacity ?? 50) / 100) : chatOnlyDefault)
++/** ARGB.colorFromFloat(opacity, 0, 0, 0) as CSS: black, its alpha a byte (floored) */
++const black = (opacity: number) => `rgba(0, 0, 0, ${Math.floor(unit(opacity) * 255) / 255})`
++/** Options.getBackgroundColor(int): the place's colour (a byte alpha), or black at Text Background Opacity */
++const colorOrBlack = (chatOnlyColor: string) => (options.backgroundForChatOnly === false ? black(backgroundOpacity(0)) : chatOnlyColor)
++
++const applyRenderer = () => {
++  const config = (globalThis as { appViewer?: typeof appViewer }).appViewer?.inWorldRenderingConfig as { nameTagBackgroundOpacity?: number } | undefined
++  if (config) config.nameTagBackgroundOpacity = backgroundOpacity(0.25)
++}
++
++watchValue(options, o => {
++  // (read both options here: watchValue follows what the callback reads)
++  void o.backgroundForChatOnly
++  void o.textBackgroundOpacity
++  const root = document.documentElement.style
++  root.setProperty('--text-background-player-list-row', colorOrBlack(`rgba(255, 255, 255, ${0x20 / 255})`))
++  root.setProperty('--text-background-sidebar-title', black(backgroundOpacity(0.4)))
++  root.setProperty('--text-background-sidebar-rows', black(backgroundOpacity(0.3)))
++  root.setProperty('--text-background-subtitles', black(backgroundOpacity(0.8)))
++  root.setProperty('--text-background-chat-input', colorOrBlack(`rgba(0, 0, 0, ${0x80 / 255})`))
++  root.setProperty('--text-background-backdrop', black(backgroundOpacity(0)))
++  applyRenderer()
++})
++// (the renderer's config, once it is there: at each join)
++customEvents.on('mineflayerBotCreated', applyRenderer)

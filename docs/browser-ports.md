@@ -4495,6 +4495,18 @@ never stopped there, and `tools/re3/check.mjs` uses it — a fault of the headle
 
 ## Minecraft ports
 
+### Minecraft client r8
+
+Source patches `0104`–`0123` extend the browser client and its pinned dependencies.
+
+- The controls retain the supported toggle states across menus. Spectator effects run in the world renderer and appear in F2 captures.
+- Block placement checks support faces. Targeting follows the hit boxes of hanging entities and the dragon's parts. Item use follows the server's state for bows, brushes, goat horns and food.
+- The in-browser server keeps player statistics, merges dropped stacks, sends its biome registry in wire order and preserves shared movement flags over LAN. Older-server statistics use the registries of 1.16.5, 1.20.4 and 1.21.4.
+- Command blocks offer command suggestions. Structure blocks show their bounds. The creative inventory updates operator tabs when permissions change.
+- Resource packs can replace interface sprites and extend sound events. The built-in packs load on selection. A player can set the policy for packs from a listed server and clear cached server packs from Orthros storage settings.
+- Video settings apply to terrain, clouds, entity distance and local simulation. Texture filtering and mipmaps retain the previous sampling defaults until the player chooses a setting or preset. The mesher uses light levels 0–15 and custom biomes use the climate colormaps generated at build time.
+
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.

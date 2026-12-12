@@ -1,0 +1,1803 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index ea42608d5c54c2b819b81fd09c774bcb28df1c81..16b6642cc79aadd482cef29b866713bc46983e65 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -1,3 +1,16 @@
++diff --git a/dist/index.js b/dist/index.js
++index 14ceeef3e8b19e0b6dd79e17f0bb52a6c1c9b9d5..2054fb6af72752630296448dd15fd5ff202e57fc 100644
++--- a/dist/index.js
+++++ b/dist/index.js
++@@ -106,6 +106,8 @@ class MCServer extends events_1.EventEmitter {
++         const oldServer = options.oldServerData;
++         server._server = oldServer?._server ?? (0, minecraft_protocol_1.createServer)({
++             ...options,
+++            // (Orthros) the biome registry the chunks are written with (lib/registryCodec.js)
+++            registryCodec: options.registryCodec ?? require('./lib/registryCodec').registryCodecOf(mcData),
++         });
++         const connPendingUsernames = new Set();
++         server._server.on('connection', (client) => {
+ diff --git a/dist/levelDat.js b/dist/levelDat.js
+ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..29365d6b5efec50a5e572cee42fb3db639fba384 100644
+ --- a/dist/levelDat.js
+@@ -96,10 +109,10 @@ index 376eb698059ae4ea50c5c9ee26c6abb58228b656..13d03a1f051ec06014feb58e477f6d54
+          }
+ diff --git a/dist/lib/damageTypes.js b/dist/lib/damageTypes.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..87ae3279a23cccc13ca4eac8c519107490d68d3e
++index 0000000000000000000000000000000000000000..b11a372547db6a88afb8ea5e33c613ca6616d069
+ --- /dev/null
+ +++ b/dist/lib/damageTypes.js
+-@@ -0,0 +1,53 @@
++@@ -0,0 +1,54 @@
+ +"use strict";
+ +// (Orthros) The game's damage types (data/minecraft/damage_type/*.json and the damage type tags): the death message's id,
+ +// the exhaustion a hit costs, the difficulty scaling, and what armour, Resistance and Fire Resistance do against them
+@@ -132,7 +145,8 @@ index 0000000000000000000000000000000000000000..87ae3279a23cccc13ca4eac8c5191074
+ +    player_explosion: ['explosion.player', 0.1, 'always', ''],
+ +    bad_respawn_point: ['badRespawnPoint', 0.1, 'always', 'design'],
+ +    lightning_bolt: ['lightningBolt', 0.1, 'living', ''],
+-+    cactus: ['cactus', 0.1, 'living', '']
+++    cactus: ['cactus', 0.1, 'living', ''],
+++    fireworks: ['fireworks', 0.1, 'living', '']
+ +};
+ +exports.DAMAGE_TYPES = TYPES;
+ +/** a damage type by its id (`fall`, `mob_attack`...); unknown ids are generic */
+@@ -208,10 +222,10 @@ index 0000000000000000000000000000000000000000..54fa1f39242d0f4246a264e6d5bf7401
+ +const itemKey = (item) => (item ? `${item.type}:${item.count}:${item.metadata}:${dataKey(item.nbt)}:${componentsKey(item)}` : '');
+ +exports.itemKey = itemKey;
+ diff --git a/dist/lib/modules/animations.js b/dist/lib/modules/animations.js
+-index 15224aba4900b418e92a8446a8493d309ffb9171..4f62c01868aaadc88345c6065522f1f67507f82c 100644
++index 15224aba4900b418e92a8446a8493d309ffb9171..5bfd7c4ff83bced3491869c21d9ce72d84ebe881 100644
+ --- a/dist/lib/modules/animations.js
+ +++ b/dist/lib/modules/animations.js
+-@@ -10,21 +10,67 @@ const player = function (player) {
++@@ -10,21 +10,69 @@ const player = function (player) {
+              });
+          });
+      });
+@@ -220,24 +234,27 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..4f62c01868aaadc88345c6065522f1f6
+ +    const actionNames = ['start_sneaking', 'stop_sneaking', 'stop_sleeping', 'start_sprinting', 'stop_sprinting'];
+      player._client.on('entity_action', ({ actionId }) => {
+ -        if (actionId === 3) {
++-            player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x08 }]);
+ +        const action = typeof actionId === 'number' ? actionNames[actionId] : actionId;
+-+        if (action === 'start_sprinting') {
+-             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x08 }]);
+++        // (Orthros) the whole shared flags byte each time (Entity.setSharedFlag): a sprint or a sneak no longer clears the
+++        // glide's 0x80 for the players around
+++        if (action === 'start_sprinting' || action === 'stop_sprinting') {
+++            player.sprinting = action === 'start_sprinting';
+++            player.setAndUpdateMetadata([player.sharedFlagsEntry()]);
+          }
+ -        else if (actionId === 4) {
+-+        else if (action === 'stop_sprinting') {
+-             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
++-            player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
+++        else if (action === 'start_sneaking' || action === 'stop_sneaking') {
+++            player.crouching = action === 'start_sneaking';
+++            player.setAndUpdateMetadata([player.sharedFlagsEntry()]);
+          }
+ -        else if (actionId === 0) {
+-+        else if (action === 'start_sneaking') {
+-             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x02 }]);
+-             player.crouching = true;
+-         }
++-            player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x02 }]);
++-            player.crouching = true;
++-        }
+ -        else if (actionId === 1) {
+-+        else if (action === 'stop_sneaking') {
+-             player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
+-             player.crouching = false;
+-         }
++-            player.setAndUpdateMetadata([{ key: 0, type: 0, value: 0x00 }]);
++-            player.crouching = false;
+ +        else if (action === 'start_fall_flying') {
+ +            // (Orthros) ServerGamePacketListenerImpl.handlePlayerCommand: Player.tryToStartFallFlying, else stopFallFlying
+ +            // (the flag sent off all the same)
+@@ -249,8 +266,8 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..4f62c01868aaadc88345c6065522f1f6
+ +            else if (!player.fallFlying) {
+ +                player.sendGlideFlag();
+ +            }
+-+        }
+-+    });
++         }
++     });
+ +    // (Orthros) the elytra's glide as the game's server keeps it: LivingEntity.canGlide — not on the ground, no Levitation,
+ +    // an elytra worn (the chest slot) that one more use does not break; its flag 0x80 told to the player too, whose client
+ +    // waits for it, and to the others. It ends where it can no longer be (LivingEntity.updateFallFlying: fallDamange.js's tick).
+@@ -262,8 +279,14 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..4f62c01868aaadc88345c6065522f1f6
+ +            return false;
+ +        return !chest.maxDurability || (chest.durabilityUsed ?? 0) < chest.maxDurability - 1;
+ +    };
+++    /**
+++     * (Orthros) the shared flags (DATA_SHARED_FLAGS_ID) as the player's state has them: crouching, sprinting, gliding
+++     * (burning is not kept as a flag here: its end would send none); its type by name — a number (0) wrote no value in
+++     * a serialized packet, which a LAN guest could not read
+++     */
+++    player.sharedFlagsEntry = () => ({ key: 0, type: 'byte', value: ((player.crouching ? 0x02 : 0) | (player.sprinting ? 0x08 : 0) | (player.fallFlying ? 0x80 : 0)) << 24 >> 24 });
+ +    player.sendGlideFlag = () => {
+-+        const metadata = [{ key: 0, type: 0, value: (player.crouching ? 0x02 : 0) | (player.sprinting ? 0x08 : 0) | (player.fallFlying ? 0x80 : 0) }];
+++        const metadata = [player.sharedFlagsEntry()];
+ +        player._client.write('entity_metadata', { entityId: player.id, metadata });
+ +        player.setAndUpdateMetadata(metadata);
+ +    };
+@@ -278,11 +301,370 @@ index 15224aba4900b418e92a8446a8493d309ffb9171..4f62c01868aaadc88345c6065522f1f6
+ +        const shift = !!inputs?.shift;
+ +        if (shift === !!player.crouching)
+ +            return;
+-+        player.setAndUpdateMetadata([{ key: 0, type: 0, value: shift ? 0x02 : 0x00 }]);
+ +        player.crouching = shift;
+-     });
+++        player.setAndUpdateMetadata([player.sharedFlagsEntry()]);
+++    });
+  };
+  exports.player = player;
++diff --git a/dist/lib/modules/anvil.js b/dist/lib/modules/anvil.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..363219ee1acb3f5ec67979497976cbd0c1513ce3
++--- /dev/null
+++++ b/dist/lib/modules/anvil.js
++@@ -0,0 +1,353 @@
+++"use strict";
+++var __importDefault = (this && this.__importDefault) || function (mod) {
+++    return (mod && mod.__esModule) ? mod : { "default": mod };
+++};
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.player = exports.server = void 0;
+++const prismarine_nbt_1 = __importDefault(require("prismarine-nbt"));
+++const experience_1 = require("../experience");
+++const itemStacks_1 = require("../itemStacks");
+++// (Orthros) The anvil, as the game's (AnvilBlock, AnvilMenu, ItemCombinerMenu, 1.21.4): an anvil, a chipped or a damaged
+++// one opens its "Réparer et renommer" window (container.repair): an item, an addition, the result. The result as
+++// AnvilMenu.createResult makes it — repaired by its material (a quarter of its durability an item), combined with the same
+++// item (both durabilities and 12 % more) and with its enchantments or a book's (the levels added when equal, up to the
+++// maximum; the incompatible ones cost one each; a book's at half price), renamed by the name the client sends
+++// (name_item: AnvilMenu.setItemName, 50 characters at most, § and control characters left out; an empty one takes a
+++// custom name away) — and its cost (the window's property 0): what it does plus the items' prior work, which doubles
+++// plus one each time; 40 or more is "Trop cher !" outside creative, a rename alone at most 39. Taking the result costs
+++// those levels (not in creative), uses the item, the addition (only the materials a repair used) and, one time in
+++// 0.12 outside creative, damages the anvil (anvil, chipped, damaged, gone), with its sounds (level events 1030, 1029).
+++// Closing the window gives the item and the addition back.
+++const ANVILS = ['anvil', 'chipped_anvil', 'damaged_anvil'];
+++const MAX_NAME = 50;
+++/** StringUtil.filterText: no §, no control character */
+++const filterText = (text) => [...String(text ?? '')].filter(c => c !== '§' && c >= ' ' && c !== '\x7f').join('');
+++const isBlank = (text) => !text || /^\s*$/.test(text);
+++const clampInt = (n) => Math.max(0, Math.min(2147483647, n));
+++/** the text of a chat component, as Component.getString */
+++const plainText = (value) => {
+++    if (value === null || value === undefined)
+++        return '';
+++    if (typeof value === 'string') {
+++        if (/^[{["]/.test(value)) {
+++            try {
+++                return plainText(JSON.parse(value));
+++            }
+++            catch { }
+++        }
+++        return value;
+++    }
+++    if (typeof value === 'object' && 'type' in value && 'value' in value)
+++        return plainText(prismarine_nbt_1.default.simplify(value));
+++    if (Array.isArray(value))
+++        return value.map(plainText).join('');
+++    return `${value.text ?? ''}${(value.extra ?? []).map(plainText).join('')}`;
+++};
+++const componentOf = (item, type) => item?.componentMap?.get?.(type) ?? item?.components?.find?.(c => c?.type === type);
+++/** a component set in the list toNotch sends and in the map prismarine-item reads */
+++const setComponent = (item, type, data) => {
+++    const component = { type, data };
+++    item.components = (item.components ?? []).filter(c => c.type !== type).concat(component);
+++    item.componentMap?.set(type, component);
+++};
+++const removeComponent = (item, type) => {
+++    item.components = (item.components ?? []).filter(c => c.type !== type);
+++    item.componentMap?.delete(type);
+++};
+++const server = function (serv) {
+++    const mcData = serv.mcData;
+++    const Item = serv.PrismarineItem;
+++    const itemData = (item) => mcData.items[item.type];
+++    const maxDamage = (item) => componentOf(item, 'max_damage')?.data ?? item.maxDurability ?? itemData(item)?.maxDurability ?? 0;
+++    const isDamageable = (item) => maxDamage(item) > 0 && !componentOf(item, 'unbreakable');
+++    const damageOf = (item) => componentOf(item, 'damage')?.data ?? item.durabilityUsed ?? 0;
+++    const setDamage = (item, damage) => {
+++        setComponent(item, 'damage', damage);
+++        if (item.nbt?.value?.Damage)
+++            delete item.nbt.value.Damage;
+++    };
+++    const repairCost = (item) => (item ? componentOf(item, 'repair_cost')?.data ?? item.repairCost ?? 0 : 0);
+++    const hoverName = (item) => {
+++        const custom = componentOf(item, 'custom_name');
+++        return custom ? plainText(custom.data) : (itemData(item)?.displayName ?? item.name);
+++    };
+++    const isBook = (item) => item?.name === 'enchanted_book';
+++    /** EnchantmentHelper.getEnchantmentsForCrafting: a book's stored enchantments, else the item's */
+++    const enchantsOf = (item) => {
+++        try {
+++            return (item.enchants ?? []).filter(e => e.name);
+++        }
+++        catch {
+++            return [];
+++        }
+++    };
+++    const enchantment = (name) => mcData.enchantmentsByName?.[name];
+++    /** Enchantment.getAnvilCost: the game's (1, 2, 4, 8) by its weight (10, 5, 2, 1) */
+++    const anvilCost = (name) => ({ 10: 1, 5: 2, 2: 4, 1: 8 })[enchantment(name)?.weight] ?? 1;
+++    /** Enchantment.canEnchant: the item's supported items (minecraft-data's enchantment categories) */
+++    const canEnchant = (name, item) => (itemData(item)?.enchantCategories ?? []).includes(enchantment(name)?.category);
+++    const areCompatible = (a, b) => a !== b && !(enchantment(a)?.exclude ?? []).includes(b) && !(enchantment(b)?.exclude ?? []).includes(a);
+++    const isValidRepairItem = (item, addition) => (itemData(item)?.repairWith ?? []).includes(addition.name);
+++    /** AnvilMenu.createResult: the result and its cost, or none */
+++    serv.anvilResult = ({ input, addition, itemName, creative }) => {
+++        const none = { result: null, cost: 0, repairItemCountCost: 0, onlyRenaming: false };
+++        if (!input)
+++            return none;
+++        const result = (0, itemStacks_1.copyItem)(Item, input);
+++        const levels = new Map(enchantsOf(input).map(e => [e.name, e.lvl]));
+++        let i = 0;
+++        let k = 0;
+++        let repairItemCountCost = 0;
+++        const j = repairCost(input) + repairCost(addition);
+++        if (addition) {
+++            const book = isBook(addition);
+++            if (isDamageable(result) && isValidRepairItem(input, addition)) {
+++                let l2 = Math.min(damageOf(result), Math.floor(maxDamage(result) / 4));
+++                if (l2 <= 0)
+++                    return none;
+++                let i3;
+++                for (i3 = 0; l2 > 0 && i3 < addition.count; i3++) {
+++                    setDamage(result, damageOf(result) - l2);
+++                    i++;
+++                    l2 = Math.min(damageOf(result), Math.floor(maxDamage(result) / 4));
+++                }
+++                repairItemCountCost = i3;
+++            }
+++            else {
+++                if (!book && (result.type !== addition.type || !isDamageable(result)))
+++                    return none;
+++                if (isDamageable(result) && !book) {
+++                    const l = maxDamage(input) - damageOf(input);
+++                    const i1 = maxDamage(addition) - damageOf(addition);
+++                    const k1 = l + i1 + Math.floor(maxDamage(result) * 12 / 100);
+++                    const l1 = Math.max(0, maxDamage(result) - k1);
+++                    if (l1 < damageOf(result)) {
+++                        setDamage(result, l1);
+++                        i += 2;
+++                    }
+++                }
+++                let anyApplied = false;
+++                let anyRefused = false;
+++                for (const { name, lvl } of enchantsOf(addition)) {
+++                    const current = levels.get(name) ?? 0;
+++                    let level = current === lvl ? lvl + 1 : Math.max(lvl, current);
+++                    let applies = canEnchant(name, input) || creative || isBook(input);
+++                    for (const other of levels.keys()) {
+++                        if (other !== name && !areCompatible(name, other)) {
+++                            applies = false;
+++                            i++;
+++                        }
+++                    }
+++                    if (!applies) {
+++                        anyRefused = true;
+++                        continue;
+++                    }
+++                    anyApplied = true;
+++                    level = Math.min(level, enchantment(name)?.maxLevel ?? level);
+++                    levels.set(name, level);
+++                    const cost = book ? Math.max(1, Math.floor(anvilCost(name) / 2)) : anvilCost(name);
+++                    i += cost * level;
+++                    if (input.count > 1)
+++                        i = 40;
+++                }
+++                if (anyRefused && !anyApplied)
+++                    return none;
+++            }
+++        }
+++        if (itemName !== null && itemName !== undefined && !isBlank(itemName)) {
+++            if (itemName !== hoverName(input)) {
+++                k = 1;
+++                i += k;
+++                setComponent(result, 'custom_name', prismarine_nbt_1.default.comp({ text: prismarine_nbt_1.default.string(itemName) }));
+++            }
+++        }
+++        else if (componentOf(input, 'custom_name')) {
+++            k = 1;
+++            i += k;
+++            removeComponent(result, 'custom_name');
+++        }
+++        let cost = i <= 0 ? 0 : clampInt(j + i);
+++        let onlyRenaming = false;
+++        if (k === i && k > 0) {
+++            if (cost >= 40)
+++                cost = 39;
+++            onlyRenaming = true;
+++        }
+++        if (i <= 0 || (cost >= 40 && !creative))
+++            return { result: null, cost, repairItemCountCost, onlyRenaming };
+++        let prior = Math.max(repairCost(result), repairCost(addition));
+++        // (AnvilMenu.calculateIncreasedRepairCost: doubled plus one, unless it was a rename alone)
+++        if (k !== i || k === 0)
+++            prior = clampInt(prior * 2 + 1);
+++        setComponent(result, 'repair_cost', prior);
+++        const list = [...levels].map(([name, lvl]) => ({ name, lvl }));
+++        if (list.length || enchantsOf(result).length)
+++            result.enchants = list;
+++        return { result, cost, repairItemCountCost, onlyRenaming };
+++    };
+++    serv.once('asap', () => {
+++        for (const name of ANVILS) {
+++            if (mcData.blocksByName[name])
+++                serv.onBlockInteraction(name, ({ block, player }) => { player.openAnvil?.(block.position); return true; });
+++        }
+++    });
+++};
+++exports.server = server;
+++const player = function (player, serv) {
+++    const mcData = serv.mcData;
+++    const Item = serv.PrismarineItem;
+++    /** the open anvil's state (AnvilMenu): its window, block, name, cost and result */
+++    let menu;
+++    const creative = () => player.gameMode === 1;
+++    const mayPickup = () => !!menu && (creative() || (0, experience_1.getXpLevel)(player.xp ?? 0) >= menu.cost) && menu.cost > 0;
+++    /** the result slot set by the menu itself, not taken */
+++    const setResult = (item) => {
+++        menu.setting = true;
+++        try {
+++            menu.window.updateSlot(2, item);
+++        }
+++        finally {
+++            menu.setting = false;
+++        }
+++        menu.resultCount = item?.count ?? 0;
+++    };
+++    const sendCost = () => player._client.write('craft_progress_bar', { windowId: player.windowId, property: 0, value: Math.min(menu.cost, 32767) });
+++    /** AnvilMenu.createResult, its slot and cost sent */
+++    const createResult = (send) => {
+++        const made = serv.anvilResult({ input: menu.window.slots[0], addition: menu.window.slots[1], itemName: menu.itemName, creative: creative() });
+++        menu.cost = made.cost;
+++        menu.repairItemCountCost = made.repairItemCountCost;
+++        menu.onlyRenaming = made.onlyRenaming;
+++        setResult(made.result);
+++        sendCost();
+++        if (send)
+++            player.sendWindowState(menu.window);
+++    };
+++    /** the levels a result costs, the experience's progress in its level kept (Player.giveExperienceLevels) */
+++    const takeLevels = (n) => {
+++        const level = (0, experience_1.getXpLevel)(player.xp ?? 0);
+++        const progress = (0, experience_1.distanceToXpLevel)(player.xp ?? 0);
+++        const to = Math.max(0, level - n);
+++        player.setXp(to === 0 && level - n < 0 ? 0 : Math.round((0, experience_1.getBaseXpFromLevel)(to) + progress * (0, experience_1.getXpRequired)(to)));
+++    };
+++    const levelEvent = (effectId, pos) => {
+++        for (const p of serv.players) {
+++            if (p.world === menu.world && p.position?.distanceTo(pos) <= 64)
+++                p._client.write('world_event', { effectId, location: pos, data: 0, global: false });
+++        }
+++    };
+++    /** AnvilMenu.onTake: the levels, the item and addition used, the anvil worn */
+++    const onTake = async () => {
+++        if (!creative())
+++            takeLevels(menu.cost);
+++        const addition = menu.window.slots[1];
+++        menu.setting = true;
+++        try {
+++            if (menu.repairItemCountCost > 0 && addition && addition.count > menu.repairItemCountCost) {
+++                addition.count -= menu.repairItemCountCost;
+++                menu.window.updateSlot(1, addition);
+++            }
+++            else if (menu.repairItemCountCost > 0 || !menu.onlyRenaming)
+++                menu.window.updateSlot(1, null);
+++            menu.window.updateSlot(0, null);
+++        }
+++        finally {
+++            menu.setting = false;
+++        }
+++        menu.cost = 0;
+++        const { world, pos } = menu;
+++        const current = menu;
+++        createResult(false);
+++        const block = await world.getBlock(pos);
+++        if (!ANVILS.includes(block?.name))
+++            return;
+++        if (!creative() && Math.random() < 0.12) {
+++            const next = ANVILS[ANVILS.indexOf(block.name) + 1];
+++            if (next) {
+++                await serv.setBlock(world, pos, serv.PrismarineBlock.fromProperties(next, block.getProperties(), 0).stateId);
+++                levelEvent(1030, pos);
+++            }
+++            else {
+++                await serv.setBlock(world, pos, 0);
+++                levelEvent(1029, pos);
+++                if (menu === current)
+++                    current.window.close?.();
+++            }
+++        }
+++        else
+++            levelEvent(1030, pos);
+++    };
+++    player.openAnvil = (pos) => {
+++        const world = player.world;
+++        player.windowType = 'anvil';
+++        player.windowPos = pos;
+++        const state = { world, pos, itemName: null, cost: 0, repairItemCountCost: 0, onlyRenaming: false, setting: false, resultCount: 0 };
+++        state.window = player.openCustomWindow({
+++            inventoryType: 'minecraft:anvil',
+++            title: { translate: 'container.repair' },
+++            windowSlots: {},
+++            onSlotClick: (slot, oldItem, newItem) => {
+++                if (menu !== state || state.setting)
+++                    return;
+++                if (slot === 0 || slot === 1)
+++                    createResult(false);
+++                else if (slot === 2 && oldItem && (!newItem || newItem.count < state.resultCount))
+++                    void onTake().catch((e) => serv.warn?.(`anvil: ${e?.message}`));
+++            },
+++            onClose: () => {
+++                if (menu !== state)
+++                    return;
+++                menu = undefined;
+++                // (ItemCombinerMenu.removed: the item and the addition back, thrown when the inventory is full)
+++                for (const slot of [0, 1]) {
+++                    const item = state.window.slots[slot];
+++                    if (!item)
+++                        continue;
+++                    state.window.slots[slot] = null;
+++                    player.addToInventory?.(item);
+++                    if (item.count > 0)
+++                        player.dropItemStack?.(item);
+++                }
+++                state.window.slots[2] = null;
+++            }
+++        });
+++        menu = state;
+++        // (the result slot: nothing put there; taken whole only when its cost can be paid — the game's mayPickup)
+++        state.window.slotRule = (slot) => (slot === 2 ? { mayPlace: false, mayPickup: mayPickup() } : undefined);
+++        sendCost();
+++        player.awardStat?.('custom', 'interact_with_anvil');
+++    };
+++    // ---- a click on the result that the game would refuse (it cannot be paid, or only part of it would be taken), or a
+++    // double click's gathering: the result left out of that click, put back after it
+++    player._client.on('window_click', ({ windowId, slot, mode, mouseButton } = {}) => {
+++        const state = menu;
+++        if (!state || windowId !== player.windowId || player.customWindow !== state.window)
+++            return;
+++        const result = state.window.slots[2];
+++        if (!result)
+++            return;
+++        const partial = result.count > 1 && ((mode === 0 && mouseButton === 1) || (mode === 4 && mouseButton === 0));
+++        const takes = slot === 2 && (mode === 0 || mode === 1 || mode === 2 || mode === 4);
+++        if (!(mode === 6 || (takes && (!mayPickup() || partial))))
+++            return;
+++        state.window.slots[2] = null;
+++        queueMicrotask(() => {
+++            if (menu !== state || state.window.slots[2])
+++                return;
+++            state.window.slots[2] = result;
+++            player.sendWindowState(state.window);
+++        });
+++    });
+++    // ---- the name typed in the window (ServerGamePacketListenerImpl.handleRenameItem: AnvilMenu.setItemName)
+++    player._client.on('name_item', ({ name } = {}) => {
+++        if (!menu || player.customWindow !== menu.window)
+++            return;
+++        const text = filterText(name);
+++        // (AnvilMenu.validateName: 50 UTF-16 units at most, else ignored)
+++        if (text.length > MAX_NAME || text === menu.itemName)
+++            return;
+++        menu.itemName = text;
+++        createResult(true);
+++    });
+++};
+++exports.player = player;
+ diff --git a/dist/lib/modules/bed.js b/dist/lib/modules/bed.js
+ index 6ba8236f66f2524f00dba02b3af3b37575591a71..f50c495b7eb6aa08fb96ad28284310e7b545a73d 100644
+ --- a/dist/lib/modules/bed.js
+@@ -621,7 +1003,7 @@ index 83232ce2c8b92b59cd7602ad01623839696eb950..99ea67cae8396e42e7904e15d2df1031
+                          const p = target.plus(d);
+                          const nb = getBlock(world, p);
+ diff --git a/dist/lib/modules/chat.js b/dist/lib/modules/chat.js
+-index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..15ab150d3a155375163ac26160d6ac23a7c629be 100644
++index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..704ca1ab389a49fd5dbf8585cdb9791d8498b4c6 100644
+ --- a/dist/lib/modules/chat.js
+ +++ b/dist/lib/modules/chat.js
+ @@ -6,12 +6,53 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -701,7 +1083,33 @@ index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..15ab150d3a155375163ac26160d6ac23
+              //@ts-ignore
+              tag.toNetworkFormat = () => tag;
+              return tag;
+-@@ -273,14 +308,14 @@ const player = function (player, serv, settings) {
++@@ -222,7 +257,13 @@ const player = function (player, serv, settings) {
++         }
++     };
++     // 1.19+ -- from nmp server example - not implementing chat singing yet, so all messages are sent as system_chat
++-    function handleChatMessage(data) {
+++    // (Orthros) a player's message as the player's own (player_chat: chatMessage.js), where the version has it
+++    function handleChatMessage(data, { whitelist = serv.players, blacklist = [] } = {}) {
+++        if (serv.sendPlayerChat) {
+++            serv.info(`<${player.username}> ${data.message}`);
+++            serv.sendPlayerChat(player, data.message, whitelist.filter(p => !blacklist.includes(p)));
+++            return;
+++        }
++         const fmtMessage = `<${player.username}> ${data.message}`;
++         serv.broadcast(fmtMessage, { whitelist: serv.players, blacklist: [] });
++     }
++@@ -234,8 +275,8 @@ const player = function (player, serv, settings) {
++             whitelist: serv.players,
++             blacklist: [],
++             data
++-        }, ({ data }) => {
++-            handleChatMessage(data);
+++        }, ({ data, whitelist, blacklist }) => {
+++            handleChatMessage(data, { whitelist, blacklist });
++         });
++     });
++     player._client.on('chat_command', (data) => {
++@@ -273,14 +314,14 @@ const player = function (player, serv, settings) {
+              player.chat('');
+          }
+      };
+@@ -718,7 +1126,7 @@ index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..15ab150d3a155375163ac26160d6ac23
+              });
+          }
+          else {
+-@@ -291,5 +326,7 @@ const player = function (player, serv, settings) {
++@@ -291,5 +332,7 @@ const player = function (player, serv, settings) {
+              });
+          }
+      };
+@@ -726,6 +1134,67 @@ index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..15ab150d3a155375163ac26160d6ac23
+ +    player.actionBar = message => player.system(message, { actionBar: true });
+  };
+  exports.player = player;
++diff --git a/dist/lib/modules/chatMessage.js b/dist/lib/modules/chatMessage.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..408e993c0268389a1663fc447f073035d135e9a4
++--- /dev/null
+++++ b/dist/lib/modules/chatMessage.js
++@@ -0,0 +1,55 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.server = void 0;
+++// (Orthros) A player's chat message sent to the players as the game's server sends it (PlayerList.broadcastChatMessage:
+++// ClientboundPlayerChatPacket, the chat type minecraft:chat bound to the sender's name), unsigned as an offline
+++// server's (PlayerChatMessage.unsigned: no signature, index 0, salt 0): the clients show it as the player's message —
+++// theirs without a tag, another player's as unverified — and not as a server message "<name> text" (chat.js sent that).
+++// From 1.20.3 (chat components as NBT) with chat sessions; older versions keep the system message.
+++const server = function (serv) {
+++    const mcData = serv.mcData;
+++    const fields = mcData.protocol?.play?.toClient?.types?.packet_player_chat?.[1];
+++    if (!Array.isArray(fields) || !fields.some(f => f.name === 'networkName') || !serv.supportFeature('useChatSessions') || !serv.supportFeature('chatPacketsUseNbtComponents'))
+++        return;
+++    // (1.20.5+: a registry holder, the entry's id + 1 on the wire; a plain id before)
+++    const wireType = fields.find(f => f.name === 'type')?.type;
+++    const resolvedType = typeof wireType === 'string' ? (mcData.protocol.play.toClient.types[wireType] ?? mcData.protocol.types?.[wireType]) : wireType;
+++    const holder = Array.isArray(resolvedType) && resolvedType[0] === 'registryEntryHolder';
+++    const chatTypeId = () => {
+++        const entries = serv._server?.options?.registryCodec?.['minecraft:chat_type']?.entries ?? mcData.loginPacket?.dimensionCodec?.['minecraft:chat_type']?.entries;
+++        return Math.max(0, entries?.findIndex?.(e => e.key === 'minecraft:chat') ?? 0);
+++    };
+++    // (the click and hover events in their 1.20.3-1.21.4 form: clickEvent / hoverEvent, contents)
+++    const camelEvents = mcData.version['<']('1.21.5');
+++    /** the sender's name as the game's getDisplayName: click to /tell them, hover for their entity, shift-click to insert it */
+++    const nameOf = (sender) => {
+++        const name = sender.username;
+++        const text = { text: typeof sender.getDisplayName?.('chat') === 'string' ? sender.getDisplayName('chat') : name, insertion: name };
+++        if (camelEvents) {
+++            text.clickEvent = { action: 'suggest_command', value: `/tell ${name} ` };
+++            text.hoverEvent = { action: 'show_entity', contents: { type: 'minecraft:player', id: sender.uuid, name: { text: name } } };
+++        }
+++        return text;
+++    };
+++    serv.sendPlayerChat = (sender, message, recipients = serv.players) => {
+++        const params = {
+++            senderUuid: sender.uuid,
+++            index: 0,
+++            signature: undefined,
+++            plainMessage: message,
+++            timestamp: BigInt(Date.now()),
+++            salt: 0n,
+++            previousMessages: [],
+++            unsignedChatContent: undefined,
+++            filterType: 0,
+++            type: holder ? { chatType: chatTypeId() } : chatTypeId(),
+++            networkName: serv._createChatComponent(nameOf(sender)).toNetworkFormat(),
+++            networkTargetName: undefined
+++        };
+++        for (const p of recipients) {
+++            if (p?._client)
+++                p._client.write('player_chat', params);
+++        }
+++    };
+++};
+++exports.server = server;
+ diff --git a/dist/lib/modules/commands.js b/dist/lib/modules/commands.js
+ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..9954e0ffdb765c33ff50da0161c27129660e28d9 100644
+ --- a/dist/lib/modules/commands.js
+@@ -1317,7 +1786,7 @@ index 0000000000000000000000000000000000000000..691771e40038ff6ae7591334ba07143d
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/digging.js b/dist/lib/modules/digging.js
+-index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fcbee93141 100644
++index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..262e3653c75038e150b400b8e57426a5bf1f14dd 100644
+ --- a/dist/lib/modules/digging.js
+ +++ b/dist/lib/modules/digging.js
+ @@ -2,10 +2,26 @@
+@@ -1384,7 +1853,7 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fc
+                  return;
+              }
+              const facedBlock = columnFaced.getBlock(new vec3_1.Vec3(facedPos.x & 15, facedPos.y, facedPos.z & 15));
+-@@ -66,11 +84,13 @@ const player = function (player, serv, { version }) {
++@@ -66,11 +84,19 @@ const player = function (player, serv, { version }) {
+                  block = columnBlock.getBlock(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15));
+              }
+              currentlyDugBlock = block;
+@@ -1394,13 +1863,20 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fc
+                  return;
+ +            }
+              if (status === 0) {
+-                 if (player.gameMode === 1) {
++-                if (player.gameMode === 1) {
+ -                    creativeDigging(pos);
+++                // (Orthros) a creative player's sword, trident, mace, spear or debug stick breaks nothing
+++                // (ServerPlayerGameMode.destroyBlock: Item.canDestroyBlock): the block sent back, the action refused
+++                if (player.gameMode === 1 && !canDestroyInCreative(player.inventory.slots[36 + player.heldItemSlot])) {
+++                    cancelDig({ position: pos, block: currentlyDugBlock });
+++                    acknowledgeDig(sequence, pos, currentlyDugBlock.stateId, status, false);
+++                }
+++                else if (player.gameMode === 1) {
+ +                    creativeDigging(pos, sequence);
+                  }
+                  else {
+                      startDigging(pos, sequence);
+-@@ -226,11 +246,14 @@ const player = function (player, serv, { version }) {
++@@ -226,11 +252,14 @@ const player = function (player, serv, { version }) {
+                  // a tool loses one point per block (swords two), none for blocks that break instantly
+                  if ((currentlyDugBlock.hardness ?? 1) > 0)
+                      player.damageHeldItem(/sword$/.test(player.inventory.slots[36 + player.heldItemSlot]?.name ?? '') ? 2 : 1);
+@@ -1416,7 +1892,7 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fc
+                      drops.forEach(drop => dropBlock(drop));
+                  }
+                  if (serv.supportFeature('acknowledgePlayerDigging')) {
+-@@ -242,7 +265,10 @@ const player = function (player, serv, { version }) {
++@@ -242,7 +271,10 @@ const player = function (player, serv, { version }) {
+                          successful: true
+                      });
+                  }
+@@ -1428,7 +1904,7 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fc
+          }
+          else {
+              player._client.write('block_change', {
+-@@ -270,7 +296,7 @@ const player = function (player, serv, { version }) {
++@@ -270,7 +302,7 @@ const player = function (player, serv, { version }) {
+              deathTime: blockDropDeath
+          });
+      }
+@@ -1437,7 +1913,7 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fc
+          player.behavior('dug', {
+              position: location,
+              block: currentlyDugBlock,
+-@@ -291,7 +317,11 @@ const player = function (player, serv, { version }) {
++@@ -291,8 +323,22 @@ const player = function (player, serv, { version }) {
+              }
+              if (data.dropBlock)
+                  dropBlock(data);
+@@ -1450,6 +1926,18 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..81c64df2f177de0b5ab8c85d79b254fc
+      }
+  };
+  exports.player = player;
++-const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+++/** (Orthros) the items whose tool component has can_destroy_blocks_in_creative false (1.21.4: their canAttackBlock) */
+++const CREATIVE_NO_DESTROY = /_sword$|_spear$|^(trident|mace|debug_stick)$/;
+++/** whether a creative player's held stack breaks blocks: its own tool component's rule when it says, else its item's */
+++const canDestroyInCreative = (item) => {
+++    if (!item)
+++        return true;
+++    const tool = item.components?.find?.(c => c?.type === 'tool')?.data;
+++    const rule = tool?.canDestroyBlocksInCreative ?? tool?.can_destroy_blocks_in_creative;
+++    return item.name !== 'debug_stick' && (typeof rule === 'boolean' ? rule : !CREATIVE_NO_DESTROY.test(item.name));
+++};
+++const directionToVector =[new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/effects.js b/dist/lib/modules/effects.js
+ index 390a6157f69b160ab42553993a0f46bfbcbf5ad4..4b6f9acf7e1e8152bdb96db1775b98d938d37d58 100644
+ --- a/dist/lib/modules/effects.js
+@@ -2023,7 +2511,7 @@ index e0595a7cb3906689e5581752c720005e8cadc3e2..b7a3b78b4e592d5cc30881856a42de50
+          }
+      });
+ diff --git a/dist/lib/modules/fallDamange.js b/dist/lib/modules/fallDamange.js
+-index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..db605117829cbec59d78fc787df14b01eeba7aa9 100644
++index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..3c9262ac2636f945e47e223a93b5bd14f43a683d 100644
+ --- a/dist/lib/modules/fallDamange.js
+ +++ b/dist/lib/modules/fallDamange.js
+ @@ -20,25 +20,31 @@ const calculateBootsTypeSaveHearts = (itemName) => {
+@@ -2067,7 +2555,7 @@ index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..db605117829cbec59d78fc787df14b01
+                  }
+              };
+              const isOnGround = () => entity.onGround;
+-@@ -50,18 +56,23 @@ const server = function (serv) {
++@@ -50,18 +56,26 @@ const server = function (serv) {
+                      continue;
+                  }
+              }
+@@ -2087,6 +2575,9 @@ index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..db605117829cbec59d78fc787df14b01
+                  const highestFallY = highestPosEntitiesMap[id];
+                  if (highestFallY !== undefined) {
+                      const fallDistance = highestFallY - currentY;
+++                    // (Orthros) a player's fall of 2 blocks or more counted (Player.causeFallDamage: fall_one_cm)
+++                    if (fallDistance >= 2)
+++                        entity.awardStat?.('custom', 'fall_one_cm', Math.round(fallDistance * 100));
+                      if (fallDistance > 3) {
+ -                        const damage = fallDistance - 3;
+ -                        takeDamage(damage);
+@@ -2094,12 +2585,140 @@ index 97f161c8d9c525e6547bb174db3b7fd2f31a8af8..db605117829cbec59d78fc787df14b01
+                      }
+                      // Reset the highest Y position after calculating fall damage
+                      delete highestPosEntitiesMap[id];
++diff --git a/dist/lib/modules/fireworks.js b/dist/lib/modules/fireworks.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..bda958beaf9fabbd7d80314dd4ff5c39ee256b2d
++--- /dev/null
+++++ b/dist/lib/modules/fireworks.js
++@@ -0,0 +1,122 @@
+++"use strict";
+++var __importDefault = (this && this.__importDefault) || function (mod) {
+++    return (mod && mod.__esModule) ? mod : { "default": mod };
+++};
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.server = void 0;
+++const vec3_1 = require("vec3");
+++const uuid_1345_1 = __importDefault(require("uuid-1345"));
+++const itemStacks_1 = require("../itemStacks");
+++// (Orthros) A firework rocket used while gliding, as the game's (FireworkRocketItem.use, FireworkRocketEntity): a rocket
+++// entity attached to the player (its fireworks_item, attached_to_target = the player's id + 1), whose client boosts its
+++// own glide while the rocket lasts; one rocket used up outside creative (ItemStack.consume), its use counted, the launch
+++// sound for everyone around. The rocket follows the player and explodes after 10 x (flight + 1) + 0-5 + 0-6 ticks
+++// (entity event 17: the clients' sparks), hurting the player and the living things within 5 blocks in sight when it
+++// has explosions (5 + 2 a star, less with the distance). On the ground a rocket does nothing here (the game launches
+++// it from the clicked block: not done).
+++const component = (item, type) => item?.components?.find?.(c => c?.type === type)?.data ?? item?.componentMap?.get?.(type)?.data;
+++const randomInt = (n) => Math.floor(Math.random() * n);
+++const server = function (serv) {
+++    const mcData = serv.mcData;
+++    const type = mcData.entitiesByName.firework_rocket;
+++    const keys = type?.metadataKeys ?? [];
+++    const Item = serv.PrismarineItem;
+++    /** the rockets in flight */
+++    const rockets = new Set();
+++    const launch = (player, item) => {
+++        const fireworks = component(item, 'fireworks');
+++        const flight = fireworks?.flightDuration ?? fireworks?.flight_duration ?? 1;
+++        const rocket = serv.initEntity('object', type.id, player.world, player.position.clone());
+++        rocket.uuid = uuid_1345_1.default.v4();
+++        rocket.name = 'firework_rocket';
+++        rocket.data = 0;
+++        rocket.velocity = new vec3_1.Vec3(0, 0, 0);
+++        rocket.pitch = 0;
+++        rocket.yaw = 0;
+++        rocket.headPitch = 0;
+++        rocket.item = (0, itemStacks_1.copyItem)(Item, item, 1);
+++        rocket.attachedTo = player;
+++        rocket.life = 0;
+++        rocket.lifetime = 10 * (1 + flight) + randomInt(6) + randomInt(7);
+++        rocket.explosions = Array.isArray(fireworks?.explosions) ? fireworks.explosions.length : 0;
+++        // (the metadata types by name: a serialized packet — a LAN guest's — needs them)
+++        rocket.metadata = [
+++            { key: keys.indexOf('fireworks_item'), type: 'item_stack', value: Item.toNotch(rocket.item) },
+++            { key: keys.indexOf('attached_to_target'), type: 'optional_unsigned_int', value: player.id + 1 },
+++            { key: keys.indexOf('shot_at_angle'), type: 'boolean', value: false }
+++        ].filter(m => m.key >= 0);
+++        rocket.updateAndSpawn();
+++        rockets.add(rocket);
+++        // (Level.playSound with no player: everyone around hears it, the user too; volume 3, heard 48 blocks away)
+++        serv.playSound('entity.firework_rocket.launch', player.world, player.position, { volume: 3, radius: 48, soundCategory: 'ambient' });
+++    };
+++    /** a straight line between two points that no full block crosses (ClipContext.Block.COLLIDER, roughly) */
+++    const inSight = (world, from, to) => {
+++        const d = to.minus(from);
+++        const steps = Math.ceil(d.norm() / 0.2);
+++        for (let i = 1; i < steps; i++) {
+++            const p = from.plus(d.scaled(i / steps));
+++            try {
+++                if (world.sync?.getBlock?.(p.floored())?.boundingBox === 'block')
+++                    return false;
+++            }
+++            catch {
+++                return true;
+++            }
+++        }
+++        return true;
+++    };
+++    /** FireworkRocketEntity.explode: the sparks, the stars' damage, gone */
+++    const explode = (rocket) => {
+++        rockets.delete(rocket);
+++        rocket._writeOthersNearby('entity_status', { entityId: rocket.id, entityStatus: 17 });
+++        if (rocket.explosions > 0 && serv.hurt) {
+++            const power = 5 + rocket.explosions * 2;
+++            const attached = rocket.attachedTo;
+++            if (attached && serv.entities[attached.id] === attached)
+++                serv.hurt(attached, power, { cause: 'fireworks', source: rocket, from: rocket.position });
+++            for (const e of Object.values(serv.entities)) {
+++                if (e === attached || e === rocket || e.world !== rocket.world || (e.type !== 'mob' && e.type !== 'player') || !(e.health > 0))
+++                    continue;
+++                const dist = e.position.distanceTo(rocket.position);
+++                if (dist > 5)
+++                    continue;
+++                const sight = [0, 0.5].some(h => inSight(rocket.world, rocket.position, e.position.offset(0, (e.height ?? 1.8) * h, 0)));
+++                if (sight)
+++                    serv.hurt(e, power * Math.sqrt((5 - dist) / 5), { cause: 'fireworks', source: rocket, from: rocket.position });
+++            }
+++        }
+++        rocket.destroy();
+++    };
+++    serv.on('tick', () => {
+++        for (const rocket of rockets) {
+++            if (serv.entities[rocket.id] !== rocket) {
+++                rockets.delete(rocket);
+++                continue;
+++            }
+++            const attached = rocket.attachedTo;
+++            // (with its player while there is one: FireworkRocketEntity.tick)
+++            if (attached && serv.entities[attached.id] === attached && attached.world === rocket.world && attached.position)
+++                void rocket.sendPosition(attached.position.clone(), false).catch(() => { });
+++            if (++rocket.life > rocket.lifetime)
+++                explode(rocket);
+++        }
+++    });
+++    serv.once('asap', () => {
+++        if (!type || !mcData.itemsByName.firework_rocket)
+++            return;
+++        serv.onItemUse('firework_rocket', ({ player, item, slot }) => {
+++            // (FireworkRocketItem.use: only while fall flying — else it passes)
+++            if (!player.fallFlying || player.dead)
+++                return;
+++            launch(player, item);
+++            if (player.gameMode !== 1) {
+++                const at = slot === 45 ? 45 : 36 + slot;
+++                item.count--;
+++                player.inventory.updateSlot(at, item.count > 0 ? item : null);
+++            }
+++            player.awardStat?.('used', 'firework_rocket');
+++        });
+++    });
+++};
+++exports.server = server;
+ diff --git a/dist/lib/modules/food.js b/dist/lib/modules/food.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..46238f2e5daee0525d66e8c9bb8c09141d3bc634
++index 0000000000000000000000000000000000000000..273b57494bff69edcb1db7a29459fb275cd7678f
+ --- /dev/null
+ +++ b/dist/lib/modules/food.js
+-@@ -0,0 +1,334 @@
++@@ -0,0 +1,349 @@
+ +"use strict";
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = exports.player = exports.POTIONS = void 0;
+@@ -2153,7 +2772,9 @@ index 0000000000000000000000000000000000000000..46238f2e5daee0525d66e8c9bb8c0914
+ +const LEFTOVER = { mushroom_stew: 'bowl', rabbit_stew: 'bowl', beetroot_soup: 'bowl', suspicious_stew: 'bowl', honey_bottle: 'glass_bottle', potion: 'glass_bottle', milk_bucket: 'bucket' };
+ +const DRINKS = { potion: 'entity.generic.drink', milk_bucket: 'entity.generic.drink', honey_bottle: 'item.honey_bottle.drink' };
+ +const ACTION_NAMES = ['start_sneaking', 'stop_sneaking', 'stop_sleeping', 'start_sprinting', 'stop_sprinting'];
+-+const component = (item, type) => item?.components?.find?.(c => c.type === type)?.data;
+++/** (Orthros) the blocks of the game's #climbable tag */
+++const CLIMBABLE = /^(ladder|vine|scaffolding|weeping_vines(_plant)?|twisting_vines(_plant)?|cave_vines(_plant)?)$/;
+++const component =(item, type) => item?.components?.find?.(c => c.type === type)?.data;
+ +const player = function (player, serv) {
+ +    player.foodSaturation ??= 5;
+ +    player.foodExhaustion ??= 0;
+@@ -2200,8 +2821,10 @@ index 0000000000000000000000000000000000000000..46238f2e5daee0525d66e8c9bb8c0914
+ +        // (a teleport the client confirmed, a respawn: not a walk)
+ +        if (dist > 10)
+ +            return;
+-+        if (player.onGround && !data.onGround && dy > 0)
+++        if (player.onGround && !data.onGround && dy > 0) {
+ +            player.addExhaustion(player.sprinting ? 0.2 : 0.05);
+++            player.awardStat?.('custom', 'jump');
+++        }
+ +        const feetWater = (0, breath_1.isWaterBlock)(blockAt(to));
+ +        const eyeWater = (0, breath_1.isWaterBlock)(blockAt(to.offset(0, feetWater && player.sprinting ? 0.4 : 1.62, 0)));
+ +        // (swimming or under water: the whole move; in water: its horizontal part; on the ground: sprinting only)
+@@ -2211,6 +2834,15 @@ index 0000000000000000000000000000000000000000..46238f2e5daee0525d66e8c9bb8c0914
+ +            player.addExhaustion(0.01 * Math.round(horizontal * 100) * 0.01);
+ +        else if (data.onGround && player.sprinting)
+ +            player.addExhaustion(0.1 * Math.round(horizontal * 100) * 0.01);
+++        // (Orthros) the distance's statistic, in the same order (stats.js): swum, under water, on water, climbed up, on
+++        // the ground sprinting, crouching or walking, glided, else flown past 25 cm
+++        const cm = (d) => Math.round(d * 100);
+++        const stat = eyeWater ? (player.sprinting ? ['swim_one_cm', cm(dist)] : ['walk_under_water_one_cm', cm(dist)])
+++            : feetWater ? ['walk_on_water_one_cm', cm(horizontal)]
+++                : CLIMBABLE.test(blockAt(to)?.name ?? '') ? ['climb_one_cm', dy > 0 ? cm(dy) : 0]
+++                    : data.onGround ? [player.sprinting ? 'sprint_one_cm' : player.crouching ? 'crouch_one_cm' : 'walk_one_cm', cm(horizontal)]
+++                        : player.fallFlying ? ['aviate_one_cm', cm(dist)] : ['fly_one_cm', cm(horizontal) > 25 ? cm(horizontal) : 0];
+++        player.awardStat?.('custom', stat[0], stat[1]);
+ +    });
+ +    // ------------------------------------------------------------ eating and drinking
+ +    player.using = undefined;
+@@ -2389,6 +3021,8 @@ index 0000000000000000000000000000000000000000..46238f2e5daee0525d66e8c9bb8c0914
+ +        // (the client stops its use: entity event 9)
+ +        p._client.write('entity_status', { entityId: p.id, entityStatus: 9 });
+ +        consume(p, item);
+++        // (Orthros) its use counted (Consumable.onConsume: ITEM_USED), in creative too
+++        p.awardStat?.('used', item.name);
+ +        if (p.gameMode === 1)
+ +            return;
+ +        const leftover = LEFTOVER[item.name] && mcData.itemsByName[LEFTOVER[item.name]];
+@@ -2710,10 +3344,16 @@ index d155e8c31c15be7c0cc2f75b1dd06b6278e4ddc7..13895087e27d5048c9ee7a07b47dea94
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/index.js b/dist/lib/modules/index.js
+-index 9d8d1e2560316899e431f716120e3890c7db9ea8..9f2dd1cb73db4af768bd741c402a8a0cb88c3ec7 100644
++index 9d8d1e2560316899e431f716120e3890c7db9ea8..9252408cb8cb9c85c0909620f82651bb89438304 100644
+ --- a/dist/lib/modules/index.js
+ +++ b/dist/lib/modules/index.js
+-@@ -7,6 +7,7 @@ module.exports = {
++@@ -2,15 +2,18 @@
++ module.exports = {
++     builtinPlugins: {
++         'animations': require('./animations'),
+++'anvil': require('./anvil'),
++ 'bed': require('./bed'),
++ 'behavior': require('./behavior'),
+  'blockUpdates': require('./blockUpdates'),
+  'blocks': require('./blocks'),
+  'books': require('./books'),
+@@ -2721,7 +3361,12 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..9f2dd1cb73db4af768bd741c402a8a0c
+  'bossBars': require('./bossBars'),
+  'buckets': require('./buckets'),
+  'channels': require('./channels'),
+-@@ -21,6 +22,7 @@ module.exports = {
++ 'chat': require('./chat'),
+++'chatMessage': require('./chatMessage'),
++ 'commandBlocks': require('./commandBlocks'),
++ 'commands': require('./commands'),
++ 'communication': require('./communication'),
++@@ -21,6 +24,7 @@ module.exports = {
+  'customWaypoints': require('./customWaypoints'),
+  'database': require('./database'),
+  'daycycle': require('./daycycle'),
+@@ -2729,14 +3374,29 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..9f2dd1cb73db4af768bd741c402a8a0c
+  'digging': require('./digging'),
+  'dimensionCodec': require('./dimensionCodec'),
+  'durability': require('./durability'),
+-@@ -32,6 +34,7 @@ module.exports = {
++@@ -32,18 +36,22 @@ module.exports = {
+  'external': require('./external'),
+  'fakePlayers': require('./fakePlayers'),
+  'fallDamange': require('./fallDamange'),
+++'fireworks': require('./fireworks'),
+ +'food': require('./food'),
+  'gamerules': require('./gamerules'),
+  'header': require('./header'),
+  'health': require('./health'),
++ 'http': require('./http'),
++ 'index': require('./index'),
++ 'inventory': require('./inventory'),
+++'itemMerging': require('./itemMerging'),
++ 'log': require('./log'),
++ 'logout': require('./logout'),
++ 'maps': require('./maps'),
++ 'mobs': require('./mobs'),
++ 'moderation': require('./moderation'),
++ 'particle': require('./particle'),
+++'permissionLevel': require('./permissionLevel'),
++ 'physics': require('./physics'),
++ 'placeBlock': require('./placeBlock'),
++ 'playerLogin': require('./playerLogin'),
+ diff --git a/dist/lib/modules/inventory.js b/dist/lib/modules/inventory.js
+ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..afa53ddbcba1373db111c05e5d5a50ba5433fe46 100644
+ --- a/dist/lib/modules/inventory.js
+@@ -3319,6 +3979,76 @@ index e320b2933f246ed1f54087ec2a17e1d5da0bbfb4..afa53ddbcba1373db111c05e5d5a50ba
+          }
+      };
+  };
++diff --git a/dist/lib/modules/itemMerging.js b/dist/lib/modules/itemMerging.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..f9d8eb5e6ae6ae02fa9f4f3b1d835be0f5e9046b
++--- /dev/null
+++++ b/dist/lib/modules/itemMerging.js
++@@ -0,0 +1,64 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.server = void 0;
+++const itemStacks_1 = require("../itemStacks");
+++// (Orthros) Dropped items merge on the ground as the game's do (ItemEntity.tick, mergeWithNeighbours, tryToMerge, merge):
+++// every 40 ticks of an item's life — every 2 while it moves from block to block —, an item that can merge takes in, or
+++// goes into, each item touching its box widened by half a block sideways (0.25 x 0.25 boxes: 0.75 apart at most, a
+++// quarter block up or down) holding the same item with the same data, when both fit in one stack: the larger stack
+++// takes the smaller whole, keeps the longer pickup delay and the younger age, the other is gone. An item merges while
+++// it is younger than 5 minutes, can be picked up some day, and is not a full stack.
+++const AGE_LIMIT_MS = 6000 * 50;
+++/** the game's "never picked up" pickup delay (32767 ticks), in Space Squid's milliseconds */
+++const NEVER_PICKED_UP_MS = 32767 * 50;
+++const server = function (serv) {
+++    const maxStack = (item) => item.stackSize ?? serv.mcData.items[item.type]?.stackSize ?? 64;
+++    const isItem = (e) => e?.name === 'item' && e.item && e.ready && serv.entities[e.id] === e;
+++    const mergeable = (e, now) => isItem(e) && !(e.pickupTime >= NEVER_PICKED_UP_MS) &&
+++        now - e.bornTime < AGE_LIMIT_MS && e.item.count < maxStack(e.item);
+++    const touching = (a, b) => a.world === b.world && Math.abs(a.position.x - b.position.x) < 0.75 &&
+++        Math.abs(a.position.z - b.position.z) < 0.75 && Math.abs(a.position.y - b.position.y) < 0.25;
+++    /** ItemEntity.merge: `origin` into `dest` (it fits whole), the longer pickup delay, the younger age */
+++    const merge = (dest, origin, now) => {
+++        const pickupLeft = Math.max((dest.bornTime + (dest.pickupTime ?? 0)) - now, (origin.bornTime + (origin.pickupTime ?? 0)) - now);
+++        dest.item.count += origin.item.count;
+++        origin.item.count = 0;
+++        dest.bornTime = Math.max(dest.bornTime, origin.bornTime);
+++        if (dest.pickupTime !== undefined || origin.pickupTime !== undefined)
+++            dest.pickupTime = Math.max(0, now + pickupLeft - dest.bornTime);
+++        dest.updateItemMetadata?.();
+++        origin.destroy();
+++    };
+++    /** ItemEntity.tryToMerge: the larger stack takes the smaller */
+++    const tryToMerge = (self, other, now) => {
+++        const a = self.item, b = other.item;
+++        if (b.count + a.count > maxStack(b) || !(0, itemStacks_1.sameItem)(a, b))
+++            return;
+++        if (b.count < a.count)
+++            merge(self, other, now);
+++        else
+++            merge(other, self, now);
+++    };
+++    serv.on('tick', () => {
+++        const items = Object.values(serv.entities).filter(isItem);
+++        const now = Date.now();
+++        for (const self of items) {
+++            // (its age in ticks, and whether it went into another block since the last one)
+++            self.mergeTicks = (self.mergeTicks ?? 0) + 1;
+++            const at = self.position.floored();
+++            const block = `${at.x},${at.y},${at.z}`;
+++            const moved = self.mergeBlock !== undefined && self.mergeBlock !== block;
+++            self.mergeBlock = block;
+++            if (self.mergeTicks % (moved ? 2 : 40) !== 0 || !mergeable(self, now))
+++                continue;
+++            for (const other of items) {
+++                if (other === self || !touching(self, other) || !mergeable(other, now))
+++                    continue;
+++                tryToMerge(self, other, now);
+++                if (!isItem(self))
+++                    break;
+++            }
+++        }
+++    });
+++};
+++exports.server = server;
+ diff --git a/dist/lib/modules/log.js b/dist/lib/modules/log.js
+ index 2a6859b84d1ae04cff553f27af8013d790bdd670..5696c776422df2b768556cafda32eb151977d122 100644
+ --- a/dist/lib/modules/log.js
+@@ -3385,7 +4115,7 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..872ce893a8ee2020d0b99a82b02a6ff9
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526480f03e8 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79aab6bdf6c 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -4,6 +4,7 @@ exports.entity = exports.server = exports.defOf = void 0;
+@@ -3430,7 +4160,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+  /** half hearts of damage a player deals with the item in hand */
+  function weaponDamage(name) {
+      if (!name)
+-@@ -114,62 +135,292 @@ const server = function (serv, options) {
++@@ -114,62 +135,312 @@ const server = function (serv, options) {
+          });
+      };
+      // ---------------------------------------------------------------- damage
+@@ -3452,9 +4182,28 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+ +        if (type.isFire && target.hasEffect?.('FireResistance'))
+ +            return false;
+          const now = Date.now();
+-+        // (every damage type waits out the half second, the void's too: bypasses_invulnerability only gets past creative
+-+        // mode and the invulnerable flag, and the game's bypasses_cooldown tag is empty — the void hurts 4 every 10 ticks)
+-         if (target.lastHurt && now - target.lastHurt < 500 && damage <= (target.lastHurtDamage ?? 0))
++-        if (target.lastHurt && now - target.lastHurt < 500 && damage <= (target.lastHurtDamage ?? 0))
+++        // (every damage type waits out the hurt cooldown, the void's too: bypasses_invulnerability only gets past creative
+++        // mode and the invulnerable flag, and the game's bypasses_cooldown tag is empty — the void hurts 4 every 10 ticks.
+++        // In ticks, as LivingEntity.hurtServer counts it — invulnerableTime 20 from a hurt, one less each tick —: while
+++        // above 10 only a greater damage, before armour, hurts, and only by what exceeds the last one, with no hurt
+++        // animation nor knockback)
+++        let inCooldown = false;
+++        const cooldownAllows = () => {
+++            if (serv.tickCount - (target.hurtTick ?? -Infinity) >= 10) {
+++                target.hurtTick = serv.tickCount;
+++                target.lastHurtDamage = damage;
+++                return true;
+++            }
+++            const last = target.lastHurtDamage ?? 0;
+++            if (damage <= last)
+++                return false;
+++            target.lastHurtDamage = damage;
+++            damage -= last;
+++            inCooldown = true;
+++            return true;
+++        };
+++        if (target.type !== 'player' && !cooldownAllows())
+              return false;
+          if (target.type === 'player') {
+              const p = target;
+@@ -3475,6 +4224,9 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+ +                if (damage <= 0)
+ +                    return false;
+ +            }
+++            // (a player's after the difficulty's scaling: Player.hurtServer, then LivingEntity's)
+++            if (!cooldownAllows())
+++                return false;
+ +            if (!type.bypassesArmor) {
+ +                const armor = armorPoints(p);
+ +                const toughness = armorToughness(p);
+@@ -3516,15 +4268,16 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+ +            damage = Math.max(0, damage * (25 - (resistance + 1) * 5) / 25);
+          damage = Math.min(damage, maxDamage);
+          target.lastHurt = now;
+-         target.lastHurtDamage = damage;
++-        target.lastHurtDamage = damage;
+          const dir = from ? target.position.minus(from) : new vec3_1.Vec3(0, 0, 0);
+          dir.y = 0;
+          const len = dir.norm();
+ -        const velocity = len > 0.01 ? new vec3_1.Vec3(dir.x / len * knockback, 5, dir.z / len * knockback) : new vec3_1.Vec3(0, 3, 0);
+ -        target.takeDamage({ damage, velocity, maxVelocity: new vec3_1.Vec3(12, 12, 12), animation: target.type === 'player', source });
+-+        const velocity = knockback === 0 ? new vec3_1.Vec3(0, 0, 0) : len > 0.01 ? new vec3_1.Vec3(dir.x / len * knockback, 5, dir.z / len * knockback) : new vec3_1.Vec3(0, 3, 0);
+-+        target.takeDamage({ damage, velocity, maxVelocity: new vec3_1.Vec3(12, 12, 12), animation: target.type === 'player', source, cause });
+-         if (target.type !== 'player' && target.health > 0)
++-        if (target.type !== 'player' && target.health > 0)
+++        const velocity = knockback === 0 || inCooldown ? new vec3_1.Vec3(0, 0, 0) : len > 0.01 ? new vec3_1.Vec3(dir.x / len * knockback, 5, dir.z / len * knockback) : new vec3_1.Vec3(0, 3, 0);
+++        target.takeDamage({ damage, velocity, maxVelocity: new vec3_1.Vec3(12, 12, 12), animation: target.type === 'player' && (!inCooldown || damage >= (target.health ?? 0) + (target.absorption ?? 0)), source, cause });
+++        if (target.type !== 'player' && target.health > 0 && !inCooldown)
+              target._writeOthersNearby('entity_status', { entityId: target.id, entityStatus: 2 });
+          return true;
+      };
+@@ -3659,15 +4412,15 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+ -            if (e.type !== 'player' && e.type !== 'mob')
+ +            const d = e.position.distanceTo(pos) / reach;
+ +            if (d > 1)
+-                 continue;
+--            const centre = e.position.offset(0, (e.size?.y ?? 1.8) / 2, 0);
+--            const dist = centre.distanceTo(pos);
+--            if (dist > reach)
+++                continue;
+ +            if (e.type === 'object') {
+ +                // items and experience orbs are destroyed (Explosion.hurtEntities: ItemEntity.hurt), a nether star not
+ +                if ((e.name === 'item' && e.item?.name !== 'nether_star') || e.name === 'experience_orb')
+ +                    e.destroy();
+-+                continue;
++                 continue;
++-            const centre = e.position.offset(0, (e.size?.y ?? 1.8) / 2, 0);
++-            const dist = centre.distanceTo(pos);
++-            if (dist > reach)
+ +            }
+ +            if (e.type !== 'player' && e.type !== 'mob')
+                  continue;
+@@ -3689,8 +4442,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+ +                // (blocks per tick in the game, per second here)
+ +                e.velocity = e.velocity.plus(push.scaled(20));
+ +            }
+-         }
+--        if (!breakBlocks)
+++        }
+ +        // ---- the players around: the explosion's particles and sound, their own push (1.21.2+: one packet per player)
+ +        const centre = { x: pos.x, y: pos.y, z: pos.z };
+ +        const large = power >= 2 && breakBlocks;
+@@ -3711,7 +4463,8 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+ +                p._client.write('explosion', { ...centre, radius: power, affectedBlockRecords: [], playerMotionX: push?.x ?? 0, playerMotionY: push?.y ?? 0, playerMotionZ: push?.z ?? 0 });
+ +                serv.playSound('entity.generic.explode', world, pos, { whitelist: [p], volume: 4, pitch: (1 + (Math.random() - Math.random()) * 0.2) * 0.7 });
+ +            }
+-+        }
++         }
++-        if (!breakBlocks)
+ +        if (!toBlow.size)
+              return;
+ -        const r = Math.ceil(power);
+@@ -3751,7 +4504,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+              }
+          }
+      };
+-@@ -229,16 +480,20 @@ const server = function (serv, options) {
++@@ -229,16 +500,20 @@ const server = function (serv, options) {
+          mob._writeOthersNearby('entity_status', { entityId: mob.id, entityStatus: 3 });
+          const def = (0, exports.defOf)(mob.name);
+          const lootingless = killer?.type === 'player';
+@@ -3776,7 +4529,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+          }
+          serv.emit('mobDied', mob, killer);
+          mob.setTimeout(() => { if (serv.entities[mob.id])
+-@@ -339,7 +594,7 @@ const server = function (serv, options) {
++@@ -339,7 +614,7 @@ const server = function (serv, options) {
+                          mob.dead = true;
+                          mob.ai = undefined;
+                          mob.destroy();
+@@ -3785,7 +4538,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+                      }
+                  }
+                  else {
+-@@ -435,6 +690,13 @@ const server = function (serv, options) {
++@@ -435,6 +710,13 @@ const server = function (serv, options) {
+                  serv.warn?.('mob ai: ' + e.stack);
+              }
+          }
+@@ -3799,6 +4552,50 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+          // mobs far away from every player disappear (their chunks are not simulated)
+          if (tickN % 100 === 0) {
+              for (const mob of Object.values(serv.entities)) {
++diff --git a/dist/lib/modules/permissionLevel.js b/dist/lib/modules/permissionLevel.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..7584e8657161369640d1d07c19ff8a7535d8c9f3
++--- /dev/null
+++++ b/dist/lib/modules/permissionLevel.js
++@@ -0,0 +1,38 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.player = void 0;
+++// (Orthros) The player's permission level told to its client as the game's server tells it
+++// (PlayerList.sendPlayerPermissionLevel: entity event 24 + the level, after the login, at each respawn or change of
+++// world and when it changes): the client's F3 + F4 game-mode switcher, its game rules screen and its commands follow it.
+++// An operator's level is `player.opLevel`, 4 by default (the single player's owner, IntegratedServer.getProfilePermissions:
+++// OWNER; a dedicated server's operators); the web client gives an Open to LAN guest 2 (GAMEMASTER). Anyone else 0.
+++const player = function (player) {
+++    let op = !!player.op;
+++    let loggedIn = false;
+++    player.permissionLevel = () => (op ? Math.max(0, Math.min(4, player.opLevel ?? 4)) : 0);
+++    const send = () => {
+++        if (loggedIn)
+++            player._client.write('entity_status', { entityId: player.id, entityStatus: 24 + player.permissionLevel() });
+++    };
+++    Object.defineProperty(player, 'op', {
+++        configurable: true,
+++        enumerable: true,
+++        get: () => op,
+++        set: (value) => {
+++            const before = player.permissionLevel();
+++            op = !!value;
+++            if (player.permissionLevel() !== before)
+++                send();
+++        }
+++    });
+++    player.on('login', () => {
+++        loggedIn = true;
+++        send();
+++    });
+++    player.on('requestRespawn_done', (_data, _resp, cancelled) => {
+++        if (!cancelled)
+++            send();
+++    });
+++    player.on('change_world', send);
+++};
+++exports.player = player;
+ diff --git a/dist/lib/modules/placeBlock.js b/dist/lib/modules/placeBlock.js
+ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..036b4c93729cc6d068e73c5833dadbf87a770971 100644
+ --- a/dist/lib/modules/placeBlock.js
+@@ -4768,6 +5565,314 @@ index eadc4c33b2df83864e772225ad86ec360bab21d1..289be150ec5e3b5ffcd3c6c155294d12
+          const range = num(be.SpawnRange, 4);
+          const count = num(be.SpawnCount, 4);
+          const maxNearby = num(be.MaxNearbyEntities, 6);
++diff --git a/dist/lib/modules/stats.js b/dist/lib/modules/stats.js
++index 3b43637a56c196e84b88c5f5eb334fad285e1cea..5ce10d52331607bd4f687fc100b0960fc92fd138 100644
++--- a/dist/lib/modules/stats.js
+++++ b/dist/lib/modules/stats.js
++@@ -1,12 +1,297 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++-exports.player = void 0;
++-const player = function (player) {
++-    player._client.on('client_command', ({ payload } = {}) => {
++-        if (payload === 1) {
++-            // WIP: dummy
++-            player.system('WIP, press ESC');
+++exports.player = exports.server = exports.CUSTOM_STATS = exports.STAT_TYPES = void 0;
+++// (Orthros) The players' statistics, as the game's server keeps them (ServerStatsCounter, ServerPlayer.awardStat): a
+++// value per statistic, saved in the world's stats/<uuid>.json (the game's file: {"stats": {"minecraft:custom":
+++// {"minecraft:play_time": 1}}, "DataVersion"}) with the player, the ones changed since the last request sent when the
+++// client's Statistics screen asks (client_command REQUEST_STATS: ServerGamePacketListenerImpl.handleClientCommand,
+++// ServerStatsCounter.sendStats) — all of them at the first request after joining (PlayerList.placeNewPlayer:
+++// markAllDirty). What Space Squid counts: the ticks (played, in the world, since death, since rest, sneaking),
+++// leaving, deaths and kills (killed_by, killed, mob and player kills), damage taken, absorbed and dealt, jumps and the
+++// distances walked, sprinted, crouched, swum, flown, glided, climbed and fallen (food.js, as
+++// ServerPlayer.checkMovementStatistics), the blocks mined, the items used (a block placed, a food eaten, a tool used
+++// to mine, a rocket), picked up, thrown (Q) and broken, the containers opened, the beds slept in.
+++/** the statistic types in their registry order (minecraft:stat_type): their id on the wire */
+++const STAT_TYPES = exports.STAT_TYPES = ['mined', 'crafted', 'used', 'broken', 'picked_up', 'dropped', 'killed', 'killed_by', 'custom'];
+++/**
+++ * the custom statistics in their registry order (minecraft:custom_stat), their id on the wire: 1.21.4's — 26.1's
+++ * (tools/minecraft/StatsRegistry.java) without happy_ghast_one_cm (1.21.6) and nautilus_one_cm (1.21.11), the only two
+++ * of its names 1.21.4's language lacks
+++ */
+++const CUSTOM_STATS = exports.CUSTOM_STATS = [
+++    'leave_game', 'play_time', 'total_world_time', 'time_since_death', 'time_since_rest', 'sneak_time', 'walk_one_cm',
+++    'crouch_one_cm', 'sprint_one_cm', 'walk_on_water_one_cm', 'fall_one_cm', 'climb_one_cm', 'fly_one_cm',
+++    'walk_under_water_one_cm', 'minecart_one_cm', 'boat_one_cm', 'pig_one_cm', 'horse_one_cm', 'aviate_one_cm',
+++    'swim_one_cm', 'strider_one_cm', 'jump', 'drop', 'damage_dealt', 'damage_dealt_absorbed', 'damage_dealt_resisted',
+++    'damage_taken', 'damage_blocked_by_shield', 'damage_absorbed', 'damage_resisted', 'deaths', 'mob_kills',
+++    'animals_bred', 'player_kills', 'fish_caught', 'talked_to_villager', 'traded_with_villager', 'eat_cake_slice',
+++    'fill_cauldron', 'use_cauldron', 'clean_armor', 'clean_banner', 'clean_shulker_box', 'interact_with_brewingstand',
+++    'interact_with_beacon', 'inspect_dropper', 'inspect_hopper', 'inspect_dispenser', 'play_noteblock',
+++    'tune_noteblock', 'pot_flower', 'trigger_trapped_chest', 'open_enderchest', 'enchant_item', 'play_record',
+++    'interact_with_furnace', 'interact_with_crafting_table', 'open_chest', 'sleep_in_bed', 'open_shulker_box',
+++    'open_barrel', 'interact_with_blast_furnace', 'interact_with_smoker', 'interact_with_lectern',
+++    'interact_with_campfire', 'interact_with_cartography_table', 'interact_with_loom', 'interact_with_stonecutter',
+++    'bell_ring', 'raid_trigger', 'raid_win', 'interact_with_anvil', 'interact_with_grindstone', 'target_hit',
+++    'interact_with_smithing_table'
+++];
+++const INT_MAX = 2147483647;
+++const bare = (name) => String(name ?? '').replace(/^minecraft:/, '');
+++/** mining with it counts as its use (ItemStack.mineBlock: the items with a tool component) */
+++const MINING_TOOL = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|trident|mace)$/;
+++/** the statistic of opening a container (ChestBlock.getOpenChestStat, BarrelBlock, ShulkerBoxBlock, the furnaces...) */
+++const OPEN_STAT = { chest: 'open_chest', trapped_chest: 'trigger_trapped_chest', ender_chest: 'open_enderchest', barrel: 'open_barrel', shulker_box: 'open_shulker_box', hopper: 'inspect_hopper', dispenser: 'inspect_dispenser', dropper: 'inspect_dropper', furnace: 'interact_with_furnace', blast_furnace: 'interact_with_blast_furnace', smoker: 'interact_with_smoker' };
+++const server = function (serv, options) {
+++    const mcData = serv.mcData;
+++    const customIds = new Map(CUSTOM_STATS.map((name, id) => [name, id]));
+++    /** a statistic's id in its type's registry (blocks, items, entity types, custom statistics), undefined if none */
+++    serv.statId = (type, name) => {
+++        name = bare(name);
+++        if (type === 'custom')
+++            return customIds.get(name);
+++        if (type === 'mined')
+++            return mcData.blocksByName[name]?.id;
+++        if (type === 'killed' || type === 'killed_by')
+++            return mcData.entitiesByName[name]?.id;
+++        return mcData.itemsByName[name]?.id;
+++    };
+++    serv.statsFile = (uuid) => options.worldFolder ? `${options.worldFolder}/stats/${uuid}.json` : undefined;
+++    serv.on('tick', () => {
+++        for (const p of serv.players) {
+++            if (!p.inWorld || !p.awardStat)
+++                continue;
+++            // (ServerPlayer.tick)
+++            p.awardStat('custom', 'play_time');
+++            p.awardStat('custom', 'total_world_time');
+++            if (!p.dead && p.health > 0)
+++                p.awardStat('custom', 'time_since_death');
+++            if (p.crouching)
+++                p.awardStat('custom', 'sneak_time');
+++            if (!p.sleeping)
+++                p.awardStat('custom', 'time_since_rest');
++         }
++     });
+++    serv.once('pluginsReady', () => {
+++        // ---- a player's death (ServerPlayer.die): deaths, killed_by its killer, the killing player's kill
+++        // (Player.awardKillScore), the times since death and rest back to 0
+++        const died = serv.playerDied;
+++        if (died) {
+++            serv.playerDied = (p, info = {}) => {
+++                if (!p.dead) {
+++                    p.awardStat?.('custom', 'deaths');
+++                    const direct = info.source?.owner ?? info.source;
+++                    const killer = p.lastAttacker && serv.tickCount - p.lastAttacker.tick <= 100 ? p.lastAttacker.entity
+++                        : direct && direct !== p && (direct.type === 'player' || direct.type === 'mob') ? direct : undefined;
+++                    if (killer) {
+++                        p.awardStat?.('killed_by', killer.type === 'player' ? 'player' : killer.name);
+++                        if (killer.type === 'player') {
+++                            killer.awardStat?.('custom', 'player_kills');
+++                            killer.awardStat?.('killed', 'player');
+++                        }
+++                    }
+++                    p.resetStat?.('custom', 'time_since_death');
+++                    p.resetStat?.('custom', 'time_since_rest');
+++                }
+++                return died(p, info);
+++            };
+++        }
+++        // ---- damage dealt by a player's own hit (Player.attack: the health its target lost, in tenths)
+++        const hurt = serv.hurt;
+++        if (hurt) {
+++            serv.hurt = (target, damage, opts = {}) => {
+++                const before = target?.health;
+++                const done = hurt(target, damage, opts);
+++                if (done && opts.source?.type === 'player' && typeof before === 'number' && typeof target.health === 'number')
+++                    opts.source.awardStat?.('custom', 'damage_dealt', Math.round((before - Math.max(0, target.health)) * 10));
+++                return done;
+++            };
+++        }
+++    });
+++    // ---- a mob killed by a player (Player.awardKillScore)
+++    serv.on('mobDied', (mob, killer) => {
+++        const p = killer?.owner?.type === 'player' ? killer.owner : killer;
+++        if (p?.type !== 'player')
+++            return;
+++        p.awardStat?.('custom', 'mob_kills');
+++        p.awardStat?.('killed', mob.name);
+++    });
+++};
+++exports.server = server;
+++const player = function (player, serv) {
+++    const fs = require('fs');
+++    /** `${type}:${name}` -> value */
+++    const values = new Map();
+++    const dirty = new Set();
+++    const key = (type, name) => `${type}:${bare(name)}`;
+++    const setStat = (type, name, value) => {
+++        if (serv.statId(type, name) === undefined)
+++            return;
+++        const k = key(type, name);
+++        values.set(k, Math.max(0, Math.min(INT_MAX, Math.trunc(value))));
+++        dirty.add(k);
+++    };
+++    /** the game's awardStat: `amount` more (one by default) */
+++    player.awardStat = (type, name, amount = 1) => {
+++        if (!(amount > 0))
+++            return;
+++        setStat(type, name, (values.get(key(type, name)) ?? 0) + amount);
+++    };
+++    player.resetStat = (type, name) => setStat(type, name, 0);
+++    player.getStat = (type, name) => values.get(key(type, name)) ?? 0;
+++    // ---- the player's file, read as it joins (PlayerList.getPlayerStats), every statistic then to be sent
+++    const file = () => serv.statsFile(player.uuid);
+++    const loaded = (async () => {
+++        const path = file();
+++        if (!path)
+++            return;
+++        let json;
+++        try {
+++            json = JSON.parse(await fs.promises.readFile(path, 'utf8'));
+++        }
+++        catch {
+++            return;
+++        }
+++        for (const [typeKey, stats] of Object.entries(json?.stats ?? {})) {
+++            const type = bare(typeKey);
+++            if (!STAT_TYPES.includes(type) || !stats || typeof stats !== 'object')
+++                continue;
+++            for (const [name, value] of Object.entries(stats)) {
+++                // (counted since the file was read: added to it)
+++                if (typeof value === 'number')
+++                    setStat(type, name, value + (values.get(key(type, name)) ?? 0));
+++            }
+++        }
+++    })().catch(() => { });
+++    /** the game's file: every statistic by type, the version's data version */
+++    player.saveStats = async () => {
+++        const path = file();
+++        if (!path)
+++            return;
+++        await loaded;
+++        const stats = {};
+++        for (const [k, value] of values) {
+++            const [type, name] = k.split(':');
+++            (stats[`minecraft:${type}`] ??= {})[`minecraft:${name}`] = value;
+++        }
+++        await fs.promises.mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+++        await fs.promises.writeFile(path, JSON.stringify({ stats, DataVersion: serv.mcData.version.dataVersion }));
+++    };
+++    /** the statistics changed since the last time, sent (ServerStatsCounter.sendStats) */
+++    const sendStats = async () => {
+++        await loaded;
+++        const entries = [];
+++        for (const k of dirty) {
+++            const [type, name] = k.split(':');
+++            const statisticId = serv.statId(type, name);
+++            if (statisticId !== undefined)
+++                entries.push({ categoryId: STAT_TYPES.indexOf(type), statisticId, value: values.get(k) ?? 0 });
+++        }
+++        dirty.clear();
+++        player._client.write('statistics', { entries });
+++    };
+++    player._client.on('client_command', (data = {}) => {
+++        // (a number up to 1.15 — payload —, then the action's; its name in a parsed packet — a LAN guest's — and in the
+++        // web client's own, which writes the mapper's name)
+++        const action = data.actionId ?? data.payload;
+++        if (action === 1 || action === 'request_stats')
+++            void sendStats().catch((e) => serv.warn?.(`statistics not sent: ${e?.message}`));
+++    });
+++    player.once('asap', () => {
+++        // ---- saved with the player (its data, the game's saves, its leaving)
+++        const save = player.save;
+++        if (save) {
+++            player.save = async (...args) => {
+++                const saved = await save(...args);
+++                await player.saveStats().catch((e) => serv.warn?.(`statistics not saved: ${e?.message}`));
+++                return saved;
+++            };
+++        }
+++        // ---- a container opened: the block's statistic
+++        const openWindow = player.openCustomWindow;
+++        if (openWindow) {
+++            player.openCustomWindow = (opts) => {
+++                const window = openWindow(opts);
+++                const block = player.windowType && player.windowPos ? player.world?.sync?.getBlock?.(player.windowPos)?.name : undefined;
+++                const kind = block === 'trapped_chest' ? block : player.windowType;
+++                const furnace = /^container\.(furnace|blast_furnace|smoker)$/.exec(opts?.title?.translate ?? '')?.[1];
+++                const stat = OPEN_STAT[furnace ?? kind];
+++                if (stat)
+++                    player.awardStat('custom', stat);
+++                return window;
+++            };
+++        }
+++        // ---- damage taken and absorbed (LivingEntity.actuallyHurt: after armour, Absorption's part on its own)
+++        const takeDamage = player.takeDamage;
+++        if (takeDamage) {
+++            player.takeDamage = (opts = {}) => {
+++                const hurtable = !player.invincible && !player.dead && player.health > 0;
+++                const damage = opts.damage ?? 1;
+++                const absorbed = hurtable && damage > 0 ? Math.min(player.absorption ?? 0, damage) : 0;
+++                const result = takeDamage(opts);
+++                if (hurtable && damage > 0) {
+++                    if (absorbed > 0)
+++                        player.awardStat('custom', 'damage_absorbed', Math.round(absorbed * 10));
+++                    if (damage - absorbed > 0)
+++                        player.awardStat('custom', 'damage_taken', Math.round((damage - absorbed) * 10));
+++                }
+++                return result;
+++            };
+++        }
+++        // ---- an item picked up (ItemEntity.playerTouch: the stack's whole count, once any of it is taken)
+++        const collect = player.collect;
+++        if (collect) {
+++            player.collect = (entity) => {
+++                const before = entity?.item?.count ?? entity?.itemCount ?? 0;
+++                const name = entity?.item?.name ?? serv.mcData.items[entity?.itemId]?.name;
+++                const result = collect(entity);
+++                const after = serv.entities[entity?.id] ? (entity.item?.count ?? entity.itemCount ?? before) : 0;
+++                if (name && after < before)
+++                    player.awardStat('picked_up', name, before);
+++                return result;
+++            };
+++        }
+++        // ---- asleep (ServerPlayer.startSleepInBed: sleep_in_bed; startSleeping: time_since_rest back to 0)
+++        const sleepIn = player.sleepIn;
+++        if (sleepIn) {
+++            player.sleepIn = (...args) => {
+++                const result = sleepIn(...args);
+++                player.awardStat('custom', 'sleep_in_bed');
+++                player.resetStat('custom', 'time_since_rest');
+++                return result;
+++            };
+++        }
+++    });
+++    // ---- a block placed: its item used (BlockItem.useOn); the held stack is not one less yet
+++    player.on('blockPlaced', () => {
+++        const held = player.inventory?.slots[36 + player.heldItemSlot];
+++        if (held)
+++            player.awardStat('used', held.name);
+++    });
+++    // ---- a block mined outside creative (Block.playerDestroy), its tool used (ItemStack.mineBlock)
+++    player.on('dug_done', (data, _resp, cancelled) => {
+++        if (cancelled || player.gameMode === 1 || !data?.block)
+++            return;
+++        player.awardStat('mined', data.block.name);
+++        const held = player.inventory?.slots[36 + player.heldItemSlot];
+++        if (held && MINING_TOOL.test(held.name))
+++            player.awardStat('used', held.name);
+++    });
+++    // ---- a tool broken (ItemStack.hurtAndBreak: ITEM_BROKEN)
+++    player.on('toolBroke', (item) => {
+++        if (item?.name)
+++            player.awardStat('broken', item.name);
+++    });
+++    // ---- the held stack thrown, Q or Ctrl+Q (ServerPlayer.drop, traced: dropped and drop)
+++    player.on('item_drop_done', (data, _resp, cancelled) => {
+++        const name = serv.mcData.items[data?.blockDropId]?.name;
+++        if (cancelled || !name)
+++            return;
+++        player.awardStat('dropped', name, data.blockDropCount ?? 1);
+++        player.awardStat('custom', 'drop');
+++    });
+++    // ---- leaving (ServerGamePacketListenerImpl.onDisconnect), before the player is saved
+++    player.once('disconnected', () => {
+++        if (player.inWorld)
+++            player.awardStat('custom', 'leave_game');
+++    });
++ };
++ exports.player = player;
+ diff --git a/dist/lib/modules/tabComplete.js b/dist/lib/modules/tabComplete.js
+ index e81ba17aadb3cdecb998fb0abd669832d154da5e..43bbc03deccc160f94d4a242dba843286430b9e5 100644
+ --- a/dist/lib/modules/tabComplete.js
+@@ -5713,6 +6818,79 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379c
+          const newDataCompressed = await (0, node_gzip_1.gzip)((0, prismarine_nbt_1.writeUncompressed)(newUncompressedData));
+          try {
+              await fs_1.promises.mkdir(`${worldFolder}/playerdata/`, { recursive: true });
++diff --git a/dist/lib/registryCodec.js b/dist/lib/registryCodec.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..25baae1e1cbe68f6f8a630a354c08568958c9089
++--- /dev/null
+++++ b/dist/lib/registryCodec.js
++@@ -0,0 +1,67 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.registryCodecOf = void 0;
+++// (Orthros) The registries sent in the configuration phase (minecraft-protocol's registry_data, from the version's
+++// login packet data) with the biome registry the chunks are written with: the version's own biomes in their id order
+++// (minecraft-data's biomes, which prismarine-chunk writes). 1.21.4's login packet data is 1.21.3's, without
+++// pale_garden: every biome after it was one id off for the clients (a plains chunk read as old_growth_spruce_taiga).
+++// A biome the data lacks gets its vanilla element when known, else one made from minecraft-data's (its temperature,
+++// rain and sky colour over the plains').
+++const nbt = {
+++    byte: (value) => ({ type: 'byte', value }),
+++    int: (value) => ({ type: 'int', value }),
+++    float: (value) => ({ type: 'float', value }),
+++    double: (value) => ({ type: 'double', value }),
+++    string: (value) => ({ type: 'string', value }),
+++    comp: (value) => ({ type: 'compound', value })
+++};
+++const caveMood = () => nbt.comp({ sound: nbt.string('minecraft:ambient.cave'), tick_delay: nbt.int(6000), block_search_extent: nbt.int(8), offset: nbt.double(2) });
+++/** vanilla elements of biomes an older version's data lacks (data/minecraft/worldgen/biome of their version) */
+++const KNOWN = {
+++    // 1.21.4 (the 26.3 jar's pale_garden.json has the same values; dry_foliage_color came in 1.21.5): no music
+++    pale_garden: () => nbt.comp({
+++        has_precipitation: nbt.byte(1),
+++        temperature: nbt.float(0.7),
+++        downfall: nbt.float(0.8),
+++        effects: nbt.comp({
+++            fog_color: nbt.int(0x817770),
+++            sky_color: nbt.int(0xb9b9b9),
+++            water_color: nbt.int(0x76889d),
+++            water_fog_color: nbt.int(0x556980),
+++            foliage_color: nbt.int(0x878d76),
+++            grass_color: nbt.int(0x778272),
+++            mood_sound: caveMood(),
+++            music_volume: nbt.float(0)
+++        })
+++    })
+++};
+++const registryCodecOf = (mcData) => {
+++    const codec = mcData?.loginPacket?.dimensionCodec;
+++    const registry = codec?.['minecraft:worldgen/biome'];
+++    const biomes = mcData?.biomesArray;
+++    if (!Array.isArray(registry?.entries) || !Array.isArray(biomes) || !biomes.length)
+++        return codec;
+++    const ordered = [...biomes].sort((a, b) => a.id - b.id);
+++    const keys = registry.entries.map(e => e.key);
+++    if (ordered.length === keys.length && ordered.every((b, i) => b.id === i && keys[i] === `minecraft:${b.name}`))
+++        return codec;
+++    const byKey = new Map(registry.entries.map(e => [e.key, e]));
+++    const template = byKey.get('minecraft:plains')?.value;
+++    const entries = ordered.map((biome) => {
+++        const key = `minecraft:${biome.name}`;
+++        const known = byKey.get(key);
+++        if (known)
+++            return known;
+++        if (KNOWN[biome.name])
+++            return { key, value: KNOWN[biome.name]() };
+++        const value = structuredClone(template ?? nbt.comp({ effects: nbt.comp({ fog_color: nbt.int(12638463), water_color: nbt.int(4159204), water_fog_color: nbt.int(329011) }) }));
+++        value.value.has_precipitation = nbt.byte(biome.has_precipitation === false || biome.precipitation === 'none' ? 0 : 1);
+++        value.value.temperature = nbt.float(biome.temperature ?? 0.8);
+++        value.value.downfall ??= nbt.float(0.4);
+++        if (typeof biome.color === 'number')
+++            value.value.effects.value.sky_color = nbt.int(biome.color);
+++        return { key, value };
+++    });
+++    return { ...codec, 'minecraft:worldgen/biome': { ...registry, entries } };
+++};
+++exports.registryCodecOf = registryCodecOf;
+ diff --git a/dist/lib/vanillaText.js b/dist/lib/vanillaText.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..fb9d7eec90eab95d438f7d721b3bfe39a1452603
+diff --git a/src/advancementsTree.ts b/src/advancementsTree.ts
+index d019a6ba795c0a87999abbb41b68cc7e901144a1..457fa23bb5f123de211bd327935a17c1a1bc04b4 100644
+--- a/src/advancementsTree.ts
++++ b/src/advancementsTree.ts
+@@ -184,9 +184,14 @@ export class StatsCounter {
+  * StatsRegistry.java on Mojang's 26.3 server; its other tables add BLOCK_ITEM_26_3's blocks only) */
+ const CUSTOM_STATS_26_3 = CUSTOM_STATS.flatMap((stat): typeof CUSTOM_STATS => (stat[0] === 'sleep_in_bed' ? [stat, ['sleep_in_straw_bed', 'default']] : [stat]))
+ 
++/** 1.21.4's custom statistics (the browser's single player, Space Squid: its stats.js): 26.1's without the two its
++ * language lacks, happy_ghast_one_cm (1.21.6) and nautilus_one_cm (1.21.11) */
++const CUSTOM_STATS_1_21_4 = CUSTOM_STATS.filter(([name]) => name !== 'happy_ghast_one_cm' && name !== 'nautilus_one_cm')
++
+ /** the custom statistics of the version: their id is their place in the list; [] when the client does not know them */
+ export const customStatsOf = (version: string | undefined) => {
+   if (version === '26.1' || version === '26.2') return CUSTOM_STATS
++  if (version === '1.21.4') return CUSTOM_STATS_1_21_4
+   return version === '26.3' ? CUSTOM_STATS_26_3 : []
+ }
+ 
+diff --git a/src/localServerMultiplayer.ts b/src/localServerMultiplayer.ts
+index e4c3abac9fdacf5792fa502d08ffebc295ae2e37..90fb6221f8d52159520a971805b2766b4f78fb8e 100644
+--- a/src/localServerMultiplayer.ts
++++ b/src/localServerMultiplayer.ts
+@@ -124,6 +124,9 @@ const hostBrowserWorld = async (server: NonNullable<typeof localServer>, { gameM
+       if (commands) player.op = true
+       return
+     }
++    // (an operator guest's level: GAMEMASTER, 2 — IntegratedServer.getCustomPermissionLevel —, which Space Squid tells
++    // its client: permissionLevel.js)
++    player.opLevel = 2
+     player.op = commands
+     // (the guest's mode from its login on, as the game forces its LAN mode — PlayerList.placeNewPlayer: in the login
+     // packet —: set once Space Squid has read the guest's saved data — its first loading status cleared, before the login
+diff --git a/src/mineflayer/spectatorLocalServer.ts b/src/mineflayer/spectatorLocalServer.ts
+index eff9edf7825cdaf8bbe840c5ae4af76b24d336df..342fa079520be2551c13a7a44eddc22583000eab 100644
+--- a/src/mineflayer/spectatorLocalServer.ts
++++ b/src/mineflayer/spectatorLocalServer.ts
+@@ -3,34 +3,45 @@
+  * ServerGamePacketListenerImpl): the spectator menu's teleport to a player (ServerboundTeleportToEntityPacket), and a click
+  * on an entity viewing through it (ServerPlayer.attack before 26.1, handleSpectateEntity since) — never an attack —, the
+  * view given back by the sneak key, when the entity is gone or out of spectator mode (ServerPlayer.tick, setGameMode).
+- * While the view is an entity's, the player is kept near it, which keeps its chunks sent (vanilla moves the player with
+- * its camera every tick).
++ * While the view is an entity's, the player moves with it every server tick, its rotation too (ServerPlayer.tick:
++ * absSnapTo, the chunks following), and its client's own moves are not taken (the game's client sends none then:
++ * LocalPlayer.sendPosition only for a controlled camera); each change of view puts the player where the new view is
++ * (ServerPlayer.setCamera: teleportTo, then the camera packet).
+  */
+ 
+ type Vec = { x: number, y: number, z: number, clone (): Vec, distanceTo (other: Vec): number }
+-type LocalEntity = { id: number, position: Vec, world?: unknown }
++type LocalEntity = { id: number, position: Vec, world?: unknown, type?: string, yaw?: number, yawDeg?: number, pitch?: number, onGround?: boolean }
+ type LocalPlayer = LocalEntity & {
+   uuid: string
+   gameMode: number
+   crouching?: boolean
++  yaw: number
++  pitch: number
+   world: { dimensionId?: unknown }
+   _client: { on (event: string, listener: (packet: any) => void): void, write (name: string, data: any): void }
+   on (event: string, listener: (...args: any[]) => void): void
+   teleport (position: Vec): Promise<void>
++  sendPosition (position: Vec, onGround: boolean, teleport?: boolean): Promise<boolean>
+   changeWorld (world: unknown, options: { dimension?: unknown, position?: Vec }): Promise<void>
+ }
+ type LocalServer = {
+   players: LocalPlayer[]
+   entities: Record<number, LocalEntity | undefined>
+   on (event: string, listener: (...args: any[]) => void): void
++  removeListener (event: string, listener: (...args: any[]) => void): void
+ }
+ 
+ const SPECTATOR = 3
+-/** how far the viewed entity may go from the player before the player is moved to it (its chunks kept sent) */
+-const FOLLOW_DISTANCE = 16
+ 
+ const sameUuid = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.replaceAll('-', '').toLowerCase() === b.replaceAll('-', '').toLowerCase()
+ 
++/** degrees as the protocol's byte angle (-128…127), as Space Squid keeps a player's yaw and pitch */
++const angleByte = (degrees: number) => {
++  let b = Math.floor((((degrees % 360) + 360) % 360) * 256 / 360)
++  if (b > 127) b -= 256
++  return b
++}
++
+ const servers = new WeakSet<object>()
+ 
+ export const installLocalServerSpectator = (server: LocalServer | undefined) => {
+@@ -45,12 +56,12 @@ const spectatorPlayer = (server: LocalServer, player: LocalPlayer) => {
+     if (entity.world && entity.world !== player.world) await player.changeWorld(entity.world, { dimension: (entity.world as { dimensionId?: unknown }).dimensionId, position: entity.position.clone() })
+     else await player.teleport(entity.position.clone())
+   }
+-  /** ServerPlayer.setCamera: the player to the new camera's place, then the camera packet */
++  /** ServerPlayer.setCamera: the player to the new camera's place (its own: where it is), then the camera packet */
+   const setCamera = (entity: LocalEntity | null) => {
+     const next = entity && entity !== player ? entity : null
+     if (next === camera) return
+     camera = next
+-    if (next) void moveTo(next).catch(() => {})
++    void moveTo(next ?? player).catch(() => {})
+     player._client.write('camera', { cameraId: (next ?? player).id })
+   }
+ 
+@@ -58,6 +69,11 @@ const spectatorPlayer = (server: LocalServer, player: LocalPlayer) => {
+   player.on('attack_cancel', (_data: unknown, cancel: () => void) => {
+     if (player.gameMode === SPECTATOR) cancel()
+   })
++  // (its client's own moves while it looks through an entity: not taken, nothing sent back — the server's moves and
++  // teleports pass)
++  player.on('move_cancel', (data: { teleport?: boolean }, cancel: (defaultCancel?: boolean) => void) => {
++    if (camera && !data.teleport) cancel(false)
++  })
+   player._client.on('use_entity', (packet: { target: number, mouse: number | string }) => {
+     if (player.gameMode !== SPECTATOR || (packet.mouse !== 1 && packet.mouse !== 'attack')) return
+     const entity = server.entities[packet.target]
+@@ -77,6 +93,7 @@ const spectatorPlayer = (server: LocalServer, player: LocalPlayer) => {
+     void moveTo(target).catch(() => {})
+   })
+ 
++  // ServerPlayer.tick: with its camera every server tick (none while the game is paused)
+   const tick = () => {
+     if (!camera) return
+     const gone = !server.entities[camera.id] && !server.players.includes(camera as LocalPlayer)
+@@ -84,8 +101,16 @@ const spectatorPlayer = (server: LocalServer, player: LocalPlayer) => {
+       setCamera(null)
+       return
+     }
+-    if ((camera.world && camera.world !== player.world) || camera.position.distanceTo(player.position) > FOLLOW_DISTANCE) void moveTo(camera).catch(() => {})
++    if (camera.world && camera.world !== player.world) {
++      void moveTo(camera).catch(() => {})
++      return
++    }
++    // (absSnapTo: its place and rotation — a player's kept as protocol bytes, another entity's in degrees)
++    const isPlayer = camera.type === 'player'
++    player.yaw = isPlayer ? camera.yaw ?? player.yaw : angleByte(camera.yawDeg ?? camera.yaw ?? 0)
++    player.pitch = isPlayer ? camera.pitch ?? player.pitch : angleByte(camera.pitch ?? 0)
++    void player.sendPosition(camera.position.clone(), !!camera.onGround, true).catch(() => {})
+   }
+-  const timer = setInterval(tick, 50)
+-  player._client.on('end', () => clearInterval(timer))
++  server.on('tick', tick)
++  player._client.on('end', () => server.removeListener('tick', tick))
+ }

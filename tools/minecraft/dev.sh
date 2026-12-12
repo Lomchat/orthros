@@ -14,8 +14,9 @@
 #                                                 (http://127.0.0.1:<port>/ports/minecraft/minecraft-survie/), with the
 #                                                 sound pack (lock.json sounds) of data/engines/ or $ORTHROS_MC_SOUNDS_ENGINES,
 #                                                 the game's languages, vanilla assets (lock.json vanillaAssets),
-#                                                 title-screen panorama (lock.json panorama) and font (lock.json
-#                                                 fonts: fonts.mjs) when the builds' caches have
+#                                                 title-screen panorama (lock.json panorama), font (lock.json
+#                                                 fonts: fonts.mjs) and built-in resource packs (lock.json
+#                                                 builtInPacks: builtin-packs.mjs) when the builds' caches have
 #                                                 them or Mojang can be reached (else the live release's vanilla-assets/),
 #                                                 brotli copies as an install makes them (brotli-copies.mjs);
 #                                                 $ORTHROS_MC_CLIENT_VERSIONS (26.3,26.1: the versions offered),
@@ -112,6 +113,7 @@ case $cmd in
     mc_sounds_map "$tree" "$data/engines"
     mc_renderer_scripts "$tree" "$data/engines"
     mc_entity_models "$tree"
+    mc_biome_colormaps "$tree"
     mc_minecraft_data "$tree"
     baseline_lock
     # (the version data the client's build keeps in generated/ is made again only when missing or for another
@@ -158,6 +160,10 @@ case $cmd in
     # made into TrueType as an install makes it —; optional the same way: without it the client draws with Mojangles)
     node "$root/tools/minecraft/fonts.mjs" --jar "$base/cache/mc-worldgen/client.jar" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
       echo "dev.sh: no game font in this dev release (fonts.mjs failed): the client draws with Mojangles" >&2
+    # (the game's built-in resource packs, lock.json builtInPacks — from the builds' cache or Mojang, as an install puts
+    # them —; optional the same way: without them the packs screen lists none)
+    node "$root/tools/minecraft/builtin-packs.mjs" --app "$rel/app" --cache "$base/cache/lang" > /dev/null ||
+      echo "dev.sh: no built-in resource packs in this dev release (builtin-packs.mjs failed)" >&2
     # (brotli copies, as an install makes them — after every file of the release is in place —: a measurement on a slow
     # link sees the bytes players get — those of a build before kept by their digests, so a rebuild compresses only what
     # changed)

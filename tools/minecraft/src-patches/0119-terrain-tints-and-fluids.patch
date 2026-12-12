@@ -1,0 +1,76 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 8ca644979e0a1f10570a3917b62de35d6b098f9a..e1f1a222b85cf9cae8a48e6c86806941a3b9a921 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -6804,7 +6804,7 @@ index 1c9bea97b5c079bddf4e4932f3ced590300740cb..82e4468da420406b649231881df29771
+  
+  export interface ExportedWorldGeometry {
+ diff --git a/src/mesher-shared/faceOcclusion.ts b/src/mesher-shared/faceOcclusion.ts
+-index f4389c87da07b183c5f03594827de0bf3773154c..d8ffc162d3c4ae37054b0a3d1032d87cb00f92d6 100644
++index f4389c87da07b183c5f03594827de0bf3773154c..a74a837c529f58acf0143608b077082aa83e2f1e 100644
+ --- a/src/mesher-shared/faceOcclusion.ts
+ +++ b/src/mesher-shared/faceOcclusion.ts
+ @@ -236,7 +236,8 @@ function worldFaceRect(
+@@ -6842,7 +6842,7 @@ index f4389c87da07b183c5f03594827de0bf3773154c..d8ffc162d3c4ae37054b0a3d1032d87c
+  export function faceIsCulled(
+    version: string,
+    currentElement: BlockElement,
+-@@ -354,7 +373,7 @@ export function faceIsCulled(
++@@ -354,9 +373,13 @@ export function faceIsCulled(
+    const face = currentElement.faces[faceName]
+    if (!face?.cullface) return false
+  
+@@ -6850,6 +6850,12 @@ index f4389c87da07b183c5f03594827de0bf3773154c..d8ffc162d3c4ae37054b0a3d1032d87c
+ +  if (neighborStateId === currentBlock.stateId && /glass|ice|copper_grate/.test(currentBlock.name)) {
+      return true
+    }
+++  // HalfTransparentBlock.skipRendering compares the block, not its state: a waterlogged grate still hides the
+++  // adjoining dry grate's face. Shared by the JavaScript mesher and the WebAssembly geometry bridge.
+++  if (neighborStateId && currentBlock.name.endsWith('copper_grate') &&
+++      getBlockFromStateId(version, neighborStateId).name === currentBlock.name) return true
++ 
++   if (!neighborStateId) return false
+  
+ diff --git a/src/mesher-shared/liquidGeometry.ts b/src/mesher-shared/liquidGeometry.ts
+ new file mode 100644
+@@ -7557,6 +7563,27 @@ index 0d1780c0b29c8d21164bf2d242c2a29b62016062..e05672e784fe95e412581087984fef35
+        }
+      }
+  
++diff --git a/src/mesher-shared/tests/grateOcclusion.test.ts b/src/mesher-shared/tests/grateOcclusion.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..626e6d7d5433ca4922180f7c287cd81e539c7aa8
++--- /dev/null
+++++ b/src/mesher-shared/tests/grateOcclusion.test.ts
++@@ -0,0 +1,15 @@
+++//@ts-nocheck
+++import { expect, test } from 'vitest'
+++import MinecraftData from 'minecraft-data'
+++import { faceIsCulled } from '../faceOcclusion'
+++
+++test('grates cull against the same block across waterlogged states, not other oxidation stages', () => {
+++  const data = MinecraftData('1.21.4')
+++  const grate = data.blocksByName.copper_grate
+++  const oxidized = data.blocksByName.oxidized_copper_grate
+++  const element = { from: [0, 0, 0], to: [16, 16, 16], faces: { east: { cullface: 'east' } } }
+++  const current = { name: 'copper_grate', stateId: grate.minStateId }
+++  const culled = (state) => faceIsCulled('1.21.4', element, 'east', state, current, {}, [1, 0, 0], null)
+++  expect(culled(grate.maxStateId)).toBe(true)
+++  expect(culled(oxidized.defaultState)).toBe(false)
+++})
+ diff --git a/src/mesher-shared/world.ts b/src/mesher-shared/world.ts
+ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..8195a9a0c1600b3ef90c4da74bfe5de83a072660 100644
+ --- a/src/mesher-shared/world.ts
+diff --git a/rsbuildSharedConfig.ts b/rsbuildSharedConfig.ts
+index 7973ece78ba166c5167dfc2f1256745cda25ca8a..72ad443842a4c5866933558a5a6ad7dec0bf5880 100644
+--- a/rsbuildSharedConfig.ts
++++ b/rsbuildSharedConfig.ts
+@@ -118,6 +118,8 @@ export const rspackViewerConfig = (config: any, { appendPlugins, addRules, rspac
+     // the game's entity models minecraft-renderer's patch draws (its src/three/entity/vanillaModel.ts imports
+     // ./vanillaModels.json): made at each build from the game's client jar (Orthros' tools/minecraft/entity-models.mjs)
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaModels\.json$/, path.join(__dirname, 'generated/vanillaModels.json')))
++    // Full climate colormaps: build-generated from the same pinned client jar, shared by both meshers.
++    appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/biomeColormaps\.json$/, path.join(__dirname, 'generated/biomeColormaps.json')))
+     // (and its keyframe animations, ./vanillaAnimations.json: a chunk of their own, loaded once the world shows)
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaAnimations\.json$/, path.join(__dirname, 'generated/vanillaAnimations.json')))
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/data|prismarine-physics/, (resource) => {

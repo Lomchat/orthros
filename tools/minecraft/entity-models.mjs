@@ -149,6 +149,12 @@ export const MODELS = {
   // (the block entities' models the renderer draws over their block — minecraft-renderer's blockEntityOverlays.ts: the
   // enchanting table's and the lectern's book)
   book: { layer: 'book#main', texture: 'textures/entity/enchantment/enchanting_table_book.png' },
+  // (the conduit's parts, ConduitRenderer: its shell while inactive; its cage, its two winds and its eye while active —
+  // blockEntityVisuals.ts)
+  conduit_shell: { layer: 'conduit#shell', texture: 'textures/entity/conduit/base.png' },
+  conduit_cage: { layer: 'conduit#cage', texture: 'textures/entity/conduit/cage.png' },
+  conduit_wind: { layer: 'conduit#wind', texture: 'textures/entity/conduit/wind.png' },
+  conduit_eye: { layer: 'conduit#eye', texture: 'textures/entity/conduit/closed_eye.png' },
   // (the mobs the game animates with keyframes that the renderer drew with models of its own, without the game's parts —
   // minecraft-renderer's keyframeAnimations.ts: the warden and its glowing layers (WardenRenderer's
   // LivingEntityEmissiveLayers: the same model's bioluminescent, pulsating spots, tendrils and heart parts), the frog, the

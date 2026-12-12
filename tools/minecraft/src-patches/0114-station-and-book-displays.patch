@@ -1,0 +1,1443 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 4fc027992dd5264e4b198225992084a5eac652fa..09d1c2760e60e390e71e8e7713ef0df68428aa65 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -13127,7 +13127,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d49c66e957 100644
++index b821d1897a4c4709676891643f85684014e4ff02..62be47058d3b4b69fa567a380e3e0cf84eab2a7e 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -13240,7 +13240,104 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -151,6 +223,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++@@ -140,6 +212,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
++   return defaultValue ?? new THREE.Euler()
++ }
++ 
+++/** (Orthros) An armour stand's state as its model shows it (ArmorStandRenderState): small, its arms, its base plate, its
+++ * parts' poses as its metadata gives them ({ pitch, yaw, roll }: the game's x, y, z in degrees; none: the default). */
+++export type ArmorStandLook = {
+++  small?: boolean
+++  arms?: boolean
+++  basePlate?: boolean
+++  poses?: Partial<Record<'head_pose' | 'body_pose' | 'left_arm_pose' | 'right_arm_pose' | 'left_leg_pose' | 'right_leg_pose', { pitch: number; yaw: number; roll: number }>>
+++}
+++
+++/** (Orthros) The parts' poses where an armour stand's data gives none (ArmorStand.DEFAULT_*_POSE, 26.3: the arms and the
+++ * legs turned about x and z — they were turned about x and y). */
+++const ARMOR_STAND_DEFAULT_POSES = {
+++  left_arm_pose: { pitch: -10, yaw: 0, roll: -10 },
+++  right_arm_pose: { pitch: -15, yaw: 0, roll: 10 },
+++  left_leg_pose: { pitch: -1, yaw: 0, roll: -1 },
+++  right_leg_pose: { pitch: 1, yaw: 0, roll: 1 }
+++}
+++
+++/** (Orthros) An armour stand's metadata as its look: its client flags (1 small, 4 arms, 8 no base plate), its poses. */
+++const armorStandOf = (meta): ArmorStandLook => {
+++  const flags = parseInt(meta.client_flags, 10)
+++  return {
+++    small: (flags & 0x01) !== 0,
+++    arms: (flags & 0x04) !== 0,
+++    basePlate: (flags & 0x08) === 0,
+++    poses: {
+++      head_pose: meta.head_pose,
+++      body_pose: meta.body_pose,
+++      left_arm_pose: meta.left_arm_pose,
+++      right_arm_pose: meta.right_arm_pose,
+++      left_leg_pose: meta.left_leg_pose,
+++      right_leg_pose: meta.right_leg_pose
+++    }
+++  }
+++}
+++
+++/**
+++ * An armour stand's model posed as its look gives (ArmorStandModel.setupAnim): its size, its arms and base plate shown or
+++ * not (the base plate turned back to the world's axes), each part's pose. The renderer's model is the game's mirrored: its
+++ * right arm and leg are the game's left ones. (Orthros: out of Entities.update, for a screen's armour stand too —
+++ * previewEntity.)
+++ */
+++function poseArmorStand(e: THREE.Object3D, look: ArmorStandLook, setVisible: (object: THREE.Object3D, visible: boolean) => void) {
+++  const isSmall = !!look.small
+++  const hasArms = !!look.arms
+++  const hasBasePlate = look.basePlate !== false
+++  const poses = look.poses ?? {}
+++  if (isSmall) {
+++    e.scale.set(0.5, 0.5, 0.5)
+++  } else {
+++    e.scale.set(1, 1, 1)
+++  }
+++  e.traverse(c => {
+++    switch (c.name) {
+++      case 'bone_baseplate':
+++        setVisible(c, hasBasePlate)
+++        c.rotation.y = -e.rotation.y
+++        break
+++      case 'bone_head':
+++        if (poses.head_pose) {
+++          c.setRotationFromEuler(poseToEuler(poses.head_pose))
+++        }
+++        break
+++      case 'bone_body':
+++        if (poses.body_pose) {
+++          c.setRotationFromEuler(poseToEuler(poses.body_pose))
+++        }
+++        break
+++      case 'bone_rightarm':
+++        if (c.parent?.name !== 'bone_armor') {
+++          setVisible(c, hasArms)
+++        }
+++        c.setRotationFromEuler(poseToEuler(poses.left_arm_pose ?? ARMOR_STAND_DEFAULT_POSES.left_arm_pose))
+++        break
+++      case 'bone_leftarm':
+++        if (c.parent?.name !== 'bone_armor') {
+++          setVisible(c, hasArms)
+++        }
+++        c.setRotationFromEuler(poseToEuler(poses.right_arm_pose ?? ARMOR_STAND_DEFAULT_POSES.right_arm_pose))
+++        break
+++      case 'bone_rightleg':
+++        c.setRotationFromEuler(poseToEuler(poses.left_leg_pose ?? ARMOR_STAND_DEFAULT_POSES.left_leg_pose))
+++        break
+++      case 'bone_leftleg':
+++        c.setRotationFromEuler(poseToEuler(poses.right_leg_pose ?? ARMOR_STAND_DEFAULT_POSES.right_leg_pose))
+++        break
+++    }
+++  })
+++}
+++
++ const TAU_YAW = Math.PI * 2
++ 
++ /** Prismarine yaw in radians → shortest delta from→to in (-π, π]. */
++@@ -151,6 +313,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
+  /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
+  export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
+  
+@@ -13254,7 +13351,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  /**
+   * Draws a small speaker glyph centered at the origin of the current transform.
+   * `size` is the glyph's bounding box (both width and height).
+-@@ -202,6 +281,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +371,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -13264,7 +13361,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +291,7 @@ function getUsernameTexture(
++@@ -209,6 +381,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -13272,7 +13369,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +300,12 @@ function getUsernameTexture(
++@@ -217,10 +390,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -13288,7 +13385,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +321,7 @@ function getUsernameTexture(
++@@ -236,7 +411,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -13297,7 +13394,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +350,45 @@ function getUsernameTexture(
++@@ -265,17 +440,45 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -13346,7 +13443,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +432,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +522,49 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -13398,7 +13495,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -340,7 +494,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
++@@ -340,7 +584,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
+    return undefined
+  }
+  
+@@ -13408,7 +13505,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    mcData: IndexedData | undefined,
+    entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
+    world: WorldRendererThree,
+-@@ -362,24 +517,13 @@ function getEntityMesh(
++@@ -362,24 +607,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -13440,7 +13537,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +536,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +626,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -13472,7 +13569,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +571,77 @@ export class Entities {
++@@ -402,10 +661,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -13551,7 +13648,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +693,25 @@ export class Entities {
++@@ -457,9 +783,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -13578,7 +13675,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +725,63 @@ export class Entities {
++@@ -473,19 +815,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -13643,7 +13740,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +801,46 @@ export class Entities {
++@@ -505,20 +891,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -13699,7 +13796,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,10 +883,16 @@ export class Entities {
++@@ -561,10 +973,16 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -13719,7 +13816,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      const botPos = this.worldRenderer.viewerChunkPosition
+      const VISIBLE_DISTANCE = 10 * 10
+  
+-@@ -572,6 +900,12 @@ export class Entities {
++@@ -572,6 +990,12 @@ export class Entities {
+        if (!entity) continue
+  
+        const isPlayerEntity = entityIdRaw === 'player_entity'
+@@ -13732,7 +13829,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,8 +919,14 @@ export class Entities {
++@@ -585,8 +1009,14 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -13747,7 +13844,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +939,6 @@ export class Entities {
++@@ -599,7 +1029,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -13755,7 +13852,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +959,14 @@ export class Entities {
++@@ -620,7 +1049,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -13771,7 +13868,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -664,8 +1010,335 @@ export class Entities {
++@@ -664,8 +1100,335 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -14108,7 +14205,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1374,41 @@ export class Entities {
++@@ -701,41 +1464,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -14178,7 +14275,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1426,8 @@ export class Entities {
++@@ -753,7 +1516,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -14188,7 +14285,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      })
+    }
+  
+-@@ -771,72 +1445,12 @@ export class Entities {
++@@ -771,72 +1535,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -14266,7 +14363,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1477,8 @@ export class Entities {
++@@ -863,13 +1567,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -14282,7 +14379,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1498,8 @@ export class Entities {
++@@ -889,7 +1588,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -14292,7 +14389,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1543,7 @@ export class Entities {
++@@ -933,9 +1633,7 @@ export class Entities {
+        return
+      }
+  
+@@ -14303,7 +14400,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1561,12 @@ export class Entities {
++@@ -953,8 +1651,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -14318,7 +14415,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1603,23 @@ export class Entities {
++@@ -991,13 +1693,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -14344,7 +14441,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1662,24 @@ export class Entities {
++@@ -1040,14 +1752,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -14371,7 +14468,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1697,15 @@ export class Entities {
++@@ -1065,14 +1787,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -14390,7 +14487,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+        return
+      }
+  
+-@@ -1091,12 +1724,31 @@ export class Entities {
++@@ -1091,12 +1814,31 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -14427,7 +14524,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1120,7 +1772,21 @@ export class Entities {
++@@ -1120,7 +1862,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -14450,7 +14547,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1802,22 @@ export class Entities {
++@@ -1136,14 +1892,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -14475,7 +14572,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +1826,11 @@ export class Entities {
++@@ -1152,6 +1916,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -14487,7 +14584,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +1842,14 @@ export class Entities {
++@@ -1163,9 +1932,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -14503,7 +14600,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1857,49 @@ export class Entities {
++@@ -1173,17 +1947,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -14557,7 +14654,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +1911,8 @@ export class Entities {
++@@ -1195,7 +2001,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -14567,7 +14664,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +1920,12 @@ export class Entities {
++@@ -1203,6 +2010,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -14580,7 +14677,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +1961,17 @@ export class Entities {
++@@ -1238,8 +2051,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -14600,7 +14697,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +1991,9 @@ export class Entities {
++@@ -1259,7 +2081,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -14611,7 +14708,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1280,7 +2014,7 @@ export class Entities {
++@@ -1280,7 +2104,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -14620,7 +14717,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+                }
+              }
+  
+-@@ -1292,53 +2026,54 @@ export class Entities {
++@@ -1292,53 +2116,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -14697,7 +14794,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2084,36 @@ export class Entities {
++@@ -1349,16 +2174,36 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -14735,7 +14832,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,24 +2124,24 @@ export class Entities {
++@@ -1369,24 +2214,24 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -14772,7 +14869,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      if (entity.name !== 'player' && displayTextRaw) {
+        const nameTagFixed = textDisplayMeta && (textDisplayMeta.billboard_render_constraints === 'fixed' || !textDisplayMeta.billboard_render_constraints)
+        const nameTagBackgroundColor =
+-@@ -1403,6 +2158,7 @@ export class Entities {
++@@ -1403,6 +2248,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -14780,7 +14877,78 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1491,7 +2247,9 @@ export class Entities {
++@@ -1416,69 +2262,10 @@ export class Entities {
++ 
++     const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
++     if (armorStandMeta) {
++-      const isSmall = (parseInt(armorStandMeta.client_flags, 10) & 0x01) !== 0
++-      const hasArms = (parseInt(armorStandMeta.client_flags, 10) & 0x04) !== 0
++-      const hasBasePlate = (parseInt(armorStandMeta.client_flags, 10) & 0x08) === 0
++       const isMarker = (parseInt(armorStandMeta.client_flags, 10) & 0x10) !== 0
++       mesh!.castShadow = !isMarker
++       mesh!.receiveShadow = !isMarker
++-      if (isSmall) {
++-        e.scale.set(0.5, 0.5, 0.5)
++-      } else {
++-        e.scale.set(1, 1, 1)
++-      }
++-      e.traverse(c => {
++-        switch (c.name) {
++-          case 'bone_baseplate':
++-            this.setVisible(c, hasBasePlate)
++-            c.rotation.y = -e.rotation.y
++-            break
++-          case 'bone_head':
++-            if (armorStandMeta.head_pose) {
++-              c.setRotationFromEuler(poseToEuler(armorStandMeta.head_pose))
++-            }
++-            break
++-          case 'bone_body':
++-            if (armorStandMeta.body_pose) {
++-              c.setRotationFromEuler(poseToEuler(armorStandMeta.body_pose))
++-            }
++-            break
++-          case 'bone_rightarm':
++-            if (c.parent?.name !== 'bone_armor') {
++-              this.setVisible(c, hasArms)
++-            }
++-            if (armorStandMeta.left_arm_pose) {
++-              c.setRotationFromEuler(poseToEuler(armorStandMeta.left_arm_pose))
++-            } else {
++-              c.setRotationFromEuler(poseToEuler({ yaw: -10, pitch: -10, roll: 0 }))
++-            }
++-            break
++-          case 'bone_leftarm':
++-            if (c.parent?.name !== 'bone_armor') {
++-              this.setVisible(c, hasArms)
++-            }
++-            if (armorStandMeta.right_arm_pose) {
++-              c.setRotationFromEuler(poseToEuler(armorStandMeta.right_arm_pose))
++-            } else {
++-              c.setRotationFromEuler(poseToEuler({ yaw: 10, pitch: -10, roll: 0 }))
++-            }
++-            break
++-          case 'bone_rightleg':
++-            if (armorStandMeta.left_leg_pose) {
++-              c.setRotationFromEuler(poseToEuler(armorStandMeta.left_leg_pose))
++-            } else {
++-              c.setRotationFromEuler(poseToEuler({ yaw: -1, pitch: -1, roll: 0 }))
++-            }
++-            break
++-          case 'bone_leftleg':
++-            if (armorStandMeta.right_leg_pose) {
++-              c.setRotationFromEuler(poseToEuler(armorStandMeta.right_leg_pose))
++-            } else {
++-              c.setRotationFromEuler(poseToEuler({ yaw: 1, pitch: 1, roll: 0 }))
++-            }
++-            break
++-        }
++-      })
+++      poseArmorStand(e, armorStandOf(armorStandMeta), (c, visible) => this.setVisible(c, visible))
++     }
++ 
++     // todo handle map, map_chunks events
++@@ -1491,7 +2278,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -14791,7 +14959,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2258,7 @@ export class Entities {
++@@ -1500,9 +2289,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -14802,7 +14970,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2272,45 @@ export class Entities {
++@@ -1516,35 +2303,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -14864,7 +15032,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2324,182 @@ export class Entities {
++@@ -1558,6 +2355,182 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -15047,7 +15215,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1605,12 +2547,37 @@ export class Entities {
++@@ -1605,12 +2578,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -15085,7 +15253,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2587,8 @@ export class Entities {
++@@ -1620,7 +2618,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -15095,7 +15263,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2603,14 @@ export class Entities {
++@@ -1635,13 +2634,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -15111,7 +15279,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1653,16 +2622,20 @@ export class Entities {
++@@ -1653,16 +2653,20 @@ export class Entities {
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+        targetYaw = entity.yaw
+      }
+@@ -15135,7 +15303,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+        }
+      }
+  
+-@@ -1721,29 +2694,67 @@ export class Entities {
++@@ -1721,29 +2725,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -15214,7 +15382,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2762,451 @@ export class Entities {
++@@ -1751,12 +2793,451 @@ export class Entities {
+      })
+    }
+  
+@@ -15561,7 +15729,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+ +        ageTicks: since === undefined ? undefined : (this.entityNow(e.userData) - since) / 50,
+ +        object: e
+ +      }
+-+    }
++     }
+ +    // (the entities a line or a beam starts from, then those they end at)
+ +    const wanted = new Set<number>()
+ +    const involved: SceneEntity[] = []
+@@ -15579,7 +15747,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+ +        continue
+ +      }
+ +      involved.push(e)
+-     }
+++    }
+ +    if (involved.length === 0) {
+ +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+ +      return
+@@ -15671,7 +15839,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3216,8 @@ export class Entities {
++@@ -1766,7 +3247,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -15681,7 +15849,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3227,11 @@ export class Entities {
++@@ -1776,10 +3258,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -15695,7 +15863,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3245,24 @@ export class Entities {
++@@ -1793,21 +3276,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -15728,7 +15896,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3277,58 @@ export class Entities {
++@@ -1822,11 +3308,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -15789,7 +15957,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3416,16 @@ export class Entities {
++@@ -1914,33 +3447,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -15832,7 +16000,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,27 +3473,107 @@ export class Entities {
++@@ -1988,25 +3504,138 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -15904,7 +16072,6 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+ -      }
+ -      if (playerObject.cape.map === null) {
+ -        playerObject.cape.visible = false
+--      }
+ +  /**
+ +   * (Orthros) A player's elytra as WingsLayer draws it (AvatarRenderer): its skin model's wings while an elytra — an
+ +   * equippable whose asset has wings — is worn in the chest slot, in its owner's cape while the cape is shown
+@@ -15923,7 +16090,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+ +      removeGlintOverlay(playerObject.elytra)
+ +      playerObject.userData.elytraKey = undefined
+ +      return
+-     }
+++    }
+ +    playerObject.backEquipment = 'elytra'
+ +    const glint = hasGlint(lookItem(item))
+ +    const key = `${ownCape}|${glint}`
+@@ -15950,10 +16117,41 @@ index b821d1897a4c4709676891643f85684014e4ff02..5de594bd5a3109e12fd04ad876f435d4
+ +        if (previous && previous !== playerObject.cape.map) previous.dispose()
+ +      })
+ +      .catch(error => console.error('Error loading elytra:', error))
+++  }
+++
+++  /**
+++   * (Orthros) An entity drawn outside the world, in a screen — the smithing table's armour stand (SmithingScreen: an
+++   * ArmorStandRenderState of its own) —: its model as `update` makes it, an armour stand posed by `armorStand` (its arms,
+++   * base plate and poses; the game's default poses where it gives none), what it wears and holds as `update` adds it
+++   * (armour with its trim and glint, a head item, wings, its hands' items), the armour and the wings moved with its parts;
+++   * not in the scene, not lit by the world, not animated. Its armour's textures come later (their materials take them).
+++   * Undefined without a model. `dispose` gives back what it holds, as an entity's removal does.
+++   */
+++  previewEntity(entity: SceneEntity['originalEntity'], armorStand?: ArmorStandLook): { object: THREE.Object3D; dispose: () => void } | undefined {
+++    const mesh = getEntityMesh(this.mcData, entity, this.worldRenderer, this.entitiesOptions, {})
+++    if (!mesh) return undefined
+++    mesh.name = 'mesh'
+++    noteMadeModel(mesh)
+++    const e = new THREE.Group() as unknown as SceneEntity
+++    e.name = 'entity'
+++    e.originalEntity = entity
+++    e.add(mesh)
+++    if (entity.name === 'armor_stand') poseArmorStand(e, armorStand ?? {}, (c, visible) => this.setVisible(c, visible))
+++    this.updateEntityEquipment(e, entity)
+++    followArmorParts(e)
+++    poseWings(e)
+++    e.updateMatrixWorld(true)
+++    return {
+++      object: e,
+++      dispose: () => {
+++        e.traverse(c => {
+++          if (c['additionalCleanup']) c['additionalCleanup']()
+++        })
+++        disposeObject(e)
++       }
++     }
+    }
+- }
+- 
+-@@ -2058,103 +3623,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3687,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+diff --git a/src/core/displayDemos.ts b/src/core/displayDemos.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a51cfc1087579b28489b08cfd90f57fddf1cb77
+--- /dev/null
++++ b/src/core/displayDemos.ts
+@@ -0,0 +1,70 @@
++// Orthros: what the recipe displays' demos (26.1+ SlotDisplays: with_any_potion, only_with_component, dyed_slot_demo,
++// smithing_trim — recipeBookLogic.ts resolveSlotDisplay) read of the game beyond the server's packets, for
++// recipeBook.ts' DisplayContext: the potions' registry (its size: a potion is named by its index), the items' default
++// components (the game sends a stack's components only where they differ from its type's) — which items have one, a dye's
++// colour, a trim material's key —, the server's trim materials and the dyes' colours.
++import { DYE_COLORS, DYE_NAMES } from 'minecraft-renderer/src/three/entity/mobTextures'
++import { BASE_COMPONENTS, EXTRA_COMPONENTS, POTIONS } from '../react/inventory/itemTooltipData'
++import { defaultComponent } from '../mineflayer/itemDefaults'
++
++/** The potions' registry (BuiltInRegistries.POTION: the same 46 in 26.1 and 26.3), how many */
++export const potionCount = () => POTIONS.length
++
++/** The trim material each material item provides (Items: Item.Properties.trimMaterial, read in the 26.3 jar) */
++const TRIM_MATERIAL_ITEMS: Record<string, string> = {
++  amethyst_shard: 'amethyst',
++  copper_ingot: 'copper',
++  diamond: 'diamond',
++  emerald: 'emerald',
++  gold_ingot: 'gold',
++  iron_ingot: 'iron',
++  lapis_lazuli: 'lapis',
++  netherite_ingot: 'netherite',
++  quartz: 'quartz',
++  redstone: 'redstone',
++  resin_brick: 'resin',
++}
++
++let extraComponents: Map<string, Set<string>> | undefined
++/** The default components of an item beyond the ones every item has (EXTRA_COMPONENTS, by item) */
++const extraComponentsOf = (name: string) => {
++  if (!extraComponents) {
++    extraComponents = new Map()
++    for (const [types, items] of EXTRA_COMPONENTS) {
++      for (const item of items.split(' ')) {
++        let set = extraComponents.get(item)
++        if (!set) extraComponents.set(item, set = new Set())
++        for (const type of types.split(' ')) set.add(type)
++      }
++    }
++  }
++  return extraComponents.get(name)
++}
++
++/**
++ * An item's default value of a component: a dye's `dye` (its colour: Items registers each dye with its DyeColor), a trim
++ * material's `provides_trim_material` (its material's key), the client's own defaults (itemDefaults.ts); true when it
++ * has one whose value is not known here; undefined when it has none.
++ */
++export const itemDefaultComponent = (itemName: string, type: string): unknown => {
++  const name = itemName.replace(/^minecraft:/, '')
++  if (!BASE_COMPONENTS.includes(type) && !extraComponentsOf(name)?.has(type)) return undefined
++  if (type === 'dye') return name.replace(/_dye$/, '')
++  if (type === 'provides_trim_material') return TRIM_MATERIAL_ITEMS[name] ? `minecraft:${TRIM_MATERIAL_ITEMS[name]}` : true
++  return defaultComponent(name, type) ?? true
++}
++
++/** A trim material by its key as a trim component names it: its index in the server's registry (registry_data, kept for
++ *  the item models: itemModelContext.ts) */
++export const trimMaterialHolder = (key: string) => {
++  const materials = (globalThis as any).appViewer?.playerState?.reactive?.itemModelContext?.trimMaterials as string[] | undefined
++  const bare = key.replace(/^minecraft:/, '')
++  const index = materials?.findIndex(entry => String(entry).replace(/^minecraft:/, '') === bare) ?? -1
++  return index >= 0 ? { materialId: index } : undefined
++}
++
++/** A dye's colour on a dyed item (DyeColor.getTextureDiffuseColor), by its name or id */
++export const dyeColor = (dye: string | number) => {
++  const index = typeof dye === 'number' ? dye : DYE_NAMES.indexOf(dye)
++  return DYE_COLORS[index]
++}
+diff --git a/src/core/recipeBook.ts b/src/core/recipeBook.ts
+index 979ca25b8a4fac148c346dba84425d0c6ef13e26..c10b16073ffcfd7982279de72febe1866bfd705d 100644
+--- a/src/core/recipeBook.ts
++++ b/src/core/recipeBook.ts
+@@ -8,6 +8,7 @@
+ import { proxy, ref } from 'valtio'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { itemTagIds } from '../mineflayer/blockPredicate'
++import { dyeColor, itemDefaultComponent, potionCount, trimMaterialHolder } from './displayDemos'
+ import {
+   BOOK_TYPES, BookType, DisplayContext, HolderSet, KnownRecipes, RecipeDisplay, RecipeEntry, groupCollections, holderSetItems
+ } from './recipeBookLogic'
+@@ -59,11 +60,16 @@ const fuels = () => {
+   return fuelIds.ids
+ }
+ 
+-/** What SlotDisplays resolve with: the version's items, the server's item tags, the fuels */
++/** What SlotDisplays resolve with: the version's items, the server's item tags, the fuels; the demos' potions, default
++ *  components, trim materials and dye colours (displayDemos.ts) */
+ export const displayContext: DisplayContext = {
+   itemName: id => (globalThis as any).loadedData?.items?.[id]?.name,
+   tagItems: name => itemTagIds(bot as any, name),
+   fuels,
++  potionCount,
++  defaultComponent: itemDefaultComponent,
++  trimMaterialHolder,
++  dyeColor,
+ }
+ 
+ let ingredientCache = new WeakMap<HolderSet, Set<number>>()
+diff --git a/src/core/recipeBookLogic.test.ts b/src/core/recipeBookLogic.test.ts
+index 759070748d9c3e03ecc35a7d3f9e5462770170ea..13a8d23525b2e0383061871c6ec0abf35ea3e538 100644
+--- a/src/core/recipeBookLogic.test.ts
++++ b/src/core/recipeBookLogic.test.ts
+@@ -1,7 +1,25 @@
+ import { describe, expect, test } from 'vitest'
+-import { KnownRecipes, canCraft, placeRecipe } from './recipeBookLogic'
++import { KnownRecipes, canCraft, placeRecipe, resolveSlotDisplay } from './recipeBookLogic'
+ 
+ describe('recipe book', () => {
++  test('special slot displays preserve potion variants and filter and dye their component-bearing targets', () => {
++    const names = ['tipped_arrow', 'leather_helmet', 'red_dye', 'stick']
++    const ctx = {
++      itemName: (id: number) => names[id], tagItems: () => [], fuels: () => [], potionCount: () => 3,
++      defaultComponent: (name: string, type: string) => name === 'red_dye' && type === 'dye' ? 'red' : undefined,
++      dyeColor: () => 0xb02e26,
++    }
++    const item = (id: number) => ({ type: 'item', data: id })
++    const potions = resolveSlotDisplay(ctx, { type: 'with_any_potion', data: { base: item(0) } })
++    expect(potions.map(stack => stack.components?.[0].data.potionId)).toEqual([0, 1, 2])
++    const dyes = { type: 'only_with_component', data: {
++      component: 'dye', source: { type: 'composite', data: [item(2), item(3)] },
++    } }
++    expect(resolveSlotDisplay(ctx, dyes).map(stack => stack.name)).toEqual(['red_dye'])
++    expect(resolveSlotDisplay(ctx, { type: 'dyed_slot_demo', data: { target: item(1), dye: dyes } })[0])
++      .toMatchObject({ name: 'leather_helmet', components: [{ type: 'dyed_color', data: 0xb02e26 }] })
++  })
++
+   test('a recipe is craftable only when each ingredient gets an item of its own (StackedItemContents#canCraft)', () => {
+     const planks = new Set([1, 2])
+     const stick = new Set([3])
+diff --git a/src/core/recipeBookLogic.ts b/src/core/recipeBookLogic.ts
+index 4512c9239dc155bd8f962942fca7bf3a6bedcab1..fbb497b1bccda7658d109c8d00456be25bdaebf5 100644
+--- a/src/core/recipeBookLogic.ts
++++ b/src/core/recipeBookLogic.ts
+@@ -163,6 +163,17 @@ export interface DisplayContext {
+   tagItems (name: string): Iterable<number> | undefined
+   /** the items that burn in a furnace (the any_fuel display) */
+   fuels (): number[]
++  /** (26.1+ displays) the potions of the registry, in its order: how many (with_any_potion shows each, by its id) */
++  potionCount? (): number
++  /** an item's default value of a component (its type's, which ItemStack.get falls back on): a dye's `dye` (its colour's
++   *  name), a trim material's `provides_trim_material` (the material's key); true: it has one, its value not known here;
++   *  undefined: none */
++  defaultComponent? (itemName: string, type: string): unknown
++  /** a trim material by its key, as a trim component names it (the server's registry entry: { materialId }); undefined
++   *  when the server sent none of that key */
++  trimMaterialHolder? (key: string): unknown
++  /** a dye's colour on a dyed item (DyeColor.getTextureDiffuseColor), by the dye's name or id */
++  dyeColor? (dye: string | number): number | undefined
+ }
+ 
+ const stackOf = (ctx: DisplayContext, id: number, count = 1, components?: any[]): ShownStack | undefined => {
+@@ -179,9 +190,10 @@ export const holderSetItems = (ctx: DisplayContext, set: HolderSet | string | un
+ }
+ 
+ /**
+- * The stacks a SlotDisplay shows, in the game's order (SlotDisplay#resolveForStacks). Approximations: a smithing trim's
+- * demo shows its base items untrimmed, with_any_potion its base without each potion, dyed_slot_demo its target undyed,
+- * only_with_component its source unfiltered (none of them is drawn by a crafting or furnace book).
++ * The stacks a SlotDisplay shows, in the game's order (SlotDisplay#resolveForStacks), the 26.1 demos as the game makes
++ * them: each potion on each base stack (with_any_potion: tipped arrows, ImbueRecipe), the source's stacks that have a
++ * component (only_with_component: the dyes, DyeRecipe), each target dyed with each dye (dyed_slot_demo), random base
++ * stacks trimmed with random materials (smithing_trim: the recipe toast's) — at most 16 of a demo.
+  */
+ export const resolveSlotDisplay = (ctx: DisplayContext, display: SlotDisplay | undefined): ShownStack[] => {
+   if (!display) return []
+@@ -205,14 +217,129 @@ export const resolveSlotDisplay = (ctx: DisplayContext, display: SlotDisplay | u
+     case 'tag': return stacks(holderSetItems(ctx, data))
+     case 'with_remainder': return resolveSlotDisplay(ctx, data?.input)
+     case 'composite': return (data ?? []).flatMap((d: SlotDisplay) => resolveSlotDisplay(ctx, d))
+-    case 'smithing_trim': return resolveSlotDisplay(ctx, data?.base)
+-    case 'with_any_potion': return resolveSlotDisplay(ctx, data?.base)
+-    case 'only_with_component': return resolveSlotDisplay(ctx, data?.source)
+-    case 'dyed_slot_demo': return resolveSlotDisplay(ctx, data?.target)
++    case 'smithing_trim': return smithingTrimDemo(ctx, display)
++    case 'with_any_potion': return withAnyPotion(ctx, resolveSlotDisplay(ctx, data?.base))
++    case 'only_with_component': {
++      const type = bareId(data?.component)
++      return resolveSlotDisplay(ctx, data?.source).filter(stack => componentOf(ctx, stack, type) !== undefined)
++    }
++    case 'dyed_slot_demo': return dyedSlotDemo(ctx, resolveSlotDisplay(ctx, data?.target), resolveSlotDisplay(ctx, data?.dye))
+     default: return []
+   }
+ }
+ 
++// ---------------------------------------------------------------- the 26.1 demos (SlotDisplay's records)
++const bareId = (id: unknown) => String(id ?? '').replace(/^minecraft:/, '')
++
++/** ItemStack.get: the stack's own component, else its item's default; undefined: none */
++const componentOf = (ctx: DisplayContext, stack: ShownStack, type: string): unknown => {
++  const own = stack.components?.find(c => bareId(c?.type) === type)
++  if (own) return own.data ?? true
++  return ctx.defaultComponent?.(stack.name, type)
++}
++
++/** The stack with a component set (ItemStack.set), the others kept; `count` its new count (copyWithCount) */
++const withComponent = (stack: ShownStack, type: string, data: unknown, count = stack.count): ShownStack => ({
++  ...stack,
++  count,
++  components: [...(stack.components ?? []).filter(c => bareId(c?.type) !== type), { type, data }],
++})
++
++/** SlotDisplay.WithAnyPotion: for each potion of the registry, in its order, each stack with that potion's contents */
++const withAnyPotion = (ctx: DisplayContext, stacks: ShownStack[]): ShownStack[] => {
++  const out: ShownStack[] = []
++  const potions = ctx.potionCount?.() ?? 0
++  for (let potionId = 0; potionId < potions; potionId++) {
++    for (const stack of stacks) out.push(withComponent(stack, 'potion_contents', { potionId, customEffects: [] }))
++  }
++  return out
++}
++
++const WHITE_DYE = 0xf9_ff_fe
++/** DyedItemColor.applyDyes: the stack (one of it) dyed with the dyes' colours mixed with its own (by their sums, their
++ *  brightness kept: the game's int and float steps) */
++const applyDyes = (ctx: DisplayContext, stack: ShownStack, dyes: number[]): ShownStack => {
++  let red = 0
++  let green = 0
++  let blue = 0
++  let intensity = 0
++  let count = 0
++  const add = (rgb: number) => {
++    const [r, g, b] = [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff]
++    intensity += Math.max(r, g, b)
++    red += r
++    green += g
++    blue += b
++    count++
++  }
++  const current = componentOf(ctx, stack, 'dyed_color') as number | { color?: number, rgb?: number } | true | undefined
++  const currentRgb = typeof current === 'number' ? current : typeof current === 'object' ? current.color ?? current.rgb : undefined
++  if (typeof currentRgb === 'number') add(currentRgb)
++  for (const dye of dyes) add(dye)
++  const [r, g, b] = [Math.trunc(red / count), Math.trunc(green / count), Math.trunc(blue / count)]
++  const average = Math.fround(intensity / count)
++  const max = Math.max(r, g, b)
++  const scaled = (c: number) => Math.trunc(Math.fround(Math.fround(c * average) / max))
++  return withComponent(stack, 'dyed_color', (scaled(r) << 16) | (scaled(g) << 8) | scaled(b), 1)
++}
++
++/** SlotDisplay.DyedSlotDemo: each target dyed with each dye in turn (targets first: applyDemoTransformation), at most 16 */
++const dyedSlotDemo = (ctx: DisplayContext, targets: ShownStack[], dyes: ShownStack[]): ShownStack[] => {
++  const out: ShownStack[] = []
++  for (let i = 0; i < targets.length * dyes.length && out.length < 16; i++) {
++    // (the dye's colour: its dye component, white without one — ItemStack.getOrDefault)
++    const dye = componentOf(ctx, dyes[Math.trunc(i / targets.length)], 'dye')
++    const color = typeof dye === 'string' || typeof dye === 'number' ? ctx.dyeColor?.(typeof dye === 'string' ? bareId(dye) : dye) : undefined
++    out.push(applyDyes(ctx, targets[i % targets.length], [color ?? WHITE_DYE]))
++  }
++  return out
++}
++
++/** The random source of a smithing trim demo, the same for each resolution of the same display (the game seeds it with
++ *  the display's identity hash) */
++const demoSeeds = new WeakMap<object, number>()
++const demoRandom = (display: object) => {
++  let seed = demoSeeds.get(display)
++  if (seed === undefined) demoSeeds.set(display, seed = Math.trunc(Math.random() * 2 ** 32))
++  let state = seed >>> 0
++  // (mulberry32)
++  return () => {
++    state = (state + 0x6d_2b_79_f5) >>> 0
++    let t = state
++    t = Math.imul(t ^ (t >>> 15), t | 1)
++    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
++    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32
++  }
++}
++
++/** SmithingTrimRecipe.applyTrim: one of the base with the material item's trim material and the pattern; none (undefined)
++ *  when the material gives none or the base already has that trim */
++const applyTrim = (ctx: DisplayContext, base: ShownStack, material: ShownStack, pattern: unknown): ShownStack | undefined => {
++  const provided = componentOf(ctx, material, 'provides_trim_material') as any
++  // (an EitherHolder: a registry holder, or the material's key — an item's default names its key)
++  const holder = provided && typeof provided === 'object' && 'hasHolder' in provided ? provided.material : provided
++  if (holder === undefined || holder === true) return undefined
++  const trim = { material: typeof holder === 'string' ? ctx.trimMaterialHolder?.(holder) ?? holder : holder, pattern }
++  if (JSON.stringify(componentOf(ctx, base, 'trim')) === JSON.stringify(trim)) return undefined
++  return withComponent(base, 'trim', trim, 1)
++}
++
++/** SlotDisplay.SmithingTrimDemoSlotDisplay: a random base stack trimmed with a random material, 256 times at most, until
++ *  16 are made */
++const smithingTrimDemo = (ctx: DisplayContext, display: SlotDisplay): ShownStack[] => {
++  const bases = resolveSlotDisplay(ctx, display.data?.base)
++  const materials = resolveSlotDisplay(ctx, display.data?.material)
++  if (!bases.length || !materials.length) return []
++  const random = demoRandom(display)
++  const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)]
++  const out: ShownStack[] = []
++  for (let i = 0; i < 256 && out.length < 16; i++) {
++    const trimmed = applyTrim(ctx, pick(bases), pick(materials), display.data?.pattern)
++    if (trimmed) out.push(trimmed)
++  }
++  return out
++}
++
+ /** Whether two stacks are the same item with the same components (ItemStack#isSameItemSameComponents) */
+ export const sameStack = (a: ShownStack, b: ShownStack) => a.id === b.id && JSON.stringify(a.components ?? []) === JSON.stringify(b.components ?? [])
+ 
+diff --git a/src/react/GuiItem.tsx b/src/react/GuiItem.tsx
+index f74afac6b3ccd4ad14bf57e7b6bd2f6d66725c47..8f6f91520df2e224cae63d58a1ea5371987ef499 100644
+--- a/src/react/GuiItem.tsx
++++ b/src/react/GuiItem.tsx
+@@ -8,12 +8,15 @@ import { resolveItemTextures } from './inventory/sharedConnectorSetup'
+ import { itemGlintTexture } from './inventory/itemIconLook'
+ 
+ const icons = new Map<string, Promise<string | null>>()
++/** (Orthros) an icon that changes while shown (a compass's needle) or is not drawn whole yet (an armour trim whose
++ *  palettes still load): made again this often, not kept */
++const LIVE_MS = 250
+ 
+-const iconOf = async (name: string, components?: unknown[]): Promise<string | null> => {
++const iconOf = async (name: string, components?: unknown[], onLive?: () => void): Promise<string | null> => {
+   const key = components?.length ? `${name}:${JSON.stringify(components)}` : name
+   let icon = icons.get(key)
+   if (!icon) {
+-    const { texture, blockTexture } = resolveItemTextures({ name, components: components as any[] | undefined })
++    const { texture, blockTexture, live } = resolveItemTextures({ name, components: components as any[] | undefined })
+     if (typeof texture === 'string') {
+       icon = Promise.resolve(texture)
+     } else if (blockTexture) {
+@@ -23,22 +26,28 @@ const iconOf = async (name: string, components?: unknown[]): Promise<string | nu
+       // (the atlases not there yet: asked again next time)
+       return null
+     }
+-    icons.set(key, icon)
++    if (live) onLive?.()
++    else icons.set(key, icon)
+   }
+   return icon
+ }
+ 
+ export const GuiItem = ({ item, x, y }: { item: { name: string, components?: unknown[] }, x: number, y: number }) => {
+   const [src, setSrc] = useState<string | null>(null)
++  const [redraw, setRedraw] = useState(0)
+   useEffect(() => {
+     let cancelled = false
+-    void iconOf(item.name, item.components).then(url => {
++    let timer: ReturnType<typeof setTimeout> | undefined
++    void iconOf(item.name, item.components, () => {
++      timer = setTimeout(() => setRedraw(n => n + 1), LIVE_MS)
++    }).then(url => {
+       if (!cancelled) setSrc(url)
+     })
+     return () => {
+       cancelled = true
++      clearTimeout(timer)
+     }
+-  }, [item.name, item.components])
++  }, [item.name, item.components, redraw])
+   if (!src) return null
+   const glint = itemGlintTexture(item as any)
+   if (!glint) return <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, imageRendering: 'pixelated', pointerEvents: 'none' }} />
+diff --git a/src/react/inventory/MountModelViewer.tsx b/src/react/inventory/MountModelViewer.tsx
+index 5fbd5fcdefff3328aac42b54821934c700f75e0e..3d2cf3850d913f87c9f01da5d6c46855ea380c10 100644
+--- a/src/react/inventory/MountModelViewer.tsx
++++ b/src/react/inventory/MountModelViewer.tsx
+@@ -26,7 +26,7 @@ const LIGHT_BASE_COLOR_KEY = 'entityLightBaseColor'
+  * dispose listener on each (three.js), which neither dispose() nor a lost context removes, so a renderer per opening
+  * would stay reachable for as long as those last. Made again when its context was lost. */
+ let previewRenderer: THREE.WebGLRenderer | undefined
+-const getPreviewRenderer = () => {
++export const getPreviewRenderer = () => {
+   if (previewRenderer?.getContext().isContextLost()) {
+     try {
+       releaseWebGLRenderer(previewRenderer)
+@@ -40,6 +40,29 @@ const getPreviewRenderer = () => {
+   return previewRenderer
+ }
+ 
++/** A scene lit as the game lights an entity in a screen (ENTITY_IN_UI_LIGHTS: fixed to the view — the camera looking
++ * along -z unturned, the scene's axes are the view's) */
++export const addEntityInUiLights = (scene: THREE.Scene) => {
++  scene.add(new THREE.AmbientLight(0xff_ff_ff, AMBIENT_LIGHT * Math.PI))
++  for (const [x, y, z] of ENTITY_IN_UI_LIGHTS) {
++    const light = new THREE.DirectionalLight(0xff_ff_ff, DIFFUSE_LIGHT * Math.PI)
++    light.position.set(x, y, z).normalize()
++    scene.add(light)
++  }
++}
++
++/** A material shaded under those lights as the game's: the light at most 1, the colour never brighter than the
++ * texture's (minecraft_mix_light's min(1, …)) */
++export const entityInUiShading = (material: THREE.Material) => {
++  material.onBeforeCompile = (shader) => {
++    shader.fragmentShader = shader.fragmentShader.replace(
++      'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
++      'vec3 outgoingLight = min(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, diffuseColor.rgb) + totalEmissiveRadiance;',
++    )
++  }
++  material.customProgramCacheKey = () => 'orthros-entity-in-ui'
++}
++
+ /** The preview's own copy of one of the world's materials (its textures still shared), at its colour before the world's
+  * light: the world's are lit by the light where the entity stands (near black at night or under a roof), the game
+  * draws the entity in the inventory at full brightness. */
+@@ -50,14 +73,7 @@ const previewMaterial = (material: THREE.Material, copies: Map<THREE.Material, T
+     const base = material.userData?.[LIGHT_BASE_COLOR_KEY]
+     const { color } = copy as THREE.Material & { color?: THREE.Color }
+     if (color instanceof THREE.Color && base && [base.r, base.g, base.b].every(Number.isFinite)) color.setRGB(base.r, base.g, base.b)
+-    // (the light at most 1: the colour never brighter than the texture's — minecraft_mix_light's min(1, …))
+-    copy.onBeforeCompile = (shader) => {
+-      shader.fragmentShader = shader.fragmentShader.replace(
+-        'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+-        'vec3 outgoingLight = min(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, diffuseColor.rgb) + totalEmissiveRadiance;',
+-      )
+-    }
+-    copy.customProgramCacheKey = () => 'orthros-entity-in-ui'
++    entityInUiShading(copy)
+     copies.set(material, copy)
+   }
+   return copy
+@@ -138,13 +154,7 @@ export const MountModelViewer = ({ entityId, width, height, fallback }: {
+     camera.lookAt(0, centre, 0)
+ 
+     const scene = new THREE.Scene()
+-    // (fixed to the view, as the game's: the camera looks along -z unturned, so the scene's axes are the view's)
+-    scene.add(new THREE.AmbientLight(0xff_ff_ff, AMBIENT_LIGHT * Math.PI))
+-    for (const [x, y, z] of ENTITY_IN_UI_LIGHTS) {
+-      const light = new THREE.DirectionalLight(0xff_ff_ff, DIFFUSE_LIGHT * Math.PI)
+-      light.position.set(x, y, z).normalize()
+-      scene.add(light)
+-    }
++    addEntityInUiLights(scene)
+     // (the pitch towards the mouse turns the model about its middle)
+     const pivot = new THREE.Group()
+     pivot.position.set(0, centre, 0)
+diff --git a/src/react/inventory/RecipeBook.tsx b/src/react/inventory/RecipeBook.tsx
+index ff98306932e6b86003030af97d0b7e90da466f00..63326979bb00cfea1a04f0a0750b660e6db9b04d 100644
+--- a/src/react/inventory/RecipeBook.tsx
++++ b/src/react/inventory/RecipeBook.tsx
+@@ -248,7 +248,8 @@ const collectionSearch = (view: CollectionView) => {
+     const stacks = view.entries.flatMap(resultsOf)
+     const items = (globalThis as any).loadedData?.items ?? {}
+     found = {
+-      texts: stacks.map(stack => String(items[stack.id]?.displayName ?? stack.name).toLowerCase()),
++      // (a stack with components by its own name: a tipped arrow by its potion's)
++      texts: stacks.map(stack => String((stack.components && tooltipItem(stack).displayName) || (items[stack.id]?.displayName ?? stack.name)).toLowerCase()),
+       ids: stacks.map(stack => `minecraft:${stack.name}`),
+     }
+     searchTexts.set(view.entries, found)
+diff --git a/src/react/inventory/SmithingArmorStand.tsx b/src/react/inventory/SmithingArmorStand.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d44c45aa2fc3a1c1946a278512c05f8c8bc78ed
+--- /dev/null
++++ b/src/react/inventory/SmithingArmorStand.tsx
+@@ -0,0 +1,158 @@
++// Orthros: the smithing table's armour stand (SmithingScreen, 1.20+; read in the 26.3 client jar): the result slot's item
++// on an armour stand of the screen's own (updateArmorStandPreview) — armour worn in its slot with its trim and glint, a
++// head or a pumpkin on its head, an elytra on its back, anything else in its left hand —, nothing on it without a result;
++// drawn in the box (121, 20)–(161, 80) as GuiGraphicsExtractor.entity draws it (GuiEntityRenderer: 25 GUI pixels a block,
++// its feet a block under the box's middle, the view turned by ARMOR_STAND_ANGLE — 25° from above —, its body by 210°,
++// without its base plate, with its arms, lit as an entity in a screen) and not moving. The renderer makes the stand as it
++// makes the world's (Entities.previewEntity); the mount preview's renderer and lights draw it (MountModelViewer.tsx).
++import { useEffect, useRef } from 'react'
++import * as THREE from 'three'
++import { useScale } from 'minecraft-inventory/src'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { itemComponent } from 'minecraft-renderer/src/lib/itemUseAnimation'
++import { removedItemComponents } from 'minecraft-renderer/src/lib/itemLook'
++import { equippableSlot } from '../../equipmentOverlays'
++import { addEntityInUiLights, entityInUiShading, getPreviewRenderer } from './MountModelViewer'
++
++/** The stand's box in the screen (ARMOR_STAND_LEFT, _TOP, _RIGHT, _BOTTOM) */
++const BOX = { x: 121, y: 20, w: 40, h: 60 }
++/** ARMOR_STAND_SCALE: GUI pixels a block */
++const SCALE = 25
++/** ARMOR_STAND_TRANSLATION (0, 1, 0) in the box's space, y down: its feet a block under the box's middle */
++const FEET = -1
++/** ARMOR_STAND_ANGLE rotationXYZ(0.43633232, 0, π): the view 25° from above (π turns the screen's y-down space up) */
++const VIEW_PITCH = 0.436_332_32
++/** The stand's bodyRot (210°): the renderer's model turned by 180° − (210° − 180°) about y, faced towards the viewer's
++ *  left (a body turned 180° faces the viewer, MountModelViewer) */
++const BODY_YAW = (180 - (210 - 180)) * Math.PI / 180
++
++/** Where SmithingScreen.updateArmorStandPreview puts an item: equipment by its equippable slot (head, chest, legs,
++ *  feet: the renderer chooses armour or a head item as HumanoidArmorLayer.shouldRender does), else the left hand */
++const EQUIPMENT: Record<string, number> = { feet: 2, legs: 3, chest: 4, head: 5 }
++const LEFT_HAND = 1
++
++/** The vanilla items' default equippable slot (Items, 26.3), by their name: armour, heads, a carved pumpkin, an elytra */
++const defaultEquippableSlot = (name: string) => {
++  if (/_helmet$|_head$|_skull$|^carved_pumpkin$/.test(name)) return 'head'
++  if (/_chestplate$|^elytra$/.test(name)) return 'chest'
++  if (/_leggings$/.test(name)) return 'legs'
++  if (/_boots$/.test(name)) return 'feet'
++  return undefined
++}
++
++const previewSlot = (item: any): number => {
++  const equippable = itemComponent(item, 'equippable')
++  const slot = equippable
++    ? equippableSlot(equippable.slot)
++    : removedItemComponents(item).has('equippable') ? undefined : defaultEquippableSlot(String(item.name).replace(/^minecraft:/, ''))
++  return (slot && EQUIPMENT[slot]) ?? LEFT_HAND
++}
++
++/** Whether the object shows a glint (renderer glint.ts overlays): it moves, so it is drawn each frame */
++const hasGlint = (object: THREE.Object3D) => {
++  let found = false
++  object.traverse(node => {
++    if (node.userData?.glintOverlay) found = true
++  })
++  return found
++}
++
++/** What decides the stand's look now: its materials' textures (its own and its armour's come after it is made) */
++const texturesKey = (object: THREE.Object3D) => {
++  let key = ''
++  object.traverse(node => {
++    const { material } = node as THREE.Mesh
++    for (const m of Array.isArray(material) ? material : material ? [material] : []) {
++      const map = (m as THREE.MeshLambertMaterial).map
++      key += map ? `${map.id}.${map.version},` : '-,'
++    }
++  })
++  return key
++}
++
++/** The stand's own materials (its model, its armour, its wings) shaded as the game's entity in a screen; its items' and
++ *  their glint's are left as they are made (shared, or not lit the same) */
++const shadeOwnMaterials = (object: THREE.Object3D) => {
++  const visit = (node: THREE.Object3D) => {
++    if (node.name.startsWith('custom_item_') || node.name === 'custom_head_item' || node.userData?.glintOverlay) return
++    const { material } = node as THREE.Mesh
++    for (const m of Array.isArray(material) ? material : material ? [material] : []) {
++      if ((m as THREE.MeshLambertMaterial).isMeshLambertMaterial) entityInUiShading(m)
++    }
++    for (const child of node.children) visit(child)
++  }
++  visit(object)
++}
++
++export const SmithingArmorStand = ({ result }: { result: any }) => {
++  const ref = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
++  // (SmithingScreen.slotChanged: the result slot changed, the stand dressed again)
++  const resultKey = result ? `${result.type}:${result.count}:${JSON.stringify(result.components ?? result.nbt ?? null)}` : ''
++  const shown = !!bot?.version && versionToNumber(bot.version) >= versionToNumber('1.20')
++
++  useEffect(() => {
++    const container = ref.current
++    const entities = (globalThis as any).world?.entities
++    if (!container || !shown || typeof entities?.previewEntity !== 'function') return
++    const equipment: any[] = [undefined, undefined, undefined, undefined, undefined, undefined]
++    if (result) equipment[previewSlot(result)] = result
++    let made: { object: THREE.Object3D, dispose: () => void } | undefined
++    try {
++      made = entities.previewEntity(
++        { id: -1, name: 'armor_stand', type: 'living', position: { x: 0, y: 0, z: 0 }, metadata: [], equipment, width: 0.5, height: 1.975 },
++        { arms: true, basePlate: false },
++      )
++    } catch (err) {
++      console.warn('smithing table: no armour stand', err)
++    }
++    if (!made) return
++    const { object, dispose } = made
++    shadeOwnMaterials(object)
++
++    const renderer = getPreviewRenderer()
++    renderer.setPixelRatio(window.devicePixelRatio || 1)
++    renderer.setSize(BOX.w * scale, BOX.h * scale)
++    container.appendChild(renderer.domElement)
++    const halfW = BOX.w / 2 / SCALE
++    const halfH = BOX.h / 2 / SCALE
++    const camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 100)
++    camera.position.set(0, 0, 20)
++    const scene = new THREE.Scene()
++    addEntityInUiLights(scene)
++    // (turned about its feet: the box's translation, then the view's angle, then the body's)
++    const pivot = new THREE.Group()
++    pivot.position.set(0, FEET, 0)
++    pivot.rotation.x = VIEW_PITCH
++    object.rotation.y = BODY_YAW
++    pivot.add(object)
++    scene.add(pivot)
++
++    // (drawn again when a texture comes, each frame while a glint moves over it)
++    let frame = 0
++    let drawn = ''
++    const draw = () => {
++      frame = requestAnimationFrame(draw)
++      if (renderer.domElement.parentElement !== container) return
++      const key = texturesKey(object)
++      if (key === drawn && !hasGlint(object)) return
++      drawn = key
++      renderer.render(scene, camera)
++    }
++    draw()
++
++    return () => {
++      cancelAnimationFrame(frame)
++      pivot.clear()
++      dispose()
++      if (renderer.domElement.parentElement === container) renderer.domElement.remove()
++    }
++  }, [resultKey, scale, shown])
++
++  if (!shown) return null
++  return <div
++    ref={ref}
++    data-test-id='smithing-armor-stand'
++    style={{ position: 'absolute', left: BOX.x * scale, top: BOX.y * scale, width: BOX.w * scale, height: BOX.h * scale, overflow: 'hidden', pointerEvents: 'none' }}
++  />
++}
+diff --git a/src/react/inventory/StationLayers.tsx b/src/react/inventory/StationLayers.tsx
+index 1131aa97352abb896cfd99fe5b5269971f84b209..28f6dec3a96a983a98f862f1aa6865b7ca317c6d 100644
+--- a/src/react/inventory/StationLayers.tsx
++++ b/src/react/inventory/StationLayers.tsx
+@@ -49,6 +49,7 @@ import {
+   type ItemLookups, type ShownStack, type StonecutterRecipes
+ } from './stationLists'
+ import { Sprite, useSprite } from './WindowLayers'
++import { SmithingArmorStand } from './SmithingArmorStand'
+ 
+ // ---------------------------------------------------------------- the bot's
+ /** The server's stonecutter recipes (declare_recipes, at the join and at each reload), and their revision */
+@@ -532,6 +533,7 @@ const SmithingLayer = ({ definition, win }: LayerProps) => {
+     }
+   }
+   return <LayerRoot definition={definition} rootRef={root} testId='smithing-extras'>
++    <SmithingArmorStand result={result} />
+     {error && <Sprite src={sprite('gui/sprites/container/smithing/error.png', smithingError)} x={65} y={46} w={28} h={21} scale={scale} />}
+     {tooltip && <TextTooltip text={tooltip} maxWidth={115} />}
+   </LayerRoot>

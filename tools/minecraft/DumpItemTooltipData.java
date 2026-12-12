@@ -15,7 +15,9 @@ import net.minecraft.world.level.WorldDataConfiguration;
  * the mob effects (registry order) with their category and the attribute modifiers each applies (an amplifier's amount
  * at amplifiers 0 and 1), the attributes (registry order: an attribute_modifiers entry names its attribute by that
  * index) with their sentiment, the dye colours' firework colours, the equipment slot groups' order, the player's base
- * attack damage and speed; each item's default value of the data components named as arguments (a spear's attack_range,
+ * attack damage and speed; the entity types (allowed in peaceful, data only an operator may set) and block entity types
+ * (registry order, data only an operator may set); the tropical fish's patterns (network ids), common variants and default
+ * variant; each item's default value of the data components named as arguments (a spear's attack_range,
  * kinetic_weapon, piercing_weapon…), field by field. tools/minecraft/item-tooltip-data.mjs runs it and writes the client's
  * table from it.
  * Run: java -cp <server jar>:<its libraries> DumpItemTooltipData.java [<component>…] (Java 25+).
@@ -108,6 +110,12 @@ public class DumpItemTooltipData {
     }
     if (v.getClass().getName().endsWith(".Identifier") || v.getClass().getName().endsWith(".ResourceLocation")) return q(v);
     throw new IllegalArgumentException("no JSON form for " + v.getClass());
+  }
+
+  /** A tropical fish variant: [pattern, base colour, pattern colour] */
+  static String fishVariant(Object variant) throws Exception {
+    return "[" + q(call(call(variant, "pattern"), "getSerializedName")) + "," + q(call(call(variant, "baseColor"), "getName")) + ","
+      + q(call(call(variant, "patternColor"), "getName")) + "]";
   }
 
   public static void main(String[] args) throws Exception {
@@ -209,6 +217,49 @@ public class DumpItemTooltipData {
       .append("},\"baseModifierIds\":[")
       .append(q(staticField("net.minecraft.world.item.Item", "BASE_ATTACK_DAMAGE_ID"))).append(',')
       .append(q(staticField("net.minecraft.world.item.Item", "BASE_ATTACK_SPEED_ID"))).append("]");
+
+    // ---- the entity types (registry order): [name, allowed in peaceful (a spawn egg's "Disabled in Peaceful"), only an
+    // operator may set its data (a spawn egg's operator warning)]
+    Object entityTypes = staticField(reg, "ENTITY_TYPE");
+    sb.append(",\"entityTypes\":[");
+    first = true;
+    for (Object type : (Iterable<?>) entityTypes) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append('[').append(q(keyOf(entityTypes, type))).append(',').append(call(type, "isAllowedInPeaceful")).append(',')
+        .append(call(type, "onlyOpCanSetNbt")).append(']');
+    }
+
+    // ---- the block entity types (registry order: a block_entity_data component names its type by that index): [name,
+    // only an operator may set its data (a block item's operator warning)]
+    Object blockEntityTypes = staticField(reg, "BLOCK_ENTITY_TYPE");
+    sb.append("],\"blockEntityTypes\":[");
+    first = true;
+    for (Object type : (Iterable<?>) blockEntityTypes) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append('[').append(q(keyOf(blockEntityTypes, type))).append(',').append(call(type, "onlyOpCanSetNbt")).append(']');
+    }
+
+    // ---- the tropical fish: its patterns [name, network id (packed: its size, its index << 8)], its common variants in
+    // order [pattern, base colour, pattern colour] (a bucket of one is named entity.minecraft.tropical_fish.predefined.<index>),
+    // its default variant
+    String fish = "net.minecraft.world.entity.animal.fish.TropicalFish";
+    sb.append("],\"tropicalFishPatterns\":[");
+    first = true;
+    for (Object pattern : (Object[]) Class.forName(fish + "$Pattern").getMethod("values").invoke(null)) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append('[').append(q(call(pattern, "getSerializedName"))).append(',').append(call(pattern, "getPackedId")).append(']');
+    }
+    sb.append("],\"tropicalFishVariants\":[");
+    first = true;
+    for (Object variant : (List<?>) staticField(fish, "COMMON_VARIANTS")) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append(fishVariant(variant));
+    }
+    sb.append("],\"tropicalFishDefault\":").append(fishVariant(staticField(fish, "DEFAULT_VARIANT")));
 
     // ---- each item's default value of the components named in args (those of them this version has), field by field:
     // {component: {item: value}}; the client acts on them (a spear's reach, stab, charge, swing, use) and a server never

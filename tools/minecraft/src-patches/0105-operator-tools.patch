@@ -1,0 +1,2155 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index ae5b845b1d222984dd1224c50d092922d9bbaa1e..d9c037603ff54ccb5e335c03d76724caa1a32706 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -1,5 +1,5 @@
+ diff --git a/dist/levelDat.js b/dist/levelDat.js
+-index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..1b0b6589e4105e110d40b650e05ab2985fed4ff5 100644
++index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..29365d6b5efec50a5e572cee42fb3db639fba384 100644
+ --- a/dist/levelDat.js
+ +++ b/dist/levelDat.js
+ @@ -43,10 +43,11 @@ async function writeLevelDat(path, value, oldLevelRaw) {
+@@ -16,7 +16,7 @@ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..1b0b6589e4105e110d40b650e05ab298
+                                      }];
+                              })),
+                          }
+-@@ -80,10 +81,39 @@ async function writeLevelDat(path, value, oldLevelRaw) {
++@@ -80,10 +81,40 @@ async function writeLevelDat(path, value, oldLevelRaw) {
+                          type: 'byte',
+                          value: (value.allowCommands ?? true) ? 1 : 0
+                      },
+@@ -36,6 +36,7 @@ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..1b0b6589e4105e110d40b650e05ab298
+ +                        clearWeatherTime: { type: 'int', value: value.weather.clearWeatherTime | 0 }
+ +                    } : {}),
+ +                    ...(value.difficulty !== undefined ? { Difficulty: { type: 'byte', value: value.difficulty } } : {}),
+++                    ...(value.difficultyLocked !== undefined ? { DifficultyLocked: { type: 'byte', value: value.difficultyLocked ? 1 : 0 } } : {}),
+ +                    // (Orthros) what the game's world list and Re-Create read: the world's game mode, when it was last
+ +                    // played, whether it generates structures, a Single Biome world's biome (the game's names before
+ +                    // 1.16, which it upgrades when it opens the world)
+@@ -3894,7 +3895,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9
+  exports.player = player;
+  const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..2af6e3a05c62a4267ac5fdd24380179ef4a1e1b7 100644
++index ea8296e321214717226e9649dad33841ddd1de14..3ee177807b771c8dc8419aa4f074d37103a82689 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+ @@ -45,6 +45,7 @@ const playerDat = __importStar(require("../playerDat"));
+@@ -3952,7 +3953,17 @@ index ea8296e321214717226e9649dad33841ddd1de14..2af6e3a05c62a4267ac5fdd24380179e
+              isDebug: false,
+              isFlat: settings.generation?.name === 'superflat',
+              enforcesSecureChat: serv._server.options?.enforcesSecureChat
+-@@ -430,7 +449,8 @@ const player = async function (player, serv, settings) {
++@@ -322,7 +341,8 @@ const player = async function (player, serv, settings) {
++         if (serv.supportFeature('difficultySentSeparately')) {
++             player._client.write('difficulty', {
++                 difficulty: serv.difficulty,
++-                difficultyLocked: false
+++                // (Orthros) the world's lock (level.dat DifficultyLocked)
+++                difficultyLocked: !!serv.difficultyLocked
++             });
++         }
++     }
++@@ -430,7 +450,8 @@ const player = async function (player, serv, settings) {
+          });
+      }
+      function announceJoin() {
+@@ -3962,7 +3973,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..2af6e3a05c62a4267ac5fdd24380179e
+          player.emit('connected');
+      }
+      player.waitPlayerLogin = () => {
+-@@ -495,6 +515,8 @@ const player = async function (player, serv, settings) {
++@@ -495,6 +516,8 @@ const player = async function (player, serv, settings) {
+          player.sendSelfPosition(false);
+          player.sendAbilities();
+          sendWorldInfo();
+@@ -3972,7 +3983,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..2af6e3a05c62a4267ac5fdd24380179e
+              const distance = settings['view-distance'];
+              player.setLoadingStatus(`Getting initial chunks (distance = ${distance})`);
+ diff --git a/dist/lib/modules/players.js b/dist/lib/modules/players.js
+-index c07b4595169713320d96972da5fe6fbce1f91dba..070fcefad32ce8459d85568cc88ddb7eba6ac313 100644
++index c07b4595169713320d96972da5fe6fbce1f91dba..0e3cf9df2663cef7c6caf959071eb64cf7c5a09f 100644
+ --- a/dist/lib/modules/players.js
+ +++ b/dist/lib/modules/players.js
+ @@ -7,6 +7,7 @@ exports.server = exports.parseTitleTimes = exports.parseTitleMessage = void 0;
+@@ -4038,6 +4049,7 @@ index c07b4595169713320d96972da5fe6fbce1f91dba..070fcefad32ce8459d85568cc88ddb7e
+ +            return diff < 0 ? false : { diff };
+          },
+ -        action(diff) {
++-            serv._writeAll('difficulty', { difficulty: diff, difficultyLocked: false });
+ +        action({ query, diff }) {
+ +            const names = ['peaceful', 'easy', 'normal', 'hard'];
+ +            const text = (d) => ({ translate: `options.difficulty.${names[d] ?? 'normal'}` });
+@@ -4045,7 +4057,7 @@ index c07b4595169713320d96972da5fe6fbce1f91dba..070fcefad32ce8459d85568cc88ddb7e
+ +                return (0, vanillaText_1.tr)('commands.difficulty.query', [text(serv.difficulty)]);
+ +            if (serv.difficulty === diff)
+ +                throw (0, vanillaText_1.userError)('commands.difficulty.failure', [text(diff)], `The difficulty is already ${names[diff]}`);
+-             serv._writeAll('difficulty', { difficulty: diff, difficultyLocked: false });
+++            serv._writeAll('difficulty', { difficulty: diff, difficultyLocked: !!serv.difficultyLocked });
+              serv.difficulty = diff;
+ +            return (0, vanillaText_1.tr)('commands.difficulty.success', [text(diff)]);
+          }
+@@ -4507,10 +4519,10 @@ index e397c5e9b7d9fbc55193560177b6eb61e750ef76..fbc9933c231f92b2c82702f75630b066
+          speedLimit *= speedMultiplier * speedMultiplier; // Square it since we're comparing squared distances
+          mode = `speed ${amplifier}`;
+ diff --git a/dist/lib/modules/settings.js b/dist/lib/modules/settings.js
+-index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..adad06747ddf20fbc62391fd54bd0bf7e0fdedb9 100644
++index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..195f86dfa9cbf61cf61df9af93ce18a6ee7d7d05 100644
+ --- a/dist/lib/modules/settings.js
+ +++ b/dist/lib/modules/settings.js
+-@@ -63,15 +63,24 @@ const server = function (serv, settings) {
++@@ -63,15 +63,43 @@ const server = function (serv, settings) {
+      };
+  };
+  exports.server = server;
+@@ -4531,6 +4543,25 @@ index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..adad06747ddf20fbc62391fd54bd0bf7
+      });
+ +    // (Orthros) ServerCommonPacketListenerImpl.handlePingRequest: a ping request answered at once with its id (1.20.2 on;
+ +    // the debug screen's ping chart, F3 + 3)
+++    // (Orthros) the game's World Options: ServerGamePacketListenerImpl.handleChangeDifficulty and handleLockDifficulty,
+++    // for an operator or the world's own player (isSingleplayerOwner) — MinecraftServer.setDifficulty (not while it is
+++    // locked; a hardcore world's stays Hard), setDifficultyLocked —, every player told (sendDifficultyUpdate)
+++    const mayChangeDifficulty = () => player.op || serv.players?.[0] === player;
+++    const sendDifficulty = () => serv._writeAll('difficulty', { difficulty: serv.difficulty, difficultyLocked: !!serv.difficultyLocked });
+++    player._client.on('set_difficulty', ({ newDifficulty }) => {
+++        const names = ['peaceful', 'easy', 'normal', 'hard'];
+++        const diff = typeof newDifficulty === 'number' ? newDifficulty : names.indexOf(newDifficulty);
+++        if (!mayChangeDifficulty() || serv.difficultyLocked || diff < 0 || diff > 3)
+++            return;
+++        serv.difficulty = serv.levelData?.hardcore ? 3 : diff;
+++        sendDifficulty();
+++    });
+++    player._client.on('lock_difficulty', ({ locked }) => {
+++        if (!mayChangeDifficulty())
+++            return;
+++        serv.difficultyLocked = !!locked;
+++        sendDifficulty();
+++    });
+ +    player._client.on('ping_request', ({ id }) => {
+ +        player._client.write('ping_response', { id });
+ +    });
+@@ -5100,7 +5131,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a36490504ebaa 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c89734025 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -73,16 +73,29 @@ const server = async function (serv, options) {
+@@ -5166,7 +5197,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+      generation.options ??= {};
+      generation.options.worldHeight = serv.supportFeature('tallWorld') ? 384 : 256;
+      generation.options.minY = serv.supportFeature('tallWorld') ? -64 : 0;
+-@@ -148,9 +171,25 @@ const server = async function (serv, options) {
++@@ -148,9 +171,27 @@ const server = async function (serv, options) {
+              }
+              if (!serv.time && serv.levelData?.DayTime)
+                  serv.time = (0, levelDat_1.longArrayToNumber)(serv.levelData?.DayTime);
+@@ -5189,13 +5220,15 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+ +            }
+ +            if (typeof serv.levelData?.Difficulty === 'number')
+ +                serv.difficulty = serv.levelData.Difficulty;
+++            // (Orthros) and its lock (World Options' lock: DifficultyLocked)
+++            serv.difficultyLocked = !!serv.levelData?.DifficultyLocked;
+ +            // (the game rules come back in gamerules.js, loadGameRules: doDaylightCycle is the advance_time rule, which
+ +            // serv.doDaylightCycle reads — daycycle.js. A second copy restored here read 'true' backwards, and once it was
+ +            // read right it still kept the day still after the rule was set again)
+          }
+          catch (err) {
+              seed = newSeed;
+-@@ -205,6 +244,45 @@ const server = async function (serv, options) {
++@@ -205,6 +246,45 @@ const server = async function (serv, options) {
+              pending.set(key, promise);
+              return promise;
+          };
+@@ -5241,7 +5274,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+      };
+      const generationModule = generations_1.default[generation.name] ? generations_1.default[generation.name] : require(generation.name);
+      const genOpts = generation.options;
+-@@ -226,8 +304,17 @@ const server = async function (serv, options) {
++@@ -226,8 +306,17 @@ const server = async function (serv, options) {
+      serv.overworld.generatorName = generation.name;
+      serv.overworld.strongholds = originalGenerator.strongholds;
+      serv.overworld.spawnPosition = originalGenerator.spawnPosition;
+@@ -5259,7 +5292,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+      // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
+      const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
+      const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
+-@@ -518,6 +605,9 @@ const server = async function (serv, options) {
++@@ -518,6 +607,9 @@ const server = async function (serv, options) {
+      serv.savePlayersSingleplayer = async () => {
+          if (!worldFolder)
+              return;
+@@ -5269,7 +5302,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+          const savedData = await serv.players[0].save();
+          // if we ever support level.dat saving this function needs to be changed i guess
+          const levelDatContent = await fs_1.default.promises.readFile(worldFolder + '/level.dat');
+-@@ -526,7 +616,7 @@ const server = async function (serv, options) {
++@@ -526,7 +618,7 @@ const server = async function (serv, options) {
+          parsed.value.Data.value.Player = savedData;
+          const newDataCompressed = await (0, node_gzip_1.gzip)(prismarine_nbt_1.default.writeUncompressed(parsed));
+          await fs_1.default.promises.writeFile(worldFolder + '/level.dat', newDataCompressed);
+@@ -5278,7 +5311,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+      };
+      // serv.commands.add({
+      //   base: 'data',
+-@@ -599,55 +689,169 @@ const server = async function (serv, options) {
++@@ -599,55 +691,169 @@ const server = async function (serv, options) {
+          setTimeout(() => { serv.writeLevelDat().catch((e) => serv.warn(`Could not write level.dat: ${e.message}`)); });
+      }
+      console.log('worlds init done');
+@@ -5475,7 +5508,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+              if (original === 'customized')
+                  return 'customized';
+              return original;
+-@@ -664,9 +868,23 @@ const levelDatWriter = (serv, options) => {
++@@ -664,9 +870,24 @@ const levelDatWriter = (serv, options) => {
+              //   }
+              // },
+              LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
+@@ -5497,10 +5530,11 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+ +            gameTime: serv.gameTime,
+ +            weather: serv.weather,
+ +            difficulty: serv.difficulty,
+++            difficultyLocked: serv.difficultyLocked,
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -685,6 +903,12 @@ const player = function (player, serv, settings) {
++@@ -685,6 +906,12 @@ const player = function (player, serv, settings) {
+      player.save = async () => {
+          return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), serv.supportFeature('theFlattening'), settings.useInMemoryStorage ?? true);
+      };
+@@ -5513,7 +5547,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+      player._unloadChunk = (chunkX, chunkZ) => {
+          serv._unloadPlayerChunk(chunkX, chunkZ, player);
+          if (serv.supportFeature('unloadChunkByEmptyChunk')) {
+-@@ -886,6 +1110,15 @@ const player = function (player, serv, settings) {
++@@ -886,6 +1113,15 @@ const player = function (player, serv, settings) {
+              angle: 0,
+          });
+      };
+@@ -5529,7 +5563,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..aa1bfcf000e332932f1a2ebb882a3649
+      player._unloadAllChunks = () => {
+          Object.keys(player.loadedChunks)
+              .map((key) => key.split(',').map(a => parseInt(a)))
+-@@ -917,11 +1150,14 @@ const player = function (player, serv, settings) {
++@@ -917,11 +1153,14 @@ const player = function (player, serv, settings) {
+                  isFlat: false,
+                  copyMetadata: true
+              });
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index cb0d9f7ac02783c44171f165f27f8cee6eaf0d2d..07e47b9713a76fef9faf4f525ee2bf4a9ee0c293 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -4605,7 +4605,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437def9a7e656 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..58b794ac7586f596fbfd58307cb49c49322bbeda 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -4736,7 +4736,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+      this.logWorkerWork('# mcData sent')
+    }
+  
+-@@ -1358,6 +1380,15 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1358,6 +1380,17 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    lightUpdate(chunkX: number, chunkZ: number) {}
+  
+@@ -4746,13 +4746,15 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+ +  blockBreakProgress?(data: BlockBreakProgressData): void
+ +  /** (Orthros) the beacons' beams (worldView `beaconBeams`) */
+ +  beaconBeams?(beams: Array<{ x: number; y: number; z: number; sections: Array<{ color: number; height: number }> }>): void
+++  /** (Orthros) the block entities' bounding boxes (worldView `boundingBoxes`) */
+++  boundingBoxes?(boxes: Array<{ min: [number, number, number]; max: [number, number, number]; invisible?: number[] }>): void
+ +  /** (Orthros) a block changed (after the meshers were told) */
+ +  blockStateChanged?(pos: { x: number; y: number; z: number }, stateId: number | undefined): void
+ +
+    connect(worldView: WorldViewWorker) {
+      const worldEmitter = worldView
+      const signal = this.abortController.signal
+-@@ -1422,6 +1453,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1422,6 +1455,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.rendererLightCache.setWorldBounds(worldConfig.minY, worldConfig.worldHeight)
+          this.queuedChunks.add(`${x},${z}`)
+          pendingColumns.push({ args: [x, z, chunk, isLightUpdate], incarnation: this.columnIncarnationFor(`${x},${z}`) })
+@@ -4765,7 +4767,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+          addColumnsTimer ??= setTimeout(addPendingColumns, this.worldRendererConfig.addChunksBatchWaitTime)
+        },
+        signal
+-@@ -1450,6 +1487,33 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1450,6 +1489,41 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        'blockUpdate',
+        ({ pos, stateId }) => {
+          this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
+@@ -4796,10 +4798,18 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+ +      'beaconBeams',
+ +      beams => {
+ +        this.beaconBeams?.(beams)
+++      },
+++      signal
+++    )
+++    bindAbortableListener(
+++      worldEmitter,
+++      'boundingBoxes',
+++      boxes => {
+++        this.boundingBoxes?.(boxes)
+        },
+        signal
+      )
+-@@ -1532,14 +1596,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1532,14 +1606,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.timeUpdated?.(timeOfDay)
+  
+          this.timeOfTheDay = timeOfDay
+@@ -4814,7 +4824,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+        },
+        signal
+      )
+-@@ -1570,6 +1626,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1570,6 +1636,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        },
+        signal
+      )
+@@ -4831,7 +4841,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+    }
+  
+    setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
+-@@ -1889,6 +1955,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1889,6 +1965,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    /** Dispatch dirty message to worker without throttle (original logic) */
+    private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
+@@ -4842,7 +4852,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+      this.reactiveState.world.mesherWork = true
+      const CHUNK_SIZE = 16
+      const sectionHeight = this.getSectionHeight()
+-@@ -1960,6 +2030,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1960,6 +2040,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        for (const workerIndex in this.toWorkerMessagesQueue) {
+          const worker = this.workers[Number(workerIndex)]
+          const messages = this.toWorkerMessagesQueue[workerIndex]
+@@ -4851,7 +4861,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..24dee04fa486067c786a348ebd5437de
+          worker.postMessage(messages)
+          if (!this.mesherLogger.active) continue
+          for (const message of messages) {
+-@@ -2072,7 +2144,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
++@@ -2072,7 +2154,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
+      const blob = new Blob([workerCode], { type: 'text/javascript' })
+      worker = new Worker(window.URL.createObjectURL(blob))
+    } else {
+@@ -10428,6 +10438,119 @@ index 0000000000000000000000000000000000000000..9d6b4aea5a39ef79c24143adc2b3aa42
+ +  }
+ +  return out
+ +}
++diff --git a/src/three/boundingBoxGizmos.ts b/src/three/boundingBoxGizmos.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..f8b06578afaca38cef262c5d9e06aa03a134a601
++--- /dev/null
+++++ b/src/three/boundingBoxGizmos.ts
++@@ -0,0 +1,107 @@
+++// Orthros: the bounding boxes the game draws for its block entities that have one (26.3:
+++// BlockEntityWithBoundingBoxRenderer, a structure block's in Save or Load mode — StructureBlockEntity.renderMode /
+++// getRenderableBox, worked out by the app, which has the block entities and the world: WorldView 'boundingBoxes'):
+++// - the box: a cuboid gizmo (Gizmos.cuboid, coloredCornerStroke) — its edges in ARGB(1, 0.9, 0.9, 0.9), the three from
+++//   its lowest corner tinted red (x), green (y) and blue (z) (ARGB.multiply by 0xFF7777, 0x77FF77, 0x7777FF);
+++// - in Save mode with Show Invisible Blocks (BOX_AND_INVISIBLE_BLOCKS), a small cube in each block of the box that is air
+++//   (0.4 to 0.6 of the block, ARGB(1, 0.5, 0.5, 1)), a structure void (0.45 to 0.55, ARGB(1, 1, 0.75, 0.75)), a barrier
+++//   (red) or a light (yellow);
+++// every line a stroke of GizmoStyle.stroke's width, 2.5 pixels (wider above 1920 pixels, as the block outline), tested
+++// against the depth of the world, not lit.
+++import * as THREE from 'three'
+++import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib'
+++import type { WorldRendererThree } from './worldRendererThree'
+++
+++/** a box, in blocks ([min, max)), and its invisible blocks: x, y, z, kind (0 air, 1 structure void, 2 barrier, 3 light) */
+++export type BoundingBoxGizmo = { min: [number, number, number]; max: [number, number, number]; invisible?: number[] }
+++
+++const BOX = 0xe5_e5_e5
+++const CORNER = [0xe5_6a_6a, 0x6a_e5_6a, 0x6a_6a_e5]
+++/** each invisible kind's colour and its cube's half size */
+++const INVISIBLE: Array<[number, number]> = [
+++  [0x7f_7f_ff, 0.1],
+++  [0xff_bf_bf, 0.05],
+++  [0xff_00_00, 0.05],
+++  [0xff_ff_00, 0.05]
+++]
+++
+++/** a cuboid's 12 edges, as CuboidGizmo.emit lists them (the three from the lowest corner first) */
+++const edges = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => [
+++  [x0, y0, z0, x1, y0, z0],
+++  [x0, y0, z0, x0, y1, z0],
+++  [x0, y0, z0, x0, y0, z1],
+++  [x1, y0, z0, x1, y1, z0],
+++  [x1, y1, z0, x0, y1, z0],
+++  [x0, y1, z0, x0, y1, z1],
+++  [x0, y1, z1, x0, y0, z1],
+++  [x0, y0, z1, x1, y0, z1],
+++  [x1, y0, z1, x1, y0, z0],
+++  [x0, y1, z1, x1, y1, z1],
+++  [x1, y0, z1, x1, y1, z1],
+++  [x1, y1, z0, x1, y1, z1]
+++]
+++
+++export class BoundingBoxGizmos {
+++  private readonly lines: LineSegments2[] = []
+++  private material?: LineMaterial
+++  private readonly color = new THREE.Color()
+++
+++  constructor(private readonly worldRenderer: WorldRendererThree) {}
+++
+++  /** the whole list, each time it changes */
+++  set(boxes: BoundingBoxGizmo[]): void {
+++    this.clear()
+++    if (!boxes.length) return
+++    this.material ??= new LineMaterial({ vertexColors: true, linewidth: 2.5 })
+++    for (const box of boxes) {
+++      const [ox, oy, oz] = box.min
+++      const positions: number[] = []
+++      const colors: number[] = []
+++      const push = (segment: number[], hex: number) => {
+++        positions.push(...segment)
+++        // (the colours in the renderer's working space, as a material's colour is)
+++        this.color.setHex(hex)
+++        colors.push(this.color.r, this.color.g, this.color.b, this.color.r, this.color.g, this.color.b)
+++      }
+++      edges(0, 0, 0, box.max[0] - ox, box.max[1] - oy, box.max[2] - oz).forEach((segment, i) => push(segment, CORNER[i] ?? BOX))
+++      const invisible = box.invisible ?? []
+++      for (let i = 0; i + 3 < invisible.length; i += 4) {
+++        const [hex, half] = INVISIBLE[invisible[i + 3]] ?? INVISIBLE[0]
+++        const x = invisible[i] - ox + 0.5
+++        const y = invisible[i + 1] - oy + 0.5
+++        const z = invisible[i + 2] - oz + 0.5
+++        for (const segment of edges(x - half, y - half, z - half, x + half, y + half, z + half)) push(segment, hex)
+++      }
+++      const geometry = new LineSegmentsGeometry()
+++      geometry.setPositions(positions)
+++      geometry.setColors(colors)
+++      const lines = new LineSegments2(geometry, this.material)
+++      lines.frustumCulled = false
+++      // (each box placed at its lowest corner, relative to the scene's origin: its lines near their own origin)
+++      this.worldRenderer.sceneOrigin.addAndTrack(lines)
+++      lines.position.set(ox, oy, oz)
+++      this.lines.push(lines)
+++    }
+++  }
+++
+++  /** each frame: the lines' width in the canvas' pixels */
+++  render(): void {
+++    if (!this.lines.length || !this.material) return
+++    const { renderer } = this.worldRenderer
+++    this.material.resolution.set(renderer.domElement.width, renderer.domElement.height)
+++    this.material.linewidth = Math.max(2.5, (renderer.domElement.width / 1920) * 2.5)
+++  }
+++
+++  clear(): void {
+++    for (const lines of this.lines.splice(0)) {
+++      this.worldRenderer.sceneOrigin.removeAndUntrack(lines)
+++      lines.geometry.dispose()
+++    }
+++  }
+++
+++  dispose(): void {
+++    this.clear()
+++    this.material?.dispose()
+++    this.material = undefined
+++  }
+++}
+ diff --git a/src/three/cameraCollisionBlockCache.ts b/src/three/cameraCollisionBlockCache.ts
+ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1a7f46234 100644
+ --- a/src/three/cameraCollisionBlockCache.ts
+@@ -34727,7 +34850,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c4676165f535 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..361d740f7bdadb7d3fb0d40abd3572581afa3f02 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -9,6 +9,8 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
+@@ -34759,7 +34882,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,6 +56,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,11 +56,15 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+@@ -34769,7 +34892,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+  import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
+  import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
+  import { BUILTIN_MODULES } from './modules/index'
+-@@ -121,6 +130,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++ import { formatPerformanceFactorsDebug, PerformanceMonitor } from '../performanceMonitor'
++ import { ShaderWarmup } from './shaderWarmup'
+++import { BoundingBoxGizmos, type BoundingBoxGizmo } from './boundingBoxGizmos'
++ 
++ type SectionKey = string
++ 
++@@ -121,6 +131,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -34788,7 +34917,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -130,9 +151,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -130,9 +152,20 @@ export class WorldRendererThree extends WorldRendererCommon {
+    readonly blockEffects = new BlockEffects()
+    /** Screen-space effects (FXAA, bloom, grading...), no-op while all are off */
+    readonly postProcessing = new PostProcessing()
+@@ -34803,11 +34932,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+ +  readonly blockEntityAnimations = new BlockEntityAnimations()
+ +  /** (Orthros) enchanting tables' and lecterns' books, end portals, campfires' items, beacons' beams (three/blockEntityOverlays.ts) */
+ +  readonly blockEntityOverlays = new BlockEntityOverlays(this)
+++  /** (Orthros) structure blocks' bounding boxes and invisible blocks (three/boundingBoxGizmos.ts) */
+++  readonly boundingBoxGizmos = new BoundingBoxGizmos(this)
+ +  private blockEntityUpdateFailed = false
+    onRender: Array<(deltaTime: number) => void> = []
+    private lastRenderTime = 0
+    private animatedFov = 0
+-@@ -193,6 +223,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -193,6 +226,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -34816,7 +34947,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +276,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +279,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -34826,7 +34957,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +285,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +288,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -34846,7 +34977,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +561,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +564,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -34858,7 +34989,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      })
+    }
+  
+-@@ -597,6 +628,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +631,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -34871,7 +35002,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -612,7 +649,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -612,7 +652,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
+          recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
+        }
+@@ -34880,7 +35011,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      })
+      this.onReactivePlayerStateUpdated('perspective', value => {
+        // Update camera perspective when it changes
+-@@ -627,6 +664,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -627,6 +667,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveConfigUpdated('showChunkBorders', value => {
+        this.updateShowChunksBorder(value)
+      })
+@@ -34891,7 +35022,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      this.onReactiveConfigUpdated('defaultSkybox', value => {
+        this.skyboxRenderer.updateDefaultSkybox(value)
+      })
+-@@ -657,6 +698,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +701,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -34901,7 +35032,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +778,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +781,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -34914,7 +35045,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +867,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +870,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -34923,7 +35054,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +876,65 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +879,65 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -35000,7 +35131,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -893,7 +978,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +981,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+      if (this.debugOverlayAdded) return
+      this.debugOverlayAdded = true
+      const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
+@@ -35010,7 +35141,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+        pane.setVisibility(this.displayAdvancedStats)
+        if (this.displayAdvancedStats) {
+          const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
+-@@ -932,6 +1018,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -932,6 +1021,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          this.backendInfoReport = text
+        }
+      }, 200)
+@@ -35018,10 +35149,11 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    }
+  
+    /**
+-@@ -1468,11 +1555,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1558,39 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+++    this.boundingBoxGizmos.render()
+ +    // (Orthros) block entities' animations and overlays: a failure there must not stop the frame
+ +    try {
+ +      // (the banners' sway: the level's game time — lib/itemModelProperties.ts gameTime, from the app; swayBanners below)
+@@ -35058,7 +35190,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1649,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1653,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -35068,7 +35200,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1665,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1669,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -35107,7 +35239,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1606,9 +1741,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +1745,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -35131,7 +35263,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +1774,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1778,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -35146,7 +35278,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      }
+      return info
+    }
+-@@ -1644,43 +1795,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +1799,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -35190,7 +35322,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +1816,37 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1820,43 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -35204,6 +35336,11 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+ +    this.blockEntityOverlays.setBeams(beams)
+ +  }
+ +
+++  /** (Orthros) the block entities' bounding boxes (three/boundingBoxGizmos.ts), from the app */
+++  boundingBoxes(boxes: BoundingBoxGizmo[]): void {
+++    this.boundingBoxGizmos.set(boxes)
+++  }
+++
+ +  /** (Orthros) another player's breaking progress (world/breakingCracks.ts) */
+ +  blockBreakProgress(data: { id: number | string; pos?: { x: number; y: number; z: number }; stage?: number; block?: { name: string; properties: Record<string, any> } }): void {
+ +    if (!data.pos || data.stage === undefined) this.cursorBlock.cracks.remove(data.id)
+@@ -35224,11 +35361,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c467
+      this.chunkMeshManager.dispose()
+ +    this.blockEntityAnimations.dispose()
+ +    this.blockEntityOverlays.clear()
+++    this.boundingBoxGizmos.clear()
+ +    this.cursorBlock.cracks.clearOthers()
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1794,15 +1933,24 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1794,15 +1943,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.pendingSectionUpdates.clear()
+      this.pendingSectionBufferStartTimes.clear()
+      this.chunkMeshManager.dispose()
+@@ -36060,10 +36198,10 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
+      this.order = generateSpiralMatrix(viewDistance)
+        .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
+ diff --git a/src/worldView/types.ts b/src/worldView/types.ts
+-index b861522b143268cce00ce7eb36437723bc7ffada..14d60c37564849a7a4bcb41c1299a44a5e243b4b 100644
++index b861522b143268cce00ce7eb36437723bc7ffada..2e9f721b0fcbb3c4d97e0d5cf1732a59e4c9a900 100644
+ --- a/src/worldView/types.ts
+ +++ b/src/worldView/types.ts
+-@@ -157,4 +157,63 @@ export type WorldViewEvents = {
++@@ -157,4 +157,68 @@ export type WorldViewEvents = {
+    end: () => void
+    biomeUpdate: (data: BiomeUpdateData) => void
+    biomeReset: () => void
+@@ -36078,6 +36216,11 @@ index b861522b143268cce00ce7eb36437723bc7ffada..14d60c37564849a7a4bcb41c1299a44a
+ +   * through), each section's colour (0xRRGGBB) and height from the beacon up; the whole list each time it changes
+ +   */
+ +  beaconBeams: (beams: Array<{ x: number; y: number; z: number; sections: Array<{ color: number; height: number }> }>) => void
+++  /**
+++   * (Orthros) the bounding boxes the game draws (BlockEntityWithBoundingBoxRenderer: structure blocks), each box in blocks
+++   * and its invisible blocks (x, y, z, kind…); the whole list each time it changes (three/boundingBoxGizmos.ts)
+++   */
+++  boundingBoxes: (boxes: Array<{ min: [number, number, number]; max: [number, number, number]; invisible?: number[] }>) => void
+ +}
+ +
+ +/** A block event as the game's BlockEntity.triggerEvent(type, data) takes it, with the block it is for */
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index 860d483d97e25321b68f5568e8d20df28fca5f03..4c922f0f3a728fce820763a5f29424a7a0ec85f6 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -237,8 +237,9 @@ function blockUseWithoutItem (bot: Bot, block: Block): UseResult {
+     if (name === 'flower_pot') return 'consume'
+     return 'success'
+   }
+-  // (a game-master block's own use opens its screen when the player may use it — gameMasterUse.ts; the light's level: the server's)
+-  if (name === 'light') return creative(bot) ? 'consume' : 'pass'
++  // (a game-master block's own use opens its screen when the player may use it — gameMasterUse.ts; the light's level: the
++  // server's, LightBlock.useWithoutItem being CONSUME on the client whoever clicks, the cycle the server's block update)
++  if (name === 'light') return 'consume'
+   if (GAME_MASTER.test(name)) return gameMasterUse.block(bot, block) ? 'success' : 'pass'
+   if (/^(repeater|comparator|daylight_detector)$/.test(name)) return mayBuild(bot) ? 'success' : 'pass'
+   if (name === 'redstone_wire') {
+diff --git a/src/opTools.ts b/src/opTools.ts
+index 5356b58df1d104d46cf876e514a6166fe9639ba6..3fb2ee586dd095dbb77ae0365defa6566984bccf 100644
+--- a/src/opTools.ts
++++ b/src/opTools.ts
+@@ -40,6 +40,15 @@ export const canUseGameMasterBlocks = (bot: Bot) => bot.game?.gameMode === 'crea
+ /** PermissionSet.hasPermission(COMMANDS_GAMEMASTER): permission level 2 or more (the server's entity status) */
+ export const hasGameMasterPermission = () => debugScreenState.permissionLevel >= 2
+ 
++/**
++ * The browser's own world (Space Squid, played by its host — Minecraft.getSingleplayerServer), undefined elsewhere (a
++ * server, a private world, a LAN guest): World Options' integrated-server screen, its game rules read and set in it
++ */
++export const integratedServer = (): any => (miscUiState.singleplayer ? (globalThis as any).localServer : undefined)
++
++/** the integrated server's own player (its host: isSingleplayerOwner) */
++export const integratedHost = (server = integratedServer()): any => server?.players?.find((p: any) => p.username === bot?.username) ?? server?.players?.[0]
++
+ /** whether the connection's protocol has this serverbound play packet (26.1+: game rules; 1.21.5+: test blocks) */
+ export const hasServerboundPacket = (name: string) => !!(globalThis as any).loadedData?.protocol?.play?.toServer?.types?.[`packet_${name}`]
+ 
+@@ -219,15 +228,30 @@ export const sendLockDifficulty = () => {
+   client()?.write('lock_difficulty', { locked: true })
+ }
+ 
+-/** ServerboundClientCommandPacket REQUEST_GAMERULE_VALUES: the server answers with game_rule_values */
++/**
++ * ServerboundClientCommandPacket REQUEST_GAMERULE_VALUES: the server answers with game_rule_values. The browser's own
++ * world (Space Squid speaks 1.21.4, which has no game rule packets): its rules read from it, as its answer would give them
++ */
+ export const requestGameRules = () => {
+   opToolsState.gameRules = null
++  const server = integratedServer()
++  if (server?.gameRuleValues) {
++    const values: Record<string, string> = {}
++    for (const [id, value] of Object.entries(server.gameRuleValues)) values[id] = String(value)
++    queueMicrotask(() => { opToolsState.gameRules = values })
++    return
++  }
+   client()?.write('client_command', { actionId: 2 })
+ }
+ 
+-/** ServerboundSetGameRulePacket: the rules changed, by their ids */
++/** ServerboundSetGameRulePacket: the rules changed, by their ids (the browser's own world: set in it, typed) */
+ export const sendGameRules = (entries: Array<{ id: string, value: string }>) => {
+   if (!entries.length) return
++  const server = integratedServer()
++  if (server?.setGameRule) {
++    for (const { id, value } of entries) server.setGameRule(id, value === 'true' ? true : value === 'false' ? false : Number.parseInt(value, 10))
++    return
++  }
+   client()?.write('set_game_rule', { entries: entries.map(({ id, value }) => ({ name: `minecraft:${id}`, value })) })
+ }
+ 
+diff --git a/src/opToolsProtocol.test.ts b/src/opToolsProtocol.test.ts
+index 8535d7a8f6f25020f2faa42d5221134e6d1319b7..b5359e1d37f8d53402bca2cb3548d1f1ad87ca1b 100644
+--- a/src/opToolsProtocol.test.ts
++++ b/src/opToolsProtocol.test.ts
+@@ -5,7 +5,7 @@
+ import { expect, test } from 'vitest'
+ import MinecraftData from 'minecraft-data'
+ import { createDeserializer } from 'minecraft-protocol/src/transforms/serializer'
+-import { type StructureBlockPacket, structureBlockPacketBytes } from './opToolsProtocol'
++import { type StructureBlockPacket, structureBlockBox, structureBlockPacketBytes } from './opToolsProtocol'
+ 
+ const packet: StructureBlockPacket = {
+   action: 'SAVE_AREA', mode: 'SAVE', name: 'minecraft:house', offset: [-3, 1, 48], size: [5, 6, 7], mirror: 'FRONT_BACK',
+@@ -32,3 +32,19 @@ test('update_structure_block: the fields where the protocol reads them, the seed
+   const bytes = structureBlockPacketBytes(0, { x: 0, y: 0, z: 0 }, { ...packet, seed: -1n, strict: true })
+   expect([...bytes.subarray(-11)]).toEqual([...Array.from({ length: 9 }, () => 0xFF), 0x01, 0b1101])
+ })
++
++// The box a structure block draws in the world (StructureBlockEntity.renderMode, getRenderableBox, 26.3's bytecode):
++// a rotated or mirrored box off by a block, or drawn in the wrong mode, shows the player a structure that is not the one
++// saved or loaded.
++test('structure block box: mirrored then rotated as getRenderableBox, drawn in Save and Load modes only', () => {
++  const data = { mode: 'LOAD', posX: 0, posY: 1, posZ: 0, sizeX: 3, sizeY: 4, sizeZ: 5, showboundingbox: 1, showair: 0 }
++  expect(structureBlockBox(data)).toEqual({ min: [0, 1, 0], max: [3, 5, 5], invisible: false })
++  expect(structureBlockBox({ ...data, rotation: 'CLOCKWISE_90' })).toEqual({ min: [-4, 1, 0], max: [1, 5, 3], invisible: false })
++  expect(structureBlockBox({ ...data, rotation: 'CLOCKWISE_180', mirror: 'LEFT_RIGHT' })).toEqual({ min: [-2, 1, 0], max: [1, 5, 5], invisible: false })
++  expect(structureBlockBox({ ...data, rotation: 'COUNTERCLOCKWISE_90', mirror: 'FRONT_BACK' })).toEqual({ min: [0, 1, 0], max: [5, 5, 3], invisible: false })
++  // (Show Invisible Blocks: Save mode only, the box with it; the block's mode property first)
++  expect(structureBlockBox({ ...data, showboundingbox: 0, showair: 1 }, 'save')?.invisible).toBe(true)
++  expect(structureBlockBox({ ...data, showboundingbox: 0, showair: 1 })).toBeUndefined()
++  expect(structureBlockBox({ ...data, mode: 'CORNER' })).toBeUndefined()
++  expect(structureBlockBox({ ...data, sizeY: 0 })).toBeUndefined()
++})
+diff --git a/src/opToolsProtocol.ts b/src/opToolsProtocol.ts
+index 7b34bbaa0f45d90457fbb86051cb95496b4f7b52..4331b78de44392b1989a2b6ce1f726d1342ac6a1 100644
+--- a/src/opToolsProtocol.ts
++++ b/src/opToolsProtocol.ts
+@@ -176,3 +176,60 @@ export const parseGameRuleValue = (rule: GameRuleInfo, text: string): boolean |
+ 
+ /** GameRule.serialize */
+ export const serializeGameRuleValue: (value: boolean | number) => string = String
++
++// ---------------------------------------------------------------- a structure block's box
++
++/**
++ * StructureBlockEntity.renderMode and getRenderableBox, from its block entity's data (and its block's mode property,
++ * which the block entity's follows): the box it draws, relative to the block — its lowest corner and its highest,
++ * exclusive: the relative position and the size, mirrored, then rotated, as RenderableBox.fromCorners takes them —,
++ * whether its invisible blocks are drawn too (Save mode with Show Invisible Blocks: BOX_AND_INVISIBLE_BLOCKS); undefined
++ * when it draws nothing (Corner or Data mode, nothing to show, an empty size)
++ */
++export const structureBlockBox = (data: Record<string, unknown>, blockMode?: unknown) => {
++  const mode = enumOf(blockMode ?? data.mode, STRUCTURE_MODES, 'LOAD')
++  if (mode !== 'SAVE' && mode !== 'LOAD') return undefined
++  const invisible = mode === 'SAVE' && boolOf(data.showair, false)
++  if (!invisible && !boolOf(data.showboundingbox, true)) return undefined
++  const int = (value: unknown) => (typeof value === 'number' ? Math.trunc(value) : 0)
++  const [sizeX, sizeY, sizeZ] = [int(data.sizeX), int(data.sizeY), int(data.sizeZ)]
++  if (sizeX < 1 || sizeY < 1 || sizeZ < 1) return undefined
++  const [x0, y0, z0] = [int(data.posX), int(data.posY), int(data.posZ)]
++  const mirror = enumOf(data.mirror, MIRRORS, 'NONE')
++  const xs = mirror === 'FRONT_BACK' ? -sizeX : sizeX
++  const zs = mirror === 'LEFT_RIGHT' ? -sizeZ : sizeZ
++  let x1: number
++  let z1: number
++  let x2: number
++  let z2: number
++  switch (enumOf(data.rotation, ROTATIONS, 'NONE')) {
++    case 'CLOCKWISE_90':
++      x1 = zs < 0 ? x0 : x0 + 1
++      z1 = xs < 0 ? z0 + 1 : z0
++      x2 = x1 - zs
++      z2 = z1 + xs
++      break
++    case 'CLOCKWISE_180':
++      x1 = xs < 0 ? x0 : x0 + 1
++      z1 = zs < 0 ? z0 : z0 + 1
++      x2 = x1 - xs
++      z2 = z1 - zs
++      break
++    case 'COUNTERCLOCKWISE_90':
++      x1 = zs < 0 ? x0 + 1 : x0
++      z1 = xs < 0 ? z0 : z0 + 1
++      x2 = x1 + zs
++      z2 = z1 - xs
++      break
++    default:
++      x1 = xs < 0 ? x0 + 1 : x0
++      z1 = zs < 0 ? z0 + 1 : z0
++      x2 = x1 + xs
++      z2 = z1 + zs
++  }
++  return {
++    min: [Math.min(x1, x2), y0, Math.min(z1, z2)] as [number, number, number],
++    max: [Math.max(x1, x2), y0 + sizeY, Math.max(z1, z2)] as [number, number, number],
++    invisible,
++  }
++}
+diff --git a/src/react/CommandBlockScreen.tsx b/src/react/CommandBlockScreen.tsx
+index d8e026cd7eeda7d8a4eee628b368ccae32c4328a..44f7143f7ab579c855acb56e7e4e116453d1cd48 100644
+--- a/src/react/CommandBlockScreen.tsx
++++ b/src/react/CommandBlockScreen.tsx
+@@ -2,14 +2,18 @@
+ // MinecartCommandBlockEditScreen), opened by opTools.ts. "Set Console Command for Block", the command, the previous
+ // output and its O/X toggle; for a block its Mode (Chain, Repeat, Impulse), Conditional and Always Active / Needs Redstone,
+ // all off until the block's data comes from the server (enableControls, updateGui); Done (or Enter) sends it, Cancel or
+-// Esc leaves it. Places and sizes are the game's.
+-import { useEffect, useRef, useState } from 'react'
+-import { useSnapshot } from 'valtio'
++// Esc leaves it. Places and sizes are the game's. The command's field has the chat's suggestions as the game's screen has
++// them (its CommandSuggestions: commands only — the / optional —, from the field's start, 7 lines, under the field on
++// 0x80000000, shown at once; the command in its colours): the chat's controller (commandSuggestionsController.ts).
++import { useEffect, useMemo, useRef, useState } from 'react'
++import { subscribe, useSnapshot } from 'valtio'
+ import {
+   blockEntityOf, blockStateOf, closeGameMasterScreen, COMMAND_BLOCK_MODES, type CommandBlockMode, entityMetadata, type GameMasterTarget,
+   opToolsState, sendCommandBlock, sendMinecartCommandBlock
+ } from '../opTools'
+ import { CycleButton, EditBox, GameButton, Label, OperatorScreen, componentParts, text, useGuiSize } from './operatorWidgets'
++import { CommandSuggestionsController, commandTreeState } from './commandSuggestionsController'
++import { ChatInputOverlay, CommandSuggestionsView } from './CommandSuggestions'
+ 
+ const MODE_KEYS: Record<CommandBlockMode, [string, string]> = {
+   SEQUENCE: ['advMode.mode.sequence', 'Chain'], AUTO: ['advMode.mode.auto', 'Repeat'], REDSTONE: ['advMode.mode.redstone', 'Impulse'],
+@@ -51,6 +55,17 @@ const CommandBlockScreen = ({ target }: { target: GameMasterTarget }) => {
+   // (a block's controls wait for its data: CommandBlockEditScreen.init's enableControls(false), updateGui's true)
+   const [enabled, setEnabled] = useState(minecart)
+   const inputRef = useRef<HTMLInputElement | null>(null)
++  // (AbstractCommandBlockEditScreen.init: new CommandSuggestions(…, commandsOnly, onlyShowIfCursorPastError, 0, 7, false,
++  // 0x80000000), setAllowSuggestions(true), updateCommandInfo(); the field's responder: updateCommandInfo)
++  const suggestions = useMemo(() => new CommandSuggestionsController(() => inputRef.current, () => {
++    setCommand(inputRef.current?.value ?? '')
++    suggestions.updateCommandInfo()
++  }, () => undefined, { commandsOnly: true, lineLimit: 7 }), [])
++  useEffect(() => {
++    suggestions.setAllowSuggestions(true)
++    suggestions.updateCommandInfo()
++    return subscribe(commandTreeState, () => suggestions.onTreeChanged())
++  }, [])
+ 
+   // CommandBlockEditScreen.updateGui: the block's data as the server sent it
+   useEffect(() => {
+@@ -65,6 +80,10 @@ const CommandBlockScreen = ({ target }: { target: GameMasterTarget }) => {
+     setAutomatic(!!entity.auto)
+     setEnabled(true)
+   }, [dataReceived])
++  // (the command the block's data set: read again once it is in the field)
++  useEffect(() => {
++    if (dataReceived) suggestions.updateCommandInfo()
++  }, [dataReceived])
+ 
+   const done = () => {
+     if (!enabled) return
+@@ -88,10 +107,23 @@ const CommandBlockScreen = ({ target }: { target: GameMasterTarget }) => {
+     <Label x={Math.floor(width / 2)} y={20} value={text('advMode.setCommand', 'Set Console Command for Block')} color='#FFFFFF' align='center' />
+     <Label x={left + 1} y={40} value={text('advMode.command', 'Console Command')} />
+     <EditBox
+-      x={left} y={50} width={300} value={command} onChange={setCommand} maxLength={32_500} autoFocus
++      x={left} y={50} width={300} value={command} maxLength={32_500} autoFocus
++      onChange={(value) => {
++        setCommand(value)
++        suggestions.updateCommandInfo()
++      }}
+       inputRef={inputRef}
+       label={text('advMode.command', 'Console Command')}
+-    />
++      onKeyDown={(e) => {
++        // (keyPressed: the suggestions' keys first — Tab, Up and Down in the list, Esc to hide it)
++        if (suggestions.keyDown(e)) {
++          e.preventDefault()
++          e.stopPropagation()
++        }
++      }}
++    >
++      <ChatInputOverlay controller={suggestions} getInput={() => inputRef.current} />
++    </EditBox>
+     {!minecart && <>
+       <CycleButton
+         x={Math.floor(width / 2) - 50 - 100 - 4} y={165} width={100} values={COMMAND_BLOCK_MODES} value={mode} onChange={setMode}
+@@ -118,6 +150,10 @@ const CommandBlockScreen = ({ target }: { target: GameMasterTarget }) => {
+     />
+     <GameButton x={Math.floor(width / 2) - 4 - 150} y={buttonsY} width={150} disabled={!enabled} onClick={done}>{text('gui.done', 'Done')}</GameButton>
+     <GameButton x={Math.floor(width / 2) + 4} y={buttonsY} width={150} onClick={closeGameMasterScreen}>{text('gui.cancel', 'Cancel')}</GameButton>
++    {/* (drawn over the screen's widgets, last: extractRenderState's commandSuggestions) */}
++    <div className='mcop-widget' style={{ left: 0, top: 0 }}>
++      <CommandSuggestionsView controller={suggestions} getInput={() => inputRef.current} touch={false} opened screen />
++    </div>
+   </OperatorScreen>
+ }
+ 
+diff --git a/src/react/CommandSuggestions.css b/src/react/CommandSuggestions.css
+index 577b0f0aa722f2f654cc23c30ca306cfc2f4ae6c..c3caa2cf81bb506c780cc28753d9482a35d15a2a 100644
+--- a/src/react/CommandSuggestions.css
++++ b/src/react/CommandSuggestions.css
+@@ -101,3 +101,17 @@
+ #chatinput.chat-input-colored::selection {
+   color: transparent;
+ }
++
++/* a screen's edit box (the command block's): the list and the usage under it, on 0x80000000 (its fillColor), 12-pixel lines,
++   the usage a pixel lower than the list (CommandSuggestions: the list at y − 1 for a bordered box, the usage at y) */
++.chat-suggestions-screen .chat-suggestions-list,
++.chat-suggestions-screen .chat-usage {
++  bottom: auto;
++  top: 0;
++  background-color: rgba(0, 0, 0, 0.5);
++}
++
++.chat-suggestions-screen .chat-usage {
++  top: 1px;
++  flex-direction: column;
++}
+diff --git a/src/react/CommandSuggestions.tsx b/src/react/CommandSuggestions.tsx
+index dccd109516a09a71f6d255386678f508e80c2796..3ef0624fb0e1caf0be38ae608bca8b0b46341733 100644
+--- a/src/react/CommandSuggestions.tsx
++++ b/src/react/CommandSuggestions.tsx
+@@ -8,7 +8,7 @@ import { formatMessage, MessageFormatPart } from '../chatUtils'
+ import MessageFormatted, { cssColor, getColorShadow } from './MessageFormatted'
+ import { hoverTooltipLines, TextHoverTooltip } from './TextHoverTooltip'
+ import { ARGUMENT_COLORS, GameText, TextRun, Tooltip } from './commandTree'
+-import { CommandSuggestionsController, commandTreeState, Fallback, SUGGESTION_LINES, UsageLine } from './commandSuggestionsController'
++import { CommandSuggestionsController, commandTreeState, Fallback, UsageLine } from './commandSuggestionsController'
+ import './CommandSuggestions.css'
+ 
+ /** the chat input's suggestions: one controller for the input, kept for the chat's life */
+@@ -124,8 +124,12 @@ const usageParts = (line: UsageLine): MessageFormatPart[] => {
+   return formatMessage({ ...gameTextComponent(line.text), color: line.color ?? 'white' })
+ }
+ 
+-/** the list of suggestions, else the usage lines, above the input (below it on touch screens) */
+-export const CommandSuggestionsView = ({ controller, getInput, touch, opened }: { controller: CommandSuggestionsController, getInput: () => HTMLInputElement | null, touch: boolean, opened: boolean }) => {
++/**
++ * the list of suggestions, else the usage lines, above the input (below it on touch screens); `screen`: a screen's
++ * bordered edit box (the command block's: anchorToBottom off) — both under it, the list from y + 1, the usage from y + 2
++ * below the box, on the screen's fill colour
++ */
++export const CommandSuggestionsView = ({ controller, getInput, touch, opened, screen }: { controller: CommandSuggestionsController, getInput: () => HTMLInputElement | null, touch: boolean, opened: boolean, screen?: boolean }) => {
+   const view = useSyncExternalStore(listener => controller.subscribe(listener), () => controller.view)
+   const input = useInputElement(getInput)
+   const [pointer, setPointer] = useState<{ x: number, y: number }>()
+@@ -138,15 +142,17 @@ export const CommandSuggestionsView = ({ controller, getInput, touch, opened }:
+   const box = inputBox(input)
+   const { font } = box
+   // (a pixel above the input, or below it on touch screens, where the input is at the top)
+-  const place: CSSProperties = { top: touch ? box.top + box.height + 1 : box.top - 1 }
++  const place: CSSProperties = { top: touch || screen ? box.top + box.height + 1 : box.top - 1 }
++  const variant = screen ? 'chat-suggestions-screen' : touch ? 'chat-suggestions-below' : ''
+ 
+   if (list) {
+-    const visible = list.items.slice(list.offset, list.offset + SUGGESTION_LINES)
++    const visible = list.items.slice(list.offset, list.offset + controller.lineLimit)
+     const width = Math.max(...list.items.map(item => textWidth(font, item.text))) + 1
+-    const left = clampX(input, screenX(input, list.start), width) - 1
++    // (SuggestionsList: its box a pixel left of the text, but at it for a bordered box)
++    const left = clampX(input, screenX(input, list.start), width) - (screen ? 0 : 1)
+     const tooltip = pointer && list.items[list.current]?.tooltip
+     const tooltipLines = tooltip ? hoverTooltipLines({ action: 'show_text', value: tooltipComponent(tooltip) }) : undefined
+-    return <div className={`chat-suggestions ${touch ? 'chat-suggestions-below' : ''}`} style={place}>
++    return <div className={`chat-suggestions ${variant}`} style={place}>
+       <div
+         className='chat-suggestions-list'
+         style={{ left, font }}
+@@ -170,7 +176,7 @@ export const CommandSuggestionsView = ({ controller, getInput, touch, opened }:
+             {item.text}
+           </div>
+         ))}
+-        {list.offset + SUGGESTION_LINES < list.items.length && <div className='chat-suggestions-more chat-suggestions-more-below' />}
++        {list.offset + controller.lineLimit < list.items.length && <div className='chat-suggestions-more chat-suggestions-more-below' />}
+       </div>
+       {pointer && tooltipLines && <TextHoverTooltip lines={tooltipLines} x={pointer.x} y={pointer.y} render={parts => <MessageFormatted parts={parts} />} />}
+     </div>
+@@ -179,7 +185,7 @@ export const CommandSuggestionsView = ({ controller, getInput, touch, opened }:
+   if (!usage.length) return null
+   const width = Math.max(...usage.map(parts => textWidth(font, plain(parts))))
+   const left = clampX(input, screenX(input, view.usageStart), width)
+-  return <div className={`chat-suggestions ${touch ? 'chat-suggestions-below' : ''}`} style={place}>
++  return <div className={`chat-suggestions ${variant}`} style={place}>
+     <div className='chat-usage' style={{ left: left - 1, font }}>
+       {usage.map((parts, i) => <div key={i} className='chat-usage-line'><MessageFormatted parts={parts} /></div>)}
+     </div>
+diff --git a/src/react/GameRulesScreen.tsx b/src/react/GameRulesScreen.tsx
+index 057a7bb992a7bade678ef0dbbf9e24e9e6de6755..c86eb8402cd709ca5e0a7a6f4db2abd9d5deb9e7 100644
+--- a/src/react/GameRulesScreen.tsx
++++ b/src/react/GameRulesScreen.tsx
+@@ -18,7 +18,7 @@ import popupBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/sprites
+ import { activeModalStack, hideModal, notHideableModalsWithoutForce, showModal } from '../globalState'
+ import { debugScreenState } from '../debugScreen'
+ import {
+-  DIFFICULTIES, type Difficulty, GAME_RULES, GAME_RULES_MODAL, type GameRuleCategory, type GameRuleInfo, opToolsState,
++  DIFFICULTIES, type Difficulty, GAME_RULES, GAME_RULES_MODAL, type GameRuleCategory, type GameRuleInfo, integratedServer, opToolsState,
+   parseGameRuleValue, requestGameRules, sendDifficulty, sendGameRules, sendLockDifficulty, serializeGameRuleValue, WORLD_OPTIONS_MODAL
+ } from '../opTools'
+ import type { MessageFormatPart } from '../chatUtils'
+@@ -27,6 +27,8 @@ import { NineSlice, tiled } from './guiDraw'
+ import { MENU_SPRITES } from './guiSprites'
+ import { splitLines } from './guiText'
+ import { CycleButton, EditBox, GameButton, Label, LockButton, OperatorScreen, onOff, text, useGuiSize, useTooltip } from './operatorWidgets'
++import { RESTRICTIONS_MODAL } from './RestrictionsScreen'
++import { IntegratedWorldOptions } from './IntegratedWorldOptions'
+ 
+ // (Escape is theirs: a confirmation first when there is something to lose)
+ notHideableModalsWithoutForce.add(WORLD_OPTIONS_MODAL)
+@@ -35,10 +37,10 @@ notHideableModalsWithoutForce.add(GAME_RULES_MODAL)
+ const close = (modal: string) => hideModal({ reactType: modal }, undefined, { force: true })
+ 
+ const DIFFICULTY_NAMES: Record<Difficulty, string> = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' }
+-const difficultyName = (difficulty: Difficulty) => text(`options.difficulty.${difficulty}`, DIFFICULTY_NAMES[difficulty])
++export const difficultyName = (difficulty: Difficulty) => text(`options.difficulty.${difficulty}`, DIFFICULTY_NAMES[difficulty])
+ 
+ /** HeaderAndFooterLayout's in-world separators: the header's last two pixels, the footer's first two */
+-const separators = (width: number, top: number, bottom: number) => <>
++export const separators = (width: number, top: number, bottom: number) => <>
+   {tiled(inworldHeaderSeparatorPng, 0, top - 2, width, 2, 32, 2)}
+   {tiled(inworldFooterSeparatorPng, 0, bottom, width, 2, 32, 2)}
+ </>
+@@ -62,7 +64,7 @@ const ConfirmView = ({ title, message, yes, no, onAnswer }: { title: string, mes
+ }
+ 
+ /** PopupScreen (250 wide): its panel 18 pixels around the title, the message and the buttons, 12 apart */
+-const PopupView = ({ title, message, buttons }: { title: string, message: string, buttons: Array<[string, () => void]> }) => {
++export const PopupView = ({ title, message, buttons }: { title: string, message: string, buttons: Array<[string, () => void]> }) => {
+   const [width, height] = useGuiSize()
+   const contentWidth = 250 - 36
+   const lines = splitLines([{ text: message }], contentWidth)
+@@ -154,6 +156,10 @@ const WorldOptions = ({ onTop }: { onTop: boolean }) => {
+       >
+         {text('editGamerule.inGame.button', 'Edit Game Rules...')}
+       </GameButton>
++      {/* (26.3's createRestrictionsButton: the grid's next row) */}
++      <GameButton x={left} y={rowTop + 24} width={150} onClick={() => showModal({ reactType: RESTRICTIONS_MODAL })}>
++        {text('restrictions_screen.button', 'Restrictions...')}
++      </GameButton>
+       <GameButton x={center - 154} y={height - 27} width={150} disabled={!hasChanges} onClick={() => (wantedLocked === initial.current.locked ? apply() : setConfirmLock(true))}>
+         {text('menu.multiplayerOptions.applyChanges', 'Apply Changes')}
+       </GameButton>
+@@ -172,7 +178,8 @@ export const WorldOptionsScreen = () => {
+   const open = useIsModalActive(WORLD_OPTIONS_MODAL, true)
+   const onTop = useIsModalActive(WORLD_OPTIONS_MODAL)
+   if (!open) return null
+-  return <WorldOptions onTop={onTop} />
++  // (the browser's own world: the screen of a world with an integrated server — IntegratedWorldOptions.tsx)
++  return integratedServer() ? <IntegratedWorldOptions onTop={onTop} /> : <WorldOptions onTop={onTop} />
+ }
+ 
+ // ---------------------------------------------------------------- Edit Game Rules
+@@ -214,6 +221,38 @@ const ruleTooltip = (rule: GameRuleInfo): MessageFormatPart[][] => {
+ 
+ const ROW_HEIGHT = 24
+ 
++/**
++ * The scroll bar taken by the pointer (AbstractScrollArea.updateScrolling, mouseDragged): above the list scrolled to its
++ * top, below it to its end, else by the pointer's move times max(1, max scroll / (bar − handle))
++ */
++export const ScrollBarDrag = ({ x, y, height, handleHeight, maxScroll, list }: {
++  x: number, y: number, height: number, handleHeight: number, maxScroll: number, list: React.RefObject<HTMLDivElement>
++}) => {
++  const last = useRef<number | null>(null)
++  return <div
++    className='mcop-scrollbar'
++    style={{ left: x, top: y, width: 6, height }}
++    onPointerDown={(e) => {
++      if (e.button !== 0) return
++      e.currentTarget.setPointerCapture(e.pointerId)
++      last.current = e.clientY
++    }}
++    onPointerMove={(e) => {
++      const element = list.current
++      if (last.current === null || !element) return
++      const box = e.currentTarget.getBoundingClientRect()
++      const scale = box.height / height
++      const dy = (e.clientY - last.current) / scale
++      last.current = e.clientY
++      if (e.clientY < box.top) element.scrollTop = 0
++      else if (e.clientY > box.bottom) element.scrollTop = maxScroll
++      else element.scrollTop += dy * Math.max(1, Math.max(1, maxScroll) / (height - handleHeight))
++    }}
++    onPointerUp={() => { last.current = null }}
++    onPointerCancel={() => { last.current = null }}
++  />
++}
++
+ const GameRules = () => {
+   const [width, height] = useGuiSize()
+   const tooltip = useTooltip()
+@@ -323,10 +362,12 @@ const GameRules = () => {
+         })}
+       </div>
+     </div>}
+-    {/* (the list's scroll bar beside its rows: widget/scroller_background, widget/scroller, at least 32 pixels) */}
++    {/* (the list's scroll bar beside its rows: widget/scroller_background, widget/scroller, at least 32 pixels; dragged
++        as AbstractScrollArea.mouseDragged moves it) */}
+     {maxScroll > 0 && <>
+       <NineSlice url={MENU_SPRITES.scrollerBackground} x={rowLeft + 220 + 10} y={top} width={6} height={listHeight} border={[1, 1, 1, 1]} />
+       <NineSlice url={MENU_SPRITES.scroller} x={rowLeft + 220 + 10} y={top + Math.floor(scrollTop * (listHeight - handleHeight) / maxScroll)} width={6} height={handleHeight} border={[1, 1, 1, 1]} />
++      <ScrollBarDrag x={rowLeft + 220 + 10} y={top} height={listHeight} handleHeight={handleHeight} maxScroll={maxScroll} list={list} />
+     </>}
+     <GameButton x={center - 154} y={height - 27} width={150} disabled={invalid || !initial} onClick={done}>{text('gui.done', 'Done')}</GameButton>
+     <GameButton x={center + 4} y={height - 27} width={150} onClick={cancel}>{text('gui.cancel', 'Cancel')}</GameButton>
+diff --git a/src/react/IntegratedWorldOptions.tsx b/src/react/IntegratedWorldOptions.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..405201bf05eb3d215aff26cb110fd856cb844938
+--- /dev/null
++++ b/src/react/IntegratedWorldOptions.tsx
+@@ -0,0 +1,254 @@
++// Orthros: the game's World Options for a world of this browser (26.3's WorldOptionsScreen with an integrated server:
++// Space Squid, its host's), opened from the Game Menu, where 26.3 has it in place of the former Open to LAN:
++// - General: Default Game Mode, Personal Game Mode, Allow Commands, Difficulty and its lock, Edit Game Rules..., and
++//   Restrictions...; the game modes and the game rules inactive while commands are off (the button's own value, as the
++//   game's updateButton), everything but the difficulty's lock inactive in a hardcore world;
++// - Multiplayer: LAN — the world opened to the version's other players through Orthros (localServerMultiplayer.ts), whose
++//   code stands where the game shows its port —, Guest Command Access and Force Game Mode (inactive while LAN is off;
++//   Orthros' LAN gives each guest the default game mode at each join: Force Game Mode is on and stays on);
++// - Apply Changes (only with a change; a lock asks first, Lock World Difficulty) and Cancel.
++// Apply does what the game's applyChanges does, in its order: the difficulty and its lock through the game's packets
++// (Space Squid answers them as the game's server does), then the world's commands, its default game mode, the player's
++// own game mode, and LAN. Places and sizes are the game's (a list that scrolls when the screen is short).
++import { useEffect, useRef, useState } from 'react'
++import { useSnapshot } from 'valtio'
++import { hideModal, miscUiState, showModal } from '../globalState'
++import { DIFFICULTIES, type Difficulty, GAME_RULES_MODAL, integratedHost, integratedServer, opToolsState, sendDifficulty, sendLockDifficulty, WORLD_OPTIONS_MODAL } from '../opTools'
++import { lanCode, LanGameMode, startLanWorld } from '../localServerMultiplayer'
++import { MENU_SPRITES } from './guiSprites'
++import { NineSlice } from './guiDraw'
++import { CycleButton, EditBox, GameButton, Label, LockButton, OperatorScreen, onOff, text, useGuiSize, useTooltip } from './operatorWidgets'
++import { RESTRICTIONS_MODAL } from './RestrictionsScreen'
++import { difficultyName, PopupView, ScrollBarDrag, separators } from './GameRulesScreen'
++
++/** GameType, in its order (its id: the index) */
++const GAME_TYPES: LanGameMode[] = ['survival', 'creative', 'adventure', 'spectator']
++const GAME_TYPE_NAMES: Record<LanGameMode, string> = { survival: 'Survival', creative: 'Creative', adventure: 'Adventure', spectator: 'Spectator' }
++/** GameType.getShortDisplayName */
++const gameTypeName = (mode: LanGameMode) => text(`selectWorld.gameMode.${mode}`, GAME_TYPE_NAMES[mode])
++
++const close = () => hideModal({ reactType: WORLD_OPTIONS_MODAL }, undefined, { force: true })
++
++/** the world's settings as the screen opens on them (WorldOptionsScreen.generalOptions, multiplayerOptions) */
++const readSettings = () => {
++  const server = integratedServer()
++  const host = integratedHost(server)
++  const levelCommands = server?.levelData?.allowCommands
++  return {
++    defaultMode: GAME_TYPES[server?.gameMode ?? 0] ?? 'survival',
++    personalMode: host ? GAME_TYPES[host.gameMode ?? 0] ?? 'survival' : undefined,
++    allowCommands: levelCommands === undefined ? !!(server?.options?.['everybody-op'] ?? host?.op) : !!levelCommands,
++    lan: !!miscUiState.wanOpened,
++  }
++}
++
++/** IntegratedServer.setWorldAllowCommands: the world's commands, its host's operator status with them */
++const setAllowCommands = (allow: boolean) => {
++  const server = integratedServer()
++  if (!server) return
++  if (server.levelData) server.levelData.allowCommands = allow ? 1 : 0
++  if (server.options) server.options['everybody-op'] = allow
++  const host = integratedHost(server)
++  if (!host) return
++  host.op = allow
++  // (the player's permission level: entity statuses 24 and 28 — what the game's server sends when it changes)
++  host._client?.write('entity_status', { entityId: host.id, entityStatus: allow ? 28 : 24 })
++}
++
++/** IntegratedServer.setWorldGameType: the world's default game mode (level.dat GameType) */
++const setWorldGameType = (mode: LanGameMode) => {
++  const server = integratedServer()
++  if (!server) return
++  server.gameMode = GAME_TYPES.indexOf(mode)
++  if (server.levelData) server.levelData.GameType = GAME_TYPES.indexOf(mode)
++}
++
++/** IntegratedServer.setPersonalGameType: the host's own game mode */
++const setPersonalGameType = (mode: LanGameMode) => {
++  integratedHost()?.setGameMode?.(GAME_TYPES.indexOf(mode))
++}
++
++export const IntegratedWorldOptions = ({ onTop }: { onTop: boolean }) => {
++  const [width, height] = useGuiSize()
++  const tooltip = useTooltip()
++  const { difficulty, difficultyLocked } = useSnapshot(opToolsState)
++  const { wanOpened, wanOpening } = useSnapshot(miscUiState)
++  const hardcore = !!bot?.game?.hardcore
++  const initial = useRef({ ...readSettings(), difficulty, locked: difficultyLocked || hardcore })
++  const [defaultMode, setDefaultMode] = useState(initial.current.defaultMode)
++  const [personalMode, setPersonalMode] = useState(initial.current.personalMode)
++  const [allowCommands, setAllowCommandsWanted] = useState(initial.current.allowCommands)
++  const [wantedDifficulty, setWantedDifficulty] = useState<Difficulty>(difficulty)
++  const [wantedLocked, setWantedLocked] = useState(initial.current.locked)
++  const [lan, setLan] = useState(initial.current.lan)
++  const [guestCommands, setGuestCommands] = useState(initial.current.allowCommands)
++  const [confirmLock, setConfirmLock] = useState(false)
++  const [scrollTop, setScrollTop] = useState(0)
++  const list = useRef<HTMLDivElement>(null)
++
++  // (onDifficultyChanged: the server's difficulty until the player picks one; its lock in force)
++  useEffect(() => {
++    if (wantedDifficulty === initial.current.difficulty) {
++      initial.current.difficulty = difficulty
++      setWantedDifficulty(difficulty)
++    }
++  }, [difficulty])
++  useEffect(() => {
++    if (difficultyLocked) {
++      initial.current.locked = true
++      setWantedLocked(true)
++    }
++  }, [difficultyLocked])
++  // (the world opened meanwhile: LAN is on)
++  useEffect(() => {
++    if (wanOpened) {
++      initial.current.lan = true
++      setLan(true)
++    }
++  }, [wanOpened])
++
++  // (updateButton: commands as the button has them now; a hardcore world's settings stay)
++  const permitted = allowCommands
++  const gameModeTooltip = (normal: [string, string]) => (hardcore
++    ? text('options.worldOptions.game_mode.disabled.tooltip', 'Cannot change the game mode in a Hardcore world.')
++    : permitted ? text(...normal) : text('options.worldOptions.game_mode.disabled.operator.tooltip', 'Changing the game mode requires operator permissions.'))
++  const difficultyActive = !difficultyLocked && !hardcore
++  let difficultyTooltip: string | undefined
++  if (difficultyLocked) difficultyTooltip = text('options.worldOptions.difficulty.disabled.locked.tooltip', 'Difficulty is locked.')
++  else if (hardcore) difficultyTooltip = text('options.worldOptions.difficulty.disabled.hardcore.tooltip', 'Cannot change the difficulty in a Hardcore world.')
++  // (the multiplayer settings: with LAN on; guests' commands with the world's; Orthros' LAN cannot be closed)
++  const lanOpen = wanOpened
++  const guestActive = lan && allowCommands && !lanOpen
++  let guestTooltip = text('options.worldOptions.guest.command_access.tooltip', 'Determines whether players who join your world can use commands.')
++  if (!lan) guestTooltip = text('options.worldOptions.guest.command_access.disabled.scope.tooltip', 'Cannot change guest command access when LAN is off.')
++  else if (!allowCommands) guestTooltip = text('options.worldOptions.guest.command_access.disabled.commands.tooltip', 'Cannot change guest command access when commands are not allowed.')
++
++  const hasChanges = defaultMode !== initial.current.defaultMode || personalMode !== initial.current.personalMode
++    || allowCommands !== initial.current.allowCommands || wantedDifficulty !== initial.current.difficulty
++    || wantedLocked !== initial.current.locked || lan !== initial.current.lan
++
++  /** WorldOptionsScreen.applyChanges, in its order */
++  const apply = () => {
++    if (wantedDifficulty !== initial.current.difficulty) sendDifficulty(wantedDifficulty)
++    if (wantedLocked !== initial.current.locked) sendLockDifficulty()
++    if (allowCommands !== initial.current.allowCommands) setAllowCommands(allowCommands)
++    if (defaultMode !== initial.current.defaultMode) setWorldGameType(defaultMode)
++    if (personalMode && personalMode !== initial.current.personalMode) setPersonalGameType(personalMode)
++    // (changeMultiplayerScope: published — through Orthros, the game's chat line giving its code)
++    if (lan && !initial.current.lan) void startLanWorld({ gameMode: defaultMode, commands: guestCommands && allowCommands })
++    close()
++  }
++
++  const center = Math.floor(width / 2)
++  const left = center - 154
++  // (the content under the 33-pixel header: General's grid 8 pixels in, Multiplayer's 16 under it, each grid's header
++  // 17 high and its rows 24 apart)
++  const general = 8
++  let row = general + 17 + 4
++  const rows: number[] = []
++  const nextRow = () => {
++    rows.push(row)
++    row += 24
++    return rows.at(-1)!
++  }
++  const defaultRow = nextRow()
++  const personalRow = personalMode ? nextRow() : -1
++  const commandsRow = nextRow()
++  const rulesRow = nextRow()
++  const multiplayer = row - 4 + 8 + 8 + 8
++  row = multiplayer + 17 + 4
++  const lanRow = nextRow()
++  const guestRow = nextRow()
++  const contentHeight = row - 4 + 8
++  const listHeight = Math.max(0, height - 66)
++  const maxScroll = Math.max(0, contentHeight - listHeight)
++  const handleHeight = maxScroll > 0 ? Math.min(Math.max(Math.floor(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
++
++  return <div style={{ display: onTop ? undefined : 'none' }}>
++    <OperatorScreen onKeyDown={(e) => {
++      if (!onTop || e.code !== 'Escape') return
++      if (confirmLock) setConfirmLock(false)
++      else close()
++    }}>
++      {separators(width, 33, height - 33)}
++      <Label x={center} y={12} value={text('options.worldOptions.title', 'World Options')} color='#FFFFFF' align='center' />
++      <div ref={list} className='mcop-list' style={{ left: 0, top: 33, width, height: listHeight }} onScroll={e => setScrollTop(e.currentTarget.scrollTop)} onPointerLeave={tooltip.clear}>
++        <div style={{ position: 'relative', height: contentHeight }}>
++          <Label x={center} y={general + 4} value={text('options.worldOptions.general.title', 'General')} color='#FFFFFF' align='center' />
++          <CycleButton
++            x={left} y={defaultRow} width={308} values={GAME_TYPES} value={defaultMode} onChange={setDefaultMode} display={gameTypeName}
++            name={text('options.worldOptions.game_mode', 'Default Game Mode')} disabled={hardcore || !permitted}
++            tooltip={tooltip.props(gameModeTooltip(['options.worldOptions.game_mode.tooltip', 'Changes the default game mode of the world.']))}
++          />
++          {personalMode && <CycleButton
++            x={left} y={personalRow} width={308} values={GAME_TYPES} value={personalMode} onChange={setPersonalMode} display={gameTypeName}
++            name={text('options.worldOptions.personal_game_mode', 'Personal Game Mode')} disabled={hardcore || !permitted}
++            tooltip={tooltip.props(gameModeTooltip(['options.worldOptions.personal_game_mode.tooltip', 'Changes your game mode in this world.']))}
++          />}
++          <CycleButton
++            x={left} y={commandsRow} width={150} values={[true, false]} value={allowCommands} onChange={setAllowCommandsWanted} display={onOff}
++            name={text('selectWorld.allowCommands', 'Allow Commands')} disabled={hardcore}
++            tooltip={tooltip.props(hardcore
++              ? text('options.worldOptions.allow_commands.disabled.tooltip', 'Cannot allow commands in a Hardcore world.')
++              : text('options.worldOptions.allow_commands.tooltip', 'Allows commands to be used in this world.'))}
++          />
++          <CycleButton
++            x={left + 158} y={commandsRow} width={130} values={DIFFICULTIES} value={wantedDifficulty} onChange={setWantedDifficulty}
++            display={difficultyName} name={text('options.difficulty', 'Difficulty')} disabled={!difficultyActive} tooltip={tooltip.props(difficultyTooltip)}
++          />
++          <LockButton x={left + 158 + 130} y={commandsRow} locked={wantedLocked} disabled={!difficultyActive} onClick={() => setWantedLocked(!wantedLocked)} />
++          <GameButton
++            x={left} y={rulesRow} width={150} disabled={hardcore || !permitted} onClick={() => showModal({ reactType: GAME_RULES_MODAL })}
++            tooltip={tooltip.props(hardcore
++              ? text('editGamerule.inGame.disabled.hardcore.tooltip', 'Cannot edit game rules in a Hardcore world.')
++              : permitted ? undefined : text('editGamerule.inGame.disabled.tooltip', 'Updating game rules requires operator permissions.'))}
++          >
++            {text('editGamerule.inGame.button', 'Edit Game Rules...')}
++          </GameButton>
++          <GameButton x={left + 158} y={rulesRow} width={150} onClick={() => showModal({ reactType: RESTRICTIONS_MODAL })}>
++            {text('restrictions_screen.button', 'Restrictions...')}
++          </GameButton>
++          <Label x={center} y={multiplayer + 4} value={text('options.worldOptions.multiplayer.title', 'Multiplayer')} color='#FFFFFF' align='center' />
++          <CycleButton
++            x={left} y={lanRow} width={150} values={[true, false]} value={lan} onChange={setLan} display={onOff}
++            name={text('menu.multiplayerOptions.lan', 'LAN')} disabled={lanOpen || wanOpening}
++            tooltip={tooltip.props(lan
++              ? text('menu.multiplayerOptions.network.lan.tooltip', 'Players on the same network can join the world.')
++              : text('menu.multiplayerOptions.network.off.tooltip', 'Nobody can join the world.'))}
++          />
++          {/* (the port's place: Orthros gives the world a code, shown once it is open) */}
++          <EditBox
++            x={left + 158} y={lanRow} width={150} value={lanCode() ?? ''} maxLength={64} editable={false}
++            hint={lan ? text('lanServer.port', 'Port Number') : undefined} label={text('lanServer.port', 'Port Number')}
++          />
++          <CycleButton
++            x={left} y={guestRow} width={150} values={[true, false]} value={guestCommands && allowCommands} onChange={setGuestCommands} display={onOff}
++            name={text('options.worldOptions.guest.command_access', 'Command Access')} disabled={!guestActive} tooltip={tooltip.props(guestTooltip)}
++          />
++          <CycleButton
++            x={left + 158} y={guestRow} width={150} values={[true]} value={true} onChange={() => {}} display={onOff}
++            name={text('options.worldOptions.guest.force_game_mode', 'Force Game Mode')} disabled
++            tooltip={tooltip.props(lan
++              ? text('options.worldOptions.guest.force_game_mode.on.tooltip', 'Other players will be forced to play in the world\'s default game mode.')
++              : text('options.worldOptions.guest.force_game_mode.off.scope.tooltip', 'Cannot change this setting when LAN is off.'))}
++          />
++        </div>
++      </div>
++      {maxScroll > 0 && <>
++        <NineSlice url={MENU_SPRITES.scrollerBackground} x={center + 154 + 6} y={33} width={6} height={listHeight} border={[1, 1, 1, 1]} />
++        <NineSlice url={MENU_SPRITES.scroller} x={center + 154 + 6} y={33 + Math.floor(scrollTop * (listHeight - handleHeight) / maxScroll)} width={6} height={handleHeight} border={[1, 1, 1, 1]} />
++        <ScrollBarDrag x={center + 154 + 6} y={33} height={listHeight} handleHeight={handleHeight} maxScroll={maxScroll} list={list} />
++      </>}
++      <GameButton x={center - 154} y={height - 27} width={150} disabled={!hasChanges} onClick={() => (wantedLocked === initial.current.locked ? apply() : setConfirmLock(true))}>
++        {text('menu.multiplayerOptions.applyChanges', 'Apply Changes')}
++      </GameButton>
++      <GameButton x={center + 4} y={height - 27} width={150} onClick={close}>{text('gui.cancel', 'Cancel')}</GameButton>
++      {tooltip.element}
++    </OperatorScreen>
++    {confirmLock && <PopupView
++      title={text('difficulty.lock.title', 'Lock World Difficulty')}
++      message={text('difficulty.lock.question', 'Are you sure you want to lock the difficulty of this world? This will set this world to always be %1$s, and you will never be able to change that again.', difficultyName(wantedDifficulty))}
++      buttons={[[text('gui.yes', 'Yes'), apply], [text('gui.no', 'No'), () => setConfirmLock(false)]]}
++    />}
++  </div>
++}
+diff --git a/src/react/OperatorScreens.tsx b/src/react/OperatorScreens.tsx
+index 69777bf30349a238d7d491df840619bce385f89c..54cfeba7273682a092549fcf5cb51b0e3e94ff96 100644
+--- a/src/react/OperatorScreens.tsx
++++ b/src/react/OperatorScreens.tsx
+@@ -3,7 +3,9 @@
+ // Options...], Player Reporting as its icon in the row above).
+ import { useSnapshot } from 'valtio'
+ import playerReportingPng from 'mc-assets/dist/other-textures/latest/gui/sprites/pause_menu/player_reporting.png'
+-import { GAME_MASTER_MODAL, type GameMasterTarget, hasServerboundPacket, opToolsState } from '../opTools'
++import { GAME_MASTER_MODAL, type GameMasterTarget, hasServerboundPacket, integratedServer, opToolsState } from '../opTools'
++// (the structure blocks' boxes drawn in the world: its listeners, from the bot's creation)
++import '../structureBlockBoxes'
+ import { isMultiplayerServer, openSocialInteractions } from '../socialInteractions'
+ import { useIsModalActive } from './utilsApp'
+ import Button from './Button'
+@@ -11,10 +13,12 @@ import CommandBlockScreen from './CommandBlockScreen'
+ import { JigsawBlockScreen, StructureBlockScreen } from './StructureBlockScreen'
+ import { TestBlockScreen, TestInstanceBlockScreen } from './TestBlockScreens'
+ import { GameRulesScreen, WorldOptionsScreen } from './GameRulesScreen'
++import { RestrictionsScreen } from './RestrictionsScreen'
+ import { text, useTooltip } from './operatorWidgets'
+ import styles from './PauseScreen.module.css'
+ 
+ export { openWorldOptions } from './GameRulesScreen'
++export { integratedServer } from '../opTools'
+ 
+ const GameMasterScreen = ({ target }: { target: GameMasterTarget }) => {
+   switch (target.kind) {
+@@ -35,23 +39,27 @@ export default () => {
+     {active && target && <GameMasterScreen key={`${target.kind}:${target.x},${target.y},${target.z}:${target.entityId}`} target={target as GameMasterTarget} />}
+     <WorldOptionsScreen />
+     <GameRulesScreen />
++    <RestrictionsScreen />
+   </>
+ }
+ 
+ /**
+- * The Game Menu's World Options (26.3) on a server the client speaks 26.1 or later with (its game rule packets): in
+- * Player Reporting's place, which goes to the icon row
++ * The Game Menu's World Options (26.3) on a server the client speaks 26.1 or later with (its game rule packets), and in
++ * a world of this browser (its integrated server's screen: IntegratedWorldOptions.tsx — the former Open to LAN is in
++ * it): in Player Reporting's place, which goes to the icon row
+  */
+-export const pauseMenuHasWorldOptions = () => isMultiplayerServer() && hasServerboundPacket('set_game_rule')
++export const pauseMenuHasWorldOptions = () => !!integratedServer() || (isMultiplayerServer() && hasServerboundPacket('set_game_rule'))
+ 
+ /** 26.3's Player Reporting icon (pause_menu/player_reporting, its tooltip): the Social Interactions screen */
+ export const PlayerReportingIcon = () => {
+   const tooltip = useTooltip()
+   const label = text('menu.playerReporting', 'Player Reporting')
++  // (a world of this browser with no other player seen: inactive, NO_PLAYERS_TO_REPORT_TOOLTIP)
++  const alone = !!integratedServer() && !Object.keys(bot?.players ?? {}).some(name => name !== bot?.username)
+   // (the game's icon row: centred under Advancements | Statistics)
+   return <div className={styles.row} style={{ justifyContent: 'center' }}>
+-    <span style={{ display: 'inline-flex' }} {...tooltip.props(label)}>
+-      <Button className='button' noTranslate aria-label={label} style={{ width: '20px' }} onClick={openSocialInteractions}>
++    <span style={{ display: 'inline-flex' }} {...tooltip.props(alone ? text('menu.playerReporting.no_players', 'There are no players to report') : label)}>
++      <Button className='button' noTranslate aria-label={label} style={{ width: '20px', pointerEvents: alone ? 'none' : undefined }} disabled={alone} onClick={openSocialInteractions}>
+         <img src={playerReportingPng} alt='' draggable={false} style={{ width: 15, height: 15, imageRendering: 'pixelated', pointerEvents: 'none' }} />
+       </Button>
+     </span>
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 02eb2bf3a656cf175e0a2611c3a3918a089d7fb4..da175d8b7b45a95e770481874afc606b5df737b2 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -40,7 +40,7 @@ import { PauseScreenDialogButton } from './ServerDialogScreen'
+ import { pixelartIcons } from './PixelartIcon'
+ import { voiceChatStatus } from './VoiceMicrophone'
+ import { handlePointerLockLoss } from '../debugScreen'
+-import { openWorldOptions, pauseMenuHasWorldOptions, PlayerReportingIcon } from './OperatorScreens'
++import { integratedServer, openWorldOptions, pauseMenuHasWorldOptions, PlayerReportingIcon } from './OperatorScreens'
+ 
+ /** A text of the game's own (its language table: the player's language when the client has it), else `fallback`: vanilla's English. */
+ const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? fallback
+@@ -181,8 +181,9 @@ export default () => {
+   const pauseMenuOpen = activeModalStackSnap.some(m => m.reactType === 'pause-screen')
+   // (Minecraft#isMultiplayerServer, as singleplayer, wanOpened and the private world above)
+   const playerReporting = isMultiplayerServer()
+-  // (this browser's world or a private world, not open to LAN yet: the game's Open to LAN in its place)
+-  const lanShareable = (singleplayer || serverWorld) && !wanOpened
++  // (a private world, not open to LAN yet: the game's Open to LAN in its place — a world of this browser has 26.3's World
++  // Options there, LAN in it: OperatorScreens.tsx)
++  const lanShareable = (singleplayer || serverWorld) && !wanOpened && !integratedServer()
+   // (26.3 on a server: World Options… beside Options…, Player Reporting an icon above — OperatorScreens.tsx)
+   const worldOptions = !lanShareable && pauseMenuHasWorldOptions()
+   useEffect(() => {
+diff --git a/src/react/RestrictionsScreen.tsx b/src/react/RestrictionsScreen.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e924ff59d8a42f140e0a2291a32372ba197315e
+--- /dev/null
++++ b/src/react/RestrictionsScreen.tsx
+@@ -0,0 +1,106 @@
++// Orthros: the game's Restrictions screen (26.3: RestrictionsScreen, from World Options' "Restrictions..."): what the
++// player may do in the chat (LocalPlayer.chatAbilities, Minecraft.computeChatAbilities) — each restriction in bold red
++// with its action's button (the Chat setting's: Go to Chat Settings), then the four chat permissions, each allowed in
++// green or denied in red. A browser has no launcher and no Microsoft profile: its only restrictions are the Chat
++// setting's (Hidden: chat and commands; Commands Only: the players' messages). Places and sizes are the game's
++// (HeaderAndFooterLayout: the body 30 pixels under the header, 250 wide, centred; Done, 200 wide, in the footer).
++import { useSnapshot } from 'valtio'
++import { hideModal, openOptionsMenu } from '../globalState'
++import { options } from '../optionsStorage'
++import type { MessageFormatPart } from '../chatUtils'
++import { useIsModalActive } from './utilsApp'
++import { splitLines } from './guiText'
++import { GameButton, Label, OperatorScreen, text, useGuiSize } from './operatorWidgets'
++
++export const RESTRICTIONS_MODAL = 'chat-restrictions'
++
++type Permission = 'send_messages' | 'send_commands' | 'receive_system_messages' | 'receive_player_messages'
++
++type Restriction = { key: string, fallback: string, removes: Permission[], action?: { key: string, fallback: string, run: () => void } }
++
++const GO_TO_CHAT_SETTINGS = {
++  key: 'chat_restriction.chat_disabled_by_options.action', fallback: 'Go to Chat Settings Screen', run: () => openOptionsMenu('interface'),
++}
++
++/** ChatRestriction: CHAT_AND_COMMANDS_DISABLED_BY_OPTIONS, CHAT_DISABLED_BY_OPTIONS (their modifyPermissions) */
++const RESTRICTIONS: Record<string, Restriction> = {
++  hidden: {
++    key: 'chat_restriction.chat_and_commands_disabled_by_options',
++    fallback: 'Chat is restricted by client settings.',
++    removes: ['send_commands', 'receive_system_messages', 'send_messages', 'receive_player_messages'],
++    action: GO_TO_CHAT_SETTINGS,
++  },
++  commandsOnly: {
++    key: 'chat_restriction.chat_disabled_by_options',
++    fallback: 'Player chat is restricted by client settings.',
++    removes: ['send_messages', 'receive_player_messages'],
++    action: GO_TO_CHAT_SETTINGS,
++  },
++}
++
++/** Permissions.CHAT_PERMISSIONS, in the screen's order */
++const PERMISSIONS: Array<[Permission, string, string]> = [
++  ['send_messages', 'You can send chat messages', 'You cannot send chat messages'],
++  ['send_commands', 'You can send commands', 'You cannot send commands'],
++  ['receive_system_messages', 'You can receive system messages from the server', 'You cannot receive system messages from the server'],
++  ['receive_player_messages', 'You can receive messages from players', 'You cannot receive messages from players'],
++]
++
++/** Minecraft.computeChatAbilities: the restrictions, and the permissions they leave */
++export const chatAbilities = (chatVisibility: string) => {
++  const restriction = RESTRICTIONS[chatVisibility]
++  const restrictions = restriction ? [restriction] : []
++  const denied = new Set(restrictions.flatMap(r => r.removes))
++  return { restrictions, allowed: (permission: Permission) => !denied.has(permission) }
++}
++
++/** FocusableTextWidget (padding 4, its text centred in at most 250 pixels): its lines, and its height */
++const textBlock = (parts: MessageFormatPart[][], maxWidth = 250) => {
++  const lines = parts.flatMap(line => splitLines(line, maxWidth - 8))
++  return { lines, height: lines.length * 9 + 8 }
++}
++
++const Restrictions = () => {
++  const [width, height] = useGuiSize()
++  const { chatVisibility } = useSnapshot(options)
++  const { restrictions, allowed } = chatAbilities(chatVisibility)
++  const close = () => hideModal({ reactType: RESTRICTIONS_MODAL })
++  const center = Math.floor(width / 2)
++
++  // (the body: each restriction's text and button, a 10-pixel spacer, the permissions)
++  const items: Array<{ kind: 'text', lines: MessageFormatPart[][], height: number } | { kind: 'button', label: string, run: () => void, height: number } | { kind: 'space', height: number }> = []
++  for (const restriction of restrictions) {
++    items.push({ kind: 'text', ...textBlock([[{ text: text(restriction.key, restriction.fallback), bold: true, color: 'red' }]]) })
++    if (restriction.action) items.push({ kind: 'button', label: text(restriction.action.key, restriction.action.fallback), run: restriction.action.run, height: 20 })
++  }
++  if (restrictions.length) items.push({ kind: 'space', height: 10 })
++  items.push({
++    kind: 'text',
++    ...textBlock(PERMISSIONS.map(([id, yes, no]) => {
++      const ok = allowed(id)
++      return [{ text: text(`restrictions_screen.permission.${id}.${ok ? 'allowed' : 'denied'}`, ok ? yes : no), color: ok ? 'green' : 'red' }]
++    })),
++  })
++  const bodyHeight = items.reduce((sum, item) => sum + item.height, 0)
++  // (HeaderAndFooterLayout: 30 pixels under the 33-pixel header, higher when the body would reach the footer)
++  let y = Math.max(33, Math.min(33 + 30, height - 33 - bodyHeight))
++
++  // (Esc: the modals' own, back to World Options)
++  return <OperatorScreen>
++    <Label x={center} y={12} value={text('restrictions_screen.title', 'Restrictions')} color='#FFFFFF' align='center' />
++    {items.map((item, i) => {
++      const top = y
++      y += item.height
++      if (item.kind === 'button') return <GameButton key={i} x={center - 100} y={top} width={200} onClick={item.run}>{item.label}</GameButton>
++      if (item.kind === 'text') return item.lines.map((line, n) => <Label key={`${i}:${n}`} x={center} y={top + 4 + 9 * n} value={line} color='#FFFFFF' align='center' />)
++      return null
++    })}
++    <GameButton x={center - 100} y={height - 27} width={200} onClick={close}>{text('gui.done', 'Done')}</GameButton>
++  </OperatorScreen>
++}
++
++export const RestrictionsScreen = () => {
++  const onTop = useIsModalActive(RESTRICTIONS_MODAL)
++  if (!onTop) return null
++  return <Restrictions />
++}
+diff --git a/src/react/ScrollingText.css b/src/react/ScrollingText.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..b00c97622472928d9383754d51767380a1cb2353
+--- /dev/null
++++ b/src/react/ScrollingText.css
+@@ -0,0 +1,22 @@
++/* a widget's text: centred, or scrolled to and fro when wider than its widget (ScrollingText.tsx) */
++.mc-scrolling-text {
++  display: block;
++  overflow: hidden;
++  white-space: pre;
++  text-align: center;
++  pointer-events: none;
++}
++
++.mc-scrolling-text-moving {
++  text-align: left;
++}
++
++.mc-scrolling-text-moving > span {
++  display: inline-block;
++  animation: mc-scrolling-text 3s ease-in-out infinite alternate;
++}
++
++@keyframes mc-scrolling-text {
++  from { transform: translateX(0); }
++  to { transform: translateX(calc(-1 * var(--overflow))); }
++}
+diff --git a/src/react/ScrollingText.tsx b/src/react/ScrollingText.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b37910bcaa086d5d0901f117ec89a3d2ee2c057d
+--- /dev/null
++++ b/src/react/ScrollingText.tsx
+@@ -0,0 +1,19 @@
++// Orthros: a widget's text as the game draws it (AbstractWidget.extractScrollingStringOverContents,
++// ActiveTextCollector.defaultScrollingHelper): centred in the widget less its margin each side, or, wider than that,
++// scrolled to its end and back — offset = overflow · (sin(π/2 · cos(2π t / period)) + 1) / 2, period max(overflow × 0.5,
++// 3) seconds (PERIOD_PER_SCROLLED_PIXEL, MIN_SCROLL_PERIOD) —, its overflow hidden. Widths in the interface's pixels, the
++// text measured in the game's font (guiText.ts).
++// (OptionsScreens.tsx's WidgetText and AddServerOrConnect.tsx's ScrollingLabel do the same for their screens)
++import { textWidth } from './guiText'
++import './ScrollingText.css'
++
++export const ScrollingText = ({ value, width, margin = 2 }: { value: string, width: number, margin?: number }) => {
++  const room = width - 2 * margin
++  const overflow = textWidth([{ text: value }]) - room
++  if (overflow <= 0) return <span className='mc-scrolling-text' style={{ width: room }}>{value}</span>
++  // (an ease in and out each way, alternating: the sine of the cosine's shape)
++  const period = Math.max(overflow * 0.5, 3)
++  return <span className='mc-scrolling-text mc-scrolling-text-moving' style={{ width: room }}>
++    <span style={{ ['--overflow' as any]: `${overflow}px`, animationDuration: `${period / 2}s` }}>{value}</span>
++  </span>
++}
+diff --git a/src/react/commandSuggestionsController.ts b/src/react/commandSuggestionsController.ts
+index 6c0918e5f82ee5e8dc2953e83e31fe7c11d59187..fefb0ba5f25379ffa6f2cab66e481ceeea52c85e 100644
+--- a/src/react/commandSuggestionsController.ts
++++ b/src/react/commandSuggestionsController.ts
+@@ -296,13 +296,23 @@ export class CommandSuggestionsController {
+   private readonly fallbackCache = new Map<string, Promise<string[]>>()
+   private readonly listeners = new Set<() => void>()
+ 
++  /** the line is a command, its / optional (a command block's: commandsOnly), and its suggestions from its start */
++  private readonly commandsOnly: boolean
++  /** the lines of the list shown at once (suggestionLineLimit: the chat's 10, a command block's 7) */
++  readonly lineLimit: number
++
+   constructor (
+     private readonly getInput: () => HTMLInputElement | null,
+     /** the input's value set by the controller (Chat.tsx's onMainInputChange, which calls onEdited) */
+     private readonly onValueSet: () => void,
+     /** the server's answers when it sent no command tree (ChatProvider's fetchCompletionItems) */
+     private readonly fallback: () => Fallback | undefined,
+-  ) {}
++    /** the CommandSuggestions of a screen other than the chat (AbstractCommandBlockEditScreen: commandsOnly, 7 lines) */
++    mode: { commandsOnly?: boolean, lineLimit?: number } = {},
++  ) {
++    this.commandsOnly = !!mode.commandsOnly
++    this.lineLimit = mode.lineLimit ?? SUGGESTION_LINES
++  }
+ 
+   subscribe (listener: () => void) {
+     this.listeners.add(listener)
+@@ -368,13 +378,15 @@ export class CommandSuggestionsController {
+     }
+     this.view = { ...this.view, usage: [] }
+     const { cursor } = this
+-    this.parseIsCommand = text.startsWith('/')
++    const slash = text.startsWith('/')
++    this.parseIsCommand = slash || this.commandsOnly
+     this.parseIsMessage = false
+-    if (text.startsWith('/')) {
++    if (this.parseIsCommand) {
+       const { tree } = server
+       if (tree) this.parse ??= { text, results: tree.parse(text, suggestionSource), tree }
+       this.parseIsMessage = !!this.parse && hasMessageArguments(this.parse.results)
+-      if (cursor >= 1 && (!this.list || !this.keepSuggestions)) {
++      // (onlyShowIfCursorPastError, a command block's: from where the command starts, after its / if it has one)
++      if (cursor >= (this.commandsOnly && !slash ? 0 : 1) && (!this.list || !this.keepSuggestions)) {
+         const suggestions = this.parse
+           ? this.parse.tree.getCompletionSuggestions(this.parse.results, cursor, suggestionSource)
+           : this.fallbackSuggestions(text.slice(0, cursor))
+@@ -469,9 +481,9 @@ export class CommandSuggestionsController {
+         }
+       } catch {}
+     }
+-    // (what the Chat setting refuses, after the usage)
+-    if (this.parseIsCommand && !canSendCommands()) usage.push(COMMANDS_NOT_ALLOWED)
+-    if (this.parseIsMessage && !canSendMessages()) usage.push(MESSAGES_NOT_ALLOWED)
++    // (what the Chat setting refuses, after the usage — the chat's restrictions: setRestrictions, not a command block's)
++    if (this.parseIsCommand && !canSendCommands() && !this.commandsOnly) usage.push(COMMANDS_NOT_ALLOWED)
++    if (this.parseIsMessage && !canSendMessages() && !this.commandsOnly) usage.push(MESSAGES_NOT_ALLOWED)
+     this.view = { ...this.view, usage, usageStart }
+     this.list = undefined
+     if (this.allowSuggestions && options.autoRequestCompletions) this.showSuggestions()
+@@ -544,9 +556,9 @@ export class CommandSuggestionsController {
+     if (!list) return
+     this.select(list.current + delta)
+     const size = list.items.length
+-    const max = Math.max(size - SUGGESTION_LINES, 0)
++    const max = Math.max(size - this.lineLimit, 0)
+     if (list.current < list.offset) list.offset = Math.min(Math.max(list.current, 0), max)
+-    else if (list.current > list.offset + SUGGESTION_LINES - 1) list.offset = Math.min(Math.max(list.current + 1 - SUGGESTION_LINES, 0), max)
++    else if (list.current > list.offset + this.lineLimit - 1) list.offset = Math.min(Math.max(list.current + 1 - this.lineLimit, 0), max)
+     this.notify()
+   }
+ 
+@@ -576,7 +588,7 @@ export class CommandSuggestionsController {
+   scroll (lines: number) {
+     const { list } = this
+     if (!list) return
+-    list.offset = Math.min(Math.max(list.offset + lines, 0), Math.max(list.items.length - SUGGESTION_LINES, 0))
++    list.offset = Math.min(Math.max(list.offset + lines, 0), Math.max(list.items.length - this.lineLimit, 0))
+     this.notify()
+   }
+ 
+diff --git a/src/react/inventory/CreativeInventory.tsx b/src/react/inventory/CreativeInventory.tsx
+index 57279f82cb4776564cefb1142460c3a1a1de16cc..93fc1c8f26ce5f581412b07fcb48560942333352 100644
+--- a/src/react/inventory/CreativeInventory.tsx
++++ b/src/react/inventory/CreativeInventory.tsx
+@@ -482,6 +482,27 @@ export default function CreativeInventory () {
+     }
+   }, [])
+ 
++  // (containerTick: the tabs built again when the Operator Utilities tab comes or goes — the permission changed while the
++  // screen is open —, checked each tick; the old session closed, the new one's search warmed until the screen closes)
++  const rebuilt = useRef<{ session: CreativeSession, stopWarming: () => void }>()
++  useEffect(() => {
++    if (!session) return
++    const timer = setInterval(() => {
++      const next = session.rebuiltIfPermissionChanged()
++      if (!next) return
++      clearInterval(timer)
++      session.close()
++      rebuilt.current?.stopWarming()
++      rebuilt.current = { session: next, stopWarming: next.warmSearch() }
++      setSession(next)
++    }, 50)
++    return () => clearInterval(timer)
++  }, [session])
++  useEffect(() => () => {
++    rebuilt.current?.stopWarming()
++    rebuilt.current?.session.close()
++  }, [])
++
+   const map = useMemo(createStackMapper, [session, textureVersion, options.advancedItemTooltips])
+   const connector = useMemo(() => session && sessionConnector(session, map), [session, map])
+ 
+diff --git a/src/react/inventory/creativeScreen.ts b/src/react/inventory/creativeScreen.ts
+index 1f511fb7b3d3ba699de09d0c9c8ca02a696abde5..052e25ac0c102e401ff897f450553d6c74755965 100644
+--- a/src/react/inventory/creativeScreen.ts
++++ b/src/react/inventory/creativeScreen.ts
+@@ -68,7 +68,14 @@ export class CreativeSession {
+   private readonly searchText = new Map<any, string>()
+   private readonly listeners = new Set<() => void>()
+ 
+-  constructor (readonly table: CreativeTable, private readonly tooltipText: (item: any) => string) {
++  /** whether the Operator Utilities tab is in the tabs (CreativeModeInventoryScreen.hasPermissions when they were built) */
++  operator!: boolean
++
++  constructor (
++    readonly table: CreativeTable, private readonly tooltipText: (item: any) => string,
++    /** the Operator Items Tab option as the screen opened (its displayOperatorCreativeTab) */
++    private readonly displayOperatorTab = !!options.operatorItemsTab,
++  ) {
+     const { exact } = tableKeyOf(bot.version)
+     const write = protocolWriter()
+     const componentIds = new Map<string, number | undefined>()
+@@ -100,7 +107,7 @@ export class CreativeSession {
+     }
+     // (CreativeModeTabs.tabs(): the tabs shown — a category with items; the operators' only for an operator who chose to
+     // see it, Options > Controls > Operator Items Tab)
+-    const operator = !!options.operatorItemsTab && hasGameModePermission()
++    const operator = this.operator = operatorTabShown(this.displayOperatorTab)
+     const categories = new Map<Tab, any[]>()
+     for (const data of table.tabs) {
+       if (data.id === 'op_blocks' && !operator) continue
+@@ -496,8 +503,28 @@ export class CreativeSession {
+     this.carried = null
+     this.listeners.clear()
+   }
++
++  /**
++   * containerTick's tryRefreshInvalidatedTabs, for what changes in a session (the permission): when the Operator Utilities
++   * tab comes or goes, a session with the tabs built again — the screen's tab kept, the default one when its tab is gone,
++   * the search's text, the row shown (refreshCurrentTabContents) and the carried stack with it —, else undefined
++   */
++  rebuiltIfPermissionChanged (): CreativeSession | undefined {
++    if (operatorTabShown(this.displayOperatorTab) === this.operator) return undefined
++    const row = this.firstRow
++    const next = new CreativeSession(this.table, this.tooltipText, this.displayOperatorTab)
++    const tab = next.tabs.find(t => t.data.id === this.selected.data.id) ?? next.tabs.find(t => t.data.id === 'building_blocks') ?? next.tabs[0]
++    if (tab.data.type === 'search') next.query = this.query
++    next.select(tab)
++    if (tab === next.selected && tab.data.id === this.selected.data.id) next.scroll = next.extraRows > 0 ? Math.min(Math.max(row / next.extraRows, 0), 1) : 0
++    next.carried = this.carried
++    return next
++  }
+ }
+ 
++/** CreativeModeInventoryScreen.hasPermissions: the option (as the screen opened) and Player.canUseGameMasterBlocks */
++const operatorTabShown = (display: boolean) => display && hasGameModePermission()
++
+ /** A resource id search (IdSearchTree): `query` in the path, or with a colon its namespace's part and its path's */
+ const idMatcher = (query: string) => {
+   const colon = query.indexOf(':')
+diff --git a/src/react/operatorScreens.css b/src/react/operatorScreens.css
+index 77e395ac96b83c8fdf6460a7791cbd91a487eceb..126e545ab2dca8e51c34b08fbdc7d238c12b935e 100644
+--- a/src/react/operatorScreens.css
++++ b/src/react/operatorScreens.css
+@@ -100,3 +100,29 @@
+ .mcop-text-box::-webkit-scrollbar {
+   display: none;
+ }
++
++/* a slider's message over it, in white (AbstractSliderButton: its text scrolled when wider than the slider) */
++.mcop-slider-text {
++  position: absolute;
++  left: 0;
++  top: 6px;
++  line-height: 9px;
++  color: white;
++  text-shadow: 1px 1px 0 #3f3f3f;
++}
++
++/* a list's scroll bar, taken by the pointer (its sprites drawn under it) */
++.mcop-scrollbar {
++  position: absolute;
++  touch-action: none;
++}
++
++/* an edit box whose text is drawn in its colours over it (CommandSuggestions' formatter: ChatInputOverlay) */
++.mcop-edit.chat-input-colored {
++  color: transparent;
++  text-shadow: none;
++}
++
++.mcop-edit.chat-input-colored::selection {
++  color: transparent;
++}
+diff --git a/src/react/operatorWidgets.tsx b/src/react/operatorWidgets.tsx
+index b6d560e6e590be9534004188f2a479dc867581c0..43e9b5a368a4e385a5cbc0fef65a7b30adddf945 100644
+--- a/src/react/operatorWidgets.tsx
++++ b/src/react/operatorWidgets.tsx
+@@ -23,6 +23,7 @@ import Button from './Button'
+ import MessageFormatted from './MessageFormatted'
+ import { TextHoverTooltip } from './TextHoverTooltip'
+ import { GuiLine, NineSlice, useScreenSize } from './guiDraw'
++import { ScrollingText } from './ScrollingText'
+ import { splitLines, textWidth } from './guiText'
+ import { playButtonClick } from './clickSound'
+ import './operatorScreens.css'
+@@ -102,7 +103,8 @@ export const GameButton = ({ x, y, width, height = 20, disabled, onClick, childr
+       style={{ width: `${width}px`, height, pointerEvents: disabled ? 'none' : undefined }}
+       onClick={onClick}
+     >
+-      {children}
++      {/* (its message centred, or scrolled to and fro when wider than the button: renderScrollingString, 2 pixels in) */}
++      {typeof children === 'string' ? <ScrollingText value={children} width={width} /> : children}
+     </Button>
+   </div>
+ }
+@@ -192,7 +194,7 @@ export const GuiSlider = ({ x, y, width, value, message, onChange }: Place & { v
+   >
+     <NineSlice url={hovered ? sliderHighlightedPng : sliderPng} x={0} y={0} width={width} height={20} border={[3, 3, 3, 3]} />
+     <NineSlice url={hovered ? sliderHandleHighlightedPng : sliderHandlePng} x={handleX} y={0} width={8} height={20} border={[3, 3, 3, 3]} />
+-    <Label x={Math.floor(width / 2)} y={6} value={message} color='#FFFFFF' align='center' />
++    <div className='mcop-slider-text' style={{ width }}><ScrollingText value={message} width={width} /></div>
+   </div>
+ }
+ 
+@@ -202,10 +204,14 @@ export const GuiSlider = ({ x, y, width, value, message, onChange }: Place & { v
+  * EditBox: bordered, its text from 4 pixels in; maxLength as the game's setMaxLength; `accepts` filters typed
+  * characters as an EditBox's charTyped does (a structure's name); not editable: greyed and read only
+  */
+-export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength, editable = true, textColor, hint, autoFocus, inputRef, accepts, tooltip, visible = true, label }: Place & {
++export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength, editable = true, textColor, hint, autoFocus, inputRef, accepts, tooltip, visible = true, label, onKeyDown, children }: Place & {
+   value: string, onChange?: (value: string) => void, maxLength: number, editable?: boolean, textColor?: string, hint?: string,
+   autoFocus?: boolean, inputRef?: React.MutableRefObject<HTMLInputElement | null>, accepts?: (value: string, char: string, cursor: number) => boolean,
+-  tooltip?: TooltipProps | Record<string, never>, visible?: boolean, label?: string
++  tooltip?: TooltipProps | Record<string, never>, visible?: boolean, label?: string,
++  /** its keys before the screen's (a command block's suggestions: CommandSuggestions.keyPressed) */
++  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void,
++  /** drawn with it, in its frame (the command's colours over its text, its suggestions) */
++  children?: ReactNode
+ }) => {
+   const [focused, setFocused] = useState(false)
+   const ref = useRef<HTMLInputElement | null>(null)
+@@ -252,8 +258,10 @@ export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength,
+         }
+       }}
+       onChange={(e) => onChange?.(e.target.value)}
++      onKeyDown={onKeyDown}
+     />
+     {!value && hint && !focused && <div className='mcop-hint' style={{ left: x + 4, top: y + Math.floor((height - 8) / 2) }}>{hint}</div>}
++    {children}
+   </div>
+ }
+ 
+diff --git a/src/structureBlockBoxes.ts b/src/structureBlockBoxes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..26c57849ed10d7c4d099f9ce61125549ec884f8d
+--- /dev/null
++++ b/src/structureBlockBoxes.ts
+@@ -0,0 +1,158 @@
++// Orthros: the boxes the game's client draws over structure blocks (26.3: BlockEntityWithBoundingBoxRenderer for
++// StructureBlockEntity), worked out here — the app has the block entities and the world — and drawn by the renderer
++// (WorldView 'boundingBoxes', its three/boundingBoxGizmos.ts):
++// - who sees them: a player who may use game-master blocks (creative and the game master permission) or a spectator;
++// - which: a structure block within 96 blocks of the camera (getViewDistance), in Save mode with Show Invisible Blocks
++//   (its box and the air, structure voids, barriers and lights in it), else in Save or Load mode with Show Bounding Box
++//   (its box) — StructureBlockEntity.renderMode;
++// - where: StructureBlockEntity.getRenderableBox — the block's relative position and size, mirrored, then rotated
++//   (opToolsProtocol.ts structureBlockBox).
++// The blocks' data comes in the chunks and in each block entity update (the structure block's screen saved); the list is
++// sent again when it changes, checked every 10 ticks, at once when a structure block's data comes. Its invisible blocks are
++// read again only when a block in its box changes (at most 16384 drawn: a box of air 48 wide holds 110592, which the
++// game draws one by one each frame).
++import { Vec3 } from 'vec3'
++import { canUseGameMasterBlocks, structureBlockBox } from './opTools'
++
++type Box = { min: [number, number, number], max: [number, number, number], invisible?: number[] }
++
++/** BlockEntityWithBoundingBoxRenderer.getViewDistance */
++const VIEW_DISTANCE = 96
++const MAX_INVISIBLE = 16_384
++/** the invisible kinds (BlockEntityWithBoundingBoxRenderState.InvisibleBlockType) by block name */
++const INVISIBLE_KIND: Record<string, number> = { air: 0, cave_air: 0, void_air: 0, structure_void: 1, barrier: 2, light: 3 }
++
++const connectStructureBlockBoxes = () => {
++  const blocks = new Set<string>()
++  /** each block's invisible blocks, with the box they were read in */
++  const invisibleCache = new Map<string, { key: string, list: number[], version: number }>()
++  let dirtyVersion = 0
++  let lastSent = ''
++  let lastView: unknown
++
++  const scanColumn = (chunkX: number, chunkZ: number) => {
++    const column = (bot.world as any).getColumn?.(chunkX, chunkZ)
++    for (const key of Object.keys(column?.blockEntities ?? {})) {
++      const [x, y, z] = key.split(',').map(Number)
++      const pos = new Vec3(chunkX * 16 + (x & 15), y, chunkZ * 16 + (z & 15))
++      if (bot.world.getBlock(pos)?.name === 'structure_block') blocks.add(`${pos.x},${pos.y},${pos.z}`)
++    }
++  }
++
++  const readInvisible = (min: [number, number, number], max: [number, number, number]) => {
++    const list: number[] = []
++    const byState = bot.registry.blocksByStateId as Record<number, { name: string } | undefined>
++    const pos = new Vec3(0, 0, 0)
++    // (the renderer's order: x, then y, then z)
++    for (let x = min[0]; x < max[0]; x++) {
++      for (let y = min[1]; y < max[1]; y++) {
++        for (let z = min[2]; z < max[2]; z++) {
++          pos.set(x, y, z)
++          const id = (bot.world as any).getBlockStateId(pos)
++          const kind = id === undefined ? undefined : INVISIBLE_KIND[byState[id]?.name ?? '']
++          if (kind === undefined) continue
++          list.push(x, y, z, kind)
++          if (list.length >= MAX_INVISIBLE * 4) return list
++        }
++      }
++    }
++    return list
++  }
++
++  const update = () => {
++    if (!bot?.entity) return
++    const view = appViewer.worldView
++    if (view !== lastView) {
++      lastView = view
++      lastSent = ''
++    }
++    if (!view) return
++    const boxes: Box[] = []
++    const keys: string[] = []
++    // (BlockEntityWithBoundingBoxRenderer.extract: isVisible)
++    if (canUseGameMasterBlocks(bot as any) || bot.game?.gameMode === 'spectator') {
++      const eye = bot.entity.position
++      for (const key of blocks) {
++        const [x, y, z] = key.split(',').map(Number)
++        const block = bot.world.getBlock(new Vec3(x, y, z)) as any
++        if (block?.name !== 'structure_block') {
++          blocks.delete(key)
++          invisibleCache.delete(key)
++          continue
++        }
++        if ((x + 0.5 - eye.x) ** 2 + (y + 0.5 - eye.y) ** 2 + (z + 0.5 - eye.z) ** 2 >= VIEW_DISTANCE ** 2) continue
++        const shown = structureBlockBox(block.blockEntity ?? {}, block.getProperties?.().mode)
++        if (!shown) continue
++        const min: [number, number, number] = [x + shown.min[0], y + shown.min[1], z + shown.min[2]]
++        const max: [number, number, number] = [x + shown.max[0], y + shown.max[1], z + shown.max[2]]
++        const box: Box = { min, max }
++        let version = 0
++        if (shown.invisible) {
++          const boxKey = `${min.join(',')}|${max.join(',')}`
++          let cached = invisibleCache.get(key)
++          if (!cached || cached.key !== boxKey || cached.version !== dirtyVersion) {
++            cached = { key: boxKey, list: readInvisible(min, max), version: dirtyVersion }
++            invisibleCache.set(key, cached)
++          }
++          box.invisible = cached.list
++          version = cached.version
++        }
++        boxes.push(box)
++        keys.push(`${min.join(',')}|${max.join(',')}|${shown.invisible ? version : '-'}`)
++      }
++    }
++    const sent = keys.join(';')
++    if (sent === lastSent) return
++    lastSent = sent
++    view.emit('boundingBoxes', boxes)
++  }
++
++  /** a block changed in a box drawn with its invisible blocks: they are read again */
++  const touches = (pos: { x: number, y: number, z: number }) => {
++    for (const cached of invisibleCache.values()) {
++      const [min, max] = cached.key.split('|').map(corner => corner.split(',').map(Number))
++      if (pos.x >= min[0] && pos.x < max[0] && pos.y >= min[1] && pos.y < max[1] && pos.z >= min[2] && pos.z < max[2]) return true
++    }
++    return false
++  }
++
++  bot.on('chunkColumnLoad', (pos: Vec3) => {
++    // (mineflayer sets the column's block entities after its chunkColumnLoad)
++    setTimeout(() => {
++      scanColumn(Math.floor(pos.x / 16), Math.floor(pos.z / 16))
++      if (invisibleCache.size) dirtyVersion++
++    }, 0)
++  })
++  bot.on('blockUpdate', (oldBlock: any, newBlock: any) => {
++    const pos = (newBlock ?? oldBlock)?.position
++    if (!pos) return
++    const key = `${pos.x},${pos.y},${pos.z}`
++    if (newBlock?.name === 'structure_block') blocks.add(key)
++    else if (blocks.delete(key)) invisibleCache.delete(key)
++    if (invisibleCache.size && touches(pos)) dirtyVersion++
++  })
++  // (a structure block's data: its screen saved, or the server's update — drawn at once)
++  bot.on('blockEntityData' as any, (block: any) => {
++    if (block?.name !== 'structure_block') return
++    blocks.add(`${block.position.x},${block.position.y},${block.position.z}`)
++    update()
++  })
++  const reset = () => {
++    blocks.clear()
++    invisibleCache.clear()
++    lastSent = ''
++    for (const { chunkX, chunkZ } of (bot.world as any).getColumns?.() ?? []) scanColumn(Number(chunkX), Number(chunkZ))
++  }
++  // (a new world or dimension: the renderer forgets them on its world switch)
++  bot.on('respawn', reset)
++  reset()
++  const timer = setInterval(update, 500)
++  bot.once('end', () => {
++    clearInterval(timer)
++    appViewer.worldView?.emit('boundingBoxes', [])
++  })
++}
++
++customEvents.on('mineflayerBotCreated', () => {
++  bot.once('login', connectStructureBlockBoxes)
++})

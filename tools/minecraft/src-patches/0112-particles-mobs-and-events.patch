@@ -1,0 +1,1375 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 26628dd14fa3cd4a84981a075f371fda32103054..1e8eeb0845c5e0900ac0edcd7fc6540f304c607e 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -26809,7 +26809,7 @@ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a8
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c5cc7d92a 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..4a8239e04b1ce4d38cebf723b6cbde3af49b72dd 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -15,6 +15,8 @@ import { ResourcesManager } from '../resourcesManager'
+@@ -26839,17 +26839,19 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+      onPageInteraction: worldRenderer.media.onPageInteraction.bind(worldRenderer.media),
+      downloadMesherLog: worldRenderer.downloadMesherLog.bind(worldRenderer),
+      // Fireworks methods
+-@@ -74,18 +80,64 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -74,18 +80,65 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+      setSkyboxImage: worldRenderer.skyboxRenderer.setSkyboxImage.bind(worldRenderer.skyboxRenderer),
+      // Rain methods
+      setRain: worldRenderer.setRain.bind(worldRenderer),
++-    spawnBlockBreakParticles(x: number, y: number, z: number, blockName: string, floorMap: number[], biomeName?: string) {
+ +    /** the world the rain and snow fall in (lib/weather.ts WeatherColumnSource), main-thread renderer only */
+ +    setWeatherColumnSource(source: WeatherColumnSource | undefined) {
+ +      worldRenderer.weatherColumnSource = source
+ +    },
+-     spawnBlockBreakParticles(x: number, y: number, z: number, blockName: string, floorMap: number[], biomeName?: string) {
+-+      // (the game's particle engine when it runs: lit by the world and colliding with its blocks)
+-+      if (worldRenderer.getModule<ParticlesModule>('particles')?.destroyBlock(x, y, z, blockName, biomeName)) return
+++    spawnBlockBreakParticles(x: number, y: number, z: number, blockName: string, floorMap: number[], biomeName?: string, boxes?: number[]) {
+++      // (the game's particle engine when it runs: lit by the world and colliding with its blocks; boxes: the broken
+++      // block's shape, minX…maxZ local to the block for each box — a full cube without)
+++      if (worldRenderer.getModule<ParticlesModule>('particles')?.destroyBlock(x, y, z, blockName, biomeName, boxes)) return
+        const module = worldRenderer.getModule<BlockBreakParticlesModule>('blockBreakParticles')
+        module?.spawnBlockBreakParticles(x, y, z, blockName, floorMap, biomeName)
+      },
+@@ -26904,7 +26906,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+      async loadGeometryExport(exportData: any) {
+        // Import dynamically to avoid circular dependencies
+        const { applyWorldGeometryExport } = await import('./worldGeometryExport')
+-@@ -192,6 +244,18 @@ export const createGraphicsBackendBase = () => {
++@@ -192,6 +245,18 @@ export const createGraphicsBackendBase = () => {
+    let documentRenderer: DocumentRenderer | null = null
+    let stopPacingStat: (() => void) | undefined
+    let menuBackgroundRenderer: MenuBackgroundRenderer | null = null
+@@ -26923,7 +26925,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+    let worldRenderer: WorldRendererThree | null = null
+    let frameTimingCollector: FrameTimingCollector | null = null
+  
+-@@ -229,6 +293,7 @@ export const createGraphicsBackendBase = () => {
++@@ -229,6 +294,7 @@ export const createGraphicsBackendBase = () => {
+        menuBackgroundRenderer.dispose()
+        menuBackgroundRenderer = null
+      }
+@@ -26931,7 +26933,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+  
+      const mergedOptions: MenuBackgroundOptions = {
+        ...initOptions.config.menuBackground,
+-@@ -243,10 +308,11 @@ export const createGraphicsBackendBase = () => {
++@@ -243,10 +309,11 @@ export const createGraphicsBackendBase = () => {
+    const startWorld = async (displayOptionsArg: DisplayWorldOptions) => {
+      if (!documentRenderer) throw new Error('Document renderer not initialized')
+  
+@@ -26947,7 +26949,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+  
+      if (worldRenderer) {
+        worldRenderer.destroy()
+-@@ -282,6 +348,8 @@ export const createGraphicsBackendBase = () => {
++@@ -282,6 +349,8 @@ export const createGraphicsBackendBase = () => {
+  
+      documentRenderer.render = function (sizeChanged: boolean) {
+        originalRender.call(this, sizeChanged)
+@@ -26956,7 +26958,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+        frameTimingCollector?.markFrameStart()
+  
+        if (!displayOptions.inWorldRenderingConfig.paused) {
+-@@ -302,8 +370,17 @@ export const createGraphicsBackendBase = () => {
++@@ -302,8 +371,17 @@ export const createGraphicsBackendBase = () => {
+        pacingDocument.pacing.reset(performance.now())
+        displayOptions.rendererState.world.viewDistanceLimit = 0
+      }
+@@ -26976,7 +26978,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+      pacingDocument.onPacingChange = change => {
+        displayOptions.rendererState.world.viewDistanceLimit = change.viewDistanceLimit ?? 0
+        console.log(`[adaptive pacing] ${change.reason}`)
+-@@ -328,6 +405,7 @@ export const createGraphicsBackendBase = () => {
++@@ -328,6 +406,7 @@ export const createGraphicsBackendBase = () => {
+        menuBackgroundRenderer.dispose()
+        menuBackgroundRenderer = null
+      }
+@@ -26984,7 +26986,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+  
+      if (documentRenderer) {
+        documentRenderer.dispose()
+-@@ -336,6 +414,10 @@ export const createGraphicsBackendBase = () => {
++@@ -336,6 +415,10 @@ export const createGraphicsBackendBase = () => {
+      if (worldRenderer) {
+        worldRenderer.destroy()
+        worldRenderer = null
+@@ -26995,7 +26997,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..3c43541e7dbe5e321f133c531c36699c
+      }
+    }
+  
+-@@ -347,7 +429,14 @@ export const createGraphicsBackendBase = () => {
++@@ -347,7 +430,14 @@ export const createGraphicsBackendBase = () => {
+      startWorld,
+      disconnect,
+      setRendering(rendering) {
+@@ -29282,10 +29284,10 @@ index 0000000000000000000000000000000000000000..1c3862ed171ccecc179ad0b59f5eeffe
+ +})
+ diff --git a/src/three/modules/particles.ts b/src/three/modules/particles.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d738fedfa
++index 0000000000000000000000000000000000000000..970084d53be9dbb3a85445ed0da1311020bcf61b
+ --- /dev/null
+ +++ b/src/three/modules/particles.ts
+-@@ -0,0 +1,3267 @@
++@@ -0,0 +1,3313 @@
+ +//@ts-nocheck
+ +/**
+ + * The game's particle engine (net.minecraft.client.particle in Java Edition 26.1): every particle type the server or the
+@@ -29420,6 +29422,7 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +  squid_ink: seq('generic', 7, 0),
+ +  // (26.3)
+ +  sulfur_bubbles: ['bubble_white'],
+++  sulfur_cube_goo: ['sulfur_cube_goo'],
+ +  sweep_attack: seq('sweep', 0, 7),
+ +  tinted_leaves: seq('leaf', 0, 11),
+ +  totem_of_undying: seq('glitter', 7, 0),
+@@ -29528,8 +29531,14 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +  isAir(x: number, y: number, z: number): boolean
+ +  /** the top of the block's collision shape under (x, z) local to the block, 0 when none */
+ +  collisionTop(x: number, y: number, z: number, lx: number, lz: number): number
+++  /** (Orthros) the players but spectators: their feet and vertical motion (read once a tick: PlayerCloudParticle) */
+++  players?(): ParticlePlayer[]
+++  /** (Orthros) the local player's eyes while it looks through a spyglass in first person, else null (SpellParticle) */
+++  scopingEye?(): number[] | null
+ +}
+ +
+++export type ParticlePlayer = { x: number; y: number; z: number; yd: number }
+++
+ +const EPS = 1e-7
+ +
+ +class Particle {
+@@ -30861,6 +30870,17 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +    this.sizeGrows = true
+ +    this.setSpriteFromAge()
+ +  }
+++  tick() {
+++    super.tick()
+++    if (this.removed) return
+++    // (the nearest player within 2 blocks pulls a cloud above its feet down to them, and gives it its fall)
+++    const player = this.e.nearestPlayer(this.x, this.y, this.z, 2)
+++    if (player && this.y > player.y) {
+++      this.y += (player.y - this.y) * 0.2
+++      this.yd += (player.yd - this.yd) * 0.2
+++      this.setPos(this.x, this.y, this.z)
+++    }
+++  }
+ +}
+ +
+ +class Portal extends Quad {
+@@ -31023,6 +31043,7 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +    this.hasPhysics = false
+ +    this.translucent = true
+ +    this.setSpriteFromAge()
+++    if (this.closeToScopingPlayer()) this.setAlpha(0)
+ +  }
+ +  setAlpha(a: number) {
+ +    super.setAlpha(a)
+@@ -31030,7 +31051,12 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +  }
+ +  tick() {
+ +    super.tick()
+-+    this.a = lerp(0.05, this.a, this.originalAlpha)
+++    // (hidden within 3 blocks of the eyes of a player looking through a spyglass in first person)
+++    this.a = this.closeToScopingPlayer() ? 0 : lerp(0.05, this.a, this.originalAlpha)
+++  }
+++  closeToScopingPlayer() {
+++    const eye = this.e.scopingEye
+++    return !!eye && (eye[0] - this.x) ** 2 + (eye[1] - this.y) ** 2 + (eye[2] - this.z) ** 2 <= 9
+ +  }
+ +}
+ +
+@@ -31487,6 +31513,8 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +  item_slime: (e, x, y, z) => item(e, x, y, z, null, 'slime_ball'),
+ +  item_cobweb: (e, x, y, z) => item(e, x, y, z, null, 'cobweb'),
+ +  item_snowball: (e, x, y, z) => item(e, x, y, z, null, 'snowball'),
+++  // (26.3: a sulfur cube landing — BreakingItemParticle.SulfurCubeProvider, its own particle texture)
+++  sulfur_cube_goo: (e, x, y, z, xa, ya, za, d, s) => new Fragment(e, x, y, z, [0, 0, 0], s[0], ATLAS_PARTICLES),
+ +  block: (e, x, y, z, xa, ya, za, d) => terrain(e, x, y, z, xa, ya, za, d),
+ +  block_marker: (e, x, y, z, xa, ya, za, d) => {
+ +    // (the block's particle texture: an item's icon for a barrier or a light block, else the block's texture)
+@@ -31717,7 +31745,8 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +function item(e: ParticlesModule, x, y, z, vel: number[] | null, name?: string) {
+ +  const sprite = name ? e.itemSprite(name) : null
+ +  if (!sprite) return null
+-+  const p = new Fragment(e, x, y, z, null, sprite, ATLAS_ITEMS)
+++  // (BreakingItemParticle(level, x, y, z, sprite): the particle's random push about no motion)
+++  const p = new Fragment(e, x, y, z, [0, 0, 0], sprite, ATLAS_ITEMS)
+ +  if (vel) {
+ +    // BreakingItemParticle(…, xa, ya, za): its own push a tenth, the given motion added
+ +    p.xd = p.xd * 0.1 + vel[0]
+@@ -31976,11 +32005,28 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +  status: ParticleStatus = 'all'
+ +  /** a sound a particle plays (falling drips, firework bursts): the app's, set with setParticleSound */
+ +  soundHandler: ((name: string, x: number, y: number, z: number, volume: number, pitch: number) => void) | null = null
+++  /** the world's players and the scoping player's eyes, read at each tick's start (ParticleWorld.players, scopingEye) */
+++  private players: ParticlePlayer[] = []
+++  scopingEye: number[] | null = null
+ +  private readonly scratchBoxes: number[] = []
+ +  private readonly moved = [0, 0, 0]
+ +
+ +  constructor(private readonly worldRenderer: WorldRendererThree) {}
+ +
+++  /** Level.getNearestPlayer(x, y, z, range, false): the nearest player but spectators within range of the point */
+++  nearestPlayer(x: number, y: number, z: number, range: number): ParticlePlayer | undefined {
+++    let best: ParticlePlayer | undefined
+++    let bestDistance = range * range
+++    for (const p of this.players) {
+++      const d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2
+++      if (d < bestDistance) {
+++        best = p
+++        bestDistance = d
+++      }
+++    }
+++    return best
+++  }
+++
+ +  enable(): void {
+ +    if (this.enabled) return
+ +    this.enabled = true
+@@ -32449,6 +32495,8 @@ index 0000000000000000000000000000000000000000..5b98d3de0897f3c86d451a409f38527d
+ +
+ +  /** ParticleEngine.tick */
+ +  private tick() {
+++    this.players = this.world?.players?.() ?? []
+++    this.scopingEye = this.world?.scopingEye?.() ?? null
+ +    const list = this.particles
+ +    let n = 0
+ +    for (let i = 0; i < list.length; i++) {
+diff --git a/src/particles/events.ts b/src/particles/events.ts
+index 89c54889be8b51846b2d3af1bb0d03e390047a22..a944e90b3faa9073383e6e603844d1f78a8e62bf 100644
+--- a/src/particles/events.ts
++++ b/src/particles/events.ts
+@@ -5,6 +5,7 @@
+ import { Vec3 } from 'vec3'
+ import { options } from '../optionsStorage'
+ import { isEntityFrozen } from '../gameClock'
++import { blockSoundType, NO_SOUND } from '../sounds/blockSounds'
+ import { addParticle, blockParticleData, decodeParticle, flushParticles, particleRenderer, playLocalSound, type FireworkExplosion, type ParticleData } from '.'
+ 
+ const rand = Math.random
+@@ -29,18 +30,18 @@ export const gauss = () => {
+   return u * m
+ }
+ 
+-type AnyEntity = { id: number, name?: string, type?: string, position: Vec3, width?: number, height?: number, yaw?: number, pitch?: number, metadata?: any[], equipment?: any[], velocity?: Vec3 }
++export type AnyEntity = { id: number, name?: string, type?: string, position: Vec3, width?: number, height?: number, yaw?: number, pitch?: number, metadata?: any[], equipment?: any[], velocity?: Vec3 }
+ 
+-const width = (e: AnyEntity) => e.width ?? 0.6
+-const height = (e: AnyEntity) => e.height ?? 1.8
++export const width = (e: AnyEntity) => e.width ?? 0.6
++export const height = (e: AnyEntity) => e.height ?? 1.8
+ // Entity.getRandomX/Y/Z
+-const randomX = (e: AnyEntity, spread: number) => e.position.x + width(e) * (2 * rand() - 1) * spread
+-const randomY = (e: AnyEntity) => e.position.y + height(e) * rand()
+-const randomZ = (e: AnyEntity, spread: number) => e.position.z + width(e) * (2 * rand() - 1) * spread
++export const randomX = (e: AnyEntity, spread: number) => e.position.x + width(e) * (2 * rand() - 1) * spread
++export const randomY = (e: AnyEntity) => e.position.y + height(e) * rand()
++export const randomZ = (e: AnyEntity, spread: number) => e.position.z + width(e) * (2 * rand() - 1) * spread
+ const eyeY = (e: AnyEntity) => e.position.y + ((e as any).eyeHeight ?? height(e) * 0.85)
+ /** the game's rotations from mineflayer's (radians, its own convention): yRot and xRot in degrees */
+-const yRotOf = (e: AnyEntity) => ((Math.PI - (e.yaw ?? 0)) * 180) / Math.PI
+-const xRotOf = (e: AnyEntity) => (-(e.pitch ?? 0) * 180) / Math.PI
++export const yRotOf = (e: AnyEntity) => ((Math.PI - (e.yaw ?? 0)) * 180) / Math.PI
++export const xRotOf = (e: AnyEntity) => (-(e.pitch ?? 0) * 180) / Math.PI
+ 
+ /** Vec3.xRot then yRot, as the game turns a vector by an entity's look */
+ const turn = (x: number, y: number, z: number, xRotDeg: number, yRotDeg: number): [number, number, number] => {
+@@ -53,7 +54,7 @@ const turn = (x: number, y: number, z: number, xRotDeg: number, yRotDeg: number)
+   return [x2, y1, z2]
+ }
+ 
+-const entityName = (e: AnyEntity) => String(e.name ?? '').replace(/^minecraft:/, '')
++export const entityName = (e: AnyEntity) => String(e.name ?? '').replace(/^minecraft:/, '')
+ 
+ const TAMABLE = new Set(['wolf', 'cat', 'parrot', 'horse', 'donkey', 'mule', 'llama', 'trader_llama', 'skeleton_horse', 'zombie_horse', 'camel', 'camel_husk'])
+ const VILLAGERS = new Set(['villager', 'wandering_trader'])
+@@ -110,7 +111,7 @@ const rocketExplosions = (e: AnyEntity): FireworkExplosion[] => {
+   }))
+ }
+ 
+-const velocityOf = (e: AnyEntity) => movement.get(e.id) ?? e.velocity ?? new Vec3(0, 0, 0)
++export const velocityOf = (e: AnyEntity) => movement.get(e.id) ?? e.velocity ?? new Vec3(0, 0, 0)
+ 
+ const entityEvent = (e: AnyEntity, status: number) => {
+   const name = entityName(e)
+@@ -236,7 +237,7 @@ const entityEvent = (e: AnyEntity, status: number) => {
+ 
+ // #region level events (LevelEventHandler.levelEvent)
+ 
+-const blockAt = (x: number, y: number, z: number) => {
++export const blockAt = (x: number, y: number, z: number) => {
+   try {
+     return bot.world.getBlock(new Vec3(x, y, z)) as any
+   } catch {
+@@ -312,6 +313,68 @@ const shoot = (data: number, x: number, y: number, z: number, type: string) => {
+   }
+ }
+ 
++/** the blocks whose breaking leaves no fragments (BlockBehaviour.Properties.noTerrainParticles), besides air */
++const NO_TERRAIN_PARTICLES = new Set(['air', 'cave_air', 'void_air', 'barrier', 'structure_void', 'moving_piston'])
++
++/**
++ * BlockState.getShape of a block state as the client has it, minX…maxZ local to the block for each box: its collision
++ * boxes, else its interaction shape (getCollisionInteractionShapes.ts: flowers, torches…, a full cube when unknown); a
++ * snow layer's outline is a layer higher than its collision. Undefined for a state that leaves no fragments.
++ */
++export const destroyShape = (stateId: number): number[] | undefined => {
++  let block: any
++  try {
++    block = (globalThis as any).PrismarineBlock?.fromStateId?.(stateId, 0)
++  } catch {}
++  if (!block || NO_TERRAIN_PARTICLES.has(block.name)) return undefined
++  if (block.name === 'snow') return [0, 0, 0, 1, Number(block.getProperties?.().layers ?? 1) * 2 / 16, 1]
++  const shapes: number[][] = block.shapes?.length ? block.shapes : block.interactionShapes ?? []
++  return shapes.length ? shapes.flat() : undefined
++}
++
++/**
++ * ClientLevel.addDestroyBlockEffect: the fragments of a broken block over its shape — the state it had, a level event's
++ * data (the client's own block is already gone, or not yet changed)
++ */
++export const destroyBlockEffect = (x: number, y: number, z: number, stateId: number) => {
++  const shape = destroyShape(stateId)
++  if (!shape) return
++  const block = (globalThis as any).PrismarineBlock?.fromStateId?.(stateId, 0)
++  flushParticles()
++  const methods = particleRenderer() as any
++  // (the floor heights are only the old fragments module's, when the particle engine is off)
++  methods?.spawnBlockBreakParticles?.(x, y, z, block.name, Array.from({ length: 25 }).fill(y - 20), blockAt(x, y, z)?.biome?.name ?? 'plains', shape)
++}
++
++/** ClientLevel.addBreakingBlockEffects: a fragment off a face of the block being broken (2020: with its hit sound) */
++const breakingBlockEffect = (x: number, y: number, z: number, face: number, withSound: boolean) => {
++  const block = blockAt(x, y, z)
++  if (!block || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air') return
++  if (withSound) {
++    // (playBreakingSound: the hit sound at (volume + 1) / 8, pitch × 0.5)
++    const sound = blockSoundType(block.name, block.getProperties?.())
++    if (sound && sound.hit !== NO_SOUND) playLocalSound(sound.hit, x + 0.5, y + 0.5, z + 0.5, (sound.volume + 1) / 8, sound.pitch * 0.5, false, 'block')
++  }
++  if (NO_TERRAIN_PARTICLES.has(block.name) || block.name === 'light') return
++  flushParticles()
++  ;(particleRenderer() as any)?.spawnBlockCrackParticle?.(x, y, z, Math.min(Math.max(face, 0), 5), block.name, Array.from({ length: 25 }).fill(y - 20), block.biome?.name ?? 'plains')
++}
++
++/** LevelEventHandler.singleBlockTeleportationParticles: a dragon egg's, a shulker's or a chorus fruit eater's way */
++const blockTeleport = (x: number, y: number, z: number, data: number, xRadius: number, yRadius: number, zRadius: number) => {
++  // (BlockUtil.unpackDifferenceInPosition: the other end, each axis a byte offset by its radius)
++  const tx = x + ((data >> 16) & 255) - xRadius
++  const ty = y + ((data >> 8) & 255) - yRadius
++  const tz = z + (data & 255) - zRadius
++  for (let i = 0; i < 128; i++) {
++    const t = rand()
++    const vx = (rand() - 0.5) * 0.2
++    const vy = (rand() - 0.5) * 0.2
++    const vz = (rand() - 0.5) * 0.2
++    addParticle('portal', tx + (x - tx) * t + (rand() - 0.5) + 0.5, ty + (y - ty) * t + rand() - 0.5, tz + (z - tz) * t + (rand() - 0.5) + 0.5, vx, vy, vz)
++  }
++}
++
+ /** bone meal's sprouts (BoneMealItem.addGrowthParticles): around a spreading block, else in it */
+ const NEIGHBOR_SPREADERS = new Set(['grass_block', 'crimson_nylium', 'warped_nylium', 'netherrack', 'moss_block', 'pale_moss_block'])
+ const growth = (x: number, y: number, z: number, count: number) => {
+@@ -328,6 +391,52 @@ const growth = (x: number, y: number, z: number, count: number) => {
+ 
+ const levelEvent = (id: number, x: number, y: number, z: number, data: number) => {
+   switch (id) {
++    case 1500: {
++      // ComposterBlock.handleFill: over the compost, its shape's top at the block's centre (the level before the change:
++      // the block update comes after the event)
++      const block = blockAt(x, y, z)
++      const level = Math.min(Number(block?.getProperties?.().level ?? 0), 7)
++      const centerHeight = (block?.name === 'composter' ? Math.min(Math.max(1 + level * 2, 2), 16) / 16 : 1) + 0.031_25
++      for (let i = 0; i < 10; i++) {
++        addParticle('composter', x + 0.1875 + 0.625 * rand(), y + centerHeight + rand() * (1 - centerHeight), z + 0.1875 + 0.625 * rand(), gauss() * 0.02, gauss() * 0.02, gauss() * 0.02)
++      }
++      break
++    }
++    // (a block's fragments without its sound; a brushed block's when its brushing completes)
++    case 2014:
++    case 3008:
++      destroyBlockEffect(x, y, z, data)
++      break
++    case 2015:
++      blockTeleport(x, y, z, data, 16, 8, 16)
++      break
++    case 2016:
++      blockTeleport(x, y, z, data, 8, 8, 8)
++      break
++    case 2017:
++      blockTeleport(x, y, z, data, 127, 127, 127)
++      break
++    case 2018: {
++      // an enderman's teleport: 128 portal particles along its way, spread over its size
++      const tx = x + ((data >> 16) & 255) - 127
++      const ty = y + ((data >> 8) & 255) - 127
++      const tz = z + (data & 255) - 127
++      const size = loadedData.entitiesByName?.enderman as { width?: number, height?: number } | undefined
++      const w = size?.width ?? 0.6
++      const h = size?.height ?? 2.9
++      for (let i = 0; i < 128; i++) {
++        const t = rand()
++        const vx = (rand() - 0.5) * 0.2
++        const vy = (rand() - 0.5) * 0.2
++        const vz = (rand() - 0.5) * 0.2
++        addParticle('portal', tx + (x - tx) * t + (rand() - 0.5) * w * 2, ty + (y - ty) * t + rand() * h, tz + (z - tz) * t + (rand() - 0.5) * w * 2, vx, vy, vz)
++      }
++      break
++    }
++    case 2019:
++    case 2020:
++      breakingBlockEffect(x, y, z, data, id === 2020)
++      break
+     case 1501:
+       for (let i = 0; i < 8; i++) addParticle('large_smoke', x + rand(), y + 1.2, z + rand())
+       break
+@@ -507,7 +616,7 @@ const metaIndex = (name: string, key: string) => {
+   }
+   return index
+ }
+-const meta = (e: AnyEntity, key: string) => {
++export const meta = (e: AnyEntity, key: string) => {
+   const index = metaIndex(entityName(e), key)
+   return index < 0 ? undefined : e.metadata?.[index]
+ }
+diff --git a/src/particles/index.ts b/src/particles/index.ts
+index 1cbd3c6d88282337b96aeb3f8d1ce34b52a25815..4b5c8a9b20e446b3cfc70c6dce5e74c1cae1d9ad 100644
+--- a/src/particles/index.ts
++++ b/src/particles/index.ts
+@@ -12,6 +12,8 @@ import { watchUnloadForCleanup } from '../gameUnload'
+ import { weatherOutputs } from '../mineflayer/weather'
+ import { registerParticleEvents } from './events'
+ import { registerAmbientParticles } from './ambient'
++import { registerMobParticles } from './mobs'
++import { registerSpawnerAndVaultParticles } from './spawnersAndVaults'
+ import { createParticleWorld } from './world'
+ 
+ export type ParticleData = {
+@@ -290,12 +292,17 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+ 
+   registerParticleEvents()
+   const stopAmbient = registerAmbientParticles()
++  // (mobs' and other entities' own, trial spawners' and vaults')
++  const stopMobs = registerMobParticles(world)
++  const stopSpawners = registerSpawnerAndVaultParticles()
+   // (the rain's splashes, and smoke where it lands on lava, magma or a lit campfire: the weather's tick —
+   // WeatherEffectRenderer.tickRainParticles, mineflayer/weather.ts —, drawn here)
+   weatherOutputs.splash = (type, x, y, z) => addParticle(type, x, y, z)
+   watchUnloadForCleanup(() => {
+     unsubscribe()
+     stopAmbient()
++    stopMobs()
++    stopSpawners()
+     weatherOutputs.splash = undefined
+     pending = []
+     world.clear()
+diff --git a/src/particles/mobs.ts b/src/particles/mobs.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b9476cd3a0e7b4cc3fbe493d4c6c0caffcf60ad
+--- /dev/null
++++ b/src/particles/mobs.ts
+@@ -0,0 +1,568 @@
++// (Orthros) What entities give off on the game's client each tick, as its 26.3 client does (each class's tick or aiStep
++// on the client side, read from its jar): blazes' smoke, endermen's and endermites' portal particles, slimes, magma cubes
++// and sulfur cubes landing (by their size), guardians' bubbles (swimming, and along the beam while they attack), glow
++// squids' glow, phantoms' wingtips, the wither's heads, spellcasting illagers' hands, a stunned ravager, the ender dragon
++// (its breath when it lands and sits flaming, its death's explosions), a breeze's ground dust, a warden digging or
++// emerging, a sniffer digging, a dolphin's trail, a bee's nectar, a wolf shaking off water, fireballs' and skulls' trails,
++// shulker bullets, eyes of ender, llama spit, evoker fangs, primed TNT and TNT minecarts, a furnace minecart's smoke,
++// lingering clouds, ominous item spawners, projectiles' bubbles under water, and any entity splashing into water
++// (Entity.doWaterSplashEffect). The entity events and the arrows', rockets' and effects' particles are events.ts'.
++import { isEntityFrozen } from '../gameClock'
++import { blockSoundType, NO_SOUND } from '../sounds/blockSounds'
++import { type AnyEntity, blockAt, entityName, gauss, height, meta, randomX, randomY, randomZ, velocityOf, width, xRotOf, yRotOf } from './events'
++import type { ParticleWorldQuery } from './world'
++import { addParticle, blockParticleData, decodeParticle, playLocalSound } from '.'
++
++const rand = Math.random
++const RAD = Math.PI / 180
++
++/** what the game's client keeps per entity for these (its own fields: wasOnGround, clientSideAttackTime, …) */
++type State = {
++  age: number
++  onGround: boolean
++  wasOnGround: boolean
++  inWater?: boolean
++  attackTarget?: number
++  attackTime: number
++  phase?: number
++  phaseTime: number
++  deathTime: number
++  /** the dragon's y over its last 11 ticks (DragonFlightHistory), newest first */
++  ys?: number[]
++  pose?: number
++  poseAt: number
++  stunned: number
++  shake: number
++  fangsLife: number
++  fuse: number
++  jumpTrail: number
++}
++
++const states = new Map<number, State>()
++const stateOf = (e: AnyEntity) => {
++  let s = states.get(e.id)
++  if (!s) {
++    s = { age: 0, onGround: false, wasOnGround: false, attackTime: 0, phaseTime: 0, deathTime: 0, poseAt: 0, stunned: 0, shake: -1, fangsLife: -1, fuse: -1, jumpTrail: 0 }
++    states.set(e.id, s)
++  }
++  return s
++}
++
++/** Entity.calculateViewVector(xRot, yRot), degrees */
++const viewVector = (xRot: number, yRot: number): [number, number, number] => {
++  const x = xRot * RAD
++  const y = -yRot * RAD
++  return [Math.sin(y) * Math.cos(x), -Math.sin(x), Math.cos(y) * Math.cos(x)]
++}
++
++/** Vec3.yRot */
++const yRotVec = (v: [number, number, number], angle: number): [number, number, number] => {
++  const c = Math.cos(angle)
++  const s = Math.sin(angle)
++  return [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
++}
++
++const isAir = (name?: string) => !name || name === 'air' || name === 'cave_air' || name === 'void_air'
++
++/** a block's particle data, undefined for one drawn as nothing (RenderShape.INVISIBLE) */
++const visibleBlock = (block: any, at: { x: number, y: number, z: number }) => {
++  if (!block || isAir(block.name)) return undefined
++  const data = blockParticleData(block.stateId ?? 0, at)
++  return data?.invisible ? undefined : data
++}
++
++/** Entity.getBlockStateOn: the block under the feet */
++const blockOn = (e: AnyEntity) => blockAt(Math.floor(e.position.x), Math.floor(e.position.y - 1e-5), Math.floor(e.position.z))
++
++const ENTITY_EFFECT = (r: number, g: number, b: number) => ({ color: (0xff << 24) | (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255) })
++
++/** IllagerSpell's colours, by the spell_casting value */
++const SPELL_COLORS: Array<[number, number, number]> = [[0, 0, 0], [0.7, 0.7, 0.8], [0.4, 0.3, 0.35], [0.7, 0.5, 0.2], [0.3, 0.3, 0.8], [0.1, 0.1, 0.2]]
++/** Pose ids */
++const POSE = { STANDING: 0, LONG_JUMPING: 6, EMERGING: 13, DIGGING: 14, SLIDING: 15, SHOOTING: 16, INHALING: 17 }
++/** EnderDragonPhase ids */
++const PHASE = { LANDING: 3, TAKEOFF: 4, SITTING_FLAMING: 5, SITTING_SCANNING: 6, SITTING_ATTACKING: 7, DYING: 9 }
++const HURTING_PROJECTILES: Record<string, string | null> = { fireball: 'smoke', small_fireball: 'smoke', wither_skull: 'smoke', dragon_fireball: 'dragon_breath', wind_charge: null, breeze_wind_charge: null }
++const THROWN = new Set(['snowball', 'egg', 'blue_egg', 'brown_egg', 'ender_pearl', 'potion', 'splash_potion', 'lingering_potion', 'experience_bottle'])
++const ARROWS = new Set(['arrow', 'spectral_arrow', 'trident'])
++const CUBE_PARTICLES: Record<string, string> = { slime: 'item_slime', magma_cube: 'flame', sulfur_cube: 'sulfur_cube_goo' }
++
++export const registerMobParticles = (world: ParticleWorldQuery) => {
++  let tickCount = 0
++
++  /** Entity.wasTouchingWater: its box (less 0.001) in water up to the water's surface */
++  const touchingWater = (e: AnyEntity) => {
++    const w = width(e) / 2 - 0.001
++    const minY = e.position.y + 0.001
++    const maxY = e.position.y + height(e) - 0.001
++    for (let x = Math.floor(e.position.x - w); x <= Math.floor(e.position.x + w); x++) {
++      for (let z = Math.floor(e.position.z - w); z <= Math.floor(e.position.z + w); z++) {
++        for (let y = Math.floor(minY); y <= Math.floor(maxY); y++) {
++          const fluid = world.fluid(x, y, z)
++          if (fluid.type === 1 && y + fluid.height >= minY) return true
++        }
++      }
++    }
++    return false
++  }
++
++  /** Entity.doWaterSplashEffect: bubbles and splashes at the surface, as many as the entity is wide */
++  const waterSplash = (e: AnyEntity, motion: { x: number, y: number, z: number }) => {
++    const yt = Math.floor(e.position.y) + 1
++    const n = 1 + width(e) * 20
++    for (let i = 0; i < n; i++) addParticle('bubble', e.position.x + (rand() * 2 - 1) * width(e), yt, e.position.z + (rand() * 2 - 1) * width(e), motion.x, motion.y - rand() * 0.2, motion.z)
++    for (let i = 0; i < n; i++) addParticle('splash', e.position.x + (rand() * 2 - 1) * width(e), yt, e.position.z + (rand() * 2 - 1) * width(e), motion.x, motion.y, motion.z)
++  }
++
++  /** the ender dragon's head (EnderDragon.aiStep's tickPart(head)), from its yaw and its flight history */
++  const dragonHead = (e: AnyEntity, s: State, sitting: boolean) => {
++    const ys = s.ys ?? []
++    const at = (i: number) => ys[Math.min(i, ys.length - 1)] ?? e.position.y
++    const tilt = (at(5) - at(10)) * 10 * RAD
++    const yRot = yRotOf(e) * RAD
++    const yOffset = sitting ? -1 : at(5) - at(0)
++    return [
++      e.position.x + Math.sin(yRot) * 6.5 * Math.cos(tilt),
++      e.position.y + yOffset + Math.sin(tilt) * 6.5 + 0.5,
++      e.position.z - Math.cos(yRot) * 6.5 * Math.cos(tilt),
++    ]
++  }
++
++  /** the top of the exit portal's podium (EnderDragonFight.getPodiumLocation at the fight's origin, 0 0) */
++  const podiumY = () => {
++    for (let y = 128; y > 0; y--) if (!isAir(blockAt(0, y, 0)?.name)) return y + 1
++    return 64
++  }
++
++  /** EnderDragon.getHeadLookVector */
++  const dragonHeadLook = (e: AnyEntity, phase: number) => {
++    if (phase === PHASE.LANDING || phase === PHASE.TAKEOFF) {
++      const dx = e.position.x - 0.5
++      const dy = e.position.y - podiumY() - 0.5
++      const dz = e.position.z - 0.5
++      const dist = Math.max(Math.hypot(dx, dy, dz) / 4, 1)
++      return viewVector(-(6 / dist) * 1.5 * 5, yRotOf(e))
++    }
++    if (phase >= PHASE.SITTING_FLAMING && phase <= PHASE.SITTING_ATTACKING) return viewVector(-45, yRotOf(e))
++    return viewVector(xRotOf(e), yRotOf(e))
++  }
++
++  const explosionAround = (e: AnyEntity, type: string) => {
++    addParticle(type, e.position.x + (rand() - 0.5) * 8, e.position.y + 2 + (rand() - 0.5) * 4, e.position.z + (rand() - 0.5) * 8)
++  }
++
++  const dragonTick = (e: AnyEntity, s: State) => {
++    const phase = Number(meta(e, 'phase') ?? 10)
++    // (the phase manager's setPhase: the new phase begins, its counters at 0)
++    if (phase !== s.phase) {
++      s.phase = phase
++      s.phaseTime = 0
++    }
++    // LivingEntity.tickDeath / EnderDragon.tickDeath: dead, an explosion a tick, and its explosion emitters at 9 to 10 s
++    if (Number(meta(e, 'health') ?? 1) <= 0) {
++      explosionAround(e, 'explosion')
++      s.deathTime++
++      if (s.deathTime >= 180 && s.deathTime <= 200) explosionAround(e, 'explosion_emitter')
++      return
++    }
++    s.ys = [e.position.y, ...(s.ys ?? [])].slice(0, 11)
++    const v = velocityOf(e)
++    switch (phase) {
++      case PHASE.DYING:
++        // DragonDeathPhase.doClientTick: on its way to the portal, an explosion emitter every 10 ticks
++        if (s.phaseTime++ % 10 === 0) explosionAround(e, 'explosion_emitter')
++        break
++      case PHASE.SITTING_FLAMING: {
++        // DragonSittingFlamingPhase.doClientTick: its breath, a fan of 8 jets of 6, every other tick for 10 ticks
++        s.phaseTime++
++        if (s.phaseTime % 2 !== 0 || s.phaseTime >= 10) break
++        const head = dragonHead(e, s, true)
++        let look = yRotVec(normalize(dragonHeadLook(e, phase)), -Math.PI / 4)
++        for (let i = 0; i < 8; i++) {
++          const px = head[0] + gauss() / 2
++          const py = head[1] + gauss() / 2
++          const pz = head[2] + gauss() / 2
++          for (let j = 0; j < 6; j++) addParticle('dragon_breath', px, py, pz, -look[0] * 0.08 * j, -look[1] * 0.6, -look[2] * 0.08 * j, { power: 1 })
++          look = yRotVec(look, Math.PI / 16)
++        }
++        break
++      }
++      case PHASE.LANDING: {
++        // DragonLandingPhase.doClientTick: its breath as it comes down to the portal
++        const head = dragonHead(e, s, false)
++        let look = yRotVec(normalize(dragonHeadLook(e, phase)), -Math.PI / 4)
++        for (let i = 0; i < 8; i++) {
++          addParticle('dragon_breath', head[0] + gauss() / 2, head[1] + gauss() / 2, head[2] + gauss() / 2, -look[0] * 0.08 + v.x, -look[1] * 0.3 + v.y, -look[2] * 0.08 + v.z, { power: 1 })
++          look = yRotVec(look, Math.PI / 16)
++        }
++        break
++      }
++    }
++  }
++
++  const guardianTick = (e: AnyEntity, s: State, name: string, inWater: boolean) => {
++    // Guardian.aiStep: bubbles behind it as it swims
++    if (meta(e, 'moving') && inWater) {
++      const view = viewVector(xRotOf(e), yRotOf(e))
++      for (let i = 0; i < 2; i++) addParticle('bubble', randomX(e, 0.5) - view[0] * 1.5, randomY(e) - view[1] * 1.5, randomZ(e, 0.5) - view[2] * 1.5)
++    }
++    // and along its beam while it attacks, closer together as the attack goes on (its attack time restarts with a new target)
++    const targetId = Number(meta(e, 'attack_target') ?? 0)
++    if (targetId !== s.attackTarget) {
++      s.attackTarget = targetId
++      s.attackTime = 0
++    }
++    if (!targetId) return
++    const duration = name === 'elder_guardian' ? 60 : 80
++    if (s.attackTime < duration) s.attackTime++
++    const target = bot.entities[targetId] as AnyEntity | undefined
++    if (!target?.position) return
++    const scale = s.attackTime / duration
++    // (a guardian's eyes at half its height)
++    const eyeY = e.position.y + height(e) * 0.5
++    const dx = target.position.x - e.position.x
++    const dy = target.position.y + height(target) * 0.5 - eyeY
++    const dz = target.position.z - e.position.z
++    const dd = Math.hypot(dx, dy, dz)
++    if (!dd) return
++    let dist = rand()
++    while (dist < dd) {
++      dist += 1.8 - scale + rand() * (1.7 - scale)
++      addParticle('bubble', e.position.x + (dx / dd) * dist, eyeY + (dy / dd) * dist, e.position.z + (dz / dd) * dist)
++    }
++  }
++
++  /** a block's particles where the mob is (Breeze.emitGroundParticles: the block it is in, else the one under it) */
++  const groundBlock = (e: AnyEntity) => {
++    const inside = blockAt(Math.floor(e.position.x), Math.floor(e.position.y), Math.floor(e.position.z))
++    return isAir(inside?.name) ? blockOn(e) : inside
++  }
++
++  const tickEntity = (e: AnyEntity, name: string, s: State, motion: { x: number, y: number, z: number }) => {
++    const { x, y, z } = e.position
++    switch (name) {
++      case 'blaze':
++        for (let i = 0; i < 2; i++) addParticle('large_smoke', randomX(e, 0.5), randomY(e), randomZ(e, 0.5))
++        break
++      case 'enderman':
++      case 'endermite':
++        for (let i = 0; i < 2; i++) addParticle('portal', randomX(e, 0.5), randomY(e) - (name === 'enderman' ? 0.25 : 0), randomZ(e, 0.5), (rand() - 0.5) * 2, -rand(), (rand() - 0.5) * 2)
++        break
++      case 'glow_squid':
++        addParticle('glow', randomX(e, 0.6), randomY(e), randomZ(e, 0.6))
++        break
++      case 'slime':
++      case 'magma_cube':
++      case 'sulfur_cube':
++        // AbstractCubeMob.tick: landing, a ring of its particles as wide as it is
++        if (s.onGround && !s.wasOnGround) {
++          const size = width(e) * 2
++          const radius = size / 2
++          for (let i = 0; i < size * 16; i++) {
++            const dir = rand() * Math.PI * 2
++            const d = rand() * 0.5 + 0.5
++            addParticle(CUBE_PARTICLES[name], x + Math.sin(dir) * radius * d, y, z + Math.cos(dir) * radius * d)
++          }
++        }
++        break
++      case 'guardian':
++      case 'elder_guardian':
++        guardianTick(e, s, name, !!s.inWater)
++        break
++      case 'phantom': {
++        // Phantom.tick: from both wingtips, up and down with its flapping
++        const anim = Math.cos((e.id * 3 + s.age) * 7.448_451 * RAD + Math.PI)
++        const w = width(e) * 1.48
++        const c = Math.cos(yRotOf(e) * RAD) * w
++        const sn = Math.sin(yRotOf(e) * RAD) * w
++        const h = (0.3 + anim * 0.45) * height(e) * 2.5
++        addParticle('mycelium', x + c, y + h, z + sn)
++        addParticle('mycelium', x - c, y + h, z - sn)
++        break
++      }
++      case 'wither': {
++        // WitherBoss.aiStep: smoke at its three heads; below half its health, its armour's swirls; while it grows, more
++        const health = Number(meta(e, 'health') ?? 300)
++        const attributes = (e as any).attributes ?? {}
++        const maxHealthKey = Object.keys(attributes).find(key => key.endsWith('max_health'))
++        const maxHealth = Number((maxHealthKey && attributes[maxHealthKey]?.value) ?? 300)
++        const powered = health <= maxHealth / 2
++        const body = yRotOf(e)
++        for (let i = 0; i < 3; i++) {
++          const angle = (body + 180 * (i - 1)) * RAD
++          const hx = i <= 0 ? x : x + Math.cos(angle) * 1.3
++          const hy = y + (i <= 0 ? 3 : 2.2)
++          const hz = i <= 0 ? z : z + Math.sin(angle) * 1.3
++          addParticle('smoke', hx + gauss() * 0.3, hy + gauss() * 0.3, hz + gauss() * 0.3)
++          if (powered && rand() < 0.25) addParticle('entity_effect', hx + gauss() * 0.3, hy + gauss() * 0.3, hz + gauss() * 0.3, 0, 0, 0, ENTITY_EFFECT(0.7, 0.7, 0.5))
++        }
++        if (Number(meta(e, 'inv') ?? 0) > 0) {
++          for (let i = 0; i < 3; i++) addParticle('entity_effect', x + gauss(), y + rand() * 3.3, z + gauss(), 0, 0, 0, ENTITY_EFFECT(0.7, 0.7, 0.9))
++        }
++        break
++      }
++      case 'evoker':
++      case 'illusioner': {
++        // SpellcasterIllager.tick: its spell's colour from both hands while it casts
++        const spell = Number(meta(e, 'spell_casting') ?? 0)
++        if (spell > 0) {
++          const [r, g, b] = SPELL_COLORS[spell] ?? SPELL_COLORS[0]
++          const angle = yRotOf(e) * RAD + Math.cos(s.age * 0.6662) * 0.25
++          const c = Math.cos(angle) * 0.6
++          const sn = Math.sin(angle) * 0.6
++          addParticle('entity_effect', x + c, y + 1.8, z + sn, 0, 0, 0, ENTITY_EFFECT(r, g, b))
++          addParticle('entity_effect', x - c, y + 1.8, z - sn, 0, 0, 0, ENTITY_EFFECT(r, g, b))
++        }
++        break
++      }
++      case 'ravager':
++        // Ravager.aiStep: stunned (entity event 39) for 40 ticks, swirls at its head
++        if (s.stunned > 0) {
++          s.stunned--
++          if (rand() * 6 < 1) {
++            const body = yRotOf(e) * RAD
++            addParticle('entity_effect', x - width(e) * Math.sin(body) + rand() * 0.6 - 0.3, y + height(e) - 0.3, z + width(e) * Math.cos(body) + rand() * 0.6 - 0.3, 0, 0, 0, { color: 0x7f_83_92 | 0xff_00_00_00 })
++          }
++        }
++        break
++      case 'ender_dragon':
++        dragonTick(e, s)
++        break
++      case 'breeze': {
++        // Breeze.tick: the ground's dust under it, a lot while it slides, a trail for 5 ticks when it jumps
++        const pose = Number(meta(e, 'pose') ?? 0)
++        if (pose === POSE.LONG_JUMPING) {
++          if (++s.jumpTrail <= 5) {
++            const block = visibleBlock(groundBlock(e), e.position)
++            if (block) for (let i = 0; i < 3; i++) addParticle('block', x + motion.x, y + motion.y + 0.1, z + motion.z, 0, 0, 0, { block })
++          }
++          break
++        }
++        const amount = pose === POSE.SLIDING ? 20 : pose === POSE.STANDING || pose === POSE.SHOOTING || pose === POSE.INHALING ? 1 : 0
++        if (pose !== POSE.SLIDING) s.jumpTrail = 0
++        if (!amount) break
++        const block = visibleBlock(groundBlock(e), e.position)
++        if (block) for (let i = 0; i < amount; i++) addParticle('block', x, y, z, 0, 0, 0, { block })
++        break
++      }
++      case 'warden': {
++        // Warden.tick: digging into or emerging from the ground, the block under it for 4.5 s
++        const pose = Number(meta(e, 'pose') ?? 0)
++        if (pose !== s.pose) {
++          s.pose = pose
++          s.poseAt = s.age
++        }
++        if ((pose === POSE.EMERGING || pose === POSE.DIGGING) && (s.age - s.poseAt) * 50 < 4500) {
++          const block = visibleBlock(blockOn(e), e.position)
++          if (block) for (let i = 0; i < 30; i++) addParticle('block', x + (rand() * 1.4 - 0.7), y, z + (rand() * 1.4 - 0.7), 0, 0, 0, { block })
++        }
++        break
++      }
++      case 'sniffer': {
++        // Sniffer.emitDiggingParticles: from 1.7 to 6 s into its digging, the block under its nose, and its hit sound
++        const state = Number(meta(e, 'state') ?? 0)
++        if (state !== s.pose) {
++          s.pose = state
++          s.poseAt = s.age
++        }
++        const ms = (s.age - s.poseAt) * 50
++        if (state === 5 && ms > 1700 && ms < 6000) {
++          const forward = viewVector(0, yRotOf(e))
++          const hx = Math.floor(x + forward[0] * 2.25)
++          const hy = Math.floor(y + 0.2)
++          const hz = Math.floor(z + forward[2] * 2.25)
++          const below = blockAt(hx, hy - 1, hz)
++          const block = visibleBlock(below, { x: hx, y: hy - 1, z: hz })
++          if (block) {
++            for (let i = 0; i < 30; i++) addParticle('block', hx + 0.5, hy + 0.5 - 0.65, hz + 0.5, 0, 0, 0, { block })
++            const sound = s.age % 10 === 0 ? blockSoundType(below.name, below.getProperties?.()) : undefined
++            if (sound && sound.hit !== NO_SOUND) playLocalSound(sound.hit, x, y, z, 0.5, 0.5, false, 'neutral')
++          }
++        }
++        break
++      }
++      case 'dolphin':
++        // Dolphin.tick: its trail while it swims fast
++        if (s.inWater && motion.x * motion.x + motion.y * motion.y + motion.z * motion.z > 0.03) {
++          const view = viewVector(xRotOf(e), yRotOf(e))
++          const c = Math.cos(yRotOf(e) * RAD) * 0.3
++          const sn = Math.sin(yRotOf(e) * RAD) * 0.3
++          const m = 1.2 - rand() * 0.7
++          for (let i = 0; i < 2; i++) {
++            addParticle('dolphin', x - view[0] * m + c, y - view[1], z - view[2] * m + sn)
++            addParticle('dolphin', x - view[0] * m - c, y - view[1], z - view[2] * m - sn)
++          }
++        }
++        break
++      case 'bee':
++        // Bee.tick: nectar dripping from a bee that carries it (flags bit 3)
++        if ((Number(meta(e, 'flags') ?? 0) & 8) && rand() < 0.05) {
++          for (let i = 0; i < Math.floor(rand() * 2) + 1; i++) addParticle('falling_nectar', x - 0.3 + rand() * 0.6, y + height(e) * 0.5, z - 0.3 + rand() * 0.6)
++        }
++        break
++      case 'wolf':
++        // Wolf.aiStep: shaking off water (entity event 8, 56 stops it): splashes once the shake is under way
++        if (s.shake >= 0) {
++          s.shake += 0.05
++          if (s.shake - 0.05 >= 2) {
++            s.shake = -1
++            break
++          }
++          if (s.shake > 0.4) {
++            const count = Math.floor(Math.sin((s.shake - 0.4) * Math.PI) * 7)
++            for (let i = 0; i < count; i++) addParticle('splash', x + (rand() * 2 - 1) * width(e) * 0.5, y + 0.8, z + (rand() * 2 - 1) * width(e) * 0.5, motion.x, motion.y, motion.z)
++          }
++        }
++        break
++      case 'evoker_fangs':
++        // EvokerFangs.tick: 8 ticks after its bite began (entity event 4), crits off it
++        if (s.fangsLife > 0 && --s.fangsLife === 14) {
++          for (let i = 0; i < 12; i++) {
++            addParticle('crit', x + (rand() * 2 - 1) * width(e) * 0.5, y + 0.05 + rand() + 1, z + (rand() * 2 - 1) * width(e) * 0.5, (rand() * 2 - 1) * 0.3, 0.3 + rand() * 0.3, (rand() * 2 - 1) * 0.3)
++          }
++        }
++        break
++      case 'tnt':
++        // PrimedTnt.tick: smoke while its fuse burns
++        if (s.fuse < 0) s.fuse = Number(meta(e, 'fuse') ?? 80)
++        if (--s.fuse > 0) addParticle('smoke', x, y + 0.5, z)
++        break
++      case 'tnt_minecart':
++        // MinecartTNT.tick: smoke once primed (entity event 70, 10 before 1.21.2…)
++        if (s.fuse > 0) {
++          s.fuse--
++          addParticle('smoke', x, y + 0.5, z)
++        }
++        break
++      case 'furnace_minecart':
++        if (meta(e, 'fuel') && rand() < 0.25) addParticle('large_smoke', x, y + 0.8, z)
++        break
++      case 'area_effect_cloud': {
++        // AreaEffectCloud.clientTick: its particle over its radius (2 at its centre while it waits)
++        const waiting = !!meta(e, 'waiting')
++        if (waiting && rand() < 0.5) break
++        const radius = Number(meta(e, 'radius') ?? 3)
++        const decoded = decodeParticle(meta(e, 'particle') ?? { type: 'entity_effect', data: -1 }, e.position)
++        if (!decoded) break
++        const count = waiting ? 2 : Math.ceil(Math.PI * radius * radius)
++        const spread = waiting ? 0.2 : radius
++        for (let i = 0; i < count; i++) {
++          const angle = rand() * Math.PI * 2
++          const distance = Math.sqrt(rand()) * spread
++          const px = x + Math.cos(angle) * distance
++          const pz = z + Math.sin(angle) * distance
++          if (decoded.type === 'entity_effect') addParticle('entity_effect', px, y, pz, 0, 0, 0, waiting && rand() < 0.5 ? { color: -1 } : decoded.data, false, true)
++          else if (waiting) addParticle(decoded.type, px, y, pz, 0, 0, 0, decoded.data, false, true)
++          else addParticle(decoded.type, px, y, pz, (0.5 - rand()) * 0.15, 0.01, (0.5 - rand()) * 0.15, decoded.data, false, true)
++        }
++        break
++      }
++      case 'ominous_item_spawner':
++        // OminousItemSpawner.tickClient: every 5 ticks, 1 to 3 particles drawn in to it
++        if (tickCount % 5 === 0) {
++          for (let i = 0; i < 1 + Math.floor(rand() * 3); i++) {
++            const tri = () => 0.4 * (gauss() - gauss())
++            addParticle('ominous_spawning', x, y, z, tri(), tri(), tri())
++          }
++        }
++        break
++      case 'shulker_bullet':
++        addParticle('end_rod', x - motion.x, y - motion.y + 0.15, z - motion.z)
++        break
++      case 'eye_of_ender':
++        // EyeOfEnder.tick: a quarter of its motion behind it, bubbles under water
++        if (s.inWater) for (let i = 0; i < 4; i++) addParticle('bubble', x - motion.x * 0.25, y - motion.y * 0.25, z - motion.z * 0.25, motion.x, motion.y, motion.z)
++        else addParticle('portal', x - motion.x * 0.25 + rand() * 0.6 - 0.3, y - motion.y * 0.25 - 0.5, z - motion.z * 0.25 + rand() * 0.6 - 0.3, motion.x, motion.y, motion.z)
++        break
++      default: {
++        const trail = HURTING_PROJECTILES[name]
++        if (trail !== undefined) {
++          // AbstractHurtingProjectile.tick: bubbles under water, its trail
++          if (s.inWater) for (let i = 0; i < 4; i++) addParticle('bubble', x - motion.x * 0.25, y - motion.y * 0.25, z - motion.z * 0.25, motion.x, motion.y, motion.z)
++          if (trail) addParticle(trail, x, y + 0.5, z, 0, 0, 0, trail === 'dragon_breath' ? { power: 1 } : undefined)
++        } else if ((THROWN.has(name) || (ARROWS.has(name) && (motion.x || motion.y || motion.z))) && s.inWater) {
++          // ThrowableProjectile.applyInertia, AbstractArrow.tick: bubbles under water
++          for (let i = 0; i < 4; i++) addParticle('bubble', x - motion.x * 0.25, y - motion.y * 0.25, z - motion.z * 0.25, motion.x, motion.y, motion.z)
++        }
++      }
++    }
++  }
++
++  const tick = () => {
++    tickCount++
++    const camera = bot.entity?.position
++    if (!camera) return
++    for (const e of Object.values(bot.entities) as AnyEntity[]) {
++      if (!e?.position) continue
++      const name = entityName(e)
++      // (the dragon's explosions are seen from afar: explosion emitters ignore the distance)
++      const distSq = (e.position.x - camera.x) ** 2 + (e.position.z - camera.z) ** 2
++      if (isEntityFrozen(e) || (distSq > 34 * 34 && name !== 'ender_dragon' && name !== 'glow_squid')) {
++        const far = states.get(e.id)
++        if (far) far.age++
++        continue
++      }
++      const s = stateOf(e)
++      const motion = velocityOf(e)
++      const inWater = touchingWater(e)
++      // (Entity.updateFluidInteraction: water entered, not on its first tick; players but spectators, no experience orbs)
++      if (inWater && s.inWater === false && name !== 'experience_orb' && !(name === 'player' && isSpectator(e))) waterSplash(e, motion)
++      s.inWater = inWater
++      tickEntity(e, name, s, motion)
++      s.wasOnGround = s.onGround
++      s.age++
++    }
++  }
++
++  const isSpectator = (e: AnyEntity) => {
++    if (e === bot.entity) return bot.game?.gameMode === 'spectator'
++    const player = Object.values(bot.players ?? {}).find(p => p?.entity === e)
++    return player?.gamemode === 3
++  }
++
++  // (the move packets' on-ground flag: mineflayer keeps it for vehicles only)
++  const onGround = (packet: any) => {
++    const flag = packet.onGround ?? packet.move?.onGround
++    if (flag === undefined) return
++    const e = bot.entities[packet.entityId] as AnyEntity | undefined
++    if (!e || e === bot.entity) return
++    stateOf(e).onGround = !!flag
++  }
++  for (const name of ['rel_entity_move', 'entity_move_look', 'entity_look', 'entity_teleport', 'sync_entity_position']) bot._client.on(name as any, onGround)
++
++  bot._client.on('entity_status', (packet: any) => {
++    const e = bot.entities[packet.entityId] as AnyEntity | undefined
++    if (!e) return
++    const name = entityName(e)
++    const status = packet.entityStatus
++    if (name === 'ravager' && status === 39) stateOf(e).stunned = 40
++    else if (name === 'wolf' && status === 8) stateOf(e).shake = 0
++    else if (name === 'wolf' && status === 56) stateOf(e).shake = -1
++    else if (name === 'evoker_fangs' && status === 4) stateOf(e).fangsLife = 22
++    else if (name === 'tnt_minecart' && (status === 70 || status === 10)) stateOf(e).fuse = 80
++  })
++
++  // LlamaSpit.recreateFromPacket: its spit, along its first motion
++  bot.on('entitySpawn', (e: any) => {
++    if (entityName(e) !== 'llama_spit' || !e.position) return
++    const v = e.velocity ?? { x: 0, y: 0, z: 0 }
++    for (let i = 0; i < 7; i++) {
++      const k = 0.4 + 0.1 * i
++      addParticle('spit', e.position.x, e.position.y, e.position.z, v.x * k, v.y, v.z * k)
++    }
++  })
++
++  bot.on('entityGone', (e: any) => {
++    states.delete(e.id)
++  })
++  bot.on('physicsTick', tick)
++  return () => {
++    bot.off('physicsTick', tick)
++    states.clear()
++  }
++}
++
++const normalize = (v: [number, number, number]): [number, number, number] => {
++  const l = Math.hypot(v[0], v[1], v[2]) || 1
++  return [v[0] / l, v[1] / l, v[2] / l]
++}
+diff --git a/src/particles/spawnersAndVaults.ts b/src/particles/spawnersAndVaults.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..589179b317ac6b4c5ca63977aa853f403f03f85a
+--- /dev/null
++++ b/src/particles/spawnersAndVaults.ts
+@@ -0,0 +1,238 @@
++// (Orthros) Trial spawners' and vaults' particles as the game's client makes them (26.3): their level events 3011-3021
++// (LevelEventHandler: a mob spawned, players detected, a reward ejected, a spawner turned ominous, a vault opened or
++// closed — TrialSpawner and VaultBlockEntity.Client) and their block entities' client ticks (TrialSpawnerState's
++// particles by its state; a vault's smoke, its flames while it shows an item and its links to the players it waits for,
++// from its shared data). Their sounds are the sound system's (levelEventSounds.ts, blockAmbientSounds.ts).
++import { blockAt, gauss } from './events'
++import { addParticle } from '.'
++
++const rand = Math.random
++
++/** TrialSpawner.FlameParticle.decode: 1 the ominous soul flame, else the flame */
++const spawnerFlame = (data: number) => (data === 1 ? 'soul_fire_flame' : 'flame')
++
++/** TrialSpawner.addSpawnParticles: smoke and flames around the spawner */
++const spawnParticles = (x: number, y: number, z: number, flame: string) => {
++  for (let i = 0; i < 20; i++) {
++    const px = x + 0.5 + (rand() - 0.5) * 2
++    const py = y + 0.5 + (rand() - 0.5) * 2
++    const pz = z + 0.5 + (rand() - 0.5) * 2
++    addParticle('smoke', px, py, pz)
++    addParticle(flame, px, py, pz)
++  }
++}
++
++/** TrialSpawner.addDetectPlayerParticles: more for more players (data) */
++const detectPlayerParticles = (x: number, y: number, z: number, data: number, type: string) => {
++  for (let i = 0; i < 30 + Math.min(data, 10) * 5; i++) {
++    addParticle(type, x + 0.5 + (2 * rand() - 1) * 0.65, y + 0.1 + rand() * 0.8, z + 0.5 + (2 * rand() - 1) * 0.65)
++  }
++}
++
++/** TrialSpawner.addEjectItemParticles (a trial spawner's or a vault's reward) */
++const ejectItemParticles = (x: number, y: number, z: number) => {
++  for (let i = 0; i < 20; i++) {
++    const px = x + 0.4 + rand() * 0.2
++    const py = y + 0.4 + rand() * 0.2
++    const pz = z + 0.4 + rand() * 0.2
++    const xa = gauss() * 0.02
++    const ya = gauss() * 0.02
++    const za = gauss() * 0.02
++    addParticle('small_flame', px, py, pz, xa, ya, za * 0.25)
++    addParticle('smoke', px, py, pz, xa, ya, za)
++  }
++}
++
++/** TrialSpawner.addBecomeOminousParticles */
++const becomeOminousParticles = (x: number, y: number, z: number) => {
++  for (let i = 0; i < 20; i++) {
++    const px = x + 0.5 + (rand() - 0.5) * 2
++    const py = y + 0.5 + (rand() - 0.5) * 2
++    const pz = z + 0.5 + (rand() - 0.5) * 2
++    const xa = gauss() * 0.02
++    const ya = gauss() * 0.02
++    const za = gauss() * 0.02
++    addParticle('trial_omen', px, py, pz, xa, ya, za)
++    addParticle('soul_fire_flame', px, py, pz, xa, ya, za)
++  }
++}
++
++// #region vaults
++
++/** a UUID from NBT's four ints */
++const uuidOf = (ints: number[]) => ints.map(n => (n >>> 0).toString(16).padStart(8, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
++
++/** the block entity's data the client was sent (its update tag: chunk data or block entity data) */
++const blockEntityData = (x: number, y: number, z: number): any => {
++  const column = bot.world.getColumn(x >> 4, z >> 4) as any
++  const nbt = column?.blockEntities?.[`${x & 15},${y},${z & 15}`]
++  return nbt?.value ?? nbt?.nbtData?.value
++}
++
++/** VaultSharedData from its update tag: whether it shows an item, the players it is linked to, how far they can be */
++const vaultSharedData = (x: number, y: number, z: number) => {
++  const shared = blockEntityData(x, y, z)?.shared_data?.value
++  if (!shared) return undefined
++  const players: number[][] = shared.connected_players?.value?.value ?? []
++  return {
++    displayItem: !!shared.display_item?.value && Object.keys(shared.display_item.value).length > 0,
++    connectedPlayers: new Set(players.map(uuidOf)),
++    range: Number(shared.connected_particles_range?.value ?? 4.5),
++  }
++}
++
++const FACINGS: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] }
++
++/** VaultBlockEntity.Client.emitConnectionParticlesForNearbyPlayers: from the keyhole to each linked player in range */
++const vaultConnectionParticles = (x: number, y: number, z: number, block: any, shared: ReturnType<typeof vaultSharedData>) => {
++  if (!shared?.connectedPlayers.size) return
++  const [fx, fz] = FACINGS[String(block?.getProperties?.().facing)] ?? [0, 1]
++  const kx = x + 0.5 + fx * 0.5
++  const ky = y + 1.75
++  const kz = z + 0.5 + fz * 0.5
++  for (const player of Object.values(bot.players ?? {})) {
++    const e = player?.entity
++    if (!e?.position || !shared.connectedPlayers.has(String(player.uuid))) continue
++    // (Player.blockPosition within the range of the vault's block)
++    const dx = Math.floor(e.position.x) - x
++    const dy = Math.floor(e.position.y) - y
++    const dz = Math.floor(e.position.z) - z
++    if (dx * dx + dy * dy + dz * dz > shared.range * shared.range) continue
++    const tx = e.position.x - kx
++    const ty = e.position.y + (e.height ?? 1.8) / 2 - ky
++    const tz = e.position.z - kz
++    for (let i = 0, n = 2 + Math.floor(rand() * 4); i < n; i++) {
++      addParticle('vault_connection', kx, ky, kz, tx + (rand() - 0.5), ty + (rand() - 0.5), tz + (rand() - 0.5))
++    }
++  }
++}
++
++/** VaultBlockEntity.Client.randomPosInsideCage */
++const insideCage = (x: number, y: number, z: number): [number, number, number] => [x + 0.1 + rand() * 0.8, y + 0.25 + rand() * 0.5, z + 0.1 + rand() * 0.8]
++
++// #endregion
++
++const levelEvent = (id: number, x: number, y: number, z: number, data: number) => {
++  switch (id) {
++    case 3011:
++    case 3012:
++    case 3021:
++      spawnParticles(x, y, z, spawnerFlame(data))
++      break
++    case 3013:
++      detectPlayerParticles(x, y, z, data, 'trial_spawner_detection')
++      break
++    case 3019:
++      detectPlayerParticles(x, y, z, data, 'trial_spawner_detection_ominous')
++      break
++    case 3020:
++      detectPlayerParticles(x, y, z, 0, 'trial_spawner_detection_ominous')
++      becomeOminousParticles(x, y, z)
++      break
++    case 3014:
++    case 3017:
++      ejectItemParticles(x, y, z)
++      break
++    case 3015: {
++      // a vault opened: its links to its players, smoke and flames in its cage
++      const block = blockAt(x, y, z)
++      if (block?.name !== 'vault') break
++      vaultConnectionParticles(x, y, z, block, vaultSharedData(x, y, z))
++      const flame = data === 0 ? 'small_flame' : 'soul_fire_flame'
++      for (let i = 0; i < 20; i++) {
++        const [px, py, pz] = insideCage(x, y, z)
++        addParticle('smoke', px, py, pz)
++        addParticle(flame, px, py, pz)
++      }
++      break
++    }
++    case 3016: {
++      // a vault closed: flames from its centre
++      const flame = data === 0 ? 'small_flame' : 'soul_fire_flame'
++      for (let i = 0; i < 20; i++) {
++        addParticle(flame, x + 0.4 + rand() * 0.2, y + 0.4 + rand() * 0.2, z + 0.4 + rand() * 0.2, gauss() * 0.02, gauss() * 0.02, gauss() * 0.02)
++      }
++      break
++    }
++  }
++}
++
++/** Vec3.atCenterOf(pos).offsetRandom(random, f) */
++const centerOffset = (x: number, y: number, z: number, f: number): [number, number, number] => [x + 0.5 + (rand() - 0.5) * f, y + 0.5 + (rand() - 0.5) * f, z + 0.5 + (rand() - 0.5) * f]
++
++export const registerSpawnerAndVaultParticles = () => {
++  let tickCount = 0
++  /** the trial spawners and vaults of the chunks around the player, found again every second */
++  let found: Array<{ x: number, y: number, z: number }> = []
++
++  const find = () => {
++    const position = bot.entity?.position
++    if (!position) return
++    const list: typeof found = []
++    const pcx = Math.floor(position.x) >> 4
++    const pcz = Math.floor(position.z) >> 4
++    for (let cx = pcx - 2; cx <= pcx + 2; cx++) {
++      for (let cz = pcz - 2; cz <= pcz + 2; cz++) {
++        const column = bot.world.getColumn(cx, cz) as any
++        if (!column?.blockEntities) continue
++        for (const key of Object.keys(column.blockEntities)) {
++          const [lx, y, lz] = key.split(',').map(Number)
++          const name = blockAt(cx * 16 + lx, y, cz * 16 + lz)?.name
++          if (name === 'trial_spawner' || name === 'vault') list.push({ x: cx * 16 + lx, y, z: cz * 16 + lz })
++        }
++      }
++    }
++    found = list
++  }
++
++  const tick = () => {
++    if (tickCount++ % 20 === 0) find()
++    for (const { x, y, z } of found) {
++      const block = blockAt(x, y, z)
++      const props = block?.getProperties?.() ?? {}
++      if (block?.name === 'trial_spawner') {
++        // TrialSpawner.tickClient: TrialSpawnerState.emitParticles
++        const ominous = props.ominous === true
++        switch (props.trial_spawner_state) {
++          case 'waiting_for_players':
++          case 'waiting_for_reward_ejection':
++          case 'ejecting_reward':
++            if (rand() < 0.5) addParticle(ominous ? 'soul_fire_flame' : 'small_flame', ...centerOffset(x, y, z, 0.9))
++            break
++          case 'active': {
++            const at = centerOffset(x, y, z, 1)
++            addParticle('smoke', ...at)
++            addParticle(ominous ? 'soul_fire_flame' : 'flame', ...at)
++            break
++          }
++          case 'cooldown':
++            if (rand() * 3 < 1) addParticle('smoke', ...centerOffset(x, y, z, 0.9))
++            if (tickCount % 20 === 0) for (let i = 0, n = 20 + Math.floor(rand() * 4); i < n; i++) addParticle('smoke', x + 0.5, y + 1, z + 0.5)
++            break
++        }
++      } else if (block?.name === 'vault') {
++        // VaultBlockEntity.Client.tick: its links every second, smoke in its cage, flames while it shows an item
++        const shared = vaultSharedData(x, y, z)
++        if (tickCount % 20 === 0) vaultConnectionParticles(x, y, z, block, shared)
++        if (rand() <= 0.5) {
++          const at = insideCage(x, y, z)
++          addParticle('smoke', ...at)
++          const showsItem = shared ? shared.displayItem : props.vault_state !== undefined && props.vault_state !== 'inactive'
++          if (showsItem) addParticle(props.ominous === true ? 'soul_fire_flame' : 'small_flame', ...at)
++        }
++      }
++    }
++  }
++
++  const onLevelEvent = (packet: any) => {
++    const { effectId, location } = packet
++    if (location && effectId >= 3011 && effectId <= 3021) levelEvent(effectId, location.x, location.y, location.z, packet.data)
++  }
++  bot._client.on('world_event', onLevelEvent)
++  bot.on('physicsTick', tick)
++  return () => {
++    bot.off('physicsTick', tick)
++    bot._client.off('world_event', onLevelEvent)
++    found = []
++  }
++}
+diff --git a/src/particles/world.ts b/src/particles/world.ts
+index 05b35d6a8646511c309821eca4e9743f47c33d94..7a8003a1075a3c0673bd07162deca12b9b50e242 100644
+--- a/src/particles/world.ts
++++ b/src/particles/world.ts
+@@ -1,6 +1,9 @@
+ // (Orthros) The world as the particles see it (minecraft-renderer modules/particles.ts ParticleWorld): each block's
+-// collision boxes, its fluid and whether it is air, from the client's world (mineflayer), cached per block state.
++// collision boxes, its fluid and whether it is air, from the client's world (mineflayer), cached per block state; the
++// players (the clouds that follow one) and the eyes of the player looking through a spyglass (the swirls hidden).
+ import { Vec3 } from 'vec3'
++import { entityEyeHeight } from '../gameCamera'
++import { isScopingFirstPerson } from '../spyglassScope'
+ 
+ type StateInfo = {
+   name: string
+@@ -119,6 +122,25 @@ export const createParticleWorld = () => {
+       for (let i = 0; i < b.length; i += 6) if (lx >= b[i] && lx <= b[i + 3] && lz >= b[i + 2] && lz <= b[i + 5]) top = Math.max(top, b[i + 4])
+       return top
+     },
++    /** the players but spectators (EntitySelector.NO_SPECTATORS): their feet and their vertical motion */
++    players () {
++      const list: Array<{ x: number, y: number, z: number, yd: number }> = []
++      const own = bot.entity
++      if (own?.position && bot.game?.gameMode !== 'spectator') list.push({ x: own.position.x, y: own.position.y, z: own.position.z, yd: own.velocity?.y ?? 0 })
++      for (const player of Object.values(bot.players ?? {})) {
++        const e = player?.entity
++        if (!e?.position || e === own || player.gamemode === 3) continue
++        list.push({ x: e.position.x, y: e.position.y, z: e.position.z, yd: e.velocity?.y ?? 0 })
++      }
++      return list
++    },
++    /** the player's eyes while it looks through a spyglass in first person (SpellParticle.isCloseToScopingPlayer) */
++    scopingEye () {
++      const reactive = appViewer?.playerState?.reactive
++      const own = bot.entity
++      if (!reactive || !own?.position || !isScopingFirstPerson(reactive)) return null
++      return [own.position.x, own.position.y + entityEyeHeight(own as any), own.position.z]
++    },
+     clear () {
+       states.clear()
+       column = undefined
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 2f76a97eb216a29062f782f32913cc7ad79db6b9..a6b67ea9b0e7f712856328942618351452e1af53 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -8,6 +8,7 @@ import { options } from '../optionsStorage'
+ import { loadOrPlaySound, soundFileUrl } from '../basicSounds'
+ import { getActiveResourcepackBasePath, resourcePackState } from '../resourcePack'
+ import { watchUnloadForCleanup } from '../gameUnload'
++import { destroyShape } from '../particles/events'
+ import { createSoundMap, SoundMap, soundKeyOf } from './soundsMap'
+ import { isWaterBlock, UNDERWATER_ENTER_SOUND, UNDERWATER_EXIT_SOUND, WaterSoundTracker } from './waterSounds'
+ import { registerGameplaySounds } from './gameplaySounds'
+@@ -335,15 +336,21 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+   bot.on('diggingCompleted', () => {
+     if (diggingBlock) {
+       const pos = diggingBlock.position
++      // (the fragments over the shape of the block as it was when the digging began: particles/events.ts destroyShape)
++      const shape = diggingBlock.stateId === undefined ? undefined : destroyShape(diggingBlock.stateId)
++      if (diggingBlock.stateId !== undefined && !shape) return
+       const floorMap = buildFloorMap(pos.x, pos.y, pos.z)
+       const biomeName = (diggingBlock as any).biome?.name ?? 'plains'
+-      getThreeJsRendererMethods()?.spawnBlockBreakParticles(pos.x, pos.y, pos.z, diggingBlock.name, floorMap, biomeName)
++      getThreeJsRendererMethods()?.spawnBlockBreakParticles(pos.x, pos.y, pos.z, diggingBlock.name, floorMap, biomeName, shape)
+     }
+   })
+   bot._client.on('world_event', ({ effectId, location, data, global: disablePosVolume }) => {
+     if (effectId === 2001 && !disablePosVolume) {
+-      const block = loadedData.blocksByStateId[levelEventStateId(data, bot.version)]
+-      if (block) {
++      const stateId = levelEventStateId(data, bot.version)
++      const block = loadedData.blocksByStateId[stateId]
++      // (the broken state's shape: a slab's half, a torch's stick)
++      const shape = destroyShape(stateId)
++      if (block && shape) {
+         const x = Math.floor(location.x)
+         const y = Math.floor(location.y)
+         const z = Math.floor(location.z)
+@@ -353,7 +360,7 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+           const worldBlock = bot.world.getBlock(new Vec3(x, y, z))
+           biomeName = (worldBlock as any)?.biome?.name ?? 'plains'
+         } catch {}
+-        getThreeJsRendererMethods()?.spawnBlockBreakParticles(x, y, z, block.name, floorMap, biomeName)
++        getThreeJsRendererMethods()?.spawnBlockBreakParticles(x, y, z, block.name, floorMap, biomeName, shape)
+       }
+     }
+   })

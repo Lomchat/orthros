@@ -1,0 +1,3618 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 16b6642cc79aadd482cef29b866713bc46983e65..70de40f2385ab9db4328749a2467f245712115db 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -2384,10 +2384,54 @@ index 390a6157f69b160ab42553993a0f46bfbcbf5ad4..4b6f9acf7e1e8152bdb96db1775b98d9
+      });
+  };
+ diff --git a/dist/lib/modules/entities.js b/dist/lib/modules/entities.js
+-index 667ff4fa6341aa39cb46ff5db3709a1aea664681..2449737c6795d962d5b72d4c6f5282712f8bc7c2 100644
++index 667ff4fa6341aa39cb46ff5db3709a1aea664681..22f4912b0da6f45b9c5e053cf94d7a1bd2ac28ef 100644
+ --- a/dist/lib/modules/entities.js
+ +++ b/dist/lib/modules/entities.js
+-@@ -18,11 +18,12 @@ const server = function (serv) {
++@@ -2,7 +2,32 @@
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.entity = exports.server = void 0;
++ const isPlayer = (arg) => arg.type === 'player';
++-const server = function (serv) {
+++const server = function (serv, options = {}) {
+++    // (Orthros) the game's Simulation Distance (Options.simulationDistance, 5-32 chunks; the integrated server's, set by the
+++    // client: setSimulationDistance): entities tick only in the chunks within it of a player (DistanceManager: the player's
+++    // ENTITY_TICKING ticket at that distance) — elsewhere they stay where they are, no physics, no AI, no despawn
+++    serv.simulationDistance = Math.max(2, Math.round(Number(options['simulation-distance'] ?? options['view-distance'] ?? 12)) || 12);
+++    /** whether an entity is in a chunk the players simulate (a player always is) */
+++    serv.isSimulated = (entity) => {
+++        if (!entity || entity.type === 'player' || !entity.position)
+++            return true;
+++        const cx = Math.floor(entity.position.x / 16);
+++        const cz = Math.floor(entity.position.z / 16);
+++        const range = serv.simulationDistance;
+++        return serv.players.some(p => p.world === entity.world && p.position &&
+++            Math.abs(Math.floor(p.position.x / 16) - cx) <= range && Math.abs(Math.floor(p.position.z / 16) - cz) <= range);
+++    };
+++    /** PlayerList.setSimulationDistance: the new distance, told to every player (1.18+: simulation_distance) */
+++    serv.setSimulationDistance = (distance) => {
+++        const value = Math.max(2, Math.min(32, Math.round(Number(distance)) || serv.simulationDistance));
+++        if (value === serv.simulationDistance)
+++            return;
+++        serv.simulationDistance = value;
+++        if (+String(options.version ?? '1.21').split('.')[1] >= 18) {
+++            for (const player of serv.players)
+++                player._client?.write?.('simulation_distance', { distance: value });
+++        }
+++    };
++     let ticking = false;
++     serv.on('tick', function (delta) {
++         if (ticking || delta > 1) {
++@@ -13,16 +38,22 @@ const server = function (serv) {
++             const entity = serv.entities[id];
++             if (!entity.ready)
++                 return;
+++            // Outside the simulated chunks neither physics nor the item's lifetime advances.
+++            if (!serv.isSimulated(entity)) {
+++                if (Number.isFinite(entity.bornTime)) entity.bornTime += Math.max(0, delta) * 1000;
+++                return;
+++            }
++             if (entity.deathTime && Date.now() - entity.bornTime >= entity.deathTime) {
++                 entity.destroy();
+                  return;
+              }
+              else if (entity.pickupTime && Date.now() - entity.bornTime >= entity.pickupTime) {
+@@ -4115,7 +4159,7 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..872ce893a8ee2020d0b99a82b02a6ff9
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79aab6bdf6c 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..e7f0f81f912003c575cfe2dea9e8f3c60560d69b 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -4,6 +4,7 @@ exports.entity = exports.server = exports.defOf = void 0;
+@@ -4212,8 +4256,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+ +            if ((p.gameMode === 1 && !type.bypassesInvulnerability) || p.gameMode === 3 || !p.health || p.health <= 0)
+ +                return false;
+ +            if ((type.isFire && serv.gameRule?.('fire_damage') === false) || (type.isFall && serv.gameRule?.('fall_damage') === false))
+-                 return false;
+--            damage *= 1 - Math.min(20, armorPoints(p)) / 25;
+++                return false;
+ +            if (type.scaling === 'always' || (type.scaling === 'living' && attacker?.type === 'mob')) {
+ +                if (serv.difficulty === 0)
+ +                    damage = 0;
+@@ -4226,7 +4269,8 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+ +            }
+ +            // (a player's after the difficulty's scaling: Player.hurtServer, then LivingEntity's)
+ +            if (!cooldownAllows())
+-+                return false;
++                 return false;
++-            damage *= 1 - Math.min(20, armorPoints(p)) / 25;
+ +            if (!type.bypassesArmor) {
+ +                const armor = armorPoints(p);
+ +                const toughness = armorToughness(p);
+@@ -4412,19 +4456,19 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+ -            if (e.type !== 'player' && e.type !== 'mob')
+ +            const d = e.position.distanceTo(pos) / reach;
+ +            if (d > 1)
+-+                continue;
++                 continue;
++-            const centre = e.position.offset(0, (e.size?.y ?? 1.8) / 2, 0);
++-            const dist = centre.distanceTo(pos);
++-            if (dist > reach)
+ +            if (e.type === 'object') {
+ +                // items and experience orbs are destroyed (Explosion.hurtEntities: ItemEntity.hurt), a nether star not
+ +                if ((e.name === 'item' && e.item?.name !== 'nether_star') || e.name === 'experience_orb')
+ +                    e.destroy();
+                  continue;
+--            const centre = e.position.offset(0, (e.size?.y ?? 1.8) / 2, 0);
+--            const dist = centre.distanceTo(pos);
+--            if (dist > reach)
++-            const impact = 1 - dist / reach;
+ +            }
+ +            if (e.type !== 'player' && e.type !== 'mob')
+-                 continue;
+--            const impact = 1 - dist / reach;
+++                continue;
+ +            const eyeY = e.type === 'player' ? 1.62 : (e.size?.y ?? 1.8) * 0.85;
+ +            let dir = e.position.offset(0, eyeY, 0).minus(pos);
+ +            const dist = dir.norm();
+@@ -4442,7 +4486,8 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+ +                // (blocks per tick in the game, per second here)
+ +                e.velocity = e.velocity.plus(push.scaled(20));
+ +            }
+-+        }
++         }
++-        if (!breakBlocks)
+ +        // ---- the players around: the explosion's particles and sound, their own push (1.21.2+: one packet per player)
+ +        const centre = { x: pos.x, y: pos.y, z: pos.z };
+ +        const large = power >= 2 && breakBlocks;
+@@ -4463,8 +4508,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+ +                p._client.write('explosion', { ...centre, radius: power, affectedBlockRecords: [], playerMotionX: push?.x ?? 0, playerMotionY: push?.y ?? 0, playerMotionZ: push?.z ?? 0 });
+ +                serv.playSound('entity.generic.explode', world, pos, { whitelist: [p], volume: 4, pitch: (1 + (Math.random() - Math.random()) * 0.2) * 0.7 });
+ +            }
+-         }
+--        if (!breakBlocks)
+++        }
+ +        if (!toBlow.size)
+              return;
+ -        const r = Math.ceil(power);
+@@ -4538,7 +4582,17 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+                      }
+                  }
+                  else {
+-@@ -435,6 +710,13 @@ const server = function (serv, options) {
++@@ -428,6 +703,9 @@ const server = function (serv, options) {
++                 continue;
++             if (mob.stunUntil && now < mob.stunUntil)
++                 continue;
+++            // (Orthros) outside the players' Simulation Distance a mob does nothing (entities.js isSimulated)
+++            if (serv.isSimulated && !serv.isSimulated(mob))
+++                continue;
++             try {
++                 tickMob(mob, now);
++             }
++@@ -435,11 +713,21 @@ const server = function (serv, options) {
+                  serv.warn?.('mob ai: ' + e.stack);
+              }
+          }
+@@ -4552,6 +4606,14 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..1ff4ccdfdbd2adecd62af661d46fe79a
+          // mobs far away from every player disappear (their chunks are not simulated)
+          if (tickN % 100 === 0) {
+              for (const mob of Object.values(serv.entities)) {
++                 if (!mob.ai || mob.type !== 'mob' || mob.ai.kind === 'dragon' || mob.persistent)
++                     continue;
+++                // (Orthros) a mob outside the Simulation Distance is not ticked, so not despawned either (Mob.checkDespawn)
+++                if (serv.isSimulated && !serv.isSimulated(mob))
+++                    continue;
++                 if (!serv.players.some(p => p.world === mob.world && p.position.distanceTo(mob.position) < 128))
++                     mob.destroy();
++             }
+ diff --git a/dist/lib/modules/permissionLevel.js b/dist/lib/modules/permissionLevel.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..7584e8657161369640d1d07c19ff8a7535d8c9f3
+@@ -4732,7 +4794,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..036b4c93729cc6d068e73c5833dadbf8
+  exports.player = player;
+  const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..3ee177807b771c8dc8419aa4f074d37103a82689 100644
++index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec291381a0 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+ @@ -45,6 +45,7 @@ const playerDat = __importStar(require("../playerDat"));
+@@ -4777,9 +4839,13 @@ index ea8296e321214717226e9649dad33841ddd1de14..3ee177807b771c8dc8419aa4f074d371
+              gameMode: player.gameMode,
+              previousGameMode: player.prevGameMode,
+              worldNames: Object.values(serv.dimensionNames),
+-@@ -311,9 +329,10 @@ const player = async function (player, serv, settings) {
++@@ -309,11 +327,13 @@ const player = async function (player, serv, settings) {
++             hashedSeed: serv.hashedSeed,
++             difficulty: serv.difficulty,
+              viewDistance,
+-             simulationDistance: viewDistance,
++-            simulationDistance: viewDistance,
+++            // (Orthros) the game's Simulation Distance (entities.js)
+++            simulationDistance: serv.simulationDistance ?? viewDistance,
+              portalCooldown: 0,
+ -            reducedDebugInfo: false,
+ +            // (Orthros) the game rules the client applies (reduced_debug_info, immediate_respawn)
+@@ -4790,7 +4856,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..3ee177807b771c8dc8419aa4f074d371
+              isDebug: false,
+              isFlat: settings.generation?.name === 'superflat',
+              enforcesSecureChat: serv._server.options?.enforcesSecureChat
+-@@ -322,7 +341,8 @@ const player = async function (player, serv, settings) {
++@@ -322,7 +342,8 @@ const player = async function (player, serv, settings) {
+          if (serv.supportFeature('difficultySentSeparately')) {
+              player._client.write('difficulty', {
+                  difficulty: serv.difficulty,
+@@ -4800,7 +4866,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..3ee177807b771c8dc8419aa4f074d371
+              });
+          }
+      }
+-@@ -430,7 +450,8 @@ const player = async function (player, serv, settings) {
++@@ -430,7 +451,8 @@ const player = async function (player, serv, settings) {
+          });
+      }
+      function announceJoin() {
+@@ -4810,7 +4876,16 @@ index ea8296e321214717226e9649dad33841ddd1de14..3ee177807b771c8dc8419aa4f074d371
+          player.emit('connected');
+      }
+      player.waitPlayerLogin = () => {
+-@@ -495,6 +516,8 @@ const player = async function (player, serv, settings) {
++@@ -450,7 +472,7 @@ const player = async function (player, serv, settings) {
++         // todo cleanup
++         if (+settings.version.split('.')[1] >= 18) {
++             player._client.write('simulation_distance', {
++-                distance: settings['view-distance']
+++                distance: serv.simulationDistance ?? settings['view-distance']
++             });
++         }
++         if (serv.supportFeature('updateViewPosition')) {
++@@ -495,6 +517,8 @@ const player = async function (player, serv, settings) {
+          player.sendSelfPosition(false);
+          player.sendAbilities();
+          sendWorldInfo();
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 490bf27c48783e5bc68613ca5aa2fde22e241b5c..92214c712fa7c10e0b7e241baabdb1bcb4453fd5 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -37,7 +37,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..ba9157751dbe39e32490eb5e5b8714bce337ec9f 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..71bce2455421fd883108d7a6c785ec96fd123749 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -49,7 +49,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..ba9157751dbe39e32490eb5e5b8714bc
+    /** Per-section meshing trace and remesh counters from the first mesh on (`getSectionsDebugState`); costs a checksum per mesh. */
+    debugSectionTrace: false,
+    enableDebugOverlay: false,
+-@@ -76,9 +78,24 @@ export const defaultWorldRendererConfig = {
++@@ -76,9 +78,41 @@ export const defaultWorldRendererConfig = {
+    shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
+    /** Synced from player reactive state (dimension / nether) — consumed by mesher */
+    cardinalLight: 'default' as string,
+@@ -71,10 +71,27 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..ba9157751dbe39e32490eb5e5b8714bc
+ +  glintStrength: 0.75,
+ +  /** Weather Effect Radius option (Options.weatherRadius): rain and snow drawn within it, 3..10 blocks */
+ +  weatherRadius: 10,
+++  // (Orthros) the game's Video Settings rows the renderer honours (the client's videoSettings.ts sets them):
+++  /** Biome Blend (Options.biomeBlendRadius, 0-7): the meshers' biome colour average over (2r+1)² columns */
+++  biomeBlendRadius: 2,
+++  /** See-Through Leaves (Options.cutoutLeaves): off, leaves are opaque and culled against each other */
+++  cutoutLeaves: true,
+++  /** Mipmap Levels (Options.mipmapLevels, 0-4): the blocks atlas' mip levels (three/terrainAtlas.ts) */
+++  mipmapLevels: 0,
+++  /** Texture Filtering (Options.textureFiltering): the terrain's sampling, as the game's terrain shader */
+++  textureFiltering: 'none' as 'none' | 'rgss' | 'anisotropic',
+++  /** Anisotropic Filtering (Options.maxAnisotropyBit, 1-3): 2^bit, with Texture Filtering Anisotropic */
+++  maxAnisotropyBit: 1,
+++  /** Entity Distance (Options.entityDistanceScaling, 0.5-5): the entities' render distance (Entity.shouldRenderAtSqrDistance) */
+++  entityDistanceScaling: 1,
+++  /** Cloud Distance (Options.cloudRange, 2-128 chunks): clouds built and faded out within it */
+++  cloudRange: 64,
+++  /** Clouds Fast (CloudStatus.FAST): flat clouds, one face per cell */
+++  cloudsFast: false,
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -105,13 +122,25 @@ export const defaultWorldRendererConfig = {
++@@ -105,13 +139,25 @@ export const defaultWorldRendererConfig = {
+    /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
+    cloudHeight: 192,
+    renderEntities: true,
+@@ -4845,7 +4862,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28c71e979d 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..fb998825d9c4cd5cfcf4643a652d13388976238c 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -4962,7 +4979,15 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+      return {
+        version: this.version,
+        enableLighting: this.worldRendererConfig.enableLighting,
+-@@ -1112,9 +1130,13 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1108,13 +1126,20 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++       worldMinY: this.worldMinYRender,
++       worldMaxY: this.worldMaxYRender,
++       disableConversionCache: this.worldRendererConfig.disableMesherConversionCache,
++-      shaderCubeBlocks: this.isShaderCubeBlocksEnabled()
+++      shaderCubeBlocks: this.isShaderCubeBlocksEnabled(),
+++      // (Orthros) the game's Biome Blend and See-Through Leaves (a change meshes the world again: reloadColumnGeometry)
+++      biomeBlendRadius: this.worldRendererConfig.biomeBlendRadius,
+++      cutoutLeaves: this.worldRendererConfig.cutoutLeaves
+      }
+    }
+  
+@@ -4976,7 +5001,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+      this.logWorkerWork('# mcData sent')
+    }
+  
+-@@ -1358,6 +1380,19 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1358,6 +1383,19 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    lightUpdate(chunkX: number, chunkZ: number) {}
+  
+@@ -4996,7 +5021,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+    connect(worldView: WorldViewWorker) {
+      const worldEmitter = worldView
+      const signal = this.abortController.signal
+-@@ -1422,6 +1457,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1422,6 +1460,12 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.rendererLightCache.setWorldBounds(worldConfig.minY, worldConfig.worldHeight)
+          this.queuedChunks.add(`${x},${z}`)
+          pendingColumns.push({ args: [x, z, chunk, isLightUpdate], incarnation: this.columnIncarnationFor(`${x},${z}`) })
+@@ -5009,7 +5034,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+          addColumnsTimer ??= setTimeout(addPendingColumns, this.worldRendererConfig.addChunksBatchWaitTime)
+        },
+        signal
+-@@ -1450,6 +1491,49 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1450,6 +1494,49 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        'blockUpdate',
+        ({ pos, stateId }) => {
+          this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
+@@ -5059,7 +5084,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+        },
+        signal
+      )
+-@@ -1532,14 +1616,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1532,14 +1619,6 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+          this.timeUpdated?.(timeOfDay)
+  
+          this.timeOfTheDay = timeOfDay
+@@ -5074,7 +5099,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+        },
+        signal
+      )
+-@@ -1570,6 +1646,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1570,6 +1649,16 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        },
+        signal
+      )
+@@ -5091,7 +5116,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+    }
+  
+    setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
+-@@ -1889,6 +1975,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1889,6 +1978,10 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+  
+    /** Dispatch dirty message to worker without throttle (original logic) */
+    private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
+@@ -5102,7 +5127,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+      this.reactiveState.world.mesherWork = true
+      const CHUNK_SIZE = 16
+      const sectionHeight = this.getSectionHeight()
+-@@ -1960,6 +2050,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
++@@ -1960,6 +2053,8 @@ export abstract class WorldRendererCommon<WorkerSend = any, WorkerReceive = any>
+        for (const workerIndex in this.toWorkerMessagesQueue) {
+          const worker = this.workers[Number(workerIndex)]
+          const messages = this.toWorkerMessagesQueue[workerIndex]
+@@ -5111,7 +5136,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..bd7b239ad7161b437868ac0482694c28
+          worker.postMessage(messages)
+          if (!this.mesherLogger.active) continue
+          for (const message of messages) {
+-@@ -2072,7 +2164,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
++@@ -2072,7 +2167,8 @@ export const initMesherWorker = (onGotMessage: (data: any) => void, workerName =
+      const blob = new Blob([workerCode], { type: 'text/javascript' })
+      worker = new Worker(window.URL.createObjectURL(blob))
+    } else {
+@@ -5989,10 +6014,10 @@ index 0000000000000000000000000000000000000000..d831f9a30e7e9aa734de7aca6202ccab
+ +{"grass":"","foliage":"","dryFoliage":""}
+ diff --git a/src/mesher-shared/blockColors.ts b/src/mesher-shared/blockColors.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad53abe9edc
++index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044d9522d08
+ --- /dev/null
+ +++ b/src/mesher-shared/blockColors.ts
+-@@ -0,0 +1,439 @@
++@@ -0,0 +1,458 @@
+ +// Block tints as vanilla Minecraft colours them (26.1: net.minecraft.client.color.block.BlockColors and BlockTintSources,
+ +// BiomeColors, ClientLevel.calculateBlockTint), shared by both meshers (models.ts, wasm-mesher render-from-wasm.ts and
+ +// its shader cubes) and by the liquids (liquidGeometry.ts):
+@@ -6003,8 +6028,9 @@ index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad5
+ +//     table of biomeColorTable.ts (generated from the game's colormaps and biomes; the releases before 1.18 by the
+ +//     biome that replaced each of theirs), grass with its modifier (dark forest, and swamp by vanilla's
+ +//     BIOME_INFO_NOISE at each position);
+-+//   - biome blend: the average over the 5x5 columns around the block at its height (vanilla's default radius 2), with
+-+//     vanilla's integer arithmetic, cached per section.
+++//   - biome blend: the average over the (2r+1)x(2r+1) columns around the block at its height, r the game's Biome Blend
+++//     (Options.biomeBlendRadius, 0-7, default 2: the meshers' config biomeBlendRadius), with vanilla's integer
+++//     arithmetic (ClientLevel.calculateBlockTint; r = 0: the block's own biome), cached per section.
+ +// Not done: vanilla picks a block's biome with BiomeManager's seeded jitter between 4x4x4 cells; here each block takes
+ +// its cell's biome (the seed is not sent to the meshers), so blended borders follow the cells' grid.
+ +import { CLIMATE_COLORS, VANILLA_BIOMES } from './biomeColorTable'
+@@ -6325,10 +6351,16 @@ index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad5
+ +type TintWorld = {
+ +  getColumn(x: number, z: number): { getBiome(pos: { x: number; y: number; z: number }): number } | undefined
+ +  biomeCache: Record<number, any>
+++  /** the meshers' config: its biomeBlendRadius (the game's Biome Blend, 0-7) */
+++  config?: { biomeBlendRadius?: number }
+ +}
+ +
+-+const BLEND_RADIUS = 2
+-+const BLEND_COUNT = (BLEND_RADIUS * 2 + 1) ** 2
+++/** A biome's colour for a tint source (grass, foliage, dry foliage, water). */
+++const sourceColor = (tints: BiomeTints, source: number) =>
+++  source === TINT_GRASS ? tints.grass : source === TINT_FOLIAGE ? tints.foliage : source === TINT_DRY_FOLIAGE ? tints.dryFoliage : tints.water
+++
+++/** The game's default Biome Blend (5x5) */
+++const DEFAULT_BLEND_RADIUS = 2
+ +
+ +/**
+ + * Biome colours of one section's blocks, blended like vanilla: built per section (one per mesh), it keeps the biome of
+@@ -6339,7 +6371,13 @@ index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad5
+ +  private readonly blended = new Map<number, number>()
+ +  private readonly cellPos = { x: 0, y: 0, z: 0 }
+ +
+-+  constructor(private readonly world: TintWorld) {}
+++  /** the Biome Blend radius this section is meshed with (0-7) */
+++  private readonly radius: number
+++
+++  constructor(private readonly world: TintWorld) {
+++    const radius = Math.round(Number(world.config?.biomeBlendRadius ?? DEFAULT_BLEND_RADIUS))
+++    this.radius = Number.isFinite(radius) ? Math.min(7, Math.max(0, radius)) : DEFAULT_BLEND_RADIUS
+++  }
+ +
+ +  /** The biome of the 4x4x4 cell (qx, qy, qz), or null where no column is loaded. */
+ +  private cellBiome(qx: number, qy: number, qz: number): any {
+@@ -6361,7 +6399,7 @@ index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad5
+ +    return biome
+ +  }
+ +
+-+  /** A biome source's colour at the block (x, y, z) blended over its 5x5 columns: 0xRRGGBB. */
+++  /** A biome source's colour at the block (x, y, z) blended over the (2r+1)x(2r+1) columns around it: 0xRRGGBB. */
+ +  biomeColor(source: number, x: number, y: number, z: number): number {
+ +    if (source === TINT_GRASS_BELOW) {
+ +      source = TINT_GRASS
+@@ -6371,45 +6409,51 @@ index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad5
+ +    const known = this.blended.get(key)
+ +    if (known !== undefined) return known
+ +    const qy = y >> 2
+-+    const x0 = x - BLEND_RADIUS
+-+    const z0 = z - BLEND_RADIUS
+-+    // (the 5 columns of each axis fall in two cells: this many in the first)
+-+    const nx = 4 - (x0 & 3)
+-+    const nz = 4 - (z0 & 3)
+ +    const own = this.cellBiome(x >> 2, qy, z >> 2)
+-+    let r = 0
+-+    let g = 0
+-+    let b = 0
+-+    for (let cx = 0; cx < 2; cx++) {
+-+      for (let cz = 0; cz < 2; cz++) {
+-+        const qx = (x0 >> 2) + cx
+-+        const qz = (z0 >> 2) + cz
+-+        // (no column loaded there yet: the block's own biome)
+-+        const biome = this.cellBiome(qx, qy, qz) ?? own
+-+        const tints = biomeTints(biome)
+-+        const fromX = cx ? x0 + nx : x0
+-+        const fromZ = cz ? z0 + nz : z0
+-+        const countX = cx ? BLEND_RADIUS * 2 + 1 - nx : nx
+-+        const countZ = cz ? BLEND_RADIUS * 2 + 1 - nz : nz
+-+        if (source === TINT_GRASS && tints.swamp) {
+-+          for (let sx = fromX; sx < fromX + countX; sx++) {
+-+            for (let sz = fromZ; sz < fromZ + countZ; sz++) {
+-+              const c = swampGrass(sx, sz)
+-+              r += c >> 16
+-+              g += (c >> 8) & 0xff
+-+              b += c & 0xff
+++    const radius = this.radius
+++    let color: number
+++    if (radius === 0) {
+++      // (the block's own biome, its swamp grass by the noise at the block)
+++      const tints = biomeTints(own)
+++      color = source === TINT_GRASS && tints.swamp ? swampGrass(x, z) : sourceColor(tints, source)
+++    } else {
+++      const x0 = x - radius
+++      const z0 = z - radius
+++      const x1 = x + radius
+++      const z1 = z + radius
+++      let r = 0
+++      let g = 0
+++      let b = 0
+++      // (the columns fall in the 4x4 cells they cross: each cell's colour counted for the columns it holds)
+++      for (let qx = x0 >> 2; qx <= x1 >> 2; qx++) {
+++        const fromX = Math.max(x0, qx * 4)
+++        const countX = Math.min(x1, qx * 4 + 3) - fromX + 1
+++        for (let qz = z0 >> 2; qz <= z1 >> 2; qz++) {
+++          const fromZ = Math.max(z0, qz * 4)
+++          const countZ = Math.min(z1, qz * 4 + 3) - fromZ + 1
+++          // (no column loaded there yet: the block's own biome)
+++          const tints = biomeTints(this.cellBiome(qx, qy, qz) ?? own)
+++          if (source === TINT_GRASS && tints.swamp) {
+++            for (let sx = fromX; sx < fromX + countX; sx++) {
+++              for (let sz = fromZ; sz < fromZ + countZ; sz++) {
+++                const c = swampGrass(sx, sz)
+++                r += c >> 16
+++                g += (c >> 8) & 0xff
+++                b += c & 0xff
+++              }
+ +            }
+++            continue
+ +          }
+-+          continue
+++          const c = sourceColor(tints, source)
+++          const n = countX * countZ
+++          r += (c >> 16) * n
+++          g += ((c >> 8) & 0xff) * n
+++          b += (c & 0xff) * n
+ +        }
+-+        const c = source === TINT_GRASS ? tints.grass : source === TINT_FOLIAGE ? tints.foliage : source === TINT_DRY_FOLIAGE ? tints.dryFoliage : tints.water
+-+        const n = countX * countZ
+-+        r += (c >> 16) * n
+-+        g += ((c >> 8) & 0xff) * n
+-+        b += (c & 0xff) * n
+ +      }
+++      const count = (radius * 2 + 1) ** 2
+++      color = (Math.trunc(r / count) << 16) | (Math.trunc(g / count) << 8) | Math.trunc(b / count)
+ +    }
+-+    const color = (Math.trunc(r / BLEND_COUNT) << 16) | (Math.trunc(g / BLEND_COUNT) << 8) | Math.trunc(b / BLEND_COUNT)
+ +    this.blended.set(key, color)
+ +    return color
+ +  }
+@@ -6865,7 +6909,7 @@ index 1c9bea97b5c079bddf4e4932f3ced590300740cb..82e4468da420406b649231881df29771
+  
+  export interface ExportedWorldGeometry {
+ diff --git a/src/mesher-shared/faceOcclusion.ts b/src/mesher-shared/faceOcclusion.ts
+-index f4389c87da07b183c5f03594827de0bf3773154c..a74a837c529f58acf0143608b077082aa83e2f1e 100644
++index f4389c87da07b183c5f03594827de0bf3773154c..92f2c92ebd02760f65a0b113b615f12ada689701 100644
+ --- a/src/mesher-shared/faceOcclusion.ts
+ +++ b/src/mesher-shared/faceOcclusion.ts
+ @@ -236,7 +236,8 @@ function worldFaceRect(
+@@ -6878,7 +6922,7 @@ index f4389c87da07b183c5f03594827de0bf3773154c..a74a837c529f58acf0143608b077082a
+      if (block.name.includes('leaves')) return false
+    }
+    if (block.name === 'water' || block.name === 'lava') return false
+-@@ -341,6 +342,24 @@ export function getOcclusionShape(version: string, stateId: number, worldDir: Ca
++@@ -341,6 +342,27 @@ export function getOcclusionShape(version: string, stateId: number, worldDir: Ca
+    return getAllShapesForState(version, stateId, blockProvider)[dirIndex(worldDir)]!
+  }
+  
+@@ -6899,15 +6943,31 @@ index f4389c87da07b183c5f03594827de0bf3773154c..a74a837c529f58acf0143608b077082a
+ +): boolean {
+ +  return rectIsSubsetOfShape(u0, v0, u1, v1, getOcclusionShape(version, stateId, worldDir, blockProvider))
+ +}
+++
+++/** The leaves blocks (LeavesBlock: every *_leaves; leaves and leaves2 before 1.13) */
+++const LEAVES_NAME = /(^|_)leaves2?$/
+ +
+  export function faceIsCulled(
+    version: string,
+    currentElement: BlockElement,
+-@@ -354,9 +373,13 @@ export function faceIsCulled(
++@@ -349,14 +371,25 @@ export function faceIsCulled(
++   currentBlock: BlockStateInfo,
++   blockProvider: WorldBlockProvider,
++   worldFaceDir: CardinalDir,
++-  globalMatrix: number[][] | null
+++  globalMatrix: number[][] | null,
+++  /** (Orthros) the game's See-Through Leaves off (Options.cutoutLeaves): a leaves face against leaves is culled */
+++  opaqueLeaves = false
++ ): boolean {
+    const face = currentElement.faces[faceName]
+    if (!face?.cullface) return false
+  
+ -  if (neighborStateId === currentBlock.stateId && /glass|ice/.test(currentBlock.name)) {
+++  // (LeavesBlock.skipRendering: with See-Through Leaves off, any leaves block hides the face of a leaves block it touches)
+++  if (opaqueLeaves && neighborStateId && LEAVES_NAME.test(currentBlock.name) && LEAVES_NAME.test(getBlockFromStateId(version, neighborStateId)?.name ?? '')) {
+++    return true
+++  }
+++
+ +  if (neighborStateId === currentBlock.stateId && /glass|ice|copper_grate/.test(currentBlock.name)) {
+      return true
+    }
+@@ -7260,7 +7320,7 @@ index 0000000000000000000000000000000000000000..729e758fc6be95cf2e72bba23ab869d6
+ +  }
+ +}
+ diff --git a/src/mesher-shared/models.ts b/src/mesher-shared/models.ts
+-index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..3abccbcc4b053317bea04418d25340b876308538 100644
++index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..47ee67494fe96ea00f701c6deb2f3c5695021196 100644
+ --- a/src/mesher-shared/models.ts
+ +++ b/src/mesher-shared/models.ts
+ @@ -25,6 +25,9 @@ import { faceIsCulled, roundCardinalDir } from './faceOcclusion'
+@@ -7500,6 +7560,15 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..3abccbcc4b053317bea04418d25340b8
+  }
+  
+  let needSectionRecomputeOnChange = false
++@@ -306,7 +134,7 @@ function renderElement(
++     if (eFace.cullface) {
++       const neighbor = world.getBlock(cursor.plus(new Vec3(...worldDir)), blockProvider, {})
++       if (neighbor) {
++-        if (faceIsCulled(world.config.version, element, face, neighbor.stateId, block, blockProvider, worldDir, globalMatrix)) continue
+++        if (faceIsCulled(world.config.version, element, face, neighbor.stateId, block, blockProvider, worldDir, globalMatrix, world.config.cutoutLeaves === false)) continue
++       } else {
++         needSectionRecomputeOnChange = true
++         // continue
+ @@ -330,20 +158,9 @@ function renderElement(
+  
+      tsLog(`[TS]   Base index: ${ndx}`)
+@@ -7596,10 +7665,24 @@ index 05c27a7f38c1634ab59d567f83ee7bdbd080e140..3abccbcc4b053317bea04418d25340b8
+    return attr
+  }
+ diff --git a/src/mesher-shared/shared.ts b/src/mesher-shared/shared.ts
+-index 1477a45829fc8d576d094399cc08588715192693..13ee7a582ab95093945c406175427a7a18b30b45 100644
++index 1477a45829fc8d576d094399cc08588715192693..973542d49ef95a67d01b4200f65823fbbf3a2959 100644
+ --- a/src/mesher-shared/shared.ts
+ +++ b/src/mesher-shared/shared.ts
+-@@ -83,6 +83,10 @@ export type MesherGeometryOutput = {
++@@ -21,7 +21,12 @@ export const defaultMesherConfig = {
++   disableBlockEntityTextures: false,
++   disableConversionCache: false,
++   /** Pack eligible full-cube faces as GPU-instanced shader words during WASM post-processing. */
++-  shaderCubeBlocks: false
+++  shaderCubeBlocks: false,
+++  /** (Orthros) the game's Biome Blend (Options.biomeBlendRadius, 0-7): the blocks' biome colours averaged over (2r+1)² columns */
+++  biomeBlendRadius: 2,
+++  /** (Orthros) the game's See-Through Leaves (Options.cutoutLeaves): off, a leaves face against another leaves block is
+++   * culled (LeavesBlock.skipRendering) and the leaves are drawn opaque (their atlas tiles: terrainAtlas.ts) */
+++  cutoutLeaves: true
++ }
++ 
++ export type CustomBlockModels = {
++@@ -83,6 +88,10 @@ export type MesherGeometryOutput = {
+    }
+    /** Packed VisibilitySet (36 bits) for section occlusion / smart cull. */
+    visibilitySet?: number
+@@ -9670,6 +9753,101 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..bf548e0c21769fd90f2b4268017398a5
+ +  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
+    return group
+  }
++diff --git a/src/three/blockAnimations.ts b/src/three/blockAnimations.ts
++index c48f23c6367b11b5f82fd40030eeae400b373df4..0202d9e8a1cb14f73cdf9807bc14d280e779631a 100644
++--- a/src/three/blockAnimations.ts
+++++ b/src/three/blockAnimations.ts
++@@ -2,6 +2,7 @@
++ import * as THREE from 'three'
++ import { AtlasTextureAnimation, TextureAnimationsJson, getAnimationFrameRect, getAnimationStateAt, getTextureAnimation } from 'mc-assets/dist/textureAnimations'
++ import { createCanvas } from '../lib/utils'
+++import { spriteLevels } from './terrainAtlas'
++ 
++ /**
++  * Animated block textures (water, lava, fire, portals, command blocks...).
++@@ -13,6 +14,8 @@ import { createCanvas } from '../lib/utils'
++  * - work happens only when a game tick (50ms) passes, and a texture is uploaded only when its frame actually changed
++  * - one upload is a 16x16 (1KB) texSubImage2D from CPU memory, the atlas is never re-uploaded
++  * - requires `generateMipmaps = false` on the atlas, otherwise three regenerates all mipmaps of the whole atlas on every copy
+++ * - (Orthros) with the game's Mipmap Levels, a frame's mip levels are made as the atlas' (terrainAtlas.ts spriteLevels:
+++ *   once per frame, kept) and uploaded under it, a few hundred bytes more
++  */
++ 
++ /** `basic` switches frames, `smooth` also blends frames of `interpolate` animations (like vanilla) */
++@@ -96,6 +99,8 @@ export type AnimatedEntry = PlannedAnimation & {
++   /** all frames of the animation scaled to the atlas slot size, stacked vertically. Never uploaded to GPU as is */
++   frames: THREE.DataTexture
++   lastKey: number
+++  /** (Orthros) a shown frame's mip levels 1.. (by its key), made once */
+++  mipCache?: Map<number, Uint8ClampedArray[]>
++ }
++ 
++ const srcRegion = new THREE.Box2()
++@@ -110,7 +115,9 @@ export class AnimatedBlockTextures {
++ 
++   constructor(
++     private readonly atlasTexture: THREE.Texture,
++-    private readonly entries: AnimatedEntry[]
+++    private readonly entries: AnimatedEntry[],
+++    /** (Orthros) the atlas' mip levels below level 0 (Mipmap Levels) */
+++    private readonly mipLevels = 0
++   ) {}
++ 
++   get animatedCount() {
++@@ -143,14 +150,41 @@ export class AnimatedBlockTextures {
++         const frameSize = width * height * 4
++         blendFrames(data, frameIndex * frameSize, data, nextFrameIndex * frameSize, blend, scratch.image.data as Uint8Array)
++         renderer.copyTextureToTexture(scratch, this.atlasTexture, null, dstPosition)
+++        this.uploadMips(renderer, entry, key, scratch.image.data as Uint8Array, 0)
++       } else {
++         srcRegion.min.set(0, frameIndex * height)
++         srcRegion.max.set(width, (frameIndex + 1) * height)
++         renderer.copyTextureToTexture(entry.frames, this.atlasTexture, srcRegion, dstPosition)
+++        this.uploadMips(renderer, entry, key, entry.frames.image.data as Uint8Array, frameIndex * width * height * 4)
++       }
++     }
++   }
++ 
+++  /** (Orthros) the shown frame's mip levels under it in the atlas (the game regenerates an animated sprite's levels) */
+++  private uploadMips(renderer: THREE.WebGLRenderer, entry: AnimatedEntry, key: number, data: Uint8Array, offset: number) {
+++    if (this.mipLevels <= 0) return
+++    const { x, y, width, height } = entry.dst
+++    entry.mipCache ??= new Map()
+++    let levels = entry.mipCache.get(key)
+++    if (!levels) {
+++      const level0 = new Uint8ClampedArray(data.subarray(offset, offset + width * height * 4))
+++      levels = spriteLevels(entry.name, { data: level0, w: width, h: height }, this.mipLevels)
+++        .slice(1)
+++        .map(level => level.data)
+++      // (a blended step is seldom shown twice in a row: only the plain frames are kept)
+++      if (key < 0) entry.mipCache.set(key, levels)
+++    }
+++    levels.forEach((levelData, i) => {
+++      const level = i + 1
+++      const w = Math.max(1, width >> level)
+++      const h = Math.max(1, height >> level)
+++      const scratch = this.getScratch(w, h)
+++      ;(scratch.image.data as Uint8Array).set(levelData)
+++      dstPosition.set(x >> level, y >> level)
+++      renderer.copyTextureToTexture(scratch, this.atlasTexture, null, dstPosition, 0, level)
+++    })
+++  }
+++
++   /** The atlas image still contains first frames, just upload it again */
++   private restoreFirstFrames() {
++     this.atlasTexture.needsUpdate = true
++@@ -198,8 +232,10 @@ export const createAnimatedBlockTextures = (options: {
++   /** `blocksAnimationsAtlas.png` */
++   framesImage: ImageBitmap
++   skip?: (name: string) => boolean
+++  /** (Orthros) the atlas' mip levels below level 0 */
+++  mipLevels?: number
++ }) => {
++   const planned = planBlockAnimations(options.animations, options.atlasJson, options.version, options.skip)
++   const entries = planned.map((plan): AnimatedEntry => ({ ...plan, frames: makeFramesTexture(options.framesImage, plan), lastKey: 0 }))
++-  return new AnimatedBlockTextures(options.atlasTexture, entries)
+++  return new AnimatedBlockTextures(options.atlasTexture, entries, options.mipLevels ?? 0)
++ }
+ diff --git a/src/three/blockEffects.ts b/src/three/blockEffects.ts
+ index 8548ead95da964c8439567160f450f15e684c06a..e3c2c4bf7e8d332d21cd854a75e4b28797cb1c96 100644
+ --- a/src/three/blockEffects.ts
+@@ -12598,7 +12776,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..64692ff74d5f096eff24d094bd4589be
+      const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
+  
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+-index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104fcb6f23b 100644
++index a660b3d0af893a2ac119c117db40f67efce68c6c..773e5abbb3768e127459debc2db409f1ded819b8 100644
+ --- a/src/three/chunkMeshManager.ts
+ +++ b/src/three/chunkMeshManager.ts
+ @@ -4,22 +4,13 @@ import * as nbt from 'prismarine-nbt'
+@@ -12666,15 +12844,36 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+  
+      this.initializePool()
+    }
+-@@ -250,6 +253,7 @@ export class ChunkMeshManager {
++@@ -244,12 +247,28 @@ export class ChunkMeshManager {
++     return this.worldRenderer.shaderCubeBlocksEnabled()
++   }
++ 
+++  /**
+++   * (Orthros) The game's terrain sampling of the atlas the block materials use (worldRendererThree's terrain atlas):
+++   * `filtered` once it has mip levels or a Texture Filtering, `rgss` for Texture Filtering RGSS.
+++   */
+++  terrainSampling = { filtered: false, rgss: false }
+++
+++  /** (Orthros) the terrain sampling's uniforms on a block material; its cutout test 0.5 once filtered (the game's) */
+++  private applyTerrainSampling(mat: THREE.ShaderMaterial, unfilteredCutout: number, filteredCutout = 0.5): void {
+++    const { filtered, rgss } = this.terrainSampling
+++    if (mat.uniforms.u_terrainFiltered) mat.uniforms.u_terrainFiltered.value = filtered ? 1 : 0
+++    if (mat.uniforms.u_rgss) mat.uniforms.u_rgss.value = filtered && rgss ? 1 : 0
+++    if (mat.uniforms.u_alphaCutout) mat.uniforms.u_alphaCutout.value = filtered ? filteredCutout : unfilteredCutout
+++  }
+++
++   syncCubeShaderUniforms(): void {
++     if (!this.isShaderCubesGpuEnabled()) return
++     const mat = this.cubeShaderMaterial ?? this.getCubeShaderMaterial()
+      if (!mat) return
+      const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+      mat.uniforms.u_atlas.value = atlas
+++    this.applyTerrainSampling(mat, 0.01)
+ +    setMaterialLightmap(mat, this.lightmapTexture())
+      const resources = getShaderCubeResources()
+      if (!resources) return
+      const { tintPalette } = resources
+-@@ -263,53 +267,90 @@ export class ChunkMeshManager {
++@@ -263,53 +282,94 @@ export class ChunkMeshManager {
+  
+    syncLegacyShaderUniforms(): void {
+      const atlas = (this.material as THREE.MeshBasicMaterial).map ?? null
+@@ -12682,21 +12881,25 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+      if (this.legacyShaderMaterial) {
+        this.legacyShaderMaterial.uniforms.u_atlas.value = atlas
+ +      setMaterialLightmap(this.legacyShaderMaterial, lightmap)
+++      this.applyTerrainSampling(this.legacyShaderMaterial, 0.1, 0.1)
+        this.legacyShaderMaterial.needsUpdate = true
+      }
+      if (this.globalLegacyShaderMaterial) {
+        this.globalLegacyShaderMaterial.uniforms.u_atlas.value = atlas
+ +      setMaterialLightmap(this.globalLegacyShaderMaterial, lightmap)
+++      this.applyTerrainSampling(this.globalLegacyShaderMaterial, 0.1)
+        this.globalLegacyShaderMaterial.needsUpdate = true
+      }
+      if (this.globalLegacyBlendShaderMaterial) {
+        this.globalLegacyBlendShaderMaterial.uniforms.u_atlas.value = atlas
+ +      setMaterialLightmap(this.globalLegacyBlendShaderMaterial, lightmap)
+++      this.applyTerrainSampling(this.globalLegacyBlendShaderMaterial, 0.1, 0.1)
+        this.globalLegacyBlendShaderMaterial.needsUpdate = true
+      }
+ +    if (this.blockEntityPartsMaterial) {
+ +      this.blockEntityPartsMaterial.uniforms.u_atlas.value = atlas
+ +      setMaterialLightmap(this.blockEntityPartsMaterial, lightmap)
+++      this.applyTerrainSampling(this.blockEntityPartsMaterial, 0.1)
+ +      this.blockEntityPartsMaterial.needsUpdate = true
+ +    }
+    }
+@@ -12789,7 +12992,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+    }
+  
+    private getLegacyShaderMaterial(): THREE.ShaderMaterial {
+-@@ -395,6 +436,10 @@ export class ChunkMeshManager {
++@@ -395,6 +455,10 @@ export class ChunkMeshManager {
+        if (!sectionObject) continue
+        setupLegacySectionMatrix(poolEntry.mesh, sectionObject.worldX ?? 0, sectionObject.worldY ?? 0, sectionObject.worldZ ?? 0, newOrigin)
+      }
+@@ -12800,7 +13003,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+  
+      this.renderOrigin = newOrigin
+      this.globalLegacyBuffer?.setRenderOrigin(newOrigin)
+-@@ -448,6 +493,25 @@ export class ChunkMeshManager {
++@@ -448,6 +512,25 @@ export class ChunkMeshManager {
+          poolEntry.mesh.visible = false
+        }
+      }
+@@ -12826,7 +13029,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+    }
+  
+    isSectionOcclusionVisible(sectionKey: string): boolean {
+-@@ -787,6 +851,7 @@ export class ChunkMeshManager {
++@@ -787,6 +870,7 @@ export class ChunkMeshManager {
+      setLegacyCameraOrigin(this.getLegacyShaderMaterial(), R, x, y, z)
+      setLegacyCameraOrigin(this.getGlobalLegacyShaderMaterial(), R, x, y, z)
+      setLegacyCameraOrigin(this.getGlobalLegacyBlendShaderMaterial(), R, x, y, z)
+@@ -12834,7 +13037,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+      this.globalLegacyBuffer?.setCameraOrigin(x, y, z)
+      this.globalLegacyBlendBuffer?.setCameraOrigin(x, y, z)
+  
+-@@ -934,16 +999,71 @@ export class ChunkMeshManager {
++@@ -934,16 +1018,71 @@ export class ChunkMeshManager {
+  
+    private disposeBlockEntityObject(object: THREE.Object3D) {
+      const reuse = object.userData.blockEntityReuse as BlockEntityReuse | undefined
+@@ -12908,7 +13111,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+    private releaseBlockEntityTexture(release: (texture: THREE.Texture) => void, texture: THREE.Texture) {
+      if (this.deferredTextureReleases) this.deferredTextureReleases.push([release, texture])
+      else release(texture)
+-@@ -1084,6 +1204,19 @@ export class ChunkMeshManager {
++@@ -1084,6 +1223,19 @@ export class ChunkMeshManager {
+      // unconditionally; the pooling port lost that and only the border-helper
+      // path used to restore it.
+      sectionObject.name = 'chunk'
+@@ -12928,7 +13131,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+  
+      try {
+        // Add signs container
+-@@ -1091,19 +1224,17 @@ export class ChunkMeshManager {
++@@ -1091,19 +1243,17 @@ export class ChunkMeshManager {
+          const signsContainer = new THREE.Group()
+          signsContainer.name = 'signs'
+          signsContainer.matrixAutoUpdate = false
+@@ -12951,7 +13154,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+            signsContainer.add(sign)
+          }
+          sectionObject.add(signsContainer)
+-@@ -1115,10 +1246,10 @@ export class ChunkMeshManager {
++@@ -1115,10 +1265,10 @@ export class ChunkMeshManager {
+          const headsContainer = new THREE.Group()
+          headsContainer.name = 'heads'
+          headsContainer.matrixAutoUpdate = false
+@@ -12964,7 +13167,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+            const reused = this.takeReusableBlockEntity('head', posKey, signature, headBlockEntity)
+            if (reused) {
+              headsContainer.add(reused)
+-@@ -1128,6 +1259,14 @@ export class ChunkMeshManager {
++@@ -1128,6 +1278,14 @@ export class ChunkMeshManager {
+            const head = this.signHeadsRenderer.renderHead(new Vec3(+x, +y, +z), rotation, isWall, nbt.simplify(headBlockEntity))
+            if (!head) continue
+            head.userData.blockEntityReuse = { kind: 'head', posKey, signature, entity: headBlockEntity } satisfies BlockEntityReuse
+@@ -12979,7 +13182,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+            headsContainer.add(head)
+          }
+          sectionObject.add(headsContainer)
+-@@ -1154,8 +1293,7 @@ export class ChunkMeshManager {
++@@ -1154,8 +1312,7 @@ export class ChunkMeshManager {
+            const [x, y, z] = posKey.split(',')
+            const bannerTexture = getBannerTexture(this.worldRenderer, blockName, nbt.simplify(bannerBlockEntity))
+            if (!bannerTexture) continue
+@@ -12989,7 +13192,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.register({
+                material: banner.bannerMaterial,
+-@@ -1173,6 +1311,8 @@ export class ChunkMeshManager {
++@@ -1173,6 +1330,8 @@ export class ChunkMeshManager {
+            banner.matrixAutoUpdate = false
+            this.worldRenderer.sceneOrigin.track(banner, { updateMatrix: true })
+            banner.position.set(bwx, bwy, bwz)
+@@ -12998,7 +13201,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+            bannersContainer.add(banner)
+          }
+        }
+-@@ -1319,6 +1459,12 @@ export class ChunkMeshManager {
++@@ -1319,6 +1478,12 @@ export class ChunkMeshManager {
+            if (list.length === 0) delete this.waitingChunksToDisplay[chunkKey]
+          }
+        }
+@@ -13011,7 +13214,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+        if (opts?.forRemesh) {
+          this.stashReusableBlockEntities(sectionObject.signsContainer)
+          this.stashReusableBlockEntities(sectionObject.headsContainer)
+-@@ -1328,6 +1474,7 @@ export class ChunkMeshManager {
++@@ -1328,6 +1493,7 @@ export class ChunkMeshManager {
+        if (sectionObject.bannersContainer) {
+          for (const child of sectionObject.bannersContainer.children) {
+            const banner = child as THREE.Group & { bannerMaterial?: THREE.MeshBasicMaterial; bannerTexture?: THREE.Texture }
+@@ -13019,7 +13222,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.unregister(banner.bannerMaterial)
+            }
+-@@ -1349,12 +1496,17 @@ export class ChunkMeshManager {
++@@ -1349,12 +1515,17 @@ export class ChunkMeshManager {
+        // Release shared sign textures (refcount) before disposing meshes
+        if (sectionObject.signsContainer) {
+          for (const child of sectionObject.signsContainer.children) {
+@@ -13039,7 +13242,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+          this.disposeContainer(sectionObject.headsContainer)
+        }
+        this.worldRenderer.sceneOrigin.removeAndUntrackAll(sectionObject)
+-@@ -1683,9 +1835,22 @@ export class ChunkMeshManager {
++@@ -1683,9 +1854,22 @@ export class ChunkMeshManager {
+      this.globalLegacyBuffer = null
+      this.globalLegacyBlendBuffer?.dispose()
+      this.globalLegacyBlendBuffer = null
+@@ -13063,7 +13266,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+      this.cubeShaderMaterial?.dispose()
+      this.cubeShaderMaterial = null
+      this.legacyShaderMaterial?.dispose()
+-@@ -1935,28 +2100,21 @@ export class ChunkMeshManager {
++@@ -1935,28 +2119,21 @@ export class ChunkMeshManager {
+  const SIGN_TEXT_DEPTH_GAP = 0.004
+  
+  class SignHeadsRenderer {
+@@ -13099,7 +13302,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+  
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+-@@ -1976,39 +2134,64 @@ class SignHeadsRenderer {
++@@ -1976,39 +2153,64 @@ class SignHeadsRenderer {
+      }
+    }
+  
+@@ -13188,6 +13391,82 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..bb5fb4ffbdb1310606908e45b70f4104
+      return group
+    }
+  }
++diff --git a/src/three/cloudGeometry.ts b/src/three/cloudGeometry.ts
++index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f462fee91 100644
++--- a/src/three/cloudGeometry.ts
+++++ b/src/three/cloudGeometry.ts
++@@ -30,20 +30,33 @@ const mod = (n: number, m: number) => ((n % m) + m) % m
++  * Builds the slab geometry for the (2 * radius + 1)² cells around pattern cell (centerX, centerZ).
++  * Positions are relative to that cell's min corner, y spans 0..CLOUD_THICKNESS. Side faces are only
++  * emitted next to empty cells, so the interior of a cloud bank has no hidden geometry.
++- * Every quad is wound counter-clockwise seen from outside.
+++ * Every quad is wound counter-clockwise seen from outside. (Orthros) `flat`: the game's Fast clouds, one face per cell
+++ * at the slab's bottom in the top face's colour (seen from both sides: the material is double-sided). The arrays are
+++ * typed and grown as needed: the game's Cloud Distance builds up to 343² cells.
++  */
++-export function buildCloudGeometry(cover: CloudCover, centerX: number, centerZ: number, radius: number): CloudGeometryData {
++-  const positions: number[] = []
++-  const shades: number[] = []
++-  const indices: number[] = []
+++export function buildCloudGeometry(cover: CloudCover, centerX: number, centerZ: number, radius: number, flat = false): CloudGeometryData {
+++  let positions = new Float32Array(4096 * 12)
+++  let shades = new Float32Array(4096 * 4)
+++  let quads = 0
++ 
++   const isFilled = (cellX: number, cellZ: number) => cover.filled[mod(cellZ, cover.height) * cover.width + mod(cellX, cover.width)] === 1
++ 
++   const quad = (shade: number, a: number[], b: number[], c: number[], d: number[]) => {
++-    const first = positions.length / 3
++-    positions.push(...a, ...b, ...c, ...d)
++-    shades.push(shade, shade, shade, shade)
++-    indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
+++    if ((quads + 1) * 12 > positions.length) {
+++      const grown = new Float32Array(positions.length * 2)
+++      grown.set(positions)
+++      positions = grown
+++      const grownShades = new Float32Array(shades.length * 2)
+++      grownShades.set(shades)
+++      shades = grownShades
+++    }
+++    const p = quads * 12
+++    positions[p] = a[0]; positions[p + 1] = a[1]; positions[p + 2] = a[2]
+++    positions[p + 3] = b[0]; positions[p + 4] = b[1]; positions[p + 5] = b[2]
+++    positions[p + 6] = c[0]; positions[p + 7] = c[1]; positions[p + 8] = c[2]
+++    positions[p + 9] = d[0]; positions[p + 10] = d[1]; positions[p + 11] = d[2]
+++    shades.fill(shade, quads * 4, quads * 4 + 4)
+++    quads++
++   }
++ 
++   const h = CLOUD_THICKNESS
++@@ -58,6 +71,10 @@ export function buildCloudGeometry(cover: CloudCover, centerX: number, centerZ:
++       const z0 = j * CLOUD_CELL_SIZE
++       const z1 = z0 + CLOUD_CELL_SIZE
++ 
+++      if (flat) {
+++        quad(SHADE_TOP, [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1])
+++        continue
+++      }
++       quad(SHADE_TOP, [x0, h, z0], [x0, h, z1], [x1, h, z1], [x1, h, z0])
++       quad(SHADE_BOTTOM, [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1])
++       if (!isFilled(cellX + 1, cellZ)) quad(SHADE_EAST_WEST, [x1, 0, z0], [x1, h, z0], [x1, h, z1], [x1, 0, z1])
++@@ -67,5 +84,16 @@ export function buildCloudGeometry(cover: CloudCover, centerX: number, centerZ:
++     }
++   }
++ 
++-  return { positions: new Float32Array(positions), shades: new Float32Array(shades), indices: new Uint32Array(indices) }
+++  const indices = new Uint32Array(quads * 6)
+++  for (let q = 0; q < quads; q++) {
+++    const first = q * 4
+++    const i = q * 6
+++    indices[i] = first
+++    indices[i + 1] = first + 1
+++    indices[i + 2] = first + 2
+++    indices[i + 3] = first
+++    indices[i + 4] = first + 2
+++    indices[i + 5] = first + 3
+++  }
+++  return { positions: positions.slice(0, quads * 12), shades: shades.slice(0, quads * 4), indices }
++ }
+ diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
+ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213dec08e04d 100644
+ --- a/src/three/documentRenderer.ts
+@@ -13218,10 +13497,18 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d69050074160059af5 100644
++index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab7f7d1051 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+-@@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
++@@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
++ import nbt from 'prismarine-nbt'
++ import * as TWEEN from '@tweenjs/tween.js'
++ import * as THREE from 'three'
+++import { entityInViewDistance, entityViewScale } from './entity/entityViewDistance'
++ import { PlayerAnimation, PlayerObject } from 'skinview3d'
++ import { inferModelType, loadCapeToCanvas, loadEarsToCanvasFromSkin } from 'skinview-utils'
++ // todo replace with url
++@@ -12,11 +13,25 @@ import { snakeCase } from 'change-case'
+  import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
+  import { Team } from 'mineflayer'
+  import PrismarineChatLoader from 'prismarine-chat'
+@@ -13250,7 +13537,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -60,13 +74,68 @@ import {
++@@ -60,13 +75,68 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -13321,7 +13608,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +152,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +153,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -13331,7 +13618,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -140,6 +212,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
++@@ -140,6 +213,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
+    return defaultValue ?? new THREE.Euler()
+  }
+  
+@@ -13428,7 +13715,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  const TAU_YAW = Math.PI * 2
+  
+  /** Prismarine yaw in radians → shortest delta from→to in (-π, π]. */
+-@@ -151,6 +313,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++@@ -151,6 +314,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
+  /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
+  export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
+  
+@@ -13442,7 +13729,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  /**
+   * Draws a small speaker glyph centered at the origin of the current transform.
+   * `size` is the glyph's bounding box (both width and height).
+-@@ -202,6 +371,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +372,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -13452,7 +13739,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +381,7 @@ function getUsernameTexture(
++@@ -209,6 +382,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -13460,7 +13747,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +390,12 @@ function getUsernameTexture(
++@@ -217,10 +391,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -13476,7 +13763,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +411,7 @@ function getUsernameTexture(
++@@ -236,7 +412,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -13485,7 +13772,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +440,47 @@ function getUsernameTexture(
++@@ -265,17 +441,47 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -13536,7 +13823,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +524,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +525,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -13590,7 +13877,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -340,7 +588,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
++@@ -340,7 +589,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
+    return undefined
+  }
+  
+@@ -13600,7 +13887,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    mcData: IndexedData | undefined,
+    entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
+    world: WorldRendererThree,
+-@@ -362,24 +611,13 @@ function getEntityMesh(
++@@ -362,24 +612,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -13632,7 +13919,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +630,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -392,6 +631,31 @@ export type SceneEntity = THREE.Object3D & {
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -13664,7 +13951,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +665,77 @@ export class Entities {
++@@ -402,10 +666,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -13743,7 +14030,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +787,25 @@ export class Entities {
++@@ -457,9 +788,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -13770,7 +14057,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +819,63 @@ export class Entities {
++@@ -473,19 +820,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -13835,7 +14122,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +895,46 @@ export class Entities {
++@@ -505,20 +896,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -13891,7 +14178,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,10 +977,16 @@ export class Entities {
++@@ -561,17 +978,31 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -13910,8 +14197,10 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+ +    const frameDt = Math.min(wallDt, 1 / 30)
+      const botPos = this.worldRenderer.viewerChunkPosition
+      const VISIBLE_DISTANCE = 10 * 10
+++    // (Orthros) the game's entity render distance (entity/entityViewDistance.ts): Entity Distance x the render distance
+++    const viewScale = entityViewScale(this.worldRenderer.viewDistance, this.worldRenderer.worldRendererConfig.entityDistanceScaling ?? 1)
+  
+-@@ -572,6 +994,12 @@ export class Entities {
++     for (const [entityIdRaw, entity] of [...Object.entries(this.entities), ['player_entity', this.playerEntity] as [string, SceneEntity | null]]) {
+        if (!entity) continue
+  
+        const isPlayerEntity = entityIdRaw === 'player_entity'
+@@ -13924,7 +14213,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,8 +1013,14 @@ export class Entities {
++@@ -585,8 +1016,14 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -13939,7 +14228,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +1033,6 @@ export class Entities {
++@@ -599,7 +1036,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -13947,7 +14236,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +1053,14 @@ export class Entities {
++@@ -620,7 +1056,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -13963,7 +14252,20 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -664,8 +1104,335 @@ export class Entities {
++@@ -646,7 +1089,11 @@ export class Entities {
++ 
++         const occlusionVisible = this.worldRenderer.isPositionOcclusionVisible(world.x, world.y, world.z)
++ 
++-        entity.visible = !!((distanceSquared < VISIBLE_DISTANCE || this.worldRenderer.shouldObjectVisible(entity)) && occlusionVisible)
+++        entity.visible = !!(
+++          (distanceSquared < VISIBLE_DISTANCE || this.worldRenderer.shouldObjectVisible(entity)) &&
+++          occlusionVisible &&
+++          entityInViewDistance(entity.userData._latest ?? entity.originalEntity, distanceSquared, viewScale)
+++        )
++ 
++         this.maybeRenderPlayerSkin(entityIdRaw)
++       }
++@@ -664,8 +1111,335 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -14300,7 +14602,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1468,41 @@ export class Entities {
++@@ -701,41 +1475,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -14370,7 +14672,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1520,8 @@ export class Entities {
++@@ -753,7 +1527,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -14380,7 +14682,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      })
+    }
+  
+-@@ -771,72 +1539,12 @@ export class Entities {
++@@ -771,72 +1546,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -14458,7 +14760,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1571,8 @@ export class Entities {
++@@ -863,13 +1578,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -14474,7 +14776,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1592,8 @@ export class Entities {
++@@ -889,7 +1599,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -14484,7 +14786,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1637,7 @@ export class Entities {
++@@ -933,9 +1644,7 @@ export class Entities {
+        return
+      }
+  
+@@ -14495,7 +14797,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1655,12 @@ export class Entities {
++@@ -953,8 +1662,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -14510,7 +14812,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1697,23 @@ export class Entities {
++@@ -991,13 +1704,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -14536,7 +14838,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1756,24 @@ export class Entities {
++@@ -1040,14 +1763,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -14563,7 +14865,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1791,15 @@ export class Entities {
++@@ -1065,14 +1798,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -14582,7 +14884,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        return
+      }
+  
+-@@ -1091,12 +1818,31 @@ export class Entities {
++@@ -1091,12 +1825,31 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -14619,7 +14921,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1120,7 +1866,21 @@ export class Entities {
++@@ -1120,7 +1873,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -14642,7 +14944,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1896,22 @@ export class Entities {
++@@ -1136,14 +1903,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -14667,7 +14969,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +1920,11 @@ export class Entities {
++@@ -1152,6 +1927,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -14679,7 +14981,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +1936,14 @@ export class Entities {
++@@ -1163,9 +1943,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -14695,7 +14997,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1951,49 @@ export class Entities {
++@@ -1173,17 +1958,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -14749,7 +15051,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2005,8 @@ export class Entities {
++@@ -1195,7 +2012,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -14759,7 +15061,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2014,12 @@ export class Entities {
++@@ -1203,6 +2021,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -14772,7 +15074,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2055,17 @@ export class Entities {
++@@ -1238,8 +2062,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -14792,7 +15094,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +2085,9 @@ export class Entities {
++@@ -1259,7 +2092,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -14803,7 +15105,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1280,7 +2108,7 @@ export class Entities {
++@@ -1280,7 +2115,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -14812,7 +15114,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+                }
+              }
+  
+-@@ -1292,53 +2120,54 @@ export class Entities {
++@@ -1292,53 +2127,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -14889,7 +15191,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2178,36 @@ export class Entities {
++@@ -1349,16 +2185,36 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -14927,7 +15229,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,28 +2218,32 @@ export class Entities {
++@@ -1369,28 +2225,32 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -14973,7 +15275,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        let nameTagTextOpacity: any
+        if (textDisplayMeta?.text_opacity) {
+          const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
+-@@ -1403,6 +2256,7 @@ export class Entities {
++@@ -1403,6 +2263,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -14981,7 +15283,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2270,10 @@ export class Entities {
++@@ -1416,69 +2277,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -15052,7 +15354,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2286,9 @@ export class Entities {
++@@ -1491,7 +2293,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -15063,7 +15365,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2297,7 @@ export class Entities {
++@@ -1500,9 +2304,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -15074,7 +15376,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2311,45 @@ export class Entities {
++@@ -1516,35 +2318,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -15136,7 +15438,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2363,182 @@ export class Entities {
++@@ -1558,6 +2370,182 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -15319,7 +15621,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1605,12 +2586,37 @@ export class Entities {
++@@ -1605,12 +2593,37 @@ export class Entities {
+      const e = this.entities[entity.id]
+      if (!e) return
+      this.applyEntityRenderHints(e, entity)
+@@ -15357,7 +15659,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2626,8 @@ export class Entities {
++@@ -1620,7 +2633,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -15367,7 +15669,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2642,14 @@ export class Entities {
++@@ -1635,13 +2649,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -15383,7 +15685,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1651,18 +2659,22 @@ export class Entities {
++@@ -1651,18 +2666,22 @@ export class Entities {
+          targetYaw = headYawWorld
+        }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+@@ -15411,7 +15713,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        }
+      }
+  
+-@@ -1721,29 +2733,67 @@ export class Entities {
++@@ -1721,29 +2740,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -15490,7 +15792,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2801,473 @@ export class Entities {
++@@ -1751,12 +2808,473 @@ export class Entities {
+      })
+    }
+  
+@@ -15969,7 +16271,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3277,8 @@ export class Entities {
++@@ -1766,7 +3284,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -15979,7 +16281,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3288,11 @@ export class Entities {
++@@ -1776,10 +3295,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -15993,7 +16295,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3306,24 @@ export class Entities {
++@@ -1793,21 +3313,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -16026,7 +16328,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3338,58 @@ export class Entities {
++@@ -1822,11 +3345,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -16087,7 +16389,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3477,16 @@ export class Entities {
++@@ -1914,33 +3484,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -16130,7 +16432,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,25 +3534,138 @@ export class Entities {
++@@ -1988,25 +3541,138 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -16281,7 +16583,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d690500741
+        }
+      }
+    }
+-@@ -2058,103 +3717,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3724,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -19167,6 +19469,83 @@ index 0000000000000000000000000000000000000000..17a1cf1f45ed70552aff54f8c050896b
+ +    this.dragonBeams.clear()
+ +  }
+ +}
++diff --git a/src/three/entity/entityViewDistance.ts b/src/three/entity/entityViewDistance.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..369e02d7ea6bc67a637ea307c47ed5869b217f1a
++--- /dev/null
+++++ b/src/three/entity/entityViewDistance.ts
++@@ -0,0 +1,71 @@
+++//@ts-nocheck
+++/**
+++ * (Orthros) How far an entity is drawn, as the game's (26.3: Entity.shouldRenderAtSqrDistance and its overrides): its
+++ * bounding box's mean side x 64 x the view scale, the view scale being clamp(render distance / 8, 1, 2.5) x Entity
+++ * Distance (Options.entityDistanceScaling, 50-500 %: LevelExtractor sets Entity.setViewScale each frame). Other players
+++ * and arrows count ten times their size; armour stands and the projectiles four times, without the view scale; an item
+++ * frame 16 blocks' worth; a few have a fixed distance (leash knot 32 blocks, fishing bobber and firework 64, shulker
+++ * bullet 128), a display entity its view_range, a phantom any distance.
+++ */
+++
+++/** Entity.getViewScale: the view scale for a render distance (chunks) and Entity Distance (1 = 100 %) */
+++export const entityViewScale = (renderDistance: number, entityDistanceScaling: number) =>
+++  Math.min(2.5, Math.max(1, renderDistance / 8)) * (Number.isFinite(entityDistanceScaling) && entityDistanceScaling > 0 ? entityDistanceScaling : 1)
+++
+++const THROWN = new Set(['snowball', 'egg', 'ender_pearl', 'experience_bottle', 'potion', 'splash_potion', 'lingering_potion', 'eye_of_ender'])
+++const HURTING = new Set(['fireball', 'small_fireball', 'dragon_fireball', 'wither_skull', 'wind_charge', 'breeze_wind_charge'])
+++const ARROWS = new Set(['arrow', 'spectral_arrow', 'trident'])
+++const DISPLAYS = new Set(['block_display', 'item_display', 'text_display'])
+++
+++/** AABB.getSize: the mean of its three sides (NaN: 1) */
+++const boxSize = (entity: { width?: number; height?: number }) => {
+++  const width = Number(entity.width)
+++  const height = Number(entity.height)
+++  const size = (2 * width + height) / 3
+++  return Number.isFinite(size) ? size : NaN
+++}
+++
+++/** Whether `entity` (prismarine-entity's: name, width, height) is drawn at `distanceSquared` blocks² from the camera */
+++export function entityInViewDistance(entity: { name?: string; width?: number; height?: number; metadata?: unknown }, distanceSquared: number, viewScale: number): boolean {
+++  const name = String(entity?.name ?? '').replace(/^minecraft:/, '')
+++  switch (name) {
+++    case 'phantom':
+++      return true
+++    case 'leash_knot':
+++      return distanceSquared < 1024
+++    case 'fishing_bobber':
+++    case 'firework_rocket':
+++      return distanceSquared < 4096
+++    case 'shulker_bullet':
+++      return distanceSquared < 16384
+++    case 'item_frame':
+++    case 'glow_item_frame': {
+++      const d = 16 * 64 * viewScale
+++      return distanceSquared < d * d
+++    }
+++    case 'lightning_bolt': {
+++      const d = 64 * viewScale
+++      return distanceSquared < d * d
+++    }
+++  }
+++  if (DISPLAYS.has(name)) {
+++    const d = displayViewRange(entity) * 64 * viewScale
+++    return distanceSquared < d * d
+++  }
+++  let size = boxSize(entity)
+++  if (name === 'player' || ARROWS.has(name)) {
+++    size = (Number.isNaN(size) ? 1 : size * 10) * 64 * viewScale
+++  } else if (name === 'armor_stand' || THROWN.has(name) || HURTING.has(name)) {
+++    size = (Number.isNaN(size) || size === 0 ? 4 : size * 4) * 64
+++  } else {
+++    size = (Number.isNaN(size) ? 1 : size) * 64 * viewScale
+++  }
+++  return distanceSquared < size * size
+++}
+++
+++/** A display entity's view_range (Display.getViewRange, default 1) when its metadata has it */
+++const displayViewRange = (entity: { metadata?: unknown }) => {
+++  const meta = entity?.metadata as Record<string, unknown> | unknown[] | undefined
+++  const value = meta && !Array.isArray(meta) ? (meta as Record<string, unknown>).view_range ?? (meta as Record<string, unknown>).viewRange : undefined
+++  return typeof value === 'number' && Number.isFinite(value) ? value : 1
+++}
+ diff --git a/src/three/entity/humanoidLayers.ts b/src/three/entity/humanoidLayers.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..dabfc6eb21f021d6b261f63aae7fe80973bcc28c
+@@ -29725,7 +30104,7 @@ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..3a15fcc0210b17824e187dcd8e64c994
+    const localY = -Math.random() * 0.6 - 0.3
+    _itemParticleOffset.set(localX, localY, -0.6).applyQuaternion(camQuat)
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+-index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51e8e51a171fd330f7b7f4bed40493716175d7af 100644
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..0bdf9d2ebd074177bbab7553b81309263d40e77c 100644
+ --- a/src/three/modules/clouds.ts
+ +++ b/src/three/modules/clouds.ts
+ @@ -3,7 +3,6 @@ import * as THREE from 'three'
+@@ -29736,7 +30115,69 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51e8e51a171fd330f7b7f4bed4049371
+  import { loadCloudCover } from '../cloudCover'
+  import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGeometry'
+  
+-@@ -77,11 +76,9 @@ export class CloudsModule implements RendererModuleController {
++@@ -11,8 +10,8 @@ import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGe
++ const DRIFT_BLOCKS_PER_SECOND = 0.03 * 20
++ /** Vanilla offsets the slab bottom by +0.33 from the dimension's cloud height. */
++ const HEIGHT_BIAS = 0.33
++-const MIN_RADIUS = 256
++-const MAX_RADIUS = 576
+++/** (Orthros) the game's default Cloud Distance (Options.cloudRange, chunks: the Fancy preset's) */
+++const DEFAULT_CLOUD_RANGE = 64
++ const OPACITY = 0.8
++ 
++ const threeVersion = parseInt(THREE.REVISION.replaceAll(/\D+/g, ''), 10)
++@@ -21,10 +20,11 @@ const vertexShader = /* glsl */ `
++   #include <common>
++   #include <logdepthbuf_pars_vertex>
++   attribute float shade;
++-  varying vec2 vLocal;
+++  varying float vDistance;
++   varying float vShade;
++   void main() {
++-    vLocal = (modelMatrix * vec4(position, 1.0)).xz;
+++    // (the game's clouds.vsh: fog_spherical_distance, from the camera)
+++    vDistance = length((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition);
++     vShade = shade;
++     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
++     #include <logdepthbuf_vertex>
++@@ -38,11 +38,12 @@ const fragmentShader = /* glsl */ `
++   uniform float opacity;
++   uniform float fadeStart;
++   uniform float fadeEnd;
++-  varying vec2 vLocal;
+++  varying float vDistance;
++   varying float vShade;
++   void main() {
++     #include <logdepthbuf_fragment>
++-    float alpha = opacity * (1.0 - smoothstep(fadeStart, fadeEnd, length(vLocal)));
+++    // (the game's clouds.fsh: alpha x (1 - linear_fog_value(distance, 0, FogCloudsEnd)))
+++    float alpha = opacity * (1.0 - clamp((vDistance - fadeStart) / max(fadeEnd - fadeStart, 1.0), 0.0, 1.0));
++     if (alpha <= 0.0) discard;
++     gl_FragColor = vec4(color * vShade, alpha);
++     #include <tonemapping_fragment>
++@@ -52,7 +53,9 @@ const fragmentShader = /* glsl */ `
++ 
++ /**
++  * Vanilla "fancy" clouds: a 4-block-thick slab of 12×12 cells taken from clouds.png, with real top,
++- * bottom and side faces. The cells around the camera are rebuilt only when the camera or the drifting
+++ * bottom and side faces; (Orthros) "fast" ones (config.cloudsFast) one flat face per cell at the slab's bottom, in the top
+++ * face's colour (CloudRenderer.buildFlatCell). Built and faded out — linearly from the camera, as the game's — within
+++ * the Cloud Distance (config.cloudRange, chunks; the cloud fog end of cameraEnvironment.ts when nearer). The cells around the camera are rebuilt only when the camera or the drifting
++  * pattern crosses a cell boundary; everything finer than that is a mesh position offset.
++  * A colour-less depth pre-pass over the same geometry keeps overlapping faces from blending twice.
++  *
++@@ -66,8 +69,8 @@ export class CloudsModule implements RendererModuleController {
++   private readonly uniforms = {
++     color: { value: new THREE.Color(1, 1, 1) },
++     opacity: { value: OPACITY },
++-    fadeStart: { value: MIN_RADIUS * 0.55 },
++-    fadeEnd: { value: MIN_RADIUS }
+++    fadeStart: { value: 0 },
+++    fadeEnd: { value: DEFAULT_CLOUD_RANGE * 16 }
++   }
++   private meshes?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[]
++   private cover?: CloudCover
++@@ -77,11 +80,9 @@ export class CloudsModule implements RendererModuleController {
+    private builtCenterZ = 0
+    private enabled = false
+    private drift = 0
+@@ -29748,7 +30189,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51e8e51a171fd330f7b7f4bed4049371
+      this.group.name = 'clouds'
+    }
+  
+-@@ -100,11 +97,8 @@ export class CloudsModule implements RendererModuleController {
++@@ -100,11 +101,8 @@ export class CloudsModule implements RendererModuleController {
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+@@ -29762,7 +30203,59 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..51e8e51a171fd330f7b7f4bed4049371
+    }
+  
+    /** After the frame was drawn: advance the drift and re-centre the geometry if a cell boundary was crossed. */
+-@@ -218,18 +212,18 @@ export class CloudsModule implements RendererModuleController {
++@@ -166,8 +164,8 @@ export class CloudsModule implements RendererModuleController {
++     )
++   }
++ 
++-  private rebuild(centerX: number, centerZ: number, radiusCells: number): void {
++-    const data = buildCloudGeometry(this.cover!, centerX, centerZ, radiusCells)
+++  private rebuild(centerX: number, centerZ: number, radiusCells: number, flat: boolean): void {
+++    const data = buildCloudGeometry(this.cover!, centerX, centerZ, radiusCells, flat)
++     const geometry = new THREE.BufferGeometry()
++     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
++     geometry.setAttribute('shade', new THREE.BufferAttribute(data.shades, 1))
++@@ -179,9 +177,10 @@ export class CloudsModule implements RendererModuleController {
++     old.dispose()
++   }
++ 
++-  /** Fade radius in blocks, the clouds are built (and faded out) up to it. */
+++  /** Fade radius in blocks, the clouds are built (and faded out) up to it: the game's Cloud Distance (2-128 chunks). */
++   private cloudRadius(): number {
++-    return THREE.MathUtils.clamp(this.worldRenderer.viewDistance * 16 * 2, MIN_RADIUS, MAX_RADIUS)
+++    const range = Number(this.worldRenderer.worldRendererConfig.cloudRange)
+++    return THREE.MathUtils.clamp(Number.isFinite(range) ? Math.round(range) : DEFAULT_CLOUD_RANGE, 2, 128) * 16
++   }
++ 
++   /** Rebuild the geometry when the camera or the drifting pattern left the cell it is centred on. Only call between frames. */
++@@ -192,21 +191,22 @@ export class CloudsModule implements RendererModuleController {
++     const centerX = Math.floor((sceneOrigin.x + this.drift) / CLOUD_CELL_SIZE)
++     const centerZ = Math.floor(sceneOrigin.z / CLOUD_CELL_SIZE)
++     const radiusCells = Math.ceil(this.cloudRadius() / CLOUD_CELL_SIZE)
++-    const key = `${centerX},${centerZ},${radiusCells}`
+++    const flat = this.worldRenderer.worldRendererConfig.cloudsFast === true
+++    const key = `${centerX},${centerZ},${radiusCells},${flat}`
++     if (key === this.builtKey) return
++     this.builtKey = key
++     this.builtCenterX = centerX
++     this.builtCenterZ = centerZ
++-    this.rebuild(centerX, centerZ, radiusCells)
+++    this.rebuild(centerX, centerZ, radiusCells, flat)
++   }
++ 
++   /** Runs while a frame is being rendered: must not touch the geometry, only uniforms and the layer position. */
++   private syncToCamera(): void {
++     const { sceneOrigin, worldRendererConfig } = this.worldRenderer
++ 
++-    const radius = this.cloudRadius()
++-    this.uniforms.fadeStart.value = radius * 0.55
++-    this.uniforms.fadeEnd.value = radius
+++    // (FogData.cloudEnd: the Cloud Distance, or the cloud fog end when nearer)
+++    this.uniforms.fadeStart.value = 0
+++    this.uniforms.fadeEnd.value = Math.min(this.cloudRadius(), this.worldRenderer.skyboxRenderer?.cloudFogEnd ?? Infinity)
++ 
++     // Compute in doubles so the GPU only ever sees camera-relative offsets. The cell is the one the installed geometry
++     // was built around, which may lag the camera by a frame, the geometry covers far more than that.
++@@ -218,18 +218,18 @@ export class CloudsModule implements RendererModuleController {
+      )
+      this.group.updateMatrixWorld(true)
+  
+@@ -34994,10 +35487,10 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+      return final
+    }
+ diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
+-index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f886887c5 100644
++index f0ada5d58d5c914715acc583b224f6144dcee14d..98fe491ac01f27e68e6a905543b25184a048af5e 100644
+ --- a/src/three/shaders/cubeBlockShader.ts
+ +++ b/src/three/shaders/cubeBlockShader.ts
+-@@ -1,13 +1,12 @@
++@@ -1,13 +1,13 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ -import { APPLY_LIGHTMAP_GLSL, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from '../../lib/blockEntityLighting'
+@@ -35010,10 +35503,11 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+ -
+ -export type { BlockLightmapParams }
+ +import { VANILLA_FOG_FRAGMENT_GLSL, VANILLA_FOG_VERTEX_GLSL } from './vanillaFogGlsl'
+++import { TERRAIN_SAMPLING_GLSL } from './terrainSamplingGlsl'
+  
+  // Face order: UP=0, DOWN=1, EAST=2, WEST=3, SOUTH=4, NORTH=5
+  // matches WASM mesher face order (mesher.rs FACE_NAMES)
+-@@ -83,10 +82,11 @@ layout(location = 3) in uint a_w3;
++@@ -83,10 +83,11 @@ layout(location = 3) in uint a_w3;
+  uniform ivec3 u_sectionOriginRel;
+  uniform vec3 u_originDelta;
+  uniform vec3 u_cameraOriginFrac;
+@@ -35026,7 +35520,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  out float v_ao;
+  out vec2 v_uv;
+  flat out int v_texIndex;
+-@@ -113,6 +113,8 @@ out float vFragDepth;
++@@ -113,6 +114,8 @@ out float vFragDepth;
+  // UniformsLib.fog so Three.js can auto-refresh the fog uniforms each frame.
+  #ifdef USE_FOG
+  out float vFogDepth;
+@@ -35035,7 +35529,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  #endif
+  
+  // projectionMatrix / modelViewMatrix: injected by Three.js ShaderMaterial (do not redeclare)
+-@@ -120,6 +122,7 @@ out float vFogDepth;
++@@ -120,6 +123,7 @@ out float vFogDepth;
+  ${FOLIAGE_SWAY_GLSL}
+  ${SUN_SHADOW_VERTEX_GLSL}
+  ${SECTION_FADE_VERTEX_GLSL}
+@@ -35043,7 +35537,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  
+  #ifdef SUN_SHADOWS
+  const vec3 SHADOW_FACE_NORMAL[6] = vec3[6](
+-@@ -249,11 +252,13 @@ ${faceUvGlsl}
++@@ -249,11 +253,13 @@ ${faceUvGlsl}
+  #endif
+      vec4 mvPosition = modelViewMatrix * vec4(relativePos, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
+@@ -35058,7 +35552,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  #ifdef SECTION_FADE_SCIFI
+      v_sectionFadeLocal = facePos + blockLocal;
+  #endif
+-@@ -265,8 +270,9 @@ ${faceUvGlsl}
++@@ -265,8 +271,9 @@ ${faceUvGlsl}
+  #endif
+  
+  #ifdef USE_FOG
+@@ -35069,7 +35563,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  #endif
+  }
+  `
+-@@ -279,15 +285,13 @@ uniform sampler2D u_atlas;
++@@ -279,15 +286,13 @@ uniform sampler2D u_atlas;
+  uniform sampler2D u_tintPalette;
+  /** 0=normal 1=holes 2=tileIndex 3=faceId 4=atlasAlpha */
+  uniform float u_debugMode;
+@@ -35087,7 +35581,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  in float v_ao;
+  in vec2 v_uv;
+  flat in int v_texIndex;
+-@@ -307,6 +311,9 @@ uniform float fogDensity;
++@@ -307,6 +312,9 @@ uniform float fogDensity;
+  #else
+  uniform float fogNear;
+  uniform float fogFar;
+@@ -35097,7 +35591,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  #endif
+  #endif
+  
+-@@ -320,19 +327,19 @@ void writeLogDepth() {
++@@ -320,23 +328,26 @@ void writeLogDepth() {
+  #endif
+  }
+  
+@@ -35120,7 +35614,42 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  ${SUN_SHADOW_FRAGMENT_GLSL}
+  ${SECTION_FADE_FRAGMENT_GLSL}
+  ${BLOCK_EMISSION_GLSL}
+-@@ -400,19 +407,16 @@ void main() {
++ ${COLOR_GRADING_GLSL}
+++${TERRAIN_SAMPLING_GLSL}
+++/** (Orthros) 1: the atlas has mip levels or a Texture Filtering (three/terrainAtlas.ts): sampled as the game's terrain */
+++uniform float u_terrainFiltered;
++ 
++ const vec3 FACE_NORMAL[6] = vec3[6](
++     vec3(0.0, 1.0, 0.0),  // UP
++@@ -362,7 +373,15 @@ void main() {
++     int tilesPerRow = atlasSize.x / 16;
++     ivec2 tileOrigin = ivec2(v_texIndex % tilesPerRow, v_texIndex / tilesPerRow) * 16;
++     ivec2 texel = tileOrigin + clamp(ivec2(v_uv * 16.0), ivec2(0), ivec2(15));
++-    vec4 baseColor = texelFetch(u_atlas, texel, 0);
+++    // (Orthros) the game's terrain sampling (terrainSamplingGlsl.ts) once the atlas has mip levels or a Texture
+++    // Filtering, the samples kept inside the face's sprite; else the texel itself
+++    vec2 atlasSizeF = vec2(atlasSize);
+++    vec2 st = vec2(tileOrigin) + v_uv * 16.0;
+++    vec2 du = dFdx(st) / atlasSizeF;
+++    vec2 dv = dFdy(st) / atlasSizeF;
+++    vec4 baseColor = u_terrainFiltered > 0.5
+++        ? terrainSampleAt(u_atlas, st, vec2(tileOrigin) + 0.5, vec2(tileOrigin) + 15.5, atlasSizeF, du, dv)
+++        : texelFetch(u_atlas, texel, 0);
++ 
++     if (u_debugMode > 3.5) {
++         FragColor = vec4(vec3(baseColor.a), 1.0);
++@@ -388,7 +407,9 @@ void main() {
++         return;
++     }
++ 
++-    if (baseColor.a < 0.01) {
+++    // (the game's cutout terrain tests alpha at 0.5 — its mip levels keep their coverage for it —; the unfiltered
+++    // atlas, binary, at 0.01)
+++    if (baseColor.a < u_alphaCutout) {
++         if (u_debugMode > 0.5) {
++             FragColor = vec4(1.0, 0.0, 0.0, 1.0);
++             writeLogDepth();
++@@ -400,19 +421,16 @@ void main() {
+      // Tint from palette (256x1 RGBA texture, index 0 = white [1,1,1])
+      vec3 tint = texelFetch(u_tintPalette, ivec2(v_tintIndex, 0), 0).rgb;
+  
+@@ -35143,7 +35672,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  #ifdef BLOCK_EMISSION
+      FragColor.a = blockEmissionAlpha(tileOrigin / 16, baseColor.rgb * tint);
+  #endif
+-@@ -443,12 +447,10 @@ export function createCubeBlockMaterial(): THREE.ShaderMaterial {
++@@ -443,15 +461,17 @@ export function createCubeBlockMaterial(): THREE.ShaderMaterial {
+          u_atlas: { value: null },
+          u_tintPalette: { value: null },
+          u_debugMode: { value: 0 },
+@@ -35157,8 +35686,16 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+ -        u_lightGamma: { value: DEFAULT_LIGHTMAP_PARAMS.gamma },
+          u_sectionOriginRel: { value: new THREE.Vector3(0, 0, 0) },
+          u_originDelta: { value: new THREE.Vector3() },
+-         u_cameraOriginFrac: { value: new THREE.Vector3() }
+-@@ -491,10 +493,6 @@ export function createCubeShadowCasterMaterial(source: THREE.ShaderMaterial, lig
++-        u_cameraOriginFrac: { value: new THREE.Vector3() }
+++        u_cameraOriginFrac: { value: new THREE.Vector3() },
+++        // (Orthros) the game's terrain sampling and alpha test (chunkMeshManager.syncTerrainSampling)
+++        u_terrainFiltered: { value: 0 },
+++        u_rgss: { value: 0 },
+++        u_alphaCutout: { value: 0.01 }
++       }
++     ]),
++     // Opaque full cubes — WASM mesher already culls interior faces between
++@@ -491,10 +511,6 @@ export function createCubeShadowCasterMaterial(source: THREE.ShaderMaterial, lig
+  }
+  
+  // Three geometry constants: 6 vertices per face (2 triangles, un-indexed)
+@@ -35169,7 +35706,7 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  
+  export function setCubeShadingTheme(material: THREE.ShaderMaterial, theme: 'vanilla' | 'high-contrast', cardinalLight: string): void {
+    const t = material.uniforms.u_shadingTheme
+-@@ -503,21 +501,6 @@ export function setCubeShadingTheme(material: THREE.ShaderMaterial, theme: 'vani
++@@ -503,21 +519,6 @@ export function setCubeShadingTheme(material: THREE.ShaderMaterial, theme: 'vani
+    if (c) c.value = cardinalLight === 'nether' ? 1.0 : 0.0
+  }
+  
+@@ -35192,10 +35729,10 @@ index f0ada5d58d5c914715acc583b224f6144dcee14d..61d2bc33b3c2d62e2f256f331a7a571f
+  
+  /** Section index units for render origin R (R is always a multiple of 16). */
+ diff --git a/src/three/shaders/legacyBlockShader.ts b/src/three/shaders/legacyBlockShader.ts
+-index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f7509d9c7 100644
++index fcd5d7948e687059af074cacb9424b11d3299b3a..f26d3f72a4303abb40d57a8b395441298a8cc4f1 100644
+ --- a/src/three/shaders/legacyBlockShader.ts
+ +++ b/src/three/shaders/legacyBlockShader.ts
+-@@ -1,11 +1,12 @@
++@@ -1,11 +1,13 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ -import { APPLY_LIGHTMAP_GLSL, DEFAULT_LIGHTMAP_PARAMS, type BlockLightmapParams } from '../../lib/blockEntityLighting'
+@@ -35206,10 +35743,11 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  import { COLOR_GRADING_GLSL } from '../colorGrading'
+  import { SECTION_FADE_FRAGMENT_GLSL, SECTION_FADE_VERTEX_GLSL } from './sectionFadeGlsl'
+ +import { VANILLA_FOG_FRAGMENT_GLSL, VANILLA_FOG_VERTEX_GLSL } from './vanillaFogGlsl'
+++import { TERRAIN_SAMPLING_GLSL } from './terrainSamplingGlsl'
+  
+  export type RenderOrigin = { x: number; y: number; z: number }
+  
+-@@ -40,12 +41,14 @@ uniform vec3 u_cameraOriginFrac;
++@@ -40,12 +42,14 @@ uniform vec3 u_cameraOriginFrac;
+  
+  in float a_skyLight;
+  in float a_blockLight;
+@@ -35224,7 +35762,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+  out float vFragDepth;
+-@@ -53,11 +56,14 @@ out float vFragDepth;
++@@ -53,11 +57,14 @@ out float vFragDepth;
+  
+  #ifdef USE_FOG
+  out float vFogDepth;
+@@ -35239,7 +35777,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #ifdef SUN_SHADOWS
+  out vec3 v_legacyRelPos;
+  #endif
+-@@ -79,7 +85,7 @@ void main() {
++@@ -79,7 +86,7 @@ void main() {
+      v_legacyRelPos = relativePos;
+  #endif
+  #ifdef SECTION_FADE
+@@ -35248,7 +35786,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #ifdef SECTION_FADE_SCIFI
+      v_sectionFadeLocal = modelMatrix[3].xyz + position + u_sectionFadeOriginRem;
+  #endif
+-@@ -89,6 +95,8 @@ void main() {
++@@ -89,6 +96,8 @@ void main() {
+      v_uv = uv;
+      v_skyLight = a_skyLight;
+      v_blockLight = a_blockLight;
+@@ -35257,7 +35795,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+      vFragDepth = 1.0 + gl_Position.w;
+-@@ -96,6 +104,7 @@ void main() {
++@@ -96,6 +105,7 @@ void main() {
+  
+  #ifdef USE_FOG
+      vFogDepth = -mvPosition.z;
+@@ -35265,7 +35803,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #endif
+  }
+  `
+-@@ -104,15 +113,13 @@ const fragmentShader = /* glsl */ `
++@@ -104,15 +114,13 @@ const fragmentShader = /* glsl */ `
+  precision highp float;
+  
+  uniform sampler2D u_atlas;
+@@ -35283,7 +35821,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+  uniform float logDepthBufFC;
+-@@ -127,6 +134,9 @@ uniform float fogDensity;
++@@ -127,6 +135,9 @@ uniform float fogDensity;
+  #else
+  uniform float fogNear;
+  uniform float fogFar;
+@@ -35293,7 +35831,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #endif
+  #endif
+  
+-@@ -143,13 +153,13 @@ void applyFog() {
++@@ -143,31 +154,39 @@ void applyFog() {
+  #ifdef FOG_EXP2
+      float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+  #else
+@@ -35309,11 +35847,22 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  ${SUN_SHADOW_FRAGMENT_GLSL}
+  ${SECTION_FADE_FRAGMENT_GLSL}
+  ${LEGACY_SHADOW_NORMAL_GLSL}
+-@@ -158,12 +168,10 @@ ${COLOR_GRADING_GLSL}
++ ${BLOCK_EMISSION_GLSL}
++ ${COLOR_GRADING_GLSL}
+++${TERRAIN_SAMPLING_GLSL}
+++/** (Orthros) 1: the atlas has mip levels or a Texture Filtering (three/terrainAtlas.ts): sampled as the game's terrain */
+++uniform float u_terrainFiltered;
+  
+  void main() {
+-     vec4 texColor = texture(u_atlas, v_uv);
++-    vec4 texColor = texture(u_atlas, v_uv);
+ -    float sky = min(v_skyLight, u_skyLevel);
+++    vec4 texColor;
+++    if (u_terrainFiltered > 0.5) {
+++        vec2 atlasSizeF = vec2(textureSize(u_atlas, 0));
+++        texColor = terrainSampleAt(u_atlas, v_uv * atlasSizeF, vec2(-1e9), vec2(1e9), atlasSizeF, dFdx(v_uv), dFdy(v_uv));
+++    } else {
+++        texColor = texture(u_atlas, v_uv);
+++    }
+ +    vec3 Lm = v_light;
+  #ifdef SUN_SHADOWS
+ -    sky = legacyShadowedSkyLight(sky);
+@@ -35324,7 +35873,13 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+      vec3 rgb = texColor.rgb * vColor * Lm;
+      float alpha = texColor.a;
+  
+-@@ -195,12 +203,14 @@ uniform vec3 u_cameraOriginFrac;
++-    if (alpha < 0.1) {
+++    // (the opaque buckets: the game's cutout test, 0.5 once the atlas is filtered; the translucent ones 0.1)
+++    if (alpha < u_alphaCutout) {
++         discard;
++     }
++ 
++@@ -195,12 +214,14 @@ uniform vec3 u_cameraOriginFrac;
+  in vec3 a_origin;
+  in float a_skyLight;
+  in float a_blockLight;
+@@ -35339,7 +35894,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+  out float vFragDepth;
+-@@ -208,11 +218,14 @@ out float vFragDepth;
++@@ -208,11 +229,14 @@ out float vFragDepth;
+  
+  #ifdef USE_FOG
+  out float vFogDepth;
+@@ -35354,7 +35909,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #ifdef SUN_SHADOWS
+  out vec3 v_legacyRelPos;
+  #endif
+-@@ -234,7 +247,7 @@ void main() {
++@@ -234,7 +258,7 @@ void main() {
+      v_legacyRelPos = relativePos;
+  #endif
+  #ifdef SECTION_FADE
+@@ -35363,7 +35918,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #ifdef SECTION_FADE_SCIFI
+      v_sectionFadeLocal = a_origin + position + u_sectionFadeOriginRem;
+  #endif
+-@@ -244,6 +257,8 @@ void main() {
++@@ -244,6 +268,8 @@ void main() {
+      v_uv = uv;
+      v_skyLight = a_skyLight;
+      v_blockLight = a_blockLight;
+@@ -35372,7 +35927,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+      vFragDepth = 1.0 + gl_Position.w;
+-@@ -251,6 +266,7 @@ void main() {
++@@ -251,6 +277,7 @@ void main() {
+  
+  #ifdef USE_FOG
+      vFogDepth = -mvPosition.z;
+@@ -35380,7 +35935,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  #endif
+  }
+  `
+-@@ -259,10 +275,8 @@ const legacyUniforms = {
++@@ -259,10 +286,12 @@ const legacyUniforms = {
+    u_atlas: { value: null },
+    u_originDelta: { value: new THREE.Vector3() },
+    u_cameraOriginFrac: { value: new THREE.Vector3() },
+@@ -35389,11 +35944,15 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+ -  u_minBrightness: { value: DEFAULT_LIGHTMAP_PARAMS.minBrightness },
+ -  u_lightGamma: { value: DEFAULT_LIGHTMAP_PARAMS.gamma }
+ +  // the shared Lightmap texture, set after creation (merged uniforms clone their textures)
+-+  u_lightmap: { value: null }
+++  u_lightmap: { value: null },
+++  // (Orthros) the game's terrain sampling and alpha test (chunkMeshManager.syncTerrainSampling)
+++  u_terrainFiltered: { value: 0 },
+++  u_rgss: { value: 0 },
+++  u_alphaCutout: { value: 0.1 }
+  }
+  
+  export function createLegacyBlockMaterial(): THREE.ShaderMaterial {
+-@@ -329,6 +343,16 @@ export function createGlobalLegacyShadowCasterMaterial(source: THREE.ShaderMater
++@@ -329,6 +358,16 @@ export function createGlobalLegacyShadowCasterMaterial(source: THREE.ShaderMater
+    })
+  }
+  
+@@ -35410,7 +35969,7 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..5d29aa0d17cd335745e1ae3919b12b4f
+  /** Render-origin + fractional camera split — matches GlobalBlockBuffer.setCameraOrigin. */
+  export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrigin: RenderOrigin, x: number, y: number, z: number): void {
+    const { originDelta, cameraOriginFrac } = computeCameraRelativeUniforms(renderOrigin, x, y, z)
+-@@ -342,22 +366,3 @@ export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrig
++@@ -342,22 +381,3 @@ export function setLegacyCameraOrigin(material: THREE.ShaderMaterial, renderOrig
+    }
+  }
+  
+@@ -35548,6 +36107,52 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
+  #elif defined(SECTION_FADE_SET_ALPHA)
+      // fade pass (opaque geometry of the sections still fading, drawn after the terrain with blending): the block over what is
+      // behind it (sky, terrain), no colour of its own (fading from the fog colour like vanilla read as white chunks flashing)
++diff --git a/src/three/shaders/terrainSamplingGlsl.ts b/src/three/shaders/terrainSamplingGlsl.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..a16052c5c05f6b88fb84aad440f62bef73caecd4
++--- /dev/null
+++++ b/src/three/shaders/terrainSamplingGlsl.ts
++@@ -0,0 +1,40 @@
+++//@ts-nocheck
+++/**
+++ * (Orthros) The game's terrain texture sampling (26.3 shaders/include/texture_sampling.glsl, terrain.fsh), for the
+++ * blocks atlas of three/terrainAtlas.ts: Texture Filtering RGSS takes four samples on a rotated grid at the mip levels
+++ * of the pixel's footprint and blends them in as the texture gets minified (sampleRGSS); None and Anisotropic sample
+++ * the atlas at the pixel's own gradients (the atlas' mipmaps and the sampler's anisotropy doing the rest). Here the
+++ * atlas keeps nearest magnification (other meshes share it), so up close both are the plain texel; `lo` / `hi` keep a
+++ * shader cube's samples inside its sprite (texel units), the legacy meshes pass no bound.
+++ */
+++export const TERRAIN_SAMPLING_GLSL = /* glsl */ `
+++uniform float u_rgss;
+++uniform float u_alphaCutout;
+++
+++vec4 terrainSampleAt(sampler2D atlas, vec2 st, vec2 lo, vec2 hi, vec2 atlasSize, vec2 du, vec2 dv) {
+++    vec2 pixelSize = 1.0 / atlasSize;
+++    vec4 nearestColor = textureGrad(atlas, clamp(st, lo, hi) * pixelSize, du, dv);
+++    if (u_rgss < 0.5) return nearestColor;
+++    vec2 texelScreenSize = sqrt(du * du + dv * dv);
+++    float maxTexelSize = max(texelScreenSize.x, texelScreenSize.y);
+++    float minPixelSize = min(pixelSize.x, pixelSize.y);
+++    float blendFactor = smoothstep(minPixelSize, minPixelSize * 2.0, maxTexelSize);
+++    if (blendFactor <= 0.0) return nearestColor;
+++    float duLength = length(du);
+++    float dvLength = length(dv);
+++    float effectiveDerivative = sqrt(min(duLength, dvLength) * max(duLength, dvLength));
+++    float mipLevelExact = max(0.0, log2(effectiveDerivative / minPixelSize));
+++    float mipLevelLow = floor(mipLevelExact);
+++    float mipLevelHigh = mipLevelLow + 1.0;
+++    float mipBlend = fract(mipLevelExact);
+++    const vec2 offsets[4] = vec2[](vec2(0.125, 0.375), vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125));
+++    vec4 low = vec4(0.0);
+++    vec4 high = vec4(0.0);
+++    for (int i = 0; i < 4; ++i) {
+++        vec2 sampleUv = clamp(st + offsets[i], lo, hi) * pixelSize;
+++        low += textureLod(atlas, sampleUv, mipLevelLow);
+++        high += textureLod(atlas, sampleUv, mipLevelHigh);
+++    }
+++    return mix(nearestColor, mix(low * 0.25, high * 0.25, mipBlend), blendFactor);
+++}
+++`
+ diff --git a/src/three/shaders/tintPalette.ts b/src/three/shaders/tintPalette.ts
+ index a406f6dea07f4e82967742532b4c83904853acf2..4ef6fc859d7bc43d0618e56670f5d3811f21b0da 100644
+ --- a/src/three/shaders/tintPalette.ts
+@@ -37206,6 +37811,292 @@ index 0000000000000000000000000000000000000000..ca58d78d9bf57ff03b47d0b08f63bfab
+ +  }
+ +  return undefined
+ +}
++diff --git a/src/three/terrainAtlas.ts b/src/three/terrainAtlas.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..1bc21bfa57003fe9d223b11acd5e8072f1cb3ea8
++--- /dev/null
+++++ b/src/three/terrainAtlas.ts
++@@ -0,0 +1,280 @@
+++//@ts-nocheck
+++// (Orthros) The blocks atlas as the game prepares its sprites for the terrain (26.3: SpriteContents and MipmapGenerator,
+++// TextureUtil.solidify / fillEmptyAreasWithDarkColor, ARGB.meanLinear), for the game's Video Settings:
+++//   - Mipmap Levels (Options.mipmapLevels, 0-4): each sprite's mip levels, made from the one above by the mean of 2x2
+++//     texels in linear light (sRGB tables of 1024 steps, as ARGB's), the leaves' (dark_cutout) with their transparent
+++//     texels counted black; a sprite with transparent texels (cutout, strict_cutout, dark_cutout) keeps the coverage of
+++//     its first level at the alpha test (0.5, strict 0.3): its alpha scaled (5 halving steps) then + bias + 0.025;
+++//   - before that, a cutout sprite's transparent texels take the colour of the nearest opaque one (solidify), a
+++//     dark_cutout one's the darkest opaque colour at 3/4 (what the leaves show when drawn opaque);
+++//   - See-Through Leaves off (Options.cutoutLeaves): the leaves' sprites opaque at every level (SectionCompiler puts
+++//     LeavesBlock in the solid layer: ModelBlockRenderer.forceOpaque).
+++// The strategies are the 26.3 textures' own (their .mcmeta mipmap_strategy and alpha_cutoff_bias), by texture name; any
+++// other sprite: cutout when it has a transparent texel, else mean. The levels are ImageData (not premultiplied: the
+++// filled colours of transparent texels survive the upload), level 0 first. Animated sprites get their frames' levels
+++// from `spriteLevels` (blockAnimations.ts).
+++
+++type Strategy = 'mean' | 'cutout' | 'strict_cutout' | 'dark_cutout'
+++
+++/** 26.3's block textures with a mipmap_strategy in their .mcmeta */
+++const STRATEGIES: Record<string, Strategy> = {}
+++for (const name of ['acacia_leaves', 'azalea_leaves', 'birch_leaves', 'cherry_leaves', 'dark_oak_leaves', 'flowering_azalea_leaves', 'jungle_leaves',
+++  'mangrove_leaves', 'mangrove_roots_side', 'mangrove_roots_top', 'oak_leaves', 'orange_poplar_leaves', 'pale_oak_leaves', 'red_poplar_leaves',
+++  'spruce_leaves', 'yellow_poplar_leaves']) STRATEGIES[name] = 'dark_cutout'
+++for (const name of ['glass', 'redstone_dust_dot', 'redstone_dust_line0', 'redstone_dust_line1', 'redstone_dust_overlay']) STRATEGIES[name] = 'mean'
+++for (const name of ['allium', 'amethyst_cluster', 'azure_bluet', 'blue_orchid', 'brown_mushroom', 'cactus_flower', 'closed_eyeblossom', 'cornflower',
+++  'crimson_fungus', 'dandelion', 'large_amethyst_bud', 'lily_of_the_valley', 'medium_amethyst_bud', 'nether_sprouts', 'open_eyeblossom', 'orange_tulip',
+++  'oxeye_daisy', 'pink_tulip', 'poppy', 'red_mushroom', 'red_tulip', 'small_amethyst_bud', 'sweet_berry_bush_stage0', 'torchflower', 'warped_fungus',
+++  'white_tulip', 'wither_rose']) STRATEGIES[name] = 'strict_cutout'
+++/** 26.3's block textures with an alpha_cutoff_bias */
+++const ALPHA_CUTOFF_BIAS: Record<string, number> = { cactus_side: 0.1, cactus_top: 0.1, kelp: 0.1, kelp_plant: 0.1, tripwire: 0.1 }
+++
+++/** A leaves block's texture (LeavesBlock; bamboo's leaves are a plant's) */
+++export const isLeavesTexture = (name: string) => /(^|\/)([a-z_]*_leaves|leaves_[a-z_]+)$/.test(name) && !/bamboo/.test(name)
+++
+++// ---- sRGB <-> linear, ARGB's tables
+++const SRGB_TO_LINEAR = new Uint16Array(256)
+++const LINEAR_TO_SRGB = new Uint8Array(1024)
+++for (let i = 0; i < 256; i++) {
+++  const c = i / 255
+++  SRGB_TO_LINEAR[i] = Math.round((c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4) * 1023)
+++}
+++for (let i = 0; i < 1024; i++) {
+++  const l = i / 1023
+++  LINEAR_TO_SRGB[i] = Math.round((l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055) * 255)
+++}
+++
+++/** A sprite's texels: RGBA, `w` x `h` */
+++type Sprite = { data: Uint8ClampedArray; w: number; h: number }
+++
+++const strategyOf = (name: string, sprite: Sprite): Strategy => {
+++  const named = STRATEGIES[name.replace(/^(block|blocks)\//, '')]
+++  if (named) return named
+++  const { data } = sprite
+++  for (let i = 3; i < data.length; i += 4) if (data[i] === 0) return 'cutout'
+++  return 'mean'
+++}
+++
+++/** TextureUtil.solidify: each transparent texel the colour of the nearest opaque one (4-neighbour flood), alpha kept 0 */
+++const solidify = ({ data, w, h }: Sprite) => {
+++  const n = w * h
+++  const dist = new Int32Array(n).fill(0x7f_ff_ff_ff)
+++  const source = new Int32Array(n)
+++  const queue = new Int32Array(n)
+++  let head = 0
+++  let tail = 0
+++  for (let i = 0; i < n; i++) {
+++    if (data[i * 4 + 3] !== 0) {
+++      dist[i] = 0
+++      source[i] = i
+++      queue[tail++] = i
+++    }
+++  }
+++  if (tail === 0 || tail === n) return
+++  while (head < tail) {
+++    const i = queue[head++]
+++    const x = i % w
+++    const y = (i / w) | 0
+++    const next = dist[i] + 1
+++    for (const [dx, dy] of NEIGHBOURS) {
+++      const nx = x + dx
+++      const ny = y + dy
+++      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+++      const j = ny * w + nx
+++      if (dist[j] <= next) continue
+++      dist[j] = next
+++      source[j] = source[i]
+++      queue[tail++] = j
+++    }
+++  }
+++  for (let i = 0; i < n; i++) {
+++    if (data[i * 4 + 3] !== 0) continue
+++    const s = source[i] * 4
+++    data[i * 4] = data[s]
+++    data[i * 4 + 1] = data[s + 1]
+++    data[i * 4 + 2] = data[s + 2]
+++  }
+++}
+++const NEIGHBOURS = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+++
+++/** TextureUtil.fillEmptyAreasWithDarkColor: the transparent texels take the darkest opaque colour at 3/4, alpha kept 0 */
+++const fillDark = ({ data }: Sprite) => {
+++  let best = -1
+++  let bestSum = 0x7f_ff_ff_ff
+++  for (let i = 0; i < data.length; i += 4) {
+++    if (data[i + 3] === 0) continue
+++    const sum = data[i] + data[i + 1] + data[i + 2]
+++    if (sum < bestSum) {
+++      bestSum = sum
+++      best = i
+++    }
+++  }
+++  if (best < 0) return
+++  const r = ((3 * data[best]) / 4) | 0
+++  const g = ((3 * data[best + 1]) / 4) | 0
+++  const b = ((3 * data[best + 2]) / 4) | 0
+++  for (let i = 0; i < data.length; i += 4) {
+++    if (data[i + 3] !== 0) continue
+++    data[i] = r
+++    data[i + 1] = g
+++    data[i + 2] = b
+++  }
+++}
+++
+++/** The next mip level: ARGB.meanLinear of each 2x2 (alpha a plain mean), or darkenedAlphaBlend (dark_cutout) */
+++const downsample = (src: Sprite, dark: boolean): Sprite => {
+++  const w = Math.max(1, src.w >> 1)
+++  const h = Math.max(1, src.h >> 1)
+++  const out = new Uint8ClampedArray(w * h * 4)
+++  const s = src.data
+++  const sw = src.w
+++  for (let y = 0; y < h; y++) {
+++    for (let x = 0; x < w; x++) {
+++      const i0 = ((y * 2) * sw + x * 2) * 4
+++      const i1 = ((y * 2) * sw + Math.min(x * 2 + 1, sw - 1)) * 4
+++      const i2 = (Math.min(y * 2 + 1, src.h - 1) * sw + x * 2) * 4
+++      const i3 = (Math.min(y * 2 + 1, src.h - 1) * sw + Math.min(x * 2 + 1, sw - 1)) * 4
+++      const o = (y * w + x) * 4
+++      if (dark) {
+++        // (the transparent texels count black and clear: every channel, alpha too, a linear mean over the four)
+++        for (let c = 0; c < 4; c++) {
+++          let sum = 0
+++          if (s[i0 + 3] !== 0) sum += SRGB_TO_LINEAR[s[i0 + c]]
+++          if (s[i1 + 3] !== 0) sum += SRGB_TO_LINEAR[s[i1 + c]]
+++          if (s[i2 + 3] !== 0) sum += SRGB_TO_LINEAR[s[i2 + c]]
+++          if (s[i3 + 3] !== 0) sum += SRGB_TO_LINEAR[s[i3 + c]]
+++          out[o + c] = LINEAR_TO_SRGB[Math.floor(sum / 4)]
+++        }
+++      } else {
+++        for (let c = 0; c < 3; c++) {
+++          out[o + c] = LINEAR_TO_SRGB[((SRGB_TO_LINEAR[s[i0 + c]] + SRGB_TO_LINEAR[s[i1 + c]] + SRGB_TO_LINEAR[s[i2 + c]] + SRGB_TO_LINEAR[s[i3 + c]]) / 4) | 0]
+++        }
+++        out[o + 3] = ((s[i0 + 3] + s[i1 + 3] + s[i2 + 3] + s[i3 + 3]) / 4) | 0
+++      }
+++    }
+++  }
+++  return { data: out, w, h }
+++}
+++
+++/** MipmapGenerator.alphaTestCoverage: the share of 4x4 bilinear samples per 2x2 texels whose alpha (x scale) passes the test */
+++const alphaTestCoverage = ({ data, w, h }: Sprite, threshold: number, scale: number) => {
+++  let coverage = 0
+++  for (let y = 0; y < Math.max(1, h - 1); y++) {
+++    for (let x = 0; x < Math.max(1, w - 1); x++) {
+++      const a00 = Math.min(1, Math.max(0, (data[(y * w + x) * 4 + 3] / 255) * scale))
+++      const a10 = Math.min(1, Math.max(0, (data[(y * w + Math.min(x + 1, w - 1)) * 4 + 3] / 255) * scale))
+++      const a01 = Math.min(1, Math.max(0, (data[(Math.min(y + 1, h - 1) * w + x) * 4 + 3] / 255) * scale))
+++      const a11 = Math.min(1, Math.max(0, (data[(Math.min(y + 1, h - 1) * w + Math.min(x + 1, w - 1)) * 4 + 3] / 255) * scale))
+++      let passed = 0
+++      for (let sy = 0; sy < 4; sy++) {
+++        const fy = (sy + 0.5) / 4
+++        for (let sx = 0; sx < 4; sx++) {
+++          const fx = (sx + 0.5) / 4
+++          const v = a00 * (1 - fx) * (1 - fy) + a10 * fx * (1 - fy) + a01 * (1 - fx) * fy + a11 * fx * fy
+++          if (v > threshold) passed++
+++        }
+++      }
+++      coverage += passed / 16
+++    }
+++  }
+++  return coverage / (Math.max(1, w - 1) * Math.max(1, h - 1))
+++}
+++
+++/** MipmapGenerator.scaleAlphaToCoverage: the alpha scale (5 halving steps in 0-4) closest to the coverage wanted, applied */
+++const scaleAlphaToCoverage = (sprite: Sprite, wanted: number, threshold: number, bias: number) => {
+++  let low = 0
+++  let high = 4
+++  let scale = 1
+++  let best = 1
+++  let bestError = Number.MAX_VALUE
+++  for (let step = 0; step < 5; step++) {
+++    const coverage = alphaTestCoverage(sprite, threshold, scale)
+++    const error = Math.abs(coverage - wanted)
+++    if (error < bestError) {
+++      bestError = error
+++      best = scale
+++    }
+++    if (coverage < wanted) low = scale
+++    else if (coverage > wanted) high = scale
+++    else break
+++    scale = (low + high) * 0.5
+++  }
+++  const { data } = sprite
+++  for (let i = 3; i < data.length; i += 4) {
+++    data[i] = Math.round(Math.min(1, Math.max(0, (data[i] / 255) * best + bias + 0.025)) * 255)
+++  }
+++}
+++
+++/**
+++ * A sprite's levels as the game makes them (MipmapGenerator.generateMipLevels): level 0 filled by its strategy, then
+++ * `levels` more. `opaque`: drawn opaque (the leaves with See-Through Leaves off): alpha 255 at every level.
+++ */
+++export function spriteLevels(name: string, level0: Sprite, levels: number, opaque = false): Sprite[] {
+++  const strategy = strategyOf(name, level0)
+++  if (strategy === 'cutout' || strategy === 'strict_cutout') solidify(level0)
+++  else if (strategy === 'dark_cutout') fillDark(level0)
+++  const out = [level0]
+++  const cutout = strategy !== 'mean'
+++  const threshold = strategy === 'strict_cutout' ? 0.3 : 0.5
+++  const coverage = cutout ? alphaTestCoverage(level0, threshold, 1) : 0
+++  const bias = ALPHA_CUTOFF_BIAS[name.replace(/^(block|blocks)\//, '')] ?? 0
+++  for (let level = 1; level <= levels; level++) {
+++    const prev = out[level - 1]
+++    if (prev.w <= 1 && prev.h <= 1) break
+++    const next = downsample(prev, strategy === 'dark_cutout')
+++    if (cutout) scaleAlphaToCoverage(next, coverage, threshold, bias)
+++    out.push(next)
+++  }
+++  if (opaque) for (const sprite of out) for (let i = 3; i < sprite.data.length; i += 4) sprite.data[i] = 255
+++  return out
+++}
+++
+++type AtlasJson = { width: number; height: number; suSv: number; textures: Record<string, { u: number; v: number; su?: number; sv?: number }> }
+++
+++export type TerrainAtlasOptions = {
+++  /** Mipmap Levels, 0-4 */
+++  mipmapLevels: number
+++  /** See-Through Leaves off: the leaves' sprites opaque */
+++  opaqueLeaves: boolean
+++}
+++
+++/** A sprite's rectangle in the atlas, in texels */
+++export const spriteRect = (atlas: AtlasJson, width: number, height: number, info: { u: number; v: number; su?: number; sv?: number }) => ({
+++  x: Math.round(info.u * width),
+++  y: Math.round(info.v * height),
+++  w: Math.round((info.su ?? atlas.suSv) * width),
+++  h: Math.round((info.sv ?? atlas.suSv) * height)
+++})
+++
+++/**
+++ * The atlas' levels for the terrain: level 0 (its sprites filled, the leaves opaque if asked) and `mipmapLevels` mip
+++ * levels (each sprite's own; the atlas is 16-texel aligned, so a level k sprite is at its position >> k).
+++ */
+++export function buildTerrainAtlasLevels(image: CanvasImageSource & { width: number; height: number }, atlas: AtlasJson, options: TerrainAtlasOptions): ImageData[] {
+++  const width = image.width
+++  const height = image.height
+++  const canvas = new OffscreenCanvas(width, height)
+++  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+++  ctx.drawImage(image, 0, 0)
+++  const base = ctx.getImageData(0, 0, width, height)
+++  const levels = Math.max(0, Math.min(4, Math.round(options.mipmapLevels) || 0))
+++  const out: ImageData[] = [base]
+++  for (let level = 1; level <= levels; level++) out.push(new ImageData(Math.max(1, width >> level), Math.max(1, height >> level)))
+++  for (const [name, info] of Object.entries(atlas.textures)) {
+++    const rect = spriteRect(atlas, width, height, info)
+++    if (rect.w <= 0 || rect.h <= 0) continue
+++    const data = new Uint8ClampedArray(rect.w * rect.h * 4)
+++    for (let y = 0; y < rect.h; y++) data.set(base.data.subarray(((rect.y + y) * width + rect.x) * 4, ((rect.y + y) * width + rect.x + rect.w) * 4), y * rect.w * 4)
+++    const sprites = spriteLevels(name, { data, w: rect.w, h: rect.h }, levels, options.opaqueLeaves && isLeavesTexture(name))
+++    sprites.forEach((sprite, level) => {
+++      const target = out[level]
+++      const tx = rect.x >> level
+++      const ty = rect.y >> level
+++      for (let y = 0; y < sprite.h; y++) {
+++        if (ty + y >= target.height) break
+++        target.data.set(sprite.data.subarray(y * sprite.w * 4, Math.min(sprite.w, target.width - tx) * 4 + y * sprite.w * 4), ((ty + y) * target.width + tx) * 4)
+++      }
+++    })
+++  }
+++  return out
+++}
+ diff --git a/src/three/tests/cameraEnvironment.test.ts b/src/three/tests/cameraEnvironment.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..360716ee33eb42daa934a146aa97a18c81942a48
+@@ -38157,11 +39048,14 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b891a3c7702 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..0481ada17bc2b3217be488d386add0b5bea5c170 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+-@@ -9,12 +9,13 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
++@@ -7,14 +7,16 @@ import * as tweenJs from '@tweenjs/tween.js'
++ import { Biome } from 'minecraft-data'
++ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/types'
+  import { AnimatedBlockTextures, createAnimatedBlockTextures } from './blockAnimations'
+++import { buildTerrainAtlasLevels } from './terrainAtlas'
+  import { BlockEffects } from './blockEffects'
+  import { needsBlockEmission, POST_EFFECTS_OFF, PostProcessing, type PostEffectSettings, type PostFrameInfo } from './postProcessing'
+ +import { isGamePostEffect } from './gamePostEffects'
+@@ -38175,7 +39069,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  import { addNewStat, MC_RENDERER_DEBUG_OVERLAY_CLASS } from '../lib/ui/newStats'
+  import { MesherGeometryOutput } from '../mesher-shared/shared'
+  import { ItemSpecificContextProperties } from '../playerState/types'
+-@@ -27,6 +28,8 @@ import { resolveEntityHeadPose } from './entity/entityHeadPose'
++@@ -27,6 +29,8 @@ import { resolveEntityHeadPose } from './entity/entityHeadPose'
+  import { armorModel } from './entity/armorModels'
+  import { disposeObject, loadThreeJsTextureFromBitmap } from './threeJsUtils'
+  import { CursorBlock } from './world/cursorBlock'
+@@ -38184,7 +39078,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  import { getItemUv } from './appShared'
+  import { Entities } from './entities'
+  import {
+-@@ -42,7 +45,9 @@ import { Fountain } from './threeJsParticles'
++@@ -42,7 +46,9 @@ import { Fountain } from './threeJsParticles'
+  import { WaypointsRenderer } from './waypoints'
+  import { FireworksRenderer } from './fireworksRenderer'
+  import { CinimaticScriptRunner, CinimaticScript } from './cinimaticScript'
+@@ -38195,7 +39089,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,11 +55,18 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,11 +56,18 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+@@ -38214,7 +39108,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  
+  type SectionKey = string
+  
+-@@ -121,6 +133,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -121,6 +134,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -38233,7 +39127,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -130,9 +154,20 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -130,9 +155,20 @@ export class WorldRendererThree extends WorldRendererCommon {
+    readonly blockEffects = new BlockEffects()
+    /** Screen-space effects (FXAA, bloom, grading...), no-op while all are off */
+    readonly postProcessing = new PostProcessing()
+@@ -38254,7 +39148,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    onRender: Array<(deltaTime: number) => void> = []
+    private lastRenderTime = 0
+    private animatedFov = 0
+-@@ -193,6 +228,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -193,6 +229,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -38263,7 +39157,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +281,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +282,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -38273,7 +39167,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +290,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +291,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -38293,7 +39187,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +566,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +567,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -38305,7 +39199,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      })
+    }
+  
+-@@ -597,6 +633,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +634,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -38318,7 +39212,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -612,7 +654,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -612,7 +655,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
+          recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
+        }
+@@ -38327,7 +39221,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      })
+      this.onReactivePlayerStateUpdated('perspective', value => {
+        // Update camera perspective when it changes
+-@@ -627,6 +669,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -627,9 +670,17 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveConfigUpdated('showChunkBorders', value => {
+        this.updateShowChunksBorder(value)
+      })
+@@ -38338,7 +39232,14 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      this.onReactiveConfigUpdated('defaultSkybox', value => {
+        this.skyboxRenderer.updateDefaultSkybox(value)
+      })
+-@@ -657,6 +703,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+++    // (Orthros) the game's Mipmap Levels, Texture Filtering, Anisotropic Filtering, See-Through Leaves: the atlas again
+++    for (const key of ['mipmapLevels', 'textureFiltering', 'maxAnisotropyBit', 'cutoutLeaves'] as const) {
+++      this.onReactiveConfigUpdated(key, () => this.rebuildBlocksAtlasTexture(), false)
+++    }
++     this.onReactiveConfigUpdated('shaderCubeDebugMode', () => {
++       this.chunkMeshManager.syncCubeShaderUniforms()
++       this.chunkMeshManager.syncLegacyShaderUniforms()
++@@ -657,6 +708,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -38348,7 +39249,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +783,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +788,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -38361,7 +39262,110 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +872,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -749,13 +803,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++     const oldTexture = this.material.map
++     const oldItemsTexture = this.itemsTexture
++ 
++-    const texture = loadThreeJsTextureFromBitmap(resources.blocksAtlasImage!)
++-    texture.needsUpdate = true
++-    texture.flipY = false
++-    // nearest filtering never samples mipmaps, but three would regenerate them for the whole atlas on every animated texture update
++-    texture.generateMipmaps = false
+++    const texture = this.makeBlocksAtlasTexture(resources)
++     this.material.map = texture
++     this.setupBlockAnimations(texture, resources)
+++    this.applyAtlasAnisotropy(texture)
++     this.blockEffects.setTileFlagsFromAtlas(resources.blocksAtlasJson)
++     this.chunkMeshManager.syncCubeShaderUniforms()
++     this.chunkMeshManager.syncLegacyShaderUniforms()
++@@ -782,6 +833,76 @@ export class WorldRendererThree extends WorldRendererCommon {
++     }
++   }
++ 
+++  /**
+++   * (Orthros) The blocks atlas' texture as the game's Video Settings make it (three/terrainAtlas.ts): its mip levels
+++   * (Mipmap Levels), the leaves opaque (See-Through Leaves off), the block shaders' sampling (Texture Filtering); the
+++   * plain atlas when none of them is on. Nearest magnification in every case (the hand, entities, particles share it).
+++   */
+++  private makeBlocksAtlasTexture(resources: NonNullable<typeof this.resourcesManager.currentResources>): THREE.Texture {
+++    const cfg = this.worldRendererConfig
+++    const mipmapLevels = Math.max(0, Math.min(4, Math.round(cfg.mipmapLevels ?? 0)))
+++    const filtering = cfg.textureFiltering ?? 'none'
+++    const opaqueLeaves = cfg.cutoutLeaves === false
+++    const filtered = mipmapLevels > 0 || filtering !== 'none'
+++    let texture: THREE.Texture
+++    if (!filtered && !opaqueLeaves) {
+++      texture = loadThreeJsTextureFromBitmap(resources.blocksAtlasImage!)
+++    } else {
+++      const started = performance.now()
+++      const levels = buildTerrainAtlasLevels(resources.blocksAtlasImage!, resources.blocksAtlasJson, { mipmapLevels, opaqueLeaves })
+++      texture = new THREE.Texture(levels[0] as any)
+++      if (levels.length > 1) texture.mipmaps = levels as any
+++      texture.magFilter = THREE.NearestFilter
+++      texture.minFilter = levels.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter
+++      console.debug(`[terrain atlas] ${levels.length - 1} mip levels, ${filtering}${opaqueLeaves ? ', opaque leaves' : ''}: ${Math.round(performance.now() - started)} ms`)
+++    }
+++    texture.needsUpdate = true
+++    texture.flipY = false
+++    // (the levels are given: three must not regenerate them for the whole atlas on every animated texture update)
+++    texture.generateMipmaps = false
+++    texture.userData.terrainAtlas = { mipmapLevels: texture.mipmaps?.length ? texture.mipmaps.length - 1 : 0, filtering, maxAnisotropyBit: cfg.maxAnisotropyBit ?? 1, opaqueLeaves }
+++    this.chunkMeshManager.terrainSampling = { filtered, rgss: filtering === 'rgss' }
+++    return texture
+++  }
+++
+++  /**
+++   * (Orthros) Texture Filtering Anisotropic: the atlas sampler's anisotropy, 2^Anisotropic Filtering (capped by the
+++   * GPU). Set on the GL texture itself: three sets none for a texture magnified with nearest filtering.
+++   */
+++  private applyAtlasAnisotropy(texture: THREE.Texture) {
+++    const settings = texture.userData.terrainAtlas
+++    if (!settings || settings.filtering !== 'anisotropic' || settings.mipmapLevels <= 0) return
+++    const gl = this.renderer.getContext()
+++    const extension = gl.getExtension('EXT_texture_filter_anisotropic')
+++    if (!extension) return
+++    this.renderer.initTexture(texture)
+++    const glTexture = (this.renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture
+++    if (!glTexture) return
+++    const anisotropy = Math.min(2 ** Math.max(1, Math.min(3, settings.maxAnisotropyBit)), gl.getParameter(extension.MAX_TEXTURE_MAX_ANISOTROPY_EXT) ?? 1)
+++    this.renderer.state.bindTexture(gl.TEXTURE_2D, glTexture)
+++    gl.texParameterf(gl.TEXTURE_2D, extension.TEXTURE_MAX_ANISOTROPY_EXT, anisotropy)
+++  }
+++
+++  /** (Orthros) the atlas made again after a Video Settings change (Mipmap Levels, Texture Filtering, See-Through Leaves) */
+++  private rebuildBlocksAtlasTexture() {
+++    const resources = this.resourcesManager.currentResources
+++    const oldTexture = this.material.map
+++    if (!resources?.blocksAtlasImage || !oldTexture) return
+++    const cfg = this.worldRendererConfig
+++    const was = oldTexture.userData.terrainAtlas
+++    const mipmapLevels = Math.max(0, Math.min(4, Math.round(cfg.mipmapLevels ?? 0)))
+++    const now = { filtering: cfg.textureFiltering ?? 'none', maxAnisotropyBit: cfg.maxAnisotropyBit ?? 1, opaqueLeaves: cfg.cutoutLeaves === false }
+++    if (was ? was.mipmapLevels === mipmapLevels && was.filtering === now.filtering && was.maxAnisotropyBit === now.maxAnisotropyBit && was.opaqueLeaves === now.opaqueLeaves
+++      : mipmapLevels === 0 && now.filtering === 'none' && !now.opaqueLeaves) return
+++    const texture = this.makeBlocksAtlasTexture(resources)
+++    this.material.map = texture
+++    this.setupBlockAnimations(texture, resources)
+++    this.applyAtlasAnisotropy(texture)
+++    this.chunkMeshManager.syncCubeShaderUniforms()
+++    this.chunkMeshManager.syncLegacyShaderUniforms()
+++    oldTexture.dispose()
+++  }
+++
++   private setupBlockAnimations(atlasTexture: THREE.Texture, resources: NonNullable<typeof this.resourcesManager.currentResources>) {
++     this.blockAnimations?.dispose()
++     this.blockAnimations = undefined
++@@ -795,7 +916,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++         version: resources.texturesVersion,
++         animations,
++         framesImage,
++-        skip: name => replaced.has(name)
+++        skip: name => replaced.has(name),
+++        mipLevels: atlasTexture.mipmaps?.length ? atlasTexture.mipmaps.length - 1 : 0
++       })
++     } catch (err) {
++       console.warn('Animated block textures are disabled:', err)
++@@ -823,7 +945,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -38370,7 +39374,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +881,73 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +954,73 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -38455,7 +39459,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -893,7 +991,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +1064,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+      if (this.debugOverlayAdded) return
+      this.debugOverlayAdded = true
+      const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
+@@ -38465,7 +39469,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+        pane.setVisibility(this.displayAdvancedStats)
+        if (this.displayAdvancedStats) {
+          const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
+-@@ -932,6 +1031,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -932,6 +1104,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          this.backendInfoReport = text
+        }
+      }, 200)
+@@ -38473,7 +39477,20 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    }
+  
+    /**
+-@@ -1468,11 +1568,41 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1303,8 +1476,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++     }
++     this.lastFovAnimTime = now
++ 
++-    if (this.camera.fov !== this.animatedFov) {
+++    // (Orthros) the far plane past the Cloud Distance (Camera.update: depthFar = max(render distance x 64, cloud range x 16))
+++    const far = Math.max(1000, (Number(this.worldRendererConfig.cloudRange) || 0) * 16)
+++    if (this.camera.fov !== this.animatedFov || this.camera.far !== far) {
++       this.camera.fov = this.animatedFov
+++      this.camera.far = far
++       this.camera.updateProjectionMatrix()
++     }
++   }
++@@ -1468,11 +1644,41 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -38516,7 +39533,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1665,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1741,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -38526,7 +39543,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1681,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1757,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -38565,7 +39582,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1606,9 +1757,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +1833,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -38589,7 +39606,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +1790,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1866,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -38608,7 +39625,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      }
+      return info
+    }
+-@@ -1644,43 +1814,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +1890,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -38652,7 +39669,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +1835,50 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1911,50 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -38703,7 +39720,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1794,15 +1965,24 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1794,15 +2041,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.pendingSectionUpdates.clear()
+      this.pendingSectionBufferStartTimes.clear()
+      this.chunkMeshManager.dispose()
+@@ -38729,7 +39746,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..d0ce8385fc552d3754e44e5bea157b89
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+ diff --git a/src/wasm-mesher/bridge/render-from-wasm.ts b/src/wasm-mesher/bridge/render-from-wasm.ts
+-index 1e6550b9de6c0be4def651f06d2383af631a2af5..5b5d9ca362c7c200075bc607599d9051d73b6e8a 100644
++index 1e6550b9de6c0be4def651f06d2383af631a2af5..1728cd656f2d290b8cf6ed06e4d4591ba3db45e9 100644
+ --- a/src/wasm-mesher/bridge/render-from-wasm.ts
+ +++ b/src/wasm-mesher/bridge/render-from-wasm.ts
+ @@ -34,46 +34,13 @@ import { buildShaderCubesFromWords, getShaderCubeResources, tryBuildShaderCubeIn
+@@ -39033,6 +40050,15 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..5b5d9ca362c7c200075bc607599d9051
+        }
+  
+        if (prismBlock.name === 'water' || prismBlock.name === 'lava') {
++@@ -705,7 +487,7 @@ export function renderWasmOutputToGeometry(
++             }
++             if (
++               neighborStateId !== null &&
++-              faceIsCulled(version, element, faceName, neighborStateId, { stateId: blockStateId, name: prismBlock.name }, blockProvider, dir, null)
+++              faceIsCulled(version, element, faceName, neighborStateId, { stateId: blockStateId, name: prismBlock.name }, blockProvider, dir, null, world.config.cutoutLeaves === false)
++             ) {
++               forceCullMask |= 1 << faceIdx
++             }
+ @@ -724,7 +506,6 @@ export function renderWasmOutputToGeometry(
+            {
+              sectionOrigin: { x: sectionOx, y: sectionOy, z: sectionOz },
+@@ -39075,7 +40101,17 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..5b5d9ca362c7c200075bc607599d9051
+          let localMatrix = null as any
+          let localShift = null as any
+          if (element.rotation) {
+-@@ -900,7 +687,10 @@ export function renderWasmOutputToGeometry(
++@@ -874,7 +661,8 @@ export function renderWasmOutputToGeometry(
++                 { stateId: blockStateId, name: prismBlock.name },
++                 blockProvider,
++                 transformedDirI,
++-                globalMatrix
+++                globalMatrix,
+++                world.config.cutoutLeaves === false
++               )
++             ) {
++               continue
++@@ -900,7 +688,10 @@ export function renderWasmOutputToGeometry(
+            const uvcs = Math.cos((r * Math.PI) / 180)
+            const uvsn = -Math.sin((r * Math.PI) / 180)
+  
+@@ -39087,7 +40123,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..5b5d9ca362c7c200075bc607599d9051
+  
+            const useModelLighting = (!cachedModel.isCube || globalMatrix != null) && world
+            if (isClientLightProbeBlock(bx, by, bz)) {
+-@@ -1031,31 +821,22 @@ export function renderWasmOutputToGeometry(
++@@ -1031,31 +822,22 @@ export function renderWasmOutputToGeometry(
+          }
+        }
+      }
+@@ -39131,7 +40167,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..5b5d9ca362c7c200075bc607599d9051
+      }
+    }
+  
+-@@ -1106,7 +887,8 @@ export function renderWasmOutputToGeometry(
++@@ -1106,7 +888,8 @@ export function renderWasmOutputToGeometry(
+            }
+          }
+        : {}),
+diff --git a/src/createLocalServer.ts b/src/createLocalServer.ts
+index 6f8381ce5fe29f658ad17d8506e261bae7cad152..bcf6ba9801685effadd48764430cbab646024636 100644
+--- a/src/createLocalServer.ts
++++ b/src/createLocalServer.ts
+@@ -3,6 +3,7 @@ import './worldgen/datapack'
+ import './worldgen/gamedata'
+ import { createWorldgenWorker } from './worldgen/workerFactory'
+ import { currentDeviceInfo, lowMemoryWorldgenWorkers } from './worldgen/lowMemoryDevice'
++import { options } from './optionsStorage'
+ 
+ const { createMCServer } = require('flying-squid/dist')
+ 
+@@ -32,6 +33,8 @@ const withWorldgenWorkers = (serverOptions) => {
+ }
+ 
+ export const startLocalServer = (serverOptions) => {
++  // (Orthros) the game's Simulation Distance (Video Settings), as the integrated server takes it: videoSettings.ts
++  serverOptions = { 'simulation-distance': options.simulationDistance, ...serverOptions }
+   const passOptions = { ...withWorldgenWorkers(serverOptions), Server: LocalServer }
+   const server: NonNullable<typeof localServer> = createMCServer(passOptions)
+   server.formatMessage = (message) => `[server] ${message}`
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 43180a7bc07a439661118a1c57ffdacc88894e90..b6df765646aef0d01a0bed827e8b317831fe38cc 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -91,6 +91,29 @@ export const defaultOptions = {
+   particles: 'all' as 'all' | 'decreased' | 'minimal',
+   /** vanilla Weather Effect Radius (options.weatherRadius, 3-10): rain and snow are drawn within it */
+   weatherRadius: 10,
++  // (Orthros) Video Settings: keep the existing texture sampling until the player selects a preset or filtering.
++  /** Preset (options.txt graphicsPreset): the client's start-up render distance is not Fancy's 16, so Custom */
++  graphicsPreset: 'custom' as 'fast' | 'fancy' | 'fabulous' | 'custom',
++  /** Biome Blend (biomeBlendRadius, 0-7): biome colours averaged over (2r+1)² columns */
++  biomeBlendRadius: 2,
++  /** Simulation Distance (simulationDistance, 5-32 chunks): the browser world's ticking area (private worlds keep Orthros' server limit) */
++  simulationDistance: 12,
++  /** Mipmap Levels (mipmapLevels, 0-4) */
++  mipmapLevels: 0,
++  /** Entity Distance (entityDistanceScaling, 0.5-5) */
++  entityDistanceScaling: 1,
++  /** Cloud Distance (cloudRange, 2-128 chunks) */
++  cloudRange: lowEndDevice ? 32 : 64,
++  /** Clouds: Fast (flat) rather than Fancy, when cloudsRendering */
++  cloudsFast: false,
++  /** See-Through Leaves (cutoutLeaves) */
++  cutoutLeaves: true,
++  /** Texture Filtering (textureFiltering): None, RGSS (rotated grid supersampling) or Anisotropic */
++  textureFiltering: 'none' as 'none' | 'rgss' | 'anisotropic',
++  /** Anisotropic Filtering (maxAnisotropyBit, 1-3: 2x, 4x, 8x) */
++  maxAnisotropyBit: 1,
++  /** Reduce FPS When (inactivityFpsLimit): the window minimized only, or also AFK */
++  inactivityFpsLimit: 'afk' as 'minimized' | 'afk',
+   /** vanilla Hide Sky Flashes (accessibility, options.hideLightningFlashes): lightning bolts do not flash the sky */
+   hideLightningFlashes: false,
+   // vanilla's Master Volume and Music: 100 %
+diff --git a/src/mineflayer/videoAtlas.test.ts b/src/mineflayer/videoAtlas.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..efc8ad1aadb6db3788979a8202884fe5edd581dc
+--- /dev/null
++++ b/src/mineflayer/videoAtlas.test.ts
+@@ -0,0 +1,18 @@
++import { expect, test } from 'vitest'
++import { spriteLevels } from 'minecraft-renderer/src/three/terrainAtlas'
++import { entityInViewDistance, entityViewScale } from 'minecraft-renderer/src/three/entity/entityViewDistance'
++
++test('thin sprites retain colour in every mip level and opaque leaves keep every alpha opaque', () => {
++  const pixels = new Uint8ClampedArray([255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255])
++  const levels = spriteLevels('custom', { data: pixels, w: 1, h: 4 }, 4)
++  expect(levels.map(s => [s.w, s.h])).toEqual([[1, 4], [1, 2], [1, 1]])
++  for (const s of levels) for (let i = 0; i < s.data.length; i += 4) expect([...s.data.slice(i, i + 4)]).toEqual([255, 0, 0, 255])
++  const leaves = spriteLevels('block/oak_leaves', { data: new Uint8ClampedArray([0, 100, 0, 255, 0, 0, 0, 0, 0, 100, 0, 255, 0, 0, 0, 0]), w: 2, h: 2 }, 1, true)
++  for (const s of leaves) for (let i = 3; i < s.data.length; i += 4) expect(s.data[i]).toBe(255)
++})
++
++test('entity distance scales the ordinary mob culling threshold', () => {
++  const mob = { name: 'cow', width: 1, height: 1 }
++  expect(entityInViewDistance(mob, 40 ** 2, entityViewScale(8, 0.5))).toBe(false)
++  expect(entityInViewDistance(mob, 40 ** 2, entityViewScale(8, 1))).toBe(true)
++})
+diff --git a/src/mineflayer/videoSimulation.test.ts b/src/mineflayer/videoSimulation.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d276acd4e9ec4a02705314ba78569a5e6da67d1
+--- /dev/null
++++ b/src/mineflayer/videoSimulation.test.ts
+@@ -0,0 +1,28 @@
++import { EventEmitter } from 'node:events'
++import { createRequire } from 'node:module'
++import { expect, test } from 'vitest'
++const require = createRequire(import.meta.url)
++const { server } = require('flying-squid/dist/lib/modules/entities')
++
++test('simulation distance freezes entities beyond its chunk radius and updates connected clients', async () => {
++  const world = {}, otherWorld = {}
++  const sent: any[] = []
++  const serv = Object.assign(new EventEmitter(), { entities: {}, players: [{ world, position: { x: -1, z: 0 }, _client: { write: (...args: any[]) => sent.push(args) } }] }) as any
++  server(serv, { version: '1.21.4', 'simulation-distance': 5 })
++  const entity = (x: number, currentWorld = world) => ({ type: 'mob', world: currentWorld, position: { x, z: 0 } })
++  expect(serv.isSimulated(entity(64))).toBe(true)
++  expect(serv.isSimulated(entity(80))).toBe(false)
++  expect(serv.isSimulated(entity(0, otherWorld))).toBe(false)
++  serv.setSimulationDistance(6)
++  expect(serv.isSimulated(entity(80))).toBe(true)
++  expect(sent).toEqual([['simulation_distance', { distance: 6 }]])
++  serv.setSimulationDistance(1000)
++  expect(serv.simulationDistance).toBe(32)
++  const born = Date.now() - 10_000
++  let destroyed = false
++  serv.entities[1] = { ...entity(0, otherWorld), ready: true, bornTime: born, deathTime: 1000, destroy: () => { destroyed = true } }
++  serv.emit('tick', 0.05)
++  await new Promise(resolve => setImmediate(resolve))
++  expect(destroyed).toBe(false)
++  expect(serv.entities[1].bornTime).toBe(born + 50)
++})
+diff --git a/src/react/CreateWorld.tsx b/src/react/CreateWorld.tsx
+index 9d8c5f22c8b09731b3ba94a7b1fadde96c2ff362..effd134331093e39358c56642f1def392e7b4c8e 100644
+--- a/src/react/CreateWorld.tsx
++++ b/src/react/CreateWorld.tsx
+@@ -22,6 +22,7 @@ import { loadLocalServer } from '../localServerLoader'
+ import { uiText } from '../uiLanguage'
+ import { DIFFICULTIES, type WorldCreation, type WorldGameMode, type WorldType } from '../worldScreens'
+ import { gameLanguageState } from '../gameLanguageState'
++import { wheelCycles } from '../videoSettings'
+ import Input from './Input'
+ import Screen, { ScreenDirtBg } from './Screen'
+ import Button from './Button'
+@@ -111,7 +112,7 @@ const useTooltip = () => {
+ /** a cycle button of the game: "<name>: <value>" (back with Shift), its tooltip */
+ const CycleButton = ({ name, value, width, disabled, tooltip, onCycle, tip }: { name: string, value: string, width: number, disabled?: boolean, tooltip?: string, onCycle: (back: boolean, e: React.MouseEvent) => void, tip: ReturnType<typeof useTooltip> }) => (
+   <div {...tip.props(tooltip)}>
+-    <Button noTranslate style={{ width }} disabled={disabled} onClick={e => onCycle(e.shiftKey, e)}>{optionText(name, value)}</Button>
++    <Button noTranslate style={{ width }} disabled={disabled} onClick={e => onCycle(e.shiftKey, e)} {...(disabled ? {} : wheelCycles(onCycle))}>{optionText(name, value)}</Button>
+   </div>
+ )
+ 
+diff --git a/src/react/OpenToLanScreen.tsx b/src/react/OpenToLanScreen.tsx
+index 710a486ac2a90829e730ccabfe6585b96ce3bbab..0478ac6271c73a491ca633420b1c612cd90ee4b3 100644
+--- a/src/react/OpenToLanScreen.tsx
++++ b/src/react/OpenToLanScreen.tsx
+@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
+ import { hideAllModals, hideCurrentModal } from '../globalState'
+ import { gameText } from '../gameLanguage'
+ import { LAN_GAME_MODES, LanGameMode, lanDefaults, startLanWorld } from '../localServerMultiplayer'
++import { wheelCycles } from '../videoSettings'
+ import { useIsModalActive } from './utilsApp'
+ import Screen from './Screen'
+ import Button from './Button'
+@@ -30,17 +31,20 @@ export default () => {
+   }, [isActive])
+ 
+   if (!isActive) return null
++  // (CycleButton: the next game mode, the previous one with Shift or the wheel up: videoSettings.ts wheelCycles)
++  const cycleMode = (back: boolean) => setGameMode(LAN_GAME_MODES[(LAN_GAME_MODES.indexOf(gameMode) + (back ? LAN_GAME_MODES.length - 1 : 1)) % LAN_GAME_MODES.length])
+   return <Screen title={gameText('lanServer.title', 'LAN World')}>
+     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 20 }}>
+       <span className='screen-title'>{gameText('lanServer.otherPlayers', 'Settings for Other Players')}</span>
+       <div style={{ display: 'flex', gap: 10 }}>
+         <Button
+           style={{ width: 150 }}
+-          onClick={() => setGameMode(LAN_GAME_MODES[(LAN_GAME_MODES.indexOf(gameMode) + 1) % LAN_GAME_MODES.length])}
++          onClick={e => cycleMode(e.shiftKey)}
++          {...wheelCycles(cycleMode)}
+         >
+           {valueText(gameText('selectWorld.gameMode', 'Game Mode'), gameText(`selectWorld.gameMode.${gameMode}`, EN_MODES[gameMode]))}
+         </Button>
+-        <Button style={{ width: 150 }} onClick={() => setCommands(!commands)}>
++        <Button style={{ width: 150 }} onClick={() => setCommands(!commands)} {...wheelCycles(() => setCommands(!commands))}>
+           {valueText(gameText('selectWorld.allowCommands', 'Allow Commands'), commands ? gameText('options.on', 'ON') : gameText('options.off', 'OFF'))}
+         </Button>
+       </div>
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index bf7f415dfc2cd0dc9a6ef91a9acbd65369b9e6df..e77c6c97019a089c4c2866c102e365b6ec66233d 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -27,6 +27,7 @@ import { goFullscreen } from '../utils'
+ import { appViewer } from '../appViewer'
+ import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
+ import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
++import { GRAPHICS_PRESETS, applyGraphicsPreset, guiScaleWheel } from '../videoSettings'
+ import { openCreditsAndAttribution } from '../creditsScreens'
+ import type { MessageFormatPart } from '../chatUtils'
+ import Button from './Button'
+@@ -189,6 +190,23 @@ const MUSIC_TOAST_TOOLTIPS: Record<string, Text> = {
+ 
+ const canFullscreen = () => document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function'
+ 
++// (the Video Settings rows of videoSettings.ts)
++const PRESET_NAMES: Record<string, Text> = {
++  fast: ['options.graphics.fast', 'Fast'],
++  fancy: ['options.graphics.fancy', 'Fancy'],
++  fabulous: ['options.graphics.fabulous', 'Fabulous!'],
++  custom: ['options.graphics.custom', 'Custom'],
++}
++const BIOME_BLEND_NAMES = ['OFF (Fastest)', '3x3 (Fast)', '5x5 (Normal)', '7x7 (High)', '9x9 (Very High)', '11x11 (Extreme)', '13x13 (Showoff)', '15x15 (Maximum)']
++const TEXTURE_FILTERING_TOOLTIPS: Record<string, Text> = {
++  none: ['options.textureFiltering.none.tooltip', 'Textures are displayed without any filtering. Blocks may look blurry when viewed at an angle.'],
++  rgss: ['options.textureFiltering.rgss.tooltip', '(Rotated Grid Super Sampling)\nA shader-based filtering method that improves texture quality with a moderate performance impact.'],
++  anisotropic: ['options.textureFiltering.anisotropic.tooltip', 'A hardware-based filtering method, but impacts performance and significantly impacts video memory usage. May not be supported on all hardware.'],
++}
++const ANISOTROPY_TOOLTIP: Text = ['options.maxAnisotropy.tooltip', 'Each level significantly improves how smooth textures look, but impacts performance and significantly impacts video memory usage. Requires Texture Filtering to be set to Anisotropic.']
++/** Clouds as the game's CloudStatus */
++const cloudStatus = () => (!options.cloudsRendering ? 'off' : options.cloudsFast ? 'fast' : 'fancy') as 'off' | 'fast' | 'fancy'
++
+ // ---------------------------------------------------------------- the pages' rows
+ type Row = { header: Text } | { big: Widget } | { small: Widget[] }
+ const header = (key: string, english: string): Row => ({ header: [key, english] })
+@@ -270,10 +288,9 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+       ),
+     ],
+   },
+-  // VideoSettingsScreen: Display, Quality & Performance, Preferences. Left out, the browser doing it or the client
+-  // having none of it: Fullscreen Resolution, VSync, Reduce fps when, Exclusive Fullscreen, Graphics API, the Preset,
+-  // Biome Blend, Chunk Builder, Simulation Distance, Mipmap Levels, Entity Distance, Cloud Distance, See-Through Leaves,
+-  // Improved Transparency, Texture Filtering, Anisotropic Filtering
++  // VideoSettingsScreen: Display, Quality & Performance, Preferences (their rows' effects: videoSettings.ts). Left out,
++  // the browser doing it or the client having none of it: Fullscreen Resolution, VSync, Exclusive Fullscreen, Graphics
++  // API, Chunk Builder, Improved Transparency
+   video: {
+     title: ['options.videoTitle', 'Video Settings'],
+     rows: () => [
+@@ -286,6 +303,15 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+           position: () => framerateLimit() / 10,
+           set: (p) => setFramerateLimit(p * 10),
+         }),
++        // (InactivityFpsLimit: FramerateLimitTracker's throttle, videoSettings.ts)
++        choice('inactivityFpsLimit', ['options.inactivityFpsLimit', 'Reduce fps when'], [
++          ['minimized', 'options.inactivityFpsLimit.minimized', 'Minimized'],
++          ['afk', 'options.inactivityFpsLimit.afk', 'AFK'],
++        ], {
++          tooltip: () => (options.inactivityFpsLimit === 'minimized'
++            ? text(['options.inactivityFpsLimit.minimized.tooltip', 'Limits framerate only when the game window is minimized.'])
++            : text(['options.inactivityFpsLimit.afk.tooltip', 'Limits framerate to 30 when the game is not getting any player input for more than a minute. Further limits it to 10 after 9 more minutes.'])),
++        }),
+         // (Auto, then 1 up to the largest that fits the window: scaleInterface.ts)
+         {
+           kind: 'cycle',
+@@ -310,9 +336,19 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+           : v === 50 ? text(['options.gamma.default', 'Default']) : v === 100 ? text(['options.gamma.max', 'Bright']) : v)),
+       ),
+       header('options.video.quality.header', 'Quality & Performance'),
++      // (GraphicsPreset: a slider over Fast, Fancy, Fabulous!, Custom; videoSettings.ts)
++      big(slider('graphicsPreset', 0, GRAPHICS_PRESETS.length - 1, (p) => valueLabel(text(['options.graphics.preset', 'Preset']), text(PRESET_NAMES[GRAPHICS_PRESETS[p] ?? 'custom'])), {
++        position: () => Math.max(0, GRAPHICS_PRESETS.indexOf(options.graphicsPreset)),
++        set (p) { if (GRAPHICS_PRESETS[p] !== options.graphicsPreset) applyGraphicsPreset(GRAPHICS_PRESETS[p] ?? 'custom') },
++        tooltip: optionTooltip(['options.graphics.preset.tooltip', 'Sets "Quality & Performance" settings to reasonable defaults corresponding to the desired quality.']),
++      })),
+       small(
++        // (its value v: (2v+1)² columns, options.biomeBlendRadius.<2v+1>)
++        slider('biomeBlendRadius', 0, 7, (v) => valueLabel(text(['options.biomeBlendRadius', 'Biome Blend']), text([`options.biomeBlendRadius.${v * 2 + 1}`, BIOME_BLEND_NAMES[v] ?? String(v)]))),
+         // (vanilla's 2 to 32; the in-browser single player — and the title screen's — up to the 16 it generates)
+         slider('renderDistance', 2, () => (miscUiState.singleplayer || !miscUiState.gameLoaded ? 16 : 32), (v) => valueLabel(text(['options.renderDistance', 'Render Distance']), text(['options.chunks', '%s Chunks'], v))),
++        // (the browser world's Space Squid simulation; private worlds retain the server's own limit)
++        slider('simulationDistance', 5, 32, (v) => valueLabel(text(['options.simulationDistance', 'Simulation Distance']), text(['options.chunks', '%s Chunks'], v)), { inactive: () => miscUiState.gameLoaded && !(globalThis as any).localServer ? text(['options.simulationDistance', 'Simulation Distance']) : undefined }),
+         // (the game meshes every chunk again: LevelRenderer.allChanged)
+         bool('smoothLighting', ['options.ao', 'Smooth Lighting'], {
+           set (value) {
+@@ -320,19 +356,43 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+             if (miscUiState.gameLoaded) remeshWorld()
+           },
+         }),
+-        // (the client's clouds are the game's Fancy ones; it has no Fast ones)
++        // (CloudStatus: Off, Fast — flat —, Fancy; the client's cloudsRendering and cloudsFast)
+         {
+           kind: 'cycle',
+           id: 'cloudsRendering',
+           option: 'cloudsRendering',
+-          label: () => valueLabel(text(['options.renderClouds', 'Clouds']), options.cloudsRendering ? text(['options.clouds.fancy', 'Fancy']) : off()),
+-          values: () => [false, true],
+-          value: () => !!options.cloudsRendering,
+-          set (value) { options.cloudsRendering = value },
+-        } satisfies Cycle<boolean>,
++          label: () => valueLabel(text(['options.renderClouds', 'Clouds']), cloudStatus() === 'off' ? off() : cloudStatus() === 'fast' ? text(['options.clouds.fast', 'Fast']) : text(['options.clouds.fancy', 'Fancy'])),
++          values: () => ['off', 'fast', 'fancy'] as const,
++          value: cloudStatus,
++          set (value) {
++            options.cloudsRendering = value !== 'off'
++            if (value !== 'off') options.cloudsFast = value === 'fast'
++          },
++        } satisfies Cycle<'off' | 'fast' | 'fancy'>,
+         choice('particles', ['options.particles', 'Particles'], [['all', 'options.particles.all', 'All'], ['decreased', 'options.particles.decreased', 'Decreased'], ['minimal', 'options.particles.minimal', 'Minimal']]),
++        // (0: OFF, then the atlas' levels: minecraft-renderer three/terrainAtlas.ts)
++        slider('mipmapLevels', 0, 4, (v) => valueLabel(text(['options.mipmapLevels', 'Mipmap Levels']), v <= 0 ? off() : v)),
+         bool('entityShadows', ['options.entityShadows', 'Entity Shadows']),
++        // (50 to 500 % by 25: the slider's position four times the value)
++        slider('entityDistanceScaling', 2, 20, (p) => percentLabel(text(['options.entityDistanceScaling', 'Entity Distance']), p * 25), {
++          position: () => Math.round(options.entityDistanceScaling * 4),
++          set (p) { options.entityDistanceScaling = p / 4 },
++        }),
+         menuBlur,
++        slider('cloudRange', 2, 128, (v) => valueLabel(text(['options.renderCloudsDistance', 'Cloud Distance']), text(['options.chunks', '%s Chunks'], v))),
++        bool('cutoutLeaves', ['options.cutoutLeaves', 'See-Through Leaves'], {
++          tooltip: optionTooltip(['options.cutoutLeaves.tooltip', 'Allows you to see through gaps in leaves. Disabling improves performance.']),
++        }),
++        choice('textureFiltering', ['options.textureFiltering', 'Texture Filtering'], [
++          ['none', 'options.textureFiltering.none', 'None'],
++          ['rgss', 'options.textureFiltering.rgss', 'RGSS'],
++          ['anisotropic', 'options.textureFiltering.anisotropic', 'Anisotropic'],
++        ], { tooltip: () => text(TEXTURE_FILTERING_TOOLTIPS[options.textureFiltering] ?? TEXTURE_FILTERING_TOOLTIPS.none) }),
++        // (1 to 3: 2x, 4x, 8x; active with Texture Filtering Anisotropic, as the game's screen makes it)
++        slider('maxAnisotropyBit', 1, 3, (v) => valueLabel(text(['options.maxAnisotropy', 'Anisotropic Filtering']), text(['options.multiplier', '%sx'], String(1 << v))), {
++          inactive: () => (options.textureFiltering === 'anisotropic' ? undefined : text(ANISOTROPY_TOOLTIP)),
++          tooltip: optionTooltip(ANISOTROPY_TOOLTIP),
++        }),
+         slider('weatherRadius', 3, 10, (v) => valueLabel(text(['options.weatherRadius', 'Weather Effect Radius']), text(['options.blocks', '%s Blocks'], v)), {
+           tooltip: optionTooltip(['options.weatherRadius.tooltip', 'Radius of the area where rain and snow effects are visible. Very low performance impact.']),
+         }),
+@@ -819,6 +879,20 @@ export default ({ page }: { page: OptionsPage }) => {
+     document.addEventListener('fullscreenchange', onChange)
+     return () => document.removeEventListener('fullscreenchange', onChange)
+   }, [])
++  useEffect(() => {
++    if (page !== 'video') return
++    // (VideoSettingsScreen.mouseScrolled: Ctrl + wheel changes GUI Scale, the list back at its top — never the browser's zoom)
++    const onWheel = (e: WheelEvent) => {
++      if (!e.ctrlKey) return
++      e.preventDefault()
++      e.stopPropagation()
++      if (!guiScaleWheel(e.deltaY)) return
++      const list = document.querySelector<HTMLElement>('.mc-options-screen .mc-options-list')
++      if (list) list.scrollTop = 0
++    }
++    window.addEventListener('wheel', onWheel, { capture: true, passive: false })
++    return () => window.removeEventListener('wheel', onWheel, { capture: true })
++  }, [page])
+   useLayoutEffect(() => {
+     if (page !== 'sounds') return
+     void audioOutputs().then(outputs => {
+diff --git a/src/videoSettings.ts b/src/videoSettings.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7426701cc02c6c849b975cf3eadd3c67801f8e05
+--- /dev/null
++++ b/src/videoSettings.ts
+@@ -0,0 +1,207 @@
++// (Orthros) The game's Video Settings rows that act beyond the client's own options (26.3: Options, GraphicsPreset,
++// FramerateLimitTracker, VideoSettingsScreen; their rows: react/OptionsScreens.tsx):
++//   - Preset (GraphicsPreset): Fast, Fancy and Fabulous! set the Quality & Performance rows to the game's values;
++//     changing one of those rows makes it Custom (Options.setGraphicsPresetToCustom). The game applies its preset again
++//     at each start; here the rows keep the values they were saved with (the client's start-up defaults depend on the
++//     device and its link), so a new player starts at Custom;
++//   - Biome Blend, See-Through Leaves: the meshers' config, the world meshed again (LevelExtractor.allChanged);
++//   - Mipmap Levels, Texture Filtering, Anisotropic Filtering: the blocks atlas made again (minecraft-renderer
++//     three/terrainAtlas.ts); Entity Distance (entity/entityViewDistance.ts), Cloud Distance and Fast clouds (clouds.ts);
++//   - Simulation Distance: the in-browser single player's (Space Squid's setSimulationDistance, at once, as the
++//     integrated server), private worlds keep Orthros' server simulation limit;
++//   - Reduce FPS When (InactivityFpsLimit): FramerateLimitTracker's frame cap — 10 fps while the page is hidden, with AFK
++//     30 fps (at most) after a minute without input and 10 after ten, 60 in a menu with no world loaded;
++//   - Ctrl + wheel on Video Settings: GUI Scale up or down (VideoSettingsScreen.mouseScrolled); the wheel on a cycle
++//     button that is a screen's own (CycleButton.mouseScrolled: wheelCycles), not one in an options list (the list
++//     scrolls, as AbstractScrollArea takes the wheel there).
++import { subscribeKey } from 'valtio/utils'
++import { options, watchValue } from './optionsStorage'
++import { miscUiState } from './globalState'
++import { maxGuiScale } from './scaleInterface'
++import { appViewer } from './appViewer'
++
++// ---------------------------------------------------------------- the preset
++export const GRAPHICS_PRESETS = ['fast', 'fancy', 'fabulous', 'custom'] as const
++export type GraphicsPreset = typeof GRAPHICS_PRESETS[number]
++
++type PresetValues = Partial<Record<keyof typeof options, unknown>>
++/** GraphicsPreset.apply: the rows each preset sets (not the client's: Chunk Builder, Improved Transparency) */
++const PRESET_VALUES: Record<Exclude<GraphicsPreset, 'custom'>, PresetValues> = {
++  fast: {
++    biomeBlendRadius: 1, renderDistance: 8, simulationDistance: 6, smoothLighting: false, cloudsRendering: true, cloudsFast: true, particles: 'decreased',
++    mipmapLevels: 2, entityShadows: false, entityDistanceScaling: 0.75, menuBackgroundBlurriness: 2, cloudRange: 32, cutoutLeaves: false, weatherRadius: 5,
++    maxAnisotropyBit: 1, textureFiltering: 'none',
++  },
++  fancy: {
++    biomeBlendRadius: 2, renderDistance: 16, simulationDistance: 12, smoothLighting: true, cloudsRendering: true, cloudsFast: false, particles: 'all',
++    mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1, menuBackgroundBlurriness: 5, cloudRange: 64, cutoutLeaves: true, weatherRadius: 10,
++    maxAnisotropyBit: 1, textureFiltering: 'rgss',
++  },
++  // (Anisotropic, or RGSS where the device's anisotropy has known issues: here, a browser without anisotropic filtering)
++  fabulous: {
++    biomeBlendRadius: 2, renderDistance: 32, simulationDistance: 12, smoothLighting: true, cloudsRendering: true, cloudsFast: false, particles: 'all',
++    mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1.25, menuBackgroundBlurriness: 5, cloudRange: 128, cutoutLeaves: true, weatherRadius: 10,
++    maxAnisotropyBit: 2, textureFiltering: 'anisotropic',
++  },
++}
++/** the rows a preset sets: changing one makes the preset Custom */
++const PRESET_ROWS = new Set(Object.keys(PRESET_VALUES.fancy))
++
++let applyingPreset = false
++/** Options.applyGraphicsPreset: the preset's rows set (Custom: none), the preset kept */
++export const applyGraphicsPreset = (preset: GraphicsPreset) => {
++  applyingPreset = true
++  try {
++    if (preset !== 'custom') {
++      const values = { ...PRESET_VALUES[preset] }
++      if (preset === 'fabulous' && !anisotropySupported()) values.textureFiltering = 'rgss'
++      Object.assign(options, values)
++    }
++    options.graphicsPreset = preset
++  } finally {
++    applyingPreset = false
++  }
++}
++
++/** whether the browser filters anisotropically (EXT_texture_filter_anisotropic of the game's WebGL context, its canvas') */
++export const anisotropySupported = () => {
++  const canvas = typeof document === 'undefined' ? null : document.getElementById('viewer-canvas') as HTMLCanvasElement | null
++  try {
++    const gl = canvas?.getContext('webgl2')
++    return gl ? !!gl.getExtension('EXT_texture_filter_anisotropic') : true
++  } catch {
++    // The render worker already owns the canvas. Its renderer checks the supported anisotropy.
++    return true
++  }
++}
++
++// ---------------------------------------------------------------- Reduce FPS When
++/** FramerateLimitTracker's thresholds: AFK after a minute without input, long AFK after ten */
++const AFK_MS = 60_000
++const LONG_AFK_MS = 600_000
++let latestInput = performance.now()
++const onInput = () => {
++  latestInput = performance.now()
++}
++
++type Throttle = 'none' | 'hidden' | 'longAfk' | 'shortAfk' | 'menu'
++/** FramerateLimitTracker.getThrottleReason */
++const throttleReason = (now: number): Throttle => {
++  if (typeof document !== 'undefined' && document.hidden) return 'hidden'
++  if (options.inactivityFpsLimit === 'afk') {
++    if (now - latestInput > LONG_AFK_MS) return 'longAfk'
++    if (now - latestInput > AFK_MS) return 'shortAfk'
++  }
++  if (!miscUiState.gameLoaded) return 'menu'
++  return 'none'
++}
++
++/** FramerateLimitTracker.getFramerateLimit: the frame cap of a throttle, `limit` the player's (undefined: none) */
++export const throttledFpsLimit = (reason: Throttle, limit: number | undefined) => {
++  switch (reason) {
++    case 'hidden':
++    case 'longAfk':
++      return 10
++    case 'shortAfk':
++      return Math.min(limit ?? Infinity, 30)
++    case 'menu':
++      return 60
++    default:
++      return limit
++  }
++}
++
++let throttle: Throttle = 'none'
++/**
++ * The renderer's frame cap (its config.fpsLimit, set by its options sync from Max Framerate and the client's background
++ * rendering) seen through the throttle: what the sync sets is kept, what the render loop reads is throttled.
++ */
++const installInactivityFpsLimit = (config: { fpsLimit?: number }) => {
++  if (Object.getOwnPropertyDescriptor(config, 'fpsLimit')?.get) return
++  let requested = config.fpsLimit
++  Object.defineProperty(config, 'fpsLimit', {
++    configurable: true,
++    enumerable: true,
++    get: () => throttledFpsLimit(throttle, requested),
++    set (value: number | undefined) {
++      requested = value
++    },
++  })
++  const update = () => {
++    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) as Gamepad[] : []
++    if (pads.some(pad => pad.buttons.some(b => b.pressed) || pad.axes.some(a => Math.abs(a) > 0.25))) onInput()
++    throttle = throttleReason(performance.now())
++  }
++  // (KeyboardHandler.keyPress, MouseHandler.onButton, onScroll, onDrop and its moves: input; touches too)
++  for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'drop']) {
++    window.addEventListener(type, () => {
++      onInput()
++      if (throttle === 'shortAfk' || throttle === 'longAfk') throttle = throttleReason(performance.now())
++    }, { capture: true, passive: true })
++  }
++  document.addEventListener('visibilitychange', update)
++  subscribeKey(miscUiState, 'gameLoaded', update)
++  subscribeKey(options, 'inactivityFpsLimit', update)
++  setInterval(update, 1000)
++  update()
++}
++
++// ---------------------------------------------------------------- the renderer and the servers
++/** The world meshed again with the renderer's new config (the meshers get it with each request): after the sync */
++const remeshWorld = () => {
++  setTimeout(() => { void appViewer.worldView?.reloadColumnGeometry() })
++}
++
++/** Space Squid (the in-browser single player): its Simulation Distance at once, as the integrated server's */
++const applyLocalSimulationDistance = () => {
++  const server = (globalThis as any).localServer
++  server?.setSimulationDistance?.(options.simulationDistance)
++}
++
++/** happens once, after the viewer's options sync (watchOptions.ts) */
++export const watchVideoSettings = () => {
++  const config = appViewer.inWorldRenderingConfig
++  watchValue(options, o => {
++    config.biomeBlendRadius = Math.min(7, Math.max(0, Math.round(o.biomeBlendRadius)))
++    config.cutoutLeaves = o.cutoutLeaves
++    config.mipmapLevels = Math.min(4, Math.max(0, Math.round(o.mipmapLevels)))
++    config.textureFiltering = o.textureFiltering
++    config.maxAnisotropyBit = Math.min(3, Math.max(1, Math.round(o.maxAnisotropyBit)))
++    config.entityDistanceScaling = Math.min(5, Math.max(0.5, o.entityDistanceScaling))
++    config.cloudRange = Math.min(128, Math.max(2, Math.round(o.cloudRange)))
++    config.cloudsFast = o.cloudsFast
++  })
++  // (Options: biomeBlendRadius and cutoutLeaves call LevelExtractor.allChanged)
++  subscribeKey(options, 'biomeBlendRadius', () => { if (miscUiState.gameLoaded) remeshWorld() })
++  subscribeKey(options, 'cutoutLeaves', () => { if (miscUiState.gameLoaded) remeshWorld() })
++  subscribeKey(options, 'simulationDistance', applyLocalSimulationDistance)
++  customEvents.on('mineflayerBotCreated', applyLocalSimulationDistance)
++  // (Custom once a preset's row changes: synchronously, so that a preset applying its own rows is not taken for it)
++  for (const key of PRESET_ROWS) {
++    subscribeKey(options, key as keyof typeof options, () => {
++      if (!applyingPreset && options.graphicsPreset !== 'custom') options.graphicsPreset = 'custom'
++    }, true)
++  }
++  installInactivityFpsLimit(appViewer.config)
++}
++
++// ---------------------------------------------------------------- the wheel
++/** CycleButton.mouseScrolled: a cycle button that is a screen's own takes the wheel, up the previous value, down the next */
++export const wheelCycles = (cycle: (back: boolean, e: React.WheelEvent) => void) => ({
++  onWheel (e: React.WheelEvent) {
++    if (e.deltaY !== 0) cycle(e.deltaY < 0, e)
++  },
++})
++
++/**
++ * VideoSettingsScreen.mouseScrolled with Ctrl: GUI Scale one up (wheel up) or down, Auto counting as the largest plus one,
++ * never to Auto nor past the largest; true when it took the wheel.
++ */
++export const guiScaleWheel = (deltaY: number) => {
++  const max = maxGuiScale()
++  const current = Math.round(options.guiScale) || max + 1
++  const next = current + (deltaY < 0 ? 1 : deltaY > 0 ? -1 : 0)
++  if (next === 0 || next > max || next < 0 || next === current) return false
++  options.guiScale = next
++  return true
++}
+diff --git a/src/watchOptions.ts b/src/watchOptions.ts
+index 7038d36480e51e23cadb0826acf843bd7e5c799a..8a0833605ca44757dfe85be7b99fe3d8afc313ad 100644
+--- a/src/watchOptions.ts
++++ b/src/watchOptions.ts
+@@ -15,6 +15,7 @@ import { isCypress } from './standaloneUtils'
+ import { isSafari } from './react/utils'
+ import { applyWorldAudioOutput, categoryVolumes } from './sounds/soundMixer'
+ import { setItemGlintOptions } from 'minecraft-inventory/src/components/ItemCanvas/ItemCanvas'
++import { watchVideoSettings } from './videoSettings'
+ 
+ subscribeKey(options, 'renderDistance', reloadChunks)
+ 
+@@ -54,6 +55,9 @@ export const watchOptionsAfterViewerInit = () => {
+     },
+   })
+ 
++  // (Orthros) the game's Video Settings rows the renderer and the servers honour (videoSettings.ts)
++  watchVideoSettings()
++
+   // VR prompt X sets inWorldRenderingConfig.vrSupport only; mirror to stored settings so it stays off.
+   subscribeKey(appViewer.inWorldRenderingConfig, 'vrSupport', value => {
+     if (!value && options.vrSupport) {

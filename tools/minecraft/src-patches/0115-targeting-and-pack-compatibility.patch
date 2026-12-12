@@ -1,0 +1,483 @@
+diff --git a/patches/mineflayer-mouse.patch b/patches/mineflayer-mouse.patch
+index ea4d37c3b938d0b5b015b13c3e29d870d3523881..001d5a61fc77a65ca6dddb0df95f719d592efb85 100644
+--- a/patches/mineflayer-mouse.patch
++++ b/patches/mineflayer-mouse.patch
+@@ -156,7 +156,7 @@ index f5c6d9b25f9f5ba076bd09a23cd1cdae4d2ed3ca..e079acf654de07f71d5c4108e27e068d
+  };
+  exports.getBotEyeHeight = getBotEyeHeight;
+ diff --git a/dist/entityData.json b/dist/entityData.json
+-index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95b5271fa2 100644
++index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..d81fb42facf65d29a823a80856d28ed0d3a14ee6 100644
+ --- a/dist/entityData.json
+ +++ b/dist/entityData.json
+ @@ -1,5 +1,5 @@
+@@ -174,7 +174,7 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "cat",
+          "cave_spider",
+          "cherry_boat",
+-@@ -25,6 +26,7 @@
++@@ -25,9 +26,11 @@
+          "chicken",
+          "cod",
+          "command_block_minecart",
+@@ -182,7 +182,11 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "cow",
+          "creaking",
+          "creeper",
+-@@ -40,6 +42,7 @@
+++        "cushion",
++         "dark_oak_boat",
++         "dark_oak_chest_boat",
++         "dolphin",
++@@ -40,6 +43,7 @@
+          "endermite",
+          "evoker",
+          "falling_block",
+@@ -190,7 +194,7 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "fox",
+          "frog",
+          "furnace_minecart",
+-@@ -49,6 +52,7 @@
++@@ -49,6 +53,7 @@
+          "glow_squid",
+          "goat",
+          "guardian",
+@@ -198,7 +202,7 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "hoglin",
+          "hopper_minecart",
+          "horse",
+-@@ -63,9 +67,11 @@
++@@ -63,9 +68,11 @@
+          "magma_cube",
+          "mangrove_boat",
+          "mangrove_chest_boat",
+@@ -210,7 +214,7 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "oak_boat",
+          "oak_chest_boat",
+          "ocelot",
+-@@ -73,6 +79,7 @@
++@@ -73,6 +80,7 @@
+          "pale_oak_boat",
+          "pale_oak_chest_boat",
+          "panda",
+@@ -218,7 +222,24 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "parrot",
+          "phantom",
+          "pig",
+-@@ -120,6 +127,7 @@
++@@ -81,6 +89,8 @@
++         "pillager",
++         "player",
++         "polar_bear",
+++        "poplar_boat",
+++        "poplar_chest_boat",
++         "pufferfish",
++         "rabbit",
++         "ravager",
++@@ -101,6 +111,7 @@
++         "squid",
++         "stray",
++         "strider",
+++        "sulfur_cube",
++         "tadpole",
++         "tnt",
++         "tnt_minecart",
++@@ -120,6 +131,7 @@
+          "zoglin",
+          "zombie",
+          "zombie_horse",
+@@ -226,7 +247,7 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "zombie_villager",
+          "zombified_piglin"
+      ],
+-@@ -135,13 +143,13 @@
++@@ -135,13 +147,13 @@
+          "experience_bottle",
+          "experience_orb",
+          "eye_of_ender",
+@@ -241,7 +262,7 @@ index 4d6e1cefea212cdf8b11d51bff7bba02832db4d7..553caffc6f746e4867ada4e7f32aeb95
+          "llama_spit",
+          "marker",
+          "ominous_item_spawner",
+-@@ -149,6 +157,7 @@
++@@ -149,6 +161,7 @@
+          "small_fireball",
+          "snowball",
+          "spectral_arrow",
+@@ -589,10 +610,10 @@ index 17d2e212b251efa9ea90e621d9ca33b8c932ebbb..4942d6f349ff00ce7b5a73210e613f70
+      setConfigFromPacket(packet) {
+ diff --git a/dist/reach.d.ts b/dist/reach.d.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ed19e5bdcfcd6da498589d1013a8c0748c3aebce
++index 0000000000000000000000000000000000000000..b10e3c962a9ea461b09933429f2fc59bfe816ee4
+ --- /dev/null
+ +++ b/dist/reach.d.ts
+-@@ -0,0 +1,56 @@
++@@ -0,0 +1,74 @@
+ +import { Bot } from 'mineflayer';
+ +import { Entity } from 'prismarine-entity';
+ +import { Block } from 'prismarine-block';
+@@ -628,7 +649,25 @@ index 0000000000000000000000000000000000000000..ed19e5bdcfcd6da498589d1013a8c074
+ +    yaw: number;
+ +    pitch: number;
+ +}): Vec3;
+++/** (Orthros) An axis-aligned box in the world: [minX, minY, minZ, maxX, maxY, maxZ] */
+++export type EntityBox = [number, number, number, number, number, number];
+++/** (Orthros) A box the pick tests, and the entity a hit on it targets (an ender dragon's part: an entity of its own) */
+++export interface EntityPickBox {
+++    entity: Entity;
+++    box: EntityBox | number[];
+++}
+++declare module 'mineflayer' {
+++    interface Bot {
+++        /** (Orthros) the boxes the pick tests for an entity (its parts, or a box of its own), undefined for its position, width and
+++         * height */
+++        entityPickBoxes?: (entity: Entity) => EntityPickBox[] | undefined;
+++        /** (Orthros) whether the entity's type is in an entity type tag of the server's (undefined: it sent no such tag) */
+++        entityHasTypeTag?: (entity: Entity, tag: string) => boolean | undefined;
+++    }
+++}
+++export declare function isRedirectableProjectile(bot: Bot, entity: Entity): boolean;
+ +export declare function isEntityPickable(bot: Bot, entity: Entity, data?: IndexedData): boolean;
+++export declare function entityPickBoxes(bot: Bot, entity: Entity): EntityPickBox[];
+ +export declare function pickEntity(bot: Bot, eye: Vec3, dir: Vec3, reach: number): {
+ +    entity: Entity;
+ +    pos: Vec3;
+@@ -651,10 +690,10 @@ index 0000000000000000000000000000000000000000..ed19e5bdcfcd6da498589d1013a8c074
+ +}): PickResult;
+ diff --git a/dist/reach.js b/dist/reach.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110b679c5af
++index 0000000000000000000000000000000000000000..670fca49761a3da147a6e29692692fc825f05d9a
+ --- /dev/null
+ +++ b/dist/reach.js
+-@@ -0,0 +1,369 @@
++@@ -0,0 +1,407 @@
+ +"use strict";
+ +// What the crosshair targets, as vanilla's GameRenderer.pick: one ray from the eye (the pose's eye height, scaled), the
+ +// block under it within block_interaction_range, the nearest pickable entity before that block within
+@@ -672,7 +711,9 @@ index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110
+ +exports.getBotEyeHeight = getBotEyeHeight;
+ +exports.getBotEyePosition = getBotEyePosition;
+ +exports.getViewDirection = getViewDirection;
+++exports.isRedirectableProjectile = isRedirectableProjectile;
+ +exports.isEntityPickable = isEntityPickable;
+++exports.entityPickBoxes = entityPickBoxes;
+ +exports.pickEntity = pickEntity;
+ +exports.pickAlongAttackRange = pickAlongAttackRange;
+ +exports.pickTarget = pickTarget;
+@@ -773,9 +814,27 @@ index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110
+ +    const { yaw, pitch } = entity;
+ +    return new vec3_1.Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+ +}
+-+/** Entity.isPickable for an entity other than the local player (EntitySelector.CAN_BE_PICKED: no spectator either): the
+-+ * attackable entities of isEntityAttackable, and two kinds it leaves out because the renderer reads it too (an entity without a
+-+ * model of its own is drawn as a box only when attackable): interaction entities (never drawn) and the redirectable projectiles */
+++/** (Orthros) EntityTypeTags.REDIRECTABLE_PROJECTILE: the server's tag when it sent one (bot.entityHasTypeTag, from its tags
+++ * packet), else the game's own (fireball, wind_charge, breeze_wind_charge) */
+++function isRedirectableProjectile(bot, entity) {
+++    const tagged = entity?.name ? bot.entityHasTypeTag?.(entity, 'redirectable_projectile') : undefined;
+++    return typeof tagged === 'boolean' ? tagged : attackableEntity_1.REDIRECTABLE_PROJECTILES.has(entity?.name);
+++}
+++/** (Orthros) Projectile.isPickable for a projectile (minecraft-data's kind): one of the redirectable_projectile tag (an arrow
+++ * only out of the ground, AbstractArrow.isPickable), a shulker bullet always (ShulkerBullet.isPickable); null for an entity
+++ * that is not a projectile */
+++function projectilePickable(bot, entity, data) {
+++    if (data?.entitiesByName?.[entity.name]?.type !== 'projectile')
+++        return null;
+++    if (entity.name === 'shulker_bullet')
+++        return true;
+++    if (!isRedirectableProjectile(bot, entity))
+++        return false;
+++    return metadataValue(bot, entity, 'in_ground') !== true;
+++}
+++/** Entity.isPickable for an entity other than the local player (EntitySelector.CAN_BE_PICKED: no spectator either): a
+++ * projectile as projectilePickable says, the attackable entities of isEntityAttackable, and interaction entities, which it
+++ * leaves out because the renderer reads it too (an entity without a model of its own is drawn as a box only when attackable) */
+ +function isEntityPickable(bot, entity, data = bot.registry ?? (0, minecraft_data_1.default)(bot.version)) {
+ +    if (!entity?.name || entity.isValid === false)
+ +        return false;
+@@ -784,7 +843,13 @@ index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110
+ +        if (player?.gamemode === 3)
+ +            return false;
+ +    }
+-+    if (entity.name === 'interaction' || attackableEntity_1.REDIRECTABLE_PROJECTILES.has(entity.name))
+++    if (entity.name === 'interaction')
+++        return true;
+++    const projectile = projectilePickable(bot, entity, data);
+++    if (projectile !== null)
+++        return projectile;
+++    // (data without the projectile kind: the game's redirectable projectiles)
+++    if (attackableEntity_1.REDIRECTABLE_PROJECTILES.has(entity.name))
+ +        return true;
+ +    try {
+ +        return !!(0, attackableEntity_1.isEntityAttackable)(data, entity);
+@@ -793,10 +858,30 @@ index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110
+ +        return false;
+ +    }
+ +}
+-+/** Entity.getPickRadius: 1 for the redirectable projectiles (Projectile), else 0 */
+-+function pickRadius(entity) {
+++/** Entity.getPickRadius: a pickable projectile's 1 (Projectile.getPickRadius: a shulker bullet's too), else 0 */
+++function pickRadius(bot, entity, data) {
+++    const projectile = projectilePickable(bot, entity, data);
+++    if (projectile !== null)
+++        return projectile ? 1 : 0;
+ +    return attackableEntity_1.REDIRECTABLE_PROJECTILES.has(entity.name) ? 1 : 0;
+ +}
+++/**
+++ * (Orthros) The boxes the pick tests for an entity, [{ entity, box: [minX, minY, minZ, maxX, maxY, maxZ] }]: the client's
+++ * (bot.entityPickBoxes — an ender dragon's parts, each picked as an entity of its own, EnderDragonPart; a hanging entity's box,
+++ * HangingEntity.calculateBoundingBox), else the box of its position, width and height (none without a size)
+++ */
+++function entityPickBoxes(bot, entity) {
+++    const own = bot.entityPickBoxes?.(entity);
+++    if (own)
+++        return own;
+++    const width = entity.width ?? 0;
+++    const height = entity.height ?? 0;
+++    if (!(width > 0) && !(height > 0))
+++        return [];
+++    const w = width / 2;
+++    const { x, y, z } = entity.position;
+++    return [{ entity, box: [x - w, y, z - w, x + w, y + height, z + w] }];
+++}
+ +/** The segment from→to clipped by a box: the fraction where it enters, or null (AABB.clip) */
+ +function clipBox(box, from, delta) {
+ +    let tmin = 0;
+@@ -838,43 +923,39 @@ index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110
+ +    const ownRoot = rootVehicle(bot, bot.entity);
+ +    let nearest = reach * reach;
+ +    let result = null;
+-+    for (const entity of Object.values(bot.entities)) {
+-+        if (entity === bot.entity || !entity.position)
+-+            continue;
+-+        const width = entity.width ?? 0;
+-+        const height = entity.height ?? 0;
+-+        if (!(width > 0) && !(height > 0))
+++    for (const candidate of Object.values(bot.entities)) {
+++        if (candidate === bot.entity || !candidate.position)
+ +            continue;
+-+        const margin = pickRadius(entity);
+-+        const w = width / 2 + margin;
+-+        const { x, y, z } = entity.position;
+-+        const box = [x - w, y - margin, z - w, x + w, y + height + margin, z + w];
+-+        // (far boxes skipped before the pickability test)
+-+        if (eye.x < box[0] - reach || eye.x > box[3] + reach || eye.y < box[1] - reach || eye.y > box[4] + reach || eye.z < box[2] - reach || eye.z > box[5] + reach)
+-+            continue;
+-+        const inside = eye.x >= box[0] && eye.x <= box[3] && eye.y >= box[1] && eye.y <= box[4] && eye.z >= box[2] && eye.z <= box[5];
+-+        const t = inside ? null : clipBox(box, eye, delta);
+-+        if (!inside && t === null)
+-+            continue;
+-+        if (!isEntityPickable(bot, entity, data))
+-+            continue;
+-+        if (inside) {
+-+            if (nearest >= 0) {
+-+                result = { entity, pos: eye.clone(), distance: 0 };
+-+                nearest = 0;
+++        for (const { entity, box: entityBox } of entityPickBoxes(bot, candidate)) {
+++            const margin = pickRadius(bot, entity, data);
+++            const box = margin ? [entityBox[0] - margin, entityBox[1] - margin, entityBox[2] - margin, entityBox[3] + margin, entityBox[4] + margin, entityBox[5] + margin] : entityBox;
+++            // (far boxes skipped before the pickability test)
+++            if (eye.x < box[0] - reach || eye.x > box[3] + reach || eye.y < box[1] - reach || eye.y > box[4] + reach || eye.z < box[2] - reach || eye.z > box[5] + reach)
+++                continue;
+++            const inside = eye.x >= box[0] && eye.x <= box[3] && eye.y >= box[1] && eye.y <= box[4] && eye.z >= box[2] && eye.z <= box[5];
+++            const t = inside ? null : clipBox(box, eye, delta);
+++            if (!inside && t === null)
+++                continue;
+++            if (!isEntityPickable(bot, entity, data))
+++                continue;
+++            if (inside) {
+++                if (nearest >= 0) {
+++                    result = { entity, pos: eye.clone(), distance: 0 };
+++                    nearest = 0;
+++                }
+++                continue;
+ +            }
+-+            continue;
+-+        }
+-+        const pos = eye.plus(delta.scaled(t));
+-+        const distanceSq = eye.distanceSquared(pos);
+-+        if (distanceSq < nearest || nearest === 0) {
+-+            if (rootVehicle(bot, entity) === ownRoot) {
+-+                if (nearest === 0)
+++            const pos = eye.plus(delta.scaled(t));
+++            const distanceSq = eye.distanceSquared(pos);
+++            if (distanceSq < nearest || nearest === 0) {
+++                if (rootVehicle(bot, entity) === ownRoot) {
+++                    if (nearest === 0)
+++                        result = { entity, pos, distance: Math.sqrt(distanceSq) };
+++                }
+++                else {
+ +                    result = { entity, pos, distance: Math.sqrt(distanceSq) };
+-+            }
+-+            else {
+-+                result = { entity, pos, distance: Math.sqrt(distanceSq) };
+-+                nearest = distanceSq;
+++                    nearest = distanceSq;
+++                }
+ +            }
+ +        }
+ +    }
+@@ -945,43 +1026,39 @@ index 0000000000000000000000000000000000000000..48fe1586d69c36db09868d468f8ed110
+ +    const data = bot.registry ?? (0, minecraft_data_1.default)(bot.version);
+ +    let result = null;
+ +    let nearest = Infinity;
+-+    for (const entity of Object.values(bot.entities)) {
+-+        if (entity === bot.entity || !entity.position)
+-+            continue;
+-+        const width = entity.width ?? 0;
+-+        const height = entity.height ?? 0;
+-+        if (!(width > 0) && !(height > 0))
+-+            continue;
+-+        const { x, y, z } = entity.position;
+-+        const box = [x - width / 2, y, z - width / 2, x + width / 2, y + height, z + width / 2];
+-+        if (box[3] < area[0] || box[0] > area[3] || box[4] < area[1] || box[1] > area[4] || box[5] < area[2] || box[2] > area[5])
+++    for (const candidate of Object.values(bot.entities)) {
+++        if (candidate === bot.entity || !candidate.position)
+ +            continue;
+-+        if (!isEntityPickable(bot, entity, data))
+-+            continue;
+-+        let point = null;
+-+        if (from.x >= box[0] && from.x < box[3] && from.y >= box[1] && from.y < box[4] && from.z >= box[2] && from.z < box[5]) {
+-+            point = from.clone();
+-+        }
+-+        else {
+-+            point = clipAabb(box, from, to);
+-+            if (!point && margin > 0) {
+-+                const grown = clipAabb([box[0] - margin, box[1] - margin, box[2] - margin, box[3] + margin, box[4] + margin, box[5] + margin], from, to);
+-+                if (grown) {
+-+                    // (the box's centre, or the block between it and the grown box's hit)
+-+                    let centre = new vec3_1.Vec3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2);
+-+                    const hidden = clipBlocks(bot, grown, centre);
+-+                    if (hidden)
+-+                        centre = hidden.point;
+-+                    point = clipAabb(box, grown, centre);
+++        for (const { entity, box } of entityPickBoxes(bot, candidate)) {
+++            if (box[3] < area[0] || box[0] > area[3] || box[4] < area[1] || box[1] > area[4] || box[5] < area[2] || box[2] > area[5])
+++                continue;
+++            if (!isEntityPickable(bot, entity, data))
+++                continue;
+++            let point = null;
+++            if (from.x >= box[0] && from.x < box[3] && from.y >= box[1] && from.y < box[4] && from.z >= box[2] && from.z < box[5]) {
+++                point = from.clone();
+++            }
+++            else {
+++                point = clipAabb(box, from, to);
+++                if (!point && margin > 0) {
+++                    const grown = clipAabb([box[0] - margin, box[1] - margin, box[2] - margin, box[3] + margin, box[4] + margin, box[5] + margin], from, to);
+++                    if (grown) {
+++                        // (the box's centre, or the block between it and the grown box's hit)
+++                        let centre = new vec3_1.Vec3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2);
+++                        const hidden = clipBlocks(bot, grown, centre);
+++                        if (hidden)
+++                            centre = hidden.point;
+++                        point = clipAabb(box, grown, centre);
+++                    }
+ +                }
+ +            }
+-+        }
+-+        if (!point)
+-+            continue;
+-+        const distanceSq = eye.distanceSquared(point);
+-+        if (distanceSq < nearest) {
+-+            nearest = distanceSq;
+-+            result = { entity, entityPos: point, block: null };
+++            if (!point)
+++                continue;
+++            const distanceSq = eye.distanceSquared(point);
+++            if (distanceSq < nearest) {
+++                nearest = distanceSq;
+++                result = { entity, entityPos: point, block: null };
+++            }
+ +        }
+ +    }
+ +    if (result)
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index a2d0bcec412c4086f9e727f34225a74a0e0f09ea..6fb1be95548757d8990955f6488ee8b634e7b22e 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -171,6 +171,8 @@ export const defaultOptions = {
+   /** (Orthros) Accessibility's High Contrast: the game's built-in high_contrast pack selected (resourcePack.ts) */
+   highContrast: false,
+   useVersionsTextures: 'latest',
++  /** Compatibility fallback for a player who chose this policy before it became per-server. */
++  serverResourcePacks: 'prompt' as 'prompt' | 'always' | 'never',
+   displayRecordButton: true,
+   packetsLoggerPreset: 'all' as 'all' | 'no-buffers',
+   serversAutoVersionSelect: 'auto' as 'auto' | 'latest' | '1.20.4' | string,
+diff --git a/src/mineflayer/blockPredicate.ts b/src/mineflayer/blockPredicate.ts
+index 017aba5c5da4e9f7cf7b947d6ab4c31e5925db15..7372766e8cf341a14b4bcd032a7320c7826bc364 100644
+--- a/src/mineflayer/blockPredicate.ts
++++ b/src/mineflayer/blockPredicate.ts
+@@ -14,7 +14,7 @@ type BlockPredicate = {
+ }
+ 
+ const blockTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
+-const itemTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
++const itemTagsByBot = new WeakMap<object, Map<string, Set<number>>>()
+ const enchantmentTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
+ const entityTypeTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
+ 
+@@ -46,7 +46,7 @@ export function blockHasTag (bot: Bot, tag: string, block: Block): boolean | und
+ }
+ 
+ /** Whether the item is in an item tag the server sent (undefined: no such tag received) */
+-export function itemHasTag (bot: Bot, tag: string, item: Item | null | undefined): boolean | undefined {
++export function itemHasTag (bot: object, tag: string, item: Item | null | undefined): boolean | undefined {
+   const entries = itemTagsByBot.get(bot)?.get(tagKey(tag))
+   if (!entries) return undefined
+   return !!item && entries.has(item.type)
+diff --git a/src/mineflayer/gameClocks.ts b/src/mineflayer/gameClocks.ts
+index 8b2e1b3a1288f11d163ab8afb731a09b9e795215..73b7a4e963edab51fa5a4a1dbe7d25512202e487 100644
+--- a/src/mineflayer/gameClocks.ts
++++ b/src/mineflayer/gameClocks.ts
+@@ -33,7 +33,7 @@ export function watchGameClocks (reactive: PlayerStateReactive) {
+     if (reactive.levelClock !== clock) reactive.levelClock = clock
+   }
+ 
+-  bot._client.on('registry_data', (packet: any) => {
++  bot._client.on('registry_data' as any, (packet: any) => {
+     if (typeof packet?.id !== 'string' || stripNamespace(packet.id) !== 'world_clock' || !Array.isArray(packet.entries)) return
+     clockNames = packet.entries.map((entry: any) => stripNamespace(String(entry?.key ?? '')))
+   })
+diff --git a/src/react/inventory/bundleContents.test.ts b/src/react/inventory/bundleContents.test.ts
+index b1c2d615ca4f3c99a2b674feeafe81e377e96cc3..001de65d339fbd954f6e0202be29716a5cee50fa 100644
+--- a/src/react/inventory/bundleContents.test.ts
++++ b/src/react/inventory/bundleContents.test.ts
+@@ -6,7 +6,7 @@ import PrismarineRegistry from 'prismarine-registry'
+ import { bundleItemsToShow } from 'minecraft-inventory/src/components/Tooltip/BundleTooltip'
+ 
+ vi.mock('../../optionsStorage', () => ({ options: { mouseWheelSensitivity: 1, discreteMouseScroll: false } }))
+-afterEach(() => vi.unstubAllGlobals())
++afterEach(() => { vi.unstubAllGlobals() })
+ 
+ test('bundle weight, bars and items shown', async () => {
+   vi.stubGlobal('navigator', { userAgent: 'Linux' })
+diff --git a/src/serverResourcePacks.ts b/src/serverResourcePacks.ts
+index 53a048f912b7696fedfdb1eb1c1ba793cc13d3e2..8991da29fae7d1e306887bc85a767e038bd82cf5 100644
+--- a/src/serverResourcePacks.ts
++++ b/src/serverResourcePacks.ts
+@@ -21,6 +21,7 @@ import { proxy, ref } from 'valtio'
+ import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from './globalState'
+ import { lastConnectOptions } from './appStatus'
+ import { appStorage } from './react/appStorageProvider'
++import { options } from './optionsStorage'
+ import { gameText } from './gameLanguage'
+ import { leaveServer } from './serverIntegration'
+ import { reportResourcePackDownload } from './loadingProgress'
+@@ -49,12 +50,11 @@ const keptStatuses = (): Record<string, ServerPackStatus> => {
+ /**
+  * A server's "Server Resource Packs" (the game's servers list: Prompt by default): its saved entry's
+  * (StoreServerItem.resourcePackStatus), else the one kept for its address (a server of the version's list, which the
+- * player does not save: its Edit screen sets it too, AddServerOrConnect.tsx), else Prompt — the client's older global
+- * option (always / never) is gone, as the game has none.
++ * player does not save: its Edit screen sets it too, AddServerOrConnect.tsx), then the legacy global policy or Prompt.
+  */
+ export const serverPackStatus = (ip = lastConnectOptions.value?.server ?? ''): ServerPackStatus => {
+   const saved = appStorage.serversList?.find(s => s.ip === ip)
+-  return statusOf(saved?.resourcePackStatus) ?? statusOf(keptStatuses()[ip]) ?? 'prompt'
++  return statusOf(saved?.resourcePackStatus) ?? statusOf(keptStatuses()[ip]) ?? statusOf(options.serverResourcePacks) ?? 'prompt'
+ }
+ /** a server's setting changed (the game's answer to its question saves it: PackConfirmScreen) */
+ export const setServerPackStatus = (status: ServerPackStatus, ip = lastConnectOptions.value?.server ?? '') => {

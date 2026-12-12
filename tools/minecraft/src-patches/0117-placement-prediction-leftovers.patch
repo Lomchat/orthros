@@ -1,0 +1,1499 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index d9c037603ff54ccb5e335c03d76724caa1a32706..ea42608d5c54c2b819b81fd09c774bcb28df1c81 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -3800,7 +3800,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3bfc0bafc8ddf40c348b6e1207823526
+          if (tickN % 100 === 0) {
+              for (const mob of Object.values(serv.entities)) {
+ diff --git a/dist/lib/modules/placeBlock.js b/dist/lib/modules/placeBlock.js
+-index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9c60869ef 100644
++index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..036b4c93729cc6d068e73c5833dadbf87a770971 100644
+ --- a/dist/lib/modules/placeBlock.js
+ +++ b/dist/lib/modules/placeBlock.js
+ @@ -145,11 +145,12 @@ const server = (serv, { version }) => {
+@@ -3819,11 +3819,17 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9
+          });
+      }
+      const commandBlocks = blocks.filter(b => b.name.endsWith('command_block')).map((b) => b.name);
+-@@ -171,7 +172,29 @@ const player = function (player, serv, { version }) {
++@@ -170,13 +171,38 @@ exports.server = server;
++ const player = function (player, serv, { version }) {
+      const mcData = serv.mcData;
+      const blocks = mcData.blocks;
+-     let lastPlace = 0;
++-    let lastPlace = 0;
+ -    player._client.on('block_place', async ({ direction, location, cursorY, hand = 0 }) => {
++-        if (hand !== 0)
++-            return; // todo-low implement offhand
++-        if (Date.now() - lastPlace < 15)
+++    // (Orthros: kept by hand, as lastItemUse: the client tries the off hand right after the main hand, in the same tick)
+++    const lastPlace = [0, 0];
+ +    // (Orthros) each use acknowledged as the game's server does (1.19+: ServerGamePacketListenerImpl.ackBlockChangesUpTo,
+ +    // its sequence once its block changes are sent): the client keeps the blocks it predicted for it until then
+ +    const acknowledge = (sequence) => {
+@@ -3847,10 +3853,37 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9
+ +        }
+ +    });
+ +    const placeBlock = async ({ direction, location, cursorY, hand = 0 }) => {
+-         if (hand !== 0)
+-             return; // todo-low implement offhand
+-         if (Date.now() - lastPlace < 15)
+-@@ -239,8 +262,10 @@ const player = function (player, serv, { version }) {
+++        // (Orthros) the off hand places its block too, as the game's server does (ServerPlayerGameMode.useItemOn with the
+++        // hand's item): the client sends it when the main hand's use passed
+++        const offhand = hand === 1;
+++        const handSlot = () => offhand ? 45 : 36 + player.heldItemSlot;
+++        if (Date.now() - lastPlace[offhand ? 1 : 0] < 15)
++             return;
++-        lastPlace = Date.now();
+++        lastPlace[offhand ? 1 : 0] = Date.now();
++         const referencePosition = new vec3_1.Vec3(location.x, location.y, location.z);
++         const block = await player.world.getBlock(referencePosition);
++         block.position = referencePosition;
++@@ -184,7 +210,8 @@ const player = function (player, serv, { version }) {
++         block.direction = direction;
++         const directionVector = block.boundingBox === 'empty' ? new vec3_1.Vec3(0, 0, 0) : directionToVector[direction];
++         const placedPosition = referencePosition.plus(directionVector);
++-        if (!player.crouching && (await serv.interactWithBlock({ block, player }))) {
+++        // (the block's own use: the main hand's, which came first)
+++        if (!offhand && !player.crouching && (await serv.interactWithBlock({ block, player }))) {
++             // cancel optimistic placement
++             void player.world.getBlock(placedPosition).then((block) => {
++                 // todo need to fix entity data?
++@@ -198,7 +225,7 @@ const player = function (player, serv, { version }) {
++         }
++         if (player.gameMode >= 2)
++             return;
++-        const heldItem = player.inventory.slots[36 + player.heldItemSlot];
+++        const heldItem = player.inventory.slots[handSlot()];
++         if (!heldItem || direction === -1 || heldItem.type === -1)
++             return;
++         if (placedPosition.equals(player.position.floored()))
++@@ -239,26 +266,29 @@ const player = function (player, serv, { version }) {
+          }
+          player.emit('blockPlaced', blocks[id]);
+          const sound = 'dig.' + soundGroupOf(blocks[id]);
+@@ -3862,7 +3895,14 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9
+          });
+          if (player.gameMode === 0) {
+              heldItem.count--;
+-@@ -253,12 +278,13 @@ const player = function (player, serv, { version }) {
++             if (heldItem.count === 0) {
++-                player.inventory.updateSlot(36 + player.heldItemSlot, null);
+++                player.inventory.updateSlot(handSlot(), null);
++             }
++             else {
++-                player.inventory.updateSlot(36 + player.heldItemSlot, heldItem);
+++                player.inventory.updateSlot(handSlot(), heldItem);
++             }
+          }
+          const stateId = serv.supportFeature('theFlattening') ? (blocks[id].minStateId + data) : (id << 4 | data);
+          player.setBlock(placedPosition, stateId);
+@@ -3881,7 +3921,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..c4e18a0be8df8e26890e72637aa16df9
+          // the click carries the look direction (1.21.2+): it can arrive before the look packet of the same tick, buckets / pearls aim with it
+          if (typeof rotation?.x === 'number' && typeof rotation?.y === 'number') {
+              const toByte = (f) => { let b = Math.floor((f % 360) * 256 / 360); if (b < -128)
+-@@ -273,9 +299,10 @@ const player = function (player, serv, { version }) {
++@@ -273,9 +303,10 @@ const player = function (player, serv, { version }) {
+              return;
+          const handler = serv.itemUseHandlers.get(heldItem.type);
+          if (handler) {
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index ab328f3d9848c3f8cd0626bef37ecd18801e3ef5..7bc0f079ef7bb385c45d81ca56e4394fbe1f453c 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1,5 +1,5 @@
+ diff --git a/index.d.ts b/index.d.ts
+-index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..c94acd68bb4876a9fb50f344a9b7708331dad33f 100644
++index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..df7e774b347ea330eb6e24c04ab5d97f29a8b40e 100644
+ --- a/index.d.ts
+ +++ b/index.d.ts
+ @@ -87,6 +87,8 @@ export interface BotEvents {
+@@ -16,7 +16,7 @@ index 2b20d88f3ba96c807ecc51e900e7eabe0ab10c7f..c94acd68bb4876a9fb50f344a9b77083
+    ) => Promise<void>
+  
+ -  dig: ((block: Block, forceLook?: boolean | 'ignore') => Promise<void>) & ((block: Block, forceLook: boolean | 'ignore', digFace: 'auto' | Vec3 | 'raycast') => Promise<void>)
+-+  dig: ((block: Block, forceLook?: boolean | 'ignore') => Promise<void>) & ((block: Block, forceLook: boolean | 'ignore', digFace: 'auto' | Vec3 | 'raycast', face?: number, options?: { manual?: boolean }) => Promise<void>)
+++  dig: ((block: Block, forceLook?: boolean | 'ignore') => Promise<void>) & ((block: Block, forceLook: boolean | 'ignore', digFace: 'auto' | Vec3 | 'raycast', face?: number, options?: { manual?: boolean, continued?: boolean }) => Promise<void>)
+  
+    stopDigging: () => void
+  
+@@ -136,7 +136,7 @@ index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0e
+  
+    bot._client.on('explosion', (packet) => {
+ diff --git a/lib/plugins/digging.js b/lib/plugins/digging.js
+-index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2bfff419d 100644
++index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01edbc160404 100644
+ --- a/lib/plugins/digging.js
+ +++ b/lib/plugins/digging.js
+ @@ -2,6 +2,7 @@ const { performance } = require('perf_hooks')
+@@ -147,7 +147,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+  
+  module.exports = inject
+  
+-@@ -15,7 +16,11 @@ function inject (bot) {
++@@ -15,7 +16,14 @@ function inject (bot) {
+    bot.targetDigFace = null
+    bot.lastDigTime = null
+  
+@@ -156,31 +156,43 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+ +  // tick — it goes on when the rate changes: a jump, the eyes leaving the water, an effect — and swinging the arm itself: no
+ +  // timer and no swing here. bot.finishDigging() then sends the end and breaks the block locally; finishDigging(false) only
+ +  // breaks it (a block broken at once: the start is all the game sends). A block that never breaks is started all the same.
+++  // options.continued (with manual): a dig that goes on without a start of its own, as the game's client digs on at the block of
+++  // its last start (MultiPlayerGameMode.continueDestroyBlock: sameDestroyTarget, isDestroying false): no start sent, and no
+++  // abort if it stops (stopDestroyBlock sends one only while isDestroying)
+ +  async function dig (block, forceLook, digFace, face, options) {
+      if (block === null || block === undefined) {
+        throw new Error('dig was called with an undefined or null block')
+      }
+-@@ -24,7 +29,8 @@ function inject (bot) {
++@@ -24,7 +32,9 @@ function inject (bot) {
+        digFace = 'auto'
+      }
+  
+ -    const waitTime = bot.digTime(block)
+ +    const manual = options?.manual === true
+++    const continued = manual && options?.continued === true
+ +    const waitTime = manual ? 0 : bot.digTime(block)
+      if (waitTime === Infinity) {
+        throw new Error(`dig time for ${block?.name ?? block} is Infinity`)
+      }
+-@@ -128,27 +134,31 @@ function inject (bot) {
++@@ -127,28 +137,34 @@ function inject (bot) {
++     if (bot.targetDigBlock) bot.stopDigging()
+  
+      diggingTask = createTask()
+-     bot._client.write('block_dig', {
++-    bot._client.write('block_dig', {
+ -      status: 0, // start digging
+-+      status: getPlayerActionIds(bot).start, // start digging
+-       location: block.position,
+-       face: bot.targetDigFace, // default face is 1 (top)
+-       sequence: bot._nextSequence()
+-     })
++-      location: block.position,
++-      face: bot.targetDigFace, // default face is 1 (top)
++-      sequence: bot._nextSequence()
++-    })
+ -    waitTimeout = setTimeout(finishDigging, waitTime)
+++    if (!continued) {
+++      bot._client.write('block_dig', {
+++        status: getPlayerActionIds(bot).start, // start digging
+++        location: block.position,
+++        face: bot.targetDigFace, // default face is 1 (top)
+++        sequence: bot._nextSequence()
+++      })
+++    }
+ +    if (!manual) waitTimeout = setTimeout(finishDigging, waitTime)
+      bot.targetDigBlock = block
+ -    bot.swingArm()
+@@ -211,18 +223,29 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+            location: bot.targetDigBlock.position,
+            face: bot.targetDigFace, // always the same as the start face
+            sequence: bot._nextSequence()
+-@@ -177,8 +187,9 @@ function inject (bot) {
++@@ -177,12 +193,15 @@ function inject (bot) {
+        clearTimeout(waitTimeout)
+        swingInterval = null
+        waitTimeout = null
+-+      bot.finishDigging = noFinish
+-       bot._client.write('block_dig', {
++-      bot._client.write('block_dig', {
+ -        status: 1, // cancel digging
+-+        status: getPlayerActionIds(bot).abort, // cancel digging
+-         location: bot.targetDigBlock.position,
+-         face: cancellationDiggingFace,
+-         sequence: 0
+-@@ -202,6 +213,7 @@ function inject (bot) {
++-        location: bot.targetDigBlock.position,
++-        face: cancellationDiggingFace,
++-        sequence: 0
++-      })
+++      bot.finishDigging = noFinish
+++      if (!continued) {
+++        bot._client.write('block_dig', {
+++          status: getPlayerActionIds(bot).abort, // cancel digging
+++          location: bot.targetDigBlock.position,
+++          face: cancellationDiggingFace,
+++          sequence: 0
+++        })
+++      }
++       const block = bot.targetDigBlock
++       bot.targetDigBlock = null
++       bot.targetDigFace = null
++@@ -202,6 +221,7 @@ function inject (bot) {
+        clearTimeout(waitTimeout)
+        swingInterval = null
+        waitTimeout = null
+@@ -230,7 +253,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+        bot.targetDigBlock = null
+        bot.targetDigFace = null
+        bot.lastDigTime = performance.now()
+-@@ -212,10 +224,10 @@ function inject (bot) {
++@@ -212,10 +232,10 @@ function inject (bot) {
+      await diggingTask.promise
+    }
+  
+@@ -243,7 +266,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+        bot.stopDigging()
+      } catch (_) {}
+    })
+-@@ -228,7 +240,9 @@ function inject (bot) {
++@@ -228,7 +248,9 @@ function inject (bot) {
+      )
+    }
+  
+@@ -254,7 +277,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..7a3dd0c35b199c59825c9bda81bb24c2
+      let type = null
+      let enchantments = []
+  
+-@@ -236,35 +250,62 @@ function inject (bot) {
++@@ -236,35 +258,62 @@ function inject (bot) {
+      const currentlyHeldItem = bot.heldItem
+      if (currentlyHeldItem) {
+        type = currentlyHeldItem.type
+diff --git a/src/mineflayer/blockBreaking.test.ts b/src/mineflayer/blockBreaking.test.ts
+index f30dbdef29284f88498eb39927a6ab06aa839fe1..b46a0cc0e295d5dbf63ad4013cdd0fe505ea43d8 100644
+--- a/src/mineflayer/blockBreaking.test.ts
++++ b/src/mineflayer/blockBreaking.test.ts
+@@ -100,13 +100,19 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
+   expect(blocks.has(target.toString())).toBe(false)
+   expect(breakTick).toBeGreaterThan(23)
+ 
+-  // the next block: started after the 5 ticks' delay, then the held item changes — the dig starts over (abort, start)
++  // a block in place of the one broken (gravel falling in), the button held: after the 5 ticks' delay it is dug on without a
++  // start, finished on the earlier one (continueDestroyBlock asks sameDestroyTarget, not isDestroying)
++  blocks.set(target.toString(), at('stone', target))
++  for (let i = 0; i < 100 && blocks.has(target.toString()); i++) bot.emit('physicsTick')
++  expect(written.slice(2).map(packet => packet.status)).toEqual([2])
++  expect(blocks.has(target.toString())).toBe(false)
++  // again, then the held item changes: the dig starts over (a start; no abort, as none was started)
+   blocks.set(target.toString(), at('stone', target))
+   for (let i = 0; i < 9; i++) bot.emit('physicsTick')
+-  expect(written.slice(2).map(packet => packet.status)).toEqual([0])
++  expect(written.slice(3)).toEqual([])
+   bot.heldItem = new Item(registry.itemsByName.stone_pickaxe.id, 1)
+   bot.emit('physicsTick')
+-  expect(written.slice(2).map(packet => packet.status)).toEqual([0, 1, 0])
++  expect(written.slice(3).map(packet => packet.status)).toEqual([0])
+ 
+   bot.leftClickEnd()
+   expect(written.at(-1)!.status).toBe(1)
+diff --git a/src/mineflayer/blockBreaking.ts b/src/mineflayer/blockBreaking.ts
+index c11667c032478ebd327b9de592e9a8c81571c0be..a1dfe77749ce64855cec635990a710c17d3aaf3d 100644
+--- a/src/mineflayer/blockBreaking.ts
++++ b/src/mineflayer/blockBreaking.ts
+@@ -10,13 +10,19 @@ import { isWaterBlock } from '../sounds/waterSounds'
+ // block over whenever its dig time changed. The progress grows each tick by what that tick's conditions allow
+ // (Player.getDestroySpeed: on the ground or not, the eyes in water or not, the effects, the attributes), so a jump, a landing,
+ // the eyes leaving the water or a new effect only changes the pace. A dig starts over only when its target changes: another
+-// block, or another held item (sameDestroyTarget). The finish (block_dig 2) goes at the tick the progress reaches 1, and the
++// block, or another held item (sameDestroyTarget); at the block of the last dig started it goes on without a start, as the
++// game's does (a gravel block fallen in place of the one broken, the crosshair back on the block), and from 26.3 a change of
++// the face dug is sent (CHANGE_DESTROY_DIRECTION). The finish (block_dig 2) goes at the tick the progress reaches 1, and the
+ // block breaks locally then; 5 ticks pass before the next block (destroyDelay). A block whose first tick is enough breaks
+ // at the start, without that delay; in creative every block does, with it.
+ // The packets are mineflayer's dig in its manual mode (patches/mineflayer@8.0.0.patch), the tick's progress prismarine-block's
+ // digProgress (patches/prismarine-block@1.23.0.patch); the eyes in water are tested here (isEyeInWater).
+ 
+ declare module 'mineflayer' {
++  interface Bot {
++    /** The face used by the manual dig's next finish packet. */
++    targetDigFace?: number
++  }
+   interface BotEvents {
+     /** vanilla Player.resetAttackStrengthTicker outside an attack: a dig stopped (stopDestroyBlock) */
+     attackStrengthReset: () => void
+@@ -163,13 +169,20 @@ type DestroyState = {
+   destroyDelay: number
+   destroyPos: Vec3 | null
+   destroyingItem: string
++  /** destroyDirection (26.3): the face dug, null after a break */
++  destroyDirection: number | null
++  /** a dig going on without a start of its own (sameDestroyTarget with isDestroying false: a block fallen in place of the one
++   * broken, the crosshair back on the block) */
++  continued: boolean
+   /** the tick of mineflayer-mouse's update that last ran continueAttack */
+   lastTick: number
+ }
+ 
+ export function vanillaBlockBreaking (bot: Bot) {
+   const mouse = bot.mouse as unknown as Mouse
+-  const state: DestroyState = { progress: 0, destroyTicks: 0, destroyDelay: 0, destroyPos: null, destroyingItem: '', lastTick: mouse.tick }
++  const state: DestroyState = {
++    progress: 0, destroyTicks: 0, destroyDelay: 0, destroyPos: null, destroyingItem: '', destroyDirection: null, continued: false, lastTick: mouse.tick,
++  }
+ 
+   bot.isEyeInWater = () => !!bot.entity?.position && isEyeInWater(bot as unknown as WorldBot, getBotEyePosition(bot))
+ 
+@@ -180,7 +193,12 @@ export function vanillaBlockBreaking (bot: Bot) {
+     return bot.digProgress(block)
+   }
+ 
+-  const isDestroying = () => mouse.breakStartTime !== undefined && !!bot.targetDigBlock
++  /** MultiPlayerGameMode.isDestroying: a dig started (not one going on without its start) */
++  const isDestroying = () => mouse.breakStartTime !== undefined && !!bot.targetDigBlock && !state.continued
++  /** mineflayer's dig going on, started or not (its hits heard, its cracks shown) */
++  const digging = () => isDestroying() || (state.continued && !!bot.targetDigBlock)
++  /** sameDestroyTarget: the block of the last dig started, with the same item in hand */
++  const sameTarget = (block: Block) => !!state.destroyPos?.equals(block.position) && heldItemKey(bot) === state.destroyingItem
+ 
+   // the arm swings each tick of the attack (continueAttack: LocalPlayer.swing, its packet — from 26.3 the punch packet,
+   // mineflayer's attackSwing), held on screen until the attack stops (mineflayer-mouse's lastSwingTick: its end at a
+@@ -205,8 +223,9 @@ export function vanillaBlockBreaking (bot: Bot) {
+     mouse.currentBreakBlock = { block, stage }
+   }
+ 
+-  // mineflayer's dig in its manual mode: the start sent, the finish and the swings ours
+-  const sendStart = (block: Block & { face?: number }) => {
++  // mineflayer's dig in its manual mode: the start sent (`continued`: none, nor an abort if it stops), the finish and the
++  // swings ours
++  const sendStart = (block: Block & { face?: number }, continued = false) => {
+     // (mineflayer-mouse's option: the server's own block updates only, no local break)
+     const botFields = bot as unknown as Record<string, unknown>
+     if (mouse.settings.noBreakPositiveUpdate && !botFields._updateBlockStateOld) {
+@@ -217,7 +236,8 @@ export function vanillaBlockBreaking (bot: Bot) {
+       delete botFields._updateBlockStateOld
+     }
+     const face = block.face ?? 1
+-    bot.dig(block, 'ignore', FACE_VECTORS[face] ?? 'auto', face, { manual: true }).catch((err: Error) => {
++    state.continued = continued
++    bot.dig(block, 'ignore', FACE_VECTORS[face] ?? 'auto', face, { manual: true, continued }).catch((err: Error) => {
+       if (err.message === 'Digging aborted') return
+       throw err
+     })
+@@ -255,9 +275,30 @@ export function vanillaBlockBreaking (bot: Bot) {
+     mouse.debugDigStatus = 'breaking'
+     state.destroyPos = block.position.clone()
+     state.destroyingItem = heldItemKey(bot)
++    state.destroyDirection = (block as Block & { face?: number }).face ?? 1
+     return false
+   }
+ 
++  /** The dig going on at the block of the last dig started, without a start (continueDestroyBlock asks sameDestroyTarget, not
++   * isDestroying): after a break, on a block fallen in its place — gravel, sand —, or with the crosshair back on the block
++   * after it left it; the vanilla server and Space Squid take its finish on the earlier start */
++  const continueWithoutStart = (block: Block) => {
++    sendStart(block, true)
++    mouse.breakStartTime = performance.now()
++    mouse.debugDigStatus = 'breaking'
++  }
++
++  /** 26.3: the face dug changed during the dig (CHANGE_DESTROY_DIRECTION, no sequence); the finish names the face of its tick */
++  const followFace = (block: Block & { face?: number }) => {
++    const face = block.face ?? 1
++    bot.targetDigFace = face
++    if (state.destroyDirection === face) return
++    state.destroyDirection = face
++    if (bot.supportFeature('playerActionHasChangeDestroyDirection' as any)) {
++      bot._client.write('block_dig', { status: 1, location: block.position, face, sequence: 0 })
++    }
++  }
++
+   /** MultiPlayerGameMode.continueDestroyBlock, each tick the attack is held on a block the mode may break */
+   const continueDestroy = (block: Block) => {
+     if (state.destroyDelay > 0) {
+@@ -268,10 +309,11 @@ export function vanillaBlockBreaking (bot: Bot) {
+       startDestroy(block)
+       return
+     }
+-    if (!isDestroying() || !state.destroyPos?.equals(block.position) || heldItemKey(bot) !== state.destroyingItem) {
++    if (!sameTarget(block)) {
+       startDestroy(block)
+       return
+     }
++    if (!bot.targetDigBlock?.position.equals(block.position)) continueWithoutStart(block)
+     state.progress = Math.fround(state.progress + Math.fround(tickProgress(block)))
+     state.destroyTicks++
+     if (state.progress >= 1) {
+@@ -279,22 +321,29 @@ export function vanillaBlockBreaking (bot: Bot) {
+       state.progress = 0
+       state.destroyTicks = 0
+       state.destroyDelay = DESTROY_DELAY_TICKS
++      state.destroyDirection = null
+       mouse.debugDigStatus = 'success'
+       // (the block broken locally: mineflayer's diggingCompleted, mineflayer-mouse's reset of the visual)
++      bot.targetDigFace = (block as Block & { face?: number }).face ?? bot.targetDigFace
+       bot.finishDigging()
++      state.continued = false
+       if (mouse.currentBreakBlock) mouse.resetDiggingVisual(mouse.currentBreakBlock.block)
+       return
+     }
++    followFace(block)
+     showStage(block)
+   }
+ 
+   // MultiPlayerGameMode.stopDestroyBlock (the button released, the crosshair on air or an entity): the dig aborted and the
+   // attack strength starting over; not when the crosshair goes to a block that does not break (the arm swings on)
+   const stopDiggingCompletely = mouse.stopDiggingCompletely.bind(mouse)
++  // (a dig going on without its start is not isDestroying: no abort — mineflayer's continued dig sends none —, its progress
++  // kept for the crosshair's return, no reset of the attack strength)
+   mouse.stopDiggingCompletely = (reason, tempStopping = false) => {
+     const destroying = isDestroying()
+     stopDiggingCompletely(reason, tempStopping)
+-    state.progress = 0
++    state.continued = false
++    if (destroying) state.progress = 0
+     if (destroying && !tempStopping) bot.emit('attackStrengthReset')
+   }
+ 
+@@ -322,13 +371,13 @@ export function vanillaBlockBreaking (bot: Bot) {
+ 
+     if (!down) {
+       // continueAttack(false): stopDestroyBlock, and the arm's swing ends
+-      if (mouse.lastButtons[0] || isDestroying()) mouse.stopDiggingCompletely('user stopped')
++      if (mouse.lastButtons[0] || digging()) mouse.stopDiggingCompletely('user stopped')
+       return
+     }
+     // the held item takes the attack button (a piercing weapon stabs: continueAttack digs nothing), or refuses this press
+     // (Player.cannotAttackWithItem: startAttack does nothing, continueAttack goes on the next tick)
+     if (mouse.itemAttack) {
+-      if (mouse.itemAttack === 'item' && isDestroying()) mouse.stopDiggingCompletely('item attack')
++      if (mouse.itemAttack === 'item' && digging()) mouse.stopDiggingCompletely('item attack')
+       return
+     }
+     if (!cursorBlockDiggable) {
+@@ -340,7 +389,7 @@ export function vanillaBlockBreaking (bot: Bot) {
+         if (tick && mouse.missTime <= 0 && state.destroyDelay > 0 && cursorBlock && !AIR_BLOCKS.has(cursorBlock.name)) state.destroyDelay--
+         const { gameMode } = bot.game
+         const swingsOn = !!cursorBlock && !cursorBlock.diggable && gameMode !== 'adventure' && gameMode !== 'spectator'
+-        if (isDestroying() || (!swingsOn && mouse.lastSwingTick >= 0)) mouse.stopDiggingCompletely('block change delay', swingsOn)
++        if (digging() || (!swingsOn && mouse.lastSwingTick >= 0)) mouse.stopDiggingCompletely('block change delay', swingsOn)
+         mouse.maybeStartBreaking(cursorBlock, null, cursorChanged, cursorPositionChanged, true, true)
+       }
+       return
+diff --git a/src/mineflayer/blockSupport.ts b/src/mineflayer/blockSupport.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdd1282109b5faf1a690cc3c5bfe506fc9a503a3
+--- /dev/null
++++ b/src/mineflayer/blockSupport.ts
+@@ -0,0 +1,163 @@
++import type { Block } from 'prismarine-block'
++import type { Vec3 } from 'vec3'
++
++/**
++ * (Orthros) What a block's faces hold up, as the game tests it when a block is placed against it or on it:
++ * BlockState.isFaceSturdy (SupportType.FULL: a wall torch, a button, a lever, a ladder, a door's floor, a fence's or a wall's
++ * neighbour), Block.canSupportCenter (SupportType.CENTER: a standing torch, a lantern), BlockState.isSolid (a sign, a banner),
++ * BlockState.isCollisionShapeFullBlock (a door's hinge) — from the collision boxes the client has. The game's support shape is
++ * the collision shape but for the blocks named in supportBoxes; isSolid is the collision box's size but for the blocks the game
++ * forces (SOLID_ON, SOLID_OFF). All of it was checked state by state (35,723 states) against the answers of the 26.3 server's
++ * own classes: no difference left.
++ * Also Level.hasNeighborSignal as far as the client can tell (maySignal): the client does not run redstone.
++ */
++
++type Dir = 'down' | 'up' | 'north' | 'south' | 'west' | 'east'
++type Box = readonly number[]
++type BlockAt = (pos: Vec3) => Block | null | undefined
++
++/** each face's axis (0 x, 1 y, 2 z) and side */
++const FACE_AXIS: Record<Dir, [number, boolean]> = {
++  down: [1, false], up: [1, true], north: [2, false], south: [2, true], west: [0, false], east: [0, true],
++}
++const EPSILON = 1e-7
++const FULL_BLOCK: Box[] = [[0, 0, 0, 1, 1, 1]]
++
++/** VoxelShape.getFaceShape: the boxes that reach the face, as rectangles on its plane (the two other axes, x y z order) */
++const faceRects = (boxes: readonly Box[], dir: Dir): Box[] => {
++  const [axis, positive] = FACE_AXIS[dir]
++  const [u, v] = [0, 1, 2].filter(i => i !== axis)
++  const at = positive ? 1 - EPSILON : EPSILON
++  return boxes.filter(box => box[axis] < at && box[axis + 3] > at).map(box => [box[u], box[v], box[u + 3], box[v + 3]])
++}
++
++/** Whether the rectangles cover the region [u1, v1, u2, v2] (Shapes.joinIsNotEmpty(region, face, ONLY_FIRST) is false) */
++const covers = (rects: readonly Box[], [u1, v1, u2, v2]: Box) => {
++  const cuts = (a: number, b: number, lo: number, hi: number) => [...new Set([lo, hi, ...rects.flatMap(r => [r[a], r[b]])])]
++    .filter(c => c >= lo && c <= hi).sort((p, q) => p - q)
++  const us = cuts(0, 2, u1, u2)
++  const vs = cuts(1, 3, v1, v2)
++  for (let i = 0; i + 1 < us.length; i++) {
++    for (let j = 0; j + 1 < vs.length; j++) {
++      const u = (us[i] + us[i + 1]) / 2
++      const v = (vs[j] + vs[j + 1]) / 2
++      if (!rects.some(r => r[0] <= u && u <= r[2] && r[1] <= v && v <= r[3])) return false
++    }
++  }
++  return true
++}
++
++const props = (block: Block) => block.getProperties() as Record<string, string | number | boolean>
++
++/** BlockState.getBlockSupportShape: the collision boxes, but for the blocks whose class gives another shape */
++const supportBoxes = (block: Block): readonly Box[] => {
++  const { name } = block
++  // LeavesBlock: none; MudBlock, SoulSandBlock: a whole block (their collision box is lower)
++  if (name.endsWith('_leaves')) return []
++  if (name === 'mud' || name === 'soul_sand') return FULL_BLOCK
++  // SnowLayerBlock: its layers (the collision box has one less)
++  if (name === 'snow') return [[0, 0, 0, 1, Number(props(block).layers) / 8, 1]]
++  // ChorusFlowerBlock: a box short of the top and the sides
++  if (name === 'chorus_flower') return [[1 / 16, 0, 1 / 16, 15 / 16, 15 / 16, 15 / 16]]
++  // FenceGateBlock: open none, closed its bars (5 to 16 high, whatever in_wall: not its 24-high collision box)
++  if (name.endsWith('_fence_gate')) {
++    if (props(block).open === true) return []
++    const alongX = props(block).facing === 'north' || props(block).facing === 'south'
++    return alongX ? [[0, 5 / 16, 6 / 16, 1, 1, 10 / 16]] : [[6 / 16, 5 / 16, 0, 10 / 16, 1, 1]]
++  }
++  // hanging signs: their outline (a wall one holds at its top and bottom centres; a ceiling one at its bottom, and at its top
++  // too when it is turned off the axes: a column then)
++  if (name.endsWith('_wall_hanging_sign')) return [[1 / 16, 0, 6 / 16, 15 / 16, 1, 10 / 16]]
++  if (name.endsWith('_hanging_sign')) {
++    return Number(props(block).rotation) % 4 === 0 ? [[1 / 16, 0, 6 / 16, 15 / 16, 10 / 16, 10 / 16]] : [[3 / 16, 0, 3 / 16, 13 / 16, 1, 13 / 16]]
++  }
++  // (an open shulker box: the server's block entity; the client has it closed, a whole block)
++  return (block.shapes ?? []) as Box[]
++}
++
++/** BlockState.isFaceSturdy(SupportType.FULL): the whole face */
++export const faceSturdy = (block: Block | null | undefined, dir: Dir): boolean => !!block && covers(faceRects(supportBoxes(block), dir), [0, 0, 1, 1])
++
++/** SupportType.CENTER's test shape (Block.column(2, 0, 10): x and z 7 to 9, y 0 to 10) seen from each face */
++const CENTER: Record<Dir, Box> = {
++  down: [7 / 16, 7 / 16, 9 / 16, 9 / 16], up: [7 / 16, 7 / 16, 9 / 16, 9 / 16],
++  north: [7 / 16, 0, 9 / 16, 10 / 16], south: [7 / 16, 0, 9 / 16, 10 / 16],
++  west: [0, 7 / 16, 10 / 16, 9 / 16], east: [0, 7 / 16, 10 / 16, 9 / 16],
++}
++
++/** Block.canSupportCenter: the face's centre */
++export const supportsCenter = (block: Block | null | undefined, dir: Dir): boolean => !!block && covers(faceRects(supportBoxes(block), dir), CENTER[dir])
++
++/** Whether the block's collision boxes, at its bottom face (getCollisionShape().getFaceShape(DOWN)), cover the region of the x z
++ * plane [x1, z1, x2, z2] (WallBlock.isCovered: a wall's side made tall, its post raised by the block above) */
++export const bottomCovers = (block: Block | null | undefined, region: Box): boolean => !!block && covers(faceRects((block.shapes ?? []) as Box[], 'down'), region)
++
++/** Block.isShapeFullBlock(collision shape): the collision boxes fill the block */
++export const isCollisionFullBlock = (block: Block | null | undefined): boolean => {
++  const boxes = (block?.shapes ?? []) as Box[]
++  if (!boxes.length) return false
++  // (each cell between the boxes' bounds inside one of them)
++  const cuts = (axis: number) => [...new Set([0, 1, ...boxes.flatMap(b => [b[axis], b[axis + 3]])])].filter(c => c >= 0 && c <= 1).sort((p, q) => p - q)
++  const [xs, ys, zs] = [cuts(0), cuts(1), cuts(2)]
++  const mid = (cs: number[], i: number) => (cs[i] + cs[i + 1]) / 2
++  for (let i = 0; i + 1 < xs.length; i++) {
++    for (let j = 0; j + 1 < ys.length; j++) {
++      for (let k = 0; k + 1 < zs.length; k++) {
++        const [x, y, z] = [mid(xs, i), mid(ys, j), mid(zs, k)]
++        if (!boxes.some(b => b[0] <= x && x <= b[3] && b[1] <= y && y <= b[4] && b[2] <= z && z <= b[5])) return false
++      }
++    }
++  }
++  return true
++}
++
++/** The blocks the game makes solid (BlockBehaviour.Properties.forceSolidOn) or not (forceSolidOff) whatever their box */
++const SOLID_ON = /_sign$|_banner$|_pressure_plate$|_wall$|_fence_gate$|_chain$|^chain$|lantern$|lightning_rod$|amethyst_(cluster|bud)$|^dead_\w+_coral(_wall)?(_fan)?$|^(cobweb|moving_piston|cake|powder_snow_cauldron|dried_ghast|conduit|bamboo_sapling|bell|sculk_vein|pointed_dripstone|sulfur_spike|turtle_egg)$/
++const SOLID_OFF = /^(ladder|snow|end_rod|chorus_plant|chorus_flower|scaffolding|azalea|flowering_azalea|big_dripleaf)$/
++
++/** BlockState.isSolid (BlockStateBase.calculateSolid): forced, else a collision box large enough (its mean side at least 0.729,
++ * or a whole block high) */
++export const isSolid = (block: Block | null | undefined): boolean => {
++  if (!block) return false
++  if (SOLID_ON.test(block.name)) return true
++  if (SOLID_OFF.test(block.name)) return false
++  const boxes = (block.shapes ?? []) as Box[]
++  if (!boxes.length) return false
++  const min = [0, 1, 2].map(axis => Math.min(...boxes.map(b => b[axis])))
++  const max = [0, 1, 2].map(axis => Math.max(...boxes.map(b => b[axis + 3])))
++  const size = (max[0] - min[0] + max[1] - min[1] + max[2] - min[2]) / 3
++  return size >= 0.729_166_666_666_666_6 || max[1] - min[1] >= 1
++}
++
++/** A block that may be sending a redstone signal now: a redstone block, anything powered, with power, a lit redstone torch,
++ * a trapped chest (its viewers are the server's) */
++const maySignalFrom = (block: Block | null | undefined) => {
++  if (!block) return false
++  if (block.name === 'redstone_block' || block.name === 'trapped_chest') return true
++  const state = props(block)
++  if (state.powered === true || Number(state.power) > 0) return true
++  return state.lit === true && /^redstone_(wall_)?torch$/.test(block.name)
++}
++
++const STEPS: Array<[number, number, number]> = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
++
++/**
++ * Level.hasNeighborSignal at these positions, as far as the client can tell: false when nothing within two steps could be
++ * sending a signal (a neighbour's own, or one through a neighbour that conducts it) — the game's answer then; true when
++ * something might (the client does not run redstone: the caller predicts nothing)
++ */
++export const maySignal = (blockAt: BlockAt, positions: Vec3[]): boolean => {
++  const seen = new Set<string>()
++  for (const pos of positions) {
++    for (const [ax, ay, az] of STEPS) {
++      for (const [bx, by, bz] of [[0, 0, 0], ...STEPS]) {
++        const at = pos.offset(ax + bx, ay + by, az + bz)
++        const key = `${at.x},${at.y},${at.z}`
++        if (seen.has(key) || positions.some(p => p.equals(at))) continue
++        seen.add(key)
++        if (maySignalFrom(blockAt(at))) return true
++      }
++    }
++  }
++  return false
++}
+diff --git a/src/mineflayer/blockSupport.verify.test.ts b/src/mineflayer/blockSupport.verify.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d98b13174a1e136f774ef02c94820e4a60203b10
+--- /dev/null
++++ b/src/mineflayer/blockSupport.verify.test.ts
+@@ -0,0 +1,33 @@
++import fs from 'node:fs'
++import { expect, test } from 'vitest'
++import minecraftData from 'minecraft-data'
++import PrismarineBlock from 'prismarine-block'
++import { faceSturdy, isCollisionFullBlock, isSolid, supportsCenter } from './blockSupport'
++
++// SCRATCH (not committed): blockSupport.ts against the 26.3 server's own answers (DumpBlockSupport.java)
++const DIRS = ['down', 'up', 'north', 'south', 'west', 'east'] as const
++test('every 26.3 block state', () => {
++  const md = minecraftData('26.3') as any
++  const Block = PrismarineBlock('26.3')
++  const wrong: string[] = []
++  let count = 0
++  for (const line of fs.readFileSync('/tmp/orthros-scratch/mcdev/placement-prediction-leftovers/verify/dump.raw', 'utf8').split('\n')) {
++    if (!line.startsWith('{"n"')) continue
++    const d = JSON.parse(line)
++    const data = md.blocksByName[d.n]
++    let id = 0
++    for (const st of data.states ?? []) {
++      const v = d.p[st.name]
++      id = id * st.num_values + (st.type === 'bool' ? (v === 'true' ? 0 : 1) : st.values.indexOf(v))
++    }
++    const b = Block.fromStateId(data.minStateId + id, 0)
++    count++
++    const bits = (fn: (block: any, dir: any) => boolean) => DIRS.reduce((acc, dir, i) => acc | (fn(b, dir) ? 1 << i : 0), 0)
++    if (isSolid(b) !== d.solid) wrong.push(`solid ${d.n} ${line.slice(0, 120)}`)
++    if (bits(faceSturdy) !== d.full) wrong.push(`full ${d.n} ${bits(faceSturdy)} ${d.full} ${JSON.stringify(d.p)}`)
++    if (bits(supportsCenter) !== d.center) wrong.push(`center ${d.n} ${bits(supportsCenter)} ${d.center} ${JSON.stringify(d.p)}`)
++    if (isCollisionFullBlock(b) !== d.cfull) wrong.push(`cfull ${d.n} ${JSON.stringify(d.p)}`)
++  }
++  console.log(`${count} states, ${wrong.length} differences`)
++  expect(wrong.slice(0, 40)).toEqual([])
++})
+diff --git a/src/mineflayer/placementPrediction.ts b/src/mineflayer/placementPrediction.ts
+index 5a0e946ba32bc7745c1d4eb5e80131051b5c049a..b9b02c6488f78fbeded41782c5772fb03c3887eb 100644
+--- a/src/mineflayer/placementPrediction.ts
++++ b/src/mineflayer/placementPrediction.ts
+@@ -1,17 +1,24 @@
+ import type { Bot } from 'mineflayer'
+ import type { Block } from 'prismarine-block'
++import type { Item } from 'prismarine-item'
+ import PrismarineBlock from 'prismarine-block'
+ import { Vec3 } from 'vec3'
++import { itemToBlockRemaps } from 'mineflayer-mouse/dist/itemBlocksStatic'
+ import { blockHasTag } from './blockPredicate'
++import { bottomCovers, faceSturdy, isCollisionFullBlock, isSolid, maySignal, supportsCenter } from './blockSupport'
+ 
+ /**
+  * The block a placement shows before the server's answer (mineflayer-mouse's blockPlacePredictionHandler): vanilla's
+- * BlockItem.getPlacementState — Block.getStateForPlacement from the click (BlockPlaceContext) — for the common families
+- * (stairs, slabs, logs, blocks facing the player or the clicked face, trapdoors, fence gates, buttons and levers, torches,
+- * signs, banners and heads on a wall or standing, beds' foot, lanterns), else no prediction (null: the server's block one
+- * round trip later, as vanilla shows it for a block it cannot predict either): a door (two blocks), a block that joins its
+- * neighbours (chests, fences, walls, panes, redstone), one that needs a support (plants, rails, carpets on nothing…), or a
+- * click where the plugin would put the block at the wrong position (a replaceable block clicked, a slab completed).
++ * BlockItem.getPlacementState — Block.getStateForPlacement from the click (BlockPlaceContext), kept only where the block
++ * survives (canSurvive) — for the common families (stairs, slabs, logs, blocks facing the player or the clicked face, doors,
++ * trapdoors, fence gates, chests, fences, panes, walls, leaves, buttons and levers, torches, signs, banners and heads on a wall
++ * or standing, beds' foot, lanterns, ladders), the supports tested on the blocks' own faces (blockSupport.ts), else no
++ * prediction (null: the server's block one round trip later, as vanilla shows it for a block it cannot predict either): a
++ * block that needs a support the client does not check (plants, rails, carpets…), a door, trapdoor or gate where redstone
++ * might power it, or a click where the plugin would put the block at the wrong position (a replaceable block clicked, a slab
++ * completed). placementEffects then gives what the same placement changes around it, as the game's client does: a door's upper
++ * half (DoorBlock.setPlacedBy), and the neighbours that join it (Level.setBlock's neighbour shape updates: fences, panes,
++ * walls, chests, stairs, fence gates).
+  */
+ 
+ export type Dir = 'down' | 'up' | 'north' | 'south' | 'west' | 'east'
+@@ -23,6 +30,7 @@ const CLOCKWISE: Partial<Record<Dir, Dir>> = { north: 'east', east: 'south', sou
+ const COUNTER_CLOCKWISE: Partial<Record<Dir, Dir>> = { north: 'west', west: 'south', south: 'east', east: 'north' }
+ /** mineflayer-mouse's face numbers (directionToVector) */
+ export const FACES: Dir[] = ['down', 'up', 'north', 'south', 'west', 'east']
++const HORIZONTAL: Dir[] = ['north', 'east', 'south', 'west']
+ const isHorizontal = (d: Dir) => d !== 'up' && d !== 'down'
+ export const axisOf = (d: Dir) => (d === 'up' || d === 'down' ? 'y' : d === 'north' || d === 'south' ? 'z' : 'x')
+ const offset = (pos: Vec3, d: Dir) => pos.offset(...VECTORS[d])
+@@ -85,47 +93,111 @@ export const isReplaceable = (bot: Bot, block: Block | null | undefined) => {
+   return blockHasTag(bot, 'replaceable', block) ?? FALLBACK_REPLACEABLE.test(block.name)
+ }
+ 
+-/** A full cube that gives any face a sturdy support (Block.isFaceSturdy, roughly: a solid full block) */
+-const isSturdy = (block: Block | null | undefined) => {
+-  const shapes = block?.shapes
+-  return !!shapes && shapes.length === 1 && shapes[0].every((v, index) => v === (index < 3 ? 0 : 1))
++/** Level.getFluidState(pos).is(Fluids.WATER): a water source, or a block holding one (waterlogged, seagrass, kelp, a bubble
++ * column) — what a waterloggable block placed there keeps */
++const isWaterSource = (block: Block | null | undefined) => {
++  if (!block) return false
++  if (block.name === 'water') return Number(block.getProperties().level) === 0
++  return (block.getProperties() as State).waterlogged === true || /^(seagrass|tall_seagrass|kelp|kelp_plant|bubble_column)$/.test(block.name)
+ }
+ 
+-const isWater = (block: Block | null | undefined) => block?.name === 'water' && Number(block.getProperties().level) === 0
+-
++type BlockAt = (pos: Vec3) => Block | null
+ type Context = {
+   bot: Bot
++  /** the world as the placement sees it */
++  read: BlockAt
+   /** where the block goes */
+   pos: Vec3
+   /** the clicked face (BlockHitResult.getDirection) */
+   face: Dir
++  /** the click (BlockPlaceContext.getClickLocation) */
++  click: Vec3
+   /** the click's height within the placement position (clickLocation.y - clickedPos.y) */
+   clickY: number
+   /** the block clicked was replaced (BlockPlaceContext.replacingClickedOnBlock) */
+   replacingClicked: boolean
+ }
+ type State = Record<string, string | number | boolean>
++/** a family's state: [the block ('' the item's own, else its wall variant), its properties]; 'refused': the game's null (nothing
++ * placed, the use fails); null: no prediction (the client cannot tell); undefined: no family */
++type Placement = [string, State] | 'refused' | null | undefined
+ 
+-const blockAt = (ctx: Context, pos: Vec3) => ctx.bot.world.getBlock(pos) as Block | null
++const blockAt = (ctx: Context, pos: Vec3) => ctx.read(pos)
+ const props = (block: Block | null | undefined): State => (block ? block.getProperties() as State : {})
++/** Player.isSecondaryUseActive */
++const sneaking = (bot: Bot) => !!((bot as any).controlState?.sneak ?? bot.getControlState?.('sneak'))
+ 
+-// ---------- Block.getStateForPlacement, by family ----------
++// ---------- what joins what (connectsTo, attachsTo; the game's block tags, else the names) ----------
++
++const inTag = (bot: Bot, tag: string, block: Block, fallback: boolean) => blockHasTag(bot, tag, block) ?? fallback
++const isWallBlock = (bot: Bot, block: Block | null | undefined) => !!block && inTag(bot, 'walls', block, block.name.endsWith('_wall'))
++const isFence = (bot: Bot, block: Block) => inTag(bot, 'fences', block, block.name.endsWith('_fence'))
++const isWoodenFence = (bot: Bot, block: Block) => inTag(bot, 'wooden_fences', block, block.name.endsWith('_fence') && block.name !== 'nether_brick_fence')
++const isFenceGate = (block: Block) => block.name.endsWith('_fence_gate')
++/** IronBarsBlock: iron and copper bars, glass panes */
++const isBarsBlock = (block: Block) => /_pane$|(^|_)bars$/.test(block.name)
++/** Block.isExceptionForConnection: blocks with a full face a fence, a pane or a wall does not join */
++const CONNECTION_EXCEPTIONS = /_leaves$|^(barrier|carved_pumpkin|jack_o_lantern|melon|pumpkin)$|shulker_box$/
++/** FenceGateBlock.connectsToDirection: the gate's sides face `dir` (the direction from it to the block joining it) */
++const gateConnects = (gate: Block, dir: Dir) => axisOf(props(gate).facing as Dir) !== axisOf(dir)
++
++/** FenceBlock.connectsTo: `other` seen from the fence (`dir`: from it to the fence; `sturdy`: its face toward the fence) */
++const fenceConnects = (bot: Bot, fence: Block, other: Block | null | undefined, dir: Dir) => {
++  if (!other) return false
++  if (isFence(bot, other) && isWoodenFence(bot, other) === isWoodenFence(bot, fence)) return true
++  if (isFenceGate(other) && gateConnects(other, dir)) return true
++  return !CONNECTION_EXCEPTIONS.test(other.name) && faceSturdy(other, dir)
++}
++/** IronBarsBlock.attachsTo */
++const barsAttach = (bot: Bot, other: Block | null | undefined, dir: Dir) => {
++  if (!other) return false
++  if ((!CONNECTION_EXCEPTIONS.test(other.name) && faceSturdy(other, dir)) || isBarsBlock(other)) return true
++  return isWallBlock(bot, other)
++}
++/** WallBlock.connectsTo */
++const wallConnects = (bot: Bot, other: Block | null | undefined, dir: Dir) => {
++  if (!other) return false
++  if (isWallBlock(bot, other) || (!CONNECTION_EXCEPTIONS.test(other.name) && faceSturdy(other, dir)) || isBarsBlock(other)) return true
++  return isFenceGate(other) && gateConnects(other, dir)
++}
+ 
+-/** StairBlock.getStairsShape: the shape the neighbouring stairs give */
+-const stairsShape = (ctx: Context, facing: Dir, half: string) => {
++// WallBlock's tests of the block above on the x z plane: its post (Block.column(2, 0, 16)), each side (Block.boxZ(2, 16, 0, 9)
++// turned to the side)
++const WALL_POST = [7 / 16, 7 / 16, 9 / 16, 9 / 16]
++const WALL_SIDE: Record<string, number[]> = {
++  north: [7 / 16, 0, 9 / 16, 9 / 16], south: [7 / 16, 7 / 16, 9 / 16, 1], west: [0, 7 / 16, 9 / 16, 9 / 16], east: [7 / 16, 7 / 16, 1, 9 / 16],
++}
++const WALL_POST_OVERRIDE = /^(torch|soul_torch|redstone_torch|copper_torch|tripwire|cactus_flower)$|_banner$|_pressure_plate$|^(?!.*hanging).*_sign$/
++
++/** WallBlock.updateShape(level, state, topPos, topState, north, east, south, west): each joined side low or tall (the block above
++ * covering that side), the post raised or not (shouldRaisePost) */
++const wallShape = (bot: Bot, above: Block | null | undefined, joined: Record<string, boolean>): State => {
++  const sides: State = {}
++  for (const side of HORIZONTAL) sides[side] = !joined[side] ? 'none' : bottomCovers(above, WALL_SIDE[side]) ? 'tall' : 'low'
++  const none = (side: string) => sides[side] === 'none'
++  let up: boolean
++  if (above && isWallBlock(bot, above) && props(above).up === true) up = true
++  else if ((none('north') && none('south') && none('west') && none('east')) || none('north') !== none('south') || none('west') !== none('east')) up = true
++  else if ((sides.north === 'tall' && sides.south === 'tall') || (sides.east === 'tall' && sides.west === 'tall')) up = false
++  else up = (!!above && inTag(bot, 'wall_post_override', above, WALL_POST_OVERRIDE.test(above.name))) || bottomCovers(above, WALL_POST)
++  return { ...sides, up }
++}
++
++/** StairBlock.getStairsShape: the shape the neighbouring stairs give stairs at `pos` */
++const stairsShape = (read: BlockAt, pos: Vec3, facing: Dir, half: unknown) => {
+   const stairs = (b: Block | null) => (b?.name.endsWith('_stairs') ? props(b) : null)
+   const canTakeShape = (face: Dir) => {
+-    const other = stairs(blockAt(ctx, offset(ctx.pos, face)))
++    const other = stairs(read(offset(pos, face)))
+     return !other || other.facing !== facing || other.half !== half
+   }
+-  const front = stairs(blockAt(ctx, offset(ctx.pos, facing)))
++  const front = stairs(read(offset(pos, facing)))
+   if (front && front.half === half) {
+     const direction = front.facing as Dir
+     if (axisOf(direction) !== axisOf(facing) && canTakeShape(OPPOSITE[direction])) {
+       return direction === COUNTER_CLOCKWISE[facing] ? 'outer_left' : 'outer_right'
+     }
+   }
+-  const back = stairs(blockAt(ctx, offset(ctx.pos, OPPOSITE[facing])))
++  const back = stairs(read(offset(pos, OPPOSITE[facing])))
+   if (back && back.half === half) {
+     const direction = back.facing as Dir
+     if (axisOf(direction) !== axisOf(facing) && canTakeShape(direction)) {
+@@ -135,77 +207,139 @@ const stairsShape = (ctx: Context, facing: Dir, half: string) => {
+   return 'straight'
+ }
+ 
+-/** half for stairs and the type of a single slab: top when the bottom face or a side's upper half is clicked */
+-const clickedTop = (ctx: Context) => ctx.face !== 'up' && (ctx.face === 'down' || ctx.clickY > 0.5)
++/** ChestBlock.chestCanConnectTo: the same chest (copper chests: any copper chest) */
++const isChest = (name: string) => /^(chest|trapped_chest)$|copper_chest$/.test(name)
++const chestJoins = (chest: string, other: Block | null | undefined) => !!other && (other.name === chest || (chest.endsWith('copper_chest') && other.name.endsWith('copper_chest')))
++/** ChestBlock.getConnectedDirection: where a double chest's other half is */
++const chestPartner = (state: State): Dir => (state.type === 'left' ? CLOCKWISE : COUNTER_CLOCKWISE)[state.facing as Dir]!
++
++/** DoorBlock.getHinge: away from the full blocks and towards a door beside it, else by the click's side */
++const doorHinge = (ctx: Context, facing: Dir) => {
++  const above = offset(ctx.pos, 'up')
++  const left = COUNTER_CLOCKWISE[facing]!
++  const right = CLOCKWISE[facing]!
++  const leftBlock = blockAt(ctx, offset(ctx.pos, left))
++  const rightBlock = blockAt(ctx, offset(ctx.pos, right))
++  const full = (b: Block | null) => (isCollisionFullBlock(b) ? 1 : 0)
++  const count = full(rightBlock) + full(blockAt(ctx, offset(above, right))) - full(leftBlock) - full(blockAt(ctx, offset(above, left)))
++  const lowerDoor = (b: Block | null) => !!b?.name.endsWith('_door') && props(b).half === 'lower'
++  const leftDoor = lowerDoor(leftBlock)
++  const rightDoor = lowerDoor(rightBlock)
++  if ((leftDoor && !rightDoor) || count > 0) return 'right'
++  if ((rightDoor && !leftDoor) || count < 0) return 'left'
++  const [stepX, , stepZ] = VECTORS[facing]
++  const dx = ctx.click.x - ctx.pos.x
++  const dz = ctx.click.z - ctx.pos.z
++  return (stepX < 0 && dz < 0.5) || (stepX > 0 && dz > 0.5) || (stepZ < 0 && dx > 0.5) || (stepZ > 0 && dx < 0.5) ? 'right' : 'left'
++}
+ 
+-/** Whether a neighbour holds the block up: a sturdy full cube yes; air or a replaceable block no; anything else (a fence, a
+- * chain, a slab, stairs: vanilla's own face and centre tests) unsure, and then no prediction */
+-const support = (ctx: Context, block: Block | null | undefined, needsSturdy: boolean): 'yes' | 'no' | 'unsure' => {
+-  if (!block || isReplaceable(ctx.bot, block)) return 'no'
+-  if (!needsSturdy || isSturdy(block)) return 'yes'
+-  return 'unsure'
++/** Level.getMaxY: the highest block of the world */
++const worldMaxY = (bot: Bot) => {
++  const game = bot.game as { minY?: number, height?: number }
++  return (game.minY ?? 0) + (game.height ?? 256) - 1
+ }
+ 
++// ---------- Block.getStateForPlacement, by family ----------
++
++/** half for stairs and the type of a single slab: top when the bottom face or a side's upper half is clicked */
++const clickedTop = (ctx: Context) => ctx.face !== 'up' && (ctx.face === 'down' || ctx.clickY > 0.5)
++
+ /** WallTorchBlock / WallSignBlock / WallBannerBlock / WallSkullBlock / LadderBlock: facing away from the first wall, in the
+- * looking order, that holds it (undefined: none; null: unsure) */
+-const wallFacing = (ctx: Context, needsSturdy: boolean): Dir | null | undefined => {
++ * looking order, that holds it (`holds`: the wall block, the direction from the block to the wall); undefined: none */
++const wallFacing = (ctx: Context, holds: (wall: Block | null, toWall: Dir) => boolean): Dir | undefined => {
+   for (const direction of lookingOrder(ctx)) {
+     if (!isHorizontal(direction)) continue
+-    // (the wall is at pos + direction; the block faces the opposite way)
+-    const held = support(ctx, blockAt(ctx, offset(ctx.pos, direction)), needsSturdy)
+-    if (held === 'yes') return OPPOSITE[direction]
+-    if (held === 'unsure') return null
++    if (holds(blockAt(ctx, offset(ctx.pos, direction)), direction)) return OPPOSITE[direction]
+   }
+   return undefined
+ }
+ 
+-/** StandingAndWallBlockItem.getPlacementState: standing on the floor, or the wall variant, in looking order (never hung).
+- * Held by a sturdy face (torches), by any block (signs, banners), or standing anywhere (heads: SkullBlock has no survival
+- * rule, WallSkullBlock wants a block that is not replaceable) */
+-const standingOrWall = (ctx: Context, standing: () => State, wall: string, held: 'sturdy' | 'block' | 'head'): [string, State] | null => {
+-  const needsSturdy = held === 'sturdy'
+-  const facing = wallFacing(ctx, needsSturdy)
++/** StandingAndWallBlockItem.getPlacementState: standing on the floor, or the wall variant, in looking order (never hung) —
++ * the first that survives: torches on a floor's centre or a wall's sturdy face, signs and banners on a solid block, heads
++ * standing anywhere (SkullBlock has no survival rule) or on a wall that is not replaceable (WallSkullBlock) */
++const standingOrWall = (ctx: Context, standing: () => State, wall: string, held: 'torch' | 'solid' | 'head'): Placement => {
++  const floorHolds = held === 'head' || (held === 'torch'
++    ? supportsCenter(blockAt(ctx, offset(ctx.pos, 'down')), 'up')
++    : isSolid(blockAt(ctx, offset(ctx.pos, 'down'))))
++  const facing = wallFacing(ctx, (block, toWall) => {
++    if (held === 'torch') return faceSturdy(block, OPPOSITE[toWall])
++    if (held === 'solid') return isSolid(block)
++    return !isReplaceable(ctx.bot, block)
++  })
+   for (const direction of lookingOrder(ctx)) {
+     if (direction === 'up') continue
+     if (direction === 'down') {
+-      const floor = held === 'head' ? 'yes' : support(ctx, blockAt(ctx, offset(ctx.pos, 'down')), needsSturdy)
+-      if (floor === 'yes') return ['', standing()]
+-      if (floor === 'unsure') return null
++      if (floorHolds) return ['', standing()]
+       continue
+     }
+-    if (facing === null) return null
+     if (facing) return [wall, { facing }]
+   }
+-  return null
++  return 'refused'
+ }
+ 
+ /** RotationSegment.convertToSegment: a sign's, banner's or head's 16 rotations */
+ const rotationSegment = (degrees: number) => Math.floor(degrees / 22.5 + 0.5) & 15
+ 
+-/** The state a family gives ('' as the block name: the item's own block; another name: its wall variant), undefined: no family */
+-const familyState = (ctx: Context, name: string, state: State): [string, State] | null | undefined => {
++/** The state a family gives */
++const familyState = (ctx: Context, name: string, state: State): Placement => {
+   const { bot } = ctx
+   const has = (property: string) => property in state
+   const horizontal = horizontalDirection(bot)
+   const looking = nearestLookingDirections(bot)[0]
+-  const waterlogged: State = has('waterlogged') ? { waterlogged: isWater(blockAt(ctx, ctx.pos)) } : {}
++  const waterlogged: State = has('waterlogged') ? { waterlogged: isWaterSource(blockAt(ctx, ctx.pos)) } : {}
+ 
+   if (name.endsWith('_stairs')) {
+     const half = clickedTop(ctx) ? 'top' : 'bottom'
+-    return ['', { facing: horizontal, half, shape: stairsShape(ctx, horizontal, half), ...waterlogged }]
++    return ['', { facing: horizontal, half, shape: stairsShape(ctx.read, ctx.pos, horizontal, half), ...waterlogged }]
+   }
+   if (name.endsWith('_slab')) return ['', { type: clickedTop(ctx) ? 'top' : 'bottom', ...waterlogged }]
++  // DoorBlock: below the world's top, the block above replaceable (the upper half: placementEffects), a sturdy floor
++  // (canSurvive); open and powered with a signal (hasNeighborSignal: no prediction near redstone)
++  if (name.endsWith('_door')) {
++    const above = offset(ctx.pos, 'up')
++    if (ctx.pos.y >= worldMaxY(bot) || !isReplaceable(bot, blockAt(ctx, above))) return 'refused'
++    if (!faceSturdy(blockAt(ctx, offset(ctx.pos, 'down')), 'up')) return 'refused'
++    if (maySignal(ctx.read, [ctx.pos, above])) return null
++    return ['', { facing: horizontal, hinge: doorHinge(ctx, horizontal), open: false, powered: false, half: 'lower' }]
++  }
+   if (name.endsWith('_trapdoor')) {
++    if (maySignal(ctx.read, [ctx.pos])) return null
+     if (!ctx.replacingClicked && isHorizontal(ctx.face)) {
+       return ['', { facing: ctx.face, half: ctx.clickY > 0.5 ? 'top' : 'bottom', ...waterlogged }]
+     }
+     return ['', { facing: OPPOSITE[horizontal], half: ctx.face === 'up' ? 'bottom' : 'top', ...waterlogged }]
+   }
+   if (name.endsWith('_fence_gate')) {
+-    const wall = (d: Dir) => !!blockAt(ctx, offset(ctx.pos, d))?.name.endsWith('_wall')
++    if (maySignal(ctx.read, [ctx.pos])) return null
++    const wall = (d: Dir) => isWallBlock(bot, blockAt(ctx, offset(ctx.pos, d)))
+     const inWall = axisOf(horizontal) === 'z' ? wall('west') || wall('east') : wall('north') || wall('south')
+     return ['', { facing: horizontal, in_wall: inWall }]
+   }
++  // ChestBlock: facing the player, joined to a single chest of the same kind beside it facing the same way — the clicked one
++  // while sneaking (on its side, it takes that chest's facing), none else while sneaking
++  if (isChest(name)) {
++    const partnerFacing = (d: Dir) => {
++      const other = blockAt(ctx, offset(ctx.pos, d))
++      return chestJoins(name, other) && props(other).type === 'single' ? props(other).facing as Dir : null
++    }
++    const secondary = sneaking(bot)
++    let facing = OPPOSITE[horizontal]
++    let type = 'single'
++    if (isHorizontal(ctx.face) && secondary) {
++      const partner = partnerFacing(OPPOSITE[ctx.face])
++      if (partner && axisOf(partner) !== axisOf(ctx.face)) {
++        facing = partner
++        type = COUNTER_CLOCKWISE[facing] === OPPOSITE[ctx.face] ? 'right' : 'left'
++      }
++    }
++    if (type === 'single' && !secondary) {
++      if (facing === partnerFacing(CLOCKWISE[facing]!)) type = 'left'
++      else if (facing === partnerFacing(COUNTER_CLOCKWISE[facing]!)) type = 'right'
++    }
++    // (a copper chest joined takes the less oxidised of the two: not ported)
++    if (name.endsWith('copper_chest') && type !== 'single') return null
++    return ['', { facing, type, ...waterlogged }]
++  }
+   if (name.endsWith('_bed')) {
+     // (the foot only, as vanilla's client: the head is the server's, BedBlock.setPlacedBy)
+     return isReplaceable(bot, blockAt(ctx, offset(ctx.pos, horizontal))) ? ['', { facing: horizontal, part: 'foot' }] : null
+@@ -216,52 +350,65 @@ const familyState = (ctx: Context, name: string, state: State): [string, State]
+       const next: State = direction === 'up' || direction === 'down'
+         ? { face: direction === 'up' ? 'ceiling' : 'floor', facing: horizontal }
+         : { face: 'wall', facing: OPPOSITE[direction] }
+-      const held = name === 'grindstone' ? 'yes' : support(ctx, blockAt(ctx, offset(ctx.pos, direction)), true)
+-      if (held === 'yes') return ['', next]
+-      if (held === 'unsure') return null
++      if (name === 'grindstone' || faceSturdy(blockAt(ctx, offset(ctx.pos, direction)), OPPOSITE[direction])) return ['', next]
+     }
+-    return null
++    return 'refused'
+   }
+   if (name === 'torch' || name === 'soul_torch' || name === 'redstone_torch' || name === 'copper_torch') {
+     const wall = name === 'torch' ? 'wall_torch' : name.replace(/_torch$/, '_wall_torch')
+-    return standingOrWall(ctx, (): State => (has('lit') ? { lit: true } : {}), wall, 'sturdy')
++    return standingOrWall(ctx, (): State => (has('lit') ? { lit: true } : {}), wall, 'torch')
+   }
+   if (name.endsWith('_sign') && !name.endsWith('_hanging_sign') && has('rotation')) {
+-    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot + 180), ...waterlogged }), name.replace(/_sign$/, '_wall_sign'), 'block')
++    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot + 180), ...waterlogged }), name.replace(/_sign$/, '_wall_sign'), 'solid')
+   }
+   if (name.endsWith('_banner') && has('rotation')) {
+-    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot + 180) }), name.replace(/_banner$/, '_wall_banner'), 'block')
++    return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot + 180) }), name.replace(/_banner$/, '_wall_banner'), 'solid')
+   }
+   if ((name.endsWith('_head') || name.endsWith('_skull')) && has('rotation')) {
+     const wall = name.replace(/_(head|skull)$/, '_wall_$1')
+     return standingOrWall(ctx, () => ({ rotation: rotationSegment(playerRotation(bot).yRot) }), wall, 'head')
+   }
++  // LanternBlock: hung or standing, in looking order, on the centre of the face it holds to
+   if (name === 'lantern' || name === 'soul_lantern' || name.endsWith('copper_lantern')) {
+     for (const direction of lookingOrder(ctx)) {
+       if (isHorizontal(direction)) continue
+-      const held = support(ctx, blockAt(ctx, offset(ctx.pos, direction)), true)
+-      if (held === 'yes') return ['', { hanging: direction === 'up', ...waterlogged }]
+-      if (held === 'unsure') return null
++      if (supportsCenter(blockAt(ctx, offset(ctx.pos, direction)), OPPOSITE[direction])) return ['', { hanging: direction === 'up', ...waterlogged }]
+     }
+-    return null
++    return 'refused'
+   }
+   if (name === 'ladder') {
+-    const facing = wallFacing(ctx, true)
+-    return facing ? ['', { facing, ...waterlogged }] : null
+-  }
+-  // FenceBlock / IronBarsBlock: joined to the same kind of fence, a gate across it, panes and bars, walls, a full face
+-  if (name.endsWith('_fence') || /_pane$|_bars$/.test(name)) {
+-    const fence = name.endsWith('_fence')
+-    const wooden = name !== 'nether_brick_fence'
+-    const connects = (d: Dir) => {
+-      const neighbour = blockAt(ctx, offset(ctx.pos, d))
+-      if (!neighbour) return false
+-      if (fence && neighbour.name.endsWith('_fence')) return (neighbour.name !== 'nether_brick_fence') === wooden
+-      if (fence && neighbour.name.endsWith('_fence_gate')) return axisOf(props(neighbour).facing as Dir) !== axisOf(d)
+-      if (!fence && (/_pane$|_bars$/.test(neighbour.name) || neighbour.name.endsWith('_wall'))) return true
+-      return isSturdy(neighbour) && !CONNECTION_EXCEPTIONS.test(neighbour.name)
++    // (a ladder clicked on its front: none in front of it)
++    const clicked = blockAt(ctx, offset(ctx.pos, OPPOSITE[ctx.face]))
++    if (!ctx.replacingClicked && clicked?.name === 'ladder' && props(clicked).facing === ctx.face) return 'refused'
++    const facing = wallFacing(ctx, (block, toWall) => faceSturdy(block, OPPOSITE[toWall]))
++    return facing ? ['', { facing, ...waterlogged }] : 'refused'
++  }
++  // FenceBlock, IronBarsBlock (panes, bars), WallBlock: joined to what is beside them (and walls by what is above)
++  if (name.endsWith('_fence') || isBarsBlock({ name } as Block) || (name.endsWith('_wall') && has('up'))) {
++    const placed = PrismarineBlock(bot.version).fromStateId((bot.registry.blocksByName[name] as any).defaultState, 0)
++    const joined: Record<string, boolean> = {}
++    for (const side of HORIZONTAL) {
++      const neighbour = blockAt(ctx, offset(ctx.pos, side as Dir))
++      const toFence = OPPOSITE[side as Dir]
++      joined[side] = name.endsWith('_fence') ? fenceConnects(bot, placed, neighbour, toFence)
++        : isBarsBlock(placed) ? barsAttach(bot, neighbour, toFence) : wallConnects(bot, neighbour, toFence)
++    }
++    if (name.endsWith('_wall')) return ['', { ...wallShape(bot, blockAt(ctx, offset(ctx.pos, 'up')), joined), ...waterlogged }]
++    return ['', { ...joined, ...waterlogged }]
++  }
++  // LeavesBlock: persistent, its distance from the nearest log (or leaves' distance) beside it
++  if (name.endsWith('_leaves') && has('distance')) {
++    let distance = 7
++    for (const direction of FACES) {
++      const neighbour = blockAt(ctx, offset(ctx.pos, direction))
++      if (!neighbour) continue
++      const own = inTag(bot, 'prevents_nearby_leaf_decay', neighbour, inTag(bot, 'logs', neighbour, /_(log|wood|stem|hyphae)$/.test(neighbour.name)))
++        ? 0
++        : neighbour.name.endsWith('_leaves') ? Number(props(neighbour).distance ?? 7) : 7
++      distance = Math.min(distance, own + 1)
++      if (distance === 1) break
+     }
+-    return ['', { north: connects('north'), east: connects('east'), south: connects('south'), west: connects('west'), ...waterlogged }]
++    return ['', { persistent: true, distance, ...waterlogged }]
+   }
+   if (name === 'hopper') {
+     const facing = OPPOSITE[ctx.face]
+@@ -279,35 +426,41 @@ const familyState = (ctx: Context, name: string, state: State): [string, State]
+   if (name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil') return ['', { facing: CLOCKWISE[horizontal]! }]
+   // HorizontalDirectionalBlock facing the player: furnaces, workstations, pumpkins, glazed terracotta, hives…
+   if (has('facing') && Object.keys(state).every(key => ['facing', 'lit', 'waterlogged', 'has_book', 'powered', 'honey_level'].includes(key))
+-    && !/_(door|wall_\w+|button|stairs)$|^(chest|trapped_chest|ender_chest|lectern|decorated_pot|campfire|soul_campfire|repeater|comparator)$/.test(name)) {
++    && !/_(door|wall_\w+|button|stairs)$|^(lectern|decorated_pot|campfire|soul_campfire|repeater|comparator)$/.test(name) && !isChest(name) && name !== 'ender_chest') {
+     return ['', { facing: OPPOSITE[horizontal] }]
+   }
+   if (name === 'ender_chest' || name === 'lectern') return ['', { facing: OPPOSITE[horizontal], ...waterlogged }]
+   if (name === 'decorated_pot') return ['', { facing: horizontal, ...waterlogged }]
+   if (name === 'campfire' || name === 'soul_campfire') {
+-    const water = isWater(blockAt(ctx, ctx.pos))
++    const water = isWaterSource(blockAt(ctx, ctx.pos))
+     const hay = blockAt(ctx, offset(ctx.pos, 'down'))?.name === 'hay_block'
+     return ['', { facing: horizontal, waterlogged: water, lit: !water, signal_fire: hay }]
+   }
+   return undefined
+ }
+ 
+-/** Block.isExceptionForConnection: full blocks a fence or a pane does not join */
+-const CONNECTION_EXCEPTIONS = /_leaves$|^(barrier|carved_pumpkin|jack_o_lantern|melon|pumpkin)$|shulker_box$/
+-
+-/** Properties that make a block depend on the click, the player or its neighbours, beside the ported families (walls,
+- * mushroom blocks and the like keep the plugin's default state until the server's) */
++/** Properties that make a block depend on the click, the player or its neighbours, beside the ported families (mushroom blocks
++ * and the like: no prediction) */
+ const UNPREDICTED_PROPERTIES = ['facing', 'half', 'hinge', 'rotation', 'face', 'attachment', 'part', 'shape', 'orientation',
+   'hanging', 'vertical_direction', 'thickness', 'type', 'candles', 'pickles', 'eggs', 'layers', 'flower_amount', 'segment_amount']
+ /** Blocks that need a support or a place the client does not check (beside those without a collision box) */
+ const NEEDS_SUPPORT = /^(cactus|scaffolding|sugar_cane|bamboo|kelp|big_dripleaf|pointed_dripstone|chorus_flower|chorus_plant|frogspawn|lily_pad|snow|.*_carpet|moss_carpet|pale_moss_carpet|turtle_egg|sniffer_egg|sea_pickle|.*coral.*|.*_sapling|.*_propagule|azalea|flowering_azalea|spore_blossom|hanging_roots|tripwire_hook|tripwire|redstone_wire|.*rail)$/
+ 
++/** The item's block (BlockItem.getBlock; the plugin's remaps: redstone, string…) */
++const blockNameOf = (bot: Bot, item: Item | null | undefined) => {
++  if (!item) return undefined
++  const name = (itemToBlockRemaps as Record<string, string>)[item.name] ?? item.name
++  return bot.registry.blocksByName[name] ? name : undefined
++}
++
+ /**
+- * mineflayer-mouse's blockPlacePredictionHandler: `predicted` is the plugin's guess (the item's block at the position it
+- * computed, a few properties set from the clicked face); the context is the cursor's block (bot.mouse.cursorBlock: its face
+- * and hit point) and the player's look.
++ * mineflayer-mouse's blockPlacePredictionHandler: `predicted` is the plugin's guess (a block of the item at the position it
++ * computed, a few properties set from the clicked face — its name and state are not trusted: prismarine-block's
++ * fromProperties reads an int property's value as its index, so oak leaves came out as spruce leaves); `item` the hand's item
++ * (the main hand's by default); the context is the cursor's block (bot.mouse.cursorBlock: its face and hit point) and the
++ * player's look. `outcome.refused`: the game places nothing there (getPlacementState null: the use fails, no swing).
+  */
+-export function predictPlacement (bot: Bot, predicted: Block): Block | null | undefined {
++export function predictPlacement (bot: Bot, predicted: Block, item?: Item | null, outcome?: { refused?: boolean }): Block | null | undefined {
+   const cursor = (bot.mouse as any)?.cursorBlock as (Block & { face?: number, intersect?: Vec3 }) | null
+   if (!cursor || cursor.face === undefined || !cursor.intersect || !bot.entity) return null
+   if (bot.game.gameMode === 'spectator') return null
+@@ -318,49 +471,146 @@ export function predictPlacement (bot: Bot, predicted: Block): Block | null | un
+   // a snow layer of one; the position must hold something replaceable)
+   const pos = replacingClicked ? cursor.position : offset(cursor.position, face)
+   if (!pos.equals(predicted.position)) return null
++  const name = blockNameOf(bot, item === undefined ? bot.heldItem : item) ?? predicted.name
+   const target = bot.world.getBlock(pos) as Block | null
+   if (!replacingClicked && !isReplaceable(bot, target)) {
+     // (a slab completed: the other half of the same slab)
+-    if (target?.name === predicted.name && predicted.name.endsWith('_slab') && props(target).type !== 'double') {
+-      return withState(bot, predicted, '', { type: 'double', waterlogged: false })
++    if (target?.name === name && name.endsWith('_slab') && props(target).type !== 'double') {
++      return withState(bot, name, pos, { type: 'double', waterlogged: false })
+     }
+     return null
+   }
+   // (an item that places the same block onto a slab, candles, pickles, eggs: adds to the clicked one, at its position)
+-  if (clicked?.name === predicted.name && !replacingClicked && /_slab$|candle$|^(sea_pickle|turtle_egg|pink_petals|wildflowers|leaf_litter)$/.test(predicted.name)) {
++  if (clicked?.name === name && !replacingClicked && /_slab$|candle$|^(sea_pickle|turtle_egg|pink_petals|wildflowers|leaf_litter)$/.test(name)) {
+     return null
+   }
+-  const data = bot.registry.blocksByName[predicted.name] as any
++  const data = bot.registry.blocksByName[name] as any
+   if (!data) return null
+-  const state = props(predicted)
+-  const ctx: Context = { bot, pos, face, clickY: cursor.intersect.y - pos.y, replacingClicked }
+-  const family = familyState(ctx, predicted.name, state)
++  const state = data.states ? Object.fromEntries((data.states as Array<{ name: string }>).map(s => [s.name, true])) : props(predicted)
++  const ctx: Context = {
++    bot, read: p => bot.world.getBlock(p) as Block | null, pos, face, click: cursor.intersect, clickY: cursor.intersect.y - pos.y, replacingClicked,
++  }
++  const family = familyState(ctx, name, state)
++  if (family === 'refused') {
++    if (outcome) outcome.refused = true
++    return null
++  }
+   if (family === null) return null
+   if (family === undefined) {
+-    if (data.boundingBox === 'empty' || NEEDS_SUPPORT.test(predicted.name)) return null
++    if (data.boundingBox === 'empty' || NEEDS_SUPPORT.test(name)) return null
+     if (UNPREDICTED_PROPERTIES.some(property => property in state)) return null
+-    // (the plugin's own guess: its axis — RotatedPillarBlock: the clicked face's — is right, the rest is the default state)
+-    return undefined
++    // (RotatedPillarBlock: the clicked face's axis; a waterloggable block: the water there; the rest its default state)
++    const next: State = {}
++    if ('axis' in state) next.axis = axisOf(face)
++    if ('waterlogged' in state) next.waterlogged = isWaterSource(target)
++    return withState(bot, name, pos, next)
+   }
+   const [blockName, next] = family
+-  return withState(bot, predicted, blockName, next)
++  return withState(bot, blockName || name, pos, next)
+ }
+ 
+-/** The block (the item's own, or its wall variant) with its default state and these properties, at the predicted position */
+-const withState = (bot: Bot, predicted: Block, blockName: string, next: State): Block | null => {
+-  const name = blockName || predicted.name
++/** The state id of a block with these properties (in its states' order, each value's index among its values, booleans true
++ * first) — not prismarine-block's fromProperties, which takes an int property's value for its index (candles 1 to 4, leaves'
++ * distance 1 to 7: another state, or another block); null: a value the version's block does not have */
++const stateIdOf = (data: any, values: State): number | null => {
++  let index = 0
++  for (const property of data.states ?? []) {
++    const value = values[property.name]
++    const i = property.type === 'bool' ? (value === true || value === 'true' ? 0 : 1) : (property.values ?? []).indexOf(String(value))
++    if (i < 0) return null
++    index = index * property.num_values + i
++  }
++  return data.minStateId + index
++}
++
++/** The block `name` with its default state and these properties, at `pos` */
++const withState = (bot: Bot, name: string, pos: Vec3, next: State): Block | null => {
+   const data = bot.registry.blocksByName[name] as any
+   if (!data) return null
+   const Block = PrismarineBlock(bot.version)
+   const defaults = Block.fromStateId(data.defaultState, 0).getProperties() as State
+-  const values: State = {}
+-  for (const property of data.states ?? []) {
+-    const value = property.name in next ? next[property.name] : defaults[property.name]
+-    // (a value the version's block does not have: no prediction)
+-    if (property.type === 'enum' && !property.values?.includes(String(value))) return null
+-    values[property.name] = value
++  let block: Block
++  if (data.states) {
++    const stateId = stateIdOf(data, { ...defaults, ...Object.fromEntries(Object.entries(next).filter(([key]) => key in defaults)) })
++    if (stateId === null) return null
++    block = Block.fromStateId(stateId, 0)
++  } else {
++    // (before 1.13: the block's legacy states)
++    block = Block.fromProperties(data.id, { ...defaults, ...next } as Record<string, string | number>, 0)
+   }
+-  const block = Block.fromProperties(data.id, values as Record<string, string | number>, 0)
+-  block.position = predicted.position
++  block.position = pos
+   return block
+ }
++
++/** The same block with some properties changed */
++const withProps = (bot: Bot, block: Block, next: State, pos = block.position) => withState(bot, block.name, pos, { ...props(block), ...next })
++
++// ---------- what the placement changes around it ----------
++
++/** Block.UPDATE_SHAPE_ORDER */
++const UPDATE_ORDER: Dir[] = ['west', 'east', 'north', 'south', 'down', 'up']
++
++/** BlockBehaviour.updateShape of the families that join their neighbours: `block` at `pos` told that `neighbour` is now in
++ * direction `dir` (null: unchanged) */
++const updateShape = (bot: Bot, read: BlockAt, block: Block, pos: Vec3, dir: Dir, neighbour: Block): Block | null => {
++  const state = props(block)
++  const { name } = block
++  const toward = OPPOSITE[dir]
++  if (isHorizontal(dir) && name.endsWith('_fence') && dir in state) return withProps(bot, block, { [dir]: fenceConnects(bot, block, neighbour, toward) })
++  if (isHorizontal(dir) && isBarsBlock(block) && dir in state) return withProps(bot, block, { [dir]: barsAttach(bot, neighbour, toward) })
++  if (isWallBlock(bot, block) && 'up' in state && dir !== 'down') {
++    // (topUpdate: the sides as they are, the block above new; sideUpdate: that side joined again)
++    const joined: Record<string, boolean> = {}
++    for (const side of HORIZONTAL) joined[side] = side === dir ? wallConnects(bot, neighbour, toward) : state[side] !== 'none'
++    return withProps(bot, block, wallShape(bot, dir === 'up' ? neighbour : read(offset(pos, 'up')), joined))
++  }
++  if (isChest(name) && 'type' in state) {
++    const other = props(neighbour)
++    if (chestJoins(name, neighbour) && isHorizontal(dir)) {
++      if (state.type === 'single' && other.type !== 'single' && state.facing === other.facing && chestPartner(other) === toward) {
++        return withProps(bot, block, { type: other.type === 'left' ? 'right' : 'left' })
++      }
++      return null
++    }
++    return state.type !== 'single' && chestPartner(state) === dir ? withProps(bot, block, { type: 'single' }) : null
++  }
++  if (name.endsWith('_stairs') && isHorizontal(dir)) return withProps(bot, block, { shape: stairsShape(read, pos, state.facing as Dir, state.half) })
++  if (isFenceGate(block) && isHorizontal(dir) && axisOf(dir) === axisOf(CLOCKWISE[state.facing as Dir]!)) {
++    return withProps(bot, block, { in_wall: isWallBlock(bot, neighbour) || isWallBlock(bot, read(offset(pos, toward))) })
++  }
++  return null
++}
++
++/**
++ * What placing `placed` (predictPlacement's block, at its position) also changes, as the game's client shows it at once:
++ * a door's upper half (DoorBlock.setPlacedBy), then the neighbours of each placed block whose shape follows it
++ * (Level.setBlock's updateNeighbourShapes: fences, panes and bars, walls, chests joining, stairs, fence gates in a wall).
++ */
++export function placementEffects (bot: Bot, placed: Block): Array<{ pos: Vec3, stateId: number }> {
++  const key = (p: Vec3) => `${p.x},${p.y},${p.z}`
++  const changed = new Map<string, Block>()
++  const read: BlockAt = p => changed.get(key(p)) ?? (bot.world.getBlock(p) as Block | null)
++  const set = (block: Block) => changed.set(key(block.position), block)
++  set(placed)
++  const sources = [placed]
++  if (placed.name.endsWith('_door') && props(placed).half === 'lower') {
++    const upper = withProps(bot, placed, { half: 'upper' }, offset(placed.position, 'up'))
++    if (upper) {
++      set(upper)
++      sources.push(upper)
++    }
++  }
++  for (const source of sources) {
++    for (const dir of UPDATE_ORDER) {
++      const pos = offset(source.position, dir)
++      const block = read(pos)
++      if (!block || sources.some(s => s.position.equals(pos))) continue
++      const updated = updateShape(bot, read, block, pos, OPPOSITE[dir], source)
++      if (updated && updated.stateId !== block.stateId) {
++        updated.position = pos
++        set(updated)
++      }
++    }
++  }
++  return [...changed.values()].filter(block => block !== placed).map(block => ({ pos: block.position, stateId: block.stateId }))
++}
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index 63d1c7269579a05fa7a69ab38ecc38db7d4e2483..d98dcbe523c33e06d38f8af0c4ad787ac233a2f8 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -137,7 +137,8 @@ export default (bot: Bot) => {
+     // (the right click is useItemHands.ts' — a bed is a block whose use takes the whole click: the server sets the spawn
+     // point, refuses, puts to sleep or explodes it; the in-bed screen: BedTime.tsx)
+     // the placed block's state as vanilla's (none in spectator: the click still goes to the server, a spectator opens containers)
+-    blockPlacePredictionHandler: block => predictPlacement(bot, block),
++    // (useItemHands.ts passes the hand's item and asks whether the game refuses the placement)
++    blockPlacePredictionHandler: (block, item?: Item | null, outcome?: { refused?: boolean }) => predictPlacement(bot, block, item, outcome),
+     // adventure: a placement predicted on a block the held item's can_place_on allows (the click goes to the server anyway)
+     adventurePlaceAllowed: (item, block) => itemAllowsBlock(bot, item, 'can_place_on', block),
+   }))
+diff --git a/src/mineflayer/useItemHands.test.ts b/src/mineflayer/useItemHands.test.ts
+index 6613e77f51ba1633ca3aa882b9b46096ec67a90d..327a6e2cb018a760da0ee3e83bf3b1d4e23aee1d 100644
+--- a/src/mineflayer/useItemHands.test.ts
++++ b/src/mineflayer/useItemHands.test.ts
+@@ -6,7 +6,7 @@ import minecraftData from 'minecraft-data'
+ import { MouseManager } from 'mineflayer-mouse/dist/mouse'
+ import PrismarineBlock from 'prismarine-block'
+ import { vanillaUseItem } from './useItemHands'
+-import { predictPlacement } from './placementPrediction'
++import { placementEffects, predictPlacement } from './placementPrediction'
+ 
+ // The right click's hand loop (useItemHands.ts) on mineflayer-mouse's own MouseManager, with a 26.1 registry: what is sent
+ // for each hand, what is held, what repeats.
+@@ -223,4 +223,79 @@ describe('placement prediction', () => {
+     } as any
+     expect(predictPlacement(bot, at('torch', new Vec3(0, 64, -3)))?.name).toBe('torch')
+   })
++
++  // a player at the origin facing north, 40 degrees down, clicking the top of the floor under (0, 64, -2) on its west part
++  const Block = PrismarineBlock('26.1')
++  const placing = (blocks: Array<[string, Vec3, Record<string, unknown>?]>, { sneak = false, floor = 'stone', floorTop = 1 } = {}) => {
++    const world = new Map<string, any>()
++    const put = (name: string, pos: Vec3, properties?: Record<string, unknown>) => {
++      const block = properties ? Block.fromProperties(name, properties as Record<string, string>, 0) : Block.fromStateId(registry.blocksByName[name].defaultState, 0)
++      block.position = pos
++      world.set(String(pos), block)
++      return block
++    }
++    const floorBlock = put(floor, new Vec3(0, 63, -2), floor.endsWith('_slab') ? { type: floorTop === 1 ? 'top' : 'bottom', waterlogged: false } : undefined)
++    for (const [name, pos, properties] of blocks) put(name, pos, properties)
++    const bot = {
++      registry,
++      version: '26.1',
++      game: { gameMode: 'survival', minY: -64, height: 384 },
++      controlState: { sneak },
++      entity: { yaw: 0, pitch: -40 * Math.PI / 180 },
++      world: { getBlock: (pos: Vec3) => world.get(String(pos)) ?? Object.assign(Block.fromStateId(0, 0), { position: pos }) },
++      mouse: { cursorBlock: { position: floorBlock.position, face: 1, intersect: new Vec3(0.3, 63 + floorTop, -1.7) } },
++    } as any
++    /** the item's block predicted at (0, 64, -2) (the plugin's guess: the item's default block), and what it changes around */
++    return (itemName: string) => {
++      const outcome: { refused?: boolean } = {}
++      const guess = Object.assign(Block.fromStateId(registry.blocksByName[itemName].defaultState, 0), { position: new Vec3(0, 64, -2) })
++      const block = predictPlacement(bot, guess as unknown as import('prismarine-block').Block, { name: itemName } as any, outcome)
++      const around = block ? placementEffects(bot, block) : []
++      return {
++        block: block && { name: block.name, ...block.getProperties() },
++        refused: !!outcome.refused,
++        around: Object.fromEntries(around.map(({ pos, stateId }) => {
++          const changed = Block.fromStateId(stateId, 0)
++          return [String(pos), { name: changed.name, ...changed.getProperties() }]
++        })),
++      }
++    }
++  }
++
++  test('doors (hinge, upper half, floor) and chests (joined, sneaking) as their getStateForPlacement', () => {
++    // full blocks on the right (east) of a door facing north: hinge right, though the click's west half alone gives left
++    const door = placing([['stone', new Vec3(1, 64, -2)], ['stone', new Vec3(1, 65, -2)]])('oak_door')
++    expect(door.block).toMatchObject({ name: 'oak_door', facing: 'north', hinge: 'right', half: 'lower', open: false, powered: false })
++    expect(door.around).toEqual({ '(0, 65, -2)': { name: 'oak_door', facing: 'north', hinge: 'right', half: 'upper', open: false, powered: false } })
++    expect(placing([])('oak_door').block).toMatchObject({ hinge: 'left' })
++    // on a bottom slab (no sturdy top): nothing placed, the use fails; near a lit redstone torch: no prediction
++    expect(placing([], { floor: 'oak_slab', floorTop: 0.5 })('oak_door')).toMatchObject({ block: null, refused: true })
++    expect(placing([['redstone_torch', new Vec3(-1, 64, -2)]])('oak_door')).toMatchObject({ block: null, refused: false })
++
++    // a chest facing the player beside a single one facing the same way: right, the other one left; sneaking: alone
++    const single = (): [string, Vec3, Record<string, unknown>] => ['chest', new Vec3(1, 64, -2), { facing: 'south', type: 'single', waterlogged: false }]
++    const chest = placing([single()])('chest')
++    expect(chest.block).toMatchObject({ name: 'chest', facing: 'south', type: 'right' })
++    expect(chest.around).toEqual({ '(1, 64, -2)': { name: 'chest', facing: 'south', type: 'left', waterlogged: false } })
++    expect(placing([single()], { sneak: true })('chest')).toMatchObject({ block: { type: 'single' }, around: {} })
++  })
++
++  test('supports from the blocks\' faces, walls and fences joined, leaves kept the item\'s (not the next state id\'s block)', () => {
++    // a torch on a top slab stands (the centre of its top face); on a bottom slab, with no wall, nothing is placed
++    expect(placing([], { floor: 'oak_slab' })('torch').block?.name).toBe('torch')
++    expect(placing([], { floor: 'oak_slab', floorTop: 0.5 })('torch')).toMatchObject({ block: null, refused: true })
++    // a wall between a fence (not joined) and stairs' back (a sturdy face: low), a fence beside it joining nothing new
++    const wall = placing([
++      ['oak_fence', new Vec3(-1, 64, -2)],
++      ['stone_stairs', new Vec3(1, 64, -2), { facing: 'west', half: 'bottom', shape: 'straight', waterlogged: false }],
++      ['oak_fence', new Vec3(0, 64, -3)],
++    ])('cobblestone_wall')
++    expect(wall.block).toMatchObject({ name: 'cobblestone_wall', west: 'none', east: 'low', north: 'none', south: 'none', up: true })
++    // a fence placed beside a fence: both joined at once
++    const fence = placing([['oak_fence', new Vec3(-1, 64, -2)]])('oak_fence')
++    expect(fence.block).toMatchObject({ name: 'oak_fence', west: true, east: false })
++    expect(fence.around['(-1, 64, -2)']).toMatchObject({ name: 'oak_fence', east: true })
++    // leaves: the item's own block, persistent, one step from the log beside them
++    expect(placing([['oak_log', new Vec3(0, 64, -3)]])('oak_leaves').block).toMatchObject({ name: 'oak_leaves', persistent: true, distance: '1' })
++  })
+ })
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index e3d2e7e94b3431125d534ce0feda8cb8560cd068..f2163da4633ce502223dc2a49cffaa23024691ab 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -13,7 +13,7 @@ import { canEatFood } from './useHungerGate'
+ import { interactWithEntity } from './entityInteract'
+ import { entityBoundingBox } from './entityBoxes'
+ import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
+-import { axisOf, FACES, isReplaceable, type Dir } from './placementPrediction'
++import { axisOf, FACES, isReplaceable, placementEffects, type Dir } from './placementPrediction'
+ import { tridentUseRefused } from './plugins/riptide'
+ import { installBlockStatePredictions, predictBlockState } from './blockStatePrediction'
+ import { installBlockUsePrediction, predictedBlockUse, predictedBlockUseItemOn, predictedBucketUse, predictedItemUseOn } from './blockUsePrediction'
+@@ -619,9 +619,9 @@ export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
+       }
+       if (result === 'success' || result === 'consume') effect?.()
+       if (result === 'place') {
+-        // (the main hand's block shown at once: mineflayer-mouse's prediction, its state from placementPrediction.ts)
+-        if (hand === 0) showPlacement(bot, mouse, block)
+-        result = 'success'
++        // (the hand's block shown at once: mineflayer-mouse's prediction, its state from placementPrediction.ts; a block the
++        // game would not place there — no wall for the torch — fails, with no swing)
++        result = showPlacement(bot, mouse, block, hand, item) === 'refused' ? 'fail' : 'success'
+       }
+       if (result === 'success' || result === 'consume') {
+         if (result === 'success') swing(bot, hand)
+@@ -646,7 +646,8 @@ function startHeldUse (bot: Bot, mouse: MouseInternals, item: Item, hand: Hand)
+   bot.emit('startUsingItem', item, handSlot(bot, hand), hand === 1, -1)
+ }
+ 
+-function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock) {
++/** The block a hand's item places, shown at once ('refused': the game places nothing there) */
++function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock, hand: Hand, item: Item | null): 'refused' | undefined {
+   const { settings } = mouse
+   const delta = block.intersect.minus(block.position)
+   const enabled = settings.blockPlacePrediction ?? true
+@@ -654,17 +655,26 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock) {
+   const handler = settings.blockPlacePredictionHandler ?? null
+   const checkEntities = settings.blockPlacePredictionCheckEntities ?? true
+   const adventure = settings.adventurePlaceAllowed ?? null
++  // (the plugin places the main hand's item, bot.heldItem: the off hand's stands in for it — with no delayed world update)
++  if (!item || (hand === 1 && enabled && delay > 0)) return undefined
++  const placer = hand === 0 ? bot : Object.create(bot, { heldItem: { value: item } }) as Bot
+   // (the block shown as a prediction of this use_item_on — blockStatePrediction.ts keeps the server's until its
+   // acknowledgement —, not by the plugin; with a delay set, the plugin's as before)
+   let shown: Block | undefined
++  const outcome: { refused?: boolean } = {}
+   const keep = (predicted: Block) => {
+-    const own = handler ? handler(predicted) : undefined
++    const own = handler ? handler(predicted, item, outcome) : undefined
+     if (own !== null) shown = own ?? predicted
+     return own
+   }
+-  const placed = botTryPlaceBlockPrediction(bot, block, block.face, delta, enabled && delay > 0, delay, keep, checkEntities, adventure)
+-  if (placed && enabled && !delay && shown?.position) predictBlockState(bot, shown.position, shown.stateId)
+-  if (placed) bot.emit('mouseBlockPlaced', block, directionToVector[block.face], delta, false, true)
++  const placed = botTryPlaceBlockPrediction(placer, block, block.face, delta, enabled && delay > 0, delay, keep, checkEntities, adventure)
++  if (placed && enabled && !delay && shown?.position) {
++    predictBlockState(bot, shown.position, shown.stateId)
++    // (a door's upper half, the neighbours joining it: the same use's predictions)
++    for (const { pos, stateId } of placementEffects(bot, shown)) predictBlockState(bot, pos, stateId)
++  }
++  if (placed) bot.emit('mouseBlockPlaced', block, directionToVector[block.face], delta, hand === 1, true)
++  return outcome.refused ? 'refused' : undefined
+ }
+ 
+ /**

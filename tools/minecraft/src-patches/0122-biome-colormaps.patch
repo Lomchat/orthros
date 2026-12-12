@@ -1,0 +1,104 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 53a8112eba537f93b02698e9655bc3d19b2b46eb..490bf27c48783e5bc68613ca5aa2fde22e241b5c 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -5980,12 +5980,19 @@ index 0000000000000000000000000000000000000000..07fc726432d552fe0aeb77a56cb85362
+ +  [1, 0.3, 0x9abe4b, 0x82ac1e, 0xa37946],
+ +  [0.2, 0.3, 0x8ab689, 0x6da36b, 0x967753]
+ +]
++diff --git a/src/mesher-shared/biomeColormaps.json b/src/mesher-shared/biomeColormaps.json
++new file mode 100644
++index 0000000000000000000000000000000000000000..d831f9a30e7e9aa734de7aca6202ccab666809a6
++--- /dev/null
+++++ b/src/mesher-shared/biomeColormaps.json
++@@ -0,0 +1 @@
+++{"grass":"","foliage":"","dryFoliage":""}
+ diff --git a/src/mesher-shared/blockColors.ts b/src/mesher-shared/blockColors.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..fc2ae9a57038e7592c6203491367fae174e59e3e
++index 0000000000000000000000000000000000000000..97f01c23753c7513e26ac2aac8ca7ad53abe9edc
+ --- /dev/null
+ +++ b/src/mesher-shared/blockColors.ts
+-@@ -0,0 +1,432 @@
++@@ -0,0 +1,439 @@
+ +// Block tints as vanilla Minecraft colours them (26.1: net.minecraft.client.color.block.BlockColors and BlockTintSources,
+ +// BiomeColors, ClientLevel.calculateBlockTint), shared by both meshers (models.ts, wasm-mesher render-from-wasm.ts and
+ +// its shader cubes) and by the liquids (liquidGeometry.ts):
+@@ -6001,6 +6008,8 @@ index 0000000000000000000000000000000000000000..fc2ae9a57038e7592c6203491367fae1
+ +// Not done: vanilla picks a block's biome with BiomeManager's seeded jitter between 4x4x4 cells; here each block takes
+ +// its cell's biome (the seed is not sent to the meshers), so blended borders follow the cells' grid.
+ +import { CLIMATE_COLORS, VANILLA_BIOMES } from './biomeColorTable'
+++import colormaps from './biomeColormaps.json'
+++import { climateColor } from './climateColor'
+ +
+ +const WHITE = 0xff_ff_ff
+ +/** Tint sources that depend on the biome (negative: a constant colour is 0xRRGGBB, >= 0). */
+@@ -6099,8 +6108,13 @@ index 0000000000000000000000000000000000000000..fc2ae9a57038e7592c6203491367fae1
+ +  return -1
+ +}
+ +
+-+/** The colormaps' [grass, foliage, dry foliage] of a climate: a vanilla biome's exactly, else the nearest one's. */
+++/** The full colormaps at this climate; the pre-generated vanilla table is the unbuilt development fixture's fallback. */
+ +function climateColors(temperature: number, downfall: number): readonly number[] {
+++  if (colormaps.grass && colormaps.foliage && colormaps.dryFoliage) return [
+++    climateColor(colormaps.grass, temperature, downfall)!,
+++    climateColor(colormaps.foliage, temperature, downfall)!,
+++    climateColor(colormaps.dryFoliage, temperature, downfall)!
+++  ]
+ +  const t = f32(temperature)
+ +  const d = f32(downfall)
+ +  let best = CLIMATE_COLORS[0]!
+@@ -6790,6 +6804,53 @@ index 0000000000000000000000000000000000000000..accfdc1e0aceef4824401462f8719beb
+ +
+ +export const animatedPartsTransferables = (parts: AnimatedPartsGeometry | undefined): ArrayBuffer[] =>
+ +  parts ? [parts.positions.buffer, parts.normals.buffer, parts.colors.buffer, parts.skyLights.buffer, parts.blockLights.buffer, parts.uvs.buffer, parts.indices.buffer] : []
++diff --git a/src/mesher-shared/climateColor.test.ts b/src/mesher-shared/climateColor.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..c44d47798a02b5ccd44b1976dd5f2664a62607c1
++--- /dev/null
+++++ b/src/mesher-shared/climateColor.test.ts
++@@ -0,0 +1,13 @@
+++import { expect, test } from 'vitest'
+++import { climateColor, climateColorIndex } from './climateColor'
+++
+++test('climate colormaps use the clamped temperature/downfall pixel, not the nearest vanilla climate', () => {
+++  const pixels = new Uint8Array(256 * 256 * 3)
+++  // temperature .53, downfall .47 -> x119, y191 after the climate floats are clamped.
+++  const offset = (191 * 256 + 119) * 3
+++  pixels.set([0x12, 0x34, 0x56], offset)
+++  const encoded = Buffer.from(pixels).toString('base64')
+++  expect(climateColor(encoded, 0.53, 0.47)).toBe(0x123456)
+++  expect(climateColorIndex(-1, 2)).toBe(65535)
+++  expect(climateColorIndex(2, 2)).toBe(0)
+++})
++diff --git a/src/mesher-shared/climateColor.ts b/src/mesher-shared/climateColor.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..e7aea5629b3383b7c1eb13d798c7b15ef418578b
++--- /dev/null
+++++ b/src/mesher-shared/climateColor.ts
++@@ -0,0 +1,22 @@
+++// Climate colormaps generated from the pinned client jar at build time (no texture data in this patch).
+++// ColorMapColorUtil.get: clamp the biome's floats, multiply downfall by temperature, then truncate the pixel indices.
+++export const climateColorIndex = (temperature: number, downfall: number): number => {
+++  const t = Math.min(1, Math.max(0, Math.fround(temperature)))
+++  const d = Math.min(1, Math.max(0, Math.fround(downfall))) * t
+++  return (Math.trunc((1 - d) * 255) << 8) | Math.trunc((1 - t) * 255)
+++}
+++
+++const maps = new Map<string, Uint8Array>()
+++/** Base64 RGB pixels; undefined only for the empty development fixture (production builds replace it). */
+++export const climateColor = (encoded: string, temperature: number, downfall: number): number | undefined => {
+++  if (!encoded) return undefined
+++  let pixels = maps.get(encoded)
+++  if (!pixels) {
+++    const binary = atob(encoded)
+++    if (binary.length !== 256 * 256 * 3) throw new Error('Invalid biome colormap size')
+++    pixels = Uint8Array.from(binary, c => c.charCodeAt(0))
+++    maps.set(encoded, pixels)
+++  }
+++  const index = climateColorIndex(temperature, downfall) * 3
+++  return (pixels[index]! << 16) | (pixels[index + 1]! << 8) | pixels[index + 2]!
+++}
+ diff --git a/src/mesher-shared/exportedGeometryTypes.ts b/src/mesher-shared/exportedGeometryTypes.ts
+ index 1c9bea97b5c079bddf4e4932f3ced590300740cb..82e4468da420406b649231881df297718b39121d 100644
+ --- a/src/mesher-shared/exportedGeometryTypes.ts

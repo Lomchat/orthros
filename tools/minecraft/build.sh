@@ -86,6 +86,7 @@ if [ -d "$keep" ]; then command mv -f "$keep" "$work/node_modules"; fi
 mc_sounds_map "$work" "$data/engines" "$engines"
 mc_renderer_scripts "$work" "$data/engines" "$engines"
 mc_entity_models "$work"
+mc_biome_colormaps "$work"
 mc_minecraft_data "$work"
 # ---- install and build, as its own release workflow does (.github/workflows/build-zip.yml), capped in memory
 mc_container "$work" deps install sounds build workers

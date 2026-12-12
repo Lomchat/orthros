@@ -1,0 +1,72 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index e1f1a222b85cf9cae8a48e6c86806941a3b9a921..53a8112eba537f93b02698e9655bc3d19b2b46eb 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -13157,7 +13157,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..b40d6c48c4147c16356bb65096f45e1218e282df 100644
++index b821d1897a4c4709676891643f85684014e4ff02..6b0f1f7d968dbfa894afd4d69050074160059af5 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -13194,7 +13194,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b40d6c48c4147c16356bb65096f45e12
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+ +import { VanillaEntity, endCrystalY } from './entity/vanillaEntities'
+-+import { sulfurCubeBlockPlacement, sulfurCubeContent, sulfurCubeSize } from './entity/vanillaEntities'
+++import { cushionYaw, sulfurCubeBlockPlacement, sulfurCubeContent, sulfurCubeSize } from './entity/vanillaEntities'
+ +import { animateMobLook, applyMobLook, applyStuckInBody, mobModelKey, ownsMobEquipment } from './entity/mobLook'
+ +import {
+ +  ITEM_DISPLAY_CONTEXTS,
+@@ -15322,9 +15322,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..b40d6c48c4147c16356bb65096f45e12
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1653,16 +2661,20 @@ export class Entities {
++@@ -1651,18 +2659,22 @@ export class Entities {
++         targetYaw = headYawWorld
++       }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+-       targetYaw = entity.yaw
++-      targetYaw = entity.yaw
+++      targetYaw = entity.name === 'cushion' ? cushionYaw(entity.yaw) : entity.yaw
+      }
+ +    // (Orthros) a living entity's yRot eased here, its body turned from it each frame as the game's client turns it
+ +    // (turnBody: bodyRotation.ts)
+@@ -15336,8 +15339,9 @@ index b821d1897a4c4709676891643f85684014e4ff02..b40d6c48c4147c16356bb65096f45e12
+ -      const currentYaw = Number.isFinite(e.rotation.y) ? e.rotation.y : 0
+ +      const currentYaw = Number.isFinite(yawTarget.y) ? yawTarget.y : 0
+        const dy = shortestYawRadians(currentYaw, targetYaw)
+-       if (rotationTweenDuration === 0) {
++-      if (rotationTweenDuration === 0) {
+ -        e.rotation.y = currentYaw + dy
+++      if (rotationTweenDuration === 0 || entity.name === 'cushion') {
+ +        yawTarget.y = currentYaw + dy
+        } else {
+ -        e.userData._rotTween = new TWEEN.Tween(e.rotation).to({ y: currentYaw + dy }, rotationTweenDuration).start()
+@@ -25500,10 +25504,10 @@ index 0000000000000000000000000000000000000000..487200ea02fbfb8828e1085758e6eb1e
+ +}
+ diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e2f9810bf9de1c74cefbb1e1f183f3c5dbcfbdc2
++index 0000000000000000000000000000000000000000..0ed0086fbf472d4f04a7f981d0481be688c34f6d
+ --- /dev/null
+ +++ b/src/three/entity/vanillaEntities.ts
+-@@ -0,0 +1,421 @@
++@@ -0,0 +1,425 @@
+ +//@ts-nocheck
+ +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
+ +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
+@@ -25653,6 +25657,10 @@ index 0000000000000000000000000000000000000000..e2f9810bf9de1c74cefbb1e1f183f3c5
+ +/** The dye colours by id (DyeColor): a cushion's colour metadata. */
+ +const DYE_COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+ +
+++/** CushionRenderer chooses Direction.fromYRot rather than following an entity's interpolated yaw. Mineflayer's yaw
+++ * runs in the opposite direction from the protocol's, with zero looking north instead of south. */
+++export const cushionYaw = (yaw: number) => Math.PI - Math.floor((Math.PI - yaw) / (Math.PI / 2) + 0.5) * (Math.PI / 2)
+++
+ +/** The block a sulfur cube holds: the block item in its body slot (SulfurCubeRenderer: a head is worn instead), or none. */
+ +export const sulfurCubeContent = (equipment: VanillaAnimState['equipment'] | undefined) => {
+ +  const name = equipment?.[BODY]?.name

@@ -103,6 +103,17 @@ mc_entity_models() { # <tree>
   echo "entity models: $(mc_lock entityModels.output.file) and $(mc_lock entityModels.animations.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
 }
 
+# Complete climate maps for datapack biomes, generated from the same pinned client jar as the models.
+mc_biome_colormaps() { # <tree>
+  _mc_out=$1/$(mc_lock biomeColormaps.file); _mc_want=$(mc_lock biomeColormaps.sha256)
+  _mc_c=$base/cache/mc-models/biomeColormaps-$_mc_want.json
+  if [ ! -f "$_mc_c" ] || [ "$(mc_sha "$_mc_c")" != "$_mc_want" ]; then
+    node "$root/tools/minecraft/biome-colormaps.mjs" --out "$_mc_c" --cache "$base/cache/mc-models" || return 1
+  fi
+  mkdir -p "$(dirname "$_mc_out")"
+  command cp -f --remove-destination "$_mc_c" "$_mc_out"
+}
+
 # The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2, 26.3) in
 # <tree>/vendor/, where its lockfile takes it (a `file:` dependency, the tarball's sha512 its integrity): the archive kept
 # with the engines' sources (data/engines/src/<file>, backed up: the pieces it is made of live in an open pull request's

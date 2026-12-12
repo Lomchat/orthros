@@ -1,0 +1,768 @@
+diff --git a/src/mineflayer/instruments.ts b/src/mineflayer/instruments.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3eca79d36fbbaf8dbb47d2c70fce400bafdfee1f
+--- /dev/null
++++ b/src/mineflayer/instruments.ts
+@@ -0,0 +1,37 @@
++import * as nbt from 'prismarine-nbt'
++import { eitherHolder, holderEntry, registryEntries } from '../react/inventory/itemTooltipLines'
++
++/**
++ * (Orthros) A goat horn's instrument as the game reads it (InstrumentItem.getInstrument, 26.3): its instrument component —
++ * a holder of the server's instrument registry (registry_data) or the instrument inline —, before 1.20.5 its NBT tag, else
++ * the item's default; none when the stack removed the component (InstrumentItem.use: FAIL). Its entry's value is the
++ * registry's: sound_event, use_duration (seconds), range (blocks), description.
++ */
++
++export type InstrumentEntry = { key?: string, value?: any }
++
++/** the goat horn's default instrument (Items.GOAT_HORN) */
++const DEFAULT_INSTRUMENT = 'minecraft:ponder_goat_horn'
++/** every goat horn of the game lasts 7 seconds (data/minecraft/instrument/*_goat_horn.json): an entry without its data */
++const GOAT_HORN_SECONDS = 7
++
++const strip = (name: unknown) => String(name).replace(/^minecraft:/, '')
++const componentOf = (item: any, type: string) => item?.componentMap?.get?.(type)?.data ?? item?.components?.find((c: any) => strip(c?.type) === type)?.data
++const removedComponent = (item: any, type: string) => !!item?.removedComponents?.some((c: any) => strip(typeof c === 'string' ? c : c?.type) === type)
++const registryOf = (registry?: any) => registry ?? (globalThis as any).bot?.registry
++
++export const instrumentOf = (item: any, registry?: any): InstrumentEntry | undefined => {
++  if (removedComponent(item, 'instrument')) return undefined
++  const component = componentOf(item, 'instrument')
++  if (component !== undefined) return holderEntry(registryOf(registry), 'instrument', eitherHolder(component, 'data'), 'instrumentId') ?? {}
++  const tag = item?.nbt ? nbt.simplify(item.nbt) : undefined
++  const key = typeof tag?.instrument === 'string' ? (tag.instrument.includes(':') ? tag.instrument : `minecraft:${tag.instrument}`) : DEFAULT_INSTRUMENT
++  return registryEntries(registryOf(registry), 'instrument').find(entry => entry.key === key) ?? { key }
++}
++
++/** Instrument.useDuration in ticks: the horn's use (InstrumentItem.getUseDuration) and the cooldown its use starts
++ * (Mth.floor(useDuration × 20)) — 0: none */
++export const instrumentUseTicks = (entry: InstrumentEntry | undefined): number => {
++  const seconds = Number(entry?.value?.use_duration ?? entry?.value?.useDuration ?? GOAT_HORN_SECONDS)
++  return Number.isFinite(seconds) && seconds > 0 ? Math.floor(Math.fround(Math.fround(seconds) * 20)) : 0
++}
+diff --git a/src/mineflayer/itemCooldowns.test.ts b/src/mineflayer/itemCooldowns.test.ts
+index becaa077c1d76ac3f3d6600fa4b482c6e5c9b504..fc831c3503a2c37e5d0d77230ead57f76e02081d 100644
+--- a/src/mineflayer/itemCooldowns.test.ts
++++ b/src/mineflayer/itemCooldowns.test.ts
+@@ -1,6 +1,6 @@
+-// Item cooldowns: the overlay's fraction must follow the server's set_cooldown (by group since 1.21.2), Use Item must
+-// stay refused only while an item cools down — a mistake here would block every use, or none —, and a cooldown must
+-// not cut short a use the server goes on with (a goat horn released for every player).
++// Item cooldowns: the overlay's fraction must follow the server's set_cooldown (by group since 1.21.2), and Use Item must
++// stay refused only while an item cools down — a mistake here would block every use, or none. (A cooldown on the item
++// in use ends it only with the server's word: useItemHands.test.ts.)
+ import { EventEmitter } from 'events'
+ import { test, expect, vi } from 'vitest'
+ 
+@@ -55,36 +55,4 @@ test('cooldowns by group, their end, and the use of an item cooling down', async
+   startUsingItem.mockClear()
+   bot.mouse.startUsingItem(pearl, false)
+   expect(startUsingItem.mock.calls).toEqual([[pearl, false]])
+-
+-  // a cooldown starting on the item in use ends that use only with the server's, and without a release packet: a goat
+-  // horn goes on sounding (its entity data says it is used), a shield an axe disables stops, a thrown pearl too (the
+-  // server never used it: no entity data, what it last said)
+-  vi.useFakeTimers()
+-  try {
+-    bot.entity = { id: 7, metadata: [] }
+-    const stopped = vi.fn()
+-    bot.on('stopUsingItem', stopped)
+-    const horn = { name: 'goat_horn', type: 3 }
+-    bot.mouse.itemBeingUsed = { item: horn, isOffhand: false }
+-    client.emit('set_cooldown', { cooldownGroup: 'minecraft:goat_horn', cooldownTicks: 140 })
+-    client.emit('entity_metadata', { entityId: 7, metadata: [{ key: 8, value: 1 }] })
+-    vi.advanceTimersByTime(1000)
+-    expect(bot.mouse.itemBeingUsed?.item).toBe(horn)
+-
+-    bot.mouse.itemBeingUsed = { item: shield, isOffhand: true }
+-    client.emit('set_cooldown', { cooldownGroup: 'minecraft:shield', cooldownTicks: 100 })
+-    client.emit('entity_metadata', { entityId: 7, metadata: [{ key: 8, value: 0 }] })
+-    expect(bot.mouse.itemBeingUsed).toBe(null)
+-    expect(stopped).toHaveBeenCalledWith(shield, 45, true)
+-
+-    bot.entity.metadata[8] = 0
+-    bot.mouse.itemBeingUsed = { item: pearl, isOffhand: false }
+-    client.emit('set_cooldown', { cooldownGroup: 'minecraft:ender_pearl', cooldownTicks: 20 })
+-    expect(bot.mouse.itemBeingUsed?.item).toBe(pearl)
+-    vi.advanceTimersByTime(250)
+-    expect(bot.mouse.itemBeingUsed).toBe(null)
+-    expect(bot.mouse.stopUsingItem).not.toHaveBeenCalled()
+-  } finally {
+-    vi.useRealTimers()
+-  }
+ })
+diff --git a/src/mineflayer/itemCooldowns.ts b/src/mineflayer/itemCooldowns.ts
+index 89d5742d4dd14e0874343442671215b1c45240bc..cc71b4c0327b0ea1a192fc483e954f6c01b62ec0 100644
+--- a/src/mineflayer/itemCooldowns.ts
++++ b/src/mineflayer/itemCooldowns.ts
+@@ -38,6 +38,12 @@ export class ItemCooldownTracker {
+     this.changed()
+   }
+ 
++  /** The item's cooldown group for `ticks` (ItemCooldowns.addCooldown(ItemStack, int): an item's use starting it on the
++   * client, as a goat horn's — useItemLocal.ts). */
++  addCooldown (item: ItemLike, ticks: number) {
++    this.set(cooldownGroupOf(item), ticks)
++  }
++
+   /** None left (a new player). */
+   clear () {
+     if (this.cooldowns.size === 0) return
+@@ -101,76 +107,19 @@ const refuseUseOnCooldown = (bot: Bot) => {
+   }
+ }
+ 
+-/** The living entity flags' index in a player's entity data (LivingEntity.DATA_LIVING_ENTITY_FLAGS, bit 1: an item in
+- * use), from the version's data, else as the game numbered it from 1.9 */
+-const livingFlagsKey = (bot: Bot): number => {
+-  const keys: string[] | undefined = (bot.registry as any).entitiesByName?.player?.metadataKeys
+-  const key = keys?.indexOf('living_entity_flags') ?? -1
+-  if (key >= 0) return key
+-  const since = (version: string) => !!(bot.registry as any).version?.['>=']?.(version)
+-  return since('1.17') ? 8 : since('1.14') ? 7 : since('1.10') ? 6 : 5
+-}
+-
+-// (the server sends its entity data at the end of the tick the cooldown started in: what it last said this long after)
+-const SERVER_USE_WAIT_MS = 4 * TICK_MS
+-
+-/**
+- * A cooldown starting on the item being used does not end that use (ClientPacketListener.handleItemCooldown only
+- * records it): the server's end does, the game's client stopping when its own entity data says the server is not using
+- * an item (LocalPlayer.onSyncedDataUpdated), without a packet. So the next entity data after it — or, none coming, what
+- * the server last said — tells whether the use goes on (a goat horn sounds: started in the cooldown's own tick) or is
+- * over (a shield an axe disabled, a chorus fruit eaten; a pearl or a wind charge, never used on the server, that
+- * mineflayer-mouse holds "in use" while Use is held). With Use held it is used again once the cooldown has run.
+- */
+-const followServerUse = (bot: Bot) => {
+-  let pending: { item: unknown, timer: ReturnType<typeof setTimeout> } | undefined
+-  const settle = (serverUsing: boolean) => {
+-    if (!pending) return
+-    clearTimeout(pending.timer)
+-    const { item } = pending
+-    pending = undefined
+-    const mouse = (bot as any).mouse
+-    const used = mouse?.itemBeingUsed
+-    if (serverUsing || used?.item !== item) return
+-    // (mineflayer-mouse's stopUsingItem without its release packet: LocalPlayer.stopUsingItem)
+-    bot.emit('stopUsingItem' as any, used.item, used.isOffhand ? 45 : bot.quickBarSlot, used.isOffhand)
+-    mouse.itemBeingUsed = null
+-    bot.usingHeldItem = false
+-  }
+-  const usingFlag = (flags: unknown) => typeof flags === 'number' && (flags & 1) !== 0
+-
+-  bot._client.on('entity_metadata', (packet: { entityId: number, metadata: Array<{ key: number, value: unknown }> }) => {
+-    if (!pending || packet.entityId !== bot.entity?.id) return
+-    const key = livingFlagsKey(bot)
+-    const flags = packet.metadata.find(entry => entry.key === key)
+-    if (flags) settle(usingFlag(flags.value))
+-  })
+-  bot._client.on('respawn', () => {
+-    if (pending) clearTimeout(pending.timer)
+-    pending = undefined
+-  })
+-
+-  return (group: string) => {
+-    const used = (bot as any).mouse?.itemBeingUsed
+-    if (pending || !used?.item || cooldownGroupOf(used.item) !== id(group)) return
+-    pending = {
+-      item: used.item,
+-      timer: setTimeout(() => settle(usingFlag((bot.entity as any)?.metadata?.[livingFlagsKey(bot)])), SERVER_USE_WAIT_MS),
+-    }
+-  }
+-}
++// A cooldown starting on the item being used does not end that use (ClientPacketListener.handleItemCooldown only records
++// it): the server's end does — a goat horn sounds on, a shield an axe disabled stops — through the player's own entity
++// data (LocalPlayer.onSyncedDataUpdated: useItemLocal.ts).
+ 
+ export default function itemCooldownsPlugin (bot: Bot) {
+   const cooldowns = new ItemCooldownTracker()
+   bot.itemCooldowns = cooldowns
+   setItemCooldownSource(cooldowns)
+-  const cooldownOfItemInUse = followServerUse(bot)
+ 
+   bot._client.on('set_cooldown', (packet: { cooldownGroup?: string, itemID?: number, cooldownTicks: number }) => {
+     const group = packet.cooldownGroup ?? bot.registry.items[packet.itemID!]?.name
+     if (!group) return
+     cooldowns.set(group, packet.cooldownTicks)
+-    if (packet.cooldownTicks > 0) cooldownOfItemInUse(group)
+   })
+   bot._client.on('respawn', () => cooldowns.clear())
+ 
+diff --git a/src/mineflayer/petUse.ts b/src/mineflayer/petUse.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..34d6ae00847db670ceb6163f6fd953e941f824ce
+--- /dev/null
++++ b/src/mineflayer/petUse.ts
+@@ -0,0 +1,82 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import type { Item } from 'prismarine-item'
++import { itemHasTag } from './blockPredicate'
++
++/**
++ * (Orthros) A right click on a pet as the game's client takes it (Wolf, Cat, Parrot and Ocelot.mobInteract, 26.3): its
++ * owner makes it sit or stand (SUCCESS, the hand swung, nothing else used: TamableAnimal.setOrderedToSit on the server), a
++ * hurt tame pet eats its food, an owned wolf or cat takes a collar dye and a wolf its armour, a wild cat or parrot is fed
++ * to tame it; else Animal.mobInteract (its food: a baby grows, SUCCESS; else CONSUME) — or nothing, the held item then
++ * used. The owner and tameness come from the pet's entity data (TamableAnimal's flags, bit 4: tame; its owner's UUID).
++ */
++
++export type PetUse = 'success' | 'consume' | 'pass'
++
++/** DyeColor by id (a collar's colour in the entity data) */
++const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
++const MAX_HEALTH_KEYS = ['minecraft:max_health', 'max_health', 'minecraft:generic.max_health', 'generic.max_health', 'generic.maxHealth']
++
++const uuidOf = (value: unknown) => String(value ?? '').toLowerCase().replaceAll('-', '')
++
++/** TamableAnimal.isOwnedBy(player): its owner's UUID is the player's */
++const ownedBy = (bot: Bot, owner: unknown) => {
++  const own = uuidOf((bot as any).player?.uuid ?? (bot as any)._client?.uuid ?? (bot.entity as any)?.uuid)
++  return !!own && uuidOf(owner) === own
++}
++
++/** LivingEntity.getMaxHealth: the attribute the server sent, else the pet's own default */
++const maxHealth = (entity: Entity, fallback: number) => {
++  const { attributes } = entity as { attributes?: Record<string, { value?: number }> }
++  const value = MAX_HEALTH_KEYS.map(key => attributes?.[key]?.value).find(v => typeof v === 'number')
++  return value ?? fallback
++}
++
++/** A collar dye different from the collar (DyeItem's colour: its name) */
++const otherCollar = (item: Item, collar: unknown) => {
++  const colour = /^(.*)_dye$/.exec(item.name)?.[1]
++  return !colour || DYES.indexOf(colour) !== Number(collar ?? 14)
++}
++
++/** undefined: not one of these pets (the caller's own rules); `meta`: the entity's data by field, `food`: the item is its
++ * food (Animal.isFood) */
++export function predictPetUse (bot: Bot, entity: Entity, item: Item | null, { meta, food, baby }: { meta: (key: string) => any, food: boolean, baby: boolean }): PetUse | undefined {
++  const name = entity.name ?? ''
++  if (!/^(wolf|cat|parrot|ocelot)$/.test(name)) return undefined
++  const itemName = item?.name ?? ''
++  const tame = (Number(meta('flags') ?? 0) & 4) !== 0
++  const owned = tame && ownedBy(bot, meta('owneruuid'))
++  // Animal.mobInteract on the client: its food — a baby grows (SUCCESS), else CONSUME (breeding is the server's)
++  const animal: PetUse = food ? (baby ? 'success' : 'consume') : 'pass'
++  const health = Number(meta('health'))
++  if (name === 'wolf') {
++    if (!tame) return animal
++    if (food && health < maxHealth(entity, 40)) return 'success'
++    if (item && owned && (itemHasTag(bot, 'wolf_collar_dyes', item) ?? itemName.endsWith('_dye'))) {
++      return otherCollar(item, meta('collar_color')) ? 'success' : animal
++    }
++    const armoured = (entity.equipment as Array<Item | null | undefined> | undefined)?.some(piece => piece?.name === 'wolf_armor')
++    if (itemName === 'wolf_armor' && !armoured && owned && !baby) return 'success'
++    // (an armour's repair while sitting: SUCCESS; else the owner's order to sit or stand: SUCCESS)
++    return animal === 'pass' && owned ? 'success' : animal
++  }
++  if (name === 'cat') {
++    if (!tame) return food ? 'success' : animal
++    if (!owned) return animal
++    // (a collar dye: another colour dyes it, the same one makes it sit — either way the click is taken)
++    if (item && (itemHasTag(bot, 'cat_collar_dyes', item) ?? itemName.endsWith('_dye'))) return 'success'
++    if (food && health < maxHealth(entity, 10)) return 'success'
++    return animal === 'pass' ? 'success' : animal
++  }
++  if (name === 'ocelot') {
++    // (no tempt goal on the client: a wary ocelot within 3 blocks takes its food)
++    const eye = bot.entity?.position
++    const near = !!eye && eye.distanceSquared(entity.position) < 9
++    return food && !meta('trusting') && near ? 'success' : animal
++  }
++  // the parrot: tamed with seeds, poisoned by a cookie, made to sit by its owner when not flying (Parrot.isFood: none)
++  if (!tame && item && (itemHasTag(bot, 'parrot_food', item) ?? /_seeds$|^pitcher_pod$/.test(itemName))) return 'success'
++  if (item && (itemHasTag(bot, 'parrot_poisonous_food', item) ?? itemName === 'cookie')) return 'success'
++  if (tame && owned && (entity as { onGround?: boolean }).onGround !== false) return 'success'
++  return 'pass'
++}
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 827c21e3eb1bce22e19eee4993bf2109d820a78f..3b6ba430437095dcc3f827fbc9c3d417fcb09c53 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -608,17 +608,10 @@ export class PlayerStateControllerMain {
+   stopUsingItem (item?: UseItemEventItem, hand?: UseItemHand) {
+     const session = this.reactive?.itemUseSession
+     if (!session || !this.matchesUseEvent(session, item, hand)) return session
+-    if (session.status === 'active') {
+-      if ((session.action === 'EAT' || session.action === 'DRINK')
+-        && session.durationTicks > 0
+-        && session.elapsedTicks >= session.durationTicks) {
+-        session.status = 'awaitingCompletion'
+-      } else {
+-        session.status = 'cancelled'
+-      }
+-    } else if (session.status === 'awaitingCompletion' && session.action !== 'EAT' && session.action !== 'DRINK') {
+-      session.status = 'cancelled'
+-    }
++    // (Orthros) LocalPlayer.stopUsingItem: the use is over whatever its state — a meal let go while it awaits the server's
++    // end is not eaten for this client (its slowdown, its pose and the next meal's start freed), a late entity event 9
++    // then finding no use (LivingEntity.completeUsingItem)
++    if (session.status === 'active' || session.status === 'awaitingCompletion') session.status = 'cancelled'
+     if (session.status === 'cancelled') this.dropUseEffectRecord(session.id)
+     this.activeUseSlot = null
+     this.publishItemUsageTicks(session)
+diff --git a/src/mineflayer/plugins/riptide.ts b/src/mineflayer/plugins/riptide.ts
+index e915136315a2402a91944c066e779868f5a0538d..99e3766c7a0548ec7c0d3a0ca806e976022798da 100644
+--- a/src/mineflayer/plugins/riptide.ts
++++ b/src/mineflayer/plugins/riptide.ts
+@@ -1,5 +1,6 @@
+ import type { Bot } from 'mineflayer'
+ import type { Entity } from 'prismarine-entity'
++import { livingFlagsKey } from '../useItemLocal'
+ 
+ /**
+  * (Orthros) Riptide as the game's client runs it (TridentItem, LivingEntity, 26.x): a trident enchanted with it is only
+@@ -89,13 +90,6 @@ const entityBox = (entity: Entity): Box => {
+ 
+ const intersects = (a: Box, b: Box) => a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY && a.minZ < b.maxZ && a.maxZ > b.minZ
+ 
+-/** The living entity flags' key in a player's entity data (LivingEntity.DATA_LIVING_ENTITY_FLAGS), else the game's 8 */
+-const livingFlagsKey = (bot: Bot): number => {
+-  const keys: string[] | undefined = (bot.registry as any).entitiesByName?.player?.metadataKeys
+-  const key = keys?.indexOf('living_entity_flags') ?? -1
+-  return key >= 0 ? key : 8
+-}
+-
+ export default (bot: Bot) => {
+   let tick = 0
+   /** the trident raised: the tick it was, whether its use stopped this tick (released or not) */
+diff --git a/src/mineflayer/useItemAction.ts b/src/mineflayer/useItemAction.ts
+index 0762f71847937aad1e589bb82dfb1bfa93a31030..30b97ae42038369fd9b5286ae67bafdbf5428fc1 100644
+--- a/src/mineflayer/useItemAction.ts
++++ b/src/mineflayer/useItemAction.ts
+@@ -1,5 +1,6 @@
+ import type { UseItemAction, UseItemParticleEffect } from 'minecraft-renderer/src/playerState/types'
+ import { crossbowChargeTicks, itemComponent, useAnimationOf } from 'minecraft-renderer/src/lib/itemUseAnimation'
++import { instrumentOf, instrumentUseTicks } from './instruments'
+ 
+ type UseItem = { name?: string | null, components?: Array<{ type?: string, data?: any }>, componentMap?: Map<string, { data?: any }> } | null | undefined
+ 
+@@ -40,6 +41,9 @@ export function useActionOf (item: UseItem): { durationTicks: number, action: Us
+     case 'BOW':
+     case 'NONE':
+       return undefined
++    case 'TOOT_HORN':
++      // (InstrumentItem.getUseDuration: its instrument's use_duration)
++      return { action: animation, durationTicks: instrumentUseTicks(instrumentOf(item)), particleEffect: 'none' }
+     default:
+       return { action: animation, durationTicks: 0, particleEffect: 'none' }
+   }
+diff --git a/src/mineflayer/useItemHands.test.ts b/src/mineflayer/useItemHands.test.ts
+index 30eceb42178bc998387ee59deee83c82e694147d..6613e77f51ba1633ca3aa882b9b46096ec67a90d 100644
+--- a/src/mineflayer/useItemHands.test.ts
++++ b/src/mineflayer/useItemHands.test.ts
+@@ -148,6 +148,61 @@ describe('right click: vanilla hand loop', () => {
+   })
+ })
+ 
++describe('a use the server ends or goes on with (LocalPlayer.onSyncedDataUpdated)', () => {
++  test('its own living flags end the use without a packet, or start the one it goes on with, released with the button', () => {
++    const { bot, mouse, written, press, release, ticks } = harness({ off: 'shield' })
++    const flags = (value: number) => bot._client.emit('entity_metadata', { entityId: 7, metadata: [{ key: 8, value }] })
++    press()
++    expect(mouse.itemBeingUsed).toMatchObject({ name: 'shield', isOffhand: true })
++    // (an axe disabled the shield: no item used for the server)
++    flags(0)
++    expect(mouse.itemBeingUsed).toBeNull()
++    release()
++    // (the server goes on using the off hand's item: used here too, released once the button is seen up)
++    flags(3)
++    expect(mouse.itemBeingUsed).toMatchObject({ name: 'shield', isOffhand: true })
++    ticks(1)
++    expect(sent(written)).toEqual(['use_item:1', 'release'])
++  })
++})
++
++describe('entity uses taken by the client (Wolf.mobInteract, NameTagItem, Entity.interact)', () => {
++  const OWNER = '2f6b3c1e-8d4a-4c55-9a1e-0c7d2b9e4f10'
++  const living = (id: number, name: string, fields: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
++    const keys: string[] = registry.entitiesByName[name].metadataKeys
++    const metadata: unknown[] = []
++    for (const [field, value] of Object.entries(fields)) metadata[keys.indexOf(field)] = value
++    return { id, name, type: 'mob', position: new Vec3(0, 64, 2), metadata, height: 0.85, width: 0.6, ...extra }
++  }
++
++  test('an owner\'s pet sits, a named tag names an armour stand, a lead held lets go: nothing else used', () => {
++    const wolf = living(43, 'wolf', { flags: 4, owneruuid: OWNER, health: 40 })
++    const owner = harness({ main: 'snowball' })
++    owner.bot.player = { uuid: OWNER }
++    owner.press({ entity: wolf })
++    expect(sent(owner.written)).toEqual(['use_entity:0', 'arm_animation:0'])
++    // (someone else's wolf: the snowball is thrown)
++    const stranger = harness({ main: 'snowball' })
++    stranger.bot.player = { uuid: '7d1c0a52-1b2e-4f3a-8c9d-5e6f7a8b9c0d' }
++    stranger.press({ entity: wolf })
++    expect(sent(stranger.written)).toEqual(['use_entity:0', 'use_item:0', 'arm_animation:0'])
++
++    const stand = { ...living(44, 'armor_stand', { health: 20 }), type: 'living', height: 1.975, width: 0.5 }
++    const named = harness({ main: 'name_tag' })
++    named.bot.heldItem.customName = 'Bob'
++    named.press({ entity: stand })
++    expect(sent(named.written)).toEqual(['use_entity:0', 'arm_animation:0'])
++    const blank = harness({ main: 'name_tag' })
++    blank.press({ entity: stand })
++    expect(sent(blank.written)).toEqual(['use_entity:0', 'use_item:0', 'use_entity:1'])
++
++    const cow = living(45, 'cow', { health: 10 }, { leashHolderId: 7 })
++    const holder = harness({ main: 'stone' })
++    holder.press({ entity: cow })
++    expect(sent(holder.written)).toEqual(['use_entity:0', 'arm_animation:0'])
++  })
++})
++
+ describe('placement prediction', () => {
+   test('a torch clicked on the floor stands, though a wall is ahead (the clicked face first)', () => {
+     const Block = PrismarineBlock('26.1')
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index 26d14684a69d4ac721cfaa34aa547d82c1e4706d..e3d2e7e94b3431125d534ce0feda8cb8560cd068 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -17,6 +17,9 @@ import { axisOf, FACES, isReplaceable, type Dir } from './placementPrediction'
+ import { tridentUseRefused } from './plugins/riptide'
+ import { installBlockStatePredictions, predictBlockState } from './blockStatePrediction'
+ import { installBlockUsePrediction, predictedBlockUse, predictedBlockUseItemOn, predictedBucketUse, predictedItemUseOn } from './blockUsePrediction'
++import { instrumentOf } from './instruments'
++import { installLocalItemUse, predictInstrumentCooldown } from './useItemLocal'
++import { predictPetUse } from './petUse'
+ 
+ /**
+  * The right click as vanilla's (Minecraft.startUseItem and MultiPlayerGameMode, 26.1): every 4 ticks while the button is
+@@ -158,9 +161,11 @@ export function predictItemUse (bot: Bot, item: Item, cursorBlock: CursorBlock |
+     // (TridentItem.use: not raised with Riptide out of water and rain)
+     return left > 1 && !tridentUseRefused(bot, item as any) ? { result: 'consume', lasts: true } : { result: 'fail' }
+   }
+-  if (name === 'shield' || component(item, 'blocks_attacks') || name === 'spyglass' || name === 'goat_horn' || name.endsWith('_spear')) {
++  if (name === 'shield' || component(item, 'blocks_attacks') || name === 'spyglass' || name.endsWith('_spear')) {
+     return { result: 'consume', lasts: true }
+   }
++  // (InstrumentItem.use: a horn whose stack has no instrument fails)
++  if (name === 'goat_horn') return instrumentOf(item, bot.registry) ? { result: 'consume', lasts: true } : { result: 'fail' }
+   // (a bundle drops its content while held, and swings; an eye of ender is held, not thrown again — the server throws it
+   // and swings — unless an end portal frame is looked at)
+   if (name === 'bundle' || name.endsWith('_bundle')) return { result: 'success', lasts: true }
+@@ -425,12 +430,22 @@ export function predictEntityUse (bot: Bot, entity: Entity, item: Item | null):
+   // (a Mob: the classes with mob flags; not players, armour stands, mannequins, vehicles or frames)
+   const mob = entityMetadataKeys(bot, entity).includes('mob_flags')
+   if (name === 'player' || entity.type === 'player') return 'pass'
+-  // Mob.checkAndHandleImportantInteractions: a name tag with a name, a spawn egg (a baby)
+-  if (mob && itemName === 'name_tag' && item!.customName) return 'success'
++  // (Mob.interact: nothing for a dying mob)
++  if (mob && Number(meta('health')) <= 0) return 'pass'
++  // NameTagItem.interactLivingEntity: a tag with a name names any living entity but a player (a mob's first,
++  // Mob.checkAndHandleImportantInteractions; an armour stand's after its own use passes it on); a spawn egg (a baby)
++  if (itemName === 'name_tag' && item!.customName && entityMetadataKeys(bot, entity).includes('living_entity_flags')) return 'success'
+   if (mob && itemName.endsWith('_spawn_egg')) return 'consume'
+-  // Entity.interact: a lead ties a mob or a boat (CONSUME on the client)
++  // Entity.interact (not an armour stand's own use): shears cut the leads the entity is tied with or holds; the player's
++  // own lead lets go of what it ties; a lead ties a mob or a boat no player holds (CONSUME on the client)
+   const leashable = mob || /_(boat|raft)$|^(boat|chest_boat)$/.test(name)
+-  if (itemName === 'lead' && leashable) return 'consume'
++  const holder = (entity as { leashHolderId?: number | null }).leashHolderId ?? null
++  if (name !== 'armor_stand') {
++    const holds = () => Object.values(bot.entities ?? {}).some(other => (other as { leashHolderId?: number | null }).leashHolderId === entity.id)
++    if (itemName === 'shears' && (holder !== null || holds())) return 'success'
++    if (leashable && holder !== null && holder === bot.entity?.id) return 'success'
++    if (itemName === 'lead' && leashable && !(holder !== null && bot.entities?.[holder]?.type === 'player')) return 'consume'
++  }
+ 
+   if (name === 'armor_stand') return itemName === 'name_tag' ? 'pass' : 'consume'
+   if (name === 'item_frame' || name === 'glow_item_frame') {
+@@ -451,7 +466,10 @@ export function predictEntityUse (bot: Bot, entity: Entity, item: Item | null):
+   }
+   if (!mob) return 'pass'
+ 
+-  if (/^(villager|wandering_trader)$/.test(name)) return 'success'
++  // Villager.mobInteract: a sleeping villager passes (the held item is used; a client never sees one trading); its trades or
++  // its shaken head are the server's. WanderingTrader's: SUCCESS_SERVER, a baby's nothing
++  if (name === 'villager') return meta('sleeping_pos') ? 'pass' : 'success'
++  if (name === 'wandering_trader') return baby ? 'pass' : 'consume'
+   if (name === 'zombie_villager') return itemName === 'golden_apple' ? 'consume' : 'pass'
+   if (name === 'allay') return 'success'
+   if (name === 'iron_golem') return itemName === 'iron_ingot' ? 'success' : 'pass'
+@@ -469,13 +487,14 @@ export function predictEntityUse (bot: Bot, entity: Entity, item: Item | null):
+   if (HORSES.test(name) && !baby) return 'success'
+   if (/^(pig|strider)$/.test(name) && itemName === 'saddle' && !wearsSaddle(entity) && !baby) return 'success'
+   if (/^(pig|strider)$/.test(name) && wearsSaddle(entity) && !sneaking(bot) && !(item && isAnimalFood(bot, name, item))) return 'success'
+-  // Animal.mobInteract: its food — a baby grows (SUCCESS), an adult breeds or is tamed (CONSUME on the client)
++  // the pets' own (petUse.ts: their owner's order to sit, their taming food, collars, a wolf's armour)
++  const pet = predictPetUse(bot, entity, item, { meta, food: !!item && isAnimalFood(bot, name, item), baby })
++  if (pet) return pet
++  // Animal.mobInteract: its food — a baby grows (SUCCESS), an adult breeds (CONSUME on the client)
+   if (item && isAnimalFood(bot, name, item)) return baby ? 'success' : 'consume'
+-  if (/^(wolf|cat|ocelot|parrot)$/.test(name) && item && (itemName === 'bone' || itemName.endsWith('_seeds'))) return 'consume'
+-  // the item's interactLivingEntity: a dye on a sheep, a saddle, harness or body armour put on
++  // the item's interactLivingEntity: a dye on a sheep, a saddle or harness put on
+   if (name === 'sheep' && itemName.endsWith('_dye') && !baby) return 'success'
+   if (name === 'happy_ghast' && itemName.endsWith('_harness') && !baby) return 'success'
+-  if (name === 'wolf' && itemName === 'wolf_armor') return 'success'
+   if (name === 'nautilus' && itemName === 'saddle') return 'success'
+   return 'pass'
+ }
+@@ -539,6 +558,7 @@ function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: Curs
+   if (use.lasts && (use.result === 'consume' || use.result === 'success')) {
+     // (the plugin's: use_item, then the use held until the button is released)
+     mouse.startUsingItem(item, offhand)
++    predictInstrumentCooldown(bot, item, mouse.itemBeingUsed)
+   } else {
+     bot.activateItem(offhand)
+     bucket?.apply?.()
+@@ -694,6 +714,8 @@ export function vanillaUseItem (bot: Bot, completeUse?: () => void) {
+     mouse.itemBeingUsed = null
+     bot.emit('stopUsingItem', used.item, used.isOffhand ? 45 : bot.quickBarSlot, used.isOffhand)
+   }
++  // (the server's word on the use, and the use's own ticks: useItemLocal.ts)
++  installLocalItemUse(bot, mouse, endWithoutRelease)
+   const stopUsingItem = mouse.stopUsingItem.bind(mouse)
+   mouse.stopUsingItem = () => {
+     // (the button still down: not a release, the plugin's held-item listener)
+diff --git a/src/mineflayer/useItemLocal.ts b/src/mineflayer/useItemLocal.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b21b724a392cd4715590dd3a818a73c9fe582465
+--- /dev/null
++++ b/src/mineflayer/useItemLocal.ts
+@@ -0,0 +1,147 @@
++import type { Bot } from 'mineflayer'
++import type { Block } from 'prismarine-block'
++import type { Entity } from 'prismarine-entity'
++import type { Item } from 'prismarine-item'
++import { Vec3 } from 'vec3'
++import { getViewDirection } from 'mineflayer-mouse/dist/reach'
++import { instrumentOf, instrumentUseTicks } from './instruments'
++
++/**
++ * (Orthros) The player's item use between its clicks, as the game's client keeps it (26.3; useItemHands.ts starts and
++ * releases it):
++ * - LocalPlayer.onSyncedDataUpdated: the player's own living entity flags (bit 1: an item in use, bit 2: in the off hand)
++ *   end the use the server ended — a shield an axe disabled, a meal or a horn the server stopped — and start the one the
++ *   server says goes on (a click whose start crossed a release, a use the client did not predict), with no packet: the
++ *   button up then releases it (release_use_item), as Minecraft.handleKeybinds does;
++ * - BrushItem.onUseTick's client part: every 10 ticks from the 5th, the brushed block's brush sound and its dust for the
++ *   brushing player (the server leaves the user out of the sound it sends; the dust is the client's own), the use ended
++ *   locally, without a packet, when the eye's ray leaves the block or after its 200 ticks;
++ * - InstrumentItem.use: a goat horn's cooldown starts on the client with its use (its instrument's use_duration), the
++ *   server's set_cooldown then restarting it.
++ * Space Squid (single player, LAN) never sends the player its own entity data: there the client's own use stands.
++ */
++
++type UsedItem = { item: Item, isOffhand: boolean, name: string, slot?: number }
++type UseMouse = {
++  itemBeingUsed: UsedItem | null
++  getCachedPick?: () => { entity: Entity | null, block?: Block | null }
++}
++type PickedBlock = Block & { face: number, intersect: Vec3 }
++
++/** The living entity flags' index in a player's entity data (LivingEntity.DATA_LIVING_ENTITY_FLAGS), from the version's
++ * data, else as the game numbered it from 1.9 (ViaBackwards' older versions have no names) */
++export const livingFlagsKey = (bot: Bot): number => {
++  const keys: string[] | undefined = (bot.registry as any)?.entitiesByName?.player?.metadataKeys
++  const key = keys?.indexOf('living_entity_flags') ?? -1
++  if (key >= 0) return key
++  const since = (version: string) => !!(bot.registry as any)?.version?.['>=']?.(version)
++  return since('1.17') ? 8 : since('1.14') ? 7 : since('1.10') ? 6 : 5
++}
++
++const handItem = (bot: Bot, offhand: boolean): Item | null => (offhand ? bot.inventory.slots[45] : bot.heldItem) ?? null
++
++/** LocalPlayer.onSyncedDataUpdated for the living entity flags: `endLocally` ends the use without a packet */
++function followServerItemUse (bot: Bot, mouse: UseMouse, endLocally: () => void) {
++  bot._client.on('entity_metadata', (packet: { entityId: number, metadata?: Array<{ key: number, value: unknown }> }) => {
++    if (!bot.entity || packet.entityId !== bot.entity.id) return
++    const key = livingFlagsKey(bot)
++    const flags = packet.metadata?.find(entry => entry.key === key)?.value
++    if (typeof flags !== 'number') return
++    const using = (flags & 1) !== 0
++    if (!using) {
++      if (mouse.itemBeingUsed) endLocally()
++      return
++    }
++    if (mouse.itemBeingUsed) return
++    // LocalPlayer.startUsingItem(hand): the hand's stack, if any, used — no Item.use of its own (duration 0: its use sound
++    // and the like are not played)
++    const offhand = (flags & 2) !== 0
++    if (offhand && bot.supportFeature('doesntHaveOffHandSlot')) return
++    const item = handItem(bot, offhand)
++    if (!item) return
++    const slot = offhand ? 45 : bot.quickBarSlot
++    mouse.itemBeingUsed = { item, isOffhand: offhand, name: item.name, slot }
++    bot.emit('startUsingItem' as any, item, slot, offhand, 0)
++  })
++}
++
++// ---------- the brush (BrushItem, 26.3) ----------
++
++/** BrushItem.getUseDuration */
++const BRUSH_USE_TICKS = 200
++/** BrushableBlock.getBrushSound, else SoundEvents.BRUSH_GENERIC */
++const BRUSH_SOUNDS: Record<string, string> = { suspicious_sand: 'item.brush.brushing.sand', suspicious_gravel: 'item.brush.brushing.gravel' }
++
++/** BrushItem.DustParticlesDelta.fromDirection: the dust's direction by the brushed face (0 down … 5 east) */
++const dustDelta = (face: number, view: Vec3): [number, number] => {
++  switch (face) {
++    case 2: return [1, -0.1]
++    case 3: return [-1, 0.1]
++    case 4: return [-0.1, -1]
++    case 5: return [0.1, 1]
++    default: return [view.z, -view.x]
++  }
++}
++
++/** BrushItem.spawnDustParticles: 7 to 11 of the block's particles from the hit point, swept to the brushing arm's side */
++function brushDust (bot: Bot, block: PickedBlock, offhand: boolean) {
++  const mainArm = (bot.settings as { mainHand?: string } | undefined)?.mainHand === 'left' ? 'left' : 'right'
++  const arm = (offhand ? (mainArm === 'left' ? 'right' : 'left') : mainArm) === 'right' ? 1 : -1
++  const [xd, zd] = dustDelta(block.face, getViewDirection(bot.entity))
++  const { x, y, z } = block.intersect
++  void import('../particles').then(({ addParticle, blockParticleData }) => {
++    const data = blockParticleData(block.stateId, block.position)
++    // (BlockState.shouldSpawnTerrainParticles, RenderShape.INVISIBLE)
++    if (!data || data.invisible) return
++    const count = 7 + Math.floor(Math.random() * 5)
++    // (a hair inside the block on its west and north faces)
++    const px = x - (block.face === 4 ? 1e-6 : 0)
++    const pz = z - (block.face === 2 ? 1e-6 : 0)
++    for (let i = 0; i < count; i++) addParticle('block', px, y, pz, xd * arm * 3 * Math.random(), 0, zd * arm * 3 * Math.random(), { block: data })
++  })
++}
++
++/** BrushItem.onUseTick on the client, each tick of a brush's use */
++function brushUseTicks (bot: Bot, mouse: UseMouse, endLocally: () => void) {
++  let use: UsedItem | null = null
++  let ticksUsed = 0
++  bot.on('physicsTick', () => {
++    const used = mouse.itemBeingUsed
++    if (used?.name !== 'brush') {
++      use = null
++      return
++    }
++    if (used !== use) {
++      use = used
++      ticksUsed = 0
++    }
++    // (getUseDuration − the remaining ticks + 1: 1 in the tick the use started)
++    ticksUsed++
++    // (CAN_BE_PICKED along the view within the block range: a block, else the use is released, here alone)
++    const pick = mouse.getCachedPick?.()
++    const block = pick && !pick.entity ? pick.block as PickedBlock | null : null
++    if (!block || ticksUsed > BRUSH_USE_TICKS + 1) {
++      endLocally()
++      return
++    }
++    if (ticksUsed % 10 !== 5) return
++    brushDust(bot, block, used.isOffhand)
++    // level.playSound(player, pos, …, BLOCKS): heard by the brushing player alone, at the block's middle
++    const at = block.position.offset(0.5, 0.5, 0.5)
++    bot.emit('soundEffectHeard' as any, BRUSH_SOUNDS[block.name] ?? 'item.brush.brushing.generic', at, 1, 1, 'block')
++  })
++}
++
++/** InstrumentItem.use, once the horn is in use: its cooldown for its instrument's use_duration (none at 0) */
++export function predictInstrumentCooldown (bot: Bot, item: Item, used: UsedItem | null) {
++  if (item.name !== 'goat_horn' || used?.item !== item) return
++  const ticks = instrumentUseTicks(instrumentOf(item, bot.registry))
++  if (ticks > 0) (bot as { itemCooldowns?: { addCooldown: (item: Item, ticks: number) => void } }).itemCooldowns?.addCooldown(item, ticks)
++}
++
++/** The local use's own ticks and the server's word on it, for mineflayer-mouse's use held (`endLocally`: its end without
++ * a release packet) */
++export function installLocalItemUse (bot: Bot, mouse: UseMouse, endLocally: () => void) {
++  followServerItemUse(bot, mouse, endLocally)
++  brushUseTicks(bot, mouse, endLocally)
++}
+diff --git a/src/mineflayer/useItemSession.integration.test.ts b/src/mineflayer/useItemSession.integration.test.ts
+index f15cb89fcbc5136e4c5bae38ec09773aeed8d2f2..db8bd622529b892aad6d5c8200da6e7ba3d22390 100644
+--- a/src/mineflayer/useItemSession.integration.test.ts
++++ b/src/mineflayer/useItemSession.integration.test.ts
+@@ -267,22 +267,14 @@ describe('item-use input/state/UI integration', () => {
+     expect(harness.particles).toHaveLength(0)
+   })
+ 
+-  test.each([
+-    ['stop then event-9', true],
+-    ['event-9 then stop', false],
+-  ] as const)('stop and event-9 in either order finish exactly once (%s)', (_label, stopFirst) => {
++  test('event-9 then stop finish exactly once', () => {
+     const harness = createHarness('dirt', undefined)
+     const { controller, mouse } = harness
+     const session = activeSession(harness, 'bread')
+     advanceToEnd(harness, session)
+ 
+-    if (stopFirst) {
+-      controller.stopUsingItem({ name: 'bread' }, 0)
+-      emitEntityStatus9(harness)
+-    } else {
+-      emitEntityStatus9(harness)
+-      controller.stopUsingItem({ name: 'bread' }, 0)
+-    }
++    emitEntityStatus9(harness)
++    controller.stopUsingItem({ name: 'bread' }, 0)
+     expect(session.status).toBe('completed')
+     expect(harness.particles.filter(particle => particle.count === 5)).toHaveLength(6)
+     expect(harness.particles.filter(particle => particle.count === 16)).toHaveLength(1)
+@@ -348,18 +340,21 @@ describe('item-use input/state/UI integration', () => {
+     expect(harness.particles.filter(particle => particle.count === 16)).toHaveLength(1)
+   })
+ 
+-  test('stop at predicted end then event-9 on the same session completes once', () => {
++  test('a meal let go at its predicted end is over: no slowdown left, a late event-9 finishes nothing', () => {
++    // (LocalPlayer.stopUsingItem, then LivingEntity.completeUsingItem finding no use; the server cancels the meal it had
++    // not finished, and sends no event 9 at all)
+     const harness = createHarness('dirt', undefined)
+     const { controller } = harness
+     const session = activeSession(harness, 'bread')
+     advanceToEnd(harness, session)
+     controller.stopUsingItem({ name: 'bread' }, 0)
+-    expect(session.status).toBe('awaitingCompletion')
+-    expect(shouldDisplayUseIndicator(session)).toBe(true)
++    expect(session.status).toBe('cancelled')
++    expect(shouldSlowWhileUsing(controller.reactive.itemUseSession, false)).toBe(false)
+ 
+     emitEntityStatus9(harness)
+-    expect(session.status).toBe('completed')
+-    expect(harness.particles.filter(particle => particle.count === 16)).toHaveLength(1)
++    expect(session.status).toBe('cancelled')
++    expect(harness.particles.filter(particle => particle.count === 16)).toHaveLength(0)
++    expect(activeSession(harness, 'bread').id).toBe(session.id + 1)
+   })
+ 
+   test('consecutive eats receive a new id and reset elapsed ticks', () => {
+diff --git a/src/sounds/entityEventSounds.ts b/src/sounds/entityEventSounds.ts
+index a0d7b9f333b9cc335348c77220e0359c7f614e0a..4d7b18c6853758a91ddbb57d381d463c0647c911 100644
+--- a/src/sounds/entityEventSounds.ts
++++ b/src/sounds/entityEventSounds.ts
+@@ -1,6 +1,5 @@
+-import * as nbt from 'prismarine-nbt'
+ import type { Vec3 } from 'vec3'
+-import { eitherHolder, holderEntry, registryEntries } from '../react/inventory/itemTooltipLines'
++import { instrumentOf } from '../mineflayer/instruments'
+ import { entitySoundCategory, type SoundCategory } from './soundMixer'
+ import { entityIsSilent } from './entityBoundSounds'
+ import { soundKeyOf, type SoundMap } from './soundsMap'
+@@ -21,8 +20,6 @@ type Play = (key: string, position?: Vec3, volume?: number, pitch?: number, cate
+ 
+ /** the game's goat horns (data/minecraft/instrument): each one's sound is item.goat_horn.sound.<its index> */
+ const GOAT_HORNS = ['ponder', 'sing', 'seek', 'feel', 'admire', 'call', 'yearn', 'dream']
+-/** the goat horn's default instrument (Items.GOAT_HORN) */
+-const DEFAULT_INSTRUMENT = 'minecraft:ponder_goat_horn'
+ /** a kinetic hit is not heard again within this many ticks of the last one (LivingEntity.onKineticHit) */
+ const KINETIC_HIT_TICKS = 10
+ 
+@@ -64,15 +61,9 @@ export const kineticHitSound = (item: any, soundMap: SoundMap): string | undefin
+   return item.name.endsWith('_spear') ? 'item.spear.hit' : undefined
+ }
+ 
+-/** The instrument of a goat horn: its sound event and range (its component — or before 1.20.5 its NBT —, else the default) */
++/** The instrument of a goat horn (mineflayer/instruments.ts): its sound event and range */
+ export const instrumentSound = (item: any, soundMap: SoundMap): { sound: string, range: number } | undefined => {
+-  const component = componentOf(item, 'instrument')
+-  let entry = component === undefined ? undefined : holderEntry(bot.registry, 'instrument', eitherHolder(component, 'data'), 'instrumentId')
+-  if (component === undefined) {
+-    const tag = item?.nbt ? nbt.simplify(item.nbt) : undefined
+-    const key = typeof tag?.instrument === 'string' ? (tag.instrument.includes(':') ? tag.instrument : `minecraft:${tag.instrument}`) : DEFAULT_INSTRUMENT
+-    entry = registryEntries(bot.registry, 'instrument').find(e => e.key === key) ?? { key }
+-  }
++  const entry = instrumentOf(item, bot.registry)
+   const value = entry?.value
+   const horn = GOAT_HORNS.indexOf(/^(?:minecraft:)?(\w+)_goat_horn$/.exec(entry?.key ?? '')?.[1] ?? '')
+   const sound = soundOfHolder(value?.sound_event ?? value?.soundEvent, soundMap) ?? (horn >= 0 ? `item.goat_horn.sound.${horn}` : undefined)

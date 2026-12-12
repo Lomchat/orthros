@@ -211,7 +211,7 @@ async function main() {
   await bot.clickWindow(20, 1, 4);
   await settle();
   assert.equal(inv().slots[20], null);
-  assert.deepEqual(items('dirt').map((e) => e.item.count).sort((a, b) => a - b), [1, 9], 'Q: one, Ctrl+Q: the stack');
+  assert.equal(items('dirt').reduce((n, e) => n + e.item.count, 0), 10, 'Q and Ctrl+Q preserve the thrown total, including ground merges');
   for (const e of [...items('cobblestone'), ...items('dirt')]) e.destroy();
   await checkView('after Q and Ctrl+Q');
 
@@ -332,6 +332,7 @@ async function main() {
   await survival();
   await worldSettings();
   await acknowledgements();
+  await protocolFixes();
 }
 
 /** Survival in a Normal world: hunger, food, potions, an explosion, death, rules, weather, time. */
@@ -569,6 +570,104 @@ async function acknowledgements() {
   assert.equal((await serv.overworld.getBlock(feet)).name, 'water', 'the water poured');
   assert.ok(!events.some((e) => /^sound .*bucket/.test(e)), `the bucket's sound is not sent to its user (${events.join(', ')})`);
   await stop();
+}
+
+async function protocolFixes() {
+  fs.mkdirSync(scratch, { recursive: true });
+  const { serv, bot, player, stop } = await start(path.join(scratch, 'protocol'), { difficulty: 2 });
+  try {
+    const Item = serv.PrismarineItem;
+    const id = name => serv.mcData.itemsByName[name].id;
+    // Parsed LAN requests must answer with the statistics the server keeps.
+    player.awardStat('custom', 'jump', 3);
+    const reply = new Promise(resolve => bot._client.once('statistics', resolve));
+    bot._client.write('client_command', { actionId: 'request_stats' });
+    const packet = await Promise.race([reply, sleep(2000).then(() => { throw Error('stats timed out'); })]);
+    assert.ok(packet.entries.some(e => e.categoryId === 8 && e.statisticId === serv.statId('custom', 'jump') && e.value === 3));
+    // Every biome registry index must match the one written in chunk palettes.
+    const { registryCodecOf } = req('flying-squid/dist/lib/registryCodec');
+    const entries = registryCodecOf(serv.mcData)['minecraft:worldgen/biome'].entries;
+    for (const biome of serv.mcData.biomesArray) assert.equal(entries[biome.id].key, `minecraft:${biome.name}`);
+    // Sneaking/sprinting and the input packet must preserve gliding for the other players.
+    player.fallFlying = true;
+    for (const actionId of ['start_sprinting', 'start_sneaking', 'stop_sprinting', 'stop_sneaking']) {
+      bot._client.write('entity_action', { entityId: player.id, actionId, jumpBoost: 0 });
+      assert.ok(player.sharedFlagsEntry().value & 0x80);
+    }
+    bot._client.write('player_input', { inputs: { shift: true } });
+    assert.ok(player.sharedFlagsEntry().value & 0x80);
+    player.fallFlying = false;
+    // Metadata must survive the real LAN protocol serializer (byte is signed).
+    const serializer = req('minecraft-protocol').createSerializer({ state: 'play', isServer: true, version: VERSION });
+    const parser = req('minecraft-protocol').createDeserializer({ state: 'play', isServer: false, version: VERSION });
+    player.fallFlying = true; player.sprinting = true;
+    const encoded = serializer.createPacketBuffer({ name: 'entity_metadata', params: { entityId: player.id, metadata: [player.sharedFlagsEntry()] } });
+    assert.ok(parser.parsePacketBuffer(encoded).data.params.metadata[0].value & 0x80);
+    // A held rocket in flight spawns an attached entity and consumes exactly one.
+    const slot = 36 + player.heldItemSlot;
+    player.inventory.updateSlot(6, new Item(id('elytra'), 1));
+    player.onGround = false;
+    player.inventory.updateSlot(slot, new Item(id('firework_rocket'), 2));
+    bot._client.write('use_item', { hand: 0, sequence: 91, rotation: { x: 0, y: 0 } });
+    await until('attached rocket', () => Object.values(serv.entities).find(e => e.name === 'firework_rocket'));
+    const rocket = Object.values(serv.entities).find(e => e.name === 'firework_rocket');
+    assert.equal(rocket.attachedTo, player);
+    assert.equal(player.inventory.slots[slot].count, 1);
+    serializer.createPacketBuffer({ name: 'entity_metadata', params: { entityId: rocket.id, metadata: rocket.metadata } });
+    player.fallFlying = false;
+    // A creative sword cannot destroy a block; an empty hand can.
+    player.gameMode = 1;
+    const stone = player.position.floored().offset(1, 0, 0);
+    await serv.setBlockType(player.world, stone, serv.mcData.blocksByName.stone.id);
+    player.inventory.updateSlot(slot, new Item(id('diamond_sword'), 1));
+    bot._client.write('block_dig', { status: 0, location: stone, face: 1, sequence: 92 });
+    await sleep(100);
+    assert.equal((await player.world.getBlock(stone)).name, 'stone');
+    player.inventory.updateSlot(slot, null);
+    bot._client.write('block_dig', { status: 0, location: stone, face: 1, sequence: 93 });
+    await sleep(100);
+    assert.equal((await player.world.getBlock(stone)).name, 'air');
+    player.gameMode = 0;
+    // Player chat uses its own packet and survives the serialized LAN transport.
+    const chatReply = new Promise(resolve => bot._client.once('player_chat', resolve));
+    serv.sendPlayerChat(player, 'Bonjour');
+    const chat = await chatReply;
+    assert.equal(chat.plainMessage, 'Bonjour');
+    assert.equal(chat.senderUuid, player.uuid);
+    serializer.createPacketBuffer({ name: 'player_chat', params: chat });
+    // Permission status follows the operator flag (host 4, LAN guest 2, non-op 0).
+    assert.equal(player.permissionLevel(), 4);
+    const statuses = [];
+    bot._client.on('entity_status', p => statuses.push(p.entityStatus));
+    player.op = false; player.opLevel = 2; player.op = true;
+    await sleep(100); assert.ok(statuses.includes(24) && statuses.includes(26), JSON.stringify(statuses));
+    // Renaming computes a result and a level cost from the name_item packet.
+    const anvil = player.position.floored().offset(2, 0, 0);
+    await serv.setBlockType(player.world, anvil, serv.mcData.blocksByName.anvil.id);
+    player.openAnvil(anvil);
+    player.customWindow.updateSlot(0, new Item(id('diamond_sword'), 1));
+    bot._client.write('name_item', { name: 'Épée de test' });
+    await sleep(100);
+    assert.ok(player.customWindow.slots[2], 'anvil produced a named result');
+    assert.equal(player.customWindow.slots[2].componentMap.get('custom_name').data.value.text.value, 'Épée de test');
+    bot._client.write('close_window', { windowId: player.windowId });
+    // Ten server ticks, regardless of wall time, end the damage immunity interval.
+    player.health = 20; player.foodSaturation = 0;
+    const hurtAt = serv.tickCount;
+    assert.ok(serv.hurt(player, 2, { knockback: 0 }));
+    assert.equal(player.health, 18);
+    assert.equal(serv.hurt(player, 2, { knockback: 0 }), false);
+    serv.tickCount = hurtAt + 10;
+    assert.ok(serv.hurt(player, 2, { knockback: 0 }));
+    assert.equal(player.health, 16);
+    // Ground items merge without losing their total or crossing world boundaries.
+    const itemEntity = serv.mcData.entitiesByName.item.id;
+    const pos = player.position.offset(8, 0, 0);
+    serv.spawnObject(itemEntity, player.world, pos, { item: new Item(id('coal'), 7), pickupTime: 60000, deathTime: 60000 });
+    serv.spawnObject(itemEntity, player.world, pos.clone(), { item: new Item(id('coal'), 5), pickupTime: 60000, deathTime: 60000 });
+    await until('two coal stacks merged', () => Object.values(serv.entities).filter(e => e.name === 'item' && e.item?.name === 'coal').length === 1, 4000);
+    assert.equal(Object.values(serv.entities).find(e => e.name === 'item' && e.item?.name === 'coal').item.count, 12);
+  } finally { await stop(); }
 }
 
 // (the process ends with the check: an unsettled wait would otherwise end it silently with status 0)

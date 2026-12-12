@@ -1,0 +1,333 @@
+diff --git a/scripts/orthros/legacyStats.py b/scripts/orthros/legacyStats.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..02dfc6d21e4eb97677d42a09f2e49174733cc064
+--- /dev/null
++++ b/scripts/orthros/legacyStats.py
+@@ -0,0 +1,39 @@
++#!/usr/bin/env python3
++"""Read custom statistic wire order from an official client jar and its official mappings.
++Usage: python3 scripts/orthros/legacyStats.py VERSION MAPPINGS JAR [VERSION MAPPINGS JAR ...]
++No game classes are run: javap reads the Stats static initializer's registration calls.
++"""
++import json, re, subprocess, sys
++
++def read(version, mappings, jar):
++    source = open(mappings).read()
++    def class_info(name):
++        match = re.search(r'^net\.minecraft\.stats\.' + name + r' -> (\S+):\n(.*?)(?=^net\.|\Z)', source, re.M | re.S)
++        if not match:
++            raise ValueError('missing official mapping: ' + name)
++        return match.group(1), match.group(2)
++    stats, _ = class_info('Stats')
++    formatter, fields = class_info('StatFormatter')
++    formats = {'DEFAULT': 'default', 'DIVIDE_BY_TEN': 'divideByTen', 'DISTANCE': 'distance', 'TIME': 'time'}
++    obfuscated = {re.search(r'\b' + name + r' -> (\S+)', fields).group(1): value for name, value in formats.items()}
++    bytecode = subprocess.check_output(['javap', '-c', '-p', '-classpath', jar, stats], text=True)
++    bytecode = bytecode[bytecode.index('static {};'):]
++    pattern = r'// String (\S+)\n\s*\d+: getstatic\s+#[0-9]+\s+// Field ' + re.escape(formatter) + r'\.(\w+):'
++    values = [[name, obfuscated[field]] for name, field in re.findall(pattern, bytecode)]
++    if len(values) < 50 or values[0][0] != 'leave_game':
++        raise ValueError('unexpected custom statistic registrations: ' + version)
++    return values
++
++args = sys.argv[1:]
++if not args or len(args) % 3:
++    raise SystemExit(__doc__)
++result = {args[i]: read(*args[i:i+3]) for i in range(0, len(args), 3)}
++print('// Generated from official client Stats registrations with scripts/orthros/legacyStats.py; do not edit.')
++print("import type { CUSTOM_STATS } from './statsRegistry'")
++print('export const LEGACY_CUSTOM_STATS: Record<string, typeof CUSTOM_STATS> = {')
++for version, stats in result.items():
++    print('  ' + json.dumps(version) + ': [')
++    for stat in stats:
++        print('    ' + json.dumps(stat) + ',')
++    print('  ],')
++print('}')
+diff --git a/src/advancementsTree.test.ts b/src/advancementsTree.test.ts
+index e070d46268126523e81b8d0bc21fa31b8d59fa30..73fdc07e55976076b79f73db2920193b8db84fe1 100644
+--- a/src/advancementsTree.test.ts
++++ b/src/advancementsTree.test.ts
+@@ -85,5 +85,11 @@ describe('advancements', () => {
+     expect(names('26.2')).toEqual(names('26.1'))
+     expect(names('26.3')).toHaveLength(78)
+     expect(names('26.3').indexOf('sleep_in_straw_bed')).toBe(names('26.1').indexOf('sleep_in_bed') + 1)
++    expect(names('26.1.2')).toEqual(names('26.1'))
++    // Older servers send numeric custom-stat ids too, but the registry changed as new statistics were inserted.
++    expect(names('1.16.5').slice(0, 4)).toEqual(['leave_game', 'play_one_minute', 'time_since_death', 'time_since_rest'])
++    expect(names('1.20.4').slice(0, 4)).toEqual(['leave_game', 'play_time', 'total_world_time', 'time_since_death'])
++    expect(names('1.21.4')).not.toContain('happy_ghast_one_cm')
++    expect(names('1.20.4').indexOf('jump')).not.toBe(names('26.1').indexOf('jump'))
+   })
+ })
+diff --git a/src/advancementsTree.ts b/src/advancementsTree.ts
+index 457fa23bb5f123de211bd327935a17c1a1bc04b4..21183923220c4b88bee5596ac21a7ef1180fd3cf 100644
+--- a/src/advancementsTree.ts
++++ b/src/advancementsTree.ts
+@@ -3,6 +3,7 @@
+ // src/advancements.ts feeds them, the screens (react/AdvancementsScreen.tsx, react/StatisticsScreen.tsx) read them.
+ import nbt from 'prismarine-nbt'
+ import { CUSTOM_STATS, STAT_TYPES } from './statsRegistry'
++import { LEGACY_CUSTOM_STATS } from './legacyStatsRegistry'
+ 
+ export type FrameType = 'task' | 'challenge' | 'goal'
+ const FRAME_TYPES: FrameType[] = ['task', 'challenge', 'goal']
+@@ -184,15 +185,12 @@ export class StatsCounter {
+  * StatsRegistry.java on Mojang's 26.3 server; its other tables add BLOCK_ITEM_26_3's blocks only) */
+ const CUSTOM_STATS_26_3 = CUSTOM_STATS.flatMap((stat): typeof CUSTOM_STATS => (stat[0] === 'sleep_in_bed' ? [stat, ['sleep_in_straw_bed', 'default']] : [stat]))
+ 
+-/** 1.21.4's custom statistics (the browser's single player, Space Squid: its stats.js): 26.1's without the two its
+- * language lacks, happy_ghast_one_cm (1.21.6) and nautilus_one_cm (1.21.11) */
+-const CUSTOM_STATS_1_21_4 = CUSTOM_STATS.filter(([name]) => name !== 'happy_ghast_one_cm' && name !== 'nautilus_one_cm')
+-
+ /** the custom statistics of the version: their id is their place in the list; [] when the client does not know them */
+ export const customStatsOf = (version: string | undefined) => {
+-  if (version === '26.1' || version === '26.2') return CUSTOM_STATS
+-  if (version === '1.21.4') return CUSTOM_STATS_1_21_4
+-  return version === '26.3' ? CUSTOM_STATS_26_3 : []
++  const major = version?.split('.').slice(0, 2).join('.')
++  if (major === '26.1' || major === '26.2') return CUSTOM_STATS
++  if (major === '26.3') return CUSTOM_STATS_26_3
++  return version ? LEGACY_CUSTOM_STATS[version] ?? [] : []
+ }
+ 
+ /** 26.3's blocks whose item has another name, beside statsRegistry's BLOCK_ITEM (26.1's) */
+diff --git a/src/legacyStatsRegistry.ts b/src/legacyStatsRegistry.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..720c1ba5572658b5f45b71499a8a178e355bbec5
+--- /dev/null
++++ b/src/legacyStatsRegistry.ts
+@@ -0,0 +1,234 @@
++// Generated from official client Stats registrations with scripts/orthros/legacyStats.py; do not edit.
++import type { CUSTOM_STATS } from './statsRegistry'
++export const LEGACY_CUSTOM_STATS: Record<string, typeof CUSTOM_STATS> = {
++  "1.16.5": [
++    ["leave_game", "default"],
++    ["play_one_minute", "time"],
++    ["time_since_death", "time"],
++    ["time_since_rest", "time"],
++    ["sneak_time", "time"],
++    ["walk_one_cm", "distance"],
++    ["crouch_one_cm", "distance"],
++    ["sprint_one_cm", "distance"],
++    ["walk_on_water_one_cm", "distance"],
++    ["fall_one_cm", "distance"],
++    ["climb_one_cm", "distance"],
++    ["fly_one_cm", "distance"],
++    ["walk_under_water_one_cm", "distance"],
++    ["minecart_one_cm", "distance"],
++    ["boat_one_cm", "distance"],
++    ["pig_one_cm", "distance"],
++    ["horse_one_cm", "distance"],
++    ["aviate_one_cm", "distance"],
++    ["swim_one_cm", "distance"],
++    ["strider_one_cm", "distance"],
++    ["jump", "default"],
++    ["drop", "default"],
++    ["damage_dealt", "divideByTen"],
++    ["damage_dealt_absorbed", "divideByTen"],
++    ["damage_dealt_resisted", "divideByTen"],
++    ["damage_taken", "divideByTen"],
++    ["damage_blocked_by_shield", "divideByTen"],
++    ["damage_absorbed", "divideByTen"],
++    ["damage_resisted", "divideByTen"],
++    ["deaths", "default"],
++    ["mob_kills", "default"],
++    ["animals_bred", "default"],
++    ["player_kills", "default"],
++    ["fish_caught", "default"],
++    ["talked_to_villager", "default"],
++    ["traded_with_villager", "default"],
++    ["eat_cake_slice", "default"],
++    ["fill_cauldron", "default"],
++    ["use_cauldron", "default"],
++    ["clean_armor", "default"],
++    ["clean_banner", "default"],
++    ["clean_shulker_box", "default"],
++    ["interact_with_brewingstand", "default"],
++    ["interact_with_beacon", "default"],
++    ["inspect_dropper", "default"],
++    ["inspect_hopper", "default"],
++    ["inspect_dispenser", "default"],
++    ["play_noteblock", "default"],
++    ["tune_noteblock", "default"],
++    ["pot_flower", "default"],
++    ["trigger_trapped_chest", "default"],
++    ["open_enderchest", "default"],
++    ["enchant_item", "default"],
++    ["play_record", "default"],
++    ["interact_with_furnace", "default"],
++    ["interact_with_crafting_table", "default"],
++    ["open_chest", "default"],
++    ["sleep_in_bed", "default"],
++    ["open_shulker_box", "default"],
++    ["open_barrel", "default"],
++    ["interact_with_blast_furnace", "default"],
++    ["interact_with_smoker", "default"],
++    ["interact_with_lectern", "default"],
++    ["interact_with_campfire", "default"],
++    ["interact_with_cartography_table", "default"],
++    ["interact_with_loom", "default"],
++    ["interact_with_stonecutter", "default"],
++    ["bell_ring", "default"],
++    ["raid_trigger", "default"],
++    ["raid_win", "default"],
++    ["interact_with_anvil", "default"],
++    ["interact_with_grindstone", "default"],
++    ["target_hit", "default"],
++    ["interact_with_smithing_table", "default"],
++  ],
++  "1.20.4": [
++    ["leave_game", "default"],
++    ["play_time", "time"],
++    ["total_world_time", "time"],
++    ["time_since_death", "time"],
++    ["time_since_rest", "time"],
++    ["sneak_time", "time"],
++    ["walk_one_cm", "distance"],
++    ["crouch_one_cm", "distance"],
++    ["sprint_one_cm", "distance"],
++    ["walk_on_water_one_cm", "distance"],
++    ["fall_one_cm", "distance"],
++    ["climb_one_cm", "distance"],
++    ["fly_one_cm", "distance"],
++    ["walk_under_water_one_cm", "distance"],
++    ["minecart_one_cm", "distance"],
++    ["boat_one_cm", "distance"],
++    ["pig_one_cm", "distance"],
++    ["horse_one_cm", "distance"],
++    ["aviate_one_cm", "distance"],
++    ["swim_one_cm", "distance"],
++    ["strider_one_cm", "distance"],
++    ["jump", "default"],
++    ["drop", "default"],
++    ["damage_dealt", "divideByTen"],
++    ["damage_dealt_absorbed", "divideByTen"],
++    ["damage_dealt_resisted", "divideByTen"],
++    ["damage_taken", "divideByTen"],
++    ["damage_blocked_by_shield", "divideByTen"],
++    ["damage_absorbed", "divideByTen"],
++    ["damage_resisted", "divideByTen"],
++    ["deaths", "default"],
++    ["mob_kills", "default"],
++    ["animals_bred", "default"],
++    ["player_kills", "default"],
++    ["fish_caught", "default"],
++    ["talked_to_villager", "default"],
++    ["traded_with_villager", "default"],
++    ["eat_cake_slice", "default"],
++    ["fill_cauldron", "default"],
++    ["use_cauldron", "default"],
++    ["clean_armor", "default"],
++    ["clean_banner", "default"],
++    ["clean_shulker_box", "default"],
++    ["interact_with_brewingstand", "default"],
++    ["interact_with_beacon", "default"],
++    ["inspect_dropper", "default"],
++    ["inspect_hopper", "default"],
++    ["inspect_dispenser", "default"],
++    ["play_noteblock", "default"],
++    ["tune_noteblock", "default"],
++    ["pot_flower", "default"],
++    ["trigger_trapped_chest", "default"],
++    ["open_enderchest", "default"],
++    ["enchant_item", "default"],
++    ["play_record", "default"],
++    ["interact_with_furnace", "default"],
++    ["interact_with_crafting_table", "default"],
++    ["open_chest", "default"],
++    ["sleep_in_bed", "default"],
++    ["open_shulker_box", "default"],
++    ["open_barrel", "default"],
++    ["interact_with_blast_furnace", "default"],
++    ["interact_with_smoker", "default"],
++    ["interact_with_lectern", "default"],
++    ["interact_with_campfire", "default"],
++    ["interact_with_cartography_table", "default"],
++    ["interact_with_loom", "default"],
++    ["interact_with_stonecutter", "default"],
++    ["bell_ring", "default"],
++    ["raid_trigger", "default"],
++    ["raid_win", "default"],
++    ["interact_with_anvil", "default"],
++    ["interact_with_grindstone", "default"],
++    ["target_hit", "default"],
++    ["interact_with_smithing_table", "default"],
++  ],
++  "1.21.4": [
++    ["leave_game", "default"],
++    ["play_time", "time"],
++    ["total_world_time", "time"],
++    ["time_since_death", "time"],
++    ["time_since_rest", "time"],
++    ["sneak_time", "time"],
++    ["walk_one_cm", "distance"],
++    ["crouch_one_cm", "distance"],
++    ["sprint_one_cm", "distance"],
++    ["walk_on_water_one_cm", "distance"],
++    ["fall_one_cm", "distance"],
++    ["climb_one_cm", "distance"],
++    ["fly_one_cm", "distance"],
++    ["walk_under_water_one_cm", "distance"],
++    ["minecart_one_cm", "distance"],
++    ["boat_one_cm", "distance"],
++    ["pig_one_cm", "distance"],
++    ["horse_one_cm", "distance"],
++    ["aviate_one_cm", "distance"],
++    ["swim_one_cm", "distance"],
++    ["strider_one_cm", "distance"],
++    ["jump", "default"],
++    ["drop", "default"],
++    ["damage_dealt", "divideByTen"],
++    ["damage_dealt_absorbed", "divideByTen"],
++    ["damage_dealt_resisted", "divideByTen"],
++    ["damage_taken", "divideByTen"],
++    ["damage_blocked_by_shield", "divideByTen"],
++    ["damage_absorbed", "divideByTen"],
++    ["damage_resisted", "divideByTen"],
++    ["deaths", "default"],
++    ["mob_kills", "default"],
++    ["animals_bred", "default"],
++    ["player_kills", "default"],
++    ["fish_caught", "default"],
++    ["talked_to_villager", "default"],
++    ["traded_with_villager", "default"],
++    ["eat_cake_slice", "default"],
++    ["fill_cauldron", "default"],
++    ["use_cauldron", "default"],
++    ["clean_armor", "default"],
++    ["clean_banner", "default"],
++    ["clean_shulker_box", "default"],
++    ["interact_with_brewingstand", "default"],
++    ["interact_with_beacon", "default"],
++    ["inspect_dropper", "default"],
++    ["inspect_hopper", "default"],
++    ["inspect_dispenser", "default"],
++    ["play_noteblock", "default"],
++    ["tune_noteblock", "default"],
++    ["pot_flower", "default"],
++    ["trigger_trapped_chest", "default"],
++    ["open_enderchest", "default"],
++    ["enchant_item", "default"],
++    ["play_record", "default"],
++    ["interact_with_furnace", "default"],
++    ["interact_with_crafting_table", "default"],
++    ["open_chest", "default"],
++    ["sleep_in_bed", "default"],
++    ["open_shulker_box", "default"],
++    ["open_barrel", "default"],
++    ["interact_with_blast_furnace", "default"],
++    ["interact_with_smoker", "default"],
++    ["interact_with_lectern", "default"],
++    ["interact_with_campfire", "default"],
++    ["interact_with_cartography_table", "default"],
++    ["interact_with_loom", "default"],
++    ["interact_with_stonecutter", "default"],
++    ["bell_ring", "default"],
++    ["raid_trigger", "default"],
++    ["raid_win", "default"],
++    ["interact_with_anvil", "default"],
++    ["interact_with_grindstone", "default"],
++    ["target_hit", "default"],
++    ["interact_with_smithing_table", "default"],
++  ],
++}

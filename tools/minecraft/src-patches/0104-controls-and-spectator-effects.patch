@@ -1,0 +1,1488 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 5e64fb85bcd1774de868af3a3e6b14af839e2bf8..cb0d9f7ac02783c44171f165f27f8cee6eaf0d2d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -96,7 +96,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..b102aa6a9703ba842fc14983f3b8bf1d
+    handRenderer: 'vanilla' as 'vanilla' | 'legacy',
+    renderEars: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..294f478b41848e1d1869afe1374a0877c5f163aa 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..6f7e2f581b58fee18a2481dad10d7b40c555a53a 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+ @@ -13,6 +13,8 @@ import type { UseItemSession } from '../playerState/types'
+@@ -142,10 +142,13 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..294f478b41848e1d1869afe1374a0877
+      shouldHideHand: false,
+      heldItemMain: undefined,
+      heldItemOff: undefined,
+-@@ -44,6 +72,7 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -44,6 +72,10 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      onFire: false,
+      fovMultiplier: 1,
+      cameraSpectatingEntity: undefined,
+++    postEffects: [],
+++    menuBlurRadius: 5,
+++    spectatorOutlines: false,
+ +    lookingAtEntityId: undefined,
+      team: undefined
+    })
+@@ -3793,6 +3796,30 @@ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1d
+        matrix.push([x, y])
+      }
+  
++diff --git a/src/lib/utils.ts b/src/lib/utils.ts
++index 6a7bb83fbc6e8ca9b8b96124d28cb74595214766..78fda1c270fdd2125254ac3586e554611875efa0 100644
++--- a/src/lib/utils.ts
+++++ b/src/lib/utils.ts
++@@ -1,5 +1,6 @@
++ //@ts-nocheck
++ import { loseWebGLContext } from './webglLifecycle'
+++import { textureUrlAllowed } from './utils/textureUrls'
++ 
++ export const loadScript = async function (scriptSrc: string, highPriority = true): Promise<HTMLScriptElement> {
++   const existingScript = document.querySelector<HTMLScriptElement>(`script[src="${scriptSrc}"]`)
++@@ -57,6 +58,12 @@ export const createCanvas = (width: number, height: number): OffscreenCanvas =>
++ }
++ 
++ export async function loadImageFromUrl(imageUrl: string): Promise<ImageBitmap> {
+++  // (Orthros) every texture of the renderer comes this way: one of another site is never asked, whatever named it — a
+++  // profile, a server's registry (utils/textureUrls.ts)
+++  const base = (globalThis as any).location?.href
+++  if (typeof base === 'string' && !textureUrlAllowed(imageUrl, base)) {
+++    throw new Error(`texture not fetched from another site: ${String(imageUrl).slice(0, 80)}`)
+++  }
++   const response = await fetch(imageUrl)
++   const blob = await response.blob()
++   return createImageBitmap(blob)
+ diff --git a/src/lib/utils/proxy.ts b/src/lib/utils/proxy.ts
+ index b65b961325647fffcbed017ada3ca3b5a6f46291..23c47cdf01f9e8e7b10f24152310e8b5685c29a1 100644
+ --- a/src/lib/utils/proxy.ts
+@@ -4239,30 +4266,6 @@ index 0000000000000000000000000000000000000000..2bd3de36a2da40db7a9849d352d60731
+ +
+ +/** The nil UUID: a profile with neither UUID nor name (Util.NIL_UUID — the game's empty profile, a mannequin's default) */
+ +export const NIL_UUID = '00000000-0000-0000-0000-000000000000'
+-diff --git a/src/lib/utils.ts b/src/lib/utils.ts
+-index 6a7bb83fbc6e8ca9b8b96124d28cb74595214766..78fda1c270fdd2125254ac3586e554611875efa0 100644
+---- a/src/lib/utils.ts
+-+++ b/src/lib/utils.ts
+-@@ -1,5 +1,6 @@
+- //@ts-nocheck
+- import { loseWebGLContext } from './webglLifecycle'
+-+import { textureUrlAllowed } from './utils/textureUrls'
+- 
+- export const loadScript = async function (scriptSrc: string, highPriority = true): Promise<HTMLScriptElement> {
+-   const existingScript = document.querySelector<HTMLScriptElement>(`script[src="${scriptSrc}"]`)
+-@@ -57,6 +58,12 @@ export const createCanvas = (width: number, height: number): OffscreenCanvas =>
+- }
+- 
+- export async function loadImageFromUrl(imageUrl: string): Promise<ImageBitmap> {
+-+  // (Orthros) every texture of the renderer comes this way: one of another site is never asked, whatever named it — a
+-+  // profile, a server's registry (utils/textureUrls.ts)
+-+  const base = (globalThis as any).location?.href
+-+  if (typeof base === 'string' && !textureUrlAllowed(imageUrl, base)) {
+-+    throw new Error(`texture not fetched from another site: ${String(imageUrl).slice(0, 80)}`)
+-+  }
+-   const response = await fetch(imageUrl)
+-   const blob = await response.blob()
+-   return createImageBitmap(blob)
+ diff --git a/src/lib/weather.test.ts b/src/lib/weather.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..2f1c8584c6869542ad126fd6aa73b60c31778884
+@@ -7205,7 +7208,7 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..1c93bd05b6975ceb5c7407176e965581
+      //@ts-expect-error
+      block.biome = this.biomeCache[column.getBiome(locInChunk)] ?? this.biomeCache[1] ?? this.biomeCache[0]
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..d6b9e10a6a363cbb6c66549a9e2b916397249501 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..a90ddb850acd2e5636a6b0a1076763bd75c1a97c 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -7282,10 +7285,20 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..d6b9e10a6a363cbb6c66549a9e2b9163
+      shouldHideHand: false,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+-@@ -67,10 +112,19 @@ export const getInitialPlayerState = () =>
++@@ -67,10 +112,29 @@ export const getInitialPlayerState = () =>
+      fovMultiplier: 1,
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+++    /**
+++     * (Orthros) the game's post effects over the frame, in order (GameRenderer's requested ones: the server's post_effects
+++     * packet's, then the spectated entity's — minecraft:creeper, minecraft:spider, minecraft:invert —): the client gives a
+++     * new list at each change (three/gamePostEffects.ts draws the ones it knows)
+++     */
+++    postEffects: [] as string[],
+++    /** (Orthros) the Menu Background Blur option, the radius of the game's blur post effect */
+++    menuBlurRadius: 5,
+++    /** (Orthros) Highlight Players held: a spectator sees every player outlined (Minecraft.shouldEntityAppearGlowing) */
+++    spectatorOutlines: false,
+ +    /** the entity under the crosshair (the game's crosshairPickEntity): its custom name is shown (entityRenderDetails) */
+ +    lookingAtEntityId: undefined as number | undefined,
+ +
+@@ -7302,7 +7315,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..d6b9e10a6a363cbb6c66549a9e2b9163
+  export const getPlayerStateUtils = (reactive: PlayerStateReactive) => ({
+    isSpectator() {
+      return reactive.gameMode === 'spectator'
+-@@ -96,8 +150,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++@@ -96,8 +160,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+@@ -11546,7 +11559,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af5603b493de6 100644
++index b821d1897a4c4709676891643f85684014e4ff02..6b6a5248d8634d23a39c3737d9650c29d5b33719 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -12,11 +12,25 @@ import { snakeCase } from 'change-case'
+@@ -13487,7 +13500,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2654,444 @@ export class Entities {
++@@ -1751,12 +2654,451 @@ export class Entities {
+      })
+    }
+  
+@@ -13677,15 +13690,22 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+ +  tethers?: EntityTethers
+ +  private readonly glowing: GlowingEntity[] = []
+ +
+-+  /** The glowing entities of this frame and their outline colour (the team's, white without one): entityOutline.ts. */
+++  /**
+++   * The glowing entities of this frame and their outline colour (the team's, white without one): entityOutline.ts. A
+++   * spectator holding Highlight Players sees every player so (Minecraft.shouldEntityAppearGlowing).
+++   */
+ +  glowingEntities(): GlowingEntity[] {
+ +    const list = this.glowing
+ +    list.length = 0
+ +    if (!this.currentlyRendering) return list
+++    const state = this.worldRenderer.playerStateReactive
+++    const highlightPlayers = !!state.spectatorOutlines && this.worldRenderer.playerStateUtils.isSpectator()
+ +    for (const e of [...Object.values(this.entities), this.playerEntity]) {
+-+      if (!e?.visible || !e.userData._glowing) continue
+++      if (!e?.visible) continue
+++      const data = (e === this.playerEntity ? e.originalEntity : (e.userData._latest ?? e.originalEntity)) as SceneEntity['originalEntity']
+++      if (!e.userData._glowing && !(highlightPlayers && (data?.type === 'player' || data?.name === 'player'))) continue
+ +      // (the local player's team is the player state's: its model's data is the bot's own entity, without one)
+-+      const team = e === this.playerEntity ? this.worldRenderer.playerStateReactive.team : ((e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity']).team
+++      const team = e === this.playerEntity ? state.team : data.team
+ +      list.push({ root: e, color: teamColor(team) })
+ +    }
+ +    return list
+@@ -13749,7 +13769,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+ +        const world = wr.sceneOrigin.getWorldPosition(e)
+ +        if (world) casters.push({ x: world.x, y: world.y, z: world.z, radius: shadow.radius, strength: shadow.strength })
+ +      }
+-     }
+++    }
+ +
+ +    if (wr.worldRendererConfig.entityShadows !== false && casters.length > 0) {
+ +      this.shadows ??= new EntityShadows(wr.scene)
+@@ -13845,7 +13865,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+ +        continue
+ +      }
+ +      involved.push(e)
+-+    }
++     }
+ +    if (involved.length === 0) {
+ +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+ +      return
+@@ -13937,7 +13957,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3101,8 @@ export class Entities {
++@@ -1766,7 +3108,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -13947,7 +13967,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3112,11 @@ export class Entities {
++@@ -1776,10 +3119,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -13961,7 +13981,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1795,19 +3132,21 @@ export class Entities {
++@@ -1795,19 +3139,21 @@ export class Entities {
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+    }
+  
+@@ -13991,7 +14011,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3161,58 @@ export class Entities {
++@@ -1822,11 +3168,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -14052,7 +14072,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3300,16 @@ export class Entities {
++@@ -1914,33 +3307,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -14095,7 +14115,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,27 +3357,107 @@ export class Entities {
++@@ -1988,27 +3364,107 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -14216,7 +14236,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..81c7d40bc96c87b1f00ae801c78af560
+    }
+  }
+  
+-@@ -2058,103 +3507,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3514,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -23701,6 +23721,251 @@ index 0000000000000000000000000000000000000000..0f15a69931fa9c6079e76db52c99ac01
+ +    this.mask = undefined
+ +  }
+ +}
++diff --git a/src/three/gamePostEffects.ts b/src/three/gamePostEffects.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..8e6b75b9929459722aba4c04a31ba7c72c47a1f0
++--- /dev/null
+++++ b/src/three/gamePostEffects.ts
++@@ -0,0 +1,239 @@
+++//@ts-nocheck
+++// (Orthros) The game's post effects (GameRenderer.preparePostEffects and applyPostEffects of Minecraft: Java Edition 26.3:
+++// the server's post_effects packet's, then the spectated entity's — a creeper's, a spider's, an enderman's invert —), over
+++// the whole frame once the world, the hand and the glowing outline are drawn, before the interface (the vignette). Each is
+++// the game's post_effect/<name>.json — its targets, passes, inputs, uniforms and order — with the arithmetic of the game's
+++// shaders (color_convolve, bits, box_blur, rotscale and spiderclip, invert, blit), in the window's pixels as the game's main
+++// target has them: drawn at another pixel ratio (a cap, adaptive resolution), the mosaic and the blurs are scaled to the
+++// device's pixels. Its targets exist only while an effect is on; each pass is one full-screen draw.
+++import * as THREE from 'three'
+++import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
+++import { FULLSCREEN_VERTEX } from './shaders/postEffectsGlsl'
+++
+++/** The game's post effects drawn here, by id (minecraft:end_of_frame, a resource pack's, has none in the game's assets) */
+++export const GAME_POST_EFFECTS = ['minecraft:creeper', 'minecraft:spider', 'minecraft:invert', 'minecraft:blur'] as const
+++export const isGamePostEffect = (id: string) => (GAME_POST_EFFECTS as readonly string[]).includes(id)
+++
+++type TargetName = 'main' | 'swap' | 'temp' | 'large_blur' | 'small_blur'
+++type Shader = 'color_convolve' | 'bits' | 'box_blur' | 'spiderclip' | 'invert' | 'blit'
+++/** a uniform's value, or a function of the frame's pixels per device pixel and the menu blur radius (the game's Globals) */
+++type UniformValue = number | number[] | ((pixels: number, menuBlur: number) => number)
+++type Pass = { shader: Shader; inputs: Partial<Record<'tIn' | 'tBlur', TargetName>>; output: TargetName; uniforms: Record<string, UniformValue> }
+++
+++const blur = (input: TargetName, output: TargetName, dir: [number, number], radius: number | 'menu'): Pass => ({
+++  shader: 'box_blur',
+++  inputs: { tIn: input },
+++  output,
+++  // (box_blur: a radius of 0 is the menu's, Globals.MenuBlurRadius — the Menu Background Blur option)
+++  uniforms: { blurDir: dir, radius: radius === 'menu' ? (pixels, menuBlur) => menuBlur * pixels : pixels => radius * pixels }
+++})
+++const spiderclip = (input: TargetName, blurInput: TargetName, output: TargetName, inScale: [number, number], inOffset: [number, number], inRotation: number, scissor: number[], vignette: number[]): Pass => ({
+++  shader: 'spiderclip',
+++  inputs: { tIn: input, tBlur: blurInput },
+++  output,
+++  uniforms: { inScale, inOffset, inRotation, scissor, vignette }
+++})
+++
+++/** post_effect/<name>.json, pass by pass */
+++const EFFECTS: Record<string, Pass[]> = {
+++  'minecraft:creeper': [
+++    { shader: 'color_convolve', inputs: { tIn: 'main' }, output: 'swap', uniforms: { redMatrix: [0, 0, 0], greenMatrix: [0.3, 0.59, 0.11], blueMatrix: [0, 0, 0] } },
+++    { shader: 'bits', inputs: { tIn: 'swap' }, output: 'main', uniforms: { resolution: 16, mosaicSize: pixels => 4 * pixels } }
+++  ],
+++  'minecraft:invert': [
+++    { shader: 'invert', inputs: { tIn: 'main' }, output: 'swap', uniforms: { inverseAmount: 0.8 } },
+++    { shader: 'blit', inputs: { tIn: 'swap' }, output: 'main', uniforms: { colorModulate: [1, 1, 1, 1] } }
+++  ],
+++  'minecraft:spider': [
+++    blur('main', 'temp', [1, 0], 15),
+++    blur('temp', 'large_blur', [0, 1], 15),
+++    blur('main', 'temp', [1, 0], 7),
+++    blur('temp', 'small_blur', [0, 1], 7),
+++    spiderclip('main', 'large_blur', 'temp', [1.25, 2], [-0.125, -0.1], 0, [0, 0, 1, 1], [0.1, 0.1, 0.9, 0.9]),
+++    spiderclip('small_blur', 'temp', 'swap', [2.35, 4.2], [-1.1, -1.5], -45, [0.21, 0, 0.79, 1], [0.31, 0.1, 0.69, 0.9]),
+++    spiderclip('small_blur', 'swap', 'temp', [2.35, 4.2], [0.45, -4.45], 45, [0.21, 0, 0.79, 1], [0.31, 0.1, 0.69, 0.9]),
+++    spiderclip('small_blur', 'temp', 'swap', [2.35, 2.35], [-0.385, -1.29], 0, [0, 0, 1, 1], [0.31, 0.1, 0.69, 0.9]),
+++    spiderclip('small_blur', 'swap', 'temp', [2.35, 2.35], [-0.965, -1.29], 0, [0, 0, 1, 1], [0.31, 0.1, 0.69, 0.9]),
+++    { shader: 'blit', inputs: { tIn: 'temp' }, output: 'main', uniforms: { colorModulate: [1, 0.8, 0.8, 1] } }
+++  ],
+++  'minecraft:blur': [
+++    blur('main', 'swap', [1, 0], 'menu'),
+++    blur('swap', 'main', [0, 1], 'menu'),
+++    blur('main', 'swap', [1, 0], 'menu'),
+++    blur('swap', 'main', [0, 1], 'menu'),
+++    blur('main', 'swap', [1, 0], 'menu'),
+++    blur('swap', 'main', [0, 1], 'menu')
+++  ]
+++}
+++
+++// (a sampler without "bilinear": GL_NEAREST, its address clamped to the edge as the game's targets)
+++const NEAREST = /* glsl */ `
+++vec4 nearest(sampler2D s, vec2 uv) {
+++  ivec2 size = textureSize(s, 0);
+++  return texelFetch(s, clamp(ivec2(floor(uv * vec2(size))), ivec2(0), size - 1), 0);
+++}
+++`
+++const header = (uniforms: string) => /* glsl */ `
+++precision highp float;
+++uniform sampler2D tIn;
+++${uniforms}
+++in vec2 vUv;
+++out vec4 outColor;
+++${NEAREST}
+++`
+++
+++/** the game's post shaders' arithmetic (texCoord is vUv: three's full-screen triangle has the game's screenquad's) */
+++const FRAGMENTS: Record<Shader, string> = {
+++  color_convolve: /* glsl */ `${header('uniform vec3 redMatrix;\nuniform vec3 greenMatrix;\nuniform vec3 blueMatrix;')}
+++void main() {
+++  vec3 c = nearest(tIn, vUv).rgb;
+++  vec3 color = vec3(dot(c, redMatrix), dot(c, greenMatrix), dot(c, blueMatrix));
+++  float luma = dot(color, vec3(0.3, 0.59, 0.11));
+++  outColor = vec4((color - luma) * 1.8 + luma, 1.0);
+++}`,
+++  // (each cell of mosaicSize pixels one sample, its corner's — a hair inside it, where the game's falls on the edge —, at
+++  // `resolution` levels, saturation 1.5)
+++  bits: /* glsl */ `${header('uniform float resolution;\nuniform float mosaicSize;')}
+++void main() {
+++  vec2 inSize = vec2(textureSize(tIn, 0));
+++  vec2 mosaicInSize = inSize / mosaicSize;
+++  vec2 fractPix = fract(vUv * mosaicInSize) / mosaicInSize;
+++  vec4 base = nearest(tIn, vUv - fractPix + 0.001 / inSize);
+++  vec3 fractTexel = base.rgb - fract(base.rgb * resolution) / resolution;
+++  float luma = dot(fractTexel, vec3(0.3, 0.59, 0.11));
+++  outColor = vec4(luma + (fractTexel - luma) * 1.5, 1.0);
+++}`,
+++  // (linear sampling between two pixels: radius·2 + 1 pixels in radius + 1 fetches, the last one half)
+++  box_blur: /* glsl */ `${header('uniform vec2 blurDir;\nuniform float radius;')}
+++void main() {
+++  vec2 sampleStep = blurDir / vec2(textureSize(tIn, 0));
+++  float actualRadius = round(radius);
+++  vec4 blurred = vec4(0.0);
+++  for (float a = -actualRadius + 0.5; a <= actualRadius; a += 2.0) blurred += texture(tIn, vUv + sampleStep * a);
+++  blurred += texture(tIn, vUv + sampleStep * actualRadius) / 2.0;
+++  outColor = blurred / (actualRadius + 0.5);
+++}`,
+++  // (rotscale's scaled coordinate — affine, so the same per pixel as per vertex —, then spiderclip: the scaled copy inside
+++  // the scissor, the blur outside, faded between the scissor and the vignette as the game's shader does)
+++  spiderclip: /* glsl */ `${header('uniform sampler2D tBlur;\nuniform vec2 inScale;\nuniform vec2 inOffset;\nuniform float inRotation;\nuniform vec4 scissor;\nuniform vec4 vignette;')}
+++void main() {
+++  float r = inRotation * 0.0174532925;
+++  float c = cos(r);
+++  float s = sin(r);
+++  vec2 scaled = vec2(vUv.x * c - vUv.y * s, vUv.y * c + vUv.x * s) * inScale + inOffset;
+++  vec4 blurTexel = nearest(tBlur, vUv);
+++  vec4 o = nearest(tIn, scaled);
+++  if (scaled.x < scissor.x) o = blurTexel;
+++  if (scaled.y < scissor.y) o = blurTexel;
+++  if (scaled.x > scissor.z) o = blurTexel;
+++  if (scaled.y > scissor.w) o = blurTexel;
+++  if (scaled.x < vignette.x) o = mix(blurTexel, o, (scissor.x - scaled.x) / (scissor.x - vignette.x));
+++  if (scaled.y < vignette.y) o = mix(blurTexel, o, (scissor.y - scaled.y) / (scissor.y - vignette.y));
+++  if (scaled.x > vignette.z) o = mix(blurTexel, o, (scissor.z - scaled.x) / (scissor.z - vignette.z));
+++  if (scaled.y > vignette.w) o = mix(blurTexel, o, (scissor.w - scaled.y) / (scissor.w - vignette.w));
+++  outColor = vec4(o.rgb, 1.0);
+++}`,
+++  invert: /* glsl */ `${header('uniform float inverseAmount;')}
+++void main() {
+++  vec4 c = nearest(tIn, vUv);
+++  outColor = vec4(mix(c.rgb, 1.0 - c.rgb, inverseAmount), 1.0);
+++}`,
+++  blit: /* glsl */ `${header('uniform vec4 colorModulate;')}
+++void main() {
+++  outColor = nearest(tIn, vUv) * colorModulate;
+++}`
+++}
+++
+++const UNIFORMS: Record<Shader, string[]> = {
+++  color_convolve: ['redMatrix', 'greenMatrix', 'blueMatrix'],
+++  bits: ['resolution', 'mosaicSize'],
+++  box_blur: ['blurDir', 'radius'],
+++  spiderclip: ['tBlur', 'inScale', 'inOffset', 'inRotation', 'scissor', 'vignette'],
+++  invert: ['inverseAmount'],
+++  blit: ['colorModulate']
+++}
+++/** the vector uniforms' sizes (the others are numbers and samplers) */
+++const VECTORS: Record<string, 2 | 3 | 4> = {
+++  redMatrix: 3, greenMatrix: 3, blueMatrix: 3, blurDir: 2, inScale: 2, inOffset: 2, scissor: 4, vignette: 4, colorModulate: 4
+++}
+++const vector = (size: 2 | 3 | 4) => (size === 2 ? new THREE.Vector2() : size === 3 ? new THREE.Vector3() : new THREE.Vector4())
+++
+++export class GamePostEffects {
+++  private readonly targets = new Map<TargetName, THREE.WebGLRenderTarget>()
+++  private readonly materials = new Map<Shader, THREE.ShaderMaterial>()
+++  private quad?: FullScreenQuad
+++
+++  /**
+++   * `effects` (their ids, in order: the unknown ones skipped) over `main`, the frame drawn so far, written back into it as
+++   * the game writes its main target. `pixels`: the frame's pixels per device pixel; `menuBlur`: the menu's blur radius.
+++   */
+++  process(renderer: THREE.WebGLRenderer, main: THREE.WebGLRenderTarget, effects: readonly string[], pixels: number, menuBlur: number): void {
+++    for (const id of effects) {
+++      const passes = EFFECTS[id]
+++      if (!passes) continue
+++      for (const pass of passes) {
+++        const material = this.material(pass.shader)
+++        const u = material.uniforms
+++        for (const [sampler, name] of Object.entries(pass.inputs)) u[sampler]!.value = this.target(name, main).texture
+++        for (const [name, value] of Object.entries(pass.uniforms)) {
+++          const v = typeof value === 'function' ? value(pixels, menuBlur) : value
+++          if (Array.isArray(v)) u[name]!.value.fromArray(v)
+++          else u[name]!.value = v
+++        }
+++        this.quad ??= new FullScreenQuad()
+++        this.quad.material = material
+++        renderer.setRenderTarget(this.target(pass.output, main))
+++        this.quad.render(renderer)
+++      }
+++    }
+++  }
+++
+++  dispose(): void {
+++    for (const target of this.targets.values()) target.dispose()
+++    this.targets.clear()
+++    for (const material of this.materials.values()) material.dispose()
+++    this.materials.clear()
+++    this.quad?.dispose()
+++    this.quad = undefined
+++  }
+++
+++  /** an effect's target (its "targets": the main target's size), made the first time a pass uses it */
+++  private target(name: TargetName, main: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget {
+++    if (name === 'main') return main
+++    let target = this.targets.get(name)
+++    if (!target) {
+++      target = new THREE.WebGLRenderTarget(main.width, main.height, {
+++        type: THREE.UnsignedByteType,
+++        minFilter: THREE.LinearFilter,
+++        magFilter: THREE.LinearFilter,
+++        generateMipmaps: false,
+++        depthBuffer: false
+++      })
+++      this.targets.set(name, target)
+++    } else if (target.width !== main.width || target.height !== main.height) {
+++      target.setSize(main.width, main.height)
+++    }
+++    return target
+++  }
+++
+++  private material(shader: Shader): THREE.ShaderMaterial {
+++    let material = this.materials.get(shader)
+++    if (!material) {
+++      const uniforms: Record<string, THREE.IUniform> = { tIn: { value: null } }
+++      for (const name of UNIFORMS[shader]) {
+++        uniforms[name] = { value: VECTORS[name] ? vector(VECTORS[name]) : null }
+++      }
+++      material = new THREE.ShaderMaterial({
+++        name: `gamePostEffect_${shader}`,
+++        vertexShader: FULLSCREEN_VERTEX,
+++        fragmentShader: FRAGMENTS[shader],
+++        uniforms,
+++        glslVersion: THREE.GLSL3,
+++        depthTest: false,
+++        depthWrite: false
+++      })
+++      this.materials.set(shader, material)
+++    }
+++    return material
+++  }
+++}
+ diff --git a/src/three/glint.ts b/src/three/glint.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..94edf568a2795739311223e508c713a87b3cd938
+@@ -31241,10 +31506,10 @@ index 0000000000000000000000000000000000000000..10a6220ffe225d4e1d55e3732f987179
+ +  cannotBeDisabled: true
+ +}
+ diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
+-index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307c683a96b 100644
++index 9eefeb607631140d9019f915153abc3e8c3b46cd..f6ade084657739f47c96f1b948005219b79ee0d1 100644
+ --- a/src/three/postProcessing.ts
+ +++ b/src/three/postProcessing.ts
+-@@ -2,7 +2,9 @@
++@@ -2,7 +2,10 @@
+  import * as THREE from 'three'
+  import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js'
+  import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
+@@ -31252,10 +31517,24 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307
+ +import vignettePng from 'mc-assets/dist/other-textures/latest/misc/vignette.png'
+ +import { easeVignette, vignetteColor, vignetteTarget } from './vignetteMath'
+ +import { loadThreeJsTextureFromUrlSync } from './threeJsUtils'
+++import { GamePostEffects } from './gamePostEffects'
+  import {
+    BLOOM_PREFILTER_FRAGMENT,
+    BLUR_FRAGMENT,
+-@@ -43,6 +45,10 @@ export type PostFrameInfo = {
++@@ -22,6 +25,12 @@ export type PostEffectSettings = {
++   godRays: boolean
++   vignette: boolean
++   motionBlur: boolean
+++  /** (Orthros) the game's post effects over the frame, in order (gamePostEffects.ts): none in most frames */
+++  gameEffects?: readonly string[]
+++  /** (Orthros) the frame's pixels per device pixel: the game's effects are in the window's pixels */
+++  gameEffectsPixels?: number
+++  /** (Orthros) the menu's blur radius (Menu Background Blur), the game's blur effect's */
+++  gameEffectsMenuBlur?: number
++ }
++ 
++ export const POST_EFFECTS_OFF: PostEffectSettings = {
++@@ -43,9 +52,14 @@ export type PostFrameInfo = {
+    sunStrength: number
+    /** Vanilla's max(block light, sky light - night darkening) at the eyes, 0..15, undefined when not known (see vignetteMath.ts). */
+    eyeLight?: number
+@@ -31265,8 +31544,22 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307
+ +  vignetteHidden?: boolean
+  }
+  
+- export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur
+-@@ -154,7 +160,7 @@ export class PostProcessing {
++-export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur
+++export const usesPostProcessing = (s: PostEffectSettings) =>
+++  s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur || !!s.gameEffects?.length
++ 
++ /** Effects of the final pass (whole frame, hand included). */
++ const usesFinalPass = (s: PostEffectSettings) => s.vignette
++@@ -118,6 +132,8 @@ export class PostProcessing {
++   private bloomHalf?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
++   private bloomQuarter?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
++   private rays?: THREE.WebGLRenderTarget
+++  /** (Orthros) the game's post effects, only while one is on */
+++  private gameEffects?: GamePostEffects
++   private readonly materials = new Map<string, PassMaterial>()
++   private quad?: FullScreenQuad
++   private settings: PostEffectSettings = POST_EFFECTS_OFF
++@@ -154,7 +170,7 @@ export class PostProcessing {
+    afterWorld(renderer: THREE.WebGLRenderer, frame: PostFrameInfo): void {
+      if (!this.active) return
+      const s = this.settings
+@@ -31275,16 +31568,32 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307
+      const rays = s.godRays && !frame.inWater && frame.sunStrength > 0 ? this.sunScreenPosition(frame) : undefined
+      const blur = s.motionBlur ? this.motionBlurMatrix(frame) : undefined
+      if (!s.bloom && !rays && !blur) return
+-@@ -240,6 +246,8 @@ export class PostProcessing {
++@@ -214,6 +230,13 @@ export class PostProcessing {
++     this.active = false
++     const s = this.settings
++     const source = this.worldComposited ? this.world! : this.scene!
+++    // (Orthros) the game's post effects over the whole frame, before the interface's vignette (GameRenderer.applyPostEffects)
+++    if (s.gameEffects?.length) {
+++      ;(this.gameEffects ??= new GamePostEffects()).process(renderer, source, s.gameEffects, s.gameEffectsPixels ?? 1, s.gameEffectsMenuBlur ?? 5)
+++    } else if (this.gameEffects) {
+++      this.gameEffects.dispose()
+++      this.gameEffects = undefined
+++    }
++     const aa = s.antialiasing === 'fxaa'
++     let input = source
++     if (usesFinalPass(s) || !aa) {
++@@ -240,6 +263,10 @@ export class PostProcessing {
+      this.materials.clear()
+      this.quad?.dispose()
+      this.quad = undefined
+ +    this.vignetteTexture?.dispose()
+ +    this.vignetteTexture = undefined
+++    this.gameEffects?.dispose()
+++    this.gameEffects = undefined
+      this.prev = undefined
+      this.active = false
+    }
+-@@ -349,13 +357,20 @@ export class PostProcessing {
++@@ -349,13 +376,20 @@ export class PostProcessing {
+  
+    private vignetteLevel: number | undefined
+    private vignetteAt = 0
+@@ -31306,7 +31615,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..df261bde05afa730e6d2e1f340ec0307
+    }
+  
+    private finalMaterial(): PassMaterial {
+-@@ -363,9 +378,21 @@ export class PostProcessing {
++@@ -363,9 +397,21 @@ export class PostProcessing {
+      const final = this.material('final', FINAL_FRAGMENT, {
+        tSource: { value: null },
+        aspect: { value: 1 },
+@@ -34418,18 +34727,19 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbce6cb70aa 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..8749d9644c5b8b9349991f8d5a19c4676165f535 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+-@@ -9,6 +9,7 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
++@@ -9,6 +9,8 @@ import { DisplayWorldOptions, GraphicsInitOptions } from '../graphicsBackend/typ
+  import { AnimatedBlockTextures, createAnimatedBlockTextures } from './blockAnimations'
+  import { BlockEffects } from './blockEffects'
+  import { needsBlockEmission, POST_EFFECTS_OFF, PostProcessing, type PostEffectSettings, type PostFrameInfo } from './postProcessing'
+++import { isGamePostEffect } from './gamePostEffects'
+ +import { EntityOutline } from './entityOutline'
+  import { sunDirectionFromTime, sunShadowStrength } from './sunShadowMath'
+  import { rawLightAtEyes } from './vignetteMath'
+  import { sectionPos } from '../lib/simpleUtils'
+-@@ -27,6 +28,8 @@ import { resolveEntityHeadPose } from './entity/entityHeadPose'
++@@ -27,6 +29,8 @@ import { resolveEntityHeadPose } from './entity/entityHeadPose'
+  import { armorModel } from './entity/armorModels'
+  import { disposeObject, loadThreeJsTextureFromBitmap } from './threeJsUtils'
+  import { CursorBlock } from './world/cursorBlock'
+@@ -34438,7 +34748,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+  import { getItemUv } from './appShared'
+  import { Entities } from './entities'
+  import {
+-@@ -42,7 +45,9 @@ import { Fountain } from './threeJsParticles'
++@@ -42,7 +46,9 @@ import { Fountain } from './threeJsParticles'
+  import { WaypointsRenderer } from './waypoints'
+  import { FireworksRenderer } from './fireworksRenderer'
+  import { CinimaticScriptRunner, CinimaticScript } from './cinimaticScript'
+@@ -34449,7 +34759,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+  import { FireworksManager } from './fireworks'
+  import { SceneOrigin } from './sceneOrigin'
+  import { downloadWorldGeometry } from './worldGeometryExport'
+-@@ -50,6 +55,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
++@@ -50,6 +56,9 @@ import { ChunkMeshManager } from './chunkMeshManager'
+  import { selectReadySectionFlushes } from '../lighting/versioning/pendingSectionFlush'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+  import { EntityLightController } from '../lighting/entity/entityLightController'
+@@ -34459,7 +34769,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+  import { raycastVoxelSolid } from './thirdPersonVoxelRaycast'
+  import type { RendererModuleManifest, RegisteredModule, RendererModuleController } from './rendererModuleSystem'
+  import { BUILTIN_MODULES } from './modules/index'
+-@@ -121,6 +129,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -121,6 +130,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
+    entities = new Entities(this, (globalThis as any).mcData)
+    entityLightController?: EntityLightController
+@@ -34478,7 +34788,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -130,9 +150,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -130,9 +151,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+    readonly blockEffects = new BlockEffects()
+    /** Screen-space effects (FXAA, bloom, grading...), no-op while all are off */
+    readonly postProcessing = new PostProcessing()
+@@ -34497,7 +34807,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    onRender: Array<(deltaTime: number) => void> = []
+    private lastRenderTime = 0
+    private animatedFov = 0
+-@@ -193,6 +222,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -193,6 +223,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -34506,7 +34816,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +275,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +276,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -34516,7 +34826,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +284,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +285,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -34536,7 +34846,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +560,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +561,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -34548,7 +34858,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      })
+    }
+  
+-@@ -597,6 +627,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +628,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -34561,7 +34871,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -612,7 +648,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -612,7 +649,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
+          recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
+        }
+@@ -34570,7 +34880,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      })
+      this.onReactivePlayerStateUpdated('perspective', value => {
+        // Update camera perspective when it changes
+-@@ -627,6 +663,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -627,6 +664,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveConfigUpdated('showChunkBorders', value => {
+        this.updateShowChunksBorder(value)
+      })
+@@ -34581,7 +34891,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      this.onReactiveConfigUpdated('defaultSkybox', value => {
+        this.skyboxRenderer.updateDefaultSkybox(value)
+      })
+-@@ -657,6 +697,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +698,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -34591,7 +34901,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +777,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +778,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -34604,7 +34914,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -823,7 +866,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +867,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -34613,7 +34923,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +875,65 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +876,65 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -34690,7 +35000,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -893,7 +977,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +978,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+      if (this.debugOverlayAdded) return
+      this.debugOverlayAdded = true
+      const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
+@@ -34700,7 +35010,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+        pane.setVisibility(this.displayAdvancedStats)
+        if (this.displayAdvancedStats) {
+          const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
+-@@ -932,6 +1017,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -932,6 +1018,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          this.backendInfoReport = text
+        }
+      }, 200)
+@@ -34708,7 +35018,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    }
+  
+    /**
+-@@ -1468,11 +1554,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1555,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -34748,7 +35058,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1648,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1649,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+@@ -34758,7 +35068,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1664,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1665,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -34797,7 +35107,31 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1625,11 +1759,13 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +1741,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++     s.godRays = cfg.godRays
++     s.vignette = cfg.vignette
++     s.motionBlur = cfg.motionBlur
+++    // (Orthros) the game's post effects the player state asks for (the client's: the server's, the spectated entity's),
+++    // those drawn here, in the device's pixels (gamePostEffects.ts)
+++    const requested = this.playerStateReactive?.postEffects
+++    if (requested !== this.requestedPostEffects) {
+++      this.requestedPostEffects = requested
+++      s.gameEffects = (requested ?? []).filter(isGamePostEffect)
+++    }
+++    if (s.gameEffects?.length) {
+++      s.gameEffectsPixels = this.renderer.getPixelRatio() / ((globalThis as any).devicePixelRatio || 1)
+++      s.gameEffectsMenuBlur = this.playerStateReactive?.menuBlurRadius ?? 5
+++    }
++     return s
++   }
++ 
+++  /** (Orthros) the player state's list of post effects last read (the client gives a new list each change) */
+++  private requestedPostEffects?: readonly string[]
+++
++   private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
++     const cfg = this.worldRendererConfig
++     const info = (this.postFrameInfo ??= {
++@@ -1625,11 +1774,13 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -34812,7 +35146,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      }
+      return info
+    }
+-@@ -1644,43 +1780,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +1795,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -34856,7 +35190,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +1801,37 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1816,37 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -34894,7 +35228,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7126c2b02668073d7400eddcdb69ecbc
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1794,15 +1918,24 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1794,15 +1933,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.pendingSectionUpdates.clear()
+      this.pendingSectionBufferStartTimes.clear()
+      this.chunkMeshManager.dispose()
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index a103dc48664af2f8a21158d3f192a0857588bbd1..ab328f3d9848c3f8cd0626bef37ecd18801e3ef5 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -887,7 +887,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
+        if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
+          toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+-index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea9981302516287 100644
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b45a84955 100644
+ --- a/lib/plugins/physics.js
+ +++ b/lib/plugins/physics.js
+ @@ -34,8 +34,10 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
+@@ -1573,7 +1573,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+  
+      // move this afterward to sync inputs.
+      if (bot.physicsEnabled && shouldUsePhysics) {
+-@@ -1298,6 +1532,34 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1298,6 +1532,38 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
+    }
+  
+@@ -1588,19 +1588,23 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+ +  }
+ +
+ +  // 1.21.3+: the whole input (keys held), sent when it changes, as vanilla's LocalPlayer#tick does.
+++  // (Orthros) its sprint is the sprint key, held or toggled (KeyboardInput: keySprint.isDown()), when the bot's owner
+++  // gives it (bot.sprintKeyDown): the sprint control stays on while the player sprints, the key not
+ +  function sendPlayerInputIfChanged () {
+ +    if (!bot.supportFeature('newPlayerInputPacket')) return
+-+    if (checkInputEquality(lastSent.previousInputState, controlState)) return
+-+    lastSent.previousInputState = cloneInput(controlState)
+++    const input = cloneInput(controlState)
+++    if (typeof bot.sprintKeyDown === 'boolean') input.sprint = bot.sprintKeyDown
+++    if (checkInputEquality(lastSent.previousInputState, input)) return
+++    lastSent.previousInputState = input
+ +    bot._client.write('player_input', {
+ +      inputs: {
+-+        forward: controlState.forward,
+-+        backward: controlState.back,
+-+        left: controlState.left,
+-+        right: controlState.right,
+-+        jump: controlState.jump,
+-+        shift: controlState.sneak,
+-+        sprint: controlState.sprint
+++        forward: input.forward,
+++        backward: input.back,
+++        left: input.left,
+++        right: input.right,
+++        jump: input.jump,
+++        shift: input.sneak,
+++        sprint: input.sprint
+ +      }
+ +    })
+ +  }
+@@ -1608,7 +1612,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+    function isEntityRemoved () {
+      if (bot.isAlive === true) deadTicks = 0
+      if (bot.isAlive === false && deadTicks <= 20) deadTicks++
+-@@ -1324,43 +1586,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1324,43 +1590,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      // elytra entity_action not to trail behind a movement packet.
+      tryStartPendingElytraFly(isJumpRisingEdge)
+  
+@@ -1666,7 +1670,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+  
+      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
+      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
+-@@ -1377,7 +1621,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1377,7 +1625,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
+  
+@@ -1674,7 +1678,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+      const onBoat = bot.vehicle?.name === 'boat'
+      const boatController = onVehicle && isBoatController()
+      const horseController = onVehicle && isHorseController()
+-@@ -1419,11 +1662,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1419,11 +1666,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          if (horseTickPacketsReady) {
+            sendControlledHorsePackets()
+          }
+@@ -1692,7 +1696,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+      }
+  
+      if (lookUpdated) {
+-@@ -1699,13 +1947,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1699,13 +1951,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    }
+  
+    bot.setControlState = (control, state) => {
+@@ -1713,7 +1717,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+      if (control === 'jump' && isElytraTakeoffControlActive()) return
+      if (controlState[control] === state) return
+  
+-@@ -1832,8 +2086,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1832,8 +2090,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    function flushReplies () {
+      clearTimeout(replyTimer)
+      replyTimer = null
+@@ -1730,7 +1734,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+    }
+  
+    bot._replyOnNextTick = (reply) => {
+-@@ -1918,10 +2178,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1918,10 +2182,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
+      const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
+      reply.teleport = true
+@@ -1758,7 +1762,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+      if (bot.supportFeature('teleportUsesOwnPacket')) {
+        bot._client.write('teleport_confirm', { teleportId })
+      }
+-@@ -1994,7 +2271,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1994,7 +2275,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      respawnReply = null
+    }
+    bot.on('mount', () => {
+@@ -1769,7 +1773,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+        isBoatController() ||
+        isHorseController() ||
+        needsLegacyBoatPackets() ||
+-@@ -2043,6 +2323,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2043,6 +2327,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    bot.on('respawn', () => {
+      bot.entity.yawDegrees = new JavaFloat(0)
+      bot.entity.pitchDegrees = new JavaFloat(0)
+@@ -1778,7 +1782,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e7c3058dfbf66f76dada16670ea99813
+      shouldUsePhysics = false
+      forceResetControls()
+      clearPendingElytraFly(new Error('Elytra flight cancelled due to respawn'))
+-@@ -2113,8 +2395,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2113,8 +2399,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    bot._horsePhysics = {
+      getCtx () { return horseCtx },
+diff --git a/src/controls.ts b/src/controls.ts
+index f25f3aa26deda5ad08a66614a913842d39f3eb98..ce98fa04b119c75df425056b85490af48661c748 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -56,6 +56,7 @@ import { extraDebugKeybinds } from './debugKeyActions'
+ import { socialInteractionsKey } from './socialInteractions'
+ import { openQuickActions } from './serverIntegration'
+ import { handleSavedHotbarKey, setHotbarActivator } from './savedHotbars'
++import { toggleKeys } from './toggleKeys'
+ 
+ export const customKeymaps = proxy(appStorage.keybindings)
+ // (Orthros) a key bound beside the mouse's buttons when they were not bindings stays beside them; an empty key an older
+@@ -264,6 +265,52 @@ const syncSneakControl = () => {
+   if (Boolean(bot.controlState.sneak) !== gameAdditionalState.isSneaking) bot.setControlState('sneak', gameAdditionalState.isSneaking)
+ }
+ 
++/** (Orthros) a command's key is a keyboard key: the first one bound, not a mouse button (InputConstants.Type.KEYBOARD) */
++const onKeyboardKey = (command: Command) => {
++  const key = boundKeys(command)[0]
++  return !!key && !/^Mouse\d+$/.test(key)
++}
++
++// (Orthros) the toggled keys' state, for the screens and the respawn (toggleKeys.ts): the sneak and sprint keys here,
++// Attack/Destroy and Use Item/Place Block as mineflayer-mouse's buttons (mineflayer/plugins/mouse.ts)
++toggleKeys.register('sneak', {
++  toggled: () => options.sneakMode === 'toggle',
++  onKeyboard: () => onKeyboardKey('movement.sneak'),
++  isDown: () => gameAdditionalState.isSneaking,
++  setDown (down) {
++    if (bot) setSneaking(down)
++    else gameAdditionalState.isSneaking = down
++  },
++})
++toggleKeys.register('sprint', {
++  toggled: () => options.sprintMode === 'toggle',
++  onKeyboard: () => onKeyboardKey('movement.sprint'),
++  isDown: () => sprintKeyDown,
++  setDown (down) {
++    sprintKeyDown = down
++  },
++})
++toggleKeys.register('attack', {
++  toggled: () => options.attackMode === 'toggle',
++  onKeyboard: () => onKeyboardKey('general.attackDestroy'),
++  isDown: () => !!bot?.mouse?.buttons[0],
++  setDown (down) {
++    if (!bot?.mouse) return
++    if (down) bot.leftClickStart()
++    else bot.leftClickEnd()
++  },
++})
++toggleKeys.register('use', {
++  toggled: () => options.useMode === 'toggle',
++  onKeyboard: () => onKeyboardKey('general.interactPlace'),
++  isDown: () => !!bot?.mouse?.buttons[2],
++  setDown (down) {
++    if (!bot?.mouse) return
++    if (down) bot.rightClickStart()
++    else bot.rightClickEnd()
++  },
++})
++
+ /** the movement keys as they are held: an item in use slows their input in the physics, as LocalPlayer.modifyInput does */
+ const refreshMovementControls = () => {
+   if (!bot) return
+@@ -282,7 +329,10 @@ const setupMovementUseGuards = () => {
+   for (const key of movementControls) {
+     desiredMovementState[key] = false
+   }
+-  sprintKeyDown = false
++  // (the sprint key is the page's, as the game's key mapping: a screen let it go, its closing may give it back —
++  // toggleKeys.ts —; player_input's sprint flag is that key, held or toggled — KeyboardInput: keySprint.isDown() —, not the
++  // control the physics sprints on: mineflayer's physics reads it here, its dependency patch)
++  Object.defineProperty(bot, 'sprintKeyDown', { configurable: true, get: () => sprintKeyDown })
+   bot.on('physicsTick', syncSprintControl)
+   bot.on('physicsTick', syncSneakControl)
+ 
+@@ -445,6 +495,19 @@ const secondActionCommands: Partial<Record<Command, () => void>> = {
+   }
+ }
+ 
++// (Orthros) the toggled keys: let go of by each screen, the ones it let go of put back when the last one closes over the
++// world (Gui.setScreen; toggleKeys.ts)
++let toggleKeysScreen = false
++subscribe(activeModalStack, () => {
++  if (activeModalStack.length) {
++    toggleKeysScreen = true
++    toggleKeys.releaseAll()
++  } else if (toggleKeysScreen) {
++    toggleKeysScreen = false
++    if (bot && miscUiState.gameLoaded) toggleKeys.restoreOnScreenClosed()
++  }
++})
++
+ // detect pause open, as ANY keyup event is not fired when you exit pointer lock (esc)
+ subscribe(activeModalStack, () => {
+   if (activeModalStack.length) {
+@@ -564,8 +627,8 @@ const onTriggerOrReleased = (command: Command, pressed: boolean) => {
+         break
+       case 'movement.sneak':
+         // (Orthros) Sneak: Toggle (Options > Controls): a press in the game turns it on or off, as the game's toggled key
+-        // (flying too: down until pressed again), kept through screens, a respawn, a vehicle the press dismounts from
+-        // (the control follows it each tick: syncSneakControl)
++        // (flying too: down until pressed again), let go of by a screen and given back when it closes, off at a respawn
++        // (toggleKeys.ts), kept through a vehicle the press dismounts from (the control follows it each tick: syncSneakControl)
+         if (options.sneakMode === 'toggle') {
+           if (pressed && isGameActive(true)) setSneaking(!gameAdditionalState.isSneaking)
+         } else {
+diff --git a/src/gameEvents.ts b/src/gameEvents.ts
+index b55bb76b6aa6730f8a86afe4f31e7215a4266ab2..cc89bd4561f94af7fa18b6ce10210109d70e9572 100644
+--- a/src/gameEvents.ts
++++ b/src/gameEvents.ts
+@@ -11,6 +11,7 @@
+ import { proxy, subscribe } from 'valtio'
+ import { activeModalStack, showModal } from './globalState'
+ import { displayClientChat } from './botUtils'
++import { toggleKeys } from './toggleKeys'
+ 
+ export type ActivatedItem = { name: string, nbt?: any, components?: any[] }
+ 
+@@ -29,9 +30,10 @@ export const WIN_SCREEN_MODAL = 'win-screen'
+ // (the protocol's reasons by number, for a packet whose mapper left a number)
+ const GAME_EVENTS = ['no_respawn_block_available', 'start_raining', 'stop_raining', 'change_game_mode', 'win_game', 'demo_event', 'play_arrow_hit_sound', 'rain_level_change', 'thunder_level_change', 'puffer_fish_sting', 'guardian_elder_effect', 'immediate_respawn', 'limited_crafting', 'level_chunks_load_start']
+ 
+-/** LocalPlayer.respawn: client_command perform_respawn */
++/** LocalPlayer.respawn: client_command perform_respawn, the toggled keys turned off (KeyMapping.resetToggleKeys) */
+ export const performRespawn = () => {
+   bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
++  toggleKeys.resetAll()
+ }
+ 
+ /** whether a death shows the death screen (LocalPlayer.shouldShowDeathScreen), else respawns at once */
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index b057420241516fec1a451c2fbfe3b1ef6f58309a..72ae929053b7296451c3270074bd57e576222ab9 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -181,6 +181,21 @@ const otherListeners = (bot: Bot) => {
+   })
+ }
+ 
++/**
++ * (Orthros) The press that turns a toggled Attack/Destroy or Use Item/Place Block off is a click all the same: the game
++ * counts it (KeyMapping.click) as it turns the key off (ToggleKeyMapping.setDown), and Minecraft.handleKeybinds runs that
++ * click — one attack, one use — before the key, now up, stops the digging or the use. An item in use takes the use's
++ * clicks: it is only let go of then.
++ */
++const toggledOffClick = (bot: Bot, button: 0 | 2) => {
++  const itemInUse = button === 2 && !!bot.usingItem
++  if (button === 0) bot.leftClickEnd()
++  else bot.rightClickEnd()
++  if (itemInUse) return
++  if (button === 0) bot.leftClick()
++  else bot.rightClick()
++}
++
+ const domListeners = (bot: Bot) => {
+   const abortController = new AbortController()
+   document.addEventListener('mousedown', (e) => {
+@@ -199,12 +214,12 @@ const domListeners = (bot: Bot) => {
+ 
+     // (Orthros) Attack/Destroy and Use Item/Place Block held or toggled (Options > Controls): toggled, a press of the
+     // mouse or of a control bound to it starts or stops it and the release does nothing (a touch screen's taps stay
+-    // held: pressMayToggle); a screen or the page losing focus stops it (beforeUpdateChecks)
++    // held: pressMayToggle); a screen lets it go (toggleKeys.ts), the page losing focus stops it (beforeUpdateChecks)
+     if (e.button === 0) {
+-      if (options.attackMode === 'toggle' && pressMayToggle(e) && bot.mouse.buttons[0]) bot.leftClickEnd()
++      if (options.attackMode === 'toggle' && pressMayToggle(e) && bot.mouse.buttons[0]) toggledOffClick(bot, 0)
+       else bot.leftClickStart()
+     } else if (e.button === 2) {
+-      if (options.useMode === 'toggle' && pressMayToggle(e) && bot.mouse.buttons[2]) bot.rightClickEnd()
++      if (options.useMode === 'toggle' && pressMayToggle(e) && bot.mouse.buttons[2]) toggledOffClick(bot, 2)
+       else bot.rightClickStart()
+     }
+   }, { signal: abortController.signal })
+diff --git a/src/spectatorEffects.ts b/src/spectatorEffects.ts
+index 5bbbc11155914b59c2db184ff851b51c8892caef..4228397f2018e9a6c28dd6a79f53a01b2167cddc 100644
+--- a/src/spectatorEffects.ts
++++ b/src/spectatorEffects.ts
+@@ -1,77 +1,53 @@
+-// Orthros: the game's spectator shader effects (GameRenderer.checkEntityPostEffect): a spectator who sees through a
+-// creeper's eyes sees the world green and coarse (post_effect/creeper: color_convolve, then bits — 16 levels, 4-pixel
+-// mosaic), through an enderman's inverted (post_effect/invert, 80 %); Toggle Spectator Shader Effects (F4) turns it off and
+-// on, and each new camera entity, or the first person again, turns it back on. The same arithmetic as the game's shaders,
+-// as SVG filters on the world's canvas: the interface over it is untouched, as in the game. Not done: the spider's view
+-// (post_effect/spider: five scaled and turned copies over a blur, which a filter cannot draw).
++// Orthros: the game's post effects (GameRenderer of Minecraft: Java Edition 26.3), drawn by the renderer's post pass over
++// the whole frame — the world, the hand, the glowing outline; the interface over it untouched, as in the game; F2's
++// screenshot takes the frame as shown — from the player state's list (minecraft-renderer three/gamePostEffects.ts), in the
++// game's order:
++// - the server's (post_effects from 26.3, ClientboundPostEffectsPacket: the /posteffect command), the player's list — a
++//   new player, at a login or a respawn, has none until the server sends it again;
++// - the spectated entity's (GameRenderer.checkEntityPostEffect): a spectator who sees through a creeper's eyes sees the
++//   world green and coarse (post_effect/creeper), a spider's through its eyes (spider), an enderman's inverted (invert);
++//   Toggle Spectator Shader Effects (F4) turns it off and on, and each new camera entity, or the first person again, turns
++//   it back on.
++// And Highlight Players (held, in spectator): every player outlined (Minecraft.shouldEntityAppearGlowing; the renderer's
++// glowing outline).
+ import { subscribe } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
+ import { playerState } from './mineflayer/playerState'
++import { options } from './optionsStorage'
+ 
+-type Effect = 'creeper' | 'spider' | 'invert'
+-
+-const effectOf = (entityName: string | undefined): Effect | undefined => {
+-  if (entityName === 'creeper') return 'creeper'
+-  // (CaveSpider extends Spider)
+-  if (entityName === 'spider' || entityName === 'cave_spider') return 'spider'
+-  if (entityName === 'enderman') return 'invert'
++/** the camera entity's post effect, by its type (CaveSpider is a Spider) */
++const effectOf = (entityName: string | undefined): string | undefined => {
++  if (entityName === 'creeper') return 'minecraft:creeper'
++  if (entityName === 'spider' || entityName === 'cave_spider') return 'minecraft:spider'
++  if (entityName === 'enderman') return 'minecraft:invert'
+   return undefined
+ }
+ 
+-const state = { effect: undefined as Effect | undefined, active: false, key: '' }
+-
+-const SVG_NS = 'http://www.w3.org/2000/svg'
+-const FILTER_PREFIX = 'orthros-spectator-'
+-
+-/** the game's post effects as SVG filters (sRGB values, as its shaders read the frame), made once */
+-const ensureFilters = (mosaic: number) => {
+-  let svg = document.getElementById(`${FILTER_PREFIX}filters`)
+-  if (svg?.dataset.mosaic === String(mosaic)) return
+-  svg?.remove()
+-  svg = document.createElementNS(SVG_NS, 'svg') as unknown as HTMLElement
+-  svg.id = `${FILTER_PREFIX}filters`
+-  svg.dataset.mosaic = String(mosaic)
+-  svg.setAttribute('aria-hidden', 'true')
+-  svg.setAttribute('style', 'position: absolute; width: 0; height: 0; overflow: hidden')
+-  // creeper: color_convolve (green = 1.8-saturated grey: 1.328 × luma), then bits: floor(16·c)/16, its saturation 1.5
+-  // (1.205 × green), each block of `mosaic` pixels one sample (a 2-pixel dot dilated to the block)
+-  const levels = Array.from({ length: 16 }, (_, k) => Math.min(1, 1.205 * k / 16).toFixed(4)).join(' ')
+-  const dot = mosaic / 2 - 1
+-  const pixelate = mosaic > 2
+-    ? `<feFlood x="${dot}" y="${dot}" width="2" height="2" flood-color="#000" result="dot"/>
+-       <feComposite in="dot" in2="dot" operator="over" x="0" y="0" width="${mosaic}" height="${mosaic}" result="cell"/>
+-       <feTile in="cell" result="dots"/>
+-       <feComposite in="posterized" in2="dots" operator="in" result="samples"/>
+-       <feMorphology in="samples" operator="dilate" radius="${dot}"/>`
+-    : ''
+-  svg.innerHTML = `
+-    <filter id="${FILTER_PREFIX}creeper" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse">
+-      <feColorMatrix type="matrix" values="0 0 0 0 0  0.3984 0.78352 0.14608 0 0  0 0 0 0 0  0 0 0 1 0"/>
+-      <feComponentTransfer result="posterized"><feFuncG type="discrete" tableValues="${levels}"/></feComponentTransfer>
+-      ${pixelate}
+-    </filter>
+-    <filter id="${FILTER_PREFIX}invert" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+-      <feColorMatrix type="matrix" values="-0.6 0 0 0 0.8  0 -0.6 0 0 0.8  0 0 -0.6 0 0.8  0 0 0 1 0"/>
+-    </filter>`
+-  document.body.append(svg)
++const state = {
++  /** the spectated entity's effect (spectatedEntityPostEffect), on or off (spectatedEntityEffectActive), for which camera */
++  effect: undefined as string | undefined,
++  active: false,
++  key: '',
++  /** the server's post effects (LocalPlayer.getActivePostEffects) */
++  server: [] as string[],
++  /** Highlight Players held */
++  outlines: false,
+ }
+ 
+-const apply = () => {
+-  const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement | null
+-  if (!canvas) return
+-  const effect = state.active && state.effect !== 'spider' ? state.effect : undefined
+-  if (!effect) {
+-    if (canvas.style.filter.includes(FILTER_PREFIX)) canvas.style.filter = ''
+-    return
+-  }
+-  // (4 of the frame's pixels, in the page's: an even number, at least 2)
+-  const framePixels = canvas.clientWidth ? canvas.width / canvas.clientWidth : 1
+-  ensureFilters(Math.max(2, 2 * Math.round(2 / framePixels)))
+-  canvas.style.filter = `url(#${FILTER_PREFIX}${effect})`
++/** the player state as the effects say: their list (a new one at each change: the renderer compares it so), the outlines, the blur's radius */
++const publish = () => {
++  const { reactive } = playerState
++  if (!reactive) return
++  const list = state.active && state.effect ? [...state.server, state.effect] : state.server
++  const current = reactive.postEffects ?? []
++  if (list.length !== current.length || list.some((id, i) => id !== current[i])) reactive.postEffects = [...list]
++  if (reactive.spectatorOutlines !== state.outlines) reactive.spectatorOutlines = state.outlines
++  if (reactive.menuBlurRadius !== options.menuBackgroundBlurriness) reactive.menuBlurRadius = options.menuBackgroundBlurriness
+ }
+ 
+ /** the camera entity's effect, in the first person only (Minecraft.handleKeybinds: F5 checks it again); a new one is on */
+ const check = () => {
+-  const reactive = playerState.reactive
++  const { reactive } = playerState
+   const id = reactive?.cameraSpectatingEntity
+   const spectating = id !== undefined && reactive.gameMode === 'spectator' && reactive.perspective === 'first_person'
+   const effect = spectating ? effectOf((globalThis as any).bot?.entities?.[id]?.name) : undefined
+@@ -81,14 +57,39 @@ const check = () => {
+     state.effect = effect
+     state.active = !!effect
+   }
+-  apply()
++  publish()
+ }
+ 
+ export const toggleSpectatorPostEffect = () => {
+   state.active = !state.active
+-  apply()
++  publish()
+ }
+ 
++/** Highlight Players pressed or let go of (vanillaKeys.ts) */
++export const highlightPlayers = (held: boolean) => {
++  state.outlines = held
++  publish()
++}
++
++const ns = (id: string) => (id.includes(':') ? id : `minecraft:${id}`)
++
++customEvents.on('mineflayerBotCreated', () => {
++  const client = bot._client as any
++  state.server = []
++  const reset = () => {
++    state.server = []
++    publish()
++  }
++  client.on('login', reset)
++  client.on('respawn', reset)
++  client.on('post_effects', (packet: { postEffects?: string[] }) => {
++    state.server = (packet.postEffects ?? []).map(id => ns(String(id)))
++    publish()
++  })
++})
++
++subscribeKey(options, 'menuBackgroundBlurriness', publish)
++
+ let watched: object | undefined
+ /** follow the camera entity (its effect), from a game's start */
+ export const watchSpectatorEffects = () => {
+diff --git a/src/toggleKeys.test.ts b/src/toggleKeys.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c269c595863c324afda00673201992b933298189
+--- /dev/null
++++ b/src/toggleKeys.test.ts
+@@ -0,0 +1,24 @@
++import { expect, test } from 'vitest'
++import { createToggleKeys, type ToggleKeyName } from './toggleKeys'
++
++test('toggled keys: a screen lets them go, its closing gives back sneak, sprint and a keyboard attack, a respawn turns them off', () => {
++  const keys = createToggleKeys()
++  const down: Record<ToggleKeyName, boolean> = { sneak: true, sprint: true, attack: true, use: true }
++  const onKeyboard: Record<ToggleKeyName, boolean> = { sneak: true, sprint: true, attack: false, use: true }
++  for (const name of ['sneak', 'sprint', 'attack', 'use'] as const) {
++    keys.register(name, { toggled: () => true, onKeyboard: () => onKeyboard[name], isDown: () => down[name], setDown (d) { down[name] = d } })
++  }
++  keys.releaseAll()
++  expect(down).toEqual({ sneak: false, sprint: false, attack: false, use: false })
++  // (a second screen over the first keeps what the first let go of)
++  keys.releaseAll()
++  keys.restoreOnScreenClosed()
++  expect(down).toEqual({ sneak: true, sprint: true, attack: false, use: false })
++  // (given back once only)
++  keys.releaseAll()
++  keys.restoreOnScreenClosed()
++  keys.restoreOnScreenClosed()
++  expect(down.sneak).toBe(true)
++  keys.resetAll()
++  expect(down).toEqual({ sneak: false, sprint: false, attack: false, use: false })
++})
+diff --git a/src/toggleKeys.ts b/src/toggleKeys.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6469493bc874443bfa09b9dabc4444cdcc7e336e
+--- /dev/null
++++ b/src/toggleKeys.ts
+@@ -0,0 +1,61 @@
++// Orthros: the game's toggled keys (ToggleKeyMapping of Minecraft: Java Edition 26.3, with KeyMapping's releaseAll,
++// restoreToggleStatesOnScreenClosed and resetToggleKeys). Sneak, Sprint, Attack/Destroy and Use Item/Place Block set to
++// Toggle (Options > Controls) are keys turned on and off by their presses, and:
++// - a screen opening (Gui.setScreen: KeyMapping.releaseAll) lets each of them go, remembering one that was on;
++// - that screen closed with a world shown (setScreen(null): restoreToggleStatesOnScreenClosed) turns back on the ones it let
++//   go of — Sneak, Sprint and Attack/Destroy (Use Item/Place Block is not put back) — when their option is still Toggle and
++//   they are on a keyboard key;
++// - a respawn (LocalPlayer.respawn: resetToggleKeys) turns them all off; a death screen that let them go gives them back
++//   when it closes, in the game's own order.
++// Nothing of it is kept outside the page: a reload starts with each one off, as the game's start. Each key's state stays
++// where the client keeps it (the sneak and sprint controls, mineflayer-mouse's buttons); the controls register how to
++// read and set it. No imports: its tests run alone.
++
++export type ToggleKeyName = 'sneak' | 'sprint' | 'attack' | 'use'
++
++export type ToggleKey = {
++  /** its option is Toggle (ToggleKeyMapping.needsToggle) */
++  toggled: () => boolean
++  /** bound to a keyboard key: only those are put back (shouldRestoreStateOnScreenClosed, InputConstants.Type.KEYBOARD) */
++  onKeyboard: () => boolean
++  isDown: () => boolean
++  /** KeyMapping.setDown: the key's state, nothing else */
++  setDown: (down: boolean) => void
++}
++
++/** whether a key let go of by a screen is put back when it closes (the shouldRestore of Options' ToggleKeyMappings) */
++const RESTORES: Record<ToggleKeyName, boolean> = { sneak: true, sprint: true, attack: true, use: false }
++
++export const createToggleKeys = () => {
++  const keys = new Map<ToggleKeyName, ToggleKey & { releasedByScreenWhenDown: boolean }>()
++  return {
++    register (name: ToggleKeyName, key: ToggleKey) {
++      keys.set(name, { ...key, releasedByScreenWhenDown: keys.get(name)?.releasedByScreenWhenDown ?? false })
++    },
++    /** a screen set (KeyMapping.releaseAll: ToggleKeyMapping.release) */
++    releaseAll () {
++      for (const key of keys.values()) {
++        if ((key.toggled() && key.isDown()) || key.releasedByScreenWhenDown) key.releasedByScreenWhenDown = true
++        if (key.isDown()) key.setDown(false)
++      }
++    },
++    /** the screen closed, a world shown (KeyMapping.restoreToggleStatesOnScreenClosed) */
++    restoreOnScreenClosed () {
++      for (const [name, key] of keys) {
++        const restore = RESTORES[name] && key.toggled() && key.onKeyboard() && key.releasedByScreenWhenDown
++        key.releasedByScreenWhenDown = false
++        // (ToggleKeyMapping.setDown(true): turned over — it was let go of)
++        if (restore) key.setDown(!key.isDown())
++      }
++    },
++    /** a respawn (KeyMapping.resetToggleKeys: ToggleKeyMapping.reset, whatever the option) */
++    resetAll () {
++      for (const key of keys.values()) {
++        if (key.isDown()) key.setDown(false)
++      }
++    },
++  }
++}
++
++/** the page's toggled keys (controls.ts registers sneak and sprint, attack and use) */
++export const toggleKeys = createToggleKeys()
+diff --git a/src/vanillaKeys.ts b/src/vanillaKeys.ts
+index 5deb8e069d2b1fefc4bafc0aca698c2d66462005..2faab6a2c2894d6bb78980210e54103d64507fef 100644
+--- a/src/vanillaKeys.ts
++++ b/src/vanillaKeys.ts
+@@ -11,7 +11,7 @@ import { isCypress } from './standaloneUtils'
+ import { mappingOfCommand } from './keyMappings'
+ import { bindingNameNow } from './react/parseKeybindingName'
+ import { toggleCinematicCamera } from './cinematicCamera'
+-import { toggleSpectatorPostEffect, watchSpectatorEffects } from './spectatorEffects'
++import { highlightPlayers, toggleSpectatorPostEffect, watchSpectatorEffects } from './spectatorEffects'
+ import { initNarrator } from './narrator'
+ 
+ type Contro = ControMax<any, any, any, any>
+@@ -126,7 +126,7 @@ export const boundKeyName = (contro: Contro, command: string) => bindingNameNow(
+ export const isKeyBound = (contro: Contro, command: string) => effectiveKeys(contro, command).length > 0
+ 
+ // ---------------------------------------------------------------- the game's other mappings
+-/** what the key mappings hold down (Highlight Players: the renderer outlines players while it is held in spectator) */
++/** what the key mappings hold down (Highlight Players: the renderer outlines players while it is held in spectator, spectatorEffects.ts) */
+ export const vanillaKeyState = proxy({
+   spectatorOutlines: false,
+ })
+@@ -150,6 +150,7 @@ export const registerVanillaKeyActions = (contro: Contro, isCommandDisabled: (co
+         break
+       case 'general.spectatorOutlines':
+         vanillaKeyState.spectatorOutlines = true
++        highlightPlayers(true)
+         break
+       case 'general.quickActions':
+         quickActions.open?.()
+@@ -157,7 +158,9 @@ export const registerVanillaKeyActions = (contro: Contro, isCommandDisabled: (co
+     }
+   })
+   contro.on('release', ({ command }) => {
+-    if (command === 'general.spectatorOutlines') vanillaKeyState.spectatorOutlines = false
++    if (command !== 'general.spectatorOutlines') return
++    vanillaKeyState.spectatorOutlines = false
++    highlightPlayers(false)
+   })
+   customEvents.on('gameLoaded', watchSpectatorEffects)
+   initNarrator()

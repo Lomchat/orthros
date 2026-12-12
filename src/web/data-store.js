@@ -12,9 +12,11 @@ export const SNAPSHOT_PREFIX = 'orthros-snapshot-';
 // (the page's other folders under the profiles' prefix — never a game's profile, which the account's sync reads whole
 // and sends: the translated code kept across sessions, one file per game, <game>.bin (src/cpu/jit/bg-translate.js),
 // counted and cleared with that game's cache; the OpenMW page's file copies of 2026-10-20 (src/ports/openmw/
-// legacy-copies.js: taken into the game data at a file's first read), of no single game)
+// legacy-copies.js: taken into the game data at a file's first read), of no single game; the Minecraft client's copies
+// of the resource packs its servers send — kept by their SHA-1, ten at most, downloaded again at the next join if
+// removed (the client's src/serverResourcePacks.ts) —, of every Minecraft version)
 const JIT_CACHE = 'orthros-jitcache';
-const OTHER_CACHES = ['orthros-streamfs-1'];
+const OTHER_CACHES = ['orthros-streamfs-1', 'orthros-minecraft-server-packs'];
 // (a restore's folder left by a page closed meanwhile: a copy, like the ones kept aside)
 const LEFT_ASIDE = /-aside-\d{4}-\d\d-\d\dT|-restore-\d+$/;
 const ARCHIVE_FORMAT = 'orthros-profile';

@@ -1,0 +1,625 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 07e47b9713a76fef9faf4f525ee2bf4a9ee0c293..6e01a2f3e5ee51973e061cb5042c45420197c072 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -23545,18 +23545,18 @@ index 0000000000000000000000000000000000000000..4096f7aaa2ff4b119a3cc0efb060bdc4
+ +}
+ diff --git a/src/three/entityHitbox.ts b/src/three/entityHitbox.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..a28aad1a727fbc6f7c96eeb9af5e780824b89b9a
++index 0000000000000000000000000000000000000000..ddb34b360e10c48e0522eb75e611e83ae398b57f
+ --- /dev/null
+ +++ b/src/three/entityHitbox.ts
+-@@ -0,0 +1,120 @@
++@@ -0,0 +1,159 @@
+ +import * as THREE from 'three'
+ +
+ +/**
+ + * (Orthros) The game's entity hitboxes (F3 + B, the debug entry entity_hitboxes; EntityRenderDispatcher's hitbox
+-+ * rendering): the entity's bounding box in white, a thin red box at its eye height, a blue line two blocks long from its
+-+ * eyes along its view. The bounding box is axis-aligned whatever the entity's rotation: the object is a child of the
+-+ * entity's group (its position, a baby's scale) whose rotation (yaw, an item frame's pitch) is undone each frame
+-+ * (syncEntityHitbox).
+++ * rendering): the entity's bounding box in white, a thin red box at its eye height (a living entity's), a blue line two
+++ * blocks long from its eyes along its view, an ender dragon's parts in green. The bounding box is axis-aligned whatever the
+++ * entity's rotation: the object is a child of the entity's group (its position, a baby's scale) whose rotation (yaw, an
+++ * item frame's pitch) is undone each frame (syncEntityHitbox).
+ + */
+ +
+ +/** The entity types whose eye height is not the game's default (0.85 × height): [eye height, height] (EntityType in 26.1) */
+@@ -23601,7 +23601,18 @@ index 0000000000000000000000000000000000000000..a28aad1a727fbc6f7c96eeb9af5e7808
+ +  7: [0.2, 0.2, 1.62]
+ +}
+ +
+-+type HitboxEntity = { name?: string; width?: number; height?: number; metadata?: any }
+++/**
+++ * (Orthros) The client's shape of an entity's hitbox when it is not its position, width and height (the client's
+++ * mineflayer/entityBoxes.ts): `box` its bounding box relative to its position (a hanging entity's), `origin` the game's
+++ * position of it relative to that (where its view line starts), `parts` the boxes of its parts relative to it (an ender
+++ * dragon's, EntityHitboxDebugRenderer's green ones)
+++ */
+++type HitboxShape = { box?: number[]; origin?: number[]; parts?: number[][] }
+++
+++type HitboxEntity = { name?: string; type?: string; width?: number; height?: number; metadata?: any; hitboxShape?: HitboxShape }
+++
+++/** mineflayer's kinds of living entities: only they have the red eye box (EntityHitboxDebugRenderer: a LivingEntity's) */
+++const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'passive', 'animal', 'ambient', 'water_creature', 'living'])
+ +
+ +const poseOf = (entity: HitboxEntity): number | undefined => {
+ +  const meta = entity.metadata
+@@ -23643,11 +23654,23 @@ index 0000000000000000000000000000000000000000..a28aad1a727fbc6f7c96eeb9af5e7808
+ +  const lookGeometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1)])
+ +  const look = new THREE.Line(lookGeometry, lineMaterial(0x00_00_ff))
+ +  look.name = 'look'
+-+  group.add(box, eye, look)
+++  const parts = new THREE.Group()
+++  parts.name = 'parts'
+++  group.add(box, eye, look, parts)
+ +  group.visible = false
+ +  return group
+ +}
+ +
+++/** (Orthros) ARGB.colorFromFloat(1, 0.25, 1, 0): the parts' boxes */
+++const PART_COLOR = 0x3f_ff_00
+++let partMaterial: THREE.LineBasicMaterial | undefined
+++
+++/** (Orthros) A box object (boxEdges) placed over a relative box [minX, minY, minZ, maxX, maxY, maxZ] */
+++const placeBox = (object: THREE.Object3D, [minX, minY, minZ, maxX, maxY, maxZ]: number[]) => {
+++  object.scale.set(maxX - minX || 0.001, maxY - minY || 0.001, maxZ - minZ || 0.001)
+++  object.position.set((minX + maxX) / 2, minY, (minZ + maxZ) / 2)
+++}
+++
+ +const lookDirection = new THREE.Vector3()
+ +const lineAxis = new THREE.Vector3(0, 0, 1)
+ +const parentRotation = new THREE.Quaternion()
+@@ -23659,12 +23682,28 @@ index 0000000000000000000000000000000000000000..a28aad1a727fbc6f7c96eeb9af5e7808
+ +export const updateEntityHitbox = (hitbox: THREE.Object3D, entity: HitboxEntity, parent: THREE.Object3D, lookYaw: number, lookPitch: number) => {
+ +  const { width, height, eyeHeight } = entityHitboxDimensions(entity)
+ +  hitbox.quaternion.copy(parentRotation.copy(parent.quaternion).invert())
+-+  const [box, eye, look] = hitbox.children
+-+  box.scale.set(width || 0.001, height || 0.001, width || 0.001)
+-+  // (the game's eye box: 0.02 high around the eye height, the bounding box's width)
+++  const [box, eye, look, parts] = hitbox.children
+++  const shape = entity.hitboxShape
+++  if (shape?.box) placeBox(box, shape.box)
+++  else placeBox(box, [-width / 2, 0, -width / 2, width / 2, height, width / 2])
+++  const [originX, originY, originZ] = shape?.origin ?? [0, 0, 0]
+++  // (the game's eye box, a living entity's: 0.02 high around the eye height, the bounding box's width)
+++  eye.visible = LIVING_TYPES.has(entity.type ?? '') || entity.name === 'player'
+ +  eye.scale.set(width || 0.001, 0.02, width || 0.001)
+ +  eye.position.set(0, eyeHeight - 0.01, 0)
+-+  look.position.set(0, eyeHeight, 0)
+++  look.position.set(originX, originY + eyeHeight, originZ)
+++  // (an ender dragon's parts)
+++  const partBoxes = shape?.parts ?? []
+++  if (parts) {
+++    while (parts.children.length < partBoxes.length) {
+++      partMaterial ??= lineMaterial(PART_COLOR)
+++      parts.add(new THREE.LineSegments(boxEdges(), partMaterial))
+++    }
+++    parts.children.forEach((part, index) => {
+++      part.visible = index < partBoxes.length
+++      if (part.visible) placeBox(part, partBoxes[index])
+++    })
+++  }
+ +  lookDirection.set(-Math.sin(lookYaw) * Math.cos(lookPitch), Math.sin(lookPitch), -Math.cos(lookYaw) * Math.cos(lookPitch))
+ +  look.quaternion.setFromUnitVectors(lineAxis, lookDirection.normalize())
+ +  look.scale.set(1, 1, 2)
+diff --git a/src/mineflayer/blockPredicate.ts b/src/mineflayer/blockPredicate.ts
+index ff5d763679712bc2772e02481205b77d981c2e9f..e2c8c2114e8b6367c2e8a0211c2dbde61b4bf3e4 100644
+--- a/src/mineflayer/blockPredicate.ts
++++ b/src/mineflayer/blockPredicate.ts
+@@ -15,18 +15,21 @@ type BlockPredicate = {
+ 
+ const blockTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
+ const itemTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
++const entityTypeTagsByBot = new WeakMap<Bot, Map<string, Set<number>>>()
+ 
+ const tagKey = (name: string) => (name.startsWith('#') ? name.slice(1) : name).replace(/^minecraft:/, '')
+ 
+-/** Keeps the block and item tags of the server's 'tags' packets (mineflayer does not) */
++/** Keeps the block, item and entity type tags of the server's 'tags' packets (mineflayer does not) */
+ export function trackBlockTags (bot: Bot) {
+   const tags = new Map<string, Set<number>>()
+   const itemTags = new Map<string, Set<number>>()
++  const entityTypeTags = new Map<string, Set<number>>()
+   blockTagsByBot.set(bot, tags)
+   itemTagsByBot.set(bot, itemTags)
++  entityTypeTagsByBot.set(bot, entityTypeTags)
+   bot._client.on('tags', (packet: { tags?: Array<{ tagType: string, tags: Array<{ tagName: string, entries: number[] }> }> }) => {
+     for (const registry of packet.tags ?? []) {
+-      const kept = { block: tags, item: itemTags }[tagKey(registry.tagType)]
++      const kept = { block: tags, item: itemTags, entity_type: entityTypeTags }[tagKey(registry.tagType)]
+       if (!kept) continue
+       kept.clear()
+       for (const tag of registry.tags) kept.set(tagKey(tag.tagName), new Set(tag.entries))
+@@ -46,6 +49,14 @@ export function itemHasTag (bot: Bot, tag: string, item: Item | null | undefined
+   return !!item && entries.has(item.type)
+ }
+ 
++/** Whether the entity's type is in an entity type tag the server sent (undefined: no such tag received) */
++export function entityTypeHasTag (bot: Bot, tag: string, entity: { name?: string } | null | undefined): boolean | undefined {
++  const entries = entityTypeTagsByBot.get(bot)?.get(tagKey(tag))
++  if (!entries) return undefined
++  const id = entity?.name ? bot.registry.entitiesByName[entity.name]?.id : undefined
++  return id !== undefined && entries.has(id)
++}
++
+ /** The blocks of a block tag the server sent (their ids, in its order), undefined when it sent none of that name */
+ export const blockTagIds = (bot: Bot | undefined, name: string): Set<number> | undefined => (bot ? blockTagsByBot.get(bot)?.get(tagKey(name)) : undefined)
+ 
+diff --git a/src/mineflayer/combat.ts b/src/mineflayer/combat.ts
+index a21b5bb863240f0ef3e84932e5595a352c57381d..0a39cdeb4421161f4579c7685bc93840974394c5 100644
+--- a/src/mineflayer/combat.ts
++++ b/src/mineflayer/combat.ts
+@@ -1,8 +1,10 @@
+ import type { Bot } from 'mineflayer'
+ import type { Entity } from 'prismarine-entity'
++import { isRedirectableProjectile } from 'mineflayer-mouse/dist/reach'
+ import { contro } from '../controls'
+ import { attackIndicatorState, attackStrengthDelay, attackStrengthScale, attributeValue, findAttribute } from './attackStrength'
+ import { effectiveComponent, type ComponentItem } from './itemDefaults'
++import { isDragonPart } from './entityBoxes'
+ 
+ /**
+  * Combat as vanilla's client plays it: the attack strength (Player.attackStrengthTicker) and its HUD state, the attacker's
+@@ -27,10 +29,13 @@ type PlayerEntity = Entity & { sprinting?: boolean }
+ const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'passive', 'animal', 'ambient', 'water_creature', 'living'])
+ 
+ /**
+- * Targets the client's own Player.attack hits too (hurtClient true: RemotePlayer, VehicleEntity): only they slow the
+- * attacker down there; other hits stop the sprint from the server (its entity data)
++ * Targets the client's own Player.attack hits too (hurtClient true: RemotePlayer, VehicleEntity, EndCrystal, ShulkerBullet):
++ * only they slow the attacker down there; other hits stop the sprint from the server (its entity data). Not a hanging entity
++ * (BlockAttachedEntity.skipAttackInteraction: Player.attack stops there on the client), nor a shulker bullet of the server's
++ * redirectable_projectile tag (deflected before any hit)
+  */
+-const isHitOnClient = (entity: Entity) => entity.type === 'player' || /(boat|raft|minecart)$/.test(entity.name ?? '')
++const isHitOnClient = (bot: Bot, entity: Entity) => entity.type === 'player' || entity.name === 'end_crystal'
++  || (entity.name === 'shulker_bullet' && !isRedirectableProjectile(bot, entity)) || /(boat|raft|minecart)$/.test(entity.name ?? '')
+ 
+ /** blocks and entities that open a menu (vanilla canRenderCrosshairForSpectator: getMenuProvider, MenuProvider) */
+ const isMenuBlock = (name: string) => /(^|_)(chest|barrel|shulker_box|furnace|smoker|crafting_table|crafter|anvil|enchanting_table|brewing_stand|beacon|hopper|dispenser|dropper|loom|grindstone|smithing_table|stonecutter|cartography_table|lectern)$/.test(name) && name !== 'ender_chest'
+@@ -44,6 +49,8 @@ const combatPlugin = (bot: Bot) => {
+   const strength = (partialTick: number) => (hasAttackCooldown() ? attackStrengthScale(ticker, attackStrengthDelay(bot.entity?.attributes as any), partialTick) : 1)
+ 
+   const isAliveLiving = (entity: Entity) => {
++    // (an ender dragon's part is not a LivingEntity)
++    if (isDragonPart(entity)) return false
+     const info = bot.registry.entitiesByName[entity.name ?? '']
+     if (entity.type !== 'player' && !LIVING_TYPES.has(info?.type ?? '')) return false
+     const healthKey = (info as { metadataKeys?: string[] } | undefined)?.metadataKeys?.indexOf('health') ?? -1
+@@ -112,7 +119,7 @@ const combatPlugin = (bot: Bot) => {
+     if (bot.game.gameMode !== 'spectator') {
+       const scale = strength(0.5)
+       ticker = 0
+-      if (isHitOnClient(target)) {
++      if (isHitOnClient(bot, target)) {
+         const knockback = attributeValue(findAttribute(bot.entity.attributes as any, 'attack_knockback'), 0) + ((bot.entity as PlayerEntity).sprinting && scale > 0.9 ? 1 : 0)
+         if (knockback > 0) {
+           bot.entity.velocity.x *= 0.6
+diff --git a/src/mineflayer/entityBoxes.ts b/src/mineflayer/entityBoxes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8ec16243bd25273d687245b96cfe3ff3598b0cf
+--- /dev/null
++++ b/src/mineflayer/entityBoxes.ts
+@@ -0,0 +1,284 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { entityTypeHasTag } from './blockPredicate'
++
++// The boxes the crosshair hits that are not an entity's position, width and height, as the 26.3 game computes them, for
++// mineflayer-mouse's pick (bot.entityPickBoxes, patches/mineflayer-mouse.patch) and the hitboxes of F3 + B (hitboxShape, the
++// renderer's entityHitbox.ts):
++// - hanging entities (HangingEntity.calculateBoundingBox, LeashFenceKnotEntity.recalculateBoundingBox): the server sends the
++//   block they hang on (the spawn's position, its x/y/z floored) and their facing (the 'direction' data, else the spawn's
++//   data): an item frame is 0.75 × 0.75 (a map's: 1 × 1) and 1/16 thick against its block's face, a painting its variant's
++//   width × height blocks, a leash knot 0.375 × 0.5 on its fence post;
++// - the ender dragon (EnderDragon.aiStep): not hit itself (isPickable false) but by its eight parts, each an entity of its own
++//   (EnderDragonPart, id = the dragon's + 1 + its index, which the server finds with getEntityOrPart: a hit on the head takes
++//   full damage, elsewhere a quarter plus one), placed each tick from its yaw and its flight history (the last 64 ticks' height
++//   and yaw, DragonFlightHistory). Not in the browser's single player (its server gives the parts' ids to other entities) nor
++//   before 1.14 (other parts): the dragon's own box there, as before.
++
++/** An axis-aligned box: [minX, minY, minZ, maxX, maxY, maxZ] */
++export type Box = [number, number, number, number, number, number]
++
++/** An ender dragon's part as the crosshair picks it: the dragon's data (prototype), its own id, position and size */
++export type DragonPart = Entity & { dragonPart: string, parentEntity: Entity }
++
++/** Direction by its 3D data value (Direction.from3DDataValue): down, up, north, south, west, east */
++const DIRECTIONS: ReadonlyArray<readonly [number, number, number]> = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
++/** Direction.getCounterClockWise of the horizontal directions (3D data values) */
++const COUNTER_CLOCKWISE: Record<number, number> = { 2: 4, 4: 3, 3: 5, 5: 2 }
++const SOUTH = 3
++
++/** EnderDragon's subEntities, in their order: name, width, height */
++const DRAGON_PARTS: ReadonlyArray<readonly [string, number, number]> = [
++  ['head', 1, 1], ['neck', 3, 3], ['body', 5, 3], ['tail', 2, 2], ['tail', 2, 2], ['tail', 2, 2], ['wing', 4, 2], ['wing', 4, 2],
++]
++/** EnderDragonPhase ids of the sitting phases (AbstractDragonSittingPhase: SittingFlaming, SittingScanning, SittingAttacking) */
++const SITTING_PHASES = new Set([5, 6, 7])
++const DEGREES = Math.PI / 180
++
++const wrapDegrees = (degrees: number) => {
++  const wrapped = degrees % 360
++  return wrapped >= 180 ? wrapped - 360 : wrapped < -180 ? wrapped + 360 : wrapped
++}
++
++const metadataOf = (bot: Bot, entity: Entity, key: string): any => {
++  const index = bot.registry?.entitiesByName?.[entity.name!]?.metadataKeys?.indexOf(key) ?? -1
++  return index >= 0 ? (entity.metadata as any)?.[index] : undefined
++}
++
++/** AABB.ofSize */
++const boxAround = ([x, y, z]: number[], [sizeX, sizeY, sizeZ]: number[]): Box => {
++  return [x - sizeX / 2, y - sizeY / 2, z - sizeZ / 2, x + sizeX / 2, y + sizeY / 2, z + sizeZ / 2]
++}
++
++/** How far a hanging entity's centre is from its block's centre, towards the face it hangs on */
++const WALL_OFFSET = 0.468_75
++
++/** Whether an item frame holds a map (ItemFrame.hasFramedMap: its item has a map id; a filled map always has one) */
++const holdsMap = (bot: Bot, entity: Entity) => {
++  const item = metadataOf(bot, entity, 'item')
++  const name = item?.name ?? (typeof item?.itemId === 'number' ? (bot.registry.items as any)[item.itemId]?.name : undefined)
++  return name === 'filled_map'
++}
++
++/**
++ * The box of a hanging entity (painting, item frame, glow item frame, leash knot), null for another entity or before 1.13
++ * (no facing in the spawn's data). `facing`: its 3D direction (undefined: the 'direction' data, else the default, south).
++ */
++export function hangingEntityBox (bot: Bot, entity: Entity, facing?: number): Box | null {
++  const { name } = entity
++  if (name !== 'painting' && name !== 'item_frame' && name !== 'glow_item_frame' && name !== 'leash_knot') return null
++  if (!entity.position || !bot.version || versionToNumber(bot.version) < versionToNumber('1.13')) return null
++  // (BlockAttachedEntity.setPos: the block is BlockPos.containing of any position the server sends of it)
++  const x = Math.floor(entity.position.x)
++  const y = Math.floor(entity.position.y)
++  const z = Math.floor(entity.position.z)
++  if (name === 'leash_knot') {
++    const data = bot.registry.entitiesByName[name]
++    const half = (data?.width ?? 0.375) / 2
++    return [x + 0.5 - half, y + 0.375, z + 0.5 - half, x + 0.5 + half, y + 0.375 + (data?.height ?? 0.5), z + 0.5 + half]
++  }
++  const direction = Number(metadataOf(bot, entity, 'direction') ?? facing ?? SOUTH)
++  const step = DIRECTIONS[direction]
++  if (!step) return null
++  // (the block's centre moved back to the face it hangs on)
++  const centre = [x + 0.5 - step[0] * WALL_OFFSET, y + 0.5 - step[1] * WALL_OFFSET, z + 0.5 - step[2] * WALL_OFFSET]
++  if (name === 'painting') {
++    const side = DIRECTIONS[COUNTER_CLOCKWISE[direction]]
++    if (!side) return null
++    const { width, height } = paintingSize(bot, entity)
++    // (an even size: half a block further, to its counter-clockwise side and up)
++    const offsetWidth = width % 2 === 0 ? 0.5 : 0
++    centre[0] += side[0] * offsetWidth
++    centre[2] += side[2] * offsetWidth
++    centre[1] += height % 2 === 0 ? 0.5 : 0
++    return boxAround(centre, [step[0] ? 0.0625 : width, height, step[2] ? 0.0625 : width])
++  }
++  const size = holdsMap(bot, entity) ? 1 : 0.75
++  return boxAround(centre, [step[0] ? 0.0625 : size, step[1] ? 0.0625 : size, step[2] ? 0.0625 : size])
++}
++
++type PaintingSize = { width: number, height: number }
++type PaintingResolver = (value: unknown, entry?: { key?: string, width?: number, height?: number, assetId?: string }) => PaintingSize
++/** The renderer's resolvePaintingVariant (specialEntities.ts), for the variants the server sends without their size (1.19 to
++ * 1.20.6: an index into the game's built-in list): loaded with the renderer, taken once the plugin runs */
++let resolvePainting: PaintingResolver | undefined
++
++/** A painting's size in blocks (its variant: inline, else the server's painting_variant entry — entities.ts keeps the
++ * registry it sent —, else the renderer's resolution; a single block until that is there) */
++const paintingSize = (bot: Bot, entity: Entity): PaintingSize => {
++  const value = metadataOf(bot, entity, 'painting_variant')
++  const inline = value?.variantData ?? value?.data
++  if (inline?.width > 0 && inline?.height > 0) return inline
++  const id = value?.variantId
++  const entry = typeof id === 'number' ? (bot as any).paintingVariants?.[id] : undefined
++  if (entry?.width > 0 && entry?.height > 0) return entry
++  return resolvePainting?.(value, entry) ?? { width: 1, height: 1 }
++}
++
++export const isDragonPart = (entity: unknown): entity is DragonPart => !!entity && Object.prototype.hasOwnProperty.call(entity, 'dragonPart')
++
++/** An ender dragon's flight history (DragonFlightHistory: 64 samples of its height and yaw, the newest at `head`) and parts */
++type DragonState = { y: number[], yRot: number[], head: number, parts: DragonPart[], offsets: Array<[number, number, number]> }
++
++const partBox = (part: DragonPart): Box => {
++  const { x, y, z } = part.position
++  const half = part.width / 2
++  return [x - half, y, z - half, x + half, y + part.height, z + half]
++}
++
++const createParts = (dragon: Entity): DragonPart[] => DRAGON_PARTS.map(([name, width, height], index) => {
++  // (the dragon's data through its prototype: what is hit is the dragon, under the part's id; EnderDragonPart's starting
++  // position is the world's origin until the dragon's first tick)
++  return Object.create(dragon, {
++    id: { value: dragon.id + 1 + index, enumerable: true, writable: true },
++    position: { value: new Vec3(0, 0, 0), enumerable: true, writable: true },
++    width: { value: width, enumerable: true, writable: true },
++    height: { value: height, enumerable: true, writable: true },
++    dragonPart: { value: name, enumerable: true },
++    parentEntity: { value: dragon },
++  }) as DragonPart
++})
++
++/** EnderDragon.aiStep on the client: the history recorded, then each part placed from the dragon's position */
++function tickDragon (bot: Bot, dragon: Entity, state: DragonState) {
++  // (LivingEntity.isDeadOrDying, Mob.isNoAi: aiStep returns before; the parts stay where they are)
++  const health = metadataOf(bot, dragon, 'health')
++  if (typeof health === 'number' && health <= 0) return
++  if (Number(metadataOf(bot, dragon, 'mob_flags') ?? 0) & 1) return
++  // (mineflayer's yaw back to the game's: degrees, 0 south, wrapped as aiStep does)
++  const yRot = wrapDegrees(180 - (dragon.yaw ?? 0) / DEGREES)
++  // DragonFlightHistory.record: its first sample fills the whole history
++  if (state.head < 0) {
++    state.y.fill(dragon.position.y)
++    state.yRot.fill(yRot)
++  }
++  state.head = (state.head + 1) & 63
++  state.y[state.head] = dragon.position.y
++  state.yRot[state.head] = yRot
++  const at = (ticksAgo: number) => (state.head - ticksAgo) & 63
++
++  const pitch = (state.y[at(5)] - state.y[at(10)]) * 10 * DEGREES
++  const pitchCos = Math.cos(pitch)
++  const pitchSin = Math.sin(pitch)
++  const yaw = yRot * DEGREES
++  const sin = Math.sin(yaw)
++  const cos = Math.cos(yaw)
++  const place = (index: number, dx: number, dy: number, dz: number) => {
++    state.offsets[index] = [dx, dy, dz]
++    state.parts[index].position = dragon.position.offset(dx, dy, dz)
++  }
++  place(2, sin * 0.5, 0, -cos * 0.5)
++  place(6, cos * 4.5, 2, sin * 4.5)
++  place(7, cos * -4.5, 2, sin * -4.5)
++  // (the head and neck turn with yRotA too, the server's turning speed: 0 on the client)
++  const phase = Number(metadataOf(bot, dragon, 'phase') ?? 0)
++  const headY = SITTING_PHASES.has(phase) ? -1 : state.y[at(5)] - state.y[at(0)]
++  place(0, sin * 6.5 * pitchCos, headY + pitchSin * 6.5, -cos * 6.5 * pitchCos)
++  place(1, sin * 5.5 * pitchCos, headY + pitchSin * 5.5, -cos * 5.5 * pitchCos)
++  for (let k = 0; k < 3; k++) {
++    const sample = at(12 + k * 2)
++    const tailYaw = yaw + wrapDegrees(state.yRot[sample] - state.yRot[at(5)]) * DEGREES
++    const distance = (k + 1) * 2
++    place(
++      3 + k,
++      -(sin * 1.5 + Math.sin(tailYaw) * distance) * pitchCos,
++      state.y[sample] - state.y[at(5)] - (distance + 1.5) * pitchSin + 1.5,
++      (cos * 1.5 + Math.cos(tailYaw) * distance) * pitchCos
++    )
++  }
++}
++
++/** What F3 + B draws of an entity's box when it is not its position, width and height (the renderer's entityHitbox.ts):
++ * `box` relative to its position, `origin` the game's position of it (where the view line starts), `parts` relative boxes */
++export type HitboxShape = { box?: number[], origin?: number[], parts?: number[][] }
++
++export default (bot: Bot) => {
++  // (already in the page's bundle with the renderer: no download)
++  if (!resolvePainting) {
++    void import('minecraft-renderer/src/three/entity/specialEntities').then(module => {
++      resolvePainting = module.resolvePaintingVariant
++    }, () => {})
++  }
++  const dragons = new WeakMap<Entity, DragonState>()
++  // the spawn's data (a hanging entity's facing), by entity id
++  const spawnData = new Map<number, number>()
++  bot._client.on('spawn_entity', (packet: { entityId?: number, objectData?: number, data?: number }) => {
++    const data = packet.objectData ?? packet.data
++    if (packet.entityId !== undefined && typeof data === 'number') spawnData.set(packet.entityId, data)
++  })
++  bot.on('entityGone', (entity: Entity) => {
++    spawnData.delete(entity.id)
++  })
++
++  // (the browser's single player server, Space Squid: its entity ids after the dragon's are other entities')
++  const partsSupported = () => !!bot.version && versionToNumber(bot.version) >= versionToNumber('1.14') && bot.game?.serverBrand !== 'flying-squid'
++
++  const hangingBox = (entity: Entity) => hangingEntityBox(bot, entity, spawnData.get(entity.id))
++
++  bot.entityHasTypeTag = (entity, tag) => entityTypeHasTag(bot, tag, entity)
++
++  bot.entityPickBoxes = (entity) => {
++    if (isDragonPart(entity)) return [{ entity, box: partBox(entity) }]
++    if (entity.name === 'ender_dragon') {
++      const state = partsSupported() ? dragons.get(entity) : undefined
++      return state?.parts.map(part => ({ entity: part, box: partBox(part) }))
++    }
++    const box = hangingBox(entity)
++    return box ? [{ entity, box }] : undefined
++  }
++
++  bot.on('physicsTick', () => {
++    if (!partsSupported()) return
++    for (const entity of Object.values(bot.entities)) {
++      if (entity.name !== 'ender_dragon' || entity === bot.entity) continue
++      let state = dragons.get(entity)
++      if (!state) {
++        state = { y: Array.from({ length: 64 }, () => 0), yRot: Array.from({ length: 64 }, () => 0), head: -1, parts: createParts(entity), offsets: [] }
++        dragons.set(entity, state)
++      }
++      tickDragon(bot, entity, state)
++    }
++  })
++
++  // F3 + B: the shape read when the entity is sent to the renderer (appViewer.ts spreads the entity, so this getter runs then,
++  // against its position of that moment)
++  const shapeOf = (entity: Entity): HitboxShape | undefined => {
++    const { x, y, z } = entity.position
++    if (entity.name === 'ender_dragon') {
++      const state = partsSupported() ? dragons.get(entity) : undefined
++      if (!state?.offsets.length) return undefined
++      // (relative to the dragon's position of the tick that placed them)
++      return {
++        parts: state.parts.map((part, index) => {
++          const [dx, dy, dz] = state.offsets[index] ?? [0, 0, 0]
++          return [dx - part.width / 2, dy, dz - part.width / 2, dx + part.width / 2, dy + part.height, dz + part.width / 2]
++        }),
++      }
++    }
++    const box = hangingBox(entity)
++    if (!box) return undefined
++    // (the game's position of a hanging entity is its box's centre)
++    return {
++      box: [box[0] - x, box[1] - y, box[2] - z, box[3] - x, box[4] - y, box[5] - z],
++      origin: [(box[0] + box[3]) / 2 - x, (box[1] + box[4]) / 2 - y, (box[2] + box[5]) / 2 - z],
++    }
++  }
++  bot.on('entitySpawn', (entity: Entity) => {
++    if (!['ender_dragon', 'painting', 'item_frame', 'glow_item_frame', 'leash_knot'].includes(entity.name!)) return
++    Object.defineProperty(entity, 'hitboxShape', { get: () => shapeOf(entity), enumerable: true, configurable: true })
++  })
++}
++
++/**
++ * The game's bounding box of an entity (Entity.getBoundingBox): a dragon part's, a hanging entity's, else its position, width
++ * and height (an ender dragon's own box too: only the crosshair goes by its parts)
++ */
++export function entityBoundingBox (bot: Bot, entity: Entity): Box {
++  const own = isDragonPart(entity) || entity.name !== 'ender_dragon' ? bot.entityPickBoxes?.(entity)?.[0]?.box : undefined
++  if (own) return own as Box
++  const half = (entity.width ?? 0) / 2
++  const { x, y, z } = entity.position
++  return [x - half, y, z - half, x + half, y + (entity.height ?? 0), z + half]
++}
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index 72ae929053b7296451c3270074bd57e576222ab9..63d1c7269579a05fa7a69ab38ecc38db7d4e2483 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -13,6 +13,7 @@ import { playerState } from '../playerState'
+ import { playerSwingDurationMs } from '../attackStrength'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
+ import entityDimensions from '../entityDimensions'
++import entityBoxes from '../entityBoxes'
+ import { itemAllowsBlock, trackBlockTags } from '../blockPredicate'
+ import { vanillaUseItem } from '../useItemHands'
+ import { predictPlacement } from '../placementPrediction'
+@@ -125,6 +126,8 @@ function cursorBlockDisplay (bot: Bot) {
+ 
+ export default (bot: Bot) => {
+   bot.loadPlugin(entityDimensions)
++  // (the boxes of hanging entities and of the ender dragon's parts, the server's redirectable_projectile tag)
++  bot.loadPlugin(entityBoxes)
+   trackBlockTags(bot)
+   bot.loadPlugin(createMouse({
+     useMineflayerInteractMethods: false,
+diff --git a/src/mineflayer/targeting.test.ts b/src/mineflayer/targeting.test.ts
+index a2d3aaafd270ca6a932cadef4c7873eec1f44f7e..35ff4a8e38a464a7207693f76b5c53e472f3d867 100644
+--- a/src/mineflayer/targeting.test.ts
++++ b/src/mineflayer/targeting.test.ts
+@@ -10,9 +10,10 @@ import { MouseManager } from 'mineflayer-mouse/dist/mouse'
+ import { computeEntitySize } from './entityDimensions'
+ import { itemAllowsBlock } from './blockPredicate'
+ import { effectiveComponent } from './itemDefaults'
++import entityBoxes from './entityBoxes'
+ 
+-// Vanilla targeting (patches/mineflayer-mouse.patch, entityDimensions.ts): what a regression would break is hitting mobs at all,
+-// and placing blocks in adventure mode.
++// Vanilla targeting (patches/mineflayer-mouse.patch, entityDimensions.ts, entityBoxes.ts): what a regression would break is
++// hitting mobs at all, item frames and paintings, the ender dragon's head, and placing blocks in adventure mode.
+ 
+ const registry = minecraftData('26.1')
+ 
+@@ -108,6 +109,67 @@ test('boxes: babies, slime size', () => {
+   expect(computeEntitySize(registry, { name: 'zombie', metadata: metadata(babyKey, true) } as any)).toEqual({ width: 0.49, height: 0.98 })
+ })
+ 
++// a bot with entityBoxes.ts' hooks (its events: the plugin's listeners)
++const withEntityBoxes = (bot: any) => {
++  const emitter = Object.assign(new EventEmitter(), bot, { _client: new EventEmitter() })
++  entityBoxes(emitter)
++  return emitter
++}
++const metadataOf = (name: string, values: Record<string, unknown>) => {
++  const keys = registry.entitiesByName[name].metadataKeys!
++  return Object.assign([], Object.fromEntries(Object.entries(values).map(([key, value]) => [keys.indexOf(key), value])))
++}
++const lookAt = (bot: any, x: number, y: number, z: number) => {
++  const eye = bot.entity.position.offset(0, 1.62, 0)
++  const dx = x - eye.x
++  const dy = y - eye.y
++  const dz = z - eye.z
++  bot.entity.yaw = Math.atan2(-dx, -dz)
++  bot.entity.pitch = Math.atan2(dy, Math.hypot(dx, dz))
++}
++
++test('hanging entities are hit on their own boxes: a flat item frame, a 4×3 painting', () => {
++  const bot = withEntityBoxes(makeBot())
++  // an item frame lying on the floor of the block (0, 64, -1) (facing up; appViewer.ts moves its position to the block's centre)
++  const frame = { id: 2, name: 'item_frame', type: 'other', width: 0.5, height: 0.5, position: new Vec3(0.5, 64.5, -0.5), metadata: metadataOf('item_frame', { direction: 1 }) }
++  bot.entities[2] = frame
++  expect(bot.entityPickBoxes(frame)[0].box).toEqual([0.125, 64, -0.875, 0.875, 64.0625, -0.125])
++  // (its corner, out of the 0.5 × 0.5 box it had around its position)
++  lookAt(bot, 0.8, 64.0625, -0.8)
++  const pick = pickTarget(bot)
++  expect(pick.entity).toBe(frame)
++  expect(pick.entityPos!.y).toBeCloseTo(64.0625)
++  delete bot.entities[2]
++
++  // a painting 4 wide and 3 high facing south, hung on the block (0, 64, -2): x -1 to 3, y 63 to 66, 1/16 thick
++  const painting = { id: 3, name: 'painting', type: 'other', width: 0.5, height: 0.5, position: new Vec3(0, 64, -2), metadata: metadataOf('painting', { direction: 3, painting_variant: { variantData: { width: 4, height: 3, assetId: 'test' } } }) }
++  bot.entities[3] = painting
++  expect(bot.entityPickBoxes(painting)[0].box).toEqual([-1, 63, -2, 3, 66, -1.9375])
++  lookAt(bot, 1.5, 65.62, -1.9375)
++  expect(pickTarget(bot).entity).toBe(painting)
++  expect(pickTarget(bot).entityPos!.x).toBeCloseTo(1.5)
++})
++
++test('the ender dragon is hit on its parts, each under its own id: the head in front', () => {
++  const bot = withEntityBoxes(makeBot())
++  // a dragon flying level, its head toward the player (yaw 180°: its head 6.5 blocks south of it), 7.5 blocks north of the eye
++  const dragon = { id: 10, name: 'ender_dragon', type: 'mob', width: 16, height: 8, position: new Vec3(0.5, 65.12, -8.5), yaw: 0, pitch: 0, metadata: metadataOf('ender_dragon', { health: 200, phase: 0 }) }
++  bot.entities[10] = dragon
++  // (before its first tick: its whole box)
++  expect(pickTarget(bot).entity).toBe(dragon)
++  bot.emit('physicsTick')
++  // the head and the neck end level 1.5 blocks north of the eye: the head (first part) is hit there, the neck beside it
++  lookAt(bot, 0.5, 65.62, -1.5)
++  const head = pickTarget(bot).entity as any
++  expect(head).toMatchObject({ id: 11, dragonPart: 'head', name: 'ender_dragon' })
++  expect(head.position.z).toBeCloseTo(-2)
++  lookAt(bot, 1.8, 65.62, -1.5)
++  expect(pickTarget(bot).entity).toMatchObject({ id: 12, dragonPart: 'neck' })
++  // (beside the parts, within its 16 × 8 box: nothing is hit)
++  lookAt(bot, 3, 65.62, -1)
++  expect(pickTarget(bot).entity).toBeNull()
++})
++
+ test('adventure: right click with a can_place_on item places and predicts the block', () => {
+   const Item = PrismarineItem('26.1')
+   const Block = PrismarineBlock('26.1')
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index 4c922f0f3a728fce820763a5f29424a7a0ec85f6..26d14684a69d4ac721cfaa34aa547d82c1e4706d 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -11,6 +11,7 @@ import type {} from 'mineflayer-mouse'
+ import { gameMasterUse } from './gameMasterUse'
+ import { canEatFood } from './useHungerGate'
+ import { interactWithEntity } from './entityInteract'
++import { entityBoundingBox } from './entityBoxes'
+ import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
+ import { axisOf, FACES, isReplaceable, type Dir } from './placementPrediction'
+ import { tridentUseRefused } from './plugins/riptide'
+@@ -517,11 +518,11 @@ function withinEntityInteractionRange (bot: Bot, entity: Entity): boolean {
+   // (Entity.isRemoved)
+   if ((entity as { isValid?: boolean }).isValid === false || !entity.position) return false
+   const eye = getBotEyePosition(bot)
+-  const w = (entity.width ?? 0) / 2
+-  const { x, y, z } = entity.position
+-  const dx = Math.max(x - w - eye.x, eye.x - (x + w), 0)
+-  const dy = Math.max(y - eye.y, eye.y - (y + (entity.height ?? 0)), 0)
+-  const dz = Math.max(z - w - eye.z, eye.z - (z + w), 0)
++  // (its box: a hanging entity's or a dragon part's own, entityBoxes.ts)
++  const [minX, minY, minZ, maxX, maxY, maxZ] = entityBoundingBox(bot, entity)
++  const dx = Math.max(minX - eye.x, eye.x - maxX, 0)
++  const dy = Math.max(minY - eye.y, eye.y - maxY, 0)
++  const dz = Math.max(minZ - eye.z, eye.z - maxZ, 0)
+   const range = getEntityInteractionRange(bot)
+   return dx * dx + dy * dy + dz * dz < range * range
+ }
