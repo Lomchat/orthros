@@ -18,6 +18,7 @@ const { gamePort, httpPort, rconPort, password, version, terrain, manifestName }
 assert.ok(httpPort && ['26.3', '26.4'].includes(version), 'The check needs an Orthros stage');
 const base = `http://127.0.0.1:${httpPort}`;
 const player = 'Native' + crypto.randomBytes(3).toString('hex');
+const buildingBlock = version === '26.4' ? 'polished_calcite_bricks' : 'cobblestone';
 const log = (event, data) => console.log(event, JSON.stringify(data));
 const wait = async (label, check, ms = 10000) => {
   const end = Date.now() + ms;
@@ -47,9 +48,9 @@ try {
     const answer = await rcon.command(`execute if block ${pos.join(' ')} minecraft:${block}`);
     assert.match(answer, /Test passed/, `Expected ${block} at ${pos}: ${answer}`);
   };
-  const waitInventory = async (slot, count) => wait('Java inventory slot', async () => {
+  const waitInventory = async (slot, count, item = buildingBlock) => wait('Java inventory slot', async () => {
     const answer = await rcon.command(`data get entity ${player} Inventory[{Slot:${slot}b}]`);
-    return answer.includes('id: "minecraft:cobblestone"') && new RegExp(`count: ${count}\\b`).test(answer) && answer;
+    return answer.includes(`id: "minecraft:${item}"`) && new RegExp(`count: ${count}\\b`).test(answer) && answer;
   });
   const online = () => rcon.command('list').then(answer => answer.includes(player));
 
@@ -167,8 +168,8 @@ try {
   log('MOVE', { from: start, java: walked });
 
   await rcon.command(`clear ${player}`);
-  await rcon.command(`item replace entity ${player} hotbar.0 with minecraft:cobblestone 3`);
-  await client.waitForFunction(() => window.bot.inventory.slots[36]?.count === 3);
+  await rcon.command(`item replace entity ${player} hotbar.0 with minecraft:${buildingBlock} 3`);
+  await client.waitForFunction(block => window.bot.inventory.slots[36]?.name === block && window.bot.inventory.slots[36].count === 3, buildingBlock);
   const movedZ = Math.floor(walked[2]);
   const floor = [x, y, movedZ + 2], placed = [x, y + 1, movedZ + 2], dug = [x + 2, y + 1, movedZ];
   await rcon.command(`setblock ${dug.join(' ')} minecraft:dirt`);
@@ -186,28 +187,35 @@ try {
     finally { b[`${kind}ClickEnd`](); }
   }, { kind, pos, yOffset, duration });
   await interact('right', floor, 1, 170);
-  await client.waitForFunction(([x, y, z]) => {
+  await client.waitForFunction(({ pos: [x, y, z], block }) => {
     const b = window.bot, V = b.entity.position.constructor;
-    return b.blockAt(new V(x, y, z))?.name === 'cobblestone' && b.inventory.slots[36]?.count === 2;
-  }, placed);
-  await checkBlock(placed, 'cobblestone');
+    return b.blockAt(new V(x, y, z))?.name === block && b.inventory.slots[36]?.count === 2;
+  }, { pos: placed, block: buildingBlock });
+  await checkBlock(placed, buildingBlock);
   await interact('left', dug, 0.55, 1400);
   await client.waitForFunction(([x, y, z]) => {
     const b = window.bot, V = b.entity.position.constructor;
     return b.blockAt(new V(x, y, z))?.name === 'air';
   }, dug);
   await checkBlock(dug, 'air');
-  log('BLOCKS', { placed, dug });
+  log('BLOCKS', { block: buildingBlock, placed, dug });
 
   await client.locator('body').press('e');
   const inventory = frame.locator('.mc-inv-overlay-window > .mc-inv-root');
   await inventory.locator('[data-slot="36"]').click({ timeout: 10000 });
   await inventory.locator('[data-slot="9"]').click({ timeout: 10000 });
-  await client.waitForFunction(() => window.bot.inventory.slots[9]?.name === 'cobblestone' && window.bot.inventory.slots[9].count === 2);
+  await client.waitForFunction(block => window.bot.inventory.slots[9]?.name === block && window.bot.inventory.slots[9].count === 2, buildingBlock);
   log('INVENTORY', await waitInventory(9, 2));
   await page.screenshot({ path: path.join(dir, 'native.png') });
   await client.locator('body').press('e');
   await inventory.waitFor({ state: 'hidden' });
+  if (version === '26.4') {
+    await rcon.command(`item replace entity ${player} hotbar.0 with minecraft:ice_ball 2`);
+    await client.waitForFunction(() => window.bot.inventory.slots[36]?.name === 'ice_ball');
+    await client.locator('body').press('f');
+    await client.waitForFunction(() => window.bot.inventory.slots[45]?.name === 'ice_ball');
+    log('OFFHAND', await waitInventory(-106, 2, 'ice_ball'));
+  }
 
   await client.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
   await frame.getByText(/^(Disconnect|Déconnexion|Se déconnecter)$/).click({ timeout: 15000 });
@@ -215,7 +223,7 @@ try {
   await multiplayer.or(frame.locator('.server-row').first()).waitFor({ timeout: 12000 });
   if (await multiplayer.isVisible()) await multiplayer.click();
   await spawn();
-  await checkBlock(placed, 'cobblestone');
+  await checkBlock(placed, buildingBlock);
   await checkBlock(dug, 'air');
   log('REJOIN', await waitInventory(9, 2));
   assert.deepEqual(pageErrors, []);
