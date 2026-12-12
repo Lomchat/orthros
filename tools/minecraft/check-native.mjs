@@ -57,7 +57,10 @@ try {
 
   browser = await chromium.launch({ channel: 'chromium', headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR', reducedMotion: 'reduce' });
-  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('pageerror', error => {
+    pageErrors.push(error.message);
+    consoleLog.write(`pageerror ${error.stack ?? error.message}\n`);
+  });
   page.on('console', message => {
     const line = message.text();
     consoleLog.write(`${message.type()} ${line.slice(0, 4000)}\n`);
@@ -68,6 +71,9 @@ try {
   page.on('request', request => {
     const url = new URL(request.url());
     if (/^https?:$/.test(url.protocol) && url.origin !== base) external.add(url.origin);
+  });
+  page.on('response', response => {
+    if (response.status() >= 400) consoleLog.write(`http ${response.status()} ${new URL(response.url()).pathname}\n`);
   });
   await page.goto(`${base}/ports/minecraft/${manifestName}/`);
   await page.locator('#mcName').fill(player);
@@ -189,11 +195,14 @@ try {
     b.setQuickBarSlot(0);
     await b.lookAt(new V(pos[0] + 0.5, pos[1] + yOffset, pos[2] + 0.5), true);
     await new Promise(resolve => setTimeout(resolve, 180));
-    b[`${kind}ClickStart`]();
+    const target = b.mouse.getCursorState().cursorBlock;
+    if (!target?.position.equals(new V(...pos))) throw new Error(`Expected cursor at ${pos}, got ${target?.position}`);
+    if (kind === 'right') return b.rightClick();
+    b.leftClickStart();
     try { await new Promise(resolve => setTimeout(resolve, duration)); }
-    finally { b[`${kind}ClickEnd`](); }
+    finally { b.leftClickEnd(); }
   }, { kind, pos, yOffset, duration });
-  await interact('right', floor, 1, 170);
+  await interact('right', floor, 1, 0);
   await client.waitForFunction(({ pos: [x, y, z], block }) => {
     const b = window.bot, V = b.entity.position.constructor;
     return b.blockAt(new V(x, y, z))?.name === block && b.inventory.slots[36]?.count === 2;

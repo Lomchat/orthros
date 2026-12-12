@@ -4551,7 +4551,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   `tools/minecraft/install-engine.mjs` from `tools/minecraft/lock.json` (SHA-256 checked) into `data/engines/<id>/app/`,
   with brotli copies (`tools/minecraft/brotli-copies.mjs`: scripts, styles, JSON, WebAssembly, fonts and the single
   player's game data — 34 MB → 7 MB for r4); its sources at the tag in `data/engines/src/<id>.tar.gz`. It speaks the
-  protocols from 1.8 to 26.3 (26.2 and 26.3 since `0065-native-26-3.patch`: "26.2 and 26.3 natively"); its single player
+  protocols from 1.8 to 26.4 (26.2 and 26.3 since `0065-native-26-3.patch`, 26.4 in r16); its in-browser single player
   runs 1.21.4. Since release r3 Orthros builds it from its sources with its patches (below); r1-r2 were the upstream
   archive with `tools/minecraft/patches.json` (regular expressions on the built code) applied at the install. Release r4
   (`minecraft-web-client-3.3.0-orthros-r4`, 2026-12-10) brought it close to the game's own client, as the owner asked,
@@ -9801,8 +9801,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   `minecraft-pc.service`, ViaVersion + ViaBackwards so that every offered client version joins, console by RCON
   `./rcon.py`). A newer server than the client's version (26.3 against 26.1, before `0065-native-26-3.patch`, or an
   older version a player chose) shows the blocks, items and mobs added since with ViaBackwards' stand-ins, their nearest
-  older look. Keep FC2M2 on 26.3 until the client speaks 26.4 ("26.2 and 26.3 natively": the same steps for 26.4), or a
-  third ViaBackwards step comes back.
+  older look. ViaVersion and ViaBackwards 5.13.0 accept a 26.4 client on a Paper 26.3 server. A vanilla 26.4 server gives
+  the 26.4 client the new blocks, items and server behavior. Enable 26.4 in a manifest only for backends that accept it.
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
