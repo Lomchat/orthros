@@ -201,7 +201,10 @@
           "fixes": ["player-info-actions", "spectator-action-optvarint"]
         }
       },
-      "output": { "file": "minecraft-data-3.117.0-orthros.2.tgz", "version": "3.117.0-orthros.2", "sha256": "d4bcd1bca09373ca3f17fd2e3c956957fd939b644959b68c91275edc65fa2231" }
+      "derived": {
+        "26.4": { "from": "26.3" }
+      },
+      "output": { "file": "minecraft-data-3.117.0-orthros.3.tgz", "version": "3.117.0-orthros.3", "sha256": "9ed637a403fd6bd6dd73c8977eb36a0b0fda2aa84cb7a56f33fdc37321f7855d" }
     },
     "clientVersions": "1.8 to 26.3 (v2.4.0 added 26.1; 26.2 and 26.3 by minecraftData above and the protocol libraries' dependency patches); a server of another version is joined through ViaVersion + ViaBackwards on the server",
     "vanillaAssets": {

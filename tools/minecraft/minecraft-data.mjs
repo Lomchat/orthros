@@ -22,7 +22,7 @@
 //     of every state and direction (the game's packet names mapped to minecraft-data's by the base version's —
 //     `--base-reports`: the reports of the base's newest version, 26.1, whose data the client plays with), the item
 //     component type ids; exits 1 on a difference
-// Nothing here runs code from the downloads (data.js is written by this file, the same way).
+// The 26.4 overlay also runs the pinned server's report generator (no world or server is started).
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -164,6 +164,30 @@ async function build(out, cache) {
       if (!versionsList.includes(version)) versionsList.push(version);
       if (!protocolVersions.some((p) => p.minecraftVersion === version)) throw new Error(`${version}: not in the base's protocolVersions.json`);
     }
+    if (lock.derived?.['26.4']) {
+      const { from } = lock.derived['26.4'];
+      const { overlay26_4 } = await import('./data-26.4.mjs');
+      const { buildProtocol26_4 } = await import('./protocol-26.4.mjs');
+      const readBase = (key) => JSON.parse(fs.readFileSync(path.join(data, dataPaths.pc[from][key], `${key}.json`), 'utf8'));
+      const work = path.join(tmp, 'official');
+      fs.mkdirSync(work);
+      const { protocolVersion, data: overlay } = overlay26_4(readBase, work, buildProtocol26_4);
+      const version = protocolVersion.minecraftVersion;
+      const loc = `pc/${version}`;
+      const dir = path.join(data, loc);
+      fs.mkdirSync(dir, { recursive: true });
+      dataPaths.pc[version] = { ...dataPaths.pc[from] };
+      delete dataPaths.pc[version].proto;
+      for (const [key, value] of Object.entries(overlay)) {
+        dataPaths.pc[version][key] = loc;
+        fs.writeFileSync(path.join(dir, `${key}.json`), JSON.stringify(value, null, 2) + '\n');
+      }
+      if (!versionsList.includes(version)) versionsList.push(version);
+      const i = protocolVersions.findIndex(entry => entry.minecraftVersion === version);
+      if (i === -1) protocolVersions.unshift(protocolVersion);
+      else protocolVersions[i] = protocolVersion;
+      fs.writeFileSync(path.join(data, 'pc/common/protocolVersions.json'), JSON.stringify(protocolVersions, null, 2) + '\n');
+    }
     fs.writeFileSync(path.join(data, 'dataPaths.json'), JSON.stringify(dataPaths, null, 2) + '\n');
     fs.writeFileSync(path.join(data, 'pc/common/features.json'), JSON.stringify(features, null, 2) + '\n');
     fs.writeFileSync(path.join(data, 'pc/common/versions.json'), JSON.stringify(versionsList, null, 2) + '\n');
@@ -243,6 +267,7 @@ export function compare(md, rep, base) {
   const mdPackets = (p, state, dir) => Object.fromEntries(Object.entries(p[state][dir].types.packet[1][0].type[1].mappings).map(([k, v]) => [parseInt(k, 16), v]));
   const vPackets = (p, state, dir) => Object.fromEntries(Object.entries(p[state]?.[dir] ?? {}).map(([k, v]) => [v.protocol_id, k.replace(/^minecraft:/, '')]));
   const proto = md('protocol');
+  const version = md('version').version;
   for (const [state, vstate] of [['handshaking', 'handshake'], ['status', 'status'], ['login', 'login'], ['configuration', 'configuration'], ['play', 'play']]) {
     for (const [dir, vdir] of [['toClient', 'clientbound'], ['toServer', 'serverbound']]) {
       const got = mdPackets(proto, state, dir), want = vPackets(rep.packets, vstate, vdir);
@@ -250,6 +275,8 @@ export function compare(md, rep, base) {
       const names = Object.fromEntries(Object.entries(bWant).filter(([i]) => i in bGot).map(([i, n]) => [n, bGot[i]]));
       for (const [i, n] of Object.entries(want)) {
         if (!(i in got)) out.push(`${state} ${dir} 0x${(+i).toString(16)}: the game's ${n} missing`);
+        // 26.4 changes the login key's wire format and uses its own name so the legacy encryption handler cannot read it.
+        else if (version === 778 && state === 'login' && dir === 'toServer' && n === 'key' && got[i] === 'login_key') continue;
         else if (names[n] && names[n] !== got[i]) out.push(`${state} ${dir} 0x${(+i).toString(16)}: ${got[i]}, the game's ${n} (${names[n]} in the base version)`);
       }
       // (handshaking toServer: minecraft-data keeps the legacy server list ping beside the handshake)
@@ -277,7 +304,8 @@ function check(version, { reportsDir, baseReportsDir, tarball }) {
     const dataPaths = JSON.parse(fs.readFileSync(path.join(data, 'dataPaths.json'), 'utf8')).pc;
     const read = (v) => (key) => JSON.parse(fs.readFileSync(path.join(data, dataPaths[v][key], `${key}.json`), 'utf8'));
     const rj = (dir, f) => JSON.parse(fs.readFileSync(path.join(dir, 'reports', f), 'utf8'));
-    const baseVersion = Object.keys(dataPaths).filter((v) => !(v in lockOf().versions)).at(-1);
+    const lock = lockOf();
+    const baseVersion = lock.derived?.[version]?.from ?? Object.keys(dataPaths).filter((v) => !(v in lock.versions) && !(v in (lock.derived ?? {}))).at(-1);
     const problems = compare(read(version), { registries: rj(reportsDir, 'registries.json'), blocks: rj(reportsDir, 'blocks.json'), packets: rj(reportsDir, 'packets.json') },
       { protocol: read(baseVersion)('protocol'), packets: rj(baseReportsDir, 'packets.json') });
     if (problems.length) { console.log(`${version}: ${problems.length} differences from the game's reports\n${problems.join('\n')}`); process.exitCode = 1; }

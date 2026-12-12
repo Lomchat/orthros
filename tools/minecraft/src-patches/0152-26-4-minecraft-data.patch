@@ -1,0 +1,212 @@
+diff --git a/package.json b/package.json
+index b68a4ef..8b5f44e 100644
+--- a/package.json
++++ b/package.json
+@@ -202,7 +202,7 @@
+       "diamond-square": "github:zardoy/diamond-square",
+       "prismarine-block": "github:zardoy/prismarine-block#next-era",
+       "prismarine-world": "github:zardoy/prismarine-world#next-era",
+-      "minecraft-data": "file:vendor/minecraft-data-3.117.0-orthros.2.tgz",
++      "minecraft-data": "file:vendor/minecraft-data-3.117.0-orthros.3.tgz",
+       "prismarine-provider-anvil": "github:zardoy/prismarine-provider-anvil#everything",
+       "prismarine-physics": "github:zardoy/prismarine-physics",
+       "minecraft-protocol": "github:PrismarineJS/node-minecraft-protocol#master",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 04ba679..6b87bd6 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -14,7 +14,7 @@ overrides:
+   diamond-square: github:zardoy/diamond-square
+   prismarine-block: github:zardoy/prismarine-block#next-era
+   prismarine-world: github:zardoy/prismarine-world#next-era
+-  minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++  minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+   prismarine-provider-anvil: github:zardoy/prismarine-provider-anvil#everything
+   prismarine-physics: github:zardoy/prismarine-physics
+   minecraft-protocol: github:PrismarineJS/node-minecraft-protocol#master
+@@ -201,8 +201,8 @@ importers:
+         specifier: ^0.1.23
+         version: 0.1.23(patch_hash=5d9aaf26fa29874de16a4b21de9b0905a7b128430a7a11f429886cad59017568)(encoding@0.1.13)(mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(patch_hash=8c16814c2332b9a1d9bc7c98baa9e86a4f6bb481b451a8c17d91f45a909fe65c)(encoding@0.1.13))
+       minecraft-data:
+-        specifier: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
+-        version: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++        specifier: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
++        version: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       minecraft-inventory:
+         specifier: ^0.1.47
+         version: 0.1.47(patch_hash=64ba4a7c3d842ce79e51023fbcdc687abb384799c35ae8582378346c24a3b45a)(@xmcl/text-component@2.1.3)(mc-assets@0.2.91(patch_hash=7a5a1347a9151b06d8192bcbf34cd89146e598453c4e928042e66387c1754715))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+@@ -211,7 +211,7 @@ importers:
+         version: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=47e2d933ad0fba07ae6fea43faa060d4bf168df52c0cb1ad2b6673519c41614c)(encoding@0.1.13)
+       minecraft-renderer:
+         specifier: ^0.1.157
+-        version: 0.1.157(patch_hash=a099ff423e50b6482c42b6672cca5849d84ad10573842bb675dd8f593193df42)(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91(patch_hash=7a5a1347a9151b06d8192bcbf34cd89146e598453c4e928042e66387c1754715))(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(react@18.3.1)(three@0.184.0)
++        version: 0.1.157(patch_hash=a099ff423e50b6482c42b6672cca5849d84ad10573842bb675dd8f593193df42)(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91(patch_hash=7a5a1347a9151b06d8192bcbf34cd89146e598453c4e928042e66387c1754715))(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(react@18.3.1)(three@0.184.0)
+       mineflayer-item-map-downloader:
+         specifier: github:zardoy/mineflayer-item-map-downloader
+         version: https://codeload.github.com/zardoy/mineflayer-item-map-downloader/tar.gz/a8d210ecdcf78dd082fa149a96e1612cc9747824(patch_hash=a731ebbace2d8790c973ab3a5ba33494a6e9658533a9710dd8ba36f86db061ad)(encoding@0.1.13)
+@@ -5829,8 +5829,8 @@ packages:
+     resolution: {integrity: sha512-I9jwMn07Sy/IwOj3zVkVik2JTvgpaykDZEigL6Rx6N9LbMywwUSMtxET+7lVoDLLd3O3IXwJwvuuns8UB/HeAg==}
+     engines: {node: '>=4'}
+ 
+-  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz:
+-    resolution: {integrity: sha512-wj1NyIimNTtsmRy/z51evdxTC8PwVD/0bocoAf0OMt4jRQrTZoEcXWF3GYyC3+cRfxJYSFIOR4JeG65idTqALw==, tarball: file:vendor/minecraft-data-3.117.0-orthros.2.tgz}
++  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz:
++    resolution: {integrity: sha512-fGCIJ0U217CYdc8h0JASP3HFwkGCN2O3vyCAeqs/qK0HkWd52lFLpiFwfcabRpXxr4+VMF+4yWsUjJdMcvHpBg==, tarball: file:vendor/minecraft-data-3.117.0-orthros.3.tgz}
+     version: 3.117.0-orthros.2
+ 
+   minecraft-folder-path@1.2.0:
+@@ -9730,7 +9730,7 @@ snapshots:
+   '@nxg-org/mineflayer-trajectories@1.2.0(encoding@0.1.13)':
+     dependencies:
+       '@nxg-org/mineflayer-util-plugin': 1.9.4(vec3@0.1.10)
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       mineflayer: https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(patch_hash=8c16814c2332b9a1d9bc7c98baa9e86a4f6bb481b451a8c17d91f45a909fe65c)(encoding@0.1.13)
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad(patch_hash=ccc982f92964486c378dda0ab345f9b7821796d0b24645a3d1341b40838f9691)
+       prismarine-item: 1.18.0(patch_hash=ee21592c0a7ae05f6ec73be9e34e2251d315eebad124d43c1e10d422f97d01d7)
+@@ -11504,8 +11504,8 @@ snapshots:
+       exit-hook: 2.2.1
+       flatmap: 0.0.3
+       long: 5.3.1
+-      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=47e2d933ad0fba07ae6fea43faa060d4bf168df52c0cb1ad2b6673519c41614c)(encoding@0.1.13)
+       minecraft-worldgen: 0.1.7
+       mkdirp: 2.1.6
+@@ -11543,7 +11543,7 @@ snapshots:
+       exit-hook: 2.2.1
+       flatmap: 0.0.3
+       long: 5.3.1
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=47e2d933ad0fba07ae6fea43faa060d4bf168df52c0cb1ad2b6673519c41614c)(encoding@0.1.13)
+       mkdirp: 2.1.6
+       node-gzip: 1.1.2
+@@ -12548,7 +12548,7 @@ snapshots:
+ 
+   diamond-square@https://codeload.github.com/zardoy/diamond-square/tar.gz/cfaad2d1d5909fdfa63c8cc7bc05fb5e87782d71:
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       prismarine-chunk: https://codeload.github.com/zardoy/prismarine-chunk/tar.gz/136e6db9bef0ef7bafc3a7cd37b17cce12d4c826(patch_hash=b880127a59af4ccbe22ba09737847dfc6e8a096c1794f58244e663e0d0587630)
+       prismarine-registry: 1.12.0
+       random-seed: 0.3.0
+@@ -14399,9 +14399,9 @@ snapshots:
+       maxrects-packer: '@zardoy/maxrects-packer@2.7.4'
+       zod: 3.24.2
+ 
+-  mc-bridge@0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz):
++  mc-bridge@0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz):
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+ 
+   mcraft-fun-mineflayer@0.1.23(patch_hash=5d9aaf26fa29874de16a4b21de9b0905a7b128430a7a11f429886cad59017568)(encoding@0.1.13)(mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(patch_hash=8c16814c2332b9a1d9bc7c98baa9e86a4f6bb481b451a8c17d91f45a909fe65c)(encoding@0.1.13)):
+     dependencies:
+@@ -14685,7 +14685,7 @@ snapshots:
+ 
+   min-indent@1.0.1: {}
+ 
+-  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz: {}
++  minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz: {}
+ 
+   minecraft-folder-path@1.2.0: {}
+ 
+@@ -14706,7 +14706,7 @@ snapshots:
+       debug: 4.4.0
+       endian-toggle: 0.0.0
+       lodash.merge: 4.6.2
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       minecraft-folder-path: 1.2.0
+       node-fetch: 2.7.0(encoding@0.1.13)
+       node-rsa: 0.4.2
+@@ -14722,14 +14722,14 @@ snapshots:
+       - encoding
+       - supports-color
+ 
+-  minecraft-renderer@0.1.157(patch_hash=a099ff423e50b6482c42b6672cca5849d84ad10573842bb675dd8f593193df42)(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91(patch_hash=7a5a1347a9151b06d8192bcbf34cd89146e598453c4e928042e66387c1754715))(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(react@18.3.1)(three@0.184.0):
++  minecraft-renderer@0.1.157(patch_hash=a099ff423e50b6482c42b6672cca5849d84ad10573842bb675dd8f593193df42)(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91(patch_hash=7a5a1347a9151b06d8192bcbf34cd89146e598453c4e928042e66387c1754715))(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(react@18.3.1)(three@0.184.0):
+     dependencies:
+       '@tweenjs/tween.js': 20.0.3
+       '@types/events': 3.0.3
+       '@xmcl/text-component': 2.1.3
+       deepslate: 0.24.0
+       events: 3.3.0
+-      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)
++      mc-bridge: 0.1.3(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)
+       mineflayer-mouse: 0.1.28(patch_hash=356c219d1a4b9a5b781dc89143a3ddcb310544748a7110ff7d18e23aea40e550)
+       prismarine-chat: 1.13.0
+       prismarine-nbt: 2.8.0
+@@ -14746,7 +14746,7 @@ snapshots:
+     optionalDependencies:
+       contro-max: 0.1.12(typescript@5.5.4)
+       mc-assets: 0.2.91(patch_hash=7a5a1347a9151b06d8192bcbf34cd89146e598453c4e928042e66387c1754715)
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+     transitivePeerDependencies:
+       - '@types/react'
+       - react
+@@ -14777,10 +14777,10 @@ snapshots:
+   mineflayer@https://codeload.github.com/zardoy/mineflayer/tar.gz/b8ed1f7e4b0dc13ce0565fa8fbcaef7325f1a17a(patch_hash=8c16814c2332b9a1d9bc7c98baa9e86a4f6bb481b451a8c17d91f45a909fe65c)(encoding@0.1.13):
+     dependencies:
+       '@nxg-org/mineflayer-physics-util': https://codeload.github.com/zardoy/mineflayer-physics-utils/tar.gz/1e85cac18755db32c3f7e58af76bd200f0907048(patch_hash=ff21a97178324ea34af5990967f0952aba75b8ff4d66672f19da5b8d660b4544)(vec3@0.1.10)
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       minecraft-protocol: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=47e2d933ad0fba07ae6fea43faa060d4bf168df52c0cb1ad2b6673519c41614c)(encoding@0.1.13)
+       mojangson: 2.0.4
+-      prismarine-biome: 1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(prismarine-registry@1.11.0(patch_hash=d68b92282016946adfcdca05b1c462b0ff35c29316a942b8abbc58da785373f0))
++      prismarine-biome: 1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(prismarine-registry@1.11.0(patch_hash=d68b92282016946adfcdca05b1c462b0ff35c29316a942b8abbc58da785373f0))
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad(patch_hash=ccc982f92964486c378dda0ab345f9b7821796d0b24645a3d1341b40838f9691)
+       prismarine-chat: 1.11.0(patch_hash=7efea88dd297e6281a344c53a20b2a7bbe59872cbd59d8b780284bb5809f43fa)
+       prismarine-chunk: https://codeload.github.com/zardoy/prismarine-chunk/tar.gz/136e6db9bef0ef7bafc3a7cd37b17cce12d4c826(patch_hash=b880127a59af4ccbe22ba09737847dfc6e8a096c1794f58244e663e0d0587630)
+@@ -15374,9 +15374,9 @@ snapshots:
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  prismarine-biome@1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.2.tgz)(prismarine-registry@1.11.0(patch_hash=d68b92282016946adfcdca05b1c462b0ff35c29316a942b8abbc58da785373f0)):
++  prismarine-biome@1.3.0(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(prismarine-registry@1.11.0(patch_hash=d68b92282016946adfcdca05b1c462b0ff35c29316a942b8abbc58da785373f0)):
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       prismarine-registry: 1.11.0(patch_hash=d68b92282016946adfcdca05b1c462b0ff35c29316a942b8abbc58da785373f0)
+ 
+   prismarine-biome@1.4.0(prismarine-registry@1.12.0):
+@@ -15385,7 +15385,7 @@ snapshots:
+ 
+   prismarine-block@https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad(patch_hash=ccc982f92964486c378dda0ab345f9b7821796d0b24645a3d1341b40838f9691):
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       prismarine-biome: 1.4.0(prismarine-registry@1.12.0)
+       prismarine-chat: 1.13.0
+       prismarine-item: 1.18.0(patch_hash=ee21592c0a7ae05f6ec73be9e34e2251d315eebad124d43c1e10d422f97d01d7)
+@@ -15448,7 +15448,7 @@ snapshots:
+ 
+   prismarine-physics@https://codeload.github.com/zardoy/prismarine-physics/tar.gz/353e25b800149393f40539ec381218be44cbb03b:
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       prismarine-nbt: 2.8.0
+       vec3: 0.1.10
+ 
+@@ -15476,7 +15476,7 @@ snapshots:
+ 
+   prismarine-registry@1.11.0(patch_hash=d68b92282016946adfcdca05b1c462b0ff35c29316a942b8abbc58da785373f0):
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad(patch_hash=ccc982f92964486c378dda0ab345f9b7821796d0b24645a3d1341b40838f9691)
+       prismarine-nbt: 2.8.0
+     transitivePeerDependencies:
+@@ -15484,7 +15484,7 @@ snapshots:
+ 
+   prismarine-registry@1.12.0:
+     dependencies:
+-      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.2.tgz
++      minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       prismarine-block: https://codeload.github.com/zardoy/prismarine-block/tar.gz/401a296892fbde312ade34685fdc2db3d31668ad(patch_hash=ccc982f92964486c378dda0ab345f9b7821796d0b24645a3d1341b40838f9691)
+       prismarine-nbt: 2.8.0
+     transitivePeerDependencies:
