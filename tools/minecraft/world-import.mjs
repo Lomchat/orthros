@@ -1,0 +1,265 @@
+// Offline, fail-closed intake for Space Squid browser-world exports. This deliberately does NOT register a private
+// world: level.dat world generation, player conversion and a vanilla-server round trip must be proved first.
+// The only supported source is the current 1.21.4 Overworld export. Every source byte and the original ZIP are kept.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { crc32, gunzipSync, inflateSync, inflateRawSync, gzipSync, deflateSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { readNbt } from '../../src/server/ports/minecraft-worlds.js';
+
+export const IMPORT_LIMITS = Object.freeze({ zipBytes: 32 * 1024 * 1024, expandedBytes: 128 * 1024 * 1024,
+  fileBytes: 32 * 1024 * 1024, entries: 4096, nbtBytes: 2 * 1024 * 1024, totalNbtBytes: 64 * 1024 * 1024, chunks: 8192 });
+const SOURCE_VERSION = '1.21.4', SOURCE_DATA_VERSION = 4189;
+const sha256 = (b) => createHash('sha256').update(b).digest('hex');
+export class WorldImportError extends Error {
+  constructor(code, detail = '') { super(`world import: ${code}${detail ? ` (${detail})` : ''}`); this.code = code; }
+}
+const refuse = (code, detail) => { throw new WorldImportError(code, detail); };
+const need = (condition, code, detail) => { if (!condition) refuse(code, detail); };
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const worldFile = new RegExp(`^(level\\.dat(_old)?|icon\\.png|session\\.lock|region/r\\.-?\\d+\\.-?\\d+\\.mca|playerdata/${uuid}\\.dat|stats/${uuid}\\.json)$`);
+const auxiliaryFile = new RegExp(`^(flyingsquid-worlds\\.json|flyingsquid-portals\\.json|playerdata/${uuid}\\.json)$`);
+// The current exporter creates these empty dimension folders even before visiting them, with a duplicated prefix.
+// Accept only directory records here, never dimension files: those need a separate conversion/validation path.
+const worldDir = /^(region|playerdata|stats)\/$/;
+const emptyDimensionDir = /^(DIM-1\/(DIM-1\/(region\/)?)?|DIM1\/(DIM1\/(region\/)?)?)$/;
+
+/** ZIP32 only, STORE or DEFLATE, no descriptors/encryption/links/duplicates/hidden local records. JSZip's current
+ * export uses these forms. Reject unknown paths and dimensions rather than guessing how to repair a damaged export. */
+export function readBrowserWorldZip(input) {
+  need(Buffer.isBuffer(input) && input.length >= 22 && input.length <= IMPORT_LIMITS.zipBytes, 'zip-size');
+  const zip = Buffer.from(input); // callers cannot change the bytes during later asynchronous staging
+  let end = -1;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 65535); i--) {
+    if (zip.readUInt32LE(i) === 0x06054b50 && i + 22 + zip.readUInt16LE(i + 20) === zip.length) { end = i; break; }
+  }
+  need(end >= 0, 'zip-end');
+  const entries = zip.readUInt16LE(end + 10), size = zip.readUInt32LE(end + 12), offset = zip.readUInt32LE(end + 16);
+  need(zip.readUInt16LE(end + 4) === 0 && zip.readUInt16LE(end + 6) === 0 && zip.readUInt16LE(end + 8) === entries, 'zip-disks');
+  need(entries > 0 && entries < 65535 && entries <= IMPORT_LIMITS.entries && offset + size === end, 'zip-directory');
+  let at = offset, expanded = 0;
+  const files = new Map(), names = new Set(), ranges = [], directories = [];
+  for (let i = 0; i < entries; i++) {
+    need(at + 46 <= end && zip.readUInt32LE(at) === 0x02014b50, 'zip-entry');
+    const flags = zip.readUInt16LE(at + 8), method = zip.readUInt16LE(at + 10), sum = zip.readUInt32LE(at + 16);
+    const compressed = zip.readUInt32LE(at + 20), length = zip.readUInt32LE(at + 24);
+    const n = zip.readUInt16LE(at + 28), extra = zip.readUInt16LE(at + 30), comment = zip.readUInt16LE(at + 32);
+    const external = zip.readUInt32LE(at + 38), local = zip.readUInt32LE(at + 42), mode = external >>> 16;
+    need(n > 0 && n <= 200 && at + 46 + n + extra + comment <= end, 'zip-name');
+    need(extra === 0 && zip.readUInt16LE(at + 6) <= 20, 'zip-extra-or-version');
+    const rawName = zip.subarray(at + 46, at + 46 + n), name = rawName.toString('utf8');
+    need(Buffer.from(name).equals(rawName) && /^[\x20-\x7e]+$/.test(name) && !name.includes('\\'), 'zip-name');
+    need((worldFile.test(name) || auxiliaryFile.test(name) || worldDir.test(name) || emptyDimensionDir.test(name)) && !names.has(name), 'zip-path', name);
+    need((mode & 0xf000) === 0 || (mode & 0xf000) === (name.endsWith('/') ? 0x4000 : 0x8000), 'zip-link', name);
+    need(zip.readUInt16LE(at + 34) === 0 && (flags & ~0x800) === 0 && (method === 0 || method === 8), 'zip-method', name);
+    need(compressed !== 0xffffffff && length <= IMPORT_LIMITS.fileBytes && (expanded += length) <= IMPORT_LIMITS.expandedBytes, 'zip-expanded');
+    need(local + 30 <= offset && zip.readUInt32LE(local) === 0x04034b50, 'zip-local');
+    const ln = zip.readUInt16LE(local + 26), lx = zip.readUInt16LE(local + 28), start = local + 30 + ln + lx;
+    need(lx === 0 && zip.readUInt16LE(local + 4) <= 20, 'zip-extra-or-version');
+    need(start + compressed <= offset && zip.subarray(local + 30, local + 30 + ln).equals(rawName) &&
+      zip.readUInt16LE(local + 6) === flags && zip.readUInt16LE(local + 8) === method &&
+      zip.readUInt32LE(local + 14) === sum && zip.readUInt32LE(local + 18) === compressed && zip.readUInt32LE(local + 22) === length, 'zip-local-mismatch');
+    const packed = zip.subarray(start, start + compressed);
+    let data;
+    try { data = method === 0 ? Buffer.from(packed) : inflateRawSync(packed, { maxOutputLength: Math.max(1, length), info: true }); }
+    catch { refuse('zip-deflate', name); }
+    if (method === 8) { need(data.engine.bytesWritten === compressed, 'zip-deflate-trailing'); data = data.buffer; }
+    need(data.length === length && crc32(data) === sum, 'zip-crc', name);
+    if (name.endsWith('/')) { need(length === 0, 'zip-directory-data'); directories.push(name); }
+    else files.set(name, data);
+    names.add(name); ranges.push([local, start + compressed]);
+    at += 46 + n + extra + comment;
+  }
+  need(at === end, 'zip-directory-size');
+  ranges.sort((a, b) => a[0] - b[0]);
+  let next = 0;
+  for (const [start, stop] of ranges) { need(start === next, 'zip-overlap-or-gap'); next = stop; }
+  need(next === offset && files.has('level.dat'), 'zip-level');
+  return { zip, files, directories };
+}
+
+/** Validate NBT before the existing shared value reader sees it: bounded nodes/depth/counts, unique names, exact end.
+ * Retain the embedded player's raw compound, so extracting it changes neither inventory tag types nor stack data. */
+function nbtDocument(buf) {
+  need(buf.length > 3 && buf.length <= IMPORT_LIMITS.nbtBytes, 'nbt-size');
+  let at = 0, nodes = 0, playerPayload;
+  const take = (n) => { need(Number.isSafeInteger(n) && n >= 0 && at + n <= buf.length, 'nbt-truncated'); const from = at; at += n; return from; };
+  const byte = () => buf.readUInt8(take(1));
+  const count = () => { const n = buf.readInt32BE(take(4)); need(n >= 0 && n <= IMPORT_LIMITS.nbtBytes, 'nbt-count'); return n; };
+  const text = () => { const n = buf.readUInt16BE(take(2)); return buf.toString('utf8', take(n), at); };
+  const payload = (type, depth, where) => {
+    need(depth <= 64 && ++nodes <= 200_000, 'nbt-complexity');
+    if (type >= 1 && type <= 6) { take([0, 1, 2, 4, 8, 4, 8][type]); return; }
+    if (type === 7 || type === 11 || type === 12) { take(count() * (type === 7 ? 1 : type === 11 ? 4 : 8)); return; }
+    if (type === 8) { text(); return; }
+    if (type === 9) {
+      const child = byte(), n = count();
+      need(child <= 12 && n <= 200_000 && (child !== 0 || n === 0), 'nbt-list');
+      for (let i = 0; i < n; i++) payload(child, depth + 1, '');
+      return;
+    }
+    need(type === 10, 'nbt-type');
+    const start = at, names = new Set();
+    for (let child = byte(); child !== 0; child = byte()) {
+      const name = text();
+      need(!names.has(name) && !['__proto__', 'constructor', 'prototype'].includes(name), 'nbt-duplicate-or-unsafe-name');
+      names.add(name); payload(child, depth + 1, where ? `${where}.${name}` : name);
+    }
+    if (where === 'Data.Player') playerPayload = buf.subarray(start, at);
+  };
+  need(byte() === 10, 'nbt-root'); text(); payload(10, 0, '');
+  need(at === buf.length, 'nbt-trailing', `${at}/${buf.length}`);
+  return { value: readNbt(buf), playerPayload };
+}
+const decompress = (compressed, kind) => {
+  try { return (kind === 'gzip' ? gunzipSync : inflateSync)(compressed, { maxOutputLength: IMPORT_LIMITS.nbtBytes }); }
+  catch { refuse('nbt-compression'); }
+};
+
+const nbtName = (name) => { const b = Buffer.from(name), n = Buffer.alloc(2); n.writeUInt16BE(b.length); return Buffer.concat([n, b]); };
+const emptyList = (name) => Buffer.concat([Buffer.from([9]), nbtName(name), Buffer.alloc(5)]);
+// prismarine-provider-anvil's current 1.18 writer calls nbt.bool(false), an unsupported type in this NBT encoder.
+// It writes a zero type byte (= compound END), then the name, no payload, and these exact three empty lists.
+const brokenLightTail = Buffer.concat([nbtName('isLightOn'), emptyList('block_ticks'), emptyList('PostProcessing'), emptyList('fluid_ticks'), Buffer.from([0])]);
+
+/** Repair only the observed writer defect, never arbitrary trailing NBT. The complete prefix must independently
+ * parse as a root compound; the entire suffix must match the writer's three empty lists. No block data is changed. */
+export function repairBrowserChunkNbt(raw) {
+  try { nbtDocument(raw); return { data: raw, repaired: false }; }
+  catch (error) {
+    if (!(error instanceof WorldImportError) || error.code !== 'nbt-trailing') throw error;
+    const end = raw.length - brokenLightTail.length;
+    need(end > 0 && raw[end - 1] === 0 && raw.subarray(end).equals(brokenLightTail), 'chunk-unknown-trailing');
+    nbtDocument(raw.subarray(0, end));
+    const name = nbtName('isLightOn');
+    const fixed = Buffer.concat([raw.subarray(0, end - 1), Buffer.from([1]), name, Buffer.from([0]), raw.subarray(end + name.length)]);
+    nbtDocument(fixed);
+    return { data: fixed, repaired: true };
+  }
+}
+
+/** Inspect a region and produce an optional separate repair. Original records remain in source/; palette and block-entity bytes are untouched. */
+export function inspectBrowserRegion(buf, regionX, regionZ, budget = { chunks: 0, nbtBytes: 0 }) {
+  need(buf.length >= 8192 && buf.length % 4096 === 0 && buf.length <= IMPORT_LIMITS.fileBytes, 'region-size');
+  const used = new Uint8Array(buf.length / 4096); used[0] = used[1] = 1;
+  const chunks = [], records = [];
+  let outputSector = 2;
+  const header = Buffer.from(buf.subarray(0, 8192));
+  for (let slot = 0; slot < 1024; slot++) {
+    const loc = buf.readUInt32BE(slot * 4), sector = loc >>> 8, sectors = loc & 255;
+    if (loc === 0) continue;
+    need(sector >= 2 && sectors > 0 && sector + sectors <= used.length, 'region-sector');
+    for (let s = sector; s < sector + sectors; s++) { need(!used[s], 'region-overlap'); used[s] = 1; }
+    const start = sector * 4096, length = buf.readUInt32BE(start);
+    need(length > 1 && length <= sectors * 4096 - 4 && buf[start + 4] === 2, 'region-compression');
+    need(++budget.chunks <= IMPORT_LIMITS.chunks, 'region-chunk-limit');
+    const raw = decompress(buf.subarray(start + 5, start + 4 + length), 'zlib');
+    need((budget.nbtBytes += raw.length) <= IMPORT_LIMITS.totalNbtBytes, 'region-nbt-limit');
+    const normalized = repairBrowserChunkNbt(raw);
+    const { value: chunk } = nbtDocument(normalized.data);
+    const x = regionX * 32 + slot % 32, z = regionZ * 32 + Math.floor(slot / 32);
+    need(chunk.xPos === x && chunk.zPos === z && chunk.DataVersion === SOURCE_DATA_VERSION, 'region-version-or-position');
+    need((chunk.Status === 'full' || chunk.Status === 'minecraft:full') && Array.isArray(chunk.sections) && Array.isArray(chunk.block_entities), 'region-format');
+    chunks.push({ x, z, dataVersion: chunk.DataVersion, sections: chunk.sections.length, blockEntities: chunk.block_entities.length,
+      sourceNbtSha256: sha256(raw), nbtSha256: sha256(normalized.data), repairedLightTag: normalized.repaired });
+    const packed = normalized.repaired ? deflateSync(normalized.data) : buf.subarray(start + 5, start + 4 + length);
+    const sectorsNeeded = Math.ceil((packed.length + 5) / 4096);
+    need(sectorsNeeded <= 255 && outputSector + sectorsNeeded <= 0xffffff, 'region-output-size');
+    const record = Buffer.alloc(sectorsNeeded * 4096);
+    record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5);
+    header.writeUInt32BE((outputSector * 256) + sectorsNeeded, slot * 4);
+    outputSector += sectorsNeeded;
+    need(outputSector * 4096 <= IMPORT_LIMITS.fileBytes, 'region-output-size');
+    records.push(record);
+  }
+  return { chunks, data: chunks.some(c => c.repairedLightTag) ? Buffer.concat([header, ...records]) : buf };
+}
+
+/** The current safe subset: 1.21.4, Overworld, normal/default/noise or flat terrain (generation settings still require conversion), versioned complete Anvil chunks.
+ * A source-player.dat is a lossless extraction, NOT a vanilla-ready converted player. No UUID/slot/type is guessed. */
+export function inspectBrowserWorldZip(input) {
+  const { zip, files, directories } = readBrowserWorldZip(input);
+  const levelRaw = decompress(files.get('level.dat'), 'gzip');
+  const { value: level, playerPayload } = nbtDocument(levelRaw), data = level.Data;
+  need(data && data.Version?.Name === SOURCE_VERSION &&
+    (data.DataVersion === undefined || data.DataVersion === SOURCE_DATA_VERSION), 'source-version');
+  need(['default', 'normal', 'noise', 'flat'].includes(data.generatorName) && typeof data.RandomSeed === 'bigint', 'source-generator');
+  need(!data.WorldGenSettings && !data.generatorOptions && !data.fixedBiome, 'source-custom-generation');
+  need(playerPayload && data.Player && Array.isArray(data.Player.Pos) && data.Player.Pos.length === 3 &&
+    data.Player.Pos.every(Number.isFinite), 'source-player');
+  need(data.Player.Dimension === 0 || data.Player.Dimension === 'minecraft:overworld', 'source-dimension');
+  const budget = { chunks: 0, nbtBytes: levelRaw.length }, regions = [], convertedRegions = new Map();
+  for (const [name, content] of files) {
+    const m = /^region\/r\.(-?\d+)\.(-?\d+)\.mca$/.exec(name);
+    if (m) {
+      const [x, z] = m.slice(1).map(Number);
+      need(Number.isSafeInteger(x) && Number.isSafeInteger(z) && Math.abs(x) <= 58594 && Math.abs(z) <= 58594, 'region-name');
+      need(name === `region/r.${x}.${z}.mca`, 'region-name');
+      const converted = inspectBrowserRegion(content, x, z, budget);
+      convertedRegions.set(name, converted.data);
+      regions.push({ name, sha256: sha256(content), convertedSha256: sha256(converted.data), chunks: converted.chunks });
+    } else if (name.endsWith('.dat') || name === 'level.dat_old') {
+      const raw = decompress(content, 'gzip');
+      need((budget.nbtBytes += raw.length) <= IMPORT_LIMITS.totalNbtBytes, 'region-nbt-limit');
+      nbtDocument(raw);
+    }
+    else if (name.endsWith('.json')) {
+      let json;
+      try { json = JSON.parse(content.toString('utf8')); } catch { refuse('source-json'); }
+      if (name === 'flyingsquid-worlds.json') need(Array.isArray(json) && json.length === 0, 'source-extra-worlds');
+    }
+  }
+  need(budget.chunks > 0, 'source-no-chunks');
+  const playerNbt = Buffer.concat([Buffer.from([10, 0, 0]), playerPayload]);
+  need(JSON.stringify(nbtDocument(playerNbt).value, (_, v) => typeof v === 'bigint' ? String(v) : v) ===
+    JSON.stringify(data.Player, (_, v) => typeof v === 'bigint' ? String(v) : v), 'source-player-extraction');
+  return { zip, files, directories, convertedRegions, playerNbt, report: {
+    status: 'validated-source-only', playable: false, sourceVersion: SOURCE_VERSION, dataVersion: SOURCE_DATA_VERSION, sourceGenerator: data.generatorName,
+    zipSha256: sha256(zip), bytes: zip.length, expandedBytes: [...files.values()].reduce((n, b) => n + b.length, 0),
+    files: [...files].map(([name, b]) => ({ name, bytes: b.length, sha256: sha256(b) })), regions,
+    player: { position: data.Player.Pos, inventoryEntries: data.Player.Inventory?.length ?? 0 },
+    requiredBeforeActivation: ['vanilla level.dat WorldGenSettings and game-rule conversion', 'vanilla player format, UUID and inventory conversion', 'block-entity inventory stacks must be checked/converted independently of chunk DataVersion',
+      'quota/ownership/serialized admission and upload route', 'vanilla upgrade and block/chest/inventory round trip'],
+  } };
+}
+
+/** Explicit offline staging only: exclusive NEW directory, mode 0700, original ZIP + byte-identical source + raw
+ * embedded player. No orthros-world.json or world/ is made, so the existing manager cannot discover/start it. */
+export async function stageBrowserWorldSource(input, destination) {
+  const checked = inspectBrowserWorldZip(input); // finish validation before the first write
+  await fs.mkdir(destination, { mode: 0o700 }); // no recursive creation or overwrite of existing data
+  try {
+    await fs.writeFile(path.join(destination, 'original.zip'), checked.zip, { flag: 'wx', mode: 0o600 });
+    await fs.mkdir(path.join(destination, 'source'), { mode: 0o700 });
+    for (const dir of checked.directories) await fs.mkdir(path.join(destination, 'source', dir), { recursive: true, mode: 0o700 });
+    for (const [name, bytes] of checked.files) {
+      const target = path.join(destination, 'source', name);
+      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      await fs.writeFile(target, bytes, { flag: 'wx', mode: 0o600 });
+    }
+    for (const [name, bytes] of checked.convertedRegions) {
+      const target = path.join(destination, 'converted-regions', name);
+      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      await fs.writeFile(target, bytes, { flag: 'wx', mode: 0o600 });
+    }
+    await fs.writeFile(path.join(destination, 'source-player.dat'), gzipSync(checked.playerNbt), { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(path.join(destination, 'REVIEW_REQUIRED.json'), JSON.stringify(checked.report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    return checked.report;
+  } catch (error) {
+    // Our exclusive new staging directory only; the input and every other world remain untouched.
+    await fs.rm(destination, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [archive, flag, destination] = process.argv.slice(2);
+  try {
+    need(archive && (!flag || (flag === '--stage' && destination)) && process.argv.length <= 5, 'usage', 'world-import.mjs archive.zip [--stage NEW-directory]');
+    need((await fs.stat(archive)).size <= IMPORT_LIMITS.zipBytes, 'zip-size');
+    const input = await fs.readFile(archive);
+    const report = destination ? await stageBrowserWorldSource(input, destination) : inspectBrowserWorldZip(input).report;
+    console.log(JSON.stringify(report, null, 2));
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
+}
