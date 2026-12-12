@@ -4515,6 +4515,10 @@ Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighti
 
 Source patches `0130`–`0135` add the first-play tutorial and the one-time social interactions hint. The accessibility option for minecart camera rotation starts off and preserves free look when enabled. The loading screen unmounts with its modal so it releases pointer input immediately. Builds with the optional world-generation extension disabled skip its HTTP probe.
 
+### Minecraft client r11
+
+Source patch `0136-recipe-book-keyboard.patch` moves focus to the recipe book on the first Tab after the inventory opens. Tab and the arrow keys move between book controls. Enter and Space place the focused recipe. Shift requests as many crafts as possible and Ctrl+Enter opens the variants. Escape returns focus to the recipe after the variants close. The narrator reads the focused control in Narrates All using a local voice.
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
@@ -6399,7 +6403,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   the search box focused closing the book only, a second Esc the screen. `src/core/recipeBookLogic.test.ts`: the
   ingredient matching, the placement in a larger grid, the book's order. Not done: Space Squid (the browser's single
   player) sends no recipes (its book stays empty, as the game's with such a server); smithing trims, potions and dyes in
-  recipe displays are drawn as their base items; the book's keyboard focus navigation (Tab, arrows) and narration.
+  recipe displays are drawn as their base items. The book has keyboard focus navigation and narration since r11.
 - **Stations** (`src-patches/0047-stations-enchant-anvil-brewing.patch`, 2026-12-11): the enchanting table, the anvil
   and the brewing stand drawn and used as the game's screens (`EnchantmentScreen`, `AnvilScreen`, `BrewingStandScreen`
   of the 26.3 client jar, the menus of the 26.1.2 server's, read with javap), in minecraft-inventory's patch

@@ -1,0 +1,634 @@
+diff --git a/src/react/focusNavigation.ts b/src/react/focusNavigation.ts
+index e5a5850..b7b3f06 100644
+--- a/src/react/focusNavigation.ts
++++ b/src/react/focusNavigation.ts
+@@ -32,3 +32,35 @@ export const listNavigationDirection = (event: KeyEvent): 1 | -1 | undefined =>
+ /** An option's own Enter/Space activation (native buttons retain their browser handling). */
+ export const activatesListOption = (event: KeyEvent) => unmodified(event) && !event.repeat && !event.shiftKey &&
+   event.target === event.currentTarget && ['Enter', ' ', 'Space', 'NumpadEnter'].includes(event.key || event.code)
++
++/** Move between spatially arranged controls, preferring the current row or column. */
++export const moveFocusInDirection = (event: KeyEvent, controls: Iterable<HTMLElement>) => {
++  const { target, key } = event
++  if (!unmodified(event) || isTextEditingTarget(target) || !(target instanceof HTMLElement)) return false
++  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return false
++
++  const horizontal = key === 'ArrowLeft' || key === 'ArrowRight'
++  const direction = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1
++  const axes = (rect: DOMRect) => horizontal
++    ? { center: rect.left + rect.width / 2, start: rect.top, end: rect.bottom }
++    : { center: rect.top + rect.height / 2, start: rect.left, end: rect.right }
++  const origin = axes(target.getBoundingClientRect())
++  let nearest: HTMLElement | undefined
++  let nearestAligned = false
++  let nearestDistance = Infinity
++  for (const control of controls) {
++    if (control === target || !control.getClientRects().length) continue
++    const candidate = axes(control.getBoundingClientRect())
++    const forward = (candidate.center - origin.center) * direction
++    if (forward <= 1) continue
++    const aligned = candidate.start < origin.end && origin.start < candidate.end
++    const across = (candidate.start + candidate.end - origin.start - origin.end) / 2
++    const distance = Math.hypot(forward, across)
++    if (nearestAligned && !aligned || aligned === nearestAligned && distance >= nearestDistance) continue
++    nearest = control
++    nearestAligned = aligned
++    nearestDistance = distance
++  }
++  nearest?.focus({ preventScroll: true })
++  return true
++}
+diff --git a/src/react/inventory/RecipeBook.css b/src/react/inventory/RecipeBook.css
+index 3c996e6..0fcac4c 100644
+--- a/src/react/inventory/RecipeBook.css
++++ b/src/react/inventory/RecipeBook.css
+@@ -10,6 +10,20 @@
+   visibility: hidden;
+ }
+ 
++.mc-recipe-book-control {
++  position: absolute;
++  margin: 0;
++  padding: 0;
++  border: 0;
++  background: transparent;
++  pointer-events: auto;
++}
++
++.mc-recipe-book-control:focus-visible {
++  outline: 1px solid white;
++  outline-offset: -1px;
++}
++
+ /* The search box's text (EditBox: white, its shadow; the hint grey and italic while empty and unfocused) */
+ .mc-recipe-book-search {
+   position: absolute;
+diff --git a/src/react/inventory/RecipeBook.tsx b/src/react/inventory/RecipeBook.tsx
+index 6332697..c19a500 100644
+--- a/src/react/inventory/RecipeBook.tsx
++++ b/src/react/inventory/RecipeBook.tsx
+@@ -13,7 +13,7 @@
+ // State and packets: core/recipeBook.ts; logic: core/recipeBookLogic.ts. The inventory library is not changed: the book
+ // is drawn in the window's slot layer (renderLayer) or over the screen (narrow), the window moved by a class on the
+ // overlay (RecipeBook.css).
+-import { ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
++import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import { getInventoryType, useInventoryContext, useScale, Tooltip } from 'minecraft-inventory/src'
+ import type { InventoryTypeDefinition, ItemStack } from 'minecraft-inventory/src/types'
+@@ -51,7 +51,8 @@ import textField from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/t
+ import textFieldHighlighted from 'mc-assets/dist/other-textures/latest/gui/sprites/widget/text_field_highlighted.png'
+ import { activeModalStack } from '../../globalState'
+ import { formatMessage } from '../../chatUtils'
+-import { gameText } from '../../gameLanguage'
++import { gameLocale, gameText } from '../../gameLanguage'
++import { narrateFocusedWidget } from '../../narrator'
+ import { contro } from '../../controls'
+ import {
+   clearGhost, collectionsByCategory, displayContext, ingredientSets, recipeBookState, recipeBookSupported, recipeShown,
+@@ -65,6 +66,7 @@ import { GuiLine, NineSlice, fill, sprite } from '../guiDraw'
+ import { GuiItem } from '../GuiItem'
+ import { textWidth } from '../guiText'
+ import { playButtonClick } from '../clickSound'
++import { moveFocusInDirection } from '../focusNavigation'
+ import '../RecipeToast'
+ import { buildItemMapper } from './sharedConnectorSetup'
+ import './RecipeBook.css'
+@@ -136,7 +138,7 @@ interface CollectionView {
+   craftable: Set<number>
+ }
+ 
+-interface OverlayButton { id: number, craftable: boolean, x: number, y: number, slots: Array<{ x: number, y: number, stacks: ShownStack[] }> }
++interface OverlayButton { id: number, craftable: boolean, x: number, y: number, result?: ShownStack, slots: Array<{ x: number, y: number, stacks: ShownStack[] }> }
+ interface OverlayModel { collectionKey: string, x: number, y: number, columns: number, rows: number, buttons: OverlayButton[] }
+ 
+ /** The book of one open screen (the game makes a RecipeBookComponent per screen): its tab, page, search, pop-up, last
+@@ -146,6 +148,7 @@ class BookSession {
+   page = 0
+   search = ''
+   overlay: OverlayModel | null = null
++  overlayTrigger: HTMLButtonElement | null = null
+   lastPlaced: number | null = null
+   lastRecipe: { id: number, collectionKey: string } | null = null
+   /** the slot select time, in ms (it runs while the book is shown, Ctrl not held) */
+@@ -155,6 +158,10 @@ class BookSession {
+   /** craftable recipes as last counted, by collection key (the click's isCraftable) */
+   craftable = new Map<string, Set<number>>()
+   input: HTMLInputElement | null = null
++  toggle: HTMLButtonElement | null = null
++  panel: HTMLDivElement | null = null
++  focusBook = false
++  focusToggle = false
+   private readonly listeners = new Set<() => void>()
+ 
+   constructor (readonly kind: BookScreenKind) {}
+@@ -178,6 +185,13 @@ class BookSession {
+     return bot.currentWindow?.id ?? 0
+   }
+ 
++  closeOverlay () {
++    this.overlay = null
++    this.overlayTrigger?.focus({ preventScroll: true })
++    this.overlayTrigger = null
++    this.changed()
++  }
++
+   /** RecipeBookComponent#tryPlaceRecipe: the server fills the grid (Shift: as many as can be made), or sends a ghost */
+   tryPlace (collectionKey: string, id: number, makeAll: boolean) {
+     if (!this.craftable.get(collectionKey)?.has(id) && id === this.lastPlaced) return false
+@@ -266,6 +280,21 @@ const tooltipItem = (stack: ShownStack, extraLine?: string): ItemStack => {
+   return { ...mapped, tooltipLines: [...mapped.tooltipLines ?? [mapped.displayName ?? stack.name], extraLine] }
+ }
+ const textTooltip = (text: string): ItemStack => ({ type: 0, count: 1, name: '', tooltipLines: [text] })
++let cachedLabelLocale: string
++let recipeLabels = new WeakMap<ShownStack, string>()
++const recipeLabel = (stack?: ShownStack) => {
++  if (!stack) return gameText('gui.recipebook.tooltip', 'Recipe Book')
++  const locale = gameLocale()
++  if (cachedLabelLocale !== locale) {
++    cachedLabelLocale = locale
++    recipeLabels = new WeakMap()
++  }
++  const cached = recipeLabels.get(stack)
++  if (cached !== undefined) return cached
++  const label = tooltipItem(stack).displayName ?? stack.name
++  recipeLabels.set(stack, label)
++  return label
++}
+ 
+ /** a bounce's scale (1 + 0.1 sin(remaining / 15 ticks × π)) */
+ const bounceScale = (session: BookSession, key: string) => {
+@@ -276,18 +305,52 @@ const bounceScale = (session: BookSession, key: string) => {
+ }
+ 
+ // ---------------------------------------------------------------- drawing
+-/** a widget's area: `part` names it for the browser checks (data-recipe-book) */
+-const Hover = ({ x, y, width, height, onHover, children, onMouseDown, style, part }: {
+-  x: number, y: number, width: number, height: number, onHover?: (hovered: boolean) => void, children?: ReactNode,
+-  onMouseDown?: (e: React.MouseEvent) => void, style?: React.CSSProperties, part?: string
+-}) => <div
++/** Mouse presses keep the recipe book's usual timing. Native buttons give the same actions to tab focus and AT. */
++const BookButton = ({
++  x, y, width, height, name, onHover, children, onActivate, onMore, style, part, pressed, expanded,
++  overlayId, buttonRef,
++}: {
++  x: number, y: number, width: number, height: number, name: string, onHover?: (hovered: boolean) => void, children?: ReactNode,
++  onActivate: (shift: boolean, keyboard: boolean) => void,
++  onMore?: (trigger?: HTMLButtonElement) => void,
++  style?: React.CSSProperties, part?: string, pressed?: boolean, expanded?: boolean, overlayId?: number,
++  buttonRef?: (element: HTMLButtonElement | null) => void,
++}) => <button
++  type='button'
++  ref={buttonRef}
++  className='mc-recipe-book-control'
+   data-recipe-book={part}
+-  style={{ position: 'absolute', left: x, top: y, width, height, pointerEvents: 'auto', ...style }}
++  data-recipe-overlay-button={overlayId}
++  aria-label={name}
++  aria-pressed={pressed}
++  aria-expanded={expanded}
++  aria-description={onMore ? gameText('gui.recipebook.moreRecipes.keyboard', 'Ctrl + Enter for More') : undefined}
++  style={{ left: x, top: y, width, height, ...style }}
++  onFocus={e => {
++    if (e.currentTarget.matches(':focus-visible')) narrateFocusedWidget(name)
++  }}
+   onMouseEnter={() => onHover?.(true)}
+   onMouseLeave={() => onHover?.(false)}
+-  onMouseDown={onMouseDown}
++  onMouseDown={e => {
++    if (onMore || part === 'recipe') e.preventDefault()
++    if (overlayId !== undefined) return // the popup's window capture handler owns mouse presses
++    if (e.button === 0) onActivate(e.shiftKey, false)
++    if (e.button === 2) onMore?.()
++  }}
++  onKeyDown={e => {
++    if (e.altKey || e.metaKey || (e.key !== 'Enter' && e.key !== ' ')) return
++    if (e.ctrlKey && (e.key !== 'Enter' || !onMore)) return
++    e.preventDefault()
++    e.stopPropagation()
++    if (e.repeat) return
++    if (e.ctrlKey) onMore?.(e.currentTarget)
++    else onActivate(e.shiftKey, true)
++  }}
++  onClick={e => {
++    if (e.detail === 0) onActivate(e.shiftKey, true)
++  }}
+   onContextMenu={e => e.preventDefault()}
+->{children}</div>
++>{children}</button>
+ 
+ const ItemCount = ({ count, x, y }: { count: number, x: number, y: number }) => {
+   if (count <= 1) return null
+@@ -328,14 +391,20 @@ const recipeButton = (view: CollectionView, slot: number, filtering: boolean, in
+   }
+ }
+ 
+-const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: number, y: number, onPlaced: () => void }) => {
++const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: number, y: number, onPlaced: (keyboard: boolean) => void }) => {
+   useSession(session)
+   const { kind } = session
+   const { revision, settings } = useSnapshot(recipeBookState)
+   const { filtering } = settings[kind.book]
+   const [hovered, setHovered] = useState<string | null>(null)
+   const [focused, setFocused] = useState(false)
++  const focusOtherPage = useRef<'back' | 'forward' | null>(null)
+   const { index } = session
++  useLayoutEffect(() => {
++    if (!session.focusBook) return
++    session.focusBook = false
++    session.input?.focus({ preventScroll: true })
++  }, [session])
+ 
+   // (the player's items: counted again at each change of a slot, a frame later)
+   const [itemsVersion, setItemsVersion] = useState(0)
+@@ -411,32 +480,35 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+   const update = () => session.changed()
+   const blurSearch = () => session.input?.blur()
+   const overlayShown = !!session.overlay
++  const filterLabel = filtering ? gameText(...kind.filterName) : gameText('gui.recipebook.toggleRecipes.all', 'Showing All')
+ 
+-  const onRecipeMouseDown = (button: RecipeButtonModel, e: React.MouseEvent) => {
+-    // (a click on the page keeps the search box's focus)
+-    e.preventDefault()
+-    if (e.button === 0) {
+-      playClick()
+-      const entry = button.shown[index % button.shown.length]
+-      if (entry && session.tryPlace(button.view.key, entry.id, e.shiftKey)) onPlaced()
+-    } else if (e.button === 2) {
+-      playClick()
+-      if (button.shown.length > 1) {
+-        session.overlay = makeOverlay(session, button.view, filtering, button.x, button.y)
+-        update()
+-      }
+-    }
++  const activateRecipe = (button: RecipeButtonModel, shift: boolean, keyboard: boolean) => {
++    playClick()
++    const entry = button.shown[index % button.shown.length]
++    if (entry && session.tryPlace(button.view.key, entry.id, shift)) onPlaced(keyboard)
+   }
+ 
+   const filterSprites = FILTER_SPRITES[kind.book === 'crafting' ? 'crafting' : 'furnace']
+   const pageText = formatMessage({ text: gameText('gui.recipebook.page', '%s/%s').replace('%s', String(session.page + 1)).replace('%s', String(totalPages)) })
+   const canBack = totalPages > 1 && session.page > 0
+   const canForward = totalPages > 1 && session.page < totalPages - 1
++  const paginate = (delta: 1 | -1, keyboard: boolean) => {
++    playClick()
++    session.page += delta
++    if (keyboard && session.page === 0) focusOtherPage.current = 'forward'
++    if (keyboard && session.page === totalPages - 1) focusOtherPage.current = 'back'
++    update()
++  }
++  useLayoutEffect(() => {
++    if (!focusOtherPage.current) return
++    session.panel?.querySelector<HTMLButtonElement>(`[data-recipe-book="${focusOtherPage.current}"]`)?.focus({ preventScroll: true })
++    focusOtherPage.current = null
++  }, [session, session.page])
+ 
+   let tooltip: ItemStack | undefined
+   if (!overlayShown) {
+     if (hovered === 'filter') {
+-      tooltip = textTooltip(filtering ? gameText(...kind.filterName) : gameText('gui.recipebook.toggleRecipes.all', 'Showing All'))
++      tooltip = textTooltip(filterLabel)
+     } else if (hovered === 'back' && canBack) {
+       tooltip = textTooltip(gameText('gui.recipebook.previous_page', 'Previous Page'))
+     } else if (hovered === 'forward' && canForward) {
+@@ -450,7 +522,21 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+ 
+   // (nothing hovered once the pointer is on the book's background or off the book: a widget gone from under it says nothing)
+   const unhover = () => hovered && setHovered(null)
+-  return <div data-recipe-book='panel' style={{ position: 'absolute', left: x, top: y, width: BOOK_WIDTH, height: BOOK_HEIGHT }} onMouseLeave={unhover}>
++  return <div
++    data-recipe-book='panel'
++    ref={element => { session.panel = element }}
++    style={{ position: 'absolute', left: x, top: y, width: BOOK_WIDTH, height: BOOK_HEIGHT }}
++    onMouseLeave={unhover}
++    onKeyDown={e => {
++      const scope = overlayShown
++        ? e.currentTarget.querySelector('[data-recipe-popup]')
++        : e.currentTarget
++      if (scope && moveFocusInDirection(e, scope.querySelectorAll<HTMLButtonElement>('.mc-recipe-book-control'))) {
++        e.preventDefault()
++        e.stopPropagation()
++      }
++    }}
++  >
+     {/* (the book's background: a click on it is the book's, the search box loses its focus) */}
+     <div
+       style={{ position: 'absolute', inset: 0, background: `url(${recipeBookTexture}) -1px -1px / 256px 256px no-repeat`, pointerEvents: 'auto' }}
+@@ -460,8 +546,8 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+     />
+     {/* the search box (EditBox: its sprite, the text 4 pixels in, the hint while empty and unfocused); the magnifier focuses it */}
+     <NineSlice url={focused ? textFieldHighlighted : textField} x={25} y={13} width={81} height={14} border={[1, 1, 1, 1]} />
+-    <Hover
+-      x={8} y={13} width={17} height={14}
++    <div
++      style={{ position: 'absolute', left: 8, top: 13, width: 17, height: 14, pointerEvents: 'auto' }}
+       onMouseDown={e => {
+         e.preventDefault()
+         session.input?.focus()
+@@ -479,7 +565,10 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+       autoComplete='off'
+       placeholder={gameText('gui.recipebook.search_hint', 'Search...')}
+       aria-label={gameText('gui.recipebook.search_box', 'Search box')}
+-      onFocus={() => setFocused(true)}
++      onFocus={e => {
++        setFocused(true)
++        narrateFocusedWidget(e.currentTarget.getAttribute('aria-label') ?? '')
++      }}
+       onBlur={() => setFocused(false)}
+       onChange={e => {
+         session.search = e.target.value
+@@ -487,17 +576,16 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+       }}
+     />
+     {/* the filter button (CycleButton: its tooltip says what is shown) */}
+-    <Hover
+-      x={110} y={12} width={26} height={16} part='filter'
++    <BookButton
++      x={110} y={12} width={26} height={16} part='filter' name={filterLabel} pressed={filtering}
+       onHover={h => setHovered(h ? 'filter' : null)}
+-      onMouseDown={e => {
+-        if (e.button !== 0) return
++      onActivate={() => {
+         playClick()
+         toggleFiltering(kind.book)
+       }}
+     >
+       {sprite(filtering ? (hovered === 'filter' ? filterSprites.onHover : filterSprites.on) : (hovered === 'filter' ? filterSprites.offHover : filterSprites.off), 0, 0, 26, 16)}
+-    </Hover>
++    </BookButton>
+ 
+     {/* the page's recipes (RecipeButton: green when one of its recipes can be made, a pile when it has several of one look) */}
+     {buttons.map((button, i) => {
+@@ -505,50 +593,50 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+       const many = shown.length > 1
+       const slot = view.craftable.size ? (many ? slotManyCraftable : slotCraftable) : (many ? slotManyUncraftable : slotUncraftable)
+       const scale = bounceScale(session, view.key)
+-      return <Hover
++      return <BookButton
+         key={view.key} x={button.x} y={button.y} width={25} height={25} part='recipe'
++        name={recipeLabel(stack)}
++        expanded={many ? session.overlay?.collectionKey === view.key : undefined}
+         onHover={h => setHovered(h ? `recipe:${i}` : null)}
+-        onMouseDown={e => onRecipeMouseDown(button, e)}
++        onActivate={(shift, keyboard) => activateRecipe(button, shift, keyboard)}
++        onMore={many ? trigger => {
++          playClick()
++          session.overlayTrigger = trigger ?? null
++          session.overlay = makeOverlay(session, view, filtering, button.x, button.y)
++          update()
++        } : undefined}
+         style={scale === 1 ? undefined : { transform: `scale(${scale})`, transformOrigin: '8px 12px' }}
+       >
+         {sprite(slot, 0, 0, 25, 25)}
+         {stack && many && allSame && <GuiItem item={stack} x={5} y={5} />}
+         {stack && <GuiItem item={stack} x={many && allSame ? 3 : 4} y={many && allSame ? 3 : 4} />}
+-      </Hover>
++      </BookButton>
+     })}
+ 
+     {/* the pages */}
+     {totalPages > 1 && <GuiLine parts={pageText} x={73 - Math.trunc(textWidth(pageText) / 2)} y={141} />}
+-    {canBack && <Hover
+-      x={38} y={137} width={12} height={17}
++    {canBack && <BookButton
++      x={38} y={137} width={12} height={17} part='back' name={gameText('gui.recipebook.previous_page', 'Previous Page')}
+       onHover={h => setHovered(h ? 'back' : null)}
+-      onMouseDown={e => {
+-        if (e.button !== 0) return
+-        playClick()
+-        session.page--
+-        update()
+-      }}
+-    >{sprite(hovered === 'back' ? pageBackwardHighlighted : pageBackward, 0, 0, 12, 17)}</Hover>}
+-    {canForward && <Hover
+-      x={93} y={137} width={12} height={17}
++      onActivate={(_, keyboard) => paginate(-1, keyboard)}
++    >{sprite(hovered === 'back' ? pageBackwardHighlighted : pageBackward, 0, 0, 12, 17)}</BookButton>}
++    {canForward && <BookButton
++      x={93} y={137} width={12} height={17} part='forward' name={gameText('gui.recipebook.next_page', 'Next Page')}
+       onHover={h => setHovered(h ? 'forward' : null)}
+-      onMouseDown={e => {
+-        if (e.button !== 0) return
+-        playClick()
+-        session.page++
+-        update()
+-      }}
+-    >{sprite(hovered === 'forward' ? pageForwardHighlighted : pageForward, 0, 0, 12, 17)}</Hover>}
++      onActivate={(_, keyboard) => paginate(1, keyboard)}
++    >{sprite(hovered === 'forward' ? pageForwardHighlighted : pageForward, 0, 0, 12, 17)}</BookButton>}
+ 
+     {/* the tabs, left of the book over its edge; the selected one 2 pixels further out */}
+     {visibleTabs.map(({ tab, index: tabIndex, y: ty }) => {
+       const selected = tab === selectedTab
+       const off = selected ? -2 : 0
+       const scale = bounceScale(session, `tab:${tabIndex}`)
+-      return <Hover
++      const categoryName = tab.search ? gameText('gui.recipebook.tab.all', 'All Recipes')
++        : tab.icons.map(icon => gameText(`item.minecraft.${icon}`, gameText(`block.minecraft.${icon}`, icon.replaceAll('_', ' ')))).join(', ')
++      return <BookButton
+         key={tabIndex} x={-30} y={ty} width={35} height={27} part='tab'
+-        onMouseDown={e => {
+-          if (e.button !== 0) return
++        name={categoryName} pressed={selected}
++        onActivate={() => {
+           playClick()
+           if (selected) return
+           session.tab = tabIndex
+@@ -564,7 +652,7 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+             <TabIcon name={tab.icons[1]} x={14 + off} y={5} />
+           </>
+           : <TabIcon name={tab.icons[0]} x={9 + off} y={5} />}
+-      </Hover>
++      </BookButton>
+     })}
+ 
+     {session.overlay && <RecipeOverlay session={session} overlay={session.overlay} onPlaced={onPlaced} />}
+@@ -604,7 +692,7 @@ const makeOverlay = (session: BookSession, view: CollectionView, filtering: bool
+     } else if (display.type === 'crafting_shapeless') {
+       for (const [j, ingredient] of (display.data.ingredients ?? []).entries()) at(j % 3, Math.floor(j / 3), resolveSlotDisplay(displayContext, ingredient))
+     }
+-    return { id: entry.id, craftable: i < craftable.length, x: x + 4 + 25 * (i % columns), y: y + 5 + 25 * Math.floor(i / columns), slots }
++    return { id: entry.id, craftable: i < craftable.length, x: x + 4 + 25 * (i % columns), y: y + 5 + 25 * Math.floor(i / columns), result: resultsOf(entry)[0], slots }
+   })
+   return { collectionKey: view.key, x, y, columns, rows, buttons }
+ }
+@@ -630,9 +718,17 @@ const swallowPress = (press: MouseEvent) => {
+   setTimeout(() => window.removeEventListener('dblclick', stop, true), 1000)
+ }
+ 
+-const RecipeOverlay = ({ session, overlay, onPlaced }: { session: BookSession, overlay: OverlayModel, onPlaced: () => void }) => {
++const RecipeOverlay = ({ session, overlay, onPlaced }: { session: BookSession, overlay: OverlayModel, onPlaced: (keyboard: boolean) => void }) => {
+   const [hovered, setHovered] = useState<number | null>(null)
++  const popup = useRef<HTMLDivElement>(null)
+   const sprites = OVERLAY_SPRITES[session.kind.book === 'crafting' ? 'crafting' : 'furnace']
++  const place = (id: number, shift: boolean, keyboard: boolean) => {
++    playClick()
++    if (session.tryPlace(overlay.collectionKey, id, shift)) onPlaced(keyboard)
++  }
++  useLayoutEffect(() => {
++    if (session.overlayTrigger) popup.current?.querySelector('button')?.focus({ preventScroll: true })
++  }, [session])
+   // (open, any press is the pop-up's: on one of its recipes, with the left button, that recipe placed — the pop-up stays —,
+   // anywhere else it closes: RecipeBookPage#mouseClicked)
+   useEffect(() => {
+@@ -642,36 +738,34 @@ const RecipeOverlay = ({ session, overlay, onPlaced }: { session: BookSession, o
+       e.preventDefault()
+       swallowPress(e)
+       if (target && e.button === 0) {
+-        playClick()
+-        if (session.tryPlace(overlay.collectionKey, Number((target as HTMLElement).dataset.recipeOverlayButton), e.shiftKey)) onPlaced()
++        place(Number((target as HTMLElement).dataset.recipeOverlayButton), e.shiftKey, false)
+         return
+       }
+-      session.overlay = null
+-      session.changed()
++      session.closeOverlay()
+     }
+     window.addEventListener('mousedown', onMouseDown, true)
+     return () => window.removeEventListener('mousedown', onMouseDown, true)
+   }, [session, overlay])
+   const { index } = session
+-  return <>
++  return <div ref={popup} data-recipe-popup style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+     <NineSlice url={overlayRecipe} x={overlay.x} y={overlay.y} width={Math.min(overlay.buttons.length, overlay.columns) * 25 + 8} height={overlay.rows * 25 + 8} border={[4, 4, 4, 4]} />
+     {overlay.buttons.map(button => {
+       const hover = hovered === button.id
+-      return <div
++      return <BookButton
+         key={button.id}
+-        data-recipe-overlay-button={button.id}
+-        style={{ position: 'absolute', left: button.x, top: button.y, width: 24, height: 24, pointerEvents: 'auto' }}
+-        onMouseEnter={() => setHovered(button.id)}
+-        onMouseLeave={() => setHovered(null)}
++        overlayId={button.id}
++        x={button.x} y={button.y} width={24} height={24} name={recipeLabel(button.result)}
++        onHover={h => setHovered(h ? button.id : null)}
++        onActivate={(shift, keyboard) => place(button.id, shift, keyboard)}
+       >
+         {sprite(button.craftable ? (hover ? sprites.onHover : sprites.on) : (hover ? sprites.offHover : sprites.off), 0, 0, 24, 24)}
+         {/* (each ingredient at 0.375 of an item: 6 pixels, 7 apart) */}
+         {button.slots.map((slot, i) => <div key={i} style={{ position: 'absolute', left: 2 + slot.x - 3, top: 2 + slot.y - 3, width: 16, height: 16, transform: 'scale(0.375)', transformOrigin: '0 0' }}>
+           <GuiItem item={slot.stacks[index % slot.stacks.length]} x={0} y={0} />
+         </div>)}
+-      </div>
++      </BookButton>
+     })}
+-  </>
++  </div>
+ }
+ 
+ // ---------------------------------------------------------------- the ghost recipe
+@@ -744,18 +838,26 @@ const WindowLayer = ({ session, definition, layout }: { session: BookSession, de
+   const { scale } = useScale()
+   const [hovered, setHovered] = useState(false)
+   const [bx, by] = session.kind.button
++  useLayoutEffect(() => {
++    if (layout.open || !session.focusToggle) return
++    session.focusToggle = false
++    session.toggle?.focus({ preventScroll: true })
++  }, [session, layout.open])
+   return <Frame scale={scale}>
+     <GhostRecipe session={session} definition={definition} bookShown={layout.open} />
+     {/* the book's button (ImageButton 20 × 18): the book shown or hidden, the window moved */}
+-    <Hover
++    <BookButton
+       x={bx} y={by} width={20} height={18} part='button'
++      name={gameText('gui.recipebook.tooltip', 'Recipe Book')}
++      expanded={layout.open}
++      buttonRef={element => { session.toggle = element }}
+       onHover={setHovered}
+-      onMouseDown={e => {
+-        if (e.button !== 0) return
++      onActivate={(_, keyboard) => {
+         playClick()
++        session.focusBook = keyboard && !layout.open && layout.narrow
+         setBookOpen(session.kind.book, !layout.open)
+       }}
+-    >{sprite(hovered ? buttonHighlighted : buttonSprite, 0, 0, 20, 18)}</Hover>
++    >{sprite(hovered ? buttonHighlighted : buttonSprite, 0, 0, 20, 18)}</BookButton>
+     {/* (the book's left 148 or 149 pixels left of the moved window: (width - 147) / 2 - 86 against 177 + (width - 376) / 2) */}
+     {layout.open && !layout.narrow && <BookPanel session={session} x={layout.guiWidth % 2 ? -148 : -149} y={0} onPlaced={() => {}} />}
+   </Frame>
+@@ -773,7 +875,10 @@ const NarrowBook = ({ session, layout }: { session: BookSession, layout: ScreenL
+     {/* (the frame where the centred 176 × 166 window is; the book (width - 147) / 2 from the screen's left) */}
+     <Frame scale={scale} style={{ left: `calc(50% - ${88 * scale}px)`, top: `calc(50% - ${83 * scale}px)` }}>
+       {/* (a recipe placed, the book closes: isOffsetNextToMainGUI is false) */}
+-      <BookPanel session={session} x={layout.guiWidth % 2 ? 15 : 14} y={0} onPlaced={() => setBookOpen(session.kind.book, false)} />
++      <BookPanel session={session} x={layout.guiWidth % 2 ? 15 : 14} y={0} onPlaced={keyboard => {
++        session.focusToggle = keyboard
++        setBookOpen(session.kind.book, false)
++      }} />
+     </Frame>
+   </div>
+ }
+@@ -820,6 +925,7 @@ export const useRecipeBookScreen = (inventoryType: string | null, scale: number,
+     if (!session) return
+     if (!open) {
+       session.overlay = null
++      session.overlayTrigger = null
+       session.changed()
+       return
+     }
+@@ -856,19 +962,49 @@ export const useRecipeBookScreen = (inventoryType: string | null, scale: number,
+     if (!session) return
+     const onKeyDown = (e: KeyboardEvent) => {
+       if (!activeModalStack.at(-1)?.reactType?.startsWith('player_win:')) return
+-      if (!layoutRef.current.open || bot.game?.gameMode === 'spectator') return
++      if (bot.game?.gameMode === 'spectator') return
+       const take = () => {
+         e.preventDefault()
+         e.stopImmediatePropagation()
+       }
++      const target = e.target as HTMLElement | null
++      // Start keyboard navigation at the book rather than leaving focus in the game or on the HUD's hotbar.
++      if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
++        !target?.closest?.('.mc-inv-overlay')) {
++        const { open, narrow } = layoutRef.current
++        const first = open && narrow ? session.input : session.toggle
++        if (first) {
++          take()
++          first.focus({ preventScroll: true })
++          return
++        }
++      }
++      if (!layoutRef.current.open) return
++      if (session.overlay) {
++        if (e.code === 'Escape') {
++          take()
++          session.closeOverlay()
++          return
++        }
++        if (e.code === 'Tab') {
++          const variants = Array.from(session.panel?.querySelectorAll<HTMLButtonElement>('[data-recipe-overlay-button]') ?? [])
++          if (!variants.length) return
++          take()
++          const current = variants.indexOf(target as HTMLButtonElement)
++          const next = current === -1 ? (e.shiftKey ? variants.length - 1 : 0)
++            : (current + (e.shiftKey ? -1 : 1) + variants.length) % variants.length
++          variants[next].focus({ preventScroll: true })
++        }
++        return
++      }
+       // (before the search box: Esc closes a narrow screen's book even while the box has the focus)
+       if (e.code === 'Escape') {
+         if (!layoutRef.current.narrow) return
+         take()
++        session.focusToggle = !!target && !!session.panel?.contains(target)
+         setBookOpen(session.kind.book, false)
+         return
+       }
+-      const target = e.target as HTMLElement | null
+       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return
+       const chatKeys: string[] = contro.userConfig?.general?.chat?.keys ?? contro.inputSchema.commands.general?.chat?.keys ?? ['KeyT']
+       if (chatKeys.includes(e.code) && session.input) {
+@@ -876,7 +1012,8 @@ export const useRecipeBookScreen = (inventoryType: string | null, scale: number,
+         session.input.focus()
+         return
+       }
+-      if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && session.lastRecipe) {
++      if (!target?.classList?.contains('mc-recipe-book-control') && !e.ctrlKey && !e.metaKey && !e.altKey &&
++        (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && session.lastRecipe) {
+         take()
+         playClick()
+         session.tryPlace(session.lastRecipe.collectionKey, session.lastRecipe.id, e.shiftKey)

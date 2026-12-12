@@ -280,7 +280,8 @@
       "minecraft-web-client-3.3.0-orthros-r6": "built from its sources with src-patches 0001 to 0079: r5's, then the third wave's 14 (docs/browser-ports.md, \"Minecraft ports\"), the last one a first join on a slow link (the game data in parts, brotli copies of every file that compresses); its install adds the title screen's panorama (panorama), splashes, edition logo and pack icon (vanillaAssets)",
       "minecraft-web-client-3.3.0-orthros-r8": "built with source patches 0001 to 0123; browser controls, rendering, operator tools, resource packs, video settings and in-browser server protocol",
       "minecraft-web-client-3.3.0-orthros-r9": "r8 with follow-up controls for accessibility, adaptive cloud defaults, light phase clocks and retryable browser-world deletion",
-      "minecraft-web-client-3.3.0-orthros-r10": "r9 with tutorial hints, optional minecart camera rotation and immediate dismissal of loading screens"
+      "minecraft-web-client-3.3.0-orthros-r10": "r9 with tutorial hints, optional minecart camera rotation and immediate dismissal of loading screens",
+      "minecraft-web-client-3.3.0-orthros-r11": "r10 with keyboard navigation and focused-control narration in the recipe book"
     }
   },
   "server": {
