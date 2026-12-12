@@ -1,0 +1,223 @@
+diff --git a/src/movingPistons.test.ts b/src/movingPistons.test.ts
+index 7b74af8..244f006 100644
+--- a/src/movingPistons.test.ts
++++ b/src/movingPistons.test.ts
+@@ -1,45 +1,97 @@
+ import { EventEmitter } from 'node:events'
+-import { expect, test } from 'vitest'
++import { afterEach, expect, test, vi } from 'vitest'
+ import { Vec3 } from 'vec3'
++import PrismarineBlockLoader from 'prismarine-block'
+ import { connectMovingPistons } from './movingPistons'
+ 
+-const setup = () => {
++const Block = PrismarineBlockLoader('1.21.4')
++afterEach(() => { vi.useRealTimers() })
++
++const setup = (name = 'piston', extended = false) => {
+   const blocks = new Map<string, any>()
+-  const pos = new Vec3(0, 64, 0)
++  const pos = new Vec3(5, 64, 5)
+   const key = (p: any) => `${p.x},${p.y},${p.z}`
+-  blocks.set(key(pos), { name: 'piston', position: pos, getProperties: () => ({ facing: 'east', extended: false }) })
++  const block = (name: string, properties: Record<string, string>, position: Vec3) => {
++    const value = Block.fromProperties(name, properties, 1)
++    value.position = position
++    return value
++  }
++  blocks.set(key(pos), block(name, { facing: 'east', extended: String(extended) }, pos))
++  const head = pos.offset(1, 0, 0)
++  blocks.set(key(head), extended ? block('piston_head', { facing: 'east', type: name === 'sticky_piston' ? 'sticky' : 'normal', short: 'false' }, head) : block('air', {}, head))
+   const client = new EventEmitter()
+   const bot = new EventEmitter()
+-  Object.assign(bot, { _client: client, registry: { blocks: { 1: { name: 'piston' } } }, world: { getColumns: () => [] }, blockAt: (p: any) => blocks.get(key(p)) })
++  Object.assign(bot, { _client: client, registry: { blocks: { 1: { name: 'piston' }, 2: { name: 'sticky_piston' } } }, physics: { physicsIntervalMs: 50 }, world: { getColumns: () => [] }, blockAt: (p: any) => blocks.get(key(p)) })
+   const emitted: any[] = []
+-  Object.assign(globalThis, { bot, appViewer: { worldView: { emit: (name: string, value: any) => emitted.push([name, value]) } } })
++  const visual = new Map<string, number>()
++  const view = { emit: (name: string, value: any) => { emitted.push([name, value]); if (name === 'blockUpdate') visual.set(key(value.pos), value.stateId) } }
++  Object.assign(globalThis, { bot, appViewer: { worldView: view } })
+   connectMovingPistons()
+-  return { bot, client, blocks, emitted, pos, key }
++  // The canonical existing appViewer listener forwards every authoritative block update after ours cancels its timer.
++  bot.on('blockUpdate', (_old, value) => (globalThis as any).appViewer.worldView.emit('blockUpdate', { pos: value.position, stateId: value.stateId }))
++  const action = (type: number, facing = 5) => client.emit('block_action', { location: pos, blockId: name === 'sticky_piston' ? 2 : 1, byte1: type, byte2: facing })
++  const serverUpdate = (value: any) => { const old = blocks.get(key(value.position)); blocks.set(key(value.position), value); bot.emit('blockUpdate', old, value) }
++  return { bot, client, blocks, emitted, visual, view, pos, head, key, block, action, serverUpdate }
+ }
+ 
+-test('ordinary head motion requires both a valid piston event and the server moving_piston state; no idle tick loop', () => {
+-  const f = setup()
+-  f.client.emit('block_action', { location: f.pos, blockId: 1, byte1: 0, byte2: 5 })
++test('a coherent extension creates only a visual moving head; a normal server update immediately wins and cancels restoration', () => {
++  vi.useFakeTimers()
++  const f = setup('sticky_piston')
++  f.action(0, 4) // wrong facing: do not infer a head
+   expect(f.emitted).toHaveLength(0)
+-  const head = { position: new Vec3(1, 64, 0), name: 'moving_piston' }
+-  f.blocks.set(f.key(head.position), head)
+-  f.bot.emit('blockUpdate', null, head)
+-  expect(f.emitted).toHaveLength(1)
+-  expect(f.emitted[0]).toMatchObject(['pistonMove', { pos: { x: 1, y: 64, z: 0 }, block: { name: 'piston_head' }, extending: true, source: true }])
++  f.action(0)
++  expect(f.emitted.map(([name]) => name)).toEqual(['blockUpdate', 'pistonMove'])
++  const moving = Block.fromStateId(f.visual.get(f.key(f.head))!, 1)
++  expect(moving.name).toBe('moving_piston')
++  expect(moving.getProperties()).toMatchObject({ facing: 'east', type: 'sticky' })
++  expect(f.emitted[1][1]).toMatchObject({ pos: f.head, block: { name: 'piston_head' }, extending: true, source: true })
++  expect(f.blocks.get(f.key(f.head)).name).toBe('air') // collision and bot.world are untouched
+   expect(f.bot.listenerCount('physicsTick')).toBe(0)
+-  f.blocks.set(f.key(f.pos), { position: f.pos, name: 'moving_piston' })
+-  f.client.emit('block_action', { location: f.pos, blockId: 1, byte1: 1, byte2: 5 })
+-  expect(f.emitted[1]).toMatchObject(['pistonMove', { pos: { x: 0, y: 64, z: 0 }, block: { name: 'piston' }, extending: false, source: true }])
++  const actual = f.block('piston_head', { facing: 'east', type: 'sticky', short: 'false' }, f.head)
++  f.serverUpdate(actual)
++  expect(f.visual.get(f.key(f.head))).toBe(actual.stateId)
++  const count = f.emitted.length
++  vi.advanceTimersByTime(6000)
++  expect(f.emitted).toHaveLength(count)
++  expect(vi.getTimerCount()).toBe(0)
+ })
+ 
+-test('actual moved-block NBT is forwarded, but a missing tag never invents a moved block', () => {
+-  const f = setup()
+-  f.bot.emit('blockEntityData', { name: 'moving_piston', position: f.pos })
+-  expect(f.emitted).toHaveLength(0)
+-  f.bot.emit('blockEntityData', { name: 'moving_piston', position: f.pos, blockEntity: {
++test('normal retraction restores authoritative states on timeout, never another worldView; lifecycle clears timers and sticky retraction stays conservative', () => {
++  vi.useFakeTimers()
++  const f = setup('piston', true)
++  f.action(1)
++  expect(f.emitted.map(([name]) => name)).toEqual(['blockUpdate', 'blockUpdate', 'pistonMove'])
++  expect(Block.fromStateId(f.visual.get(f.key(f.head))!, 1).name).toBe('air')
++  expect(Block.fromStateId(f.visual.get(f.key(f.pos))!, 1).name).toBe('moving_piston')
++  expect(f.blocks.get(f.key(f.pos)).name).toBe('piston')
++  // Re-read bot.blockAt at timeout: this changed state must replace the pre-event snapshot.
++  const changed = f.block('stone', {}, f.pos)
++  f.blocks.set(f.key(f.pos), changed)
++  vi.advanceTimersByTime(251)
++  expect(f.visual.get(f.key(f.pos))).toBe(changed.stateId)
++  expect(Block.fromStateId(f.visual.get(f.key(f.head))!, 1).name).toBe('piston_head')
++
++  const replaced = setup('piston', true)
++  replaced.action(1)
++  const other: any[] = []
++  ;(globalThis as any).appViewer.worldView = { emit: (...args: any[]) => other.push(args) }
++  vi.advanceTimersByTime(251)
++  expect(replaced.emitted).toHaveLength(3)
++  expect(other).toHaveLength(0)
++
++  const lifecycle = setup('piston', true)
++  lifecycle.action(1)
++  lifecycle.bot.emit('respawn')
++  expect(vi.getTimerCount()).toBe(0)
++  lifecycle.action(1)
++  lifecycle.bot.emit('end')
++  expect(vi.getTimerCount()).toBe(0)
++
++  const sticky = setup('sticky_piston', true)
++  sticky.action(1)
++  expect(sticky.emitted).toHaveLength(0)
++  sticky.bot.emit('blockEntityData', { name: 'moving_piston', position: sticky.pos, blockEntity: {
+     blockState: { Name: 'minecraft:stone' }, facing: 5, progress: .5, source: 0, extending: 1
+   } })
+-  expect(f.emitted).toHaveLength(1)
+-  expect(f.emitted[0][1].block.name).toBe('stone')
+-  expect(f.emitted[0][1].progress).toBe(.5)
++  expect(sticky.emitted[0]).toMatchObject(['pistonMove', { block: { name: 'stone' }, progress: .5 }])
+ })
+diff --git a/src/movingPistons.ts b/src/movingPistons.ts
+index 17633cd..8f9bb2f 100644
+--- a/src/movingPistons.ts
++++ b/src/movingPistons.ts
+@@ -1,6 +1,6 @@
+-// Piston block entities and a conservative source head/base from block_action, confirmed by a moving_piston update.
+-// Other moved blocks require their real NBT; no slime/honey push structure is inferred. The renderer waits for the
+-// static section replacement before drawing any animated mesh, so an old static head/block is never drawn alongside it.
++// Piston block entities and a visual-only source head/base from a coherent block_action. Vanilla usually sends no
++// moving_piston state to the client: only worldView receives the provisional state, never bot.world or collision.
++// Other moved blocks require real NBT; no push structure is inferred. The renderer's static-mesh barrier still applies.
+ import { Vec3 } from 'vec3'
+ import { readMovingPiston, PISTON_DIRECTIONS, PISTON_FACINGS, type MovingPistonData } from 'minecraft-renderer/src/lib/movingPiston'
+ 
+@@ -9,6 +9,55 @@ const hasMovedState = (tag: any) => !!(tag?.value?.blockState ?? tag?.blockState
+ export const connectMovingPistons = () => {
+   const waiting = new Map<string, { data: MovingPistonData; at: number }>()
+   const keyOf = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`
++  type View = NonNullable<typeof appViewer.worldView>
++  const visual = new Map<string, { pos: Vec3; view: View; timer?: ReturnType<typeof setTimeout> }>()
++  const clearVisual = (key: string, restore = false) => {
++    const item = visual.get(key)
++    if (!item) return
++    visual.delete(key)
++    if (item.timer !== undefined) clearTimeout(item.timer)
++    if (!restore || appViewer.worldView !== item.view) return
++    // Re-read the authoritative world, rather than restoring a stale pre-event snapshot.
++    const block = bot.blockAt(item.pos)
++    if (block) item.view.emit('blockUpdate', { pos: item.pos, stateId: block.stateId })
++  }
++  const override = (pos: Vec3, stateId: number, view: View) => {
++    const key = keyOf(pos)
++    clearVisual(key)
++    if (visual.size >= 128) clearVisual(visual.keys().next().value!, true)
++    const item: { pos: Vec3; view: View; timer?: ReturnType<typeof setTimeout> } = { pos, view }
++    visual.set(key, item)
++    const tickMs = Number(bot.physics?.physicsIntervalMs) || 50
++    const lifetime = Math.min(5000, Math.max(250, tickMs * 3 + 100))
++    item.timer = setTimeout(() => clearVisual(key, true), lifetime)
++    view.emit('blockUpdate', { pos, stateId })
++  }
++  const visualSource = (data: MovingPistonData, baseBlock: any) => {
++    const view = appViewer.worldView
++    if (!view || (!data.extending && baseBlock.name !== 'piston')) return false
++    const direction = PISTON_DIRECTIONS[data.facing]!
++    const base = baseBlock.position
++    const head = new Vec3(base.x + direction[0], base.y + direction[1], base.z + direction[2])
++    if ((['x', 'y', 'z'] as const).some(axis => Math.floor(base[axis] / 16) !== Math.floor(head[axis] / 16))) return false
++    if (!data.extending) {
++      const headBlock = bot.blockAt(head)
++      const props = headBlock?.getProperties()
++      // A sticky retraction can pull a block into the head's place: only the unambiguous normal head is masked.
++      if (headBlock?.name !== 'piston_head' || props?.facing !== PISTON_FACINGS[data.facing] || props?.type !== 'normal') return false
++    }
++    const Block = baseBlock.constructor
++    let moving: number, air: number
++    try {
++      moving = Block.fromProperties('moving_piston', { facing: PISTON_FACINGS[data.facing], type: baseBlock.name === 'sticky_piston' ? 'sticky' : 'normal' }, baseBlock.biome?.id ?? 0).stateId
++      air = Block.fromProperties('air', {}, 0).stateId
++    } catch { return false }
++    if (!Number.isInteger(moving) || !Number.isInteger(air)) return false
++    if (!data.extending) override(head, air, view)
++    override(new Vec3(data.pos.x, data.pos.y, data.pos.z), moving, view)
++    // Ordering matters: the mesher receives the visual block states before the animation request.
++    view.emit('pistonMove', data)
++    return true
++  }
+   const confirm = (block: any) => {
+     if (block?.name !== 'moving_piston') return
+     const key = keyOf(block.position)
+@@ -52,13 +101,22 @@ export const connectMovingPistons = () => {
+     for (const [key, item] of waiting) if (at - item.at > 250) waiting.delete(key)
+     if (waiting.size >= 128) waiting.delete(waiting.keys().next().value!)
+     waiting.set(keyOf(pos), { data, at })
+-    confirm(bot.blockAt(new Vec3(pos.x, pos.y, pos.z)))
++    const current = bot.blockAt(new Vec3(pos.x, pos.y, pos.z))
++    if (current?.name === 'moving_piston') confirm(current)
++    else if (baseBlock?.name === name && visualSource(data, baseBlock)) waiting.delete(keyOf(pos))
+   })
+   bot.on('blockUpdate', (_old: any, block: any) => {
++    // The existing appViewer blockUpdate listener publishes the real state; cancel our timer first.
++    if (block?.position) clearVisual(keyOf(block.position))
+     if (block?.name === 'moving_piston') confirm(block)
+     else if (block?.position) waiting.delete(keyOf(block.position))
+   })
+-  bot.on('respawn', () => waiting.clear())
++  const clear = () => {
++    waiting.clear()
++    for (const key of visual.keys()) clearVisual(key)
++  }
++  bot.on('respawn', clear)
++  bot.once('end', clear)
+   // Mineflayer installs chunk block entities after chunkColumnLoad. No scan or microtask unless the packet has a piston tag.
+   bot._client.on('map_chunk', (packet: any) => {
+     if (packet.blockEntities?.some((entry: any) => hasMovedState(entry.nbtData ?? entry))) {

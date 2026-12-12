@@ -1,0 +1,208 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index bfa7278..6ce9d38 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -12947,7 +12947,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..64692ff74d5f096eff24d094bd4589be
+      const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
+  
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+-index a660b3d0af893a2ac119c117db40f67efce68c6c..5976fa4d79b32e0cacad079098dbcd62b322ff59 100644
++index a660b3d0af893a2ac119c117db40f67efce68c6c..86da003dabe42f3c58252a7d9029d88b9569c99e 100644
+ --- a/src/three/chunkMeshManager.ts
+ +++ b/src/three/chunkMeshManager.ts
+ @@ -4,22 +4,13 @@ import * as nbt from 'prismarine-nbt'
+@@ -13394,7 +13394,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..5976fa4d79b32e0cacad079098dbcd62
+      // Store and add to scene
+      this.sectionObjects[sectionKey] = sectionObject
+      this.scene.add(sectionObject)
+-+    this.worldRenderer.movingPistonsMeshed?.(geometryData.overlays ?? {})
+++    this.worldRenderer.movingPistonsMeshed?.(sectionKey, geometryData.overlays ?? {})
+      sectionObject.matrixAutoUpdate = false
+  
+      // Create chunk border helper eagerly when the option is on so freshly
+@@ -35693,10 +35693,10 @@ index 0000000000000000000000000000000000000000..10a6220ffe225d4e1d55e3732f987179
+ +}
+ diff --git a/src/three/movingBlocks.test.ts b/src/three/movingBlocks.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..d3b5a07f94c70783cd6552be8270342daa9f0ef2
++index 0000000000000000000000000000000000000000..ac2d1608d213856bed1adc199c10c44ac90fcc7b
+ --- /dev/null
+ +++ b/src/three/movingBlocks.test.ts
+-@@ -0,0 +1,77 @@
++@@ -0,0 +1,106 @@
+ +import * as THREE from 'three'
+ +import { expect, test, vi } from 'vitest'
+ +vi.mock('../mesher-shared/standaloneRenderer', () => ({ getThreeBlockModelGroup(material: THREE.Material) {
+@@ -35710,8 +35710,9 @@ index 0000000000000000000000000000000000000000..d3b5a07f94c70783cd6552be8270342d
+ +  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+ +  const scene = new THREE.Scene()
+ +  const light = { register: vi.fn(), update: vi.fn(), unregister: vi.fn() }
+-+  let uploadsPending = true
+-+  const world = { chunkMeshManager: { hasPendingBufferWork: () => uploadsPending }, material: new THREE.MeshBasicMaterial(), entities: { levelTickScale: 1 }, entityLightController: light,
+++  const slot = { displayedStart: 10, displayedCount: 6, candidateStart: 30, candidateCount: 4, pendingReplace: true, pendingMove: false, unuploadedRanges: 9 }
+++  const trace = vi.fn((section: string) => section === '0,64,0' ? slot : { ...slot, pendingReplace: true })
+++  const world = { chunkMeshManager: { hasPendingBufferWork: () => true, globalLegacyBuffer: { getGpuSlotTrace: trace }, globalBlockBuffer: { getGpuSlotTrace: () => undefined }, globalLegacyBlendBuffer: null }, material: new THREE.MeshBasicMaterial(), entities: { levelTickScale: 1 }, entityLightController: light,
+ +    resourcesManager: { currentResources: { version: '1.21.4', mcData: {}, worldBlockProvider: { getAllResolvedModels0_1: () => [] } } },
+ +    sceneOrigin: { addAndTrack: (o: THREE.Object3D) => scene.add(o), removeAndUntrack: (o: THREE.Object3D) => o.removeFromParent() } }
+ +  const moves = new MovingBlocks(world as any)
+@@ -35719,26 +35720,41 @@ index 0000000000000000000000000000000000000000..d3b5a07f94c70783cd6552be8270342d
+ +  moves.receive({ pos, block: { name: 'stone', properties: {} }, facing: 5, progress: 0, extending: true, source: false })
+ +  expect(moves.size).toBe(1)
+ +  expect(scene.children).toHaveLength(0) // The old static block must disappear from the section before drawing its replacement.
+-+  moves.sectionMeshed({ '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonBack: 'stone' } } })
+++  moves.sectionMeshed('0,64,0', { '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonBack: 'stone' } } })
+ +  expect(scene.children).toHaveLength(0)
+-+  moves.sectionMeshed({ '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonBack: 'air' } } })
+++  moves.sectionMeshed('0,64,0', { '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonBack: 'air' } } })
+ +  moves.update(1000)
+ +  expect(scene.children).toHaveLength(0) // The old GPU buffer is still visible until its upload completes.
+-+  uploadsPending = false
+-+  moves.update(1000)
+++  // A slow level gets three client ticks to reach this section; unrelated section uploads never block it.
+++  world.entities.levelTickScale = .05
+++  moves.update(2500)
+++  expect(moves.size).toBe(1)
+++  slot.pendingReplace = false
+++  slot.pendingMove = true
+++  moves.update(2500)
+++  expect(scene.children).toHaveLength(0)
+++  slot.pendingMove = false
+++  moves.update(2500)
+++  expect(scene.children).toHaveLength(0) // The displayed old slot still differs from the candidate.
+++  slot.displayedStart = slot.candidateStart
+++  slot.displayedCount = slot.candidateCount
+++  now.mockReturnValue(2500)
+++  moves.update(2500)
+++  expect(trace).toHaveBeenCalledWith('0,64,0')
+ +  const root = scene.children[0]!
+ +  const moving = root.children[0]!
+ +  const mesh = moving.children[0]!.children[0] as THREE.Mesh
+ +  const disposeGeometry = vi.spyOn(mesh.geometry, 'dispose')
+ +  const disposeMaterial = vi.spyOn(mesh.material as THREE.Material, 'dispose')
+ +  expect(moving.position.x).toBe(-1)
+-+  moves.update(1050)
+++  world.entities.levelTickScale = 1
+++  moves.update(2550)
+ +  expect(moving.position.x).toBe(-.5)
+ +  world.entities.levelTickScale = 0
+-+  moves.update(1100)
+++  moves.update(2600)
+ +  expect(moving.position.x).toBe(-.5)
+ +  world.entities.levelTickScale = 1
+-+  moves.update(1150)
+++  moves.update(2650)
+ +  expect(moving.position.x).toBe(0)
+ +  moves.blockChanged(pos, 'stone')
+ +  expect(moves.size).toBe(0)
+@@ -35758,7 +35774,7 @@ index 0000000000000000000000000000000000000000..d3b5a07f94c70783cd6552be8270342d
+ +    sceneOrigin: { addAndTrack: (o: THREE.Object3D) => scene.add(o), removeAndUntrack: (o: THREE.Object3D) => o.removeFromParent() } }
+ +  const moves = new MovingBlocks(world as any)
+ +  moves.receive({ pos: { x: 2, y: 64, z: 0 }, block: { name: 'piston', properties: { facing: 'east', extended: 'false' } }, facing: 5, progress: 0, extending: false, source: true })
+-+  moves.sectionMeshed({ '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonFront: 'air' } } })
+++  moves.sectionMeshed('0,64,0', { '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonFront: 'air' } } })
+ +  moves.update(1000)
+ +  const root = scene.children[0]!
+ +  const moving = root.children[0]!
+@@ -35774,12 +35790,25 @@ index 0000000000000000000000000000000000000000..d3b5a07f94c70783cd6552be8270342d
+ +  world.material.dispose()
+ +  now.mockRestore()
+ +})
+++
+++test('pending expiry follows about three level ticks, bounded between one and five seconds', () => {
+++  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+++  for (const [scale, lifetime] of [[1, 1000], [.05, 3000], [.001, 5000]]) {
+++    const moves = new MovingBlocks({ entities: { levelTickScale: scale } } as any)
+++    moves.receive({ pos: { x: 2, y: 64, z: 0 }, block: { name: 'stone', properties: {} }, facing: 5, progress: 0, extending: true, source: false })
+++    moves.update(1000 + lifetime - 1)
+++    expect(moves.size).toBe(1)
+++    moves.update(1000 + lifetime + 1)
+++    expect(moves.size).toBe(0)
+++  }
+++  now.mockRestore()
+++})
+ diff --git a/src/three/movingBlocks.ts b/src/three/movingBlocks.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..f1ba35886a0524d0920f968878cfb94d7d255092
++index 0000000000000000000000000000000000000000..73680198f5cd9f37e06830a87669dcc4b08b2f3c
+ --- /dev/null
+ +++ b/src/three/movingBlocks.ts
+-@@ -0,0 +1,127 @@
++@@ -0,0 +1,142 @@
+ +// Confirmed moving_piston block entities, drawn independently of section meshing. No terrain traversal or work when idle.
+ +import * as THREE from 'three'
+ +import PrismarineBlockLoader from 'prismarine-block'
+@@ -35794,7 +35823,7 @@ index 0000000000000000000000000000000000000000..f1ba35886a0524d0920f968878cfb94d
+ +
+ +export class MovingBlocks {
+ +  private readonly entries = new Map<string, Entry>()
+-+  private readonly pending = new Map<string, { data: MovingPistonData; at: number; ready?: boolean }>()
+++  private readonly pending = new Map<string, { data: MovingPistonData; at: number; ready?: boolean; sectionKey?: string }>()
+ +  constructor(private readonly world: WorldRendererThree) {}
+ +  get size() { return this.entries.size + this.pending.size }
+ +
+@@ -35805,11 +35834,12 @@ index 0000000000000000000000000000000000000000..f1ba35886a0524d0920f968878cfb94d
+ +  }
+ +
+ +  /** Called after the new static section buffers replace the old ones, never before. */
+-+  sectionMeshed(overlays: Record<string, { name: string; props: Record<string, any> }>) {
+++  sectionMeshed(sectionKey: string, overlays: Record<string, { name: string; props: Record<string, any> }>) {
+ +    for (const [key, meta] of Object.entries(overlays)) {
+ +      const pending = this.pending.get(key)
+ +      if (meta.name !== 'moving_piston' || !pending || !movingPistonMeshReady(pending.data, meta.props)) continue
+ +      pending.ready = true
+++      pending.sectionKey = sectionKey
+ +    }
+ +  }
+ +
+@@ -35872,9 +35902,11 @@ index 0000000000000000000000000000000000000000..f1ba35886a0524d0920f968878cfb94d
+ +
+ +  update(now: number): void {
+ +    for (const [key, item] of this.pending) {
+-+      if (now - item.at > 1000) { this.pending.delete(key); continue }
+-+      // Global terrain buffers can keep the old static section visible until its replacement uploads.
+-+      if (item.ready && !this.world.chunkMeshManager?.hasPendingBufferWork?.()) {
+++      const scale = this.world.entities.levelTickScale
+++      const lifetime = Math.min(5000, Math.max(1000, scale > 0 ? 150 / scale : 5000))
+++      if (now - item.at > lifetime) { this.pending.delete(key); continue }
+++      // Only this section matters: other columns may keep uploading while this piston is already safe to draw.
+++      if (item.ready && item.sectionKey && this.sectionGpuReady(item.sectionKey)) {
+ +        this.pending.delete(key)
+ +        this.start(item.data)
+ +      }
+@@ -35888,6 +35920,18 @@ index 0000000000000000000000000000000000000000..f1ba35886a0524d0920f968878cfb94d
+ +    }
+ +  }
+ +
+++  private sectionGpuReady(sectionKey: string): boolean {
+++    const manager = this.world.chunkMeshManager
+++    for (const buffer of [manager?.globalBlockBuffer, manager?.globalLegacyBuffer, manager?.globalLegacyBlendBuffer]) {
+++      const slot = buffer?.getGpuSlotTrace(sectionKey)
+++      // An absent slot means this buffer has no static geometry for the section.
+++      if (!slot) continue
+++      if (slot.pendingReplace || slot.pendingMove || slot.displayedStart !== slot.candidateStart || slot.displayedCount !== slot.candidateCount) return false
+++      // unuploadedRanges belongs to the whole buffer, not this section: deliberately not a gate.
+++    }
+++    return true
+++  }
+++
+ +  blockChanged(pos: MovingPistonData['pos'], name?: string) {
+ +    if (name !== 'moving_piston') { this.remove(keyOf(pos)); this.pending.delete(keyOf(pos)) }
+ +  }
+@@ -39647,7 +39691,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..786b17dbe9f4bb84db77d7e3a6f2845a60320618 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e96443749198 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,16 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -40286,7 +40330,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..786b17dbe9f4bb84db77d7e3a6f2845a
+ +    this.blockEntityOverlays.blockEvent(`${data.pos.x},${data.pos.y},${data.pos.z}`, data.blockName, data.type, data.data)
+ +  }
+ +
+-+  movingPistonsMeshed(overlays: Record<string, any>): void { this.movingBlocks?.sectionMeshed(overlays) }
+++  movingPistonsMeshed(sectionKey: string, overlays: Record<string, any>): void { this.movingBlocks?.sectionMeshed(sectionKey, overlays) }
+ +
+ +  pistonMove(data: MovingPistonData): void {
+ +    ;(this.movingBlocks ??= new MovingBlocks(this)).receive(data)

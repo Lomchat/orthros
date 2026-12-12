@@ -4525,6 +4525,12 @@ Source patch `0137-inventory-keyboard.patch` makes Tab move between inventory sl
 
 Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock.
 
+### Minecraft client r13
+
+Source patches `0139`–`0141` animate piston block entities from their NBT. A matching block event can also animate the head on extension and on normal piston retraction within one chunk section. The temporary changes are made in the renderer's world view. The piston section's terrain uploads finish before the moving model is drawn, and the server's block updates restore the final model. Cross-section motion and the pull on the block-event path still use the server's final states.
+
+The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. Player-facing import requires conversion of the world's generation settings and account integration.
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.

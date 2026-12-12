@@ -51,8 +51,8 @@ nice -n 15 timeout 70 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx1500m -cp 
 The player export carries DataVersion 1343 and legacy item counts. Its chunk data carries
 DataVersion 4189. The converter starts from the player version and stamps the target 5023
 after checking UUID, position, rotation, motion, health, food, XP, abilities and stack IDs,
-counts and slots. It handles the seven plain stack types exercised by the fixture:
-stone, stick, crafting table, cobblestone, oak planks, undamaged diamond pickaxe and emerald.
+counts and slots. The fixture verifies stone, stick, crafting table, cobblestone, oak
+planks, undamaged diamond pickaxe and emerald.
 It requires an Overworld player with empty effects, ender inventory and saved recipes.
 The output uses exclusive creation, with cleanup of an incomplete file on write failure.
 

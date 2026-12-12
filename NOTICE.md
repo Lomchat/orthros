@@ -155,6 +155,9 @@ about the game that let the client behave as it does, no file of the game:
 - the baby hoglin and zoglin headbutt and walking parameters from `HoglinModel` and `BabyHoglinModel` in the
   26.3 client. Source patch `0138-animal-poses.patch` also connects the existing creeper swell and sheep grazing logic
   to the corresponding model variants.
+- the piston offsets and head geometry timing observed in `PistonMovingBlockEntity` and `PistonHeadRenderer` in
+  26.3. Source patches `0139-moving-pistons.patch` and `0140-piston-block-events.patch` apply the timing to the
+  renderer's block models.
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
