@@ -1,0 +1,37 @@
+diff --git a/src/tutorial.ts b/src/tutorial.ts
+index ab5c5299927d4bf4f1f076e42abb82f4b3661c41..35720b7c5cf96f4700c0cf677c8db6e97d52f4f6 100644
+--- a/src/tutorial.ts
++++ b/src/tutorial.ts
+@@ -59,20 +59,27 @@ customEvents.on('mineflayerBotCreated', () => {
+     if (!after || (before?.type === after.type && before.count >= after.count)) return
+     tutorial.getItem(tagged(after, 'completes_find_tree_tutorial'), tagged(after, 'logs'), tagged(after, 'planks'))
+   }
+-  current.on('physicsTick', tick)
+-  current.inventory.on('updateSlot', acquired)
+   current.on('blockBreakProgressStage' as any, (block, stage) => tutorial.breakTree(tagged(block, 'logs', true), stage < 0 ? 0 : Math.max(Number.EPSILON, stage / 10)))
+   current.on('diggingAborted', block => tutorial.breakTree(tagged(block, 'logs', true), 0))
+   current.on('diggingCompleted', block => tutorial.breakTree(tagged(block, 'logs', true), 1))
+-  current.once('spawn', () => {
++  let watchedInventory: typeof current.inventory | undefined
++  const start = () => {
++    if (bot !== current) return
++    customEvents.off('gameLoaded', start)
++    watchedInventory = current.inventory
++    watchedInventory.on('updateSlot', acquired)
++    current.on('physicsTick', tick)
+     if (isMultiplayerServer() && !options.joinedFirstServer) {
+       options.joinedFirstServer = true
+       tutorialDisplay.social(true)
+     }
+-  })
++  }
++  // Mineflayer loads its inventory after creating the bot. Show the hint once the loading screen is leaving.
++  customEvents.on('gameLoaded', start)
+   current.once('end', () => {
++    customEvents.off('gameLoaded', start)
+     current.off('physicsTick', tick)
+-    current.inventory.off('updateSlot', acquired)
++    watchedInventory?.off('updateSlot', acquired)
+     if (bot === current) {
+       tutorialDisplay.update([])
+       tutorialDisplay.social(false)
