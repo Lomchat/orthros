@@ -1,0 +1,150 @@
+diff --git a/package.json b/package.json
+index 403de4b..b68cc73 100644
+--- a/package.json
++++ b/package.json
+@@ -153,7 +153,7 @@
+     "http-browserify": "^1.7.0",
+     "http-server": "^14.1.1",
+     "https-browserify": "^1.0.0",
+-    "mc-assets": "^0.2.91",
++    "mc-assets": "0.2.96",
+     "minecraft-worldgen": "^0.1.7",
+     "mineflayer": "0.0.0",
+     "mineflayer-mouse": "0.1.28",
+diff --git a/patches/mc-assets.patch b/patches/mc-assets.patch
+index b824f6f..d61b80a 100644
+--- a/patches/mc-assets.patch
++++ b/patches/mc-assets.patch
+@@ -1,5 +1,5 @@
+ diff --git a/dist/atlasParser.js b/dist/atlasParser.js
+-index 98e338c8b6cbcceafa75c8d86e68ae8ab883d61c..0b5162bc175c1ab61db200eec4b136c73990aef1 100644
++index 98e338c..0b5162b 100644
+ --- a/dist/atlasParser.js
+ +++ b/dist/atlasParser.js
+ @@ -62,7 +62,14 @@ export class AtlasParser {
+@@ -19,10 +19,10 @@ index 98e338c8b6cbcceafa75c8d86e68ae8ab883d61c..0b5162bc175c1ab61db200eec4b136c7
+          for (const itemName of new Set([...Object.keys(itemsAtlases.latest.textures), ...addTextures])) {
+              const customImage = getCustomImage?.(itemName);
+ diff --git a/dist/blockStatesModels.json b/dist/blockStatesModels.json
+-index b8fc49bfd5d3b5cdc489182c3179648d14ef98fc..f5100f21e27a4ad88d9b283802238061b3855340 100644
++index cded152..3dd73a3 100644
+ --- a/dist/blockStatesModels.json
+ +++ b/dist/blockStatesModels.json
+-@@ -59755,19 +59755,19 @@
++@@ -61502,19 +61502,19 @@
+              "ender_chest": {
+                  "variants": {
+                      "facing=north": {
+@@ -48,7 +48,7 @@ index b8fc49bfd5d3b5cdc489182c3179648d14ef98fc..f5100f21e27a4ad88d9b283802238061
+                  }
+              },
+ diff --git a/dist/itemDefinitions.js b/dist/itemDefinitions.js
+-index 5a936018970d04480c3ce6882d791c92d2ab60c9..8c09db8ba085afcfaa24ef93b4e8fc903cfbdb6a 100644
++index 5a93601..8c09db8 100644
+ --- a/dist/itemDefinitions.js
+ +++ b/dist/itemDefinitions.js
+ @@ -5,7 +5,20 @@ const formatDatePattern = (date, pattern) => {
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 8400c41..3a55081 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -157,13 +157,13 @@ importers:
+         version: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+       minecraft-inventory:
+         specifier: ^0.1.47
+-        version: 0.1.47(@xmcl/text-component@2.1.3)(mc-assets@0.2.91)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
++        version: 0.1.47(@xmcl/text-component@2.1.3)(mc-assets@0.2.96)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+       minecraft-protocol:
+         specifier: github:PrismarineJS/node-minecraft-protocol#master
+         version: https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13)
+       minecraft-renderer:
+         specifier: ^0.1.157
+-        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(react@18.3.1)(three@0.184.0)
++        version: 0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.96)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(react@18.3.1)(three@0.184.0)
+       mineflayer-item-map-downloader:
+         specifier: github:zardoy/mineflayer-item-map-downloader
+         version: https://codeload.github.com/zardoy/mineflayer-item-map-downloader/tar.gz/a8d210ecdcf78dd082fa149a96e1612cc9747824(patch_hash=a731ebbace2d8790c973ab3a5ba33494a6e9658533a9710dd8ba36f86db061ad)(encoding@0.1.13)
+@@ -355,8 +355,8 @@ importers:
+         specifier: ^1.0.0
+         version: 1.0.0
+       mc-assets:
+-        specifier: ^0.2.91
+-        version: 0.2.91
++        specifier: 0.2.96
++        version: 0.2.96
+       minecraft-worldgen:
+         specifier: ^0.1.7
+         version: 0.1.7
+@@ -5582,8 +5582,8 @@ packages:
+     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
+     engines: {node: '>= 0.4'}
+ 
+-  mc-assets@0.2.91:
+-    resolution: {integrity: sha512-dvVnScp3sAnxviyZrZguegtQ9tNMzEv/yv3vU6yVdOuScwzLZDcGMAP3VXG+t4P0LxRuFTtvWi1U0TJTEOpKvw==}
++  mc-assets@0.2.96:
++    resolution: {integrity: sha512-ri6hv89awEYjEjxsz/TFVgVlMRQabdfSiKXeSeVvTWO7ERtGtNLRnKp9NuONlbdxX/O7nN7XSgv315y0TsDjlg==}
+     engines: {node: '>=18.0.0'}
+ 
+   mc-bridge@0.1.3:
+@@ -14346,7 +14346,7 @@ snapshots:
+ 
+   math-intrinsics@1.1.0: {}
+ 
+-  mc-assets@0.2.91:
++  mc-assets@0.2.96:
+     dependencies:
+       maxrects-packer: '@zardoy/maxrects-packer@2.7.4'
+       zod: 3.24.2
+@@ -14641,13 +14641,13 @@ snapshots:
+ 
+   minecraft-folder-path@1.2.0: {}
+ 
+-  minecraft-inventory@0.1.47(@xmcl/text-component@2.1.3)(mc-assets@0.2.91)(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
++  minecraft-inventory@0.1.47(@xmcl/text-component@2.1.3)(mc-assets@0.2.96)(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+     dependencies:
+       '@xmcl/text-component': 2.1.3
+       react: 18.3.1
+       react-dom: 18.3.1(react@18.3.1)
+     optionalDependencies:
+-      mc-assets: 0.2.91
++      mc-assets: 0.2.96
+ 
+   minecraft-protocol@https://codeload.github.com/PrismarineJS/node-minecraft-protocol/tar.gz/dacf62ef40cc559429537a303ac246ee9cede175(patch_hash=09462c5aa19586a0c2b55f33724cda3e415281669f5b11f7d3c8470e9eea7b99)(encoding@0.1.13):
+     dependencies:
+@@ -14674,7 +14674,7 @@ snapshots:
+       - encoding
+       - supports-color
+ 
+-  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.91)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(react@18.3.1)(three@0.184.0):
++  minecraft-renderer@0.1.157(@types/react@18.3.18)(contro-max@0.1.12(typescript@5.5.4))(mc-assets@0.2.96)(minecraft-data@file:vendor/minecraft-data-3.117.0-orthros.3.tgz)(react@18.3.1)(three@0.184.0):
+     dependencies:
+       '@tweenjs/tween.js': 20.0.3
+       '@types/events': 3.0.3
+@@ -14697,7 +14697,7 @@ snapshots:
+       vec3: 0.1.10
+     optionalDependencies:
+       contro-max: 0.1.12(typescript@5.5.4)
+-      mc-assets: 0.2.91
++      mc-assets: 0.2.96
+       minecraft-data: file:vendor/minecraft-data-3.117.0-orthros.3.tgz
+     transitivePeerDependencies:
+       - '@types/react'
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index 38414e8..858493f 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -290,9 +290,13 @@ const appConfig = defineConfig({
+                     const dataVariant = SLIM_BUILD ? `slim ${process.env.MIN_MC_VERSION ?? ''}-${process.env.MAX_MC_VERSION ?? ''}` : (process.env.MIN_MC_VERSION || process.env.MAX_MC_VERSION) ? `clip ${process.env.MIN_MC_VERSION ?? ''}-${process.env.MAX_MC_VERSION ?? ''}` : 'full'
+                     const dataVariantFile = './generated/data-variant.txt'
+                     const variantChanged = (fs.existsSync(dataVariantFile) ? fs.readFileSync(dataVariantFile, 'utf8') : 'full') !== dataVariant
+-                    if (variantChanged || !fs.existsSync('./generated/minecraft-data-optimized.json') || !fs.existsSync('./generated/mc-assets-compressed.js') || !fs.existsSync('./generated/mc-data-parts.json') || require('./generated/minecraft-data-optimized.json').versionKey !== require('minecraft-data/package.json').version) {
++                    const assetsVersion = require('mc-assets/package.json').version
++                    const assetsVersionFile = './generated/assets-version.txt'
++                    const assetsChanged = !fs.existsSync(assetsVersionFile) || fs.readFileSync(assetsVersionFile, 'utf8') !== assetsVersion
++                    if (variantChanged || assetsChanged || !fs.existsSync('./generated/minecraft-data-optimized.json') || !fs.existsSync('./generated/mc-assets-compressed.js') || !fs.existsSync('./generated/mc-data-parts.json') || require('./generated/minecraft-data-optimized.json').versionKey !== require('minecraft-data/package.json').version) {
+                         childProcess.execSync('tsx ./scripts/makeOptimizedMcData.mjs', { stdio: 'inherit' })
+                         fs.writeFileSync(dataVariantFile, dataVariant)
++                        fs.writeFileSync(assetsVersionFile, assetsVersion)
+                     }
+                     // optional worldgen datapack layer served next to the app (regular builds and dev only: never inlined into single file builds). The filename is
+                     // fixed so the file can be replaced; override the source with GENDATA_EXT_URL, GENDATA_EXT_URL=off skips it.
