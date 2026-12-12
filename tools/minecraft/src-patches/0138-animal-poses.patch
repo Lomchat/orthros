@@ -1,0 +1,298 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index f5b3736..b96a1d0 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -4107,30 +4107,6 @@ index 7dcc8706c69a2cd6a576903890796c59677e014f..f95bb9f5a95aced7827fdafebbd85f1d
+        matrix.push([x, y])
+      }
+  
+-diff --git a/src/lib/utils.ts b/src/lib/utils.ts
+-index 6a7bb83fbc6e8ca9b8b96124d28cb74595214766..78fda1c270fdd2125254ac3586e554611875efa0 100644
+---- a/src/lib/utils.ts
+-+++ b/src/lib/utils.ts
+-@@ -1,5 +1,6 @@
+- //@ts-nocheck
+- import { loseWebGLContext } from './webglLifecycle'
+-+import { textureUrlAllowed } from './utils/textureUrls'
+- 
+- export const loadScript = async function (scriptSrc: string, highPriority = true): Promise<HTMLScriptElement> {
+-   const existingScript = document.querySelector<HTMLScriptElement>(`script[src="${scriptSrc}"]`)
+-@@ -57,6 +58,12 @@ export const createCanvas = (width: number, height: number): OffscreenCanvas =>
+- }
+- 
+- export async function loadImageFromUrl(imageUrl: string): Promise<ImageBitmap> {
+-+  // (Orthros) every texture of the renderer comes this way: one of another site is never asked, whatever named it — a
+-+  // profile, a server's registry (utils/textureUrls.ts)
+-+  const base = (globalThis as any).location?.href
+-+  if (typeof base === 'string' && !textureUrlAllowed(imageUrl, base)) {
+-+    throw new Error(`texture not fetched from another site: ${String(imageUrl).slice(0, 80)}`)
+-+  }
+-   const response = await fetch(imageUrl)
+-   const blob = await response.blob()
+-   return createImageBitmap(blob)
+ diff --git a/src/lib/utils/proxy.ts b/src/lib/utils/proxy.ts
+ index b65b961325647fffcbed017ada3ca3b5a6f46291..23c47cdf01f9e8e7b10f24152310e8b5685c29a1 100644
+ --- a/src/lib/utils/proxy.ts
+@@ -4577,6 +4553,30 @@ index 0000000000000000000000000000000000000000..2bd3de36a2da40db7a9849d352d60731
+ +
+ +/** The nil UUID: a profile with neither UUID nor name (Util.NIL_UUID — the game's empty profile, a mannequin's default) */
+ +export const NIL_UUID = '00000000-0000-0000-0000-000000000000'
++diff --git a/src/lib/utils.ts b/src/lib/utils.ts
++index 6a7bb83fbc6e8ca9b8b96124d28cb74595214766..78fda1c270fdd2125254ac3586e554611875efa0 100644
++--- a/src/lib/utils.ts
+++++ b/src/lib/utils.ts
++@@ -1,5 +1,6 @@
++ //@ts-nocheck
++ import { loseWebGLContext } from './webglLifecycle'
+++import { textureUrlAllowed } from './utils/textureUrls'
++ 
++ export const loadScript = async function (scriptSrc: string, highPriority = true): Promise<HTMLScriptElement> {
++   const existingScript = document.querySelector<HTMLScriptElement>(`script[src="${scriptSrc}"]`)
++@@ -57,6 +58,12 @@ export const createCanvas = (width: number, height: number): OffscreenCanvas =>
++ }
++ 
++ export async function loadImageFromUrl(imageUrl: string): Promise<ImageBitmap> {
+++  // (Orthros) every texture of the renderer comes this way: one of another site is never asked, whatever named it — a
+++  // profile, a server's registry (utils/textureUrls.ts)
+++  const base = (globalThis as any).location?.href
+++  if (typeof base === 'string' && !textureUrlAllowed(imageUrl, base)) {
+++    throw new Error(`texture not fetched from another site: ${String(imageUrl).slice(0, 80)}`)
+++  }
++   const response = await fetch(imageUrl)
++   const blob = await response.blob()
++   return createImageBitmap(blob)
+ diff --git a/src/lib/weather.test.ts b/src/lib/weather.test.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..2f1c8584c6869542ad126fd6aa73b60c31778884
+@@ -17016,6 +17016,75 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+      }
+      debugFlags.type = 'bedrock'
+    }
++diff --git a/src/three/entity/animalPoses.ts b/src/three/entity/animalPoses.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..7b346b522082f53be72516cc6836b60ac9a4d709
++--- /dev/null
+++++ b/src/three/entity/animalPoses.ts
++@@ -0,0 +1,63 @@
+++// Small animal model poses on the existing entity animation clock. No texture, geometry or extra clock of their own.
+++import type { VanillaModel } from './vanillaModel'
+++import type { VanillaAnimState } from './vanillaEntities'
+++import type { KeyframeLogic } from './keyframeAnimations'
+++import { creeperSwell, tickCreeperSwell, type SwellState } from './mobAnimation'
+++import { sheepGrazingPose } from './sheepGrazing'
+++
+++const each = (m: VanillaModel, name: string, fn: (pose: any) => void) => {
+++  for (const bone of m.parts.get(name) ?? []) fn(bone.userData.pose)
+++}
+++
+++/** The same grazing of both SheepModel and BabySheepModel, including their separate wool heads. */
+++export const grazeSheep = (m: VanillaModel, s: VanillaAnimState) => {
+++  const start = s.animations?.vars.sheepEatAt
+++  const grazing = start === undefined ? undefined : sheepGrazingPose(s.ageTicks - start)
+++  if (grazing) each(m, 'head', p => { p.y += grazing.down * 9; p.xRot = grazing.pitch })
+++}
+++
+++/** Creeper.tick, on the same paused/slowed clock as its model. SwellState lives on the entity, never in a module map. */
+++export const CREEPER_SWELL: KeyframeLogic = {
+++  tick(a) {
+++    const state = a.vars as SwellState
+++    state.swell ??= 0
+++    state.swellO ??= 0
+++    state.tick ??= a.tick - 1
+++    tickCreeperSwell(state, a.tick, Number(a.meta.swell_dir ?? -1), !!a.meta.is_ignited)
+++  }
+++}
+++
+++/** CreeperRenderer.scale applies before the living model frame's translation: scale its origin too, keeping the feet
+++ * anchored. The existing mobAnimation math supplies both its fourth-power swell and its small high-frequency wobble. */
+++export const scaleCreeper = (m: VanillaModel, s: VanillaAnimState) => {
+++  const vars = s.animations?.vars
+++  const scale = creeperSwell({ swell: vars?.swell ?? 0, swellO: vars?.swellO ?? 0, tick: 0 }, s.ageTicks - Math.floor(s.ageTicks))
+++  m.object.scale.set(scale.xz / 16, scale.y / 16, scale.xz / 16)
+++  m.object.position.y = 1.501 * scale.y
+++}
+++
+++/** Hoglin/Zoglin.handleEntityEvent(4) starts ten ticks of headbutting (the client already forwards the event). */
+++export const HOGLIN_ATTACK: KeyframeLogic = {
+++  event(a, id) { if (id === 4) a.vars.hoglinAttackAt = a.tick }
+++}
+++
+++/** HoglinModel.setupAnim with BabyHoglinModel.animateHeadbutt's extra head lift; also used by a baby zoglin. Its walk
+++ * phase is walkPos itself, unlike a generic quadruped's 0.6662 multiplier, and its head ignores look pitch. */
+++export const babyHoglin = (m: VanillaModel, s: VanillaAnimState) => {
+++  const start = s.animations?.vars.hoglinAttackAt
+++  const remaining = start === undefined ? 0 : Math.max(0, 10 - Math.floor(s.ageTicks - start))
+++  const attack = 1 - Math.abs(10 - 2 * remaining) / 10
+++  each(m, 'head', p => {
+++    p.yRot = s.headYaw * Math.PI / 180
+++    p.xRot = 0.87266463 + attack * (-0.34906584 - 0.87266463)
+++    p.y += attack * 2.5
+++  })
+++  const ear = s.walkSpeed * Math.sin(s.walkPos)
+++  each(m, 'right_ear', p => { p.zRot = -0.6981317 - ear })
+++  each(m, 'left_ear', p => { p.zRot = 0.6981317 + ear })
+++  const right = Math.cos(s.walkPos) * 1.2 * s.walkSpeed
+++  const left = Math.cos(s.walkPos + Math.PI) * 1.2 * s.walkSpeed
+++  for (const [part, angle] of [['right_front_leg', right], ['left_front_leg', left], ['right_hind_leg', left], ['left_hind_leg', right]] as const) {
+++    each(m, part, p => { p.xRot = angle })
+++  }
+++}
+ diff --git a/src/three/entity/animations.js b/src/three/entity/animations.js
+ index 20317b3e5d49b5fb7b7930ac1a581b4f1387ae47..9b12718cc5d95a255eafdae8abd0c49ffbc29b69 100644
+ --- a/src/three/entity/animations.js
+@@ -24009,10 +24078,10 @@ index 0000000000000000000000000000000000000000..0cd749784cc83e79aa04beba4c1862ba
+ +export const _forTests = { resolveLook, mobModelKey, isShaking, isUpsideDown, plainText }
+ diff --git a/src/three/entity/mobModels.ts b/src/three/entity/mobModels.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..07928db2c86c7568eabb44183c1cbf7c8cc5827c
++index 0000000000000000000000000000000000000000..2cfca5d3dccc778160ecbca8eafc2e4548b19eb3
+ --- /dev/null
+ +++ b/src/three/entity/mobModels.ts
+-@@ -0,0 +1,384 @@
++@@ -0,0 +1,387 @@
+ +//@ts-nocheck
+ +// Mobs drawn with the game's own models (vanillaModel.ts) for their variants and as babies (mobLook.ts chooses which):
+ +// the farm animals of 26.1, whose cold and warm variants have models of their own (the cows, the cold pig and chicken),
+@@ -24027,7 +24096,8 @@ index 0000000000000000000000000000000000000000..07928db2c86c7568eabb44183c1cbf7c
+ +import { llamaDecor } from './mountModels'
+ +import { animateZombieArms, createHumanoidParts, defaultHumanoidState, part, setupHumanoidAnim, skeletonMeleeArms, type ArmPose, type HumanoidParts } from './javaModelPose'
+ +import { piglinArmPose, piglinPose } from './humanoidPoses'
+-+import { SHEEP_GRAZING, sheepGrazingPose } from './sheepGrazing'
+++import { SHEEP_GRAZING } from './sheepGrazing'
+++import { babyHoglin, CREEPER_SWELL, grazeSheep, HOGLIN_ATTACK, scaleCreeper } from './animalPoses'
+ +
+ +const DEG = Math.PI / 180
+ +const { PI, cos, sin } = Math
+@@ -24307,15 +24377,14 @@ index 0000000000000000000000000000000000000000..07928db2c86c7568eabb44183c1cbf7c
+ +  sheep: {
+ +    ...spec([{ model: 'sheep' }, { model: 'sheep_wool' }], (m, s) => {
+ +      quadruped(m, s)
+-+      const start = s.animations?.vars.sheepEatAt
+-+      const grazing = start === undefined ? undefined : sheepGrazingPose(s.ageTicks - start)
+-+      if (!grazing) return
+-+      // Both the bare head and its wool layer move from their own rest pose (reset each frame).
+-+      each(m, 'head', p => { p.y += grazing.down * 9; p.xRot = grazing.pitch })
+++      grazeSheep(m, s)
+ +    }),
+ +    keyframes: SHEEP_GRAZING
+ +  },
+-+  creeper: spec([{ model: 'creeper' }, { model: 'creeper_armor', kind: 'swirl' }], (m, s) => quadruped(m, s)),
+++  creeper: {
+++    ...spec([{ model: 'creeper' }, { model: 'creeper_armor', kind: 'swirl' }], (m, s) => { quadruped(m, s); scaleCreeper(m, s) }),
+++    keyframes: CREEPER_SWELL
+++  },
+ +  // (Orthros) the bogged with its mushrooms and its clothes (SkeletonClothingLayer), the parched in its own clothes, each
+ +  // with its armour model set (BoggedRenderer, ParchedRenderer)
+ +  bogged: spec(armed('bogged', [{ model: 'bogged' }, { model: 'bogged_outer' }]), (m, s) => {
+@@ -24331,7 +24400,10 @@ index 0000000000000000000000000000000000000000..07928db2c86c7568eabb44183c1cbf7c
+ +  warm_cow_baby: spec([{ model: 'warm_cow_baby' }], (m, s) => quadruped(m, s)),
+ +  mooshroom_baby: spec([{ model: 'mooshroom_baby' }], (m, s) => quadruped(m, s)),
+ +  pig_baby: spec([{ model: 'pig_baby' }], (m, s) => quadruped(m, s)),
+-+  sheep_baby: spec([{ model: 'sheep_baby' }, { model: 'sheep_baby_wool' }], (m, s) => quadruped(m, s)),
+++  sheep_baby: {
+++    ...spec([{ model: 'sheep_baby' }, { model: 'sheep_baby_wool' }], (m, s) => { quadruped(m, s); grazeSheep(m, s) }),
+++    keyframes: SHEEP_GRAZING
+++  },
+ +  chicken_baby: spec([{ model: 'chicken_baby' }], chicken),
+ +  polar_bear_baby: spec([{ model: 'polar_bear_baby' }], (m, s) => quadruped(m, s)),
+ +  panda_baby: spec([{ model: 'panda_baby' }], (m, s) => quadruped(m, s)),
+@@ -24340,8 +24412,8 @@ index 0000000000000000000000000000000000000000..07928db2c86c7568eabb44183c1cbf7c
+ +  // (its carpet or a trader llama's blanket: LlamaDecorLayer's baby model, mountModels.ts)
+ +  llama_baby: { ...spec([{ model: 'llama_baby' }, { model: 'llama_baby_decor', equipment: true }], (m, s) => quadruped(m, s)), equipment: [llamaDecor('llama_baby_decor')] },
+ +  trader_llama_baby: { ...spec([{ model: 'llama_baby' }, { model: 'llama_baby_decor', equipment: true }], (m, s) => quadruped(m, s)), equipment: [llamaDecor('llama_baby_decor')] },
+-+  hoglin_baby: spec([{ model: 'hoglin_baby' }], (m, s) => quadruped(m, s, 1.2)),
+-+  zoglin_baby: spec([{ model: 'zoglin_baby' }], (m, s) => quadruped(m, s, 1.2)),
+++  hoglin_baby: { ...spec([{ model: 'hoglin_baby' }], babyHoglin), keyframes: HOGLIN_ATTACK },
+++  zoglin_baby: { ...spec([{ model: 'zoglin_baby' }], babyHoglin), keyframes: HOGLIN_ATTACK },
+ +  cat_baby: spec([{ model: 'cat_baby' }], (m, s) => quadruped(m, s, 1)),
+ +  ocelot_baby: spec([{ model: 'ocelot_baby' }], (m, s) => quadruped(m, s, 1)),
+ +  wolf_baby: spec([{ model: 'wolf_baby' }], (m, s) => {
+diff --git a/src/animalPoses.test.ts b/src/animalPoses.test.ts
+new file mode 100644
+index 0000000..1e2c31d
+--- /dev/null
++++ b/src/animalPoses.test.ts
+@@ -0,0 +1,83 @@
++// Real model poses from the generated, pinned layers; the texture/GPU loader is irrelevant to these CPU animations.
++import { test, expect, vi } from 'vitest'
++import fs from 'node:fs'
++import * as THREE from 'three'
++import Registry from 'prismarine-registry'
++vi.mock('minecraft-renderer/src/three/entity/vanillaModel', () => ({ applyVanillaWalk () {}, applyVanillaAnimation () {} }))
++vi.mock('minecraft-renderer/src/three/entity/EntityMesh', () => ({ getMesh () {} }))
++import { MOB_MODELS } from 'minecraft-renderer/src/three/entity/mobModels'
++import { namedMeta } from 'minecraft-renderer/src/three/entity/mobLook'
++
++const models = JSON.parse(fs.readFileSync(new URL('../generated/vanillaModels.json', import.meta.url), 'utf8')).models
++const modelOf = (names: string[]) => {
++  const parts = new Map<string, any[]>()
++  const visit = (part: any) => {
++    for (const [name, child] of Object.entries(part.children ?? {}) as Array<[string, any]>) {
++      const [x = 0, y = 0, z = 0, xRot = 0, yRot = 0, zRot = 0] = child.pose ?? []
++      const pose = { x, y, z, xRot, yRot, zRot }
++      parts.set(name, [...parts.get(name) ?? [], { userData: { pose } }])
++      visit(child)
++    }
++  }
++  for (const name of names) visit(models[name].root)
++  return { parts, object: new THREE.Object3D() } as any
++}
++const state = (ageTicks: number, animations: any) => ({ ageTicks, walkPos: 0, walkSpeed: 0, headYaw: 0, headPitch: 0, meta: animations.meta, equipment: [], animations })
++const animation = () => ({ tick: 0, vars: {} as Record<string, number>, meta: {} as Record<string, any> })
++const pose = (model: any, part: string) => model.parts.get(part)[0].userData.pose
++
++test('grazing reaches both baby sheep heads; event 4 headbutts both kinds of baby hoglin and returns to rest', () => {
++  const sheep = MOB_MODELS.sheep_baby
++  const eat = animation()
++  sheep.keyframes!.event!(eat as any, 10)
++  const m = modelOf(['sheep_baby', 'sheep_baby_wool'])
++  const resting = m.parts.get('head').map(bone => bone.userData.pose.y)
++  sheep.animate!(m, state(8, eat))
++  expect(m.parts.get('head').map(bone => bone.userData.pose.y)).toEqual(resting.map(y => y + 9))
++  expect(m.parts.get('head').map(bone => bone.userData.pose.xRot)).toEqual([expect.any(Number), expect.any(Number)])
++  const finished = modelOf(['sheep_baby', 'sheep_baby_wool'])
++  sheep.animate!(finished, state(40, eat))
++  expect(finished.parts.get('head').map(bone => bone.userData.pose.y)).toEqual(resting)
++  for (const name of ['hoglin_baby', 'zoglin_baby']) {
++    const spec = MOB_MODELS[name]
++    const attack = animation()
++    spec.keyframes!.event!(attack as any, 4)
++    const peak = modelOf([name])
++    const headY = pose(peak, 'head').y
++    spec.animate!(peak, state(5, attack))
++    expect(pose(peak, 'head').xRot).toBeCloseTo(-20 * Math.PI / 180)
++    expect(pose(peak, 'head').y).toBe(headY + 2.5)
++    const rest = modelOf([name])
++    spec.animate!(rest, state(10, attack))
++    expect(pose(rest, 'head').xRot).toBeCloseTo(50 * Math.PI / 180)
++    expect(pose(rest, 'head').y).toBe(headY)
++  }
++})
++
++test('creeper swell follows the version metadata, does not advance between ticks, and reverses when deactivated', () => {
++  for (const version of ['1.20.4', '26.3']) {
++    const registry = Registry(version)
++    const keys = registry.entitiesByName.creeper.metadataKeys!
++    const metadata: any[] = []
++    metadata[keys.indexOf('swell_dir')] = 1
++    const a = animation()
++    a.meta = namedMeta({ name: 'creeper', metadata }, registry)
++    const spec = MOB_MODELS.creeper
++    const model = modelOf(['creeper', 'creeper_armor'])
++    const draw = (tick: number) => spec.animate!(model, state(tick, a))
++    draw(0)
++    expect(model.object.scale.y).toBeCloseTo(1 / 16)
++    for (a.tick = 1; a.tick <= 20; a.tick++) spec.keyframes!.tick!(a as any)
++    draw(20)
++    expect(model.object.scale.x).toBeGreaterThan(1 / 16)
++    const before = model.object.scale.clone()
++    draw(20)
++    expect(model.object.scale.equals(before)).toBe(true)
++    // Direction -1 winds the fuse back down instead of leaving a permanently enlarged model.
++    a.meta.swell_dir = -1
++    for (; a.tick <= 42; a.tick++) spec.keyframes!.tick!(a as any)
++    draw(42)
++    expect(model.object.scale.toArray()).toEqual([1 / 16, 1 / 16, 1 / 16])
++    expect(model.object.position.y).toBeCloseTo(1.501)
++  }
++})

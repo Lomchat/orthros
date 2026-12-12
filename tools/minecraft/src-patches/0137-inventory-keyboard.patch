@@ -1,0 +1,469 @@
+diff --git a/src/controls.ts b/src/controls.ts
+index ce98fa0..c2a98ad 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -1387,16 +1387,20 @@ const inventoryKeys = [
+   // (and the off-hand swap's, F over a slot)
+   ['general.swapHands', 'KeyF', 'f'] as const,
+ ]
++export const inventoryShortcutForKey = (event: KeyboardEvent) => {
++  const shortcut = inventoryKeys.find(([command]) => eventMatchesKeys(event, boundKeys(command)))
++  return shortcut && { code: shortcut[1], key: shortcut[2] }
++}
+ for (const type of ['keydown', 'keyup'] as const) {
+   window.addEventListener(type, (e) => {
+     if (!e.isTrusted || !activeModalStack.length || isTextField(e)) return
+-    const bound = inventoryKeys.find(([command]) => eventMatchesKeys(e, boundKeys(command)))
+-    if (bound?.[1] === e.code) return
++    const bound = inventoryShortcutForKey(e)
++    if (bound?.code === e.code) return
+     if (!bound && !inventoryKeys.some(([, code]) => code === e.code)) return
+     e.stopImmediatePropagation()
+     if (!bound) return
+     window.dispatchEvent(new KeyboardEvent(type, {
+-      code: bound[1], key: bound[2], ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat
++      code: bound.code, key: bound.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat
+     }))
+   })
+ }
+diff --git a/src/react/inventory/CreativeInventory.tsx b/src/react/inventory/CreativeInventory.tsx
+index 5a81087..88317a9 100644
+--- a/src/react/inventory/CreativeInventory.tsx
++++ b/src/react/inventory/CreativeInventory.tsx
+@@ -21,6 +21,7 @@ import scroller from 'mc-assets/dist/other-textures/latest/gui/sprites/container
+ import scrollerDisabled from 'mc-assets/dist/other-textures/latest/gui/sprites/container/creative_inventory/scroller_disabled.png'
+ import { useAppScale } from '../../scaleInterface'
+ import { hideCurrentModal } from '../../globalState'
++import { narrateFocusedWidget } from '../../narrator'
+ import { useUsingTouch } from '../utilsApp'
+ import { options } from '../../optionsStorage'
+ import { translateText } from '../../chatUtils'
+@@ -37,6 +38,7 @@ import { enchantmentClueName, renderInventoryFontText } from './containerScreens
+ import { maxStackOf } from './creativeItems'
+ import { tabSprite } from './creativeTabSprites'
+ import { CreativeSession, loadCreativeTable, type ClickType, type SlotRef, type Tab } from './creativeScreen'
++import { InventoryKeyboard } from './InventoryKeyboard'
+ 
+ const BACKGROUNDS: Record<string, string> = { tab_items: tabItems, tab_item_search: tabItemSearch, tab_inventory: tabInventory }
+ 
+@@ -166,15 +168,20 @@ const TabButton = ({ tab, selected, icon, onSelect }: { tab: Tab, selected: bool
+   const { row, column } = tab.data
+   const top = row === 'top'
+   const name = tabName(tab)
+-  return <div
++  return <button
++    type='button'
+     className='creative-tab'
+     data-tab={tab.data.id}
+-    style={{ position: 'absolute', left: tabX(tab) * scale, top: tabTop(tab) * scale, width: 26 * scale, height: 32 * scale, cursor: selected ? undefined : 'pointer' }}
++    aria-label={name}
++    aria-pressed={selected}
++    style={{ position: 'absolute', left: tabX(tab) * scale, top: tabTop(tab) * scale, width: 26 * scale, height: 32 * scale, cursor: selected ? undefined : 'pointer', zIndex: selected ? 1 : undefined }}
+     onMouseDown={(e) => e.stopPropagation()}
+     onMouseUp={(e) => {
+       // (mouseReleased: the left button selects the tab)
+       if (e.button === 0) onSelect()
+     }}
++    onClick={e => { if (!e.detail) onSelect() }}
++    onFocus={e => { if (e.currentTarget.matches(':focus-visible')) narrateFocusedWidget(name) }}
+     onMouseEnter={() => setHovered(true)}
+     onMouseLeave={() => setHovered(false)}
+   >
+@@ -182,7 +189,7 @@ const TabButton = ({ tab, selected, icon, onSelect }: { tab: Tab, selected: bool
+     <Img src={sprite(`gui/sprites/container/creative_inventory/tab_${row}_${selected ? 'selected' : 'unselected'}_${column + 1}.png`, tabSprite(row, selected, column))} x={0} y={top ? 4 : -4} w={26} h={32} />
+     {icon && <ItemCanvas item={icon} size={16 * scale} noCount style={{ position: 'absolute', left: 5 * scale, top: (top ? 13 : 3) * scale, pointerEvents: 'none' }} />}
+     <Tooltip item={{ type: 0, count: 1, name: '', displayName: name, tooltipLines: [name] } as any} visible={hovered} />
+-  </div>
++  </button>
+ }
+ 
+ type ScreenSlotProps = { index: number, x: number, y: number, item: ItemStack | null, mayPlace?: (item: ItemStack) => boolean, emptyIcons?: string[], maxStackSize?: number, pickAll?: boolean }
+@@ -298,8 +305,7 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+   const tab = session.selected
+   const search = tab.data.type === 'search'
+ 
+-  // (the search box has the focus while the search tab is shown: EditBox setCanLoseFocus(false) — on a touch screen only
+-  // once tapped, its keyboard covering the screen)
++  // Focus the search field when opening its tab. Touch users open the on-screen keyboard with a tap.
+   const usingTouch = useUsingTouch()
+   useEffect(() => {
+     if (search && !usingTouch) searchRef.current?.focus()
+@@ -358,12 +364,13 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+     onMouseDown={(e) => e.stopPropagation()}
+   >
+     {/* (the other tabs behind the window, the selected one over it) */}
+-    {session.tabs.filter(t => t !== tab).map(t => <TabButton key={t.data.id} tab={t} selected={false} icon={icons.get(t) ?? null} onSelect={() => session.select(t)} />)}
++    {session.tabs.map(t => <TabButton key={t.data.id} tab={t} selected={t === tab} icon={icons.get(t) ?? null} onSelect={() => {
++      if (t !== tab) session.select(t)
++    }} />)}
+     {/* (the tab's background: the window's 195×136 at the top left of its 256×256 texture) */}
+     <div style={{ position: 'absolute', left: 0, top: 0, width: WIDTH * scale, height: HEIGHT * scale, overflow: 'hidden', pointerEvents: 'none' }}>
+       <Img src={sprite(`gui/container/creative_inventory/${tab.data.background}.png`, BACKGROUNDS[tab.data.background] ?? tabItems)} x={0} y={0} w={256} h={256} />
+     </div>
+-    <TabButton tab={tab} selected icon={icons.get(tab) ?? null} onSelect={() => {}} />
+     {tab.data.showTitle && <div
+       className='creative-inventory-title'
+       style={{ position: 'absolute', left: 8 * scale, top: 6 * scale, fontSize: 7 * scale, fontFamily: font, lineHeight: 1, pointerEvents: 'none' }}
+@@ -379,9 +386,6 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+       autoComplete='off'
+       onChange={(e) => session.setQuery(e.target.value)}
+       onKeyDown={onSearchKey}
+-      onBlur={() => {
+-        if (!usingTouch) setTimeout(() => searchRef.current?.focus())
+-      }}
+       onMouseDown={(e) => e.stopPropagation()}
+       style={{
+         position: 'absolute', left: 82 * scale, top: 6 * scale, width: 80 * scale, height: 9 * scale, padding: 0, margin: 0,
+@@ -460,6 +464,7 @@ const sessionConnector = (session: CreativeSession, map: StackMapper): Inventory
+ 
+ export default function CreativeInventory () {
+   const appScale = useAppScale()
++  const keyboardRoot = useRef<HTMLDivElement>(null)
+   const [session, setSession] = useState<CreativeSession | null>(null)
+   const textureVersion = useInventoryTextureVersion()
+ 
+@@ -512,7 +517,7 @@ export default function CreativeInventory () {
+   const connector = useMemo(() => session && sessionConnector(session, map), [session, map])
+ 
+   return createPortal(
+-    <div style={{ position: 'fixed', inset: 0, zIndex: 1000 }}>
++    <div ref={keyboardRoot} style={{ position: 'fixed', inset: 0, zIndex: 1000 }}>
+       <TextureProvider config={textureConfig}>
+         <ScaleProvider scale={appScale}>
+           {connector && session && <InventoryProvider
+@@ -521,6 +526,7 @@ export default function CreativeInventory () {
+             translateText={uiKeyText}
+             renderFontText={renderInventoryFontText}
+           >
++            <InventoryKeyboard root={keyboardRoot} inventoryType='creative' creative />
+             <CreativeOverlay session={session} map={map} />
+             <CursorItem />
+           </InventoryProvider>}
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index 61a31d5..de2eaca 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -1,5 +1,5 @@
+ import { createPortal } from 'react-dom'
+-import { useEffect, useMemo, useCallback, useState } from 'react'
++import { useEffect, useMemo, useCallback, useRef, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import PItem from 'prismarine-item'
+ import {
+@@ -28,6 +28,7 @@ import { enchantmentClueName, renderInventoryFontText } from './containerScreens
+ import { INVENTORY_BACKDROP, inventoryLabels } from './screenLook'
+ import { CREATIVE_SCREEN } from './CreativeInventoryMount'
+ import { useRecipeBookScreen } from './RecipeBook'
++import { InventoryKeyboard } from './InventoryKeyboard'
+ 
+ export { clearInventoryCaches } from './sharedConnectorSetup'
+ 
+@@ -36,6 +37,7 @@ export { clearInventoryCaches } from './sharedConnectorSetup'
+ 
+ export const Inventory = () => {
+   const appScale = useAppScale()
++  const keyboardRoot = useRef<HTMLDivElement>(null)
+   const textureVersion = useInventoryTextureVersion()
+   const [gameMode, setGameMode] = useState(bot.game?.gameMode ?? '')
+ 
+@@ -154,7 +156,7 @@ export const Inventory = () => {
+   if (!inventoryType || !windowConnector) return null
+ 
+   return createPortal(
+-    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: isInventoryOnTop ? undefined : 'none' }}>
++    <div ref={keyboardRoot} style={{ position: 'fixed', inset: 0, zIndex: 1000, display: isInventoryOnTop ? undefined : 'none' }}>
+       <TextureProvider config={textureConfig}>
+         <ScaleProvider scale={appScale}>
+           <InventoryProvider
+@@ -164,6 +166,7 @@ export const Inventory = () => {
+             translateText={uiKeyText}
+             renderFontText={renderInventoryFontText}
+           >
++            <InventoryKeyboard root={keyboardRoot} inventoryType={inventoryType} />
+             <InventoryOverlay
+               type={inventoryType}
+               showJEI={jeiEnabled && jeiReady}
+diff --git a/src/react/inventory/InventoryKeyboard.css b/src/react/inventory/InventoryKeyboard.css
+new file mode 100644
+index 0000000..a28a787
+--- /dev/null
++++ b/src/react/inventory/InventoryKeyboard.css
+@@ -0,0 +1,12 @@
++.mc-inv-overlay-window > .mc-inv-root .mc-inv-slot-wrapper > [data-slot]:focus-visible,
++.creative-inventory .mc-inv-slot-wrapper > [data-slot]:focus-visible,
++.creative-tab:focus-visible {
++  outline: 1px solid white;
++  z-index: 1;
++}
++
++.creative-tab {
++  padding: 0;
++  border: 0;
++  background: transparent;
++}
+diff --git a/src/react/inventory/InventoryKeyboard.tsx b/src/react/inventory/InventoryKeyboard.tsx
+new file mode 100644
+index 0000000..c16b405
+--- /dev/null
++++ b/src/react/inventory/InventoryKeyboard.tsx
+@@ -0,0 +1,246 @@
++import { type RefObject, useEffect, useMemo, useRef } from 'react'
++import { getInventoryType, useInventoryContext } from 'minecraft-inventory/src'
++import type { InventoryAction } from 'minecraft-inventory/src/types'
++import { subscribe } from 'valtio'
++import { translateText } from '../../chatUtils'
++import { inventoryShortcutForKey } from '../../controls'
++import { activeModalStack } from '../../globalState'
++import { narrateFocusedWidget } from '../../narrator'
++import { moveFocusInDirection } from '../focusNavigation'
++import './InventoryKeyboard.css'
++
++const slotSelector = '.mc-inv-overlay-window > .mc-inv-root .mc-inv-slot-wrapper > [data-slot], .creative-inventory .mc-inv-slot-wrapper > [data-slot]'
++const controlSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
++const visible = (el: HTMLElement) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
++const slotId = (slot: HTMLElement) => Number(slot.dataset.slot)
++const activate = (key: string) => key === 'Enter' || key === ' '
++const creativeCell = (id: number) => id >= 100 && id < 145
++
++const positionInGroup = (slot: HTMLElement, group: HTMLElement[]) => {
++  const rows = new Map<number, HTMLElement[]>()
++  for (const cell of group) {
++    const row = cell.getBoundingClientRect().top
++    const cells = rows.get(row) ?? []
++    cells.push(cell)
++    rows.set(row, cells)
++  }
++  const height = rows.size
++  const width = Math.max(...[...rows.values()].map(row => row.length))
++  if (height <= 1 || width <= 1 || height * width !== group.length) {
++    return translateText('narrator.position.slot', '%s of %s', group.indexOf(slot) + 1, group.length)
++  }
++  const ordered = [...rows.entries()].sort(([a], [b]) => a - b)
++  const row = ordered.findIndex(([, cells]) => cells.includes(slot))
++  const columns = ordered[row][1].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
++  return translateText('narrator.position.grid', 'Column %s of %s, row %s of %s', columns.indexOf(slot) + 1, width, row + 1, height)
++}
++
++interface Press {
++  slot: number
++  code: string
++  button: 'left' | 'right'
++  shift: boolean
++  carrying: boolean
++  collect: boolean
++  dragged: boolean
++}
++
++/** Use the same connector and quick-craft rules as pointer input, while keeping keyboard focus separate from touch swapping. */
++export const InventoryKeyboard = ({ root, inventoryType, creative = false }: {
++  root: RefObject<HTMLDivElement>
++  inventoryType: string
++  creative?: boolean
++}) => {
++  const context = useInventoryContext()
++  const latest = useRef(context)
++  latest.current = context
++  const definition = useMemo(() => getInventoryType(creative ? 'player' : inventoryType), [creative, inventoryType])
++
++  useEffect(() => {
++    const container = root.current
++    if (!container) return
++    const slots = new Map(definition?.slots.map(slot => [slot.index, slot]))
++    let press: Press | null = null
++    let last: { slot: number, when: number } | null = null
++    const active = () => activeModalStack.at(-1)?.reactType === `player_win:${inventoryType}`
++    const groupOf = (slot: HTMLElement) => {
++      const id = slotId(slot)
++      const group = slots.get(id)?.group
++      return group === 'armor' || group === 'offhand' ? 'equipment' : group ?? (creativeCell(id) ? 'creative-items' : `slot-${id}`)
++    }
++    const slotIn = (el: HTMLElement | null) => el?.matches(slotSelector) && container.contains(el) && visible(el) ? el : null
++    const slotGroup = (slot: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>(slotSelector))
++      .filter(el => groupOf(el) === groupOf(slot) && visible(el))
++    const stop = (event: Event) => {
++      event.preventDefault()
++      event.stopImmediatePropagation()
++    }
++    const resetPress = () => {
++      if (press?.dragged) latest.current.cancelDrag()
++      press = null
++      last = null
++    }
++    const act = (action: InventoryAction) => { void latest.current.sendAction(action) }
++    const clearBundle = (slotIndex: number) => {
++      if (latest.current.getSlot(slotIndex)?.item?.bundle?.selectable) act({ type: 'bundle-select', slotIndex, itemIndex: -1 })
++    }
++    const dragRule = (index: number) => {
++      const { heldItem, connector } = latest.current
++      const def = slots.get(index)
++      const sessionRule = connector?.slotRule?.(index)
++      const limit = Math.min(def?.maxStackSize ?? Infinity, sessionRule?.maxStackSize ?? Infinity)
++      return {
++        mayPlace: !!def && !def.resultSlot && (!heldItem || (def.acceptsItem?.(heldItem) ?? true)) && sessionRule?.mayPlace !== false,
++        maxStackSize: Number.isFinite(limit) ? limit : undefined,
++      }
++    }
++    const tabToGroup = (e: KeyboardEvent, target: HTMLElement | null, currentSlot: HTMLElement | null) => {
++      const groups = new Set<string>()
++      const controls = Array.from(container.querySelectorAll<HTMLElement>(controlSelector)).filter(control => {
++        if (!visible(control)) return false
++        if (!slotIn(control)) return true
++        const group = groupOf(control)
++        if (groups.has(group)) return false
++        groups.add(group)
++        return true
++      })
++      if (!controls.length) return
++      const current = currentSlot ? controls.findIndex(control => slotIn(control) && groupOf(control) === groupOf(currentSlot))
++        : target ? controls.indexOf(target) : -1
++      const fromGame = current === -1 && !e.shiftKey
++      const book = container.querySelector<HTMLElement>('[data-recipe-book="button"], [data-recipe-book="panel"] input')
++      const selectedTab = container.querySelector<HTMLElement>('.creative-tab[aria-pressed="true"]')
++      const next = current === -1 ? (e.shiftKey ? controls.length - 1 : 0)
++        : (current + (e.shiftKey ? -1 : 1) + controls.length) % controls.length
++      const nextControl = (fromGame && [book, selectedTab].find(el => el && visible(el))) || controls[next]
++      resetPress()
++      stop(e)
++      nextControl.focus({ preventScroll: true })
++    }
++    const keyDown = (e: KeyboardEvent) => {
++      if (!active() || e.defaultPrevented) return
++      const target = e.target instanceof HTMLElement ? e.target : null
++      const slot = slotIn(target)
++      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !container.querySelector('[data-recipe-popup]')) {
++        tabToGroup(e, target, slot)
++        return
++      }
++      if (target?.classList.contains('creative-tab') &&
++        moveFocusInDirection(e, container.querySelectorAll<HTMLButtonElement>('.creative-tab'))) {
++        stop(e)
++        return
++      }
++      if (!slot) return
++      const id = slotId(slot)
++      if (moveFocusInDirection(e, slotGroup(slot))) {
++        stop(e)
++        const next = document.activeElement as HTMLElement
++        // Start a spread only once the player moves to another slot with something already on the cursor.
++        if (next !== slot && press?.carrying && !press.shift && !press.collect && press.button === 'left') {
++          if (!press.dragged) {
++            latest.current.startDrag(press.slot, 'left', dragRule(press.slot))
++            press.dragged = true
++            last = null
++          }
++          latest.current.addDragSlot(slotId(next), dragRule(slotId(next)))
++        }
++        return
++      }
++      const { heldItem, isDragging } = latest.current
++      if (activate(e.key) && !e.altKey && !e.metaKey) {
++        stop(e)
++        if (e.repeat || press || isDragging) return
++        const button = e.ctrlKey ? 'right' : 'left'
++        const collectingAllowed = definition?.pickAll !== 'never' &&
++          !(definition?.pickAll === 'notResult' && slots.get(id)?.resultSlot) &&
++          !creativeCell(id) && id !== 200
++        const collect = button === 'left' && collectingAllowed && last?.slot === id && e.timeStamp - last.when <= 250
++        last = collect || button === 'right' ? null : { slot: id, when: e.timeStamp }
++        press = { slot: id, code: e.code, button, shift: e.shiftKey, carrying: !!heldItem, collect, dragged: false }
++        if (!heldItem && !collect) {
++          if (e.shiftKey) clearBundle(id)
++          act({ type: 'click', slotIndex: id, button, mode: e.shiftKey ? 'shift' : 'normal' })
++        }
++        return
++      }
++      const shortcut = inventoryShortcutForKey(e)
++      if (!shortcut || e.altKey || press || isDragging) return
++      stop(e)
++      if (shortcut.code === 'KeyQ') {
++        if (latest.current.getSlot(id)?.item) act({ type: 'drop', slotIndex: id, all: e.ctrlKey || e.metaKey })
++      } else if (!heldItem && !e.repeat && !e.ctrlKey && !e.metaKey && id !== 200) {
++        clearBundle(id)
++        act({ type: 'hotbar-swap', slotIndex: id, hotbarSlot: shortcut.code === 'KeyF' ? 40 : Number(shortcut.key) - 1 })
++      }
++    }
++    const keyUp = (e: KeyboardEvent) => {
++      if (!press || press.code !== e.code) return
++      const released = press
++      press = null
++      if (!active()) {
++        if (released.dragged) latest.current.cancelDrag()
++        return
++      }
++      stop(e)
++      if (released.dragged) {
++        latest.current.endDrag(true)
++      } else if (released.carrying || released.collect) {
++        if (released.shift) clearBundle(released.slot)
++        const mode = released.collect ? (released.shift ? 'shift-double' : 'double') : released.shift ? 'shift' : 'normal'
++        act({ type: 'click', slotIndex: released.slot, button: released.button, mode })
++      }
++    }
++    const focus = (e: FocusEvent) => {
++      if (!active()) return
++      const slot = slotIn(e.target instanceof HTMLElement ? e.target : null)
++      if (!slot?.matches(':focus-visible')) return
++      const id = slotId(slot)
++      const item = latest.current.getSlot(id)?.item
++      const group = slotGroup(slot)
++      const position = group.length > 1 ? positionInGroup(slot, group) : ''
++      const name = item?.displayName ?? item?.name ?? slot.getAttribute('aria-label') ?? ''
++      const contents = item
++        ? translateText('narration.count_and_item', '%s %s', item.count, name)
++        : translateText('narration.slot.empty', 'Empty')
++      const def = slots.get(id)
++      const special = def?.fuelSlot ? 'fuel' : def?.group === 'armor' ? def.label?.toLowerCase() : def?.group
++      const label = def && special ? translateText(`narration.slot.name.${special}`, def.label ?? '') : ''
++      const title = label ? translateText('narration.slot.title.named', '%2$s slot, %1$s', contents, label)
++        : translateText('narration.slot.title', 'Slot, %s', contents)
++      const previous = slotIn(e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null)
++      const firstInGroup = group.length > 1 && (!previous || groupOf(previous) !== groupOf(slot))
++      const groupName = firstInGroup ? translateText(`narration.slot_group.${groupOf(slot)}`, '') : ''
++      const hint = firstInGroup ? translateText('narration.group_navigation.usage.slot', 'Press %s to change slots',
++        translateText('narration.group_navigation.usage.direction.any', 'the arrow keys')) : ''
++      narrateFocusedWidget([groupName, title, position, hint].filter(Boolean).join('. '))
++    }
++    const pointerDown = () => {
++      if (!active()) return
++      resetPress()
++      const slot = slotIn(document.activeElement as HTMLElement | null)
++      if (slot) slot.blur()
++    }
++    const pointerMove = () => {
++      if (press?.dragged && active()) resetPress()
++    }
++    window.addEventListener('keydown', keyDown, true)
++    window.addEventListener('keyup', keyUp, true)
++    window.addEventListener('blur', resetPress)
++    container.addEventListener('focusin', focus)
++    container.addEventListener('pointerdown', pointerDown, true)
++    container.addEventListener('pointermove', pointerMove, true)
++    const unsubscribe = subscribe(activeModalStack, () => { if (!active()) resetPress() }, true)
++    return () => {
++      unsubscribe()
++      resetPress()
++      window.removeEventListener('keydown', keyDown, true)
++      window.removeEventListener('keyup', keyUp, true)
++      window.removeEventListener('blur', resetPress)
++      container.removeEventListener('focusin', focus)
++      container.removeEventListener('pointerdown', pointerDown, true)
++      container.removeEventListener('pointermove', pointerMove, true)
++    }
++  }, [root, inventoryType, definition])
++
++  return null
++}
+diff --git a/src/react/inventory/RecipeBook.tsx b/src/react/inventory/RecipeBook.tsx
+index c19a500..f06e2ad 100644
+--- a/src/react/inventory/RecipeBook.tsx
++++ b/src/react/inventory/RecipeBook.tsx
+@@ -1012,7 +1012,8 @@ export const useRecipeBookScreen = (inventoryType: string | null, scale: number,
+         session.input.focus()
+         return
+       }
+-      if (!target?.classList?.contains('mc-recipe-book-control') && !e.ctrlKey && !e.metaKey && !e.altKey &&
++      if (!target?.classList?.contains('mc-recipe-book-control') && !target?.closest?.('.mc-inv-slot-wrapper') &&
++        !e.ctrlKey && !e.metaKey && !e.altKey &&
+         (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && session.lastRecipe) {
+         take()
+         playClick()

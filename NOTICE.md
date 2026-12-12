@@ -152,6 +152,9 @@ about the game that let the client behave as it does, no file of the game:
   (`AbstractSignRenderer.isOutlineVisible`) and the sign editors' pictures' places (`SignEditScreen`, `HangingSignEditScreen`),
   read in the 26.3 client (`0092-banners-shields-signs.patch`; the pattern masks and the editors'
   `textures/gui/signs` and `hanging_signs` pictures it draws are mc-assets', as the client's dependency ships them).
+- the baby hoglin and zoglin headbutt and walking parameters from `HoglinModel` and `BabyHoglinModel` in the
+  26.3 client. Source patch `0138-animal-poses.patch` also connects the existing creeper swell and sheep grazing logic
+  to the corresponding model variants.
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it

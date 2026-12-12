@@ -4519,6 +4519,12 @@ Source patches `0130`–`0135` add the first-play tutorial and the one-time soci
 
 Source patch `0136-recipe-book-keyboard.patch` moves focus to the recipe book on the first Tab after the inventory opens. Tab and the arrow keys move between book controls. Enter and Space place the focused recipe. Shift requests as many crafts as possible and Ctrl+Enter opens the variants. Escape returns focus to the recipe after the variants close. The narrator reads the focused control in Narrates All using a local voice.
 
+### Minecraft client r12
+
+Source patch `0137-inventory-keyboard.patch` makes Tab move between inventory slot groups and the arrow keys move within each group. Enter and Space use the primary click. Control uses the secondary click and Shift moves the stack between the player inventory and the container or hotbar. Moving with the arrow keys while holding Enter or Space spreads the carried stack. The player's hotbar, off-hand and drop bindings act on the focused slot. The narrator reads the item and its position using a local voice. Creative tabs and their item grid support keyboard focus. [Minecraft Java Edition 26.4 accessibility changes](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)
+
+Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock.
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
