@@ -1,0 +1,171 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 6ce9d38..15b9004 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -6162,10 +6162,10 @@ index 0000000000000000000000000000000000000000..d831f9a30e7e9aa734de7aca6202ccab
+ +{"grass":"","foliage":"","dryFoliage":""}
+ diff --git a/src/mesher-shared/blockColors.ts b/src/mesher-shared/blockColors.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044d9522d08
++index 0000000..20a6ea8
+ --- /dev/null
+ +++ b/src/mesher-shared/blockColors.ts
+-@@ -0,0 +1,458 @@
++@@ -0,0 +1,462 @@
+ +// Block tints as vanilla Minecraft colours them (26.1: net.minecraft.client.color.block.BlockColors and BlockTintSources,
+ +// BiomeColors, ClientLevel.calculateBlockTint), shared by both meshers (models.ts, wasm-mesher render-from-wasm.ts and
+ +// its shader cubes) and by the liquids (liquidGeometry.ts):
+@@ -6179,8 +6179,7 @@ index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044
+ +//   - biome blend: the average over the (2r+1)x(2r+1) columns around the block at its height, r the game's Biome Blend
+ +//     (Options.biomeBlendRadius, 0-7, default 2: the meshers' config biomeBlendRadius), with vanilla's integer
+ +//     arithmetic (ClientLevel.calculateBlockTint; r = 0: the block's own biome), cached per section.
+-+// Not done: vanilla picks a block's biome with BiomeManager's seeded jitter between 4x4x4 cells; here each block takes
+-+// its cell's biome (the seed is not sent to the meshers), so blended borders follow the cells' grid.
+++// 26.4 sends the final biome of each block. Older versions colour from their stored quart biomes.
+ +import { CLIMATE_COLORS, VANILLA_BIOMES } from './biomeColorTable'
+ +import colormaps from './biomeColormaps.json'
+ +import { climateColor } from './climateColor'
+@@ -6499,6 +6498,7 @@ index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044
+ +type TintWorld = {
+ +  getColumn(x: number, z: number): { getBiome(pos: { x: number; y: number; z: number }): number } | undefined
+ +  biomeCache: Record<number, any>
+++  blockBiomeResolution?: boolean
+ +  /** the meshers' config: its biomeBlendRadius (the game's Biome Blend, 0-7) */
+ +  config?: { biomeBlendRadius?: number }
+ +}
+@@ -6521,24 +6521,28 @@ index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044
+ +
+ +  /** the Biome Blend radius this section is meshed with (0-7) */
+ +  private readonly radius: number
+++  private readonly cellShift: number
+++  private readonly cellSize: number
+ +
+ +  constructor(private readonly world: TintWorld) {
+ +    const radius = Math.round(Number(world.config?.biomeBlendRadius ?? DEFAULT_BLEND_RADIUS))
+ +    this.radius = Number.isFinite(radius) ? Math.min(7, Math.max(0, radius)) : DEFAULT_BLEND_RADIUS
+++    this.cellShift = world.blockBiomeResolution ? 0 : 2
+++    this.cellSize = 1 << this.cellShift
+ +  }
+ +
+-+  /** The biome of the 4x4x4 cell (qx, qy, qz), or null where no column is loaded. */
+++  /** The biome stored at these cell coordinates, or null where no column is loaded. */
+ +  private cellBiome(qx: number, qy: number, qz: number): any {
+ +    // (a section's window spans a few cells: no two of them share these bits)
+ +    const key = ((qx & 0x3_ff) << 20) | ((qy & 0x3_ff) << 10) | (qz & 0x3_ff)
+ +    let biome = this.cells.get(key)
+ +    if (biome !== undefined) return biome
+-+    const x = qx * 4
+-+    const z = qz * 4
+++    const x = qx << this.cellShift
+++    const z = qz << this.cellShift
+ +    const column = this.world.getColumn(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)
+ +    if (column) {
+ +      this.cellPos.x = x & 15
+-+      this.cellPos.y = qy * 4
+++      this.cellPos.y = qy << this.cellShift
+ +      this.cellPos.z = z & 15
+ +      const cache = this.world.biomeCache
+ +      biome = cache[column.getBiome(this.cellPos)] ?? cache[1] ?? cache[0] ?? null
+@@ -6556,8 +6560,8 @@ index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044
+ +    const key = (-source << 27) | ((x & 0x1_ff) << 18) | ((y & 0x1_ff) << 9) | (z & 0x1_ff)
+ +    const known = this.blended.get(key)
+ +    if (known !== undefined) return known
+-+    const qy = y >> 2
+-+    const own = this.cellBiome(x >> 2, qy, z >> 2)
+++    const qy = y >> this.cellShift
+++    const own = this.cellBiome(x >> this.cellShift, qy, z >> this.cellShift)
+ +    const radius = this.radius
+ +    let color: number
+ +    if (radius === 0) {
+@@ -6572,13 +6576,13 @@ index 0000000000000000000000000000000000000000..9ae3de0ff318532c443914ab827b0044
+ +      let r = 0
+ +      let g = 0
+ +      let b = 0
+-+      // (the columns fall in the 4x4 cells they cross: each cell's colour counted for the columns it holds)
+-+      for (let qx = x0 >> 2; qx <= x1 >> 2; qx++) {
+-+        const fromX = Math.max(x0, qx * 4)
+-+        const countX = Math.min(x1, qx * 4 + 3) - fromX + 1
+-+        for (let qz = z0 >> 2; qz <= z1 >> 2; qz++) {
+-+          const fromZ = Math.max(z0, qz * 4)
+-+          const countZ = Math.min(z1, qz * 4 + 3) - fromZ + 1
+++      // Weight each cell by how many columns inside the blend window it covers.
+++      for (let qx = x0 >> this.cellShift; qx <= x1 >> this.cellShift; qx++) {
+++        const fromX = Math.max(x0, qx * this.cellSize)
+++        const countX = Math.min(x1, (qx + 1) * this.cellSize - 1) - fromX + 1
+++        for (let qz = z0 >> this.cellShift; qz <= z1 >> this.cellShift; qz++) {
+++          const fromZ = Math.max(z0, qz * this.cellSize)
+++          const countZ = Math.min(z1, (qz + 1) * this.cellSize - 1) - fromZ + 1
+ +          // (no column loaded there yet: the block's own biome)
+ +          const tints = biomeTints(this.cellBiome(qx, qy, qz) ?? own)
+ +          if (source === TINT_GRASS && tints.swamp) {
+@@ -7898,7 +7902,7 @@ index 0000000000000000000000000000000000000000..626e6d7d5433ca4922180f7c287cd81e
+ +  expect(culled(oxidized.defaultState)).toBe(false)
+ +})
+ diff --git a/src/mesher-shared/world.ts b/src/mesher-shared/world.ts
+-index f042d05041cba1d62f7247b85d8a6f2029f3ee88..8195a9a0c1600b3ef90c4da74bfe5de83a072660 100644
++index f042d05..f532562 100644
+ --- a/src/mesher-shared/world.ts
+ +++ b/src/mesher-shared/world.ts
+ @@ -48,6 +48,18 @@ type BlockDataPrecomputed = {
+@@ -7920,16 +7924,28 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..8195a9a0c1600b3ef90c4da74bfe5de8
+  export type WorldBlock = Omit<Block, 'position'> & {
+    // todo
+    isCube: boolean
+-@@ -71,7 +83,7 @@ export class World {
++@@ -64,15 +76,18 @@ export class World {
++   blockCache = {}
++   biomeCache: { [id: number]: mcData.Biome }
++   preflat: boolean
+++  readonly blockBiomeResolution: boolean
++   erroredBlockModel?: BlockModelPartsResolved
++   customBlockModels = new Map<string, CustomBlockModels>() // chunkKey -> blockModels
++   sentBlockStateModels = new Set<string>()
++   blockStateModelInfo = new Map<string, BlockStateModelInfo>()
+  
+    constructor(version) {
+++    const data = mcData(version)
+      this.Chunk = Chunks(version) as any
+ -    this.biomeCache = mcData(version).biomes
+-+    this.biomeCache = serverBiomes ?? mcData(version).biomes
+-     this.preflat = !mcData(version).supportFeature('blockStateId')
++-    this.preflat = !mcData(version).supportFeature('blockStateId')
+++    this.biomeCache = serverBiomes ?? data.biomes
+++    this.preflat = !data.supportFeature('blockStateId')
+++    this.blockBiomeResolution = (data.version.dataVersion ?? 0) >= 5136
+      this.config.version = version
+    }
+-@@ -82,9 +94,10 @@ export class World {
++ 
++@@ -82,9 +97,10 @@ export class World {
+      const column = this.getColumnByPos(pos)
+      if (!column || !hasChunkSection(column, pos)) return { block: 0, sky: 1 }
+      const loc = posInChunk(pos)
+@@ -7942,7 +7958,7 @@ index f042d05041cba1d62f7247b85d8a6f2029f3ee88..8195a9a0c1600b3ef90c4da74bfe5de8
+      }
+    }
+  
+-@@ -267,7 +280,11 @@ export class World {
++@@ -267,7 +283,11 @@ export class World {
+  
+      if (block.name === 'flowing_water') block.name = 'water'
+      if (block.name === 'flowing_lava') block.name = 'lava'
+@@ -40414,6 +40430,19 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    }
+  
+    shouldObjectVisible(object: THREE.Object3D) {
++diff --git a/src/wasm-mesher/bridge/convertChunk.ts b/src/wasm-mesher/bridge/convertChunk.ts
++index 9757aff..c40fc7b 100644
++--- a/src/wasm-mesher/bridge/convertChunk.ts
+++++ b/src/wasm-mesher/bridge/convertChunk.ts
++@@ -129,7 +129,7 @@ export function convertChunkToWasm(
++ 
++           // Get biome
++           const biome = chunk.getBiome ? chunk.getBiome(pos) : 1
++-          biomesArray[idx] = biome || 1
+++          biomesArray[idx] = biome ?? 1
++ 
++           if (stateId && stateId !== 0) blockCount++
++         } catch (err) {
+ diff --git a/src/wasm-mesher/bridge/render-from-wasm.ts b/src/wasm-mesher/bridge/render-from-wasm.ts
+ index 1e6550b9de6c0be4def651f06d2383af631a2af5..1728cd656f2d290b8cf6ed06e4d4591ba3db45e9 100644
+ --- a/src/wasm-mesher/bridge/render-from-wasm.ts
