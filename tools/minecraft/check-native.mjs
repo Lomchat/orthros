@@ -14,11 +14,12 @@ import { serverStatus } from '../../src/server/ports/minecraft.js';
 const dir = await fs.realpath(process.argv[2] ?? '.');
 assert.ok(dir.startsWith('/tmp/orthros-scratch/'), 'Use the scratch directory created by check-native-stage.mjs');
 const stage = JSON.parse(await fs.readFile(path.join(dir, 'stage.json'), 'utf8'));
-const { gamePort, httpPort, rconPort, password, version, terrain, manifestName } = stage;
+const { gamePort, httpPort, rconPort, password, version, terrain, manifestName, serverVersion = version } = stage;
 assert.ok(httpPort && ['26.3', '26.4'].includes(version), 'The check needs an Orthros stage');
 const base = `http://127.0.0.1:${httpPort}`;
 const player = 'Native' + crypto.randomBytes(3).toString('hex');
-const buildingBlock = version === '26.4' ? 'polished_calcite_bricks' : 'cobblestone';
+const newContent = version === '26.4' && serverVersion === version;
+const buildingBlock = newContent ? 'polished_calcite_bricks' : 'cobblestone';
 const log = (event, data) => console.log(event, JSON.stringify(data));
 const wait = async (label, check, ms = 10000) => {
   const end = Date.now() + ms;
@@ -31,7 +32,7 @@ const wait = async (label, check, ms = 10000) => {
 };
 
 const status = await serverStatus(gamePort);
-assert.ok(status.online && status.version === version, `Expected real Java ${version}, got ${JSON.stringify(status)}`);
+assert.ok(status.online && status.version === serverVersion, `Expected ${serverVersion}, got ${JSON.stringify(status)}`);
 const consoleLog = createWriteStream(path.join(dir, 'browser.log'));
 const logDone = finished(consoleLog);
 let browser, rcon;
@@ -48,8 +49,8 @@ try {
     const answer = await rcon.command(`execute if block ${pos.join(' ')} minecraft:${block}`);
     assert.match(answer, /Test passed/, `Expected ${block} at ${pos}: ${answer}`);
   };
-  const waitInventory = async (slot, count, item = buildingBlock) => wait('Java inventory slot', async () => {
-    const answer = await rcon.command(`data get entity ${player} Inventory[{Slot:${slot}b}]`);
+  const waitStack = async (nbtPath, count, item = buildingBlock) => wait('Java ' + nbtPath, async () => {
+    const answer = await rcon.command(`data get entity ${player} ${nbtPath}`);
     return answer.includes(`id: "minecraft:${item}"`) && new RegExp(`count: ${count}\\b`).test(answer) && answer;
   });
   const online = () => rcon.command('list').then(answer => answer.includes(player));
@@ -167,11 +168,17 @@ try {
   assert.ok(walked[2] > start[2] + 1.2 && walked[2] < start[2] + 4, `Unexpected movement ${walked}`);
   log('MOVE', { from: start, java: walked });
 
+  // Give block interactions a repeatable camera origin after the player's movement has been verified.
+  const actionPos = [x + 0.5, y + 1, z + 2.5];
+  await rcon.command(`tp ${player} ${actionPos.join(' ')} 0 0`);
+  await client.waitForFunction(([x, y, z]) => {
+    const p = window.bot.entity.position;
+    return Math.hypot(p.x - x, p.y - y, p.z - z) < 0.1;
+  }, actionPos);
   await rcon.command(`clear ${player}`);
   await rcon.command(`item replace entity ${player} hotbar.0 with minecraft:${buildingBlock} 3`);
   await client.waitForFunction(block => window.bot.inventory.slots[36]?.name === block && window.bot.inventory.slots[36].count === 3, buildingBlock);
-  const movedZ = Math.floor(walked[2]);
-  const floor = [x, y, movedZ + 2], placed = [x, y + 1, movedZ + 2], dug = [x + 2, y + 1, movedZ];
+  const floor = [x, y, z + 4], placed = [x, y + 1, z + 4], dug = [x + 2, y + 1, z + 2];
   await rcon.command(`setblock ${dug.join(' ')} minecraft:dirt`);
   await client.waitForFunction(([x, y, z]) => {
     const b = window.bot, V = b.entity.position.constructor;
@@ -205,16 +212,16 @@ try {
   await inventory.locator('[data-slot="36"]').click({ timeout: 10000 });
   await inventory.locator('[data-slot="9"]').click({ timeout: 10000 });
   await client.waitForFunction(block => window.bot.inventory.slots[9]?.name === block && window.bot.inventory.slots[9].count === 2, buildingBlock);
-  log('INVENTORY', await waitInventory(9, 2));
+  log('INVENTORY', await waitStack('Inventory[{Slot:9b}]', 2));
   await page.screenshot({ path: path.join(dir, 'native.png') });
   await client.locator('body').press('e');
   await inventory.waitFor({ state: 'hidden' });
-  if (version === '26.4') {
+  if (newContent) {
     await rcon.command(`item replace entity ${player} hotbar.0 with minecraft:ice_ball 2`);
     await client.waitForFunction(() => window.bot.inventory.slots[36]?.name === 'ice_ball');
     await client.locator('body').press('f');
     await client.waitForFunction(() => window.bot.inventory.slots[45]?.name === 'ice_ball');
-    log('OFFHAND', await waitInventory(-106, 2, 'ice_ball'));
+    log('OFFHAND', await waitStack('equipment.offhand', 2, 'ice_ball'));
   }
 
   await client.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
@@ -225,11 +232,12 @@ try {
   await spawn();
   await checkBlock(placed, buildingBlock);
   await checkBlock(dug, 'air');
-  log('REJOIN', await waitInventory(9, 2));
+  log('REJOIN', await waitStack('Inventory[{Slot:9b}]', 2));
+  if (newContent) await waitStack('equipment.offhand', 2, 'ice_ball');
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(decoderErrors, []);
   assert.deepEqual([...external], []);
-  log('RESULT', { ok: true, version, terrain, player });
+  log('RESULT', { ok: true, version, server: serverVersion, terrain, player });
 } finally {
   await browser?.close();
   rcon?.close();

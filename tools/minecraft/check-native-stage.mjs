@@ -84,13 +84,18 @@ if (values.release) {
   const releaseDir = path.resolve(values.release);
   const release = JSON.parse(fs.readFileSync(path.join(releaseDir, 'release.json'), 'utf8'));
   assert.match(release.id, /^minecraft-web-client-[a-z0-9.-]+$/);
+  const pack = release.sounds;
+  assert.match(pack, /^minecraft-sounds-[\d.]+$/);
+  const packDir = [path.dirname(releaseDir), path.join(projectData, 'engines')]
+    .map(parent => path.join(parent, pack)).find(folder => fs.existsSync(path.join(folder, 'release.json')));
+  assert.ok(packDir, `Missing ${pack} for ${release.id}`);
   const gamesDir = path.join(dir, 'games'), enginesDir = path.join(dir, 'engines');
   const gameDir = path.join(gamesDir, 'minecraft');
   fs.mkdirSync(path.join(gameDir, 'base'), { recursive: true });
   fs.mkdirSync(path.join(gameDir, 'versions', 'native-check'), { recursive: true });
   fs.mkdirSync(enginesDir, { recursive: true });
   fs.copyFileSync(path.join(projectData, 'games/minecraft/cover.jpg'), path.join(gameDir, 'cover.jpg'));
-  for (const [name, target] of [[release.id, releaseDir], ['minecraft-sounds-26.3', path.join(projectData, 'engines/minecraft-sounds-26.3')]]) {
+  for (const [name, target] of [[release.id, releaseDir], [pack, packDir]]) {
     const link = path.join(enginesDir, name);
     if (fs.existsSync(link)) assert.equal(fs.realpathSync(link), fs.realpathSync(target), 'Use another stage directory for a different release');
     else fs.symlinkSync(target, link, 'dir');
