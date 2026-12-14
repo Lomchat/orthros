@@ -615,14 +615,25 @@ export class Vm {
     if (!n) return;
     m.write32(DEFER_QUEUE, 0); m.write32(DEFER_QUEUE + 4, 0); m.write32(DEFER_QUEUE + 8, 0); m.write32(DEFER_QUEUE + 12, 0);
     const ctx = this.ctx, u32 = m.u32, hist = this.apiHistCounts, thunks = this.api.thunks, cpu = thread.cpu, proc = this.proc, com = this.com;
-    let calls = 0;
+    const objs = com?.objects, fastCom = !!objs && !this.traceCom && !apiOpt.off, specBase = DEFER_SPEC >>> 2;
+    ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc;
+    let calls = 0, lastSelf = -1, lastObj = undefined, lastFns = undefined;
     for (let p = DEFER_QUEUE + 16, end = p + n; p < end; calls++) {
-      const idx = u32[p >>> 2], argc = u32[(p >>> 2) + 1], spec = u32[(DEFER_SPEC >>> 2) + idx], words = spec & DEFER_RAW ? u32[(p >>> 2) + 6] >>> 2 : (spec >>> 8) & DEFER_WORDS; // (DEFER_RAW: the byte count argument)
+      const q = p >>> 2, idx = u32[q], argc = u32[q + 1], spec = u32[specBase + idx], words = spec & DEFER_RAW ? u32[q + 6] >>> 2 : (spec >>> 8) & DEFER_WORDS; // (DEFER_RAW: the byte count argument)
       const def = thunks[idx].def;
-      ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc; ctx.def = def; ctx.sp = p + 4; // (Ctx.bind; arg(i) reads the recorded arguments)
+      ctx.def = def; ctx.sp = p + 4; // (Ctx.bind; arg(i) reads the recorded arguments)
       if (hist && idx < hist.length) hist[idx]++;
-      const cm = def.com; // (a COM method: called straight on its object, see Com.callQueued)
-      if (cm !== null && cm !== undefined && !apiOpt.off) com.callQueued(ctx, u32[(p >>> 2) + 2], cm.iface, cm.index); else def.fn(ctx);
+      const cm = def.com; // (a COM method: called straight on its object, 1-entry cache for repeated device/effect calls)
+      if (cm !== null && cm !== undefined && fastCom) {
+        const self = u32[q + 2];
+        if (self !== lastSelf || lastObj?.disposed) { lastSelf = self; lastObj = objs.get(self); lastFns = lastObj?.fns; }
+        const fn = lastFns?.[cm.index];
+        if (typeof fn === 'function') {
+          const r = fn.call(lastObj.impl, ctx, lastObj);
+          if (typeof r === 'number' && (r >>> 0) >= 0x80000000) com.failed(ctx, cm.iface, cm.iface.methods[cm.index], r);
+        } else { ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc; com.dispatch(ctx, cm.iface, cm.index); }
+      } else if (cm !== null && cm !== undefined && !apiOpt.off) com.callQueued(ctx, u32[q + 2], cm.iface, cm.index);
+      else def.fn(ctx);
       p += 4 * (2 + argc + words);
     }
     this.apiCalls += calls;

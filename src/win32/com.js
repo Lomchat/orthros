@@ -169,6 +169,7 @@ export class Com {
     if (obj && this.objects.get(obj.ptr) === obj && obj.refs <= 0) this.dispose(obj);
   }
   dispose(obj) {
+    obj.disposed = true;
     this.objects.delete(obj.ptr);
     this.mem.write32(obj.ptr + 4, 0); // (no longer an object for the fast paths)
     // (debugging, ?dbg=ORTHROS_RELEASE_WATCH=1: the guest memory of a released object is reused only 4096 releases later —

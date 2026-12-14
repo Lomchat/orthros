@@ -1,0 +1,185 @@
+// WebGL2 consecutive-draw batching (contiguous DrawIndexedPrimitive merge, WEBGL_multi_draw, DrawPrimitiveUP
+// triangle-list accumulation) and software-rasterizer secondary float-target throttling.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { WebGLDevice } from '../src/gfx/d3d8-webgl.js';
+import { FMT } from '../src/win32/d3d8.js';
+import { StateTable } from '../src/win32/state-table.js';
+const PT = { POINTLIST: 1, LINELIST: 2, LINESTRIP: 3, TRIANGLELIST: 4, TRIANGLESTRIP: 5, TRIANGLEFAN: 6 };
+
+function mockGl({ multiDraw = false, software = false } = {}) {
+  const calls = [];
+  const extMulti = {
+    multiDrawElementsWEBGL(mode, counts, cOff, type, offsets, oOff, count) {
+      calls.push(['multiDraw', mode, Array.from(counts.subarray(cOff, cOff + count)), type, Array.from(offsets.subarray(oOff, oOff + count))]);
+    },
+  };
+  const E = (n) => { let v = 0x10000; for (let i = 0; i < n.length; i++) v = (v * 31 + n.charCodeAt(i)) % 0xfff0000; return v + 0x10000; };
+  const own = {
+    getParameter: (p) => (p === E('RENDERER') ? (software ? 'Google SwiftShader' : 'NVIDIA RTX') : p === E('MAX_TEXTURE_SIZE') ? 4096 : p === E('MAX_COMBINED_TEXTURE_IMAGE_UNITS') ? 32 : 0),
+    getExtension: (n) => (n === 'WEBGL_multi_draw' && multiDraw ? extMulti : n === 'EXT_color_buffer_float' ? {} : null),
+    getShaderParameter: () => true, getProgramParameter: (p, q) => (q === E('ACTIVE_UNIFORMS') || q === E('ACTIVE_ATTRIBUTES') ? 0 : true), getUniformLocation: () => ({}),
+    getProgramInfoLog: () => '', getShaderInfoLog: () => '', checkFramebufferStatus: () => E('FRAMEBUFFER_COMPLETE'),
+    getError: () => 0, isEnabled: () => false,
+    drawElements: (mode, count, type, offset) => calls.push(['drawElements', mode, count, type, offset]),
+    drawArrays: (mode, first, count) => calls.push(['drawArrays', mode, first, count]),
+    clear: (mask) => calls.push(['clear', mask]),
+    bufferData: (...a) => calls.push(['bufferData', a[1]?.byteLength ?? a[4] ?? 0]),
+  };
+  const gl = Object.create(new Proxy({}, {
+    get(t, k, recv) {
+      if (typeof k !== 'string') return undefined;
+      let v;
+      if (/^[A-Z0-9_]+$/.test(k)) v = k === 'TEXTURE0' ? 0x84c0 : E(k);
+      else if (own[k]) v = own[k];
+      else if (k.startsWith('create') || k === 'fenceSync') v = () => ({});
+      else v = () => {};
+      Object.defineProperty(recv, k, { value: v, writable: true });
+      return v;
+    },
+  }));
+  return Object.assign(gl, { canvas: { width: 800, height: 600 }, drawingBufferWidth: 800, drawingBufferHeight: 600, calls });
+}
+
+function fakeDevice(mem, { api9 = true } = {}) {
+  const rt = { id: 1, width: 800, height: 600, fmt: FMT.A8R8G8B8 };
+  const vb = { id: 10, mem: 0x1000, length: 4096, dirty: false, dirtyRange: false };
+  const ib = { id: 11, mem: 0x2000, length: 4096, fmt: FMT.INDEX16, dirty: false, dirtyRange: false };
+  const comMap = new Map([[100, vb], [200, ib]]);
+  const com = { implAt: (p) => comMap.get(p) ?? null };
+  const dev = {
+    api9,
+    pp: { width: 800, height: 600 },
+    backBuffers: [rt],
+    renderTarget: rt,
+    depthTarget: null,
+    viewport: { x: 0, y: 0, w: 800, h: 600, minZ: 0, maxZ: 1 },
+    scissor: null,
+    rs: new StateTable(256),
+    tss: Array.from({ length: 8 }, () => new StateTable(40)),
+    samplers: api9 ? Array.from({ length: 16 }, () => new StateTable(16)) : undefined,
+    textures: new Array(16).fill(0),
+    transforms: new Map(),
+    transformSlotVersion: new Map(),
+    transformAllVersion: 1,
+    lights: new Map(),
+    lightEnabled: new Set(),
+    material: new Float32Array(17),
+    streams: [{ vb: 100, offset: 0, stride: 12, freq: 1 }],
+    indices: { ib: 200, base: 0 },
+    freqMask: 0,
+    fvf: 0x002, // D3DFVF_XYZ
+    vertexDecl: null,
+    vsObj: null,
+    psObj: null,
+    vsConst: new Float32Array(1024),
+    psConst: new Float32Array(1024),
+    vsConstI: new Int32Array(64),
+    psConstI: new Int32Array(64),
+    vsConstB: new Uint8Array(16),
+    psConstB: new Uint8Array(16),
+    stateVersion: 1, programVersion: 1, transformVersion: 1, constVersion: 1,
+    vsConstVersion: 1, psConstVersion: 1, viewportVersion: 1, lightVersion: 1,
+    proc: { mem }, com,
+    vm: { mem, com },
+  };
+  return { dev, vb, ib, rt };
+}
+
+test('drawIndexedPrimitive merges contiguous index ranges into one gl.drawElements and flushes on state change or clear', () => {
+  const mem = { u8: new Uint8Array(0x10000) };
+  const gl = mockGl({ multiDraw: false });
+  const { dev } = fakeDevice(mem);
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100; // past first-64 error-check warmup
+  gl.calls.length = 0;
+
+  // 3 contiguous TRIANGLELIST draws: indices [0..6), [6..12), [12..18)
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 18, 0, 2, 0);
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 18, 6, 2, 0);
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 18, 12, 2, 0);
+  assert.equal(gl.calls.filter((c) => c[0] === 'drawElements').length, 0, 'batched until flush');
+  assert.equal(gfx.stats.batchedDraws, 2);
+
+  // State change triggers flush of the merged 18-index draw, then starts a new batch
+  dev.stateVersion++;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 18, 24, 1, 0);
+  gfx.clear(0, 0, 1, 0, 1, 0);
+  const de = gl.calls.filter((c) => c[0] === 'drawElements');
+  assert.equal(de.length, 2);
+  assert.equal(de[0][2], 18, '3 contiguous draws merged into 18 indices');
+  assert.equal(de[0][4], 0);
+  assert.equal(de[1][2], 3);
+  assert.equal(de[1][4], 24 * 2);
+});
+
+test('drawIndexedPrimitive uses WEBGL_multi_draw for non-contiguous ranges with identical state', () => {
+  const mem = { u8: new Uint8Array(0x10000) };
+  const gl = mockGl({ multiDraw: true });
+  const { dev } = fakeDevice(mem);
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  gl.calls.length = 0;
+
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 0, 2, 0);
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 20, 3, 0);
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 50, 1, 0);
+  gfx.endScene();
+
+  const md = gl.calls.filter((c) => c[0] === 'multiDraw');
+  assert.equal(md.length, 1);
+  assert.deepEqual(md[0][2], [6, 9, 3]);
+  assert.deepEqual(md[0][4], [0, 40, 100]);
+  assert.equal(gfx.stats.batchedDraws, 2);
+});
+
+test('drawPrimitiveUP(TRIANGLELIST) accumulates consecutive draws into one upload and drawArrays', () => {
+  const mem = { u8: new Uint8Array(0x10000) };
+  const gl = mockGl();
+  const { dev } = fakeDevice(mem);
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  gl.calls.length = 0;
+
+  gfx.drawPrimitiveUP(PT.TRIANGLELIST, 1, 0x3000, 12);
+  gfx.drawPrimitiveUP(PT.TRIANGLELIST, 2, 0x3100, 12);
+  gfx.flushBatch();
+
+  const da = gl.calls.filter((c) => c[0] === 'drawArrays');
+  assert.equal(da.length, 1);
+  assert.equal(da[0][3], 9, '3 + 6 vertices merged into 1 drawArrays');
+  assert.equal(gfx.stats.batchedDraws, 1);
+});
+
+test('software rasterizer throttles secondary float targets (shadow maps) only after first render and never the backbuffer', () => {
+  const mem = { u8: new Uint8Array(0x10000) };
+  const gl = mockGl({ software: true });
+  const { dev, rt } = fakeDevice(mem);
+  const shadowRt = { id: 99, width: 512, height: 512, fmt: FMT.R32F };
+  let busy = 0;
+  const gfx = new WebGLDevice(gl, dev, { software: true, busy: () => busy });
+  gfx.frame = 30;
+  gfx.swShadowPeriod = 2;
+
+  // Backbuffer is never skipped
+  dev.renderTarget = rt;
+  assert.equal(gfx.skipSecondaryFloat(), false);
+
+  // Secondary float RT: first render must NEVER be skipped
+  dev.renderTarget = shadowRt;
+  assert.equal(gfx.skipSecondaryFloat(), false);
+  gfx.clear(0, 0, 1, 0, 1, 0);
+  assert.equal(gfx.fbos.get(shadowRt.id).shadowRendered, 1);
+  assert.equal(gfx.fbos.get(shadowRt.id).shadowFrame, 30);
+
+  // Same frame: never skipped mid-pass
+  assert.equal(gfx.skipSecondaryFloat(), false);
+
+  // Next frame (delta 1 < period 2): skipped, reusing previous frame's shadow map
+  gfx.frame = 31;
+  assert.equal(gfx.skipSecondaryFloat(), true);
+
+  // Frame 32 (delta 2 >= period 2): refreshed
+  gfx.frame = 32;
+  assert.equal(gfx.skipSecondaryFloat(), false);
+});

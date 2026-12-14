@@ -78,7 +78,7 @@ for (const api9 of [true, false]) {
   test(`GL state at every draw with the backend's caches as without them (Direct3D ${api9 ? 9 : 8})`, () => {
     let compared = 0;
     for (let seed = 1; seed <= depth(4, 3); seed++) { // (3 seeds: the 300 draws compared)
-      const run = (noStateCache) => { const gl = stateGl(); randomSession({ createDevice: (dev) => new WebGLDevice(gl, dev, { noStateCache }) }, seed, api9, () => {}); return gl; };
+      const run = (noStateCache) => { const gl = stateGl(); randomSession({ createDevice: (dev) => new WebGLDevice(gl, dev, { noStateCache, noBatch: true }) }, seed, api9, () => {}); return gl; };
       const A = run(false), B = run(true), a = A.draws, b = B.draws;
       for (let i = 0; i < Math.max(A.uploads.length, B.uploads.length); i++) assert.equal(A.uploads[i]?.slice(0, 300), B.uploads[i]?.slice(0, 300), `seed ${seed}: upload ${i}`);
       assert.equal(a.length, b.length, `seed ${seed}: draws`);

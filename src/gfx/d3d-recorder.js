@@ -181,21 +181,25 @@ export class RenderLink {
   beforeWrite(r) {
     const rr = recOf(r);
     if (!rr || this.failed || rr.destroyed || !this.mayRead(rr)) return;
+    const refEnd = this.lastRefOf(rr);
     if (r.bytes !== undefined && r.owner !== undefined) { // (a surface)
       if (!r.mem) return; // (no memory yet: nothing a pending command could read)
+      // Already a private COW block with no draw/blit referencing this texture since the COW: reuse in place (avoids N copies across N LockRects per frame)
+      if (rr.cowId === r.id && rr.cowMem === r.mem && refEnd <= rr.cowRef) return;
       if (r.bytes <= COW_MAX && COW()) {
         const addr = resAlloc(r.dev.proc, r.bytes, 'd3d8:surface-cow');
         if (addr) {
           r.dev.proc.mem.copy(addr, r.mem, r.bytes);
-          this.deferred.push(r.mem, this.lastRefOf(rr));
+          this.deferred.push(r.mem, refEnd);
           r.mem = addr; // (recorded: the commands after this point read the new memory)
+          rr.cowId = r.id; rr.cowMem = addr; rr.cowRef = this.w.produced;
           this.stats.cows++; this.stats.cowBytes += r.bytes;
           return;
         }
       }
     }
     this.stats.fenceTex++;
-    this.waitConsumed(this.lastRefOf(rr), 'fence');
+    this.waitConsumed(refEnd, 'fence');
   }
   fence(rr) {
     if (!rr || this.failed || rr.destroyed || !this.mayRead(rr)) return;
@@ -251,6 +255,18 @@ export class RenderLink {
     if (!(hi > lo)) return;
     const p = rr.lz ??= [];
     if (p.length === 0) this.lazyN++;
+    // Track whether a whole-buffer write generation sequentially consumed most of its bytes
+    const isWhole = !!(rr.buf && lo === 0 && hi >= rr.buf.length);
+    if (isWhole) {
+      if (rr.lzWhole && rr.lzAdded > LAZY_ALL && rr.lzSeqHits >= 4 && rr.lzTaken * 2 >= rr.lzAdded) rr.lzStream = true;
+      else if (rr.lzProbe && rr.lzWhole) rr.lzStream = false;
+      rr.lzAdded = hi - lo; rr.lzTaken = 0; rr.lzSplits = 0; rr.lzSeqHits = 0; rr.lzWhole = true;
+      rr.lzProbe = rr.lzStream && ((rr.wgen & 31) === 0);
+    } else if (p.length === 0) {
+      rr.lzAdded = hi - lo; rr.lzTaken = 0; rr.lzSplits = 0; rr.lzSeqHits = 0; rr.lzWhole = false;
+    } else {
+      rr.lzAdded = (rr.lzAdded ?? 0) + (hi - lo);
+    }
     let i = pairAfter(p, lo - 1);
     let j = i;
     while (j < p.length && p[j] <= hi) { if (p[j] < lo) lo = p[j]; if (p[j + 1] > hi) hi = p[j + 1]; j += 2; }
@@ -264,8 +280,25 @@ export class RenderLink {
     for (let i = pairAfter(p, lo); i < p.length;) {
       const a = p[i], e = p[i + 1];
       if (a >= hi) break;
-      const whole = e - a <= LAZY_PIECE, x = whole || a > lo ? a : lo, y = whole || e < hi ? e : hi; // (a short range: all of it — one copy, no split)
+      const len = e - a;
+      // Avoid slicing a sequentially streamed dynamic buffer into hundreds of tiny interleaved gl.bufferSubData calls
+      // (each interleaved sub-upload on an in-flight WebGL buffer stalls/shadow-copies the whole buffer in ANGLE/Vulkan).
+      let whole = len <= LAZY_PIECE || (rr.lzWhole === false && len <= 262144);
+      let x = whole || a > lo ? a : lo, y = whole || e < hi ? e : hi;
+      if (!whole && (a < x || y < e)) {
+        rr.lzSplits = (rr.lzSplits ?? 0) + 1;
+        if (lo <= a + 64) {
+          rr.lzSeqHits = (rr.lzSeqHits ?? 0) + 1;
+          if (rr.lzSeqHits >= 2) {
+            x = a;
+            const ahead = rr.lzSeqHits === 2 ? 65536 : 262144;
+            y = Math.min(e, Math.max(hi, a + ahead));
+            if (e - y <= LAZY_PIECE) y = e;
+          }
+        }
+      }
       this.bufData(b, x, y - x, 0);
+      rr.lzTaken = (rr.lzTaken ?? 0) + (y - x);
       if (a < x && y < e) { p.splice(i + 2, 0, y, e); p[i + 1] = x; i += 4; } else if (a < x) { p[i + 1] = x; i += 2; } else if (y < e) { p[i] = y; i += 2; } else p.splice(i, 2);
     }
     if (p.length === 0) this.lazyN--;
@@ -791,7 +824,10 @@ export class Recorder {
     if (first >= 0) { // (indexed: nIdx indices from `first`)
       ibr = s.ibRes; ib = ibr?.buf; if (!ib) return;
       const isz = ib.fmt === 101 ? 2 : 4;
-      if (ibr.lz?.length) L.lazyTake(ib, ibr, first * isz, first * isz + nIdx * isz);
+      if (ibr.lz?.length) {
+        if ((ibr.lzStream && !ibr.lzProbe && ib.length <= 524288) || pendingBytes(ibr.lz) <= LAZY_ALL) L.lazyTake(ib, ibr, 0, ib.length);
+        else L.lazyTake(ib, ibr, first * isz, first * isz + nIdx * isz);
+      }
       v0 = 0; v1 = -1;
     }
     const ni = first >= 0 && d.freqMask ? instanceCount(d) : -1; // (the instances of an indexed draw with stream frequencies set; -1: none set)
@@ -800,7 +836,7 @@ export class Recorder {
     for (let k = 0; k < sr.length; k += 2) {
       const n = sr[k], rr = s.sRes[n], b = rr?.buf;
       if (!b || !(rr.lz?.length || rr.model)) continue;
-      if (rr.lz?.length && pendingBytes(rr.lz) <= LAZY_ALL) { L.lazyTake(b, rr, 0, b.length); continue; } // (few bytes pending: all of them, without bounding the draw)
+      if (rr.lz?.length && ((rr.lzStream && !rr.lzProbe && b.length <= 524288) || pendingBytes(rr.lz) <= LAZY_ALL)) { L.lazyTake(b, rr, 0, b.length); continue; } // (few bytes pending or sequential streaming buffer: all of them at once, enabling bufferData orphaning)
       const x = st[n], ext = sr[k + 1], stride = x.stride || ext, off = x.offset ?? 0, div = ni > 0 ? streamDivisor(x) : 0;
       let lo, hi;
       if (div !== 0) { lo = off; hi = off + Math.floor((ni - 1) / div) * stride + ext; } // (instance data: from its first element, whatever the base vertex)
