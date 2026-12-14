@@ -13,8 +13,14 @@ import { d3dxFastId } from '../src/cpu/jit/fast-d3dx.js';
 
 const CODE = 0x20000000, SLOTS = 0x10000100, DATA = 0x10002000, OUTEAX = 0x10001000, THUNK_SIZE = 16;
 const le = (v) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
-const NAMES = ['D3DXMatrixInverse', 'D3DXVec2CatmullRom', 'D3DXVec3CatmullRom', 'D3DXVec4CatmullRom'];
-const ARGC = [3, 6, 6, 6];
+const NAMES = [
+  'D3DXMatrixInverse', 'D3DXVec2CatmullRom', 'D3DXVec3CatmullRom', 'D3DXVec4CatmullRom',
+  'D3DXMatrixMultiply', 'D3DXMatrixMultiplyTranspose', 'D3DXMatrixTranspose',
+  'D3DXVec3Transform', 'D3DXVec3TransformCoord', 'D3DXVec3TransformNormal',
+  'D3DXVec4Transform', 'D3DXVec3Cross', 'D3DXVec3Normalize',
+  'D3DXMatrixScaling', 'D3DXMatrixTranslation',
+];
+const ARGC = [3, 6, 6, 6, 3, 3, 2, 3, 3, 3, 3, 3, 2, 4, 4];
 
 const ARGS = 0x10000800;
 const envs = new Map();
@@ -79,7 +85,10 @@ test('thunk names of every d3dx9_NN.dll map to the fast ids, other DLLs do not',
   assert.equal(d3dxFastId('d3dx9_43.dll!D3DXMatrixInverse'), d3dxFastId('d3dx9_24.dll!D3DXMatrixInverse'));
   assert.ok(d3dxFastId('d3dx9_30.dll!D3DXVec3CatmullRom') > 0);
   assert.equal(d3dxFastId('kernel32.dll!D3DXMatrixInverse'), undefined);
-  assert.equal(d3dxFastId('d3dx9_30.dll!D3DXMatrixMultiply'), undefined);
+  assert.ok(d3dxFastId('d3dx9_30.dll!D3DXMatrixMultiply') > 0);
+  assert.ok(d3dxFastId('d3dx9_30.dll!D3DXMatrixScaling') > 0);
+  assert.ok(d3dxFastId('d3dx9_30.dll!D3DXMatrixTranslation') > 0);
+  assert.equal(d3dxFastId('d3dx9_30.dll!D3DXMatrixPerspectiveFovLH'), undefined);
   assert.equal(d3dxFastId('d3dx9_30.dll!toString'), undefined);
 });
 
@@ -108,6 +117,36 @@ test('D3DXVec{2,3,4}CatmullRom: the handler\'s bits (random points and s, output
       const out = iter % 5 === 4 ? OUT : P[iter % 5];
       const init = (mem) => { pts.forEach((p, i) => writeF(mem, P[i], p)); for (let i = 0; i < 4; i++) mem.write32(OUT + 4 * i, 0xdeadbeef); };
       const { fast, ref } = both(name, [out, P[0], P[1], P[2], P[3], f32bits(s)], init, 0x100);
+      assert.equal(fast.eax, ref.eax, `${name} return value`);
+      assert.deepEqual(words(fast.data), words(ref.data), `${name} memory, case ${iter}`);
+    }
+  }
+});
+
+test('D3DXMatrixMultiply/Transpose/Scaling/Translation and D3DXVec*Transform/Cross/Normalize match JS handlers bit-for-bit', () => {
+  const A = DATA, B = DATA + 0x40, OUT = DATA + 0x80;
+  for (const [name, argc] of [
+    ['D3DXMatrixMultiply', 3], ['D3DXMatrixMultiplyTranspose', 3], ['D3DXMatrixTranspose', 2],
+    ['D3DXVec3Transform', 3], ['D3DXVec3TransformCoord', 3], ['D3DXVec3TransformNormal', 3],
+    ['D3DXVec4Transform', 3], ['D3DXVec3Cross', 3], ['D3DXVec3Normalize', 2],
+  ]) {
+    for (let iter = 0; iter < 200; iter++) {
+      const a = Array.from({ length: 16 }, () => (rnd() - 0.5) * 40);
+      const b = Array.from({ length: 16 }, () => (rnd() - 0.5) * 40);
+      if (iter % 20 === 0) { a[0] = a[1] = a[2] = 0; }
+      const out = iter % 3 === 0 ? A : OUT;
+      const args = argc === 2 ? [out, A] : [out, A, B];
+      const init = (mem) => { writeF(mem, A, a); writeF(mem, B, b); for (let i = 0; i < 16; i++) mem.write32(OUT + 4 * i, 0xdeadbeef); };
+      const { fast, ref } = both(name, args, init, 0x100);
+      assert.equal(fast.eax, ref.eax, `${name} return value`);
+      assert.deepEqual(words(fast.data), words(ref.data), `${name} memory, case ${iter}`);
+    }
+  }
+  for (const name of ['D3DXMatrixScaling', 'D3DXMatrixTranslation']) {
+    for (let iter = 0; iter < 100; iter++) {
+      const x = value(), y = value(), z = value();
+      const init = (mem) => { for (let i = 0; i < 16; i++) mem.write32(OUT + 4 * i, 0xdeadbeef); };
+      const { fast, ref } = both(name, [OUT, f32bits(x), f32bits(y), f32bits(z)], init, 0x100);
       assert.equal(fast.eax, ref.eax, `${name} return value`);
       assert.deepEqual(words(fast.data), words(ref.data), `${name} memory, case ${iter}`);
     }

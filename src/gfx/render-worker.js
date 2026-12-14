@@ -3,6 +3,7 @@
 // presented frame to the page. Guest memory is shared with the emulator worker: resource contents are read from it
 // (the emulator's fences keep them stable until read), readback pixels written into it while the emulator waits.
 import { createWebGLBackend } from './d3d8-webgl.js';
+import { createWebGPUBackend } from './d3d-webgpu.js';
 import { programsPost } from './program-id.js';
 import { Replayer } from './d3d-mirror.js';
 import { CTL } from './cmd-ring.js';
@@ -18,21 +19,24 @@ const log = (msg) => { if (msg?.event === 'draw-probe-stamp') self.postMessage({
 
 self.onmessage = (e) => {
   const m = e.data;
-  if (m.type === 'init') { try { init(m); } catch (err) { self.postMessage({ type: 'failed', reason: String(err?.stack ?? err) }); if (ctl) Atomics.store(ctl, CTL.READY, -1); } }
+  if (m.type === 'init') { Promise.resolve(init(m)).catch((err) => { self.postMessage({ type: 'failed', reason: String(err?.stack ?? err) }); if (ctl) Atomics.store(ctl, CTL.READY, -1); }); }
   else if (m.type === 'memory') { replayer.mems[m.index] = new GuestMemory({ memory: m.memory }); Atomics.store(ctl, CTL.MEMORIES, m.index); Atomics.notify(ctl, CTL.MEMORIES); } // (a child process's: docs/processes.md)
   else if (m.type === 'dbg') { const [k, v] = String(m.kv ?? '').split('='); if (/^ORTHROS_[A-Z0-9_]+$/.test(k)) globalThis[k] = v === undefined || v === '' ? undefined : Number.isNaN(Number(v)) ? v : Number(v); refreshApiOpt(); }
   else if (m.type === 'capture') { const d = backend?.device; if (d) { if (m.at !== undefined) d.captureAt = d.frame + 1; if (m.draws !== undefined) d.captureDraws = !!m.draws; if (m.count !== undefined) d.countFrames = m.count; } }
   else if (m.type === 'loseContext') { const ext = backend?.gl.getExtension('WEBGL_lose_context'); if (ext) { ext.loseContext(); setTimeout(() => ext.restoreContext(), m.ms ?? 500); } else log('d3d-webgl: WEBGL_lose_context unavailable'); }
 };
 
-function init(m) {
+async function init(m) {
   const o = m.opts ?? {};
   for (const [k, v] of Object.entries(o.globals ?? {})) globalThis[k] = v;
   ctl = new Int32Array(m.ctl); port = m.port;
   const mem = new GuestMemory({ memory: m.memory });
   canvas = new OffscreenCanvas(o.width || 1024, o.height || 768);
   const dump = (name, w, h, rgba) => { try { const c = new OffscreenCanvas(w, h); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer instanceof ArrayBuffer ? rgba.buffer : rgba.slice().buffer, rgba.buffer instanceof ArrayBuffer ? rgba.byteOffset : 0, w * h * 4), w, h), 0, 0); c.convertToBlob({ type: 'image/png' }).then((b) => b.arrayBuffer()).then((ab) => port.postMessage({ type: 'dump', name, data: ab }, [ab])); } catch (err) { log(`dump ${name} failed: ${err.message}`); } };
-  backend = createWebGLBackend(canvas, log, dump);
+  if (globalThis.ORTHROS_WEBGPU === 1 || globalThis.ORTHROS_WEBGPU === 'force') {
+    backend = await createWebGPUBackend(canvas, log);
+  }
+  if (!backend) backend = createWebGLBackend(canvas, log, dump);
   if (!backend) { Atomics.store(ctl, CTL.READY, -1); self.postMessage({ type: 'failed', reason: 'WebGL2 unavailable in the render worker' }); return; }
   programSync(o.programs);
   replayer = new Replayer(new Int32Array(m.ring), {

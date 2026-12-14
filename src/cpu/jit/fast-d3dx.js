@@ -4,10 +4,17 @@
 // handler raises as before). Unit test: tests/jit-fast-d3dx.test.js compares both on random and special inputs.
 
 /** fast API ids (runtime.js fastApi) by D3DX export name, for every d3dx9_NN.dll */
-export const D3DX_FAST = Object.freeze({ D3DXMatrixInverse: 23, D3DXVec2CatmullRom: 24, D3DXVec3CatmullRom: 25, D3DXVec4CatmullRom: 26 });
-export const D3DX_FAST_FIRST = 23, D3DX_FAST_LAST = 26;
+export const D3DX_FAST = Object.freeze({
+  D3DXMatrixInverse: 23, D3DXVec2CatmullRom: 24, D3DXVec3CatmullRom: 25, D3DXVec4CatmullRom: 26,
+  D3DXMatrixMultiply: 32, D3DXMatrixMultiplyTranspose: 33, D3DXMatrixTranspose: 34,
+  D3DXVec3Transform: 35, D3DXVec3TransformCoord: 36, D3DXVec3TransformNormal: 37,
+  D3DXVec4Transform: 38, D3DXVec3Cross: 39, D3DXVec3Normalize: 40,
+  D3DXMatrixScaling: 41, D3DXMatrixTranslation: 42,
+});
+export const D3DX_FAST_FIRST = 23, D3DX_FAST_LAST = 42;
+export const D3DX_FAST_IDS = new Set(Object.values(D3DX_FAST));
 /** f64 locals the emitters use */
-export const D3DX_F64_LOCALS = 40;
+export const D3DX_F64_LOCALS = 48;
 
 /** The fast API id of thunk `key` ('d3dx9_27.dll!D3DXMatrixInverse'), or undefined. */
 export function d3dxFastId(key) {
@@ -79,6 +86,89 @@ export function emitD3dxFast(c, fid, L) {
     const bad = c.if_(); c.get(STATE).i32(0); ret(3); c.end(); void bad;
     for (let i = 0; i < 16; i++) c.get(A0).get(INV + i).get(DET).f64div().f32demote().f32store(4 * i);
     c.get(STATE).get(A0); ret(3);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXMatrixMultiply || fid === D3DX_FAST.D3DXMatrixMultiplyTranspose) { // (out, m1, m2)
+    const A = F, B = F + 16, R = F + 32;
+    guard(A0, 64); guard(A1, 64); guard(A2, 64);
+    for (let i = 0; i < 16; i++) c.get(A1).f32load(4 * i).f64promote().set(A + i);
+    for (let i = 0; i < 16; i++) c.get(A2).f32load(4 * i).f64promote().set(B + i);
+    const trans = fid === D3DX_FAST.D3DXMatrixMultiplyTranspose;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      c.get(A + i * 4).get(B + j).f64mul();
+      for (let k = 1; k < 4; k++) c.get(A + i * 4 + k).get(B + k * 4 + j).f64mul().f64add();
+      c.set(R + (trans ? j * 4 + i : i * 4 + j));
+    }
+    for (let i = 0; i < 16; i++) c.get(A0).get(R + i).f32demote().f32store(4 * i);
+    c.get(STATE).get(A0); ret(3);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXMatrixTranspose) { // (out, m)
+    const M = F;
+    guard(A0, 64); guard(A1, 64);
+    for (let i = 0; i < 16; i++) c.get(A1).f32load(4 * i).f64promote().set(M + i);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) c.get(A0).get(M + j * 4 + i).f32demote().f32store(4 * (i * 4 + j));
+    c.get(STATE).get(A0); ret(2);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXVec3Transform || fid === D3DX_FAST.D3DXVec3TransformCoord || fid === D3DX_FAST.D3DXVec3TransformNormal || fid === D3DX_FAST.D3DXVec4Transform) { // (out, v, m)
+    const isV4 = fid === D3DX_FAST.D3DXVec4Transform, isNorm = fid === D3DX_FAST.D3DXVec3TransformNormal, isCoord = fid === D3DX_FAST.D3DXVec3TransformCoord;
+    const outN = isNorm || isCoord ? 3 : 4, inN = isV4 ? 4 : 3;
+    const V = F, R = F + 4;
+    guard(A0, outN * 4); guard(A1, inN * 4); guard(A2, 64);
+    for (let i = 0; i < inN; i++) c.get(A1).f32load(4 * i).f64promote().set(V + i);
+    for (let j = 0; j < 4; j++) {
+      if (isNorm && j === 3) continue;
+      c.get(V).get(A2).f32load(4 * j).f64promote().f64mul();
+      c.get(V + 1).get(A2).f32load(4 * (4 + j)).f64promote().f64mul().f64add();
+      c.get(V + 2).get(A2).f32load(4 * (8 + j)).f64promote().f64mul().f64add();
+      if (isV4) c.get(V + 3).get(A2).f32load(4 * (12 + j)).f64promote().f64mul().f64add();
+      else if (!isNorm) c.get(A2).f32load(4 * (12 + j)).f64promote().f64add();
+      else c.f64c(0).get(A2).f32load(4 * (12 + j)).f64promote().f64mul().f64add();
+      c.set(R + j);
+    }
+    if (isCoord) {
+      c.get(R + 3).f64c(0).f64eq();
+      const zeroW = c.if_(); c.f64c(1).set(R + 3); c.end(); void zeroW;
+      for (let j = 0; j < 3; j++) c.get(A0).get(R + j).get(R + 3).f64div().f32demote().f32store(4 * j);
+    } else {
+      for (let j = 0; j < outN; j++) c.get(A0).get(R + j).f32demote().f32store(4 * j);
+    }
+    c.get(STATE).get(A0); ret(3);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXVec3Cross) { // (out, v1, v2)
+    const V1 = F, V2 = F + 3, R = F + 6;
+    guard(A0, 12); guard(A1, 12); guard(A2, 12);
+    for (let i = 0; i < 3; i++) c.get(A1).f32load(4 * i).f64promote().set(V1 + i);
+    for (let i = 0; i < 3; i++) c.get(A2).f32load(4 * i).f64promote().set(V2 + i);
+    c.get(V1 + 1).get(V2 + 2).f64mul().get(V1 + 2).get(V2 + 1).f64mul().f64sub().set(R);
+    c.get(V1 + 2).get(V2 + 0).f64mul().get(V1 + 0).get(V2 + 2).f64mul().f64sub().set(R + 1);
+    c.get(V1 + 0).get(V2 + 1).f64mul().get(V1 + 1).get(V2 + 0).f64mul().f64sub().set(R + 2);
+    for (let i = 0; i < 3; i++) c.get(A0).get(R + i).f32demote().f32store(4 * i);
+    c.get(STATE).get(A0); ret(3);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXVec3Normalize) { // (out, v)
+    const V = F, L = F + 3;
+    guard(A0, 12); guard(A1, 12);
+    for (let i = 0; i < 3; i++) c.get(A1).f32load(4 * i).f64promote().set(V + i);
+    c.get(V).get(V).f64mul().get(V + 1).get(V + 1).f64mul().f64add().get(V + 2).get(V + 2).f64mul().f64add().f64sqrt().set(L);
+    c.get(L).f64c(0).f64gt();
+    const nz = c.if_();
+    for (let i = 0; i < 3; i++) c.get(A0).get(V + i).get(L).f64div().f32demote().f32store(4 * i);
+    c.else_();
+    for (let i = 0; i < 3; i++) c.get(A0).f32c(0).f32store(4 * i);
+    c.end(); void nz;
+    c.get(STATE).get(A0); ret(2);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXMatrixScaling || fid === D3DX_FAST.D3DXMatrixTranslation) { // (out, x, y, z)
+    guard(A0, 64);
+    for (let i = 0; i < 16; i++) c.get(A0).f32c(i % 5 === 0 ? 1 : 0).f32store(4 * i);
+    const offs = fid === D3DX_FAST.D3DXMatrixScaling ? [0, 20, 40] : [48, 52, 56];
+    for (let i = 0; i < 3; i++) c.get(A0).get(SP).f32load(8 + 4 * i).f64promote().f32demote().f32store(offs[i]);
+    c.get(STATE).get(A0); ret(4);
     return;
   }
   // D3DXVec{2,3,4}CatmullRom(out, v0, v1, v2, v3, s)

@@ -172,6 +172,7 @@ function pushFloatRangeTest(c, bits) {
   return c.get(bits).i64(31n).i64shr_u().wrap().i32(0x38100000 * 2).sub().i32((0x47e00000 - 0x38100000) * 2);
 }
 function roundPC(E, op, insn, narrowOps = false, bounded = false) {
+  if (E.x87Fast) return; // fast x87 mode: native f64/f32 arithmetic without 24-bit grid / TwoSum emulation
   const c = E.c;
   // mode known statically (region specialized for it): 53/64-bit precision rounds nothing; 24-bit precision
   // with rounding to nearest keeps only the result tests
@@ -397,7 +398,7 @@ function pushCut24(E, f, bits) {
  * roundPC leaves no NaN result: the static directed 24-bit path (roundDirected24) exits for every non-normal result but
  * zeros and (x87Bounds, roundTowardZeroBounded) the infinity of a product with an infinite operand — NaNs always exit.
  */
-function roundPCExcludesNaN(E) { return E.fpcStatic !== null && (E.fpcStatic & 0x300) === 0 && E.fpcStatic !== 0; }
+function roundPCExcludesNaN(E) { return !E.x87Fast && E.fpcStatic !== null && (E.fpcStatic & 0x300) === 0 && E.fpcStatic !== 0; }
 /**
  * f32 of L_F64A rounded by a directed rounding (1 down, 2 up, 3 toward zero): f32.demote rounds to nearest, then one
  * step (the integer pattern +-1, through zero to the smallest denormal) when it went the wrong way; overflow to
@@ -405,6 +406,7 @@ function roundPCExcludesNaN(E) { return E.fpcStatic !== null && (E.fpcStatic & 0
  */
 function pushF32Directed(E, rc, narrowV = false) {
   const c = E.c;
+  if (E.x87Fast) { c.get(L_F64A).f32demote(); return; }
   // 24-bit precision: a value that is already a float (every result in the float range) is stored as is — one compare
   // instead of the magnitudes' (two absolute values, their constants loaded in the hot path); under 53 / 64-bit
   // precision the values rarely are, the compare would only add to the store
@@ -701,6 +703,7 @@ function arithF32(E, insn, op) {
   const [x, y] = op === 5 || op === 7 ? [L_F32B, L_F32A] : [L_F32A, L_F32B];
   E.count(PF.x87Arith); // (profiling translations only, as every count below)
   c.get(x).get(y); F32_OP[op === 5 || op === 7 ? op - 1 : op](c); c.set(L_F32C);
+  if (E.x87Fast) return;
   const done = c.block();
   // exponent field in [1, 254] (a normal float): the bits shifted left by one (the sign out) are in [2^24, 255 * 2^24) —
   // `lea -0x1000000(, x, 2) ; cmp ; jb` after the move from the XMM register, where the field extracted by a shift and a
@@ -734,6 +737,7 @@ function arithF32(E, insn, op) {
  */
 function roundF32(E, insn, op) {
   const c = E.c;
+  if (E.x87Fast) { c.f32demote().set(L_F32C); return; }
   c.set(L_F64C);
   E.count(PF.x87Arith);
   const done = c.block();
@@ -805,7 +809,7 @@ function arith(op, doPop, integer) {
       // a NaN result follows the x87 rule (operand NaN / larger significand / IE and the indefinite): the
       // x87NanArith kernel on the hinted-unlikely path (emitNanF64 inline with x87Cold 'inline')
       E.count(PF.x87Arith);
-      if (!noNaN) {
+      if (!noNaN && !E.x87Fast) {
         c.get(L_F64C).get(L_F64C).f64ne(); const nan = c.hint(false).if_();
         E.count(PF.x87ColdEntry);
         if (coldCall(E)) { E.count(PF.x87ColdCall); swOut(E); c.get(L_STATE).get(L_F64A).get(L_F64B).call(IMP_X87_NANARITH).set(L_F64C); swIn(E); }

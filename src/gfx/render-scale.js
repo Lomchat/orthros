@@ -21,10 +21,12 @@
 
 /** the scales the controller moves through, largest first (never below the last) */
 export const SCALE_STEPS = Object.freeze([1, 0.85, 0.75, 0.6, 0.5]);
+/** extra low step available only on software rasterizers when frames remain heavily over budget */
+const SW_SCALE_STEPS = Object.freeze([1, 0.85, 0.75, 0.6, 0.5, 0.4]);
 /** a fixed scale's lower bound */
 const FIXED_MIN = 0.25;
-/** frames render-bound this long before a step down; under budget this long before a step up (ms) */
-const DOWN_MS = 1500, UP_MS = 4000;
+/** frames render-bound this long before a step down; fast path when > 2x budget; under budget this long before a step up (ms) */
+const DOWN_MS = 1500, DOWN_FAST_MS = 600, UP_MS = 4000;
 /** after a change, the frames of this long are not judged (their GL work straddles the change) */
 const SETTLE_MS = 500;
 /** a step down that brought no gain is undone and the next one waits this long (ms) */
@@ -71,13 +73,26 @@ export function resampleRgba(src, w, h, dw, dh) {
   return out;
 }
 
-/** The mode a value of ORTHROS_RENDER_SCALE asks for: { mode: 'auto' | 'off' | 'fixed', s } (software: no GPU). */
-export function scaleMode(v, software) {
+/**
+ * The mode a value of ORTHROS_RENDER_SCALE asks for: { mode: 'auto' | 'off' | 'fixed', s }.
+ * `gpu` may be a boolean (`software` flag, legacy callers/tests) or a gpuClass string
+ * ('software' | 'integrated' | 'discrete' | 'unknown').
+ * Defaults (v === undefined):
+ * - software rasterizer: auto starting immediately at 0.5 (4x fewer pixels from frame 1)
+ * - integrated GPU: auto starting at 1 (native sharpness until render time exceeds budget)
+ * - discrete / unknown GPU: off (always native 1.0 unless explicitly enabled)
+ */
+export function scaleMode(v, gpu) {
   if (v === 'off' || v === 0 || v === '0' || v === false) return { mode: 'off', s: 1 };
   const n = typeof v === 'number' ? v : typeof v === 'string' && v !== '' && v !== 'auto' ? Number(v) : NaN;
   if (n > 0 && n <= 1) return { mode: 'fixed', s: Math.max(FIXED_MIN, n) };
-  // (auto only when asked: measured without an fps gain on a 4-core GPU-less machine, 2026-11-09 — docs/render-worker.md)
-  return v === 'auto' && software ? { mode: 'auto', s: null } : { mode: 'off', s: 1 };
+  const kind = typeof gpu === 'string' ? gpu : gpu ? 'software' : 'discrete';
+  if (v === 'auto') return { mode: 'auto', s: kind === 'software' ? 0.5 : 1 };
+  if (v === undefined || v === '') {
+    if (kind === 'software') return { mode: 'auto', s: 0.5 };
+    if (kind === 'integrated') return { mode: 'auto', s: 1 };
+  }
+  return { mode: 'off', s: 1 };
 }
 
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
@@ -98,42 +113,59 @@ export class ScaleController {
   }
   /** the scale changed at `now`: the frames measured before it no longer count */
   changed(now) { this.changedAt = now; this.samples.length = 0; }
-  /** the scale for the next frames (`s` the current one, `budget` the frame budget in ms) */
-  decide(now, s, budget) {
+  /** the scale for the next frames (`s` the current one, `budget` the frame budget in ms, `steps` scale ladder) */
+  decide(now, s, budget, steps = SCALE_STEPS, software = false) {
     const since = now - this.changedAt;
     // (the frames of the last `ms` at this scale, at least the last `n` of them: a menu at 2-3 fps has few frames per window)
     const window = (ms, n) => {
       const ok = this.samples.filter((x) => x.s === s && x.t >= this.changedAt + SETTLE_MS), recent = ok.filter((x) => x.t >= now - ms);
       return recent.length >= n ? recent : ok.slice(-n);
     };
-    const k = SCALE_STEPS.indexOf(s);
+    const k = steps.indexOf(s);
     // the verdict on the last step down: neither the render time nor the frame interval lower by 8 % (the frames bound
     // by work that does not scale with pixels — vertices, uploads, the replay, the emulator itself): undone, and the
-    // next step down waits, twice longer at each such verdict (30 s, 1 min, ... 10 min: no oscillation)
+    // next step down waits, twice longer at each such verdict (30 s, 1 min, ... 10 min: no oscillation).
+    // On software rasterizers (SwiftShader/llvmpipe), scene transitions (load screen -> 3D map) can raise frame cost
+    // during the 3 s verdict window even though scaling saves 4x-6x pixel work, so never undo back to 1.0 when still over budget.
     if (this.downFrom) {
-      if (since < GAIN_MS + SETTLE_MS) return s;
-      const w = window(GAIN_MS, 4);
-      if (w.length < 4) return s;
-      const from = this.downFrom, r = median(w.map((x) => x.r)), i = median(w.map((x) => x.i));
-      this.downFrom = null;
-      if (r > 0.92 * from.r && i > 0.92 * from.i) { this.hold = Math.min(MAX_HOLD_MS, this.hold ? 2 * this.hold : NO_GAIN_HOLD_MS); this.noDownUntil = now + this.hold; this.undone++; return from.s; }
-      this.kept++; this.hold = 0; // (a step that helped: the next ones are tried without the backed-off wait)
+      if (software) { this.downFrom = null; this.kept++; this.hold = 0; }
+      else {
+        if (since < GAIN_MS + SETTLE_MS) return s;
+        const w = window(GAIN_MS, 4);
+        if (w.length < 4) return s;
+        const from = this.downFrom, r = median(w.map((x) => x.r)), i = median(w.map((x) => x.i));
+        this.downFrom = null;
+        if (r > 0.92 * from.r && i > 0.92 * from.i) { this.hold = Math.min(MAX_HOLD_MS, this.hold ? 2 * this.hold : NO_GAIN_HOLD_MS); this.noDownUntil = now + this.hold; this.undone++; return from.s; }
+        this.kept++; this.hold = 0; // (a step that helped: the next ones are tried without the backed-off wait)
+      }
     }
-    if (since >= DOWN_MS + SETTLE_MS && k >= 0 && k < SCALE_STEPS.length - 1 && now >= this.noDownUntil) {
-      const w = window(DOWN_MS, 4);
-      if (w.length >= 4) {
-        const r = median(w.map((x) => x.r)), i = median(w.map((x) => x.i));
-        if (r > budget && i > budget * 1.05 && r >= 0.75 * i) { this.downFrom = { s, r, i }; return SCALE_STEPS[k + 1]; }
+    if (since >= DOWN_FAST_MS + SETTLE_MS && k >= 0 && k < steps.length - 1 && now >= this.noDownUntil) {
+      const wFast = window(DOWN_FAST_MS, 3);
+      const rFast = wFast.length >= 3 ? median(wFast.map((x) => x.r)) : 0;
+      const iFast = wFast.length >= 3 ? median(wFast.map((x) => x.i)) : 0;
+      const heavy = wFast.length >= 3 && rFast > 2 * budget && iFast > budget * 1.1 && rFast >= 0.7 * iFast;
+      const w = heavy ? wFast : since >= DOWN_MS + SETTLE_MS ? window(DOWN_MS, 4) : [];
+      if (w.length >= (heavy ? 3 : 4)) {
+        const r = heavy ? rFast : median(w.map((x) => x.r)), i = heavy ? iFast : median(w.map((x) => x.i));
+        if (r > budget && i > budget * 1.05 && r >= 0.7 * i) {
+          // Jump straight to the step whose pixel ratio (~ s^2) fits the budget instead of timidly stepping 1 -> 0.85
+          // (where frame-to-frame scene variance on SwiftShader can mask the 8% gain check and trigger a 30s backoff).
+          const est = s * Math.sqrt(budget / r);
+          let nextK = k + 1;
+          while (nextK + 1 < steps.length && steps[nextK] > est * 1.04) nextK++;
+          this.downFrom = { s, r, i };
+          return steps[nextK];
+        }
       }
     }
     if (since >= UP_MS + SETTLE_MS && k > 0) {
       const w = window(UP_MS, 6);
       if (w.length >= 6) {
-        const up = SCALE_STEPS[k - 1], r = median(w.map((x) => x.r)) * (up / s) ** 2;
+        const up = steps[k - 1], r = median(w.map((x) => x.r)) * (up / s) ** 2;
         if (r < 0.75 * budget) return up;
       }
     }
-    if (k < 0) return SCALE_STEPS.find((x) => x <= s) ?? SCALE_STEPS[SCALE_STEPS.length - 1]; // (from a fixed scale back to auto)
+    if (k < 0) return steps.find((x) => x <= s) ?? steps[steps.length - 1]; // (from a fixed scale back to auto)
     return s;
   }
 }
@@ -143,26 +175,29 @@ export class ScaleController {
  * time (ms). `stats`: the device statistics' `rscale` record (cumulative: readers take differences).
  */
 export class RenderScale {
-  /** @param {{ software: boolean, busy: () => number, now?: () => number }} o */
+  /** @param {{ software?: boolean, gpuKind?: string, busy: () => number, now?: () => number }} o */
   constructor(o) {
-    this.software = !!o.software; this.busy = o.busy; this.now = o.now ?? (() => performance.now());
+    this.gpuKind = o.gpuKind ?? (o.software ? 'software' : 'discrete');
+    this.software = this.gpuKind === 'software';
+    this.integrated = this.gpuKind === 'integrated';
+    this.busy = o.busy; this.now = o.now ?? (() => performance.now());
     this.ctl = new ScaleController(); this.lastT = null; this.lastBusy = 0; this.modeKey = undefined; this.mode = null;
-    this.stats = { mode: 'off', s: 1, changes: 0, min: 1, frames: 0, renderMs: 0, intervalMs: 0, software: this.software };
+    this.stats = { mode: 'off', s: 1, changes: 0, min: 1, frames: 0, renderMs: 0, intervalMs: 0, software: this.software, gpuKind: this.gpuKind };
   }
   /** the mode now (the debug global read at every present: switchable within a session) */
   currentMode() {
     const v = globalThis.ORTHROS_RENDER_SCALE;
-    if (v !== this.modeKey || !this.mode) { this.modeKey = v; this.mode = scaleMode(v, this.software); this.stats.mode = this.mode.mode; this.reset(); }
+    if (v !== this.modeKey || !this.mode) { this.modeKey = v; this.mode = scaleMode(v, this.gpuKind); this.stats.mode = this.mode.mode; this.reset(); }
     return this.mode;
   }
-  /** the scale the targets are created with (a fixed scale from the start) */
-  initial() { const m = this.currentMode(); return m.mode === 'fixed' ? m.s : 1; }
+  /** the scale the targets are created with (fixed scale, or auto's starting scale — 0.5 on software GPUs) */
+  initial() { const m = this.currentMode(); return m.mode === 'off' ? 1 : (m.s ?? 1); }
   /** measurement state dropped (mode change, context loss) */
   reset() { this.lastT = null; this.ctl = new ScaleController(); this.ctl.changed(this.now()); }
   /** A frame was presented and flushed at scale `s`: measured; the scale for the next frame returned. */
   present(s) {
     const m = this.currentMode(), now = this.now();
-    // (measured in every mode on a software GPU, or with a forced scale: the statistics compare phases of either mode)
+    // (measured in every mode on a software/integrated GPU, or with a forced scale)
     if (m.mode === 'off' && !this.software) return 1;
     const busy = this.busy?.() ?? 0, st = this.stats;
     if (this.lastT !== null) {
@@ -174,7 +209,7 @@ export class RenderScale {
     if (m.mode !== 'auto') return m.s;
     const budget = Number(globalThis.ORTHROS_RENDER_BUDGET) > 0 ? Number(globalThis.ORTHROS_RENDER_BUDGET) : 1000 / 30;
     const c = this.ctl, k0 = c.kept, u0 = c.undone;
-    const next = c.decide(now, s, budget);
+    const next = c.decide(now, s, budget, this.software ? SW_SCALE_STEPS : SCALE_STEPS, this.software);
     st.kept = (st.kept ?? 0) + c.kept - k0; st.undone = (st.undone ?? 0) + c.undone - u0; // (steps down kept / undone for no gain)
     if (next !== s) this.ctl.changed(now);
     return next;

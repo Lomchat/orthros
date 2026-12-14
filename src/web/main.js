@@ -17,7 +17,7 @@ import { accountState, redeemCode } from './account.js';
 import { pickLang } from './lang.js';
 import { linkRate } from '../vfs/data-client.js';
 import { dataWorkerWanted } from '../vfs/net-link.js';
-import { gpuInfo } from './gpu-class.js';
+import { gpuInfo, gpuClass } from './gpu-class.js';
 import { vkOfCode } from '../win32/vk-scan.js';
 import { largestMode, parseMode as screenParam } from '../win32/display-modes.js';
 import { profileIniUsesMode } from '../vfs/profile-ini.js';
@@ -315,7 +315,12 @@ async function start(name, language = null) {
   // screen, the harness's runs keeping the resolution their scenarios were written for)
   const screenPx = screenParam(params.get('screen')) ?? [Math.round(screen.width * (devicePixelRatio || 1)), Math.round(screen.height * (devicePixelRatio || 1))];
   const { width: gw, height: gh } = manifest.display;
-  opts.displayMode = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? largestMode({ width: gw, height: gh, nominal: [gw, gh], screenSize: screenPx }).join('x') : '';
+  // Cap automatic first-launch resolution by GPU class so integrated/software GPUs never start in 1440p/4K
+  const gpuKind = gpuClass(gpuInfo().renderer);
+  const autoScreenPx = !params.has('screen') && (gpuKind === 'software' || gpuKind === 'integrated')
+    ? [Math.min(screenPx[0], gpuKind === 'software' ? 1024 : 1920), Math.min(screenPx[1], gpuKind === 'software' ? 768 : 1080)]
+    : screenPx;
+  opts.displayMode = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? largestMode({ width: gw, height: gh, nominal: [gw, gh], screenSize: autoScreenPx }).join('x') : '';
   // (this browser's snapshot of the game, docs/snapshot.md: the machine goes on from it)
   let snapshot = null;
   const sources = await sourcesReq;

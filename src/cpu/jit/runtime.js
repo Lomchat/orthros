@@ -10,7 +10,7 @@ import { addAtanKernels } from './fpmath-atan.js';
 import { addNanKernels } from './fpmath-nan.js';
 import { addRoundKernels } from './fpmath-round.js';
 import { addX87ColdKernels } from './fpmath-x87cold.js';
-import { emitD3dxFast, D3DX_FAST_FIRST, D3DX_FAST_LAST, D3DX_F64_LOCALS } from './fast-d3dx.js';
+import { emitD3dxFast, D3DX_FAST_LAST, D3DX_FAST_IDS, D3DX_F64_LOCALS } from './fast-d3dx.js';
 
 /**
  * Transcendental kernels of the runtime module, in the order the region modules import them
@@ -705,9 +705,9 @@ export function buildRuntime(opts = {}) {
           const fx = c.if_(); // (an effect's technique: FB = its slots)
           c.get(SP).i32load(4).i32load(12).i32(FX_SLOTS).add().set(FB);
           c.get(TM).i32(DEFER_TECH).and();
-          const tq = c.if_(); c.get(FB).get(SP).i32load(8).i32load(0).i32store(0); c.end(); void tq; // (its pass count)
+          const tq = c.if_(); c.get(FB).get(SP).i32load(8).i32load(0).i32store(0); c.end(); void tq; // (SetTechnique: pass count)
           c.get(TM).i32(DEFER_BEGIN).and();
-          const bg = c.if_(); // (the pass count answered; the record's pointer cleared)
+          const bg = c.if_(); // (Begin: the pass count answered; the record's pointer cleared)
           c.get(SP).i32load(8).tee(FV); const out = c.if_(); c.get(FV).get(FB).i32load(0).i32store(0); c.end(); void out;
           c.get(P).i32(0).i32store(12);
           c.get(FB).i32(0).i32store(4); // (the restore list of an earlier Begin: not this one's)
@@ -932,7 +932,7 @@ export function buildRuntime(opts = {}) {
           c.get(STATE).i32(0); ret(1); break;
         }
         default: // pure D3DX math (fast-d3dx.js)
-          if (k >= D3DX_FAST_FIRST && k <= D3DX_FAST_LAST) emitD3dxFast(c, k, { STATE, SP, A0, A1, A2, T: [TM, N, P], F: VP + 1, notHandled, ret });
+          if (D3DX_FAST_IDS.has(k)) emitD3dxFast(c, k, { STATE, SP, A0, A1, A2, T: [TM, N, P], F: VP + 1, notHandled, ret });
           else c.br(notHandled);
           break;
       }

@@ -582,14 +582,13 @@ export function d3dCore(vm) {
       this.dev.gfx?.lockBuffer?.(this, flags, off, size);
       mem.write32(pp, this.mem + off);
       if (this.locked) {
-        // (the latest lock goes under the new one: [offset, size, flags, locks] — past LOCK_NEST entries the two oldest
-        // merge into one wider range standing for both, so a program that never unlocks keeps a bounded list)
+        // (the latest lock goes under the new one: [offset, size, flags, locks] — past LOCK_NEST entries merge into the
+        // oldest entry in place without shifting the whole array on every NOOVERWRITE lock)
         const st = this.lockStack ??= [];
-        st.push(this.lockOff, this.lockSize, this.lockFlags, 1);
-        if (st.length > 4 * LOCK_NEST) {
-          const lo = Math.min(st[0], st[4]), hi = Math.max(st[0] + st[1], st[4] + st[5]);
-          st.splice(0, 8, lo, hi - lo, (st[2] & st[6] & 0x10) | ((st[2] | st[6]) & ~0x10), st[3] + st[7]); // (read-only only if both were)
-        }
+        if (st.length >= 4 * LOCK_NEST) {
+          const lo = Math.min(st[0], this.lockOff), hi = Math.max(st[0] + st[1], this.lockOff + this.lockSize);
+          st[0] = lo; st[1] = hi - lo; st[2] = (st[2] & this.lockFlags & 0x10) | ((st[2] | this.lockFlags) & ~0x10); st[3]++;
+        } else st.push(this.lockOff, this.lockSize, this.lockFlags, 1);
       }
       this.locked = true; this.lockOff = off; this.lockSize = size ? Math.min(size, this.length - off) : this.length - off; this.lockFlags = flags;
       return D3D_OK;

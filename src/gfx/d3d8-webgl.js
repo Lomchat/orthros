@@ -252,17 +252,28 @@ export class WebGLDevice {
     // adaptive internal render resolution (render-scale.js): the scale of the back buffers and of the render targets of
     // their size (1: off); its controller measures the frames when the GPU is a software rasterizer (or a scale is forced)
     this.tmpRect = [0, 0, 0, 0];
-    this.rsc = new RenderScale({ software: opts.software ?? gpuClass(gpuInfo(gl).renderer) === 'software', busy: () => opts.busySource?.busyMs ?? this.ownBusyMs() });
-    this.rscale = this.rsc.initial(); this.stats.rscale = this.rsc.stats; this.rsc.stats.s = this.rscale; this.rsc.stats.min = this.rscale; if (this.stats.gpu) { this.stats.gpu.scale = this.rscale; this.stats.gpu.scaleChanges = 0; }
-    if (this.rsc.mode.mode !== 'off') this.log(`d3d-webgl: render scale ${this.rsc.mode.mode}${this.rsc.mode.mode === 'fixed' ? ' ' + this.rscale : ''} (renderer ${this.rsc.software ? 'software' : 'hardware'})`);
+    const gpuKind = opts.software === true ? 'software' : opts.software === false ? 'discrete' : gpuClass(gpuInfo(gl).renderer);
+    this.rsc = new RenderScale({ gpuKind, busy: () => opts.busySource?.busyMs ?? this.ownBusyMs() });
+    this.rscale = this.autoScaleFloor(dev) ? 1 : this.rsc.initial();
+    this.stats.rscale = this.rsc.stats; this.rsc.stats.s = this.rscale; this.rsc.stats.min = this.rscale; if (this.stats.gpu) { this.stats.gpu.scale = this.rscale; this.stats.gpu.scaleChanges = 0; }
+    if (this.rsc.mode.mode !== 'off') this.log(`d3d-webgl: render scale ${this.rsc.mode.mode} ${this.rscale} (gpu ${gpuKind})`);
     gl.bindVertexArray(this.vao);
     this.reset(dev);
+  }
+  /** small back buffers (<= 400x300, e.g. legacy 2D / conformance tests) stay at native scale in auto mode */
+  autoScaleFloor(dev = this.dev) {
+    const pp = dev?.pp;
+    return this.rsc.currentMode().mode === 'auto' && pp && pp.width * pp.height <= 400 * 300;
   }
   reset(dev) {
     const gl = this.gl;
     this.dev = dev;
     const c = gl.canvas;
     if (c.width !== dev.pp.width || c.height !== dev.pp.height) { c.width = dev.pp.width; c.height = dev.pp.height; }
+    if (this.rsc.currentMode().mode === 'auto') {
+      const target = this.autoScaleFloor(dev) ? 1 : this.rsc.initial();
+      if (target !== this.rscale) { this.rscale = target; this.rsc.stats.s = target; if (this.stats.gpu) this.stats.gpu.scale = target; }
+    }
     this.dropTargets();
     this.invalidateGlState();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -492,8 +503,7 @@ export class WebGLDevice {
       const bs = s.fmt === FMT.DXT1 ? 8 : 16;
       if (whole) {
         const data = this.mem.bytes(s.mem, surfaceBytes(s.fmt, s.width, s.height));
-        if (alloc[slot] === glf) gl.compressedTexSubImage2D(target, level, 0, 0, s.width, s.height, glf, data);
-        else gl.compressedTexImage2D(target, level, glf, s.width, s.height, 0, data);
+        this.uploadCompressedTex(alloc[slot] === glf, target, level, 0, 0, s.width, s.height, glf, data);
         alloc[slot] = glf;
         return;
       }
@@ -502,7 +512,7 @@ export class WebGLDevice {
       let data;
       if (rowBytes === s.pitch) data = this.mem.bytes(src, rows * rowBytes);
       else { data = new Uint8Array(rows * rowBytes); const u8 = this.mem.u8; for (let y = 0; y < rows; y++) data.set(u8.subarray(src + y * s.pitch, src + y * s.pitch + rowBytes), y * rowBytes); }
-      gl.compressedTexSubImage2D(target, level, x0, y0, w, h, glf, data);
+      this.uploadCompressedTex(true, target, level, x0, y0, w, h, glf, data);
       return;
     }
     const tc = performance.now();
@@ -568,6 +578,56 @@ export class WebGLDevice {
     const t = s.owner;
     this.log(`d3d-webgl: placeholder-looking texture #${t?.id ?? s.id} ${s.width}x${s.height} fmt ${s.fmt} (${Math.round(magenta * 100 / n)}% magenta) levels ${t?.levels?.length} usage 0x${(t?.usage ?? 0).toString(16)} pool ${t?.pool} locks ${t?.lockCount ?? 0} updated ${t?.updatedFrom ? 'yes' : 'no'} created at ${t?.origin ?? '?'}${t?.apiTrail ? '\n  API calls before creation:\n  ' + t.apiTrail.join('\n  ') : ''}`);
   }
+  /**
+   * Non-shared scratch view holding a copy of `src[at .. at + len)` for browsers (Firefox) whose WebGL2 bindings
+   * reject SharedArrayBuffer-backed or 2 GiB TypedArrays in bufferData / bufferSubData / compressedTexImage2D.
+   */
+  copyToScratch(src, at, len) {
+    if (!this.bufScratch || this.bufScratch.length < len) this.bufScratch = new Uint8Array(Math.max(len, Math.min(4 << 20, (this.bufScratch?.length ?? 65536) * 2)));
+    this.bufScratch.set(src.subarray(at, at + len), 0);
+    return this.bufScratch.subarray(0, len);
+  }
+  /** Upload `len` bytes from `src` at `at` via gl.bufferData, falling back transparently if GL rejects SAB/2 GiB views. */
+  uploadBufData(target, src, usage, at, len) {
+    const gl = this.gl;
+    if (len <= 0) { gl.bufferData(target, 0, usage); return; }
+    const shared = typeof SharedArrayBuffer !== 'undefined' && src.buffer instanceof SharedArrayBuffer;
+    const mode = shared || src.byteLength >= 0x80000000 ? (this.glCtx.bufUploadMode ?? 0) : 0;
+    if (mode === 0) {
+      try { gl.bufferData(target, src, usage, at, len); return; }
+      catch (e) { if (!(e instanceof TypeError || e instanceof RangeError) || (!shared && src.byteLength < 0x80000000)) throw e; this.glCtx.bufUploadMode = 1; }
+    }
+    if ((this.glCtx.bufUploadMode ?? 0) === 1) {
+      try { gl.bufferData(target, src.subarray(at, at + len), usage); return; }
+      catch (e) { if (!(e instanceof TypeError || e instanceof RangeError)) throw e; this.glCtx.bufUploadMode = 2; this.log('d3d-webgl: GL rejects SharedArrayBuffer views in bufferData; copying through a staging scratch'); }
+    }
+    gl.bufferData(target, this.copyToScratch(src, at, len), usage);
+  }
+  /** Upload `len` bytes from `src` at `at` into `dstOff` via gl.bufferSubData, with the same SAB/2 GiB fallback. */
+  uploadBufSubData(target, dstOff, src, at, len) {
+    const gl = this.gl;
+    if (len <= 0) return;
+    const shared = typeof SharedArrayBuffer !== 'undefined' && src.buffer instanceof SharedArrayBuffer;
+    const mode = shared || src.byteLength >= 0x80000000 ? (this.glCtx.bufUploadMode ?? 0) : 0;
+    if (mode === 0) {
+      try { gl.bufferSubData(target, dstOff, src, at, len); return; }
+      catch (e) { if (!(e instanceof TypeError || e instanceof RangeError) || (!shared && src.byteLength < 0x80000000)) throw e; this.glCtx.bufUploadMode = 1; }
+    }
+    if ((this.glCtx.bufUploadMode ?? 0) === 1) {
+      try { gl.bufferSubData(target, dstOff, src.subarray(at, at + len)); return; }
+      catch (e) { if (!(e instanceof TypeError || e instanceof RangeError)) throw e; this.glCtx.bufUploadMode = 2; this.log('d3d-webgl: GL rejects SharedArrayBuffer views in bufferSubData; copying through a staging scratch'); }
+    }
+    gl.bufferSubData(target, dstOff, this.copyToScratch(src, at, len));
+  }
+  /** Upload compressed DXT data, copying out of SharedArrayBuffer if the browser rejects shared texture uploads. */
+  uploadCompressedTex(sub, target, level, x, y, w, h, glf, data) {
+    const gl = this.gl;
+    const shared = typeof SharedArrayBuffer !== 'undefined' && data.buffer instanceof SharedArrayBuffer;
+    const send = (d) => (sub ? gl.compressedTexSubImage2D(target, level, x, y, w, h, glf, d) : gl.compressedTexImage2D(target, level, glf, w, h, 0, d));
+    if (shared && this.glCtx.texUploadCopy) { send(this.copyToScratch(data, 0, data.length)); return; }
+    try { send(data); }
+    catch (e) { if (!shared || !(e instanceof TypeError || e instanceof RangeError)) throw e; this.glCtx.texUploadCopy = true; send(this.copyToScratch(data, 0, data.length)); }
+  }
   glBuffer(b, kind) {
     const gl = this.gl;
     let g = this.buffers.get(b.id);
@@ -579,8 +639,17 @@ export class WebGLDevice {
       // (uploads read the guest memory through offsets into its one view: no view object per upload; a length of 0
       // would mean "to the end of the source" to GL. A render worker's mirror buffer may hold its own copy instead.)
       const src = b.shadow ?? this.mem.u8, at = b.shadow ? 0 : b.mem >>> 0;
-      if (g.size !== b.length) { if (b.length > 0) gl.bufferData(target, src, b.usage & 0x200 ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW, at, b.length); else gl.bufferData(target, 0, gl.STATIC_DRAW); g.size = b.length; this.stats.bufBytes = (this.stats.bufBytes ?? 0) + b.length; }
-      else { const s = b.dirtyRange ? b.dirtyLo : 0, e = b.dirtyRange ? b.dirtyHi : b.length; if (e > s) gl.bufferSubData(target, s, src, at + s, e - s); this.stats.bufBytes = (this.stats.bufBytes ?? 0) + Math.max(0, e - s); }
+      const usage = b.usage & 0x200 ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
+      if (g.size !== b.length) { this.uploadBufData(target, src, usage, at, b.length); g.size = b.length; this.stats.bufBytes = (this.stats.bufBytes ?? 0) + b.length; }
+      else {
+        const s = b.dirtyRange ? b.dirtyLo : 0, e = b.dirtyRange ? b.dirtyHi : b.length;
+        if (e > s) {
+          // (dynamic whole-buffer rewrite: orphan the GPU store so drivers on integrated GPUs do not stall on in-flight draws)
+          if ((b.usage & 0x200) && s === 0 && e === b.length && this.glCtx.orphanDynamic !== false) this.uploadBufData(target, src, usage, at, b.length);
+          else this.uploadBufSubData(target, s, src, at + s, e - s);
+        }
+        this.stats.bufBytes = (this.stats.bufBytes ?? 0) + Math.max(0, e - s);
+      }
       b.dirty = false; b.dirtyRange = false; this.stats.uploads++;
     }
     return g;
@@ -628,20 +697,26 @@ export class WebGLDevice {
   // ---------------------------------------------------------------- render scale (render-scale.js)
   /** a target record's GL size (w, h) set, with its scale factors from the Direct3D size */
   sizeTarget(f, w, h) { f.w = w; f.h = h; f.kx = w / f.dw; f.ky = h / f.dh; f.scaled = w !== f.dw || h !== f.dh; }
-  /** the scale a color surface (not a texture level) is stored at: the device's for the back buffers and the render targets of their size */
+  /** the scale a color surface (not a texture level) is stored at: back buffers, screen-sized targets, and large secondary targets on light/software GPUs */
   targetScale(rt) {
     const s = this.rscale, dev = this.dev;
     if (s === 1) return 1;
     if (dev.backBuffers.includes(rt)) return s;
     const bb = dev.backBuffers[0];
-    return (rt.usage & 1) && !(rt.usage & 2) && bb && rt.width === bb.width && rt.height === bb.height && !isDxt(rt.fmt) && !FLOAT_FORMATS.has(rt.fmt) ? s : 1;
+    if (!(rt.usage & 1) || (rt.usage & 2) || isDxt(rt.fmt)) return 1;
+    if (bb && rt.width === bb.width && rt.height === bb.height && !FLOAT_FORMATS.has(rt.fmt)) return s;
+    // Secondary large render targets (shadow maps, reflection / terrain caches >= 256 px) when scaling down on software/integrated GPUs
+    if ((this.rsc.software || this.rsc.integrated) && globalThis.ORTHROS_SCALE_RT !== 0 && rt.width >= 256 && rt.height >= 256) return Math.max(0.4, s);
+    return 1;
   }
-  /** the scale a texture is stored at: render-target 2D textures whose top level has the back buffer's size */
+  /** the scale a texture is stored at: render-target 2D textures (screen-sized, plus large secondary/shadow targets >= 256 px on light/software GPUs) */
   texScale(t) {
     const s = this.rscale;
-    if (s === 1 || !(t.usage & 1) || t.faces || t.depth || !t.levels?.length || isDxt(t.fmt) || FLOAT_FORMATS.has(t.fmt)) return 1;
+    if (s === 1 || !(t.usage & 1) || (t.usage & 2) || t.faces || t.depth || !t.levels?.length || isDxt(t.fmt)) return 1;
     const l = t.levels[0], bb = this.dev.backBuffers[0];
-    return bb && l.width === bb.width && l.height === bb.height ? s : 1;
+    if (bb && l.width === bb.width && l.height === bb.height && !FLOAT_FORMATS.has(t.fmt)) return s;
+    if ((this.rsc.software || this.rsc.integrated) && globalThis.ORTHROS_SCALE_RT !== 0 && l.width >= 256 && l.height >= 256) return Math.max(0.4, s);
+    return 1;
   }
   /** GL size of a texture level (`g`: the texture's GL record) */
   levelDims(g, s, level) {
@@ -655,7 +730,21 @@ export class WebGLDevice {
    */
   readTargetPixels(f) {
     const gl = this.gl, w = f.dw, h = f.dh;
-    if (f.fl) { const px = new Float32Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, px); return px; } // (a float target: RGBA floats, never scaled)
+    if (f.fl) {
+      const px = new Float32Array(w * h * 4);
+      if (f.scaled) {
+        const tmpFbo = gl.createFramebuffer(), tmpRb = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, tmpRb); gl.renderbufferStorage(gl.RENDERBUFFER, f.fl.internal, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, tmpFbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, tmpRb);
+        this.blit(f.fbo, tmpFbo, 0, 0, f.w, f.h, 0, 0, w, h, gl.NEAREST);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, px);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo); this.gs.fbo = f.fbo;
+        gl.deleteFramebuffer(tmpFbo); gl.deleteRenderbuffer(tmpRb);
+        return px;
+      }
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, px);
+      return px;
+    }
     const rgba = new Uint8Array(w * h * 4);
     if (f.scaled) {
       let T = this.fullTmp;
@@ -803,10 +892,10 @@ export class WebGLDevice {
   rescaleTarget(f) {
     const gl = this.gl, k = this.targetScale(f.surf), w = scaledSize(f.dw, k), h = scaledSize(f.dh, k);
     const fbo = gl.createFramebuffer(), color = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, color); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, color); gl.renderbufferStorage(gl.RENDERBUFFER, f.fl ? f.fl.internal : gl.RGBA8, w, h);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f.fbo);
-    gl.blitFramebuffer(0, 0, f.w, f.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    gl.blitFramebuffer(0, 0, f.w, f.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, f.fl ? gl.NEAREST : gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.deleteFramebuffer(f.fbo); gl.deleteRenderbuffer(f.color);
     f.fbo = fbo; f.color = color; f.k = k; this.sizeTarget(f, w, h);
@@ -822,11 +911,13 @@ export class WebGLDevice {
       const s = t.levels[i], f = this.fbos.get(s.id), [w, h] = this.levelDims(g, s, i);
       this.bindForUpload(gl.TEXTURE_2D, g.tex);
       if (f) {
-        gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); g.alloc[i] = 'rgba8';
+        const fl = f.fl;
+        if (fl) { gl.texImage2D(gl.TEXTURE_2D, i, fl.internal, w, h, 0, fl.format, fl.type, null); g.alloc[i] = fl.tag; }
+        else { gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); g.alloc[i] = 'rgba8'; }
         const fbo = gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, g.tex, i);
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f.fbo);
-        gl.blitFramebuffer(0, 0, f.w, f.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        gl.blitFramebuffer(0, 0, f.w, f.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, fl ? gl.NEAREST : gl.LINEAR);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.deleteFramebuffer(f.fbo); f.fbo = fbo; f.k = k; this.sizeTarget(f, w, h);
         this.newDepth(f);
@@ -1058,7 +1149,7 @@ export class WebGLDevice {
     }
     this.probe?.frame();
     // (adaptive render resolution: the frame measured, the scale of the next ones — render-scale.js)
-    const s = this.rsc.present(this.rscale);
+    const s = this.autoScaleFloor() ? 1 : this.rsc.present(this.rscale);
     if (s !== this.rscale) this.applyRenderScale(s);
   }
   /**
@@ -1721,12 +1812,15 @@ export class WebGLDevice {
     const cs = P.cs ?? (P.cs = [null, null]);
     let c = cs[slot];
     const g = this.cLog[slot];
-    if (!c || c.src !== src) { // (first use, or the device's arrays replaced): everything differs
-      c = cs[slot] = { src, srcU: new Uint32Array(src.buffer, src.byteOffset, src.length), seen: new Uint32Array(src.length), log: g, seq: g.seq };
-      this.gl.uniform4fv(l0, src); c.seen.set(c.srcU);
+    const lim = P.constLim?.[slot] ?? src.length;
+    const n = lim < src.length ? lim : src.length;
+    if (!c || c.src !== src) { // (first use, or the device's arrays replaced): upload only the program's active range
+      c = cs[slot] = { src, srcU: new Uint32Array(src.buffer, src.byteOffset, src.length), seen: new Uint32Array(n), log: g, seq: g.seq };
+      if (n < src.length) this.gl.uniform4fv(l0, src, 0, n); else this.gl.uniform4fv(l0, src);
+      c.seen.set(c.srcU.subarray(0, n));
       return;
     }
-    const a = c.srcU, b = c.seen, n = a.length;
+    const a = c.srcU, b = c.seen;
     // only the elements written since this program's last sync can differ (the constant write log, see constTouched;
     // a log that wrapped since, or another device's: everything compared)
     let lo = 0, end = n;
@@ -1925,21 +2019,23 @@ export class WebGLDevice {
         const k = `${au},${av},${aw},${this.samp(i, SAMP.MIPMAPLODBIAS, 0)}`;
         if (!this.approxLogs.has(k)) { this.approxLogs.add(k); this.log(`d3d-webgl: sampler state approximated: address ${au}/${av}/${aw} (4 border, 5 mirror once: clamped) border color ${(this.samp(i, SAMP.BORDERCOLOR, 0) >>> 0).toString(16)}, LOD bias bits 0x${(this.samp(i, SAMP.MIPMAPLODBIAS, 0) >>> 0).toString(16)} (not applied), texture ${tex.width}x${tex.height}`); }
       }
-      const an = this.aniso && (min === 3 || mag === 3) ? Math.max(1, Math.min(16, this.samp(i, SAMP.MAXANISOTROPY, 1))) : 1;
+      const swLight = this.rsc.software && !this.glValidate && globalThis.ORTHROS_SW_FULL_FILTER !== 1;
+      const an = !swLight && this.aniso && (min === 3 || mag === 3) ? Math.max(1, Math.min(16, this.samp(i, SAMP.MAXANISOTROPY, 1))) : 1;
+      const effMip = swLight && mip >= 2 ? 1 : mip; // (bilinear mip-nearest halves texture fetches per pixel in SwiftShader)
       // D3DSAMP_MAXMIPLEVEL / IDirect3DBaseTexture::SetLOD (managed textures): the most detailed level sampled (0: the
       // largest) — GL's minimum LOD (mipmapped sampling; the levels below it stay in use)
-      const minLod = levels > 1 && mip ? Math.min(levels - 1, Math.max(this.samp(i, SAMP.MAXMIPLEVEL, 0) >>> 0, tex.lod ?? 0)) : 0;
+      const minLod = levels > 1 && effMip ? Math.min(levels - 1, Math.max(this.samp(i, SAMP.MAXMIPLEVEL, 0) >>> 0, tex.lod ?? 0)) : 0;
       // (measurement, dbg ORTHROS_GL_NEAREST=1: every sampler point-sampled from one level — the texture filtering's cost;
       // a 32-bit float texture without OES_texture_float_linear is point-sampled too: linear filtering would leave it incomplete)
       const nearestG = !!globalThis.ORTHROS_GL_NEAREST, nearest = nearestG || (!this.f32lin && FLOAT_FORMATS.get(tex.fmt)?.bits === 32);
-      const skey = ((au & 7) | ((av & 7) << 3) | ((aw & 7) << 6) | ((mag & 3) << 9) | ((min & 3) << 11) | ((mip & 3) << 13) | ((levels > 1 ? 1 : 0) << 15) | ((an & 31) << 16)) + minLod * 0x200000 + (nearest ? 2 ** 40 : 0);
+      const skey = ((au & 7) | ((av & 7) << 3) | ((aw & 7) << 6) | ((mag & 3) << 9) | ((min & 3) << 11) | ((effMip & 3) << 13) | ((levels > 1 ? 1 : 0) << 15) | ((an & 31) << 16)) + minLod * 0x200000 + (nearest ? 2 ** 40 : 0);
       let smp = this.samplerPool.get(skey);
       if (!smp) {
         smp = gl.createSampler(); this.samplerPool.set(skey, smp);
         const wrap = (m) => (m === 2 ? gl.MIRRORED_REPEAT : m === 3 || m === 4 || m === 5 ? gl.CLAMP_TO_EDGE : gl.REPEAT);
         gl.samplerParameteri(smp, gl.TEXTURE_WRAP_S, wrap(au)); gl.samplerParameteri(smp, gl.TEXTURE_WRAP_T, wrap(av)); gl.samplerParameteri(smp, gl.TEXTURE_WRAP_R, wrap(aw));
         gl.samplerParameteri(smp, gl.TEXTURE_MAG_FILTER, mag >= 2 && !nearest ? gl.LINEAR : gl.NEAREST);
-        gl.samplerParameteri(smp, gl.TEXTURE_MIN_FILTER, nearest ? (levels > 1 && mip ? gl.NEAREST_MIPMAP_NEAREST : gl.NEAREST) : levels > 1 && mip ? (min >= 2 ? (mip >= 2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR_MIPMAP_NEAREST) : (mip >= 2 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST_MIPMAP_NEAREST)) : (min >= 2 ? gl.LINEAR : gl.NEAREST));
+        gl.samplerParameteri(smp, gl.TEXTURE_MIN_FILTER, nearest ? (levels > 1 && effMip ? gl.NEAREST_MIPMAP_NEAREST : gl.NEAREST) : levels > 1 && effMip ? (min >= 2 ? (effMip >= 2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR_MIPMAP_NEAREST) : (effMip >= 2 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST_MIPMAP_NEAREST)) : (min >= 2 ? gl.LINEAR : gl.NEAREST));
         if (this.aniso) gl.samplerParameterf(smp, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, nearest ? 1 : an);
         gl.samplerParameterf(smp, gl.TEXTURE_MIN_LOD, minLod);
         if (minLod && (this.minLodLogs = (this.minLodLogs ?? 0) + 1) <= 4) this.log(`d3d-webgl: sampler from mip level ${minLod} (MAXMIPLEVEL ${this.samp(i, SAMP.MAXMIPLEVEL, 0)}, texture LOD ${tex.lod ?? 0}, ${levels} levels)`);
@@ -2447,7 +2543,12 @@ export class WebGLDevice {
    * Upload `n` bytes of guest memory at `addr` into the buffer bound to `target` (the UP draws' shared buffers); `addr`
    * may also be the bytes themselves (a Uint8Array: copied by a render worker's recorder at the draw).
    */
-  streamData(target, addr, n) { this.stats.upBytes = (this.stats.upBytes ?? 0) + n; if (n > 0) { if (typeof addr === 'number') this.gl.bufferData(target, this.mem.u8, this.gl.STREAM_DRAW, addr >>> 0, n); else this.gl.bufferData(target, addr, this.gl.STREAM_DRAW, 0, n); } else this.gl.bufferData(target, 0, this.gl.STREAM_DRAW); }
+  streamData(target, addr, n) {
+    this.stats.upBytes = (this.stats.upBytes ?? 0) + n;
+    if (n <= 0) { this.gl.bufferData(target, 0, this.gl.STREAM_DRAW); return; }
+    if (typeof addr === 'number') this.uploadBufData(target, this.mem.u8, this.gl.STREAM_DRAW, addr >>> 0, n);
+    else this.uploadBufData(target, addr, this.gl.STREAM_DRAW, 0, n);
+  }
   drawPrimitiveUP(type, count, data, stride) {
     const gl = this.gl;
     if (this.fakeFlicker && this.fakeSkip()) return; // (debugging: ORTHROS_FAKE_FLICKER)
@@ -2688,12 +2789,32 @@ function resolveProgram(gl, h, key, attrNames, vsSrc, fsSrc, log) {
   gl.deleteShader(h.vs); gl.deleteShader(h.fs);
   const loc = Object.create(null); // uniform name -> location (null when absent), filled from the active uniforms then on demand
   const nu = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < nu; i++) { const info = gl.getActiveUniform(prog, i); loc[info.name] = gl.getUniformLocation(prog, info.name); }
+  let vcLim = 0, pcLim = 0;
+  for (let i = 0; i < nu; i++) {
+    const info = gl.getActiveUniform(prog, i);
+    loc[info.name] = gl.getUniformLocation(prog, info.name);
+    if (info.name === 'u_vc[0]' && info.size > 0) vcLim = info.size * 4;
+    else if (info.name === 'u_pc[0]' && info.size > 0) pcLim = info.size * 4;
+  }
+  const scanLim = (src, arr, fallback) => {
+    const body = src.indexOf('void main') >= 0 ? src.slice(src.indexOf('void main')) : src;
+    let hi = -1;
+    const re = new RegExp(`\\b${arr}\\[([^\\]]+)\\]`, 'g');
+    for (const m of body.matchAll(re)) {
+      if (!/^\d+$/.test(m[1].trim())) return fallback;
+      const idx = Number(m[1]); if (idx > hi) hi = idx;
+    }
+    return hi >= 0 ? (hi + 1) * 4 : fallback;
+  };
+  const constLim = [
+    vcLim > 0 ? Math.min(vcLim, scanLim(vsSrc, 'u_vc', vcLim)) : scanLim(vsSrc, 'u_vc', 1024),
+    pcLim > 0 ? Math.min(pcLim, scanLim(fsSrc, 'u_pc', pcLim)) : scanLim(fsSrc, 'u_pc', 128),
+  ];
   const u = (name) => { let l = loc[name]; if (l === undefined) { l = gl.getUniformLocation(prog, name); loc[name] = l; } return l; };
   // samplers: stage i always reads texture unit i (uniform values persist in the program: set once here)
   gl.useProgram(prog);
   setSamplerUnits(gl, u);
-  return { rec: { prog, u, attrNames, key, locs: loc, failed: false, building: null }, ok };
+  return { rec: { prog, u, attrNames, key, locs: loc, constLim, failed: false, building: null }, ok };
 }
 /** The sampler uniforms of the program in use: stage i reads texture unit i. */
 function setSamplerUnits(gl, u) {
@@ -2780,7 +2901,7 @@ export function createWebGLBackend(canvas, log, dump) {
   // (its capture of a session's first strong flicker travels to the page on the log channel, as an object the page
   // takes apart — src/web/main.js: no new message type through the emulator's worker, src/web/worker.js being one of
   // the sources a snapshot depends on)
-  if (probe) { probe.flicker = new FlickerProbe(gl, { log, errors: gpuClass(gpuInfo(gl).renderer) !== 'software', send: (rec) => log(rec) }); probe.stats.gpu.flk = probe.flicker.stats; }
+  if (probe && (globalThis.ORTHROS_FLICKER === 1 || (globalThis.ORTHROS_FLICKER !== 0 && gpuClass(gpuInfo(gl).renderer) === 'discrete'))) { probe.flicker = new FlickerProbe(gl, { log, errors: gpuClass(gpuInfo(gl).renderer) !== 'software', send: (rec) => log(rec) }); probe.stats.gpu.flk = probe.flicker.stats; }
   const programCache = { queue: [], ready: new Map(), learned: [], t0: performance.now(), parallel: !!gl.getExtension('KHR_parallel_shader_compile'), used: [], started: 0, pending: 0, hits: 0, devices: new Set() };
   // prewarm(): learned programs started before the game has a device when every guest thread waits (the worker calls
   // it then; nothing is queried), not while the game computes (a first launch's long single-threaded startup: the GPU

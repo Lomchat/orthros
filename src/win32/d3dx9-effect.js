@@ -356,9 +356,14 @@ export function defineEffects(X, vm, h) {
         const e = b[k];
         if (e.words !== null && !apiOpt.fxRef) { // (a version move only for a real change, as the setters)
           if (e.top.version === e.ver) { if (this.recording) this.recording.add(e.n); continue; } // (the block's words there already)
-          const w = e.n.words, x = e.words; let ch = false;
-          for (let i = 0; i < x.length; i++) if (w[i] !== x[i]) { w[i] = x[i]; ch = true; }
-          this.wrote(e.n, ch); e.ver = e.top.version;
+          const w = e.n.words, x = e.words, len = x.length; let i = 0;
+          while (i < len && w[i] === x[i]) i++;
+          if (i < len) {
+            if (len - i >= 8) w.set(x.subarray(i), i);
+            else for (; i < len; i++) w[i] = x[i];
+            this.wrote(e.n, true);
+          } else this.wrote(e.n, false);
+          e.ver = e.top.version;
           continue;
         }
         if (e.words !== null) e.n.words.set(e.words); else if (e.n.obj && isTextureType(e.n.type.type)) this.setTexture(e.n, e.ptr);

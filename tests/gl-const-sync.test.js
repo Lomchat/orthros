@@ -38,7 +38,9 @@ function uniformGl() {
 }
 
 const VS20 = [0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001, 0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000, 0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001, 0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002, 0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003, 0x02000001, 0xe00f0000, 0x90e40001, 0xffff];
+const VS20_FULL = VS20.slice(0, -1).concat([0x02000001, 0x800f0000, 0xa0e400ff, 0xffff]); // (reads c255 too: full 256-register span)
 const PS20 = [0xffff0200, 0x0200001f, 0x80000000, 0xb00f0000, 0x0200001f, 0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000005, 0x800f0000, 0x80e40000, 0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff];
+const PS20_FULL = PS20.slice(0, -1).concat([0x02000001, 0x800f0001, 0xa0e4001f, 0xffff]); // (reads c31 too: full 32-register span)
 
 /** A random Direct3D 9 session of shader draws and constant writes; `check(dev)` after every draw. */
 function session(gfx, seed, check) {
@@ -53,37 +55,41 @@ function session(gfx, seed, check) {
   const code = (words) => { const p = E.alloc(4 * words.length); words.forEach((v, i) => mem.write32(p + 4 * i, v)); return p; };
   const shaders = [];
   for (let i = 0; i < 3; i++) {
-    // (distinct programs: the pixel shaders differ by a trailing comment token... a constant definition instead)
-    const ps = PS20.slice(0, -1).concat([0x05000051, 0xa00f0001 + i, 0x3f800000, 0, 0, 0, 0xffff]);
-    call('CreateVertexShader', code(VS20), out); const v = mem.read32(out);
-    call('CreatePixelShader', code(ps), out); shaders.push([v, mem.read32(out)]);
+    // (distinct programs: shaders 0 & 1 read the full register range; shader 2 reads only c0..c3 / c0 so constLim trims it)
+    const vs = i < 2 ? VS20_FULL : VS20;
+    const ps = (i < 2 ? PS20_FULL : PS20).slice(0, -1).concat([0x05000051, 0xa00f0001 + i, 0x3f800000, 0, 0, 0, 0xffff]);
+    call('CreateVertexShader', code(vs), out); const v = mem.read32(out);
+    call('CreatePixelShader', code(ps), out); shaders.push([v, mem.read32(out), i < 2 ? 1024 : 16, i < 2 ? 128 : 4]);
   }
   const el = E.alloc(64); [0x00000000, 0x00000002, 0x000c0000, 0x00050001, 0x000000ff, 0x00000011].forEach((v, i) => mem.write32(el + 4 * i, v));
   call('CreateVertexDeclaration', el, out); call('SetVertexDeclaration', mem.read32(out));
   call('CreateVertexBuffer', 4096, 8, 0, 1, out); call('SetStreamSource', 0, mem.read32(out), 0, 20);
   call('CreateIndexBuffer', 4096, 8, 101, 1, out); call('SetIndices', mem.read32(out));
   call('CreateTexture', 8, 8, 1, 0, 21, 1, out); call('SetTexture', 0, mem.read32(out));
-  call('SetVertexShader', shaders[0][0]); call('SetPixelShader', shaders[0][1]);
+  let curSh = shaders[0];
+  call('SetVertexShader', curSh[0]); call('SetPixelShader', curSh[1]);
   const values = [0, 1, -2.5, 3.25, 1e-3];
   for (let step = 0; step < 1500; step++) {
     const r = rnd(20);
-    if (r < 2) { const sh = shaders[rnd(3)]; call('SetVertexShader', sh[0]); call('SetPixelShader', sh[1]); }
+    if (r < 2) { curSh = shaders[rnd(3)]; call('SetVertexShader', curSh[0]); call('SetPixelShader', curSh[1]); }
     else if (r < 9) { const n = 1 + rnd(6), reg = rnd(256 - n); for (let i = 0; i < 4 * n; i++) mem.writeF32(scratch + 4 * i, values[rnd(values.length)] + (rnd(4) === 0 ? step : 0)); call('SetVertexShaderConstantF', reg, scratch, n); }
     else if (r < 11) { const n = 1 + rnd(3), reg = rnd(32 - n); for (let i = 0; i < 4 * n; i++) mem.writeF32(scratch + 4 * i, values[rnd(values.length)]); call('SetPixelShaderConstantF', reg, scratch, n); }
     else if (r < 12) { const n = 1 + rnd(2), reg = rnd(16 - n); for (let i = 0; i < 4 * n; i++) mem.write32(scratch + 4 * i, rnd(5) - 2); call(rnd(2) ? 'SetVertexShaderConstantI' : 'SetPixelShaderConstantI', reg, scratch, n); }
     else if (r < 13) { const n = 1 + rnd(3), reg = rnd(16 - n); for (let i = 0; i < n; i++) mem.write32(scratch + 4 * i, rnd(2)); call(rnd(2) ? 'SetVertexShaderConstantB' : 'SetPixelShaderConstantB', reg, scratch, n); }
     else if (r < 14) { for (let k = 0; k < 300; k++) { mem.writeF32(scratch, k); call('SetVertexShaderConstantF', k % 200, scratch, 1); } } // (more writes than the log holds)
-    else { call('DrawIndexedPrimitive', 4, 0, 0, 4, 0, 2); check(dev); }
+    else { call('DrawIndexedPrimitive', 4, 0, 0, 4, 0, 2); check(dev, curSh[2], curSh[3]); }
     if (rnd(50) === 0) call('Present', 0, 0, 0, 0);
   }
 }
 
 /** the bound program holds the device's constants (registers each of its uniforms covers) */
-function expectConstants(gl, dev, where) {
+function expectConstants(gl, dev, where, vcLim = 1024, pcLim = 128) {
   const p = gl.current(); assert.ok(p, where);
   const st = p.state;
-  const eq = (a, b, name) => { for (let i = 0; i < b.length; i++) if (!Object.is(a[i], b[i]) && !(a[i] === b[i])) assert.fail(`${where}: ${name}[${i}] ${a[i]} != ${b[i]}`); };
-  eq(st.u_vc, dev.vsConst, 'u_vc'); eq(st.u_pc, dev.psConst, 'u_pc');
+  const eq = (a, b, name, lim = b.length) => { for (let i = 0; i < lim; i++) if (!Object.is(a[i], b[i]) && !(a[i] === b[i])) assert.fail(`${where}: ${name}[${i}] ${a[i]} != ${b[i]}`); };
+  eq(st.u_vc, dev.vsConst, 'u_vc', vcLim); eq(st.u_pc, dev.psConst, 'u_pc', pcLim);
+  for (let i = vcLim; i < st.u_vc.length; i++) assert.equal(st.u_vc[i], 0, `${where}: unused u_vc[${i}] was uploaded`);
+  for (let i = pcLim; i < st.u_pc.length; i++) assert.equal(st.u_pc[i], 0, `${where}: unused u_pc[${i}] was uploaded`);
   eq(st.u_vci, dev.vsConstI, 'u_vci'); eq(st.u_pci, dev.psConstI, 'u_pci');
   eq(st.u_vcb, Array.from(dev.vsConstB, Number), 'u_vcb'); eq(st.u_pcb, Array.from(dev.psConstB, Number), 'u_pcb');
 }
@@ -91,7 +97,7 @@ function expectConstants(gl, dev, where) {
 test('constants: every program holds the device\'s constants at each of its draws (in-thread backend)', () => {
   for (const seed of [1, 2, 3]) {
     const gl = uniformGl(); let draws = 0;
-    session({ createDevice: (dev) => new WebGLDevice(gl, dev, {}) }, seed, (dev) => expectConstants(gl, dev, `seed ${seed} draw ${++draws}`));
+    session({ createDevice: (dev) => new WebGLDevice(gl, dev, {}) }, seed, (dev, vl, pl) => expectConstants(gl, dev, `seed ${seed} draw ${++draws}`, vl, pl));
     assert.ok(draws > 300);
   }
 });
@@ -103,9 +109,9 @@ test('constants: the same through the recorder and the device mirror (render wor
     const replayer = new Replayer(words, { get mem() { return mem; }, ack, createBackend: (m) => new WebGLDevice(gl, m, {}) });
     const link = new RenderLink({ words, replayer, ack });
     let draws = 0;
-    session({ createDevice: (dev) => { mem = dev.proc.mem; replayer.mem = mem; return new Recorder(link, dev); } }, seed, (dev) => {
+    session({ createDevice: (dev) => { mem = dev.proc.mem; replayer.mem = mem; return new Recorder(link, dev); } }, seed, (dev, vl, pl) => {
       link.publish(true); // (replayed now: the mirror's backend has drawn)
-      expectConstants(gl, dev, `seed ${seed} draw ${++draws}`);
+      expectConstants(gl, dev, `seed ${seed} draw ${++draws}`, vl, pl);
     });
     assert.ok(draws > 300);
   }
