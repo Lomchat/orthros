@@ -194,3 +194,27 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
   await assert.rejects(wsConnect(await ws(), 'http://elsewhere.example', { Cookie: cookie }), /403/);
   await assert.rejects(fetch(`${base}/api/minecraft/mc-survie/name`, { method: 'POST', headers: { Origin: 'http://elsewhere.example' }, body: '{"name":"Evil"}' }).then((r) => { if (r.status === 403) throw new Error('403'); }), /403/);
 });
+
+test('a server that asks is told whose connection it is: the PROXY header before a login only, from the address the front proxy gives', async (t) => {
+  const game = await gameServer(t);
+  const { games, engines } = fixture(t, game.port, { servers: [{ id: 'srv', name: 'Server', port: game.port, proxyProtocol: true }, { id: 'plain', name: 'Plain', port: game.port }] });
+  const base = await serve(t, { gamesDir: games, enginesDir: engines });
+  const claim = await fetch(`${base}/api/minecraft/mc-survie/name`, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ name: 'Steve' }) });
+  const Cookie = claim.headers.get('set-cookie').split(';')[0];
+  /** What the server receives of a connection made from `from` (the front proxy's X-Forwarded-For). */
+  const received = async (from, { server = 'srv', state = 2 } = {}) => {
+    const { token } = await (await fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ host: `${server}.mc-survie`, port: 443 }) })).json();
+    const ws = await wsConnect(`${base}/api/vm/net/socket?token=${token}`, base, { Cookie, ...(from ? { 'X-Forwarded-For': from } : {}) });
+    try { const back = ws.receive(); ws.send(loginBytes('Steve', state)); return await back; } finally { ws.close(); }
+  };
+  const port = game.port.toString(16).padStart(4, '0'), login = loginBytes('Steve').toString('hex');
+  // (the signature, version 2 PROXY, TCP over IPv4 or IPv6, the length; the player's address, the server's; the ports —
+  // the connection's number, the server's —, then the client's own bytes untouched)
+  const signature = '0d0a0d0a000d0a515549540a';
+  assert.equal((await received('203.0.113.7')).toString('hex'), `${signature}2111000c` + 'cb007107' + '7f000001' + `0001${port}` + login);
+  assert.equal((await received('2a01:cb00:12::9')).toString('hex'), `${signature}21210024` + '2a01cb00001200000000000000000009' + '00000000000000000000000000000001' + `0002${port}` + login);
+  // (no header where it says nothing or is not asked for: a status, a request of this machine, another server)
+  assert.deepEqual(await received('203.0.113.7', { state: 1 }), loginBytes('', 1));
+  assert.equal((await received(null)).toString('hex'), login);
+  assert.equal((await received('203.0.113.7', { server: 'plain' })).toString('hex'), login);
+});
