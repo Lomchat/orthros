@@ -20,14 +20,20 @@ class WorldImportPlayerFix {
   /** Player.getXpNeededForNextLevel: the points from `level` to the next. */
   static int pointsOf(int level) { return level >= 30 ? 112 + (level - 30) * 9 : level >= 15 ? 37 + (level - 15) * 5 : 7 + level * 2; }
 
+  private static final Map<String, String> DIMENSIONS = Map.of("0", "overworld", "-1", "the_nether", "1", "the_end");
+  /** The dimension they are in — a number in a player's first save, its name in the next ones —, or null for another world. */
+  static String dimension(CompoundTag player) {
+    String said = player.get("Dimension") instanceof NumericTag number ? DIMENSIONS.get(String.valueOf(number.intValue())) : player.getStringOr("Dimension", "").replace("minecraft:", "");
+    return DIMENSIONS.containsValue(said == null ? "" : said) ? said : null;
+  }
   static void need(boolean condition, String what) { WorldImportItems.need(condition, "source-player", what); }
   static int count(CompoundTag player) { return player.getListOrEmpty("Inventory").size() + player.getCompoundOrEmpty("equipment").size(); }
 
-  static CompoundTag convertPlayer(CompoundTag source) {
+  /** `loose`: the stacks that do not fit in the inventory once each is within its item's limit. */
+  static CompoundTag convertPlayer(CompoundTag source, List<CompoundTag> loose) {
     WorldImportItems.initialize();
     need(source.getIntOr("DataVersion", -1) == ENVELOPE, "DataVersion");
-    // (a number in a player's first save, its name in the next ones)
-    need(source.getStringOr("Dimension", "").equals("minecraft:overworld") || (source.get("Dimension") instanceof NumericTag d && d.intValue() == 0), "Dimension");
+    need(dimension(source) != null, "Dimension");
     ListTag pos = source.getListOrEmpty("Pos");
     need(pos.size() == 3 && source.getListOrEmpty("Rotation").size() == 2, "Pos");
     for (int i = 0; i < 3; i++) need(Double.isFinite(pos.getDouble(i).orElse(Double.NaN)), "Pos");
@@ -36,14 +42,14 @@ class WorldImportPlayerFix {
     int food = source.getIntOr("foodLevel", -1);
     need(food >= 0 && food <= 20, "foodLevel");
     need(source.getList("Inventory").isPresent(), "Inventory");
-    ListTag inventory = WorldImportItems.stacks(source.getListOrEmpty("Inventory"), slot -> slot >= 0 && slot <= 35 || slot >= 100 && slot <= 103 || slot == -106);
-    ListTag ender = WorldImportItems.stacks(source.getListOrEmpty("EnderItems"), slot -> slot >= 0 && slot < 27);
+    ListTag inventory = WorldImportItems.stacks(source.getListOrEmpty("Inventory"), slot -> slot >= 0 && slot <= 35 || slot >= 100 && slot <= 103 || slot == -106, 36, loose);
+    ListTag ender = WorldImportItems.stacks(source.getListOrEmpty("EnderItems"), slot -> slot >= 0 && slot < 27, 27, loose);
 
     CompoundTag body = source.copy(), modern = new CompoundTag();
-    body.remove("Inventory"); body.remove("EnderItems"); body.putString("Dimension", "minecraft:overworld");
+    body.remove("Inventory"); body.remove("EnderItems"); body.remove("Dimension");
     for (String key : MODERN) if (body.contains(key)) modern.put(key, body.remove(key));
     CompoundTag player = DataFixTypes.PLAYER.update(DataFixers.getDataFixer(), body, ENVELOPE, WorldImportItems.SOURCE);
-    player.merge(modern); player.put("Inventory", inventory); player.put("EnderItems", ender);
+    player.merge(modern); player.putString("Dimension", "minecraft:" + dimension(source)); player.put("Inventory", inventory); player.put("EnderItems", ender);
     // (Space Squid saved the points alone up to r16: the level and the bar are theirs, as it shows them)
     int points = player.getIntOr("XpTotal", 0);
     if (points > 0 && player.getIntOr("XpLevel", 0) == 0 && player.getFloatOr("XpP", 0) == 0) {
@@ -58,6 +64,7 @@ class WorldImportPlayerFix {
     for (String key : List.of("XpLevel", "XpP")) need(Objects.equals(player.get(key), fixed.get(key)), key);
     long most = source.getLong("UUIDMost").orElseThrow(), least = source.getLong("UUIDLeast").orElseThrow();
     need(Arrays.equals(new int[]{(int)(most >>> 32), (int)most, (int)(least >>> 32), (int)least}, fixed.getIntArray("UUID").orElseThrow()), "UUID");
+    need(fixed.getStringOr("Dimension", "").equals("minecraft:" + dimension(source)), "Dimension");
     need(source.contains("SpawnX") == fixed.contains("respawn"), "respawn");
     // what the server will read: every stack in a slot it has, the effects, the equipment
     var ops = WorldImportItems.ops();
@@ -76,7 +83,8 @@ class WorldImportPlayerFix {
     need(Files.size(input) <= 2 * 1024 * 1024 && !Files.exists(output, LinkOption.NOFOLLOW_LINKS), "file size/output exists");
     byte[] original = Files.readAllBytes(input);
     CompoundTag source = NbtIo.readCompressed(input, NbtAccounter.create(2 * 1024 * 1024));
-    CompoundTag fixed = convertPlayer(source);
+    List<CompoundTag> loose = new ArrayList<>(); CompoundTag fixed = convertPlayer(source, loose);
+    for (CompoundTag stack : loose) System.out.println("DOES NOT FIT " + stack);
     need(Arrays.equals(original, Files.readAllBytes(input)), "source changed");
     boolean created = false;
     try (var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {

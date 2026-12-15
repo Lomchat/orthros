@@ -175,6 +175,27 @@ test('a browser world upload is bounded and bound to the signed-in library accou
   assert.deepEqual(await completed.json(), { world: { id: '0123456789ab' } });
 });
 
+test('a copy that outlives its request is answered in time, goes on, and gives its answer once to its own account', async (t) => {
+  let reply; const wait = new Promise((resolve) => { reply = resolve; });
+  const listen = async (handler) => {
+    const server = http.createServer(handler); await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); })); return server.address().port;
+  };
+  let cut = false;
+  const control = await listen(async (req, res) => { res.on('close', () => { cut ||= !res.writableEnded; }); req.resume(); await wait; res.writeHead(422); res.end('{"error":"importUnsupported","reason":"item"}'); });
+  const registry = nameRegistry(); registry.claim('mc', 'Alice', { account: 'u:1', guest: null });
+  const api = minecraftWorlds({ registry, importAnswerMs: 30, getManifest: () => ({ runtime: 'minecraft', minecraft: { worlds: { control } } }), identify: (req) => ({ id: Number(req.headers['x-user'] ?? 1) }) });
+  const base = `http://127.0.0.1:${await listen((req, res) => api.handle(req, res, new URL(req.url, 'http://test')))}`;
+  const call = async (method, user = '1') => { const res = await fetch(`${base}/api/minecraft/mc/worlds/import`, { method, headers: { Origin: base, 'Content-Type': 'application/zip', 'X-User': user }, body: method === 'POST' ? Buffer.alloc(22) : undefined }); return [res.status, await res.json()]; };
+  assert.deepEqual(await call('GET'), [404, { error: 'none' }]);
+  assert.deepEqual(await call('POST'), [202, { importing: true }]);
+  assert.deepEqual([await call('GET'), await call('GET', '2'), await call('POST')], [[202, { importing: true }], [404, { error: 'none' }], [409, { error: 'busy' }]]);
+  assert.equal(cut, false, 'the conversion is not given up with the request');
+  reply();
+  let answer; do answer = await call('GET'); while (answer[0] === 202);
+  assert.deepEqual([answer, await call('GET')], [[422, { error: 'importUnsupported', reason: 'item' }], [404, { error: 'none' }]]);
+});
+
 test('a slow but steady upload of a browser world ends well past the idle limit; a stalled or endless one does not', async (t) => {
   const server = http.createServer(async (req, res) => {
     const { status = 200, error, bytes } = await readWorldUpload(req, undefined, { idleMs: 250, totalMs: 1500 });

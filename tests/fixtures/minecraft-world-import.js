@@ -8,6 +8,7 @@ const payload = ([type, value]) => {
   if (type === 3) return int(value);
   if (type === 4) { const b = Buffer.alloc(8); b.writeBigInt64BE(BigInt(value)); return b; }
   if (type === 12) { const b = Buffer.alloc(value.length * 8 + 4); b.writeInt32BE(value.length); value.forEach((v, i) => b.writeBigInt64BE(BigInt.asIntN(64, v), 4 + i * 8)); return b; }
+  if (type === 11) return Buffer.concat([int(value.length), ...value.map(int)]);
   if (type === 5) { const b = Buffer.alloc(4); b.writeFloatBE(value); return b; }
   if (type === 6) { const b = Buffer.alloc(8); b.writeDoubleBE(value); return b; }
   if (type === 8) return string(value);

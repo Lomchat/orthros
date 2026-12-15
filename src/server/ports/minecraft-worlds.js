@@ -16,7 +16,7 @@ import zlib from 'node:zlib';
 import { managerRequest } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { ownersOf } from './minecraft.js';
-import { readWorldUpload } from './minecraft-world-upload.js';
+import { readWorldUpload, WORLD_IMPORT_MS } from './minecraft-world-upload.js';
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -322,7 +322,7 @@ function managerImport(port, params, bytes, signal) {
   const query = new URLSearchParams(params);
   return new Promise((resolve, reject) => {
     const req = http.request({
-      host: '127.0.0.1', port, path: `/worlds/import?${query}`, method: 'POST', timeout: 110_000, signal,
+      host: '127.0.0.1', port, path: `/worlds/import?${query}`, method: 'POST', timeout: WORLD_IMPORT_MS + 30_000, signal,
       headers: { 'Content-Type': 'application/zip', 'Content-Length': bytes.length },
     }, (res) => {
       let body = '';
@@ -351,7 +351,10 @@ function managerImport(port, params, bytes, signal) {
  *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest }   201 { world }
  *   POST   worlds/import           a browser world's application/zip export, copied into a new private world: 201 { world },
  *                                  or 422 { error: importUnsupported, reason, detail } (what stands in the way and its
- *                                  name: tools/minecraft/world-import.mjs refusalReason), 413 importSize, 408 importUpload
+ *                                  name: tools/minecraft/world-import.mjs refusalReason), 413 importSize, 408 importUpload;
+ *                                  202 { importing: true } when it takes longer than `importAnswerMs` (a proxy on the way
+ *                                  gives a request up after 100 s): the copy goes on, then
+ *   GET    worlds/import           that copy: 202 { importing: true } while it lasts, its answer as above (once), 404 none
  *   GET    worlds/<id>             { world } (its state while it starts: starting, running, stopped, failed)
  *   PATCH  worlds/<id> { name }    renamed
  *   DELETE worlds/<id>             gone, files and all
@@ -371,12 +374,14 @@ function managerImport(port, params, bytes, signal) {
  * or { error } — 'host': the name its own player has there, 'closed' —; player null: the game's status request).
  * `handle(req, res, url)` answers or returns false.
  */
-export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
+export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now(), importAnswerMs = 45_000 }) {
   const busy = new Set(), recent = new Map();
   // (the browser worlds being sent or waiting: each holds its ZIP in memory; converted one at a time, in turn — a slow
   // upload keeps no one else's waiting)
   const MAX_UPLOADS = 3;
   let uploads = 0, converting = Promise.resolve();
+  // (the copies that outlived their request, by manifest and account: { answer: null until it is there })
+  const copies = new Map();
   const handle = (req, res, url) => {
     const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/(import)|\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize))?)?$/.exec(url.pathname);
     if (!m) return false;
@@ -407,7 +412,9 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     if (req.method === 'GET') {
       // (the version its worlds join with: the one of the server its manager runs — the manifest's only from a manager
       // that does not say, while the manifest may already name the next one)
-      if (upload) send(405, { error: 'method' });
+      const copy = upload && copies.get(`${version} ${owner}`);
+      if (copy?.answer) { copies.delete(`${version} ${owner}`); send(...copy.answer); }
+      else if (upload) send(...copy ? [202, { importing: true }] : [404, { error: 'none' }]);
       else if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: out?.clientVersion ?? w.clientVersion } : out), () => send(503, { error: 'offline' }));
       else if (action === 'export') stream(w.control, `/worlds/${id}/export?${q}`, res).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); else res.destroy(); });
       else if (!action) ask('GET', `/worlds/${id}?${q}`);
@@ -425,10 +432,11 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       if (req.method !== 'POST') { send(405, { error: 'method' }); return true; }
       const player = playerName();
       if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
-      if (uploads >= MAX_UPLOADS) { send(409, { error: 'busy' }); return true; }
+      const copyKey = `${version} ${owner}`;
+      if (uploads >= MAX_UPLOADS || (copies.has(copyKey) && !copies.get(copyKey).answer)) { send(409, { error: 'busy' }); return true; }
       uploads++;
-      const cancel = new AbortController();
-      res.once('close', () => cancel.abort());
+      const cancel = new AbortController(), givenUp = () => cancel.abort();
+      res.once('close', givenUp);
       readWorldUpload(req, cancel.signal).then(async ({ status, error, bytes }) => {
         if (error) { send(status, { error }); return; }
         const turn = converting.then(async () => {
@@ -443,8 +451,15 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
           }
         });
         converting = turn.catch(() => {});
-        const [code, out] = await turn;
-        send(code, out);
+        // (answered before a proxy gives the request up: the copy goes on without it)
+        let late;
+        const first = await Promise.race([turn, new Promise((resolve) => { late = setTimeout(resolve, importAnswerMs, null); })]).finally(() => clearTimeout(late));
+        if (first) { send(...first); return; }
+        const copy = { answer: null }; copies.set(copyKey, copy);
+        res.removeListener('close', givenUp);
+        send(202, { importing: true });
+        copy.answer = await turn.catch(() => [503, { error: 'offline' }]);
+        setTimeout(() => { if (copies.get(copyKey) === copy) copies.delete(copyKey); }, 15 * 60_000).unref();
       }).catch(() => send(503, { error: 'offline' })).finally(() => { uploads--; });
     } else if (!id && req.method === 'POST') {
       withBody(2048, (body) => {
