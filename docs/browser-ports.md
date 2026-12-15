@@ -4529,6 +4529,74 @@ Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows
 
 Source patches `0139`–`0141` animate piston block entities from their NBT. A matching block event can also animate the head on extension and on normal piston retraction within one chunk section. The temporary changes are made in the renderer's world view. The piston section's terrain uploads finish before the moving model is drawn, and the server's block updates restore the final model. Cross-section motion and the pull on the block-event path still use the server's final states.
 
+### What a first visit downloads
+
+Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
+world shows; a new release brings them all again. On the owner's slow link 85 KB are a second. From r7 to r16 each
+patch added its few KB: the world shown at 56.6 s in r7, 64.4 s in r16 (85 KB/s, a join at once). What the 290 KB were:
+26.4's game data in front of 26.3's, so that every join at 26.3 loaded two parts (+115 KB); the full biome colormaps,
+bundled in the WebAssembly mesher's worker and in the page (+90 KB); the new code (+70 KB). The r17 client (one patch,
+"first download") takes these out and what had never needed to be there:
+
+- **Build** (`rsbuild.config.ts`): the scripts are made for Chrome and Edge 120, Firefox 121 and Safari 17.2 or newer, in
+  place of package.json's browsers down to iOS 14 (polyfills 55 → 20 KB, and no syntax made older), and their functions'
+  names are shortened, their classes' kept (mineflayer reads `constructor.name`): −230 KB together.
+- **Libraries loaded at their first use**: ZenFS when a resource pack is mounted (`src/packZipFs.ts`), JSZip, the part of
+  crypto-browserify an offline server never asks for (`src/shims/crypto.js`: an online server's encryption request loads
+  it), minecraft-protocol's server half (`src/protocolServer.ts`: single player, a packets replay), framer-motion whole
+  and semver for a mod. protodef's schema validator and aes-js are no longer in the client (`src/shims/`).
+- **Screens** behind `src/react/laterScreen.tsx`: the sign editor (with its markdown library), key binds, the client's
+  settings, the full map, the win screen, the command, structure, jigsaw and test blocks' screens, Advancements,
+  Statistics, Social Interactions, the touch buttons. And the renderer's own older mob models
+  (`three/entity/legacyModels.ts`, 100 KB): on a slow link the mobs they draw — zombies, skeletons, spiders… — come about a
+  second after the world; on a fast one they load with the join.
+- **Images** (`scripts/lateImages.ts`): those of late screens are files fetched when drawn — their texture's path in their
+  address, `static/image/mc/<path>.<digest>.png`, so that a resource pack still replaces them (`src/packTextures.ts`) —;
+  the larger ones the first scripts keep are lossless WebP (`scripts/webpAtlases.mjs`).
+- **The join**: the game data's first part holds 26.4 and 26.3; the mesher's worker no longer carries the block models,
+  which the page sends it (`renderer-workers.mjs`), nor the colormaps: the vanilla climates' colours are in its code, and
+  at the first other climate — a datapack's biome — it reads `biome-colormaps.json` beside it (465 → 225 KB);
+  the block models and the three atlases are asked for together; Mojangles comes once (a second `@font-face` in
+  `index.html` had it twice).
+- **Brotli** copies with the format's largest window (`brotli-copies.mjs`: 16 MB, the main scripts being longer than 4).
+- **The page of the port** (`play.js`) brings the client's first files into the browser's cache while the player reads it
+  and chooses a name (`rel="prefetch"`; not with the browser's data saver).
+
+What left the first download is brought ahead, one file at a time, 10 s after a first world shows — on a fast link, once
+the title screen's own loading ahead is over — so that a screen's first opening does not wait for it (`src/laterCode.ts`).
+
+| 85 KB/s, 100 ms, cold cache, FC2M2 at 26.3 | r7 | r16 | r17 |
+| --- | --- | --- | --- |
+| before the title screen, brotli | 2,544 KB | 2,620 KB | 1,759 KB |
+| over HTTP before the world shows | 4,393 KB | 4,685 KB | 3,441 KB |
+| title screen | 36.3 s | 37.5 s | 27.2 s |
+| world shown | 56.6 s | 64.4 s | 46.6 s |
+
+(2026-12-15, one run each, one after the other in one browser slot, SwiftShader on 4 cores, from the page's address to a
+join half a second after the title screen.) With 5 s spent on the port's page choosing a name, the title screen comes
+18.6 s after Play instead of 23. `check.mjs` said 62 and 69 s for r7 and r16: it looked at the world only once the
+server's list, cached some seconds, named the player; its SHOWN is each page's own since.
+
+**The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
+download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
+or `laterModal('<modal>', …)` when it watches its own modal; a library with `later()` or a plain `import()` at its use; an
+image over 2 KB by a line in `LATE_IMAGES`; data for another version or a rare case as a file the code fetches. Code that
+must listen from the world's start (packet handlers, stores) stays, its screen apart. `mc_check_dist` weighs each build
+(`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: 1,800 KB before the
+title screen, 1,110 more before a world. A ceiling is raised only for what every first visit must have.
+
+To see what came in, then to measure:
+
+```sh
+node tools/minecraft/first-download.mjs <tree>/dist --against data/engines/<last release>/app     # files and modules that grew
+tools/with-browser-slot.sh node tools/minecraft/check.mjs minecraft-survie --url http://127.0.0.1:<port> \
+  --players 1 --seconds 1 --net 85 --requests /tmp/orthros-scratch/<task>/new.json                  # SHOWN, BYTES, each request
+node tools/minecraft/first-download.mjs --requests <before.json> <new.json>                         # what differs
+```
+
+Still in it, by weight: deepslate (62 KB, the inventory's block icons: wanted as the world shows), BrowserFS (50 KB),
+framer-motion's part the main menu uses (38 KB), GLTFLoader (11 KB: custom models, VR controllers).
+
 The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. Player-facing import requires conversion of the world's generation settings and account integration.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
@@ -4641,7 +4709,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   their ids from ViaVersion's mappings, but those the manifest's older client versions replace with their own ("Older
   client versions' sounds and names") — and the sound pack's version; without it the client plays no sound), `build`
   and `workers` (the renderer's worker bundles); then the output checked (`mc_check_dist`: the page, the sound map of
-  the sound pack, the worker bundles, and no single player's server in the scripts the page loads first;
+  the sound pack, the worker bundles, no single player's server in the scripts the page loads first, and a first visit's
+  download under its ceiling: "What a first visit downloads";
   `install-engine.mjs` refuses a client without its sound map too). The install adds
   the game's sound pack when it is not installed yet ("The game's sounds"), the game's texts in other languages
   (`app/lang/`, "Languages") and the game's files the client reads from its release (`app/vanilla-assets/`: the bitmap
@@ -7367,8 +7436,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   at 26.x), the sound map; at 3.9 MB/s 3.6 s and 11.7 s (7.2 MB). What a join loads now, and when:
   - **The game data in parts** (`src/mcDataParts.ts`): minecraft-data is made newest version first (each type's newest
     version whole, every older one as its differences — upstream's `optimizeJson.ts`), so the data of a version is the
-    part holding it and every newer one: part 0 the newest version alone (26.3, 287 KB on the wire), then 26.2-26.1
-    (93 KB), 1.21.x-1.20.5 (202 KB), 1.20.4-1.17 (185 KB), 1.16.5-1.13 (89 KB), before (70 KB) — plain JSON files beside
+    part holding it and every newer one: part 0 the newest one down to the client's default (26.4 and 26.3, 311 KB on
+    the wire; the newest alone until r16: "What a first visit downloads"), then 26.2-26.1
+    (91 KB), 1.21.x-1.20.5 (202 KB), 1.20.4-1.17 (185 KB), 1.16.5-1.13 (89 KB), before (70 KB) — plain JSON files beside
     the page (`mc-data/<part>.<digest>.json`, named by their content, immutable), sent in brotli, whose window shares
     what versions have in common (all six 0.93 MB, against 2.4 MB). A join loads the parts of its version
     (`_LOAD_MC_DATA(version)`; a private world's 26.1 two, the single player's 1.21.4 three), each once, merged in order

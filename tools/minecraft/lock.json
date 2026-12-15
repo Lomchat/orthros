@@ -116,9 +116,13 @@
     },
     "biomeColormaps": {
       "file": "generated/biomeColormaps.json",
-      "rendererFile": "src/mesher-shared/biomeColormaps.json",
       "sha256": "edd0f4dd4ad1d07193e9699b95f6d2745422127f87a8e5c09ff62c4ada8874a5",
-      "about": "Full 256x256 grass, foliage and dry foliage climate colormaps from entityModels.clientJar, generated at build time by biome-colormaps.mjs; no game assets in Git. Base64 RGB pixels sampled by the shared mesher and item tint code."
+      "about": "Full 256x256 grass, foliage and dry foliage climate colormaps from entityModels.clientJar, generated at build time by biome-colormaps.mjs; no game assets in Git. Base64 RGB pixels: the release's biome-colormaps.json, which the meshers' workers read at the first biome whose climate no vanilla biome has (the vanilla ones' colours are in their code)."
+    },
+    "firstDownload": {
+      "pageKB": 1800,
+      "joinKB": 1110,
+      "about": "the ceilings of a first visit's download in KB on the wire (brotli), checked at each build (tools/minecraft/first-download.mjs --check, from lib.sh mc_check_dist): what index.html loads before the title screen, and what a join adds before its world shows (the language apart). 85 KB are a second of the owner's slow link, for every player's first visit and after every release: raised on purpose only — r16 had grown to 2,620 and 1,440 KB, its world 8 seconds after r7's, a screen at a time"
     },
     "biomeColors": {
       "version": "26.1",

@@ -112,6 +112,21 @@ function render(available) {
   (input.value ? play : input).focus();
 }
 
+/**
+ * The files the client's page loads first (its scripts, styles and font: 1.8 MB, 20 s at 85 KB/s), brought into the
+ * browser's cache while the player reads this page and chooses a name: the frame asks for them by the same addresses.
+ */
+async function bringAhead() {
+  if (navigator.connection?.saveData) return;
+  const base = new URL(`app/${encodeURIComponent(man.minecraft.engine)}/`, location.href);
+  try {
+    const html = await (await fetch(new URL('index.html', base), { priority: 'low' })).text();
+    for (const [, file] of html.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf))"/g)) {
+      document.head.append(h('link', { rel: 'prefetch', href: new URL(file, base).href }));
+    }
+  } catch { /* the frame loads them */ }
+}
+
 /** The name taken (or kept), then the client in the frame, on its main menu, with that name. */
 async function enter(name, version, error, controls) {
   if (session.state !== 'ready') return;
@@ -217,5 +232,5 @@ try {
   await shell.ready;
   session.state = entry?.available ? 'ready' : 'missing';
   render(!!entry?.available);
-  if (!entry?.available) shell.phase(S.notInstalled, true);
+  if (entry?.available) bringAhead(); else shell.phase(S.notInstalled, true);
 } catch (e) { if (shell) shell.phase(S.failed + e.message, true); else document.body.textContent = S.failed + e.message; }
