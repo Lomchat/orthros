@@ -4,7 +4,8 @@
 // single player's game data (`.gamedata`, `.zip`) —, `<file>.br`, which the server sends to the browsers that take it
 // (server.js sendEngineFile). Made by install-engine.mjs for a release, and by dev.sh serve for a dev one, so a
 // development measurement on a slow link sees the bytes players get. A file under 1 KB, a map (`.map`: never asked for
-// by a player) or one brotli does not shrink by a tenth keeps none.
+// by a player) or one brotli does not shrink by a tenth keeps none. The window is the format's largest (16 MB; 4 by
+// default): the page's main scripts and the game data are longer than 4 MB.
 //   node tools/minecraft/brotli-copies.mjs <app dir> [--cache <dir>]
 // --cache: copies already made kept there by the SHA-256 of their file (dev.sh: a rebuild compresses only what changed).
 import crypto from 'node:crypto';
@@ -32,7 +33,7 @@ export async function brotliCopies(files, { cache = null } = {}) {
     const kept = cache && path.join(cache, crypto.createHash('sha256').update(bytes).digest('hex'));
     let packed = kept && fs.existsSync(kept) ? fs.readFileSync(kept) : null;
     if (!packed) {
-      packed = await brotli(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
+      packed = await brotli(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_LGWIN]: 24, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
       if (kept) fs.writeFileSync(kept, packed);
     }
     // (a new file — never written through a hard link of the build's dist/ —, newer than its source: the server takes it)

@@ -11,10 +11,14 @@
 // /tmp/orthros-scratch/minecraft-check-<manifest>/.
 // Start it through the browser slot guard:
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
-//     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>]
+//     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>] [--requests <file>]
 // --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection. Each guest's
 // world shown (the loading screen closed: SHOWN) and the bytes its page took over HTTP until then (BYTES: the client's
 // files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
+// --requests <file>: the first guest's requests until its world showed, in that file (JSON: address, start, end, KB),
+// and what they are in short (REQUESTS) — tools/minecraft/first-download.mjs compares two such files. With --players 1
+// --seconds 1 --net 85 it is the measure of a first join on a slow link (docs/browser-ports.md, "What a first visit
+// downloads").
 // Each guest's terrain screen ("Chargement du terrain...", the client's levelLoad.ts): the time from its world's start
 // (the player's first position: the client's "bot spawned" log) to that screen closing, and why it closed (TERRAIN) —
 // the renderer's part of a join (0082-first-terrain-meshing.patch: 12.9 s at 85 KB/s before, the WASM mesher fetched
@@ -39,7 +43,7 @@ import { chromium } from 'playwright';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const [name] = args;
-if (!name || name.startsWith('--')) { console.error('usage: check.mjs <manifest> [--url u] [--players n] [--version v] [--seconds s] [--net KB/s] [--hidden minutes]'); process.exit(2); }
+if (!name || name.startsWith('--')) { console.error('usage: check.mjs <manifest> [--url u] [--players n] [--version v] [--seconds s] [--net KB/s] [--requests file] [--hidden minutes]'); process.exit(2); }
 const hidden = arg('--hidden') === undefined ? 0 : Number(arg('--hidden'));
 if (hidden && !process.env.DISPLAY) { console.error('--hidden needs a display: run it under xvfb-run'); process.exit(2); }
 const base = arg('--url') ?? 'http://127.0.0.1:8080', players = hidden ? 1 : Number(arg('--players') ?? 2), seconds = Number(arg('--seconds') ?? 20);
@@ -92,7 +96,7 @@ try {
       await cdp.send('Network.enable'); await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: rate, uploadThroughput: rate });
     }
     // (the bytes it took over HTTP — body and headers as they came, compressed —, until its world showed)
-    page.bytes = 0;
+    page.bytes = 0; page.requests = [];
     // (the terrain screen: the client's logs at its world's start and when the screen closes)
     page.terrain = {};
     page.on('console', (m) => {
@@ -100,7 +104,7 @@ try {
       if (text.startsWith('bot spawned')) page.terrain.start ??= Date.now();
       else if (text.startsWith('Loading terrain: ') && !page.terrain.closed) page.terrain.closed = [Date.now(), text.slice(17)];
     });
-    page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) page.bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
+    page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) { const bytes = z.responseBodySize + z.responseHeadersSize, t = r.timing(); page.bytes += bytes; page.requests.push({ url: r.url().replace(base, ''), start: Math.round(t.startTime - t0) / 1000, end: Math.round(t.startTime + t.responseEnd - t0) / 1000, KB: Math.round(bytes / 102.4) / 10 }); } } catch { /* gone */ } });
     page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
     page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
     await page.goto(`${base}${listed.launchUrl}`);
@@ -144,12 +148,18 @@ try {
   const join = async (page, readTexts) => {
     const frame = await clientFrame(page);
     await frame.locator('[data-test-id="servers-screen-button"]').first().waitFor({ timeout: 90000 });
+    page.titleAt = at();
     if (readTexts && (hasFrench = await frenchInterface(frame))) await menuTexts(page, frame);
     await frame.locator('[data-test-id="servers-screen-button"]').first().click({ timeout: 30000 });
     // (the first server selected — the game's multiplayer screen opens with none, src-patches' ServersList.tsx —, then its
     // Join Server; a release before it had a Join on each row: the last one, the version's first server)
     await frame.locator('.server-row').first().click({ timeout: 30000 });
     await frame.getByText(/^(Join|Join Server|Rejoindre)$/).last().click({ timeout: 30000 });
+    page.joinAt = at();
+    // (its world shown: the client's loading screen closed — watched from here: the server's list, cached some seconds,
+    // told the player joined up to 5 s after that)
+    page.showing = page.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 180000, polling: 100 })
+      .then(() => { page.shown = at(); return true; }, () => false);
   };
   // (a reserved name: refused on the page, nothing loaded)
   const reserved = manifest.minecraft.reserved?.[0];
@@ -172,13 +182,17 @@ try {
   console.log(`JOINED ${online} / ${players} at ${at()} s`);
   const spawned = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.bot?.entity?.position, null, { timeout: 60000 }).then(() => true, () => false)));
   console.log(`SPAWNED ${spawned.filter(Boolean).length} / ${players} at ${at()} s`);
-  // (its world shown: the client's loading screen closed)
-  const shown = await Promise.all(pages.map((p) => p.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 60000, polling: 100 }).then(() => { p.shown = at(); return true; }, () => false)));
-  console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${at()} s`);
+  const shown = await Promise.all(pages.map((p) => Promise.race([p.showing, new Promise((r) => setTimeout(() => r(false), 60000))])));
+  console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${pages.map((p) => p.shown ?? '-').join(', ')} s`);
   for (const p of pages) console.log(`BYTES ${Math.round(p.bytes / 1024)} KB over HTTP before its world showed (${p.shown ?? 'not shown'} s)`);
   for (const p of pages) {
     const { start, closed } = p.terrain;
     console.log(`TERRAIN ${start && closed ? `${closed[0] - start} ms from the world's start to the terrain screen closing (${closed[1]})` : 'not measured'}`);
+  }
+  if (arg('--requests')) {
+    const [p] = pages;
+    fs.writeFileSync(arg('--requests'), JSON.stringify({ manifest: name, engine: manifest.minecraft.engine, net: arg('--net') ?? null, title: +p.titleAt, join: +p.joinAt, shown: +(p.shown ?? NaN), requests: p.requests }, null, 1));
+    console.log(`REQUESTS ${p.requests.length} before the world showed, title screen at ${p.titleAt} s, Join at ${p.joinAt} s: ${arg('--requests')}`);
   }
   await new Promise((r) => setTimeout(r, seconds * 1000));
   // (with the release's French interface: the first guest's pause screen, then back to the game)

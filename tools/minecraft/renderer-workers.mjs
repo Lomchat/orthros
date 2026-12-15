@@ -59,10 +59,19 @@ const entityModels = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'u
 for (const made of [entityModels?.output, entityModels?.animations]) {
   if (made && fs.existsSync(made.file)) fs.copyFileSync(made.file, path.join(stage, made.rendererFile));
 }
-// The full climate colormaps, likewise generated rather than carried in the source patch.
-const colormaps = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'utf8')).client.biomeColormaps;
-if (!colormaps || !fs.existsSync(colormaps.file)) fail('missing generated biome colormaps (lib.sh mc_biome_colormaps)');
-fs.copyFileSync(colormaps.file, path.join(stage, colormaps.rendererFile));
+// What the meshers' bundles carried for nothing — every first join downloads the WebAssembly one's before its world:
+// - the block models (mc-assets' blockStatesModels.json, 3.7 MB, 165 KB on the wire): the page sends them to the worker
+//   (mesherData: they are the packs' too), which makes its block provider of those before it meshes anything; the
+//   bundled ones are what render-from-wasm.ts falls back to without it, in the renderer's unit tests;
+// - protodef's schema validator, as the page's own build (the client's src/shims/protodefValidator.js, why there).
+const empty = path.join(stage, 'empty.json');
+fs.writeFileSync(empty, '{}');
+const alias = { 'mc-assets/dist/blockStatesModels.json': empty };
+const validator = path.resolve('src/shims/protodefValidator.js');
+if (fs.existsSync(validator)) alias['protodef-validator'] = validator;
+const shared = path.join(stage, 'scripts/buildWorkerShared.mjs'), options = fs.readFileSync(shared, 'utf8'), anchor = '    bundle: true,\n';
+if (options.split(anchor).length !== 2) fail(`${shared}: no single "bundle: true," to add the aliases to`);
+fs.writeFileSync(shared, options.replace(anchor, `${anchor}    alias: ${JSON.stringify(alias)},\n`));
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)
 fs.symlinkSync(path.dirname(installed), path.join(stage, 'node_modules'));
