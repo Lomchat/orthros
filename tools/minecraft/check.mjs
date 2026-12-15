@@ -2,7 +2,9 @@
 // on its page, each of --players guests (one browser context each: another device) chooses a name and plays — the web
 // client loads in the page's frame on its main menu, Multiplayer shows the version's first server, Join, and
 // the server then counts them online; a name reserved by the manifest (minecraft.reserved) is refused on the page. The
-// requests the client made outside the site are listed (EXTERNAL): it should need none. The guests' browsers are French
+// requests the client made outside the site are listed (EXTERNAL): it should need none; an error nothing caught in a page
+// (PAGE ERRORS, with the function it came from) fails the check: one a frame leaves the world undrawn, the player online
+// all the same. The guests' browsers are French
 // (fr-FR): when the release has its interface in the game's French — a language layer of its own (the client's
 // window.translateText, src-patches/0031-french-interface.patch: uiLanguage.ts) and the game's French (its config's
 // supportedLanguages) —, the first guest's interface must be in it (FRENCH, part of RESULT) — the title screen's buttons,
@@ -106,7 +108,7 @@ try {
     });
     page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (page.shown === undefined) { const bytes = z.responseBodySize + z.responseHeadersSize, t = r.timing(); page.bytes += bytes; page.requests.push({ url: r.url().replace(base, ''), start: Math.round(t.startTime - t0) / 1000, end: Math.round(t.startTime + t.responseEnd - t0) / 1000, KB: Math.round(bytes / 102.4) / 10 }); } } catch { /* gone */ } });
     page.on('request', (r) => { const u = new URL(r.url()); if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; if (u.origin !== base && !u.origin.startsWith(base.replace(/^http/, 'ws')) && !external.has(u.origin)) external.set(u.origin, r.url()); });
-    page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
+    page.on('pageerror', (e) => errors.push(`${who}: ${e.message} (${/\n\s*at (?:async )?([^\s(]+)/.exec(e.stack ?? '')?.[1] ?? 'no stack'})`));
     await page.goto(`${base}${listed.launchUrl}`);
     await page.waitForSelector('#mcName');
     await page.fill('#mcName', who);
@@ -260,8 +262,8 @@ try {
     } else console.log('HIDDEN FAIL: the guest never spawned');
   }
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
-  if (errors.length) console.log(`PAGE ERRORS ${JSON.stringify(errors.slice(0, 10))}`);
-  console.log(`RESULT ${online >= players && spawned.every(Boolean) && frenchOk && hiddenOk ? 'ok' : 'fail'}`);
+  if (errors.length) console.log(`PAGE ERRORS ${errors.length}: ${JSON.stringify([...new Set(errors)].slice(0, 10))}`);
+  console.log(`RESULT ${online >= players && spawned.every(Boolean) && frenchOk && hiddenOk && !errors.length ? 'ok' : 'fail'}`);
 } finally {
   clearTimeout(deadline);
   await browser.close().catch(() => {});
