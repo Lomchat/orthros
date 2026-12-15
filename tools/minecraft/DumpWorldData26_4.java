@@ -1,26 +1,52 @@
 // Read the game data that is absent from the official block/registry reports.
 import com.google.gson.Gson;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.WorldLoader;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.util.Util;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.block.Block;
 
 class DumpWorldData26_4 {
+    /** Each entity type's synched data in their index's order, by their constants' names (DATA_BABY_ID), read from its class and its superclasses. */
+    static Map<String, List<String>> entityMetadata() throws Exception {
+        var entities = new LinkedHashMap<String, List<String>>();
+        for (var field : EntityTypes.class.getFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) || field.getType() != EntityType.class) continue;
+            var argument = ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0];
+            var data = new TreeMap<Integer, String>();
+            for (var type = (Class<?>) argument; type != null; type = type.getSuperclass()) {
+                for (var constant : type.getDeclaredFields()) {
+                    if (!Modifier.isStatic(constant.getModifiers()) || constant.getType() != EntityDataAccessor.class) continue;
+                    constant.setAccessible(true);
+                    data.put(((EntityDataAccessor<?>) constant.get(null)).id(), constant.getName());
+                }
+            }
+            if (data.size() != data.lastKey() + 1) throw new IllegalStateException(field.getName() + ": synched data " + data);
+            entities.put(BuiltInRegistries.ENTITY_TYPE.getKey((EntityType<?>) field.get(null)).getPath(), List.copyOf(data.values()));
+        }
+        return entities;
+    }
+
     public static void main(String[] args) throws Exception {
         var out = System.out;
         SharedConstants.tryDetectVersion();
@@ -68,7 +94,7 @@ class DumpWorldData26_4 {
                 "shapes", shapes
             ));
         }
-        out.println(new Gson().toJson(Map.of("items", items, "entities", entities, "blocks", blocks, "biomes", biomes)));
+        out.println(new Gson().toJson(Map.of("items", items, "entities", entities, "metadata", entityMetadata(), "blocks", blocks, "biomes", biomes)));
         out.flush();
         System.exit(0);
     }

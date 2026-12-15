@@ -146,12 +146,26 @@
       "about": "the renderer's biome colours: every vanilla biome's water, grass, foliage and dry foliage colours (its effects, else the colormaps' by its climate) and grass modifier, generated once from these Mojang files and kept in the patch — no player's browser fetches anything; the shared server's newer biomes (26.3) come with the client's 26.1 ones, the colours the server's registry gives taking precedence"
     },
     "blockSounds": {
-      "version": "26.1.2",
-      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of its version (`server` or `server.earlier`, installed by install-server.mjs)",
-      "output": "src/sounds/blockSounds.json of the client's source patch (src-patches/0028-gameplay-sounds.patch)",
-      "sha256": "c98634c802ad5ff7d8484c34673fa8eefd2f776c3929fe5bffb29f009fc78b31",
-      "from": "the server jar of `server.earlier` 26.1.2 (versions/26.1.2/server-26.1.2.jar of its bundle, SHA-256 4723380bd2a0a0206719b50f2e390383afdaf82b0a76a0d573baf788e6aa3e86)",
-      "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patch (8.5 KB gzipped in the bundle): the client plays its own steps, breaks, places, mining hits and falls from it, no player's browser fetches anything"
+      "generator": "tools/minecraft/block-sounds.mjs (with DumpBlockSounds.java), run on the vanilla server of each version (official-server.mjs: the installed one, or the pinned jar downloaded once into the builds' cache — read, never served)",
+      "output": "src/sounds/<file> of the client's source patches (src-patches/0028-gameplay-sounds.patch, then later ones)",
+      "about": "the game's block sound types — every block's step, break, place, hit and fall sound events, volume and pitch (SoundType, per state when it differs; from 26.4 its BlockSoundSet, with each type's set name) — and the block tags its step and fall sounds read (climbable, inside/combination_step_sound_blocks, crystal_sound_blocks, fences, walls; the fence gates), read from Mojang's jar by its own bootstrap once per game version and kept in the patches: the client plays its own steps, breaks, places, mining hits and falls from them, no player's browser fetches anything from outside. 26.3's table (9 KB gzipped, in the bundle) serves every version before it too: the blocks 26.1.2 has sound the same in both; 26.4's is a chunk of its own, loaded when a server sends its minecraft:block_sound_set registry",
+      "versions": {
+        "26.3": {
+          "server": "installed",
+          "file": "blockSounds.json",
+          "sha256": "3dbfeb515b7df88c3175a95526e57737456c1066ae85faa81873cc8947625dca"
+        },
+        "26.4": {
+          "server": {
+            "url": "https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar",
+            "sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+            "size": 64185881
+          },
+          "javaMajor": 25,
+          "file": "blockSounds-26.4.json",
+          "sha256": "883c2c7103efdfcc8755c05de851695a933f992c9dd8e3c8eb21f1b6357560fb"
+        }
+      }
     },
     "useTables": {
       "version": "26.3",
@@ -198,7 +212,7 @@
           "repository": "lantern-eight/minecraft-data", "commit": "d94e06a1067d6b3c33fe6a70ccd91f60d3e5ff4d", "pullRequests": [1300, 1301, 1345, 1348],
           "files": { "attributes.json": "a72c4b74777a6aba4287a631aae0294a8d1f69469ddf8c038f177e1893c02051", "biomes.json": "902ddae953092aba4a3f225b1c9daf72723c543a969137a9c4da97136a0e01c6", "blockCollisionShapes.json": "a424455485ed229c3501992d08138524e2f459e8a052c9e9634a8768b24c59bd", "blockLoot.json": "805fa7155bb5d0bed967cf8009db67b03089b80b737f57073c88ba62143af910", "blocks.json": "91f493ed14a8ff06bbfc7835313b1f1148c2fea6ea0c0affae48ad2b42350ddd", "commands.json": "0a7a101671a3341ca27b47aeb417e322cafbc5c4042a85594bbc9c23cd92b70b", "entities.json": "6ea2d04f7f78ea56fa3db8453dd62c4b6021b5eef01994e24e3e3e5f6c28295d", "entityLoot.json": "725c7c0a3eb32aad88148b2208c7141e4ae7698b7333c8d642949c92949dff75", "foods.json": "1fd6930eac16bb27b759d9b911680422048511bad171ebc8379038623ca0da52", "items.json": "a0b334b6e8f9583f8d2ae07fb65c201022ee06b1e8a43beb556140e9d8ef2743", "language.json": "3f64188a0a8807906019a04561d8392990e71e239ab41fbc7843806b0dee06da", "loginPacket.json": "85a01488a5648ae815baa50e921814df4fb4d92bfb864eb28ba907dbed2b05cf", "materials.json": "eb4770f97152ccb72d311026c01bf5a96cbf53902b4827c68054d6df6d4ac891", "particles.json": "5bccfa71eae42c691ccf9529283a5256aaa480d82eab1cbff6a14eba4a96b03d", "proto.yml": "8d757dee2aad6c93c0a3a3de5d6a8cfc2f68e99cf9b0efb0c38af79fdee792a2", "protocol.json": "a6c9bd7240f74b94eb0d9b1497294e4cfaa4bb02c0023817c952429149e2d50c", "recipes.json": "eef0c70a0a08da3984ef409cc35ec78b270e9d8aebe4afbbc6a4bbc84869585b", "sounds.json": "3084ebf9fff134e9d5ce0c87201ab4d42ae5bf3a2ec24e02591545968eecf22a", "tints.json": "da0bcd249f47d56290c2382a01c564f82e309061c5f1e83d04578bd7d9485eff", "version.json": "e4a731efdc228a6dafd61eb842e8eb76f9d6b766979254d743e161b86d7c1d0c" },
           "common": { "dataPaths.json": "f88a2d16f7c1d64b512de4966496102b8dd2f586026209d27276c389371f4a90", "pc/common/features.json": "684b9a42c2babc37237248297dcdaa632720b3f8e4c8a3f4aae20089d5d02d43" },
-          "fixes": ["player-info-actions"]
+          "fixes": ["player-info-actions", "team-color-argument"]
         },
         "26.3": {
           "repository": "lantern-eight/minecraft-data", "commit": "d94e06a1067d6b3c33fe6a70ccd91f60d3e5ff4d", "pullRequests": [1300, 1301, 1345, 1348, 1353, 1354],
@@ -206,13 +220,13 @@
           "common": { "dataPaths.json": "f88a2d16f7c1d64b512de4966496102b8dd2f586026209d27276c389371f4a90", "pc/common/features.json": "684b9a42c2babc37237248297dcdaa632720b3f8e4c8a3f4aae20089d5d02d43" },
           "features": ["playerActionHasChangeDestroyDirection", "swingUsesPunchPacket", "teleportConfirmHasPosition"],
           "addFeatures": ["animateWithoutSwings"],
-          "fixes": ["player-info-actions", "spectator-action-optvarint"]
+          "fixes": ["player-info-actions", "spectator-action-optvarint", "entity-look-on-ground", "team-color-argument"]
         }
       },
       "derived": {
         "26.4": { "from": "26.3" }
       },
-      "output": { "file": "minecraft-data-3.117.0-orthros.3.tgz", "version": "3.117.0-orthros.3", "sha256": "9ed637a403fd6bd6dd73c8977eb36a0b0fda2aa84cb7a56f33fdc37321f7855d" }
+      "output": { "file": "minecraft-data-3.117.0-orthros.4.tgz", "version": "3.117.0-orthros.4", "sha256": "53f505c9f46181266cb3684164553e1a32a235a7aa17adaba7858618307f0cc9" }
     },
     "clientVersions": "1.8 to 26.4; 26.2 through 26.4 use minecraftData and the protocol libraries' dependency patches. A server of another version is joined through ViaVersion + ViaBackwards on the server.",
     "vanillaAssets": {
@@ -234,9 +248,12 @@
         "minecraft/texts/postcredits.txt": "7263145a94588055a9f8d2c8b72d418bbf345f766cb51fa440195f6f821a11aa",
         "minecraft/texts/credits.json": ["2b37c794ea9fbfc6e2d9ee45c5ac0e66aeedc44e28f30c90b08e431194ad99d0", "b8ca9e4c6c471b3b3dc3d7c5467572a37330346c2a1dc8ebdef985413ffd18f9"],
         "minecraft/texts/splashes.txt": ["4949531157ab14cb466030c2688007ec3d54eeeec734c142e91c8721472c244d", "ea53e2345a295391401efbf32f03150cb084c241c845f76243ad0362ceba62ea"],
+        "minecraft/textures/block/jukebox_side.png": "ce5e56da299713779c49b55fcdb705fbdc1381d4f449615b932877ba13c9fabb",
+        "minecraft/textures/block/jukebox_top.png": "e03e910eeac1f84a5694045902504a9cdd832a143374a2857f9e25a7f83f80a5",
         "minecraft/textures/gui/title/edition.png": "c3ae995bb9fab322cfe1a3432ce9085a931ae25ddb4fd3475ea3840f75909c98",
         "/pack.png": "6c0d6fbf45be19a6da061f5b00dec87b37d5ea4619680a9a20864eb188d81768"
       },
+      "jukebox": "textures/block/jukebox_side.png and jukebox_top.png, the jukebox before 26.4 (the same files in 26.1's and 26.3's jars): the assets package has 26.4's, the client puts these in its block atlas on an older version (src-patches: src/olderBlockTextures.ts)",
       "titleScreen": "texts/splashes.txt, the title screen's splash texts, and textures/gui/title/edition.png, its JAVA EDITION under the logo (src-patches: src/titleScreen.ts): 26.1's and 26.3's splashes differ (26.3 adds one line and straightens two apostrophes), either is taken"
     },
     "panorama": {

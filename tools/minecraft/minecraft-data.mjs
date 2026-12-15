@@ -15,13 +15,14 @@
 //     it in the build tree's vendor/). Downloads kept in --cache by their digests.
 //   node tools/minecraft/minecraft-data.mjs reports <server jar> <out dir>
 //     the vanilla server's reports (its data generator, --reports: registries, blocks and their states, packets),
-//     Java 25 on this machine (ORTHROS_JAVA)
+//     and from 26.3 reports/entity_data.json, each entity type's synched data in their index's order, read from its classes
+//     (DumpWorldData26_4.java); Java 25 on this machine (ORTHROS_JAVA)
 //   node tools/minecraft/minecraft-data.mjs check <version> --reports <dir> --base-reports <dir> [--tarball <file>]
 //     the version's data against the game's reports: every block (registry id, state ids, default state, each state's
 //     properties as prismarine-block decodes them), item, entity, sound event, particle and attribute id, every packet id
 //     of every state and direction (the game's packet names mapped to minecraft-data's by the base version's —
 //     `--base-reports`: the reports of the base's newest version, 26.1, whose data the client plays with), the item
-//     component type ids; exits 1 on a difference
+//     component type ids, the entities' metadata indices (entity_data.json); exits 1 on a difference
 // The 26.4 overlay also runs the pinned server's report generator (no world or server is started).
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -29,6 +30,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { metadataKey } from './data-26.4.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CACHE = '/tmp/orthros-scratch/mcbuild/cache/minecraft-data';
@@ -95,6 +97,15 @@ export const FIXES = {
     if (names === 'entityId,onGround,yaw,pitch') return protocol;
     if (names !== 'entityId,yaw,pitch,onGround') throw new Error(`entity_look: fields ${names}`);
     t[1] = [t[1][0], t[1][3], t[1][1], t[1][2]];
+    return protocol;
+  },
+  // TeamColorArgument (26.2, 26.3: minecraft:team_color in the command_argument_type registry, in minecraft:color's place):
+  // a colour of teams and waypoints, without color's reset; the data kept the old name
+  'team-color-argument': (protocol) => {
+    const { mappings } = protocol.types.command_node[1].find((f) => f.name === 'extraNodeData').type[1].fields['2'][1].find((f) => f.name === 'parser').type[1];
+    const id = Object.keys(mappings).find((k) => mappings[k] === 'minecraft:color');
+    if (id === undefined) throw new Error('command_node: no minecraft:color');
+    mappings[id] = 'minecraft:team_color';
     return protocol;
   },
 };
@@ -218,12 +229,25 @@ function reports(jar, out) {
   // (the bundler extracts its libraries in the current folder: the output's)
   const r = spawnSync(java, ['-Xmx1500m', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', path.resolve(jar), '--reports', '--output', path.resolve(out)], { cwd: out, stdio: ['ignore', 'ignore', 'inherit'] });
   if (r.status !== 0) throw new Error(`the data generator of ${jar} failed`);
+  // (the bundle's own jar and its libraries)
+  const bundle = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-mcdata-bundle-'));
+  let d;
+  try {
+    spawnSync('bsdtar', ['-xf', path.resolve(jar), '-C', bundle, 'META-INF'], { stdio: 'inherit' });
+    const classpath = fs.readFileSync(path.join(bundle, 'META-INF/classpath-joined'), 'utf8').trim().split(';').map((f) => path.join(bundle, 'META-INF', f)).join(':');
+    d = spawnSync(java, ['-Xmx1500m', '-cp', classpath, path.join(HERE, 'DumpWorldData26_4.java')], { cwd: out, encoding: 'utf8', maxBuffer: 64 << 20 });
+  } finally {
+    fs.rmSync(bundle, { recursive: true, force: true });
+  }
+  // (a version before 26.3 has not the classes it reads)
+  if (d.status === 0) fs.writeFileSync(path.join(out, 'reports/entity_data.json'), JSON.stringify(JSON.parse(d.stdout.trim().split('\n').at(-1)).metadata));
+  else console.log(`${jar}: no entity_data.json (DumpWorldData26_4.java does not run on this version)`);
   console.log(`${out}/reports: ${fs.readdirSync(path.join(out, 'reports')).join(', ')}`);
 }
 
 /**
  * The differences between minecraft-data's version and the game's reports: [message]. `md(key)`: the version's data of
- * that type; `rep`: { registries, blocks, packets }; `base`: { protocol, packets } of the base version (packet names).
+ * that type; `rep`: { registries, blocks, packets, entityData (optional) }; `base`: { protocol, packets } of the base version (packet names).
  */
 export function compare(md, rep, base) {
   const out = [];
@@ -291,6 +315,10 @@ export function compare(md, rep, base) {
     const got = Object.fromEntries(Object.entries(mapping).map(([k, v]) => [v.replace(/^minecraft:/, ''), +k]));
     for (const [n, id] of Object.entries(ct)) if (got[n] !== id) out.push(`SlotComponentType ${n}: ${got[n]}, the game's ${id}`);
   }
+  for (const e of rep.entityData ? md('entities') : []) {
+    const want = (rep.entityData[e.name] ?? []).map(metadataKey).join(',');
+    if (String(e.metadataKeys) !== want) out.push(`entity ${e.name}: metadata ${e.metadataKeys}, the game's ${want}`);
+  }
   return out;
 }
 
@@ -306,10 +334,11 @@ function check(version, { reportsDir, baseReportsDir, tarball }) {
     const rj = (dir, f) => JSON.parse(fs.readFileSync(path.join(dir, 'reports', f), 'utf8'));
     const lock = lockOf();
     const baseVersion = lock.derived?.[version]?.from ?? Object.keys(dataPaths).filter((v) => !(v in lock.versions) && !(v in (lock.derived ?? {}))).at(-1);
-    const problems = compare(read(version), { registries: rj(reportsDir, 'registries.json'), blocks: rj(reportsDir, 'blocks.json'), packets: rj(reportsDir, 'packets.json') },
+    const problems = compare(read(version), { registries: rj(reportsDir, 'registries.json'), blocks: rj(reportsDir, 'blocks.json'), packets: rj(reportsDir, 'packets.json'),
+        entityData: fs.existsSync(path.join(reportsDir, 'reports/entity_data.json')) ? rj(reportsDir, 'entity_data.json') : undefined },
       { protocol: read(baseVersion)('protocol'), packets: rj(baseReportsDir, 'packets.json') });
     if (problems.length) { console.log(`${version}: ${problems.length} differences from the game's reports\n${problems.join('\n')}`); process.exitCode = 1; }
-    else console.log(`${version}: blocks (every state), items, entities, sounds, particles, attributes, packets (${baseVersion}'s names) and item component types as the game's reports`);
+    else console.log(`${version}: blocks (every state), items, entities, sounds, particles, attributes, packets (${baseVersion}'s names), item component types and entity metadata as the game's reports`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
