@@ -114,6 +114,7 @@ case $cmd in
     mc_renderer_scripts "$tree" "$data/engines"
     mc_entity_models "$tree"
     mc_biome_colormaps "$tree"
+    mc_block_textures "$tree"
     mc_minecraft_data "$tree"
     baseline_lock
     # (the version data the client's build keeps in generated/ is made again only when missing or for another

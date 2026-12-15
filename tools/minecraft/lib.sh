@@ -122,6 +122,11 @@ mc_biome_colormaps() { # <tree>
   command cp -f --remove-destination "$_mc_c" "$_mc_out"
 }
 
+# The block textures larger in the game than in the client's assets package (lock.json blockTextures), from the same jar.
+mc_block_textures() { # <tree>
+  node "$root/tools/minecraft/block-textures.mjs" --out "$1/$(mc_lock blockTextures.dir)" --cache "$base/cache/mc-models"
+}
+
 # The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2 through 26.4) in
 # <tree>/vendor/, where its lockfile takes it (a `file:` dependency, the tarball's sha512 its integrity): the archive kept
 # with the engines' sources (data/engines/src/<file>, backed up: the pieces it is made of live in an open pull request's
@@ -174,7 +179,7 @@ mc_container() { # <tree> <step>...
 # the wire before the title screen, 4 s of an 85 KB/s link, that a static import of it would silently put back. And
 # what a first visit downloads within its ceiling (lock.json firstDownload: first-download.mjs says what came in).
 mc_check_dist() { # <dist>
-  for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
+  for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js textures/block/straw_bed.png; do
     [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
   done
   grep -qF "\"sounds/$(mc_lock sounds.id)/\"" "$1/sounds.js" && grep -qF "\"$(mc_lock sounds.version)\":{" "$1/sounds.js" ||
