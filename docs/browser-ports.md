@@ -6076,7 +6076,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   grass blocks, ferns and tall grass, each leaves' constant, a lily pad's — in the hand, dropped and framed they had the
   plains' grass colour whatever the block, or none, and in the inventory a grass block's top, ferns, vines, lily pads, plain
   potions, tipped arrows and undyed leather were grey —; a block an enderman or a minecart
-  carries and a block display take `BlockTintSource.color`. **Item model properties**
+  carries and a block display take `BlockTintSource.color` of their state (a redstone wire's power, a stem's age). With
+  an older client version the definition is found under the item's name of today (`lib/currentNames.ts`: 1.12.2's
+  `grass` is the grass block, 1.16.5's the short grass), and 1.12.2's variant by its metadata (minecraft-data's table of
+  the flattening): red wool, spruce leaves, lapis lazuli, a creeper head — until r17 each was drawn as its item's first
+  variant (white wool, oak leaves, an ink sac, a skeleton skull), a melon slice as the melon. Broken blocks' fragments
+  take their tint the same way. Checked 2026-12-15: a 1.12.2 client on FC2M2 as a guest, thirty stacks
+  given to it alone (its inventory, its hand, dropped ones, the fragments' colours), and on a scratch 26.3 server block
+  displays, an enderman's block, a minecart's and falling blocks. A bed's icon has its two halves (`lib/guiRenderer.ts`
+  draws every part of a composite model; it had the head alone). **Item model properties**
   (`lib/itemModelProperties.ts`, read by mc-assets' item definitions through a patch: a property given as a function of
   the model node reading it): the compass toward the level's spawn (`set_default_spawn_position`'s global position), a
   lodestone or the last death location, spinning elsewhere, its needle wobbling as `CompassAngleState`; the clock from
@@ -8118,7 +8126,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   1024x1024): flowing water and lava, 32x32 from the animations' frames — 16 texels a block where they showed 8 —, and
   the shelves', dried ghasts' tentacles', shelf mushrooms' (32) and straw beds' (64), taken from the client jar at each
   build (`tools/minecraft/block-textures.mjs`, `lock.json` `blockTextures`) into the release's `textures/block/` and
-  fetched 5 s after the world is first drawn: 8 KB that are not part of a join (the 16x16 ones stand in until then).
+  fetched 5 s after the world is first drawn: 8 KB that are not part of a join (the 16x16 ones stand in until then). A
+  resource pack's own are never drawn over, whenever it is switched on — these, the dyed shulker boxes' and the pots' —,
+  and the game's are fetched when it is switched off (`lateBlockTextures.test.ts`).
   **Mipmap Levels** 4 and **Texture Filtering** RGSS, the game's own (its Fancy preset, `GraphicsPreset`), are the
   defaults of a computer, where far terrain shimmered without them; phones, tablets and software renderers keep the
   plain atlas. The filtered atlas is the terrain's alone (`worldRendererThree` `terrainAtlas`, `three/terrainAtlas.ts`):
@@ -8134,7 +8144,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   shelves, shulker boxes and pots looked at beside r17's. What the filtering costs was measured with the software
   renderer only (1000x640): 248 ms a frame with the plain atlas, 261 with mip levels, 279 with RGSS (r17's shaders: 255,
   296, 306); making the atlas' levels 0.17 s of a join, the animated textures 1.6 ms a game tick instead of 0.5. Not
-  measured on a player's graphics card, nor on a weak one.
+  measured on a player's graphics card, nor on a weak one: where it is too slow, Video Settings, Texture Filtering: None
+  and Mipmap Levels: OFF give r17's plain atlas back.
 - **Entity models** (`src-patches/0020-entity-models.patch`, 2026-12-10). The client's renderer (minecraft-renderer
   0.1.157) had no model for most mobs and objects added since 1.17: a magenta box labelled with the entity's name, or
   nothing; every boat looked like an oak boat, chest boats had no chest, minecarts carried no block, paintings were
