@@ -9823,7 +9823,13 @@ no account of the game's publisher — single player (a signed-in player's priva
   26.3 client jar the other models come from), an ice ball as a thrown item, flying on between the server's updates (the
   potions and experience bottles too, at their own gravity); brittle ice slides; level events 1052 to 1058 are heard, and
   a splash potion of a 26.3 server once: by its own event (1053, 1054) from 26.3 on, by its particles' (2002, 2007) in a
-  version before, to which ViaBackwards passes both. The assets package has 26.4's jukebox only: a version before draws its
+  version before, to which ViaBackwards passes both. From 1.21.9 the server's entity velocities are blocks a tick
+  (`entityVelocityIsLpVec3`), which mineflayer still divided by 8000: until r16 a hit on a 26.x server moved the player by
+  nothing (two blocks now) and a thrown item had no start. A relative move now counts from the server's last position, as
+  the game's `VecDeltaCodec`, not from where the client has moved the entity since (`entities.js` `velocityOf`,
+  `moveFromServerPosition`; `entityMotion.test.ts`): against the server's own positions on a scratch 26.4, a snowball's, an
+  ice ball's, a potion's and an experience bottle's path is at most a tick off (8 blocks before), a thrown item's 2.3
+  blocks at the 95th percentile (4.3), a pushed cow's under 0.8 (0.9). The assets package has 26.4's jukebox only: a version before draws its
   own (`src/olderBlockTextures.ts`, two files of the release's `vanilla-assets/`). Checked on scratch vanilla 26.4 and 26.3
   servers (a Frostbite, its baby and one in armour, zombie villagers with their clothes, an ice ball, a mob turned by
   `/rotate` alone, commands typed, the statistics, 1.6 blocks slid on brittle ice against 0.3 on stone) and with the 26.4
