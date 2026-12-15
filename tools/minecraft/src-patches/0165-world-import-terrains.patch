@@ -1,0 +1,1112 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 536bb37..b318181 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -2601,6 +2601,36 @@ index 390a6157f69b160ab42553993a0f46bfbcbf5ad4..4b6f9acf7e1e8152bdb96db1775b98d9
+          }
+      });
+  };
++diff --git a/dist/lib/modules/endFight.js b/dist/lib/modules/endFight.js
++index 9482c1dded5f71a2d3242fb4edea203fac5dbaab..ce1b6ee126892b4d2a116ebd369f2cffc462acce 100644
++--- a/dist/lib/modules/endFight.js
+++++ b/dist/lib/modules/endFight.js
++@@ -30,11 +30,12 @@ const server = function (serv, options) {
++     const block = (name) => mcData.blocksByName[name];
++     const stateFile = options.worldFolder && !options.noWorldRegion ? path_1.default.join(options.worldFolder, 'flyingsquid-end.json') : undefined;
++     const state = { dragonKilled: false };
++-    try {
++-        if (stateFile)
++-            Object.assign(state, JSON.parse(fs_1.default.readFileSync(stateFile, 'utf8')));
+++    // (Orthros) read without a sync call: a browser's file system has none, and a dragon killed was back at each load
+++    let stateRead = !stateFile;
+++    if (stateFile) {
+++        fs_1.default.promises.readFile(stateFile, 'utf8').then((text) => { Object.assign(state, JSON.parse(text)); }).catch(() => { })
+++            .then(() => { stateRead = true; });
++     }
++-    catch { }
++     const save = () => { if (stateFile)
++         fs_1.default.promises.writeFile(stateFile, JSON.stringify(state)).catch(() => { }); };
++     const fight = { crystals: [], starting: false, ticksSinceHeal: 0 };
++@@ -117,7 +118,7 @@ const server = function (serv, options) {
++         tickNo++;
++         const world = serv.endworld;
++         const inEnd = serv.players.filter(p => p.world === world);
++-        if (inEnd.length && !fight.dragon && !state.dragonKilled && !fight.starting)
+++        if (stateRead && inEnd.length && !fight.dragon && !state.dragonKilled && !fight.starting)
++             void startFight();
++         const dragon = fight.dragon;
++         if (!dragon || !serv.entities[dragon.id]) {
+ diff --git a/dist/lib/modules/entities.js b/dist/lib/modules/entities.js
+ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..22f4912b0da6f45b9c5e053cf94d7a1bd2ac28ef 100644
+ --- a/dist/lib/modules/entities.js
+@@ -2663,6 +2693,254 @@ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..22f4912b0da6f45b9c5e053cf94d7a1b
+                  if (players.length) {
+                      players[0].collect(entity);
+                  }
++diff --git a/dist/lib/modules/entityStore.js b/dist/lib/modules/entityStore.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..e0980e7921ad6897e3515eb1edd0760a9032ec57
++--- /dev/null
+++++ b/dist/lib/modules/entityStore.js
++@@ -0,0 +1,242 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.server = void 0;
+++const fs_1 = require("fs");
+++const vec3_1 = require("vec3");
+++const prismarine_provider_anvil_1 = require("prismarine-provider-anvil");
+++const itemNbt_1 = require("../itemNbt");
+++// (Orthros) The mobs, the stacks on the ground and the experience orbs kept with the world, as the game keeps them
+++// (EntityStorage, PersistentEntitySectionManager): in the `entities` folder beside the chunks' own, one
+++// { DataVersion, Position, Entities } per chunk. Read when a player gets the chunk, written with the world's saves and
+++// put away when nobody has the chunk any more. They were in memory only: leaving a world emptied its farms. What Space
+++// Squid does not play (an item frame, a minecart of a world made by the game) is kept as it was read. From 1.17, the
+++// version of that folder.
+++const double = (value) => ({ type: 'double', value });
+++const byte = (value) => ({ type: 'byte', value });
+++const short = (value) => ({ type: 'short', value: Math.max(-32768, Math.min(32767, Math.round(value))) });
+++const list = (type, value) => ({ type: 'list', value: value.length ? { type, value } : { type: 'end', value: [] } });
+++const uuidInts = (uuid) => { const hex = String(uuid).replace(/-/g, ''); return [0, 8, 16, 24].map((at) => parseInt(hex.slice(at, at + 8), 16) | 0); };
+++const keyOf = (x, z) => `${x},${z}`;
+++const NEVER_PICKED_UP = 32767;
+++const server = function (serv, options) {
+++    const { worldFolder, noWorldRegion, version, worldSaveVersion } = options;
+++    const mcData = serv.mcData;
+++    if (!worldFolder || noWorldRegion || !mcData.version['>=']('1.17'))
+++        return;
+++    const Anvil = (0, prismarine_provider_anvil_1.Anvil)(worldSaveVersion ?? version);
+++    const Item = serv.PrismarineItem;
+++    // ---------------------------------------------------------------- an entity's NBT, and back
+++    // (the End's fight makes its own again: endFight.js, `persistent`)
+++    const LIVING = new Set(['mob', 'hostile', 'animal', 'ambient', 'passive', 'water_creature', 'living']);
+++    const isMob = (name) => LIVING.has(mcData.entitiesByName[name]?.type) && name !== 'ender_dragon';
+++    const isSaved = (e) => !e.dead && !e.persistent && ((e.type === 'mob' && isMob(e.name)) || (e.name === 'item' && e.item?.count > 0) || (e.name === 'experience_orb' && e.xpValue > 0));
+++    const toNbt = (e) => {
+++        const age = (Date.now() - e.bornTime) / 50;
+++        return {
+++            ...e.savedNbt,
+++            id: { type: 'string', value: `minecraft:${e.name}` },
+++            Pos: list('double', [e.position.x, e.position.y, e.position.z]),
+++            // (blocks per tick in the game, per second here)
+++            Motion: list('double', [e.velocity.x / 20, e.velocity.y / 20, e.velocity.z / 20]),
+++            Rotation: list('float', [e.yaw ?? 0, e.pitch ?? 0]),
+++            OnGround: byte(e.onGround ? 1 : 0),
+++            UUID: { type: 'intArray', value: uuidInts(e.savedUuid ?? e.uuid) },
+++            ...(e.type === 'mob' ? { Health: { type: 'float', value: e.health } } : {}),
+++            ...(e.name === 'item' ? {
+++                Item: { type: 'compound', value: { id: { type: 'string', value: `minecraft:${e.item.name}` }, ...(0, itemNbt_1.itemDataToNbt)(e.item, mcData) } },
+++                Age: short(age), Health: short(5),
+++                PickupDelay: short(e.pickupTime === undefined || e.pickupTime >= NEVER_PICKED_UP * 50 ? NEVER_PICKED_UP : Math.max(0, e.pickupTime / 50 - age))
+++            } : {}),
+++            ...(e.name === 'experience_orb' ? { Value: short(e.xpValue), Count: { type: 'int', value: 1 }, Age: short(age), Health: short(5) } : {})
+++        };
+++    };
+++    const numbers = (tag) => tag?.value?.value ?? [];
+++    /** a saved entity back in the world: false for one that is not played here, kept as it is */
+++    const wake = (world, saved) => {
+++        const name = String(saved.id?.value ?? '').replace('minecraft:', '');
+++        const [x, y, z] = numbers(saved.Pos);
+++        if (![x, y, z].every(Number.isFinite) || saved.Passengers)
+++            return false;
+++        const at = new vec3_1.Vec3(x, y, z);
+++        const [vx, vy, vz] = numbers(saved.Motion).length === 3 ? numbers(saved.Motion) : [0, 0, 0];
+++        const velocity = new vec3_1.Vec3(vx * 20, vy * 20, vz * 20);
+++        const [yaw, pitch] = [...numbers(saved.Rotation), 0, 0];
+++        const age = saved.Age?.value ?? 0;
+++        let entity;
+++        if (name === 'item') {
+++            const stack = saved.Item?.value;
+++            const def = mcData.itemsByName[String(stack?.id?.value ?? '').replace('minecraft:', '')];
+++            if (!def)
+++                return false;
+++            const delay = saved.PickupDelay?.value ?? 0;
+++            entity = serv.spawnObject(serv.entityTypeId(['item'], 'object'), world, at, {
+++                velocity, yaw, pitch, item: (0, itemNbt_1.itemFromNbt)(Item, def, stack, mcData),
+++                pickupTime: (delay >= NEVER_PICKED_UP ? NEVER_PICKED_UP : age + delay) * 50, deathTime: 5 * 60 * 1000
+++            });
+++        }
+++        else if (name === 'experience_orb') {
+++            const value = saved.Value?.value ?? 0;
+++            for (let i = 0; i < Math.min(64, saved.Count?.value ?? 1); i++)
+++                for (const orb of serv.spawnExperience?.(world, at, value) ?? [])
+++                    orb.bornTime -= age * 50;
+++            return true;
+++        }
+++        else {
+++            if (!isMob(name))
+++                return false;
+++            entity = serv.spawnMob(mcData.entitiesByName[name].id, world, at, { velocity, yaw, pitch, headPitch: yaw });
+++            if (saved.Health?.value > 0)
+++                entity.health = Math.min(saved.Health.value, 1024);
+++            entity.maxHealth = Math.max(entity.maxHealth ?? 0, entity.health);
+++            entity.savedNbt = saved;
+++        }
+++        entity.bornTime -= age * 50;
+++        const uuid = saved.UUID?.value;
+++        if (uuid?.length === 4) {
+++            const hex = uuid.map((int) => (int >>> 0).toString(16).padStart(8, '0')).join('');
+++            entity.savedUuid = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+++        }
+++        return true;
+++    };
+++    // ---------------------------------------------------------------- the files, one task at a time in each world
+++    const stores = new Map();
+++    const storeOf = (world) => {
+++        let store = stores.get(world);
+++        if (!store)
+++            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), tasks: Promise.resolve() });
+++        return store;
+++    };
+++    const inTurn = (store, task) => {
+++        const run = store.tasks.then(task);
+++        store.tasks = run.catch((e) => { serv.warn(`Entities of ${store.world.worldName}: ${e?.message}`); });
+++        return run;
+++    };
+++    const anvilOf = (store) => store.anvil ??= new Anvil(store.dir);
+++    const read = async (store, x, z) => {
+++        // (a region file nobody wrote is not made by reading it; looked for once)
+++        const file = anvilOf(store).regionFileName(x, z);
+++        if (!store.files.has(file))
+++            store.files.set(file, await fs_1.promises.stat(file).then((s) => s.size > 0, () => false));
+++        if (!store.files.get(file))
+++            return [];
+++        return (await anvilOf(store).loadRaw(x, z))?.value?.Entities?.value?.value ?? [];
+++    };
+++    const write = async (store, x, z, entities) => {
+++        if (!store.made)
+++            store.made = fs_1.promises.mkdir(store.dir, { recursive: true }).catch(() => { });
+++        await store.made;
+++        store.files.set(anvilOf(store).regionFileName(x, z), true);
+++        await anvilOf(store).saveRaw(x, z, { type: 'compound', name: '', value: { DataVersion: { type: 'int', value: mcData.version.dataVersion }, Position: { type: 'intArray', value: [x, z] }, Entities: list('compound', entities) } });
+++    };
+++    /** the live entities to save of a world, by chunk */
+++    const living = (world) => {
+++        const chunks = new Map();
+++        for (const e of Object.values(serv.entities)) {
+++            if (e.world !== world || !isSaved(e))
+++                continue;
+++            const key = keyOf(Math.floor(e.position.x / 16), Math.floor(e.position.z / 16));
+++            (chunks.get(key) ?? chunks.set(key, []).get(key)).push(e);
+++        }
+++        return chunks;
+++    };
+++    const whoIn = (entities) => entities.map((e) => `${e.id}:${e.item?.count ?? ''}`).sort().join();
+++    /** what is to be written of a chunk in use, when what is in it changed: `moved` false, only when one came or went */
+++    const changeOf = (chunk, entities, moved) => {
+++        const who = whoIn(entities);
+++        if (!chunk.read || (who === chunk.who && (!moved || !entities.length)))
+++            return undefined;
+++        const all = [...chunk.kept, ...entities.map(toNbt)];
+++        const content = JSON.stringify(all.map(({ Age, PickupDelay, ...rest }) => rest), (_, v) => (typeof v === 'bigint' ? String(v) : v));
+++        chunk.who = who;
+++        if (content === chunk.content)
+++            return undefined;
+++        chunk.content = content;
+++        return { chunk, all };
+++    };
+++    /** a chunk nobody has any more: its entities leave the world for its file */
+++    const putAway = (store, x, z, entities) => {
+++        const chunk = store.chunks.get(keyOf(x, z));
+++        store.chunks.delete(keyOf(x, z));
+++        const who = whoIn(entities);
+++        const saved = entities.map(toNbt);
+++        for (const e of entities)
+++            e.destroy();
+++        if (!chunk?.read && !saved.length)
+++            return;
+++        const content = JSON.stringify([...(chunk?.kept ?? []), ...saved].map(({ Age, PickupDelay, ...rest }) => rest), (_, v) => (typeof v === 'bigint' ? String(v) : v));
+++        if (chunk?.read && (content === chunk.content || (!saved.length && who === chunk.who)))
+++            return;
+++        void inTurn(store, async () => write(store, x, z, [...(chunk?.read ? chunk.kept : await read(store, x, z)), ...saved])).catch(() => { });
+++    };
+++    serv.on('chunkInUse', (world, x, z) => {
+++        const store = storeOf(world);
+++        const key = keyOf(x, z);
+++        if (!store.dir || store.chunks.has(key))
+++            return;
+++        const chunk = { x, z, kept: [], read: false, who: '', content: '[]' };
+++        store.chunks.set(key, chunk);
+++        void inTurn(store, async () => {
+++            if (store.chunks.get(key) !== chunk)
+++                return;
+++            const saved = await read(store, x, z);
+++            if (store.chunks.get(key) !== chunk)
+++                return;
+++            chunk.read = true;
+++            if (!saved.length)
+++                return;
+++            const before = new Set(Object.keys(serv.entities));
+++            chunk.kept = saved.filter((entity) => !wake(world, entity));
+++            chunk.who = whoIn(Object.values(serv.entities).filter((e) => !before.has(String(e.id)) && isSaved(e)));
+++            chunk.content = JSON.stringify(saved.map(({ Age, PickupDelay, ...rest }) => rest), (_, v) => (typeof v === 'bigint' ? String(v) : v));
+++        }).catch(() => { });
+++    });
+++    serv.on('chunkLeft', (world, x, z) => {
+++        const store = storeOf(world);
+++        if (store.dir)
+++            putAway(store, x, z, living(world).get(keyOf(x, z)) ?? []);
+++    });
+++    /** one that walked or fell out of the chunks the players have: into its chunk's file, as the game unloads it */
+++    const putStraysAway = (store) => {
+++        for (const [key, entities] of living(store.world)) {
+++            if (!store.chunks.has(key) && !entities.some((e) => Date.now() - e.bornTime < 1000)) {
+++                const [x, z] = key.split(',').map(Number);
+++                putAway(store, x, z, entities);
+++            }
+++        }
+++    };
+++    serv.on('tick', () => {
+++        if (serv.tickCount % 20 !== 0)
+++            return;
+++        for (const world of Object.values(serv.worlds)) {
+++            const store = storeOf(world);
+++            if (store.dir)
+++                putStraysAway(store);
+++        }
+++    });
+++    /** every world's entities written, with the world's saves (world.js): `moved` false, those that came or went */
+++    serv.saveEntities = async ({ moved = true } = {}) => {
+++        await Promise.all(Object.values(serv.worlds).map((world) => {
+++            const store = storeOf(world);
+++            if (!store.dir)
+++                return undefined;
+++            putStraysAway(store);
+++            return inTurn(store, async () => {
+++                // (all of them as they are now, before the first write: the world goes on meanwhile, and one that walks from a
+++                // chunk to the next would be written in the one it left, in both or in none)
+++                const entities = living(world);
+++                const changes = [...store.chunks].map(([key, chunk]) => changeOf(chunk, entities.get(key) ?? [], moved)).filter(Boolean);
+++                let written = 0;
+++                try {
+++                    for (; written < changes.length; written++)
+++                        await write(store, changes[written].chunk.x, changes[written].chunk.z, changes[written].all);
+++                }
+++                catch (e) { // (the storage full: still to be written)
+++                    for (const { chunk } of changes.slice(written))
+++                        chunk.who = chunk.content = undefined;
+++                    throw e;
+++                }
+++            });
+++        }));
+++    };
+++};
+++exports.server = server;
+ diff --git a/dist/lib/modules/experience.js b/dist/lib/modules/experience.js
+ index e0595a7cb3906689e5581752c720005e8cadc3e2..b7a3b78b4e592d5cc30881856a42de501d244c56 100644
+ --- a/dist/lib/modules/experience.js
+@@ -3606,7 +3884,7 @@ index d155e8c31c15be7c0cc2f75b1dd06b6278e4ddc7..13895087e27d5048c9ee7a07b47dea94
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/index.js b/dist/lib/modules/index.js
+-index 9d8d1e2560316899e431f716120e3890c7db9ea8..9252408cb8cb9c85c0909620f82651bb89438304 100644
++index 9d8d1e2560316899e431f716120e3890c7db9ea8..2f121ce5452818be164857e2d86829d2a4a1f318 100644
+ --- a/dist/lib/modules/index.js
+ +++ b/dist/lib/modules/index.js
+ @@ -2,15 +2,18 @@
+@@ -3628,7 +3906,7 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..9252408cb8cb9c85c0909620f82651bb
+  'commandBlocks': require('./commandBlocks'),
+  'commands': require('./commands'),
+  'communication': require('./communication'),
+-@@ -21,6 +24,7 @@ module.exports = {
++@@ -21,29 +24,35 @@ module.exports = {
+  'customWaypoints': require('./customWaypoints'),
+  'database': require('./database'),
+  'daycycle': require('./daycycle'),
+@@ -3636,7 +3914,12 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..9252408cb8cb9c85c0909620f82651bb
+  'digging': require('./digging'),
+  'dimensionCodec': require('./dimensionCodec'),
+  'durability': require('./durability'),
+-@@ -32,18 +36,22 @@ module.exports = {
++ 'effects': require('./effects'),
++ 'endFight': require('./endFight'),
++ 'entities': require('./entities'),
+++'entityStore': require('./entityStore'),
++ 'errorHandler': require('./errorHandler'),
++ 'experience': require('./experience'),
+  'external': require('./external'),
+  'fakePlayers': require('./fakePlayers'),
+  'fallDamange': require('./fallDamange'),
+@@ -4377,7 +4660,7 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..872ce893a8ee2020d0b99a82b02a6ff9
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..e7f0f81f912003c575cfe2dea9e8f3c60560d69b 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..9dc5213fdf64e3646071bcd617e0b4c0cc2bd222 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -4,6 +4,7 @@ exports.entity = exports.server = exports.defOf = void 0;
+@@ -4810,7 +5093,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..e7f0f81f912003c575cfe2dea9e8f3c6
+              try {
+                  tickMob(mob, now);
+              }
+-@@ -435,11 +713,21 @@ const server = function (serv, options) {
++@@ -435,10 +713,21 @@ const server = function (serv, options) {
+                  serv.warn?.('mob ai: ' + e.stack);
+              }
+          }
+@@ -4824,14 +5107,15 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..e7f0f81f912003c575cfe2dea9e8f3c6
+          // mobs far away from every player disappear (their chunks are not simulated)
+          if (tickN % 100 === 0) {
+              for (const mob of Object.values(serv.entities)) {
+-                 if (!mob.ai || mob.type !== 'mob' || mob.ai.kind === 'dragon' || mob.persistent)
+-                     continue;
++-                if (!mob.ai || mob.type !== 'mob' || mob.ai.kind === 'dragon' || mob.persistent)
+++                // (Orthros) the monsters only, and the hoglin, an animal (removeWhenFarAway): the others and villagers stay, saved with their chunk
+++                if (!mob.ai || mob.type !== 'mob' || mob.ai.kind === 'dragon' || mob.persistent || !(isMonster(mob.name) || mob.name === 'hoglin'))
+++                    continue;
+ +                // (Orthros) a mob outside the Simulation Distance is not ticked, so not despawned either (Mob.checkDespawn)
+ +                if (serv.isSimulated && !serv.isSimulated(mob))
+-+                    continue;
++                     continue;
+                  if (!serv.players.some(p => p.world === mob.world && p.position.distanceTo(mob.position) < 128))
+                      mob.destroy();
+-             }
+ diff --git a/dist/lib/modules/permissionLevel.js b/dist/lib/modules/permissionLevel.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..7584e8657161369640d1d07c19ff8a7535d8c9f3
+@@ -5012,7 +5296,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..036b4c93729cc6d068e73c5833dadbf8
+  exports.player = player;
+  const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87d3e4ba81 100644
++index ea8296e321214717226e9649dad33841ddd1de14..7cfe3bb784316ae3d2d11b0a163c67e6f299c34d 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+ @@ -42,9 +42,11 @@ const vec3_1 = require("vec3");
+@@ -5051,7 +5335,20 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+      const patchClient = (client, player) => {
+          client.oldAddListener ??= client.on.bind(client);
+          client.patchedAddListener = (name, ...args) => {
+-@@ -259,6 +277,8 @@ const player = async function (player, serv, settings) {
++@@ -89,7 +107,11 @@ const server = function (serv, options) {
++                             serv.emit('error', err, { type: 'fromPlayerPacket', name, data, player: player });
++                         };
++                         try {
++-                            listener(data)?.catch(catchErr);
+++                            // (Orthros) a listener that gives something else than a promise made this throw — as the server stopped, its
+++                            // error listeners gone, the stop ended there: the generator's workers left running, the last chunks unsaved
+++                            const done = listener(data);
+++                            if (typeof done?.catch === 'function')
+++                                done.catch(catchErr);
++                         }
++                         catch (err) {
++                             catchErr(err);
++@@ -259,6 +281,8 @@ const player = async function (player, serv, settings) {
+                  // todo use supports
+                  if (mcData.version['<']('1.13'))
+                      newItem = new Item(theItem.id, (item.Count ?? item.count)?.value ?? 1, (item.Damage ?? item.damage).value);
+@@ -5060,7 +5357,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+                  else if (item.tag)
+                      newItem = new Item(theItem.id, (item.Count ?? item.count)?.value ?? 1, item.tag);
+                  else
+-@@ -294,7 +314,8 @@ const player = async function (player, serv, settings) {
++@@ -294,7 +318,8 @@ const player = async function (player, serv, settings) {
+              ...serv.mcData.loginPacket, // for new fields
+              ...(worldState ? { worldState } : {}),
+              entityId: player.id,
+@@ -5070,7 +5367,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+              gameMode: player.gameMode,
+              previousGameMode: player.prevGameMode,
+              worldNames: Object.values(serv.dimensionNames),
+-@@ -309,11 +330,13 @@ const player = async function (player, serv, settings) {
++@@ -309,11 +334,13 @@ const player = async function (player, serv, settings) {
+              hashedSeed: serv.hashedSeed,
+              difficulty: serv.difficulty,
+              viewDistance,
+@@ -5087,7 +5384,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+              isDebug: false,
+              isFlat: settings.generation?.name === 'superflat',
+              enforcesSecureChat: serv._server.options?.enforcesSecureChat
+-@@ -322,7 +345,8 @@ const player = async function (player, serv, settings) {
++@@ -322,7 +349,8 @@ const player = async function (player, serv, settings) {
+          if (serv.supportFeature('difficultySentSeparately')) {
+              player._client.write('difficulty', {
+                  difficulty: serv.difficulty,
+@@ -5097,7 +5394,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+              });
+          }
+      }
+-@@ -430,7 +454,8 @@ const player = async function (player, serv, settings) {
++@@ -430,7 +458,8 @@ const player = async function (player, serv, settings) {
+          });
+      }
+      function announceJoin() {
+@@ -5107,7 +5404,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+          player.emit('connected');
+      }
+      player.waitPlayerLogin = () => {
+-@@ -450,7 +475,7 @@ const player = async function (player, serv, settings) {
++@@ -450,7 +479,7 @@ const player = async function (player, serv, settings) {
+          // todo cleanup
+          if (+settings.version.split('.')[1] >= 18) {
+              player._client.write('simulation_distance', {
+@@ -5116,7 +5413,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87
+              });
+          }
+          if (serv.supportFeature('updateViewPosition')) {
+-@@ -495,6 +520,8 @@ const player = async function (player, serv, settings) {
++@@ -495,6 +524,8 @@ const player = async function (player, serv, settings) {
+          player.sendSelfPosition(false);
+          player.sendAbilities();
+          sendWorldInfo();
+@@ -6582,7 +6879,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c89734025 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61e0768820 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -73,16 +73,29 @@ const server = async function (serv, options) {
+@@ -6605,7 +6902,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+ +            const overworldGen = levelData.WorldGenSettings?.dimensions?.['minecraft:overworld']?.generator;
+ +            if (overworldGen?.type === 'minecraft:flat') {
+ +                generation.name = 'superflat';
+-             }
+++            }
+ +            else if (overworldGen?.type === 'minecraft:noise') {
+ +                generation.name = 'noise';
+ +                const preset = { 'minecraft:large_biomes': 'large_biomes', 'minecraft:amplified': 'amplified' }[overworldGen.settings];
+@@ -6613,7 +6910,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+ +                    genOptions({ preset });
+ +                if (overworldGen.biome_source?.type === 'minecraft:fixed' && typeof overworldGen.biome_source.biome === 'string')
+ +                    genOptions({ biome: overworldGen.biome_source.biome });
+-+            }
++             }
+ +            if (levelData.WorldGenSettings?.generate_features === 0 || levelData.MapFeatures === 0)
+ +                genOptions({ structures: false });
+ +            // (the world's default game mode, and its commands: its player's op unless it was made without them)
+@@ -6679,7 +6976,31 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+          }
+          catch (err) {
+              seed = newSeed;
+-@@ -205,6 +246,45 @@ const server = async function (serv, options) {
++@@ -188,7 +229,22 @@ const server = async function (serv, options) {
++         // prismarine-world stores whatever the chunk generator returned: an async generator (noise) would leave a Promise in `columns`, which then reaches the Anvil
++         // storage (toNBT(Promise): "Cannot convert undefined or null to object") and nothing is ever saved. Store the resolved chunk.
++         const originalSetColumn = world.setColumn.bind(world);
++-        world.setColumn = async (chunkX, chunkZ, chunk, save) => originalSetColumn(chunkX, chunkZ, await chunk, save);
+++        world.setColumn = async (chunkX, chunkZ, chunk, save) => {
+++            const column = await chunk;
+++            // (Orthros) a chunk just made is saved with LastUpdate 0, until something in it changes (saveAt: every block
+++            // and block entity written): the land nobody touched is known, the game makes the same from the world's seed (but
+++            // a data pack's, and the Nether of netherrack alone made with a superflat world)
+++            if (save !== false && column && column.lastUpdate === undefined && !column.layered && world.generatorName !== 'nether')
+++                column.lastUpdate = [0, 0];
+++            return originalSetColumn(chunkX, chunkZ, column, save);
+++        };
+++        const saveAt = world.saveAt.bind(world);
+++        world.saveAt = (pos) => {
+++            const column = world.getLoadedColumn(Math.floor(pos.x / 16), Math.floor(pos.z / 16));
+++            if (column)
+++                column.lastUpdate = (0, levelDat_1.numberToLongArray)(Math.max(1, Math.floor(serv.gameTime ?? 0)));
+++            return saveAt(pos);
+++        };
++         const pending = new Map();
++         const original = world.getColumn.bind(world);
++         world.getColumn = (chunkX, chunkZ) => {
++@@ -205,6 +261,45 @@ const server = async function (serv, options) {
+              pending.set(key, promise);
+              return promise;
+          };
+@@ -6725,7 +7046,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+      };
+      const generationModule = generations_1.default[generation.name] ? generations_1.default[generation.name] : require(generation.name);
+      const genOpts = generation.options;
+-@@ -226,8 +306,17 @@ const server = async function (serv, options) {
++@@ -226,8 +321,17 @@ const server = async function (serv, options) {
+      serv.overworld.generatorName = generation.name;
+      serv.overworld.strongholds = originalGenerator.strongholds;
+      serv.overworld.spawnPosition = originalGenerator.spawnPosition;
+@@ -6743,7 +7064,41 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+      // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
+      const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
+      const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
+-@@ -518,6 +607,9 @@ const server = async function (serv, options) {
++@@ -238,6 +342,8 @@ const server = async function (serv, options) {
++         : name === 'nether' && environment === 'nether' ? `${worldFolder}/DIM-1/region`
++             : name === 'end' && environment === 'end' ? `${worldFolder}/DIM1/region`
++                 : `${worldFolder}/dimensions/flyingsquid/${name}/region`;
+++    /** (Orthros) where a world's entities are saved, beside its chunks: the game's `entities` folder (entityStore.js) */
+++    serv.entitiesDirOf = (world) => (world === serv.overworld ? regionFolder : regionDirOf(world.worldName, world.environment))?.replace(/region$/, 'entities');
++     /** deletes the saved chunks of an extra world (used when a world is regenerated from another recipe) */
++     serv.deleteWorldData = (name) => {
++         const dir = regionDirOf(name, 'normal');
++@@ -272,6 +378,8 @@ const server = async function (serv, options) {
++                 if (!c || sameSize || (c.minY === minY && c.worldHeight === height))
++                     return c;
++                 const out = (0, biomeFix_1.fixSetBiome)(new ChunkClass({ minY, worldHeight: height }));
+++                out.lastUpdate = c.lastUpdate;
+++                out.inhabitedTime = c.inhabitedTime;
++                 const pos = new vec3_1.Vec3(0, 0, 0);
++                 for (let y = Math.max(minY, c.minY); y < Math.min(minY + height, c.minY + c.worldHeight); y++) {
++                     pos.y = y;
++@@ -469,6 +577,7 @@ const server = async function (serv, options) {
++         const key = usedKey(player.world, id);
++         if (!serv.chunksUsed[key]) {
++             serv.chunksUsed[key] = 0;
+++            serv.emit('chunkInUse', player.world, chunkX, chunkZ);
++         }
++         serv.chunksUsed[key]++;
++         player.loadedChunks[id] = true;
++@@ -481,6 +590,7 @@ const server = async function (serv, options) {
++             serv.chunksUsed[key]--;
++         }
++         if (!serv.chunksUsed[key] && player.world.storageProvider) {
+++            serv.emit('chunkLeft', player.world, chunkX, chunkZ);
++             // Never delete chunks when we do not have a storage provider! They will be lost
++             player.world.unloadColumn(chunkX, chunkZ);
++             return true;
++@@ -518,6 +628,9 @@ const server = async function (serv, options) {
+      serv.savePlayersSingleplayer = async () => {
+          if (!worldFolder)
+              return;
+@@ -6753,7 +7108,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+          const savedData = await serv.players[0].save();
+          // if we ever support level.dat saving this function needs to be changed i guess
+          const levelDatContent = await fs_1.default.promises.readFile(worldFolder + '/level.dat');
+-@@ -526,7 +618,7 @@ const server = async function (serv, options) {
++@@ -526,7 +639,7 @@ const server = async function (serv, options) {
+          parsed.value.Data.value.Player = savedData;
+          const newDataCompressed = await (0, node_gzip_1.gzip)(prismarine_nbt_1.default.writeUncompressed(parsed));
+          await fs_1.default.promises.writeFile(worldFolder + '/level.dat', newDataCompressed);
+@@ -6762,7 +7117,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+      };
+      // serv.commands.add({
+      //   base: 'data',
+-@@ -599,55 +691,169 @@ const server = async function (serv, options) {
++@@ -599,55 +712,172 @@ const server = async function (serv, options) {
+          setTimeout(() => { serv.writeLevelDat().catch((e) => serv.warn(`Could not write level.dat: ${e.message}`)); });
+      }
+      console.log('worlds init done');
+@@ -6829,6 +7184,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+ +            // (after level.dat: its player is read from it and written back into it)
+ +            if (withPlayers)
+ +                await part(() => serv.savePlayersSingleplayer());
+++            await part(() => serv.saveEntities?.());
+ +            await part(() => serv.savePortals?.());
+ +            await part(() => serv.saveAllPlayerDataToDisk?.());
+ +            await part(() => Promise.all(Object.values(serv.worlds).map(async (world) => world.saveNow?.())));
+@@ -6858,6 +7214,8 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+ +            nextPlayers = inTurn(async () => {
+ +                nextPlayers = undefined;
+ +                await serv.savePlayersSingleplayer();
+++                // (a stack dropped or picked up with the inventory it left or went to)
+++                await serv.saveEntities?.({ moved: false });
+ +            }).catch((e) => serv.warn(`Could not save the players: ${e?.message}`));
+ +        }, 1000);
+ +    };
+@@ -6959,7 +7317,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+              if (original === 'customized')
+                  return 'customized';
+              return original;
+-@@ -664,9 +870,24 @@ const levelDatWriter = (serv, options) => {
++@@ -664,9 +894,24 @@ const levelDatWriter = (serv, options) => {
+              //   }
+              // },
+              LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
+@@ -6985,7 +7343,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -685,6 +906,12 @@ const player = function (player, serv, settings) {
++@@ -685,6 +930,12 @@ const player = function (player, serv, settings) {
+      player.save = async () => {
+          return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), serv.supportFeature('theFlattening'), settings.useInMemoryStorage ?? true);
+      };
+@@ -6998,7 +7356,36 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+      player._unloadChunk = (chunkX, chunkZ) => {
+          serv._unloadPlayerChunk(chunkX, chunkZ, player);
+          if (serv.supportFeature('unloadChunkByEmptyChunk')) {
+-@@ -886,6 +1113,15 @@ const player = function (player, serv, settings) {
++@@ -821,6 +1072,10 @@ const player = function (player, serv, settings) {
++     };
++     const CHUNK_PREFETCH = 8;
++     player.sendNearbyChunks = (viewDistance, group = false, abortSignal) => {
+++        // (Orthros) its chunks only while the player is in that world: the Nether's, asked ahead and sent after the way back, were
+++        // read as the Overworld's, taller ("Attempted to read beyond the bounds": the game lost)
+++        const world = player.world;
+++        const over = () => abortSignal?.aborted || player.world !== world;
++         player.lastPositionChunkUpdated = player.position;
++         const playerChunkX = Math.floor(player.position.x / 16);
++         const playerChunkZ = Math.floor(player.position.z / 16);
++@@ -848,7 +1103,7 @@ const player = function (player, serv, settings) {
++         return todo.reduce((acc, { chunkX, chunkZ }, i) => {
++             const p = acc
++                 .then(() => {
++-                if (abortSignal?.aborted)
+++                if (over())
++                     return;
++                 serv.abortSignal.throwIfAborted();
++                 for (let k = 1; k <= CHUNK_PREFETCH; k++)
++@@ -858,7 +1113,7 @@ const player = function (player, serv, settings) {
++                 return col;
++             })
++                 .then((column) => {
++-                if (!column || abortSignal?.aborted)
+++                if (!column || over())
++                     return;
++                 return player.sendChunk(chunkX, chunkZ, column);
++             });
++@@ -886,6 +1141,15 @@ const player = function (player, serv, settings) {
+              angle: 0,
+          });
+      };
+@@ -7014,7 +7401,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+      player._unloadAllChunks = () => {
+          Object.keys(player.loadedChunks)
+              .map((key) => key.split(',').map(a => parseInt(a)))
+-@@ -917,11 +1153,14 @@ const player = function (player, serv, settings) {
++@@ -917,13 +1181,18 @@ const player = function (player, serv, settings) {
+                  isFlat: false,
+                  copyMetadata: true
+              });
+@@ -7028,7 +7415,20 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+ +        player.sendLevelChunksLoadStart();
+          player.updateAndSpawn();
+          await player.sendMap();
+++        if (player.world !== world)
+++            return; // (Orthros) gone on to another meanwhile, whose own change does the rest
+          player.sendSelfPosition(false);
++         player.emit('change_world');
++         await player.waitPlayerLogin();
++@@ -936,5 +1205,7 @@ exports.usedServerPathsV1 = [
++     'level.dat',
++     'playerdata',
++     'Warp files',
++-    'icon.png'
+++    'icon.png',
+++    // (Orthros) the other dimensions, the entities, the statistics, the End's fight, the portals and the worlds of /mv
+++    'entities', 'DIM-1', 'DIM1', 'dimensions', 'stats', 'flyingsquid-end.json', 'flyingsquid-portals.json', 'flyingsquid-worlds.json'
++ ];
+ diff --git a/dist/lib/playerDat.js b/dist/lib/playerDat.js
+ index b43e252f05bc98aaadb2178da8fc8428461916e8..2f82b505f6edbfd165fedb38fad4ac644e1f27f6 100644
+ --- a/dist/lib/playerDat.js
+@@ -7315,8 +7715,28 @@ index 0000000000000000000000000000000000000000..fb9d7eec90eab95d438f7d721b3bfe39
+ +        s += c.extra.map(textOf).join('');
+ +    return s;
+ +}
++diff --git a/dist/lib/worldGenerations/nether.js b/dist/lib/worldGenerations/nether.js
++index 5adf7d19de691d9f1e0abde98e8d9acca2a19b87..8406d5236b05792cb7d4c642448b0fc1c361e483 100644
++--- a/dist/lib/worldGenerations/nether.js
+++++ b/dist/lib/worldGenerations/nether.js
++@@ -1,12 +1,13 @@
++ const Vec3 = require('vec3').Vec3;
++ const rand = require('random-seed');
++-function generation({ version, seed } = {}) {
+++function generation({ version, seed, minY, worldHeight } = {}) {
++     const level = 50;
++     const Chunk = require('prismarine-chunk')(version);
++     const mcData = require('minecraft-data')(version);
++     function generateChunk(chunkX, chunkZ) {
++         const seedRand = rand.create(seed + ':' + chunkX + ':' + chunkZ);
++-        const chunk = new Chunk();
+++        // (Orthros) its own height (0..256 since 1.18), not the Overworld's: the client read it 64 blocks higher, until the world was loaded again
+++        const chunk = new Chunk(minY !== undefined && worldHeight !== undefined ? { minY, worldHeight } : undefined);
++         for (let x = 0; x < 16; x++) {
++             for (let z = 0; z < 16; z++) {
++                 const bedrockheighttop = 1 + seedRand(4);
+ diff --git a/dist/lib/worldGenerations/noise.js b/dist/lib/worldGenerations/noise.js
+-index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..e13bd28ed252faca8b22ffcdaf37c563c4549c31 100644
++index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..c8a2ddc917c7a8ee6e116ba9000d5ac1ca56ac31 100644
+ --- a/dist/lib/worldGenerations/noise.js
+ +++ b/dist/lib/worldGenerations/noise.js
+ @@ -47,6 +47,12 @@ function generation(options = {}) {
+@@ -7332,3 +7752,47 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..e13bd28ed252faca8b22ffcdaf37c563
+      // dimension type of the chunk column: overworld -64..320, nether / end 0..256
+      const minY = dimension === 'overworld' ? (options.minY ?? -64) : 0;
+      const worldHeight = dimension === 'overworld' ? (options.worldHeight ?? 384) : 256;
++@@ -59,6 +65,8 @@ function generation(options = {}) {
++     const seed = (0, random_1.parseWorldSeed)(options.seed);
++     const workers = options.workers;
++     const workerFactory = options.workerFactory;
+++    // (Orthros) a data pack layered on the game's data: its land is none the game would make again (world.js: LastUpdate 0)
+++    let layered = Math.max(options.zipBuffers?.length ?? 0, options.jars?.length ?? 0) > 1;
++     const createSource = () => (async () => {
++         let zipBuffers = options.zipBuffers;
++         if (!zipBuffers && !options.jars) {
++@@ -67,6 +75,7 @@ function generation(options = {}) {
++             if (typeof global === 'function')
++                 global = await global();
++             const urls = global === undefined ? undefined : Array.isArray(global) ? global : [global];
+++            layered = (urls?.length ?? 0) > 1;
++             if (urls?.length && workerFactory && workers !== 0) {
++                 // Web Workers fetch the (HTTP-cached / data: / blob:) datapack themselves instead of receiving a copy each
++                 return (0, pool_1.createChunkSource)({ seed: seed.toString(), datapackUrl: urls.length === 1 ? urls[0] : urls, settings: settingsId, recipe, maxCachedChunks: options.maxCachedChunks ?? 160 }, workers, workerFactory);
++@@ -100,7 +109,7 @@ function generation(options = {}) {
++         short_grass: 'grass', tall_dry_grass: 'dead_bush', short_dry_grass: 'dead_bush', dead_bush: 'dead_bush',
++         cherry_leaves: 'flowering_azalea_leaves', pale_oak_leaves: 'dark_oak_leaves', mangrove_leaves: 'jungle_leaves',
++         cherry_log: 'acacia_log', pale_oak_log: 'dark_oak_log', mangrove_log: 'jungle_log', mangrove_roots: 'oak_log', pale_moss_block: 'moss_block', pale_moss_carpet: 'moss_carpet',
++-        resin_block: 'orange_terracotta', creaking_heart: 'dark_oak_log', pale_hanging_moss: 'air'
+++        iron_chain: 'chain', resin_block: 'orange_terracotta', creaking_heart: 'dark_oak_log', pale_hanging_moss: 'air'
++     };
++     const PLANTISH = /(^|_)(grass|bush|flowers?|litter|mushroom|fern|vines?|petals|sprouts?|roots|sapling|tulip|dandelion|poppy|orchid|allium|azure_bluet|cornflower|lily|peony|lilac|rose|dripleaf|hanging_moss|wildflowers|firefly|sweet_berry|torchflower|pitcher|eyeblossom|cactus_flower|dry_grass)(_|$)/;
++     const woodSuffix = /_(log|wood|planks|slab|stairs|fence|fence_gate|door|trapdoor|button|pressure_plate|sign|leaves)$/;
++@@ -186,12 +195,16 @@ function generation(options = {}) {
++     const pos = new vec3_1.Vec3(0, 0, 0);
++     async function generateChunk(chunkX, chunkZ) {
++         const source = await getSource();
++-        const data = await source.generate(chunkX, chunkZ);
+++        // (Orthros) the dimensions share the workers, and a worker that is free tells only the one it worked for: chunks asked
+++        // while another dimension's filled them all were never begun (the Nether entered with land still coming). All are told
+++        const wake = () => source.shared?.pool.then((pool) => { for (const waiting of pool.pipelines?.values() ?? []) waiting.pump(); }, () => { });
+++        const data = await source.generate(chunkX, chunkZ).finally(wake);
++         const ids = biomeIdsFor(source.info);
++         const palette = new Int32Array(data.palette.length);
++         for (let i = 1; i < palette.length; i++)
++             palette[i] = stateIdOfName(data.palette[i]);
++         const chunk = (0, biomeFix_1.fixSetBiome)(new Chunk({ minY, worldHeight }));
+++        chunk.layered = layered;
++         const info = source.info;
++         const blocks = data.blocks;
++         const rows = Math.min(info.height, minY + worldHeight - info.minY);
+diff --git a/src/orthrosWorldImport.test.ts b/src/orthrosWorldImport.test.ts
+index 4d2af57..17e2868 100644
+--- a/src/orthrosWorldImport.test.ts
++++ b/src/orthrosWorldImport.test.ts
+@@ -20,7 +20,8 @@ test('the action requires the explicit authenticated capability and a compatible
+   await api.serverWorldsAvailable()
+   expect(api.canImportBrowserWorld(candidate)).toBe(true)
+   expect(api.canImportBrowserWorld({ ...candidate, version: '26.3' })).toBe(false)
+-  expect(api.canImportBrowserWorld({ ...candidate, creation: { type: 'normal' } })).toBe(false)
++  expect(api.canImportBrowserWorld({ ...candidate, creation: { type: 'amplified' } })).toBe(true)
++  expect(api.canImportBrowserWorld({ ...candidate, creation: { type: 'debug_all_block_states' } })).toBe(false)
+   fetchMock.mockResolvedValueOnce(response({ worlds: [], clientVersion: '26.3' }))
+   await api.listServerWorlds()
+   expect(api.canImportBrowserWorld(candidate)).toBe(false)
+@@ -41,6 +42,17 @@ test('the POST sends the actual Blob with session credentials and application/zi
+   expect(posts()).toHaveLength(1)
+ })
+ 
++test('a copy that takes long is asked after until its answer, through a request lost meanwhile', async () => {
++  const api = await import('./orthrosWorlds')
++  await api.serverWorldsAvailable()
++  const sent = vi.fn()
++  fetchMock.mockResolvedValueOnce(response({ importing: true }, 202)).mockResolvedValueOnce(response({ importing: true }, 202))
++    .mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(response({ world: { id: '123456abcdef' } }, 201))
++  expect((await api.importServerWorld(new Blob(['zip']), sent, 1)).world?.id).toBe('123456abcdef')
++  expect(sent).toHaveBeenCalledTimes(1)
++  expect(fetchMock.mock.calls.slice(-3).map(([url, init]) => [init.method, url])).toEqual(Array.from({ length: 3 }, () => ['GET', '/api/minecraft/minecraft-survie/worlds/import']))
++})
++
+ test('structured refusals and offline failures stay recoverable and show French text, with a safe fallback for new codes', async () => {
+   const api = await import('./orthrosWorlds')
+   await api.serverWorldsAvailable()
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index 971dc41..bd0651f 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -72,10 +72,10 @@ const EN = {
+   'mode.survival': 'Survival Mode', 'mode.hardcore': 'Hardcore Mode', 'mode.creative': 'Creative Mode', version: 'Version:',
+   returnToMenu: 'Save and Quit to Title', savingLevel: 'Saving world', preparing: 'Preparing spawn area: %s%%', connecting: 'Connecting to the server...',
+   backingUp: 'Creating Backup', upgrading: 'Upgrading World Files',
+-  browserImport: 'Copy to Orthros', browserImportPacking: 'Preparing the world archive...', browserImportSending: 'Sending and importing the world...',
+-  browserImportInfo: 'Superflat worlds only for now, with what their chests and your inventory hold. The browser copy is kept.',
++  browserImport: 'Copy to Orthros', browserImportPacking: 'Preparing the world archive...', browserImportSending: 'Sending and copying the world...', browserImportMaking: 'Orthros is copying the world: a few minutes for a large one...',
++  browserImportInfo: 'Its land, its Nether and its End, its creatures, what its chests and your inventory hold. Unexplored land will be that of the standard game, without data packs. The browser copy is kept.',
+   'error.importUnsupported': 'This world could not be copied to Orthros. The browser copy is kept.',
+-  'error.importSize': 'The ZIP archive exceeds 32 MiB. The browser copy is kept.',
++  'error.importSize': 'This world is too large to be copied: its archive exceeds 64 MiB. The browser copy is kept.',
+   'error.importUpload': 'The world could not be sent: the connection was interrupted or is too slow. The browser copy is kept.',
+   'error.importType': 'The world must be sent as a ZIP archive.',
+   'error.importTimeout': 'The import took too long. The browser copy is kept: try again later.',
+@@ -117,10 +117,11 @@ Object.assign(ORTHROS_TEXTS.fr ??= {}, {
+   [EN['error.busy']]: "Ce monde est en cours d'optimisation ou d'enregistrement : réessayez une fois l'opération terminée.",
+   [EN.browserImport]: 'Copier vers Orthros',
+   [EN.browserImportPacking]: 'Préparation de l’archive du monde…',
+-  [EN.browserImportSending]: 'Envoi et importation du monde…',
+-  [EN.browserImportInfo]: 'Mondes plats uniquement pour le moment, avec le contenu de leurs coffres et votre inventaire. La copie du navigateur est conservée.',
++  [EN.browserImportSending]: 'Envoi et copie du monde…',
++  [EN.browserImportMaking]: 'Orthros copie le monde : quelques minutes pour un grand monde…',
++  [EN.browserImportInfo]: 'Son terrain, son Nether et son End, ses créatures, le contenu de ses coffres et votre inventaire. Les terres inexplorées seront celles du jeu standard, sans pack de données. La copie du navigateur est conservée.',
+   [EN['error.importUnsupported']]: 'Ce monde n’a pas pu être copié vers Orthros. La copie du navigateur est conservée.',
+-  [EN['error.importSize']]: 'L’archive ZIP dépasse 32 Mio. La copie du navigateur est conservée.',
++  [EN['error.importSize']]: 'Ce monde est trop grand pour être copié : son archive dépasse 64 Mio. La copie du navigateur est conservée.',
+   [EN['error.importUpload']]: 'Le monde n’a pas pu être envoyé : la connexion a été interrompue ou est trop lente. La copie du navigateur est conservée.',
+   [EN['error.importType']]: 'Le monde doit être envoyé sous forme d’archive ZIP.',
+   [EN['error.importTimeout']]: 'L’importation a pris trop de temps. La copie du navigateur est conservée : réessayez plus tard.',
+@@ -141,8 +142,8 @@ export const errorText = (error: string | undefined) => (error && `error.${error
+ export const importErrorText = (error: string | undefined) => error === 'busy' ? tr('error.importBusy') : error === 'offline' ? tr('error.importOffline')
+   : error && `error.${error}` in EN ? errorText(error) : tr('error.importFailed')
+ 
+-export const MAX_BROWSER_IMPORT_ZIP_BYTES = 32 * 1024 * 1024
+-export const browserImportCandidate = (world: { version?: string; creation: { type: string } } | undefined) => world?.version === '1.21.4' && world.creation.type === 'flat'
++export const MAX_BROWSER_IMPORT_ZIP_BYTES = 64 * 1024 * 1024
++export const browserImportCandidate = (world: { version?: string; creation: { type: string } } | undefined) => world?.version === '1.21.4' && world.creation.type !== 'debug_all_block_states'
+ export const canImportBrowserWorld = (world: Parameters<typeof browserImportCandidate>[0]) =>
+   serverWorldsState.available === true && serverWorldsState.browserImport && browserImportCandidate(world)
+ 
+@@ -205,11 +206,22 @@ export const currentServerWorld = () => {
+ }
+ 
+ export const createServerWorld = async (world: NewServerWorld) => call('POST', '', world)
+-/** The ZIP body is sent directly, with the same same-origin session as the other world APIs. Never JSON/base64. */
+-export const importServerWorld = async (zip: Blob): Promise<{ world?: ServerWorld; error?: string; reason?: string; detail?: string; status: number }> => {
++/**
++ * The ZIP body is sent directly, with the same same-origin session as the other world APIs. Never JSON/base64. A copy
++ * that takes long is answered `importing` (202), then asked after until its answer is there (`sent` called once it is
++ * received; a request lost meanwhile is asked again).
++ */
++export const importServerWorld = async (zip: Blob, sent = () => {}, every = 2000): Promise<{ world?: ServerWorld; error?: string; reason?: string; detail?: string; status: number }> => {
+   if (zip.size > MAX_BROWSER_IMPORT_ZIP_BYTES) return { status: 413, error: 'importSize' }
+   try {
+-    const out = await call('POST', '/import', zip)
++    let out = await call('POST', '/import', zip)
++    if (out.status === 202) sent()
++    for (let lost = 0; out.status === 202 && lost < 30;) {
++      // eslint-disable-next-line no-await-in-loop
++      await new Promise(resolve => { setTimeout(resolve, every) })
++      // eslint-disable-next-line no-await-in-loop
++      out = await call('GET', '/import').then(answer => { lost = 0; return answer }, () => { lost++; return { status: 202 } })
++    }
+     if (out.status === 201 && out.world) return out
+     // (`reason`, `detail`: why Orthros refuses it — worldImportRefusal.ts)
+     return { status: out.status, error: out.error ?? 'importFailed', reason: out.reason, detail: out.detail }
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index b260223..50e568b 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -7,7 +7,7 @@ import { activeModalStack, hideCurrentModal, showModal } from '../globalState'
+ import { haveDirectoryPicker } from '../utils'
+ import { setLoadingScreenStatus } from '../appStatus'
+ import { exportWorld } from '../builtinCommands'
+-import { createWorldZip, WorldArchiveSizeError } from '../worldArchive'
++import { createWorldCopyZip, WorldArchiveSizeError } from '../worldArchive'
+ import { options } from '../optionsStorage'
+ import { nameToMcOfflineUUID } from '../flyingSquidUtils'
+ import { hasWorldIcon, readLocalWorld, renameLocalWorld, resetWorldIcon, watchWorldIcons, worldDateLine, worldInfoParts, type WorldCreation, type WorldType } from '../worldScreens'
+@@ -421,10 +421,10 @@ const Inner = () => {
+             async action (progress) {
+               progress(tr('browserImportPacking'))
+               let zip: Blob
+-              try { zip = await createWorldZip(worldPath, MAX_BROWSER_IMPORT_ZIP_BYTES) }
++              try { zip = await createWorldCopyZip(worldPath, MAX_BROWSER_IMPORT_ZIP_BYTES, { overworld: summary?.creation.type !== 'flat' }) }
+               catch (error) { throw new WorldActionError(importErrorText(error instanceof WorldArchiveSizeError ? 'importSize' : undefined)) }
+               progress(tr('browserImportSending'))
+-              const out = await importServerWorld(zip)
++              const out = await importServerWorld(zip, () => progress(tr('browserImportMaking')))
+               if (out.error || !out.world) {
+                 // (the refusals' texts: loaded with one only)
+                 const refusal = out.reason && await import('../worldImportRefusal').then(m => m.importRefusalText(out.reason, out.detail), () => undefined)
+diff --git a/src/untouchedLand.ts b/src/untouchedLand.ts
+new file mode 100644
+index 0000000..aef6229
+--- /dev/null
++++ b/src/untouchedLand.ts
+@@ -0,0 +1,87 @@
++// Orthros: the land of a browser world nobody ever touched, left out of an archive that would be too large to send:
++// Orthros' copy makes it again, the same, from the world's seed (its terrain is generated by the game anyway). Space Squid
++// saves a chunk it just made with LastUpdate 0, until a block or a container of it changes. Loaded for such a world only.
++import fs from 'fs'
++
++const SECTOR = 4096
++const REGION = /^((?:DIM-1\/|DIM1\/)?)region\/r\.(-?\d+)\.(-?\d+)\.mca$/
++const NAME = new TextEncoder().encode('LastUpdate')
++
++const inflate = async (bytes: Uint8Array) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer())
++
++/** a saved chunk's LastUpdate is 0 (an NBT long: its type, its name, its value); false too for one that is not read */
++const isUntouched = (nbt: Uint8Array) => {
++  let at = -1
++  do {
++    at = nbt.indexOf(NAME[0]!, at + 1)
++    if (at < 0) return false
++  } while (nbt[at - 3] !== 4 || NAME.some((byte, i) => nbt[at + i] !== byte))
++  return nbt.subarray(at + NAME.length, at + NAME.length + 8).every(byte => byte === 0)
++}
++
++/** The record of a region file's slot (x + z * 32): its sectors' place, or undefined without a chunk. */
++const recordOf = (region: Uint8Array, slot: number) => {
++  if (region.length < 2 * SECTOR) return undefined
++  const view = new DataView(region.buffer, region.byteOffset, region.byteLength)
++  const location = view.getUint32(slot * 4)
++  const start = (location >>> 8) * SECTOR
++  if (!location || start + 5 > region.length) return undefined
++  return { start, sectors: location & 255, length: view.getUint32(start) }
++}
++
++/** The region file without the chunks `out` says, its records one after the other; undefined when none is left. */
++export const withoutChunks = (region: Uint8Array, out: (slot: number) => boolean): Uint8Array | undefined => {
++  const kept = Array.from({ length: 1024 }, (_, slot) => ({ slot, record: recordOf(region, slot) })).filter(({ slot, record }) => record && !out(slot))
++  if (!kept.length) return undefined
++  const made = new Uint8Array((2 + kept.reduce((n, { record }) => n + record!.sectors, 0)) * SECTOR)
++  const view = new DataView(made.buffer)
++  let sector = 2
++  for (const { slot, record } of kept) {
++    made.set(region.subarray(record!.start, record!.start + record!.sectors * SECTOR), sector * SECTOR)
++    view.setUint32(slot * 4, sector * 256 + record!.sectors)
++    made.set(region.subarray(SECTOR + slot * 4, SECTOR + slot * 4 + 4), SECTOR + slot * 4)
++    sector += record!.sectors
++  }
++  return made
++}
++
++/**
++ * The touched chunks of a world read from its files, and what its archive leaves out with them: `trim(name, bytes, margin)`,
++ * a file of it as it goes in (undefined: not at all) — the chunks nobody touched further than `margin` chunks from any that
++ * was. `overworld` false: the Overworld whole (a superflat one is copied as it is).
++ */
++export const untouchedLand = async (worldPath: string, { overworld = true } = {}) => {
++  const touched = new Set<string>()
++  const untouched = new Set<string>()
++  for (const dimension of [...overworld ? [''] : [], 'DIM-1/', 'DIM1/']) {
++    // eslint-disable-next-line no-await-in-loop
++    for (const file of await fs.promises.readdir(`${worldPath}/${dimension}region`).catch(() => undefined) ?? []) {
++      const [, , rx, rz] = REGION.exec(`${dimension}region/${file}`) ?? []
++      if (rx === undefined) continue
++      // eslint-disable-next-line no-await-in-loop
++      const region = new Uint8Array(await fs.promises.readFile(`${worldPath}/${dimension}region/${file}`))
++      for (let slot = 0; slot < 1024; slot++) {
++        const record = recordOf(region, slot)
++        if (!record) continue
++        // eslint-disable-next-line no-await-in-loop
++        const nbt = await inflate(region.subarray(record.start + 5, record.start + 4 + record.length)).catch(() => new Uint8Array())
++        ;(isUntouched(nbt) ? untouched : touched).add(`${dimension}${Number(rx) * 32 + slot % 32},${Number(rz) * 32 + (slot >> 5)}`)
++      }
++    }
++  }
++  return {
++    trim (name: string, bytes: Uint8Array, margin: number) {
++      const [, dimension, rx, rz] = REGION.exec(name) ?? []
++      if (dimension === undefined) return bytes
++      const near = (x: number, z: number) => {
++        for (let dx = -margin; dx <= margin; dx++) for (let dz = -margin; dz <= margin; dz++) if (touched.has(`${dimension}${x + dx},${z + dz}`)) return true
++        return false
++      }
++      return withoutChunks(bytes, slot => {
++        const x = Number(rx) * 32 + slot % 32
++        const z = Number(rz) * 32 + (slot >> 5)
++        return untouched.has(`${dimension}${x},${z}`) && !near(x, z)
++      })
++    }
++  }
++}
+diff --git a/src/worldArchive.test.ts b/src/worldArchive.test.ts
+index 091b22c..6bb3b2f 100644
+--- a/src/worldArchive.test.ts
++++ b/src/worldArchive.test.ts
+@@ -1,8 +1,10 @@
+ import { beforeEach, expect, test, vi } from 'vitest'
+ import JSZip from 'jszip'
++import nbt from 'prismarine-nbt'
++import { deflateSync } from 'zlib'
+ const io = vi.hoisted(() => ({ readdir: vi.fn(), stat: vi.fn(), readFile: vi.fn() }))
+ vi.mock('fs', () => ({ default: { promises: io } }))
+-import { createWorldZip, WorldArchiveSizeError } from './worldArchive'
++import { createWorldCopyZip, createWorldZip, WorldArchiveSizeError } from './worldArchive'
+ 
+ const files = new Map([
+   ['/world/level.dat', Buffer.from('level metadata')],
+@@ -35,3 +37,33 @@ test('the limit rejects raw oversize before reading file data, and also counts a
+   const rawSize = [...files.values()].reduce((sum, file) => sum + file.length, 0)
+   await expect(createWorldZip('/world', rawSize)).rejects.toBeInstanceOf(WorldArchiveSizeError)
+ })
++
++/** a region file as Space Squid writes one: `chunks`, [x, LastUpdate]; noise in each, so that nothing deflates it */
++const region = (chunks: Array<[number, number]>) => {
++  const header = Buffer.alloc(8192)
++  const records = chunks.map(([x, time], i) => {
++    const noise = Array.from({ length: 1500 }, () => [Math.trunc(Math.random() * 2 ** 31), Math.trunc(Math.random() * 2 ** 31)] as [number, number])
++    const packed = deflateSync(nbt.writeUncompressed(nbt.comp({ xPos: nbt.int(x), data: nbt.longArray(noise as any), LastUpdate: nbt.long([0, time]), Status: nbt.string('full') }) as any))
++    const record = Buffer.alloc(Math.ceil((packed.length + 5) / 4096) * 4096)
++    record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5)
++    header.writeUInt32BE((2 + i * record.length / 4096) * 256 + record.length / 4096, x * 4)
++    return record
++  })
++  return Buffer.concat([header, ...records])
++}
++const chunksIn = (file: Uint8Array) => Array.from({ length: 1024 }, (_, i) => i).filter(i => Buffer.from(file).readUInt32BE(i * 4))
++
++test('a copy too large to send leaves out the land nobody touched, never a chunk that was, nor the creatures', async () => {
++  const saved = region([[0, 0], [10, 250], [13, 0], [31, 0]])
++  files.set('/world/region/r.0.0.mca', saved).set('/world/entities/r.0.0.mca', saved)
++  directories.set('/world', ['level.dat', 'region', 'DIM1', 'entities']).set('/world/entities', ['r.0.0.mca'])
++  const opened = async (blob: Blob) => JSZip.loadAsync(Buffer.from(await blob.arrayBuffer()))
++  const whole = await createWorldCopyZip('/world', 10 * saved.length)
++  expect(chunksIn(await (await opened(whole)).file('region/r.0.0.mca')!.async('uint8array'))).toEqual([0, 10, 13, 31])
++  const near = await opened(await createWorldCopyZip('/world', whole.size - 100))
++  const kept = await near.file('region/r.0.0.mca')!.async('uint8array')
++  expect(chunksIn(kept)).toEqual([10, 13])
++  const record = (file: Uint8Array, slot: number) => { const at = Buffer.from(file).readUInt32BE(slot * 4); return Buffer.from(file).subarray((at >>> 8) * 4096, ((at >>> 8) + (at & 255)) * 4096) }
++  expect([10, 13].map(slot => record(kept, slot).equals(record(saved, slot)))).toEqual([true, true])
++  expect(chunksIn(await near.file('entities/r.0.0.mca')!.async('uint8array'))).toEqual([0, 10, 13, 31])
++})
+diff --git a/src/worldArchive.ts b/src/worldArchive.ts
+index 51195fb..bf87768 100644
+--- a/src/worldArchive.ts
++++ b/src/worldArchive.ts
+@@ -8,9 +8,9 @@ export class WorldArchiveSizeError extends Error {
+ 
+ /**
+  * Its files deflated (a region's 4 KiB sectors are mostly empty: 2.5 MB of a flat world are 200 KB on a slow line). `maxBytes`, of the
+- * ZIP — and four times it of files, what Orthros unpacks at most: no need to pack more.
++ * ZIP — and three times it of files, what Orthros unpacks at most: no need to pack more. `trim`: a file as it goes in (undefined: not at all).
+  */
+-export const createWorldZip = async (worldPath: string, maxBytes?: number): Promise<Blob> => {
++export const createWorldZip = async (worldPath: string, maxBytes?: number, trim?: (name: string, bytes: Uint8Array) => Uint8Array | undefined): Promise<Blob> => {
+   // (Orthros: loaded when a world is exported — out of the page's first download)
+   const { default: JSZip } = await import('jszip')
+   const zip = new JSZip()
+@@ -24,9 +24,11 @@ export const createWorldZip = async (worldPath: string, maxBytes?: number): Prom
+         zip.folder(archive)
+         await addFolder(source, archive)
+       } else {
+-        bytes += stat.size
+-        if (maxBytes !== undefined && bytes > 4 * maxBytes) throw new WorldArchiveSizeError()
+-        zip.file(archive, await fs.promises.readFile(source))
++        const kept = trim && trim(archive, new Uint8Array(await fs.promises.readFile(source)))
++        if (trim && !kept) continue
++        bytes += kept ? kept.length : stat.size
++        if (maxBytes !== undefined && bytes > 3 * maxBytes) throw new WorldArchiveSizeError()
++        zip.file(archive, kept ?? await fs.promises.readFile(source))
+       }
+     }
+   }
+@@ -35,3 +37,23 @@ export const createWorldZip = async (worldPath: string, maxBytes?: number): Prom
+   if (maxBytes !== undefined && blob.size > maxBytes) throw new WorldArchiveSizeError()
+   return blob
+ }
++
++/**
++ * The archive a copy to Orthros sends: the whole world; too large, without the land nobody touched (untouchedLand.ts:
++ * Orthros makes it again) — but for four chunks around what was, then but for none. `overworld` false: a superflat world.
++ */
++export const createWorldCopyZip = async (worldPath: string, maxBytes: number, { overworld = true } = {}): Promise<Blob> => {
++  try {
++    return await createWorldZip(worldPath, maxBytes)
++  } catch (error) {
++    if (!(error instanceof WorldArchiveSizeError)) throw error
++  }
++  const { untouchedLand } = await import('./untouchedLand')
++  const land = await untouchedLand(worldPath, { overworld })
++  try {
++    return await createWorldZip(worldPath, maxBytes, (name, bytes) => land.trim(name, bytes, 4))
++  } catch (error) {
++    if (!(error instanceof WorldArchiveSizeError)) throw error
++  }
++  return createWorldZip(worldPath, maxBytes, (name, bytes) => land.trim(name, bytes, 0))
++}
+diff --git a/src/worldImportRefusal.ts b/src/worldImportRefusal.ts
+index 2b471e0..4d9a5ec 100644
+--- a/src/worldImportRefusal.ts
++++ b/src/worldImportRefusal.ts
+@@ -6,15 +6,15 @@ import { formatText, translateUi } from './uiLanguage'
+ import { ORTHROS_TEXTS } from './uiLanguageTexts'
+ 
+ const REASONS: Record<string, [english: string, french: string]> = {
+-  terrain: ['Only Superflat worlds can be copied to Orthros for now.', 'Seuls les mondes de type « Monde plat » peuvent être copiés vers Orthros pour le moment.'],
+-  dimensions: ['You have been to the Nether, the End or another world from this one: such worlds cannot be copied yet.', 'Vous êtes allé dans le Nether, l’End ou un autre monde depuis celui-ci : ces mondes ne peuvent pas encore être copiés.'],
++  terrain: ['Worlds of this type cannot be copied to Orthros (%s).', 'Les mondes de ce type ne peuvent pas être copiés vers Orthros (%s).'],
++  dimensions: ['This world holds others, made with /mv create: only the Overworld, the Nether and the End can be copied.', 'Ce monde en contient d’autres, créés avec /mv create : seuls l’Overworld, le Nether et l’End peuvent être copiés.'],
+   version: ['Only worlds of version 1.21.4 can be copied (this one: %s).', 'Seuls les mondes de la version 1.21.4 peuvent être copiés (celui-ci : %s).'],
+-  entities: ['This world keeps creatures or other entities, which cannot be copied yet (%s).', 'Ce monde garde des créatures ou d’autres entités, qui ne peuvent pas encore être copiées (%s).'],
++  entities: ['A creature or another entity cannot be copied: %s. Remove it, then try again.', 'Une créature ou une autre entité ne peut pas être copiée : %s. Retirez-la, puis réessayez.'],
+   item: ['An item cannot be copied: %s. Take it out of your inventory or of its chest, then try again.', 'Un objet ne peut pas être copié : %s. Retirez-le de votre inventaire ou de son coffre, puis réessayez.'],
+   block: ['A block cannot be copied: %s. Break it, then try again.', 'Un bloc ne peut pas être copié : %s. Cassez-le, puis réessayez.'],
+   player: ['The player’s data of this world cannot be read (%s).', 'Les données du joueur de ce monde ne peuvent pas être lues (%s).'],
+   settings: ['A setting of this world cannot be copied (%s).', 'Un réglage de ce monde ne peut pas être copié (%s).'],
+-  world: ['This world is too large: 8,192 chunks at most can be copied.', 'Ce monde est trop grand : 8 192 chunks au maximum peuvent être copiés.'],
++  world: ['This world is too large: 10,240 chunks at most can be copied.', 'Ce monde est trop grand : 10 240 chunks au maximum peuvent être copiés.'],
+   archive: ['The files of this world are damaged, or include one that cannot be copied (%s).', 'Les fichiers de ce monde sont endommagés, ou l’un d’eux ne peut pas être copié (%s).'],
+ }
+ const KEPT = 'The browser copy is kept.'

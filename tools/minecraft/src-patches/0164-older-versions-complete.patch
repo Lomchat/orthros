@@ -1,0 +1,1263 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 93012a6..132a3ab 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -25785,10 +25785,10 @@ index 0000000000000000000000000000000000000000..e4a97474411bd37ab953997b4e5a7f0b
+ +}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a41be2697
++index 0000000000000000000000000000000000000000..d2d839af8722b7866420496c1f5bed74f0d65120
+ --- /dev/null
+ +++ b/src/three/entity/specialEntities.ts
+-@@ -0,0 +1,485 @@
++@@ -0,0 +1,487 @@
+ +//@ts-nocheck
+ +// Entities the game draws without a model of parts: paintings, display entities, the block a minecart carries, the end
+ +// crystal's beam and lightning — each as the game's renderer draws it (PaintingRenderer, DisplayRenderer,
+@@ -25827,6 +25827,8 @@ index 0000000000000000000000000000000000000000..fc3743bdabb1ed2c01dc877610434d3a
+ + * registry's order) —; from 1.19 to 1.20.6 an index into the game's built-in registry. Else UNKNOWN_PAINTING.
+ + */
+ +export function resolvePaintingVariant(value: any, entry?: { key?: string; width?: number; height?: number; assetId?: string }): PaintingVariant {
+++  // (before 1.19 a painting has no metadata: the client names its motive — the game's painting of that key — in `entry`)
+++  if (value === undefined && entry?.key) return vanillaPainting(VANILLA_PAINTINGS[entry.key]) ?? UNKNOWN_PAINTING
+ +  if (typeof value === 'number') return vanillaPainting(VANILLA_PAINTINGS[BUILT_IN_PAINTINGS[value]]) ?? UNKNOWN_PAINTING
+ +  if (!value || typeof value !== 'object') return UNKNOWN_PAINTING
+ +  const data = value.variantData ?? value.data
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 6711f67..04c6e2d 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -349,7 +349,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda857b7de0e 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..3b57d9ba1522337309ae6b32f7196fdc6145b4a2 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -28,6 +28,13 @@ const animationEvents = {
+@@ -480,7 +480,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      }
+    }
+  
+-@@ -373,7 +439,7 @@ function inject (bot) {
++@@ -373,11 +439,27 @@ function inject (bot) {
+  
+      // 1.8 omits velocity when objectData is 0
+      if (packet.velocity) {
+@@ -489,7 +489,27 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      }
+      bot.emit('entitySpawn', entity)
+    })
+-@@ -392,6 +458,7 @@ function inject (bot) {
++ 
+++  // Orthros: before 1.19 a painting has a packet of its own (later versions spawn it with spawn_entity): the same entity,
+++  // at its block (the packet's location), its facing (title and direction as the packet has them: a motive's name in
+++  // 1.12, its id from 1.14; the direction a horizontal data value, 0 south, 1 west, 2 north, 3 east)
+++  bot._client.on('spawn_entity_painting', (packet) => {
+++    const entityData = bot.registry.entitiesByName.painting
+++    if (!entityData || !packet.location) return
+++    const entity = fetchEntity(packet.entityId)
+++    setEntityData(entity, entityData.internalId ?? entityData.id, entityData)
+++    entity.position.set(packet.location.x, packet.location.y, packet.location.z)
+++    placedByServer(entity)
+++    entity.uuid = packet.entityUUID
+++    entity.motive = packet.title
+++    entity.facing = packet.direction
+++    bot.emit('entitySpawn', entity)
+++  })
+++
++   // spawn_entity_experience_orb packet was removed in 1.21.5+
++   // XP orbs are now handled through the general spawn_entity packet
++   bot._client.on('spawn_entity_experience_orb', (packet) => {
++@@ -392,6 +474,7 @@ function inject (bot) {
+      } else if (bot.supportFeature('doublePosition')) {
+        entity.position.set(packet.x, packet.y, packet.z)
+      }
+@@ -497,7 +517,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+  
+      entity.count = packet.count
+      bot.emit('entitySpawn', entity)
+-@@ -412,6 +479,7 @@ function inject (bot) {
++@@ -412,6 +495,7 @@ function inject (bot) {
+      } else if (bot.supportFeature('doublePosition')) {
+        entity.position.set(packet.x, packet.y, packet.z)
+      }
+@@ -505,7 +525,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+  
+      entity.yaw = conv.fromNotchianYawByte(packet.yaw)
+      entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
+-@@ -419,13 +487,7 @@ function inject (bot) {
++@@ -419,13 +503,7 @@ function inject (bot) {
+      // protocol value is the living entity's horizontal head rotation.
+      entity.headYaw = conv.fromNotchianYawByte(packet.headPitch)
+  
+@@ -520,7 +540,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      entity.metadata = parseMetadata(packet.metadata, entity.metadata)
+  
+      bot.emit('entitySpawn', entity)
+-@@ -434,16 +496,19 @@ function inject (bot) {
++@@ -434,16 +512,19 @@ function inject (bot) {
+    bot._client.on('entity_velocity', (packet) => {
+      // entity velocity
+      const entity = fetchEntity(packet.entityId)
+@@ -549,7 +569,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+        bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
+      }
+    })
+-@@ -462,11 +527,19 @@ function inject (bot) {
++@@ -462,11 +543,19 @@ function inject (bot) {
+      })
+    })
+  
+@@ -570,7 +590,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      bot.emit('entityVelocity', entity)
+      bot.emit('entityMoved', entity)
+    })
+-@@ -485,8 +558,8 @@ function inject (bot) {
++@@ -485,8 +574,8 @@ function inject (bot) {
+    bot._client.on('entity_move_look', (packet) => {
+      // entity look and relative move
+      const entity = fetchEntity(packet.entityId)
+@@ -580,7 +600,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      if (packet.yaw != null && packet.pitch != null) {
+        entity.yaw = conv.fromNotchianYawByte(packet.yaw)
+        entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
+-@@ -498,13 +571,32 @@ function inject (bot) {
++@@ -498,13 +587,32 @@ function inject (bot) {
+    bot._client.on('entity_teleport', (packet) => {
+      // entity teleport
+      const entity = fetchEntity(packet.entityId)
+@@ -614,7 +634,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      entity.yaw = conv.fromNotchianYawByte(packet.yaw)
+      entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
+      bot.emit('entityMoved', entity)
+-@@ -514,32 +606,24 @@ function inject (bot) {
++@@ -514,32 +622,24 @@ function inject (bot) {
+      const vehicle = bot.vehicle
+      if (!vehicle) return
+  
+@@ -664,7 +684,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+        })
+        bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
+        bot.emit('entityMoved', vehicle)
+-@@ -555,10 +639,17 @@ function inject (bot) {
++@@ -555,10 +655,17 @@ function inject (bot) {
+    // 1.21.3 - merges the packets above
+    bot._client.on('sync_entity_position', (packet) => {
+      const entity = fetchEntity(packet.entityId)
+@@ -684,7 +704,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      bot.emit('entityMoved', entity)
+    })
+  
+-@@ -578,7 +669,9 @@ function inject (bot) {
++@@ -578,7 +685,9 @@ function inject (bot) {
+        applyFishingBobberRetractImpulse(entity)
+      }
+  
+@@ -695,7 +715,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+  
+      if (eventName === 'entityHandSwap' && entity.equipment) {
+        [entity.equipment[0], entity.equipment[1]] = [entity.equipment[1], entity.equipment[0]]
+-@@ -597,6 +690,14 @@ function inject (bot) {
++@@ -597,6 +706,14 @@ function inject (bot) {
+    bot._client.on('attach_entity', (packet) => {
+      // attach entity
+      const entity = fetchEntity(packet.entityId)
+@@ -710,7 +730,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      if (packet.vehicleId === -1) {
+        const vehicle = entity.vehicle
+        delete entity.vehicle
+-@@ -608,6 +709,7 @@ function inject (bot) {
++@@ -608,6 +725,7 @@ function inject (bot) {
+    })
+  
+    bot.fireworkRocketDuration = 0
+@@ -718,7 +738,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+    function setElytraFlyingState (entity, elytraFlying) {
+      let startedFlying = false
+      if (elytraFlying) {
+-@@ -637,6 +739,8 @@ function inject (bot) {
++@@ -637,6 +755,8 @@ function inject (bot) {
+      if (bot.fireworkRocketDuration !== 0 && entity.id === bot.entity?.id && !elytraFlying) {
+        bot.fireworkRocketDuration = 0
+        knownFireworks.clear()
+@@ -727,7 +747,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      }
+  
+      if (startedFlying) {
+-@@ -645,17 +749,30 @@ function inject (bot) {
++@@ -645,17 +765,30 @@ function inject (bot) {
+    }
+  
+    const knownFireworks = new Set()
+@@ -762,7 +782,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+  
+    let fireworkEntityName
+    if (bot.supportFeature('fireworkNamePlural')) {
+-@@ -985,6 +1102,8 @@ function inject (bot) {
++@@ -985,6 +1118,8 @@ function inject (bot) {
+  
+    // attaching to a vehicle
+    bot._client.on('attach_entity', (packet) => {
+@@ -771,7 +791,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      const passenger = fetchEntity(packet.entityId)
+      const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
+  
+-@@ -1035,24 +1154,11 @@ function inject (bot) {
++@@ -1035,24 +1170,11 @@ function inject (bot) {
+      bot.emit('mount')
+    }
+  
+@@ -800,7 +820,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+    }
+  
+    function resolvePassengerEntity (passengerId) {
+-@@ -1131,6 +1237,12 @@ function inject (bot) {
++@@ -1131,6 +1253,12 @@ function inject (bot) {
+    })
+  
+    bot.swingArm = swingArm
+@@ -813,7 +833,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+    bot.attack = attack
+    bot.mount = mount
+    bot.dismount = dismount
+-@@ -1154,6 +1266,8 @@ function inject (bot) {
++@@ -1154,6 +1282,8 @@ function inject (bot) {
+    })
+  
+    function swingArm (arm = 'right', showHand = true) {
+@@ -822,7 +842,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+      const hand = arm === 'right' ? 0 : 1
+      const packet = {}
+      if (showHand) packet.hand = hand
+-@@ -1169,13 +1283,13 @@ function inject (bot) {
++@@ -1169,13 +1299,13 @@ function inject (bot) {
+      // arm animation comes before the use_entity packet on 1.8
+      if (bot.supportFeature('armAnimationBeforeUse')) {
+        if (swing) {
+@@ -838,7 +858,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+        }
+      }
+    }
+-@@ -1241,15 +1355,34 @@ function inject (bot) {
++@@ -1241,15 +1371,34 @@ function inject (bot) {
+      }
+    }
+  
+@@ -878,7 +898,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+        } else {
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
+-@@ -1292,17 +1425,31 @@ function inject (bot) {
++@@ -1292,17 +1441,31 @@ function inject (bot) {
+      return bot.entities[id] || (bot.entities[id] = new Entity(id))
+    }
+  
+@@ -913,10 +933,21 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..154f06ceccb1dfa8785834e2c32ddda8
+          entity.position.translate(entity.velocity.x * delta, entity.velocity.y * delta, entity.velocity.z * delta)
+          bot.emit('entityMoved', entity)
+ diff --git a/lib/plugins/game.js b/lib/plugins/game.js
+-index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..49b0ae23ee82d2f3bfadb2dc7e70f0c9aabefe37 100644
++index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..755f5209cafd434526833171c5f193b20e6eca4a 100644
+ --- a/lib/plugins/game.js
+ +++ b/lib/plugins/game.js
+-@@ -29,7 +29,6 @@ function inject (bot, options) {
++@@ -11,7 +11,9 @@ const dimensionNames = {
++ }
++ 
++ const parseGameMode = gameModeBits => {
++-  if (gameModeBits < 0 || gameModeBits > 0b11) {
+++  // (before 1.16 the login's byte carries the level's hardcore flag in its bit 3 — a hardcore world's creative player is 9,
+++  // its spectator 11, as ClientPacketListener.handleLogin masks it off —: those keep their mode)
+++  if (gameModeBits < 0 || gameModeBits > 0b1111) {
++     return 'survival'
++   }
++   return gameModes[(gameModeBits & 0b11)] // lower two bits
++@@ -29,7 +31,6 @@ function inject (bot, options) {
+  
+    function handleRespawnPacketData (packet) {
+      bot.game.levelType = packet.levelType ?? (packet.isFlat ? 'flat' : 'default')
+@@ -924,7 +955,7 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..49b0ae23ee82d2f3bfadb2dc7e70f0c9
+      // Either a respawn packet or a login packet. Depending on the packet it can be "gamemode" or "gameMode"
+      if (bot.supportFeature('spawnRespawnWorldDataField')) { // 1.20.5
+        bot.game.gameMode = packet.gamemode
+-@@ -98,12 +97,15 @@ function inject (bot, options) {
++@@ -98,12 +99,15 @@ function inject (bot, options) {
+    })
+  
+    bot._client.on('login', (packet) => {
+@@ -943,7 +974,7 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..49b0ae23ee82d2f3bfadb2dc7e70f0c9
+      if (packet.viewDistance) {
+        bot.game.serverViewDistance = packet.viewDistance
+      }
+-@@ -112,6 +114,9 @@ function inject (bot, options) {
++@@ -112,6 +116,9 @@ function inject (bot, options) {
+      bot.emit('game')
+  
+      // varint length-prefixed string as data
+@@ -953,7 +984,7 @@ index 1942edbf08e70fba210af4aeebebbcf8c49f95c1..49b0ae23ee82d2f3bfadb2dc7e70f0c9
+      bot._client.writeChannel(brandChannel, options.brand)
+    })
+  
+-@@ -124,16 +129,27 @@ function inject (bot, options) {
++@@ -124,16 +131,27 @@ function inject (bot, options) {
+    function writePerformRespawn () {
+      bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 })
+    }
+diff --git a/scripts/orthros/legacyItemTabs.py b/scripts/orthros/legacyItemTabs.py
+new file mode 100644
+index 0000000..e955f28
+--- /dev/null
++++ b/scripts/orthros/legacyItemTabs.py
+@@ -0,0 +1,47 @@
++#!/usr/bin/env python3
++"""The creative tab of every item of a pre-1.19.3 client (ClientRecipeBook#getCategory sorted a crafting recipe by its
++result item's tab: building blocks, redstone, tools and combat, else misc), read from the official client jar and its
++official mappings: javap reads the Items static initializer, no game class is run.
++Usage: python3 scripts/orthros/legacyItemTabs.py VERSION MAPPINGS JAR ITEMS_JSON > src/legacyItemTabs.ts
++ITEMS_JSON is minecraft-data's items.json of the version: the script fails on a name that is no item of it.
++(the game's Java field of one item is not its id: CUT_STANDSTONE_SLAB is cut_sandstone_slab.)"""
++import json, re, subprocess, sys
++
++version, mappings, jar, items_json = sys.argv[1:5] if len(sys.argv) == 5 else sys.exit(__doc__)
++known = {item['name'] for item in json.load(open(items_json))}
++FIELD_IDS = {'cut_standstone_slab': 'cut_sandstone_slab'}
++source = open(mappings).read()
++def class_info(name):
++    match = re.search(r'^' + re.escape(name) + r' -> (\S+):\n(.*?)(?=^\S|\Z)', source, re.M | re.S)
++    return match.group(1), match.group(2)
++items, item_fields = class_info('net.minecraft.world.item.Items')
++tab_class, tab_fields = class_info('net.minecraft.world.item.CreativeModeTab')
++# obfuscated field -> name
++item_names = {m.group(2): m.group(1) for m in re.finditer(r'net\.minecraft\.world\.item\.Item (\w+) -> (\w+)', item_fields)}
++tab_names = {m.group(2): m.group(1) for m in re.finditer(r'net\.minecraft\.world\.item\.CreativeModeTab (TAB_\w+) -> (\w+)', tab_fields)}
++code = subprocess.check_output(['javap', '-c', '-p', '-classpath', jar, items], text=True)
++code = code[code.index('static {};'):]
++groups = {'TAB_BUILDING_BLOCKS': 'building', 'TAB_REDSTONE': 'redstone', 'TAB_TOOLS': 'equipment', 'TAB_COMBAT': 'equipment'}
++result = {'building': [], 'redstone': [], 'equipment': []}
++tab_field = re.compile(r'getstatic\s+#\d+\s+// Field ' + re.escape(tab_class) + r'\.(\w+):L' + re.escape(tab_class) + ';')
++start = 0
++for put in re.finditer(r'putstatic\s+#\d+\s+// Field (\w+):L\w+;', code):
++    segment = code[start:put.start()]
++    start = put.end()
++    name = item_names.get(put.group(1))
++    tabs = tab_field.findall(segment)
++    if name and tabs and tab_names.get(tabs[-1]) in groups:
++        name = FIELD_IDS.get(name.lower(), name.lower())
++        if name not in known:
++            raise SystemExit('not an item of %s: %s' % (version, name))
++        result[groups[tab_names[tabs[-1]]]].append(name)
++if len(result['building']) < 100 or not result['redstone'] or not result['equipment']:
++    raise SystemExit('unexpected tabs: ' + repr({k: len(v) for k, v in result.items()}))
++print('// Generated from the %s client\'s Items registrations with scripts/orthros/legacyItemTabs.py; do not edit.' % version)
++print('// The items of the tabs ClientRecipeBook sorted a crafting recipe by (the others: misc), by item name.')
++print('export const LEGACY_ITEM_TABS: Record<string, { building: string, redstone: string, equipment: string }> = {')
++print('  %r: {' % version)
++for key, names in result.items():
++    print('    %s: %r,' % (key, ' '.join(names)))
++print('  },')
++print('}')
+diff --git a/scripts/orthros/legacyStats12.py b/scripts/orthros/legacyStats12.py
+new file mode 100644
+index 0000000..e3e5408
+--- /dev/null
++++ b/scripts/orthros/legacyStats12.py
+@@ -0,0 +1,57 @@
++#!/usr/bin/env python3
++"""Read 1.12.2's basic statistics from its official client jar (obfuscated: the StatList class is the one whose static
++initializer registers "stat.leaveGame"). javap reads the registration calls; no game class is run.
++Usage: python3 scripts/orthros/legacyStats12.py CLIENT_JAR > src/legacyStats12.ts
++Each statistic: its wire name (the 1.12 statistics packet is name based), its formatter (the net.minecraft.stats
++IStatType: TIME, DISTANCE, DIVIDE_BY_TEN, else default) and the modern key under which the client has its text."""
++import json, re, subprocess, sys, tempfile, zipfile, os
++
++# 1.12's names, in the modern client's key (stat.minecraft.<key>) of the same statistic (the text is the game's own)
++MODERN = {
++    'leaveGame': 'leave_game', 'playOneMinute': 'play_time', 'timeSinceDeath': 'time_since_death', 'sneakTime': 'sneak_time',
++    'walkOneCm': 'walk_one_cm', 'crouchOneCm': 'crouch_one_cm', 'sprintOneCm': 'sprint_one_cm', 'swimOneCm': 'swim_one_cm',
++    'fallOneCm': 'fall_one_cm', 'climbOneCm': 'climb_one_cm', 'flyOneCm': 'fly_one_cm', 'diveOneCm': 'walk_under_water_one_cm',
++    'minecartOneCm': 'minecart_one_cm', 'boatOneCm': 'boat_one_cm', 'pigOneCm': 'pig_one_cm', 'horseOneCm': 'horse_one_cm',
++    'aviateOneCm': 'aviate_one_cm', 'jump': 'jump', 'drop': 'drop', 'damageDealt': 'damage_dealt', 'damageTaken': 'damage_taken',
++    'deaths': 'deaths', 'mobKills': 'mob_kills', 'animalsBred': 'animals_bred', 'playerKills': 'player_kills',
++    'fishCaught': 'fish_caught', 'talkedToVillager': 'talked_to_villager', 'tradedWithVillager': 'traded_with_villager',
++    'cakeSlicesEaten': 'eat_cake_slice', 'cauldronFilled': 'fill_cauldron', 'cauldronUsed': 'use_cauldron',
++    'armorCleaned': 'clean_armor', 'bannerCleaned': 'clean_banner', 'brewingstandInteraction': 'interact_with_brewingstand',
++    'beaconInteraction': 'interact_with_beacon', 'dropperInspected': 'inspect_dropper', 'hopperInspected': 'inspect_hopper',
++    'dispenserInspected': 'inspect_dispenser', 'noteblockPlayed': 'play_noteblock', 'noteblockTuned': 'tune_noteblock',
++    'flowerPotted': 'pot_flower', 'trappedChestTriggered': 'trigger_trapped_chest', 'enderchestOpened': 'open_enderchest',
++    'itemEnchanted': 'enchant_item', 'recordPlayed': 'play_record', 'furnaceInteraction': 'interact_with_furnace',
++    'craftingTableInteraction': 'interact_with_crafting_table', 'chestOpened': 'open_chest', 'sleepInBed': 'sleep_in_bed',
++    'shulkerBoxOpened': 'open_shulker_box',
++}
++
++jar = sys.argv[1] if len(sys.argv) == 2 else sys.exit(__doc__)
++with tempfile.TemporaryDirectory() as tmp:
++    with zipfile.ZipFile(jar) as z:
++        z.extractall(tmp)
++    def has(f, *needles):
++        data = open(os.path.join(tmp, f), 'rb').read()
++        return all(n in data for n in needles)
++    classes = [f[:-6] for f in sorted(os.listdir(tmp)) if f.endswith('.class')]
++    stat_list = next(c for c in classes if has(c + '.class', b'stat.leaveGame', b'stat.mineBlock.'))
++    code = subprocess.check_output(['javap', '-c', '-p', '-classpath', tmp, stat_list], text=True)
++code = code[code.index('static {};'):]
++basic = re.search(r'new\s+#\d+\s+// class (\w+)\n\s*\d+: dup\n\s*\d+: ldc\w*\s+#\d+\s+// String stat\.leaveGame', code).group(1)
++# the formatter's class fields (the IStatType in qo: c default integer, d time, e distance, f divide by ten)
++formats = {'c': 'default', 'd': 'time', 'e': 'distance', 'f': 'divideByTen'}
++stats = []
++for chunk in re.split(r'new\s+#\d+\s+// class ' + basic + r'\n', code)[1:]:
++    chunk = chunk.split('putstatic')[0]
++    names = re.findall(r'// String (stat\.\w+)', chunk)
++    field = re.search(r'getstatic\s+#\d+\s+// Field \w+\.(\w):L\w+;\n\s*\d+: invokespecial', chunk)
++    wire, key = names[0][5:], names[-1][5:]
++    stats.append((wire, formats[field.group(1)] if field else 'default', MODERN[wire if wire in MODERN else key]))
++if len(stats) != len(MODERN) or stats[0][0] != 'leaveGame':
++    raise SystemExit('unexpected basic statistics: %d' % len(stats))
++print('// Generated from 1.12.2 client StatList registrations with scripts/orthros/legacyStats12.py; do not edit.')
++print('// The basic statistics of 1.12.x (its statistics packet is name based): wire name, formatter, modern text key.')
++print("import type { CUSTOM_STATS } from './statsRegistry'")
++print('export const LEGACY_12_STATS: Array<[string, typeof CUSTOM_STATS[number][1], string]> = [')
++for wire, fmt, key in stats:
++    print('  ' + json.dumps([wire, fmt, key]) + ',')
++print(']')
+diff --git a/src/advancementsTree.test.ts b/src/advancementsTree.test.ts
+index b7b3b8d..47cbc09 100644
+--- a/src/advancementsTree.test.ts
++++ b/src/advancementsTree.test.ts
+@@ -75,6 +75,20 @@ describe('advancements', () => {
+     expect(formatStat('default', 12_345)).toBe('12,345')
+   })
+ 
++  test('1.12: its name based statistics packet fills the General list in its own formats', () => {
++    const stats = new StatsCounter()
++    // (the server's 1.12 packet: a name per entry, ids of no table)
++    stats.apply([{ name: 'stat.walkOneCm', value: 123_456 }, { name: 'stat.playOneMinute', value: 72_000 }, { name: 'stat.nothing', value: 1 }])
++    const rows = customStatsOf('1.12.2')
++    const row = (name: string) => rows.findIndex(([key]) => key === name)
++    expect(rows).toHaveLength(50)
++    expect(stats.get('custom', row('walk_one_cm'))).toBe(123_456)
++    expect(rows[row('walk_one_cm')][1]).toBe('distance')
++    expect(stats.get('custom', row('play_time'))).toBe(72_000)
++    expect(rows[row('damage_dealt')][1]).toBe('divideByTen')
++    expect(customStatsOf('1.12')).toEqual(rows)
++  })
++
+   test('26.3: the display named x and y, the custom statistics with sleep_in_straw_bed after sleep_in_bed', () => {
+     const tree = new AdvancementsTree()
+     const root = entry('story/root', undefined, false)
+diff --git a/src/advancementsTree.ts b/src/advancementsTree.ts
+index d753aed..49ad608 100644
+--- a/src/advancementsTree.ts
++++ b/src/advancementsTree.ts
+@@ -5,6 +5,7 @@ import nbt from 'prismarine-nbt'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { CUSTOM_STATS, STAT_TYPES } from './statsRegistry'
+ import { LEGACY_CUSTOM_STATS } from './legacyStatsRegistry'
++import { LEGACY_12_STATS } from './legacyStats12'
+ 
+ export type FrameType = 'task' | 'challenge' | 'goal'
+ const FRAME_TYPES: FrameType[] = ['task', 'challenge', 'goal']
+@@ -170,9 +171,14 @@ export class AdvancementsTree {
+ export class StatsCounter {
+   readonly values = new Map<string, number>()
+ 
+-  apply (entries: Array<{ categoryId?: number, statisticId?: number, value: number }>) {
+-    for (const { categoryId, statisticId, value } of entries) {
++  apply (entries: Array<{ categoryId?: number, statisticId?: number, name?: string, value: number }>) {
++    for (const { categoryId, statisticId, name, value } of entries) {
+       if (typeof categoryId === 'number' && typeof statisticId === 'number') this.values.set(`${categoryId}:${statisticId}`, value)
++      // 1.12's packet is name based ("stat.walkOneCm"): a basic statistic is a custom one, its place in that version's list
++      else if (typeof name === 'string' && name.startsWith('stat.')) {
++        const index = LEGACY_12_STATS.findIndex(stat => stat[0] === name.slice(5))
++        if (index !== -1) this.values.set(`${STAT_TYPES.indexOf('custom')}:${index}`, value)
++      }
+     }
+   }
+ 
+@@ -191,6 +197,8 @@ export const customStatsOf = (version: string | undefined) => {
+   const major = version?.split('.').slice(0, 2).join('.')
+   if (versionToNumber(major ?? '') >= versionToNumber('26.3')) return CUSTOM_STATS_26_3
+   if (versionToNumber(major ?? '') >= versionToNumber('26.1')) return CUSTOM_STATS
++  // (1.12.x: the basic statistics of its StatList, which the server names on the wire)
++  if (major === '1.12') return LEGACY_12_STATS.map(([, formatter, key]): typeof CUSTOM_STATS[number] => [key, formatter])
+   return version ? LEGACY_CUSTOM_STATS[version] ?? [] : []
+ }
+ 
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index fc30fc2..598109e 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -21,6 +21,7 @@ import { riderSeats } from './mineflayer/riders'
+ import { redrawBlockEntity } from './blockEntities'
+ import { DEATH_FALLBACK_MS, connectEntityPoses, poseHints, showsDeath, updateBedFacing } from './entityPoseEvents'
+ import { connectBlockEntityEvents } from './blockEntityEvents'
++import { legacyPaintingDirection, legacyPaintingKey } from './legacyPaintings'
+ 
+ // do not import this. Use global appViewer instead (without window prefix).
+ export const appViewer = new AppViewer()
+@@ -149,6 +150,15 @@ const connectAppWorldViewToBot = () => {
+     }
+   })
+ 
++  // (before 1.19 a painting's packet of its own: its facing as the renderer reads it, its motive's key: legacyPaintings.ts)
++  const legacyPaintingKeys = new Map<number, string>()
++  bot._client.prependListener('spawn_entity_painting', (data) => {
++    if (data.entityId === undefined) return
++    entitiesObjectData.set(data.entityId, legacyPaintingDirection(data.direction))
++    const key = legacyPaintingKey(bot.version, data.title)
++    if (key) legacyPaintingKeys.set(data.entityId, key)
++  })
++
+   const emitEntity = (e, name = 'entity', eventMetadata = {}) => {
+     if (!e) return
+     if (e === bot.entity) {
+@@ -195,6 +205,8 @@ const connectAppWorldViewToBot = () => {
+ 
+   // a painting's entry of the server's painting_variant registry (entities.ts), by the index its metadata gives
+   const paintingVariantOf = (e: any) => {
++    const legacyKey = legacyPaintingKeys.get(e.id)
++    if (legacyKey) return { key: legacyKey }
+     const index = bot.registry.entitiesByName.painting?.metadataKeys?.indexOf('painting_variant') ?? -1
+     const id = e.metadata?.[index]?.variantId
+     return typeof id === 'number' ? (bot as any).paintingVariants?.[id] : undefined
+diff --git a/src/core/legacyRecipes.test.ts b/src/core/legacyRecipes.test.ts
+new file mode 100644
+index 0000000..494a098
+--- /dev/null
++++ b/src/core/legacyRecipes.test.ts
+@@ -0,0 +1,61 @@
++import { describe, expect, test } from 'vitest'
++import { buildLegacyRecipes } from './legacyRecipes'
++import { KnownRecipes, groupCollections } from './recipeBookLogic'
++
++const NAMES: Record<number, string> = { 1: 'oak_planks', 2: 'oak_log', 3: 'stick', 4: 'stone', 5: 'cooked_beef', 6: 'beef', 7: 'piston', 8: 'spruce_planks', 9: 'spruce_log' }
++const ctx = {
++  itemName: (id: number) => NAMES[id],
++  itemId: (name: string) => Object.entries(NAMES).find(([, n]) => n === name)?.[0] as any as number | undefined,
++  isFood: (id: number) => id === 5,
++  isBlockItem: (name: string) => ['oak_planks', 'stone'].includes(name),
++}
++const slot = (itemId: number) => ({ present: true, itemId, itemCount: 1 })
++
++describe('the recipe book before 1.21.2', () => {
++  // (1.16.5's declare_recipes, the rows of a shaped recipe nested as the protocol tables give them)
++  const packet = {
++    recipes: [
++      { type: 'minecraft:crafting_shapeless', recipeId: 'minecraft:oak_planks', data: { group: 'planks', ingredients: [[slot(2)]], result: slot(1) } },
++      { type: 'minecraft:crafting_special_armordye', recipeId: 'minecraft:armor_dye', data: undefined },
++      { type: 'minecraft:crafting_shaped', recipeId: 'minecraft:stick', data: { width: 1, height: 2, group: '', ingredients: [[[slot(1)]], [[slot(1)]]], result: { present: true, itemId: 3, itemCount: 4 } } },
++      { type: 'minecraft:crafting_shapeless', recipeId: 'minecraft:spruce_planks', data: { group: 'planks', ingredients: [[slot(9)]], result: slot(8) } },
++      { type: 'minecraft:smelting', recipeId: 'minecraft:cooked_beef', data: { group: '', ingredient: [slot(6)], result: slot(5), experience: 0.35, cookTime: 200 } },
++      { type: 'minecraft:smelting', recipeId: 'minecraft:stone', data: { group: '', ingredient: [slot(4)], result: slot(4), experience: 0.1, cookTime: 200 } },
++      { type: 'minecraft:stonecutting', recipeId: 'minecraft:x', data: { group: '', ingredient: [slot(4)], result: slot(4) } },
++    ],
++  }
++
++  test('1.16.5: categories by the result item, special recipes left out, collections where the first declared recipe is', () => {
++    const table = buildLegacyRecipes(packet, '1.16.5', ctx)
++    expect(table.recipes.map(recipe => [recipe.key, recipe.category])).toEqual([
++      ['minecraft:oak_planks', 'crafting_building_blocks'], ['minecraft:stick', 'crafting_misc'], ['minecraft:spruce_planks', 'crafting_building_blocks'],
++      ['minecraft:cooked_beef', 'furnace_food'], ['minecraft:stone', 'furnace_blocks'],
++    ])
++    const stick = table.byKey.get('minecraft:stick')!
++    expect(stick.display.data.ingredients).toHaveLength(2)
++    expect(stick.requirements).toEqual([{ ids: [1] }, { ids: [1] }])
++    // (spruce planks known, oak planks not: the planks' collection stays where the unknown oak planks put it, before the stick)
++    const known = new KnownRecipes()
++    known.position = table.position
++    for (const key of ['minecraft:stick', 'minecraft:spruce_planks']) known.add(table.byKey.get(key)!)
++    const ordered = known.ordered()
++    expect(ordered.map(recipe => (recipe as any).key)).toEqual(['minecraft:spruce_planks', 'minecraft:stick'])
++    expect(groupCollections(ordered).get('crafting_building_blocks')!.map(collection => collection.map(recipe => (recipe as any).key))).toEqual([['minecraft:spruce_planks']])
++  })
++
++  test('1.20.4: the category comes in the packet', () => {
++    const table = buildLegacyRecipes({ recipes: [{ type: 'minecraft:crafting_shapeless', recipeId: 'minecraft:piston', data: { group: '', category: 1, ingredients: [[slot(4)]], result: slot(7) } }] }, '1.20.4', ctx)
++    expect(table.recipes[0].category).toBe('crafting_redstone')
++  })
++})
++
++import { legacyPaintingDirection, legacyPaintingKey } from '../legacyPaintings'
++describe('paintings before 1.19', () => {
++  test('a motive named (1.12) or numbered (1.16, 1.17) by its packet, its facing as the renderer reads it', () => {
++    expect(legacyPaintingKey('1.12.2', 'SkullAndRoses')).toBe('skull_and_roses')
++    expect(legacyPaintingKey('1.12.2', 'Aztec2')).toBe('aztec2')
++    expect(legacyPaintingKey('1.16.5', 25)).toBe('donkey_kong')
++    expect(legacyPaintingKey('1.17.1', 25)).toBe('donkey_kong')
++    expect([0, 1, 2, 3].map(legacyPaintingDirection)).toEqual([3, 4, 2, 5])
++  })
++})
+diff --git a/src/core/legacyRecipes.ts b/src/core/legacyRecipes.ts
+new file mode 100644
+index 0000000..4f6c2b5
+--- /dev/null
++++ b/src/core/legacyRecipes.ts
+@@ -0,0 +1,154 @@
++// Orthros: the recipe book of the clients before 1.21.2 (ClientRecipeBook, ClientPacketListener#handleAddOrRemoveRecipes).
++// Their server declares every recipe once (declare_recipes: a recipe id, its type, its group, its ingredients as item lists,
++// its result) and then names the ones the player knows (unlock_recipes: init, add, remove, with the four books' settings).
++// Here the declared recipes become the entries the 1.21.2 book's screen reads (recipeBookLogic.ts RecipeEntry: a display, a
++// group, a category, the ingredients), the book's category as the client of that version chose it: from 1.19.3 the packet's
++// own, before it by the result item's creative tab (crafting) or the result being food or a block (furnaces). The collections
++// are made from every declared recipe, the unknown ones too, as ClientRecipeBook#categorizeAndGroupRecipes does: a collection
++// is where its first declared recipe is. No bot, no page here: core/recipeBook.ts feeds it the packets.
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { LEGACY_ITEM_TABS } from '../legacyItemTabs'
++import type { HolderSet, RecipeDisplay, RecipeEntry, SlotDisplay } from './recipeBookLogic'
++
++/** The first version with a declare_recipes this reads (1.16.2: the books' own packets) and the first without it (1.20.5: recipes by `name` and a component slot this does not read) */
++export const legacyRecipesSupported = (version: string | undefined) =>
++  !!version && versionToNumber(version) >= versionToNumber('1.16.2') && versionToNumber(version) < versionToNumber('1.20.5')
++
++/** The ingredient/slot of the packet: { present, itemId, itemCount }, or an array of them (an Ingredient) */
++type Slot = { present?: boolean, itemId?: number, itemCount?: number } | null | undefined
++
++export interface LegacyContext {
++  itemName (id: number): string | undefined
++  itemId (name: string): number | undefined
++  /** whether the item is food (Item#isEdible) */
++  isFood (id: number): boolean
++  /** whether the item is a BlockItem (its block has its name) */
++  isBlockItem (name: string): boolean
++}
++
++export interface LegacyRecipe extends RecipeEntry {
++  /** the recipe's id on the wire (minecraft:oak_planks) */
++  key: string
++  /** the recipe's place among the declared ones */
++  index: number
++  /** the recipe's group as the packet names it ('' for none) */
++  groupName: string
++  showNotification: boolean
++}
++
++export interface LegacyTable {
++  recipes: LegacyRecipe[]
++  byKey: Map<string, LegacyRecipe>
++  byId: Map<number, LegacyRecipe>
++  /** where each recipe's collection stands (the declared place of its first recipe), for KnownRecipes#ordered */
++  position: Map<number, number>
++}
++
++const CRAFTING = ['crafting_building_blocks', 'crafting_redstone', 'crafting_equipment', 'crafting_misc']
++const COOKING = ['food', 'blocks', 'misc']
++const COOKING_TYPES: Record<string, { book: string, station: string }> = {
++  smelting: { book: 'furnace', station: 'furnace' },
++  blasting: { book: 'blast_furnace', station: 'blast_furnace' },
++  smoking: { book: 'smoker', station: 'smoker' },
++}
++
++const strip = (type: unknown) => String(type ?? '').replace(/^minecraft:/, '')
++const itemSlots = (ingredient: Slot[] | Slot): number[] =>
++  (Array.isArray(ingredient) ? ingredient : [ingredient]).filter(slot => slot?.present !== false && typeof slot?.itemId === 'number').map(slot => slot!.itemId!)
++
++const ingredientDisplay = (ingredient: Slot[] | Slot): SlotDisplay => {
++  const ids = itemSlots(ingredient)
++  if (!ids.length) return { type: 'empty' }
++  return ids.length === 1 ? { type: 'item', data: { itemId: ids[0] } } : { type: 'composite', data: ids.map(itemId => ({ type: 'item', data: { itemId } })) }
++}
++
++const tabSets = new Map<string, { building: Set<string>, redstone: Set<string>, equipment: Set<string> }>()
++const tabOf = (version: string, name: string): 'building' | 'redstone' | 'equipment' | undefined => {
++  // (the tables of the 1.16.5 client serve each version from 1.16.2 on that has none of its own)
++  const key = Object.keys(LEGACY_ITEM_TABS).sort().reverse().find(candidate => versionToNumber(version) >= versionToNumber(candidate)) ?? Object.keys(LEGACY_ITEM_TABS)[0]
++  let sets = tabSets.get(key)
++  if (!sets) {
++    const table = LEGACY_ITEM_TABS[key]
++    tabSets.set(key, sets = { building: new Set(table.building.split(' ')), redstone: new Set(table.redstone.split(' ')), equipment: new Set(table.equipment.split(' ')) })
++  }
++  return sets.building.has(name) ? 'building' : sets.redstone.has(name) ? 'redstone' : sets.equipment.has(name) ? 'equipment' : undefined
++}
++
++/** ClientRecipeBook#getCategory of the client of `version`; undefined: no book shows it */
++const categoryOf = (version: string, type: string, data: any, resultName: string, ctx: LegacyContext, resultId: number | undefined, craftingCategories: boolean): string | undefined => {
++  const withCategory = versionToNumber(version) >= versionToNumber('1.19.3') && typeof data.category === 'number'
++  if (type === 'crafting_shaped' || type === 'crafting_shapeless') {
++    if (withCategory && craftingCategories) return CRAFTING[data.category] ?? 'crafting_misc'
++    const tab = tabOf(version, resultName)
++    return tab === 'building' ? CRAFTING[0] : tab === 'redstone' ? CRAFTING[1] : tab === 'equipment' ? CRAFTING[2] : CRAFTING[3]
++  }
++  const cooking = COOKING_TYPES[type]
++  if (!cooking) return undefined
++  const kind = withCategory ? COOKING[data.category] ?? 'misc' : type === 'smoking' ? 'food'
++    : type === 'smelting' && resultId !== undefined && ctx.isFood(resultId) ? 'food' : ctx.isBlockItem(resultName) ? 'blocks' : 'misc'
++  if (type === 'smoking') return 'smoker_food'
++  if (type === 'blasting') return kind === 'blocks' ? 'blast_furnace_blocks' : 'blast_furnace_misc'
++  return `furnace_${kind}`
++}
++
++/** The declared recipes of a declare_recipes packet as the screen's entries (special recipes, the stonecutter's, the
++ *  smithing table's and the campfire's are no book's) */
++export const buildLegacyRecipes = (packet: { recipes?: any[] }, version: string, ctx: LegacyContext): LegacyTable => {
++  const recipes: LegacyRecipe[] = []
++  const groupIds = new Map<string, number>()
++  const station = (name: string): SlotDisplay => ({ type: 'item', data: { itemId: ctx.itemId(name) ?? -1 } })
++  // ViaBackwards 5.13.0 writes a crafting recipe's category as if it were a cooking one (equipment or redstone, never building
++  // blocks nor misc): a whole declaration of crafting recipes with neither is not to be believed, the result's tab sorts them
++  const craftingOf = (packet.recipes ?? []).filter(raw => /^(minecraft:)?crafting_shape/.test(raw?.type ?? ''))
++  const craftingCategories = craftingOf.length < 20 || craftingOf.some(raw => raw.data?.category === 0 || raw.data?.category === 3)
++  for (const raw of packet.recipes ?? []) {
++    const type = strip(raw?.type)
++    const data = raw?.data ?? {}
++    const crafting = type === 'crafting_shaped' || type === 'crafting_shapeless'
++    const cooking = COOKING_TYPES[type]
++    if ((!crafting && !cooking) || !data.result?.itemId) continue
++    const resultName = ctx.itemName(data.result.itemId) ?? ''
++    const category = categoryOf(version, type, data, resultName, ctx, data.result.itemId, craftingCategories)
++    if (!category) continue
++    const result: SlotDisplay = { type: 'item_stack', data: { itemId: data.result.itemId, itemCount: data.result.itemCount ?? 1, components: [] } }
++    let display: RecipeDisplay
++    let requirements: HolderSet[]
++    if (type === 'crafting_shaped') {
++      // (shaped ingredients arrive as rows of ingredients: row after row, whichever way the protocol tables nest them)
++      const ingredients: Slot[][] = (data.ingredients ?? []).flat()
++      display = { type, data: { width: data.width, height: data.height, ingredients: ingredients.map(ingredientDisplay), result, craftingStation: station('crafting_table') } }
++      requirements = ingredients.map(itemSlots).filter(ids => ids.length).map(ids => ({ ids }))
++    } else if (type === 'crafting_shapeless') {
++      const ingredients: Slot[][] = data.ingredients ?? []
++      display = { type, data: { ingredients: ingredients.map(ingredientDisplay), result, craftingStation: station('crafting_table') } }
++      requirements = ingredients.map(itemSlots).filter(ids => ids.length).map(ids => ({ ids }))
++    } else {
++      display = { type: 'furnace', data: { ingredient: ingredientDisplay(data.ingredient), fuel: { type: 'any_fuel' }, result, craftingStation: station(cooking.station) } }
++      requirements = [{ ids: itemSlots(data.ingredient) }]
++    }
++    const groupName: string = data.group ?? ''
++    if (groupName && !groupIds.has(groupName)) groupIds.set(groupName, groupIds.size + 1)
++    const index = recipes.length
++    recipes.push({
++      id: index, key: String(raw.recipeId ?? raw.name), index, display, group: groupName ? groupIds.get(groupName)! : 0, groupName, category, requirements,
++      showNotification: data.showNotification !== false,
++    })
++  }
++  // (a collection is where its first recipe is, a known one or not)
++  const position = new Map<number, number>()
++  const firstOf = new Map<string, number>()
++  for (const recipe of recipes) {
++    const collection = recipe.group ? `${recipe.category}/${recipe.group}` : undefined
++    if (collection && !firstOf.has(collection)) firstOf.set(collection, recipe.index)
++    position.set(recipe.id, collection ? firstOf.get(collection)! : recipe.index)
++  }
++  return { recipes, byKey: new Map(recipes.map(recipe => [recipe.key, recipe])), byId: new Map(recipes.map(recipe => [recipe.id, recipe])), position }
++}
++
++/** The four books' settings of an unlock_recipes packet (each: open, filtering) */
++export const legacyBookSettings = (packet: any) => ({
++  crafting: { open: !!packet.craftingBookOpen, filtering: !!packet.filteringCraftable },
++  furnace: { open: !!packet.smeltingBookOpen, filtering: !!packet.filteringSmeltable },
++  blast_furnace: { open: !!packet.blastFurnaceOpen, filtering: !!packet.filteringBlastFurnace },
++  smoker: { open: !!packet.smokerBookOpen, filtering: !!packet.filteringSmoker },
++})
+diff --git a/src/core/recipeBook.ts b/src/core/recipeBook.ts
+index c10b160..f4ba62d 100644
+--- a/src/core/recipeBook.ts
++++ b/src/core/recipeBook.ts
+@@ -8,6 +8,7 @@
+ import { proxy, ref } from 'valtio'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { itemTagIds } from '../mineflayer/blockPredicate'
++import { LegacyTable, buildLegacyRecipes, legacyBookSettings, legacyRecipesSupported } from './legacyRecipes'
+ import { dyeColor, itemDefaultComponent, potionCount, trimMaterialHolder } from './displayDemos'
+ import {
+   BOOK_TYPES, BookType, DisplayContext, HolderSet, KnownRecipes, RecipeDisplay, RecipeEntry, groupCollections, holderSetItems
+@@ -33,8 +34,12 @@ let ghostSerial = 0
+ /** what announces newly unlocked recipes (react/RecipeToast.tsx sets it: RecipeToast#addOrUpdate) */
+ export const recipeToast = { show (display: RecipeDisplay) {} }
+ 
+-/** Whether the session's protocol has the 1.21.2 recipe book (recipe displays): older ones keep no book here */
+-export const recipeBookSupported = () => !!bot?.version && versionToNumber(bot.version) >= versionToNumber('1.21.2')
++/** Whether the session's protocol has a recipe book here: the 1.21.2 one (recipe displays), or from 1.16.2 the one of
++ *  declare_recipes and unlock_recipes (core/legacyRecipes.ts) */
++export const recipeBookSupported = () => !!bot?.version && (versionToNumber(bot.version) >= versionToNumber('1.21.2') || legacyRecipesSupported(bot.version))
++
++/** The declared recipes of a session before 1.21.2 (a recipe's id here is its place in them; the wire names it by a string) */
++let legacy: LegacyTable | undefined
+ 
+ // ---------------------------------------------------------------- what the screen reads
+ let collectionsCache: { revision: number, byCategory: Map<string, RecipeEntry[][]> } | undefined
+@@ -107,13 +112,18 @@ export const toggleFiltering = (book: BookType) => {
+ 
+ /** MultiPlayerGameMode#handlePlaceRecipe: the server fills the grid, or answers with a ghost recipe */
+ export const requestPlaceRecipe = (windowId: number, id: number, makeAll: boolean) => {
++  if (legacy) {
++    const recipe = legacy.byId.get(id)
++    if (recipe) write('craft_recipe_request', { windowId, recipe: recipe.key, makeAll })
++    return
++  }
+   write('craft_recipe_request', { windowId, recipeId: id, makeAll })
+ }
+ 
+ /** LocalPlayer#removeRecipeHighlight: a highlighted recipe shown on a page */
+ export const recipeShown = (id: number) => {
+   if (!highlights.delete(id)) return
+-  write('displayed_recipe', { recipeId: id })
++  write('displayed_recipe', { recipeId: legacy ? legacy.byId.get(id)?.key : id })
+ }
+ 
+ export const clearGhost = () => {
+@@ -133,6 +143,7 @@ type AddPacket = {
+  *  16 buckets (the buttons' order), the books closed */
+ const resetBook = () => {
+   known.reset()
++  known.position = legacy?.position
+   highlights.clear()
+   ingredientCache = new WeakMap()
+   for (const type of BOOK_TYPES) recipeBookState.settings[type] = { open: false, filtering: false }
+@@ -141,9 +152,11 @@ const resetBook = () => {
+ }
+ 
+ customEvents.on('mineflayerBotCreated', () => {
++  legacy = undefined
+   resetBook()
+   bot._client.on('login', resetBook)
+ 
++  if (legacyRecipesSupported(bot.version)) installLegacyHandlers()
+   bot._client.on('recipe_book_add' as any, (packet: AddPacket) => {
+     if (packet.replace) {
+       known.clear()
+@@ -181,8 +194,8 @@ customEvents.on('mineflayerBotCreated', () => {
+     }
+   })
+   bot._client.on('craft_recipe_response' as any, (packet: { windowId: number, recipeDisplay: RecipeDisplay }) => {
+-    // (ClientPacketListener#handlePlaceRecipe: for the menu open now only)
+-    if (packet.windowId !== (bot.currentWindow?.id ?? 0)) return
++    // (ClientPacketListener#handlePlaceRecipe: for the menu open now only; before 1.21.2 the packet names a recipe: below)
++    if (legacy || packet.windowId !== (bot.currentWindow?.id ?? 0)) return
+     recipeBookState.ghost = { windowId: packet.windowId, display: ref(packet.recipeDisplay) as RecipeDisplay, serial: ++ghostSerial }
+   })
+   // (the server's tags again — a reconfiguration —: the ingredients resolved again)
+@@ -191,3 +204,62 @@ customEvents.on('mineflayerBotCreated', () => {
+     recipeBookState.revision++
+   })
+ })
++
++// ---------------------------------------------------------------- before 1.21.2: declare_recipes, unlock_recipes
++/** ClientPacketListener#handleUpdateRecipes and #handleAddOrRemoveRecipes: the declared recipes, then the player's: init
++ *  (the known ones and the ones to highlight), add (known, highlighted, announced by a toast), remove; each with the books' settings */
++const installLegacyHandlers = () => {
++  legacy = undefined
++  known.position = undefined
++  const client = bot._client as any
++  const itemsOf = () => (globalThis as any).loadedData
++  client.on('declare_recipes', (packet: { recipes?: any[] }) => {
++    const data = itemsOf()
++    legacy = buildLegacyRecipes(packet, bot.version, {
++      itemName: id => data?.items?.[id]?.name,
++      itemId: name => data?.itemsByName?.[name]?.id,
++      isFood: id => !!data?.foods?.[id],
++      isBlockItem: name => !!data?.blocksByName?.[name],
++    })
++    // (known recipes of an earlier declaration are not this one's)
++    known.clear()
++    highlights.clear()
++    known.position = legacy.position
++    ingredientCache = new WeakMap()
++    recipeBookState.revision++
++  })
++  client.on('unlock_recipes', (packet: any) => {
++    if (!legacy) return
++    const table = legacy
++    const settings = legacyBookSettings(packet)
++    for (const type of BOOK_TYPES) recipeBookState.settings[type] = settings[type]
++    const recipes = (keys: unknown) => (Array.isArray(keys) ? keys : []).map(key => table.byKey.get(String(key))).filter((recipe): recipe is NonNullable<typeof recipe> => !!recipe)
++    const add = ({ index, ...recipe }: typeof table.recipes[number]) => known.add({ ...recipe, display: ref(recipe.display) as RecipeDisplay })
++    switch (packet.action) {
++      case 0:
++        for (const recipe of recipes(packet.recipes1)) add(recipe)
++        for (const recipe of recipes(packet.recipes2)) highlights.add(recipe.id)
++        break
++      case 1:
++        for (const recipe of recipes(packet.recipes1)) {
++          add(recipe)
++          highlights.add(recipe.id)
++          if (recipe.showNotification) recipeToast.show(recipe.display)
++        }
++        break
++      case 2:
++        for (const recipe of recipes(packet.recipes1)) {
++          known.remove(recipe.id)
++          highlights.delete(recipe.id)
++        }
++        break
++    }
++    recipeBookState.revision++
++  })
++  client.on('craft_recipe_response', (packet: { windowId: number, recipe?: string }) => {
++    // (ClientPacketListener#handlePlaceRecipe: for the menu open now only)
++    const recipe = legacy?.byKey.get(String(packet.recipe))
++    if (!recipe || packet.windowId !== (bot.currentWindow?.id ?? 0)) return
++    recipeBookState.ghost = { windowId: packet.windowId, display: ref(recipe.display) as RecipeDisplay, serial: ++ghostSerial }
++  })
++}
+diff --git a/src/core/recipeBookLogic.ts b/src/core/recipeBookLogic.ts
+index fbb497b..d674fc1 100644
+--- a/src/core/recipeBookLogic.ts
++++ b/src/core/recipeBookLogic.ts
+@@ -99,6 +99,9 @@ export class KnownRecipes {
+   private readonly sequence = new Map<number, number>()
+   private nextSequence = 0
+   private capacity = 16
++  /** before 1.21.2 (core/legacyRecipes.ts): the book iterates every declared recipe in order, known or not; each recipe's
++   *  collection stands where its first one does — id order then — instead of the HashMap's buckets */
++  position?: ReadonlyMap<number, number>
+ 
+   add (entry: RecipeEntry) {
+     if (!this.entries.has(entry.id)) {
+@@ -126,6 +129,8 @@ export class KnownRecipes {
+   }
+ 
+   ordered (): RecipeEntry[] {
++    const { position } = this
++    if (position) return [...this.entries.values()].sort((a, b) => (position.get(a.id) ?? a.id) - (position.get(b.id) ?? b.id) || a.id - b.id)
+     const mask = this.capacity - 1
+     const bucket = (id: number) => (id ^ (id >>> 16)) & mask
+     return [...this.entries.values()].sort((a, b) => bucket(a.id) - bucket(b.id) || this.sequence.get(a.id)! - this.sequence.get(b.id)!)
+diff --git a/src/legacyItemTabs.ts b/src/legacyItemTabs.ts
+new file mode 100644
+index 0000000..e42ab8d
+--- /dev/null
++++ b/src/legacyItemTabs.ts
+@@ -0,0 +1,9 @@
++// Generated from the 1.16.5 client's Items registrations with scripts/orthros/legacyItemTabs.py; do not edit.
++// The items of the tabs ClientRecipeBook sorted a crafting recipe by (the others: misc), by item name.
++export const LEGACY_ITEM_TABS: Record<string, { building: string, redstone: string, equipment: string }> = {
++  '1.16.5': {
++    building: 'stone granite polished_granite diorite polished_diorite andesite polished_andesite grass_block dirt coarse_dirt podzol crimson_nylium warped_nylium cobblestone oak_planks spruce_planks birch_planks jungle_planks acacia_planks dark_oak_planks crimson_planks warped_planks bedrock sand red_sand gravel gold_ore iron_ore coal_ore nether_gold_ore oak_log spruce_log birch_log jungle_log acacia_log dark_oak_log crimson_stem warped_stem stripped_oak_log stripped_spruce_log stripped_birch_log stripped_jungle_log stripped_acacia_log stripped_dark_oak_log stripped_crimson_stem stripped_warped_stem stripped_oak_wood stripped_spruce_wood stripped_birch_wood stripped_jungle_wood stripped_acacia_wood stripped_dark_oak_wood stripped_crimson_hyphae stripped_warped_hyphae oak_wood spruce_wood birch_wood jungle_wood acacia_wood dark_oak_wood crimson_hyphae warped_hyphae sponge wet_sponge glass lapis_ore lapis_block sandstone chiseled_sandstone cut_sandstone white_wool orange_wool magenta_wool light_blue_wool yellow_wool lime_wool pink_wool gray_wool light_gray_wool cyan_wool purple_wool blue_wool brown_wool green_wool red_wool black_wool gold_block iron_block oak_slab spruce_slab birch_slab jungle_slab acacia_slab dark_oak_slab crimson_slab warped_slab stone_slab smooth_stone_slab sandstone_slab cut_sandstone_slab petrified_oak_slab cobblestone_slab brick_slab stone_brick_slab nether_brick_slab quartz_slab red_sandstone_slab cut_red_sandstone_slab purpur_slab prismarine_slab prismarine_brick_slab dark_prismarine_slab smooth_quartz smooth_red_sandstone smooth_sandstone smooth_stone bricks bookshelf mossy_cobblestone obsidian purpur_block purpur_pillar purpur_stairs oak_stairs diamond_ore diamond_block cobblestone_stairs redstone_ore ice snow_block clay pumpkin carved_pumpkin netherrack soul_sand soul_soil basalt polished_basalt glowstone jack_o_lantern stone_bricks mossy_stone_bricks cracked_stone_bricks chiseled_stone_bricks melon brick_stairs stone_brick_stairs mycelium nether_bricks cracked_nether_bricks chiseled_nether_bricks nether_brick_stairs end_stone end_stone_bricks sandstone_stairs emerald_ore emerald_block spruce_stairs birch_stairs jungle_stairs crimson_stairs warped_stairs nether_quartz_ore chiseled_quartz_block quartz_block quartz_bricks quartz_pillar quartz_stairs white_terracotta orange_terracotta magenta_terracotta light_blue_terracotta yellow_terracotta lime_terracotta pink_terracotta gray_terracotta light_gray_terracotta cyan_terracotta purple_terracotta blue_terracotta brown_terracotta green_terracotta red_terracotta black_terracotta hay_block terracotta coal_block packed_ice acacia_stairs dark_oak_stairs white_stained_glass orange_stained_glass magenta_stained_glass light_blue_stained_glass yellow_stained_glass lime_stained_glass pink_stained_glass gray_stained_glass light_gray_stained_glass cyan_stained_glass purple_stained_glass blue_stained_glass brown_stained_glass green_stained_glass red_stained_glass black_stained_glass prismarine prismarine_bricks dark_prismarine prismarine_stairs prismarine_brick_stairs dark_prismarine_stairs sea_lantern red_sandstone chiseled_red_sandstone cut_red_sandstone red_sandstone_stairs magma_block nether_wart_block warped_wart_block red_nether_bricks bone_block white_concrete orange_concrete magenta_concrete light_blue_concrete yellow_concrete lime_concrete pink_concrete gray_concrete light_gray_concrete cyan_concrete purple_concrete blue_concrete brown_concrete green_concrete red_concrete black_concrete white_concrete_powder orange_concrete_powder magenta_concrete_powder light_blue_concrete_powder yellow_concrete_powder lime_concrete_powder pink_concrete_powder gray_concrete_powder light_gray_concrete_powder cyan_concrete_powder purple_concrete_powder blue_concrete_powder brown_concrete_powder green_concrete_powder red_concrete_powder black_concrete_powder dead_tube_coral_block dead_brain_coral_block dead_bubble_coral_block dead_fire_coral_block dead_horn_coral_block tube_coral_block brain_coral_block bubble_coral_block fire_coral_block horn_coral_block blue_ice polished_granite_stairs smooth_red_sandstone_stairs mossy_stone_brick_stairs polished_diorite_stairs mossy_cobblestone_stairs end_stone_brick_stairs stone_stairs smooth_sandstone_stairs smooth_quartz_stairs granite_stairs andesite_stairs red_nether_brick_stairs polished_andesite_stairs diorite_stairs polished_granite_slab smooth_red_sandstone_slab mossy_stone_brick_slab polished_diorite_slab mossy_cobblestone_slab end_stone_brick_slab smooth_sandstone_slab smooth_quartz_slab granite_slab andesite_slab red_nether_brick_slab polished_andesite_slab diorite_slab dried_kelp_block netherite_block ancient_debris crying_obsidian blackstone blackstone_slab blackstone_stairs gilded_blackstone polished_blackstone polished_blackstone_slab polished_blackstone_stairs chiseled_polished_blackstone polished_blackstone_bricks polished_blackstone_brick_slab polished_blackstone_brick_stairs cracked_polished_blackstone_bricks',
++    redstone: 'dispenser note_block sticky_piston piston tnt lever stone_pressure_plate oak_pressure_plate spruce_pressure_plate birch_pressure_plate jungle_pressure_plate acacia_pressure_plate dark_oak_pressure_plate crimson_pressure_plate warped_pressure_plate polished_blackstone_pressure_plate redstone_torch oak_trapdoor spruce_trapdoor birch_trapdoor jungle_trapdoor acacia_trapdoor dark_oak_trapdoor crimson_trapdoor warped_trapdoor oak_fence_gate spruce_fence_gate birch_fence_gate jungle_fence_gate acacia_fence_gate dark_oak_fence_gate crimson_fence_gate warped_fence_gate redstone_lamp tripwire_hook stone_button oak_button spruce_button birch_button jungle_button acacia_button dark_oak_button crimson_button warped_button polished_blackstone_button trapped_chest light_weighted_pressure_plate heavy_weighted_pressure_plate daylight_detector redstone_block hopper dropper iron_trapdoor observer iron_door oak_door spruce_door birch_door jungle_door acacia_door dark_oak_door crimson_door warped_door repeater comparator redstone lectern target',
++    equipment: 'turtle_helmet flint_and_steel bow arrow wooden_sword wooden_shovel wooden_pickaxe wooden_axe wooden_hoe stone_sword stone_shovel stone_pickaxe stone_axe stone_hoe golden_sword golden_shovel golden_pickaxe golden_axe golden_hoe iron_sword iron_shovel iron_pickaxe iron_axe iron_hoe diamond_sword diamond_shovel diamond_pickaxe diamond_axe diamond_hoe netherite_sword netherite_shovel netherite_pickaxe netherite_axe netherite_hoe leather_helmet leather_chestplate leather_leggings leather_boots chainmail_helmet chainmail_chestplate chainmail_leggings chainmail_boots iron_helmet iron_chestplate iron_leggings iron_boots diamond_helmet diamond_chestplate diamond_leggings diamond_boots golden_helmet golden_chestplate golden_leggings golden_boots netherite_helmet netherite_chestplate netherite_leggings netherite_boots compass fishing_rod clock shears lead name_tag spectral_arrow tipped_arrow shield totem_of_undying trident crossbow',
++  },
++}
+diff --git a/src/legacyPaintings.ts b/src/legacyPaintings.ts
+new file mode 100644
+index 0000000..147789b
+--- /dev/null
++++ b/src/legacyPaintings.ts
+@@ -0,0 +1,19 @@
++// Orthros: the paintings of the versions before 1.19. Their server spawns one with a packet of its own (spawn_entity_painting:
++// the block it hangs on, its motive, its facing as a horizontal data value) where later versions send an entity with a
++// painting_variant; mineflayer makes the entity (patches/mineflayer), the renderer draws it from the key and facing given here.
++
++/** The motives of 1.14 to 1.18 (earth, wind, water and fire came with 1.19) in the game's registry order (Motive's 26), the id a 1.14+ packet carries */
++const MOTIVES_1_14 = [
++  'kebab', 'aztec', 'alban', 'aztec2', 'bomb', 'plant', 'wasteland', 'pool', 'courbet', 'sea', 'sunset', 'creebet', 'wanderer', 'graham',
++  'match', 'bust', 'stage', 'void', 'skull_and_roses', 'wither', 'fighters', 'pointer', 'pigscene', 'burning_skull', 'skeleton', 'donkey_kong',
++]
++
++/** The painting's key (kebab, skull_and_roses…) from the packet's title: 1.12 names the motive (EnumArt: SkullAndRoses), 1.14+ numbers it */
++export const legacyPaintingKey = (version: string, title: unknown): string | undefined => {
++  if (typeof title === 'string') return title.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
++  if (typeof title !== 'number') return undefined
++  return MOTIVES_1_14[title]
++}
++
++/** The 3D data value (Direction#get3DDataValue) of the packet's horizontal data value (0 south, 1 west, 2 north, 3 east) */
++export const legacyPaintingDirection = (direction: number): number => [3, 4, 2, 5][direction] ?? 3
+diff --git a/src/legacyStats12.ts b/src/legacyStats12.ts
+new file mode 100644
+index 0000000..a2a577f
+--- /dev/null
++++ b/src/legacyStats12.ts
+@@ -0,0 +1,55 @@
++// Generated from 1.12.2 client StatList registrations with scripts/orthros/legacyStats12.py; do not edit.
++// The basic statistics of 1.12.x (its statistics packet is name based): wire name, formatter, modern text key.
++import type { CUSTOM_STATS } from './statsRegistry'
++export const LEGACY_12_STATS: Array<[string, typeof CUSTOM_STATS[number][1], string]> = [
++  ["leaveGame", "default", "leave_game"],
++  ["playOneMinute", "time", "play_time"],
++  ["timeSinceDeath", "time", "time_since_death"],
++  ["sneakTime", "time", "sneak_time"],
++  ["walkOneCm", "distance", "walk_one_cm"],
++  ["crouchOneCm", "distance", "crouch_one_cm"],
++  ["sprintOneCm", "distance", "sprint_one_cm"],
++  ["swimOneCm", "distance", "swim_one_cm"],
++  ["fallOneCm", "distance", "fall_one_cm"],
++  ["climbOneCm", "distance", "climb_one_cm"],
++  ["flyOneCm", "distance", "fly_one_cm"],
++  ["diveOneCm", "distance", "walk_under_water_one_cm"],
++  ["minecartOneCm", "distance", "minecart_one_cm"],
++  ["boatOneCm", "distance", "boat_one_cm"],
++  ["pigOneCm", "distance", "pig_one_cm"],
++  ["horseOneCm", "distance", "horse_one_cm"],
++  ["aviateOneCm", "distance", "aviate_one_cm"],
++  ["jump", "default", "jump"],
++  ["drop", "default", "drop"],
++  ["damageDealt", "divideByTen", "damage_dealt"],
++  ["damageTaken", "divideByTen", "damage_taken"],
++  ["deaths", "default", "deaths"],
++  ["mobKills", "default", "mob_kills"],
++  ["animalsBred", "default", "animals_bred"],
++  ["playerKills", "default", "player_kills"],
++  ["fishCaught", "default", "fish_caught"],
++  ["talkedToVillager", "default", "talked_to_villager"],
++  ["tradedWithVillager", "default", "traded_with_villager"],
++  ["cakeSlicesEaten", "default", "eat_cake_slice"],
++  ["cauldronFilled", "default", "fill_cauldron"],
++  ["cauldronUsed", "default", "use_cauldron"],
++  ["armorCleaned", "default", "clean_armor"],
++  ["bannerCleaned", "default", "clean_banner"],
++  ["brewingstandInteraction", "default", "interact_with_brewingstand"],
++  ["beaconInteraction", "default", "interact_with_beacon"],
++  ["dropperInspected", "default", "inspect_dropper"],
++  ["hopperInspected", "default", "inspect_hopper"],
++  ["dispenserInspected", "default", "inspect_dispenser"],
++  ["noteblockPlayed", "default", "play_noteblock"],
++  ["noteblockTuned", "default", "tune_noteblock"],
++  ["flowerPotted", "default", "pot_flower"],
++  ["trappedChestTriggered", "default", "trigger_trapped_chest"],
++  ["enderchestOpened", "default", "open_enderchest"],
++  ["itemEnchanted", "default", "enchant_item"],
++  ["recordPlayed", "default", "play_record"],
++  ["furnaceInteraction", "default", "interact_with_furnace"],
++  ["craftingTableInteraction", "default", "interact_with_crafting_table"],
++  ["chestOpened", "default", "open_chest"],
++  ["sleepInBed", "default", "sleep_in_bed"],
++  ["shulkerBoxOpened", "default", "open_shulker_box"],
++]
+diff --git a/src/mineflayer/entityBoxes.ts b/src/mineflayer/entityBoxes.ts
+index c8ec162..8ad65cd 100644
+--- a/src/mineflayer/entityBoxes.ts
++++ b/src/mineflayer/entityBoxes.ts
+@@ -3,6 +3,7 @@ import type { Entity } from 'prismarine-entity'
+ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { entityTypeHasTag } from './blockPredicate'
++import { legacyPaintingDirection, legacyPaintingKey } from '../legacyPaintings'
+ 
+ // The boxes the crosshair hits that are not an entity's position, width and height, as the 26.3 game computes them, for
+ // mineflayer-mouse's pick (bot.entityPickBoxes, patches/mineflayer-mouse.patch) and the hitboxes of F3 + B (hitboxShape, the
+@@ -69,7 +70,8 @@ const holdsMap = (bot: Bot, entity: Entity) => {
+ export function hangingEntityBox (bot: Bot, entity: Entity, facing?: number): Box | null {
+   const { name } = entity
+   if (name !== 'painting' && name !== 'item_frame' && name !== 'glow_item_frame' && name !== 'leash_knot') return null
+-  if (!entity.position || !bot.version || versionToNumber(bot.version) < versionToNumber('1.13')) return null
++  // (a painting before 1.13 has its facing in its own packet: legacyPaintings.ts)
++  if (!entity.position || !bot.version || (versionToNumber(bot.version) < versionToNumber('1.13') && name !== 'painting')) return null
+   // (BlockAttachedEntity.setPos: the block is BlockPos.containing of any position the server sends of it)
+   const x = Math.floor(entity.position.x)
+   const y = Math.floor(entity.position.y)
+@@ -109,6 +111,9 @@ let resolvePainting: PaintingResolver | undefined
+  * registry it sent —, else the renderer's resolution; a single block until that is there) */
+ const paintingSize = (bot: Bot, entity: Entity): PaintingSize => {
+   const value = metadataOf(bot, entity, 'painting_variant')
++  // (before 1.19 the painting's packet names its motive, which mineflayer keeps on the entity)
++  const legacyKey = value === undefined ? legacyPaintingKey(bot.version, (entity as any).motive) : undefined
++  if (legacyKey) return resolvePainting?.(undefined, { key: legacyKey }) ?? { width: 1, height: 1 }
+   const inline = value?.variantData ?? value?.data
+   if (inline?.width > 0 && inline?.height > 0) return inline
+   const id = value?.variantId
+@@ -208,6 +213,9 @@ export default (bot: Bot) => {
+     const data = packet.objectData ?? packet.data
+     if (packet.entityId !== undefined && typeof data === 'number') spawnData.set(packet.entityId, data)
+   })
++  bot._client.on('spawn_entity_painting', (packet: { entityId?: number, direction?: number }) => {
++    if (packet.entityId !== undefined && typeof packet.direction === 'number') spawnData.set(packet.entityId, legacyPaintingDirection(packet.direction))
++  })
+   bot.on('entityGone', (entity: Entity) => {
+     spawnData.delete(entity.id)
+   })
+diff --git a/src/mineflayer/pickBlock.ts b/src/mineflayer/pickBlock.ts
+index ff37d8b..ef115a9 100644
+--- a/src/mineflayer/pickBlock.ts
++++ b/src/mineflayer/pickBlock.ts
+@@ -79,6 +79,8 @@ export const cloneItemName = (registry: Registry, blockName: string, properties:
+ }
+ const cloneName = (registry: Registry, blockName: string, properties: Record<string, unknown>) => {
+   if (blockName === 'piston_head') return properties.type === 'sticky' ? 'sticky_piston' : 'piston'
++  // (before 1.13 the cocoa beans are the dye of damage 3)
++  if (blockName === 'cocoa' && !registry.itemsByName.cocoa_beans && registry.itemsByName.dye) return 'dye'
+   const mapped = CLONE_ITEMS.get(blockName)
+   if (mapped) return mapped
+   if (/(^|_)candle_cake$/.test(blockName)) return 'cake'
+@@ -104,8 +106,8 @@ const ENTITY_SAME_NAME = /^(end_crystal|armor_stand|painting|item_frame|glow_ite
+ 
+ /**
+  * The item an entity is picked as, or null: a mob gives its spawn egg (Mob.getPickResult), a vehicle or a decoration
+- * gives its item. Players and other entities give nothing. An item frame gives the frame itself here: the framed item
+- * only comes from a 1.21.4+ server.
++ * gives its item. Players and other entities give nothing. An item frame gives the frame itself here; the item it holds
++ * is picked instead by pickBefore1214 (the game's client reads it from the frame's data), and on a 1.21.4+ server by the server.
+  */
+ export const entityPickItemName = (registry: Registry, entityName: string | undefined) => {
+   if (!entityName) return null
+@@ -113,6 +115,21 @@ export const entityPickItemName = (registry: Registry, entityName: string | unde
+   return candidates.find(name => name && registry.itemsByName[name]) ?? null
+ }
+ 
++const isFrame = (name: string | undefined) => name === 'item_frame' || name === 'glow_item_frame'
++
++/** The item an item frame holds, from its entity data (Minecraft.pickBlock: the frame's item, else the frame), or null when empty */
++const framedItem = (ItemClass: any, entity: Entity): Item | null => {
++  for (const value of Object.values((entity as any).metadata ?? {}) as any[]) {
++    if (!value || typeof value !== 'object' || value.itemCount === undefined || !(value.itemId !== undefined || value.blockId !== undefined)) continue
++    if (value.present === false || (value.itemId ?? value.blockId) < 0 || value.itemCount <= 0) continue
++    try {
++      const item = ItemClass.fromNotch(value)
++      if (item && item.count > 0) return item
++    } catch {}
++  }
++  return null
++}
++
+ const isEmpty = (item: Item | null | undefined): item is null | undefined => !item || item.count <= 0
+ 
+ /** the game's ItemStack.isSameItemSameComponents (before 1.20.5: the same item, damage and tag) */
+@@ -233,9 +250,13 @@ export const pickBlock = (bot: ClientBot, includeData: boolean) => {
+  */
+ const pickBefore1214 = (bot: ClientBot, entity: Entity | null, block: Block | null) => {
+   const creative = bot.game.gameMode === 'creative'
++  const ItemClass = require('prismarine-item')(bot.registry)
+   const name = block ? cloneItemName(bot.registry, block.name, block.getProperties?.() ?? {}) : creative ? entityPickItemName(bot.registry, entity?.name) : null
+   if (!name) return
+-  const item = createItem(require('prismarine-item')(bot.registry), bot.registry, name, block?.metadata)
++  // (a frame holding an item: a copy of that item; an empty one: the frame)
++  const framed = !block && entity && isFrame(entity.name) ? framedItem(ItemClass, entity) : null
++  const item = framed ?? createItem(ItemClass, bot.registry, name, block?.name === 'cocoa' && name === 'dye' ? 3 : block?.metadata)
++  if (framed) framed.count = 1
+   const items = inventoryItems(bot.inventory.slots)
+   const plan = planPick(items, bot.quickBarSlot, item, creative)
+   if (!plan) return
+@@ -244,8 +265,12 @@ const pickBefore1214 = (bot: ClientBot, entity: Entity | null, block: Block | nu
+     return
+   }
+   if (!creative) {
+-    // (before 1.13 the game's client only selected the hotbar)
+-    if (plan.kind === 'swap' && bot.registry.version['>=']('1.13')) bot._client.write('pick_item', { slot: plan.from })
++    // (1.13 to 1.21.3: pick_item; 1.9 to 1.12.2: the MC|PickItem channel with the slot as a varint; before 1.9 only the hotbar)
++    // (ViaBackwards 5.13.0 cancels it towards a 1.21.4+ server: on FC2M2 the survival swap has no effect)
++    if (plan.kind === 'swap') {
++      if (bot.registry.version['>=']('1.13')) bot._client.write('pick_item', { slot: plan.from })
++      else if (bot.registry.version['>=']('1.9')) bot._client.write('custom_payload', { channel: 'MC|PickItem', data: Buffer.from([plan.from]) })
++    }
+     return
+   }
+   const { selected, changes } = pickChanges(items, plan, item)
+diff --git a/src/react/hudBarsState.ts b/src/react/hudBarsState.ts
+index c622d85..9d1520d 100644
+--- a/src/react/hudBarsState.ts
++++ b/src/react/hudBarsState.ts
+@@ -3,6 +3,7 @@ import { attributeValue, findAttribute, type SyncedAttribute } from '../mineflay
+ import { effectsState, playerEffects } from '../mineflayer/playerEffects'
+ import { armor as armorPoints } from './armorValues'
+ import { airBubbles, bubblePopSound, defaultHudBarsInput, type HudBarsInput, vehicleMaxHearts } from './hudBarsLayout'
++import { legacyMetadataIndex } from './legacyHudIndexes'
+ 
+ /**
+  * What the player's bars show (hudBarsLayout.ts), as the vanilla client keeps it: the health and its blink
+@@ -41,10 +42,13 @@ export const hudBarsState = proxy(initialState())
+ 
+ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
+ 
+-/** An entity data field's index for an entity type (minecraft-data's metadataKeys; none before 1.17's data) */
++/** An entity data field's index for an entity type (minecraft-data's metadataKeys; before 1.17 the game's own) */
+ const metadataIndex = (entityName: string | undefined, key: string): number | undefined => {
+-  const keys = entityName ? bot.registry.entitiesByName[entityName]?.metadataKeys : undefined
++  const entity = entityName ? bot.registry.entitiesByName[entityName] : undefined
++  const keys = entity?.metadataKeys
+   const index = keys?.indexOf(key) ?? -1
++  // (a version whose data lists no keys: the game's own indexes, legacyHudIndexes.ts)
++  if (!keys) return legacyMetadataIndex(bot.version, entity, key)
+   return index < 0 ? undefined : index
+ }
+ 
+diff --git a/src/react/inventory/StationLayers.tsx b/src/react/inventory/StationLayers.tsx
+index 6907cc2..8ae9600 100644
+--- a/src/react/inventory/StationLayers.tsx
++++ b/src/react/inventory/StationLayers.tsx
+@@ -46,7 +46,7 @@ import { splitLines } from '../guiText'
+ import { buildItemMapper } from './sharedConnectorSetup'
+ import { mapState, registryEntries } from './itemTooltipLines'
+ import {
+-  bannerColorOf, bannerItemLayers, bannerPatternEntries, dyeOf, loomPatterns, readStonecutterRecipes, stonecutterOptions,
++  bannerColorOf, bannerItemLayers, bannerPatternEntries, dyeOf, legacyLoomPatterns, loomPatterns, readStonecutterRecipes, stonecutterOptions,
+   type ItemLookups, type ShownStack, type StonecutterRecipes
+ } from './stationLists'
+ import { Sprite, useSprite } from './WindowLayers'
+@@ -419,17 +419,27 @@ const LoomLayer = ({ definition, win }: LayerProps) => {
+   const mouse = useGuiMouse(root)
+   const [banner, dye, patternItem, result] = [0, 1, 2, 3].map(i => win.slots[i] ?? null)
+   const entries = useMemo(() => bannerPatternEntries(registryEntries(bot.registry, 'banner_pattern')), [])
+-  // (1.19+: patterns by tags, a button an index in the list; the game's older looms numbered their patterns otherwise)
+-  const byTags = versionToNumber(bot.version) >= versionToNumber('1.19')
++  // (1.19+: patterns by tags, a button an index in the list; before, LoomMenu's ids are BannerPattern's ordinals: 1 to 34 for
++  // a banner and a dye, the pattern item's one chosen by the server and shown alone, as LoomScreen's displaySpecialPattern)
++  // A 1.19+ server behind ViaBackwards (FC2M2) answers an older client with its own rules (button = index in the 33 patterns,
++  // a pattern item's single pattern, selected 0) and resets the data slot to -1 when the loom opens: once -1 is seen for
++  // this window, the 1.19+ rules apply. A real server before 1.19 has nothing below 0.
++  const viaRules = useRef({ id: win.id as unknown, seen: false })
++  if (viaRules.current.id !== win.id) viaRules.current = { id: win.id, seen: false }
++  if (data[0] === -1) viaRules.current.seen = true
++  const byTags = versionToNumber(bot.version) >= versionToNumber('1.19') || viaRules.current.seen
+   const patternKey = patternItem ? `${patternItem.type}:${JSON.stringify(patternItem.components ?? null)}` : ''
++  const chosen = data[0] ?? -1
+   // (LoomMenu.slotsChanged: patterns only for a banner and a dye)
+   const patterns = useMemo(
+-    () => (byTags && banner && dye ? loomPatterns(entries, patternItem && { ...patternItem, name: lookups.itemName(patternItem.type) }, lookups.tag) : []),
+-    [entries, !!banner, !!dye, patternKey]
++    () => (!banner || !dye ? [] : byTags ? loomPatterns(entries, patternItem && { ...patternItem, name: lookups.itemName(patternItem.type) }, lookups.tag)
++      : legacyLoomPatterns(entries, !!patternItem, chosen)),
++    [entries, !!banner, !!dye, patternKey, patternItem ? chosen : 0, byTags]
+   )
+   const hasMaxPatterns = !!banner && bannerItemLayers(banner, entries).count >= 6
+   const display = !!banner && !!dye && !hasMaxPatterns && patterns.length > 0
+-  const selected = data[0] ?? -1
++  // (the index in `patterns` of the pattern chosen: the ordinal minus the base's before 1.19, the lone special one first)
++  const selected = byTags ? chosen : patternItem ? 0 : chosen - 1
+   const totalRows = Math.ceil(patterns.length / PATTERN_COLUMNS)
+   const offRows = totalRows - PATTERN_ROWS
+   const active = display && patterns.length > PATTERN_COLUMNS * PATTERN_ROWS
+@@ -469,9 +479,12 @@ const LoomLayer = ({ definition, win }: LayerProps) => {
+ 
+   const choosePattern = (index: number) => {
+     if (!display || index < 0 || index >= patterns.length) return
+-    predictData(win, 0, index)
++    // (before 1.19 a pattern item's pattern is the server's choice: its button does nothing)
++    if (!byTags && patternItem) return
++    const id = byTags ? index : index + 1
++    predictData(win, 0, id)
+     uiSound('ui.loom.select_pattern')
+-    sendButton(win, index)
++    sendButton(win, id)
+   }
+   const onGridDown = (e: React.MouseEvent) => {
+     const point = guiPoint(root.current, e, scale)
+diff --git a/src/react/inventory/stationLists.ts b/src/react/inventory/stationLists.ts
+index f81ac92..de29d84 100644
+--- a/src/react/inventory/stationLists.ts
++++ b/src/react/inventory/stationLists.ts
+@@ -202,6 +202,13 @@ export const loomPatterns = (
+   return names.map(name => entries.find(entry => entry.key === `minecraft:${name}`)).filter(Boolean) as BannerPatternEntry[]
+ }
+ 
++/** The loom's patterns before 1.19 (LoomMenu, BannerPattern's enum of 41: the base, 33 more, six of pattern items): the ids
++ *  1 to 34 for a banner and a dye alone; with a pattern item the one pattern the server chose (its ordinal, 35 to 40) */
++export const legacyLoomPatterns = (entries: BannerPatternEntry[], withPatternItem: boolean, chosen: number): BannerPatternEntry[] => {
++  if (!withPatternItem) return entries.slice(1, 35)
++  return chosen >= 35 && entries[chosen] ? [entries[chosen]] : []
++}
++
+ /**
+  * A banner item's pattern layers, bottom first, in a banner block entity's form (the renderer's bannerLayers reads it:
+  * `patterns` of asset ids and dyes from the item's banner_patterns, 1.20.5+; its block entity's NBT before, `Patterns`
+diff --git a/src/react/legacyHudIndexes.ts b/src/react/legacyHudIndexes.ts
+new file mode 100644
+index 0000000..b62f0b9
+--- /dev/null
++++ b/src/react/legacyHudIndexes.ts
+@@ -0,0 +1,16 @@
++// Orthros: the entity data fields the HUD's hearts read in the versions whose minecraft-data lists no entity data keys
++// (before 1.17): the player's absorption (the golden hearts) and a living vehicle's health (the vehicle's hearts). Their
++// indexes in each version's SynchedEntityData, from the game's classes: Entity declares them in order (shared flags, air
++// supply, custom name, name visible, silent, no gravity; from 1.14 the pose), LivingEntity next (hand states, health, effect
++// colour, effect ambience, arrow count; from 1.14 the stinger count and the sleeping position), then Player (absorption…).
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++
++const at = (version: string, from: string, before: string) => versionToNumber(version) >= versionToNumber(from) && versionToNumber(version) < versionToNumber(before)
++
++/** The index of the field `key` ('player_absorption', 'health') for an entity of the version's data (undefined: not known there) */
++export const legacyMetadataIndex = (version: string, entity: { type?: string, category?: string } | undefined, key: string): number | undefined => {
++  if (key === 'player_absorption') return at(version, '1.12', '1.14') ? 11 : at(version, '1.14', '1.15') ? 13 : at(version, '1.15', '1.17') ? 14 : undefined
++  // (health: any living entity — a mob that is no boat or minecart: the data of 1.16 lists those among its mobs)
++  if (key === 'health' && (entity?.type === 'mob' || (entity as any)?.name === 'strider') && entity?.category !== 'Vehicles') return at(version, '1.12', '1.14') ? 7 : at(version, '1.14', '1.17') ? 8 : undefined
++  return undefined
++}

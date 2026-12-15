@@ -1,0 +1,1201 @@
+diff --git a/src/connect.ts b/src/connect.ts
+index 12b537f..a07c670 100644
+--- a/src/connect.ts
++++ b/src/connect.ts
+@@ -9,6 +9,7 @@ import { options } from './optionsStorage'
+ import { AuthenticatedAccount } from './react/serversStorage'
+ import { UserError } from './mineflayer/userError'
+ import { loadGameLanguage, localizeData } from './gameLanguage'
++import { fixMoveMinecartPacket } from './minecartImprovements'
+ 
+ /**
+  * (Orthros) What a transfer carries to the connection it opens, as the game's TransferState: the cookies of the one it
+@@ -78,6 +79,8 @@ export const loadMinecraftData = async (version: string) => {
+   if (!mcData?.version?.minecraftVersion) throw new UserError(`Version ${version} is not supported`)
+   // (data made before the language was loaded — minecraft-data keeps it — in that language now)
+   localizeData(mcData)
++  // (Orthros: the minecart steps' packet as the game's codec has it, not minecraft-data's)
++  fixMoveMinecartPacket(mcData)
+   window.PrismarineBlock = PrismarineBlock(mcData.version.minecraftVersion!)
+   window.PrismarineItem = PrismarineItem(mcData.version.minecraftVersion!)
+   window.loadedData = mcData
+diff --git a/src/index.ts b/src/index.ts
+index 725699d..8e91823 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -122,6 +122,7 @@ import { isPlayground } from './playgroundIntegration'
+ import { appLoadBackend } from './appViewerLoad'
+ import { getCameraMovementMode, shouldSnapCameraOnMount } from './cameraMovementMode'
+ import { connectMinecartCamera } from './minecartCamera'
++import { minecartImprovementsOn } from './minecartImprovements'
+ import { FORBIDDEN_VERSION_THRESHOLD } from './supportedVersions.mjs'
+ import { Vec3 } from 'vec3'
+ import { connectionExits } from './connectionExits'
+@@ -1184,7 +1185,8 @@ export async function connect (connectOptions: ConnectOptions) {
+         )
+         void appViewer.worldView?.updatePosition(bot.entity.position)
+       }
+-      connectMinecartCamera(bot, () => options.rotateWithMinecart, () => botPosition())
++      // (vanilla: only where the server has the Minecart Improvements feature — Minecart.useExperimentalMovement)
++      connectMinecartCamera(bot, () => options.rotateWithMinecart && minecartImprovementsOn(), () => botPosition())
+       bot.on('move', () => botPosition())
+       bot.on('forcedMove', () => botPosition(true))
+       bot.on('mount', () => {
+diff --git a/src/minecartCamera.ts b/src/minecartCamera.ts
+index d45be5b..fb2d06e 100644
+--- a/src/minecartCamera.ts
++++ b/src/minecartCamera.ts
+@@ -48,6 +48,8 @@ export class MinecartCameraTurn {
+ export const connectMinecartCamera = (bot: Pick<Bot, 'entity' | 'vehicle' | 'look' | 'on'>, enabled: () => boolean, updateCamera: () => void) => {
+   const turn = new MinecartCameraTurn()
+   bot.on('physicsTickBegin', () => {
++    // (with Minecart Improvements the game subtracts the cart's turn from the rider's yRot, and the cart's yaw here is its
++    // yRot itself — minecartImprovements.ts —: either way, the same turn in mineflayer's yaw)
+     const delta = turn.next(bot.vehicle, enabled())
+     if (!bot.entity || Math.abs(delta) < 1e-8) return
+     // look(force) keeps mineflayer's angle state and the player's next mouse movement in agreement.
+diff --git a/src/minecartImprovements.test.ts b/src/minecartImprovements.test.ts
+new file mode 100644
+index 0000000..39eae29
+--- /dev/null
++++ b/src/minecartImprovements.test.ts
+@@ -0,0 +1,71 @@
++import { EventEmitter } from 'node:events'
++import { expect, test } from 'vitest'
++import MinecraftData from 'minecraft-data'
++import { createDeserializer } from 'minecraft-protocol/src/transforms/serializer'
++import { connectMinecartImprovements, fixMoveMinecartPacket, minecartImprovementsOn } from './minecartImprovements'
++
++// move_minecart as the game writes it (MinecartStep.STREAM_CODEC: Vec3, Vec3 — doubles —, two rotation bytes, a float),
++// read by the protocol library with the data our page corrects: minecraft-data's three floats read garbage, and a cart
++// jumped to false coordinates with its rider.
++const bytesOf = (id: number, steps: Array<{ p: number[], m: number[], yaw: number, pitch: number, weight: number }>) => {
++  const parts: number[] = [id, 7, steps.length]
++  const buffer = Buffer.alloc(8)
++  const push = (write: () => void, size: number) => { buffer.fill(0); write(); parts.push(...buffer.subarray(0, size)) }
++  for (const s of steps) {
++    for (const d of [...s.p, ...s.m]) push(() => buffer.writeDoubleBE(d), 8)
++    parts.push(s.yaw & 255, s.pitch & 255)
++    push(() => buffer.writeFloatBE(s.weight), 4)
++  }
++  return Buffer.from(parts)
++}
++
++test('move_minecart decodes as the game writes it, for the field names of every version', () => {
++  for (const version of ['26.3', '26.1', '1.21.4']) {
++    const data = MinecraftData(version) as any
++    expect(fixMoveMinecartPacket(data)).toBe(true)
++    const { mappings } = data.protocol.play.toClient.types.packet[1][0].type[1]
++    const id = Number(Object.entries(mappings).find(([, name]) => name === 'move_minecart')![0])
++    const bytes = bytesOf(id, [
++      { p: [100.5, 64.0625, -200.5], m: [0.25, 0, 0], yaw: 64, pitch: -32, weight: 0.5 },
++      { p: [100.9, 64.0625, -200.5], m: [0, 0.125, 0], yaw: -128, pitch: 0, weight: 0.4 },
++    ])
++    const parsed = (createDeserializer({ isServer: false, state: 'play', version } as any).parsePacketBuffer(bytes) as any).data
++    expect(parsed.name).toBe('move_minecart')
++    const [a, b] = parsed.params.steps
++    expect(a.position).toEqual({ x: 100.5, y: 64.0625, z: -200.5 })
++    expect((a.velocity ?? a.movement).x).toBe(0.25)
++    expect([a.yaw, a.pitch, a.weight]).toEqual([64, -32, 0.5])
++    expect(b.position.x).toBe(100.9)
++    expect((b.velocity ?? b.movement).y).toBe(0.125)
++    expect(b.yaw).toBe(-128)
++  }
++})
++
++test('feature flags gate the option, and a batch of steps is played over three ticks along its weight', () => {
++  const client = new EventEmitter()
++  const bot = new EventEmitter() as any
++  bot._client = client
++  const set = (x: number, y: number, z: number) => Object.assign(cart.position, { x, y, z })
++  const cart = { position: { x: 0, y: 0, z: 0, set }, velocity: { set () {} }, yaw: 0, pitch: 0 } as any
++  bot.entities = { 7: cart }
++  const moved: unknown[] = []
++  bot.on('entityMoved', (e: unknown) => moved.push(e))
++  connectMinecartImprovements(bot)
++  expect(minecartImprovementsOn()).toBe(false)
++  client.emit('feature_flags', { features: ['minecraft:vanilla', 'minecraft:minecart_improvements'] })
++  expect(minecartImprovementsOn()).toBe(true)
++  const step = (x: number, weight: number, yaw = 64) => ({ position: { x, y: 1, z: 2 }, velocity: { x: 0, y: 0, z: 0 }, yaw, pitch: 0, weight })
++  // (two blocks of rail in the batch, the first step ending at x = 1: the old pose is the batch's first step's)
++  client.emit('move_minecart', { entityId: 7, steps: [step(0, 0), step(1, 1), step(3, 2)] })
++  const xs: number[] = []
++  for (let i = 0; i < 4; i++) { bot.emit('physicsTickBegin'); xs.push(cart.position.x) }
++  expect(xs[0]).toBeCloseTo(1)
++  expect(xs[1]).toBeCloseTo(2)
++  expect(xs[2]).toBeCloseTo(3)
++  expect(xs[3]).toBeCloseTo(3)
++  expect(moved).toHaveLength(3)
++  // (64 in the packet's bytes is 90 degrees: the entity's yaw is the game's yRot itself with this behaviour)
++  expect(cart.yaw).toBeCloseTo(Math.PI / 2)
++  bot.emit('end')
++  expect(minecartImprovementsOn()).toBe(false)
++})
+diff --git a/src/minecartImprovements.ts b/src/minecartImprovements.ts
+new file mode 100644
+index 0000000..22e15f5
+--- /dev/null
++++ b/src/minecartImprovements.ts
+@@ -0,0 +1,142 @@
++// Orthros: the Minecart Improvements experimental feature (feature flag minecraft:minecart_improvements, 26.x servers).
++// The server lists its enabled flags in the configuration phase (feature_flags). Where the flag is on, vanilla moves
++// carts with NewMinecartBehavior: the server sends move_minecart (the lerp steps of the tick: position, movement, yaw,
++// pitch, weight) instead of entity teleports, and Minecart.positionRider turns a rider with the cart only there
++// (useExperimentalMovement; "Rotate with Minecarts", options.rotateWithMinecart.tooltip, has no effect elsewhere).
++import type { Bot } from 'mineflayer'
++
++export const MINECART_IMPROVEMENTS = 'minecraft:minecart_improvements'
++
++const flags = new Set<string>()
++/** the connection's enabled feature flags (a flag of the vanilla pack is not listed: only the experimental ones matter here) */
++export const hasFeatureFlag = (flag: string) => flags.has(flag)
++export const minecartImprovementsOn = () => flags.has(MINECART_IMPROVEMENTS)
++
++/** a step as the game's codec (NewMinecartBehavior.MinecartStep.STREAM_CODEC) gives it: angles in the packet's bytes */
++type Step = { position: { x: number, y: number, z: number }, velocity?: { x: number, y: number, z: number }, movement?: { x: number, y: number, z: number }, yaw: number, pitch: number, weight: number }
++type Vec = { x: number, y: number, z: number }
++/** where a cart is drawn: position and movement in blocks, angles in degrees (the game's yRot and xRot) */
++export type CartPose = { position: Vec, movement: Vec, yaw: number, pitch: number }
++const TWO_PI = Math.PI * 2
++const euclideanMod = (n: number, m: number) => ((n % m) + m) % m
++const BYTE_TO_DEGREES = 360 / 256
++const LERP_TICKS = 3
++
++/**
++ * minecraft-data defines a step as three floats and three floats and three floats (36 bytes) in every version, the game's
++ * codec is Vec3 (3 doubles), Vec3, ROTATION_BYTE, ROTATION_BYTE, FLOAT (54 bytes): the data read garbage (and the rest of
++ * the packet). Corrected on the version's protocol before the connection is made (idempotent).
++ */
++export const fixMoveMinecartPacket = (mcData: { protocol?: any } | undefined) => {
++  const type = mcData?.protocol?.play?.toClient?.types?.packet_move_minecart
++  const step = type?.[1]?.find?.((f: any) => f.name === 'steps')?.type?.[1]?.type?.[1]
++  if (!Array.isArray(step) || step.length !== 5) return false
++  const [position, movement, yaw, pitch] = step
++  if (position.type === 'vec3f64') return true
++  position.type = movement.type = 'vec3f64'
++  yaw.type = pitch.type = 'i8'
++  return true
++}
++
++const lerp = (a: number, b: number, t: number) => a + (b - a) * t
++const lerpAngle = (a: number, b: number, t: number) => a + (((b - a + 540) % 360) - 180) * t
++const lerpVec = (a: Vec, b: Vec, t: number): Vec => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) })
++const stepPose = (s: Step): CartPose => ({ position: s.position, movement: s.movement ?? s.velocity ?? { x: 0, y: 0, z: 0 }, yaw: s.yaw * BYTE_TO_DEGREES, pitch: s.pitch * BYTE_TO_DEGREES })
++
++/**
++ * One cart's lerp (NewMinecartBehavior.lerpClientPositionAndRotation): the steps that arrived since the last batch are a
++ * batch, played over three ticks — the cart is, tick by tick, a third, two thirds, all of the batch's total weight along
++ * its steps, position, movement and angles interpolated from the pose it was in before (a step's weight is the distance
++ * it covers, so a step is a stretch of rail). A batch with no weight is jumped to its end.
++ */
++export class CartLerp {
++  private pending: Step[] = []
++  private batch: Array<{ pose: CartPose, weight: number }> = []
++  private total = 0
++  private ticks = LERP_TICKS
++  private pose?: CartPose
++  private from?: CartPose
++  push (steps: Step[]) {
++    this.pending.push(...steps)
++    // (a server far ahead of the client: never more than a second of backlog)
++    if (this.pending.length > 80) this.pending.splice(0, this.pending.length - 80)
++  }
++  get idle () { return !this.pending.length && this.ticks >= LERP_TICKS }
++  /** the pose after this tick, if it changed */
++  tick (): CartPose | undefined {
++    if (this.ticks >= LERP_TICKS && this.pending.length) {
++      this.batch = this.pending.map(s => ({ pose: stepPose(s), weight: Math.max(s.weight, 0) }))
++      this.pending = []
++      this.total = this.batch.reduce((sum, s) => sum + s.weight, 0)
++      this.pose ??= this.batch[0].pose
++      this.ticks = this.total > 0 ? 0 : LERP_TICKS - 1
++      this.from = this.pose
++    }
++    if (this.ticks >= LERP_TICKS) return undefined
++    this.ticks++
++    const target = this.total * Math.min(this.ticks / LERP_TICKS, 1)
++    let before = this.from!, passed = 0
++    for (const [i, { pose, weight }] of this.batch.entries()) {
++      if (target <= passed + weight || i === this.batch.length - 1) {
++        const t = weight > 0 ? Math.min(Math.max((target - passed) / weight, 0), 1) : 1
++        return (this.pose = {
++          position: lerpVec(before.position, pose.position, t), movement: lerpVec(before.movement, pose.movement, t),
++          yaw: lerpAngle(before.yaw, pose.yaw, t), pitch: lerpAngle(before.pitch, pose.pitch, t),
++        })
++      }
++      before = pose
++      passed += weight
++    }
++    return undefined
++  }
++}
++
++class MinecartSteps {
++  private carts = new Map<number, CartLerp>()
++  push (entityId: number, steps: Step[]) {
++    const cart = this.carts.get(entityId) ?? new CartLerp()
++    cart.push(steps)
++    this.carts.set(entityId, cart)
++  }
++  tick (): Array<[number, CartPose]> {
++    const out: Array<[number, CartPose]> = []
++    for (const [id, cart] of this.carts) {
++      const pose = cart.tick()
++      if (pose) out.push([id, pose])
++      if (cart.idle) this.carts.delete(id)
++    }
++    return out
++  }
++  clear () { this.carts.clear() }
++}
++
++/** Installed with each connection: the flags recorded, the carts' steps applied to their entities. */
++export const connectMinecartImprovements = (bot: Bot) => {
++  flags.clear()
++  const steps = new MinecartSteps()
++  const client = bot._client as unknown as { on: (name: string, fn: (packet: any) => void) => void }
++  client.on('feature_flags', (packet: { features?: string[] }) => {
++    flags.clear()
++    for (const feature of packet.features ?? []) flags.add(String(feature))
++  })
++  client.on('move_minecart', (packet: { entityId: number, steps: Step[] }) => {
++    if (Array.isArray(packet.steps)) steps.push(packet.entityId, packet.steps)
++  })
++  bot.on('physicsTickBegin', () => {
++    for (const [id, pose] of steps.tick()) {
++      const entity = bot.entities[id]
++      if (!entity) continue
++      entity.position.set(pose.position.x, pose.position.y, pose.position.z)
++      entity.velocity?.set(pose.movement.x, pose.movement.y, pose.movement.z)
++      // (the cart is drawn at +yRot and -xRot with this behaviour — AbstractMinecartRenderer.newRender — where the entity's
++      // yaw is, for the old one, 180 - yRot: so the yaw here is yRot itself; the pitch, mineflayer's own)
++      entity.yaw = euclideanMod(pose.yaw * Math.PI / 180, TWO_PI)
++      entity.pitch = euclideanMod(-pose.pitch * Math.PI / 180 + Math.PI, TWO_PI) - Math.PI
++      bot.emit('entityMoved', entity)
++    }
++  })
++  bot.on('end', () => { steps.clear(); flags.clear() })
++}
++
++// (at the bot's creation: the flags come in the configuration phase, before the game loads; absent in unit tests)
++if (typeof customEvents !== 'undefined') customEvents.on('mineflayerBotCreated', () => connectMinecartImprovements(bot as unknown as Bot))
+diff --git a/src/narrator.focus.test.ts b/src/narrator.focus.test.ts
+index 5b2792d..49286f9 100644
+--- a/src/narrator.focus.test.ts
++++ b/src/narrator.focus.test.ts
+@@ -5,7 +5,7 @@ vi.mock('./react/NotificationProvider', () => ({ showNotification: () => {} }))
+ import { options } from './optionsStorage'
+ import { narrateFocusedWidget } from './narrator'
+ 
+-test('focus narration speaks only in All and only through a local voice', () => {
++test('focus narration speaks in All and System (saySystemNow) and only through a local voice', () => {
+   const local = { localService: true, lang: 'fr-FR' }
+   const remote = { localService: false, lang: 'fr-FR' }
+   let voices = [remote, local]
+@@ -13,16 +13,19 @@ test('focus narration speaks only in All and only through a local voice', () =>
+   vi.stubGlobal('speechSynthesis', { getVoices: () => voices, speak, cancel })
+   vi.stubGlobal('SpeechSynthesisUtterance', class { voice: unknown; lang = ''; constructor(public text: string) {} })
+   try {
+-    for (const status of ['off', 'chat', 'system'] as const) {
++    for (const status of ['off', 'chat'] as const) {
+       options.narrator = status
+       narrateFocusedWidget('Multijoueur')
+     }
+     expect(speak).not.toHaveBeenCalled()
+-    options.narrator = 'all'
+-    narrateFocusedWidget('Multijoueur')
++    for (const status of ['all', 'system'] as const) {
++      options.narrator = status
++      narrateFocusedWidget('Multijoueur')
++    }
++    expect(speak).toHaveBeenCalledTimes(2)
+     expect(speak.mock.calls[0][0]).toMatchObject({ text: 'Multijoueur', voice: local })
+     voices = [remote]
+     narrateFocusedWidget('Serveur')
+-    expect(speak).toHaveBeenCalledTimes(1)
++    expect(speak).toHaveBeenCalledTimes(2)
+   } finally { vi.unstubAllGlobals() }
+ })
+diff --git a/src/narrator.ts b/src/narrator.ts
+index f8b02fa..a5c49e9 100644
+--- a/src/narrator.ts
++++ b/src/narrator.ts
+@@ -3,7 +3,7 @@
+ // sends the text away — Chrome's Google voices — is never used), one of the game's language: the players' chat read as
+ // the game reads it ("<name> dit <message>", chat.type.text.narrate) and the system messages, by the setting. Its
+ // hotkey (Narrator Hotkey): Ctrl+B — ⌘+B on a Mac — goes to the next setting, with the game's toast and the setting
+-// said aloud (GameNarrator.updateNarratorStatus). Buttons and server options narrate their names on focus in Narrates All; full screen narration remains incomplete.
++// said aloud (GameNarrator.updateNarratorStatus). In Narrates All and Narrates System a screen's title and usage are said as it opens and a focused widget's narration (title, position, usage) as it takes the focus (screenKeyboard.ts), the inventory's and lists' own narration their own.
+ import { options } from './optionsStorage'
+ import { gameLocale, gameText } from './gameLanguage'
+ import { showNotification } from './react/NotificationProvider'
+@@ -52,9 +52,17 @@ const say = (text: string, interrupt = false) => {
+ 
+ /** A focused screen control's name, with the same local-only voice policy as chat. Never reads an input value. */
+ export const narrateFocusedWidget = (label: string) => {
+-  if (options.narrator === 'all') say(label, true)
++  if (narratesScreens()) say(label, true)
+ }
+ 
++/** A screen's title and usage said as it opens (Narrates All, Narrates System) */
++export const narrateScreen = (text: string) => {
++  if (narratesScreens()) say(text, true)
++}
++
++/** the screens and their widgets are system narration (GameNarrator.saySystemNow: NarratorStatus.shouldNarrateSystem, ALL or SYSTEM) */
++export const narratesScreens = () => options.narrator === 'all' || options.narrator === 'system'
++
+ /** Ctrl+B: the next setting, said and shown as the game does */
+ export const cycleNarrator = () => {
+   const index = STATUSES.findIndex(([id]) => id === options.narrator)
+diff --git a/src/react/AdvancementsScreen.tsx b/src/react/AdvancementsScreen.tsx
+index f1731cd..b1099b2 100644
+--- a/src/react/AdvancementsScreen.tsx
++++ b/src/react/AdvancementsScreen.tsx
+@@ -439,7 +439,7 @@ const AdvancementsScreenView = () => {
+   const title = formatMessage(selected ? selected.root.display.title as any : { text: gameText('gui.advancements', 'Advancements') })
+   const screenTitle = formatMessage({ text: gameText('gui.advancements', 'Advancements') })
+ 
+-  return <div className='mc-advancements-screen' style={{ cursor }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
++  return <div className='mc-advancements-screen' data-screen data-narration-title={gameText('gui.advancements', 'Advancements')} style={{ cursor }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
+     <div className='mc-menu-blur' style={{ background: 'rgba(0, 0, 0, 0.25)' }} />
+     <GuiLine parts={screenTitle} x={Math.trunc((width - textWidth(screenTitle)) / 2)} y={12} />
+     {/* the tab's inside */}
+diff --git a/src/react/BookScreen.tsx b/src/react/BookScreen.tsx
+index 9bd50bc..dea6d26 100644
+--- a/src/react/BookScreen.tsx
++++ b/src/react/BookScreen.tsx
+@@ -169,7 +169,7 @@ export default ({ pages: initialPages, editable = false, page: controlledPage, o
+   const pageIndicator = translateText('book.pageIndicator', 'Page %1$s of %2$s', String(current + 1), String(count))
+ 
+   if (signing) {
+-    return <div className={styles.screen}>
++    return <div className={styles.screen} data-screen data-narration-title={translateText('book.editTitle', 'Enter Book Title:')}>
+       <div className='backdrop' />
+       <div className={styles.book} style={{ backgroundImage: `url(${bookTexture})` }}>
+         <div className={styles.signLabel} style={{ top: 32 }}>{translateText('book.editTitle', 'Enter Book Title:')}</div>
+@@ -197,7 +197,7 @@ export default ({ pages: initialPages, editable = false, page: controlledPage, o
+     </div>
+   }
+ 
+-  return <div className={styles.screen}>
++  return <div className={styles.screen} data-screen data-narration-title={translateText('book.view.title', 'Book View Screen')}>
+     <div className='backdrop' />
+     <div className={styles.book} style={{ backgroundImage: `url(${bookTexture})` }}>
+       <div className={styles.pageIndicator}>{pageIndicator}</div>
+diff --git a/src/react/Button.tsx b/src/react/Button.tsx
+index f6d5362..624f5a4 100644
+--- a/src/react/Button.tsx
++++ b/src/react/Button.tsx
+@@ -3,6 +3,7 @@ import { createContext, FC, Ref, useContext, useLayoutEffect, useRef } from 'rea
+ import { translateTextNodes, useUiLanguage } from '../uiLanguage'
+ import buttonCss from './button.module.css'
+ import { narrateFocusedWidget } from '../narrator'
++import { screenRoot } from '../screenKeyboard'
+ import SharedHudVars from './SharedHudVars'
+ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
+@@ -104,7 +105,8 @@ const ButtonBase = (({ label, icon, children, inScreen, rootRef, type = 'button'
+       onFocus={(event) => {
+         args.onFocus?.(event)
+         const button = event.currentTarget
+-        narrateFocusedWidget(button.getAttribute('aria-label') || button.textContent || button.title)
++        // (in a screen, screenKeyboard.ts narrates the widget fully: title, position, usage)
++        if (!screenRoot(button)) narrateFocusedWidget(button.getAttribute('aria-label') || button.textContent || button.title)
+       }}
+       type={type}
+     >
+diff --git a/src/react/CreditsScreen.tsx b/src/react/CreditsScreen.tsx
+index 92b91e7..226daab 100644
+--- a/src/react/CreditsScreen.tsx
++++ b/src/react/CreditsScreen.tsx
+@@ -319,7 +319,7 @@ export default () => {
+   if (!main && !attribution && !licensesShown) return null
+   return <>
+     <div className='backdrop' />
+-    <div className='mc-options-screen' data-credits-screen={main ? 'main' : attribution ? 'attribution' : 'licenses'}>
++    <div className='mc-options-screen' data-credits-screen={main ? 'main' : attribution ? 'attribution' : 'licenses'} data-narration-title={main ? uiText('credits_and_attribution.screen.title', 'Credits & Attribution') : attribution ? uiText('credits_and_attribution.button.attribution', 'Attribution') : uiText('credits_and_attribution.button.licenses', 'Licenses')}>
+       {main && <CreditsAndAttribution width={width} height={height} />}
+       {attribution && <AttributionScreen width={width} height={height} />}
+       {licensesShown && <LicensesScreen width={width} height={height} />}
+diff --git a/src/react/DeathScreen.tsx b/src/react/DeathScreen.tsx
+index 35cc3d1..cd65dae 100644
+--- a/src/react/DeathScreen.tsx
++++ b/src/react/DeathScreen.tsx
+@@ -53,7 +53,7 @@ const TitleConfirm = ({ confirmAt, onConfirmQuit }: Pick<Props, 'confirmAt' | 'o
+     return () => window.removeEventListener('keydown', onKey)
+   }, [active])
+   return (
+-    <div className='deathScreen-container'>
++    <div className='deathScreen-container' data-screen data-narration-title={gameText('deathScreen.quit.confirm', 'Are you sure you want to quit?')}>
+       <div className='deathScreen-confirm'>
+         <div className='deathScreen-line'>{gameText('deathScreen.quit.confirm', 'Are you sure you want to quit?')}</div>
+         <div className='deathScreen-confirm-buttons'>
+@@ -70,7 +70,7 @@ const DeathScreenBase = ({ reason, score, hardcore, openedAt, confirmAt, respawn
+   if (confirmAt) return <TitleConfirm confirmAt={confirmAt} onConfirmQuit={onConfirmQuit} />
+   const scoreLine = formatMessage({ translate: 'deathScreen.score.value', fallback: 'Score: %s', with: [{ text: String(score), color: 'yellow' }] })
+   return (
+-    <div className='deathScreen-container'>
++    <div className='deathScreen-container' data-screen>
+       <div className='deathScreen-title'>{hardcore ? gameText('deathScreen.title.hardcore', 'Game Over!') : gameText('deathScreen.title', 'You Died!')}</div>
+       {reason && <div className='deathScreen-line deathScreen-reason'><MessageFormatted parts={reason} /></div>}
+       <div className='deathScreen-line deathScreen-score'><MessageFormatted parts={scoreLine} /></div>
+diff --git a/src/react/GameRulesScreen.tsx b/src/react/GameRulesScreen.tsx
+index f060ec1..247fb42 100644
+--- a/src/react/GameRulesScreen.tsx
++++ b/src/react/GameRulesScreen.tsx
+@@ -75,7 +75,7 @@ export const PopupView = ({ title, message, buttons }: { title: string, message:
+   const left = Math.floor((width - contentWidth) / 2)
+   const top = Math.floor((height - contentHeight) / 2)
+   const rowWidth = buttonWidth * buttons.length + 6 * (buttons.length - 1)
+-  return <div className='mcop-screen' style={{ zIndex: 13 }}>
++  return <div className='mcop-screen' data-screen data-narration-title={title} style={{ zIndex: 13 }}>
+     <NineSlice url={popupBackgroundPng} x={left - 18} y={top - 18} width={contentWidth + 36} height={contentHeight + 36} border={[6, 6, 6, 6]} />
+     <Label x={Math.floor(width / 2)} y={top} value={[{ text: title, bold: true }]} color='#FFFFFF' align='center' />
+     {lines.map((line, i) => <Label key={i} x={left} y={top + 21 + 9 * i} value={line} color='#FFFFFF' />)}
+diff --git a/src/react/LanguageScreen.tsx b/src/react/LanguageScreen.tsx
+index db9a66a..1de9cda 100644
+--- a/src/react/LanguageScreen.tsx
++++ b/src/react/LanguageScreen.tsx
+@@ -77,7 +77,7 @@ export default () => {
+ 
+   return <>
+     <div className='backdrop' />
+-    <div className='mc-options-screen' data-options-page='language'>
++    <div className='mc-options-screen' data-options-page='language' data-narration-title={uiText('options.language.title', 'Language')}>
+       <Centred value={uiText('options.language.title', 'Language')} width={width} y={4} />
+       <input
+         ref={search}
+diff --git a/src/react/MainMenu.tsx b/src/react/MainMenu.tsx
+index dc06cad..26f0d82 100644
+--- a/src/react/MainMenu.tsx
++++ b/src/react/MainMenu.tsx
+@@ -3,7 +3,7 @@ import { openURL } from 'minecraft-renderer/src/lib/simpleUtils'
+ import { useSnapshot } from 'valtio'
+ import languageIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/language.png'
+ import { haveDirectoryPicker } from '../utils'
+-import { uiText } from '../uiLanguage'
++import { translateUi, uiText } from '../uiLanguage'
+ import { chooseGameLanguage } from '../gameLanguageChoice'
+ import { ConnectOptions } from '../connect'
+ import { miscUiState } from '../globalState'
+@@ -19,6 +19,7 @@ import PauseLinkButtons from './PauseLinkButtons'
+ import { AccessibilityButton } from './OptionsScreens'
+ import { CopyrightButton } from './CreditsScreen'
+ import { withInjectableUi } from './extendableSystem'
++import { gameText } from '../gameLanguage'
+ 
+ type Action = (e: React.MouseEvent<HTMLButtonElement>) => void
+ 
+@@ -114,7 +115,7 @@ const MainMenuBase = ({
+   )
+ 
+   return (
+-    <div className={styles.root}>
++    <div className={styles.root} data-screen data-narration-title={gameText('narrator.screen.title', 'Main Menu')}>
+       <div className={styles['game-title']}>
+         <div className={styles.minecraft} style={easterEgg ? { backgroundImage: easterEggUrl ? `url(${JSON.stringify(easterEggUrl)})` : 'none' } : undefined}>
+           {/* (Orthros: the game's JAVA EDITION — titleScreen.ts —, 128 × 14 at 64, 37 on the logo; the client's own when
+@@ -166,6 +167,7 @@ const MainMenuBase = ({
+ 
+           <ButtonWithTooltip
+             data-test-id='select-file-folder'
++            aria-label={translateUi('Open a Java world save')}
+             icon={pixelartIcons.folder}
+             onClick={openFileAction}
+             initialTooltip={{
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index c95a348..771582f 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -85,7 +85,7 @@ interface WidgetBase {
+   tooltip?: () => string | undefined
+ }
+ /** a button showing "Caption: Value" that goes to the next value (Shift: the previous one), CycleButton */
+-interface Cycle<V> extends WidgetBase { kind: 'cycle', label: () => string, values: () => readonly V[], value: () => V, set: (value: V) => void }
++interface Cycle<V> extends WidgetBase { kind: 'cycle', label: () => string, values: () => readonly V[], value: () => V, set: (value: V) => void, valueName?: (value: V) => string }
+ /** a slider of whole positions, its label made from the position, OptionInstance's slider */
+ interface SliderWidget extends WidgetBase { kind: 'slider', min: number, max: () => number, position: () => number, set: (position: number) => void, label: (position: number) => string }
+ /** a button that opens a screen or does something */
+@@ -103,6 +103,7 @@ const bool = (option: OptionKey, caption: Text, extra: Partial<Cycle<boolean>> =
+   values: () => [true, false],
+   value: () => !!options[option],
+   set (value) { (options as any)[option] = value },
++  valueName: value => (value ? on() : off()),
+   ...extra,
+ })
+ 
+@@ -119,6 +120,10 @@ const choice = <V extends string>(option: OptionKey, caption: Text, values: Read
+   values: () => values.map(([v]) => v),
+   value: () => options[option] as V,
+   set (value) { (options as any)[option] = value },
++  valueName (value) {
++    const named = values.find(([v]) => v === value)
++    return named ? text([named[1], named[2]]) : String(value)
++  },
+   ...extra,
+ })
+ 
+@@ -519,7 +524,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+         bool('showAutosaveIndicator', ['options.autosaveIndicator', 'Autosave Indicator']),
+         bool('viewBobbing', ['options.viewBobbing', 'View Bobbing']),
+         bool('highContrastBlockOutline', ['options.accessibility.high_contrast_block_outline', 'High Contrast Block Outlines']),
+-        bool('rotateWithMinecart', ['options.rotateWithMinecart', 'Rotate with Minecarts']),
++        bool('rotateWithMinecart', ['options.rotateWithMinecart', 'Rotate with Minecarts'], { tooltip: optionTooltip(['options.rotateWithMinecart.tooltip', 'Controls whether the player\'s view should rotate with the minecart. Only available in worlds with the Minecart Improvements experimental setting turned on.']) }),
+         slider('screenEffectScale', 0, 100, (v) => percentOrOffLabel(text(['options.screenEffectScale', 'Distortion Effects']), v), {
+           tooltip: optionTooltip(['options.screenEffectScale.tooltip', 'Strength of Nausea and Nether Portal screen distortion effects.\nAt lower values, the Nausea effect is replaced with a green overlay.']),
+         }),
+@@ -663,12 +668,18 @@ const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: n
+         widget.set(values[(index + (backwards ? -1 : 1) + values.length) % values.length] ?? values[0])
+       }
+     const label = widget.label()
++    // (what Enter changes a cycle button to, for the narrator: CycleButton's usage text)
++    const nextValue = widget.kind === 'cycle' && widget.valueName ? (() => {
++      const values = widget.values()
++      return values.length > 1 ? widget.valueName(values[(values.indexOf(widget.value()) + 1) % values.length]) : undefined
++    })() : undefined
+     control = <Button
+       noTranslate
+       style={{ width }}
+       disabled={!!inactive}
+       aria-label={label}
+       data-setting={widget.id}
++      data-next-value={nextValue}
+       onClick={(e) => press(e.shiftKey)}
+     ><WidgetText value={label} width={width} /></Button>
+   }
+@@ -913,7 +924,7 @@ export default ({ page }: { page: OptionsPage }) => {
+   }, [page])
+   return <>
+     <div className='backdrop' />
+-    <div className='mc-options-screen' data-options-page={page}>
++    <div className='mc-options-screen' data-options-page={page} data-narration-title={page === 'main' ? text(['options.title', 'Options']) : text(PAGES[page].title)}>
+       {page === 'main' ? <MainScreen width={width} height={height} /> : <SubScreen page={page} width={width} height={height} />}
+     </div>
+   </>
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index da175d8..973be54 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -268,7 +268,7 @@ export default () => {
+         />
+       </div>
+     )}
+-    <div className={styles.pause_container}>
++    <div className={styles.pause_container} data-narration-title={gameText('menu.game', 'Game Menu')}>
+       <Button className="button" style={{ width: '204px' }} onClick={onReturnPress}>{gameText('menu.returnToGame', 'Back to Game')}</Button>
+       {/* (the game's row under it: Advancements | Statistics, their screens over this menu) */}
+       <div className={styles.row}>
+diff --git a/src/react/ResourcePacksScreen.tsx b/src/react/ResourcePacksScreen.tsx
+index 1185343..e69e55d 100644
+--- a/src/react/ResourcePacksScreen.tsx
++++ b/src/react/ResourcePacksScreen.tsx
+@@ -458,9 +458,9 @@ const ResourcePacksScreen = () => {
+   const listHeight = Math.max(0, height - headerHeight - footerHeight)
+   const middle = Math.floor(width / 2)
+ 
+-  if (confirm) return <div ref={root} className='mcrp-root'><ConfirmView confirm={confirm} /></div>
++  if (confirm) return <div ref={root} className='mcrp-root' data-screen data-narration-title={confirm.title}><ConfirmView confirm={confirm} /></div>
+ 
+-  return <div ref={root} className='mcrp-root'>
++  return <div ref={root} className='mcrp-root' data-screen data-narration-title={t('resourcePack.title', 'Select Resource Packs')}>
+     <div className='backdrop' />
+     {width > 0 && <>
+       <div className='mcrp-text mcrp-center' style={{ left: middle, top: 4 }}>{t('resourcePack.title', 'Select Resource Packs')}</div>
+diff --git a/src/react/ServersList.tsx b/src/react/ServersList.tsx
+index 2698476..fbb0ee7 100644
+--- a/src/react/ServersList.tsx
++++ b/src/react/ServersList.tsx
+@@ -404,7 +404,7 @@ const ServersListBase = ({
+ 
+   return <div hidden={hidden}>
+     <ScreenDirtBg />
+-    <div className={`fullscreen ${styles.screen} servers-screen`}>
++    <div className={`fullscreen ${styles.screen} servers-screen`} data-own-arrows data-narration-title={text('multiplayer.title', 'Play Multiplayer')}>
+       <div className={styles.header}>
+         <div className={`${styles.text} ${styles.center}`} style={{ left: '50%', top: 12 }}>{text('multiplayer.title', 'Play Multiplayer')}</div>
+       </div>
+diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
+index f60eb17..a874434 100644
+--- a/src/react/Singleplayer.tsx
++++ b/src/react/Singleplayer.tsx
+@@ -16,6 +16,8 @@ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
+ import { ScreenDirtBg } from './Screen'
+ import { uiText, useUiLanguage } from '../uiLanguage'
++import { narrateFocusedWidget } from '../narrator'
++import { rowNarration } from '../screenKeyboard'
+ 
+ export interface WorldProps {
+   name: string
+@@ -225,7 +227,7 @@ const SingleplayerBase = ({
+ 
+   return <div ref={containerRef} hidden={hidden}>
+     <ScreenDirtBg />
+-    <div className={classNames('fullscreen', styles.root)}>
++    <div className={classNames('fullscreen', styles.root)} data-own-arrows>
+       <span className={classNames('screen-title', styles.title)}>{translate(serversLayout ? 'Join Java Servers' : 'Select Saved World')}</span>
+       {searchRowChildrenOverride || <div style={{ display: 'flex', flexDirection: 'column' }}>
+         <Input autoFocus value={search} onChange={({ target: { value } }) => setSearch(value)} />
+@@ -287,7 +289,11 @@ const SingleplayerBase = ({
+                           size={size}
+                           name={name}
+                           elemRef={el => { worldRefs.current[name] = el }}
+-                          onFocus={row => onRowSelectHandler(row, index)}
++                          onFocus={row => {
++                            onRowSelectHandler(row, index)
++                            // (the game's list narration: the world, its row among the list's)
++                            narrateFocusedWidget(rowNarration(String(rest.title ?? row), index, worlds.length))
++                          }}
+                           isFocused={focusedWorld === name}
+                           onInteraction={(interaction) => {
+                             if (interaction === 'enter') onWorldAction('load', name)
+diff --git a/src/react/SocialInteractionsScreen.tsx b/src/react/SocialInteractionsScreen.tsx
+index 3346e73..60ef8e8 100644
+--- a/src/react/SocialInteractionsScreen.tsx
++++ b/src/react/SocialInteractionsScreen.tsx
+@@ -314,7 +314,7 @@ const SocialInteractionsScreen = () => {
+ 
+   return <>
+     <div className='backdrop' />
+-    <div ref={root} className='mcsi-root'>
++    <div ref={root} className='mcsi-root' data-screen data-narration-title={text(T.title)}>
+       {width > 0 && <>
+         <div className='mcsi-text mcsi-center' style={{ left: Math.floor(width / 2), top: 12 }}>{text(T.title)}</div>
+         <div className='mcsi-text' style={{ left: marginX + 8, top: 35 }}>{serverLabel}</div>
+diff --git a/src/react/StatisticsScreen.tsx b/src/react/StatisticsScreen.tsx
+index 267ccea..c7d5bac 100644
+--- a/src/react/StatisticsScreen.tsx
++++ b/src/react/StatisticsScreen.tsx
+@@ -228,7 +228,19 @@ const StatisticsScreenView = () => {
+             const x = contentX + 75 + 40 * c - 18
+             const tip = [formatMessage({ translate: `stat_type.minecraft.${column}` })]
+             return <div key={column}>
+-              <div style={{ position: 'absolute', left: x, top: y + 1, width: 18, height: 18 }} onClick={() => sortBy(column)} onPointerEnter={showTooltip(tip)} onPointerMove={showTooltip(tip)} onPointerLeave={hideTooltip}>
++              <div
++                role='button'
++                tabIndex={0}
++                aria-label={tip.flat().map(part => part.text ?? '').join('')}
++                style={{ position: 'absolute', left: x, top: y + 1, width: 18, height: 18 }}
++                onClick={() => sortBy(column)}
++                onKeyDown={e => {
++                  if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey) {
++                    e.preventDefault()
++                    sortBy(column)
++                  }
++                }}
++                onPointerEnter={showTooltip(tip)} onPointerMove={showTooltip(tip)} onPointerLeave={hideTooltip}>
+                 {sprite(STATISTICS_SPRITES.header, 0, 0, 18, 18)}
+                 {sprite(STATISTICS_SPRITES[column], 0, 0, 18, 18)}
+               </div>
+@@ -270,7 +282,7 @@ const StatisticsScreenView = () => {
+   }
+ 
+   const footer = height - FOOTER_HEIGHT
+-  return <div className='mc-statistics-screen' onPointerLeave={hideTooltip}>
++  return <div className='mc-statistics-screen' data-screen data-narration-title={gameText('gui.stats', 'Statistics')} onPointerLeave={hideTooltip}>
+     <div className='mc-menu-blur' />
+     {tiled(MENU_SPRITES.tabHeaderBackground, 0, 0, width, HEADER_HEIGHT)}
+     {tiled(MENU_SPRITES.inworldMenuBackground, 0, HEADER_HEIGHT, width, height - HEADER_HEIGHT)}
+@@ -278,6 +290,7 @@ const StatisticsScreenView = () => {
+     {/* the tab bar: the header's separator each side of the tabs, then the tabs */}
+     {tiled(MENU_SPRITES.headerSeparator, 0, HEADER_HEIGHT - 2, barX, 2, 32, 2)}
+     {tiled(MENU_SPRITES.headerSeparator, barX + tabWidth * 3, HEADER_HEIGHT - 2, width - barX - tabWidth * 3, 2, 32, 2)}
++    <div role='tablist' style={{ position: 'absolute', left: 0, top: 0 }}>
+     {labels.map((label, i) => {
+       const x = barX + tabWidth * i
+       const selected = i === tab
+@@ -289,8 +302,19 @@ const StatisticsScreenView = () => {
+       const tip = !active[i] && lists ? [text('gui.stats.none_found', 'No statistics found.')] : undefined
+       return <div
+         key={i}
++        role='tab'
++        aria-selected={selected}
++        aria-disabled={!active[i]}
++        aria-label={label.map(part => part.text ?? '').join('')}
++        tabIndex={active[i] ? 0 : -1}
+         style={{ position: 'absolute', left: x, top: 0, width: tabWidth, height: HEADER_HEIGHT }}
+         onClick={() => active[i] && setTab(i)}
++        onKeyDown={e => {
++          if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && active[i]) {
++            e.preventDefault()
++            setTab(i)
++          }
++        }}
+         onPointerEnter={e => {
+           setHoveredTab(i)
+           showTooltip(tip)(e)
+@@ -309,6 +333,7 @@ const StatisticsScreenView = () => {
+         <GuiLine parts={label} x={Math.trunc((tabWidth - labelWidth) / 2)} y={selected ? 8 : 10} color={color} />
+       </div>
+     })}
++    </div>
+     {tiled(MENU_SPRITES.footerSeparator, 0, footer, width, 2, 32, 2)}
+     <div style={{ position: 'absolute', left: Math.trunc((width - 200) / 2), top: footer + 6 }}>
+       <Button style={{ width: 200 }} onClick={() => closeGameScreen()}>{gameText('gui.done', 'Done')}</Button>
+diff --git a/src/react/WinScreen.tsx b/src/react/WinScreen.tsx
+index 86f036d..dc86868 100644
+--- a/src/react/WinScreen.tsx
++++ b/src/react/WinScreen.tsx
+@@ -257,7 +257,7 @@ export default ({ poem = true, onFinished }: { poem?: boolean, onFinished?: () =
+   }, [lines, poem, scrollSpeed])
+ 
+   return (
+-    <div ref={root} className={poem ? 'winScreen' : 'winScreen winScreen-menu'}>
++    <div ref={root} className={poem ? 'winScreen' : 'winScreen winScreen-menu'} data-screen>
+       {poem
+         ? <>
+           <canvas ref={canvas} className='winScreen-background' />
+diff --git a/src/react/focusNavigation.ts b/src/react/focusNavigation.ts
+index b7b3f06..1cc617b 100644
+--- a/src/react/focusNavigation.ts
++++ b/src/react/focusNavigation.ts
+@@ -12,9 +12,11 @@ type KeyEvent = {
+   currentTarget: unknown
+ }
+ const unmodified = (event: KeyEvent) => !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey
+-type FocusTarget = { tagName?: string, isContentEditable?: boolean, getAttribute?: (name: string) => string | null } | null
++type FocusTarget = { tagName?: string, type?: string, isContentEditable?: boolean, getAttribute?: (name: string) => string | null } | null
+ export const isTextEditingTarget = (value: unknown) => {
+   const target = value as FocusTarget
++  // (a slider, a check box, a button of the input kind: no text to edit — the arrows may leave it)
++  if (target?.tagName === 'INPUT' && ['range', 'checkbox', 'button', 'submit', 'reset', 'file', 'color'].includes(target.type ?? '')) return false
+   return !!target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
+ }
+ const listTarget = (event: KeyEvent) => {
+diff --git a/src/react/inventory/CreativeInventory.tsx b/src/react/inventory/CreativeInventory.tsx
+index 88317a9..a8f4b61 100644
+--- a/src/react/inventory/CreativeInventory.tsx
++++ b/src/react/inventory/CreativeInventory.tsx
+@@ -361,7 +361,11 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+     className='mc-inv-overlay-content creative-inventory'
+     data-tab={tab.data.id}
+     style={{ position: 'relative', width: WIDTH * scale, height: HEIGHT * scale, pointerEvents: 'auto' }}
+-    onMouseDown={(e) => e.stopPropagation()}
++    onMouseDown={(e) => {
++      e.stopPropagation()
++      // (a click on the window's background keeps the search box's focus: setCanLoseFocus(false))
++      if (e.target === e.currentTarget && search) e.preventDefault()
++    }}
+   >
+     {/* (the other tabs behind the window, the selected one over it) */}
+     {session.tabs.map(t => <TabButton key={t.data.id} tab={t} selected={t === tab} icon={icons.get(t) ?? null} onSelect={() => {
+@@ -387,6 +391,13 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+       onChange={(e) => session.setQuery(e.target.value)}
+       onKeyDown={onSearchKey}
+       onMouseDown={(e) => e.stopPropagation()}
++      // (the search tab's box cannot lose the focus — setCanLoseFocus(false); Tab and a click on another control still
++      // move it: the focus then has a new owner, relatedTarget. Nothing took it — the scroll bar, the background — it returns.)
++      onBlur={(e) => {
++        if (usingTouch || e.relatedTarget) return
++        const input = e.currentTarget
++        setTimeout(() => { if (input.isConnected && document.hasFocus() && !document.activeElement?.matches('input, textarea, select, button')) input.focus() })
++      }}
+       style={{
+         position: 'absolute', left: 82 * scale, top: 6 * scale, width: 80 * scale, height: 9 * scale, padding: 0, margin: 0,
+         border: 'none', outline: 'none', background: 'transparent', color: '#ffffff', caretColor: '#d0d0d0',
+@@ -398,6 +409,7 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+       style={{ position: 'absolute', left: 175 * scale, top: 18 * scale, width: 14 * scale, height: 112 * scale }}
+       onMouseDown={(e) => {
+         e.stopPropagation()
++        e.preventDefault()
+         if (e.button !== 0 || !session.canScroll) return
+         scrolling.current = true
+         scrollTo(e.clientY)
+diff --git a/src/react/operatorWidgets.tsx b/src/react/operatorWidgets.tsx
+index 3652279..2d5ba49 100644
+--- a/src/react/operatorWidgets.tsx
++++ b/src/react/operatorWidgets.tsx
+@@ -279,7 +279,7 @@ export const OperatorScreen = ({ children, onKeyDown, behind }: { children: Reac
+   }, [])
+   return <>
+     {behind ?? <div className='backdrop' />}
+-    <div className='mcop-screen'>{children}</div>
++    <div className='mcop-screen' data-screen>{children}</div>
+   </>
+ }
+ 
+diff --git a/src/react/optionsScreens.css b/src/react/optionsScreens.css
+index 76da5cc..104d05b 100644
+--- a/src/react/optionsScreens.css
++++ b/src/react/optionsScreens.css
+@@ -70,3 +70,9 @@
+   color: white;
+   text-shadow: 1px 1px #220;
+ }
++
++/* a slider focused with the keyboard: the game's white outline round the widget */
++.mc-options-widget:has(input[type="range"]:focus-visible) {
++  outline: 2px solid #fff;
++  outline-offset: 0;
++}
+diff --git a/src/screenKeyboard.ts b/src/screenKeyboard.ts
+new file mode 100644
+index 0000000..5c56147
+--- /dev/null
++++ b/src/screenKeyboard.ts
+@@ -0,0 +1,304 @@
++// Orthros: the game's keyboard navigation and narration in every screen of the page, in one place (the shared widget
++// layer: the options pages, the title and pause screens, the world and pack lists, statistics, the dialogs). What the
++// game does (ArrowNavigation, ScreenNarrationCollector):
++// - Tab and Shift+Tab walk the widgets (in reading order); the arrow keys move to the nearest widget in that direction
++//   (moveFocusInDirection: the row or column first). A slider reached by Tab or the mouse changes with Left and Right; one
++//   reached by an arrow key must be unlocked first with Enter or Space (AbstractSliderButton.canChangeValue), and Up and
++//   Down never change a slider. Enter or Space activates (the browser's own on a button). The focused widget is outlined.
++// - With Narrator "Narrates All" or "Narrates System" (saySystemNow): a screen's title and "use the mouse or Tab to select
++//   an element" when it opens, then a focused widget's narration — "Bouton <name>", its position among the screen's
++//   elements, its usage (a cycle button's next value) —, a slider's or a button's new value as it changes. Never the
++//   content of a text field.
++// Left to their own handling: the inventory windows and their recipe books, the creative inventory (InventoryKeyboard:
++// slots, groups, Tab), the server and world lists (arrows between rows: `data-own-arrows`), any text field, a list box.
++import { subscribe } from 'valtio'
++import { gameText } from './gameLanguage'
++import { options } from './optionsStorage'
++import { narrateFocusedWidget, narrateScreen, narratesScreens } from './narrator'
++import { moveFocusInDirection } from './react/focusNavigation'
++
++/** the roots of a screen: the pages drawn by the client, its dialogs and the game's own option pages */
++const ROOT = '[data-screen], .fullscreen, .mc-options-screen, [role="dialog"], .screen-content'
++/** where the inventory's and the lists' own keyboards rule */
++const OWN = '.mc-inv-overlay-window, .creative-inventory, [data-own-arrows], [role="listbox"], [role="option"], [role="tablist"]'
++const CONTROL = 'button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
++
++const visible = (el: HTMLElement) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
++
++/** the screen a widget is in (the innermost root: a dialog over a page counts for its own widgets) */
++export const screenRoot = (el: Element | null): HTMLElement | null => {
++  const root = el?.closest<HTMLElement>(ROOT) ?? null
++  if (!root || el?.closest(OWN) || root.closest('.mc-inv-overlay-window')) return null
++  return root
++}
++
++/** the screen's widgets, in reading order: rows from the top, each from the left (the game's Tab order), not the DOM's */
++export const screenControls = (root: HTMLElement) => {
++  const boxes = new Map<HTMLElement, DOMRect>()
++  const controls = Array.from(root.querySelectorAll<HTMLElement>(CONTROL))
++    .filter(el => !el.closest('[aria-hidden="true"], [inert]') && visible(el))
++  for (const el of controls) boxes.set(el, el.getBoundingClientRect())
++  return controls.sort((a, b) => {
++    const A = boxes.get(a)!, B = boxes.get(b)!
++    // (the same row: their vertical middles closer than half the smaller one's height)
++    if (Math.abs(A.top + A.height / 2 - B.top - B.height / 2) < Math.min(A.height, B.height) / 2) return A.left - B.left
++    return A.top - B.top
++  })
++}
++
++/** Tab or Shift+Tab inside a screen: the next widget in that order (a text area keeps its Tab) */
++export const tabInScreen = (event: KeyboardEvent) => {
++  const target = event.target as HTMLElement | null
++  if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented || !target || target instanceof HTMLTextAreaElement) return false
++  const root = screenRoot(target)
++  if (!root) return false
++  const controls = screenControls(root)
++  const index = controls.indexOf(target)
++  if (index === -1 || controls.length < 2) return false
++  const next = controls[(index + (event.shiftKey ? controls.length - 1 : 1)) % controls.length]
++  next.focus()
++  next.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
++  return true
++}
++
++/** how the focus came to its widget (AbstractSliderButton: a slider reached by an arrow key is locked) */
++let reach: 'tab' | 'arrow' | 'mouse' = 'tab'
++/** the slider whose value the keys change now */
++let unlockedSlider: Element | null = null
++const isRange = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'range'
++
++/** an arrow key moves the focus (true: it did, the key is taken) */
++export const moveScreenFocus = (event: KeyboardEvent) => {
++  const target = event.target as HTMLElement | null
++  if (!target || event.defaultPrevented) return false
++  const root = screenRoot(target)
++  if (!root) return false
++  if (target instanceof HTMLInputElement && target.type === 'radio') return false
++  const before = document.activeElement
++  reach = 'arrow'
++  // (moveFocusInDirection leaves a field's and a select's keys alone, and the modified keys)
++  moveFocusInDirection(event, screenControls(root))
++  const moved = document.activeElement !== before
++  reach = 'tab'
++  if (moved) (document.activeElement as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
++  return moved
++}
++
++const nameOf = (el: HTMLElement) => {
++  const labelled = el.getAttribute('aria-labelledby')?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? '').join(' ').trim()
++  return (el.getAttribute('aria-label') || labelled || (el instanceof HTMLInputElement && el.labels?.[0]?.textContent) || el.textContent || el.title || el.getAttribute('placeholder') || '').replaceAll(/\s+/g, ' ').trim()
++}
++
++const fill = (template: string, ...args: Array<string | number>) => {
++  let next = 0
++  return template.replaceAll(/%(?:(\d+)\$)?s/g, (_, index) => String(args[index ? Number(index) - 1 : next++] ?? ''))
++}
++
++const text = (key: string, english: string, ...args: Array<string | number>) => fill(gameText(key, english), ...args)
++
++/** a widget's narration, as the game's AbstractWidget#updateNarration says it: its title, its position, its usage */
++export const widgetParts = (el: HTMLElement, root: HTMLElement) => {
++  const name = nameOf(el)
++  const input = el instanceof HTMLInputElement ? el : null
++  let title = text('gui.narrate.button', 'Button %s', name)
++  let usage = gameText('narration.button.usage.focused', 'Press Enter to activate')
++  let position = ''
++  const controls = screenControls(root)
++  const index = controls.indexOf(el)
++  if (controls.length > 1 && index >= 0) position = text('narrator.position.screen', 'Element %s of %s on screen', index + 1, controls.length)
++  if (isRange(el)) {
++    title = text('gui.narrate.slider', 'Slider %s', name)
++    usage = unlockedSlider === el
++      ? gameText('narration.slider.usage.focused', 'Press left and right arrow keys to change value')
++      : gameText('narration.slider.usage.focused.keyboard_cannot_change_value', 'Press Enter to start modifying slider value')
++  } else if (input?.type === 'checkbox' || el.getAttribute('role') === 'switch' || el.getAttribute('role') === 'checkbox') {
++    const checked = input ? input.checked : el.getAttribute('aria-checked') === 'true'
++    title = text('narration.checkbox', 'Checkbox: %s', name)
++    usage = checked
++      ? gameText('narration.checkbox.usage.focused.uncheck', 'Press Enter to uncheck')
++      : gameText('narration.checkbox.usage.focused.check', 'Press Enter to check')
++  } else if (el instanceof HTMLTextAreaElement || (input && !['button', 'submit', 'reset'].includes(input.type))) {
++    // (a field's content is never read: it may be a password or a chat draft)
++    title = text('gui.narrate.editBox', 'Edit box %s: %s', name, '').replace(/[\s:：]+$/, '')
++    usage = ''
++  } else if (el.getAttribute('role') === 'tab') {
++    const tabs = Array.from(el.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? [])
++    title = text('gui.narrate.tab', 'Tab %s', name)
++    if (tabs.length > 1) position = text('narrator.position.tab', 'Tab %s of %s', tabs.indexOf(el) + 1, tabs.length)
++  } else if (el instanceof HTMLAnchorElement) {
++    usage = gameText('narration.link.usage.focused', 'Press Enter to follow link')
++  } else if (el.dataset.nextValue) {
++    // (a cycle button: what Enter changes it to)
++    usage = text('narration.cycle_button.usage.focused', 'Press Enter to switch to %s', el.dataset.nextValue)
++  }
++  return { name, title, position, usage }
++}
++
++/** what the game says of a focused widget */
++export const widgetNarration = (el: HTMLElement, root: HTMLElement) => {
++  const { name, title, position, usage } = widgetParts(el, root)
++  return name ? [title, position, usage].filter(Boolean).join('. ') : ''
++}
++
++/** a row of a list (a world, a server, the choice of a dialog): "Sélection : <name>", then its row among the list's */
++export const rowNarration = (name: string, index: number, count: number) => [
++  text('narrator.select', 'Selected: %s', name),
++  count > 1 ? text('narrator.position.list', 'Row %s out of %s', index + 1, count) : '',
++].filter(Boolean).join('. ')
++
++const choiceNarration = (el: HTMLElement) => {
++  const list = el.closest('[role="listbox"]')
++  const rows = Array.from(list?.querySelectorAll('[role="option"]') ?? [])
++  const name = nameOf(el)
++  return name ? rowNarration(name, rows.indexOf(el), rows.length) : ''
++}
++
++/** a screen's title: what it says it is, else its dialog's label, its first heading */
++export const screenTitle = (root: HTMLElement) => {
++  const clean = (value: string | null | undefined) => (value ?? '').replaceAll(/\s+/g, ' ').trim()
++  const declared = root.dataset.narrationTitle ?? root.querySelector<HTMLElement>('[data-narration-title]')?.dataset.narrationTitle
++  if (declared) return declared
++  const dialog = root.matches('[role="dialog"]') ? root : root.querySelector<HTMLElement>('[role="dialog"][aria-labelledby]')
++  const labelledBy = dialog?.getAttribute('aria-labelledby')?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? '').join(' ')
++  if (clean(labelledBy)) return clean(labelledBy)
++  const heading = root.querySelector<HTMLElement>('.screen-title, h1, h2, [role="heading"], .deathScreen-title')
++  if (clean(heading?.textContent)) return clean(heading?.textContent)
++  // (an operator screen's title is its first line of text)
++  if (root.matches('.mcop-screen')) return clean(root.querySelector('.mc-gui-text')?.textContent)
++  return clean(root.getAttribute('aria-label'))
++}
++
++const topScreen = () => {
++  const roots = Array.from(document.querySelectorAll<HTMLElement>(ROOT)).filter(el => !el.closest('.mc-inv-overlay-window') && visible(el))
++  // (the last one in the page is the one over the others; a root inside another is the inner screen's)
++  return roots.findLast(el => !roots.some(other => other !== el && el.contains(other))) ?? null
++}
++
++/**
++ * Tab (Shift+Tab) with nothing focused over an open screen: the screen's first (last) widget — as the game's screens,
++ * which have a focus path from their first Tab. (The browser would carry on after the button that was clicked to open it,
++ * often out of the page.)
++ */
++export const enterScreen = (event: KeyboardEvent) => {
++  if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return false
++  const active = document.activeElement
++  if (active && active !== document.body && active !== document.documentElement) return false
++  const root = topScreen()
++  const controls = root ? screenControls(root) : []
++  if (!controls.length) return false
++  controls[event.shiftKey ? controls.length - 1 : 0].focus()
++  return true
++}
++
++const SCREEN_USAGE = ['narrator.screen.usage', 'Use mouse to select, or Tab to navigate'] as const
++
++/**
++ * The screens opened, said: the top screen changes (a page drawn, a dialog over it, the title screen, a screen whose code
++ * came late), and its title is there — looked for each time the page changes, until it is. An options page keeps its
++ * element from one page to the next: its declared title changing says it again.
++ */
++const watchScreens = () => {
++  let root: HTMLElement | null = null
++  let said = ''
++  let scheduled = false
++  const check = () => {
++    scheduled = false
++    const top = topScreen()
++    if (!top) { root = null; said = ''; return }
++    const title = screenTitle(top)
++    if (top !== root) { root = top; said = '' }
++    if (!title || title === said) return
++    const declared = top.dataset.narrationTitle !== undefined || !!top.querySelector('[data-narration-title]')
++    if (said && !declared) return
++    said = title
++    narrateScreen([title, gameText(...SCREEN_USAGE)].join('. '))
++  }
++  const observer = new MutationObserver(() => {
++    if (scheduled) return
++    scheduled = true
++    setTimeout(check, 120)
++  })
++  let watching = false
++  const sync = () => {
++    // (only when the narrator is turned on or off: any other option changing leaves the screen as it is)
++    if (narratesScreens() === watching) return
++    watching = narratesScreens()
++    observer.disconnect()
++    root = null
++    said = ''
++    if (!watching) return
++    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-narration-title', 'hidden'] })
++    scheduled = true
++    setTimeout(check, 120)
++  }
++  subscribe(options, sync)
++  sync()
++}
++
++let started = false
++export const initScreenKeyboard = () => {
++  if (started) return
++  started = true
++  window.addEventListener('keydown', (e) => {
++    if (e.key === 'Tab') {
++      reach = 'tab'
++      if (enterScreen(e) || tabInScreen(e)) {
++        e.preventDefault()
++        e.stopPropagation()
++      }
++    } else if (e.key.startsWith('Arrow')) {
++      const target = e.target
++      const slider = isRange(target) && screenRoot(target) !== null
++      // (Left and Right are the slider's own while it is unlocked; Up and Down never change it)
++      if (slider && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || unlockedSlider !== target)) {
++        if (!e.ctrlKey && !e.altKey && !e.metaKey) {
++          moveScreenFocus(e)
++          e.preventDefault()
++          e.stopPropagation()
++        }
++      } else if (!slider && moveScreenFocus(e)) {
++        e.preventDefault()
++        e.stopPropagation()
++      }
++    } else if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey) {
++      const target = e.target
++      const root = isRange(target) ? screenRoot(target) : null
++      if (!isRange(target) || !root) return
++      // (Enter starts, then ends, the change of a slider's value)
++      unlockedSlider = unlockedSlider === target ? null : target
++      e.preventDefault()
++      if (narratesScreens()) narrateFocusedWidget(widgetParts(target, root).usage)
++    }
++  })
++  document.addEventListener('pointerdown', () => { reach = 'mouse' }, true)
++  // (a widget focused: its narration)
++  document.addEventListener('focusin', (e) => {
++    const el = e.target as HTMLElement | null
++    if (!el) return
++    if (isRange(el)) unlockedSlider = reach === 'arrow' ? null : el
++    const root = screenRoot(el)
++    if (!narratesScreens()) return
++    if (root) narrateFocusedWidget(widgetNarration(el, root))
++    else if (el.getAttribute('role') === 'option' && el.closest('[role="listbox"]') && el.closest('[role="dialog"], .select-option-screen')) narrateFocusedWidget(choiceNarration(el))
++  })
++  // (a slider's value as it changes: its label carries the value, redrawn after the change)
++  document.addEventListener('input', (e) => {
++    const el = e.target
++    if (!narratesScreens() || !isRange(el) || !screenRoot(el)) return
++    setTimeout(() => { if (document.activeElement === el) narrateFocusedWidget(nameOf(el)) }, 120)
++  })
++  // (a button pressed that changed its own label — a cycle button's value —, or a check box: the new state, said)
++  document.addEventListener('click', (e) => {
++    const el = (e.target as HTMLElement | null)?.closest?.('button, [role="checkbox"], [role="switch"], input[type="checkbox"]') as HTMLElement | null | undefined
++    const root = el && screenRoot(el)
++    if (!el || !root || !narratesScreens() || isRange(el)) return
++    const before = nameOf(el)
++    setTimeout(() => {
++      if (!el.isConnected || document.activeElement !== el) return
++      const { name, title, usage } = widgetParts(el, root)
++      const box = el.getAttribute('role') === 'checkbox' || el.getAttribute('role') === 'switch' || (el instanceof HTMLInputElement && el.type === 'checkbox')
++      if (name !== before || box) narrateFocusedWidget([title, usage].filter(Boolean).join('. '))
++    }, 150)
++  })
++  watchScreens()
++}
+diff --git a/src/tutorial.ts b/src/tutorial.ts
+index 35720b7..f3ad6fe 100644
+--- a/src/tutorial.ts
++++ b/src/tutorial.ts
+@@ -59,9 +59,22 @@ customEvents.on('mineflayerBotCreated', () => {
+     if (!after || (before?.type === after.type && before.count >= after.count)) return
+     tutorial.getItem(tagged(after, 'completes_find_tree_tutorial'), tagged(after, 'logs'), tagged(after, 'planks'))
+   }
+-  current.on('blockBreakProgressStage' as any, (block, stage) => tutorial.breakTree(tagged(block, 'logs', true), stage < 0 ? 0 : Math.max(Number.EPSILON, stage / 10)))
+-  current.on('diggingAborted', block => tutorial.breakTree(tagged(block, 'logs', true), 0))
+-  current.on('diggingCompleted', block => tutorial.breakTree(tagged(block, 'logs', true), 1))
++  // The block being dug as the break's stages showed it: diggingCompleted carries what is there after the break (air),
++  // so the tutorial's "was it a log" is asked of the block dug (the vanilla ClientTutorial.onDestroyBlock gets the state
++  // before the break).
++  let dug: { type: number, name: string, position?: { equals?: (other: unknown) => boolean } } | null = null
++  current.on('blockBreakProgressStage' as any, (block, stage) => {
++    if (block) dug = block
++    tutorial.breakTree(tagged(block, 'logs', true), stage < 0 ? 0 : Math.max(Number.EPSILON, stage / 10))
++  })
++  current.on('diggingAborted', block => { tutorial.breakTree(tagged(block, 'logs', true), 0); dug = null })
++  current.on('diggingCompleted', block => {
++    const same = dug && (!block?.position || dug.position?.equals?.(block.position))
++    // (a block broken at once — creative, an instant break — has no stage: the block itself, or what was targeted)
++    const before = same ? dug : (block?.type ? block : current.targetDigBlock ?? null)
++    tutorial.breakTree(tagged(before, 'logs', true), 1)
++    dug = null
++  })
+   let watchedInventory: typeof current.inventory | undefined
+   const start = () => {
+     if (bot !== current) return
+diff --git a/src/uiLanguageTexts.ts b/src/uiLanguageTexts.ts
+index 1e78bd7..2544349 100644
+--- a/src/uiLanguageTexts.ts
++++ b/src/uiLanguageTexts.ts
+@@ -168,6 +168,7 @@ export const ORTHROS_TEXTS: Record<string, Record<string, string>> = {
+   fr: {
+     // ------------------------------------------------ title screen, everywhere
+     Credits: 'Crédits',
++    'Open a Java world save': 'Ouvrir une sauvegarde de monde Java',
+     '(offline)': '(hors ligne)',
+     '(reloading)': '(rechargement)',
+     '(force reloading, wait)': '(rechargement forcé, patientez)',
+diff --git a/src/vanillaKeys.ts b/src/vanillaKeys.ts
+index 2faab6a..4bdf2e7 100644
+--- a/src/vanillaKeys.ts
++++ b/src/vanillaKeys.ts
+@@ -13,6 +13,7 @@ import { bindingNameNow } from './react/parseKeybindingName'
+ import { toggleCinematicCamera } from './cinematicCamera'
+ import { highlightPlayers, toggleSpectatorPostEffect, watchSpectatorEffects } from './spectatorEffects'
+ import { initNarrator } from './narrator'
++import { initScreenKeyboard } from './screenKeyboard'
+ 
+ type Contro = ControMax<any, any, any, any>
+ 
+@@ -164,4 +165,5 @@ export const registerVanillaKeyActions = (contro: Contro, isCommandDisabled: (co
+   })
+   customEvents.on('gameLoaded', watchSpectatorEffects)
+   initNarrator()
++  initScreenKeyboard()
+ }

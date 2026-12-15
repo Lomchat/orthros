@@ -1,0 +1,2729 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index b318181..eeebe19 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -12,7 +12,7 @@ index 14ceeef3e8b19e0b6dd79e17f0bb52a6c1c9b9d5..2054fb6af72752630296448dd15fd5ff
+          const connPendingUsernames = new Set();
+          server._server.on('connection', (client) => {
+ diff --git a/dist/levelDat.js b/dist/levelDat.js
+-index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..29365d6b5efec50a5e572cee42fb3db639fba384 100644
++index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..2bfef85065e5d0f0f416f3833a60bf3eaf9ea091 100644
+ --- a/dist/levelDat.js
+ +++ b/dist/levelDat.js
+ @@ -43,10 +43,11 @@ async function writeLevelDat(path, value, oldLevelRaw) {
+@@ -29,7 +29,7 @@ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..29365d6b5efec50a5e572cee42fb3db6
+                                      }];
+                              })),
+                          }
+-@@ -80,10 +81,40 @@ async function writeLevelDat(path, value, oldLevelRaw) {
++@@ -80,10 +81,55 @@ async function writeLevelDat(path, value, oldLevelRaw) {
+                          type: 'byte',
+                          value: (value.allowCommands ?? true) ? 1 : 0
+                      },
+@@ -56,6 +56,21 @@ index 6f9597d59ef3408bd53bda8035d51ceb023c4a51..29365d6b5efec50a5e572cee42fb3db6
+ +                    ...(value.GameType !== undefined ? { GameType: { type: 'int', value: value.GameType | 0 } } : {}),
+ +                    ...(value.LastPlayed !== undefined ? { LastPlayed: { type: 'long', value: (0, exports.numberToLongArray)(value.LastPlayed) } } : {}),
+ +                    ...(value.MapFeatures !== undefined ? { MapFeatures: { type: 'byte', value: value.MapFeatures ? 1 : 0 } } : {}),
+++                    ...(value.BonusChest !== undefined ? { BonusChest: { type: 'byte', value: value.BonusChest ? 1 : 0 } } : {}),
+++                    // (Orthros) a superflat world's settings: the game's form before 1.16 (layers, biome), with the
+++                    // names its settings have since for the rest
+++                    ...(value.flat ? {
+++                        generatorOptions: {
+++                            type: 'compound',
+++                            value: {
+++                                layers: { type: 'list', value: { type: 'compound', value: value.flat.layers.map(({ block, height }) => ({ block: { type: 'string', value: block }, height: { type: 'int', value: height } })) } },
+++                                biome: { type: 'string', value: value.flat.biome ?? 'minecraft:plains' },
+++                                features: { type: 'byte', value: value.flat.features ? 1 : 0 },
+++                                lakes: { type: 'byte', value: value.flat.lakes ? 1 : 0 },
+++                                ...(value.flat.structure_overrides === undefined ? {} : { structure_overrides: { type: 'list', value: { type: 'string', value: [value.flat.structure_overrides].flat() } } })
+++                            }
+++                        }
+++                    } : {}),
+ +                    ...(value.fixedBiome ? {
+ +                        generatorOptions: {
+ +                            type: 'compound',
+@@ -5296,7 +5311,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..036b4c93729cc6d068e73c5833dadbf8
+  exports.player = player;
+  const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..7cfe3bb784316ae3d2d11b0a163c67e6f299c34d 100644
++index ea8296e321214717226e9649dad33841ddd1de14..707295e4dfddf206e19b6d5293ac90ce1e8f22ff 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+ @@ -42,9 +42,11 @@ const vec3_1 = require("vec3");
+@@ -5367,7 +5382,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..7cfe3bb784316ae3d2d11b0a163c67e6
+              gameMode: player.gameMode,
+              previousGameMode: player.prevGameMode,
+              worldNames: Object.values(serv.dimensionNames),
+-@@ -309,11 +334,13 @@ const player = async function (player, serv, settings) {
++@@ -309,20 +334,23 @@ const player = async function (player, serv, settings) {
+              hashedSeed: serv.hashedSeed,
+              difficulty: serv.difficulty,
+              viewDistance,
+@@ -5382,9 +5397,11 @@ index ea8296e321214717226e9649dad33841ddd1de14..7cfe3bb784316ae3d2d11b0a163c67e6
+ -            enableRespawnScreen: true,
+ +            enableRespawnScreen: !serv.gameRule?.('immediate_respawn'),
+              isDebug: false,
+-             isFlat: settings.generation?.name === 'superflat',
++-            isFlat: settings.generation?.name === 'superflat',
+++            isFlat: !!serv.flatWorld,
+              enforcesSecureChat: serv._server.options?.enforcesSecureChat
+-@@ -322,7 +349,8 @@ const player = async function (player, serv, settings) {
++         });
++         player.emit('login');
+          if (serv.supportFeature('difficultySentSeparately')) {
+              player._client.write('difficulty', {
+                  difficulty: serv.difficulty,
+@@ -5898,7 +5915,7 @@ index 7129a7e359d3abdacb06acdb9f3d24bbde3a72e3..b8afd84c87545fc228508d420aa02573
+          },
+      });
+ diff --git a/dist/lib/modules/respawn.js b/dist/lib/modules/respawn.js
+-index 0403ac6795f6839025e297f26e950ff2ebd10571..d1a47ee74aac05698f0a71d6f0fa25b62824811b 100644
++index 0403ac6795f6839025e297f26e950ff2ebd10571..06a3cfae5eeeea7cce34e5e9ccbce809cc7160ba 100644
+ --- a/dist/lib/modules/respawn.js
+ +++ b/dist/lib/modules/respawn.js
+ @@ -1,7 +1,7 @@
+@@ -5924,7 +5941,12 @@ index 0403ac6795f6839025e297f26e950ff2ebd10571..d1a47ee74aac05698f0a71d6f0fa25b6
+          if (actionId === 0) {
+              player.position = await player.respawnPosition();
+              player.behavior('requestRespawn', {}, () => {
+-@@ -97,9 +104,16 @@ const player = function (player, serv) {
++@@ -93,13 +100,20 @@ const player = function (player, serv) {
++                     gamemode: player.gameMode,
++                     levelType: 'default',
++                     isDebug: false,
++-                    isFlat: false,
+++                    isFlat: !!serv.flatWorld,
+                      copyMetadata: false
+                  });
+                  player.sendSelfPosition();
+@@ -5959,10 +5981,22 @@ index e397c5e9b7d9fbc55193560177b6eb61e750ef76..fbc9933c231f92b2c82702f75630b066
+          speedLimit *= speedMultiplier * speedMultiplier; // Square it since we're comparing squared distances
+          mode = `speed ${amplifier}`;
+ diff --git a/dist/lib/modules/settings.js b/dist/lib/modules/settings.js
+-index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..195f86dfa9cbf61cf61df9af93ce18a6ee7d7d05 100644
++index 9179ee1c5e52b0d9aee14137e615e61f08b5383f..1feeb9d671f5553cd2c2cad3eee0e6bdbc80f389 100644
+ --- a/dist/lib/modules/settings.js
+ +++ b/dist/lib/modules/settings.js
+-@@ -63,15 +63,43 @@ const server = function (serv, settings) {
++@@ -52,7 +52,10 @@ const server = function (serv, settings) {
++                 const origin = (await world.spawnPosition?.()) ?? { x: randomInt(0, 30), z: randomInt(0, 30) };
++                 const minY = world['min_y'] ?? 0;
++                 const maxY = minY + (world['height'] ?? 256);
++-                return (0, spawnSearch_1.findSurfaceSpawn)(async (cx, cz) => world.getColumn(cx, cz), origin, minY, maxY);
+++                const getColumn = async (cx, cz) => world.getColumn(cx, cz);
+++                const surface = await (0, spawnSearch_1.findSurfaceSpawn)(getColumn, origin, minY, maxY);
+++                // (Orthros) none: the game's spawn there, where the generator says its height
+++                return surface ?? (world.spawnHeight === undefined ? null : (0, spawnSearch_1.spawnWithoutGround)(getColumn, origin, world.spawnHeight, minY, maxY));
++             })();
++             surfaceSpawns.set(world, found);
++         }
++@@ -63,15 +66,43 @@ const server = function (serv, settings) {
+      };
+  };
+  exports.server = server;
+@@ -6879,10 +6913,33 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61e0768820 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202a7dadf0d 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+-@@ -73,16 +73,29 @@ const server = async function (serv, options) {
++@@ -59,6 +59,22 @@ const blockRenames_1 = require("../../blockRenames");
++ const random_1 = require("minecraft-worldgen/dist/rng/random");
++ const fsStat = (0, util_1.promisify)(fs_1.default.stat);
++ const fsMkdir = (0, util_1.promisify)(fs_1.default.mkdir);
+++/**
+++ * (Orthros) A superflat world's settings as level.dat has them — this server's and the game's before 1.16
+++ * (generatorOptions), the game's since (WorldGenSettings' generator) —, as the game's FlatLevelGeneratorSettings are
+++ * written; undefined without layers (a world this server made before it kept them: its old superflat goes on).
+++ */
+++const flatSettingsOf = (saved) => {
+++    if (!Array.isArray(saved?.layers))
+++        return undefined;
+++    const layers = saved.layers.filter(l => typeof l?.block === 'string' && Number.isInteger(l.height) && l.height >= 0).map(({ block, height }) => ({ block, height }));
+++    const sets = saved.structure_overrides;
+++    return {
+++        layers, biome: typeof saved.biome === 'string' ? saved.biome : 'minecraft:plains', features: !!saved.features, lakes: !!saved.lakes,
+++        // (absent: every structure set, as the game's settings; a world of before 1.16, whose names are others': none)
+++        ...(typeof sets === 'string' ? { structure_overrides: [sets] } : Array.isArray(sets) ? { structure_overrides: sets.filter(id => typeof id === 'string') } : saved.features === undefined ? { structure_overrides: [] } : {})
+++    };
+++};
++ const server = async function (serv, options) {
++     const { version, worldSaveVersion: _worldSaveVersion, worldFolder, noWorldRegion, generation: _generation } = options;
++     let generation = _generation ?? { name: 'noise', options: {} };
++@@ -73,23 +89,46 @@ const server = async function (serv, options) {
+          try {
+              const levelData = await prismarine_provider_anvil_1.level.readLevel(worldFolder + '/level.dat');
+              serv.levelData = levelData;
+@@ -6902,6 +6959,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+ +            const overworldGen = levelData.WorldGenSettings?.dimensions?.['minecraft:overworld']?.generator;
+ +            if (overworldGen?.type === 'minecraft:flat') {
+ +                generation.name = 'superflat';
+++                genOptions({ flat: flatSettingsOf(overworldGen.settings) });
+ +            }
+ +            else if (overworldGen?.type === 'minecraft:noise') {
+ +                generation.name = 'noise';
+@@ -6921,7 +6979,8 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+              if (levelData.generatorName) {
+                  if (levelData.generatorName === 'flat') {
+                      generation.name = 'superflat';
+-@@ -90,6 +103,14 @@ const server = async function (serv, options) {
+++                    genOptions({ flat: flatSettingsOf(levelData.generatorOptions) ?? generation.options?.flat });
++                 }
+                  else if (levelData.generatorName === 'default' || levelData.generatorName === 'diamond_square') {
+                      generation.name = 'noise';
+                  }
+@@ -6936,7 +6995,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+                  else if (generations_1.default[levelData.generatorName]) {
+                      generation.name = levelData.generatorName;
+                  }
+-@@ -103,6 +124,8 @@ const server = async function (serv, options) {
++@@ -103,9 +142,17 @@ const server = async function (serv, options) {
+              // If level.dat read fails, use default generation
+          }
+      }
+@@ -6945,7 +7004,16 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      generation.options ??= {};
+      generation.options.worldHeight = serv.supportFeature('tallWorld') ? 384 : 256;
+      generation.options.minY = serv.supportFeature('tallWorld') ? -64 : 0;
+-@@ -148,9 +171,27 @@ const server = async function (serv, options) {
+++    // (Orthros) a superflat world with its settings: the worldgen library's where it builds the world's height — the
+++    // game's layers, features and structures —, else the layers alone
+++    if (generation.options.flat)
+++        generation.name = (0, generatorForWorldHeight_1.generatorForWorldHeight)('noise', generation.options.minY, generation.options.worldHeight) === 'noise' ? 'noise' : 'superflat';
+++    /** (Orthros) whether the world is flat, as its login and respawns say it (the client's horizon) */
+++    serv.flatWorld = generation.name === 'superflat' || !!generation.options.flat;
++     const requestedGenerator = generation.name;
++     generation.name = (0, generatorForWorldHeight_1.generatorForWorldHeight)(generation.name, generation.options.minY, generation.options.worldHeight);
++     if (generation.name !== requestedGenerator) {
++@@ -148,9 +195,27 @@ const server = async function (serv, options) {
+              }
+              if (!serv.time && serv.levelData?.DayTime)
+                  serv.time = (0, levelDat_1.longArrayToNumber)(serv.levelData?.DayTime);
+@@ -6976,7 +7044,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          }
+          catch (err) {
+              seed = newSeed;
+-@@ -188,7 +229,22 @@ const server = async function (serv, options) {
++@@ -188,7 +253,22 @@ const server = async function (serv, options) {
+          // prismarine-world stores whatever the chunk generator returned: an async generator (noise) would leave a Promise in `columns`, which then reaches the Anvil
+          // storage (toNBT(Promise): "Cannot convert undefined or null to object") and nothing is ever saved. Store the resolved chunk.
+          const originalSetColumn = world.setColumn.bind(world);
+@@ -7000,7 +7068,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          const pending = new Map();
+          const original = world.getColumn.bind(world);
+          world.getColumn = (chunkX, chunkZ) => {
+-@@ -205,6 +261,45 @@ const server = async function (serv, options) {
++@@ -205,6 +285,45 @@ const server = async function (serv, options) {
+              pending.set(key, promise);
+              return promise;
+          };
+@@ -7046,10 +7114,11 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      };
+      const generationModule = generations_1.default[generation.name] ? generations_1.default[generation.name] : require(generation.name);
+      const genOpts = generation.options;
+-@@ -226,8 +321,17 @@ const server = async function (serv, options) {
++@@ -226,8 +345,18 @@ const server = async function (serv, options) {
+      serv.overworld.generatorName = generation.name;
+      serv.overworld.strongholds = originalGenerator.strongholds;
+      serv.overworld.spawnPosition = originalGenerator.spawnPosition;
+++    serv.overworld.spawnHeight = originalGenerator.spawnHeight;
+ +    serv.overworld.disposeGenerator = originalGenerator?.dispose;
+      patchWorld(serv.overworld);
+      dedupeGetColumn(serv.overworld);
+@@ -7064,7 +7133,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
+      const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
+      const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
+-@@ -238,6 +342,8 @@ const server = async function (serv, options) {
++@@ -238,6 +367,8 @@ const server = async function (serv, options) {
+          : name === 'nether' && environment === 'nether' ? `${worldFolder}/DIM-1/region`
+              : name === 'end' && environment === 'end' ? `${worldFolder}/DIM1/region`
+                  : `${worldFolder}/dimensions/flyingsquid/${name}/region`;
+@@ -7073,7 +7142,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      /** deletes the saved chunks of an extra world (used when a world is regenerated from another recipe) */
+      serv.deleteWorldData = (name) => {
+          const dir = regionDirOf(name, 'normal');
+-@@ -272,6 +378,8 @@ const server = async function (serv, options) {
++@@ -272,6 +403,8 @@ const server = async function (serv, options) {
+                  if (!c || sameSize || (c.minY === minY && c.worldHeight === height))
+                      return c;
+                  const out = (0, biomeFix_1.fixSetBiome)(new ChunkClass({ minY, worldHeight: height }));
+@@ -7082,7 +7151,24 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+                  const pos = new vec3_1.Vec3(0, 0, 0);
+                  for (let y = Math.max(minY, c.minY); y < Math.min(minY + height, c.minY + c.worldHeight); y++) {
+                      pos.y = y;
+-@@ -469,6 +577,7 @@ const server = async function (serv, options) {
++@@ -334,6 +467,7 @@ const server = async function (serv, options) {
++         world.disposeGenerator = generator?.dispose;
++         world.strongholds = generator?.strongholds;
++         world.spawnPosition = generator?.spawnPosition;
+++        world.spawnHeight = generator?.spawnHeight;
++         world['height'] = opts.worldHeight;
++         dedupeGetColumn(world);
++         world.seed = worldSeed;
++@@ -415,7 +549,7 @@ const server = async function (serv, options) {
++             gamemode: { 0: 'survival', 1: 'creative', 2: 'adventure', 3: 'spectator' }[gameMode] ?? 'survival',
++             previousGamemode: previousGameMode ?? 255,
++             isDebug: false,
++-            isFlat: false,
+++            isFlat: serv.flatWorld,
++             death: undefined,
++             portalCooldown: 0,
++             seaLevel: dimension === -1 ? 32 : dimension === 1 ? 0 : 63
++@@ -469,6 +603,7 @@ const server = async function (serv, options) {
+          const key = usedKey(player.world, id);
+          if (!serv.chunksUsed[key]) {
+              serv.chunksUsed[key] = 0;
+@@ -7090,7 +7176,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          }
+          serv.chunksUsed[key]++;
+          player.loadedChunks[id] = true;
+-@@ -481,6 +590,7 @@ const server = async function (serv, options) {
++@@ -481,6 +616,7 @@ const server = async function (serv, options) {
+              serv.chunksUsed[key]--;
+          }
+          if (!serv.chunksUsed[key] && player.world.storageProvider) {
+@@ -7098,7 +7184,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+              // Never delete chunks when we do not have a storage provider! They will be lost
+              player.world.unloadColumn(chunkX, chunkZ);
+              return true;
+-@@ -518,6 +628,9 @@ const server = async function (serv, options) {
++@@ -518,6 +654,9 @@ const server = async function (serv, options) {
+      serv.savePlayersSingleplayer = async () => {
+          if (!worldFolder)
+              return;
+@@ -7108,7 +7194,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          const savedData = await serv.players[0].save();
+          // if we ever support level.dat saving this function needs to be changed i guess
+          const levelDatContent = await fs_1.default.promises.readFile(worldFolder + '/level.dat');
+-@@ -526,7 +639,7 @@ const server = async function (serv, options) {
++@@ -526,7 +665,7 @@ const server = async function (serv, options) {
+          parsed.value.Data.value.Player = savedData;
+          const newDataCompressed = await (0, node_gzip_1.gzip)(prismarine_nbt_1.default.writeUncompressed(parsed));
+          await fs_1.default.promises.writeFile(worldFolder + '/level.dat', newDataCompressed);
+@@ -7117,7 +7203,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      };
+      // serv.commands.add({
+      //   base: 'data',
+-@@ -599,55 +712,172 @@ const server = async function (serv, options) {
++@@ -599,55 +738,172 @@ const server = async function (serv, options) {
+          setTimeout(() => { serv.writeLevelDat().catch((e) => serv.warn(`Could not write level.dat: ${e.message}`)); });
+      }
+      console.log('worlds init done');
+@@ -7308,7 +7394,8 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+ +        const genOptions = options.generation?.options ?? {};
+          const getGeneratorName = (world) => {
+              const original = serv.worlds[world].generatorName;
+-             if (original === 'superflat')
++-            if (original === 'superflat')
+++            if (original === 'superflat' || (world === 'overworld' && genOptions.flat))
+                  return 'flat';
+ +            // (Orthros) the game's names of its presets before 1.16: Large Biomes, AMPLIFIED, Single Biome (buffet)
+              if (original === 'noise')
+@@ -7317,7 +7404,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+              if (original === 'customized')
+                  return 'customized';
+              return original;
+-@@ -664,9 +894,24 @@ const levelDatWriter = (serv, options) => {
++@@ -664,9 +920,27 @@ const levelDatWriter = (serv, options) => {
+              //   }
+              // },
+              LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
+@@ -7333,6 +7420,9 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+ +            LastPlayed: Date.now(),
+ +            MapFeatures: serv.levelData?.MapFeatures ?? (genOptions.structures === false ? 0 : 1),
+ +            fixedBiome: serv.worlds.overworld?.generatorName === 'noise' && typeof genOptions.biome === 'string' ? genOptions.biome : undefined,
+++            // a superflat world's layers, biome, features and structures; whether it was made with a bonus chest
+++            flat: genOptions.flat,
+++            BonusChest: serv.levelData ? serv.levelData.BonusChest : options.bonusChest ? 1 : 0,
+              time: serv.time,
+              GameRules: serv.gamerules,
+ +            // (Orthros) saved too: the game time, the weather, the difficulty
+@@ -7343,7 +7433,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -685,6 +930,12 @@ const player = function (player, serv, settings) {
++@@ -685,6 +959,12 @@ const player = function (player, serv, settings) {
+      player.save = async () => {
+          return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), serv.supportFeature('theFlattening'), settings.useInMemoryStorage ?? true);
+      };
+@@ -7356,7 +7446,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      player._unloadChunk = (chunkX, chunkZ) => {
+          serv._unloadPlayerChunk(chunkX, chunkZ, player);
+          if (serv.supportFeature('unloadChunkByEmptyChunk')) {
+-@@ -821,6 +1072,10 @@ const player = function (player, serv, settings) {
++@@ -821,6 +1101,10 @@ const player = function (player, serv, settings) {
+      };
+      const CHUNK_PREFETCH = 8;
+      player.sendNearbyChunks = (viewDistance, group = false, abortSignal) => {
+@@ -7367,7 +7457,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          player.lastPositionChunkUpdated = player.position;
+          const playerChunkX = Math.floor(player.position.x / 16);
+          const playerChunkZ = Math.floor(player.position.z / 16);
+-@@ -848,7 +1103,7 @@ const player = function (player, serv, settings) {
++@@ -848,7 +1132,7 @@ const player = function (player, serv, settings) {
+          return todo.reduce((acc, { chunkX, chunkZ }, i) => {
+              const p = acc
+                  .then(() => {
+@@ -7376,7 +7466,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+                      return;
+                  serv.abortSignal.throwIfAborted();
+                  for (let k = 1; k <= CHUNK_PREFETCH; k++)
+-@@ -858,7 +1113,7 @@ const player = function (player, serv, settings) {
++@@ -858,7 +1142,7 @@ const player = function (player, serv, settings) {
+                  return col;
+              })
+                  .then((column) => {
+@@ -7385,7 +7475,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+                      return;
+                  return player.sendChunk(chunkX, chunkZ, column);
+              });
+-@@ -886,6 +1141,15 @@ const player = function (player, serv, settings) {
++@@ -886,6 +1170,15 @@ const player = function (player, serv, settings) {
+              angle: 0,
+          });
+      };
+@@ -7401,8 +7491,12 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+      player._unloadAllChunks = () => {
+          Object.keys(player.loadedChunks)
+              .map((key) => key.split(',').map(a => parseInt(a)))
+-@@ -917,13 +1181,18 @@ const player = function (player, serv, settings) {
+-                 isFlat: false,
++@@ -914,16 +1207,21 @@ const player = function (player, serv, settings) {
++                 gamemode: opt.gamemode || player.gameMode,
++                 levelType: 'default',
++                 isDebug: false,
++-                isFlat: false,
+++                isFlat: !!serv.flatWorld,
+                  copyMetadata: true
+              });
+ +        // Orthros: the client's new player has no effect: the active ones sent again (PlayerList.sendActivePlayerEffects)
+@@ -7420,7 +7514,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..f3a2ccd69fef1a63cb684566f7a95d61
+          player.sendSelfPosition(false);
+          player.emit('change_world');
+          await player.waitPlayerLogin();
+-@@ -936,5 +1205,7 @@ exports.usedServerPathsV1 = [
++@@ -936,5 +1234,7 @@ exports.usedServerPathsV1 = [
+      'level.dat',
+      'playerdata',
+      'Warp files',
+@@ -7661,6 +7755,84 @@ index 0000000000000000000000000000000000000000..25baae1e1cbe68f6f8a630a354c08568
+ +    return { ...codec, 'minecraft:worldgen/biome': { ...registry, entries } };
+ +};
+ +exports.registryCodecOf = registryCodecOf;
++diff --git a/dist/lib/spawnSearch.js b/dist/lib/spawnSearch.js
++index e2c0e87ca3d5a0fdddd30de27846452a8fe1fea2..54e9451b23f248ef9299e4db2eafe410448f5629 100644
++--- a/dist/lib/spawnSearch.js
+++++ b/dist/lib/spawnSearch.js
++@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.respawnPosInColumn = respawnPosInColumn;
++ exports.spawnChunkSpiral = spawnChunkSpiral;
++ exports.findSurfaceSpawn = findSurfaceSpawn;
+++exports.spawnWithoutGround = spawnWithoutGround;
++ const vec3_1 = require("vec3");
++ /**
++  * World spawn on the surface like vanilla (MinecraftServer.setInitialSpawn + PlayerSpawnFinder.getSpawnPosInChunk / getLevelRespawnPos):
++@@ -14,15 +15,32 @@ const FLUID_BLOCKS = new Set(['water', 'lava', 'bubble_column', 'kelp', 'kelp_pl
++ const hasFluid = (block) => FLUID_BLOCKS.has(block.name) || block.getProperties?.().waterlogged === true;
++ /** Block.isFaceFull(collisionShape, UP): one collision box covers the whole top face */
++ const hasFullTopFace = (block) => block.boundingBox === 'block' && (block.shapes ?? []).some(([x0, , z0, x1, y1, z1]) => x0 <= 0 && z0 <= 0 && x1 >= 1 && z1 >= 1 && y1 >= 1);
+++/**
+++ * (Orthros) What the block at `local` is to the search: 'fluid', 'ground' (a full top face) or '' — read once for each block state (a sea, or
+++ * layers without dry ground, have it go through all the air over 121 chunks)
+++ */
+++const kinds = new WeakMap();
+++function kindAt(column, local) {
+++    let known = kinds.get(column.constructor);
+++    if (!known)
+++        kinds.set(column.constructor, known = new Map());
+++    const state = column.getBlockStateId(local);
+++    let kind = known.get(state);
+++    if (kind === undefined) {
+++        const block = column.getBlock(local);
+++        known.set(state, kind = hasFluid(block) ? 'fluid' : hasFullTopFace(block) ? 'ground' : '');
+++    }
+++    return kind;
+++}
++ /** getLevelRespawnPos for a dimension without a ceiling: the feet position above the column's top full block, null when the top is a fluid */
++ function respawnPosInColumn(column, x, z, minY, maxY) {
++     const local = new vec3_1.Vec3(x & 15, 0, z & 15);
++     for (let y = maxY - 1; y >= minY; y--) {
++         local.y = y;
++-        const block = column.getBlock(local);
++-        if (hasFluid(block))
+++        const kind = kindAt(column, local);
+++        if (kind === 'fluid')
++             return null;
++-        if (hasFullTopFace(block))
+++        if (kind === 'ground')
++             return new vec3_1.Vec3(x, y + 1, z);
++     }
++     return null;
++@@ -65,3 +83,29 @@ async function findSurfaceSpawn(getColumn, origin, minY, maxY) {
++     }
++     return null;
++ }
+++/**
+++ * (Orthros) The spawn where no column of the search is dry (a sea, layers topped by water or of air alone), as MinecraftServer.setInitialSpawn
+++ * has it: block 8, 8 of the spawn chunk at the generator's spawn height (`height`), the player then put on what is there
+++ * (PlayerSpawnFinder.fixupSpawnHeight: up out of what it is in, else down to the ground or the water's surface).
+++ */
+++async function spawnWithoutGround(getColumn, origin, height, minY, maxY) {
+++    const cx = Math.floor(origin.x / 16);
+++    const cz = Math.floor(origin.z / 16);
+++    const column = await getColumn(cx, cz);
+++    const local = new vec3_1.Vec3(8, 0, 8);
+++    const freeAt = (y) => {
+++        if (y >= maxY)
+++            return true;
+++        local.y = y;
+++        const block = column.getBlock(local);
+++        return block.boundingBox !== 'block' && !hasFluid(block);
+++    };
+++    const free = (y) => freeAt(y) && freeAt(y + 1);
+++    let y = height;
+++    while (!free(y) && y < maxY - 1)
+++        y++;
+++    y--;
+++    while (y > minY && free(y))
+++        y--;
+++    return new vec3_1.Vec3(cx * 16 + 8, y + 1, cz * 16 + 8);
+++}
+ diff --git a/dist/lib/vanillaText.js b/dist/lib/vanillaText.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..fb9d7eec90eab95d438f7d721b3bfe39a1452603
+@@ -7736,23 +7908,45 @@ index 5adf7d19de691d9f1e0abde98e8d9acca2a19b87..8406d5236b05792cb7d4c642448b0fc1
+              for (let z = 0; z < 16; z++) {
+                  const bedrockheighttop = 1 + seedRand(4);
+ diff --git a/dist/lib/worldGenerations/noise.js b/dist/lib/worldGenerations/noise.js
+-index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..c8a2ddc917c7a8ee6e116ba9000d5ac1ca56ac31 100644
++index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..61fc8bb222f5accc7de8c3e5adba425f72c5c43b 100644
+ --- a/dist/lib/worldGenerations/noise.js
+ +++ b/dist/lib/worldGenerations/noise.js
+-@@ -47,6 +47,12 @@ function generation(options = {}) {
++@@ -14,6 +14,8 @@ const PRESET_SETTINGS = {
++ const FULL_SKY = new Uint8Array(2048).fill(0xff);
++ /** Source version of the worldgen data / block names (all palette names are 26.3 names). */
++ const SOURCE_VERSION = '26.3';
+++/** a plant's name: one the client's version does not have is air, not stone */
+++const PLANTISH = /(^|_)(grass|bush|flowers?|litter|mushroom|fern|vines?|petals|sprouts?|roots|sapling|tulip|dandelion|poppy|orchid|allium|azure_bluet|cornflower|lily|peony|lilac|rose|dripleaf|hanging_moss|wildflowers|firefly|sweet_berry|torchflower|pitcher|eyeblossom|cactus_flower|dry_grass)(_|$)/;
++ /**
++  * Minecraft 26.3 noise worldgen (`minecraft:noise`) chunk generator (package minecraft-worldgen); external worldgen datapacks are optional layers on top of the vanilla data.
++  *
++@@ -26,6 +28,8 @@ const SOURCE_VERSION = '26.3';
++  *  - `settings`: explicit noise settings id (overrides `dimension` / `preset`).
++  *  - `recipe`: custom dimension, see minecraft-worldgen `src/recipe` and docs/worlds.md: a built-in name (`mining` | `islands` | `chaos`), `{ builtin, options }`,
++  *    `{ script: '/path/recipe.js', options }` or a complete recipe object. A built-in recipe name is also accepted as `preset`.
+++ *  - `flat` (overworld only, Orthros): a superflat world's settings, the game's FlatLevelGeneratorSettings ({ layers: [{ block, height }], biome, features,
+++ *    lakes, structure_overrides }), with `structures: false` without its structures.
++  *  - `workers`: worker_threads used for generation (default min(4, cpus-1), env `MC_WORLDGEN_WORKERS`; 0 = in-process).
++  *  - `workerFactory` (browser hosts): `(index) => new Worker(...)`; chunks are then generated in Web Workers (count: `workers`,
++  *    default min(4, hardwareConcurrency-1)). The worker script is `minecraft-worldgen/dist/worker/web-entry` bundled by the host. The datapack zip
++@@ -47,6 +51,16 @@ function generation(options = {}) {
+      if (!recipe && dimension === 'overworld' && !PRESET_SETTINGS[preset])
+          throw new Error(`noise generator: unknown preset '${preset}' (${Object.keys(PRESET_SETTINGS).join(' | ')})`);
+      const settingsId = options.settings ?? (dimension === 'overworld' ? PRESET_SETTINGS[preset] : DIMENSIONS[dimension].settings);
+ +    // (Orthros) the game's world options: Generate Structures off (WorldOptions.generateStructures, in every dimension)
+ +    // and Single Biome (the overworld's FixedBiomeSource): a recipe of the same noise settings with them
+ +    const fixedBiome = dimension === 'overworld' && typeof options.biome === 'string' ? options.biome : undefined;
+++    // a superflat world: its settings (layers, biome, features, lakes, structure sets) in place of the noise
+++    if (dimension === 'overworld' && options.flat) {
+++        recipe = { flatSettings: options.flat, structures: options.structures !== false };
+++    }
+ +    if (!recipe && (options.structures === false || fixedBiome)) {
+ +        recipe = { name: `world_${dimension}`, base: settingsId, structures: options.structures !== false, ...(fixedBiome ? { biomes: { kind: 'fixed', biome: fixedBiome } } : {}) };
+ +    }
+      // dimension type of the chunk column: overworld -64..320, nether / end 0..256
+      const minY = dimension === 'overworld' ? (options.minY ?? -64) : 0;
+      const worldHeight = dimension === 'overworld' ? (options.worldHeight ?? 384) : 256;
+-@@ -59,6 +65,8 @@ function generation(options = {}) {
++@@ -59,6 +73,8 @@ function generation(options = {}) {
+      const seed = (0, random_1.parseWorldSeed)(options.seed);
+      const workers = options.workers;
+      const workerFactory = options.workerFactory;
+@@ -7761,7 +7955,7 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..c8a2ddc917c7a8ee6e116ba9000d5ac1
+      const createSource = () => (async () => {
+          let zipBuffers = options.zipBuffers;
+          if (!zipBuffers && !options.jars) {
+-@@ -67,6 +75,7 @@ function generation(options = {}) {
++@@ -67,6 +83,7 @@ function generation(options = {}) {
+              if (typeof global === 'function')
+                  global = await global();
+              const urls = global === undefined ? undefined : Array.isArray(global) ? global : [global];
+@@ -7769,16 +7963,18 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..c8a2ddc917c7a8ee6e116ba9000d5ac1
+              if (urls?.length && workerFactory && workers !== 0) {
+                  // Web Workers fetch the (HTTP-cached / data: / blob:) datapack themselves instead of receiving a copy each
+                  return (0, pool_1.createChunkSource)({ seed: seed.toString(), datapackUrl: urls.length === 1 ? urls[0] : urls, settings: settingsId, recipe, maxCachedChunks: options.maxCachedChunks ?? 160 }, workers, workerFactory);
+-@@ -100,7 +109,7 @@ function generation(options = {}) {
++@@ -100,9 +117,8 @@ function generation(options = {}) {
+          short_grass: 'grass', tall_dry_grass: 'dead_bush', short_dry_grass: 'dead_bush', dead_bush: 'dead_bush',
+          cherry_leaves: 'flowering_azalea_leaves', pale_oak_leaves: 'dark_oak_leaves', mangrove_leaves: 'jungle_leaves',
+          cherry_log: 'acacia_log', pale_oak_log: 'dark_oak_log', mangrove_log: 'jungle_log', mangrove_roots: 'oak_log', pale_moss_block: 'moss_block', pale_moss_carpet: 'moss_carpet',
+ -        resin_block: 'orange_terracotta', creaking_heart: 'dark_oak_log', pale_hanging_moss: 'air'
+ +        iron_chain: 'chain', resin_block: 'orange_terracotta', creaking_heart: 'dark_oak_log', pale_hanging_moss: 'air'
+      };
+-     const PLANTISH = /(^|_)(grass|bush|flowers?|litter|mushroom|fern|vines?|petals|sprouts?|roots|sapling|tulip|dandelion|poppy|orchid|allium|azure_bluet|cornflower|lily|peony|lilac|rose|dripleaf|hanging_moss|wildflowers|firefly|sweet_berry|torchflower|pitcher|eyeblossom|cactus_flower|dry_grass)(_|$)/;
++-    const PLANTISH = /(^|_)(grass|bush|flowers?|litter|mushroom|fern|vines?|petals|sprouts?|roots|sapling|tulip|dandelion|poppy|orchid|allium|azure_bluet|cornflower|lily|peony|lilac|rose|dripleaf|hanging_moss|wildflowers|firefly|sweet_berry|torchflower|pitcher|eyeblossom|cactus_flower|dry_grass)(_|$)/;
+      const woodSuffix = /_(log|wood|planks|slab|stairs|fence|fence_gate|door|trapdoor|button|pressure_plate|sign|leaves)$/;
+-@@ -186,12 +195,16 @@ function generation(options = {}) {
++     const resolveBlock = (base) => {
++         const direct = registry.blocksByName[base];
++@@ -186,12 +202,16 @@ function generation(options = {}) {
+      const pos = new vec3_1.Vec3(0, 0, 0);
+      async function generateChunk(chunkX, chunkZ) {
+          const source = await getSource();
+@@ -7796,3 +7992,71 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..c8a2ddc917c7a8ee6e116ba9000d5ac1
+          const info = source.info;
+          const blocks = data.blocks;
+          const rows = Math.min(info.height, minY + worldHeight - info.minY);
++@@ -308,6 +328,9 @@ function generation(options = {}) {
++         const source = await getSource();
++         return typeof source.spawnPosition === 'function' ? source.spawnPosition() : undefined;
++     };
+++    /** (Orthros) the height of the world spawn where no ground is dry (ChunkGenerator.getSpawnHeight: 64; FlatLevelSource's: the top of its layers) */
+++    if (dimension === 'overworld')
+++        generateChunk.spawnHeight = options.flat ? minY + Math.min(worldHeight, options.flat.layers.reduce((sum, { height }) => sum + height, 0)) : 64;
++     generateChunk.dispose = async () => { if (sourceP) {
++         const p = sourceP;
++         sourceP = undefined;
++@@ -319,3 +342,4 @@ function generation(options = {}) {
++     return generateChunk;
++ }
++ module.exports = generation;
+++module.exports.PLANTISH = PLANTISH;
++diff --git a/dist/lib/worldGenerations/superflat.js b/dist/lib/worldGenerations/superflat.js
++index ad13a1f646c5fa1167e795565acbd87f10001f46..571ad11ab2ab5f52068f87c97bd837e92ee897fb 100644
++--- a/dist/lib/worldGenerations/superflat.js
+++++ b/dist/lib/worldGenerations/superflat.js
++@@ -1,4 +1,5 @@
++ const Vec3 = require('vec3').Vec3;
+++const { PLANTISH } = require('./noise');
++ function generation(options = {}) {
++     const { minY, worldHeight } = options;
++     const Chunk = require('prismarine-chunk')(options.version);
++@@ -10,6 +11,42 @@ function generation(options = {}) {
++     const topData = options.topData || (theFlattening ? 1 : undefined); // by default the data of grass block is 0 which is snowy, before the flattening there is no data
++     const middleThickness = options.middleThickness || 3;
++     const debug = options.debug || false;
+++    // (Orthros) the world's own layers (options.flat, the game's superflat settings), from its bottom up: the worlds of
+++    // versions before 1.18, whose height the noise generator does not build (a newer one's are noise.js's `flat`)
+++    if (options.flat) {
+++        const Block = require('prismarine-block')(options.version);
+++        const renamed = (kind, name) => options.getRenamedData?.(kind, name, '26.3', options.version) ?? name;
+++        const stateOf = (id) => {
+++            const name = id.replace(/^minecraft:/, '');
+++            // (a block newer than the version: stone, a plant air, as the noise generator has them)
+++            const block = mcData.blocksByName[renamed('blocks', name)] ?? mcData.blocksByName[name] ?? mcData.blocksByName[/(^|_)air$/.test(name) || PLANTISH.test(name) ? 'air' : 'stone'];
+++            return block.defaultState ?? Block.fromProperties?.(block.name, {}, 0).stateId ?? block.id << 4;
+++        };
+++        const column = options.flat.layers.flatMap(({ block, height }) => new Array(height).fill(stateOf(block))).slice(0, worldHeight ?? 256);
+++        const biomeName = (options.flat.biome ?? 'plains').replace(/^minecraft:/, '');
+++        const biome = (mcData.biomesByName[biomeName] ?? mcData.biomesByName.plains).id;
+++        const bottom = minY ?? 0;
+++        const generateFlat = () => {
+++            const chunk = new Chunk({ minY, worldHeight });
+++            const at = new Vec3(0, 0, 0);
+++            for (let y = bottom; y < bottom + (worldHeight ?? 256); y++) {
+++                for (let x = 0; x < 16; x++) {
+++                    for (let z = 0; z < 16; z++) {
+++                        at.set(x, y, z);
+++                        if (column[y - bottom])
+++                            chunk.setBlockStateId(at, column[y - bottom]);
+++                        chunk.setSkyLight(at, 15);
+++                        chunk.setBiome(at, biome);
+++                    }
+++                }
+++            }
+++            return chunk;
+++        };
+++        // (its spawn, as noise.js's: FlatLevelSource's origin and, where no ground is dry, the top of its layers)
+++        generateFlat.spawnPosition = async () => ({ x: 0, z: 0 });
+++        generateFlat.spawnHeight = bottom + column.length;
+++        return generateFlat;
+++    }
++     function generateChunk() {
++         const chunk = new Chunk({ minY, worldHeight });
++         const height = middleThickness + 1;
+diff --git a/patches/minecraft-worldgen.patch b/patches/minecraft-worldgen.patch
+new file mode 100644
+index 0000000..0128fbb
+--- /dev/null
++++ b/patches/minecraft-worldgen.patch
+@@ -0,0 +1,397 @@
++diff --git a/dist/chunk/generator.js b/dist/chunk/generator.js
++index b22a148cb37c43e34dd54dbdec60fedb9bc4dbcc..a43a8ec7c58017f8d876cb4d4bbdc11a35fc6a91 100644
++--- a/dist/chunk/generator.js
+++++ b/dist/chunk/generator.js
++@@ -10,6 +10,7 @@ const store_1 = require("../biome/store");
++ const generate_1 = require("../carver/generate");
++ const surface_1 = require("../material/surface");
++ const noise_chunk_1 = require("../terrain/noise-chunk");
+++const flat_1 = require("../terrain/flat");
++ const palette_1 = require("../terrain/palette");
++ const blocks_1 = require("../feature/blocks");
++ const env_1 = require("../feature/env");
++@@ -33,6 +34,7 @@ class ChunkGenerator {
++     blocks;
++     biomes;
++     terrain;
+++    flat;
++     material;
++     carvers;
++     env;
++@@ -57,19 +59,27 @@ class ChunkGenerator {
++         this.palette = new palette_1.BlockPalette(this.blockTags.test);
++         this.blocks = new blocks_1.BlockInfo(this.palette, this.blockTags);
++         this.biomes = new store_1.BiomeStore(this.rs, (0, source_1.createBiomeSource)(reg, biomeSource ?? (settingsId === 'minecraft:nether' ? 'nether' : settingsId === 'minecraft:end' ? 'end' : 'overworld')));
++-        this.terrain = new noise_chunk_1.TerrainGenerator(this.rs, this.palette);
+++        // (Orthros) a superflat world: its layers in place of the noise, no surface rule nor carver (terrain/flat.js)
+++        this.flat = options.flat ? new flat_1.FlatTerrain(options.flat, this.palette, this.rs.settings.noise.min_y, this.rs.settings.noise.height, block => this.blocks.idOfName(block)) : undefined;
+++        this.terrain = this.flat ?? new noise_chunk_1.TerrainGenerator(this.rs, this.palette);
++         this.material = new surface_1.MaterialSystem({ rs: this.rs, palette: this.palette, biomes: this.biomes });
++         this.carvers = new generate_1.CarverPipeline(this.rs, this.biomes, this.material, this.palette);
++         const names = this.biomes.palette;
++         this.env = new env_1.FeatureEnv({
++             reg, seed, palette: this.palette, blocks: this.blocks,
++             minY: this.rs.settings.noise.min_y, height: this.rs.settings.noise.height, seaLevel: this.rs.settings.sea_level,
+++            // (Orthros) the generator's own bottom, where the heights of features and structures start (ChunkGenerator.getMinY: 0 for FlatLevelSource, whatever the world's)
+++            genMinY: this.flat ? 0 : undefined,
++             biomeAt: (x, y, z) => names[this.material.zoom.getBiome(x, y, z)],
++             regionRandom: (cx, cz) => this.rs.getOrCreateRandomFactory('minecraft:worldgen_region_random').at(cx * 16, 0, cz * 16)
++         });
++         this.decorator = new decorate_1.Decorator(this.env, names);
++         this.structures = new starts_1.StructureStarts({
++             reg, seed, minY: this.rs.settings.noise.min_y, height: this.rs.settings.noise.height, seaLevel: this.rs.settings.sea_level,
+++            genMinY: this.flat ? 0 : undefined,
+++            // (the strongholds' rings of a flat world are the seed 0's: ChunkGeneratorStructureState.createForFlat)
+++            ringSeed: this.flat ? 0n : undefined,
+++            fixedBiome: this.biomes.source instanceof source_1.FixedBiomeSource ? names[0] : undefined,
++             biomeAtQuart: (qx, qy, qz) => names[this.biomes.getNoiseBiome(qx, qy, qz)],
++             biomePalette: names,
++             biomeGrid: (qx0, qy, qz0, w, d) => Array.from(this.biomes.source.fillGrid(this.rs.router, qx0, qy, qz0, w, d), i => names[i]),
++@@ -237,6 +247,7 @@ class ChunkGenerator {
++         const t0 = now();
++         const level = new level_1.FeatureLevel(this.env, cx, cz, chunks);
++         this.decorator.decorate(level);
+++        this.flat?.fillLayers(level.chunks[4]);
++         // chunk post-processing (markPosForPostProcessing): fences connect, unsupported torches / ladders disappear
++         if (level.shapeCheck.length)
++             (0, shape_1.postProcessShapes)(this.env, level, level.shapeCheck);
++@@ -263,7 +274,7 @@ class ChunkGenerator {
++         const lap = (k) => { const n = now(); this.prof[k] += n - t; t = n; };
++         const biomes = this.biomes.chunk(cx, cz, ctx);
++         lap('biomes');
++-        if (!process.env.MC_WORLDGEN_NO_STRUCTURES) {
+++        if (!process.env.MC_WORLDGEN_NO_STRUCTURES && !this.flat) {
++             ctx.beardifier = (0, beardifier_1.beardifierForChunk)(this.structureReferences(cx, cz), cx, cz);
++             // getBaseHeight never sees the beardifier: make sure the plain-noise heights of this chunk are cached first
++             if (ctx.beardifier)
++@@ -275,6 +286,10 @@ class ChunkGenerator {
++             this.snapshotHeights(cx, cz, chunk);
++         chunk.biomes = biomes;
++         lap('noise');
+++        if (this.flat) {
+++            this.prof.terrainChunks++;
+++            return { chunk, aquifer };
+++        }
++         this.material.buildSurface(chunk, ctx);
++         lap('surface');
++         this.carvers.generate(chunk, aquifer);
++diff --git a/dist/feature/all.js b/dist/feature/all.js
++index 10868b46345c642472fee6dcf9c8874fe5e53438..3c229b71a8567232d6b911553fd28fd764b078cd 100644
++--- a/dist/feature/all.js
+++++ b/dist/feature/all.js
++@@ -6,3 +6,4 @@ require("./predicates");
++ require("./providers");
++ require("./providers-noise");
++ require("./features/index");
+++require("./features/void");
++diff --git a/dist/feature/env.js b/dist/feature/env.js
++index 0f0d416d2edb3c56e38c39c525a1055c8351f21f..14723c265d773ad757a5ee07624c3c45016dde28 100644
++--- a/dist/feature/env.js
+++++ b/dist/feature/env.js
++@@ -31,6 +31,7 @@ class FeatureEnv {
++     blocks;
++     sem;
++     minY;
+++    genMinY;
++     height;
++     seaLevel;
++     biomeAt;
++@@ -45,6 +46,7 @@ class FeatureEnv {
++         this.palette = o.palette;
++         this.blocks = o.blocks;
++         this.minY = o.minY;
+++        this.genMinY = o.genMinY ?? o.minY;
++         this.height = o.height;
++         this.seaLevel = o.seaLevel;
++         this.biomeAt = o.biomeAt;
++@@ -52,7 +54,7 @@ class FeatureEnv {
++         this.sem = new block_sem_1.BlockSem(this);
++     }
++     /** WorldGenerationContext: lowest / depth for height providers */
++-    get genCtx() { return { minY: this.minY, height: this.height, seaLevel: this.seaLevel }; }
+++    get genCtx() { return { minY: this.genMinY, height: this.height, seaLevel: this.seaLevel }; }
++     // ---- block states
++     /** block state json (`"minecraft:stone"`, `{Name|name|id, Properties|properties}`) -> palette id */
++     state(j) {
++diff --git a/dist/feature/features/void.d.ts b/dist/feature/features/void.d.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..cb0ff5c3b541f646105198ee23ac0fc3d805023e
++--- /dev/null
+++++ b/dist/feature/features/void.d.ts
++@@ -0,0 +1 @@
+++export {};
++diff --git a/dist/feature/features/void.js b/dist/feature/features/void.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..6881a9fdfea71d1296dd5cf51e8b12d1eb7e401e
++--- /dev/null
+++++ b/dist/feature/features/void.js
++@@ -0,0 +1,19 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++// (Orthros) VoidStartPlatformFeature: the void's 33 x 33 platform of stone around 8 8, cobblestone in its middle.
+++const env_1 = require("../env");
+++(0, env_1.registerFeature)('minecraft:void_start_platform', (cfg, env) => {
+++    const stone = env.blocks.idOfName('minecraft:stone');
+++    const cobblestone = env.blocks.idOfName('minecraft:cobblestone');
+++    return (level, random, ox, oy, oz) => {
+++        const minX = ox & ~15;
+++        const minZ = oz & ~15;
+++        if (Math.max(Math.abs(minX >> 4), Math.abs(minZ >> 4)) > 1)
+++            return true;
+++        for (let z = minZ; z < minZ + 16; z++)
+++            for (let x = minX; x < minX + 16; x++)
+++                if (Math.max(Math.abs(x - 8), Math.abs(z - 8)) <= 16)
+++                    level.setBlock(x, oy + 3, z, x === 8 && z === 8 ? cobblestone : stone);
+++        return true;
+++    };
+++});
++diff --git a/dist/recipe/index.js b/dist/recipe/index.js
++index 12f89374eea8b96807888d83ba13d304ea30f22a..06a4fa83f1982ac90a1ac20e9ea8c455f7606c56 100644
++--- a/dist/recipe/index.js
+++++ b/dist/recipe/index.js
++@@ -19,6 +19,7 @@ exports.buildRecipe = buildRecipe;
++ exports.resolveRecipe = resolveRecipe;
++ exports.createRecipeGenerator = createRecipeGenerator;
++ const generator_1 = require("../chunk/generator");
+++const flat_1 = require("../terrain/flat");
++ const builtin_1 = require("./builtin");
++ const merge_1 = require("./merge");
++ __exportStar(require("./types"), exports);
++@@ -43,6 +44,9 @@ Object.defineProperty(exports, "deepMerge", { enumerable: true, get: function ()
++ const NS = 'recipe';
++ /** build the recipe object of a spec (built-in factories run against the loaded datapack and the world seed) */
++ function buildRecipe(reg, seed, spec) {
+++    // (Orthros) a superflat world's settings (the game's FlatLevelGeneratorSettings): terrain/flat.js
+++    if ('flatSettings' in spec)
+++        return (0, flat_1.flatRecipe)(reg, spec.flatSettings, spec.structures !== false);
++     if ('script' in spec) {
++         if (typeof require !== 'function')
++             throw new Error('script recipes need Node.js');
++@@ -97,5 +101,5 @@ function resolveRecipe(reg, seed, spec) {
++ /** ChunkGenerator running a recipe */
++ function createRecipeGenerator(reg, seed, spec) {
++     const resolved = resolveRecipe(reg, seed, spec);
++-    return { gen: new generator_1.ChunkGenerator(seed, resolved.registry, resolved.settings, resolved.biomeSource, { structures: resolved.structures }), resolved };
+++    return { gen: new generator_1.ChunkGenerator(seed, resolved.registry, resolved.settings, resolved.biomeSource, { structures: resolved.structures, flat: resolved.recipe.flat }), resolved };
++ }
++diff --git a/dist/recipe/types.d.ts b/dist/recipe/types.d.ts
++index c99684c19c1ef8783186863b898ba14092305879..efc4af1878bdc616c61f24a3f4cdddccb7777ad5 100644
++--- a/dist/recipe/types.d.ts
+++++ b/dist/recipe/types.d.ts
++@@ -46,6 +46,13 @@ export interface WorldRecipe {
++     biomes?: RecipeBiomes;
++     /** generate structures (villages, strongholds ...). Default false: recipe worlds are usually not meant to look like the overworld */
++     structures?: boolean;
+++    /** (Orthros) the terrain is these layers, not the noise settings' (flatRecipe) */
+++    flat?: import('../terrain/flat').FlatSettings;
+++}
+++/** (Orthros) a superflat world: the game's FlatLevelGeneratorSettings (terrain/flat.ts), with or without its structures */
+++export interface FlatRecipeSpec {
+++    flatSettings: import('../terrain/flat').FlatSettings;
+++    structures?: boolean;
++ }
++ export interface RecipeContext {
++     reg: DataRegistry;
++@@ -64,4 +71,4 @@ export type RecipeSpec =
++  | {
++     script: string;
++     options?: Json;
++-} | WorldRecipe;
+++} | WorldRecipe | FlatRecipeSpec;
++diff --git a/dist/structure/starts.js b/dist/structure/starts.js
++index 44577236f4b2874bda5079dfd0b3bb300d7150d9..9bd084f9c93a68c87538dbbe9c469518b05ab81b 100644
++--- a/dist/structure/starts.js
+++++ b/dist/structure/starts.js
++@@ -76,7 +76,7 @@ class StructureStarts {
++                     else
++                         preferred.add(norm(e));
++                 }
++-                rings = new stronghold_1.RingPositions(deps.seed, { distance: j.placement.distance, spread: j.placement.spread, count: j.placement.count, preferredBiomes: preferred }, (qx0, qz0) => deps.biomeGrid(qx0, 0, qz0, 57, 57));
+++                rings = new stronghold_1.RingPositions(deps.ringSeed ?? deps.seed, { distance: j.placement.distance, spread: j.placement.spread, count: j.placement.count, preferredBiomes: preferred, fixedBiome: deps.fixedBiome }, (qx0, qz0) => deps.biomeGrid(qx0, 0, qz0, 57, 57));
++             }
++             return {
++                 id, placementType: pt, rings, placement: pt === 'minecraft:random_spread' ? (0, placement_1.parseRandomSpread)(j.placement) : undefined,
++@@ -407,14 +407,14 @@ class StructureStarts {
++         if (!valid.has(d.biomeAtQuart((cx * 16) >> 2, 0, (cz * 16) >> 2)))
++             return undefined;
++         const random = (0, jigsaw_1.makeStartRandom)(d.seed, cx, cz);
++-        const gen = (0, stronghold_1.generateStronghold)(random, d.seed, cx, cz, d.seaLevel, d.minY);
+++        const gen = (0, stronghold_1.generateStronghold)(random, d.seed, cx, cz, d.seaLevel, d.genMinY ?? d.minY);
++         const pieces = gen.pieces.map(p => ({ element: jigsaw_1.EMPTY, x: p.bb.minX, y: p.bb.minY, z: p.bb.minZ, rotation: geom_1.Rotation.NONE, groundLevelDelta: 0, bb: p.bb, junctions: [], special: { type: 'stronghold', data: p } }));
++         return { structure, step: j.step, chunkX: cx, chunkZ: cz, center: gen.pos, pieces, config: j };
++     }
++     mineshaft(structure, j, cx, cz) {
++         const d = this.deps;
++         const random = (0, jigsaw_1.makeStartRandom)(d.seed, cx, cz);
++-        const gen = (0, mineshaft_1.generateMineshaft)(random, cx, cz, String(j.mineshaft_type).replace('minecraft:', ''), d.seaLevel, d.minY, (x, z) => d.columnHeight(x, z, 'WORLD_SURFACE_WG'));
+++        const gen = (0, mineshaft_1.generateMineshaft)(random, cx, cz, String(j.mineshaft_type).replace('minecraft:', ''), d.seaLevel, d.genMinY ?? d.minY, (x, z) => d.columnHeight(x, z, 'WORLD_SURFACE_WG'));
++         const valid = this.validBiomes(structure, j);
++         if (!valid.has(d.biomeAtQuart(gen.pos[0] >> 2, gen.pos[1] >> 2, gen.pos[2] >> 2)))
++             return undefined;
++@@ -424,7 +424,7 @@ class StructureStarts {
++     jigsaw(structure, j, cx, cz) {
++         const d = this.deps;
++         const random = (0, jigsaw_1.makeStartRandom)(d.seed, cx, cz);
++-        const ctxH = { minY: d.minY, height: d.height, seaLevel: d.seaLevel };
+++        const ctxH = { minY: d.genMinY ?? d.minY, height: d.height, seaLevel: d.seaLevel };
++         const y = (0, providers_1.heightProvider)(j.start_height)(random, ctxH);
++         const x0 = cx * 16;
++         const z0 = cz * 16;
++diff --git a/dist/structure/stronghold.js b/dist/structure/stronghold.js
++index cc7cf5b6c178fbb0b985c4a0db109eb75bfa7449..e1e130f257c136cb9bafa511bf22d7af8caba2a8 100644
++--- a/dist/structure/stronghold.js
+++++ b/dist/structure/stronghold.js
++@@ -42,6 +42,14 @@ class RingPositions {
++     search(e) {
++         const originX = (e.initialX << 4) + 8;
++         const originZ = (e.initialZ << 4) + 8;
+++        // (Orthros) one biome everywhere (Single Biome, superflat): FixedBiomeSource.findBiomeHorizontal, any place in reach
+++        if (this.p.fixedBiome !== undefined) {
+++            if (!this.p.preferredBiomes.has(this.p.fixedBiome))
+++                return [e.initialX, e.initialZ];
+++            const anywhere = new random_1.LegacyRandomSource(e.searchSeed);
+++            const x = originX - 112 + anywhere.nextIntBound(225);
+++            return [x >> 4, (originZ - 112 + anywhere.nextIntBound(225)) >> 4];
+++        }
++         const cx = originX >> 2;
++         const cz = originZ >> 2;
++         const radius = 28;
++diff --git a/dist/terrain/flat.d.ts b/dist/terrain/flat.d.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..6091c2b8ae928d28469369cc933b9e275046ec79
++--- /dev/null
+++++ b/dist/terrain/flat.d.ts
++@@ -0,0 +1,31 @@
+++import type { DataRegistry } from '../data/registry';
+++import { ProtoChunk } from '../chunk/proto';
+++import { BlockPalette } from './palette';
+++import type { WorldRecipe } from '../recipe/types';
+++/** (Orthros) the game's FlatLevelGeneratorSettings, as its codec writes them */
+++export interface FlatSettings {
+++    /** from the world's bottom up */
+++    layers: Array<{
+++        block: string;
+++        height: number;
+++    }>;
+++    biome?: string;
+++    features?: boolean;
+++    lakes?: boolean;
+++    /** the structure sets placed (ids, or one, or a `#tag`); absent: every one */
+++    structure_overrides?: string | string[];
+++}
+++/** the recipe of a superflat world: its biome's features and its structures as FlatLevelSource has them, over its layers (`WorldRecipe.flat`) */
+++export declare function flatRecipe(reg: DataRegistry, settings: FlatSettings, structures?: boolean): WorldRecipe;
+++/** FlatLevelSource.buildTerrain: the layers, nothing sampled */
+++export declare class FlatTerrain {
+++    minY: number;
+++    constructor(settings: FlatSettings, palette: BlockPalette, minY: number, height: number, toState: (block: string) => number);
+++    fillNoise(chunkX: number, chunkZ: number, ctx?: any): {
+++        chunk: ProtoChunk;
+++        aquifer: undefined;
+++        ctx: any;
+++    };
+++    /** FillLayerFeature of the layers that hold no motion (a snow layer, flowers), once the chunk's features are placed */
+++    fillLayers(chunk: ProtoChunk): void;
+++}
++diff --git a/dist/terrain/flat.js b/dist/terrain/flat.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..f62d9e7db6695afe3d8015c0df1dc12e2c461034
++--- /dev/null
+++++ b/dist/terrain/flat.js
++@@ -0,0 +1,96 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.FlatTerrain = void 0;
+++exports.flatRecipe = flatRecipe;
+++// (Orthros) The game's superflat worlds (FlatLevelSource, FlatLevelGeneratorSettings of 26.3): layers from the world's
+++// bottom up, one biome, its features only with `features`, the lava lakes only with `lakes`, the structure sets of
+++// `structure_overrides`. A recipe (recipe/index.js) gives the biome and the structure sets; the terrain is the layers
+++// (chunk/generator.js: WorldRecipe.flat), no noise, surface rule nor carver.
+++const proto_1 = require("../chunk/proto");
+++const palette_1 = require("./palette");
+++const normalize = (id) => (id.includes(':') ? id : `minecraft:${id}`);
+++/** GenerationStep.Decoration: LAKES, UNDERGROUND_STRUCTURES, SURFACE_STRUCTURES */
+++const LAKES = 1;
+++const STRUCTURE_STEPS = [3, 4];
+++const LAKE_FEATURES = ['minecraft:lake_lava_underground', 'minecraft:lake_lava_surface'];
+++function flatRecipe(reg, settings, structures = true) {
+++    const biome = normalize(settings.biome ?? 'minecraft:plains');
+++    const voidGen = settings.layers.every(({ block }) => normalize(block) === 'minecraft:air');
+++    // adjustGenerationSettings: the biome's features, its structures' steps aside (and its lakes' when they are the
+++    // settings'); none in a world of air, but the void's own platform
+++    const own = settings.features && (!voidGen || biome === 'minecraft:the_void') ? reg.biome(biome).features ?? [] : [];
+++    const features = Array.from({ length: Math.max(own.length, LAKES + 1) }, (_, step) => (STRUCTURE_STEPS.includes(step) || (settings.lakes && step === LAKES) ? [] : [...own[step] ?? []]));
+++    if (settings.lakes)
+++        features[LAKES].push(...LAKE_FEATURES);
+++    const files = {};
+++    const overrides = settings.structure_overrides === undefined ? undefined
+++        : new Set([settings.structure_overrides].flat().flatMap(id => (id.startsWith('#') ? reg.tag('worldgen/structure_set', id.slice(1)) : [normalize(id)])));
+++    if (overrides) {
+++        for (const id of reg.list('worldgen/structure_set')) {
+++            if (overrides.has(id))
+++                continue;
+++            const [namespace, name] = normalize(id).split(':');
+++            files[`data/${namespace}/worldgen/structure_set/${name}.json`] = { structures: [], placement: { type: 'minecraft:random_spread', salt: 0, spacing: 4096, separation: 1 } };
+++        }
+++    }
+++    return {
+++        name: 'flat',
+++        base: 'minecraft:overworld',
+++        // (getSeaLevel -63, getOrigin 0 0)
+++        noiseSettings: { sea_level: -63, spawn_target: [] },
+++        biomes: { kind: 'fixed', biome },
+++        biomeOverrides: { [biome]: { features, carvers: [] } },
+++        files,
+++        structures: structures && !(overrides && overrides.size === 0),
+++        flat: settings
+++    };
+++}
+++class FlatTerrain {
+++    palette;
+++    minY;
+++    height;
+++    /** per y from the bottom: a block's id, 0 for air */
+++    column;
+++    /** [y from the bottom, id]: the layers FillLayerFeature places last */
+++    late = [];
+++    constructor(settings, palette, minY, height, toState) {
+++        this.palette = palette;
+++        this.minY = minY;
+++        this.height = height;
+++        const ids = settings.layers.flatMap(({ block, height }) => new Array(height).fill(toState(normalize(block)))).slice(0, height);
+++        // (a layer whose block is not MOTION_BLOCKING is no terrain: placed by fill_layer, after the biome's features)
+++        this.column = ids.map((id, y) => {
+++            if (id === 0 || (palette.flags[id] & (palette_1.F_HM_MOTION | palette_1.F_FLUIDSTATE)))
+++                return id;
+++            this.late.push([y, id]);
+++            return 0;
+++        });
+++    }
+++    fillNoise(chunkX, chunkZ, ctx) {
+++        const chunk = new proto_1.ProtoChunk(chunkX, chunkZ, this.minY, this.height, this.palette);
+++        let surface = this.minY;
+++        let floor = this.minY;
+++        this.column.forEach((id, y) => {
+++            if (!id)
+++                return;
+++            chunk.blocks.fill(id, y * 256, (y + 1) * 256);
+++            const flags = this.palette.flags[id];
+++            if (!(flags & palette_1.F_AIR))
+++                surface = this.minY + y + 1;
+++            if (!(flags & (palette_1.F_AIR | palette_1.F_FLUID | palette_1.F_NO_MOTION_BLOCK)))
+++                floor = this.minY + y + 1;
+++        });
+++        chunk.worldSurfaceWg.data.fill(surface);
+++        chunk.oceanFloorWg.data.fill(floor);
+++        return { chunk, aquifer: undefined, ctx };
+++    }
+++    fillLayers(chunk) {
+++        for (const [y, id] of this.late) {
+++            for (let x = 0; x < 16; x++)
+++                for (let z = 0; z < 16; z++)
+++                    if (this.palette.isAir(chunk.getBlock(x, this.minY + y, z)))
+++                        chunk.setBlock(x, this.minY + y, z, id);
+++        }
+++    }
+++}
+++exports.FlatTerrain = FlatTerrain;
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 0bbf5d4..4b71a14 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -104,7 +104,7 @@ export const defaultOptions = {
+   graphicsPreset: 'custom' as 'fast' | 'fancy' | 'fabulous' | 'custom',
+   /** Biome Blend (biomeBlendRadius, 0-7): biome colours averaged over (2r+1)² columns */
+   biomeBlendRadius: 2,
+-  /** Simulation Distance (simulationDistance, 5-32 chunks): the browser world's ticking area (private worlds keep Orthros' server limit) */
++  /** Simulation Distance (simulationDistance, 5-32 chunks): the browser world's ticking area, a private world's as far as the view its server sends */
+   simulationDistance: 12,
+   /** Mipmap Levels (mipmapLevels, 0-4) */
+   mipmapLevels: 0,
+diff --git a/src/gameRuleTexts.ts b/src/gameRuleTexts.ts
+new file mode 100644
+index 0000000..4779ae4
+--- /dev/null
++++ b/src/gameRuleTexts.ts
+@@ -0,0 +1,102 @@
++// Orthros: the game rules' names, descriptions and categories in the game's English (26.3 en_us, its renamed keys applied),
++// by their keys without `gamerule.`: what the rules of a world to create show (WorldCustomizeScreens.tsx) before any
++// version's texts are loaded; another language has its own (gameLanguage.ts).
++export default {
++  'category.minecraft.chat': 'Chat',
++  'category.minecraft.drops': 'Drops',
++  'category.minecraft.misc': 'Miscellaneous',
++  'category.minecraft.mobs': 'Mobs',
++  'category.minecraft.player': 'Player',
++  'category.minecraft.spawning': 'Spawning',
++  'category.minecraft.updates': 'World Updates',
++  'minecraft.advance_time': 'Advance time of day',
++  'minecraft.advance_weather': 'Update weather',
++  'minecraft.allow_entering_nether_using_portals': 'Allow Nether',
++  'minecraft.allow_entering_nether_using_portals.description': 'Controls whether players are allowed to enter the Nether.',
++  'minecraft.block_drops': 'Drop blocks',
++  'minecraft.block_drops.description': 'Controls resource drops from blocks, including experience orbs.',
++  'minecraft.block_explosion_drop_decay': "In block interaction explosions, some blocks won't drop their loot",
++  'minecraft.block_explosion_drop_decay.description': 'Some of the drops from blocks destroyed by explosions caused by block interactions are lost in the explosion.',
++  'minecraft.command_block_output': 'Broadcast command block output',
++  'minecraft.command_blocks_work': 'Enable Command Blocks',
++  'minecraft.drowning_damage': 'Deal drowning damage',
++  'minecraft.elytra_movement_check': 'Do elytra movement check',
++  'minecraft.ender_pearls_vanish_on_death': 'Thrown Ender Pearls vanish on death',
++  'minecraft.ender_pearls_vanish_on_death.description': 'Whether Ender Pearls thrown by a player vanish when that player dies.',
++  'minecraft.entity_drops': 'Drop entity equipment',
++  'minecraft.entity_drops.description': 'Controls drops from Minecarts (including inventories), Item Frames, Boats, etc.',
++  'minecraft.fall_damage': 'Deal fall damage',
++  'minecraft.fire_damage': 'Deal fire damage',
++  'minecraft.fire_spread_radius_around_player': 'Fire spread radius',
++  'minecraft.fire_spread_radius_around_player.description': 'The radius in blocks around a player in which fire can spread.',
++  'minecraft.forgive_dead_players': 'Forgive dead players',
++  'minecraft.forgive_dead_players.description': 'Angered neutral mobs stop being angry when the targeted player dies nearby.',
++  'minecraft.freeze_damage': 'Deal freeze damage',
++  'minecraft.global_sound_events': 'Global sound events',
++  'minecraft.global_sound_events.description': 'When certain game events happen, like a boss spawning, the sound is heard everywhere.',
++  'minecraft.immediate_respawn': 'Respawn immediately',
++  'minecraft.keep_inventory': 'Keep inventory after death',
++  'minecraft.lava_source_conversion': 'Lava converts to source',
++  'minecraft.lava_source_conversion.description': 'When flowing lava is surrounded on two sides by lava sources, it converts into a source.',
++  'minecraft.limited_crafting': 'Require recipe for crafting',
++  'minecraft.limited_crafting.description': 'If enabled, players will be able to craft only unlocked recipes.',
++  'minecraft.locator_bar': 'Enable player Locator Bar',
++  'minecraft.locator_bar.description': 'When enabled, a bar is shown on the screen to indicate the direction of players.',
++  'minecraft.log_admin_commands': 'Broadcast admin commands',
++  'minecraft.max_block_modifications': 'Command modification block limit',
++  'minecraft.max_block_modifications.description': 'The number of blocks that can be changed at once by one command, such as fill or clone.',
++  'minecraft.max_command_forks': 'Command context limit',
++  'minecraft.max_command_forks.description': "Maximum number of contexts that can be used by commands like 'execute as'.",
++  'minecraft.max_command_sequence_length': 'Command chain size limit',
++  'minecraft.max_command_sequence_length.description': 'Applies to command block chains and functions.',
++  'minecraft.max_entity_cramming': 'Entity cramming threshold',
++  'minecraft.max_minecart_speed': 'Minecart max speed',
++  'minecraft.max_minecart_speed.description': 'Maximum default speed of a moving Minecart on land.',
++  'minecraft.max_snow_accumulation_height': 'Snow accumulation height',
++  'minecraft.max_snow_accumulation_height.description': 'When it snows, layers of snow form on the ground up to at most this number of layers.',
++  'minecraft.mob_drops': 'Drop mob loot',
++  'minecraft.mob_drops.description': 'Controls resource drops from mobs, including experience orbs.',
++  'minecraft.mob_explosion_drop_decay': "In mob explosions, some blocks won't drop their loot",
++  'minecraft.mob_explosion_drop_decay.description': 'Some of the drops from blocks destroyed by explosions caused by mobs are lost in the explosion.',
++  'minecraft.mob_griefing': 'Allow destructive mob actions',
++  'minecraft.natural_health_regeneration': 'Regenerate health',
++  'minecraft.player_movement_check': 'Do player movement check',
++  'minecraft.players_nether_portal_creative_delay': "Player's Nether Portal delay in creative mode",
++  'minecraft.players_nether_portal_creative_delay.description': 'Time (in ticks) that a creative mode player needs to stand in a Nether Portal before changing dimensions.',
++  'minecraft.players_nether_portal_default_delay': "Player's Nether Portal delay in non-creative mode",
++  'minecraft.players_nether_portal_default_delay.description': 'Time (in ticks) that a non-creative mode player needs to stand in a Nether Portal before changing dimensions.',
++  'minecraft.players_sleeping_percentage': 'Sleep percentage',
++  'minecraft.players_sleeping_percentage.description': 'The percentage of players who must be sleeping to skip the night.',
++  'minecraft.projectiles_can_break_blocks': 'Projectiles can break blocks',
++  'minecraft.projectiles_can_break_blocks.description': 'Controls whether impact projectiles will destroy blocks that are destructible by them.',
++  'minecraft.pvp': 'Enable pvp',
++  'minecraft.pvp.description': 'Controls whether players are allowed to damage other players.',
++  'minecraft.raids': 'Do raids',
++  'minecraft.random_tick_speed': 'Random tick speed rate',
++  'minecraft.reduced_debug_info': 'Reduce debug info',
++  'minecraft.reduced_debug_info.description': 'Limits contents of debug screen.',
++  'minecraft.respawn_radius': 'Respawn location radius',
++  'minecraft.respawn_radius.description': 'Controls the size of the area around the spawn point that players can spawn in.',
++  'minecraft.send_command_feedback': 'Send command feedback',
++  'minecraft.show_advancement_messages': 'Announce advancements',
++  'minecraft.show_death_messages': 'Show death messages',
++  'minecraft.spawn_mobs': 'Spawn mobs',
++  'minecraft.spawn_mobs.description': 'Some entities might have separate rules.',
++  'minecraft.spawn_monsters': 'Spawn Monsters',
++  'minecraft.spawn_monsters.description': 'Controls whether monsters naturally spawn.',
++  'minecraft.spawn_patrols': 'Spawn pillager patrols',
++  'minecraft.spawn_phantoms': 'Spawn phantoms',
++  'minecraft.spawn_wandering_traders': 'Spawn Wandering Traders',
++  'minecraft.spawn_wardens': 'Spawn Wardens',
++  'minecraft.spawner_blocks_work': 'Enable Spawner Blocks',
++  'minecraft.spectators_generate_chunks': 'Allow spectators to generate terrain',
++  'minecraft.spread_vines': 'Vines spread',
++  'minecraft.spread_vines.description': 'Controls whether the Vines block spreads randomly to adjacent blocks. Does not affect other types of vine blocks such as Weeping Vines, Twisting Vines, etc.',
++  'minecraft.tnt_explodes': 'Allow TNT to be activated and to explode',
++  'minecraft.tnt_explosion_drop_decay': "In TNT explosions, some blocks won't drop their loot",
++  'minecraft.tnt_explosion_drop_decay.description': 'Some of the drops from blocks destroyed by explosions caused by TNT are lost in the explosion.',
++  'minecraft.universal_anger': 'Universal anger',
++  'minecraft.universal_anger.description': 'Angered neutral mobs attack any nearby player, not just the player that angered them. Works best if forgive_dead_players is disabled.',
++  'minecraft.water_source_conversion': 'Water converts to source',
++  'minecraft.water_source_conversion.description': 'When flowing water is surrounded on two sides by water sources, it converts into a source.',
++} as Record<string, string>
+diff --git a/src/menuItemIcons.ts b/src/menuItemIcons.ts
+new file mode 100644
+index 0000000..77892aa
+--- /dev/null
++++ b/src/menuItemIcons.ts
+@@ -0,0 +1,106 @@
++// Orthros: items' icons before any world is loaded (a superflat world's layers, its presets: WorldCustomizeScreens.tsx) —
++// the inventory's, drawn from the client's own atlases (mc-assets' newest textures and block models, those a join loads)
++// without a version's data: a block as the inventory's small cube, grass and leaves in plains' colour, else its sprite.
++import { AtlasParser } from 'mc-assets/dist/atlasParser'
++import { ItemsRenderer } from 'mc-assets/dist/itemsRenderer'
++import blocksAtlasPng from 'mc-assets/dist/blocksAtlasLatest.png'
++import itemsAtlasPng from 'mc-assets/dist/itemsAtlasLatest.png'
++import { renderBlockIcon } from 'minecraft-inventory/src/cache/blockRenderer'
++
++type Slice = [number, number, number, number]
++
++const image = async (url: string) => {
++  const img = new Image()
++  img.src = url
++  await img.decode()
++  return img
++}
++
++let blockNames: Record<string, unknown> | undefined
++const load = async () => {
++  const manager = appViewer.resourcesManager as { sourceBlockStatesModels?: any, sourceBlocksAtlases: any, sourceItemsAtlases: any }
++  const models = manager.sourceBlockStatesModels ?? (await import('mc-assets/dist/blockStatesModels.json')).default
++  blockNames = models.blockstates.latest
++  const [blocks, items] = await Promise.all([image(blocksAtlasPng), image(itemsAtlasPng)])
++  const renderer = new ItemsRenderer(
++    'latest', { blockstates: { latest: models.blockstates.latest }, models: { latest: models.models.latest } } as any, new AtlasParser(manager.sourceItemsAtlases, ''), new AtlasParser(manager.sourceBlocksAtlases, '')
++  )
++  return { renderer, blocks, items }
++}
++let loading: ReturnType<typeof load> | undefined
++
++/** whether the game has this block (its name without namespace); unknown yet — its data not here —: taken as one */
++export const knownBlock = (name: string) => name === 'air' || !blockNames || name in blockNames
++
++/** what the game colours by the biome (its textures are grey): the inventory shows plains' grass, the leaves' own green */
++const tintOf = (name: string) => (/^(?:grass_block|short_grass|tall_grass|fern|large_fern|bush)$/.test(name) ? '#7cbd6b' : /(?:^vine|^lily_pad|(?:oak|jungle|acacia|mangrove)_leaves)$/.test(name) ? '#48b518' : undefined)
++
++/** `slice` of an atlas alone, multiplied by `tint` */
++const cut = (from: HTMLImageElement, [x, y, width, height]: Slice, tint?: string) => {
++  const canvas = document.createElement('canvas')
++  canvas.width = 16
++  canvas.height = 16
++  const ctx = canvas.getContext('2d')!
++  ctx.imageSmoothingEnabled = false
++  ctx.drawImage(from, x, y, width, height, 0, 0, 16, 16)
++  if (tint) {
++    ctx.globalCompositeOperation = 'multiply'
++    ctx.fillStyle = tint
++    ctx.fillRect(0, 0, 16, 16)
++    ctx.globalCompositeOperation = 'destination-in'
++    ctx.drawImage(from, x, y, width, height, 0, 0, 16, 16)
++  }
++  return canvas
++}
++
++/** a layer of snow (block/snow_height2: 2 pixels high), as the inventory draws a cube, only its lowest 2 pixels */
++const snowLayer = (face: HTMLCanvasElement) => {
++  const canvas = document.createElement('canvas')
++  canvas.width = 64
++  canvas.height = 64
++  const ctx = canvas.getContext('2d')!
++  const side = 30
++  const x = Math.round((64 - 1.8 * side) / 2)
++  const top = Math.round((64 - 2 * side) / 2) + side / 2 + side * 14 / 16
++  ctx.setTransform(0.9, -0.5, 0.9, 0.5, x, top)
++  ctx.drawImage(face, 0, 0, side, side)
++  for (const [skew, left, down, shade] of [[0.5, x, top, 0.35], [-0.5, x + 0.9 * side, top + side / 2, 0.5]]) {
++    ctx.setTransform(0.9, skew, 0, 1, left, down)
++    ctx.drawImage(face, 0, 14, 16, 2, 0, 0, side, side * 2 / 16)
++    ctx.fillStyle = `rgba(0, 0, 0, ${shade})`
++    ctx.fillRect(0, 0, side, side * 2 / 16)
++  }
++  return canvas.toDataURL()
++}
++
++const icons = new Map<string, Promise<string | undefined>>()
++/** The icon of an item (its name without namespace), as an image's address; undefined without one. */
++export const drawItemIcon = async (name: string) => {
++  let icon = icons.get(name)
++  if (!icon) {
++    icon = (async () => {
++      loading ??= load()
++      const { renderer, blocks, items } = await loading
++      const texture = renderer.getItemTexture(name) as any
++      const tint = tintOf(name)
++      if (texture?.slice) return cut(texture.type === 'blocks' ? blocks : items, texture.slice, tint).toDataURL()
++      if (!texture?.top?.slice) return undefined
++      if (name === 'snow') return snowLayer(cut(blocks, texture.top.slice))
++      // (its faces side by side: the top's alone coloured, the sides of grass have their own green)
++      const faces = document.createElement('canvas')
++      faces.width = 48
++      faces.height = 16
++      const ctx = faces.getContext('2d')!
++      for (const [i, face] of [texture.top, texture.left, texture.right].entries()) ctx.drawImage(cut(blocks, face.slice, name === 'grass_block' && i > 0 ? undefined : tint), 16 * i, 0)
++      return renderBlockIcon(faces.toDataURL(), [0, 0, 16, 16], [16, 0, 16, 16], [32, 0, 16, 16])
++    })().catch(err => {
++      // (the link down: asked again when next shown)
++      console.warn(`icon of ${name}:`, err)
++      icons.delete(name)
++      loading = undefined
++      return undefined
++    })
++    icons.set(name, icon)
++  }
++  return icon
++}
+diff --git a/src/orthrosWorlds.test.ts b/src/orthrosWorlds.test.ts
+index 6c8e30b..8a23484 100644
+--- a/src/orthrosWorlds.test.ts
++++ b/src/orthrosWorlds.test.ts
+@@ -29,6 +29,13 @@ test('the private worlds lost once — signed out, or a refusal on the way — c
+   expect(await api.serverWorldsAvailable(true)).toBe(true)
+ })
+ 
++// (the click on Single player as the session comes back: the answer under way was asked without it)
++test('an answer asked for before the session came back is not taken for the one asked for now', async () => {
++  answers.push(response({ error: 'signin' }, 401), response({ worlds: [] }))
++  const api = await import('./orthrosWorlds')
++  expect(await api.serverWorldsAvailable(true)).toBe(true)
++})
++
+ // (a guest account's world lets in no other name: the one chosen on the page is refused there)
+ test('a private world is joined with the name its server was started for', async () => {
+   answers.push(response({ worlds: [] }), response({ world: { state: 'running', player: 'Invite0123456789', clientVersion: '26.3' } }))
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index bd0651f..28553f8 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -10,6 +10,7 @@ import { ORTHROS_TEXTS } from './uiLanguageTexts'
+ import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
+ import { getConnectProxy, getCurrentUsername } from './react/ServersList'
+ import type { ConnectOptions } from './connect'
++import type { FlatSettings } from './worldCustomization'
+ 
+ export type ServerWorld = {
+   id: string
+@@ -26,6 +27,9 @@ export type ServerWorld = {
+   seed?: string | null
+   structures?: boolean
+   bonusChest?: boolean
++  /** the experiments it was made with; the time its icon was taken (serverWorldIcon), none without one */
++  experiments?: string[]
++  icon?: number
+   state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'optimizing'
+   error?: string
+   progress?: number
+@@ -42,7 +46,9 @@ export type ServerWorld = {
+ 
+ export type ServerWorldOptimization = { state: 'running' | 'done' | 'failed', status: string, done: number, total: number, percent: number }
+ 
+-export type NewServerWorld = { name: string, seed: string, type: string, gameMode: string, difficulty: string, cheats: boolean, structures: boolean, bonusChest: boolean }
++export type NewServerWorld = { name: string, seed: string, type: string, gameMode: string, difficulty: string, cheats: boolean, structures: boolean, bonusChest: boolean, flat?: FlatSettings, biome?: string, gameRules?: Record<string, boolean | number>, experiments?: string[] }
++/** What Re-Create takes of a world besides its line of the list, as its files have it: numbers for its rules, a flag 0 or 1 */
++export type ServerWorldOptions = { flat?: FlatSettings, biome?: string, gameRules?: Record<string, boolean | number>, experiments?: string[], bonusChest?: boolean }
+ 
+ /** The Orthros version (its manifest) whose client this page is: /ports/minecraft/<manifest>/app/… */
+ export const manifestId = decodeURIComponent(location.pathname.split('/')[3] ?? '')
+@@ -57,6 +63,8 @@ export const serverWorldsState = proxy({
+   clientVersion: '',
+   /** Explicit capability returned by GET worlds for this authenticated session. */
+   browserImport: false,
++  /** the experiments a new world may have; null: an Orthros that takes no customisation of a new world (WorldCustomizeScreens.tsx) */
++  experiments: null as null | string[],
+ })
+ 
+ // the texts of these screens, in English: the game's own (its en_us) where it has them, Orthros' own otherwise
+@@ -152,7 +160,7 @@ const call = async (method: string, path = '', body?: unknown) => {
+     method,
+     cache: 'no-store',
+     credentials: 'same-origin',
+-    headers: body === undefined ? {} : { 'Content-Type': body instanceof Blob ? 'application/zip' : 'application/json' },
++    headers: body === undefined ? {} : { 'Content-Type': body instanceof Blob ? body.type || 'application/zip' : 'application/json' },
+     body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
+   })
+   const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+@@ -167,6 +175,7 @@ export const listServerWorlds = async (): Promise<{ worlds: ServerWorld[] | null
+       serverWorldsState.available = true
+       serverWorldsState.clientVersion = out.clientVersion
+       serverWorldsState.browserImport = out.browserImport === true
++      serverWorldsState.experiments = Array.isArray(out.experiments) ? out.experiments : null
+       return { worlds: out.worlds }
+     }
+     serverWorldsState.browserImport = false
+@@ -189,6 +198,8 @@ let asking: Promise<boolean | null> | null = null
+  */
+ export const serverWorldsAvailable = async (again = false) => {
+   if (!asking && serverWorldsState.available !== null && !again) return serverWorldsState.available
++  // (asked again while an answer is under way: that one may be from before the player signed in; only its yes is one)
++  if (again && asking && await asking) return true
+   asking ??= listServerWorlds().then(() => serverWorldsState.available).finally(() => { asking = null })
+   return asking
+ }
+@@ -253,6 +264,22 @@ export const serverWorld = async (id: string): Promise<{ world: ServerWorld | nu
+   }
+ }
+ 
++/** Its superflat layers or single biome, its game rules, experiments and bonus chest; nothing when Orthros does not say. */
++export const serverWorldOptions = async (id: string): Promise<ServerWorldOptions> => call('GET', `/${id}/options`).then(out => (out.status === 200 ? out : {}), () => ({}))
++
++/** A private world's icon.png, taken at its first play as the game takes one; its address changes with it. */
++export const serverWorldIcon = (world: { id: string, icon?: number }) => (world.icon ? `${api}/${world.id}/icon?v=${world.icon}` : undefined)
++export const keepServerWorldIcon = async (id: string, png: Blob) => call('PUT', `/${id}/icon`, png)
++export const resetServerWorldIcon = async (id: string) => call('DELETE', `/${id}/icon`)
++
++/** the option Simulation Distance, in chunks (the page's options: their module is not this one's to load) */
++const simulationDistance = (): number | undefined => (globalThis as any).options?.simulationDistance
++/** The player's Simulation Distance changed in a private world: its server's at once, as the game's integrated server takes it. */
++export const setServerSimulationDistance = () => {
++  const id = currentServerWorld()
++  if (id) void call('POST', `/${id}/simulation`, { distance: simulationDistance() }).catch(() => {})
++}
++
+ /** The game's pause menu, in a private world: its ticks frozen while it is open, as single player pauses. */
+ export const pauseServerWorld = (id: string, paused: boolean) => {
+   void call('POST', `/${id}/pause`, { paused }).catch(() => {})
+@@ -278,7 +305,7 @@ export const playServerWorld = async (world: { id: string, name: string }, trans
+   playing = true
+   try {
+     setLoadingScreenStatus(tr('preparing', 0))
+-    let out = await call('POST', `/${world.id}/play`)
++    let out = await call('POST', `/${world.id}/play`, { simulationDistance: simulationDistance() })
+     if (out.status !== 200 && out.status !== 202) throw new Error(errorText(out.error))
+     // (its server's start: a few seconds, longer on a world's first start or an older world's upgrade — given up 5 min
+     // after its last progress, as Orthros' manager gives it up)
+diff --git a/src/react/CreateServerWorld.tsx b/src/react/CreateServerWorld.tsx
+index a2c594d..1efb277 100644
+--- a/src/react/CreateServerWorld.tsx
++++ b/src/react/CreateServerWorld.tsx
+@@ -1,19 +1,58 @@
+ // Orthros: the game's "Create New World" for a private world on Orthros' server (orthrosWorlds.ts): the same screen as
+ // this browser's (CreateWorld.tsx) — name, game mode (survival, hardcore, creative), difficulty, commands, world type,
+-// seed, structures, bonus chest, the game's defaults and rules —, made by the game's own server.
++// seed, structures, bonus chest, what it is customised with, the game's defaults and rules —, made by the game's own server.
+ import { useEffect, useState } from 'react'
++import { useSnapshot } from 'valtio'
+ import { hideCurrentModal } from '../globalState'
+-import { createServerWorld, errorText, playServerWorld } from '../orthrosWorlds'
++import { createServerWorld, errorText, playServerWorld, serverWorldsState } from '../orthrosWorlds'
+ import { uiText } from '../uiLanguage'
+ import type { WorldType } from '../worldScreens'
++import { DEFAULT_BIOME } from '../worldCustomization'
+ import CreateWorld, { creatingWorldSettings, creatingWorldState, resetCreatingWorld } from './CreateWorld'
++import { ConfirmView } from './ResourcePacksScreen'
+ 
+ /** the game's world presets the dedicated server makes (its level-type) */
+ const SERVER_WORLD_TYPES: readonly WorldType[] = ['normal', 'flat', 'large_biomes', 'amplified', 'single_biome_surface']
+ 
++/**
++ * The question before a world is created again with experiments (WorldOpenFlows.confirmWorldCreation, its ConfirmScreen):
++ * No, as Escape, goes back to the creation
++ */
++const ExperimentalWarning = ({ onAnswer }: { onAnswer: (yes: boolean) => void }) => {
++  useEffect(() => {
++    // (before the client's own handler, which would leave the creation)
++    const onKey = (e: KeyboardEvent) => {
++      if (e.code !== 'Escape') return
++      e.stopImmediatePropagation()
++      e.preventDefault()
++      onAnswer(false)
++    }
++    window.addEventListener('keydown', onKey, { capture: true })
++    return () => window.removeEventListener('keydown', onKey, { capture: true })
++  }, [])
++  return <div className='mcrp-root'>
++    <ConfirmView
++      dirtOutsideWorld
++      confirm={{
++        title: uiText('selectWorld.warning.experimental.title', 'Warning! These settings are using experimental features'),
++        message: uiText('selectWorld.warning.experimental.question', 'These settings are experimental and could one day stop working. Do you wish to proceed?'),
++        yes: uiText('gui.yes', 'Yes'),
++        no: uiText('gui.no', 'No'),
++        onAnswer,
++      }}
++    />
++  </div>
++}
++
+ export default ({ onCancel }: { onCancel: () => void }) => {
+   const [error, setError] = useState('')
+   const [busy, setBusy] = useState(false)
++  const [warning, setWarning] = useState(false)
++  // (the experiments its server has: null from an Orthros of before them, which takes no customisation either)
++  const { experiments } = useSnapshot(serverWorldsState)
++  useEffect(() => {
++    creatingWorldState.offeredExperiments = [...experiments ?? []]
++  }, [experiments])
+   useEffect(() => {
+     if (!creatingWorldState.prefilled) resetCreatingWorld()
+     // (a world of this browser re-created here: a type the server makes)
+@@ -37,6 +76,10 @@ export default ({ onCancel }: { onCancel: () => void }) => {
+         cheats: settings.allowCommands,
+         structures: settings.structures,
+         bonusChest: settings.bonusChest,
++        ...state.type === 'flat' && state.flat ? { flat: state.flat } : {},
++        ...state.type === 'single_biome_surface' && state.biome !== DEFAULT_BIOME ? { biome: state.biome } : {},
++        ...Object.keys(settings.gameRules).length ? { gameRules: settings.gameRules } : {},
++        ...state.experiments.length ? { experiments: state.experiments } : {},
+       })
+       if (out.error || !out.world) {
+         setError(errorText(out.error))
+@@ -51,12 +94,23 @@ export default ({ onCancel }: { onCancel: () => void }) => {
+     }
+   }
+ 
++  if (warning) {
++    return <ExperimentalWarning onAnswer={yes => {
++      setWarning(false)
++      if (yes) void create()
++    }} />
++  }
+   return <CreateWorld
+     worldTypes={SERVER_WORLD_TYPES}
+     bonusChest
++    customizable={experiments !== null}
+     busy={busy}
+     error={error}
+-    onCreate={() => { void create() }}
++    onCreate={() => {
++      // (a first creation never asks, as in the game)
++      if (creatingWorldState.recreated && creatingWorldState.experiments.length) setWarning(true)
++      else void create()
++    }}
+     onCancel={onCancel}
+   />
+ }
+diff --git a/src/react/CreateWorld.tsx b/src/react/CreateWorld.tsx
+index effd134..ee94026 100644
+--- a/src/react/CreateWorld.tsx
++++ b/src/react/CreateWorld.tsx
+@@ -6,10 +6,11 @@
+ // - Game: World Name ("Nouveau monde"; the folder in its tooltip), Game Mode Survival → Hardcore → Creative (Survival
+ //   first), Difficulty (Normal; Hard and inactive in Hardcore), Allow Commands (as the mode has it — on in Creative —
+ //   until set; off and inactive in Hardcore), each cycle button's tooltip the game's;
+-// - World: World Type (Default, Superflat, Large Biomes, AMPLIFIED, Single Biome; Debug Mode with Alt held), Customize,
+-//   the seed (its text read as the game reads it: worldScreens.ts parseJavaSeed), Generate Structures and Bonus Chest
++// - World: World Type (Default, Superflat, Large Biomes, AMPLIFIED, Single Biome; Debug Mode with Alt held), Customize
++//   (Superflat's layers, Single Biome's biome: WorldCustomizeScreens.tsx, as Game Rules and Experiments), the seed (its text read as the game reads it: worldScreens.ts parseJavaSeed), Generate Structures and Bonus Chest
+ //   as the game's switches with their info;
+-// - More: what the provider has (this browser: the data pack and the version to play the world with).
++// - More: Game Rules, Experiments (where the world's server has some), then what the provider has (this browser: the
++//   data pack and the version to play the world with).
+ // Its texts are the game's (fr_fr through uiLanguage.ts), WorldCreationUiState's rules its own.
+ import { useEffect, useRef, useState } from 'react'
+ import { proxy, useSnapshot } from 'valtio'
+@@ -21,12 +22,13 @@ import { worldgenPackState } from '../worldgen/datapackState'
+ import { loadLocalServer } from '../localServerLoader'
+ import { uiText } from '../uiLanguage'
+ import { DIFFICULTIES, type WorldCreation, type WorldGameMode, type WorldType } from '../worldScreens'
++import { DEFAULT_BIOME, type FlatSettings } from '../worldCustomization'
++import { activeModalStack, showModal } from '../globalState'
+ import { gameLanguageState } from '../gameLanguageState'
+ import { wheelCycles } from '../videoSettings'
+ import Input from './Input'
+-import Screen, { ScreenDirtBg } from './Screen'
++import { ScreenDirtBg } from './Screen'
+ import Button from './Button'
+-import styles from './createWorld.module.css'
+ import { withInjectableUi } from './extendableSystem'
+ import { TextHoverTooltip } from './TextHoverTooltip'
+ 
+@@ -58,16 +60,29 @@ export const creatingWorldState = proxy({
+   seed: '',
+   structures: true,
+   bonusChest: false,
++  /** Superflat's settings once customised (null: the game's default), Single Biome's biome; another type drops both */
++  flat: null as FlatSettings | null,
++  biome: DEFAULT_BIOME,
++  /** the game rules that are not the game's default */
++  gameRules: {} as Record<string, boolean | number>,
++  /** the experiments chosen, among those the world's server has (none offered: no Experiments) */
++  experiments: [] as string[],
++  offeredExperiments: [] as readonly string[],
+   version: '',
+   tab: 'game' as 'game' | 'world' | 'more',
+   /** set by Re-Create: the screen opens with these values, not the defaults */
+   prefilled: false,
++  /** a world Re-Create makes again (CreateWorldScreen.recreated), until it is made or left */
++  recreated: false,
+ })
+ 
++/** the screens this one opens over it (WorldCustomizeScreens.tsx, CreateWorldProvider) */
++export const CREATION_MODALS = { customize: 'customize-world', flatPresets: 'flat-world-presets', gameRules: 'create-world-game-rules', experiments: 'create-world-experiments' } as const
++
+ /** The game's defaults of a new world (WorldCreationUiState's). */
+ export const resetCreatingWorld = (version = '') => {
+   Object.assign(creatingWorldState, {
+-    title: uiText('selectWorld.newWorld', 'New World'), gameMode: 'survival', difficulty: 'normal', allowCommands: null, type: 'normal', seed: '', structures: true, bonusChest: false, version, tab: 'game', prefilled: false,
++    title: uiText('selectWorld.newWorld', 'New World'), gameMode: 'survival', difficulty: 'normal', allowCommands: null, type: 'normal', seed: '', structures: true, bonusChest: false, flat: null, biome: DEFAULT_BIOME, gameRules: {}, experiments: [], version, tab: 'game', prefilled: false, recreated: false,
+   })
+ }
+ 
+@@ -75,7 +90,7 @@ export const resetCreatingWorld = (version = '') => {
+ export const prefillCreatingWorld = (from: WorldCreation) => {
+   Object.assign(creatingWorldState, {
+     title: from.name, gameMode: from.gameMode, difficulty: from.difficulty, allowCommands: from.allowCommands, type: from.type, seed: from.seed,
+-    structures: from.structures, bonusChest: from.bonusChest, version: from.version ?? '', tab: 'game', prefilled: true,
++    structures: from.structures, bonusChest: from.bonusChest, flat: from.flat ?? null, biome: from.biome ?? DEFAULT_BIOME, gameRules: from.gameRules ?? {}, experiments: from.experiments ?? [], version: from.version ?? '', tab: 'game', prefilled: true, recreated: true,
+   })
+ }
+ 
+@@ -90,6 +105,8 @@ export const creatingWorldSettings = (state = creatingWorldState) => {
+     allowCommands: debug ? true : hardcore ? false : state.allowCommands ?? state.gameMode === 'creative',
+     structures: !debug && state.structures,
+     bonusChest: !debug && !hardcore && state.bonusChest,
++    // (the debug world's rules: the game's, its time still — CreateWorldScreen.onCreate)
++    gameRules: debug ? { advance_time: false } : { ...state.gameRules },
+   } as const
+ }
+ 
+@@ -227,7 +244,9 @@ type Props = {
+   worldTypes: readonly WorldType[]
+   /** whether this provider places the bonus chest (else its switch is inactive) */
+   bonusChest: boolean
+-  /** the More tab's content (none: no More tab) */
++  /** whether what it is customised with — Customize, Game Rules — reaches the world's server (else neither shows) */
++  customizable?: boolean
++  /** the More tab's content after the game's buttons (nothing in it at all: no More tab) */
+   more?: React.ReactNode
+   /** the folder the world will be saved in (the name field's tooltip), when there is one */
+   targetFolder?: (name: string) => string | undefined
+@@ -237,12 +256,22 @@ type Props = {
+   onCancel: () => void
+ }
+ 
+-const CreateWorldBase = ({ worldTypes, bonusChest: bonusChestOffered, more, targetFolder, busy, error, onCreate, onCancel }: Props) => {
++const CreateWorldBase = ({ worldTypes, bonusChest: bonusChestOffered, customizable = true, more: ownMore, targetFolder, busy, error, onCreate, onCancel }: Props) => {
+   const state = useSnapshot(creatingWorldState)
+   // (drawn again when the language changes)
+   useSnapshot(gameLanguageState)
+   const tip = useTooltip()
+   const settings = creatingWorldSettings(state as typeof creatingWorldState)
++  const openScreen = (reactType: string) => () => {
++    tip.hide()
++    showModal({ reactType })
++  }
++  const experiments = customizable && state.offeredExperiments.length > 0
++  const more = (customizable || ownMore) && <>
++    {customizable && <Button noTranslate style={{ width: 210 }} onClick={openScreen(CREATION_MODALS.gameRules)}>{uiText('selectWorld.gameRules', 'Game Rules')}</Button>}
++    {experiments && <Button noTranslate style={{ width: 210 }} onClick={openScreen(CREATION_MODALS.experiments)}>{uiText('selectWorld.experiments', 'Experiments')}</Button>}
++    {ownMore}
++  </>
+   const tabs = [
+     { id: 'game', label: uiText('createWorld.tab.game.title', 'Game') },
+     { id: 'world', label: uiText('createWorld.tab.world.title', 'World') },
+@@ -262,6 +291,8 @@ const CreateWorldBase = ({ worldTypes, bonusChest: bonusChestOffered, more, targ
+   // (the game's keys: Enter creates, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+1… change the tab)
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
++      // (a screen it opened is over it: the keys are that one's)
++      if (activeModalStack.at(-1)?.reactType !== 'create-world') return
+       if (e.ctrlKey && e.code === 'Tab') {
+         e.preventDefault()
+         selectTab(next(tabs.map(t => t.id), tab, e.shiftKey))
+@@ -346,11 +377,15 @@ const CreateWorldBase = ({ worldTypes, bonusChest: bonusChestOffered, more, targ
+               value={uiText(`generator.minecraft.${state.type}`, WORLD_TYPE_NAMES[state.type])}
+               tooltip={state.type === 'amplified' ? uiText('generator.minecraft.amplified.info', 'Notice: Just for fun! Requires a beefy computer.') : undefined}
+               onCycle={(back, e) => {
+-                creatingWorldState.type = next(typeShown(e.altKey), state.type, back)
++                // (a preset's own dimensions again: WorldCreationUiState.setWorldType)
++                Object.assign(creatingWorldState, { type: next(typeShown(e.altKey), state.type, back), flat: null, biome: DEFAULT_BIOME })
+               }}
+             />
+-            {/* (no preset editor here: Superflat's layers and Single Biome's biome are the game's defaults) */}
+-            <Button noTranslate style={{ width: 150 }} disabled>{uiText('selectWorld.customizeType', 'Customize')}</Button>
++            {/* (the types the game has an editor for: PresetEditor.EDITORS) */}
++            <Button
++              noTranslate style={{ width: 150 }} disabled={!customizable || !['flat', 'single_biome_surface'].includes(state.type)}
++              onClick={openScreen(CREATION_MODALS.customize)}
++            >{uiText('selectWorld.customizeType', 'Customize')}</Button>
+           </div>
+           <Labeled label={uiText('selectWorld.enterSeed', 'Seed for the world generator')} width={308}>
+             <Input
+@@ -399,13 +434,4 @@ const CreateWorldBase = ({ worldTypes, bonusChest: bonusChestOffered, more, targ
+   </>
+ }
+ 
+-export const WorldCustomize = ({ backClick }) => {
+-  return <Screen title='Customize world' backdrop='dirt'>
+-    <div className={styles.world_layers_container}>
+-      <div className="world_layer" />
+-    </div>
+-    <Button onClick={backClick}>Back</Button>
+-  </Screen>
+-}
+-
+ export default withInjectableUi(CreateWorldBase, 'createWorld')
+diff --git a/src/react/CreateWorldProvider.tsx b/src/react/CreateWorldProvider.tsx
+index 60a9df5..c65cca8 100644
+--- a/src/react/CreateWorldProvider.tsx
++++ b/src/react/CreateWorldProvider.tsx
+@@ -2,34 +2,36 @@ import fs from 'fs'
+ import path from 'path'
+ import { useEffect, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+-import { hideCurrentModal } from '../globalState'
++import { activeModalStack, hideCurrentModal, hideModal, showModal } from '../globalState'
+ import defaultLocalServerOptions from '../defaultLocalServerOptions'
+ import { mkdirRecursive } from '../browserfs'
+ import supportedVersions, { FORBIDDEN_VERSION_THRESHOLD_SINGLEPLAYER, versionToNumber } from '../supportedVersions.mjs'
+ import { getServerPlugin } from '../clientMods'
+ import { uiText } from '../uiLanguage'
+ import { DIFFICULTIES, availableWorldFolder, createWorldFolder, parseJavaSeed, type WorldType } from '../worldScreens'
+-import CreateWorld, { DatapackField, WorldCustomize, creatingWorldSettings, creatingWorldState, resetCreatingWorld } from './CreateWorld'
++import { DEFAULT_BIOME, defaultFlat, type FlatSettings } from '../worldCustomization'
++import { serverWorldsState } from '../orthrosWorlds'
++import CreateWorld, { CREATION_MODALS, DatapackField, creatingWorldSettings, creatingWorldState, resetCreatingWorld } from './CreateWorld'
+ import { getWorldsPath, selectedWorldsProvider, setHasLocalWorlds } from './SingleplayerProvider'
+ import { useIsModalActive } from './utilsApp'
+ import CreateServerWorld from './CreateServerWorld'
+ import SelectGameVersion from './SelectGameVersion'
++import { laterModal } from './laterScreen'
+ 
+ /** the world types this browser's single player makes (Space Squid: its noise generator's presets, its superflat, its all-the-blocks world as the debug one) */
+ const LOCAL_WORLD_TYPES: readonly WorldType[] = ['normal', 'flat', 'large_biomes', 'amplified', 'single_biome_surface', 'debug_all_block_states']
+ 
+-/** Space Squid's generation of a world type (its noise generator's `preset`, `structures` and fixed `biome`) */
+-const localGeneration = (type: WorldType, seed: string | undefined, structures: boolean) => {
++/** Space Squid's generation of a world type (its noise generator's `preset`, `structures`, fixed `biome` or superflat settings, `flat`) */
++const localGeneration = (type: WorldType, seed: string | undefined, structures: boolean, flat: FlatSettings | null, biome: string) => {
+   const options = { ...seed === undefined ? {} : { seed }, ...structures ? {} : { structures: false } }
+-  if (type === 'flat') return { name: 'flat', options }
+   if (type === 'debug_all_block_states') return { name: 'all_the_blocks', options }
+   return {
+     name: 'default',
+     options: {
+       ...options,
+       ...type === 'large_biomes' || type === 'amplified' ? { preset: type } : {},
+-      // (the game's Single Biome without its customizer: plains)
+-      ...type === 'single_biome_surface' ? { biome: 'minecraft:plains' } : {},
++      ...type === 'flat' ? { flat: JSON.parse(JSON.stringify(flat ?? defaultFlat())) } : {},
++      ...type === 'single_biome_surface' ? { biome } : {},
+     }
+   }
+ }
+@@ -50,6 +52,9 @@ const LocalCreateWorld = () => {
+     // (Re-Create's version only when this screen offers it: a world saved by a newer game is made with the default one)
+     if (!versions.some(v => v.value === creatingWorldState.version)) creatingWorldState.version = defaultLocalServerOptions.version
+     creatingWorldState.prefilled = false
++    // (Space Squid has none of the game's experiments)
++    creatingWorldState.offeredExperiments = []
++    creatingWorldState.experiments = []
+     void fs.promises.readdir(getWorldsPath()).then(names => setTaken(new Set(names)), () => {})
+   }, [])
+ 
+@@ -67,7 +72,7 @@ const LocalCreateWorld = () => {
+         detail: {
+           levelName: name,
+           version: state.version || defaultLocalServerOptions.version,
+-          generation: localGeneration(state.type, parseJavaSeed(state.seed), settings.structures),
++          generation: localGeneration(state.type, parseJavaSeed(state.seed), settings.structures, state.flat, state.biome || DEFAULT_BIOME),
+           worldFolder,
+           // (the debug world is the game's: spectator, peaceful, commands)
+           gameMode: settings.debug ? 3 : state.gameMode === 'creative' ? 1 : 0,
+@@ -76,6 +81,8 @@ const LocalCreateWorld = () => {
+           'everybody-op': settings.allowCommands,
+           // (Space Squid places it at the world's spawn once: its world.js placeBonusChest)
+           bonusChest: settings.bonusChest,
++          // (set once, as a new world starts: its gamerules.js)
++          gameRules: settings.gameRules,
+         },
+       }))
+     } finally {
+@@ -107,16 +114,43 @@ const LocalCreateWorld = () => {
+   />
+ }
+ 
++// Orthros: the screens it opens over it (WorldCustomizeScreens.tsx), their code loaded when first opened
++const screens = async () => import('./WorldCustomizeScreens')
++const CustomizeWorld = laterModal(CREATION_MODALS.customize, screens)
++const FlatPresets = laterModal(CREATION_MODALS.flatPresets, async () => ({ default: (await screens()).FlatPresetsScreen }))
++const CreationGameRules = laterModal(CREATION_MODALS.gameRules, async () => ({ default: (await screens()).CreationGameRulesScreen }))
++const Experiments = laterModal(CREATION_MODALS.experiments, async () => ({ default: (await screens()).ExperimentsScreen }))
++
++/**
++ * The creation for the worlds its player was shown — Orthros: a private world on Orthros' server, the same screen with
++ * the server's options; else this browser's —, kept under a screen it opens. This browser's, opened by itself because no
++ * private world was known (no list under it), gives way to the list when Orthros says they are this player's after all —
++ * the session back, signed in meanwhile — and the player has typed nothing yet.
++ */
++const Creation = ({ shown }: { shown: boolean }) => {
++  const [provider] = useState(selectedWorldsProvider)
++  const { available } = useSnapshot(serverWorldsState)
++  const [pristine, setPristine] = useState(true)
++  useEffect(() => {
++    if (provider !== 'local' || !available || !pristine || !shown || activeModalStack.some(modal => modal.reactType === 'singleplayer')) return
++    hideModal({ reactType: 'create-world' })
++    showModal({ reactType: 'singleplayer' })
++  }, [available, shown])
++  return <div style={{ display: shown ? 'contents' : 'none' }} onPointerDownCapture={() => setPristine(false)} onKeyDownCapture={() => setPristine(false)}>
++    {provider === 'orthros' ? <CreateServerWorld onCancel={() => hideCurrentModal()} /> : <LocalCreateWorld />}
++  </div>
++}
++
+ export default () => {
+-  const activeCreate = useIsModalActive('create-world')
+-  const activeCustomize = useIsModalActive('customize-world')
+-  // Orthros: a private world on Orthros' server (the list showed those): the same screen, the server's options
+-  if (activeCreate && selectedWorldsProvider() === 'orthros') return <CreateServerWorld onCancel={() => hideCurrentModal()} />
+-  if (activeCreate) return <LocalCreateWorld />
+-  if (activeCustomize) {
+-    return <WorldCustomize backClick={() => hideCurrentModal()} />
+-  }
+-  return null
++  const open = useIsModalActive('create-world', true)
++  const onTop = useIsModalActive('create-world')
++  return <>
++    {open && <Creation shown={onTop} />}
++    <CustomizeWorld />
++    <FlatPresets />
++    <CreationGameRules />
++    <Experiments />
++  </>
+ }
+ 
+ export const loadPluginsIntoWorld = async (worldPath: string, plugins: string[]) => {
+diff --git a/src/react/GameRulesScreen.tsx b/src/react/GameRulesScreen.tsx
+index c86eb84..f060ec1 100644
+--- a/src/react/GameRulesScreen.tsx
++++ b/src/react/GameRulesScreen.tsx
+@@ -9,6 +9,8 @@
+ //   ON/OFF or a number (red and Done off while out of range); Done sends the rules changed, Cancel or Esc with changes
+ //   asks "Game Rule Changes" first.
+ // Both close when the permission is lost (opTools.ts). Places and sizes are the game's.
++// The rules of a world to create (WorldCreationGameRulesScreen, WorldCustomizeScreens.tsx) are the same screen, over the
++// menus' background: the rules given, nothing asked of a server, its changes dropped without a question.
+ import { useEffect, useMemo, useRef, useState } from 'react'
+ import { useSnapshot } from 'valtio'
+ import inworldHeaderSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
+@@ -187,13 +189,15 @@ export const WorldOptionsScreen = () => {
+ type Row = { category: GameRuleCategory } | { rule: GameRuleInfo }
+ 
+ const CATEGORY_ORDER: GameRuleCategory[] = ['chat', 'drops', 'misc', 'mobs', 'player', 'spawning', 'updates']
+-const ruleName = (rule: GameRuleInfo) => text(`gamerule.minecraft.${rule.id}`, rule.id)
++/** the rules' texts in the game's English, by their keys without `gamerule.`: none until the screen of a world to create brings them (gameRuleTexts.ts) — a world's version has its own */
++export const englishRuleTexts: Record<string, string> = {}
++const ruleText = (key: string, fallback: string) => text(`gamerule.${key}`, englishRuleTexts[key] ?? fallback)
++const ruleName = (rule: GameRuleInfo) => ruleText(`minecraft.${rule.id}`, rule.id)
+ const ruleDescription = (rule: GameRuleInfo) => {
+-  const key = `gamerule.minecraft.${rule.id}.description`
+-  const value = text(key, '')
++  const value = ruleText(`minecraft.${rule.id}.description`, '')
+   return value === '' ? undefined : value
+ }
+-const categoryLabel = (category: GameRuleCategory) => text(`gamerule.category.minecraft.${category}`, category)
++const categoryLabel = (category: GameRuleCategory) => ruleText(`category.minecraft.${category}`, category)
+ 
+ /** RuleList.populateChildren: the categories sorted (by their ids), each one's rules (by their ids), filtered */
+ const ruleRows = (rules: GameRuleInfo[], filter: string): Row[] => {
+@@ -253,7 +257,10 @@ export const ScrollBarDrag = ({ x, y, height, handleHeight, maxScroll, list }: {
+   />
+ }
+ 
+-const GameRules = () => {
++/** a world to create: its rules' values (those the screen shows), the changed ones taken, the screen left, what is behind */
++export type CreationRules = { values: Record<string, string>, onDone: (values: Record<string, string>) => void, onClose: () => void, behind: React.ReactNode }
++
++export const GameRules = ({ creation }: { creation?: CreationRules }) => {
+   const [width, height] = useGuiSize()
+   const tooltip = useTooltip()
+   const { gameRules } = useSnapshot(opToolsState)
+@@ -265,12 +272,13 @@ const GameRules = () => {
+ 
+   // (initContent: the values asked of the server; onGameRuleValuesUpdated: the rules it sent that the game knows)
+   useEffect(() => {
+-    requestGameRules()
++    if (!creation) requestGameRules()
+   }, [])
+   // (the first answer only: receivedServerValues)
+-  const [initial, setInitial] = useState<Record<string, string> | null>(null)
++  const [initial, setInitial] = useState<Record<string, string> | null>(creation?.values ?? null)
+   useEffect(() => {
+-    if (!gameRules || initial) return
++    if (creation) setValues({ ...creation.values })
++    if (creation || !gameRules || initial) return
+     const known: Record<string, string> = {}
+     for (const rule of GAME_RULES) {
+       const value = gameRules[rule.id]
+@@ -290,11 +298,16 @@ const GameRules = () => {
+ 
+   const done = () => {
+     if (invalid || !initial) return
++    if (creation) {
++      creation.onDone(values)
++      return
++    }
+     sendGameRules(changed().map(rule => ({ id: rule.id, value: serializeGameRuleValue(parseGameRuleValue(rule, values[rule.id])!) })))
+     close(GAME_RULES_MODAL)
+   }
+   const cancel = () => {
+-    if (initial && changed().length) setConfirmDiscard(true)
++    if (creation) creation.onClose()
++    else if (initial && changed().length) setConfirmDiscard(true)
+     else close(GAME_RULES_MODAL)
+   }
+ 
+@@ -319,7 +332,7 @@ const GameRules = () => {
+   const listHeight = Math.max(0, bottom - top)
+   const maxScroll = Math.max(0, contentHeight - listHeight)
+   const handleHeight = maxScroll > 0 ? Math.min(Math.max(Math.floor(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
+-  return <OperatorScreen onKeyDown={(e) => {
++  return <OperatorScreen behind={creation?.behind} onKeyDown={(e) => {
+     if (e.code === 'Escape') cancel()
+     else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !invalid) done()
+   }}>
+@@ -331,6 +344,8 @@ const GameRules = () => {
+       hint={text('gui.game_rule.search', 'Search...')}
+       onChange={(value) => {
+         setFilter(value)
++        // (the row under the pointer may be gone)
++        tooltip.clear()
+         if (list.current) list.current.scrollTop = 0
+       }}
+       label={text('gui.game_rule.search', 'Search...')}
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 3a9ab4c..c95a348 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -30,6 +30,7 @@ import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
+ import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
+ import { GRAPHICS_PRESETS, applyGraphicsPreset, guiScaleWheel } from '../videoSettings'
+ import { openCreditsAndAttribution } from '../creditsScreens'
++import { currentServerWorld } from '../orthrosWorlds'
+ import type { MessageFormatPart } from '../chatUtils'
+ import Button from './Button'
+ import Slider from './Slider'
+@@ -348,8 +349,8 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+         slider('biomeBlendRadius', 0, 7, (v) => valueLabel(text(['options.biomeBlendRadius', 'Biome Blend']), text([`options.biomeBlendRadius.${v * 2 + 1}`, BIOME_BLEND_NAMES[v] ?? String(v)]))),
+         // (vanilla's 2 to 32; the in-browser single player — and the title screen's — up to the 16 it generates)
+         slider('renderDistance', 2, () => (miscUiState.singleplayer || !miscUiState.gameLoaded ? 16 : 32), (v) => valueLabel(text(['options.renderDistance', 'Render Distance']), text(['options.chunks', '%s Chunks'], v))),
+-        // (the browser world's Space Squid simulation; private worlds retain the server's own limit)
+-        slider('simulationDistance', 5, 32, (v) => valueLabel(text(['options.simulationDistance', 'Simulation Distance']), text(['options.chunks', '%s Chunks'], v)), { inactive: () => miscUiState.gameLoaded && !(globalThis as any).localServer ? text(['options.simulationDistance', 'Simulation Distance']) : undefined }),
++        // (the browser world's Space Squid simulation; a private world's server takes it too, as far as the view it sends)
++        slider('simulationDistance', 5, 32, (v) => valueLabel(text(['options.simulationDistance', 'Simulation Distance']), text(['options.chunks', '%s Chunks'], v)), { inactive: () => miscUiState.gameLoaded && !(globalThis as any).localServer && !currentServerWorld() ? text(['options.simulationDistance', 'Simulation Distance']) : undefined }),
+         // (the game meshes every chunk again: LevelRenderer.allChanged)
+         bool('smoothLighting', ['options.ao', 'Smooth Lighting'], {
+           set (value) {
+diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
+index 784d0b7..f60eb17 100644
+--- a/src/react/Singleplayer.tsx
++++ b/src/react/Singleplayer.tsx
+@@ -106,7 +106,7 @@ const World = ({ name, isFocused, title, lastPlayed, size, detail = '', onFocus,
+           ) : worldNameRight}
+         </div>
+       </div>
+-      {descriptionLines ? descriptionLines.map((line, i) => <div key={i} className={styles.world_info_description_line} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</div>) : formattedTextOverride ? <div className={styles.world_info_formatted}>
++      {descriptionLines ? descriptionLines.map((line, i) => <div key={i} className={styles.world_info_description_line} style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 265 /* (the row's beside its icon: WorldListEntry's StringWidgets are clamped to it) */ }}>{line}</div>) : formattedTextOverride ? <div className={styles.world_info_formatted}>
+         <MessageFormattedString message={formattedTextOverride} />
+       </div> :
+         <>
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index 50e568b..07294f9 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -1,5 +1,6 @@
+ import fs from 'fs'
+ import { proxy, subscribe, useSnapshot } from 'valtio'
++import { subscribeKey } from 'valtio/utils'
+ import { useEffect, useRef, useState } from 'react'
+ import { fsState, loadSave } from '../loadSave'
+ import { mountExportFolder, removeFileRecursiveAsync } from '../browserfs'
+@@ -9,8 +10,9 @@ import { setLoadingScreenStatus } from '../appStatus'
+ import { exportWorld } from '../builtinCommands'
+ import { createWorldCopyZip, WorldArchiveSizeError } from '../worldArchive'
+ import { options } from '../optionsStorage'
++import { uiText } from '../uiLanguage'
+ import { nameToMcOfflineUUID } from '../flyingSquidUtils'
+-import { hasWorldIcon, readLocalWorld, renameLocalWorld, resetWorldIcon, watchWorldIcons, worldDateLine, worldInfoParts, type WorldCreation, type WorldType } from '../worldScreens'
++import { hasWorldIcon, readLocalWorld, renameLocalWorld, resetWorldIcon, takeWorldIcon, watchWorldIcons, worldDateLine, worldInfoParts, type WorldCreation, type WorldType } from '../worldScreens'
+ import Singleplayer, { WorldProps } from './Singleplayer'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+@@ -18,7 +20,7 @@ import Input from './Input'
+ import { prefillCreatingWorld } from './CreateWorld'
+ import { WorldActionError, WorldEditScreens, backupName, confirmDeleteWorld, openEditWorld } from './EditWorld'
+ import { OptimizeWorldScreens, openOptimizeWorld } from './OptimizeWorld'
+-import { browserImportCandidate, canImportBrowserWorld, importServerWorld, importErrorText, MAX_BROWSER_IMPORT_ZIP_BYTES, deleteServerWorld, errorText, exportServerWorld, listServerWorlds, optimizeServerWorld, playServerWorld, renameServerWorld, serverWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
++import { currentServerWorld, setServerSimulationDistance, keepServerWorldIcon, resetServerWorldIcon, serverWorldIcon, serverWorldOptions, browserImportCandidate, canImportBrowserWorld, importServerWorld, importErrorText, MAX_BROWSER_IMPORT_ZIP_BYTES, deleteServerWorld, errorText, exportServerWorld, listServerWorlds, optimizeServerWorld, playServerWorld, renameServerWorld, serverWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
+ 
+ const worldsProxy = proxy({
+   value: null as null | WorldProps[],
+@@ -63,7 +65,7 @@ const providersEnableFeatures = {
+     calculateSize: true,
+     delete: true,
+     export: true,
+-    icon: false
++    icon: true
+   }
+ }
+ 
+@@ -71,15 +73,38 @@ const LOCAL_WORLDS_FLAG = 'hasLocalWorlds'
+ 
+ // Orthros: a world of this browser gets its icon at its first play, as in the game (worldScreens.ts)
+ watchWorldIcons(() => !fsState.isReadonly)
++// (and a private world, its icon.png kept in its folder by Orthros)
++setTimeout(() => customEvents.on('gameLoaded', () => {
++  const id = currentServerWorld()
++  if (!id) return
++  // (an Orthros of before them says no world's icon: nothing is sent to it)
++  void takeWorldIcon(
++    () => currentServerWorld() === id,
++    async () => serverWorldsState.experiments === null || (await serverWorld(id)).world?.icon !== undefined,
++    async png => keepServerWorldIcon(id, png)
++  )
++}))
++// (Simulation Distance in a private world: its server's too — this browser's world: videoSettings.ts —, once the slider rests)
++let simulationDistanceSet: ReturnType<typeof setTimeout> | undefined
++subscribeKey(options, 'simulationDistance', () => {
++  clearTimeout(simulationDistanceSet)
++  simulationDistanceSet = setTimeout(setServerSimulationDistance, 500)
++})
+ 
+ /**
+- * The game's third line of a world (LevelSummary.createInfo): its mode — Hardcore in red —, commands, version — a
++ * The game's third line of a world (LevelSummary.createInfo): its mode — Hardcore in red —, commands, its experiments, its version — a
+  * private world's of an older release (upgraded at its next start, after a copy) in italics, of a newer one in red.
+  */
+-const WorldInfo = ({ gameMode, hardcore, commands, version, versionStatus }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string, versionStatus?: 'older' | 'newer' }) => {
+-  const { mode, rest } = worldInfoParts({ gameMode, hardcore, commands, version })
+-  const cut = versionStatus && version ? rest.lastIndexOf(version) : -1
+-  return <>{hardcore ? <span style={{ color: '#ff0000' }}>{mode}</span> : mode}{cut < 0 ? rest : <>{rest.slice(0, cut)}<span style={versionStatus === 'newer' ? { color: '#ff5555' } : { fontStyle: 'italic' }}>{version}</span></>}</>
++const WorldInfo = ({ gameMode, hardcore, commands, version, versionStatus, experimental }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string, versionStatus?: 'older' | 'newer', experimental?: boolean }) => {
++  const { mode, rest, commandsPart } = worldInfoParts({ gameMode, hardcore, commands, version })
++  const versionPart = rest.slice(commandsPart.length)
++  const cut = versionStatus && version ? versionPart.lastIndexOf(version) : -1
++  return <>
++    {hardcore ? <span style={{ color: '#ff0000' }}>{mode}</span> : mode}
++    {commandsPart}
++    {experimental && <>, <span style={{ color: '#ffff55' }}>{uiText('selectWorld.experimental', 'Experimental')}</span></>}
++    {cut < 0 ? versionPart : <>{versionPart.slice(0, cut)}<span style={versionStatus === 'newer' ? { color: '#ff5555' } : { fontStyle: 'italic' }}>{version}</span></>}
++  </>
+ }
+ 
+ /** what Re-Create of a private world starts from (its settings as Orthros keeps them; its seed once its server told it) */
+@@ -152,11 +177,12 @@ export const readWorlds = (abortController: AbortController) => {
+         worldsProxy.value = worlds.map(world => ({
+           name: world.id,
+           title: world.name,
++          iconSrc: serverWorldIcon(world),
+           lastPlayed: world.lastPlayed ?? world.created,
+           // (as the game's list: "<name> (<date>)" — a private world's folder is Orthros' —, then its mode, commands, version)
+           descriptionLines: [
+             worldDateLine(world.name, world.lastPlayed ?? world.created),
+-            <WorldInfo key='info' gameMode={world.gameMode === 'hardcore' ? 'survival' : world.gameMode} hardcore={world.gameMode === 'hardcore'} commands={world.cheats} version={world.version} versionStatus={world.versionStatus} />,
++            <WorldInfo key='info' gameMode={world.gameMode === 'hardcore' ? 'survival' : world.gameMode} hardcore={world.gameMode === 'hardcore'} commands={world.cheats} version={world.version} versionStatus={world.versionStatus} experimental={!!world.experiments?.length} />,
+           ],
+         }))
+         return
+@@ -357,7 +383,14 @@ const Inner = () => {
+         if (action === 'edit') {
+           openEditWorld({
+             name: world.name,
+-            hasIcon: false,
++            hasIcon: !!world.icon,
++            async resetIcon () {
++              const out = await resetServerWorldIcon(world.id)
++              if (out.error) throw new WorldActionError(errorText(out.error))
++              world.icon = undefined
++              const row = worldsProxy.value?.find(row => row.name === world.id)
++              if (row) row.iconSrc = undefined
++            },
+             async rename (name) {
+               const out = await renameServerWorld(world.id, name.slice(0, 64))
+               if (out.error) throw new WorldActionError(errorText(out.error))
+@@ -382,7 +415,9 @@ const Inner = () => {
+           })
+         }
+         if (action === 'recreate') {
+-          prefillCreatingWorld(serverWorldCreation(world))
++          // (what it is customised with, as its files have it; its rules' code: worldRecreation.ts, loaded with it)
++          const [settings, { creationGameRules }] = await Promise.all([serverWorldOptions(world.id), import('../worldRecreation')])
++          prefillCreatingWorld({ ...serverWorldCreation(world), ...settings, bonusChest: settings.bonusChest ?? world.bonusChest ?? false, gameRules: creationGameRules(settings.gameRules) })
+           showModal({ reactType: 'create-world' })
+         }
+         return
+@@ -421,7 +456,7 @@ const Inner = () => {
+             async action (progress) {
+               progress(tr('browserImportPacking'))
+               let zip: Blob
+-              try { zip = await createWorldCopyZip(worldPath, MAX_BROWSER_IMPORT_ZIP_BYTES, { overworld: summary?.creation.type !== 'flat' }) }
++              try { zip = await createWorldCopyZip(worldPath, MAX_BROWSER_IMPORT_ZIP_BYTES, { overworld: summary?.creation.type !== 'flat' || !!summary.creation.flat }) }
+               catch (error) { throw new WorldActionError(importErrorText(error instanceof WorldArchiveSizeError ? 'importSize' : undefined)) }
+               progress(tr('browserImportSending'))
+               const out = await importServerWorld(zip, () => progress(tr('browserImportMaking')))
+@@ -438,8 +473,11 @@ const Inner = () => {
+         })
+       }
+       if (action === 'recreate') {
+-        const world = await readLocalWorld(getWorldsPath(), worldName, nameToMcOfflineUUID(options.localUsername), false)
+-        prefillCreatingWorld(world.creation)
++        const [world, gameRules] = await Promise.all([
++          readLocalWorld(getWorldsPath(), worldName, nameToMcOfflineUUID(options.localUsername), false),
++          import('../worldRecreation').then(async m => m.localWorldGameRules(worldPath)),
++        ])
++        prefillCreatingWorld({ ...world.creation, gameRules })
+         showModal({ reactType: 'create-world' })
+       }
+       if (action === 'export') await exportLocalWorld(worldPath, worldName)
+diff --git a/src/react/WorldCustomizeScreens.tsx b/src/react/WorldCustomizeScreens.tsx
+new file mode 100644
+index 0000000..5d24774
+--- /dev/null
++++ b/src/react/WorldCustomizeScreens.tsx
+@@ -0,0 +1,349 @@
++// Orthros: the screens Create New World opens, as the game's (26.3), over the menus' background:
++// - Customize, for Superflat (CreateFlatWorldScreen): its layers from the top, one selected, Remove Layer; Presets
++//   (PresetFlatWorldScreen): the code of the settings, to copy or type, and the game's nine presets, Use Preset — how a
++//   layer is added, in the game too; for Single Biome (CreateBuffetWorldScreen): every biome by its name, a search box;
++// - Game Rules (WorldCreationGameRulesScreen): Edit Game Rules' screen (GameRulesScreen.tsx) on the new world's rules;
++// - Experiments (ExperimentsScreen): the game's feature packs, each on or off.
++// Done keeps the changes in creatingWorldState, Cancel or Escape drops them. Loaded when first opened.
++import { useEffect, useMemo, useRef, useState } from 'react'
++import { proxy, useSnapshot } from 'valtio'
++import headerSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparatorPng from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import menuListBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
++import slotPng from 'mc-assets/dist/other-textures/latest/gui/sprites/container/slot.png'
++import { activeModalStack, hideModal, notHideableModalsWithoutForce, showModal } from '../globalState'
++import { gameLanguageState } from '../gameLanguageState'
++import { GAME_RULES, parseGameRuleValue, serializeGameRuleValue } from '../opToolsProtocol'
++import { BIOMES, DEFAULT_BIOME, defaultFlat, englishName, FLAT_PRESETS, flatCode, type FlatSettings, parseFlatCode } from '../worldCustomization'
++import gameRuleTexts from '../gameRuleTexts'
++import { drawItemIcon, knownBlock } from '../menuItemIcons'
++import { creatingWorldState, CREATION_MODALS } from './CreateWorld'
++import { englishRuleTexts, GameRules, ScrollBarDrag } from './GameRulesScreen'
++import { NineSlice, sprite, tiled } from './guiDraw'
++import { MENU_SPRITES } from './guiSprites'
++import { splitLines } from './guiText'
++import { CycleButton, EditBox, GameButton, Label, OperatorScreen, onOff, text, useGuiSize } from './operatorWidgets'
++import { ScreenDirtBg } from './Screen'
++
++// (Escape is the rules' own: their screen leaves without a question)
++notHideableModalsWithoutForce.add(CREATION_MODALS.gameRules)
++Object.assign(englishRuleTexts, gameRuleTexts)
++
++const close = (modal: string) => hideModal({ reactType: modal }, undefined, { force: true })
++const pathOf = (id: string) => id.replace(/^minecraft:/, '')
++const biomeName = (id: string) => text(`biome.minecraft.${pathOf(id)}`, englishName(pathOf(id)))
++
++/** an item drawn at (x, y), 16 pixels, as the game draws it in a slot (menuItemIcons.ts: no world's data needed) */
++const Item = ({ name, x, y }: { name: string, x: number, y: number }) => {
++  const [src, setSrc] = useState<string>()
++  useEffect(() => {
++    let shown = true
++    void drawItemIcon(name).then(icon => {
++      if (shown) setSrc(icon)
++    })
++    return () => {
++      shown = false
++    }
++  }, [name])
++  return src ? <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, imageRendering: 'pixelated' }} /> : null
++}
++
++type Row = { key: string, height: number, selectable: boolean, content: React.ReactNode }
++
++/**
++ * ObjectSelectionList: rows of 220, scrolled, the selected one framed in white on black (its arrows move the
++ * selection); between the menus' separators, over their list background
++ */
++const SelectionList = ({ top, bottom, rows, selected, onSelect, onEnter }: {
++  top: number, bottom: number, rows: Row[], selected: string | undefined, onSelect: (key: string) => void, onEnter?: () => void
++}) => {
++  const [width] = useGuiSize()
++  const [scrollTop, setScrollTop] = useState(0)
++  const list = useRef<HTMLDivElement>(null)
++  const height = Math.max(0, bottom - top)
++  const rowLeft = Math.floor(width / 2) - 110
++  const tops = rows.reduce<number[]>((all, row) => [...all, all.at(-1)! + row.height], [2])
++  const contentHeight = tops.at(-1)! + 2
++  const maxScroll = Math.max(0, contentHeight - height)
++  const handleHeight = maxScroll > 0 ? Math.min(Math.max(Math.floor(height * height / contentHeight), 32), height - 8) : 0
++
++  // (AbstractSelectionList.scrollToEntry: the selected row brought into view)
++  const at = rows.findIndex(row => row.key === selected)
++  useEffect(() => {
++    if (!list.current || at < 0) return
++    const above = tops[at] - list.current.scrollTop - 2
++    const below = list.current.scrollTop + height - 2 - tops[at + 1]
++    if (above < 0) list.current.scrollTop += above
++    if (below < 0) list.current.scrollTop -= below
++  }, [selected, rows.length, height])
++
++  return <>
++    {tiled(menuListBackgroundPng, 0, top, width, height, 32, 32)}
++    <div ref={list} className='mcop-list' style={{ left: 0, top, width, height }} onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
++      <div
++        role='listbox'
++        tabIndex={0}
++        style={{ position: 'relative', height: contentHeight, outline: 'none' }}
++        onKeyDown={e => {
++          const step = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0
++          if (step) {
++            e.preventDefault()
++            const next = rows[(step > 0 ? rows.findIndex((row, i) => i > at && row.selectable) : rows.findLastIndex((row, i) => i < at && row.selectable))]
++            if (next) onSelect(next.key)
++          } else if ((e.code === 'Enter' || e.code === 'Space') && at >= 0) {
++            e.preventDefault()
++            onEnter?.()
++          }
++        }}
++      >
++        {rows.map((row, i) => <div
++          key={row.key}
++          role={row.selectable ? 'option' : undefined}
++          aria-selected={row.selectable ? row.key === selected : undefined}
++          style={{
++            position: 'absolute', left: rowLeft, top: tops[i], width: 220, height: row.height, boxSizing: 'border-box',
++            ...(row.key === selected ? { border: '1px solid white', background: 'black' } : { border: '1px solid transparent' })
++          }}
++          onClick={() => {
++            if (row.selectable) onSelect(row.key)
++          }}
++        >
++          {/* (AbstractSelectionList.Entry: its content 2 pixels in) */}
++          <div style={{ position: 'absolute', left: 1, top: 1 }}>{row.content}</div>
++        </div>)}
++      </div>
++    </div>
++    {tiled(headerSeparatorPng, 0, top - 2, width, 2, 32, 2)}
++    {tiled(footerSeparatorPng, 0, bottom, width, 2, 32, 2)}
++    {maxScroll > 0 && <>
++      <NineSlice url={MENU_SPRITES.scrollerBackground} x={rowLeft + 228} y={top} width={6} height={height} border={[1, 1, 1, 1]} />
++      <NineSlice url={MENU_SPRITES.scroller} x={rowLeft + 228} y={top + Math.floor(scrollTop * (height - handleHeight) / maxScroll)} width={6} height={handleHeight} border={[1, 1, 1, 1]} />
++      <ScrollBarDrag x={rowLeft + 228} y={top} height={height} handleHeight={handleHeight} maxScroll={maxScroll} list={list} />
++    </>}
++  </>
++}
++
++const Slot = ({ item, name }: { item?: string, name: string }) => <>
++  {sprite(slotPng, 1, 1, 18, 18)}
++  {item && <Item name={item} x={2} y={2} />}
++  <Label x={23} y={6} value={name} color='#FFFFFF' />
++</>
++
++const menuBackground = <ScreenDirtBg />
++
++// ---------------------------------------------------------------- Superflat
++
++const copyOf = (flat: FlatSettings): FlatSettings => JSON.parse(JSON.stringify(flat))
++
++/** the settings being changed: Customize's, which Presets changes too, and the layer selected; none once Customize is left */
++const flatState = proxy({ flat: undefined as FlatSettings | undefined, selected: undefined as string | undefined })
++const useFlatChanges = () => {
++  useEffect(() => {
++    flatState.flat ??= copyOf(creatingWorldState.flat ?? defaultFlat())
++    return () => {
++      if (!activeModalStack.some(modal => modal.reactType === CREATION_MODALS.customize)) Object.assign(flatState, { flat: undefined, selected: undefined })
++    }
++  }, [])
++}
++
++/** LayerEntry.getDisplayItem: the block's item, water's and lava's their buckets; none for air */
++const layerItem = (block: string) => ({ water: 'water_bucket', lava: 'lava_bucket', air: undefined } as Record<string, string | undefined>)[block] ?? (block === 'air' ? undefined : block)
++const layerName = (block: string) => {
++  const item = layerItem(block)
++  return item && item !== block ? text(`item.minecraft.${item}`, englishName(item)) : text(`block.minecraft.${block}`, englishName(block))
++}
++
++const FlatWorldScreen = () => {
++  const [width, height] = useGuiSize()
++  const { flat, selected } = useSnapshot(flatState)
++  useFlatChanges()
++  // (the layers, the top one first; a row is a layer by its place from the top)
++  const layers = flat ? [...flat.layers].reverse() : []
++  const rows: Row[] = [
++    {
++      key: 'header', height: 13, selectable: false,
++      content: <>
++        <Label x={0} y={0} value={[{ text: text('createWorld.customize.flat.tile', 'Layer Material'), underlined: true }]} color='#FFFFFF' />
++        <Label x={216} y={0} align='right' value={[{ text: text('createWorld.customize.flat.height', 'Height'), underlined: true }]} color='#FFFFFF' />
++      </>
++    },
++    ...layers.map(({ block, height: thickness }, i) => {
++      const name = pathOf(block)
++      const of = i === 0 ? ['.top', 'Top - %s'] : i === layers.length - 1 ? ['.bottom', 'Bottom - %s'] : ['', '%s']
++      return {
++        key: String(i), height: 24, selectable: true,
++        content: <>
++          <Slot item={layerItem(name)} name={layerName(name)} />
++          <Label x={216} y={6} align='right' value={text(`createWorld.customize.flat.layer${of[0]}`, of[1], thickness)} color='#FFFFFF' />
++        </>
++      }
++    }),
++  ]
++  const hasSelection = selected !== undefined && Number(selected) < layers.length
++  const removeLayer = () => {
++    if (!hasSelection || !flatState.flat) return
++    flatState.flat.layers.splice(layers.length - 1 - Number(selected), 1)
++    // (DetailsList.deleteLayer: the row that takes its place selected, the last one's when it was the last)
++    flatState.selected = layers.length > 1 ? String(Math.min(Number(selected), layers.length - 2)) : undefined
++  }
++  const done = () => {
++    if (flatState.flat) creatingWorldState.flat = copyOf(flatState.flat)
++    close(CREATION_MODALS.customize)
++  }
++  const center = Math.floor(width / 2)
++  const button = (column: 0 | 1, row: 0 | 1) => ({ x: center - 154 + 158 * column, y: height - 54 + 24 * row, width: 150 })
++  return <OperatorScreen behind={menuBackground}>
++    <Label x={center} y={12} align='center' value={text('createWorld.customize.flat.title', 'Superflat Customization')} color='#FFFFFF' />
++    <SelectionList top={33} bottom={height - 64} rows={rows} selected={hasSelection ? selected : undefined} onSelect={key => { flatState.selected = key }} />
++    <GameButton {...button(0, 0)} disabled={!hasSelection} onClick={removeLayer}>{text('createWorld.customize.flat.removeLayer', 'Remove Layer')}</GameButton>
++    <GameButton {...button(1, 0)} onClick={() => showModal({ reactType: CREATION_MODALS.flatPresets })}>{text('createWorld.customize.presets', 'Presets')}</GameButton>
++    <GameButton {...button(0, 1)} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton {...button(1, 1)} onClick={() => close(CREATION_MODALS.customize)}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
++
++/** Presets, over Customize */
++export const FlatPresetsScreen = () => {
++  const [width, height] = useGuiSize()
++  // (the settings a typed code keeps the rest of: Customize's, then the preset's clicked)
++  const [from, setFrom] = useState(() => copyOf(flatState.flat ?? defaultFlat()))
++  useFlatChanges()
++  const [code, setCode] = useState(() => flatCode(from))
++  const [selected, setSelected] = useState<string>()
++  const input = useRef<HTMLInputElement | null>(null)
++  const pick = (key: string) => {
++    const { settings } = FLAT_PRESETS[key as keyof typeof FLAT_PRESETS]
++    setSelected(key)
++    setFrom(settings)
++    setCode(flatCode(settings))
++    if (input.current) input.current.scrollLeft = 0
++  }
++  const use = () => {
++    flatState.flat = copyOf(parseFlatCode(code, from, id => knownBlock(pathOf(id)), id => BIOMES.includes(pathOf(id))))
++    close(CREATION_MODALS.flatPresets)
++  }
++  const rows = Object.entries(FLAT_PRESETS).map(([key, { display }]): Row => ({
++    key, height: 24, selectable: true, content: <Slot item={display} name={text(`flat_world_preset.minecraft.${key}`, englishName(key))} />
++  }))
++  const center = Math.floor(width / 2)
++  return <OperatorScreen behind={menuBackground}>
++    <Label x={center} y={8} align='center' value={text('createWorld.customize.presets.title', 'Select a Preset')} color='#FFFFFF' />
++    <Label x={51} y={30} value={text('createWorld.customize.presets.share', 'Want to share your preset with someone? Use the box below!')} />
++    <EditBox
++      x={50} y={40} width={width - 100} value={code} maxLength={1230} onChange={setCode} inputRef={input}
++      label={text('createWorld.customize.presets.share', 'Want to share your preset with someone? Use the box below!')} />
++    <SelectionList top={80} bottom={height - 37} rows={rows} selected={selected} onSelect={pick} onEnter={use} />
++    <Label x={51} y={68} value={text('createWorld.customize.presets.list', 'Alternatively, here are some we made earlier!')} />
++    <GameButton x={center - 155} y={height - 28} width={150} disabled={!selected && code.length <= 1} onClick={use}>{text('createWorld.customize.presets.select', 'Use Preset')}</GameButton>
++    <GameButton x={center + 5} y={height - 28} width={150} onClick={() => close(CREATION_MODALS.flatPresets)}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
++
++// ---------------------------------------------------------------- Single Biome
++
++const SingleBiomeScreen = () => {
++  const [width, height] = useGuiSize()
++  const { locale, revision } = useSnapshot(gameLanguageState)
++  const [selected, setSelected] = useState<string | undefined>(pathOf(creatingWorldState.biome || DEFAULT_BIOME))
++  const [search, setSearch] = useState('')
++  // (sorted by their names in the player's language: Collator)
++  const biomes = useMemo(() => {
++    const collator = new Intl.Collator(locale.replace('_', '-'))
++    return BIOMES.map(id => ({ id, name: biomeName(id) })).sort((a, b) => collator.compare(a.name, b.name))
++  }, [locale, revision])
++  const rows = biomes.filter(({ name }) => name.toLowerCase().includes(search.toLowerCase())).map(({ id, name }): Row => ({
++    key: id, height: 15, selectable: true, content: <Label x={5} y={2} value={name} color='#FFFFFF' />
++  }))
++  // (filterEntries replaces the list's rows: a selected one out of the search is selected no more, Done inactive)
++  const chosen = rows.some(row => row.key === selected) ? selected : undefined
++  const done = () => {
++    if (!chosen) return
++    creatingWorldState.biome = `minecraft:${chosen}`
++    close(CREATION_MODALS.customize)
++  }
++  const center = Math.floor(width / 2)
++  return <OperatorScreen behind={menuBackground}>
++    <Label x={center} y={6} align='center' value={text('createWorld.customize.buffet.title', 'Single Biome Customization')} color='#FFFFFF' />
++    <EditBox
++      x={center - 100} y={18} width={200} height={15} value={search} maxLength={32} onChange={setSearch}
++      hint={text('createWorld.customize.buffet.search', 'Search...')} label={text('createWorld.customize.buffet.search', 'Search...')}
++    />
++    <SelectionList top={40} bottom={height - 33} rows={rows} selected={chosen} onSelect={setSelected} onEnter={done} />
++    <GameButton x={center - 154} y={height - 27} width={150} disabled={!chosen} onClick={done}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={center + 4} y={height - 27} width={150} onClick={() => close(CREATION_MODALS.customize)}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
++
++/** Customize: the world type's editor (PresetEditor.EDITORS: Superflat's and Single Biome's, no other has one) */
++export default () => {
++  const { type } = useSnapshot(creatingWorldState)
++  return type === 'flat' ? <FlatWorldScreen /> : <SingleBiomeScreen />
++}
++
++// ---------------------------------------------------------------- Game Rules
++
++export const CreationGameRulesScreen = () => {
++  const values = useMemo(() => {
++    const { gameRules, experiments } = creatingWorldState
++    return Object.fromEntries(GAME_RULES
++      // (GameRules.copy of the world's features: a rule of an experiment only with it)
++      .filter(rule => rule.id !== 'max_minecart_speed' || experiments.includes('minecart_improvements'))
++      .map(rule => [rule.id, serializeGameRuleValue(gameRules[rule.id] ?? rule.default)]))
++  }, [])
++  return <GameRules creation={{
++    values,
++    behind: menuBackground,
++    onClose: () => close(CREATION_MODALS.gameRules),
++    onDone (changed) {
++      creatingWorldState.gameRules = Object.fromEntries(GAME_RULES.flatMap(rule => {
++        const value = changed[rule.id] === undefined ? undefined : parseGameRuleValue(rule, changed[rule.id])
++        return value === undefined || value === rule.default ? [] : [[rule.id, value]]
++      }))
++      close(CREATION_MODALS.gameRules)
++    },
++  }} />
++}
++
++// ---------------------------------------------------------------- Experiments
++
++/** the 26.3 packs' names and descriptions in English */
++const EXPERIMENTS: Record<string, [name: string, description: string]> = {
++  minecart_improvements: ['Minecart Improvements', 'Improved movement for Minecarts'],
++  redstone_experiments: ['Redstone Experiments', 'Experimental Redstone changes'],
++  trade_rebalance: ['Villager Trade Rebalance', 'Updated trades for Villagers'],
++}
++
++export const ExperimentsScreen = () => {
++  const [width, height] = useGuiSize()
++  const { offeredExperiments } = useSnapshot(creatingWorldState)
++  const [enabled, setEnabled] = useState<readonly string[]>(creatingWorldState.experiments)
++  const info = splitLines([{ text: text('selectWorld.experiments.info', 'Experiments are potential new features. Be careful as things might break. Experiments can\'t be turned off after world creation.') }], 310)
++  // (the notice, 15 under it the switches: each its label and button, then its description on two lines at most)
++  const contentHeight = 9 * info.length + 15 + 42 * offeredExperiments.length - 4
++  const top = Math.min(63, height - 33 - contentHeight)
++  const left = Math.floor((width - 310) / 2)
++  const center = Math.floor(width / 2)
++  return <OperatorScreen behind={menuBackground}>
++    <Label x={center} y={12} align='center' value={text('selectWorld.experiments', 'Experiments')} color='#FFFFFF' />
++    {info.map((line, i) => <Label key={i} x={left} y={top + 9 * i} value={line} color='#FF5555' />)}
++    {offeredExperiments.map((id, i) => {
++      const y = top + 9 * info.length + 15 + 42 * i
++      const name = text(`dataPack.${id}.name`, EXPERIMENTS[id]?.[0] ?? englishName(id))
++      const description = splitLines([{ text: text(`dataPack.${id}.description`, EXPERIMENTS[id]?.[1] ?? '') }], 299 - 44).slice(0, 2)
++      return <div key={id}>
++        <Label x={left} y={y + 6} value={name} color='#FFFFFF' />
++        <CycleButton
++          x={left + 299 - 44} y={y} width={44} values={[true, false]} value={enabled.includes(id)} display={onOff}
++          onChange={on => setEnabled(on ? [...enabled, id] : enabled.filter(e => e !== id))}
++        />
++        {description.map((line, n) => <Label key={n} x={left} y={y + 20 + 9 * n} value={line} color='#AAAAAA' />)}
++      </div>
++    })}
++    <GameButton
++      x={center - 154} y={height - 27} width={150} onClick={() => {
++        creatingWorldState.experiments = offeredExperiments.filter(id => enabled.includes(id))
++        close(CREATION_MODALS.experiments)
++      }}>{text('gui.done', 'Done')}</GameButton>
++    <GameButton x={center + 4} y={height - 27} width={150} onClick={() => close(CREATION_MODALS.experiments)}>{text('gui.cancel', 'Cancel')}</GameButton>
++  </OperatorScreen>
++}
+diff --git a/src/react/operatorWidgets.tsx b/src/react/operatorWidgets.tsx
+index 43e9b5a..3652279 100644
+--- a/src/react/operatorWidgets.tsx
++++ b/src/react/operatorWidgets.tsx
+@@ -265,8 +265,11 @@ export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength,
+   </div>
+ }
+ 
+-/** the screen: what is behind blurred and darkened (the client's in-world menu background), its widgets over it */
+-export const OperatorScreen = ({ children, onKeyDown }: { children: ReactNode, onKeyDown?: (e: KeyboardEvent) => void }) => {
++/**
++ * the screen: what is behind blurred and darkened (the client's in-world menu background), its widgets over it; `behind`:
++ * what it is drawn over instead (a screen before any world: the menus' background)
++ */
++export const OperatorScreen = ({ children, onKeyDown, behind }: { children: ReactNode, onKeyDown?: (e: KeyboardEvent) => void, behind?: ReactNode }) => {
+   const handler = useRef(onKeyDown)
+   handler.current = onKeyDown
+   useEffect(() => {
+@@ -275,7 +278,7 @@ export const OperatorScreen = ({ children, onKeyDown }: { children: ReactNode, o
+     return () => window.removeEventListener('keydown', listener)
+   }, [])
+   return <>
+-    <div className='backdrop' />
++    {behind ?? <div className='backdrop' />}
+     <div className='mcop-screen'>{children}</div>
+   </>
+ }
+diff --git a/src/untouchedLand.ts b/src/untouchedLand.ts
+index aef6229..b0d34c2 100644
+--- a/src/untouchedLand.ts
++++ b/src/untouchedLand.ts
+@@ -48,7 +48,7 @@ export const withoutChunks = (region: Uint8Array, out: (slot: number) => boolean
+ /**
+  * The touched chunks of a world read from its files, and what its archive leaves out with them: `trim(name, bytes, margin)`,
+  * a file of it as it goes in (undefined: not at all) — the chunks nobody touched further than `margin` chunks from any that
+- * was. `overworld` false: the Overworld whole (a superflat one is copied as it is).
++ * was. `overworld` false: the Overworld whole (a superflat one without settings of its own, made before r18, is copied as it is).
+  */
+ export const untouchedLand = async (worldPath: string, { overworld = true } = {}) => {
+   const touched = new Set<string>()
+diff --git a/src/worldCustomization.ts b/src/worldCustomization.ts
+new file mode 100644
+index 0000000..9bc17d1
+--- /dev/null
++++ b/src/worldCustomization.ts
+@@ -0,0 +1,86 @@
++// Orthros: what Create New World's customisations are made of (react/WorldCustomizeScreens.tsx draws them), as the game
++// has them in 26.3: a superflat world's settings (FlatLevelGeneratorSettings, written as its codec writes them), their
++// presets (data/minecraft/worldgen/flat_level_generator_preset, those of its `visible` tag in its order), the code a
++// preset is shared by (PresetFlatWorldScreen.save and fromString) and the biomes of a Single Biome world.
++
++/** FlatLevelGeneratorSettings: the layers from the world's bottom up; `structure_overrides`: the structure sets placed */
++export type FlatSettings = {
++  layers: Array<{ block: string, height: number }>
++  biome: string
++  features: boolean
++  lakes: boolean
++  structure_overrides?: string[]
++}
++
++export const DEFAULT_BIOME = 'minecraft:plains'
++
++/** FlatLevelGeneratorSettings.getDefault: what Superflat is without Customize (the `flat` world preset) */
++export const defaultFlat = (): FlatSettings => ({
++  layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }, { block: 'minecraft:grass_block', height: 1 }],
++  biome: DEFAULT_BIOME,
++  features: false,
++  lakes: false,
++  structure_overrides: ['minecraft:strongholds', 'minecraft:villages'],
++})
++
++/** DimensionType.Y_SIZE: the most the layers are together */
++const MAX_HEIGHT = 4064
++
++const id = (name: string) => (name.includes(':') ? name : `minecraft:${name}`)
++
++/** a preset's code: "minecraft:bedrock,2*minecraft:dirt,minecraft:grass_block;minecraft:plains" (FlatLayerInfo.toString) */
++export const flatCode = (flat: FlatSettings) => `${flat.layers.map(({ block, height }) => (height === 1 ? block : `${height}*${block}`)).join(',')};${flat.biome}`
++
++/**
++ * PresetFlatWorldScreen.fromString: the settings a code stands for — its layers and biome, the rest (structures,
++ * features, lakes) `from`'s, the preset's it was picked or edited from —; the default's for a code whose layers cannot
++ * be read (a number or a block the game does not know), plains for an unknown biome. `isBlock`, `isBiome`: what is known.
++ */
++export const parseFlatCode = (code: string, from: FlatSettings, isBlock: (id: string) => boolean, isBiome: (id: string) => boolean): FlatSettings => {
++  const [layersText, biomeText] = code.split(';')
++  const layers: FlatSettings['layers'] = []
++  let total = 0
++  // (String.split: no empty layers after the last comma)
++  for (const text of layersText.replace(/,+$/, '').split(',')) {
++    const star = text.indexOf('*')
++    const height = star < 0 ? 1 : /^[+-]?\d{1,10}$/.test(text.slice(0, star)) ? Math.max(Number(text.slice(0, star)), 0) : undefined
++    const name = text.slice(star + 1)
++    if (height === undefined || !/^(?:[\d._a-z-]+:)?[\d./_a-z-]+$/.test(name) || !isBlock(id(name))) return defaultFlat()
++    if (total >= MAX_HEIGHT) break
++    const kept = Math.min(height, MAX_HEIGHT - total)
++    layers.push({ block: id(name), height: kept })
++    total += kept
++  }
++  const biome = biomeText !== undefined && isBiome(id(biomeText)) ? id(biomeText) : DEFAULT_BIOME
++  return { ...from, layers, biome }
++}
++
++const preset = (display: string, settings: FlatSettings) => ({ display, settings })
++const flat = (layers: Array<[height: number, block: string]>, biome: string, structures: string[], { features = false, lakes = false } = {}): FlatSettings => ({
++  layers: layers.map(([height, block]) => ({ block: id(block), height })), biome: id(biome), features, lakes, structure_overrides: structures.map(id),
++})
++/** the game's presets: the item each is shown by, its settings; its name is the game's flat_world_preset.minecraft.<id> */
++export const FLAT_PRESETS = {
++  classic_flat: preset('grass_block', flat([[1, 'bedrock'], [2, 'dirt'], [1, 'grass_block']], 'plains', ['villages'])),
++  tunnelers_dream: preset('stone', flat([[1, 'bedrock'], [230, 'stone'], [5, 'dirt'], [1, 'grass_block']], 'windswept_hills', ['mineshafts', 'strongholds'], { features: true })),
++  water_world: preset('water_bucket', flat([[1, 'bedrock'], [64, 'deepslate'], [5, 'stone'], [5, 'dirt'], [5, 'gravel'], [90, 'water']], 'deep_ocean', ['ocean_ruins', 'shipwrecks', 'ocean_monuments'])),
++  overworld: preset('short_grass', flat([[1, 'bedrock'], [59, 'stone'], [3, 'dirt'], [1, 'grass_block']], 'plains', ['villages', 'mineshafts', 'pillager_outposts', 'ruined_portals', 'strongholds'], { features: true, lakes: true })),
++  snowy_kingdom: preset('snow', flat([[1, 'bedrock'], [59, 'stone'], [3, 'dirt'], [1, 'grass_block'], [1, 'snow']], 'snowy_plains', ['villages', 'igloos'])),
++  bottomless_pit: preset('feather', flat([[2, 'cobblestone'], [3, 'dirt'], [1, 'grass_block']], 'plains', ['villages'])),
++  desert: preset('sand', flat([[1, 'bedrock'], [3, 'stone'], [52, 'sandstone'], [8, 'sand']], 'desert', ['villages', 'desert_pyramids', 'mineshafts', 'strongholds'], { features: true })),
++  redstone_ready: preset('redstone', flat([[1, 'bedrock'], [3, 'stone'], [116, 'sandstone']], 'desert', [])),
++  the_void: preset('barrier', flat([[1, 'air']], 'the_void', [], { features: true })),
++}
++
++/** the game's name of each in English, where it is not its id's words (the language files have the others') */
++const ENGLISH = { tunnelers_dream: 'Tunnelers\' Dream' } as Record<string, string>
++/** an id's words, as the game's English names them: old_growth_pine_taiga, Old Growth Pine Taiga */
++export const englishName = (name: string) => ENGLISH[name] ?? name.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' ')
++
++/** the 26.3 biomes (the worldgen registry's) */
++export const BIOMES = ('badlands bamboo_jungle basalt_deltas beach birch_forest cherry_grove cold_ocean crimson_forest dappled_forest dark_forest deep_cold_ocean deep_dark '
++  + 'deep_frozen_ocean deep_lukewarm_ocean deep_ocean desert dripstone_caves end_barrens end_highlands end_midlands eroded_badlands flower_forest forest frozen_ocean frozen_peaks '
++  + 'frozen_river grove ice_spikes jagged_peaks jungle lukewarm_ocean lush_caves mangrove_swamp meadow mushroom_fields nether_wastes ocean old_growth_birch_forest '
++  + 'old_growth_pine_taiga old_growth_spruce_taiga pale_garden plains river savanna savanna_plateau small_end_islands snowy_beach snowy_plains snowy_slopes snowy_taiga '
++  + 'soul_sand_valley sparse_jungle stony_peaks stony_shore sulfur_caves sunflower_plains swamp taiga the_end the_void warm_ocean warped_forest windswept_forest '
++  + 'windswept_gravelly_hills windswept_hills windswept_savanna wooded_badlands').split(' ')
+diff --git a/src/worldRecreation.ts b/src/worldRecreation.ts
+new file mode 100644
+index 0000000..ac1f0c1
+--- /dev/null
++++ b/src/worldRecreation.ts
+@@ -0,0 +1,41 @@
++// Orthros: the game rules Re-Create starts from (CreateWorldScreen.createFromExisting: the world's own, not the game's
++// defaults), as Create New World keeps them — by their 26.x ids, those that are not the default: from a level.dat of
++// this browser's worlds (their names before 26.1 and text values, as GameRuleRegistryFix reads them: `disableRaids` and
++// the two movement checks mean the opposite) or a private world's own (its numbers, Orthros' /worlds/<id>/options).
++import { GAME_RULES, parseGameRuleValue } from './opToolsProtocol'
++import { readLevelDat } from './loadSave'
++
++/** each rule's name before 26.1 */
++const OLD_NAMES: Record<string, string> = Object.fromEntries(('advance_time doDaylightCycle,advance_weather doWeatherCycle,allow_entering_nether_using_portals allowEnteringNetherUsingPortals,block_drops doTileDrops,'
++  + 'block_explosion_drop_decay blockExplosionDropDecay,command_blocks_work commandBlocksEnabled,command_block_output commandBlockOutput,drowning_damage drowningDamage,'
++  + 'elytra_movement_check disableElytraMovementCheck,ender_pearls_vanish_on_death enderPearlsVanishOnDeath,entity_drops doEntityDrops,fall_damage fallDamage,fire_damage fireDamage,'
++  + 'fire_spread_radius_around_player fireSpreadRadiusAroundPlayer,forgive_dead_players forgiveDeadPlayers,freeze_damage freezeDamage,global_sound_events globalSoundEvents,'
++  + 'immediate_respawn doImmediateRespawn,keep_inventory keepInventory,lava_source_conversion lavaSourceConversion,limited_crafting doLimitedCrafting,locator_bar locatorBar,'
++  + 'log_admin_commands logAdminCommands,max_block_modifications commandModificationBlockLimit,max_command_forks maxCommandForkCount,max_command_sequence_length maxCommandChainLength,'
++  + 'max_entity_cramming maxEntityCramming,max_minecart_speed minecartMaxSpeed,max_snow_accumulation_height snowAccumulationHeight,mob_drops doMobLoot,mob_explosion_drop_decay mobExplosionDropDecay,'
++  + 'mob_griefing mobGriefing,natural_health_regeneration naturalRegeneration,player_movement_check disablePlayerMovementCheck,players_nether_portal_creative_delay playersNetherPortalCreativeDelay,'
++  + 'players_nether_portal_default_delay playersNetherPortalDefaultDelay,players_sleeping_percentage playersSleepingPercentage,projectiles_can_break_blocks projectilesCanBreakBlocks,pvp pvp,raids disableRaids,'
++  + 'random_tick_speed randomTickSpeed,reduced_debug_info reducedDebugInfo,respawn_radius spawnRadius,send_command_feedback sendCommandFeedback,show_advancement_messages announceAdvancements,'
++  + 'show_death_messages showDeathMessages,spawner_blocks_work spawnerBlocksEnabled,spawn_mobs doMobSpawning,spawn_monsters spawnMonsters,spawn_patrols doPatrolSpawning,spawn_phantoms doInsomnia,'
++  + 'spawn_wandering_traders doTraderSpawning,spawn_wardens doWardenSpawning,spectators_generate_chunks spectatorsGenerateChunks,spread_vines doVinesSpread,tnt_explodes tntExplodes,'
++  + 'tnt_explosion_drop_decay tntExplosionDropDecay,universal_anger universalAnger,water_source_conversion waterSourceConversion').split(',').map(pair => pair.split(' ')))
++const OPPOSITE = new Set(['elytra_movement_check', 'player_movement_check', 'raids'])
++
++/** `stored`: a world's rules by id (with or without `minecraft:`) or old name, each a text, a number (a flag: 0 or 1) or a boolean */
++export const creationGameRules = (stored: Record<string, unknown> = {}) => {
++  const rules: Record<string, boolean | number> = {}
++  for (const rule of GAME_RULES) {
++    const old = OLD_NAMES[rule.id]
++    const current = stored[rule.id] ?? stored[`minecraft:${rule.id}`]
++    const raw = current ?? stored[old]
++    if (raw === undefined) continue
++    let value = rule.type === 'boolean' && typeof raw === 'number' ? raw !== 0 : parseGameRuleValue(rule, String(raw))
++    if (value === undefined) continue
++    if (current === undefined && old !== rule.id && OPPOSITE.has(rule.id)) value = !value
++    if (value !== rule.default) rules[rule.id] = value
++  }
++  return rules
++}
++
++/** A world of this browser's, from its level.dat. */
++export const localWorldGameRules = async (worldPath: string) => creationGameRules((await readLevelDat(worldPath))?.levelDat?.GameRules as Record<string, unknown> | undefined)
+diff --git a/src/worldScreens.ts b/src/worldScreens.ts
+index a2cca1b..3987cd4 100644
+--- a/src/worldScreens.ts
++++ b/src/worldScreens.ts
+@@ -14,6 +14,7 @@ import * as nbt from 'prismarine-nbt'
+ import { gzip } from 'node-gzip'
+ import { uiText } from './uiLanguage'
+ import { mkdirRecursive } from './browserfs'
++import type { FlatSettings } from './worldCustomization'
+ 
+ export { javaStringHash, parseJavaSeed } from './javaSeed'
+ 
+@@ -36,6 +37,11 @@ export type WorldCreation = {
+   seed: string
+   structures: boolean
+   bonusChest: boolean
++  /** what it is customised with (react/WorldCustomizeScreens.tsx); absent: the game's defaults */
++  flat?: FlatSettings | null
++  biome?: string
++  gameRules?: Record<string, boolean | number>
++  experiments?: string[]
+   /** the client version the world is played with (this browser's worlds) */
+   version?: string
+ }
+@@ -142,6 +148,28 @@ const worldTypeOf = (levelDat: Record<string, any>): WorldType => {
+   return 'normal'
+ }
+ 
++/**
++ * A level.dat's superflat settings (Space Squid's generatorOptions and the game's before 1.16, the game's WorldGenSettings
++ * since), or undefined; and its Single Biome's biome, the same two ways.
++ */
++const flatOf = (levelDat: Record<string, any>): FlatSettings | undefined => {
++  const generator = levelDat.WorldGenSettings?.dimensions?.['minecraft:overworld']?.generator
++  const saved = generator?.type === 'minecraft:flat' ? generator.settings : levelDat.generatorName?.toLowerCase?.() === 'flat' ? levelDat.generatorOptions : undefined
++  if (!Array.isArray(saved?.layers)) return undefined
++  const sets = saved.structure_overrides
++  return {
++    layers: saved.layers.map(({ block, height }) => ({ block: String(block), height: Number(height) })),
++    biome: saved.biome ?? 'minecraft:plains',
++    features: !!saved.features,
++    lakes: !!saved.lakes,
++    ...sets === undefined ? {} : { structure_overrides: [sets].flat() },
++  }
++}
++const singleBiomeOf = (levelDat: Record<string, any>): string | undefined => {
++  const source = levelDat.WorldGenSettings?.dimensions?.['minecraft:overworld']?.generator?.biome_source
++  return source?.type === 'minecraft:fixed' ? source.biome : levelDat.generatorOptions?.biome_source?.options?.biomes?.[0]
++}
++
+ /**
+  * A world's summary from its folder: level.dat's (the game's LevelSummary) — its game mode the world's (GameType); a
+  * world saved before this client wrote it: its player's (level.dat's Player, else the player's file) —, `player` the
+@@ -197,6 +225,9 @@ export const readLocalWorld = async (worldsPath: string, folder: string, player:
+       seed,
+       structures,
+       bonusChest: !!(levelDat.BonusChest ?? levelDat.WorldGenSettings?.bonus_chest),
++      // (its game rules: worldRecreation.ts, read when Re-Create is clicked)
++      flat: flatOf(levelDat),
++      biome: singleBiomeOf(levelDat),
+       version: levelDat.Version?.Name,
+     },
+   }
+@@ -232,6 +263,7 @@ export const worldDateLine = (folder: string, lastPlayed: number | null | undefi
+ /** The game's third line's parts (LevelSummary.createInfo): the game mode (Hardcore in red), commands, version. */
+ export const worldInfoParts = ({ gameMode, hardcore, commands, version }: { gameMode: string, hardcore: boolean, commands: boolean, version?: string }) => ({
+   mode: hardcore ? uiText('gameMode.hardcore', 'Hardcore Mode!') : uiText(`gameMode.${gameMode}`, `${gameMode[0]?.toUpperCase()}${gameMode.slice(1)} Mode`),
++  commandsPart: commands ? `, ${uiText('selectWorld.commands', 'Commands')}` : '',
+   rest: `${commands ? `, ${uiText('selectWorld.commands', 'Commands')}` : ''}, ${uiText('selectWorld.version', 'Version:')} ${version || uiText('selectWorld.versionUnknown', 'unknown')}`,
+ })
+ 
+@@ -275,29 +307,38 @@ const grabWorldIcon = async () => new Promise<Blob | null>(resolve => {
+ 
+ let iconSession = 0
+ /**
+- * Once a world of this browser is loaded: its icon taken when it has none (the game tries each second until it has one;
+- * here 10 times at most), nothing for a server, a world opened read-only, or one that has its icon.
++ * Once a world is loaded: its icon taken when it has none (the game tries each second until it has one; here 10 times at
++ * most), while it is still the one played (`played`), and kept by `keep`: this browser's world below, a private world by
++ * Orthros (SingleplayerProvider).
+  */
+-const takeIconIfNeeded = async (worldFolder: string, isWritable: () => boolean) => {
++export const takeWorldIcon = async (played: () => boolean, hasIcon: () => Promise<boolean>, keep: (png: Blob) => Promise<unknown>) => {
+   const session = ++iconSession
+-  if (await hasWorldIcon(worldFolder)) return
++  if (await hasIcon()) return
+   for (let attempt = 0; attempt < 10; attempt++) {
+     // eslint-disable-next-line no-await-in-loop
+     await new Promise(resolve => { setTimeout(resolve, 1000) })
+-    const local = (globalThis as any).localServer
+-    if (session !== iconSession || !local || local.options?.worldFolder !== worldFolder || !isWritable()) return
++    if (session !== iconSession || !played()) return
+     // eslint-disable-next-line no-await-in-loop
+     const blob = await grabWorldIcon()
+     if (!blob) continue
+     try {
+       // eslint-disable-next-line no-await-in-loop
+-      await fs.promises.writeFile(`${worldFolder}/icon.png`, Buffer.from(await blob.arrayBuffer()))
++      await keep(blob)
+     } catch (error) {
+       console.warn('world icon not written', error)
+     }
+     return
+   }
+ }
++/** nothing for a server, a world opened read-only, or one that has its icon */
++const takeIconIfNeeded = async (worldFolder: string, isWritable: () => boolean) => takeWorldIcon(
++  () => {
++    const local = (globalThis as any).localServer
++    return !!local && local.options?.worldFolder === worldFolder && isWritable()
++  },
++  async () => hasWorldIcon(worldFolder),
++  async png => fs.promises.writeFile(`${worldFolder}/icon.png`, Buffer.from(await png.arrayBuffer()))
++)
+ 
+ /** The world icon taken at each world load of this browser's single player (`isWritable`: its folder can be written). */
+ export const watchWorldIcons = (isWritable: () => boolean) => {

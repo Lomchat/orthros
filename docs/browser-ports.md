@@ -4523,13 +4523,13 @@ Source patch `0136-recipe-book-keyboard.patch` moves focus to the recipe book on
 
 Source patch `0137-inventory-keyboard.patch` makes Tab move between inventory slot groups and the arrow keys move within each group. Enter and Space use the primary click. Control uses the secondary click and Shift moves the stack between the player inventory and the container or hotbar. Moving with the arrow keys while holding Enter or Space spreads the carried stack. The player's hotbar, off-hand and drop bindings act on the focused slot. The narrator reads the item and its position using a local voice. Creative tabs and their item grid support keyboard focus. [Minecraft Java Edition 26.4 accessibility changes](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)
 
-Wave 5b (release r18, `keyboard-and-menus`) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world or a dialog's choice), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only.
+Source patch `0167-keyboard-and-menus.patch` (r18) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world or a dialog's choice), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only.
 
 Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock. The other animals': "Every animal's and monster's own poses".
 
 ### Minecraft client r13
 
-Source patches `0139`–`0141` animate piston block entities from their NBT, and the head from a piston's event. After r17 the whole of it is made again: "Pistons", below.
+Source patches `0139`–`0141` animate piston block entities from their NBT, and the head from a piston's event. `0168-pistons-push.patch` (r18) makes the whole of it again: "Pistons", below.
 
 ### Minecraft client r17
 
@@ -4548,6 +4548,36 @@ Applied in this order: `0162` is made over the five others (their code weighs 6 
 game data; the tooltips' tables of 26.3 and 26.4 come once the world shows). The renderer's patch is one file that four of
 them change: each carries the merged state at its own place. The servers' side of r17 (private worlds for guests, the
 browser worlds' import, the players' real address) is in Orthros' own code.
+
+### Minecraft client r18
+
+Source patches `0163`–`0170` (2026-12-15), applied in this order, each described where its subject is:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0163-small-leftovers` | shulker boxes, mobs without AI, emoji in names, long labels that scroll | just below |
+| `0164-older-versions-complete` | what 1.20.4, 1.16.5 and 1.12.2 lacked: statistics, recipe book, loom, paintings, hearts, pick block | "Older client versions, complete" |
+| `0165-world-import-terrains` | a browser world of any terrain copied, with its Nether, its End and its creatures, which the browser's worlds now keep | below, "Copy a browser world to Orthros"; `tools/minecraft/world-import.md` |
+| `0166-create-world-complete` | Superflat and Single Biome customised, game rules, experiments; a private world's icon and simulation distance | below, "What a world is customised with" |
+| `0167-keyboard-and-menus` | the keyboard and the narrator in every screen; carts of the Minecart Improvements | above, after `0137-inventory-keyboard.patch` |
+| `0168-pistons-push` | pistons slide all they push or pull, and carry the player | "Pistons" |
+| `0169-animal-poses-complete` | the game's models and poses for the last 35 mobs, the dragon's death | "Every animal's and monster's own poses" |
+| `0170-fluids-tints-mipmaps` | biome borders, full-size textures, items' tints, the game's texture filtering | "Biome borders", "Terrain textures" |
+
+Two dependencies' patches are one file each, changed by several of them: `minecraft-renderer` (`0164`, `0168`, `0169`, `0170`) and
+`@zardoy/flying-squid` (`0165`, `0166`); each source patch carries the merged state at its place. Where they meet: a block a piston
+moves and the block a falling block lands as take their biome's colour by one function (`movingBlockTints` and
+`fallingBlockTints`, `src/mineflayer/blockTints.ts`); a superflat world with its own layers, made by the game's generator, may
+have its untouched land left out of a large copy as any other terrain's, and is copied with no layer (a world of air) or a layer of
+height 0 (none) as the game takes them. The mip levels and RGSS are the default on an ordinary computer only: a GPU the client
+counts as weak (`defaultOptions.ts` `plainTextures`: the test of the Cloud Distance's default — low and mid-range phones' GPUs,
+software renderers —, and any phone or tablet) starts with r17's plain textures; a setting a player chose is kept everywhere. A
+computer's slow integrated GPU is not told apart: there it is for the player to set them off.
+
+`0163-small-leftovers.patch`: a shulker box is placed at once facing the clicked side; a mob without AI (`NoAI`) is no longer made to
+fall between two packets; item and world names hold emoji (`patches/prismarine-nbt@2.8.0.patch`: NBT strings are Java's modified
+UTF-8, which Orthros' own reader takes too); a button's or slider's label longer than its place scrolls as the game's does
+(`FitScrollingText`, `src/react/ScrollingText.tsx`), a server dialog's included.
 
 ### What a first visit downloads
 
@@ -4612,7 +4642,8 @@ once the server's list, cached some seconds, named the player; its SHOWN is each
 
 The six patches of r17 together (2026-12-15): 1,765 KB before the title screen, 1,101 more for a join; by `check.mjs --net 85`
 the world shown at 50.6 and 49.8 s with 3,541 and 3,530 KB over HTTP — by r16's `check.mjs` 52.7 and 52.6 s, 3,575 KB,
-where r16 took 68.9 s and 4,697 KB the same day.
+where r16 took 68.9 s and 4,697 KB the same day. With the eight of r18 (2026-12-16): 1,780 KB before the title screen, 1,103 more for a
+join, the world shown at 50.1 s with 3,533 KB over HTTP (other checks running on the machine).
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -4649,9 +4680,9 @@ Source patch `0159-entity-live-state.patch`.
 - **Decorated pots.** Their tooltip and chat links read 26.3's component (a stack for each side) and the list of items before it.
 - `src/entityLiveState.test.ts` sends moves through the renderer's own `Entities` and reads what is drawn; `vitest.config.ts` gives such tests an empty version of the model data the build makes.
 
-### Pistons (after r17)
+### Pistons (r18)
 
-Read in the 26.3 client jar (`PistonBaseBlock.triggerEvent` and `moveBlocks`, `PistonStructureResolver`,
+Source patch `0168-pistons-push.patch`. Read in the 26.3 client jar (`PistonBaseBlock.triggerEvent` and `moveBlocks`, `PistonStructureResolver`,
 `PistonMovingBlockEntity`, `PistonHeadRenderer`, `Entity.limitPistonMovement`). A server says only that a piston extends or
 retracts (`block_action`), then, three ticks later, where each block is: the game's client works out the rest in its own
 world, and so does this one now, in code and a table of their own (a chunk that comes three seconds after the world shows,
@@ -8173,7 +8204,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   minecraft-data's list (`WorldView.biomesByServerRegistry`, set by the client's `src/index.ts`), and the sky and fog
   read each biome of that list by its name in the registry the server sent (a warm ocean had a warped forest's purple
   fog, a swamp a taiga's water).
-- **Biome borders** (r18; the renderer's `src/mesher-shared/biomeZoom.ts` and `src/lib/blockBiome.ts`, the client's
+- **Biome borders** (r18, `src-patches/0170-fluids-tints-mipmaps.patch`; the renderer's `src/mesher-shared/biomeZoom.ts` and `src/lib/blockBiome.ts`, the client's
   `src/mineflayer/blockTints.ts`; `BiomeManager` of the 26.3 client). A chunk holds one biome per 4x4x4 cell from 1.15
   to 26.3, and the game gives a block the biome of one of the eight cells around it: the nearest once each cell is moved
   by an offset drawn from its place and the world's hashed seed (in the login and respawn packets). Until r17 the
@@ -8188,7 +8219,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   it) nor the versions before 1.15 (one biome per column) need it. `biomeZoom.test.ts` holds 26.3's own answers (its
   client jar run with Java 25, 384,000 blocks by a digest) and the blended colours along a border, at the world's floor
   and over a chunk's edge.
-- **Terrain textures** (r18): the assets package's blocks atlas has every texture at 16x16. Those the game has larger
+- **Terrain textures** (r18, `src-patches/0170-fluids-tints-mipmaps.patch`): the assets package's blocks atlas has every texture at 16x16. Those the game has larger
   keep their own size in the atlas the client makes (`lib/blockEntityTextures.ts` `largerBlockTextures`; it still fits
   1024x1024): flowing water and lava, 32x32 from the animations' frames — 16 texels a block where they showed 8 —, and
   the shelves', dried ghasts' tentacles', shelf mushrooms' (32) and straw beds' (64), taken from the client jar at each
@@ -8612,7 +8643,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     (the game's client plays it itself), its digging and emerging particles and the breeze's ground and jump-trail
     particles, items held by the copper golem and the block on its antenna, a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
     as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
-- **Every animal's and monster's own poses** (package animal-poses-complete, 2026-12-15: the renderer's `modelPoses.ts`,
+- **Every animal's and monster's own poses** (`src-patches/0169-animal-poses-complete.patch`, 2026-12-15: the renderer's `modelPoses.ts`,
   `animalModels.ts`, `monsterModels.ts`, `dragonModel.ts`, `dragonPhases.ts`, `modelItems.ts`, `surfaceEffects.ts`,
   `laterModels.ts` and `three/transientBlocks.ts`; the client's `src/entityPoseEvents.ts`, `src/keyframeAnimations.ts`,
   `src/dragonPodium.ts`). 35 mobs were still drawn with the renderer's own older models, standing in their rest pose or
@@ -9875,7 +9906,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     (`src-patches/0080-private-worlds-26-3.patch`): a world is joined with its own `clientVersion` (the manager's), the
     loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
     Optimize World (`src/react/OptimizeWorld.tsx`).
-  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`, `0160-world-import-fidelity.patch`): in Singleplayer, open
+  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`, `0160-world-import-fidelity.patch`, `0165-world-import-terrains.patch`): in Singleplayer, open
     **In this browser**, select a 1.21.4 world and choose **Edit → Copy to Orthros**: any world type of the browser's
     creation screen (the debug world excepted), its Nether and its End, its creatures. The client
     sends the ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
@@ -10013,7 +10044,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     name typed once Escape closed it; a name typed with spaces around it saved trimmed ("Renommé"); a deletion refused
     by the folder shows "Échec de la suppression du monde" in red, and Delete again deletes it. Not done: Open World Folder /
     Optimize World (a browser has neither).
-  - **What a world is customised with** (r18; read in the 26.3 client's CreateFlatWorldScreen, PresetFlatWorldScreen,
+  - **What a world is customised with** (r18, `src-patches/0166-create-world-complete.patch`; read in the 26.3 client's CreateFlatWorldScreen, PresetFlatWorldScreen,
     CreateBuffetWorldScreen, WorldCreationGameRulesScreen, ExperimentsScreen, PresetEditor): the screens are
     `src/react/WorldCustomizeScreens.tsx`, loaded when first opened, over Create New World, which keeps its state under
     them; Done keeps the changes, Cancel or Escape drops them.
@@ -10401,10 +10432,12 @@ no account of the game's publisher — single player (an Orthros account's priva
     up to 15 s), not on the client. One 404 in the page's console in each run, not identified (the dev server logs no
     requests).
 
-### Older client versions, complete (release r18, wave 5b, package `older-versions-complete`)
+### Older client versions, complete (r18)
+
+Source patch `0164-older-versions-complete.patch`.
 
 The versions offered besides 26.x and 1.21.4 are 1.20.4, 1.16.5 and 1.12.2. What each lacked, read in that version's own
-client jar (javap on the official jar and mappings), now done in the client tree (patch of release r18):
+client jar (javap on the official jar and mappings), now done:
 
 - **Statistics, 1.12.2.** Its packet is name based (`stat.walkOneCm`, one entry per statistic). `scripts/orthros/legacyStats12.py`
   reads the 50 basic statistics of `StatList` (formatter classes: default, time, distance, divide by ten) into `src/legacyStats12.ts`;
