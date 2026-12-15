@@ -65,6 +65,7 @@ import { leanPackages, withLeanPackage } from './ports/openmw-lean.js';
 import { re3EngineFiles, re3Installed, re3Modes, re3Module } from './ports/re3.js';
 import { clientConfig, clientPage, minecraftApi, minecraftGateway, minecraftInstalled, minecraftModes, minecraftPacks, nameRegistry, namesFile, PROXY_PATH, soundPackFile } from './ports/minecraft.js';
 import { minecraftWorlds } from './ports/minecraft-worlds.js';
+import { UPLOAD_TOTAL_MS } from './ports/minecraft-world-upload.js';
 import { minecraftLan } from './ports/minecraft-lan.js';
 import { mmoApi } from './mmo.js';
 import { SimLink } from './sim-link.js';
@@ -2665,6 +2666,8 @@ export function createServer(opts = {}) {
       return send(res, 500, String(e.stack || e));
     }
   });
+  // (a whole request may take as long as a browser world's upload on a slow line: Node's own limit, 5 minutes, cut it)
+  server.requestTimeout = UPLOAD_TOTAL_MS + 60_000;
   // WebSockets: the virtual LAN of the Win32 games (/api/lan), the multiplayer relay of the ports (/api/udp/<manifest>),
   // the Minecraft gateway and its LAN worlds' hosts (/api/minecraft/<manifest>/lan/host) and the shared worlds
   // (/api/mmo/<version>/ws) (on a server with accounts, multiplayer is for signed-in players)

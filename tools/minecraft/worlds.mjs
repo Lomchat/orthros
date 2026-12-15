@@ -616,9 +616,11 @@ async function importBrowserWorld(req, res, owner, player) {
     await fs.promises.writeFile(archive, bytes, { flag: 'wx', mode: 0o600, signal: cancel.signal });
     const result = await convertBrowserWorld(archive, path.join(stage, 'world'), player, cancel.signal);
     cancel.signal.throwIfAborted();
+    if (result.failed) throw Object.assign(new Error('world conversion out of time'), { status: 504, error: result.failed });
     if (result.refused) {
-      console.log(`browser world import refused for ${owner}: ${result.refused}`);
-      return [422, { error: 'importUnsupported' }];
+      console.log(`browser world import refused for ${owner}: ${result.refused} ${JSON.stringify(result.detail)}`);
+      // (why, for the player: refusalReason, and what it names — an item, a block, a file of the archive)
+      return result.reason === 'size' ? [413, { error: 'importSize', reason: 'world' }] : [422, { error: 'importUnsupported', reason: result.reason, detail: result.detail }];
     }
     const checked = worldRequest(result.settings);
     if (checked.error) throw new Error(`imported world settings: ${checked.error}`);

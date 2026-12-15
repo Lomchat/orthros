@@ -4,13 +4,15 @@ export const string = (s) => { const b = Buffer.from(s), n = Buffer.alloc(2); n.
 const int = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
 const payload = ([type, value]) => {
   if (type === 1) return Buffer.from([value & 255]);
+  if (type === 2) { const b = Buffer.alloc(2); b.writeInt16BE(value); return b; }
   if (type === 3) return int(value);
   if (type === 4) { const b = Buffer.alloc(8); b.writeBigInt64BE(BigInt(value)); return b; }
   if (type === 12) { const b = Buffer.alloc(value.length * 8 + 4); b.writeInt32BE(value.length); value.forEach((v, i) => b.writeBigInt64BE(BigInt.asIntN(64, v), 4 + i * 8)); return b; }
+  if (type === 5) { const b = Buffer.alloc(4); b.writeFloatBE(value); return b; }
   if (type === 6) { const b = Buffer.alloc(8); b.writeDoubleBE(value); return b; }
   if (type === 8) return string(value);
   if (type === 9) return Buffer.concat([Buffer.from([value[0]]), int(value[1].length), ...value[1].map(v => payload([value[0], v]))]);
-  if (type === 10) return Buffer.concat([...Object.entries(value).map(([name, tag]) => Buffer.concat([Buffer.from([tag[0]]), string(name), payload(tag)])), Buffer.from([0])]);
+  if (type === 10) return Buffer.concat([...Object.entries(value).filter(([, tag]) => tag).map(([name, tag]) => Buffer.concat([Buffer.from([tag[0]]), string(name), payload(tag)])), Buffer.from([0])]);
   throw Error('fixture tag');
 };
 export const nbt = (value) => Buffer.concat([Buffer.from([10, 0, 0]), payload([10, value])]);

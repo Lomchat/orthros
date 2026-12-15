@@ -1,10 +1,13 @@
-// The public server admits one upload at a time; the manager enforces the same
+// The public server admits a few uploads at a time (minecraft-worlds.js); the manager enforces the same
 // size limit independently on its loopback endpoint.
 export const WORLD_IMPORT_ZIP_MAX = 32 * 1024 * 1024;
-const UPLOAD_MS = 60_000;
+// A slow line is not a lost one: the upload ends when nothing has come for IDLE_MS, or after TOTAL_MS whatever comes
+// (32 MiB at 56 KB/s). server.js lets a request last that long (UPLOAD_TOTAL_MS).
+const IDLE_MS = 30_000;
+export const UPLOAD_TOTAL_MS = 10 * 60_000;
 
 /** Read a bounded ZIP before giving it to the converter. */
-export async function readWorldUpload(req, signal) {
+export async function readWorldUpload(req, signal, { idleMs = IDLE_MS, totalMs = UPLOAD_TOTAL_MS } = {}) {
   const type = req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
   const encoding = req.headers['content-encoding'];
   if (type !== 'application/zip' || (encoding && encoding !== 'identity')) return { status: 415, error: 'importType' };
@@ -14,7 +17,7 @@ export async function readWorldUpload(req, signal) {
   return new Promise((resolve, reject) => {
     let length = 0, bytes;
     const finish = (result) => {
-      clearTimeout(timer);
+      clearTimeout(idle); clearTimeout(total);
       req.pause();
       req.removeListener('data', data);
       req.removeListener('end', end);
@@ -25,6 +28,7 @@ export async function readWorldUpload(req, signal) {
       else resolve(result);
     };
     const data = (chunk) => {
+      idle.refresh();
       if (length + chunk.length > capacity) { finish({ status: 413, error: 'importSize' }); return; }
       bytes ??= Buffer.allocUnsafe(capacity);
       chunk.copy(bytes, length);
@@ -35,7 +39,8 @@ export async function readWorldUpload(req, signal) {
       : { status: 400, error: 'importUnsupported' });
     const fail = () => finish({ status: 400, error: 'importUnsupported' });
     const abort = () => finish();
-    const timer = setTimeout(() => finish({ status: 408, error: 'importTimeout' }), UPLOAD_MS);
+    const late = () => finish({ status: 408, error: 'importUpload' });
+    const idle = setTimeout(late, idleMs), total = setTimeout(late, totalMs);
     req.once('error', fail);
     req.once('aborted', fail);
     req.once('end', end);

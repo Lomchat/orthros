@@ -1,24 +1,39 @@
 # Importing a browser world
 
-On a named Orthros account, open **Singleplayer → In this browser**, select a supported
+On a named Orthros account, open **Singleplayer → In this browser**, select a superflat
 world, then choose **Edit → Copy to Orthros**. The private copy opens with Minecraft 26.3.
-The browser's copy stays playable in the local tab. Uploads are limited to 32 MiB and the
-exact uploaded archive remains in the private copy's storage as `browser-source.zip`.
+The browser's copy stays playable in the local tab. The client deflates the archive (2.5 MB
+of a flat world are 200 KB); uploads are limited to 32 MiB and the exact uploaded archive
+remains in the private copy's storage as `browser-source.zip`.
 
-The importer accepts a subset of Space Squid 1.21.4 superflat Overworld saves. It verifies
-the default flat layer layout from terrain that has not been edited and uses the save's
-seed, biome, game mode, difficulty, rules and spawn. It copies edited chunks, the supported
-single-player inventory, position, health, experience and statistics to the reserved
-Minecraft name of the signed-in account. Supported block entities are ordinary chests
-with plain vanilla stacks validated against the official item registry and stack limits. Enchanted or damaged items, extra players, visited
-dimensions, custom terrain and other entity data require their own conversion. The import
-refuses unsupported data before publishing a world.
+The importer takes Space Squid 1.21.4 superflat Overworld saves (the other terrains, the
+Nether and the End, and creatures are not converted yet). It verifies the flat layers from
+terrain that has not been edited, reads the biome there, at the grass — the sections under
+y 0 keep Space Squid's default biome —, and uses the save's seed, game mode, difficulty,
+rules, time, weather and spawn. Edited chunks are copied as they are, with their block
+entities: chests, barrels, furnaces, shulker boxes, signs and the others.
+
+The owner's copy is the player of `level.dat`, under the reserved Minecraft name of the
+signed-in account: inventory, armour, off hand, ender chest, position, bed, health, hunger,
+effects, experience and statistics. The other files of `playerdata/` (an earlier name, the
+guests of a world open to LAN) keep their own names when they convert; one that does not is
+left out, the source archive keeps it.
+
+Nothing is refused for its kind. Each stack, block state and block entity goes through
+Mojang's DataFixer and is read by the 26.3 server's own code: it is refused only when the
+game would drop or change it. The refusal names it: the answer is `422 { error:
+"importUnsupported", reason, detail }` (`refusalReason` in `world-import.mjs`), the client
+shows a text per reason (`worldImportRefusal.ts`). `413 importSize` is a world over the
+limits below, `408 importUpload` an upload that stalled for 30 s or took over 10 minutes,
+`504 importTimeout` a conversion over its 90 s.
 
 The manager runs `world-import-materialize.mjs` and `WorldImportMaterialize.java` in a
 bounded subprocess. Mojang's 26.3 DataFixer writes the vanilla world, moves its regions
 into `dimensions/minecraft/overworld/region` and separates game rules and generation
 settings into `data/minecraft`. The source archive and complete copy are published
-together under the account, within its world count and storage quotas.
+together under the account, within its world count and storage quotas. Up to three uploads
+are received at once; conversions run one at a time, in turn. A world of 7,921 chunks takes
+21 s, the 625 of the test export 11 s.
 
 ## Inspecting a source offline
 
@@ -45,7 +60,8 @@ the new destination and writes these files.
 The accepted archive format is single-disk ZIP32 with STORE or DEFLATE records and
 matching local and central headers. The validator checks recognized paths, record ranges,
 CRC and expanded size. Limits are 32 MiB for the ZIP or a single file, 128 MiB extracted,
-4,096 entries, 2 MiB per NBT document, 64 MiB total decoded NBT and 8,192 chunks. It also checks
+4,096 entries, 2 MiB per NBT document, 448 MiB total decoded NBT (a Space Squid chunk is
+38 KB) and 8,192 chunks. It also checks
 NBT depth, exact termination, Anvil sector ownership, chunk positions and compression.
 Dimension entries are limited to the empty directories the current exporter creates.
 
@@ -57,59 +73,64 @@ from this writer, checks the prefix independently and restores the tag as `TAG_B
 It checks the resulting NBT again and repacks the repaired records. The region timestamps
 and bytes of valid records are retained. The source copy keeps every original record.
 
-## Player conversion
+## Strings
 
-`WorldImportPlayerFix.java` uses the official 26.3 DataFixer with the installed server's
-classpath and Java 25. Run it from the Orthros project root, pointing it at the staged
-player data and a new output file.
+prismarine-nbt writes plain UTF-8, Java reads its modified UTF-8: one emoji in a world's or
+an item's name and the game reads nothing of the document. `javaNbt` writes the strings of
+`level.dat`, of the players and of the chunks again as Java does.
+
+## Players, items and block entities
+
+`WorldImportPlayerFix.java` converts a player, `WorldImportItems.java` the stacks, block
+states and block entities, both with the installed 26.3 server's classes and Java 25.
+
+The player file carries DataVersion 1343, but only its envelope (its UUID, its attributes)
+is that old. Its stacks, effects, respawn and ender chest are 1.21.4's (4189). The envelope
+is upgraded alone from 1343 to 4189, then the whole player from 4189 to 5023: the fixer
+itself moves the slots 100-103 and -106 from `Inventory` to `equipment`. Space Squid saved
+the experience points alone until r16: the level and the bar are computed from them. UUID,
+position, rotation, motion, health, hunger, XP and abilities are checked after it, every
+stack, the equipment and the effects read by the game's codecs.
+
+A stack saved as before 1.20.5 (`Count`, `tag`) goes through the game's componentization
+from 3700, the last version of that format, so its names are not migrated twice; one with
+`components` is 1.21.4's already. Renamed items and blocks (`chain`, `iron_chain` since
+1.21.9) are the same ones. A count above the item's limit, an unknown item or component is
+refused.
+
+A block entity gets the type its block has in the game (Space Squid names a white shulker
+box's after the block), a furnace's `BurnTime` and `CookTime` the names 1.21.4 gives them,
+and its leftover experience (`flyingsquidXp`) the recipes of its result (`RecipesUsed`). It
+is then upgraded and loaded by the game: no problem reported, every stack there. One whose
+block is gone is dropped, as the game does. Only the chunks with one to correct are written
+again, still at 4189: the game upgrades the chunks as it loads them.
+
+To convert a player alone, from the project root (a new output file, created exclusively):
 
 ```sh
-server_dir="$PWD/data/engines/minecraft-server-26.3"
+server_dir="$PWD/data/engines/minecraft-server-26.3" scratch_dir=/tmp/orthros-scratch/import-player
 classpath=$(jq -r --arg dir "$server_dir" '.classpath | map($dir + "/" + .) | join(":")' "$server_dir/release.json")
-nice -n 15 timeout 70 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx1500m -cp "$classpath" \
-  tools/minecraft/WorldImportPlayerFix.java SOURCE/source-player.dat NEW-player.dat
-```
-
-The player export carries DataVersion 1343 and legacy item counts. Its chunk data carries
-DataVersion 4189. Squid writes modern 1.21.4 item identifiers even inside the legacy
-player structure. The converter removes the inventory before fixing the player from
-1343, upgrades plain item stacks separately from 4189 with the official ITEM_STACK
-DataFixer, then stamps target 5023. This avoids applying pre-flattening item renames to
-modern names. It checks UUID, position, rotation, motion, health, food, XP, abilities,
-stack identifiers, counts and slots after conversion.
-
-Both player and chest stacks use the official 26.3 ITEM registry, vanilla feature flags
-and default maximum stack size. Identifiers must remain stable through migration;
-renamed or unknown identifiers are refused in this subset. 26.3's DATA_COMPONENT_INITIALIZERS are applied against
-VanillaRegistries.createWorldLookup before reading defaults. The converted stack must
-retain its exact identifier/count, add no nonempty component patch and decode through
-the official ItemStack codec. Source components and custom tags remain unsupported;
-only the player's legacy Damage=0 tag on a damageable item is accepted. Nonzero damage
-is refused rather than discarded. Chest chunks stay byte-identical before vanilla load;
-every distinct plain chest stack is checked through the same item upgrader.
-
-The offline JVM fixture covers oak log, iron ingot, bread, torch, cooked beef, water bucket,
-snowball, iron pickaxe, shield and netherite ingot. It checks limits 1/16/64, unknown/air
-identifiers, damaged and customized stacks, and source immutability. Run it explicitly
-against the installed server classpath after the memory/disk checks (the regular fast
-Node suite does not require Java):
-
-```sh
-scratch_dir=/tmp/orthros-scratch/import-stacks-check
 mkdir -p "$scratch_dir"
-nice -n 15 timeout 30 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx256m -XX:ActiveProcessorCount=2 \
-  -m jdk.compiler/com.sun.tools.javac.Main -cp "$classpath" -d "$scratch_dir" \
-  tools/minecraft/WorldImportPlayerFix.java tests/fixtures/WorldImportStacksCheck.java
-nice -n 15 timeout 60 /usr/lib/jvm/java-25-openjdk-amd64/bin/java -Xmx1500m -XX:ActiveProcessorCount=2 \
-  -cp "$scratch_dir:$classpath" WorldImportStacksCheck
+java=/usr/lib/jvm/java-25-openjdk-amd64/bin/java
+nice -n 15 $java -Xmx256m -m jdk.compiler/com.sun.tools.javac.Main -cp "$classpath" -d "$scratch_dir" tools/minecraft/WorldImport*.java
+nice -n 15 timeout 70 $java -Xmx1500m -cp "$scratch_dir:$classpath" WorldImportPlayerFix SOURCE/source-player.dat NEW-player.dat
 ```
-
-It requires an Overworld player with empty effects, ender inventory and saved recipes.
-The output uses exclusive creation, with cleanup of an incomplete file on write failure.
 
 ## Validation
 
-Run `node --test tests/minecraft-world-import.test.js`. The real export fixture used
+Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the real server's
+code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
+shulker box — runs at full depth only (two JVMs, 20 s), where the server is installed or
+`ORTHROS_MC_SERVER_DIR` names it:
+
+```sh
+ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js
+```
+
+What Space Squid writes is checked by `squid-check.mjs` (a stack's components and the level
+kept by a save, in the inventory and in a chest).
+
+The real export fixture used
 `squid-check.mjs` and the client's `addFolderToZip`/JSZip exporter. It contained four
 regions, 625 chunks and seven player inventory stacks.
 
@@ -121,3 +142,9 @@ the scratch world's own world-generation settings.
 An authenticated API test rejected a truncated ZIP, copied the original 625-chunk export
 into its owner's private list in about 11 seconds and returned 404 when a different
 account attempted to play it. The private copy retained the source archive byte for byte.
+
+On 2026-12-15 the client copied a world named `Monde 🎮` with all of the above to a scratch
+manager, then joined it: the equipment, the enchanted sword, level 30, the ender chest, the
+bed and the effect read by the server's console, the furnace still burning with its
+experience, the chunks at 1600 1600 generated as plains. A stack of 17 snowballs was refused
+by its French name.

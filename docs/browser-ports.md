@@ -9549,11 +9549,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
     Optimize World (`src/react/OptimizeWorld.tsx`).
   - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`): in Singleplayer, open
-    **In this browser**, select a compatible 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
-    sends the existing ZIP export and selects the new world in the private list when the copy succeeds. Local play
+    **In this browser**, select a 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
+    sends the existing ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
+    refusal names what stands in the way (an item, a block, a visit to the Nether). Local play
     and export still use the same local files. The manager announces support in the account's list as
     `browserImport`; `POST /api/minecraft/<manifest>/worlds/import` takes `application/zip` (up to 32 MiB), and returns
-    `201 { world }`. The server binds the copy to the signed-in account and its reserved Minecraft name.
+    `201 { world }` or `422 { error, reason, detail }`. A slow line has 10 minutes (30 s without a byte end it), three
+    uploads are received at once. The server binds the copy to the signed-in account and its reserved Minecraft name.
     The 26.3 manager converts one archive at a time in a staging directory. It applies the private-world count and
     disk quotas and shares its memory budget with running worlds. Only complete copies appear in the private list.
     The exact uploaded ZIP is kept beside the world as `browser-source.zip`, included in the quota and the server's

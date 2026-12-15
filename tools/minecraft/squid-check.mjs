@@ -7,7 +7,7 @@
 // keys, F, a double click, Q and Ctrl+Q, a click outside the window, a chest without duplication, a crafting table (a
 // pattern at the top of its grid), a 64 stack and a worn pickaxe picked up whole, more than 100 entities, the pause (no
 // tick, deadlines moved on), the game's autosave (after its ticks, none while paused), the inventory after the world is
-// saved and loaded again, a block mined and its item kept together by a page closed without leaving (the players
+// saved and loaded again (and a chest: the stacks' wear, name, enchantments and potion; the level beside the points), a block mined and its item kept together by a page closed without leaving (the players
 // written after the chunks), and each server's quit ending at once. Then survival in a Normal world:
 // sprinting drains the food bar and a full one heals, eating bread, a potion of regeneration
 // and a poisonous one, a death (the death message, the inventory on the ground, nothing kept, the level event after the
@@ -297,7 +297,19 @@ async function main() {
   assert.ok(serv.ticksUntilAutosave > 5990, 'the next one 6000 ticks later');
   assert.equal(serv.isSaving, false);
 
-  // ---- saved, loaded again: the same inventory
+  // ---- saved, loaded again: the same inventory, its stacks with their data — a worn tool (its wear sent to the client:
+  // its durability bar), an anvil's name and enchantments, a potion's kind —, in a chest too; the level beside the points
+  const sword = new Item(id('diamond_sword'), 1), part = (item, type) => item?.componentMap.get(type)?.data;
+  inv().updateSlot(36, sword); player.heldItemSlot = 0;
+  assert.equal(player.damageHeldItem(3), false);
+  await until('the sword\'s wear on the client', () => bot.inventory.slots[36]?.durabilityUsed === 3);
+  sword.enchants = [{ name: 'sharpness', lvl: 5 }];
+  const setPart = (item, type, data) => { item.components.push({ type, data }); item.componentMap.set(type, item.components.at(-1)); };
+  setPart(sword, 'custom_name', req('prismarine-nbt').comp({ text: req('prismarine-nbt').string('Épée 🎮') }));
+  const brew = new Item(id('potion'), 1); setPart(brew, 'potion_contents', { potionId: 25, customEffects: [] });
+  inv().updateSlot(37, brew);
+  await serv.containers.setSlot(player.world, chestPos, 'chest', 27, 5, sword);
+  player.setXp(1400);
   const contents = () => player.inventory.slots.map((s) => (s ? `${s.name}x${s.count}` : '')).join(',');
   const before = contents();
   await serv.saveEverything();
@@ -306,6 +318,14 @@ async function main() {
   ({ serv, bot, player, stop } = await start(world));
   await settle();
   assert.equal(contents(), before, 'the inventory is the same after the world is loaded again');
+  for (const [where, saved] of [['the inventory', inv().slots[36]], ['a chest', (await serv.containers.itemsOf(player.world, chestPos, 27))[5]]]) {
+    assert.equal(saved?.durabilityUsed, 3, `${where}: the sword as worn as it was`);
+    assert.deepEqual(saved.enchants, [{ name: 'sharpness', lvl: 5 }], `${where}: its enchantment`);
+    assert.equal(part(saved, 'custom_name')?.value.text.value, 'Épée 🎮', `${where}: its name`);
+  }
+  assert.equal(part(inv().slots[37], 'potion_contents')?.potionId, 25, 'the potion the one it was');
+  const savedPlayer = (await req('prismarine-nbt').parse(fs.readFileSync(path.join(world, 'level.dat')))).parsed.value.Data.value.Player.value;
+  assert.deepEqual([savedPlayer.XpLevel.value, savedPlayer.XpP.value > 0, savedPlayer.XpTotal.value], [30, true, 1400], 'the level and the bar beside the points, as the game reads them');
 
   // ---- the page closed without leaving the world (no save, no quit): a block mined and its item taken come back
   // together — the players' data written again a second after the world's changed chunks or the inventory
