@@ -21,7 +21,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.EntityBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 
@@ -45,6 +45,12 @@ class WorldImportItems {
     lookup = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
     if (!BuiltInRegistries.ITEM.getOptional(Identifier.parse("minecraft:stone")).orElseThrow().builtInRegistryHolder().areComponentsBound())
       BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup).forEach(pending -> pending.apply());
+  }
+  /** Whether the game has `id` in a registry of its data (a biome, a structure set) or of its blocks. */
+  static boolean known(net.minecraft.resources.ResourceKey<? extends net.minecraft.core.Registry<?>> registry, String id) {
+    Identifier name = Identifier.tryParse(id);
+    return name != null && (registry == net.minecraft.core.registries.Registries.BLOCK ? BuiltInRegistries.BLOCK.containsKey(name)
+      : lookup.lookupOrThrow(registry).listElementIds().anyMatch(key -> key.identifier().equals(name)));
   }
   static DynamicOps<Tag> ops() { return lookup.createSerializationContext(NbtOps.INSTANCE); }
   static CompoundTag fix(DSL.TypeReference type, CompoundTag tag, int from, int to) {
@@ -75,29 +81,83 @@ class WorldImportItems {
     if (saved.contains("Slot")) { need(saved.get("Slot") instanceof NumericTag, "source-item", id); out.putByte("Slot", saved.getByteOr("Slot", (byte)0)); }
     return out;
   }
-  /** A 1.21.4 stack as 26.3 reads it once upgraded, or the copy refused: its id and count kept (a renamed item is the same one). */
+  /** A 1.21.4 stack as 26.3 reads it once upgraded, or the copy refused: its id kept (a renamed item is the same one). */
   static ItemStack read(CompoundTag stack) {
-    CompoundTag alone = stack.copy(); alone.remove("Slot");
-    String id = stack.getStringOr("id", ""); int count = stack.getIntOr("count", 0);
+    CompoundTag alone = stack.copy(); alone.remove("Slot"); alone.putInt("count", 1);
+    String id = stack.getStringOr("id", "");
     var item = ItemStack.CODEC.parse(ops(), fix(References.ITEM_STACK, alone, SOURCE, TARGET)).result().orElse(ItemStack.EMPTY);
     need(!item.isEmpty() && item.getItem().isEnabled(FeatureFlags.DEFAULT_FLAGS), "source-item", id);
-    need(count > 0 && item.getCount() == count && count <= item.getMaxStackSize(), "source-item", id + " x" + count);
     return item;
   }
-  /** The stacks of a list that has `size` slots, in 1.21.4's format, each one proved. */
-  static ListTag stacks(ListTag saved, java.util.function.IntPredicate slots) {
-    ListTag out = new ListTag(); Set<Integer> used = new HashSet<>();
+  static CompoundTag counted(CompoundTag stack, int count) { CompoundTag out = stack.copy(); out.putInt("count", count); return out; }
+  /** A stack above its item's limit — Space Squid's /give has none — as stacks of it, the first in its slot. */
+  static List<CompoundTag> split(CompoundTag stack) {
+    int count = stack.getIntOr("count", 0), most = read(stack).getMaxStackSize(); List<CompoundTag> out = new ArrayList<>();
+    need(count <= 64 * 4096, "source-item", stack.getStringOr("id", "") + " x" + count);
+    for (int left = count; left > 0; left -= most) out.add(counted(stack, Math.min(left, most)));
+    return out;
+  }
+  /** The stacks of a list, in 1.21.4's format, each one proved. What is above a stack's limit goes to the free slots of
+   * `slots` below `room`, in order, the rest to `loose` (to lie on the ground: loose(), drop()). */
+  static ListTag stacks(ListTag saved, java.util.function.IntPredicate slots, int room, List<CompoundTag> loose) {
+    ListTag out = new ListTag(); Set<Integer> used = new HashSet<>(); List<CompoundTag> more = new ArrayList<>();
     for (Tag entry : saved) {
-      CompoundTag stack = stack(entry); read(stack);
+      CompoundTag stack = stack(entry); List<CompoundTag> parts = split(stack);
       int slot = stack.getByteOr("Slot", (byte)-1);
       need(stack.contains("Slot") && slots.test(slot) && used.add(slot), "source-item", stack.getStringOr("id", "") + " slot " + slot);
-      out.add(stack);
+      if (parts.isEmpty()) continue; // (a count of 0: no stack)
+      out.add(parts.get(0)); more.addAll(parts.subList(1, parts.size()));
     }
+    for (int slot = 0; slot < room && !more.isEmpty(); slot++) if (used.add(slot)) { CompoundTag part = more.remove(0); part.putByte("Slot", (byte)slot); out.add(part); }
+    for (CompoundTag part : more) { part.remove("Slot"); loose.add(part); }
     return out;
   }
 
+  /** A UUID as the game saves one: four ints. */
+  static int[] uuid(UUID id) { return new int[]{ (int)(id.getMostSignificantBits() >>> 32), (int)id.getMostSignificantBits(), (int)(id.getLeastSignificantBits() >>> 32), (int)id.getLeastSignificantBits() }; }
+  /** A stack on the ground at (x, y, z), in 1.21.4's format; one that never despawns (ItemEntity's unlimited lifetime). */
+  record Loose(double x, double y, double z, CompoundTag stack) {
+    CompoundTag entity() {
+      CompoundTag out = new CompoundTag(); out.putString("id", "minecraft:item"); out.put("Item", stack.copy());
+      ListTag pos = new ListTag(), none = new ListTag(), still = new ListTag();
+      for (double at : new double[]{ x, y, z }) { pos.add(DoubleTag.valueOf(at)); still.add(DoubleTag.valueOf(0)); } none.add(FloatTag.valueOf(0)); none.add(FloatTag.valueOf(0));
+      out.put("Pos", pos); out.put("Motion", still); out.put("Rotation", none); out.putShort("Age", (short)-32768); out.putShort("Health", (short)5); out.putShort("PickupDelay", (short)0);
+      out.putIntArray("UUID", uuid(UUID.randomUUID()));
+      return out;
+    }
+  }
+  /** What a container of the chunks read since the last drop() could not hold, over it. */
+  static final List<Loose> loose = new ArrayList<>();
+
+  /** The entities of a chunk of 1.21.4's EntityStorage: each of a type the game has, where it says, its stack proved;
+   * true when one changed (a dropped stack above its limit, split). */
+  static boolean entities(CompoundTag chunk) {
+    ListTag saved = chunk.getListOrEmpty("Entities"), out = new ListTag();
+    for (Tag entry : saved) {
+      CompoundTag entity = (CompoundTag)entry; String id = entity.getStringOr("id", ""); ListTag pos = entity.getListOrEmpty("Pos");
+      need(pos.size() == 3 && pos.stream().allMatch(at -> at instanceof NumericTag n && Math.abs(n.doubleValue()) <= 30_000_000), "source-entities", id);
+      CompoundTag fixed = fix(References.ENTITY, entity, SOURCE, TARGET);
+      var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Objects.requireNonNullElse(Identifier.tryParse(fixed.getStringOr("id", "")), Identifier.withDefaultNamespace("")));
+      need(type.isPresent() && type.get().canSerialize() && type.get().isEnabled(FeatureFlags.DEFAULT_FLAGS), "source-entities", id);
+      if (!id.equals("minecraft:item")) { out.add(entity); continue; }
+      boolean first = true;
+      for (CompoundTag part : split(stack(entity.get("Item")))) {
+        CompoundTag one = entity.copy(); one.put("Item", part); if (!first) one.putIntArray("UUID", uuid(UUID.randomUUID())); first = false; out.add(one);
+      }
+    }
+    if (out.equals(saved)) return false;
+    chunk.put("Entities", out);
+    return true;
+  }
+
+  private static final Map<CompoundTag, BlockState> states = new HashMap<>();
   /** A 1.21.4 block state in 26.3 (a renamed block is the same one): every property it was saved with kept, or refused. */
   static BlockState state(CompoundTag saved) {
+    BlockState known = states.get(saved);
+    if (known == null) states.put(saved.copy(), known = fixedState(saved));
+    return known;
+  }
+  private static BlockState fixedState(CompoundTag saved) {
     String name = saved.getStringOr("Name", "");
     CompoundTag fixed = fix(References.BLOCK_STATE, saved, SOURCE, TARGET);
     BlockState state = BlockState.CODEC.parse(ops(), fixed).result().orElse(null);
@@ -125,7 +185,10 @@ class WorldImportItems {
       // (slots the container does not have: never shown in the browser world either)
       ListTag shown = new ListTag(); int size = container.getContainerSize();
       for (Tag item : items) if (!(item instanceof CompoundTag c) || (c.getByteOr("Slot", (byte)-1) >= 0 && c.getByteOr("Slot", (byte)-1) < size)) shown.add(item);
-      out.put("Items", stacks(shown, slot -> slot >= 0 && slot < size));
+      // (a furnace's slots and a crafter's are not for any stack)
+      boolean any = entity instanceof ChestBlockEntity || entity instanceof BarrelBlockEntity || entity instanceof ShulkerBoxBlockEntity || entity instanceof HopperBlockEntity || entity instanceof DispenserBlockEntity;
+      List<CompoundTag> more = new ArrayList<>(); out.put("Items", stacks(shown, slot -> slot >= 0 && slot < size, any ? size : 0, more));
+      for (CompoundTag part : more) loose.add(new Loose(pos.getX() + 0.5, pos.getY() + 1, pos.getZ() + 0.5, part));
     }
     if (experience instanceof NumericTag left) recipesUsed(out, type, left.floatValue());
     // the game's own reading of it, upgraded: no problem reported, every stack there
@@ -140,6 +203,24 @@ class WorldImportItems {
     return out;
   }
 
+  /** A recipe of a furnace that gives experience. */
+  private record Cooked(String id, String kind, String result, double experience) {}
+  private static List<Cooked> cooked;
+  /** The server's own, read once from its jar. */
+  private static List<Cooked> cooked() {
+    if (cooked != null) return cooked;
+    List<Cooked> read = new ArrayList<>();
+    try (FileSystem jar = FileSystems.newFileSystem(Path.of(net.minecraft.server.MinecraftServer.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+      DirectoryStream<Path> files = Files.newDirectoryStream(jar.getPath("data/minecraft/recipe"), "*.json")) {
+      for (Path file : files) {
+        JsonObject recipe = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        if (!recipe.has("experience") || !(recipe.get("experience").getAsDouble() > 0)) continue;
+        read.add(new Cooked("minecraft:" + file.getFileName().toString().replace(".json", ""), recipe.get("type").getAsString(), recipe.getAsJsonObject("result").get("id").getAsString(), recipe.get("experience").getAsDouble()));
+      }
+    } catch (java.io.IOException | java.net.URISyntaxException failure) { throw new IllegalStateException("the server's recipes", failure); }
+    return cooked = read;
+  }
+
   /** The experience left in a furnace: Space Squid keeps points, the game the recipes cooked since it was emptied
    * (RecipesUsed, paid when the result is taken) — the one of the result that gives those points. */
   static void recipesUsed(CompoundTag furnace, String type, float points) {
@@ -147,18 +228,12 @@ class WorldImportItems {
     for (Tag item : furnace.getListOrEmpty("Items")) if (item instanceof CompoundTag c && c.getByteOr("Slot", (byte)0) == 2) result = c.getStringOr("id", "");
     if (kind == null || result == null || !(points > 0)) return;
     String best = null; int count = 0; double off = Double.MAX_VALUE;
-    try (FileSystem jar = FileSystems.newFileSystem(Path.of(net.minecraft.server.MinecraftServer.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
-      DirectoryStream<Path> files = Files.newDirectoryStream(jar.getPath("data/minecraft/recipe"), "*.json")) {
-      for (Path file : files) {
-        JsonObject recipe = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-        if (!recipe.get("type").getAsString().equals(kind) || !recipe.getAsJsonObject("result").get("id").getAsString().equals(result) || !recipe.has("experience")) continue;
-        double each = recipe.get("experience").getAsDouble(); if (!(each > 0)) continue;
-        int times = (int)Math.max(1, Math.min(100_000, Math.round(points / each)));
-        String id = "minecraft:" + file.getFileName().toString().replace(".json", "");
-        double miss = Math.abs(points - times * each);
-        if (miss < off - 1e-4 || (miss < off + 1e-4 && id.compareTo(best) < 0)) { best = id; count = times; off = miss; }
-      }
-    } catch (java.io.IOException | java.net.URISyntaxException failure) { throw new IllegalStateException("the server's recipes", failure); }
+    for (Cooked recipe : cooked()) {
+      if (!recipe.kind.equals(kind) || !recipe.result.equals(result)) continue;
+      int times = (int)Math.max(1, Math.min(100_000, Math.round(points / recipe.experience)));
+      double miss = Math.abs(points - times * recipe.experience);
+      if (miss < off - 1e-4 || (miss < off + 1e-4 && recipe.id.compareTo(best) < 0)) { best = recipe.id; count = times; off = miss; }
+    }
     if (best == null) return;
     CompoundTag used = new CompoundTag(); used.putInt(best, count); furnace.put("RecipesUsed", used);
   }
@@ -189,5 +264,26 @@ class WorldImportItems {
     if (kept.equals(saved)) return false;
     chunk.put("block_entities", kept);
     return true;
+  }
+  /** The block entities a chunk's blocks need and were saved without — Space Squid writes a chest's once it is opened —,
+   * as the game makes them with the block: without one, its client draws no chest, its End sees no exit portal. */
+  static boolean missingBlockEntities(CompoundTag chunk) {
+    ListTag entities = chunk.getListOrEmpty("block_entities"); Set<BlockPos> there = new HashSet<>(); int before = entities.size();
+    for (Tag entry : entities) { CompoundTag entity = (CompoundTag)entry; there.add(new BlockPos(entity.getIntOr("x", 0), entity.getIntOr("y", 0), entity.getIntOr("z", 0))); }
+    int cx = chunk.getIntOr("xPos", 0) * 16, cz = chunk.getIntOr("zPos", 0) * 16;
+    for (Tag entry : chunk.getListOrEmpty("sections")) {
+      CompoundTag section = (CompoundTag)entry; int floor = section.getByteOr("Y", (byte)0) * 16;
+      boolean some = false;
+      for (Tag saved : section.getCompoundOrEmpty("block_states").getListOrEmpty("palette")) some |= state((CompoundTag)saved).hasBlockEntity();
+      if (some) for (int i = 0; i < 4096; i++) {
+        BlockPos pos = new BlockPos(cx + (i & 15), floor + (i >> 8), cz + (i >> 4 & 15));
+        BlockState state = there.contains(pos) ? null : state(stateAt(chunk, pos.getX(), pos.getY(), pos.getZ()));
+        if (state == null || !state.hasBlockEntity() || ((EntityBlock)state.getBlock()).newBlockEntity(pos, state) == null) continue;
+        CompoundTag entity = new CompoundTag(); entity.putString("id", BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(((EntityBlock)state.getBlock()).newBlockEntity(pos, state).getType()).toString());
+        entity.putInt("x", pos.getX()); entity.putInt("y", pos.getY()); entity.putInt("z", pos.getZ()); entities.add(entity);
+      }
+    }
+    if (entities.size() > before) chunk.put("block_entities", entities);
+    return entities.size() > before;
   }
 }

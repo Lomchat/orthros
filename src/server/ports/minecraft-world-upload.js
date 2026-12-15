@@ -1,10 +1,12 @@
 // The public server admits a few uploads at a time (minecraft-worlds.js); the manager enforces the same
 // size limit independently on its loopback endpoint.
-export const WORLD_IMPORT_ZIP_MAX = 32 * 1024 * 1024;
+export const WORLD_IMPORT_ZIP_MAX = 64 * 1024 * 1024;
 // A slow line is not a lost one: the upload ends when nothing has come for IDLE_MS, or after TOTAL_MS whatever comes
-// (32 MiB at 56 KB/s). server.js lets a request last that long (UPLOAD_TOTAL_MS).
+// (64 MiB at 112 KB/s). server.js lets a request last that long (UPLOAD_TOTAL_MS).
 const IDLE_MS = 30_000;
 export const UPLOAD_TOTAL_MS = 10 * 60_000;
+/** The longest a conversion may take: some 10,000 chunks generated and filled (world-import-materialize.mjs). */
+export const WORLD_IMPORT_MS = 8 * 60_000;
 
 /** Read a bounded ZIP before giving it to the converter. */
 export async function readWorldUpload(req, signal, { idleMs = IDLE_MS, totalMs = UPLOAD_TOTAL_MS } = {}) {

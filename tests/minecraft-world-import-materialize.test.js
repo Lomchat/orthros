@@ -13,21 +13,21 @@ const B = (v) => [1, v], SH = (v) => [2, v], I = (v) => [3, v], F = (v) => [5, v
 const stack = (slot, id, count = 1, components) => ({ Slot: B(slot), id: S('minecraft:' + id), count: I(count), ...(components ? { components: C(components) } : {}) });
 // One untouched flat witness (chunk 1) and one played chunk (chunk 0): the hole of the real 625-chunk export and `blocks`
 // on its floor, each [x, name, properties, block entity]. The biomes as Space Squid writes them: plains from y 0 up, its
-// default (badlands) under it.
-function source(overrides = {}, { player: playerTags = {}, blocks = [], files = [] } = {}) {
+// default (badlands) under it. `worked`: half of chunk 0's ground under planks, the other half dug down to the bedrock.
+function source(overrides = {}, { player: playerTags = {}, blocks = [], files = [], layer = 'dirt', worked = false } = {}) {
   const player = { DataVersion: I(1343), Dimension: S('minecraft:overworld'), Pos: list(6, [0, 5, 0]), Rotation: list(5, [40, 10]), Motion: list(6, [0, 0, 0]), Health: F(20), OnGround: B(1),
     foodLevel: I(20), XpTotal: I(0), XpLevel: I(0), XpP: F(0), playerGameType: I(0), UUIDMost: [4, 1], UUIDLeast: [4, 2], Inventory: list(10, []), ...playerTags };
   const level = gzipSync(nbt({ Data: C({ Version: C({ Name: S('1.21.4') }), LevelName: S('Imported'), generatorName: S('flat'),
     RandomSeed: [4, -123], GameType: I(0), Difficulty: B(0), MapFeatures: B(1), allowCommands: B(1),
     GameRules: C({ keepInventory: S('false') }), Player: C(player), ...overrides }) }));
-  const records = [], region = Buffer.alloc(8192);
+  const records = [];
   for (let x = 0; x < 2; x++) {
     const longs = Array.from({ length: 256 }, () => 0n), set = (at, value) => { longs[Math.floor(at / 16)] |= BigInt(value) << BigInt((at % 16) * 4); };
     for (let y = 0; y < 5; y++) for (let i = 0; i < 256; i++) {
       if (x === 0 && y === 4 && i === 2) continue; // a played column: do not infer a different generator from it
-      set(y * 256 + i, y === 0 ? 1 : y === 4 ? 3 : 2);
+      set(y * 256 + i, y === 0 ? 1 : worked && x === 0 ? ((i & 15) > 7 ? 0 : y === 4 ? 4 : 2) : y === 4 ? 3 : 2);
     }
-    const palette = ['air', 'bedrock', 'dirt', 'grass_block'].map(name => ({ Name: S('minecraft:' + name) })), entities = [];
+    const palette = ['air', 'bedrock', layer, 'grass_block', ...(worked ? ['oak_planks'] : [])].map(name => ({ Name: S('minecraft:' + name) })), entities = [];
     if (x === 0) for (const [at, name, properties = {}, entity] of blocks) {
       set(5 * 256 + at, palette.length); palette.push({ Name: S('minecraft:' + name), Properties: C(Object.fromEntries(Object.entries(properties).map(([k, v]) => [k, S(v)]))) });
       if (entity) entities.push({ id: S('minecraft:' + name), x: I(at), y: I(5), z: I(0), ...entity });
@@ -35,12 +35,20 @@ function source(overrides = {}, { player: playerTags = {}, blocks = [], files = 
     const squid = { biomes: C({ palette: list(8, ['minecraft:badlands']) }) };
     const sections = [-4, -3, -2, -1].map(y => ({ Y: B(y), block_states: C({ palette: list(10, [palette[0]]) }), ...squid }));
     sections.push({ Y: B(0), block_states: C({ palette: list(10, palette), data: [12, longs] }), biomes: C({ palette: list(8, ['minecraft:badlands', 'minecraft:plains']), data: [12, [-1n]] }) });
-    const packed = deflateSync(nbt({ DataVersion: I(4189), xPos: I(x), zPos: I(0), yPos: I(-4), Status: S('full'), sections: list(10, sections), block_entities: list(10, entities) }));
-    const record = Buffer.alloc(4096); record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5);
-    region.writeUInt32BE(((2 + x) << 8) | 1, x * 4); records.push(record);
+    records.push({ DataVersion: I(4189), xPos: I(x), zPos: I(0), yPos: I(-4), Status: S('full'), sections: list(10, sections), block_entities: list(10, entities) });
   }
-  return zip([['level.dat', level], ['region/r.0.0.mca', Buffer.concat([region, ...records])], ...files]);
+  return zip([['level.dat', level], ['region/r.0.0.mca', region(records)], ...files]);
 }
+/** A region file of chunks' records, at x 0, 1... of z 0. */
+function region(chunks) {
+  const header = Buffer.alloc(8192);
+  return Buffer.concat([header, ...chunks.map((chunk, x) => {
+    const packed = deflateSync(nbt(chunk)), record = Buffer.alloc(4096);
+    record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5); header.writeUInt32BE(((2 + x) << 8) | 1, x * 4); return record;
+  })]);
+}
+const entity = (id, pos, more = {}) => ({ id: S('minecraft:' + id), Pos: list(6, pos), Motion: list(6, [0, 0, 0]), Rotation: list(5, [0, 0]), UUID: [11, [1, 2, 3, pos[0]]], ...more });
+const creatures = (x, entities) => region(Array.from({ length: x + 1 }, (_, i) => ({ DataVersion: I(4189), Position: [11, [i, 0]], Entities: list(10, i === x ? entities : []) })));
 
 test('materialization keeps played columns, derives settings from source and binds only the authenticated destination name', () => {
   const old = '00000000-0000-3000-8000-000000000000', mine = offlineUuid('ImportDest'), stats = (n) => Buffer.from(`{"stats":${n}}`);
@@ -49,8 +57,8 @@ test('materialization keeps played columns, derives settings from source and bin
     files: [[`playerdata/${old}.dat`, gzipSync(nbt({}))], [`stats/${old}.json`, stats(1)], [`stats/${mine}.json`, stats(2)]],
   }), 'ImportDest');
   assert.equal(plan.uuid, mine);
-  assert.equal(plan.biome, 'minecraft:plains', 'the biome of the grass, not the default one under the world');
   assert.deepEqual(plan.settings, { name: 'Imported', seed: '-123', type: 'flat', gameMode: 'survival', difficulty: 'peaceful', cheats: true, structures: true, bonusChest: false });
+  assert.deepEqual([plan.squidFlat, plan.flat], [true, { layers: [[64, 'minecraft:air'], [1, 'minecraft:bedrock'], [3, 'minecraft:dirt'], [1, 'minecraft:grass_block']], biome: 'minecraft:plains', features: false, lakes: false, structures: [] }]);
   assert.deepEqual([plan.chunks, plan.others, plan.stats.map(([id, json]) => [id, String(json)])], [[[0, 0]], [old], [[mine, '{"stats":2}'], [old, '{"stats":1}']]], "each player's file under its name, the owner's statistics those of their name now");
   // (a page closed between level.dat's write and its player's: the player's own file stands for it)
   const mineOnly = [[`playerdata/${mine}.dat`, gzipSync(nbt({ Dimension: I(0), Pos: list(6, [1, 5, 1]), UUIDMost: [4, 7], UUIDLeast: [4, 8], XpTotal: I(9) }))]];
@@ -59,15 +67,22 @@ test('materialization keeps played columns, derives settings from source and bin
   // (a world saved before its mode, difficulty and structures were; a name the private worlds cannot have as it is)
   const older = browserWorldMaterializationPlan(source({ GameType: undefined, Difficulty: undefined, MapFeatures: undefined, LevelName: S('Famille 👨‍👩‍👧') }, { player: { playerGameType: I(1) } }), 'ImportDest').settings;
   assert.deepEqual([older.name, older.gameMode, older.difficulty, older.structures], ['Famille 👨👩👧', 'creative', 'normal', true]);
+  // (the other types, and a flat world of other layers: what the game's own generator is told)
+  const made = (overrides, options) => { const { terrain, biome, flat, squidFlat } = browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'); return [terrain, biome ?? flat?.biome, flat?.layers[squidFlat ? 2 : 0]]; };
+  assert.deepEqual([made({ generatorName: S('default') }), made({ generatorName: S('largeBiomes') }), made({}, { layer: 'sand' }),
+    made({ generatorOptions: C({ layers: list(10, [{ block: S('minecraft:water'), height: I(90) }]), biome: S('minecraft:ocean'), features: B(1) }) }),
+    made({ generatorName: S('buffet'), generatorOptions: C({ biome_source: C({ options: C({ biomes: list(8, ['minecraft:desert']) }) }) }) })],
+  [['normal', undefined, undefined], ['large_biomes', undefined, undefined], ['flat', 'minecraft:plains', [3, 'minecraft:sand']], ['flat', 'minecraft:ocean', [90, 'minecraft:water']], ['single_biome_surface', 'minecraft:desert', undefined]]);
   for (const [overrides, options, code, reason] of [
-    [{ generatorName: S('default') }, {}, 'source-generator', 'terrain'], [{ GameType: I(7) }, {}, 'source-game-mode', 'settings'], [{ SpawnY: I(999) }, {}, 'source-spawn', 'settings'],
-    [{}, { files: [['DIM-1/region/r.0.0.mca', Buffer.alloc(8192)]] }, 'source-dimensions', 'dimensions'], [{}, { files: [['other.txt', Buffer.from('x')]] }, 'zip-path', 'archive'],
+    [{ generatorName: S('all_the_blocks') }, {}, 'source-generator', 'terrain'], [{ GameType: I(7) }, {}, 'source-game-mode', 'settings'], [{ SpawnY: I(999) }, {}, 'source-spawn', 'settings'],
+    [{}, { files: [['dimensions/flyingsquid/mine/region/r.0.0.mca', Buffer.alloc(8192)]] }, 'source-dimensions', 'dimensions'],
+    [{}, { files: [['DIM-1/entities/r.0.0.mca', creatures(0, [entity('pig', [4, 5])])]] }, 'source-entities', 'entities'], [{}, { files: [['other.txt', Buffer.from('x')]] }, 'zip-path', 'archive'],
   ]) assert.throws(() => browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'), (error) => error.code === code && refusalReason(error.code) === reason);
 });
 
 // The whole conversion by the installed 26.3 server's own code: everything an ordinary survival player has, as the game
-// reads it. Two JVM runs of ~10 s: at full depth only (make test-full), where the server
-// (or $ORTHROS_MC_SERVER_DIR) and its Java are installed.
+// reads it, then a world the game makes again around what was built there. JVM runs of 5-15 s: at full depth only
+// (make test-full), where the server (or $ORTHROS_MC_SERVER_DIR) and its Java are installed.
 const serverDir = process.env.ORTHROS_MC_SERVER_DIR ?? new URL('../data/engines/minecraft-server-26.3', import.meta.url).pathname, java = '/usr/lib/jvm/java-25-openjdk-amd64/bin/java';
 const installed = existsSync(`${serverDir}/release.json`) && existsSync(java);
 test('the 26.3 server reads all a survival player had in the browser world, and a refusal names what stands in the way', { skip: !FULL || !installed }, async () => {
@@ -75,8 +90,16 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
   const dir = await fs.mkdtemp(base + '/jvm-'), read = async (file) => readNbt(gunzipSync(await fs.readFile(`${dir}/world/${file}`)));
   const options = { player: 'ImportDest', java, serverDir, release: JSON.parse(readFileSync(`${serverDir}/release.json`)) };
   const worn = (slot, id, damage) => ({ Slot: B(slot), id: S('minecraft:' + id), Count: B(1), tag: C({ Damage: I(damage) }) }); // (as Space Squid saved a player's stacks until r16)
+  // (a chunk of Space Squid's plain Nether — no biome of its own —, emptied, a chest in it, its stacks above their limits)
+  const nether = region([{ DataVersion: I(4189), xPos: I(0), zPos: I(0), yPos: I(0), Status: S('full'),
+    sections: list(10, [{ Y: B(4), biomes: C({ palette: list(8, ['minecraft:badlands']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:air') }, { Name: S('minecraft:chest'), Properties: C({ facing: S('north'), type: S('single'), waterlogged: S('false') }) }]), data: [12, [1n, ...Array(255).fill(0n)]] }) }]),
+    block_entities: list(10, [{ id: S('minecraft:chest'), x: I(0), y: I(64), z: I(0), Items: list(10, [stack(0, 'snowball', 17), ...Array.from({ length: 26 }, (_, i) => stack(i + 1, 'ender_pearl', 17))]) }]) }]);
+  // (three chunks of its empty End, under one of the pillars)
+  const end = region([0, 1, 2].map((x) => ({ DataVersion: I(4189), xPos: I(x), zPos: I(0), yPos: I(0), Status: S('full'), block_entities: list(10, []),
+    sections: list(10, [{ Y: B(4), biomes: C({ palette: list(8, ['minecraft:badlands']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:air') }]) }) }]) })));
   try {
     await materializeBrowserWorld(source({ LevelName: S('Monde 🎮') }, {
+      files: [['entities/r.0.0.mca', creatures(1, [entity('cow', [20, 5, 3], { Health: F(7) })])]],
       player: { Dimension: I(0), XpTotal: I(1400), SpawnX: I(3), SpawnY: I(5), SpawnZ: I(3), SpawnDimension: S('minecraft:overworld'),
         active_effects: list(10, [{ id: S('minecraft:speed'), amplifier: B(1), duration: I(900), ambient: B(0), show_particles: B(1), show_icon: B(1) }]),
         EnderItems: list(10, [stack(4, 'diamond', 12)]),
@@ -96,8 +119,26 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
     const region = await fs.readFile(`${dir}/world/dimensions/minecraft/overworld/region/r.0.0.mca`), at = (region.readUInt32BE(0) >>> 8) * 4096;
     const [furnace, box] = readNbt(inflateSync(region.subarray(at + 5, at + 4 + region.readUInt32BE(at)))).block_entities;
     assert.deepEqual([furnace.lit_time_remaining, furnace.cooking_time_spent, Object.values(furnace.RecipesUsed), box.id, box.Items[0].components], [1234, 50, [10], 'minecraft:shulker_box', { 'minecraft:damage': 9 }]);
+    const chunksOf = async (file) => { const data = await fs.readFile(`${dir}/world/dimensions/minecraft/${file}/r.0.0.mca`); return Array.from({ length: 1024 }, (_, i) => data.readUInt32BE(i * 4)).filter(Boolean).map((loc) => { const start = (loc >>> 8) * 4096; return readNbt(inflateSync(data.subarray(start + 5, start + 4 + data.readUInt32BE(start)))); }); };
+    assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.map((e) => [e.id, e.Health])), [['minecraft:cow', 7]]);
     await fs.rm(dir + '/world', { recursive: true });
-    await assert.rejects(materializeBrowserWorld(source({}, { blocks: [[2, 'barrel', { facing: 'up', open: 'false' }, { Items: list(10, [stack(0, 'snowball', 17)]) }]] }), dir + '/world', options), { code: 'source-item', detail: 'minecraft:snowball x17' });
+    // Land the game makes: a flat forest, its leaf litter — air in the browser — nowhere over what was dug or under a floor; a
+    // cow saved in the file of the chunk it just left, taken (the game puts it by its position).
+    const forest = C({ layers: list(10, [['air', 64], ['bedrock', 1], ['dirt', 3], ['grass_block', 1]].map(([block, height]) => ({ block: S('minecraft:' + block), height: I(height) }))), biome: S('minecraft:forest'), features: B(1), structure_overrides: list(8, []) });
+    await materializeBrowserWorld(source({ generatorOptions: forest }, { worked: true, files: [['DIM-1/region/r.0.0.mca', nether], ['DIM1/region/r.0.0.mca', end], ['entities/r.0.0.mca', creatures(0, [entity('cow', [20, 5, 3], { Health: F(7) })])]] }), dir + '/world', options);
+    const ground = await chunksOf('overworld/region'), litter = (x) => JSON.stringify(ground.find((c) => c.xPos === x && c.zPos === 0).sections.map((section) => section.block_states?.palette ?? []), (k, v) => typeof v === 'bigint' ? String(v) : v).includes('leaf_litter');
+    assert.deepEqual([litter(1), litter(0)], [true, false]);
+    assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:cow' && e.Health === 7).map((e) => e.Pos)), [[20, 5, 3]]);
+    // the End: the game's island and its crystals
+    assert.ok((await chunksOf('the_end/entities')).some((c) => c.Entities.some((e) => e.id === 'minecraft:end_crystal')));
+    // the Nether: the chunk as it was left with the dimension's biomes, the game's own land started around it; the chest full of whole stacks, the rest lying by it
+    const land = await chunksOf('the_nether/region'), made = land.find((c) => c.xPos === 0 && c.zPos === 0), names = (c, y, what = 'block_states') => c.sections.find((s) => s.Y === y)[what].palette.map((p) => p.id ?? p[''] ?? p);
+    assert.deepEqual([names(made, 0), names(made, 4).toSorted(), made.Status, made.isLightOn, names(made, 4, 'biomes').includes('minecraft:badlands')], [['minecraft:air'], ['minecraft:air', 'minecraft:chest'], 'minecraft:full', 1, false]);
+    assert.ok(names(land.find((c) => c.xPos === 1 && c.zPos === 0), 0).includes('minecraft:bedrock'));
+    const lying = (await chunksOf('the_nether/entities')).flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:item')), chest = made.block_entities.find((e) => e.id === 'minecraft:chest');
+    assert.deepEqual([chest.Items.length, chest.Items[0].count, chest.Items[1].count, lying.length, lying.reduce((n, e) => n + (e.Item.count ?? 1), 0), lying[0].Age], [27, 16, 16, 27, 27, -32768]);
+    await fs.rm(dir + '/world', { recursive: true });
+    await assert.rejects(materializeBrowserWorld(source({}, { blocks: [[2, 'barrel', { facing: 'up', open: 'false' }, { Items: list(10, [stack(0, 'moon_cheese')]) }]] }), dir + '/world', options), { code: 'source-item', detail: 'minecraft:moon_cheese' });
     await assert.rejects(fs.stat(dir + '/world'), { code: 'ENOENT' });
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

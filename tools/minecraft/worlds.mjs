@@ -64,7 +64,7 @@ import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalo
 import { DEFAULT_ENGINES_DIR, engineFile } from '../../src/server/ports/goldsrc.js';
 import { serverStatus } from '../../src/server/ports/minecraft.js';
 import { admission, backupFileName, levelDatVersion, offlineUuid, rconClient, runningFit, serverLogProgress, serverProperties, worldRequest, worldsSettings, WORLD_ID, WORLD_PLAYER } from '../../src/server/ports/minecraft-worlds.js';
-import { readWorldUpload } from '../../src/server/ports/minecraft-world-upload.js';
+import { readWorldUpload, WORLD_IMPORT_MS } from '../../src/server/ports/minecraft-world-upload.js';
 import { LAN_GAME_MODES } from '../../src/server/ports/minecraft-lan.js';
 import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
 
@@ -575,12 +575,13 @@ async function exportZip(w, res) {
   }
 }
 
-/** Run validation and conversion in a killable process group (Node and its DataFixer JVM). */
+/** Run validation and conversion in a killable process group (Node and its JVM): after the worlds being played, which
+ * share the unit's processors (nice). */
 function convertBrowserWorld(archive, worldDir, player, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [
-      '--max-old-space-size=384', IMPORT_RUNNER, archive, worldDir, player, java, releaseFile,
+    const child = spawn('nice', [
+      '-n', '15', process.execPath, '--max-old-space-size=512', IMPORT_RUNNER, archive, worldDir, player, java, releaseFile,
     ], { detached: true, cwd: path.dirname(archive), stdio: ['ignore', 'pipe', 'pipe'] });
     const stop = () => {
       if (child.pid && child.exitCode === null && child.signalCode === null) {
@@ -591,7 +592,7 @@ function convertBrowserWorld(archive, worldDir, player, signal) {
     const timer = setTimeout(() => {
       failure = Object.assign(new Error('world conversion timed out'), { status: 504, error: 'importTimeout' });
       stop();
-    }, 100_000);
+    }, WORLD_IMPORT_MS + 10_000);
     signal.addEventListener('abort', stop, { once: true });
     child.stdout.on('data', (data) => {
       output += data;
@@ -650,6 +651,7 @@ async function importBrowserWorld(req, res, owner, player) {
       // (why, for the player: refusalReason, and what it names — an item, a block, a file of the archive)
       return result.reason === 'size' ? [413, { error: 'importSize', reason: 'world' }] : [422, { error: 'importUnsupported', reason: result.reason, detail: result.detail }];
     }
+    for (const who of result.leftOut ?? []) console.log(`browser world import for ${owner}: ${who}`);
     const checked = worldRequest(result.settings);
     if (checked.error) throw new Error(`imported world settings: ${checked.error}`);
     let wid, dir;
