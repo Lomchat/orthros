@@ -8960,7 +8960,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   own bootstrap and data pack) and checked by `lock.json` `client.blockSounds` (`--check <the same folder>`). From 26.4
   the sounds are a registry the server sends (`minecraft:block_sound_set`; ViaVersion too): the client then loads 26.4's
   table (`blockSounds-26.4.json`, which names each block's set) and the server's sets replace the game's
-  (`blockSounds.ts`). An older client version whose map lacks a
+  (`blockSounds.ts`); a table that does not come leaves 26.3's, the join goes on. An older client version whose map lacks a
   newer event gets the older group's (iron → metal, cherry wood → wood), else stone's. Space Squid (single player for
   guests) no longer sends the placer its own place sound nor a pick-up pop of its own (its dependency patch). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (RCON): sand, wool and carpet steps (2.4 a second walking, 3.5
@@ -9822,7 +9822,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   particle follow the version. The Frostbite is drawn with the game's model (`frostbiteModel.ts`: its layers are not in the
   26.3 client jar the other models come from), an ice ball as a thrown item, flying on between the server's updates (the
   potions and experience bottles too, at their own gravity); brittle ice slides; level events 1052 to 1058 are heard, and
-  26.3's splash potions once, by their own event. The assets package has 26.4's jukebox only: a version before draws its
+  a splash potion of a 26.3 server once: by its own event (1053, 1054) from 26.3 on, by its particles' (2002, 2007) in a
+  version before, to which ViaBackwards passes both. The assets package has 26.4's jukebox only: a version before draws its
   own (`src/olderBlockTextures.ts`, two files of the release's `vanilla-assets/`). Checked on scratch vanilla 26.4 and 26.3
   servers (a Frostbite, its baby and one in armour, zombie villagers with their clothes, an ice ball, a mob turned by
   `/rotate` alone, commands typed, the statistics, 1.6 blocks slid on brittle ice against 0.3 on stone) and with the 26.4
