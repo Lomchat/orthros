@@ -9393,18 +9393,21 @@ no account of the game's publisher — single player (an Orthros account's priva
     id (`guestPlayer`: `Invite` and 10 digits and letters, always the same): its inventory, its advancements and the
     chat show that one, not the name chosen on the page — which is the browser's, for the servers —; nowhere else is it
     a name: the gateway lets an account into its world under the name its server was started for (the manager's
-    `player`), and refuses that name on a server. Open to LAN stays for named accounts ("Choisissez d'abord un nom pour
-    votre compte Orthros…" in the chat after the game's failure). The worlds follow the account: **named**, it is the
-    same account — its worlds, the account's limits, and the player's files moved to the chosen name's UUID at the
-    world's next start, as after any change of name —; **merged** into another at a sign-in, its worlds are that
-    account's, all of them whatever its limits, one being played goes on (its folder moved under the account's once it
-    has stopped); **deleted**, they are deleted — a named account's too: nobody could reach them any more. Both are
-    written with the change in the accounts' database (`gone_accounts`) and told to the manager (`POST /accounts`)
-    until it has answered, every minute and at the server's start: an account merged while the manager restarts loses
-    nothing. Checked 2026-12-15 on a scratch manager with the 26.3 server: 7 diamonds given to a guest are its named
-    account's at the next start; a guest signed in to another account while its world ran stayed in it; a guest account
-    deleted while one of its worlds was being saved left nothing behind; in a browser (`check-worlds.mjs --guest <code>
-    --account <name>`): created, played, left and played again as `Invite…`, then the world in the account's list.
+    `player`), refuses that name on a server, and no name of that form can be chosen. Open to LAN stays for named
+    accounts; the chat says why after the game's failure, and what to do: choose a name for the account, leave the world
+    and play it again — until then its server still runs for the guest's name ("Open to LAN" below). The worlds follow
+    the account: **named**, it is the same account — its worlds, the account's limits, and the player's files moved to
+    the chosen name's UUID at the world's next start, as after any change of name —; **merged** into another at a sign-in,
+    its worlds are that account's, all of them whatever its limits, one being played goes on (its folder moved under
+    the account's once it has stopped); **deleted**, they are deleted — a named account's too: nobody could reach them
+    any more. Both are written with the change in the accounts' database (`gone_accounts`) and told to the manager
+    (`POST /accounts`) until it has answered, every minute and at the server's start: an account merged while the
+    manager restarts, or while no version of the catalogue has `worlds`, loses nothing (with several such versions, the
+    managers of those in the catalogue at that moment are told). Checked 2026-12-15 on a scratch manager with the 26.3
+    server: 7 diamonds given to a guest are its named account's at the next start; a guest signed in to another account
+    while its world ran stayed in it; a guest account deleted while one of its worlds was being saved left nothing
+    behind; in a browser (`check-worlds.mjs --guest <code> --account <name>`): created, played, left and played again
+    as `Invite…`, then the world in the account's list.
   - **The server** (`tools/minecraft/install-server.mjs`, `lock.json` `server`): Mojang's `server.jar` of the newest
     release the client speaks natively (26.3, protocol 777, since `src-patches/0065-native-26-3.patch`: joined without a
     protocol translator — the client joins it as 26.3, `clientVersion`: "The versions offered" —, its blocks, items,
@@ -9682,15 +9685,20 @@ no account of the game's publisher — single player (an Orthros account's priva
   no LAN world: its code lasts one session), and Direct Connection takes the code alone. A guest joins through the
   gateway with a name of their own, at `lan-<code>.<manifest>:443` or the code alone — `lan.dial` makes the connection
   once the login's name is checked:
-  - a private world (`POST /api/minecraft/<manifest>/lan { world, gameMode, commands }`, its owner's): the manager makes
+  - a private world (`POST /api/minecraft/<manifest>/lan { world, gameMode, commands }`, its owner's), listed under the
+    name it is played with: one its player gave up since they entered it — another chosen on the page, a guest account
+    named — is refused (409 `renamed`; the chat says to leave the world and play it again). The manager makes
     the chosen mode the server's default (a new guest starts in it) and gives it to each guest at each join — as the
     game forces its LAN mode, a hardcore world aside —, with commands makes every player an operator, the owner too (by
     a selector, no name looked up; of level 2, `op-permission-level`: a guest's `/ban` is an unknown command — the owner
     of a world with commands keeps the level 4 of its `ops.json`), lets a guest in by writing their name on the world's
-    whitelist (`whitelist reload`), and no longer freezes the world in the owner's Game Menu. Nothing stays: the
-    whitelist and operators are written again at the next start, the ban lists emptied (no ban by a guest or its owner
-    outlives the session), the world's own default mode put back before it stops. Its guests leave with their host: Save
-    and Quit stops the world at once ("Serveur fermé"), and a world whose owner has been away a minute is stopped.
+    whitelist (`whitelist reload`) — never under the name the world is played with, which its player may have given up
+    since and another taken: in offline mode the game would make them its owner, inventory and operator's level too
+    (the manager's 409 `host`: "Ce pseudo est celui de l'hôte dans ce monde…") —, and no longer freezes the world in the
+    owner's Game Menu. Nothing stays: the whitelist and operators are written again at the next start, the ban lists
+    emptied (no ban by a guest or its owner outlives the session), the world's own default mode put back before it
+    stops. Its guests leave with their host: Save and Quit stops the world at once ("Serveur fermé"), and a world whose
+    owner has been away a minute is stopped.
     Checked on the game's server 26.1.2 (scratch, 2026-12-11): `defaultgamemode creative` then a new guest logs in
     creative, `op @a[name=…,limit=1]` "Made … a server operator" (offline UUIDs in ops.json), `whitelist reload` lets
     the written guest in and a third player is refused (`multiplayer.disconnect.not_whitelisted`), `list` read as the

@@ -71,6 +71,8 @@ export const guestPlayer = (userId) => {
   const n = BigInt(`0x${crypto.createHash('sha256').update(`orthros-guest:${userId}`).digest('hex')}`) % 36n ** 10n;
   return `Invite${n.toString(36).padStart(10, '0')}`;
 };
+/** Whether `name` has a `guestPlayer`'s form (the game's same player whatever the case): nobody's to choose (minecraft.js nameRegistry). */
+export const isGuestPlayer = (name) => /^invite[0-9a-z]{10}$/i.test(name);
 
 /**
  * The version and world an address names — `w-<id>.<version>`, a port or not: a world's address as the client joins it
@@ -363,8 +365,9 @@ function managerImport(port, params, bytes, signal) {
  * was started for, the one its server lets in — (the gateway's question), or null. `followAccounts(gone, versions)`: the
  * worlds of the accounts merged or deleted. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
  * null when it cannot), `publish(version, id, owner, { gameMode, commands })` ([status, answer] of the manager's
- * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: the
- * world's port, or null; player null: the game's status request). `handle(req, res, url)` answers or returns false.
+ * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: { port },
+ * or { error } — 'host': the name its own player has there, 'closed' —; player null: the game's status request).
+ * `handle(req, res, url)` answers or returns false.
  */
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
@@ -468,20 +471,24 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     return request(control(version), 'POST', { owner, gameMode, commands }, `/worlds/${id}/lan`);
   };
   const admit = async (version, id, owner, player) => {
-    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !WORLD_PLAYER.test(player ?? ''))) return null;
+    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !WORLD_PLAYER.test(player ?? ''))) return { error: 'closed' };
     const [status, out] = await request(control(version), 'POST', { owner, player }, `/worlds/${id}/admit`);
-    return status === 200 && Number.isInteger(out?.port) ? out.port : null;
+    return status === 200 && Number.isInteger(out?.port) ? { port: out.port } : { error: out?.error === 'host' ? 'host' : 'closed' };
   };
   /**
    * The accounts merged into another or deleted — accounts.js `gone`, kept there until done: `next()` the oldest one left,
    * { id, from, into } (`into` null: deleted), `done(id)` — followed by their worlds: the manager of each of `versions()`
    * told (its /accounts), one account after the other; a manager that does not answer (it restarts) is asked again every
-   * `retryMs`: no world is left to an account nobody can sign in to. Returns what to call when an account has gone.
+   * `retryMs`, and so is the catalogue while no version of it has private worlds (a manifest being changed, its game's
+   * folder away for a moment): no world is left to an account nobody can sign in to. Returns what to call when an account
+   * has gone.
    */
   const followAccounts = (gone, versions, { retryMs = 60000 } = {}) => {
     let running = false, timer = null;
     const tell = async ({ from, into }) => {
-      for (const c of new Set(versions().map(control).filter(Boolean))) {
+      const managers = new Set(versions().map(control).filter(Boolean));
+      if (!managers.size) throw new Error('no manager');
+      for (const c of managers) {
         const [status, out] = await request(c, 'POST', { from: `u:${from}`, into: into === null ? null : `u:${into}` }, '/accounts');
         if (status !== 200) throw new Error(`${status} ${out?.error ?? ''}`);
       }

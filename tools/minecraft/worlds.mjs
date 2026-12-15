@@ -38,7 +38,8 @@
 //                                              ops.json entry keeps level 4), and the ban lists emptied at each start —;
 //                                              it stays open while it runs, and stops once its owner has been away a minute
 //   POST /worlds/<id>/admit { owner, player }  a guest let into a world open to LAN (its name on the whitelist):
-//                                              { port }; player null: the game's status request
+//                                              { port }; player null: the game's status request; 409 host: the name
+//                                              its owner plays it with, whoever has it now
 //   POST /worlds/<id>/optimize { owner, backup, eraseCache }   the game's Optimize World (EditWorldScreen →
 //                                              OptimizeWorldScreen): the world stopped, saved, if it runs, a copy kept
 //                                              first with `backup` (as before an upgrade), then its server run once with
@@ -778,11 +779,13 @@ const control = controlServer(W.control, async (req, url, res) => {
   }
   if (action === 'admit') {
     // (a guest of a world open to LAN, its name checked by the Orthros server: on the whitelist — written at each start
-    // with its owner alone)
+    // with its owner alone. Never under the name the world is played with — given up since, another player may have chosen
+    // it —: offline, the game would take them for its owner, inventory, operator and all)
     if (!w.lan) return [409, { error: 'closed' }];
     const player = body.player;
     if (player !== null && (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player))) return [400, { error: 'player' }];
-    if (player !== null && player !== w.meta.player) {
+    if (player !== null && player.toLowerCase() === w.meta.player?.toLowerCase()) return [409, { error: 'host' }];
+    if (player !== null) {
       const file = path.join(w.dir, 'whitelist.json');
       let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none */ }
       if (!list.some((e) => e?.name === player)) {

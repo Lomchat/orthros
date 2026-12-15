@@ -21,7 +21,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
-import { worldAt, worldsProblem } from './minecraft-worlds.js';
+import { isGuestPlayer, worldAt, worldsProblem } from './minecraft-worlds.js';
 
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
 const SERVER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -249,13 +249,15 @@ export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
   const owns = (version, name, who) => { const r = get(version, name); return !!r && r.name === name && [who.account, who.guest].includes(r.owner) && r.owner !== null; };
   /**
    * `who` takes `name` in a version: { name } — theirs now, the one they had before freed (a guest's moves to their
-   * account once signed in) —, or { error }: 'name' (not a name the game takes), 'taken', 'reserved', 'guest' (no key
-   * to keep it by), 'many' (the registry full).
+   * account once signed in) —, or { error }: 'name' (not a name the game takes), 'taken' (another player's, or of the form
+   * of a guest account's in its private worlds: whoever had one would be that player in a world open to LAN), 'reserved',
+   * 'guest' (no key to keep it by), 'many' (the registry full).
    */
   const claim = (version, name, who, { reserved = [] } = {}) => {
     if (typeof name !== 'string' || !NAME.test(name)) return { error: 'name' };
     const owner = who.account ?? who.guest;
     if (!owner) return { error: 'guest' };
+    if (isGuestPlayer(name)) return { error: 'taken' };
     const table = of(version), key = nameKey(name), r = table[key];
     if (r && r.owner !== who.account && r.owner !== who.guest) return { error: 'taken' };
     if (!r && reserved.some((n) => nameKey(n) === key) && nameKey(who.username ?? '') !== key) return { error: 'reserved' };
@@ -441,8 +443,10 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
   // (what the client shows when it is refused, in the page's language)
   const SAY = {
     en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!',
+      host: 'This name is the host\'s in this world: choose another one on the Orthros page.',
       elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', signin: 'Sign in to Orthros to join this server.' },
     fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !',
+      host: 'Ce pseudo est celui de l’hôte dans ce monde : choisis-en un autre sur la page d’Orthros.',
       elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
   };
   /** The texts in the language of the page that asks (its Accept-Language: French, else English). */
