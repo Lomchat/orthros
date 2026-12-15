@@ -4633,7 +4633,7 @@ node tools/minecraft/first-download.mjs --requests <before.json> <new.json>     
 Still in it, by weight: deepslate (62 KB, the inventory's block icons: wanted as the world shows), BrowserFS (50 KB),
 framer-motion's part the main menu uses (38 KB), GLTFLoader (11 KB: custom models, VR controllers).
 
-The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. Player-facing import requires conversion of the world's generation settings and account integration.
+The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. The players' own copy is below, "Copy a browser world to Orthros".
 
 ### Entities drawn from their live state (after r16)
 
@@ -9417,6 +9417,13 @@ no account of the game's publisher — single player (an Orthros account's priva
     copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
     after its writes; each world's flushes now run one after the other). A player still logging in, or a LAN guest
     leaving during its join, is not saved (its inventory was written empty).
+  - *The creatures, the stacks on the ground, the orbs* (r18, `modules/entityStore.js`): saved with the world as the game
+    keeps them (EntityStorage: an `entities/` folder beside each dimension's chunks, worlds of 1.17 and later), read when a
+    player gets their chunk, put away when nobody has it any more — they were in memory only: a world left lost its
+    farms. What Space Squid does not play (an item frame of a world made by the game) is written back as it was read. Far
+    from every player only the monsters vanish now (Mob.removeWhenFarAway). The End's fight is remembered
+    (`flyingsquid-end.json` was read with a sync call no browser file system has: a dragon killed came back). A chunk
+    nothing changed since it was made is saved with `LastUpdate` 0 (tools/minecraft/world-import.md).
   - *The indicator*: "Saving world" ("Sauvegarde du monde...") at the bottom right while a save runs — 5 GUI pixels from
     the right, its 9-pixel line 5 above the bottom, white with its shadow, its alpha going a fifth of the way to 1 each
     tick (50 ms) while saving and back to 0 after, over the screens too (the pause saves). Its option Autosave Indicator
@@ -9683,14 +9690,19 @@ no account of the game's publisher — single player (an Orthros account's priva
     loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
     Optimize World (`src/react/OptimizeWorld.tsx`).
   - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`, `0160-world-import-fidelity.patch`): in Singleplayer, open
-    **In this browser**, select a 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
-    sends the existing ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
-    refusal names what stands in the way (an item, a block, a visit to the Nether). Local play
+    **In this browser**, select a 1.21.4 world and choose **Edit → Copy to Orthros**: any world type of the browser's
+    creation screen (the debug world excepted), its Nether and its End, its creatures. The client
+    sends the ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
+    refusal names what stands in the way (an item, a block, a creature). Local play
     and export still use the same local files. The manager announces support in the account's list as
-    `browserImport`; `POST /api/minecraft/<manifest>/worlds/import` takes `application/zip` (up to 32 MiB), and returns
-    `201 { world }` or `422 { error, reason, detail }`. A slow line has 10 minutes (30 s without a byte end it), three
+    `browserImport`; `POST /api/minecraft/<manifest>/worlds/import` takes `application/zip` (up to 64 MiB), and returns
+    `201 { world }`, `422 { error, reason, detail }`, or after 45 s `202 { importing: true }`: the copy goes on and
+    `GET …/worlds/import` gives its answer. A slow line has 10 minutes (30 s without a byte end it), three
     uploads are received at once. The server binds the copy to the signed-in account and its reserved Minecraft name.
-    The 26.3 manager converts one archive at a time in a staging directory. It applies the private-world count and
+    The 26.3 manager converts one archive at a time in a staging directory: the land generated again by the game's own
+    classes from the world's seed, with every block the browser world has otherwise put in it — so the copy has the
+    villagers, the structures' records and the newer blocks the browser could not give (27 ms a chunk, 8 minutes at
+    most). It applies the private-world count and
     disk quotas and shares its memory budget with running worlds. Only complete copies appear in the private list.
     The exact uploaded ZIP is kept beside the world as `browser-source.zip`, included in the quota and the server's
     backups. The conversion and supported save data are documented in
