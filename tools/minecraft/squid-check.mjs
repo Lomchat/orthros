@@ -552,6 +552,27 @@ async function worldSettings() {
   await serv.saveEverything();
   await stop();
   assert.equal(nbt.simplify(levelRaw()).Data.GameType, undefined, 'an older world\'s unknown mode is not saved as Survival');
+  // (a superflat world with its own layers and the rules it was made with — Create World's Customize, Game Rules —: from
+  // the world's bottom up, the village and its settings in level.dat, and new land the same once it is loaded again with
+  // the client's defaults)
+  const flat = { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:sandstone', height: 3 }, { block: 'minecraft:water', height: 2 }], biome: 'minecraft:desert', features: false, lakes: false, structure_overrides: ['minecraft:villages'] };
+  const flatWorld = path.join(scratch, 'flat');
+  // (generated here, not in workers, from the page's own worldgen data)
+  const data = { workers: 0, zipBuffers: [{ name: 'worldgen.zip', data: fs.readFileSync(path.join(tree, 'generated/mc-worldgen-data.zip')) }] };
+  const column = async (x, z) => { const c = await serv.overworld.getColumn(x, z); return [-64, -63, -61, -60, -59, -58].map((y) => c.getBlock(new Vec3(3, y, 3)).name); };
+  const layers = ['bedrock', 'sandstone', 'sandstone', 'water', 'water', 'air'];
+  ({ serv, bot, player, stop } = await start(flatWorld, { generation: { name: 'default', options: { ...data, flat, seed: 12345 } }, gameRules: { keep_inventory: true, random_tick_speed: 7 }, bonusChest: true }));
+  assert.deepEqual(await column(0, 0), layers, 'the layers asked for, from the bottom of the world');
+  assert.deepEqual([serv.gameRule('keep_inventory'), serv.gameRule('random_tick_speed'), serv.gameRule('mob_griefing')], [true, 7, true], 'the rules it was made with');
+  assert.equal(bot.game.levelType, 'flat', 'the client is told the world is flat (its horizon)');
+  await serv.saveEverything();
+  await stop();
+  const saved = nbt.simplify(nbt.parseUncompressed(gunzipSync(fs.readFileSync(path.join(flatWorld, 'level.dat'))))).Data;
+  assert.deepEqual([saved.generatorName, saved.generatorOptions, saved.BonusChest, saved.GameRules.keepInventory], ['flat', { ...flat, features: 0, lakes: 0 }, 1, 'true'], 'level.dat: what Re-Create reads');
+  ({ serv, bot, player, stop } = await start(flatWorld, { generation: { name: 'default', options: data } }));
+  assert.deepEqual(await column(40, 40), layers, 'new land of a world loaded again');
+  assert.equal(serv.gameRule('keep_inventory'), true);
+  await stop();
 }
 
 /** Each dig and use acknowledged once its block changes are sent, as the game's server does (the client keeps the blocks

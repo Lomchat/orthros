@@ -6,6 +6,7 @@ import { gunzipSync, gzipSync, deflateSync, inflateSync } from 'node:zlib';
 import { browserWorldMaterializationPlan, materializeBrowserWorld, WorldImportTimeout } from '../tools/minecraft/world-import-materialize.mjs';
 import { refusalReason } from '../tools/minecraft/world-import.mjs';
 import { offlineUuid, readNbt } from '../src/server/ports/minecraft-worlds.js';
+import { readWorldOptions } from '../src/server/ports/minecraft-world-options.js';
 import { FULL } from './depth.js';
 import { nbt, zip } from './fixtures/minecraft-world-import.js';
 
@@ -99,6 +100,11 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
     await fs.rm(dir + '/world', { recursive: true });
     await assert.rejects(materializeBrowserWorld(source({}, { blocks: [[2, 'barrel', { facing: 'up', open: 'false' }, { Items: list(10, [stack(0, 'snowball', 17)]) }]] }), dir + '/world', options), { code: 'source-item', detail: 'minecraft:snowball x17' });
     await assert.rejects(fs.stat(dir + '/world'), { code: 'ENOENT' });
+    // (a superflat world with its own settings — every one made since r18 —: its new land goes on as it was made)
+    const flat = { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:sandstone', height: 300 }], biome: 'minecraft:desert', features: true, lakes: false, structure_overrides: ['minecraft:villages'] };
+    await materializeBrowserWorld(source({ BonusChest: B(1), generatorOptions: C({ layers: list(10, flat.layers.map((l) => ({ block: S(l.block), height: I(l.height) }))), biome: S(flat.biome), features: B(1), lakes: B(0), structure_overrides: list(8, flat.structure_overrides) }) }), dir + '/world', options);
+    const made = readWorldOptions(dir + '/world');
+    assert.deepEqual([made.flat, made.bonusChest, made.gameRules.keep_inventory], [flat, true, 0]);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 

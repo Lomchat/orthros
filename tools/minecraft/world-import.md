@@ -7,7 +7,9 @@ of a flat world are 200 KB); uploads are limited to 32 MiB and the exact uploade
 remains in the private copy's storage as `browser-source.zip`.
 
 The importer takes Space Squid 1.21.4 superflat Overworld saves (the other terrains, the
-Nether and the End, and creatures are not converted yet). It verifies the flat layers from
+Nether and the End, and creatures are not converted yet). A world made since r18 says its own
+superflat settings (level.dat's `generatorOptions`: layers, biome, features, lakes, structure
+sets): the copy goes on with them. For an older one it verifies the flat layers from
 terrain that has not been edited, reads the biome there, at the grass — the sections under
 y 0 keep Space Squid's default biome —, and uses the save's seed, game mode, difficulty,
 rules, time, weather and spawn. Edited chunks are copied as they are, with their block

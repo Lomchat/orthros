@@ -50,6 +50,11 @@ function superflatBiome(sections) {
   for (let i = 17; i < 32; i++) if (entryAt(floor.biomes, i, 1) !== biome) return null;
   return typeof biome === 'string' && /^minecraft:[a-z0-9_]+$/.test(biome) ? biome : null;
 }
+/** A superflat world's own settings (its level.dat's generatorOptions, since r18), as worldRequest takes them; undefined for an older one. */
+const flatSettings = ({ generatorOptions: o }) => (o ? {
+  layers: o.layers.map(({ block, height }) => ({ block, height })).filter(({ height }) => height !== 0), biome: o.biome ?? 'minecraft:plains', features: !!o.features, lakes: !!o.lakes,
+  ...(Array.isArray(o.structure_overrides) ? { structure_overrides: o.structure_overrides } : {}),
+} : undefined);
 const uuidOfPlayer = (p) => {
   need(typeof p.UUIDMost === 'bigint' && typeof p.UUIDLeast === 'bigint', 'source-player');
   const h = BigInt.asUintN(64, p.UUIDMost).toString(16).padStart(16, '0') + BigInt.asUintN(64, p.UUIDLeast).toString(16).padStart(16, '0');
@@ -73,7 +78,8 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
     /^[A-Za-z][A-Za-z0-9_]{0,80}$/.test(key) && typeof value === 'string' && /^(true|false|-?\d{1,10})$/.test(value)), 'source-rules');
   // (a name without what the private worlds' names leave out: the joiners of a family emoji are format characters)
   const name = [...String(level.LevelName ?? '').replace(/\p{C}/gu, '').trim()].slice(0, 32).join('').trim() || 'New World';
-  const requested = worldRequest({ name, seed: String(level.RandomSeed), type: 'flat',
+  const flat = flatSettings(level);
+  const requested = worldRequest({ name, seed: String(level.RandomSeed), type: 'flat', flat,
     gameMode: level.hardcore ? 'hardcore' : gameType === 1 ? 'creative' : 'survival', difficulty: ['peaceful', 'easy', 'normal', 'hard'][difficulty],
     cheats: !!level.allowCommands, structures: level.MapFeatures !== 0, bonusChest: false });
   need(requested.world, 'source-settings', requested.error);
@@ -86,7 +92,8 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const withStats = idsIn('stats'), ownStats = [uuid, sourceUuid].find((id) => withStats.includes(id)) ?? (withStats.length === 1 ? withStats[0] : undefined);
   const stats = [...ownStats ? [[uuid, ownStats]] : [], ...others.filter((id) => id !== ownStats && withStats.includes(id)).map((id) => [id, id])]
     .map(([id, from]) => [id, checked.files.get(`stats/${from}.json`)]);
-  let biome, witnessChunks = 0;
+  // (an older world's layers are its generator's, its biome read where it made them; a world with its own settings says both)
+  let biome = flat?.biome, witnessChunks = flat ? 1 : 0;
   const states = new Map(), chunks = []; // (chunks: those with block entities, their stacks and kinds checked by the game)
   for (const chunk of chunksOf(checked)) {
     need(!(chunk.entities?.length || chunk.Entities?.length), 'source-entities', chunk.entities?.[0]?.id);
@@ -96,7 +103,7 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
         (!state.Properties || (typeof state.Properties === 'object' && Object.values(state.Properties).every(v => typeof v === 'string'))), 'source-block-state', state?.Name);
       states.set(JSON.stringify(state), state);
     }
-    const made = superflatBiome(sections);
+    const made = flat ? null : superflatBiome(sections);
     if (made) { biome ??= made; need(biome === made, 'source-flat-layout'); witnessChunks++; } // changed columns remain untouched; they do not redefine the source generator
     for (const entity of chunk.block_entities) {
       need(Number.isInteger(entity?.x) && Number.isInteger(entity.y) && Number.isInteger(entity.z) &&

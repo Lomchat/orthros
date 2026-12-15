@@ -221,7 +221,8 @@ export function inspectBrowserWorldZip(input, playerId) {
   need(data && data.Version?.Name === SOURCE_VERSION &&
     (data.DataVersion === undefined || data.DataVersion === SOURCE_DATA_VERSION), 'source-version', data?.Version?.Name);
   need(['default', 'normal', 'noise', 'flat'].includes(data.generatorName) && typeof data.RandomSeed === 'bigint', 'source-generator', data.generatorName);
-  need(!data.WorldGenSettings && !data.generatorOptions && !data.fixedBiome, 'source-custom-generation');
+  // (a superflat world made since r18 has its own settings: its layers, biome, features and structure sets)
+  need(!data.WorldGenSettings && !data.fixedBiome && (!data.generatorOptions || (data.generatorName === 'flat' && Array.isArray(data.generatorOptions.layers))), 'source-custom-generation');
   // (Space Squid writes level.dat, then its player in it: a page closed in between leaves the player in playerdata/ alone)
   let playerNbt;
   if (!data.Player) {

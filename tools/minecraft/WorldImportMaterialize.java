@@ -3,6 +3,7 @@
 import java.nio.file.*;
 import java.util.*;
 import com.google.gson.*;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -93,12 +94,15 @@ class WorldImportMaterialize {
     for (String[] layer : new String[][]{{"64","air"},{"1","bedrock"},{"3","dirt"},{"1","grass_block"}}) {
       CompoundTag l = comp("block", "minecraft:" + layer[1]); l.putInt("height", Integer.parseInt(layer[0])); layers.add(l);
     }
-    flat.put("layers", layers); CompoundTag generator = comp("type", "minecraft:flat"); generator.put("settings", flat);
+    flat.put("layers", layers);
+    // (a world with its own superflat settings, since r18: those)
+    if (config.has("flat")) flat = (CompoundTag)JsonOps.INSTANCE.convertTo(NbtOps.INSTANCE, config.get("flat"));
+    CompoundTag generator = comp("type", "minecraft:flat"); generator.put("settings", flat);
     CompoundTag dimensions = new CompoundTag(); dimensions.put("minecraft:overworld", dimension("minecraft:overworld", generator));
     dimensions.put("minecraft:the_nether", dimension("minecraft:the_nether", noise("minecraft:nether", "minecraft:multi_noise", "minecraft:nether")));
     dimensions.put("minecraft:the_end", dimension("minecraft:the_end", noise("minecraft:end", "minecraft:the_end", null)));
     CompoundTag gen = new CompoundTag(); gen.putLong("seed", source.getLong("RandomSeed").orElseThrow());
-    gen.putBoolean("generate_features", config.get("structures").getAsBoolean()); gen.putBoolean("bonus_chest", false); gen.put("dimensions", dimensions); data.put("WorldGenSettings", gen);
+    gen.putBoolean("generate_features", config.get("structures").getAsBoolean()); gen.putBoolean("bonus_chest", source.getBooleanOr("BonusChest", false)); gen.put("dimensions", dimensions); data.put("WorldGenSettings", gen);
     CompoundTag root = new CompoundTag(); root.put("Data", data); NbtIo.writeCompressed(root, world.resolve("level.dat"));
     SharedConstants.tryDetectVersion();
     try (var access = LevelStorageSource.createDefault(world.getParent()).createAccess(world.getFileName().toString())) {

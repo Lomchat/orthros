@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -9711,8 +9711,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     old manager still runs the older server would have every join refused (the client speaking the new protocol). Once
     the manager gives it (this code), the order no longer matters. Each world is then copied and upgraded at its next
     start, not before.
-  - **Not there**: importing a browser world (its zip upload); the world's icon (the integrated server's screenshot);
-    the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le
+  - **Not there**: the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le
     dossier des sauvegardes"); a copy is restored by hand, the manager stopped: in the world's folder, its `world/`
     moved aside (into `backups/`), the zip extracted there (`bsdtar -xf backups/<date>_world.zip`: its entries are
     `world/…`), then `chown -R --reference=<the world's folder> world backups` — systemd gives the unit's DynamicUser
@@ -9726,7 +9725,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     superflat world, play it (the loading screen's text read), dig a block, place one, save and quit, play it again
     (with `--restart`: once its server has stopped), both kept; Edit World's Optimize World ("Je sais ce que je fais !")
     done and the list back, the world's line in its server's version; then, the world deleted and the browser said to
-    keep worlds, the list with its two tabs rather than the creation, the browser's tab a list too (the pause menu asked
+    keep worlds, the list with its two tabs rather than the creation, the browser's tab a list too, the session lost
+    then back and the account's list with it (the pause menu asked
     again while the game closes it at once, as `check-lan.mjs` does). With `--net`, the page's link slowed (and 100 ms):
     the bytes over HTTP before the new world was drawn (BYTES), then 30 s in the world watched (THIN: the game's server
     times a player out 15 s after an unanswered keep-alive, Paper 30 s, and sends its chunks in batches the client paces
@@ -9765,11 +9765,11 @@ no account of the game's publisher — single player (an Orthros account's priva
     tooltip, the game's "Nouveau monde (1)" when taken — before: today's date), Game Mode Survival → Hardcore → Creative
     (Survival first — before: Creative), Difficulty (Normal; Hard and inactive in Hardcore — before: none, Peaceful),
     Allow Commands (on with Creative until the player sets it, off and inactive in Hardcore — before: always on), each
-    with the game's tooltip. World: World Type Default, Superflat, Large Biomes, AMPLIFIED, Single Biome (plains: no
-    customizer, its Customize inactive; Debug Mode with Alt held, this browser's), the seed read as the game reads it
+    with the game's tooltip. World: World Type Default, Superflat, Large Biomes, AMPLIFIED, Single Biome
+    (Debug Mode with Alt held, this browser's), Customize (below), the seed read as the game reads it
     (`src/javaSeed.ts` and its test: trimmed, a long with its sign, else its String.hashCode — before: a preview line
-    and no trim), Generate Structures and Bonus Chest as the game's switches. More: this browser's Data Packs (its one
-    worldgen pack, `worldgen/datapack.ts`) and the version the world is played with; a private world has no More tab.
+    and no trim), Generate Structures and Bonus Chest as the game's switches. More: Game Rules and Experiments (below),
+    this browser's Data Packs (its one worldgen pack, `worldgen/datapack.ts`) and the version the world is played with.
     Gone: Use Mods (its list of mods fetched from GitHub), the storage notes, the types Empty and Nether.
   - **Space Squid** makes them (the dependency patch of `@zardoy/flying-squid`): its noise generator takes Generate
     Structures off and Single Biome's biome as a recipe of the same noise settings (minecraft-worldgen's
@@ -9811,10 +9811,52 @@ no account of the game's publisher — single player (an Orthros account's priva
     run): a Creative world made into one of before GameType (level.dat without it), listed "Mode Créatif", played and
     saved again, still without GameType and still Creative; Edit World hidden under Make Backup's choice, back with the
     name typed once Escape closed it; a name typed with spaces around it saved trimmed ("Renommé"); a deletion refused
-    by the folder shows "Échec de la suppression du monde" in red, and Delete again deletes it. Not done: the game's
-    preset editors (Superflat's layers, Single Biome's biome), Game Rules and Experiments in More, Open World Folder /
-    Optimize World (a browser has neither), Re-Create keeping a bonus chest of this browser's worlds (not in a level.dat
-    of before 1.16), a private world's icon.
+    by the folder shows "Échec de la suppression du monde" in red, and Delete again deletes it. Not done: Open World Folder /
+    Optimize World (a browser has neither).
+  - **What a world is customised with** (r18; read in the 26.3 client's CreateFlatWorldScreen, PresetFlatWorldScreen,
+    CreateBuffetWorldScreen, WorldCreationGameRulesScreen, ExperimentsScreen, PresetEditor): the screens are
+    `src/react/WorldCustomizeScreens.tsx`, loaded when first opened, over Create New World, which keeps its state under
+    them; Done keeps the changes, Cancel or Escape drops them.
+    - Superflat's Customize: the layers from the top, Remove Layer, and Presets — the settings' code, to copy or type
+      (`minecraft:bedrock,2*minecraft:dirt,minecraft:grass_block;minecraft:plains`, read as the game reads it: an unknown
+      block gives the default world, an unknown biome plains), and the game's nine presets with their features, lakes and
+      structures (`src/worldCustomization.ts`, the jar's `flat_level_generator_preset`). As in the game, a layer is added
+      by the code alone. Single Biome's: the 67 biomes by their names in the player's language, a search box.
+    - Game Rules: Edit Game Rules' own screen (`GameRulesScreen.tsx`) on the new world's rules. Experiments: the
+      server's feature packs (Minecart Improvements, Redstone Experiments, Villager Trade Rebalance), a private world's
+      only — Space Squid has none —; such a world says "Expérimental" in yellow in the list.
+    - A private world gets them from its server's own means, at its first start (`src/server/ports/minecraft-world-options.js`,
+      `worlds.mjs`): `generator-settings` and `initial-enabled-packs` in server.properties, `--bonusChest`, the rules by
+      its console's `gamerule` before its player is let in. The dedicated server has no property for a single biome: that
+      one is read from a data pack of the world's own, the game's `single_biome_surface` preset with that biome, removed
+      once the world has it in its settings. What is asked is checked by `worldRequest` (names, values: they reach a
+      console and a properties file).
+    - A browser world: Space Squid's superflat is now the game's (`patches/minecraft-worldgen.patch`, `terrain/flat.js`:
+      the layers from y -64 up, the biome's features and the lava lakes where the settings have them, the settings'
+      structure sets — villages and strongholds by default) instead of 3 dirt over a bedrock at y 0 for every world;
+      its first chunks need the worldgen data a Default world needs (3.8 MB, kept by the browser). A world made before
+      keeps its layers (its level.dat has no `generatorOptions`); one of a version before 1.18 gets its layers alone. Its
+      login says it is flat (the client's horizon). level.dat keeps it all: `generatorOptions` (layers, biome — the
+      game's form before 1.16 —, features, lakes, structure_overrides), `BonusChest`, the rules.
+    - Re-Create takes it all back: from level.dat (`worldScreens.ts`, `worldRecreation.ts`), or a private world's files
+      (`GET worlds/<id>/options`: world_gen_settings.dat, game_rules.dat, level.dat's packs).
+    - Checked against Mojang's 26.3 server (2026-12-15, the same seed and settings, block by block, areas of 100 to 202
+      chunks around the spawn and a village, a stronghold, a mineshaft, a monument, a pyramid, an igloo): Water World,
+      Snowy Kingdom and The Void the same to the block; the default world but for a few panes' and leaves' states;
+      Overworld and Desert but for 355 and 60 plants, leaves and ores of their 181 chunks. ~15 ms a chunk.
+      `squid-check.mjs` keeps the layers, rules and level.dat of one, loaded again.
+    - Browser: `ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-create-world.mjs
+      <manifest> --account <name> --url <server>` — a private world, then a browser's, both made through these screens
+      (French) and read in the world, then re-created.
+    - The 26.3 client has no "Export World Generation Settings" any more (its texts are left in the language files, no
+      class uses them): Edit World has no such button either. Not done: Data Packs for a private world.
+  - **A private world's icon** (r18): the client takes it at the first play as it does a browser world's
+    (`takeWorldIcon`) and gives it to Orthros (`PUT worlds/<id>/icon`, a PNG of 64 × 64), kept as the world folder's
+    icon.png — exported and copied with it —, shown in the list, removed by Edit World's Reset Icon.
+  - **Simulation Distance in a private world** (r18): the player's option, within the view distance the world's server
+    sends (the manifest's `viewDistance`), from its start (`play { simulationDistance }`) and at once when the slider
+    moves (`POST worlds/<id>/simulation`) — by the dedicated server's management protocol, a WebSocket on loopback on a
+    port it picks, its secret new at each start: no console command sets it.
 - **Open to LAN** (`src-patches/0061-open-to-lan.patch`: the client's `localServerMultiplayer.ts`,
   `react/OpenToLanScreen.tsx`, `react/lanWorlds.ts`; `src/server/ports/minecraft-lan.js`; the manager's `lan` and
   `admit`, 2026-12-11): the game's pause-menu button, beside Options… as in the game, for a world the player plays — a
