@@ -162,7 +162,32 @@
                 "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }, "name": { "type": "string", "maxLength": 32 }, "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "Port TCP du serveur sur 127.0.0.1." }, "description": { "type": "string", "maxLength": 120 }, "public": { "type": "string", "maxLength": 253, "description": "Son adresse pour un client du jeu lui-même (nom[:port], ex. fc2m2.minecraft.chalco.website), montée sur la page." }, "resourcePacks": { "type": "array", "maxItems": 8, "description": "Les packs de ressources que ce serveur envoie (server.properties resource-pack) : Orthros les télécharge une fois, vérifie leur SHA-1, les garde (--minecraft-packs) et les sert lui-même au client, qui ne demande rien à un autre site (docs/browser-ports.md, « Resource packs »).", "items": { "type": "object", "required": ["url", "sha1"], "properties": { "url": { "type": "string", "maxLength": 2048, "pattern": "^https?://\\S+$", "description": "L'adresse que le serveur envoie." }, "sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" } } } } } } },
               "clientVersions": { "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "pattern": "^\\d{1,2}\\.\\d{1,2}(\\.\\d{1,2})?$" }, "description": "Versions du client proposées au joueur, la première par défaut (un serveur plus récent les accepte par ViaVersion + ViaBackwards)." },
               "reserved": { "type": "array", "maxItems": 64, "items": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,16}$" }, "description": "Pseudos que seul le compte Orthros du même nom peut prendre (les opérateurs du serveur)." },
-              "guests": { "type": "boolean", "default": true, "description": "false : réservé aux comptes Orthros connectés." }
+              "guests": { "type": "boolean", "default": true, "description": "false : réservé aux comptes Orthros connectés." },
+              "worlds": {
+                "type": "object",
+                "required": ["server", "clientVersion", "control", "ports"],
+                "description": "Les mondes privés (docs/browser-ports.md, « Private worlds ») : le solo d'un compte Orthros sur le serveur dédié du jeu, une JVM par monde joué, gérées par tools/minecraft/worlds.mjs (unité orthros-minecraft@<version>). Absent : le solo du client, dans le navigateur.",
+                "properties": {
+                  "server": { "$ref": "#/$defs/id", "description": "Release du serveur dans data/engines/ (tools/minecraft/install-server.mjs)." },
+                  "clientVersion": { "type": "string", "pattern": "^\\d{1,2}\\.\\d{1,2}(\\.\\d{1,2})?$", "description": "La version du client qui rejoint ce serveur (son protocole)." },
+                  "control": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "Port HTTP du gestionnaire sur 127.0.0.1, hors de ports et de leurs consoles." },
+                  "ports": { "type": "array", "items": { "type": "integer", "minimum": 1024, "maximum": 65435 }, "minItems": 2, "maxItems": 2, "description": "[premier, dernier] : les ports de jeu des mondes joués, 64 au plus ; la console (RCON) de chacun sur son port + 100." },
+                  "maxRunning": { "type": "integer", "minimum": 1, "maximum": 6, "default": 4, "description": "Mondes joués à la fois, tous comptes confondus." },
+                  "maxWorlds": { "type": "integer", "minimum": 1, "maximum": 100, "default": 10, "description": "Mondes d'un compte." },
+                  "quotaMB": { "type": "integer", "minimum": 64, "maximum": 65536, "default": 2048, "description": "Disque d'un compte." },
+                  "guest": {
+                    "type": "object",
+                    "description": "Les comptes invités (sans nom) en ont aussi, avec leurs propres limites. Absent : ils n'en ont pas (le solo du navigateur).",
+                    "properties": {
+                      "maxWorlds": { "type": "integer", "minimum": 1, "maximum": 100, "default": 3 },
+                      "quotaMB": { "type": "integer", "minimum": 64, "maximum": 65536, "default": 512 }
+                    }
+                  },
+                  "heapMB": { "type": "integer", "minimum": 512, "maximum": 4096, "default": 1280, "description": "Tas de chaque JVM." },
+                  "idleSeconds": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 300, "description": "Un monde sans joueur est arrêté après ce temps." },
+                  "viewDistance": { "type": "integer", "minimum": 3, "maximum": 32, "default": 8 }
+                }
+              }
             }
           },
           "re3": {

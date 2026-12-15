@@ -1958,6 +1958,8 @@ export function createServer(opts = {}) {
   // (the Orthros account is a player's only identity: undefined on a server without accounts, null when nobody is signed in —
   // nor a guest account, which has no name to show in a game yet: D173)
   const identify = (req) => (accountApi ? accountApi.namedSession(req) ?? null : undefined);
+  // (the same, a guest account too: what a player has of their own without a name to show)
+  const identifyAny = (req) => (accountApi ? accountApi.session(req) ?? null : undefined);
   // ---- the players' libraries (DECISIONS.md D170, library.js): on a server with accounts, a version's data, pages,
   // learned data and multiplayer only for a player whose library has its game (opts.access false, `--open`: for all).
   // The server's own jobs — a request from this machine that did not come through the front proxy, which always says
@@ -2043,11 +2045,17 @@ export function createServer(opts = {}) {
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   // (the resource packs the Minecraft servers send, kept and served by this site: opts.minecraftPacksDir)
   const mcPacks = minecraftPacks({ getManifest, dir: opts.minecraftPacksDir ?? null, ...(opts.minecraftPacksFetch ? { fetchImpl: opts.minecraftPacksFetch } : {}) });
-  // (a signed-in player's private worlds, on the game's own server: their manager's routes, and the gateway's way to them)
-  const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
+  // (an account's private worlds, a guest's too, on the game's own server: their manager's routes, and the gateway's way to them)
+  const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
   // (Open to LAN: a player's world opened to the version's other players — a private world, or one of the browser's own)
   const mcLan = minecraftLan({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), worlds: mcWorlds, log: (m) => console.log(m) });
-  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, worlds: mcWorlds, lan: mcLan, log: (m) => console.log(m) });
+  const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, player: identifyAny, worlds: mcWorlds, lan: mcLan, log: (m) => console.log(m) });
+  // (an account merged into another or deleted: its private worlds follow — those of before this start too)
+  if (accountApi) {
+    const follow = mcWorlds.followAccounts(accountApi.gone, () => [...manifests.keys()], { retryMs: opts.minecraftWorldsRetryMs });
+    accountApi.gone.listen(follow);
+    follow();
+  }
   const openmw = openmwProxy({ getManifest, session: accountApi?.namedSession, ownsToken: accountApi?.ownsPortToken });
   const openmwAccounts = accountBridge({ accountsDir: opts.accountsDir, accountApi, getManifest });
   const server = http.createServer((req, res) => {

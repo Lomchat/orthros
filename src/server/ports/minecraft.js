@@ -10,7 +10,7 @@
 // on that path, which a real server refuses.)
 // The servers run in offline mode (no account of the game's publisher): a name is anyone's to type, so this server
 // keeps who chose which (`nameRegistry`) and reads the name the client logs in with before anything reaches the game's
-// server: a name chosen by someone else is refused there. A signed-in player's private worlds (minecraft-worlds.js) are
+// server: a name chosen by someone else is refused there. An account's private worlds (minecraft-worlds.js) are
 // joined the same way, at their own address, by their owner only; a world opened to LAN (minecraft-lan.js) by the
 // players of its version. Nothing here names a server: engine release, servers,
 // the client's versions and the reserved names come from the manifest.
@@ -428,13 +428,14 @@ export const PROXY_PATH = '/api/vm/net';
  * this one) — passes only with a name this player chose (nameRegistry), else the client is told why and nothing reaches
  * the server. Same-origin pages only, at most `maxClients` at once, a token used within
  * 30 seconds or never. A private world's address (`w-<id>.<manifest>`, minecraft-worlds.js) is opened for its owner only
- * — a signed-in player, the world running: `worlds.lookup(version, id, owner)` gives its port —, the token kept for the
- * same account. A world opened to LAN (`lan-<code>.<manifest>`, or its code alone: minecraft-lan.js `lan`) is opened to
+ * — an account, a guest one too (`player(req)`: who asks, named or not), the world running: `worlds.lookup(version, id,
+ * owner)` gives its port and the name it was started for, which its owner logs in with (a guest account's is no chosen
+ * name) —, the token kept for the same account. A world opened to LAN (`lan-<code>.<manifest>`, or its code alone: minecraft-lan.js `lan`) is opened to
  * the players of its version, its connections made by `lan.dial` once the login's name is checked. `http(req, res, url)`
  * answers the HTTP side, `handle(req, socket, url)` the WebSocket's (each false for other paths);
  * `accept(req, socket, onMessage, onClose, log, options)` completes a WebSocket handshake and returns a peer (lan.js).
  */
-export function minecraftGateway({ getManifest, accept, registry, identify = () => undefined, worlds = null, lan = null, maxClients = 64, log = () => {}, messages = {}, now = () => Date.now() }) {
+export function minecraftGateway({ getManifest, accept, registry, identify = () => undefined, player = identify, worlds = null, lan = null, maxClients = 64, log = () => {}, messages = {}, now = () => Date.now() }) {
   const clients = new Set(), tokens = new Map();
   let serial = 0;
   // (what the client shows when it is refused, in the page's language)
@@ -460,10 +461,10 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       let at = serverAt(getManifest, host), owner = null;
       if (!at) {
         // (a private world: its owner's, running)
-        const world = worlds && worldAt(getManifest, host), user = world ? identify(req) : null;
+        const world = worlds && worldAt(getManifest, host), user = world ? player(req) : null;
         owner = user ? ownersOf(req, user).account : null;
-        const port = owner ? await worlds.lookup(world.version, world.id, owner) : null;
-        if (port) at = { version: world.version, mc: world.mc, server: { id: `w-${world.id}`, port } };
+        const runs = owner ? await worlds.lookup(world.version, world.id, owner) : null;
+        if (runs) at = { version: world.version, mc: world.mc, server: { id: `w-${world.id}`, port: runs.port }, player: runs.player };
       }
       // (a world opened to LAN: for the players of its version)
       const room = !at && lan ? lan.at(host) : null;
@@ -492,7 +493,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     const user = identify(req), fresh = granted && now() - granted.at <= 30000;
     // (a private world's token: for the account it was given to only; a LAN world's: while it is open)
     const room = fresh && granted.lan ? lan?.room(granted.lan) : null;
-    const at = !fresh ? null : granted.world ? (user && ownersOf(req, user).account === granted.owner ? granted.world : null)
+    const at = !fresh ? null : granted.world ? (ownersOf(req, player(req)).account === granted.owner ? granted.world : null)
       : granted.lan ? (room && lan.mayJoin(req, room) ? { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}` } } : null) : serverAt(getManifest, granted.host);
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
@@ -523,8 +524,8 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       if (o === null) { if (opening.length > 4096) peer.close(); return; }
       if (o.error) { peer.close(); return; }
       // (a login, or a transfer — a login the server asked for, which it accepts only with accepts-transfers —: a name of
-      // this player's only)
-      if (o.state !== 1 && !registry.owns(version, o.name, who)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
+      // this player's only, or in their private world the one it was started for)
+      if (o.state !== 1 && !registry.owns(version, o.name, who) && !(granted.world && o.name === at.player)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
       if (!room) { open(opening); opening = null; return; }
       // (a LAN world: its connection made first — the guest let in by the world's server, or a channel of its host's page —,
       // what the client sends meanwhile kept)

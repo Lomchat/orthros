@@ -4532,7 +4532,7 @@ Source patches `0139`–`0141` animate piston block entities from their NBT. A m
 The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. Player-facing import requires conversion of the world's generation settings and account integration.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
-no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
+no account of the game's publisher — single player (an Orthros account's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
 
 ```json
@@ -4542,7 +4542,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.3", "clientVersion": "26.3", "control": 25580, "ports": [25581, 25588],
-    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
+    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
 }
 ```
 
@@ -9380,12 +9380,31 @@ no account of the game's publisher — single player (a signed-in player's priva
   screen shows its experience); the game's 26.1 world clocks (the client speaks 1.21.4 to Space Squid); the client's
   Create World screen offers no difficulty and starts in creative; the client shows no join message in single player (it
   arrives before the chat listens).
-- **Private worlds** (`minecraft.worlds`, optional): a signed-in player's single player runs on Mojang's own dedicated
+- **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
-  being played, on this machine; the worlds are kept with the Orthros account. A guest (no named account: D173), a game
-  outside the player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds
-  in the browser (its second tab).
+  being played, on this machine; the worlds are kept with the Orthros account. Nobody signed in, a game outside the
+  player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds in the
+  browser (its second tab).
+  - **Guest accounts** (D173: no name yet; `worlds.guest` `{ maxWorlds, quotaMB }`, 3 worlds and 512 MB where it says
+    neither; without it, none) have private worlds too — the owner's decision, 2026-12-15. The Orthros server tells the
+    manager with each request whether the account is a guest's (`guest`; kept in its worlds' `orthros-world.json`): its
+    limits in place of the version's, and the same margin (1.5 ×). A guest account plays them under a name made of its
+    id (`guestPlayer`: `Invite` and 10 digits and letters, always the same): its inventory, its advancements and the
+    chat show that one, not the name chosen on the page — which is the browser's, for the servers —; nowhere else is it
+    a name: the gateway lets an account into its world under the name its server was started for (the manager's
+    `player`), and refuses that name on a server. Open to LAN stays for named accounts ("Choisissez d'abord un nom pour
+    votre compte Orthros…" in the chat after the game's failure). The worlds follow the account: **named**, it is the
+    same account — its worlds, the account's limits, and the player's files moved to the chosen name's UUID at the
+    world's next start, as after any change of name —; **merged** into another at a sign-in, its worlds are that
+    account's, all of them whatever its limits, one being played goes on (its folder moved under the account's once it
+    has stopped); **deleted**, they are deleted — a named account's too: nobody could reach them any more. Both are
+    written with the change in the accounts' database (`gone_accounts`) and told to the manager (`POST /accounts`)
+    until it has answered, every minute and at the server's start: an account merged while the manager restarts loses
+    nothing. Checked 2026-12-15 on a scratch manager with the 26.3 server: 7 diamonds given to a guest are its named
+    account's at the next start; a guest signed in to another account while its world ran stayed in it; a guest account
+    deleted while one of its worlds was being saved left nothing behind; in a browser (`check-worlds.mjs --guest <code>
+    --account <name>`): created, played, left and played again as `Invite…`, then the world in the account's list.
   - **The server** (`tools/minecraft/install-server.mjs`, `lock.json` `server`): Mojang's `server.jar` of the newest
     release the client speaks natively (26.3, protocol 777, since `src-patches/0065-native-26-3.patch`: joined without a
     protocol translator — the client joins it as 26.3, `clientVersion`: "The versions offered" —, its blocks, items,
@@ -9495,15 +9514,18 @@ no account of the game's publisher — single player (a signed-in player's priva
     time per world, its saving off while read and on again whatever happens — a download given up stops the zip) — asked
     of the manager on `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a
     time per account. The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world
-    running (asked of the manager), and its token to the same account; the name the client logs in with is checked as on
-    any server.
+    running (asked of the manager), and its token to the same account; the name the client logs in with is the one the
+    world was started for, or checked as on any server.
   - **The client** (`src-patches/0012-sp-vanilla-server.patch`: `src/orthrosWorlds.ts`,
     `src/react/CreateServerWorld.tsx`, hooks in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`,
     `PauseScreen`, `flyingSquidUtils`): Single player opens on the account's worlds (tab "Vos mondes (Orthros)", the
-    browser's beside: "Dans ce navigateur"; whether the account has them is asked again while Orthros could not be
-    reached); with no world on either side, the game's Create New World opens by itself as in the game — never while the
-    browser keeps worlds, whose tab is the way to them and to playing here when Orthros cannot start a world (`full`,
-    `memory`); Create New World is the game's own screen and options; Load World starts the world's server (the loading
+    browser's beside: "Dans ce navigateur"; whether the account has them is asked again at each visit until it has, and
+    when the page's account changes — the header's Account window, while the client runs: `play.js` sends the client an
+    `orthros-account` event —: never a "no" for the rest of the page's life, and only Orthros' own refusal is one, not a
+    proxy's page; with r16, a session lost once — signed out, then in again — left the player on this browser's creation
+    screen until a reload); with no world on either side, the game's Create New World opens by itself as in the game —
+    never while the browser keeps worlds, whose tab is the way to them and to playing here when Orthros cannot start a
+    world (`full`, `memory`); Create New World is the game's own screen and options; Load World starts the world's server (the loading
     screen shows the game's "Preparing spawn area"), then joins it as a server through the gateway; Edit renames, Export
     downloads the zip, Delete asks the game's question. The session is a private world when the address it joined is one
     (`w-<id>.<manifest>`: a Reconnect keeps it, a server or a browser world joined after it in the page is none): then
