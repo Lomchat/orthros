@@ -10162,7 +10162,7 @@ client jar (javap on the official jar and mappings), now done in the client tree
   French texts (`stat.minecraft.walk_one_cm`…). Its Items and Mobs tabs stay empty: ViaBackwards (5.13.0) sends a 1.12.2 client
   the custom statistics only (a bot on a 1.12.2 connection received `stat.playOneMinute`, `stat.timeSinceDeath`, nothing for blocks or
   mobs), as the server of a real 1.12.2 would send more. 1.13-1.15 and 1.17-1.19 are not offered: their General list stays empty.
-- **Recipe book, 1.16.2 to 1.21.1** (`src/core/legacyRecipes.ts`, wired in `recipeBook.ts`; checked on 1.16.5 and 1.20.4).
+- **Recipe book, 1.16.2 to 1.20.4** (`src/core/legacyRecipes.ts`, wired in `recipeBook.ts`; checked on 1.16.5 and 1.20.4).
   `declare_recipes` (each recipe by its string id, group, ingredients as item lists, result) makes the entries the 1.21.2 book's
   screen already reads; `unlock_recipes` (init with highlights, add with a toast, remove, and the four books' settings) fills
   the known ones; clicking a recipe sends `craft_recipe_request` with the recipe's string id (the server fills the grid:
@@ -10172,22 +10172,33 @@ client jar (javap on the official jar and mappings), now done in the client tree
   `category`; before, by the result item's creative tab for crafting (`ClientRecipeBook#getCategory`: building blocks, redstone,
   tools and combat, else misc — `scripts/orthros/legacyItemTabs.py` reads the 1.16.5 client's `Items` into
   `src/legacyItemTabs.ts`, which serves 1.16.2 to 1.19.2) and, for furnaces, food (edible), blocks (a block item) or misc. Special
-  recipes, stonecutting, smithing and the campfire are no book's. **1.12.2 has no recipe book**: its server sends no recipe list
+  recipes, stonecutting, smithing and the campfire are no book's. From 1.20.5 on the protocol names a recipe `name` and
+  carries component slots this does not read (a 1.21.1 declare_recipes did not even decode): the book is off there, none of those
+  versions is offered. **On FC2M2 (ViaBackwards 5.13.0) a 1.20.4 client's crafting categories are wrong**: `RecipeStorage$Recipe.writeCategory`
+  writes them as cooking ones (measured: 756 recipes in equipment, 493 in redstone, none in building blocks or misc). A whole
+  declaration of at least 20 crafting recipes with neither building blocks nor misc is not believed: the result item's tab sorts them
+  as before 1.19.3. **1.12.2 has no recipe book**: its server sends no recipe list
   (no `declare_recipes`) and ViaBackwards no `unlock_recipes` to it; the client would need its own recipe registry (not
   done).
-- **Loom before 1.19** (`legacyLoomPatterns`, `StationLayers.tsx`): `LoomMenu`'s button ids are `BannerPattern`'s ordinals (1 to 34 for a
-  banner and a dye; with a pattern item the one pattern the server chose, 35 to 40, shown alone and not clickable, as `LoomScreen`'s
-  displaySpecialPattern). 1.12.2 has no loom. Not run in a browser (no loom window driven).
+- **Loom before 1.19** (`legacyLoomPatterns`, `StationLayers.tsx`): two kinds of server. A real server before 1.19: `LoomMenu`'s button ids
+  are `BannerPattern`'s ordinals (1 to 34 for a banner and a dye; with a pattern item the one pattern the server chose, 35 to 40,
+  shown alone and not clickable, as `LoomScreen`'s displaySpecialPattern). A 1.19+ server behind ViaBackwards (FC2M2, the only one an
+  older client joins) translates neither the button nor the data slot, and resets the data slot to -1 when the loom opens (a real
+  old server has nothing below 0): once -1 is seen for the window the 1.19+ rules apply (the 33 `#no_item_required` patterns, the button
+  is the index, a pattern item shows its own single pattern, selected 0). 1.12.2 has no loom.
 - **Paintings before 1.19** (`legacyPaintings.ts`, mineflayer and minecraft-renderer dependency patches, `appViewer.ts`,
   `entityBoxes.ts`): their `spawn_entity_painting` made no entity at all; it now does (the block, the motive, the facing). 1.12 names
-  the motive (`Wanderer`), 1.14+ numbers it (`Motive`'s 26 in registry order, read from the 1.16.5 jar; 1.17 and 1.18 are taken to
-  have earth, wind, water and fire before the donkey: not verified, not offered). Seen on 1.16.5 and 1.12.2: the 1 x 2 painting, drawn and
+  the motive (`Wanderer`), 1.14+ numbers it (`Motive`'s 26 in registry order, read from the 1.16.5 jar; earth, wind, water and fire came with 1.19
+  (ViaVersion's 1.18 to 1.19 mappings: 26 then 30), so the table serves 1.14 to 1.18). Seen on 1.16.5 and 1.12.2: the 1 x 2 painting, drawn and
   targetable.
 - **Hearts before 1.17** (`react/legacyHudIndexes.ts`): minecraft-data lists no entity data keys there, so the absorption hearts
-  and the vehicle's hearts read nothing. The indexes are the game's (absorption 11 in 1.12, 14 in 1.14 to 1.16; a living entity's health 7 and 8).
+  and the vehicle's hearts read nothing. The indexes are the game's (absorption 11 in 1.12, 13 in 1.14, 14 in 1.15 and 1.16; a living entity's health 7 and 8; the strider, which minecraft-data types UNKNOWN, is taken as a mob).
   Seen on 1.16.5 and 1.12.2 (`/effect give … absorption`: the golden row). The vehicle's hearts were not ridden in a browser.
 - **Hardcore** (mineflayer patch, `parseGameMode`): before 1.16 the login's game mode byte carries the hardcore flag (a hardcore world's
   creative player is 9, its spectator 11); mineflayer took every value above 3 for survival. The mask now keeps the mode. The hearts'
   hardcore sprites already came from `bot.game.hardcore`. Not run on a hardcore server.
-- **Pick block** needed nothing: `pickBlock.ts` already follows the game's client of those versions (`pick_item` from 1.13, the hotbar
-  only before, an item frame giving the frame, which is what a pre-1.21.4 client picks).
+- **Pick block before 1.21.4** (`pickBlock.ts`), three gaps of the game's client closed: in creative an item frame holding an item
+  picks a copy of that item (the frame only when empty, `Minecraft.pickBlock`); 1.9 to 1.12.2 write the `MC|PickItem` plugin
+  channel (the slot as a varint) for the survival swap, 1.13 to 1.21.3 `pick_item`; the cocoa is the dye of damage 3 before 1.13.
+  ViaBackwards 5.13.0 cancels the older pick packets towards a 1.21.4+ server, so on FC2M2 the survival swap has no effect in any
+  case (the hotbar selection and creative still work). Not run in a browser.
