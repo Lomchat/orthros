@@ -32,18 +32,32 @@ is the player's doing, plus some ores, trees and cave plants — the game itself
 a chunk otherwise from one run to the next, the browser's chunks differ by ~1,000 of 98,304. So
 every block is the one the browser showed, but the 192 blocks newer than 1.21.4, which it showed
 as another (`world-import-blocks.json`: leaf litter as air, cinnabar as stone): there the game's
-own stays. And the copy has what the browser could not give:
+own stays — but a plant the browser showed as air, where what bears it (the block under it, behind it
+for a shelf mushroom) is the browser's: no litter floats over a hole nor lies on a house's floor. And the copy has what the browser could not give:
 
 - the structures' records (`/locate`, the eyes of ender, a fortress' and a monument's mobs), their
   villagers, golems, shulkers, elytras, the animals of the land, trial spawners, vaults, pots;
 - no tree cut at the edge of the explored land: the game made the chunks around as well.
 
 The container of a structure keeps what the browser world has in it once it was opened there; one
-never opened keeps the game's loot. A mob the game put where the player built is taken out. A chunk
-with over 16,384 blocks that differ is not this land at all — a worldgen data pack's, the plain
-Nether Space Squid makes in a superflat world —: it is kept whole, without the game's structures
-and mobs, its biomes with it; the land around it is the game's. In a superflat world's End, which
-Space Squid leaves empty, the air is not the player's: the game's island is there.
+never opened keeps the game's loot. A mob the game put where the player built is taken out.
+
+**Land that is not the game's** is kept whole, without the game's structures and mobs (`/locate`
+would lead to a village that is not there), its biomes with it where the dimension has them; the
+land around it is the game's, with a hard border:
+
+- a superflat world's *plain Nether* (Space Squid makes one of netherrack alone): known by its biome,
+  the first of `prismarine-chunk`'s list (badlands), which the Nether does not have — the game's own
+  biomes stay, with their mobs to come. Its empty *End* is known the same way: the game's island is
+  there, the air is not the player's.
+- a *worldgen data pack's* (Create World → More → Data Packs):
+  nothing in the save says it, its blocks do. The game's chunk and the browser's differ by 417 blocks
+  (median of 1,104 chunks of five worlds; 3,937 at most), Terralith 2.6.5's by 6,593 to 40,858:
+  where most chunks of a batch (128 neighbours) differ by over 5,000, those that do are the pack's;
+  a chunk alone is from 16,384 on — under it, it is a quarry or a castle on the game's land. The pack
+  itself is not copied: land not explored yet is the standard game's (Edit World says so), and a chest
+  of the pack's structures never opened is empty, as it is in the browser, whose loot tables are the
+  game's alone.
 
 The End of a world whose dragon is dead (`flyingsquid-end.json`) has no crystal left and its first
 gateway open, as the kill leaves it. The spawn, when the world never set one, is found by the game.
@@ -57,8 +71,9 @@ memory at most.
 Space Squid saves a chunk it just made with `LastUpdate` 0, until a block or a container of it
 changes (since r18). When the archive passes 64 MiB the client leaves out the chunks so marked —
 first those further than four chunks from any that was touched, then all of them —: the game makes
-them again when the player comes there (`src/untouchedLand.ts`). The chunks a browser saved before
-r18 bear no such mark: a world of more than some 10,000 of them is refused.
+them again when the player comes there (`src/untouchedLand.ts`). A data pack's land and the plain
+Nether, which the game would not make again, are never marked; the chunks a browser saved before
+r18 neither: a world of more than some 10,000 of them is refused.
 
 ## What is checked
 
@@ -158,8 +173,10 @@ again, still at 4189: the game upgrades the chunks as it loads them.
 
 The creatures, the stacks on the ground and the experience orbs are in `entities/` beside each
 dimension's `region/`, as the game keeps them: Space Squid writes them there since r18 (they were
-in memory only, a world left lost them). Each is checked — a type the game has, inside its chunk,
-its stack read —, the files copied; the game adds them to its own mobs of the chunk.
+in memory only, a world left lost them). Each is checked — a type the game has, a position in the
+world, its stack read —, the files copied; the game adds them to its own mobs of the chunk. One in the file of a
+chunk it has just left (a page closed while Space Squid was saving, before r18's `entityStore.js`
+took them all at once) is copied too: the game puts an entity by its position.
 
 `world-import-blocks.json` is made by `world-import-blocks.mjs` from the client's `minecraft-data` and the substitutions of Space
 Squid's generator (`worldGenerations/noise.js` `mapState`): for each block of 26.3 that 1.21.4 lacks,
@@ -180,8 +197,8 @@ nice -n 15 timeout 70 $java -Xmx1500m -cp "$scratch_dir:$classpath" WorldImportP
 
 Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the real server's
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
-shulker box, a cow, a chest of the Nether with too large stacks — runs at full depth only (two
-JVMs, 23 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
+shulker box, a cow; then a forest dug and floored, a chest of the plain Nether with too large
+stacks — runs at full depth only (25-35 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js

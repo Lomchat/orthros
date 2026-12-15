@@ -98,10 +98,9 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const squidFlat = checked.terrain === 'flat' && !checked.flat;
   const states = new Map(), flats = new Map(), copied = []; // (copied: a superflat Overworld's chunks, kept as they are)
   for (const dimension of Object.keys(DIMENSIONS)) {
-    for (const { Position: [x, z], Entities } of chunksOf(checked, dimension, 'entities')) {
-      for (const entity of Entities) need(typeof entity?.id === 'string' && /^[a-z0-9_.:/-]{1,128}$/.test(entity.id) && entity.Pos?.length === 3 &&
-        Math.floor(entity.Pos[0] / 16) === x && Math.floor(entity.Pos[2] / 16) === z, 'source-entities', entity?.id);
-    }
+    // (one saved as it walked into the next chunk is in the file of the one it left: the game puts it where it stands)
+    for (const { Entities } of chunksOf(checked, dimension, 'entities')) for (const entity of Entities)
+      need(typeof entity?.id === 'string' && /^[a-z0-9_.:/-]{1,128}$/.test(entity.id) && entity.Pos?.length === 3 && entity.Pos.every(Number.isFinite), 'source-entities', entity?.id);
     const asItIs = dimension === '' && squidFlat;
     for (const chunk of chunksOf(checked, dimension, 'region')) {
       const sections = new Map(chunk.sections.map(s => [s.Y, s]));

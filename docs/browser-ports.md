@@ -9420,10 +9420,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   - *The creatures, the stacks on the ground, the orbs* (r18, `modules/entityStore.js`): saved with the world as the game
     keeps them (EntityStorage: an `entities/` folder beside each dimension's chunks, worlds of 1.17 and later), read when a
     player gets their chunk, put away when nobody has it any more — they were in memory only: a world left lost its
-    farms. What Space Squid does not play (an item frame of a world made by the game) is written back as it was read. Far
-    from every player only the monsters vanish now (Mob.removeWhenFarAway). The End's fight is remembered
+    farms. A save takes them all as they are at one moment before it writes the first chunk (a cow walking on meanwhile
+    would be in the chunk it left). What Space Squid does not play (an item frame of a world made by the game) is written
+    back as it was read. Far from every player only the monsters and the hoglins vanish now (removeWhenFarAway). The End's fight is remembered
     (`flyingsquid-end.json` was read with a sync call no browser file system has: a dragon killed came back). A chunk
-    nothing changed since it was made is saved with `LastUpdate` 0 (tools/minecraft/world-import.md).
+    nothing changed since it was made is saved with `LastUpdate` 0, if the game would make the same
+    (tools/minecraft/world-import.md).
+  - *A dimension entered while another one's land is still being made* (r18, `worldGenerations/noise.js`): the dimensions
+    share `minecraft-worldgen`'s workers, and a worker done told only the dimension it had worked for: chunks asked while
+    the Overworld's filled every worker were never begun (the Nether never came). All are told now.
   - *The indicator*: "Saving world" ("Sauvegarde du monde...") at the bottom right while a save runs — 5 GUI pixels from
     the right, its 9-pixel line 5 above the bottom, white with its shadow, its alpha going a fifth of the way to 1 each
     tick (50 ms) while saving and back to 0 after, over the screens too (the pause saves). Its option Autosave Indicator
@@ -9693,7 +9698,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     **In this browser**, select a 1.21.4 world and choose **Edit → Copy to Orthros**: any world type of the browser's
     creation screen (the debug world excepted), its Nether and its End, its creatures. The client
     sends the ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
-    refusal names what stands in the way (an item, a block, a creature). Local play
+    refusal names what stands in the way (an item, a block, a creature). A world made with a worldgen data pack keeps the
+    land explored; the rest will be the standard game's, which the button's text says. Local play
     and export still use the same local files. The manager announces support in the account's list as
     `browserImport`; `POST /api/minecraft/<manifest>/worlds/import` takes `application/zip` (up to 64 MiB), and returns
     `201 { world }`, `422 { error, reason, detail }`, or after 45 s `202 { importing: true }`: the copy goes on and
@@ -9701,7 +9707,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     uploads are received at once. The server binds the copy to the signed-in account and its reserved Minecraft name.
     The 26.3 manager converts one archive at a time in a staging directory: the land generated again by the game's own
     classes from the world's seed, with every block the browser world has otherwise put in it — so the copy has the
-    villagers, the structures' records and the newer blocks the browser could not give (27 ms a chunk, 8 minutes at
+    villagers, the structures' records and the newer blocks the browser could not give, but where the player dug or built
+    (27 ms a chunk, 8 minutes at
     most). It applies the private-world count and
     disk quotas and shares its memory budget with running worlds. Only complete copies appear in the private list.
     The exact uploaded ZIP is kept beside the world as `browser-source.zip`, included in the quota and the server's
