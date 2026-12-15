@@ -22,6 +22,7 @@ import { pipeline } from 'node:stream/promises';
 import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { isGuestPlayer, worldAt, worldsProblem } from './minecraft-worlds.js';
+import { proxyHeader } from './proxy-protocol.js';
 
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
 const SERVER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -42,8 +43,8 @@ export function minecraftProblem(m) {
     // (`w-…`: a private world's address — minecraft-worlds.js)
     || !m.servers.every((v) => isObject(v) && SERVER_ID.test(v.id ?? '') && !/^(w|lan)-/.test(v.id) && typeof v.name === 'string' && /^[^\p{C}]{1,32}$/u.test(v.name)
       && Number.isInteger(v.port) && v.port >= 1024 && v.port <= 65535 && (v.description === undefined || (typeof v.description === 'string' && v.description.length <= 120))
-      && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public)))))
-    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w- ni lan-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]) } ';
+      && (v.public === undefined || (typeof v.public === 'string' && v.public.length <= 253 && HOST.test(v.public))) && (v.proxyProtocol === undefined || typeof v.proxyProtocol === 'boolean')))
+    return 'minecraft.servers : 1 à 16 serveurs { id ([a-z0-9-], 32 au plus, distincts, pas en w- ni lan-), name (32 caractères au plus), port (1024-65535, sur 127.0.0.1), description, public (son adresse pour un client du jeu : nom[:port]), proxyProtocol (booléen) } ';
   if (!m.servers.every((v) => v.resourcePacks === undefined || (Array.isArray(v.resourcePacks) && v.resourcePacks.length <= 8 && v.resourcePacks.every(isServerPack))))
     return 'minecraft.servers[].resourcePacks : 8 packs au plus { url (http(s), celle que le serveur envoie), sha1 (40 chiffres hexadécimaux) }';
   if (!Array.isArray(m.clientVersions) || !m.clientVersions.length || m.clientVersions.length > 12 || !m.clientVersions.every((v) => typeof v === 'string' && VERSION.test(v)) || new Set(m.clientVersions).size !== m.clientVersions.length)
@@ -425,7 +426,9 @@ export const PROXY_PATH = '/api/vm/net';
  * /api/vm/net/connect { host: <server id>.<manifest>, port } gives a token (a version's servers only: a host that names
  * none is refused — this server is nobody's proxy), then a WebSocket on /api/vm/net/socket?token=<token> becomes a
  * TCP connection to that server on 127.0.0.1:<its port> — never another destination —, from a
- * loopback address of its own (127.65.0.0/16: the server limits connections per address). The client's opening is read
+ * loopback address of its own (127.65.0.0/16: the server limits connections per address). A server whose manifest entry
+ * says `proxyProtocol` is told the player's own address, before a login's first bytes (proxy-protocol.js: its plugin
+ * reads it). The client's opening is read
  * first: a status request passes; a login — or a transfer's (the game's TRANSFER intention: a server sent the client to
  * this one) — passes only with a name this player chose (nameRegistry), else the client is told why and nothing reaches
  * the server. Same-origin pages only, at most `maxClients` at once, a token used within
@@ -444,10 +447,10 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
   const SAY = {
     en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!',
       host: 'This name is the host\'s in this world: choose another one on the Orthros page.',
-      elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', signin: 'Sign in to Orthros to join this server.' },
+      busy: 'Too many connections right now: try again in a moment.', elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', signin: 'Sign in to Orthros to join this server.' },
     fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !',
       host: 'Ce pseudo est celui de l’hôte dans ce monde : choisis-en un autre sur la page d’Orthros.',
-      elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
+      busy: 'Trop de connexions en ce moment : réessaie dans un instant.', elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
   };
   /** The texts in the language of the page that asks (its Accept-Language: French, else English). */
   const sayTo = (req) => ({ ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages });
@@ -477,7 +480,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       if (!at) { send(403, { code: 403, error: sayTo(req).elsewhere }); return; }
       if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: sayTo(req).signin }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
-      if (tokens.size >= 256) { send(503, { code: 503, error: 'Too many connections' }); return; }
+      if (tokens.size >= 256) { send(503, { code: 503, error: sayTo(req).busy }); return; }
       const token = crypto.randomBytes(16).toString('hex');
       tokens.set(token, { host, at: t, ...(owner ? { world: at, owner } : {}), ...(at.server.id.startsWith('lan-') ? { lan: at.server.id.slice(4) } : {}) });
       send(200, { token, remote: { address: '127.0.0.1', family: 'IPv4', port: at.server.port } });
@@ -530,7 +533,12 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       // (a login, or a transfer — a login the server asked for, which it accepts only with accepts-transfers —: a name of
       // this player's only, or in their private world the one it was started for)
       if (o.state !== 1 && !registry.owns(version, o.name, who) && !(granted.world && o.name === at.player)) { log(`minecraft ${version}: login as ${o.name} refused (not this player's name)`); tcp = {}; refuse(say.taken); return; }
-      if (!room) { open(opening); opening = null; return; }
+      if (!room) {
+        // (whose connection it is, for a server that asks: its logs, its bans by address. The client's own port is not
+        // known here: the connection's number, so that two of one household are told apart)
+        const header = server.proxyProtocol && o.state !== 1 ? proxyHeader(clientAddress(req), n, server.port) : null;
+        open(header ? Buffer.concat([header, opening]) : opening); opening = null; return;
+      }
       // (a LAN world: its connection made first — the guest let in by the world's server, or a channel of its host's page —,
       // what the client sends meanwhile kept)
       queued = [opening]; opening = null;
