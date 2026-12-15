@@ -5,7 +5,7 @@
 // keep_inventory on; Experiments (a private world only): the villagers' trades; Bonus Chest. In the world: the preset's
 // layers from the world's bottom (y -64) up, the rule and the experiment as the server has them, its simulation distance
 // the option's and changed with it, the world's icon taken. Back in the list: the icon and "Expérimental", Re-Create with
-// all of it, Single Biome's list searched. Evidence (screenshots) under /tmp/orthros-scratch/minecraft-check-create-<manifest>/.
+// all of it — a private world's experiments asked about once more —, Single Biome's list searched. Evidence (screenshots) under /tmp/orthros-scratch/minecraft-check-create-<manifest>/.
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-create-world.mjs <manifest>
 //     [--account <name>] [--url http://127.0.0.1:8080] [--deadline 300]
 import fs from 'node:fs';
@@ -135,6 +135,14 @@ async function recreate(page, frame, kind, title) {
   await page.screenshot({ path: `${root}/${kind}-biomes.png` });
   check(`${kind}: Single Biome's search`, biomes.length >= 3 && biomes.every((b) => /taïga/i.test(b)), biomes);
   await button(frame, 'Annuler').click();
+  if (kind === 'private') {
+    // (created again with an experiment: the game asks first; Escape, its No, is back at the creation)
+    await frame.getByRole('button', { name: 'Créer un nouveau monde' }).click();
+    const asked = await frame.getByText('Attention ! Ces réglages utilisent des fonctionnalités expérimentales').waitFor({ timeout: 5000 }).then(() => true, () => false);
+    await page.screenshot({ path: `${root}/private-warning.png` });
+    await page.keyboard.press('Escape');
+    check('private: created again with an experiment, asked first, Escape back to the creation', asked && await frame.getByRole('tab', { name: 'Monde' }).waitFor({ timeout: 5000 }).then(() => true, () => false), asked);
+  }
   await button(frame, 'Annuler').click();
 }
 

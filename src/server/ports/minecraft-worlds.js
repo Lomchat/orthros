@@ -274,14 +274,14 @@ export const runningFit = ({ maxRunning, heapMB, limitMB }) => Math.max(0, Math.
 /**
  * A console of the game's server (its RCON protocol: little-endian length, id, type, text, two zero bytes) on
  * `host`:`port`: a promise of { command(text) → promise of its answer, close() }, logged in with `password`.
- * Commands go one at a time; a connection lost fails them.
+ * Commands go one at a time; a connection lost fails them, and each one asked after it.
  */
 export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000 }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port });
-    let buf = Buffer.alloc(0), id = 0, waiting = null, chain = Promise.resolve(), ready = false;
+    let buf = Buffer.alloc(0), id = 0, waiting = null, chain = Promise.resolve(), ready = false, closed = false;
     const frame = (rid, type, body) => { const b = Buffer.from(body, 'utf8'), out = Buffer.alloc(14 + b.length); out.writeInt32LE(10 + b.length, 0); out.writeInt32LE(rid, 4); out.writeInt32LE(type, 8); b.copy(out, 12); return out; };
-    const fail = (error) => { const w = waiting; waiting = null; w?.reject(error); if (!ready) reject(error); };
+    const fail = (error) => { closed = true; const w = waiting; waiting = null; w?.reject(error); if (!ready) reject(error); };
     socket.setTimeout(timeout, () => { if (waiting) socket.destroy(new Error('rcon: no answer')); });
     socket.on('error', fail);
     socket.on('close', () => fail(new Error('rcon: closed')));
@@ -294,7 +294,10 @@ export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000
         if (w) { if (rid === -1) w.reject(new Error('rcon: refused')); else w.resolve(body); }
       }
     });
-    const send = (type, body) => new Promise((ok, ko) => { waiting = { resolve: ok, reject: ko }; socket.write(frame(++id, type, body)); });
+    const send = (type, body) => new Promise((ok, ko) => {
+      if (closed) { ko(new Error('rcon: closed')); return; }
+      waiting = { resolve: ok, reject: ko }; socket.write(frame(++id, type, body));
+    });
     socket.on('connect', () => {
       send(3, password).then(() => {
         ready = true;

@@ -20,13 +20,16 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const str = (t) => { const b = Buffer.from(t); return Buffer.concat([varInt(b.length), b]); };
 const login = (name) => Buffer.concat([packet(0, varInt(777), str('w'), Buffer.from([1, 187]), varInt(2)), packet(0, str(name), Buffer.alloc(16, 7))]);
 // (the game's server as the manager knows it: `java -version`, then — in the world's folder — its game port, bytes
-// echoed back, and its console, which answers every command and ends it on `stop`)
+// echoed back, and its console, which answers every command and ends it on `stop` — lost at the game rule `dies`, the
+// process a moment after)
 const JAVA = `#!${process.execPath}
 const fs = require('node:fs'), net = require('node:net');
 if (process.argv.includes('-version')) { console.error('openjdk version "25"'); process.exit(0); }
 const p = Object.fromEntries(fs.readFileSync('server.properties', 'utf8').split('\\n').map((l) => l.split('=')));
 net.createServer((s) => { s.on('data', (d) => s.write(d)); s.on('error', () => {}); }).listen(Number(p['server-port']), '127.0.0.1');
-net.createServer((s) => { s.on('error', () => {}); s.on('data', (d) => { const out = Buffer.alloc(14); out.writeInt32LE(10, 0); out.writeInt32LE(d.readInt32LE(4), 4); s.write(out);
+net.createServer((s) => { s.on('error', () => {}); s.on('data', (d) => {
+  if (d.subarray(12).toString().startsWith('gamerule dies')) { s.destroy(); setTimeout(() => process.exit(1), 300); return; }
+  const out = Buffer.alloc(14); out.writeInt32LE(10, 0); out.writeInt32LE(d.readInt32LE(4), 4); s.write(out);
   if (d.subarray(12).toString().startsWith('stop')) process.exit(0); }); }).listen(Number(p['rcon.port']), '127.0.0.1');
 `;
 /** The manager's port, its worlds' three after it and their consoles' (+ 100), all free now: this machine runs live ones. */
@@ -141,4 +144,11 @@ test('a guest\'s private worlds: its own limits and name, kept when it is named 
   await until('deleted', () => !folders().some((f) => f.endsWith(lost.id)));
   assert.equal((await list(named)).worlds.length, 3);
   assert.equal(new Set(folders().map((f) => path.dirname(f))).size, 1, 'all in the account\'s folder');
+
+  // (a world whose server dies while it is given its rules, before it has run — deleted just then, or a crash —: that
+  // world's failure alone, the manager still starts and follows everybody else's)
+  const { world: dying } = await ask(mallory, 'POST', `${api}/worlds`, { name: 'Meurt', gameRules: { dies: true, pvp: false } });
+  await ask(mallory, 'POST', `${api}/worlds/${dying.id}/play`);
+  await until('failed', async () => (await ask(mallory, 'GET', `${api}/worlds/${dying.id}`)).world.state === 'failed');
+  await play(named, theirs.id);
 });

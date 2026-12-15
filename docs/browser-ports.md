@@ -9832,16 +9832,24 @@ no account of the game's publisher — single player (an Orthros account's priva
       its console's `gamerule` before its player is let in. The dedicated server has no property for a single biome: that
       one is read from a data pack of the world's own, the game's `single_biome_surface` preset with that biome, removed
       once the world has it in its settings. What is asked is checked by `worldRequest` (names, values: they reach a
-      console and a properties file).
+      console and a properties file; a layer of height 0, which a preset's code may have, is none). A server lost while it
+      is given its rules — its player deletes the world, a crash, the manager stopped — ends that start alone: the rules
+      are given again, whole, at the next one, and the manager goes on with the other worlds (checked with Mojang's
+      server: deleted, killed and stopped in the middle of 199 rules; `tests/minecraft-guest-worlds.test.js` keeps it).
     - A browser world: Space Squid's superflat is now the game's (`patches/minecraft-worldgen.patch`, `terrain/flat.js`:
       the layers from y -64 up, the biome's features and the lava lakes where the settings have them, the settings'
       structure sets — villages and strongholds by default) instead of 3 dirt over a bedrock at y 0 for every world;
       its first chunks need the worldgen data a Default world needs (3.8 MB, kept by the browser). A world made before
-      keeps its layers (its level.dat has no `generatorOptions`); one of a version before 1.18 gets its layers alone. Its
+      keeps its layers (its level.dat has no `generatorOptions`); one of a version before 1.18 gets its layers alone, a
+      block it does not have made stone (a plant, air) as the noise generator does. Where no ground is dry — Water World,
+      no layer at all, a sea —, the player appears where the game's does (MinecraftServer.setInitialSpawn: block 8, 8 of
+      the spawn chunk, on top of the layers: (8, 106, 8) and (8, -64, 8), as Mojang's server has them), found in 2.4 and
+      2.2 s in Node, for 10 and 18 s before and a place up to 600 blocks away. Its
       login says it is flat (the client's horizon). level.dat keeps it all: `generatorOptions` (layers, biome — the
       game's form before 1.16 —, features, lakes, structure_overrides), `BonusChest`, the rules.
     - Re-Create takes it all back: from level.dat (`worldScreens.ts`, `worldRecreation.ts`), or a private world's files
-      (`GET worlds/<id>/options`: world_gen_settings.dat, game_rules.dat, level.dat's packs).
+      (`GET worlds/<id>/options`: world_gen_settings.dat, game_rules.dat, level.dat's packs). A world with experiments
+      created again asks first, as the game does (WorldOpenFlows.confirmWorldCreation); a new one never.
     - Checked against Mojang's 26.3 server (2026-12-15, the same seed and settings, block by block, areas of 100 to 202
       chunks around the spawn and a village, a stronghold, a mineshaft, a monument, a pyramid, an igloo): Water World,
       Snowy Kingdom and The Void the same to the block; the default world but for a few panes' and leaves' states;

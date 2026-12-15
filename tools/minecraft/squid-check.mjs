@@ -563,6 +563,9 @@ async function worldSettings() {
   const layers = ['bedrock', 'sandstone', 'sandstone', 'water', 'water', 'air'];
   ({ serv, bot, player, stop } = await start(flatWorld, { generation: { name: 'default', options: { ...data, flat, seed: 12345 } }, gameRules: { keep_inventory: true, random_tick_speed: 7 }, bonusChest: true }));
   assert.deepEqual(await column(0, 0), layers, 'the layers asked for, from the bottom of the world');
+  // (no dry ground but a village's: the game's spawn all the same, not a walk over the water)
+  const flatSpawn = await serv.getSpawnPoint(serv.overworld);
+  assert.ok(Math.abs(flatSpawn.x) <= 96 && Math.abs(flatSpawn.z) <= 96, `the spawn near the origin: ${flatSpawn}`);
   assert.deepEqual([serv.gameRule('keep_inventory'), serv.gameRule('random_tick_speed'), serv.gameRule('mob_griefing')], [true, 7, true], 'the rules it was made with');
   assert.equal(bot.game.levelType, 'flat', 'the client is told the world is flat (its horizon)');
   await serv.saveEverything();

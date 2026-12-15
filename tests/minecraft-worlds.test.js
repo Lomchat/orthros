@@ -27,7 +27,7 @@ test('a world\'s server: loopback only, its owner\'s name only, the game\'s sing
   assert.deepEqual(worldRequest({ name: 'x', gameMode: 'creative' }).world, { name: 'x', seed: '', type: 'normal', gameMode: 'creative', difficulty: 'normal', cheats: true, structures: true, bonusChest: false });
   assert.equal(worldRequest({ name: ' ' }).error, 'worldName'); assert.equal(worldRequest({ name: 'x', type: 'debug_all_block_states' }).error, 'type');
   // (what a world is customised with reaches its server's console and properties: only what the game's names and values can be)
-  const flat = { layers: [{ block: 'bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }], biome: 'plains', structure_overrides: ['villages'] };
+  const flat = { layers: [{ block: 'bedrock', height: 1 }, { block: 'stone', height: 0 }, { block: 'minecraft:dirt', height: 2 }], biome: 'plains', structure_overrides: ['villages'] };
   const made = worldRequest({ name: 'x', type: 'flat', flat, gameRules: { keep_inventory: true, random_tick_speed: 0 }, experiments: ['trade_rebalance', 'minecart_improvements'] }).world;
   assert.deepEqual(made.gameRules, { keep_inventory: true, random_tick_speed: 0 });
   const madeProps = serverProperties(made, { port: 1, rconPort: 2, rconPassword: 'x' }).split('\n');

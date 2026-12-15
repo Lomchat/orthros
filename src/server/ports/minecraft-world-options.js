@@ -14,8 +14,9 @@ const ID = /^(?:[a-z0-9_.-]{1,64}:)?[a-z0-9_./-]{1,128}$/;
 const fullId = (id) => (id.includes(':') ? id : `minecraft:${id}`);
 /** The experiments of the game's server (26.3: its built-in feature packs, data/minecraft/datapacks/), in the game's order. */
 export const EXPERIMENTS = ['minecart_improvements', 'redstone_experiments', 'trade_rebalance'];
-/** The highest a superflat world's layers may be together (the game's DimensionType.Y_SIZE), and the most layers kept. */
-const FLAT_HEIGHT = 4064, FLAT_LAYERS = 256;
+/** The highest a superflat world's layers may be together (the game's DimensionType.Y_SIZE), and the most layers kept: more than a
+ * preset's code has room for (its field: 1230 characters). */
+const FLAT_HEIGHT = 4064, FLAT_LAYERS = 512;
 
 /**
  * A new world's options as a player asks for them, checked: { options: { flat, biome, gameRules, experiments } } — only
@@ -29,11 +30,12 @@ export function worldOptions(body) {
   if (body.flat !== undefined && body.flat !== null) {
     // (no layer at all: a world of air, which the game makes too)
     const f = body.flat, layers = isObject(f) && Array.isArray(f.layers) ? f.layers : null;
-    if (!layers || layers.length > FLAT_LAYERS || !layers.every((l) => isObject(l) && typeof l.block === 'string' && ID.test(l.block) && Number.isInteger(l.height) && l.height >= 1 && l.height <= FLAT_HEIGHT)
+    if (!layers || layers.length > FLAT_LAYERS || !layers.every((l) => isObject(l) && typeof l.block === 'string' && ID.test(l.block) && Number.isInteger(l.height) && l.height >= 0 && l.height <= FLAT_HEIGHT)
       || layers.reduce((n, l) => n + l.height, 0) > FLAT_HEIGHT || typeof f.biome !== 'string' || !ID.test(f.biome)
       || !['features', 'lakes'].every((k) => f[k] === undefined || typeof f[k] === 'boolean')
       || !(f.structure_overrides === undefined || (Array.isArray(f.structure_overrides) && f.structure_overrides.length <= 64 && f.structure_overrides.every((s) => typeof s === 'string' && ID.test(s))))) return { error: 'flat' };
-    options.flat = { layers: layers.map((l) => ({ block: fullId(l.block), height: l.height })), biome: fullId(f.biome), features: !!f.features, lakes: !!f.lakes,
+    // (a layer of height 0, which the game takes in a preset's code, is none)
+    options.flat = { layers: layers.filter((l) => l.height).map((l) => ({ block: fullId(l.block), height: l.height })), biome: fullId(f.biome), features: !!f.features, lakes: !!f.lakes,
       ...(f.structure_overrides ? { structure_overrides: f.structure_overrides.map(fullId) } : {}) };
   }
   if (body.biome !== undefined && body.biome !== null) {

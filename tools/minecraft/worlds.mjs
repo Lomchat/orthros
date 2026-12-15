@@ -281,8 +281,9 @@ function launch(w, player, { upgrade = false, optimize = null } = {}) {
   }
   const password = randomBytes(18).toString('hex'), managementSecret = randomBytes(20).toString('hex'), uuid = player ? offlineUuid(player) : null;
   // (a world's first start: its server makes it, with what it was asked to be — server.properties' generator settings and
-  // packs; a single biome's, by its data pack; the bonus chest, the game's own at the spawn it chooses —)
+  // packs; a single biome's, by its data pack; the bonus chest, the game's own at the spawn it chooses: not placed again)
   const fresh = !fs.existsSync(path.join(w.dir, 'world', 'level.dat')), settings = w.meta.settings, bonusChest = fresh && settings.bonusChest;
+  if (bonusChest) { w.meta.bonusChest = Date.now(); writeMeta(w); }
   if (fresh && settings.type === 'single_biome_surface' && settings.biome) writeBiomePack(path.join(w.dir, 'world'), settings.biome);
   fs.writeFileSync(path.join(w.dir, 'eula.txt'), 'eula=true\n');
   fs.writeFileSync(path.join(w.dir, 'server.properties'), serverProperties({ ...w.meta.settings, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, name: w.meta.name }, { port, rconPort: port + 100, rconPassword: password, viewDistance: W.viewDistance, simulation: w.simulation, managementSecret }), { mode: 0o600 });
@@ -294,7 +295,7 @@ function launch(w, player, { upgrade = false, optimize = null } = {}) {
   const child = spawn(java, [`-Xms${Math.round(heap / 2)}M`, `-Xmx${heap}M`, '-XX:+UseCompactObjectHeaders', '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50',
     '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem', '-Djava.awt.headless=true', '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow',
     '-cp', classpath.join(':'), release.mainClass, '--nogui', ...(bonusChest ? ['--bonusChest'] : []), ...(optimize ? ['--forceUpgrade', ...(optimize.eraseCache ? ['--eraseCache'] : [])] : [])], { cwd: w.dir, stdio: ['ignore', 'ignore', 'pipe'] });
-  Object.assign(w, { child, port, password, management: { secret: managementSecret, port: null }, withBonusChest: bonusChest, state: 'starting', error: null, rcon: null, players: 0, paused: false, quitAt: 0, idleSince: Date.now(), since: Date.now(), progress: 0, lan: null,
+  Object.assign(w, { child, port, password, management: { secret: managementSecret, port: null }, state: 'starting', error: null, rcon: null, players: 0, paused: false, quitAt: 0, idleSince: Date.now(), since: Date.now(), progress: 0, lan: null,
     stage: upgrade ? 'upgrade' : optimize ? 'optimize' : null, advanced: '', advancedAt: Date.now() });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
@@ -340,17 +341,18 @@ function logOf(w) {
 
 /** A world's server stopped, saved: its difficulty kept (the game's /difficulty), `stop` by its console, else SIGTERM (the server saves on it too). */
 async function halt(w, why, { save = true } = {}) {
-  const child = w.child; if (!child || w.stopping) return;
+  const { child, rcon } = w; if (!child || w.stopping) return;
   w.stopping = true; w.state = 'stopping';
   console.log(`world ${w.id} "${w.meta.name}": ${why}, stopping`);
-  if (save && w.rcon) {
+  if (save && rcon) {
     // (an export under way turned its saving off)
-    if (w.exporting) await w.rcon.command('save-on').catch(() => {});
-    try { const d = /difficulty is (\w+)/i.exec(await w.rcon.command('difficulty'))?.[1]?.toLowerCase(); if (d && ['peaceful', 'easy', 'normal', 'hard'].includes(d)) w.meta.difficulty = d; } catch { /* kept */ }
+    if (w.exporting) await rcon.command('save-on').catch(() => {});
+    try { const d = /difficulty is (\w+)/i.exec(await rcon.command('difficulty'))?.[1]?.toLowerCase(); if (d && ['peaceful', 'easy', 'normal', 'hard'].includes(d)) w.meta.difficulty = d; } catch { /* kept */ }
     // (open to LAN: the world's own default game mode back in its level.dat — the game's LAN mode is never the world's)
-    if (w.lan && w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`defaultgamemode ${w.meta.settings.gameMode === 'creative' ? 'creative' : 'survival'}`).catch(() => {});
-    try { await w.rcon.command('stop'); } catch { /* the signal below */ }
-    if (child.exitCode === null && child.signalCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 60000))]);
+    if (w.lan && w.meta.settings.gameMode !== 'hardcore') await rcon.command(`defaultgamemode ${w.meta.settings.gameMode === 'creative' ? 'creative' : 'survival'}`).catch(() => {});
+    // (its console lost: the signal at once)
+    const told = await rcon.command('stop').then(() => true, () => false);
+    if (told && child.exitCode === null && child.signalCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 60000))]);
   }
   await stopChild(child, { signal: save ? 'SIGTERM' : 'SIGKILL', graceMs: save ? 60000 : 1000 });
 }
@@ -358,7 +360,7 @@ async function halt(w, why, { save = true } = {}) {
 /**
  * Every second, a starting world: running once its console answers (the server opens it once its world is loaded — its
  * game port answers before; its player waits on it). Every 5 s, each running world's players (its status answer);
- * idle ones stopped.
+ * idle ones stopped. What goes wrong with one world is its own: the others are followed all the same.
  */
 let polling = false, ticks = 0;
 const poll = setInterval(async () => {
@@ -366,8 +368,10 @@ const poll = setInterval(async () => {
   polling = true; ticks++;
   try {
     for (const w of running()) {
-      if (w.state === 'starting' || ticks % 5 === 0) await probe(w);
-      if (w.lan) await lanProbe(w);
+      try {
+        if (w.state === 'starting' || ticks % 5 === 0) await probe(w);
+        if (w.lan) await lanProbe(w);
+      } catch (e) { console.error(`world ${w.id}: ${e.message}`); }
     }
   } finally { polling = false; }
 }, 1000);
@@ -379,16 +383,16 @@ const poll = setInterval(async () => {
  * LAN world ends with its host).
  */
 async function lanProbe(w) {
-  if (!w.rcon || w.stopping || w.state !== 'running') return;
-  let out; try { out = await w.rcon.command('list'); } catch { return; }
+  const { rcon } = w; if (!rcon || w.stopping || w.state !== 'running') return;
+  let out; try { out = await rcon.command('list'); } catch { return; }
   const online = (/online:(.*)$/s.exec(out)?.[1] ?? '').split(',').map((n) => n.trim()).filter((n) => /^[A-Za-z0-9_]{3,16}$/.test(n));
   const lan = w.lan; if (!lan) return;
   for (const name of lan.applied) if (!online.includes(name)) lan.applied.delete(name);
   for (const name of online) {
     if (name === w.meta.player || lan.applied.has(name)) continue;
     lan.applied.add(name);
-    if (w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`gamemode ${lan.gameMode} ${name}`).catch(() => {});
-    if (lan.commands) await w.rcon.command(`op @a[name=${name},limit=1]`).catch(() => {});
+    if (w.meta.settings.gameMode !== 'hardcore') await rcon.command(`gamemode ${lan.gameMode} ${name}`).catch(() => {});
+    if (lan.commands) await rcon.command(`op @a[name=${name},limit=1]`).catch(() => {});
   }
   if (online.includes(w.meta.player)) lan.away = 0;
   else if (!lan.away) lan.away = Date.now();
@@ -396,21 +400,24 @@ async function lanProbe(w) {
 }
 /**
  * A world just made, before its player is let in: the game rules it was made with (each by the game's own command: one it
- * does not know is left at its default), its biome's data pack gone (its own settings have the biome), its bonus chest
- * placed by its server.
+ * does not know is left at its default), its biome's data pack gone (its own settings have the biome). Given up at once
+ * when its console is lost (thrown) or its server `gone` — deleted by its player, crashed, stopped —: done again, whole,
+ * at its next start.
  */
-async function firstStart(w) {
-  for (const [rule, value] of Object.entries(w.meta.settings.gameRules ?? {})) {
-    const out = await w.rcon.command(`gamerule ${rule} ${value}`).catch((e) => e.message);
+async function firstStart(w, rcon, gone) {
+  const rules = Object.entries(w.meta.settings.gameRules ?? {});
+  for (const [rule, value] of rules) {
+    const out = await rcon.command(`gamerule ${rule} ${value}`);
+    if (gone()) return;
     if (!out.includes(`set to ${value}`)) console.error(`world ${w.id}: gamerule ${rule} ${value}: ${out}`);
   }
   // (on disk at once: set this one time only)
-  if (w.meta.settings.gameRules) await w.rcon.command('save-all').catch(() => {});
-  dropBiomePack(path.join(w.dir, 'world'));
-  if (w.withBonusChest) w.meta.bonusChest = Date.now();
+  if (rules.length) await rcon.command('save-all');
+  if (!gone()) dropBiomePack(path.join(w.dir, 'world'));
 }
 async function probe(w) {
-  if (w.stopping) return;
+  const { child } = w, gone = () => w.child !== child || w.stopping;
+  if (!child || w.stopping) return;
   if (w.state === 'starting') {
     // (its stage — an older world's files upgraded, an optimization's chunks, the spawn area — and its percentage; the
     // optimization's counts for the game's OptimizeWorldScreen)
@@ -423,14 +430,19 @@ async function probe(w) {
       const key = `${p.stage} ${p.progress} ${p.optimize?.done ?? ''} ${p.optimize?.status ?? ''}`;
       if (key !== w.advanced) { w.advanced = key; w.advancedAt = Date.now(); }
     }
-    try { w.rcon = await rconClient({ port: w.port + 100, password: w.password, timeout: 5000 }); } catch {
+    let rcon = null;
+    try {
+      rcon = await rconClient({ port: w.port + 100, password: w.password, timeout: 5000 });
+      if (gone()) { rcon.close(); return; }
+      w.rcon = rcon;
+      if (!w.meta.started && !w.optimizing) await firstStart(w, rcon, gone);
+    } catch (e) {
+      if (rcon) { if (!gone()) console.error(`world ${w.id}: first start: ${e.message}`); rcon.close(); if (w.rcon === rcon) w.rcon = null; }
       // (not ready 5 min after its start — or after its upgrade's last step: a big world's takes longer)
-      if (w.child && !w.stopping && Date.now() - Math.max(w.since, w.advancedAt ?? 0) > 300000) { w.error = 'start'; halt(w, 'not ready 5 min after its start or its last progress', { save: false }); }
+      if (!gone() && Date.now() - Math.max(w.since, w.advancedAt ?? 0) > 300000) { w.error = 'start'; halt(w, 'not ready 5 min after its start or its last progress', { save: false }); }
       return;
     }
-    if (!w.child || w.stopping) { w.rcon.close(); return; }
-    if (!w.meta.started && !w.optimizing) await firstStart(w);
-    if (!w.child || w.stopping) return;
+    if (gone()) return;
     w.management.port = managementPort(logOf(w) ?? '');
     w.state = 'running'; w.progress = undefined; w.stage = null;
     // (its data in this server's release now: the server saved its level.dat once it had loaded it)
@@ -442,15 +454,15 @@ async function probe(w) {
     // (its seed as its server made it — a blank or a word seed is its number only there —, kept for the game's
     // Re-Create: its console's `seed`, "Seed: [<n>]", once)
     if (w.meta.seed === undefined) {
-      const seed = /\[(-?\d+)\]/.exec(await w.rcon.command('seed').catch(() => ''))?.[1];
+      const seed = /\[(-?\d+)\]/.exec(await rcon.command('seed').catch(() => ''))?.[1];
       if (seed) { w.meta.seed = seed; writeMeta(w); }
     }
     return;
   }
   const s = await serverStatus(w.port, { timeout: 3000 });
-  if (!s.online || !w.child || w.stopping) return;
+  if (!s.online || gone()) return;
   w.players = s.players.online;
-  // (the bonus chest of a world made before its server placed it itself (firstStart), its player never in yet: beside the
+  // (the bonus chest of a world made before its server placed it itself (launch), its player never in yet: beside the
   // world's spawn — where the console's commands run —, once its player is there: the server keeps no chunk loaded before)
   if (w.players > 0 && w.meta.settings.bonusChest && !w.meta.bonusChest && w.rcon) {
     const out = await w.rcon.command('place feature minecraft:bonus_chest').catch((e) => e.message);
