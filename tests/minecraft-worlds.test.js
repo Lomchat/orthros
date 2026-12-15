@@ -10,7 +10,7 @@ import zlib from 'node:zlib';
 import { acceptWebSocket } from '../src/server/lan.js';
 import { minecraftGateway, nameRegistry, packet, varInt } from '../src/server/ports/minecraft.js';
 import { admission, levelDatVersion, minecraftWorlds, offlineUuid, runningFit, serverLogProgress, serverProperties, worldRequest } from '../src/server/ports/minecraft-worlds.js';
-import { WORLD_IMPORT_ZIP_MAX } from '../src/server/ports/minecraft-world-upload.js';
+import { readWorldUpload, WORLD_IMPORT_ZIP_MAX } from '../src/server/ports/minecraft-world-upload.js';
 import { freeSlot, idleFor } from '../src/server/ports/supervisor.js';
 import { wsConnect } from './ws-client.js';
 
@@ -77,7 +77,7 @@ test('the gateway opens a private world to its owner only, running, and its toke
   registry.claim('mc', 'Alice', { account: 'u:1', guest: null }); registry.claim('mc', 'Bob', { account: 'u:2', guest: null });
   // (the signed-in account from a header; the manager's answer: world 0123456789ab is u:1's and runs)
   const identify = (req) => (req.headers['x-user'] ? { id: Number(req.headers['x-user']), username: 'n' } : null);
-  const worlds = { lookup: async (version, id, owner) => (version === 'mc' && id === '0123456789ab' && owner === 'u:1' ? game.address().port : null) };
+  const worlds = { lookup: async (version, id, owner) => (version === 'mc' && id === '0123456789ab' && owner === 'u:1' ? { port: game.address().port, player: 'Alice' } : null) };
   const gw = minecraftGateway({ getManifest: (v) => (v === 'mc' ? manifest : null), accept: acceptWebSocket, registry, identify, worlds });
   const server = http.createServer((req, res) => { if (!gw.http(req, res, new URL(req.url, 'http://x'))) { res.writeHead(404); res.end(); } });
   server.on('upgrade', (req, socket) => { if (!gw.handle(req, socket, new URL(req.url, 'http://x'))) socket.destroy(); });
@@ -100,12 +100,13 @@ test('the gateway opens a private world to its owner only, running, and its toke
 
 test('a browser world upload is bounded and bound to the signed-in library account and its reserved name', async (t) => {
   const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
-  let arrived, reply;
+  let arrived, reply, asked = 0;
   const observed = new Promise((resolve) => { arrived = resolve; });
   const wait = new Promise((resolve) => { reply = resolve; });
   const manager = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
+    asked++;
     arrived({ path: req.url, body: Buffer.concat(chunks) });
     await wait;
     res.writeHead(201, { 'Content-Type': 'application/json' });
@@ -116,12 +117,16 @@ test('a browser world upload is bounded and bound to the signed-in library accou
   const registry = nameRegistry();
   registry.claim('mc', 'Alice', { account: 'u:1', guest: null });
   registry.claim('mc', 'Bob', { account: 'u:2', guest: null });
+  registry.claim('mc', 'Carol', { account: 'u:5', guest: null });
+  registry.claim('mc', 'Dave', { account: 'u:6', guest: null });
   const api = minecraftWorlds({
     getManifest: () => ({ runtime: 'minecraft', minecraft: { worlds: { control: manager.address().port } } }),
     registry, identify: (req) => req.headers['x-user'] ? { id: Number(req.headers['x-user']) } : null,
     allowed: (req) => req.headers['x-user'] !== '3',
   });
+  let seen = 0;
   const server = http.createServer((req, res) => {
+    seen++;
     if (!api.handle(req, res, new URL(req.url, 'http://test'))) { res.writeHead(404); res.end(); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -155,12 +160,35 @@ test('a browser world upload is bounded and bound to the signed-in library accou
   assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { error: 'importSize' });
 
   const first = upload('1');
-  assert.deepEqual(await observed, { path: '/worlds/import?owner=u%3A1&player=Alice', body: zip });
-  const other = await upload('2');
-  assert.equal(other.status, 409);
-  assert.deepEqual(await other.json(), { error: 'busy' });
+  assert.deepEqual(await observed, { path: '/worlds/import?owner=u%3A1&player=Alice&guest=0', body: zip });
+  // (someone else's, sent meanwhile: its conversion waits for its turn, not refused once sent; more than three: not sent)
+  const before = seen, others = [upload('2'), upload('5')];
+  while (seen < before + 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  const refused = await upload('6');
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: 'busy' });
+  assert.equal(asked, 1, 'one conversion at a time');
   reply();
+  for (const other of others) assert.equal((await other).status, 201);
   const completed = await first;
   assert.equal(completed.status, 201);
   assert.deepEqual(await completed.json(), { world: { id: '0123456789ab' } });
+});
+
+test('a slow but steady upload of a browser world ends well past the idle limit; a stalled or endless one does not', async (t) => {
+  const server = http.createServer(async (req, res) => {
+    const { status = 200, error, bytes } = await readWorldUpload(req, undefined, { idleMs: 250, totalMs: 1500 });
+    res.writeHead(status, { Connection: 'close' }); res.end(JSON.stringify({ error, length: bytes?.length }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
+  const send = (total, every) => new Promise((resolve) => {
+    let sent = 0, timer;
+    const req = http.request({ port: server.address().port, method: 'POST', headers: { 'Content-Type': 'application/zip', 'Content-Length': total } }, async (res) => {
+      clearInterval(timer); let text = ''; for await (const part of res) text += part; resolve([res.statusCode, JSON.parse(text)]);
+    });
+    req.on('error', () => {});
+    timer = setInterval(() => { if (sent < total) { req.write(Buffer.alloc(100)); sent += 100; } }, every);
+  });
+  assert.deepEqual(await Promise.all([send(1000, 60), send(1000, 600), send(100_000, 60)]), [[200, { length: 1000 }], [408, { error: 'importUpload' }], [408, { error: 'importUpload' }]]);
 });

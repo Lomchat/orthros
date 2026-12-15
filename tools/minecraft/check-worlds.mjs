@@ -8,7 +8,10 @@
 // back from its files — and finds both as it left them. Then Edit World's Optimize World (the game's question, "I Know
 // What I'm Doing!": no copy) runs to its end and brings the list back, the world in its server's version. Last, the world
 // deleted and this browser said to keep worlds of its own, Single player shows the list with its two tabs, not the
-// creation, and the browser's tab stays a list. Evidence
+// creation, and the browser's tab stays a list; the session lost — the tabs go —, then back: they come back at the next
+// visit, no reload. With --guest <code>: the same as a visitor without an account who enters that access code — a guest
+// account (D173), its worlds played under its own name, "Invite…" —; with --account too, the guest signs in to that
+// account at the end, in the page: a world it made is the account's, in the client's list at once. Evidence
 // (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Its browser is French: the client's own
 // buttons are found by their English or their French (releases with 0031-french-interface.patch show the latter).
 // --net <KB/s>: the page's link slowed to that rate (and 100 ms) — a first visit on a slow connection: the bytes the page
@@ -21,13 +24,14 @@
 // distance 8 came whole before the player spawned, ~0.7 KB a column: nothing for a slow link to carry after).
 // Start it through the browser slot guard:
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>
+//     | --guest <code> [--account <name>]
 //     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>] [--distance <n>] [--terrain]
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
-const [name] = args, user = arg('--account') ?? '', password = process.env.ORTHROS_CHECK_PASSWORD ?? '';
-if (!name || name.startsWith('--') || !user || !password) { console.error('usage: ORTHROS_CHECK_PASSWORD=… check-worlds.mjs <manifest> --account <name> [--url u] [--restart]'); process.exit(2); }
+const [name] = args, user = arg('--account') ?? '', password = process.env.ORTHROS_CHECK_PASSWORD ?? '', code = arg('--guest');
+if (!name || name.startsWith('--') || (!code && !user) || (user && !password)) { console.error('usage: ORTHROS_CHECK_PASSWORD=… check-worlds.mjs <manifest> --account <name> | --guest <code> [--account <name>] [--url u] [--restart]'); process.exit(2); }
 const base = arg('--url') ?? 'http://127.0.0.1:8080', root = `/tmp/orthros-scratch/minecraft-check-worlds-${name}`;
 fs.mkdirSync(root, { recursive: true }); process.env.TMPDIR = root;
 const deadline = setTimeout(() => { console.log('RESULT fail: deadline'); process.exit(1); }, Number(arg('--deadline') ?? 400) * 1000);
@@ -39,8 +43,9 @@ let worldId = null, context = null, page = null;
 try {
   context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR' });
   const api = (path, init = {}) => context.request.fetch(`${base}${path}`, { ...init, headers: { Origin: base, 'Content-Type': 'application/json', ...init.headers } });
-  const login = await api('/api/account/login', { method: 'POST', data: { username: user, password } });
+  const login = code ? await api('/api/account/redeem', { method: 'POST', data: { code } }) : await api('/api/account/login', { method: 'POST', data: { username: user, password } });
   if (!login.ok()) throw new Error(`login: ${login.status()} ${await login.text()}`);
+  const worlds = `/api/minecraft/${encodeURIComponent(name)}/worlds`;
   // (the version as this account sees it: through the public front, a site whose libraries are invite-only lists to a
   // visitor not signed in none of its games)
   const listed = (await (await api('/api/manifests')).json()).find((m) => m.name === name);
@@ -76,7 +81,7 @@ try {
     await frame.waitForFunction(() => !!window.bot?.entity?.position && window.bot.game?.gameMode, null, { timeout: 180000 });
     // (the world drawn: chunks meshed by the renderer — with data of another version than the client's, none are)
     await frame.waitForFunction(() => Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length > 0, null, { timeout: 60000 }).catch(() => {});
-    const state = await frame.evaluate(() => ({ pos: Object.values(window.bot.entity.position).map((v) => Math.floor(v)), mode: window.bot.game.gameMode, version: window.bot.version, drawn: Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length }));
+    const state = await frame.evaluate(() => ({ pos: Object.values(window.bot.entity.position).map((v) => Math.floor(v)), mode: window.bot.game.gameMode, name: window.bot.username, version: window.bot.version, drawn: Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length }));
     log(`${what} in ${((Date.now() - since) / 1000).toFixed(1)} s: in the world ${JSON.stringify(state)}`);
     return state;
   };
@@ -208,7 +213,37 @@ try {
   const browserTabKept = await frame.getByText(/^(Select Saved World|Choix du monde)$/).isVisible();
   await page.screenshot({ path: `${root}/tabs.png` });
   log(`worlds in this browser only: ${listKept ? 'the list with its tabs' : 'NOT the list'}; its tab: ${browserTabKept ? 'a list' : 'NOT a list'}`);
-  const ok = createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
+  // (the session lost while the page runs: the account's list refused, the tabs gone — this browser keeps no world: the
+  // game's world creation may open over it —; back: there at the next visit)
+  const tab = frame.getByText(/^(Tes|Vos) mondes \(Orthros\)$/);
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await tab.click();
+  const tabsGone = await tab.waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false);
+  await context.addCookies(cookies);
+  await page.waitForTimeout(2000);
+  // (a world the list shows then: a guest's, for the sign-in below)
+  const made = code && user ? (await (await api(worlds, { method: 'POST', data: { name: `Invité ${player}` } })).json()).world : null;
+  worldId = made?.id ?? null;
+  await frame.getByRole('button', { name: /^(Retour|Annuler)$/ }).last().click();
+  await frame.locator('[data-test-id="singleplayer-button"]').click();
+  const tabsBack = await tab.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  await page.screenshot({ path: `${root}/tabs-back.png` });
+  log(`session lost: the tabs ${tabsGone ? 'gone' : 'NOT gone'}; back: ${tabsBack ? 'the tabs back' : 'the tabs NOT back'}`);
+  // (the guest signs in to an account from the page — its Account window's own call —: its world is the account's, the
+  // list open in the client read again, the account's other worlds with it)
+  let merged = true;
+  if (code && user) {
+    await frame.getByText(`Invité ${player}`).first().waitFor({ timeout: 15000 });
+    await page.evaluate(([u, p]) => import('/src/web/account.js').then((m) => m.signIn('login', u, p)), [user, password]);
+    const names = (await (await api(worlds)).json()).worlds.map((w) => w.name);
+    merged = names.includes(`Invité ${player}`);
+    for (const n of names) merged &&= await frame.getByText(n, { exact: true }).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+    await page.screenshot({ path: `${root}/merged.png` });
+    log(`signed in to ${user}: its worlds ${JSON.stringify(names)}, the guest's with them, ${merged ? 'in the list' : 'NOT in the list'}`);
+  }
+  const ok = tabsGone && tabsBack && merged && first.name === second.name && /^Invite[0-9a-z]{10}$/.test(first.name) === !!code
+    && createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
     && optimized?.optimize?.state === 'done' && rowText.includes(`Version : ${optimized.version}`)
     && first.drawn > 0 && second.drawn > 0 && first.mode === 'creative' && dug.now === 'air' && dug.placedNow === 'stone' && still === 'air' && kept === 'stone' && second.mode === 'creative'
     && (!thin || (thin.inWorld && !thin.end && !thin.kicked));

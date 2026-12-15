@@ -16,6 +16,9 @@ import java.util.*;
  *     "states": { name: { "property", "values": { value: type index } } } (a block whose states differ: the property that
  *     decides, its values whose type is not the default state's), "tags": { tag: [names] } }
  * A sound event is its name without "minecraft:"; the types are in order of first use (registry order).
+ * From 26.4 a block names a BlockSoundSet, an entry of the minecraft:block_sound_set registry the server sends: the sets
+ * are read from the jar's own data pack, and "sets" names each type's (null: no set, a block without sounds), by which
+ * the client replaces it by the server's.
  * Run (Java 25+, the vanilla server's class path, tools/minecraft/install-server.mjs's release.json; the game's log goes to
  * the console, the table to the file named):
  *   java -cp <server jar>:<its libraries> tools/minecraft/DumpBlockSounds.java <out.json>
@@ -50,25 +53,68 @@ public class DumpBlockSounds {
     return Float.toString(v);
   }
 
+  static Object json(String path) throws Exception {
+    try (InputStream in = DumpBlockSounds.class.getClassLoader().getResourceAsStream(path)) {
+      if (in == null) throw new IllegalStateException("no " + path + " in the class path");
+      return Class.forName("com.google.gson.JsonParser").getMethod("parseReader", java.io.Reader.class)
+        .invoke(null, new InputStreamReader(in, StandardCharsets.UTF_8));
+    }
+  }
+
+  static Object member(Object json, String name) throws Exception {
+    return json.getClass().getMethod("get", String.class).invoke(json, name);
+  }
+
+  /** A sound of a block sound set's JSON: an event's name, an event written out, none */
+  static String setEvent(Object set, String name) throws Exception {
+    Object v = member(set, name);
+    if (v == null) return "intentionally_empty";
+    if (v.getClass().getSimpleName().equals("JsonObject")) v = member(v, "sound_id");
+    return ((String) call(v, "getAsString")).replaceFirst("^minecraft:", "");
+  }
+
+  static float setNumber(Object set, String name) throws Exception {
+    Object v = member(set, name);
+    return v == null ? 1 : (Float) call(v, "getAsFloat");
+  }
+
+  static String type(String step, String broken, String place, String hit, String fall, float volume, float pitch) {
+    return "[" + str(step) + "," + str(broken) + "," + str(place) + "," + str(hit) + "," + str(fall) + "," + num(volume) + "," + num(pitch) + "]";
+  }
+
+  /** A state's block sound set (26.4: BlockStateBase.getSounds), its name; null for a block without one */
+  static String setOf(Object state) throws Exception {
+    Optional<?> key = (Optional<?>) call(state, "getSounds");
+    if (key.isEmpty()) return null;
+    return call(key.get(), "identifier").toString().replaceFirst("^minecraft:", "");
+  }
+
+  static String typeOfSet(String name) throws Exception {
+    if (name == null) return type("intentionally_empty", "intentionally_empty", "intentionally_empty", "intentionally_empty", "intentionally_empty", 1, 1);
+    Object set = json("data/minecraft/block_sound_set/" + name + ".json");
+    return type(setEvent(set, "step_sound"), setEvent(set, "break_sound"), setEvent(set, "place_sound"), setEvent(set, "hit_sound"),
+      setEvent(set, "fall_sound"), setNumber(set, "volume"), setNumber(set, "pitch"));
+  }
+
+  static String typeOfState(Object state) throws Exception {
+    Object type = call(state, "getSoundType");
+    return type(event(call(type, "getStepSound")), event(call(type, "getBreakSound")), event(call(type, "getPlaceSound")),
+      event(call(type, "getHitSound")), event(call(type, "getFallSound")), (Float) call(type, "getVolume"), (Float) call(type, "getPitch"));
+  }
+
+  static boolean has(Class<?> type, String method) {
+    return Arrays.stream(type.getMethods()).anyMatch(m -> m.getName().equals(method) && m.getParameterCount() == 0);
+  }
+
   /** A block tag's blocks, from the jar's data pack: its values, a value "#tag" being that tag's (recursively). */
   static void tag(String name, Set<String> out, Set<String> seen) throws Exception {
     if (!seen.add(name)) return;
-    String path = "data/minecraft/tags/block/" + name + ".json";
-    try (InputStream in = DumpBlockSounds.class.getClassLoader().getResourceAsStream(path)) {
-      if (in == null) throw new IllegalStateException("no " + path + " in the class path");
-      Class<?> parser = Class.forName("com.google.gson.JsonParser");
-      Object root = parser.getMethod("parseReader", java.io.Reader.class)
-        .invoke(null, new InputStreamReader(in, StandardCharsets.UTF_8));
-      Object values = root.getClass().getMethod("getAsJsonArray", String.class).invoke(root, "values");
-      for (Object v : (Iterable<?>) values) {
-        // (an entry is a name, or { "id": name, "required": false })
-        String id = v.getClass().getSimpleName().equals("JsonObject")
-          ? (String) call(v.getClass().getMethod("get", String.class).invoke(v, "id"), "getAsString")
-          : (String) call(v, "getAsString");
-        String bare = id.replaceFirst("^#?minecraft:", "");
-        if (id.startsWith("#")) tag(bare, out, seen);
-        else out.add(bare);
-      }
+    for (Object v : (Iterable<?>) member(json("data/minecraft/tags/block/" + name + ".json"), "values")) {
+      // (an entry is a name, or { "id": name, "required": false })
+      String id = (String) call(v.getClass().getSimpleName().equals("JsonObject") ? member(v, "id") : v, "getAsString");
+      String bare = id.replaceFirst("^#?minecraft:", "");
+      if (id.startsWith("#")) tag(bare, out, seen);
+      else out.add(bare);
     }
   }
 
@@ -81,7 +127,9 @@ public class DumpBlockSounds {
     Method getKey = blocks.getClass().getMethod("getKey", Object.class);
     Class<?> fenceGate = Class.forName("net.minecraft.world.level.block.FenceGateBlock");
 
+    boolean sets = has(Class.forName("net.minecraft.world.level.block.state.BlockState"), "getSounds");
     List<String> types = new ArrayList<>();
+    List<String> setNames = new ArrayList<>();
     Map<String, Integer> typeIndex = new HashMap<>();
     StringBuilder blockOut = new StringBuilder();
     StringBuilder stateOut = new StringBuilder();
@@ -94,15 +142,13 @@ public class DumpBlockSounds {
       Object defaultState = call(block, "defaultBlockState");
       Map<Object, Integer> perState = new LinkedHashMap<>();
       for (Object state : (List<?>) call(definition, "getPossibleStates")) {
-        Object type = call(state, "getSoundType");
-        String key = "[" + str(event(call(type, "getStepSound"))) + "," + str(event(call(type, "getBreakSound"))) + "," +
-          str(event(call(type, "getPlaceSound"))) + "," + str(event(call(type, "getHitSound"))) + "," +
-          str(event(call(type, "getFallSound"))) + "," + num((Float) call(type, "getVolume")) + "," +
-          num((Float) call(type, "getPitch")) + "]";
+        String set = sets ? setOf(state) : null;
+        String key = sets ? String.valueOf(set) : typeOfState(state);
         Integer index = typeIndex.get(key);
         if (index == null) {
           index = types.size();
-          types.add(key);
+          types.add(sets ? typeOfSet(set) : key);
+          setNames.add(set);
           typeIndex.put(key, index);
         }
         perState.put(state, index);
@@ -152,7 +198,13 @@ public class DumpBlockSounds {
     sb.append("  \"version\": ").append(str(versionName)).append(",\n");
     sb.append("  \"types\": [\n");
     for (int i = 0; i < types.size(); i++) sb.append("    ").append(types.get(i)).append(i + 1 < types.size() ? ",\n" : "\n");
-    sb.append("  ],\n  \"blocks\": {\n").append(blockOut).append("\n  },\n");
+    sb.append("  ],\n");
+    if (sets) {
+      sb.append("  \"sets\": [");
+      for (int i = 0; i < setNames.size(); i++) sb.append(i > 0 ? ", " : "").append(setNames.get(i) == null ? "null" : str(setNames.get(i)));
+      sb.append("],\n");
+    }
+    sb.append("  \"blocks\": {\n").append(blockOut).append("\n  },\n");
     sb.append("  \"states\": {").append(stateOut.length() > 0 ? "\n" + stateOut + "\n  " : "").append("},\n");
     sb.append("  \"tags\": {\n");
     for (String t : TAGS) {

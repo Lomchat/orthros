@@ -33,7 +33,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/re3/` | `lock.json` (the engine's pinned sources — Orthros' fork —, image, Emscripten ports and digests), `build.sh` (the engine from source), `patches/` (a build's own patches), `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
-| `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway, the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
+| `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
 | `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
@@ -4509,7 +4509,7 @@ Source patches `0104`–`0123` extend the browser client and its pinned dependen
 
 ### Minecraft client r9
 
-Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighting clocks, notification duration, stronger block outlines, and keyboard focus for the server list. The cloud distance follows the render distance until a player sets a distance or chooses a graphics preset. Adult sheep graze using their animation clock, including the wool layer.
+Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighting clocks, notification duration, stronger block outlines, and keyboard focus for the server list. The cloud distance follows the render distance until a player sets a distance or chooses a graphics preset (until r16: below, "Entities drawn from their live state"). Adult sheep graze using their animation clock, including the wool layer.
 
 ### Minecraft client r10
 
@@ -4529,10 +4529,126 @@ Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows
 
 Source patches `0139`–`0141` animate piston block entities from their NBT. A matching block event can also animate the head on extension and on normal piston retraction within one chunk section. The temporary changes are made in the renderer's world view. The piston section's terrain uploads finish before the moving model is drawn, and the server's block updates restore the final model. Cross-section motion and the pull on the block-event path still use the server's final states.
 
+### Minecraft client r17
+
+Source patches `0157`–`0162` (2026-12-15), each described where its subject is:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0157-mesher-26-4-biomes` | 26.4's terrain drawn whole above a cave biome's border | below, "26.4's biomes and the mesher" |
+| `0158-data-26-4-and-sounds` | 26.4's own data, texts, commands, sounds and mobs; knockback and thrown items on every 26.x server | below, "26.4 beside 26.3" |
+| `0159-entity-live-state` | heads, riders, paintings, displays and clouds as the game draws them | "Entities drawn from their live state" |
+| `0160-world-import-fidelity` | a browser world copied with its items, blocks and player; a refusal says what stands in the way | below, "Copy a browser world to Orthros"; `tools/minecraft/world-import.md` |
+| `0161-guest-private-worlds` | private worlds for guest accounts; the account's worlds asked for again | below, "Guest accounts" |
+| `0162-slow-link-regain` | a first visit's download under a ceiling | "What a first visit downloads" |
+
+Applied in this order: `0162` is made over the five others (their code weighs 6 KB more before the title screen and 3 in the
+game data; the tooltips' tables of 26.3 and 26.4 come once the world shows). The renderer's patch is one file that four of
+them change: each carries the merged state at its own place. The servers' side of r17 (private worlds for guests, the
+browser worlds' import, the players' real address) is in Orthros' own code.
+
+### What a first visit downloads
+
+Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
+world shows; a new release brings them all again. On the owner's slow link 85 KB are a second. From r7 to r16 each
+patch added its few KB: the world shown at 56.6 s in r7, 60 to 64 s in r16 (85 KB/s, a join at once). What the 290 KB
+were: 26.4's game data in front of 26.3's, so that every join at 26.3 loaded two parts (+115 KB); the full biome
+colormaps, bundled in the WebAssembly mesher's worker and in the page (+90 KB); the new code (+70 KB). The r17 client
+(`src-patches/0162-slow-link-regain.patch`) takes these out and what had never needed to be there:
+
+- **Build** (`rsbuild.config.ts`): the scripts are made for Chrome and Edge 120, Firefox 121 and Safari 17.2 or newer, in
+  place of package.json's browsers down to iOS 14 (polyfills 55 → 20 KB, and no syntax made older), and their functions'
+  names are shortened, their classes' kept (mineflayer reads `constructor.name`): −230 KB together. With this target a
+  `let` or `const` read before its declaration throws, as the language says, where the older syntax read `undefined`:
+  the renderer's name tags had one (`keepNameTagsUpright`), each frame lost while another player was there. No other is
+  in the built files (2026-12-15, every script's scopes read); most of the renderer is `@ts-nocheck`, so tsc tells none.
+- **Libraries loaded at their first use**: ZenFS when a resource pack is mounted (`src/packZipFs.ts`), JSZip when one is
+  listed or added (when it cannot be loaded, the link down, the pack stays listed by its name, and one being added gets
+  the game's "Failed to copy packs": neither is taken for a bad pack), the part of crypto-browserify an offline server
+  never asks for (`src/shims/crypto.js`: an online server's encryption request loads it), minecraft-protocol's server half
+  (`src/protocolServer.ts`: single player, a packets replay), framer-motion whole and semver for a mod. protodef's schema
+  validator and aes-js are no longer in the client (`src/shims/`).
+- **Screens** behind `src/react/laterScreen.tsx`: the sign editor, key binds, the client's settings, the full map, the win
+  screen, the command, structure, jigsaw and test blocks' screens, Advancements, Statistics, Social Interactions, the
+  touch buttons. The formatted sign editor's markdown library (103 KB), which r16 loaded as each world showed, comes at
+  the first sign it edits (the client's setting `wysiwygSignEditor`, "never" here: so for nobody by default).
+- **The renderer's own older mob models** (`three/entity/legacyModels.ts`, 89 KB: zombies, skeletons, spiders, squids,
+  armour stands…) are a chunk of their own, out of the scripts before the title screen. A join asks for them once its
+  block models and atlases are in (`loadJoinTextures`), while these are read and the connection starts and the link has
+  nothing else to bring: at 85 KB/s they are there 2.1 s before the world shows and 0.9 s before the first entity, none
+  of FC2M2's 113 was drawn without its model, and the world shows no later for them. (Asked for as the world showed, in
+  this patch's first version, they shared the link with the chunks and the sounds: zombies and skeletons unseen for 5 s.)
+  Should they come late all the same — a load that failed is tried again at the next such mob —, what was made without
+  them is made again then, and only that: its entity (`drawAwaitingModels`), a spawner's mob, the smithing table's stand.
+- **Images** (`scripts/lateImages.ts`): those of late screens are files fetched when drawn — their texture's path in their
+  address, `static/image/mc/<path>.<digest>.png`, so that a resource pack still replaces them (`src/packTextures.ts`) —;
+  the larger ones the first scripts keep are lossless WebP (`scripts/webpAtlases.mjs`).
+- **The join**: the game data's first part holds 26.4 and 26.3; the mesher's worker no longer carries the block models,
+  which the page sends it (`renderer-workers.mjs`), nor the colormaps: the vanilla climates' colours are in its code, and
+  at the first other climate — a datapack's biome — it reads `biome-colormaps.json` beside it (465 → 225 KB);
+  the block models and the three atlases are asked for together; Mojangles comes once (a second `@font-face` in
+  `index.html` had it twice).
+- **Brotli** copies with the format's largest window (`brotli-copies.mjs`: 16 MB, the main scripts being longer than 4).
+- **The page of the port** (`play.js`) brings the client's first files into the browser's cache while the player reads it
+  and chooses a name (`rel="prefetch"`; not with the browser's data saver).
+
+What left the first download is brought ahead, one file at a time, 10 s after a first world shows — on a fast link, once
+the title screen's own loading ahead is over — so that a screen's first opening does not wait for it (`src/laterCode.ts`).
+
+| 85 KB/s, 100 ms, cold cache, FC2M2 at 26.3 | r7 | r16 | r17 |
+| --- | --- | --- | --- |
+| before the title screen, brotli | 2,544 KB | 2,620 KB | 1,759 KB |
+| over HTTP before the world shows | 4,393 KB | 4,685 KB | 3,544 KB |
+| title screen | 36.3 s | 37.5, 37.3 s | 27.1, 27.0 s |
+| world shown | 56.6 s | 64.4, 59.9 s | 46.1, 45.8 s |
+
+(2026-12-15, SwiftShader on 4 cores, from the page's address to a join half a second after the title screen; one run for
+r7, two for r16 and r17, this patch's build before the five others were under it. Of r16's, the second is the one to
+compare: in its first the server's socket had brought 125 KB before the world showed, 47 to 53 KB in every other run.) With 5 s spent on the port's page choosing a name, the title
+screen comes 18.6 s after Play instead of 23. `check.mjs` said 62 and 69 s for r7 and r16: it looked at the world only
+once the server's list, cached some seconds, named the player; its SHOWN is each page's own since.
+
+The six patches of r17 together (2026-12-15): 1,765 KB before the title screen, 1,101 more for a join; by `check.mjs --net 85`
+the world shown at 50.6 and 49.8 s with 3,541 and 3,530 KB over HTTP — by r16's `check.mjs` 52.7 and 52.6 s, 3,575 KB,
+where r16 took 68.9 s and 4,697 KB the same day.
+
+**The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
+download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
+or `laterModal('<modal>', …)` when it watches its own modal; a library with `later()` or a plain `import()` at its use; an
+image over 2 KB by a line in `LATE_IMAGES`; data for another version or a rare case as a file the code fetches. Code that
+must listen from the world's start (packet handlers, stores) stays, its screen apart. `mc_check_dist` weighs each build
+(`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: 1,800 KB before the
+title screen, 1,110 more before a world (the language, the block models' and the mob models' chunks apart). A ceiling is
+raised only for what every first visit must have.
+
+To see what came in, then to measure:
+
+```sh
+node tools/minecraft/first-download.mjs <tree>/dist --against data/engines/<last release>/app     # files and modules that grew
+tools/with-browser-slot.sh node tools/minecraft/check.mjs minecraft-survie --url http://127.0.0.1:<port> \
+  --players 1 --seconds 1 --net 85 --requests /tmp/orthros-scratch/<task>/new.json                  # SHOWN, BYTES, each request
+node tools/minecraft/first-download.mjs --requests <before.json> <new.json>                         # what differs
+```
+
+Still in it, by weight: deepslate (62 KB, the inventory's block icons: wanted as the world shows), BrowserFS (50 KB),
+framer-motion's part the main menu uses (38 KB), GLTFLoader (11 KB: custom models, VR controllers).
+
 The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. Player-facing import requires conversion of the world's generation settings and account integration.
 
+### Entities drawn from their live state (after r16)
+
+Source patch `0159-entity-live-state.patch`.
+
+- **One state per entity.** `SceneEntity.originalEntity` (the renderer's `three/entities.ts`) is the entity's data as the client last sent it. `setLiveData` replaces it at each update and each move, because `appViewer.ts` sends the whole entity with every event. Before, it stayed as the entity spawned while a second copy (`_latest`) followed some updates, and whatever read the first one froze: heads (a mob's drawn head was 18 to 114 degrees from the server's on average), riders' legs, a piglin's admiring pose, the arm a mob holds its item in, a text display's team, the entity drawn again after a resource pack (back where it had spawned). Read an entity's data there and keep no other copy.
+- **Heads.** A mob's head target is set when its data comes, not at each frame, and the same yaw sent again is not a new one (`setHeadTarget`), as LivingEntity.lerpHeadTo is called by the head packet alone. The body's ticks follow the clock below 30 frames a second, and a frame longer than the yaw's easing (120 ms) uses the yaw it ends at.
+- **Riders.** The server sends nothing of a rider's position while it rides (ServerEntity.sendChanges); each client seats it. `src/mineflayer/riders.ts` has the game's attachment points (EntityType's and the babies', 26.3's and 26.4's: the frostbite alone is new) and gives each vehicle's seats to the renderer (`renderHints.passengerSeats`), which holds the riders to them each frame; their position in the client follows too, for the crosshair and collisions. mineflayer's prediction of the mobs between packets leaves riders out (`src/mineflayer/entityPrediction.ts`): it put them back each tick where they had stood, drawn on their seat but hit elsewhere. Before, only players in boats, in minecarts and on horses followed; a jockey, a villager in a boat or a pillager on a ravager stayed where it had got on. A rider's body is its living mount's (LivingEntityRenderer.solveBodyRot); in a boat a mob faces as the boat has it. A rider that gets off is let go as its data comes (`updateEntityPosition`), before the move that puts it down: let go at the next frame, that move was stopped with it and the rider stayed drawn on its seat until it moved again. Not done: a rearing horse's and a walking strider's moving seat. Clients before 1.20.2 use the same points, where that game had others.
+- **Distances.** The entity culling takes a painting's size from its variant and a display's `view_range` from the version's metadata keys (`entity.metadata` is an array).
+- **Clouds.** The Cloud Distance is the game's 64 chunks by default (32 on a weak mobile GPU), with the game's linear fade; its Auto setting, which followed the render distance, is gone and a saved one becomes the default. The geometry is built again every 48 blocks (4 ms at 64 chunks) instead of every 12.
+- **Decorated pots.** Their tooltip and chat links read 26.3's component (a stack for each side) and the list of items before it.
+- `src/entityLiveState.test.ts` sends moves through the renderer's own `Entities` and reads what is drawn; `vitest.config.ts` gives such tests an empty version of the model data the build makes.
+
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
-no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
+no account of the game's publisher — single player (an Orthros account's private worlds on the game's own server, below
 "Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
 
 ```json
@@ -4542,7 +4658,7 @@ no account of the game's publisher — single player (a signed-in player's priva
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.3", "clientVersion": "26.3", "control": 25580, "ports": [25581, 25588],
-    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
+    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
 }
 ```
 
@@ -4641,7 +4757,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   their ids from ViaVersion's mappings, but those the manifest's older client versions replace with their own ("Older
   client versions' sounds and names") — and the sound pack's version; without it the client plays no sound), `build`
   and `workers` (the renderer's worker bundles); then the output checked (`mc_check_dist`: the page, the sound map of
-  the sound pack, the worker bundles, and no single player's server in the scripts the page loads first;
+  the sound pack, the worker bundles, no single player's server in the scripts the page loads first, and a first visit's
+  download under its ceiling: "What a first visit downloads";
   `install-engine.mjs` refuses a client without its sound map too). The install adds
   the game's sound pack when it is not installed yet ("The game's sounds"), the game's texts in other languages
   (`app/lang/`, "Languages") and the game's files the client reads from its release (`app/vanilla-assets/`: the bitmap
@@ -4755,10 +4872,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     `teleportConfirmHasPosition`, and Orthros' `animateWithoutSwings`: #1354), the player list's action order and
     `listed` field fixed (#1350, #1353), 26.3's `spectator_action` entity an `optvarint` as 26.2's (the game's
     `OPTIONAL_VAR_INT`: 0 for none, else the id + 1; the data had an option, a boolean then a varint, and the server
-    disconnects on the byte left over), packed the same bytes every time (`3.117.0-orthros.2`, its SHA-256 in the lock).
+    disconnects on the byte left over), its rotation-only entity packet's order (`entity-look-on-ground`) and 26.2's and
+    26.3's `minecraft:team_color` command argument, packed the same bytes every time (its version and SHA-256 in the lock).
     `minecraft-data.mjs check <version> --reports <dir> --base-reports <dir>` compares it with the vanilla server's
     reports (`minecraft-data.mjs reports <server jar> <dir>`: its data generator): every block and state, item, entity,
-    sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical (2026-12-11).
+    sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical (2026-12-11) —,
+    and from 26.3 each entity type's metadata in its index's order, read from the server's classes
+    (`DumpWorldData26_4.java`, the reports' `entity_data.json`): 26.3 and 26.4 identical (2026-12-15).
     The client's `package.json` overrides minecraft-data with `file:vendor/<it>` (the lockfile's integrity its sha512):
     `lib.sh mc_minecraft_data` puts it in the build tree's `vendor/` from `data/engines/src/` (where
     `install-engine.mjs` keeps it), else the builds' cache, else builds it. Its 26.2 and 26.3 add 0.3 MB to the client's
@@ -4793,6 +4913,23 @@ no account of the game's publisher — single player (a signed-in player's priva
     defaults change nothing; a server that sets them is not predicted), `name_tag_distance`, the falling blocks'
     transient block (`add_transient_block`: the block arrives with its own update), the server's post effects; single
     player stays 1.21.4 (Space Squid) and private worlds 26.1.2.
+  - **26.4's biomes and the mesher** (`src-patches/0157-mesher-26-4-biomes.patch`: `src/mineflayer/plugins/rawMapChunk.ts`): 26.4 sends a section's biomes block by
+    block (16×16×16 values, `Strategy.createForBiomes`; ViaVersion expands an older server's the same way), where 1.18 to
+    26.3 send 4×4×4 cells. The mesher's Rust parser, which reads the `map_chunk` packets themselves
+    (`mapChunkListener.ts`) and is not rebuilt, knows only the cells: behind a section of several biomes it took the rest
+    of the biomes for the next sections: an error (the column then walked in JavaScript), or none and the column went on
+    with air or blocks that are not there. Measured 2026-12-15 on r16: none of 178 columns of a vanilla 26.4 server read
+    right (122 errors, 56 wrong without one), 58 of FC2M2's 265 around its spawn wrong (21 without an error); in the
+    browser above a lush caves border, 10 of the 49 columns around the player drawn wrong, none now. From protocol 778
+    the meshers' copy of the packet has each section's biomes written as one value, which that parser reads in every
+    version: all 178 and 265 right, blocks and light as prismarine-chunk reads them, the geometry that of the decoded
+    columns (200 meshes compared, alone or with their neighbours). The tints are not concerned: both
+    meshers take them block by block from the decoded column (`blockColors.ts`). The copy costs 20-25 µs a column on the
+    main thread and is 5-6 % smaller than the packet; a column and its 8 neighbours mesh in 35 ms as on 26.3, against
+    82 ms by walking the decoded columns (Node, FC2M2's columns). 26.3 and older are given as they are received. The
+    sky's biome samples (`biomeSkySampler.ts`) read the middle block of each 4×4×4 cell, as 26.4's
+    `SpatialAttributeInterpolator.sampleBiomes` does; before 26.4 it is the cell's own biome. Test:
+    `mapChunkListener.test.ts` (the listener fed with packets, its copy read by the shipped WebAssembly).
   - **Install**: `tools/backup.sh snapshot -m "minecraft 26.3"`; a release built with this patch
     (`build.sh`: it installs the minecraft-data archive in `data/engines/src/` and the sound pack
     `minecraft-sounds-26.3` — the files the 26.1 pack has linked from it); the version's manifest: its engine, and
@@ -6025,7 +6162,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`tools/minecraft/item-tooltip-data.mjs`, its data generator's item reports and `DumpItemTooltipData.java` reading its
   registries: defaults shown in tooltips, each item's default component count, the potions' effects, the effects'
   categories and attribute modifiers, the attributes' sentiments, the dyes' firework colours, the renamed language keys)
-  as `src/react/inventory/itemTooltipData.ts` in the patch — run it again when the client's game version moves —, and
+  as `src/react/inventory/itemTooltipData.ts` in the patch, 26.1.2's — what 26.3 and 26.4 have otherwise in
+  `itemTooltipData-<version>.json` (`--newer --version <v>`), loaded on such a server; run it for a newer one —, and
   the data-driven registries (trim materials and patterns, banner patterns, instruments, songs, paintings, enchantments'
   effects) from the server's `registry_data`, else the version's own. The game's renamed language keys
   (`lang/deprecated.json`: a smithing template is called "Netherite Upgrade", a banner pattern after its pattern, a
@@ -7367,8 +7505,9 @@ no account of the game's publisher — single player (a signed-in player's priva
   at 26.x), the sound map; at 3.9 MB/s 3.6 s and 11.7 s (7.2 MB). What a join loads now, and when:
   - **The game data in parts** (`src/mcDataParts.ts`): minecraft-data is made newest version first (each type's newest
     version whole, every older one as its differences — upstream's `optimizeJson.ts`), so the data of a version is the
-    part holding it and every newer one: part 0 the newest version alone (26.3, 287 KB on the wire), then 26.2-26.1
-    (93 KB), 1.21.x-1.20.5 (202 KB), 1.20.4-1.17 (185 KB), 1.16.5-1.13 (89 KB), before (70 KB) — plain JSON files beside
+    part holding it and every newer one: part 0 the newest one down to the client's default (26.4 and 26.3, 311 KB on
+    the wire; the newest alone until r16: "What a first visit downloads"), then 26.2-26.1
+    (91 KB), 1.21.x-1.20.5 (202 KB), 1.20.4-1.17 (185 KB), 1.16.5-1.13 (89 KB), before (70 KB) — plain JSON files beside
     the page (`mc-data/<part>.<digest>.json`, named by their content, immutable), sent in brotli, whose window shares
     what versions have in common (all six 0.93 MB, against 2.4 MB). A join loads the parts of its version
     (`_LOAD_MC_DATA(version)`; a private world's 26.1 two, the single player's 1.21.4 three), each once, merged in order
@@ -8210,10 +8349,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     — a harnessed ghast's harness comes after its spawn and data), and from the bot's start (`inject_allowed`, after the
     plugins): registered when the world had loaded, an entity there at the join (a hovering happy ghast, a text display,
     an end crystal) had already fallen, for good.
-  - Found, not changed here: 26.3's rotation-only entity packet (`ClientboundMoveEntityPacket.Rot`) writes onGround
-    before the yaw and pitch (26.1.2 and 26.2 after them); the vendored 26.3 `protocol.json` has the old order, so a mob
-    turning without moving reads as yaw 0 and its yaw as its pitch. `minecraft-data.mjs` has the fix
-    (`entity-look-on-ground`), not yet in the lock's `fixes`: it needs the data rebuilt.
+  - Found, fixed since (minecraft-data `3.117.0-orthros.4`, 2026-12-15): 26.3's rotation-only entity packet
+    (`ClientboundMoveEntityPacket.Rot`) writes onGround before the yaw and pitch (26.1.2 and 26.2 after them); the
+    vendored 26.3 `protocol.json` had the old order, so a mob turning without moving read as yaw 0 and its yaw as its
+    pitch, on 26.3 (the default) and 26.4 (`minecraft-data.mjs` `entity-look-on-ground`).
   - Checked (2026-12-11) in a browser (SwiftShader) through the slot guard, dev server on 8439 and a scratch vanilla
     26.3 server (flat world, RCON), each lead's ends read from the drawn geometry and compared with the game's formulas
     on the server's positions: a horse and a llama on the player's lead (to its right hand, 0.8 up, 0.07 ahead), a boat
@@ -8950,10 +9089,13 @@ no account of the game's publisher — single player (a signed-in player's priva
   absorbs a merged orb one at a time and keeps it until the server removes it); the totem; the arrow-hit, pufferfish and
   elder guardian game events; eating and drinking at the game's random volume and pitch; a sound played without a
   position with its variant's volume and pitch; the interface click at 0.25. Each block's sound type is the game's own
-  table (`src/sounds/blockSounds.json` of the patch: every block's step, break, place, hit and fall events, volume and
-  pitch, and the tags its steps read), read from the vanilla server jar of `lock.json` `server` by `node
-  tools/minecraft/block-sounds.mjs --out <file>` (with `DumpBlockSounds.java`, Java 25: the jar's own bootstrap and data
-  pack) and checked by `lock.json` `client.blockSounds` (`--check <file>`); an older client version whose map lacks a
+  table (`src/sounds/blockSounds.json` of the patch, 26.3's, which serves every version before it: every block's step,
+  break, place, hit and fall events, volume and pitch, and the tags its steps read), read from the vanilla server jars by
+  `node tools/minecraft/block-sounds.mjs --out <client tree>/src/sounds` (with `DumpBlockSounds.java`, Java 25: the jar's
+  own bootstrap and data pack) and checked by `lock.json` `client.blockSounds` (`--check <the same folder>`). From 26.4
+  the sounds are a registry the server sends (`minecraft:block_sound_set`; ViaVersion too): the client then loads 26.4's
+  table (`blockSounds-26.4.json`, which names each block's set) and the server's sets replace the game's
+  (`blockSounds.ts`); a table that does not come leaves 26.3's, the join goes on. An older client version whose map lacks a
   newer event gets the older group's (iron → metal, cherry wood → wood), else stone's. Space Squid (single player for
   guests) no longer sends the placer its own place sound nor a pick-up pop of its own (its dependency patch). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (RCON): sand, wool and carpet steps (2.4 a second walking, 3.5
@@ -9380,12 +9522,35 @@ no account of the game's publisher — single player (a signed-in player's priva
   screen shows its experience); the game's 26.1 world clocks (the client speaks 1.21.4 to Space Squid); the client's
   Create World screen offers no difficulty and starts in creative; the client shows no join message in single player (it
   arrives before the chat listens).
-- **Private worlds** (`minecraft.worlds`, optional): a signed-in player's single player runs on Mojang's own dedicated
+- **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
-  being played, on this machine; the worlds are kept with the Orthros account. A guest (no named account: D173), a game
-  outside the player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds
-  in the browser (its second tab).
+  being played, on this machine; the worlds are kept with the Orthros account. Nobody signed in, a game outside the
+  player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds in the
+  browser (its second tab).
+  - **Guest accounts** (D173: no name yet; `worlds.guest` `{ maxWorlds, quotaMB }`, 3 worlds and 512 MB where it says
+    neither; without it, none) have private worlds too — the owner's decision, 2026-12-15; the client's part is
+    `src-patches/0161-guest-private-worlds.patch`. The Orthros server tells the
+    manager with each request whether the account is a guest's (`guest`; kept in its worlds' `orthros-world.json`): its
+    limits in place of the version's, and the same margin (1.5 ×). A guest account plays them under a name made of its
+    id (`guestPlayer`: `Invite` and 10 digits and letters, always the same): its inventory, its advancements and the
+    chat show that one, not the name chosen on the page — which is the browser's, for the servers —; nowhere else is it
+    a name: the gateway lets an account into its world under the name its server was started for (the manager's
+    `player`), refuses that name on a server, and no name of that form can be chosen. Open to LAN stays for named
+    accounts; the chat says why after the game's failure, and what to do: choose a name for the account, leave the world
+    and play it again — until then its server still runs for the guest's name ("Open to LAN" below). The worlds follow
+    the account: **named**, it is the same account — its worlds, the account's limits, and the player's files moved to
+    the chosen name's UUID at the world's next start, as after any change of name —; **merged** into another at a sign-in,
+    its worlds are that account's, all of them whatever its limits, one being played goes on (its folder moved under
+    the account's once it has stopped); **deleted**, they are deleted — a named account's too: nobody could reach them
+    any more. Both are written with the change in the accounts' database (`gone_accounts`) and told to the manager
+    (`POST /accounts`) until it has answered, every minute and at the server's start: an account merged while the
+    manager restarts, or while no version of the catalogue has `worlds`, loses nothing (with several such versions, the
+    managers of those in the catalogue at that moment are told). Checked 2026-12-15 on a scratch manager with the 26.3
+    server: 7 diamonds given to a guest are its named account's at the next start; a guest signed in to another account
+    while its world ran stayed in it; a guest account deleted while one of its worlds was being saved left nothing
+    behind; in a browser (`check-worlds.mjs --guest <code> --account <name>`): created, played, left and played again
+    as `Invite…`, then the world in the account's list.
   - **The server** (`tools/minecraft/install-server.mjs`, `lock.json` `server`): Mojang's `server.jar` of the newest
     release the client speaks natively (26.3, protocol 777, since `src-patches/0065-native-26-3.patch`: joined without a
     protocol translator — the client joins it as 26.3, `clientVersion`: "The versions offered" —, its blocks, items,
@@ -9495,15 +9660,18 @@ no account of the game's publisher — single player (a signed-in player's priva
     time per world, its saving off while read and on again whatever happens — a download given up stops the zip) — asked
     of the manager on `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a
     time per account. The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world
-    running (asked of the manager), and its token to the same account; the name the client logs in with is checked as on
-    any server.
+    running (asked of the manager), and its token to the same account; the name the client logs in with is the one the
+    world was started for, or checked as on any server.
   - **The client** (`src-patches/0012-sp-vanilla-server.patch`: `src/orthrosWorlds.ts`,
     `src/react/CreateServerWorld.tsx`, hooks in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`,
     `PauseScreen`, `flyingSquidUtils`): Single player opens on the account's worlds (tab "Vos mondes (Orthros)", the
-    browser's beside: "Dans ce navigateur"; whether the account has them is asked again while Orthros could not be
-    reached); with no world on either side, the game's Create New World opens by itself as in the game — never while the
-    browser keeps worlds, whose tab is the way to them and to playing here when Orthros cannot start a world (`full`,
-    `memory`); Create New World is the game's own screen and options; Load World starts the world's server (the loading
+    browser's beside: "Dans ce navigateur"; whether the account has them is asked again at each visit until it has, and
+    when the page's account changes — the header's Account window, while the client runs: `play.js` sends the client an
+    `orthros-account` event —: never a "no" for the rest of the page's life, and only Orthros' own refusal is one, not a
+    proxy's page; with r16, a session lost once — signed out, then in again — left the player on this browser's creation
+    screen until a reload); with no world on either side, the game's Create New World opens by itself as in the game —
+    never while the browser keeps worlds, whose tab is the way to them and to playing here when Orthros cannot start a
+    world (`full`, `memory`); Create New World is the game's own screen and options; Load World starts the world's server (the loading
     screen shows the game's "Preparing spawn area"), then joins it as a server through the gateway; Edit renames, Export
     downloads the zip, Delete asks the game's question. The session is a private world when the address it joined is one
     (`w-<id>.<manifest>`: a Reconnect keeps it, a server or a browser world joined after it in the page is none): then
@@ -9514,12 +9682,14 @@ no account of the game's publisher — single player (a signed-in player's priva
     (`src-patches/0080-private-worlds-26-3.patch`): a world is joined with its own `clientVersion` (the manager's), the
     loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
     Optimize World (`src/react/OptimizeWorld.tsx`).
-  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`): in Singleplayer, open
-    **In this browser**, select a compatible 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
-    sends the existing ZIP export and selects the new world in the private list when the copy succeeds. Local play
+  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`, `0160-world-import-fidelity.patch`): in Singleplayer, open
+    **In this browser**, select a 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
+    sends the existing ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
+    refusal names what stands in the way (an item, a block, a visit to the Nether). Local play
     and export still use the same local files. The manager announces support in the account's list as
     `browserImport`; `POST /api/minecraft/<manifest>/worlds/import` takes `application/zip` (up to 32 MiB), and returns
-    `201 { world }`. The server binds the copy to the signed-in account and its reserved Minecraft name.
+    `201 { world }` or `422 { error, reason, detail }`. A slow line has 10 minutes (30 s without a byte end it), three
+    uploads are received at once. The server binds the copy to the signed-in account and its reserved Minecraft name.
     The 26.3 manager converts one archive at a time in a staging directory. It applies the private-world count and
     disk quotas and shares its memory budget with running worlds. Only complete copies appear in the private list.
     The exact uploaded ZIP is kept beside the world as `browser-source.zip`, included in the quota and the server's
@@ -9660,15 +9830,20 @@ no account of the game's publisher — single player (a signed-in player's priva
   no LAN world: its code lasts one session), and Direct Connection takes the code alone. A guest joins through the
   gateway with a name of their own, at `lan-<code>.<manifest>:443` or the code alone — `lan.dial` makes the connection
   once the login's name is checked:
-  - a private world (`POST /api/minecraft/<manifest>/lan { world, gameMode, commands }`, its owner's): the manager makes
+  - a private world (`POST /api/minecraft/<manifest>/lan { world, gameMode, commands }`, its owner's), listed under the
+    name it is played with: one its player gave up since they entered it — another chosen on the page, a guest account
+    named — is refused (409 `renamed`; the chat says to leave the world and play it again). The manager makes
     the chosen mode the server's default (a new guest starts in it) and gives it to each guest at each join — as the
     game forces its LAN mode, a hardcore world aside —, with commands makes every player an operator, the owner too (by
     a selector, no name looked up; of level 2, `op-permission-level`: a guest's `/ban` is an unknown command — the owner
     of a world with commands keeps the level 4 of its `ops.json`), lets a guest in by writing their name on the world's
-    whitelist (`whitelist reload`), and no longer freezes the world in the owner's Game Menu. Nothing stays: the
-    whitelist and operators are written again at the next start, the ban lists emptied (no ban by a guest or its owner
-    outlives the session), the world's own default mode put back before it stops. Its guests leave with their host: Save
-    and Quit stops the world at once ("Serveur fermé"), and a world whose owner has been away a minute is stopped.
+    whitelist (`whitelist reload`) — never under the name the world is played with, which its player may have given up
+    since and another taken: in offline mode the game would make them its owner, inventory and operator's level too
+    (the manager's 409 `host`: "Ce pseudo est celui de l'hôte dans ce monde…") —, and no longer freezes the world in the
+    owner's Game Menu. Nothing stays: the whitelist and operators are written again at the next start, the ban lists
+    emptied (no ban by a guest or its owner outlives the session), the world's own default mode put back before it
+    stops. Its guests leave with their host: Save and Quit stops the world at once ("Serveur fermé"), and a world whose
+    owner has been away a minute is stopped.
     Checked on the game's server 26.1.2 (scratch, 2026-12-11): `defaultgamemode creative` then a new guest logs in
     creative, `op @a[name=…,limit=1]` "Made … a server operator" (offline UUIDs in ops.json), `whitelist reload` lets
     the written guest in and a third player is refused (`multiplayer.disconnect.not_whitelisted`), `list` read as the
@@ -9778,6 +9953,27 @@ no account of the game's publisher — single player (a signed-in player's priva
   throttles connections per address). Same-origin pages only, 64 connections at once, a token used within 30 s. The
   client's direct WebSocket transport (`ip=wss://…`) is not used: v3.3.0 starts the login twice on that path
   (`emit('connect')` beside the library's own), which a real server kicks ("Unexpected hello packet").
+- **The players' real address** (`servers[].proxyProtocol: true`). A server sees the gateway's connections come from
+  changing `127.65.x.y` addresses: its log names nobody, and `/ban-ip` bans an address the next player may get (and not
+  the banned one, back at once with another). With this setting the gateway writes a PROXY protocol v2 header
+  (`proxy-protocol.js`) before the bytes of a login or a transfer: the address `clientAddress` gives — the one Caddy puts
+  in X-Forwarded-For, the visitor's own through Cloudflare and through the Worker front —, its port the connection's
+  number. No header for a status request, for a request of this machine (no X-Forwarded-For), for a private world or a
+  LAN world. **Only for a server that reads it**: on any other the header is a broken packet and no browser player joins.
+  FC2M2 reads it with a plugin of its own, OrthrosRealIp (`/srv/minecraft_servers/server_pc/custom_plugins/OrthrosRealIp`,
+  built by its `build.sh` against the server's own jars): on Paper's network hook (`ChannelInitializeListenerHolder`),
+  for connections whose peer is in `127.65.0.0/16` only, it takes the header off and sets the connection's address as
+  Paper's own handler does. Paper's `proxy-protocol: true` would do it too, but then wants the header of every connection:
+  the game's own clients on 25565 could no longer join. A gateway connection without the header joins as before, so the
+  order is: the plugin first (restart), then the manifest's setting (read at the next `/api/manifests`); the other way
+  round to go back. After a Paper upgrade, check this start's log (the journal: `logs/latest.log` is put aside at
+  midnight) with `journalctl --no-pager -o cat _SYSTEMD_INVOCATION_ID="$(systemctl show -p InvocationID --value
+  minecraft-pc)" | grep OrthrosRealIp`: the line "en-tête PROXY v2 lu", and not "Ce Paper n'a plus les champs attendus"
+  before it (the header is then taken off, the 127.65 address kept), and a web player's address in "logged in with".
+  What changes with real addresses: Paper's `connection-throttle` (4 s between two logins of an address, loopback ones
+  exempt) now applies to browser players as it does to the game's own clients; an IPv6 player's ban works, which the game
+  itself never checks (its `IpBanList` cuts the address at the first colon): the plugin refuses the login with the game's
+  message, and its `/pardon-ip` takes IPv6 addresses (the game's stops at the colon).
 - **Names** (`nameRegistry`, `<accounts dir>/minecraft-names.json`): the servers run in offline mode, where a name is
   anyone's to type, so Orthros keeps who chose which. A player — their Orthros account, else this browser (a guest key,
   cookie `orthros_mc`, HttpOnly, path `/api`, a year) — has one name, the last they chose: theirs while they keep it,
@@ -9802,7 +9998,31 @@ no account of the game's publisher — single player (a signed-in player's priva
   `./rcon.py`). A newer server than the client's version (26.3 against 26.1, before `0065-native-26-3.patch`, or an
   older version a player chose) shows the blocks, items and mobs added since with ViaBackwards' stand-ins, their nearest
   older look. ViaVersion and ViaBackwards 5.13.0 accept a 26.4 client on a Paper 26.3 server. A vanilla 26.4 server gives
-  the 26.4 client the new blocks, items and server behavior. Enable 26.4 in a manifest only for backends that accept it.
+  the 26.4 client the new blocks, items, mobs and server behavior. Enable 26.4 in a manifest only for backends that accept it.
+- **26.4 beside 26.3** (`src-patches/0158-data-26-4-and-sounds.patch`, 2026-12-15): what the client knows by a version or a name, checked against the official 26.3 and
+  26.4 jars class by class. Its data (`tools/minecraft/data-26.4.mjs`) takes every text from 26.4's own `en_us.json` and
+  every entity's metadata from the server's classes (a Zombie's new `frostbite_conversion` moved a zombie villager's
+  profession and cure); the `bubble_column_up` and `current_down` particles have their float. 26.4 renamed Brigadier's
+  argument types (`minecraft:integer`, `greedy_string`…): `commandTree.ts` reads both names, and 26.3's `slot_source`,
+  `team_color`, `swing_animation` and number providers. The Statistics screen, the tooltips and names
+  (`itemTooltipTables.ts`: each version's `itemTooltipData-<version>.json` from `item-tooltip-data.mjs --newer`, a chunk
+  loaded once the world shows), the renamed texts (`gameLanguageRenames.ts`: a language file holds every version's, a
+  newer rename applies only where the version's English has it), the Freezing effect and its potions' colour, icon and
+  particle follow the version. The Frostbite is drawn with the game's model (`frostbiteModel.ts`: its layers are not in the
+  26.3 client jar the other models come from), an ice ball as a thrown item, flying on between the server's updates (the
+  potions and experience bottles too, at their own gravity); brittle ice slides; level events 1052 to 1058 are heard, and
+  a splash potion of a 26.3 server once: by its own event (1053, 1054) from 26.3 on, by its particles' (2002, 2007) in a
+  version before, to which ViaBackwards passes both. From 1.21.9 the server's entity velocities are blocks a tick
+  (`entityVelocityIsLpVec3`), which mineflayer still divided by 8000: until r16 a hit on a 26.x server moved the player by
+  nothing (two blocks now) and a thrown item had no start. A relative move now counts from the server's last position, as
+  the game's `VecDeltaCodec`, not from where the client has moved the entity since (`entities.js` `velocityOf`,
+  `moveFromServerPosition`; `entityMotion.test.ts`): against the server's own positions on a scratch 26.4, a snowball's, an
+  ice ball's, a potion's and an experience bottle's path is at most a tick off (8 blocks before), a thrown item's 2.3
+  blocks at the 95th percentile (4.3), a pushed cow's under 0.8 (0.9). The assets package has 26.4's jukebox only: a version before draws its
+  own (`src/olderBlockTextures.ts`, two files of the release's `vanilla-assets/`). Checked on scratch vanilla 26.4 and 26.3
+  servers (a Frostbite, its baby and one in armour, zombie villagers with their clothes, an ice ball, a mob turned by
+  `/rotate` alone, commands typed, the statistics, 1.6 blocks slid on brittle ice against 0.3 on stone) and with the 26.4
+  client on FC2M2 (ViaVersion sends the block sound sets). Not drawn: the jukebox screen's "playing next" line.
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's

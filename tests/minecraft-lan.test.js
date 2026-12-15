@@ -30,7 +30,7 @@ test('a world opened to LAN: its version\'s players only, a name of their own; a
   const worlds = {
     world: async (version, id, owner) => (id === '0123456789ab' && owner === 'u:1' ? { name: 'Base', state: 'running', lan: { gameMode: 'survival', commands: true } } : null),
     publish: async (version, id, owner) => (id === '0123456789ab' && owner === 'u:1' ? [200, { world: { name: 'Base' } }] : [404, { error: 'none' }]),
-    admit: async (version, id, owner, player) => { admitted.push(player); return game.address().port; },
+    admit: async (version, id, owner, player) => { admitted.push(player); return { port: game.address().port }; },
   };
   const lan = minecraftLan({ getManifest: (v) => (v === 'mc' ? manifest : null), accept: acceptWebSocket, registry, identify, allowed, worlds });
   const gw = minecraftGateway({ getManifest: (v) => (v === 'mc' ? manifest : null), accept: acceptWebSocket, registry, identify, lan });

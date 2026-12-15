@@ -1,0 +1,310 @@
+diff --git a/src/localServerMultiplayer.ts b/src/localServerMultiplayer.ts
+index 90fb622..e58264b 100644
+--- a/src/localServerMultiplayer.ts
++++ b/src/localServerMultiplayer.ts
+@@ -194,7 +194,8 @@ const hostBrowserWorld = async (server: NonNullable<typeof localServer>, { gameM
+ 
+ /**
+  * The world the player plays opened to LAN with the other players' settings: its code — `already` when it was open
+- * before (the game keeps the first settings) —, or an error (Orthros' reason: 'name', 'full', 'offline', 'signin'…).
++ * before (the game keeps the first settings) —, or an error (Orthros' reason: 'name', 'full', 'offline', 'signin',
++ * 'renamed'…).
+  */
+ export const openToLan = async (settings: LanSettings): Promise<{ code: string, already?: boolean }> => {
+   if (hosting) return { code: hosting.code, already: true }
+@@ -219,13 +220,15 @@ export const openToLan = async (settings: LanSettings): Promise<{ code: string,
+   }
+ }
+ 
++/** whether the game's language in use is French: its table's own code, fra_FR */
++const inFrench = () => /^fr/i.test(String((globalThis as any).loadedData?.language?.['language.code'] ?? ''))
++
+ /**
+  * The game's chat line once the world is open — its "Local game hosted on port [N]", the code in place of the port, green
+  * and copied on a click as the game's port is —, or the game's refusal when it was open already.
+  */
+ export const lanMessage = (code: string, already = false) => {
+-  // (the game's language in use: its table's own code, fra_FR)
+-  const fr = /^fr/i.test(String((globalThis as any).loadedData?.language?.['language.code'] ?? ''))
++  const fr = inFrench()
+   const codeText = {
+     translate: 'chat.square_brackets',
+     fallback: '[%s]',
+@@ -251,6 +254,19 @@ export const startLanWorld = async (settings: LanSettings) => {
+   } catch (err) {
+     console.warn('Open to LAN:', err)
+     displayClientChat({ translate: 'commands.publish.failed', fallback: 'Unable to host local game', color: 'red' })
++    // (a private world its player is in under a name that is not theirs to show: a guest account's, or the one they had
++    // before they chose another while it ran)
++    const why = {
++      signin: [
++        'Un compte invité ne peut pas ouvrir son monde aux autres joueurs : choisissez un nom pour votre compte Orthros, quittez ce monde, puis rejouez-y.',
++        'A guest account cannot open its world to other players: choose a name for your Orthros account, leave this world, then play it again.',
++      ],
++      renamed: [
++        'Vous avez changé de nom depuis votre entrée dans ce monde : quittez-le, puis rejouez-y pour pouvoir l’ouvrir aux autres joueurs.',
++        'You have changed your name since you entered this world: leave it, then play it again to be able to open it to other players.',
++      ],
++    }[err.message as string]
++    if (why) displayClientChat({ text: why[inFrench() ? 0 : 1], color: 'red' })
+   }
+ }
+ 
+diff --git a/src/orthrosWorlds.test.ts b/src/orthrosWorlds.test.ts
+new file mode 100644
+index 0000000..6c8e30b
+--- /dev/null
++++ b/src/orthrosWorlds.test.ts
+@@ -0,0 +1,41 @@
++import { afterEach, beforeEach, expect, test, vi } from 'vitest'
++
++vi.mock('./uiLanguageTexts', () => ({ ORTHROS_TEXTS: {} }))
++vi.mock('./uiLanguage', () => ({ formatText: (text: string) => text, translateUi: (text: string) => text, uiText: (_key: string, text: string) => text }))
++vi.mock('./appStatus', () => ({ lastConnectOptions: { value: null }, setLoadingScreenStatus() {} }))
++vi.mock('./react/ServersList', () => ({ getConnectProxy: () => 'proxy', getCurrentUsername: () => 'ChosenName' }))
++
++const response = (body: unknown, status = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
++const answers: Response[] = []
++beforeEach(() => {
++  vi.resetModules()
++  answers.length = 0
++  vi.stubGlobal('location', { pathname: '/ports/minecraft/minecraft-survie/app/index.html' })
++  vi.stubGlobal('fetch', vi.fn(async () => answers.shift()))
++})
++afterEach(() => { vi.unstubAllGlobals() })
++
++// (a player who looked at the browser's tab, or whose session came back, had no way to their worlds before a reload)
++test('the private worlds lost once — signed out, or a refusal on the way — come back when asked again', async () => {
++  answers.push(response({ error: 'signin' }, 401), response({ worlds: [] }), response('<html>blocked</html>', 403), response({ error: 'signin' }, 401), response({ worlds: [] }))
++  const api = await import('./orthrosWorlds')
++  expect(await api.serverWorldsAvailable()).toBe(false)
++  expect(await api.serverWorldsAvailable(true)).toBe(true)
++  // (a proxy's own 403: not Orthros' word on these worlds)
++  expect((await api.listServerWorlds()).worlds).toBe(null)
++  expect(api.serverWorldsState.available).toBe(true)
++  await api.listServerWorlds()
++  expect(api.serverWorldsState.available).toBe(false)
++  expect(await api.serverWorldsAvailable(true)).toBe(true)
++})
++
++// (a guest account's world lets in no other name: the one chosen on the page is refused there)
++test('a private world is joined with the name its server was started for', async () => {
++  answers.push(response({ worlds: [] }), response({ world: { state: 'running', player: 'Invite0123456789', clientVersion: '26.3' } }))
++  const joined: any[] = []
++  vi.stubGlobal('window', { dispatchEvent: (event: CustomEvent) => joined.push(event.detail) })
++  const api = await import('./orthrosWorlds')
++  await api.serverWorldsAvailable()
++  await api.playServerWorld({ id: '0123456789ab', name: 'World' })
++  expect(joined.map(o => [o.server, o.username])).toEqual([['w-0123456789ab.minecraft-survie:443', 'Invite0123456789']])
++})
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index c006e83..971dc41 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -1,8 +1,9 @@
+-// Orthros: a signed-in player's single player on the game's own server — their private worlds, each run by Orthros on
++// Orthros: a player's single player on the game's own server — their private worlds, each run by Orthros on
+ // Mojang's dedicated server of the game (vanilla, its version the one this client speaks), kept with their Orthros
+ // account (Orthros' /api/minecraft/<manifest>/worlds, its docs/browser-ports.md "Private worlds"). A world is joined as
+-// any server, through Orthros' gateway (the page's proxy), at its own address — open to its owner only. Without an
+-// account (a guest), or when Orthros cannot run one now, the client's own single player in this browser stays.
++// any server, through Orthros' gateway (the page's proxy), at its own address — open to its owner only, under the name
++// its server was started for: the player's, or a guest account's own (it has no name yet). Without an account, or when
++// Orthros cannot run one now, the client's own single player in this browser stays.
+ import { proxy } from 'valtio'
+ import { formatText, translateUi, uiText } from './uiLanguage'
+ import { ORTHROS_TEXTS } from './uiLanguageTexts'
+@@ -28,6 +29,8 @@ export type ServerWorld = {
+   state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'optimizing'
+   error?: string
+   progress?: number
++  /** while it runs: the name its server was started for, which joins it */
++  player?: string
+   /** the client version that joins it (its server's protocol); its data's release against that server's */
+   clientVersion?: string
+   versionStatus?: 'older' | 'newer'
+@@ -48,7 +51,7 @@ export const serverWorldAddress = (id: string) => `w-${id}.${manifestId}:443`
+ const api = `/api/minecraft/${encodeURIComponent(manifestId)}/worlds`
+ 
+ export const serverWorldsState = proxy({
+-  /** null: not known yet; false: none here (a guest, a version without them, Orthros unreachable) */
++  /** null: not known yet (Orthros unreachable); false: none here as Orthros last said (nobody signed in, a version without them) */
+   available: null as null | boolean,
+   /** the client version that joins them (their server's protocol) */
+   clientVersion: '',
+@@ -166,8 +169,10 @@ export const listServerWorlds = async (): Promise<{ worlds: ServerWorld[] | null
+       return { worlds: out.worlds }
+     }
+     serverWorldsState.browserImport = false
+-    // (a guest, a version without private worlds, a game not in the library: this browser's single player only)
+-    if ([401, 403, 404].includes(out.status)) serverWorldsState.available = false
++    // (nobody signed in — or a guest account where it has none —, a game not in the library, a version without private
++    // worlds: this browser's single player only, until Orthros says otherwise — another server's refusal on the way, a
++    // proxy's page, says nothing of them)
++    if (['signin', 'library', 'none'].includes(out.error)) serverWorldsState.available = false
+     return { worlds: null, error: out.error ?? `HTTP ${out.status}` }
+   } catch (err) {
+     serverWorldsState.browserImport = false
+@@ -178,10 +183,11 @@ export const listServerWorlds = async (): Promise<{ worlds: ServerWorld[] | null
+ let asking: Promise<boolean | null> | null = null
+ /**
+  * Whether the private worlds are this player's: asked at the start (the list opens on them then), and again while it is
+- * not known (Orthros could not be reached: `available` null).
++ * not known (Orthros could not be reached: `available` null) — a "no" too with `again`: the player may have signed in
++ * since, here or in another tab.
+  */
+-export const serverWorldsAvailable = async () => {
+-  if (serverWorldsState.available !== null) return serverWorldsState.available
++export const serverWorldsAvailable = async (again = false) => {
++  if (!asking && serverWorldsState.available !== null && !again) return serverWorldsState.available
+   asking ??= listServerWorlds().then(() => serverWorldsState.available).finally(() => { asking = null })
+   return asking
+ }
+@@ -283,7 +289,7 @@ export const playServerWorld = async (world: { id: string, name: string }, trans
+     }
+     setLoadingScreenStatus(tr('connecting'))
+     const connectOptions: ConnectOptions = {
+-      username: getCurrentUsername() || '',
++      username: out.world?.player || getCurrentUsername() || '',
+       server: serverWorldAddress(world.id),
+       proxy: getConnectProxy(),
+       // (the version its server speaks, as Orthros' manager runs it — the list's while it says none)
+diff --git a/src/react/MainMenuRenderApp.tsx b/src/react/MainMenuRenderApp.tsx
+index e26c547..90a3c6a 100644
+--- a/src/react/MainMenuRenderApp.tsx
++++ b/src/react/MainMenuRenderApp.tsx
+@@ -142,7 +142,11 @@ const MainMenuRenderAppBase = () => {
+             connectToServerAction={() => showModal({ reactType: 'serversList' })}
+             singleplayerAction={async () => {
+               // no worlds yet: straight to Create World (opening the list first and switching once it loaded empty flickered)
+-              if (knownNoLocalWorlds()) {
++              // (Orthros: a screen opened while it asks for the private worlds stays)
++              const screens = activeModalStack.length
++              const noWorlds = await knownNoLocalWorlds()
++              if (activeModalStack.length > screens) return
++              if (noWorlds) {
+                 showModal({ reactType: 'create-world' })
+                 return
+               }
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index 9f4fc6b..b260223 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -28,14 +28,23 @@ const worldsProxy = proxy({
+   selectedProvider: 'local' as 'local' | 'orthros',
+   error: '',
+   importedWorldId: '',
++  /** counts the page's changes of account: the private worlds shown are read again */
++  account: 0,
+ })
+ 
+ // Orthros: the list opens on the private worlds when the player has them (known at the start, or once Orthros answers;
+ // asked once the app's modules have all started: orthrosWorlds may start after this one)
+-const openOnServerWorlds = async () => {
+-  if (await serverWorldsAvailable()) worldsProxy.selectedProvider = 'orthros'
++const openOnServerWorlds = async (again = false) => {
++  if (await serverWorldsAvailable(again)) worldsProxy.selectedProvider = 'orthros'
+ }
+-void Promise.resolve().then(openOnServerWorlds)
++void Promise.resolve().then(async () => openOnServerWorlds())
++// (Orthros: another account in the page's Account window while the client runs — signed in, named, signed out —: told by the
++// page (its play.js), the worlds are that one's)
++window.addEventListener('orthros-account', () => {
++  void openOnServerWorlds(true).then(() => {
++    worldsProxy.account++
++  })
++})
+ /** the worlds shown now: 'orthros' (private worlds on Orthros' server) or 'local' (this browser) */
+ export const selectedWorldsProvider = () => worldsProxy.selectedProvider
+ 
+@@ -102,15 +111,19 @@ const noBrowserWorlds = async () => {
+ }
+ 
+ /** true only when the last read of the local worlds found none (unknown = false: the list opens and switches to Create World itself) */
+-export const knownNoLocalWorlds = () => {
++export const knownNoLocalWorlds = async () => {
+   // (Orthros: and only for a player known to have no private worlds — none offered, or not signed in; else the list, whose tabs
+   // lead to them even after a look at the empty browser tab, or once availability is known)
+   if (worldsProxy.selectedProvider !== 'local' || serverWorldsState.available !== false) return false
+   try {
+-    return localStorage.getItem(LOCAL_WORLDS_FLAG) === '0'
++    if (localStorage.getItem(LOCAL_WORLDS_FLAG) !== '0') return false
+   } catch {
+     return false
+   }
++  // (Orthros: asked again first, as the list does when it opens — the player may have signed in since: their worlds, not a
++  // world made in this browser —; the click waits for the answer, two seconds at most: later, the list opens and shows
++  // them when it comes)
++  return await Promise.race([serverWorldsAvailable(true), new Promise<null>(resolve => { setTimeout(resolve, 2000, null) })]) === false
+ }
+ 
+ /** the private worlds of the last list read (their actions read them there) */
+@@ -244,7 +257,7 @@ export default () => {
+ 
+ const Inner = () => {
+   const worlds = useSnapshot(worldsProxy).value as WorldProps[] | null
+-  const { selectedProvider, error, brokenWorlds, importedWorldId } = useSnapshot(worldsProxy)
++  const { selectedProvider, error, brokenWorlds, importedWorldId, account } = useSnapshot(worldsProxy)
+   const readWorldsAbortController = useRef(new AbortController())
+ 
+   // like vanilla: with no worlds there is nothing to pick, so go straight to "Create New World" (its Cancel returns to the title screen).
+@@ -274,12 +287,13 @@ const Inner = () => {
+     }
+   }, [worlds, selectedProvider, error, brokenWorlds])
+ 
+-  // Orthros: whether the private worlds are this player's, asked again while it is not known (Orthros was unreachable); the
+-  // list opens on them, not on this browser's tab left selected by an earlier visit, when this browser keeps no world
++  // Orthros: whether the private worlds are this player's, asked again at each visit until they are (Orthros was
++  // unreachable, or nobody was signed in: never a "no" for the rest of the page's life); the list opens on them, not on
++  // this browser's tab left selected by an earlier visit, when this browser keeps no world
+   useEffect(() => {
+-    if (serverWorldsState.available === null) {
+-      void openOnServerWorlds()
+-    } else if (serverWorldsState.available && worldsProxy.selectedProvider === 'local') {
++    if (!serverWorldsState.available) {
++      void openOnServerWorlds(true)
++    } else if (worldsProxy.selectedProvider === 'local') {
+       void noBrowserWorlds().then(none => {
+         if (none && serverWorldsState.available && worldsProxy.selectedProvider === 'local') worldsProxy.selectedProvider = 'orthros'
+       })
+@@ -298,7 +312,7 @@ const Inner = () => {
+       readWorldsAbortController.current.abort()
+       readWorldsAbortController.current = new AbortController()
+     }
+-  }, [selectedProvider])
++  }, [selectedProvider, account])
+ 
+   const { available: serverWorldsShown } = useSnapshot(serverWorldsState)
+   return <Singleplayer
+@@ -307,7 +321,7 @@ const Inner = () => {
+     //   local: 'Local',
+     //   google: 'Google Drive',
+     // }}
+-    // Orthros: the private worlds beside this browser's, for a signed-in player
++    // Orthros: the private worlds beside this browser's, for a player who has them
+     providers={serverWorldsShown ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
+     worldData={worlds}
+     activeProvider={selectedProvider}
+diff --git a/src/serverIntegration.ts b/src/serverIntegration.ts
+index 8ba89b1..81a1665 100644
+--- a/src/serverIntegration.ts
++++ b/src/serverIntegration.ts
+@@ -29,6 +29,7 @@ import { appStatusState } from './react/AppStatusProvider'
+ import { gameText } from './gameLanguage'
+ import { getAppLanguage } from './optionsStorage'
+ import { currentServerWorld, listServerWorlds, manifestId, playServerWorld, serverWorldAddress } from './orthrosWorlds'
++import { getCurrentUsername } from './react/ServersList'
+ import { connectionExits } from './connectionExits'
+ import type { ConnectOptions, TransferState } from './connect'
+ import {
+@@ -348,7 +349,9 @@ const transfer = async (packet: { host: string, port: number }) => {
+     return
+   }
+   const version = miscUiState.appConfig?.promoteServers?.find(server => server.ip === address)?.version
+-  const next: ConnectOptions = { ...options, server: address, botVersion: version ?? options.botVersion, saveServerToHistory: false, transfer: state }
++  // (from a private world: the player's own name there, not the world's — a guest account's)
++  const username = toTitle ? getCurrentUsername() || options.username : options.username
++  const next: ConnectOptions = { ...options, username, server: address, botVersion: version ?? options.botVersion, saveServerToHistory: false, transfer: state }
+   window.dispatchEvent(new CustomEvent('connect', { detail: next }))
+ }
+ 

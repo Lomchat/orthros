@@ -1,0 +1,2463 @@
+diff --git a/index.html b/index.html
+index 5aa6f89..356204a 100644
+--- a/index.html
++++ b/index.html
+@@ -139,10 +139,9 @@
+       })
+     </script>
+     <style>
+-      @font-face {
+-        font-family: mojangles;
+-        src: url('./mojangles.ttf');
+-      }
++      /* (Orthros: the loader's font is the page's own style sheet's — styles.css, its file preloaded —: a second @font-face
++         of the family here had the same file downloaded again under another name at each first join, document.fonts.load
++         — connect.ts — loading every face of the family) */
+       html {
+         background: black;
+       }
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 893d43f..93012a6 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -6157,19 +6157,12 @@ index 0000000000000000000000000000000000000000..07fc726432d552fe0aeb77a56cb85362
+ +  [1, 0.3, 0x9abe4b, 0x82ac1e, 0xa37946],
+ +  [0.2, 0.3, 0x8ab689, 0x6da36b, 0x967753]
+ +]
+-diff --git a/src/mesher-shared/biomeColormaps.json b/src/mesher-shared/biomeColormaps.json
+-new file mode 100644
+-index 0000000000000000000000000000000000000000..d831f9a30e7e9aa734de7aca6202ccab666809a6
+---- /dev/null
+-+++ b/src/mesher-shared/biomeColormaps.json
+-@@ -0,0 +1 @@
+-+{"grass":"","foliage":"","dryFoliage":""}
+ diff --git a/src/mesher-shared/blockColors.ts b/src/mesher-shared/blockColors.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..20a6ea8b3cd384a8e7e8208a99cb01d9d55f50c7
++index 0000000000000000000000000000000000000000..562ed60df31c591f38ff7cd41a4753ffad91e1ab
+ --- /dev/null
+ +++ b/src/mesher-shared/blockColors.ts
+-@@ -0,0 +1,462 @@
++@@ -0,0 +1,490 @@
+ +// Block tints as vanilla Minecraft colours them (26.1: net.minecraft.client.color.block.BlockColors and BlockTintSources,
+ +// BiomeColors, ClientLevel.calculateBlockTint), shared by both meshers (models.ts, wasm-mesher render-from-wasm.ts and
+ +// its shader cubes) and by the liquids (liquidGeometry.ts):
+@@ -6185,8 +6178,7 @@ index 0000000000000000000000000000000000000000..20a6ea8b3cd384a8e7e8208a99cb01d9
+ +//     arithmetic (ClientLevel.calculateBlockTint; r = 0: the block's own biome), cached per section.
+ +// 26.4 sends the final biome of each block. Older versions colour from their stored quart biomes.
+ +import { CLIMATE_COLORS, VANILLA_BIOMES } from './biomeColorTable'
+-+import colormaps from './biomeColormaps.json'
+-+import { climateColor } from './climateColor'
+++import { climateColor, climateColorIndex } from './climateColor'
+ +
+ +const WHITE = 0xff_ff_ff
+ +/** Tint sources that depend on the biome (negative: a constant colour is 0xRRGGBB, >= 0). */
+@@ -6285,13 +6277,42 @@ index 0000000000000000000000000000000000000000..20a6ea8b3cd384a8e7e8208a99cb01d9
+ +  return -1
+ +}
+ +
+-+/** The full colormaps at this climate; the pre-generated vanilla table is the unbuilt development fixture's fallback. */
+++type Colormaps = { grass: string; foliage: string; dryFoliage: string }
+++let colormaps: Colormaps | null | undefined
+++/**
+++ * The full colormaps (786 KB, 47 on the wire): a file beside the mesher's worker, read at the first climate no vanilla
+++ * biome has — a datapack's biome — and waited for, since a section is meshed at once; null where there is none (a unit
+++ * test, a single-file build). They were bundled in each mesher and in the page: 94 KB of every first join.
+++ */
+++function fullColormaps(): Colormaps | null {
+++  if (colormaps !== undefined) return colormaps
+++  colormaps = null
+++  const base = globalThis.location?.href
+++  if (typeof XMLHttpRequest === 'undefined' || !base || base.startsWith('blob:')) return colormaps
+++  try {
+++    const request = new XMLHttpRequest()
+++    request.open('GET', new URL('biome-colormaps.json', base).href, false)
+++    request.send()
+++    if (request.status !== 200) throw new Error(`HTTP ${request.status}`)
+++    colormaps = JSON.parse(request.responseText)
+++  } catch (err) {
+++    // (asked again at the next such climate)
+++    colormaps = undefined
+++    console.warn('The biome colormaps could not be read: the nearest vanilla climate colours this biome', err)
+++    return null
+++  }
+++  return colormaps!
+++}
+++
+++/** The vanilla climates' colours by their pixel of the colormaps */
+++const VANILLA_CLIMATES = new Map(CLIMATE_COLORS.map(([temperature, downfall, ...colors]) => [climateColorIndex(temperature!, downfall!), colors]))
+++
+++/** The colormaps' colours at this climate (grass, foliage, dry foliage): the vanilla biomes' own table, else the full colormaps */
+ +function climateColors(temperature: number, downfall: number): readonly number[] {
+-+  if (colormaps.grass && colormaps.foliage && colormaps.dryFoliage) return [
+-+    climateColor(colormaps.grass, temperature, downfall)!,
+-+    climateColor(colormaps.foliage, temperature, downfall)!,
+-+    climateColor(colormaps.dryFoliage, temperature, downfall)!
+-+  ]
+++  const vanilla = VANILLA_CLIMATES.get(climateColorIndex(temperature, downfall))
+++  if (vanilla) return vanilla
+++  const maps = fullColormaps()
+++  if (maps) return [climateColor(maps.grass, temperature, downfall)!, climateColor(maps.foliage, temperature, downfall)!, climateColor(maps.dryFoliage, temperature, downfall)!]
+ +  const t = f32(temperature)
+ +  const d = f32(downfall)
+ +  let best = CLIMATE_COLORS[0]!
+@@ -8165,6 +8186,26 @@ index 482145c6381eb4ba2066e3246678b9332e4aee13..bcf32d2e7aaf743359c7b71690389b0b
+  
+  export type UseItemParticleEffect = 'food' | 'drink' | 'none'
+  
++diff --git a/src/playground/scenes/allEntities.ts b/src/playground/scenes/allEntities.ts
++index 8148f73494c22fc6244d2b4dc59055aeb3754038..4ae898b9f617f48443a888b003b9c88d273a7da4 100644
++--- a/src/playground/scenes/allEntities.ts
+++++ b/src/playground/scenes/allEntities.ts
++@@ -1,13 +1,14 @@
++ //@ts-nocheck
++ import { BasePlaygroundScene } from '../baseScene'
++ import { displayEntitiesDebugList } from '../allEntitiesDebug'
+++import { loadLegacyModels } from '../../three/entity/legacyModels'
++ 
++ export default class AllEntities extends BasePlaygroundScene {
++   continuousRender = false
++   enableCameraControls = false
++ 
++   async initData() {
++-    await super.initData()
+++    await Promise.all([super.initData(), loadLegacyModels()])
++     displayEntitiesDebugList(this.mcData)
++   }
++ }
+ diff --git a/src/resourcesManager/resourcesManager.ts b/src/resourcesManager/resourcesManager.ts
+ index 311e60e0edd81598f237857d32344e2db4138a4d..eb18d821527df221d27210dca59962ca4f66e245 100644
+ --- a/src/resourcesManager/resourcesManager.ts
+@@ -11447,10 +11488,10 @@ index 0000000000000000000000000000000000000000..a78a642707778438f1cfd36090217d40
+ +}
+ diff --git a/src/three/blockEntityVisuals.ts b/src/three/blockEntityVisuals.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e8e1b4824b251f97c7925782dc0c45ba229bfc88
++index 0000000000000000000000000000000000000000..0b21d834756dcde85b543f75a108f4ffafd6ddf2
+ --- /dev/null
+ +++ b/src/three/blockEntityVisuals.ts
+-@@ -0,0 +1,853 @@
++@@ -0,0 +1,863 @@
+ +//@ts-nocheck
+ +// Orthros: the block entities the renderer drew wrong or not at all, as the game's client draws them (its
+ +// BlockEntityRenderers and the block entities' client ticks, read in the 26.3 client):
+@@ -11484,6 +11525,7 @@ index 0000000000000000000000000000000000000000..e8e1b4824b251f97c7925782dc0c45ba
+ +import { getEntityMesh } from './entities'
+ +import { applyMobLook, mobModelKey } from './entity/mobLook'
+ +import { createMobRig } from './entity/mobAnimation'
+++import { whenLegacyModels } from './entity/legacyModels'
+ +import { buildItemCluster } from './entity/itemEntityLook'
+ +import { disposeObject, loadTexture } from './threeJsUtils'
+ +import { loadImageFromUrl } from '../lib/utils'
+@@ -11723,6 +11765,14 @@ index 0000000000000000000000000000000000000000..e8e1b4824b251f97c7925782dc0c45ba
+ +      make = () => {
+ +        const display = this.displayMob(key, mob, light)
+ +        if (!display) return
+++        if (display.awaitsModels) {
+++          // (its model not here yet: the mob made whole — its look, its pose, the block's light — at the next frame once it is)
+++          display.dispose()
+++          whenLegacyModels(() => {
+++            made = false
+++          })
+++          return
+++        }
+ +        tilt.add(display.object)
+ +        cleanups.push(display.dispose)
+ +      }
+@@ -11866,7 +11916,7 @@ index 0000000000000000000000000000000000000000..e8e1b4824b251f97c7925782dc0c45ba
+ +   * Entities makes them), unposed — its client never ticks it —, facing south (its yRot 0), its size 0.53125 (over its
+ +   * box's larger side past a block), lit by the spawner's light
+ +   */
+-+  private displayMob(key: string, mob: any, light: (material: THREE.Material) => void): { object: THREE.Object3D; dispose: () => void } | undefined {
+++  private displayMob(key: string, mob: any, light: (material: THREE.Material) => void): { object: THREE.Object3D; awaitsModels: boolean; dispose: () => void } | undefined {
+ +    const entities = this.worldRenderer.entities
+ +    const mcData = entities?.mcData
+ +    const name = bare(mob.id)
+@@ -11915,6 +11965,7 @@ index 0000000000000000000000000000000000000000..e8e1b4824b251f97c7925782dc0c45ba
+ +    this.adoptMaterials(object, light, cleanups, false)
+ +    return {
+ +      object,
+++      awaitsModels: mesh.userData.awaitsLegacyModels === true,
+ +      dispose: () => {
+ +        for (const cleanup of cleanups) cleanup()
+ +        object.traverse(child => (child as any).additionalCleanup?.())
+@@ -13714,7 +13765,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5f310a5ce 100644
++index b821d1897a4c4709676891643f85684014e4ff02..101c7f849b18a7aebb5cba04469e44a435991f7b 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
+@@ -13725,7 +13776,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  import { PlayerAnimation, PlayerObject } from 'skinview3d'
+  import { inferModelType, loadCapeToCanvas, loadEarsToCanvasFromSkin } from 'skinview-utils'
+  // todo replace with url
+-@@ -12,11 +13,25 @@ import { snakeCase } from 'change-case'
++@@ -12,13 +13,28 @@ import { snakeCase } from 'change-case'
+  import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
+  import { Team } from 'mineflayer'
+  import PrismarineChatLoader from 'prismarine-chat'
+@@ -13753,8 +13804,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+ +import { getItemMapId, MAP_IMAGE_EXTENT } from './heldMap'
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+++import { whenLegacyModels } from './entity/legacyModels'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+-@@ -30,7 +45,7 @@ import {
++ import { getBoatMeshYawOffset, isBoatEntityName } from './entity/boatModelRotation'
++ import { resolveBoatPassengerThirdPersonRotation, shouldApplyBoatPassengerThirdPersonRotation } from './entity/boatPassengerRotation'
++@@ -30,7 +46,7 @@ import {
+    type BoatPaddleAnimationState
+  } from './entity/boatPaddleAnimation'
+  import { releaseVehiclePassengerPosition } from './entity/vehiclePassengerRendering'
+@@ -13763,7 +13817,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  import { applyNetworkHeadPitch, storeNetworkHeadPitch, storeNetworkHeadYaw } from './entity/networkHeadPitchRendering'
+  import { processRemoteBoatPassengerRotations, type RemoteBoatPassengerEntity } from './entity/remoteBoatPassengerRotation'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+-@@ -60,13 +75,68 @@ import {
++@@ -60,13 +76,68 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -13834,7 +13888,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +153,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +154,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -13844,7 +13898,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -140,6 +213,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
++@@ -140,6 +214,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
+    return defaultValue ?? new THREE.Euler()
+  }
+  
+@@ -13941,7 +13995,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  const TAU_YAW = Math.PI * 2
+  
+  /** Prismarine yaw in radians → shortest delta from→to in (-π, π]. */
+-@@ -151,6 +314,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++@@ -151,6 +315,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
+  /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
+  export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
+  
+@@ -13955,7 +14009,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  /**
+   * Draws a small speaker glyph centered at the origin of the current transform.
+   * `size` is the glyph's bounding box (both width and height).
+-@@ -202,6 +372,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +373,9 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -13965,7 +14019,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +382,7 @@ function getUsernameTexture(
++@@ -209,6 +383,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -13973,7 +14027,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +391,12 @@ function getUsernameTexture(
++@@ -217,10 +392,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -13989,7 +14043,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +412,7 @@ function getUsernameTexture(
++@@ -236,7 +413,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -13998,7 +14052,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +441,47 @@ function getUsernameTexture(
++@@ -265,17 +442,47 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -14049,7 +14103,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +525,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +526,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -14103,7 +14157,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -340,7 +589,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
++@@ -340,7 +590,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
+    return undefined
+  }
+  
+@@ -14113,7 +14167,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    mcData: IndexedData | undefined,
+    entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
+    world: WorldRendererThree,
+-@@ -362,24 +612,13 @@ function getEntityMesh(
++@@ -362,24 +613,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -14145,7 +14199,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -389,9 +628,35 @@ export type SceneEntity = THREE.Object3D & {
++@@ -389,9 +629,35 @@ export type SceneEntity = THREE.Object3D & {
+    username?: string
+    uuid?: string
+    additionalCleanup?: () => void
+@@ -14181,7 +14235,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +667,77 @@ export class Entities {
++@@ -402,10 +668,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -14260,7 +14314,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +789,25 @@ export class Entities {
++@@ -457,9 +790,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -14287,7 +14341,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +821,63 @@ export class Entities {
++@@ -473,19 +822,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -14352,7 +14406,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +897,46 @@ export class Entities {
++@@ -505,20 +898,60 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -14363,8 +14417,22 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+ +    const { signal } = this.worldRenderer.abortController
+ +    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsTexturesUpdated', () => this.reloadEntities(), signal)
+ +    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsInventoryReady', () => this.reloadEntities(), signal)
+++    whenLegacyModels(() => this.drawAwaitingModels(), signal)
+    }
+  
+++  /**
+++   * (Orthros) The renderer's older models are here (entity/legacyModels.ts): the entities made without them made again, as
+++   * they are now — those only: the others keep what came since their spawn
+++   */
+++  private drawAwaitingModels() {
+++    for (const e of Object.values(this.entities)) {
+++      if (!e.children.some(c => c.userData.awaitsLegacyModels)) continue
+++      const entity = e.originalEntity
+++      this.update({ ...entity, delete: true } as SceneEntity['originalEntity'], {})
+++      this.update(entity, {})
+++    }
+++  }
+++
+ +  /** (Orthros) 'basic': the game's hitboxes (F3 + B, entityHitbox.ts) on every entity, the local player's model included */
+    setDebugMode(mode: string, entity: THREE.Object3D | null = null) {
+      this.debugMode = mode
+@@ -14408,7 +14476,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,17 +979,31 @@ export class Entities {
++@@ -561,17 +994,31 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -14443,7 +14511,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,8 +1017,15 @@ export class Entities {
++@@ -585,8 +1032,15 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -14459,7 +14527,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +1038,6 @@ export class Entities {
++@@ -599,7 +1053,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -14467,7 +14535,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +1058,14 @@ export class Entities {
++@@ -620,7 +1073,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -14483,7 +14551,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -646,7 +1091,11 @@ export class Entities {
++@@ -646,7 +1106,11 @@ export class Entities {
+  
+          const occlusionVisible = this.worldRenderer.isPositionOcclusionVisible(world.x, world.y, world.z)
+  
+@@ -14496,7 +14564,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+          this.maybeRenderPlayerSkin(entityIdRaw)
+        }
+-@@ -664,8 +1113,346 @@ export class Entities {
++@@ -664,8 +1128,346 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -14800,8 +14868,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+ +      const rest = mesh.userData._poseRest
+ +      if (!rest) continue
+ +      const made = NAME_TAG_MADE.compose(rest.p, rest.q, rest.s)
+-+      const posed = NAME_TAG_POSED.compose(mesh.position, mesh.quaternion, mesh.scale)
+-+      tag.position.copy(base).applyMatrix4(made).applyMatrix4(posed.invert())
+++      const pose = NAME_TAG_POSED.compose(mesh.position, mesh.quaternion, mesh.scale)
+++      tag.position.copy(base).applyMatrix4(made).applyMatrix4(pose.invert())
+ +    }
+ +  }
+ +
+@@ -14844,7 +14912,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1488,41 @@ export class Entities {
++@@ -701,41 +1503,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -14914,7 +14982,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1540,8 @@ export class Entities {
++@@ -753,7 +1555,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -14924,7 +14992,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      })
+    }
+  
+-@@ -771,72 +1559,12 @@ export class Entities {
++@@ -771,72 +1574,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -15002,7 +15070,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1591,8 @@ export class Entities {
++@@ -863,13 +1606,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -15018,7 +15086,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1612,8 @@ export class Entities {
++@@ -889,7 +1627,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -15028,7 +15096,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1657,7 @@ export class Entities {
++@@ -933,9 +1672,7 @@ export class Entities {
+        return
+      }
+  
+@@ -15039,7 +15107,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1675,12 @@ export class Entities {
++@@ -953,8 +1690,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -15054,7 +15122,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1717,23 @@ export class Entities {
++@@ -991,13 +1732,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -15080,7 +15148,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1776,24 @@ export class Entities {
++@@ -1040,14 +1791,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -15107,7 +15175,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1811,15 @@ export class Entities {
++@@ -1065,14 +1826,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -15126,7 +15194,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        return
+      }
+  
+-@@ -1091,12 +1838,31 @@ export class Entities {
++@@ -1091,12 +1853,31 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -15163,7 +15231,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1120,7 +1886,21 @@ export class Entities {
++@@ -1120,7 +1901,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -15186,7 +15254,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1916,22 @@ export class Entities {
++@@ -1136,14 +1931,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -15211,7 +15279,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +1940,11 @@ export class Entities {
++@@ -1152,6 +1955,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -15223,7 +15291,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +1956,14 @@ export class Entities {
++@@ -1163,9 +1971,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -15239,7 +15307,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1971,49 @@ export class Entities {
++@@ -1173,17 +1986,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -15293,7 +15361,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2025,8 @@ export class Entities {
++@@ -1195,7 +2040,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -15303,7 +15371,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2034,12 @@ export class Entities {
++@@ -1203,6 +2049,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -15316,7 +15384,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2075,17 @@ export class Entities {
++@@ -1238,8 +2090,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -15336,7 +15404,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +2105,9 @@ export class Entities {
++@@ -1259,7 +2120,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -15347,7 +15415,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1280,7 +2128,7 @@ export class Entities {
++@@ -1280,7 +2143,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -15356,7 +15424,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+                }
+              }
+  
+-@@ -1292,53 +2140,54 @@ export class Entities {
++@@ -1292,53 +2155,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -15433,7 +15501,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2198,34 @@ export class Entities {
++@@ -1349,16 +2213,34 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -15472,7 +15540,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,28 +2236,30 @@ export class Entities {
++@@ -1369,28 +2251,30 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -15516,7 +15584,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        let nameTagTextOpacity: any
+        if (textDisplayMeta?.text_opacity) {
+          const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
+-@@ -1403,6 +2272,7 @@ export class Entities {
++@@ -1403,6 +2287,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -15524,7 +15592,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2286,10 @@ export class Entities {
++@@ -1416,69 +2301,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -15595,7 +15663,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2302,9 @@ export class Entities {
++@@ -1491,7 +2317,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -15606,7 +15674,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2313,7 @@ export class Entities {
++@@ -1500,9 +2328,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -15617,7 +15685,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2327,45 @@ export class Entities {
++@@ -1516,35 +2342,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -15679,7 +15747,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2379,183 @@ export class Entities {
++@@ -1558,6 +2394,183 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -15863,7 +15931,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1596,6 +2594,18 @@ export class Entities {
++@@ -1596,6 +2609,18 @@ export class Entities {
+      syncBoatPaddleAnimationTargets(animState, leftActive, rightActive)
+    }
+  
+@@ -15882,7 +15950,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    updateEntityPosition(
+      entity: SceneEntity['originalEntity'],
+      justAdded: boolean,
+-@@ -1604,13 +2614,47 @@ export class Entities {
++@@ -1604,13 +2629,47 @@ export class Entities {
+    ) {
+      const e = this.entities[entity.id]
+      if (!e) return
+@@ -15930,7 +15998,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2664,8 @@ export class Entities {
++@@ -1620,7 +2679,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -15940,7 +16008,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2680,14 @@ export class Entities {
++@@ -1635,13 +2695,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -15957,7 +16025,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1651,18 +2697,25 @@ export class Entities {
++@@ -1651,18 +2712,25 @@ export class Entities {
+          targetYaw = headYawWorld
+        }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+@@ -15989,7 +16057,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        }
+      }
+  
+-@@ -1721,29 +2774,67 @@ export class Entities {
++@@ -1721,29 +2789,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -16068,7 +16136,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2842,473 @@ export class Entities {
++@@ -1751,12 +2857,473 @@ export class Entities {
+      })
+    }
+  
+@@ -16547,7 +16615,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3318,8 @@ export class Entities {
++@@ -1766,7 +3333,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -16557,7 +16625,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3329,11 @@ export class Entities {
++@@ -1776,10 +3344,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -16571,7 +16639,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3347,24 @@ export class Entities {
++@@ -1793,21 +3362,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -16604,7 +16672,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3379,58 @@ export class Entities {
++@@ -1822,11 +3394,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -16665,7 +16733,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3518,16 @@ export class Entities {
++@@ -1914,33 +3533,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -16708,7 +16776,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,25 +3575,138 @@ export class Entities {
++@@ -1988,25 +3590,138 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -16859,7 +16927,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+        }
+      }
+    }
+-@@ -2058,103 +3758,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3773,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -17094,10 +17162,18 @@ index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5
+ +const lookItem = (item: any) =>
+ +  !item || item.name || typeof item.itemId !== 'number' ? item : { ...item, name: (globalThis as any).loadedData?.items?.[item.itemId]?.name }
+ diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
+-index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf25ddabf5a 100644
++index dcca6cc64e8c95d6734003570ae685234e103a86..b40fca5642361dfa4b73669d4afe363ec6ba30b1 100644
+ --- a/src/three/entity/EntityMesh.ts
+ +++ b/src/three/entity/EntityMesh.ts
+-@@ -18,6 +18,8 @@ import { createAnimatedObject } from './gltfAnimationUtils'
++@@ -11,13 +11,13 @@ import tippedArrowTexture from 'mc-assets/dist/other-textures/1.21.2/entity/proj
++ import { loadNearestFilterTexture, loadTexture } from '../threeJsUtils'
++ import { createEntityMaterial } from './entityMaterials'
++ import { WorldRendererThree } from '../worldRendererThree'
++-import entities from './entities.json'
++-import { externalModels } from './objModels'
++-import externalTexturesJson from './externalTextures.json'
+++import { legacyModels } from './legacyModels'
++ import { createAnimatedObject } from './gltfAnimationUtils'
+  import { BOAT_OBJ_OFFSET_Y } from './boatRenderSetup'
+  import { VANILLA_117_HORSE_ENTITY_SCALES } from './horseEntityScale'
+  import { createHorseHeadRig } from './horseHeadAnimation'
+@@ -17106,7 +17182,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+  
+  interface ElemFace {
+    dir: [number, number, number]
+-@@ -80,6 +82,8 @@ export type CustomModelPart = {
++@@ -80,6 +80,8 @@ export type CustomModelPart = {
+  export type EntityCustomModel = CustomModelPart | { parts: CustomModelPart[] }
+  
+  interface EntityOverrides {
+@@ -17115,7 +17191,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+    textures?: Record<string, string>
+    rotation?: Record<string, { x?: number; y?: number; z?: number }>
+    customModel?: EntityCustomModel
+-@@ -337,6 +341,15 @@ export function getMesh(
++@@ -337,6 +339,15 @@ export function getMesh(
+      }
+    }
+  
+@@ -17131,7 +17207,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+    const skeleton = new THREE.Skeleton(Object.values(bones))
+  
+    const geometry = new THREE.BufferGeometry()
+-@@ -420,6 +433,11 @@ const temporaryMappings: EntityMapping[] = [
++@@ -420,6 +431,11 @@ const temporaryMappings: EntityMapping[] = [
+    { pattern: 'skeleton_horse', target: 'horse' },
+    { pattern: 'mule', target: 'horse' },
+    { pattern: 'ocelot', target: 'cat' },
+@@ -17143,7 +17219,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+    // Regex patterns
+    { pattern: /_minecraft$/, target: 'minecraft' },
+    { pattern: /_boat$/, target: 'boat' },
+-@@ -451,6 +469,36 @@ const scaleEntity: Record<string, number> = {
++@@ -441,7 +457,7 @@ function getEntityMapping(type: string): string | undefined {
++ }
++ 
++ const getEntity = (name: string) => {
++-  return entities[name]
+++  return legacyModels()?.entities[name]
++ }
++ 
++ const scaleEntity: Record<string, number> = {
++@@ -451,6 +467,36 @@ const scaleEntity: Record<string, number> = {
+    arrow: 0.0025
+  }
+  
+@@ -17180,7 +17265,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+  const offsetEntity: Record<string, Vec3> = {
+    zombie: new Vec3(0, 1, 0),
+    husk: new Vec3(0, 1, 0),
+-@@ -602,9 +650,21 @@ export class EntityMesh {
++@@ -602,9 +648,31 @@ export class EntityMesh {
+        return
+      }
+  
+@@ -17192,6 +17277,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+ +      debugFlags.type = 'vanilla'
+ +      return
+ +    }
+++
+++    // (Orthros: the renderer's own models below are a chunk of their own — legacyModels.ts —: an empty object while they
+++    // are not here, made again by its maker once they are: its look, its pose and its light are its maker's)
+++    const legacy = legacyModels()
+++    if (!legacy) {
+++      this.mesh = new THREE.Object3D()
+++      this.mesh.userData.awaitsLegacyModels = true
+++      return
+++    }
+++    const { externalModels, externalTextures: externalTexturesJson } = legacy
+ +
+      if (externalModels[type]) {
+        const objLoader = new OBJLoader()
+@@ -17202,7 +17297,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+          zombie_horse: `textures/${version}/entity/horse/horse_zombie.png`,
+          husk: huskPng,
+          skeleton_horse: `textures/${version}/entity/horse/horse_skeleton.png`,
+-@@ -649,6 +709,7 @@ export class EntityMesh {
++@@ -649,6 +717,7 @@ export class EntityMesh {
+          }
+        })
+        if (type === 'horse') createHorseHeadRig(obj)
+@@ -17210,7 +17305,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+        this.mesh = obj
+        debugFlags.type = 'obj'
+        return
+-@@ -669,8 +730,15 @@ export class EntityMesh {
++@@ -669,8 +738,15 @@ export class EntityMesh {
+      }
+  
+      this.mesh = new THREE.Object3D()
+@@ -17227,7 +17322,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+        if (!texture) continue
+        // console.log(JSON.stringify(jsonModel, null, 2))
+        const mesh = getMesh(
+-@@ -681,7 +749,7 @@ export class EntityMesh {
++@@ -681,7 +757,7 @@ export class EntityMesh {
+          debugFlags
+        )
+        mesh.name = `geometry_${name}`
+@@ -17236,6 +17331,15 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..cbcafeb2a911970c86a1e92d6c245cf2
+      }
+      debugFlags.type = 'bedrock'
+    }
++@@ -707,7 +783,7 @@ export class EntityMesh {
++ 
++   static getStaticData(name: string): { boneNames: string[] } {
++     name = getEntityMapping(name) || name
++-    if (externalModels[name]) {
+++    if (legacyModels()?.externalModels[name]) {
++       return {
++         boneNames: [] // todo
++       }
+ diff --git a/src/three/entity/animalPoses.ts b/src/three/entity/animalPoses.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..7b346b522082f53be72516cc6836b60ac9a4d709
+@@ -22130,6 +22234,64 @@ index 0000000000000000000000000000000000000000..7d935b3180632218c557591b8dc16cea
+ +  a.play(m, 'drop_item', 'CopperGolemAnimation.COPPER_GOLEM_CHEST_INTERACTION_ITEM_DROP', s.ageTicks)
+ +  a.play(m, 'drop_no_item', 'CopperGolemAnimation.COPPER_GOLEM_CHEST_INTERACTION_ITEM_NODROP', s.ageTicks)
+ +}
++diff --git a/src/three/entity/legacyModels.ts b/src/three/entity/legacyModels.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..fbb54aef245e54c536603ca42b0688e9da33912c
++--- /dev/null
+++++ b/src/three/entity/legacyModels.ts
++@@ -0,0 +1,40 @@
+++// (Orthros) When the renderer's own older entity models (legacyModelsData.ts) load: 100 KB on the wire, 0.9 MB of script,
+++// which the page's first download carried. The client asks for them as a join begins (loadLegacyModels), before the first
+++// entity comes; an entity made without them — the link too slow, a load that failed — asks for them itself, is an empty
+++// object until then (userData.awaitsLegacyModels), and whoever made it makes it again (whenLegacyModels).
+++
+++type LegacyModels = typeof import('./legacyModelsData')
+++
+++let models: LegacyModels | undefined
+++let loading: Promise<void> | undefined
+++const waiting = new Set<() => void>()
+++
+++/** The models loaded now; a load that failed is tried again at the next call */
+++export const loadLegacyModels = (): Promise<void> => {
+++  loading ??= import('./legacyModelsData').then(
+++    loaded => {
+++      models = loaded
+++      const redraw = [...waiting]
+++      waiting.clear()
+++      for (const callback of redraw) callback()
+++    },
+++    err => {
+++      loading = undefined
+++      throw err
+++    }
+++  )
+++  return loading
+++}
+++
+++/** The models, or undefined while they are not here (asked for then) */
+++export const legacyModels = (): LegacyModels | undefined => {
+++  if (!models) loadLegacyModels().catch(err => console.error('The older entity models could not be loaded', err))
+++  return models
+++}
+++
+++/** `callback` once they are here, if they are not yet, until `signal` aborts */
+++export const whenLegacyModels = (callback: () => void, signal?: AbortSignal) => {
+++  if (models || signal?.aborted) return
+++  waiting.add(callback)
+++  signal?.addEventListener('abort', () => waiting.delete(callback), { once: true })
+++}
++diff --git a/src/three/entity/legacyModelsData.ts b/src/three/entity/legacyModelsData.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..65afb67d738933034128146c5dc46d9f0eb5a379
++--- /dev/null
+++++ b/src/three/entity/legacyModelsData.ts
++@@ -0,0 +1,6 @@
+++//@ts-nocheck
+++// (Orthros) The renderer's own older entity models, a chunk of their own (legacyModels.ts): its OBJ models with their
+++// textures and its Bedrock-style ones, of the mobs the game's own models do not draw yet (vanillaEntities.ts).
+++export { default as entities } from './entities.json'
+++export { externalModels } from './objModels'
+++export { default as externalTextures } from './externalTextures.json'
+ diff --git a/src/three/entity/mobAnimation.ts b/src/three/entity/mobAnimation.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..e9e13553753cb2dc75569b8ed3f0d9136166b6ae
+@@ -23417,7 +23579,7 @@ index 0000000000000000000000000000000000000000..f2deb193ecc29eacac61b1042cedb394
+ +}
+ diff --git a/src/three/entity/mobLook.ts b/src/three/entity/mobLook.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..d685e8e451de73f5a681f4ffb0d4c059c5dd2bfb
++index 0000000000000000000000000000000000000000..0b0afc2690f9123705ef92916da9caebdbfd59f9
+ --- /dev/null
+ +++ b/src/three/entity/mobLook.ts
+ @@ -0,0 +1,956 @@
+@@ -23439,7 +23601,7 @@ index 0000000000000000000000000000000000000000..d685e8e451de73f5a681f4ffb0d4c059
+ +import * as THREE from 'three'
+ +import nbt from 'prismarine-nbt'
+ +import { getMesh } from './EntityMesh'
+-+import entitiesJson from './entities.json'
+++import { legacyModels } from './legacyModels'
+ +import { ARMED_BABIES, ARMOR_PIECES, MOB_MODELS } from './mobModels'
+ +import { VanillaModel } from './vanillaModel'
+ +import { applyEquipmentLayers } from './mobEquipment'
+@@ -23863,7 +24025,7 @@ index 0000000000000000000000000000000000000000..d685e8e451de73f5a681f4ffb0d4c059
+ +/** The wither's armour: its model's geometry grown by half a pixel (WitherBossModel with CubeDeformation 0.5), drawn as
+ + * an energy swirl. */
+ +function addWitherArmor(mesh: THREE.Object3D): THREE.Material | undefined {
+-+  const json = entitiesJson.wither?.geometry?.armor
+++  const json = legacyModels()?.entities.wither?.geometry?.armor
+ +  if (!json) return undefined
+ +  const grown = { ...json, bones: json.bones.map(bone => ({ ...bone, cubes: bone.cubes?.map(c => ({ ...c, inflate: (c.inflate ?? 0) + 0.5 })) })) }
+ +  const armor = getMesh(undefined, T('wither/wither_armor'), grown)
+@@ -38499,10 +38661,10 @@ index 0a3fd1231646f7c0a605b49cefae646b7e558bc0..1bfbac5bd752a30108f5a85fec4bbec2
+  }
+ diff --git a/src/three/specialItems.ts b/src/three/specialItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ca58d78d9bf57ff03b47d0b08f63bfab7ab997a7
++index 0000000000000000000000000000000000000000..3d8270a554ab6322581ae7dde8155623e0e3cf17
+ --- /dev/null
+ +++ b/src/three/specialItems.ts
+-@@ -0,0 +1,186 @@
++@@ -0,0 +1,200 @@
+ +//@ts-nocheck
+ +// (Orthros) Items the game draws with a special model (its item definition's `minecraft:special`: SpecialModelRenderers)
+ +// or with several block models at once (`minecraft:composite`: a bed's head and foot), drawn in 3D in hand, on the
+@@ -38516,7 +38678,6 @@ index 0000000000000000000000000000000000000000..ca58d78d9bf57ff03b47d0b08f63bfab
+ +import * as THREE from 'three'
+ +import { getThreeBlockModelGroup } from '../mesher-shared/standaloneRenderer'
+ +import { getMesh } from './entity/EntityMesh'
+-+import entities from './entity/entities.json'
+ +import type { SpecialItemSpec } from '../lib/specialItemSpec'
+ +import type { GlintKind } from './glint'
+ +import { buildPatternedItem } from './bannerItems'
+@@ -38540,6 +38701,23 @@ index 0000000000000000000000000000000000000000..ca58d78d9bf57ff03b47d0b08f63bfab
+ +
+ +/** The trident's in-hand model (the thrown trident's geometry), its texture the entity's. */
+ +const TRIDENT_TEXTURE = 'textures/entity/trident/trident.png'
+++/** (entity/entities.json's, here too: those models load later than a held trident is drawn — entity/legacyModels.ts) */
+++const TRIDENT_MODEL = {
+++  texturewidth: 32,
+++  textureheight: 32,
+++  bones: [
+++    {
+++      name: 'pole',
+++      pivot: [0, 24, 0],
+++      cubes: [
+++        { origin: [-0.5, -3, -0.5], size: [1, 31, 1], inflate: 0.01, uv: [0, 0] },
+++        { origin: [-1.5, 22, -0.5], size: [3, 2, 1], uv: [4, 0] },
+++        { origin: [-2.5, 23, -0.5], size: [1, 4, 1], uv: [4, 3] },
+++        { origin: [1.5, 23, -0.5], size: [1, 4, 1], uv: [4, 3] }
+++      ]
+++    }
+++  ]
+++}
+ +
+ +/**
+ + * A player head's model (SkullModel.createHumanoidHeadLayer: the head, 8 px, and its hat 0.25 px out), standing on its
+@@ -38650,9 +38828,7 @@ index 0000000000000000000000000000000000000000..ca58d78d9bf57ff03b47d0b08f63bfab
+ +      case 'patterned':
+ +        return buildPatternedItem(worldRenderer, spec.look)
+ +      case 'trident': {
+-+        const geometry = (entities as any).trident?.geometry?.default
+-+        if (!geometry) return undefined
+-+        const mesh = getMesh(worldRenderer, TRIDENT_TEXTURE, geometry)
+++        const mesh = getMesh(worldRenderer, TRIDENT_TEXTURE, TRIDENT_MODEL as any)
+ +        // (the game's model, turned by TridentSpecialRenderer — scale(1, −1, −1) —, has its spikes above its origin and
+ +        // its pole 27 px down; this geometry is the same 24 px higher. Then centred.)
+ +        mesh.position.set(-0.5, -24 / 16 - 0.5, -0.5)
+diff --git a/rsbuild.config.ts b/rsbuild.config.ts
+index 858493f..f140e5d 100644
+--- a/rsbuild.config.ts
++++ b/rsbuild.config.ts
+@@ -25,6 +25,7 @@ import supportedVersions from './src/supportedVersions.mjs'
+ import { startWsServer } from './scripts/wsServer'
+ import { applyWatermarkPackagesToConfig } from './scripts/watermarkLockfilePins'
+ import { copyMesherArtifacts } from './scripts/copyMesherWorkers'
++import { LATE_IMAGES, lateImageFile, markedPath } from './scripts/lateImages'
+ 
+ const SINGLE_FILE_BUILD = process.env.SINGLE_FILE_BUILD === 'true'
+ /** smaller single file build (`pnpm build-single-file-slim`): clipped Minecraft versions, only the structures of SLIM_STRUCTURES (no villages, ...) in the bundled worldgen data, no voice chat, no polyfills */
+@@ -164,6 +165,10 @@ const appConfig = defineConfig({
+         externals: [
+             'sharp'
+         ],
++        // (Orthros: the browsers its pages are for — it needs shared memory, WebAssembly SIMD, WebGL 2 —, in place of
++        // package.json's list, down to iOS 14 and every browser over 0.5%: 35 KB of polyfills and 90 KB of syntax made
++        // older in the page's first download)
++        overrideBrowserslist: ['Chrome >= 120', 'Edge >= 120', 'Firefox >= 121', 'Safari >= 17.2', 'iOS >= 17.2'],
+         sourceMap: {
+             js: 'source-map',
+             css: true,
+@@ -174,8 +179,10 @@ const appConfig = defineConfig({
+                 minimizerOptions: {
+                     mangle: {
+                         safari10: true,
++                        // (some code reads its classes' names: mineflayer's chests, `constructor.name === 'Block'`; none a
++                        // function's, but to name a component in an error — Orthros: 100 KB of the page's first download)
+                         keep_classnames: true,
+-                        keep_fnames: true,
++                        keep_fnames: false,
+                         keep_private_props: true,
+                     },
+                     compress: {
+@@ -262,16 +269,22 @@ const appConfig = defineConfig({
+         bundlerChain (chain, { CHAIN_ID }) {
+             if (SINGLE_FILE_BUILD) return
+             const image = chain.module.rule(CHAIN_ID.RULE.IMAGE)
++            // (Orthros: the images of late screens are files, out of the page's first download: scripts/lateImages.ts)
++            image.oneOf('late-image').before(`${CHAIN_ID.RULE.IMAGE}-asset`)
++                .test((file: string) => LATE_IMAGES.some(late => late.test(file.replaceAll('\\', '/'))))
++                .issuer(/\.[cm]?[jt]sx?$/)
++                .type('asset/resource')
++                .set('generator', { filename: lateImageFile })
+             image.oneOf('mc-texture').before(`${CHAIN_ID.RULE.IMAGE}-asset`)
+-                .test(/[\\/]mc-assets[\\/]dist[\\/]other-textures[\\/]latest[\\/](?:gui|mob_effect|misc)[\\/][\w./-]+\.png$/)
++                .test((file: string) => !!markedPath(file))
+                 .issuer(/\.[cm]?[jt]sx?$/)
+                 .type('asset')
+                 .parser({ dataUrlCondition: { maxSize: 50 * 1024 } })
+                 .set('generator', {
+                     ...image.oneOf(`${CHAIN_ID.RULE.IMAGE}-asset`).get('generator'),
+                     dataUrl: (content: Buffer, { filename }: { filename: string }) => {
+-                        const path = /other-textures[\\/]latest[\\/]([\w./\\-]+)\.png$/.exec(filename)?.[1].replaceAll('\\', '/')
+-                        return `data:image/png${path ? `;mc=${path}` : ''};base64,${content.toString('base64')}`
++                        const path = markedPath(filename)
++                        return `data:image/${filename.endsWith('.webp') ? 'webp' : 'png'}${path ? `;mc=${path}` : ''};base64,${content.toString('base64')}`
+                     },
+                 })
+         },
+@@ -376,6 +389,10 @@ const appConfig = defineConfig({
+                         fs.copyFileSync('./assets/release.json', './dist/release.json')
+                     }
+ 
++                    // (Orthros: the full biome colormaps, read by the mesher's worker at a datapack's climate only —
++                    // minecraft-renderer mesher-shared/blockColors.ts —)
++                    if (!SINGLE_FILE_BUILD) fs.copyFileSync('./generated/biomeColormaps.json', './dist/biome-colormaps.json')
++
+                     if (configSource === 'REMOTE') {
+                         fs.writeFileSync('./dist/config.json', JSON.stringify(configJson, undefined, 2), 'utf8')
+                     }
+diff --git a/rsbuildSharedConfig.ts b/rsbuildSharedConfig.ts
+index 72ad443..d954b60 100644
+--- a/rsbuildSharedConfig.ts
++++ b/rsbuildSharedConfig.ts
+@@ -56,6 +56,9 @@ export const appAndRendererSharedConfig = () => defineConfig({
+             perf_hooks: path.join(__dirname, `./src/shims/perf_hooks_replacement.js`),
+             crypto: path.join(__dirname, `./src/shims/crypto.js`),
+             dns: path.join(__dirname, `./src/shims/dns.js`),
++            // (Orthros: out of the page's first download, why in each shim)
++            'protodef-validator$': path.join(__dirname, './src/shims/protodefValidator.js'),
++            'aes-js$': path.join(__dirname, './src/shims/aesJs.js'),
+             yggdrasil: path.join(__dirname, `./src/shims/yggdrasilReplacement.ts`),
+             'three$': 'three/src/Three.js',
+             'stats.js$': 'stats.js/src/Stats.js',
+@@ -118,10 +121,12 @@ export const rspackViewerConfig = (config: any, { appendPlugins, addRules, rspac
+     // the game's entity models minecraft-renderer's patch draws (its src/three/entity/vanillaModel.ts imports
+     // ./vanillaModels.json): made at each build from the game's client jar (Orthros' tools/minecraft/entity-models.mjs)
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaModels\.json$/, path.join(__dirname, 'generated/vanillaModels.json')))
+-    // Full climate colormaps: build-generated from the same pinned client jar, shared by both meshers.
+-    appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/biomeColormaps\.json$/, path.join(__dirname, 'generated/biomeColormaps.json')))
+     // (and its keyframe animations, ./vanillaAnimations.json: a chunk of their own, loaded once the world shows)
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/vanillaAnimations\.json$/, path.join(__dirname, 'generated/vanillaAnimations.json')))
++    // (Orthros: minecraft-protocol's server half, loaded by what runs a server in the page)
++    appendPlugins(new rspack.NormalModuleReplacementPlugin(/^\.\/createServer$/, (resource) => {
++        if (/[/\\]minecraft-protocol[/\\]src$/.test(resource.context)) resource.request = path.join(__dirname, './src/shims/minecraftProtocolServer.js')
++    }))
+     appendPlugins(new rspack.NormalModuleReplacementPlugin(/data|prismarine-physics/, (resource) => {
+         let absolute: string
+         const request = resource.request.replaceAll('\\', '/')
+diff --git a/scripts/lateImages.ts b/scripts/lateImages.ts
+new file mode 100644
+index 0000000..786ed04
+--- /dev/null
++++ b/scripts/lateImages.ts
+@@ -0,0 +1,34 @@
++// Orthros: the images of a first join. The bundler inlines an image under 50 KB in the scripts that use it — its base64
++// weighs on the wire what its file does —, so every screen's textures came before the title screen.
++//
++// LATE_IMAGES (more than ~2 KB each) are files instead, fetched when they are drawn, or ahead once a world has shown
++// (src/lateImages.ts): what neither the title screen, nor the server list, nor a world's first frames draw.
++
++/** by the path of the image in node_modules */
++export const LATE_IMAGES: RegExp[] = [
++  // (the pictures the inventory library draws in place of an entity it has no model of)
++  /minecraft-inventory\/src\/assets\/entities\/\w+\.png$/,
++  // (screens and overlays: the packs screen's icon, a written book, the Nether portal's and nausea's, a worn pumpkin)
++  /mc-assets\/dist\/other-textures\/latest\/misc\/(?:unknown_pack|nausea|pumpkinblur)\.png$/,
++  /mc-assets\/dist\/other-textures\/latest\/gui\/book\.png$/,
++  // (the End's sky and its portals)
++  /mc-assets\/dist\/other-textures\/latest\/environment\/end_sky\.png$/,
++  // (worn armour before the equipment models)
++  /mc-assets\/dist\/other-textures\/latest\/models\/armor\/\w+\.png$/,
++  // (the atlases of the textures only older versions have: webpAtlases.mjs, under the 50 KB)
++  /(?:generated\/atlases|mc-assets\/dist)\/(?:blocks|items)AtlasLegacy\.(?:[\da-f]{12}\.webp|png)$/
++]
++
++/** the folder of the files of the game's textures a resource pack may replace, their path in their address: src/packTextures.ts */
++export const MARKED_FILES = 'static/image/mc'
++const MARKED_IMAGE = /mc-assets[/\\]dist[/\\]other-textures[/\\]latest[/\\]((?:gui|mob_effect|misc)[/\\][\w./\\-]+)\.png$/
++
++/** the texture path (gui/book…) of an image a resource pack may replace: from its file, or the lossless WebP made of it (webpAtlases.mjs) */
++export const markedPath = (file: string) => (MARKED_IMAGE.exec(file)?.[1].replaceAll('\\', '/')
++  ?? /generated[/\\]atlases[/\\]mc[/\\]([\w.~-]+)\.[\da-f]{12}\.webp$/.exec(file)?.[1].replaceAll('~', '/'))
++
++/** a late image's file name in the release */
++export const lateImageFile = ({ filename }: { filename?: string }) => {
++  const path = markedPath(filename ?? '')
++  return path ? `${MARKED_FILES}/${path}.[contenthash:8][ext]` : 'static/image/[name].[contenthash:8][ext]'
++}
+diff --git a/scripts/makeOptimizedMcData.mjs b/scripts/makeOptimizedMcData.mjs
+index 856a862..bacce3f 100644
+--- a/scripts/makeOptimizedMcData.mjs
++++ b/scripts/makeOptimizedMcData.mjs
+@@ -436,7 +436,7 @@ const writeMcDataParts = () => {
+   const { restoreMinecraftData } = _JsonOptimizer
+   const all = Object.keys(versions).sort((a, b) => versionToNumber(b) - versionToNumber(a))
+   const newest = all[0]
+-  const texts = splitMcData(sources, newest).map(part => JSON.stringify(part))
++  const texts = splitMcData(sources).map(part => JSON.stringify(part))
+   const dir = './generated/mc-data-parts'
+   fs.rmSync(dir, { recursive: true, force: true })
+   fs.mkdirSync(dir, { recursive: true })
+@@ -449,7 +449,7 @@ const writeMcDataParts = () => {
+   const wholeText = JSON.stringify(sources)
+   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+   for (let part = 0; part < texts.length; part++) {
+-    const inPart = all.filter(version => partOf(version, newest) === part)
++    const inPart = all.filter(version => partOf(version) === part)
+     for (const version of new Set([inPart[0], inPart.at(-1)].filter(Boolean))) {
+       const merged = {}
+       for (let i = 0; i <= part; i++) mergeMcDataPart(merged, JSON.parse(texts[i]))
+diff --git a/scripts/webpAtlases.mjs b/scripts/webpAtlases.mjs
+index 827363c..4ae92f1 100644
+--- a/scripts/webpAtlases.mjs
++++ b/scripts/webpAtlases.mjs
+@@ -13,15 +13,32 @@ import sharp from 'sharp'
+ 
+ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+ const out = path.join(root, 'generated/atlases')
+-const ATLASES = ['blocksAtlasLatest', 'blocksAtlasLegacy', 'itemsAtlasLatest', 'itemsAtlasLegacy', 'blocksAnimationsAtlas']
++const ATLASES = ['blocksAtlasLatest', 'blocksAtlasLegacy', 'itemsAtlasLatest', 'itemsAtlasLegacy', 'blocksAnimationsAtlas', 'particlesAtlasLatest']
++// (and the larger images the page's first scripts carry: the title's logo alone 34 -> 22 KB)
++const IMAGES = [
++  'other-textures/latest/gui/title/minecraft',
++  'other-textures/latest/gui/widgets',
++  'other-textures/latest/gui/bars',
++  'other-textures/1.19/gui/icons',
++  'other-textures/1.15/gui/widgets',
++  // (the arrows: 14 KB of an editor's metadata each)
++  'other-textures/1.21.2/entity/projectiles/arrow',
++  'other-textures/1.21.2/entity/projectiles/spectral_arrow',
++  'other-textures/1.21.2/entity/projectiles/tipped_arrow'
++]
++/** where an image's WebP goes: those a resource pack may replace in mc/, their texture's path in their name (lateImages.ts markedPath) */
++const target = (name) => {
++  const marked = /^other-textures\/latest\/((?:gui|mob_effect|misc)\/.+)$/.exec(name)?.[1]
++  return marked ? `mc/${marked.replaceAll('/', '~')}` : name.replaceAll('/', '~')
++}
+ 
+ const aliases = {}
+-fs.mkdirSync(out, { recursive: true })
+-for (const name of ATLASES) {
++fs.mkdirSync(path.join(out, 'mc'), { recursive: true })
++for (const name of [...ATLASES, ...IMAGES]) {
+   const png = path.join(root, 'node_modules/mc-assets/dist', `${name}.png`)
+   if (!fs.existsSync(png)) continue
+   const bytes = fs.readFileSync(png)
+-  const webp = path.join(out, `${name}.${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.webp`)
++  const webp = path.join(out, `${target(name)}.${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.webp`)
+   if (!fs.existsSync(webp)) {
+     const encoded = await sharp(bytes).webp({ lossless: true, quality: 100, effort: 6 }).toBuffer()
+     const [a, b] = await Promise.all([bytes, encoded].map(async x => sharp(x).ensureAlpha().raw().toBuffer({ resolveWithObject: true })))
+diff --git a/src/appConfig.ts b/src/appConfig.ts
+index d5e7849..a050844 100644
+--- a/src/appConfig.ts
++++ b/src/appConfig.ts
+@@ -1,4 +1,4 @@
+-import { defaultsDeep } from 'lodash'
++import { defaultsDeep } from 'lodash-es'
+ import { disabledSettings, options, qsOptions } from './optionsStorage'
+ import { miscUiState } from './globalState'
+ import { setLoadingScreenStatus } from './appStatus'
+diff --git a/src/browserfs.ts b/src/browserfs.ts
+index b24a43e..028d65f 100644
+--- a/src/browserfs.ts
++++ b/src/browserfs.ts
+@@ -5,8 +5,6 @@ import fs from 'fs'
+ import sanitizeFilename from 'sanitize-filename'
+ import { oneOf } from '@zardoy/utils'
+ import * as browserfs from 'browserfs'
+-import { configure, promises as zenFsPromises, umount } from '@zenfs/core'
+-import { Zip } from '@zenfs/archives'
+ import { options, resetOptions } from './optionsStorage'
+ 
+ import { fsState, loadSave } from './loadSave'
+@@ -38,6 +36,16 @@ const fallbackMountablePoints = {
+ const newFsMounts = [
+   '/resourcepack'
+ ]
++/** Orthros: that file system's code, loaded once a pack is mounted (packZipFs.ts: out of the page's first download) */
++let packZipFs: typeof import('./packZipFs') | undefined
++const loadPackZipFs = async () => {
++  packZipFs ??= await import('./packZipFs')
++  return packZipFs
++}
++/** the promises of the paths it serves (a path read before any pack is mounted: nothing there, as ZenFS says it) */
++const zenFsPromises = new Proxy({}, {
++  get: (_, p: string) => async (...args: any[]) => ((await loadPackZipFs()).promises[p] as (...args: any[]) => any)(...args)
++}) as typeof import('./packZipFs').promises
+ browserfs.configure({
+   fs: 'MountableFileSystem',
+   options: defaultMountablePoints,
+@@ -543,17 +551,13 @@ let packMounts = 0
+ /** Mounts a resource pack zip read-only (ZenFS) at a folder of its own, /resourcepack/<n>, and returns it. Nothing is extracted or copied. */
+ export const mountResourcePackZip = async (file: ArrayBuffer) => {
+   const mountPoint = `/resourcepack/${++packMounts}`
+-  await configure({
+-    mounts: {
+-      [mountPoint]: { backend: Zip, data: file },
+-    },
+-  })
++  await (await loadPackZipFs()).mountZip(mountPoint, file)
+   return mountPoint
+ }
+ 
+ export const unmountResourcePackZip = (mountPoint: string) => {
+   try {
+-    umount(mountPoint)
++    packZipFs?.umount(mountPoint)
+   } catch {
+     // not mounted
+   }
+diff --git a/src/clientMods.ts b/src/clientMods.ts
+index f9abc75..2464f92 100644
+--- a/src/clientMods.ts
++++ b/src/clientMods.ts
+@@ -5,10 +5,8 @@ import * as ReactJsxRuntime from 'react/jsx-runtime'
+ import * as ReactDOM from 'react-dom'
+ import * as valtio from 'valtio'
+ import * as valtioUtils from 'valtio/utils'
+-import * as framerMotion from 'framer-motion'
+ import * as fileSize from 'filesize'
+ import classNames from 'classnames'
+-import { gt } from 'semver'
+ import { proxy } from 'valtio'
+ import { options } from './optionsStorage'
+ import { appStorage } from './react/appStorageProvider'
+@@ -254,7 +252,9 @@ window.mcraft = {
+   React,
+   ReactJsxRuntime,
+   ReactDOM,
+-  framerMotion,
++  // (Orthros: framerMotion, the whole of framer-motion, is loaded before the first mod is activated — activateMod —: out
++  // of the page's first download)
++  framerMotion: undefined as unknown as typeof import('framer-motion'),
+   fileSize,
+   classNames,
+   valtio: {
+@@ -273,6 +273,7 @@ const activateMod = async (mod: ClientMod, reason: string) => {
+     console.warn(`Mod is ${mod.name} already loaded, skipping activation...`)
+     return false
+   }
++  window.mcraft.framerMotion ??= await import('framer-motion')
+   if (mod.stylesGlobal) {
+     const style = document.createElement('style')
+     style.textContent = mod.stylesGlobal
+@@ -512,6 +513,7 @@ const installOrUpdateMod = async (repo: Repository, mod: ClientModDefinition, ac
+ }
+ 
+ const checkRepositoryUpdates = async (repo: Repository) => {
++  const { gt } = await import('semver')
+   for (const mod of repo.packages) {
+ 
+     const modExisting = await getPlugin(mod.name)
+diff --git a/src/index.ts b/src/index.ts
+index 07671bc..725699d 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -110,6 +110,7 @@ import { preloadMesherWorkerScript } from './core/mesherWorkerPreload'
+ import { createFullScreenProgressReporter, createWrappedProgressReporter, ProgressReporter } from './core/progressReporter'
+ import { registerOpenBenchmarkListener } from './benchmark'
+ import { tryHandleBuiltinCommand } from './builtinCommands'
++import { loadJoinTextures } from './slowLinkStartup'
+ import { loadingTimerState } from './react/LoadingTimer'
+ import { loadPluginsIntoWorld } from './react/CreateWorldProvider'
+ import { appStorage } from './react/appStorageProvider'
+@@ -601,6 +602,7 @@ export async function connect (connectOptions: ConnectOptions) {
+       ])
+       loadingTimerState.networkOnlyStart = 0
+     })
++    void loadJoinTextures()
+     // (Orthros: cancelled meanwhile — nothing more of this connection)
+     if (ended) return
+ 
+@@ -658,6 +660,7 @@ export async function connect (connectOptions: ConnectOptions) {
+ 
+     if (connectOptions.worldStateFileContents) {
+       try {
++        await import('./protocolServer')
+         localReplaySession = startLocalReplayServer(connectOptions.worldStateFileContents)
+       } catch (err) {
+         console.error(err)
+diff --git a/src/lateImages.ts b/src/lateImages.ts
+new file mode 100644
+index 0000000..abc3a40
+--- /dev/null
++++ b/src/lateImages.ts
+@@ -0,0 +1,11 @@
++// Orthros: the images of late screens that come ahead once a world has shown (laterCode.ts), so that the screen's first
++// opening finds them in the browser's cache. They are files of the release, not in its scripts: scripts/lateImages.ts.
++import unknownPack from 'mc-assets/dist/other-textures/latest/misc/unknown_pack.png'
++import nausea from 'mc-assets/dist/other-textures/latest/misc/nausea.png'
++import pumpkinBlur from 'mc-assets/dist/other-textures/latest/misc/pumpkinblur.png'
++import book from 'mc-assets/dist/other-textures/latest/gui/book.png'
++import { laterFile } from './laterCode'
++
++if (!process.env.SINGLE_FILE_BUILD) {
++  for (const url of [book, nausea, pumpkinBlur, unknownPack]) laterFile(url)
++}
+diff --git a/src/laterCode.ts b/src/laterCode.ts
+new file mode 100644
+index 0000000..0b4454a
+--- /dev/null
++++ b/src/laterCode.ts
+@@ -0,0 +1,85 @@
++// Orthros: what a first join does not use — a screen nobody opened yet, a library one feature needs, an image of a late
++// screen — is out of the page's first download (index.html's scripts) and of what a join loads before its world shows: on
++// the owner's link, down to 85 KB/s, 85 KB there are a second before the title screen for everyone. It comes when it is
++// first used, or ahead: once a world has shown and its first chunks have come (on a fast link, once the title screen's
++// own loading ahead is over), one at a time, so that the first opening of a screen does not wait for its code.
++//
++// A new feature keeps to it: code the title screen, the server list or a world's first frames do not run is imported
++// there through later() (a screen: react/laterScreen.tsx), an image they do not draw goes to LATE_IMAGES
++// (scripts/lateImages.ts). The build says what the first download weighs and fails over its ceiling
++// (tools/minecraft/first-download.mjs in Orthros, lock.json client.firstDownload).
++import { subscribeKey } from 'valtio/utils'
++import { miscUiState } from './globalState'
++import { loadingTimerState } from './react/LoadingTimer'
++
++export type Later<T> = {
++  /** the code, loaded once; a load that failed (the link went down) is tried again at the next call */
++  (): Promise<T>
++  /** it, once loaded */
++  readonly value: T | undefined
++}
++
++/** what is brought ahead, in the order the modules declare it */
++const ahead = [] as Array<() => Promise<unknown>>
++
++/** `load` (an `import()`) at its first use, or ahead once the link is idle (`onlyWhenUsed`: never ahead) */
++export const later = <T>(load: () => Promise<T>, { onlyWhenUsed = false } = {}): Later<T> => {
++  let value: T | undefined
++  let loading: Promise<T> | undefined
++  const get = async () => {
++    loading ??= load().then(loaded => {
++      value = loaded
++      return loaded
++    }).catch(err => {
++      loading = undefined
++      throw err
++    })
++    return loading
++  }
++  Object.defineProperty(get, 'value', { get: () => value })
++  if (!onlyWhenUsed) ahead.push(get)
++  return get as unknown as Later<T>
++}
++
++/** something else to bring ahead with the code above: an image, a file of the release (its address, as the page uses it) */
++export const laterFile = (url: string) => {
++  ahead.push(async () => {
++    const response = await fetch(new URL(url, document.baseURI).href, { cache: 'force-cache', credentials: 'same-origin', priority: 'low' } as RequestInit)
++    await response.arrayBuffer()
++  })
++}
++
++/** the page's next idle moment, within 2 s */
++const idle = async () => new Promise<void>(resolve => {
++  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 2000 })
++  else setTimeout(resolve, 50)
++})
++
++let running = false
++/**
++ * all of it now, one at a time; stops at the first failure (what is used later asks for it again) and as a join starts,
++ * whose downloads go first: the rest comes once its world has shown
++ */
++export const loadLaterCode = async () => {
++  if (running) return
++  running = true
++  try {
++    while (ahead.length && !loadingTimerState.loading) {
++      // eslint-disable-next-line no-await-in-loop
++      await ahead.shift()!()
++      // (each runs as it comes: the frames in between keep their turn)
++      // eslint-disable-next-line no-await-in-loop
++      await idle()
++    }
++  } catch (err) {
++    console.warn('Loading the later code stopped:', err)
++  } finally {
++    running = false
++  }
++}
++
++/** (a world shown: its first chunks before anything else on the link) */
++const AFTER_WORLD_MS = 10_000
++subscribeKey(miscUiState, 'gameLoaded', loaded => {
++  if (loaded) setTimeout(loadLaterCode, AFTER_WORLD_MS)
++})
+diff --git a/src/localServerCode.ts b/src/localServerCode.ts
+index 69ea754..546d067 100644
+--- a/src/localServerCode.ts
++++ b/src/localServerCode.ts
+@@ -1,5 +1,7 @@
+ // (Orthros) Single player's chunk (localServerLoader.ts): what the page uses of its own server, Space Squid and the
+ // world generator — imported only from there
++import './protocolServer'
++
+ export { startLocalServer } from './createLocalServer'
+ export { default as flyingSquidEvents } from './flyingSquidEvents'
+ export { usedServerPathsV1 } from 'flying-squid/dist/lib/modules/world'
+diff --git a/src/mcDataParts.test.ts b/src/mcDataParts.test.ts
+new file mode 100644
+index 0000000..b44ba36
+--- /dev/null
++++ b/src/mcDataParts.test.ts
+@@ -0,0 +1,11 @@
++import { expect, test } from 'vitest'
++import { partOf } from './mcDataParts'
++
++// (26.4's data, newer than the version the client joins with by default, once made every join load a second part: 115 KB)
++test('a join at the default version needs the first part of the game data alone', () => {
++  expect(partOf('26.3')).toBe(0)
++  // (an older one: its part and the newer ones)
++  expect(partOf('26.1')).toBe(1)
++  expect(partOf('1.21.4')).toBe(2)
++  expect(partOf('1.8.8')).toBe(5)
++})
+diff --git a/src/mcDataParts.ts b/src/mcDataParts.ts
+index 68b5bfb..651cee9 100644
+--- a/src/mcDataParts.ts
++++ b/src/mcDataParts.ts
+@@ -4,10 +4,11 @@
+ // the version played uses.
+ // The data is made newest version first: each data type's first version whole, every older one as its differences
+ // from the one after it (optimizeJson.ts), plus the types kept whole per version (protocol, recipes…). A part holds the
+-// versions from one version down to the next part's: part 0 the newest version alone (the client's default), then one
+-// part per era of the data (PART_FLOORS); a version's data is its part and every newer one, merged in order — the
+-// same object as the whole data for those versions. Each part is a plain JSON file the server sends brotli-compressed
+-// (its large window shares what the versions have in common: all the parts are 0.9 MB on the wire).
++// versions from one version down to the next part's (PART_FLOORS): part 0 the newest one down to the client's default
++// (26.4 and 26.3, its few differences from it), then one part per era of the data; a version's data is its part and
++// every newer one, merged in order — the same object as the whole data for those versions. Each part is a plain JSON
++// file the server sends brotli-compressed (its large window shares what the versions have in common: all the parts are
++// 0.9 MB on the wire).
+ 
+ /** versionToNumber of minecraft-renderer (src/lib/utils.ts), here too so the build script reads this file alone */
+ const versionToNumber = (ver: string) => {
+@@ -15,19 +16,23 @@ const versionToNumber = (ver: string) => {
+   return +`${x.padStart(2, '0')}${y.padStart(2, '0')}${z.padStart(2, '0')}`
+ }
+ 
+-/** the oldest version of each part after the first, newest first: 26.x, item components, the taller world, the flattening */
+-export const PART_FLOORS = ['26.1', '1.20.5', '1.17', '1.13']
++/**
++ * The oldest version of each part but the last, newest first: the version the client speaks by default (26.3: FC2M2's, the
++ * private worlds') — every join's first part, so it must hold that version: with the newest alone in it, 26.4's data
++ * made each join at 26.3 load a second part, 115 KB more of an 85 KB/s link for 26 KB of differences —, then 26.x, item
++ * components, the taller world, the flattening
++ */
++export const PART_FLOORS = ['26.3', '26.1', '1.20.5', '1.17', '1.13']
+ 
+-/** The part holding a version's data, `newest` the newest version of the data */
+-export const partOf = (version: string, newest: string) => {
++/** The part holding a version's data */
++export const partOf = (version: string) => {
+   const v = versionToNumber(version)
+-  if (v >= versionToNumber(newest)) return 0
+-  const era = PART_FLOORS.findIndex(floor => v >= versionToNumber(floor))
+-  return era === -1 ? PART_FLOORS.length + 1 : era + 1
++  const part = PART_FLOORS.findIndex(floor => v >= versionToNumber(floor))
++  return part === -1 ? PART_FLOORS.length : part
+ }
+ 
+ /** How many parts there are */
+-export const PART_COUNT = PART_FLOORS.length + 2
++export const PART_COUNT = PART_FLOORS.length + 1
+ 
+ type Optimized = { keys: Record<string, number>, properties: Record<string, number>, source: Record<string, any>, diffs: Record<string, { added: number[] }>, arrKey?: string, __IS_OPTIMIZED__: true }
+ 
+@@ -36,7 +41,7 @@ type Optimized = { keys: Record<string, number>, properties: Record<string, numb
+  * version's part, its first values and its keys in the part of the version that added them (its property names in the
+  * first), a type kept per version in each version's part
+  */
+-export const splitMcData = (sources: Record<string, any>, newest: string) => {
++export const splitMcData = (sources: Record<string, any>) => {
+   const parts = Array.from({ length: PART_COUNT }, () => ({} as Record<string, any>))
+   for (const [type, data] of Object.entries(sources)) {
+     if (!data || typeof data !== 'object') {
+@@ -47,10 +52,10 @@ export const splitMcData = (sources: Record<string, any>, newest: string) => {
+       const { keys, properties, source, diffs, arrKey } = data as Optimized
+       const added: Record<string, number> = {}
+       for (const [version, diff] of Object.entries(diffs)) {
+-        for (const id of diff.added) added[id] ??= partOf(version, newest)
++        for (const id of diff.added) added[id] ??= partOf(version)
+       }
+       const own = parts.map((_, i) => (i === 0 ? { keys: {}, properties, source: {}, diffs: {}, arrKey, __IS_OPTIMIZED__: true } : { keys: {}, source: {}, diffs: {} }))
+-      for (const [version, diff] of Object.entries(diffs)) own[partOf(version, newest)].diffs[version] = diff
++      for (const [version, diff] of Object.entries(diffs)) own[partOf(version)].diffs[version] = diff
+       for (const [id, value] of Object.entries(source)) own[added[id] ?? 0].source[id] = value
+       for (const [key, id] of Object.entries(keys)) own[added[id] ?? 0].keys[key] = id
+       own.forEach((part, i) => {
+@@ -58,7 +63,7 @@ export const splitMcData = (sources: Record<string, any>, newest: string) => {
+       })
+       continue
+     }
+-    for (const [version, value] of Object.entries(data)) (parts[partOf(version, newest)][type] ??= {})[version] = value
++    for (const [version, value] of Object.entries(data)) (parts[partOf(version)][type] ??= {})[version] = value
+   }
+   return parts
+ }
+diff --git a/src/packTextures.ts b/src/packTextures.ts
+index 03448e9..15b054d 100644
+--- a/src/packTextures.ts
++++ b/src/packTextures.ts
+@@ -3,7 +3,8 @@
+ // backgrounds, the recipe book, the menus' lists and separators…), the effects' icons (textures/mob_effect/…) and a
+ // few of textures/misc/ — from its texture manager, over every pack in use: the highest pack's file, else the game's
+ // own. The client carries the game's own (mc-assets, bundled into the release); the build marks each of these bundled
+-// images its scripts use with its texture's path (rsbuild.config.ts: data:image/png;mc=<path>;base64,…), so that
++// images its scripts use with its texture's path (rsbuild.config.ts: data:image/png;mc=<path>;base64,…, or the file
++// static/image/mc/<path>.<digest>.png of a late screen's: scripts/lateImages.ts), so that
+ // wherever the interface draws one — an image, an element's style —, the packs' file of that path is put in its place:
+ // this module reads the packs in use when they change (applyPackTextures, from resourcePack.ts), replaces the marked
+ // images of the page — the ones there, the ones drawn later (watched while any pack replaces one) —, and puts them back
+@@ -20,9 +21,9 @@ import { STACK_ROOT, stackLayers } from './resourcePackStack'
+ /** the texture folders whose bundled images carry their path (rsbuild.config.ts) */
+ export const MARKED_FOLDERS = ['gui', 'mob_effect', 'misc'] as const
+ /** a bundled image of the game's, its texture's path in it (`mc=`: [a-z0-9_./-], textures/<path>.png of minecraft) */
+-const MARKED = /data:image\/png;mc=([\d_a-z./-]+);base64,[\d+/=A-Za-z]+/g
+-const MARK = ';mc='
+-const ELEMENTS = `[src*="${MARK}"],[style*="${MARK}"]`
++const MARKED = /data:image\/(?:png|webp);mc=([\d_a-z./-]+);base64,[\d+/=A-Za-z]+|(?:[a-z]+:\/\/[^\s"')]+\/|\.\/)?static\/image\/mc\/([\d_a-z./-]+)\.[\da-f]{8}\.\w+/g
++const MARKS = [';mc=', 'static/image/mc/']
++const ELEMENTS = MARKS.flatMap(mark => [`[src*="${mark}"]`, `[style*="${mark}"]`]).join(',')
+ 
+ /** changes with the textures the packs give (a screen that wants to draw again then) */
+ export const packTexturesState = proxy({ revision: 0 })
+@@ -34,7 +35,10 @@ let addressOf = new Map<string, string>()
+ let bundledOf = new Map<string, string>()
+ 
+ /** a bundled image's texture path (undefined: not one of the game's marked textures) */
+-export const markedTexturePath = (url: string) => (url.startsWith('data:image/png;mc=') ? /^data:image\/png;mc=([\d_a-z./-]+);/.exec(url)?.[1] : undefined)
++export const markedTexturePath = (url: string) => {
++  const marked = MARKS.some(mark => url.slice(0, 1000).includes(mark)) ? [...url.matchAll(MARKED)][0] : undefined
++  return marked?.[0] === url ? marked[1] ?? marked[2] : undefined
++}
+ 
+ /** the image to draw for a bundled one: the packs' file of its texture, else itself */
+ export const packTextureUrl = (url: string): string => {
+@@ -51,7 +55,7 @@ export const packTextureUrl = (url: string): string => {
+ }
+ 
+ /** a text (an attribute, a style's value) with each marked image replaced by the packs' file of its texture */
+-export const replaceMarkedImages = (text: string, replace: (url: string) => string = packTextureUrl) => (text.includes(MARK) ? text.replaceAll(MARKED, replace) : text)
++export const replaceMarkedImages = (text: string, replace: (url: string) => string = packTextureUrl) => (MARKS.some(mark => text.includes(mark)) ? text.replaceAll(MARKED, url => replace(url)) : text)
+ /** the same text with this module's addresses given back their bundled images */
+ const restoreBundled = (text: string, bundled: ReadonlyMap<string, string>) => (text.includes('blob:') ? text.replaceAll(/blob:[^\s"')]+/g, address => bundled.get(address) ?? address) : text)
+ 
+diff --git a/src/packZipFs.ts b/src/packZipFs.ts
+new file mode 100644
+index 0000000..6d6bfa9
+--- /dev/null
++++ b/src/packZipFs.ts
+@@ -0,0 +1,16 @@
++// Orthros: the file system that mounts resource pack zips (ZenFS and its zip archives: ~105 KB on the wire), a chunk of its
++// own that browserfs.ts loads when a pack is first mounted: most players have none, and the page's first download
++// carried it.
++import { configure } from '@zenfs/core'
++import { Zip } from '@zenfs/archives'
++
++export { promises, umount } from '@zenfs/core'
++
++/** `data` (a zip) mounted read-only at `mountPoint` */
++export const mountZip = async (mountPoint: string, data: ArrayBuffer) => {
++  await configure({
++    mounts: {
++      [mountPoint]: { backend: Zip, data },
++    },
++  })
++}
+diff --git a/src/protocolServer.ts b/src/protocolServer.ts
+new file mode 100644
+index 0000000..ce070e0
+--- /dev/null
++++ b/src/protocolServer.ts
+@@ -0,0 +1,7 @@
++// Orthros: minecraft-protocol's server half, for what runs a server in the page (single player: localServerCode.ts, a
++// packets replay: index.ts) — imported before its createServer is called, never by the page's first scripts
++// (src/shims/minecraftProtocolServer.js)
++import createServer from 'minecraft-protocol/src/createServer'
++import { provide } from './shims/minecraftProtocolServer'
++
++provide(createServer)
+diff --git a/src/react/AdvancementsStatsUi.tsx b/src/react/AdvancementsStatsUi.tsx
+index a4f36b8..b26a79b 100644
+--- a/src/react/AdvancementsStatsUi.tsx
++++ b/src/react/AdvancementsStatsUi.tsx
+@@ -1,8 +1,10 @@
+ // The game's Advancements and Statistics screens and its toasts, mounted with the game's interface (reactUi.tsx).
+-import AdvancementsScreen from './AdvancementsScreen'
+-import StatisticsScreen from './StatisticsScreen'
+ import Toasts from './Toasts'
+ import './TutorialToast'
++import { laterModal } from './laterScreen'
++
++const AdvancementsScreen = laterModal('advancements', async () => import('./AdvancementsScreen'))
++const StatisticsScreen = laterModal('statistics', async () => import('./StatisticsScreen'))
+ 
+ export default () => <>
+   <AdvancementsScreen />
+diff --git a/src/react/CreditsScreen.tsx b/src/react/CreditsScreen.tsx
+index c45029a..92b91e7 100644
+--- a/src/react/CreditsScreen.tsx
++++ b/src/react/CreditsScreen.tsx
+@@ -24,7 +24,7 @@ import { useAppScale } from '../scaleInterface'
+ import { ATTRIBUTION_MODAL, CREDITS_AND_ATTRIBUTION_MODAL, CREDITS_ROLL_MODAL, LICENSES_MODAL, openCreditsAndAttribution } from '../creditsScreens'
+ import type { MessageFormatPart } from '../chatUtils'
+ import Button from './Button'
+-import WinScreen from './WinScreen'
++import { laterScreen } from './laterScreen'
+ import { GuiLine, NineSlice, tiled, useScreenSize } from './guiDraw'
+ import { splitLines, textWidth } from './guiText'
+ import { MENU_SPRITES } from './guiSprites'
+@@ -33,6 +33,8 @@ import { playButtonClick } from './clickSound'
+ import './optionsScreens.css'
+ import './creditsScreen.css'
+ 
++const WinScreen = laterScreen(async () => import('./WinScreen'))
++
+ const HEADER = 33
+ const FOOTER = 33
+ const LINE_HEIGHT = 9
+diff --git a/src/react/GameEventOverlays.tsx b/src/react/GameEventOverlays.tsx
+index 4894357..abe051f 100644
+--- a/src/react/GameEventOverlays.tsx
++++ b/src/react/GameEventOverlays.tsx
+@@ -19,7 +19,9 @@ import { gameCamera } from '../gameCamera'
+ import { resolveItemTextures } from './inventory/sharedConnectorSetup'
+ import { cameraLayer } from './cameraLayers'
+ import { ITEMS_3D_LIGHTS, levelLightsInView, runOverlayScene, setLitTexture, vanillaLitMaterial } from './overlayScene'
+-import WinScreen from './WinScreen'
++import { laterScreen } from './laterScreen'
++
++const WinScreen = laterScreen(async () => import('./WinScreen'))
+ 
+ const TICK_MS = 50
+ 
+diff --git a/src/react/KeybindingsScreenProvider.tsx b/src/react/KeybindingsScreenProvider.tsx
+index 4ad626c..cf3fc64 100644
+--- a/src/react/KeybindingsScreenProvider.tsx
++++ b/src/react/KeybindingsScreenProvider.tsx
+@@ -1,8 +1,10 @@
+ import { createContext, useState } from 'react'
+ import { contro, updateBinds } from '../controls'
+-import KeybindingsScreen from './KeybindingsScreen'
++import { laterScreen } from './laterScreen'
+ import { useIsModalActive } from './utilsApp'
+ 
++const KeybindingsScreen = laterScreen(async () => import('./KeybindingsScreen'))
++
+ const bindingActions = {
+   updateBinds
+ }
+diff --git a/src/react/Minimap.tsx b/src/react/Minimap.tsx
+index bda1eac..736790c 100644
+--- a/src/react/Minimap.tsx
++++ b/src/react/Minimap.tsx
+@@ -2,8 +2,9 @@ import { useRef, useEffect, useState } from 'react'
+ import { miscUiState } from '../globalState'
+ import { DrawerAdapter } from './MinimapDrawer'
+ import { nextMinimapRotation } from './minimapRotation'
+-import Fullmap from './Fullmap'
++import { laterScreen } from './laterScreen'
+ 
++const Fullmap = laterScreen(async () => import('./Fullmap'))
+ 
+ export type DisplayMode = 'fullmapOnly' | 'minimapOnly'
+ 
+diff --git a/src/react/OperatorScreens.tsx b/src/react/OperatorScreens.tsx
+index 54cfeba..d93ac88 100644
+--- a/src/react/OperatorScreens.tsx
++++ b/src/react/OperatorScreens.tsx
+@@ -9,14 +9,18 @@ import '../structureBlockBoxes'
+ import { isMultiplayerServer, openSocialInteractions } from '../socialInteractions'
+ import { useIsModalActive } from './utilsApp'
+ import Button from './Button'
+-import CommandBlockScreen from './CommandBlockScreen'
+-import { JigsawBlockScreen, StructureBlockScreen } from './StructureBlockScreen'
+-import { TestBlockScreen, TestInstanceBlockScreen } from './TestBlockScreens'
++import { laterScreen } from './laterScreen'
+ import { GameRulesScreen, WorldOptionsScreen } from './GameRulesScreen'
+ import { RestrictionsScreen } from './RestrictionsScreen'
+ import { text, useTooltip } from './operatorWidgets'
+ import styles from './PauseScreen.module.css'
+ 
++const CommandBlockScreen = laterScreen(async () => import('./CommandBlockScreen'))
++const StructureBlockScreen = laterScreen(async () => ({ default: (await import('./StructureBlockScreen')).StructureBlockScreen }))
++const JigsawBlockScreen = laterScreen(async () => ({ default: (await import('./StructureBlockScreen')).JigsawBlockScreen }))
++const TestBlockScreen = laterScreen(async () => ({ default: (await import('./TestBlockScreens')).TestBlockScreen }))
++const TestInstanceBlockScreen = laterScreen(async () => ({ default: (await import('./TestBlockScreens')).TestInstanceBlockScreen }))
++
+ export { openWorldOptions } from './GameRulesScreen'
+ export { integratedServer } from '../opTools'
+ 
+diff --git a/src/react/OptionsRenderApp.tsx b/src/react/OptionsRenderApp.tsx
+index 92be96d..b421ed7 100644
+--- a/src/react/OptionsRenderApp.tsx
++++ b/src/react/OptionsRenderApp.tsx
+@@ -1,11 +1,13 @@
+ import { useSnapshot } from 'valtio'
+ import { activeModalStack, hideCurrentModal } from '../globalState'
+ import { OptionsGroupType } from '../optionsGuiScheme'
+-import SettingsScreen from './settings/SettingsScreen'
+ import OptionsScreens, { CLIENT_SETTINGS_PAGE, optionsPageOf } from './OptionsScreens'
+ import LanguageScreen from './LanguageScreen'
++import { laterScreen } from './laterScreen'
+ import { useIsModalActive } from './utilsApp'
+ 
++const SettingsScreen = laterScreen(async () => import('./settings/SettingsScreen'))
++
+ export default () => {
+   // registers the options-* modals as handled (otherwise the "modal is unavailable" fallback shows under the settings)
+   useIsModalActive('options-*')
+diff --git a/src/react/ResourcePacksScreen.tsx b/src/react/ResourcePacksScreen.tsx
+index 1910546..1185343 100644
+--- a/src/react/ResourcePacksScreen.tsx
++++ b/src/react/ResourcePacksScreen.tsx
+@@ -39,6 +39,7 @@ import {
+   addPackFile, deleteLocalPack, listBuiltInPacks, listLocalPacks, PackFile, PackInfo, selectedLocalPacks, serverPackInfos, setSelectedLocalPacks
+ } from '../resourcePack'
+ import MessageFormatted from './MessageFormatted'
++import { showNotification } from './NotificationProvider'
+ import Button from './Button'
+ import { useIsModalActive } from './utilsApp'
+ import { playButtonClick } from './clickSound'
+@@ -160,7 +161,10 @@ const Row = ({ pack, list, fixedAbove, fixedBelow, top, hovered, chosen, onHover
+     <img
+       className='mcrp-icon' src={pack.icon ?? unknownPackPng} alt='' draggable={false}
+       onError={(e) => {
+-        if (e.currentTarget.src !== unknownPackPng) e.currentTarget.src = unknownPackPng
++        // (once: that image is a file, which can fail too)
++        if (e.currentTarget.dataset.fallback) return
++        e.currentTarget.dataset.fallback = 'true'
++        e.currentTarget.src = unknownPackPng
+       }}
+     />
+     {hovered && <div
+@@ -244,14 +248,24 @@ const matches = (pack: PackInfo, query: string) => {
+   return titleOf(pack).toLowerCase().includes(query) || plain(descriptionParts(pack) as any).includes(query)
+ }
+ 
+-/** files read as packs: the zips and folders added (a pack.mcmeta at their root), the names of the others */
++/**
++ * files read as packs: the zips and folders added (a pack.mcmeta at their root), the names of the others. One that could
++ * not be added (the browser's storage full, the code that reads zips not loaded: the link down) is no bad pack: the
++ * game's notice then (SystemToast.onPackCopyFailure)
++ */
+ const addPackFiles = async (files: PackFile[]) => {
+   const rejected = [] as string[]
++  const failed = [] as string[]
+   for (const file of files) {
+-    // eslint-disable-next-line no-await-in-loop
+-    const id = await addPackFile(file).catch(() => undefined)
+-    if (!id) rejected.push(file.name)
++    try {
++      // eslint-disable-next-line no-await-in-loop
++      if (!(await addPackFile(file))) rejected.push(file.name)
++    } catch (err) {
++      console.warn(`resource pack ${file.name} not added`, err)
++      failed.push(file.name)
++    }
+   }
++  if (failed.length) showNotification(t('pack.copyFailure', 'Failed to copy packs'), failed.join(', '), true)
+   return rejected
+ }
+ 
+diff --git a/src/react/SignEditorProvider.tsx b/src/react/SignEditorProvider.tsx
+index a7aceaa..4b8a5ef 100644
+--- a/src/react/SignEditorProvider.tsx
++++ b/src/react/SignEditorProvider.tsx
+@@ -3,8 +3,14 @@ import { Vec3 } from 'vec3'
+ import { showModal, hideModal, activeModalStack } from '../globalState'
+ import { options } from '../optionsStorage'
+ import { showSignLines, signEditorLines, signLook, type SignLook } from '../blockEntities'
++import { later } from '../laterCode'
+ import { useIsModalActive } from './utilsApp'
+-import SignEditor, { ResultType } from './SignEditor'
++import type { ResultType } from './SignEditor'
++import { laterScreen } from './laterScreen'
++
++const SignEditor = laterScreen(async () => import('./SignEditor'))
++/** the editor of formatted text (its markdown library: 100 KB on the wire), only for who can write it: loaded at their first sign */
++const formattedEditor = process.env.SINGLE_FILE_BUILD ? undefined : later(async () => import('./prosemirror-markdown'), { onlyWhenUsed: true })
+ 
+ 
+ const isWysiwyg = async () => {
+@@ -85,6 +91,18 @@ export default () => {
+     }
+   }
+ 
++  const enableFormatted = (value: boolean) => {
++    setEnableWysiwyg(value)
++    if (!value) return
++    formattedEditor?.().then(({ ProseMirrorView }) => {
++      // (it opens empty: the sign whose lines were typed on while it came keeps the plain editor, the next one has it)
++      const typedOn = unsent.current?.lines.some((line, i) => line !== text.current[i])
++      if (!typedOn) setProseMirrorView(() => ProseMirrorView)
++    }, err => {
++      console.error('The formatted sign editor could not be loaded (the plain one stays)', err)
++    })
++  }
++
+   useMemo(() => {
+     let opened = 0
+     bot._client.on('open_sign_entity', (packet) => {
+@@ -100,15 +118,12 @@ export default () => {
+       const edited = { location, isFrontText, lines, look: signLook(block, isFrontText), id: ++opened }
+       unsent.current = edited
+       setSign(edited)
++      setProseMirrorView(() => formattedEditor?.value?.ProseMirrorView)
+       showModal({ reactType: 'signs-editor-screen' })
+       if (options.wysiwygSignEditor === 'auto') {
+-        void isWysiwyg().then((value) => {
+-          setEnableWysiwyg(value)
+-        })
+-      } else if (options.wysiwygSignEditor === 'always') {
+-        setEnableWysiwyg(true)
++        void isWysiwyg().then(enableFormatted)
+       } else {
+-        setEnableWysiwyg(false)
++        enableFormatted(options.wysiwygSignEditor === 'always')
+       }
+     })
+     // (vanilla's screen closes when its sign is gone)
+@@ -118,12 +133,6 @@ export default () => {
+       if (!edited || !pos || pos.x !== edited.location.x || pos.y !== edited.location.y || pos.z !== edited.location.z) return
+       if (!newBlock.name.includes('sign')) hideModal({ reactType: 'signs-editor-screen' })
+     })
+-
+-    if (!process.env.SINGLE_FILE_BUILD) {
+-      void import('./prosemirror-markdown').then(({ ProseMirrorView }) => {
+-        setProseMirrorView(() => ProseMirrorView)
+-      })
+-    }
+   }, [])
+ 
+   if (!isModalActive || !sign) return null
+diff --git a/src/react/inventory/SmithingArmorStand.tsx b/src/react/inventory/SmithingArmorStand.tsx
+index 0d44c45..6750a3e 100644
+--- a/src/react/inventory/SmithingArmorStand.tsx
++++ b/src/react/inventory/SmithingArmorStand.tsx
+@@ -5,12 +5,13 @@
+ // its feet a block under the box's middle, the view turned by ARMOR_STAND_ANGLE — 25° from above —, its body by 210°,
+ // without its base plate, with its arms, lit as an entity in a screen) and not moving. The renderer makes the stand as it
+ // makes the world's (Entities.previewEntity); the mount preview's renderer and lights draw it (MountModelViewer.tsx).
+-import { useEffect, useRef } from 'react'
++import { useEffect, useRef, useState } from 'react'
+ import * as THREE from 'three'
+ import { useScale } from 'minecraft-inventory/src'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { itemComponent } from 'minecraft-renderer/src/lib/itemUseAnimation'
+ import { removedItemComponents } from 'minecraft-renderer/src/lib/itemLook'
++import { legacyModels, loadLegacyModels } from 'minecraft-renderer/src/three/entity/legacyModels'
+ import { equippableSlot } from '../../equipmentOverlays'
+ import { addEntityInUiLights, entityInUiShading, getPreviewRenderer } from './MountModelViewer'
+ 
+@@ -90,11 +91,16 @@ export const SmithingArmorStand = ({ result }: { result: any }) => {
+   // (SmithingScreen.slotChanged: the result slot changed, the stand dressed again)
+   const resultKey = result ? `${result.type}:${result.count}:${JSON.stringify(result.components ?? result.nbt ?? null)}` : ''
+   const shown = !!bot?.version && versionToNumber(bot.version) >= versionToNumber('1.20')
++  // (its model, one of the renderer's older ones: here since the join, unless the link failed then)
++  const [modelsIn, setModelsIn] = useState(() => !!legacyModels())
++  useEffect(() => {
++    if (!modelsIn) loadLegacyModels().then(() => setModelsIn(true), err => console.warn('smithing table: no armour stand', err))
++  }, [])
+ 
+   useEffect(() => {
+     const container = ref.current
+     const entities = (globalThis as any).world?.entities
+-    if (!container || !shown || typeof entities?.previewEntity !== 'function') return
++    if (!container || !shown || !modelsIn || typeof entities?.previewEntity !== 'function') return
+     const equipment: any[] = [undefined, undefined, undefined, undefined, undefined, undefined]
+     if (result) equipment[previewSlot(result)] = result
+     let made: { object: THREE.Object3D, dispose: () => void } | undefined
+@@ -147,7 +153,7 @@ export const SmithingArmorStand = ({ result }: { result: any }) => {
+       dispose()
+       if (renderer.domElement.parentElement === container) renderer.domElement.remove()
+     }
+-  }, [resultKey, scale, shown])
++  }, [resultKey, scale, shown, modelsIn])
+ 
+   if (!shown) return null
+   return <div
+diff --git a/src/react/inventory/itemTooltipLines.test.ts b/src/react/inventory/itemTooltipLines.test.ts
+index d305a85..5742eb5 100644
+--- a/src/react/inventory/itemTooltipLines.test.ts
++++ b/src/react/inventory/itemTooltipLines.test.ts
+@@ -10,7 +10,7 @@ import { componentToLegacy, itemTooltipComponents, rawItemTooltip, stackOfSlot }
+ import { BLOCK_ENTITY_TYPES, TROPICAL_FISH_PATTERNS } from './itemTooltipData'
+ import { showItemRaw } from './showItemStack'
+ 
+-// (itemTooltipTables.ts listens for the bot when loaded)
++// (itemTooltipTables.ts listens for the world shown when loaded)
+ vi.hoisted(() => {
+   const listeners: Array<() => void> = []
+   ;(globalThis as any).customEvents = { on (_: string, listener: () => void) { listeners.push(listener) }, emit () { for (const l of listeners) l() } }
+@@ -133,8 +133,7 @@ test('26.4: its own disc, potions and mobs, once its world is there', async () =
+     ;(globalThis as any).loadedData = registry
+     const bot: any = Object.assign(new EventEmitter(), { version: '26.4', _client: new EventEmitter() })
+     ;(globalThis as any).bot = bot
+-    ;(globalThis as any).customEvents.emit('mineflayerBotCreated')
+-    bot.emit('spawn')
++    ;(globalThis as any).customEvents.emit('gameLoaded')
+     const freezing = [{ type: 'potion_contents', data: { potionId: 46, customEffects: [] } }]
+     await vi.waitFor(() => expect(tooltip('splash_potion', freezing)).toEqual([['Splash Potion of Freezing', 'white'], ['Freezing (00:45)', 'red']]))
+     expect(tooltip('music_disc_flurry', []).at(-1)?.[1]).toBe('gray')
+diff --git a/src/react/inventory/itemTooltipTables.ts b/src/react/inventory/itemTooltipTables.ts
+index d671f7d..bbcba7c 100644
+--- a/src/react/inventory/itemTooltipTables.ts
++++ b/src/react/inventory/itemTooltipTables.ts
+@@ -1,8 +1,8 @@
+ // (Orthros) The tables an item's tooltip and name read (itemTooltipData.ts, 26.1.2's), as the version played has them: from
+ // 26.3 the block entity types are others in another order, and 26.3's and 26.4's items, potions and effects are not in
+ // the older table (a disc without its song's line, a Potion of Freezing without its effect). Each later version's are a
+-// file of their own (tools/minecraft/item-tooltip-data.mjs --newer), a chunk loaded once such a world is there; until then
+-// 26.1.2's serve.
++// file of their own (tools/minecraft/item-tooltip-data.mjs --newer), a chunk loaded once such a world shows — not with what
++// a first join brings before it (laterCode.ts) —; until then 26.1.2's serve.
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import * as older from './itemTooltipData'
+ 
+@@ -29,8 +29,6 @@ export const useTooltipTablesOf = async (version: string) => {
+   if (wanted === version) use(tables)
+ }
+ 
+-;(globalThis as { customEvents?: typeof customEvents }).customEvents?.on('mineflayerBotCreated', () => {
+-  bot.once('spawn', () => {
+-    void useTooltipTablesOf(bot.version).catch(err => console.warn('the item tooltips of this version are missing', err))
+-  })
++;(globalThis as { customEvents?: typeof customEvents }).customEvents?.on('gameLoaded', () => {
++  void useTooltipTablesOf(bot.version).catch(err => console.warn('the item tooltips of this version are missing', err))
+ })
+diff --git a/src/react/laterScreen.tsx b/src/react/laterScreen.tsx
+new file mode 100644
+index 0000000..b5cdcd5
+--- /dev/null
++++ b/src/react/laterScreen.tsx
+@@ -0,0 +1,37 @@
++// Orthros: a screen whose code is out of the page's first download (laterCode.ts): drawn by its parent as before — where it
++// is drawn only while open —, empty until its code is in.
++import { ComponentType, useEffect, useState } from 'react'
++import { later } from '../laterCode'
++import { useIsModalActive } from './utilsApp'
++
++/** The component `load` gives: `laterScreen(async () => import('./SignEditor'))`, or one it names */
++export const laterScreen = <P extends object>(
++  load: () => Promise<{ default: ComponentType<P> }>,
++  options?: Parameters<typeof later>[1]
++): ComponentType<P> => {
++  const code = later(load, options)
++  const LaterScreen = (props: P) => {
++    const [Screen, setScreen] = useState(() => code.value?.default)
++    useEffect(() => {
++      if (Screen) return
++      let drawn = true
++      code().then(loaded => {
++        if (drawn) setScreen(() => loaded.default)
++      }, err => {
++        console.error('A screen\'s code could not be loaded (opening it again tries again):', err)
++      })
++      return () => {
++        drawn = false
++      }
++    }, [])
++    return Screen ? <Screen {...props} /> : null
++  }
++  return LaterScreen
++}
++
++/** The same for a screen that decides itself whether it is open (`useIsModalActive(modal)`): mounted while that modal is */
++export const laterModal = (modal: string, load: () => Promise<{ default: ComponentType }>): ComponentType => {
++  const Screen = laterScreen(load)
++  const LaterModal = () => (useIsModalActive(modal) ? <Screen /> : null)
++  return LaterModal
++}
+diff --git a/src/reactUi.tsx b/src/reactUi.tsx
+index 5f2f461..da34b8a 100644
+--- a/src/reactUi.tsx
++++ b/src/reactUi.tsx
+@@ -34,15 +34,13 @@ import VisualEffectsPanel from './react/VisualEffectsPanel'
+ import MobileTopButtons from './react/MobileTopButtons'
+ import PauseScreen from './react/PauseScreen'
+ import AdvancementsStatsUi from './react/AdvancementsStatsUi'
+-import SocialInteractionsScreen from './react/SocialInteractionsScreen'
+ import OpenToLanScreen from './react/OpenToLanScreen'
+ import OperatorScreens from './react/OperatorScreens'
+ import SoundMuffler from './react/SoundMuffler'
+ import NowPlayingToast from './react/NowPlayingToast'
+ import SavingIndicator from './react/SavingIndicator'
+-import TouchControls from './react/TouchControls'
+ import widgets from './react/widgets'
+-import { useIsModalActive, useIsWidgetActive } from './react/utilsApp'
++import { useIsModalActive, useIsWidgetActive, useUsingTouch } from './react/utilsApp'
+ import GlobalSearchInput from './react/GlobalSearchInput'
+ import TouchAreasControlsProvider from './react/TouchAreasControlsProvider'
+ import NotificationProvider, { showNotification } from './react/NotificationProvider'
+@@ -100,6 +98,12 @@ import { hadReactUiRegistered } from './clientMods'
+ import { Inventory } from './react/inventory/Inventory'
+ import { CreativeInventoryMount } from './react/inventory/CreativeInventoryMount'
+ import { useUiLanguage } from './uiLanguage'
++import { laterModal, laterScreen } from './react/laterScreen'
++
++// (Orthros: out of the page's first download — laterCode.ts —, as every screen of the game should be)
++const SocialInteractionsScreen = laterModal('social-interactions', async () => import('./react/SocialInteractionsScreen'))
++const TouchControlsButtons = laterScreen(async () => import('./react/TouchControls'), { onlyWhenUsed: true })
++const TouchControls = () => (useUsingTouch() ? <TouchControlsButtons /> : null)
+ 
+ const isFirefox = ua.getBrowser().name === 'Firefox'
+ if (isFirefox) {
+diff --git a/src/resourcePack.ts b/src/resourcePack.ts
+index ae1d5f0..3795d2a 100644
+--- a/src/resourcePack.ts
++++ b/src/resourcePack.ts
+@@ -1,7 +1,6 @@
+ /* eslint-disable no-await-in-loop */
+ import { join, dirname, basename } from 'path'
+ import fs from 'fs'
+-import JSZip from 'jszip'
+ import { proxy } from 'valtio'
+ import { subscribeKey } from 'valtio/utils'
+ import { armorTextures } from 'minecraft-renderer/src/three/entity/armorModels'
+@@ -127,11 +126,22 @@ export const readPackInfo = async (base: string, info: Omit<PackInfo, 'descripti
+   }
+ }
+ 
++/** (Orthros: JSZip, which reads a pack's zip, loaded with the first one — out of the page's first download) */
++const loadJSZip = async () => (await import('jszip')).default
++
+ /** the zip packs' info, by name and size (a zip is read whole to be listed) */
+ const zipInfos = new Map<string, { size: number, info: PackInfo | undefined }>()
+ const readZipPackInfo = async (entry: string, size: number): Promise<PackInfo | undefined> => {
+   const kept = zipInfos.get(entry)
+   if (kept?.size === size) return kept.info
++  let JSZip: Awaited<ReturnType<typeof loadJSZip>>
++  try {
++    JSZip = await loadJSZip()
++  } catch (err) {
++    // (the link down: nothing wrong with the pack — checked when it was added —, listed by its name, read the next time)
++    console.warn(`resource pack ${entry} not read`, err)
++    return { id: `file/${entry}`, entry, kind: 'zip', title: entry, description: '', compatibility: 'compatible' }
++  }
+   let info: PackInfo | undefined
+   try {
+     const zip = await JSZip.loadAsync(await fs.promises.readFile(join(PACKS_DIR, entry)))
+@@ -188,8 +198,10 @@ const freePackName = async (name: string) => {
+ /**
+  * A pack zip checked (pack.mcmeta at its root: a pack, as the game reads one) and added to the player's packs as it is —
+  * the game copies it into its packs folder (PackSelectionScreen.copyPacks) —; its id, or undefined when it is no pack.
++ * Throws when it could not be read or kept (JSZip not loaded, no room left).
+  */
+ export const addLocalPackZip = async (data: ArrayBuffer, fileName: string): Promise<string | undefined> => {
++  const JSZip = await loadJSZip()
+   const zip = await JSZip.loadAsync(data).catch(() => null)
+   if (!zip?.file('pack.mcmeta')) return undefined
+   await mkdirRecursive(PACKS_DIR)
+diff --git a/src/shims/aesJs.js b/src/shims/aesJs.js
+new file mode 100644
+index 0000000..7bc4fef
+--- /dev/null
++++ b/src/shims/aesJs.js
+@@ -0,0 +1,3 @@
++// Orthros: aes-js left out of the client: minecraft-protocol's fallback (transforms/encryption.js) for a crypto without
++// aes-128-cfb8, which the client's has (cryptoRest.js).
++module.exports = {}
+diff --git a/src/shims/crypto.js b/src/shims/crypto.js
+index 8209ea2..bfe10ec 100644
+--- a/src/shims/crypto.js
++++ b/src/shims/crypto.js
+@@ -1,5 +1,52 @@
+ //@ts-check
+-export * from 'crypto-browserify'
++// Orthros: what a join to an offline server and single player use of Node's crypto — the hashes, the random bytes — is in
++// the page's first download; the rest (ciphers, RSA, elliptic curves, Diffie-Hellman: crypto-browserify, 60 KB on the
++// wire) is a chunk, cryptoRest.js, which an online server's encrypted login brings: minecraft-protocol's client/encrypt.js
++// asks for the shared secret's random bytes by callback first — nothing else here does —, so they come once it is in.
++import getRandomBytes from 'randombytes'
++
++/** crypto-browserify, once it was loaded */
++let rest
++export const loadCryptoRest = async () => {
++  rest ??= await import('./cryptoRest')
++  return rest
++}
++
++export { default as createHash } from 'create-hash'
++export { randomFill, randomFillSync } from 'randomfill'
++
++/** @param {number} size @param {(err: Error | null, bytes?: Buffer) => void} [callback] */
++export function randomBytes(size, callback) {
++  if (!callback) return getRandomBytes(size)
++  loadCryptoRest().then(() => getRandomBytes(size, callback), callback)
++}
++
++const fromRest = name => (...args) => {
++  if (!rest) throw new Error(`crypto.${name} is not loaded (loadCryptoRest, src/shims/crypto.js)`)
++  return rest[name](...args)
++}
++export const createHmac = fromRest('createHmac')
++export const pbkdf2 = fromRest('pbkdf2')
++export const pbkdf2Sync = fromRest('pbkdf2Sync')
++export const createCipheriv = fromRest('createCipheriv')
++export const createDecipheriv = fromRest('createDecipheriv')
++export const getCiphers = fromRest('getCiphers')
++export const createSign = fromRest('createSign')
++export const createVerify = fromRest('createVerify')
++export const publicEncrypt = fromRest('publicEncrypt')
++export const privateEncrypt = fromRest('privateEncrypt')
++export const publicDecrypt = fromRest('publicDecrypt')
++export const privateDecrypt = fromRest('privateDecrypt')
++/** (crypto-browserify's RSA paddings) */
++export const constants = {
++  RSA_PKCS1_PADDING: 1,
++  RSA_SSLV23_PADDING: 2,
++  RSA_NO_PADDING: 3,
++  RSA_PKCS1_OAEP_PADDING: 4,
++  RSA_X931_PADDING: 5,
++  RSA_PKCS1_PSS_PADDING: 6,
++}
++
+ export function createPublicKey() { }
+ 
+ // not in crypto-browserify, used by minecraft-protocol's server (login success sessionId).
+diff --git a/src/shims/cryptoRest.js b/src/shims/cryptoRest.js
+new file mode 100644
+index 0000000..839d545
+--- /dev/null
++++ b/src/shims/cryptoRest.js
+@@ -0,0 +1,2 @@
++// Orthros: the whole of crypto-browserify, the chunk crypto.js loads for an online server's encrypted login
++export * from 'crypto-browserify'
+diff --git a/src/shims/minecraftData.ts b/src/shims/minecraftData.ts
+index 4703112..554b08c 100644
+--- a/src/shims/minecraftData.ts
++++ b/src/shims/minecraftData.ts
+@@ -35,7 +35,7 @@ let partsMerged = 0
+ const partFetches = [] as Array<Promise<any> | undefined>
+ const partUrl = (i: number) => new URL(`mc-data/${mcDataParts!.files[i]}`, location.href).href
+ /** how many parts the data of `version` needs */
+-const partsFor = (version: string) => Math.min(partOf(version, mcDataParts!.newest) + 1, mcDataParts!.files.length)
++const partsFor = (version: string) => Math.min(partOf(version) + 1, mcDataParts!.files.length)
+ const mergeParts = (count: number, part: (i: number) => any) => {
+   for (; partsMerged < count; partsMerged++) {
+     if (partsMerged === 0) optimizedDataResolver.resolve(part(0))
+diff --git a/src/shims/minecraftProtocolServer.js b/src/shims/minecraftProtocolServer.js
+new file mode 100644
+index 0000000..b2c71fc
+--- /dev/null
++++ b/src/shims/minecraftProtocolServer.js
+@@ -0,0 +1,12 @@
++// Orthros: in place of minecraft-protocol's createServer.js where its index requires it (rsbuildSharedConfig.ts): the
++// protocol's server half (its login, node-rsa: 23 KB on the wire) is loaded with what runs a server in the page — single
++// player's chunk, a packets replay: src/protocolServer.ts —, out of the page's first download.
++let createServer
++module.exports = (...args) => {
++  if (!createServer) throw new Error('minecraft-protocol\'s server is not loaded (src/protocolServer.ts)')
++  return createServer(...args)
++}
++/** the real one, once loaded */
++module.exports.provide = fn => {
++  createServer = fn
++}
+diff --git a/src/shims/protodefValidator.js b/src/shims/protodefValidator.js
+new file mode 100644
+index 0000000..f68d108
+--- /dev/null
++++ b/src/shims/protodefValidator.js
+@@ -0,0 +1,9 @@
++// Orthros: protodef's schema validator (protodef-validator, its ajv) left out of the client — 28 KB on the wire in the
++// page's first download, as much in the mesher's worker, and two dozen JSON schemas compiled at the start of each: it
++// checks the shape of protocol definitions, which here are minecraft-data's, checked by its own tests. A definition that is
++// wrong fails where it is compiled or read instead.
++module.exports = class Validator {
++  addType() {}
++  validateType() {}
++  validateProtocol() {}
++}
+diff --git a/src/slowLinkStartup.ts b/src/slowLinkStartup.ts
+index 9563d2f..fa86227 100644
+--- a/src/slowLinkStartup.ts
++++ b/src/slowLinkStartup.ts
+@@ -13,10 +13,13 @@ import blocksAtlas from 'mc-assets/dist/blocksAtlasLatest.png'
+ import itemsAtlas from 'mc-assets/dist/itemsAtlasLatest.png'
+ import blocksAnimationsAtlas from 'mc-assets/dist/blocksAnimationsAtlas.png'
+ import { subscribeKey } from 'valtio/utils'
++import { loadLegacyModels } from 'minecraft-renderer/src/three/entity/legacyModels'
+ import { miscUiState } from './globalState'
+ import { gameLanguageState } from './gameLanguageState'
+ import { loadingTimerState } from './react/LoadingTimer'
+ import { rendererMesherFiles, rendererMesherScript } from './core/mesherWorkerPreload'
++import { loadLaterCode } from './laterCode'
++import './lateImages'
+ import { preloadLocalServer } from './localServerLoader'
+ 
+ /** a connection's loading runs: from Join (connect) until the world shows or the connection ends */
+@@ -95,6 +98,26 @@ const fetchAhead = async (url: string) => {
+   await response.arrayBuffer()
+ }
+ 
++/** what a join draws its world with, once its game data is here */
++const JOIN_TEXTURES: Array<() => Promise<unknown>> = [
++  async () => import('mc-assets/dist/blockStatesModels.json'),
++  async () => fetchAhead(blocksAtlas),
++  async () => fetchAhead(itemsAtlas),
++  async () => fetchAhead(blocksAnimationsAtlas),
++]
++/**
++ * Those asked for together (index.ts, as a join's game data came): the resources manager asks for each only once it has
++ * read the one before, a round trip and that reading during which a slow link stayed idle — it finds them on their way.
++ * Then the renderer's older entity models (its legacyModels.ts: zombies, skeletons, spiders…, 90 KB on the wire): the
++ * link has nothing else to bring while the atlases are read and the connection starts, and they are there before the
++ * first mob, 2 s before the world shows at 85 KB/s, which comes no later for them — asked for as it showed, they shared
++ * the link with its chunks and the sounds, and hostile mobs stayed unseen for 5 s.
++ */
++export const loadJoinTextures = async () => {
++  await Promise.allSettled(JOIN_TEXTURES.map(async load => load())) // (a failure: the resources manager's own request tells it)
++  await loadLegacyModels().catch(err => console.error('The older entity models could not be loaded', err))
++}
++
+ /** What a server join loads first, in its order */
+ const JOIN_FIRST: Array<() => Promise<unknown>> = [
+   // (the menu background asks for it as soon as the page is loaded, and starts the panorama after it — appViewer.ts
+@@ -102,12 +125,10 @@ const JOIN_FIRST: Array<() => Promise<unknown>> = [
+   async () => window._LOAD_MC_DATA(),
+   // (the mesher the renderer starts: the WASM one's worker by default — not mesher.js, the JavaScript mesher's)
+   async () => fetchAhead(rendererMesherScript()),
+-  async () => import('mc-assets/dist/blockStatesModels.json'),
+-  async () => fetchAhead(blocksAtlas),
+-  async () => fetchAhead(itemsAtlas),
+-  async () => fetchAhead(blocksAnimationsAtlas),
++  ...JOIN_TEXTURES,
+   async () => Promise.all(rendererMesherFiles().map(fetchAhead)),
+   async () => document.fonts.load('1em mojangles'),
++  async () => loadLegacyModels(),
+ ]
+ 
+ const prefetchJoinData = async () => {
+@@ -125,9 +146,15 @@ const prefetchJoinData = async () => {
+     }
+     // (then single player's code, on a fast link only — on a slow one it comes when Singleplayer is opened —, when the
+     // page's thread is idle: its scripts run as they come)
++    // (and what else came out of the page's first download: laterCode.ts — on a slow link, once a world has shown)
+     if (onTitleScreen() && !slowLink()) {
+-      if (typeof requestIdleCallback === 'function') requestIdleCallback(preloadLocalServer, { timeout: 2000 })
+-      else setTimeout(preloadLocalServer, 0)
++      void loadLaterCode()
++      // (not for a join started meanwhile: its own downloads and work first)
++      const preload = () => {
++        if (onTitleScreen()) preloadLocalServer()
++      }
++      if (typeof requestIdleCallback === 'function') requestIdleCallback(preload, { timeout: 2000 })
++      else setTimeout(preload, 0)
+     }
+   } finally {
+     ahead = 'ended'
+diff --git a/src/worldArchive.ts b/src/worldArchive.ts
+index d723693..51195fb 100644
+--- a/src/worldArchive.ts
++++ b/src/worldArchive.ts
+@@ -1,7 +1,6 @@
+ // The browser world's real ZIP export, shared by backups and the copy to Orthros. Read-only BrowserFS operations.
+ import fs from 'fs'
+ import { join } from 'path'
+-import JSZip from 'jszip'
+ 
+ export class WorldArchiveSizeError extends Error {
+   constructor () { super('World ZIP exceeds the size limit'); this.name = 'WorldArchiveSizeError' }
+@@ -12,6 +11,8 @@ export class WorldArchiveSizeError extends Error {
+  * ZIP — and four times it of files, what Orthros unpacks at most: no need to pack more.
+  */
+ export const createWorldZip = async (worldPath: string, maxBytes?: number): Promise<Blob> => {
++  // (Orthros: loaded when a world is exported — out of the page's first download)
++  const { default: JSZip } = await import('jszip')
+   const zip = new JSZip()
+   let bytes = 0
+   const addFolder = async (folder: string, relative = '') => {

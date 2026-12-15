@@ -42,7 +42,7 @@ export function lanAddress(host) {
  * `upgrade(req, socket, url)` (the browser host's channel, false for other paths), and for the gateway `at(host)` (the open
  * world an address names, or null), `mayJoin(req, room)` and `dial(room, name, localAddress)` (a promise of the guest's
  * connection: a socket to the private world's port, or a channel of the browser host's; rejected with the reason the
- * client is told: 'closed', 'full').
+ * client is told: 'closed', 'full', 'host' — the name of the world's own player).
  * `allowed(req, version)`: the player may play the version (D170 libraries). `worlds`: minecraftWorlds' world(),
  * publish() and admit() (the private worlds' manager).
  */
@@ -107,11 +107,17 @@ export function minecraftLan({ getManifest, accept, registry, identify = () => u
       const mine = [...rooms.values()].find((r) => r.kind === 'world' && r.world === id && r.owner === owner);
       // (open already: the game says on which port — here, which code)
       if (mine && await alive(mine)) { send(200, { ...view(mine, who), already: true }); return; }
-      const host = registry.mine(version, who)[0];
-      if (!host) { send(409, { error: 'name' }); return; }
+      const names = registry.mine(version, who);
+      if (!names.length) { send(409, { error: 'name' }); return; }
       if (rooms.size >= maxRooms) { send(503, { error: 'full' }); return; }
-      let status, out;
-      try { [status, out] = await worlds.publish(version, id, owner, { gameMode, commands }); } catch { send(503, { error: 'offline' }); return; }
+      // (its host is who plays in it: the name its server was started for, one of this player's still — not a guest
+      // account's of before it was named, nor a name given up since: the world played again takes the new one first)
+      let status, out, host;
+      try {
+        host = (await worlds.world(version, id, owner))?.player ?? names[0];
+        if (!names.includes(host)) { send(409, { error: 'renamed' }); return; }
+        [status, out] = await worlds.publish(version, id, owner, { gameMode, commands });
+      } catch { send(503, { error: 'offline' }); return; }
       if (status !== 200 || !out?.world) { send(status === 200 ? 502 : status, out ?? { error: 'offline' }); return; }
       for (const r of rooms.values()) if (r.owner === owner) close(r, 'its host opened another world');
       // (its guests join with the version of the server that runs it, as its manager says — the manifest's only from a
@@ -215,7 +221,8 @@ export function minecraftLan({ getManifest, accept, registry, identify = () => u
     async dial(room, name, localAddress) {
       if (!await alive(room)) throw new Error('closed');
       if (room.kind === 'world') {
-        const port = await worlds.admit(room.version, room.world, room.owner, name).catch(() => null);
+        const { port, error } = await worlds.admit(room.version, room.world, room.owner, name).catch(() => ({ error: 'closed' }));
+        if (error === 'host') throw new Error('host');
         // (not let in: its world stopped or no longer open — asked again now, the room closed then; never "full": the
         // world's own server tells a guest that, in its words)
         if (!port) { room.checked = null; await alive(room); throw new Error('closed'); }

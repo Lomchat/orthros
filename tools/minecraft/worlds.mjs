@@ -1,5 +1,5 @@
 // The private worlds of a Minecraft version (docs/browser-ports.md, "Minecraft ports", "Private worlds"), run by
-// systemd (tools/minecraft/orthros-minecraft@.service, instance = the manifest id): each signed-in player's single-player
+// systemd (tools/minecraft/orthros-minecraft@.service, instance = the manifest id): each Orthros account's single-player
 // worlds on Mojang's own dedicated server of the game (minecraft.worlds.server: tools/minecraft/install-server.mjs), one
 // JVM per world, on 127.0.0.1 only — players reach a world through the Orthros server's gateway, its owner only
 // (src/server/ports/minecraft-worlds.js). A world starts when its owner plays it (one of an account's at a time, at most
@@ -12,13 +12,17 @@
 // they load —, after a copy kept beside it (backups/<date>_world.zip, the game's backup name; outside the account's
 // quota, within its margin up to QUOTA_STOP times it — refused, 409 room, when the margin cannot hold it); a world of
 // a newer release is not started (409 newer).
+// An account is a guest's (D173) when the Orthros server says so (`guest`, with each request it makes for a player:
+// 1 / 0 in an address, true / false in a body): fewer worlds and less disk (minecraft.worlds.guest). Its worlds follow it
+// (/accounts).
 // The Orthros server lists, creates and plays them over HTTP on 127.0.0.1:<minecraft.worlds.control>, for an account:
 //   GET  /worlds?owner=           { worlds: [world], usage: { bytes, quota }, maxWorlds, running, maxRunning, clientVersion }
 //   POST /worlds { owner, world } 201 { world } (worldRequest's settings)
 //   GET  /worlds/<id>?owner=      { world } — state: stopped, starting, running, stopping, failed (+ error), optimizing;
 //                                 while it starts its `stage` (backup: its copy; upgrade: an older world's files
 //                                 upgraded; optimize) and `progress`; `clientVersion` (the version that joins it) and
-//                                 `versionStatus` (older, newer: its data's release against this server's)
+//                                 `versionStatus` (older, newer: its data's release against this server's); while its
+//                                 server runs, `player`: the name it was started for
 //   POST /worlds/<id>/play { owner, player }   202 { world } (started, or running already), 503 { error: full | memory },
 //                                              409 { error: quota } (the account's worlds over its quotaMB), room (no
 //                                              room for an older world's copy), newer, busy (optimizing)
@@ -34,7 +38,8 @@
 //                                              ops.json entry keeps level 4), and the ban lists emptied at each start —;
 //                                              it stays open while it runs, and stops once its owner has been away a minute
 //   POST /worlds/<id>/admit { owner, player }  a guest let into a world open to LAN (its name on the whitelist):
-//                                              { port }; player null: the game's status request
+//                                              { port }; player null: the game's status request; 409 host: the name
+//                                              its owner plays it with, whoever has it now
 //   POST /worlds/<id>/optimize { owner, backup, eraseCache }   the game's Optimize World (EditWorldScreen →
 //                                              OptimizeWorldScreen): the world stopped, saved, if it runs, a copy kept
 //                                              first with `backup` (as before an upgrade), then its server run once with
@@ -43,6 +48,8 @@
 //                                              `optimize` progress (the server's log) until then; 409 busy (an export,
 //                                              an optimization or a start under way), room, newer
 //   POST /worlds/<id>/rename { owner, name }, POST /worlds/<id>/delete { owner }
+//   POST /accounts { from, into }              account `from` merged into `into` (its worlds are `into`'s, all of them,
+//                                              whatever its limits), or deleted (into null: its worlds too)
 //   GET  /worlds/<id>/export?owner=            the world folder as a zip (409 busy: one export of a world at a time)
 // A world's console is its RCON on 127.0.0.1:<its port + 100> (a new password at each start).
 // Usage: node tools/minecraft/worlds.mjs <manifest> [--games-dir <dir>] [--engines-dir <dir>] [--state <dir>] [--java <path>]
@@ -83,7 +90,7 @@ const java = arg('--java') ?? process.env.ORTHROS_MINECRAFT_JAVA ?? [`/usr/lib/j
 
 const IDLE = W.idleSeconds, QUIT_GRACE = 60; // (seconds: a world without players stopped after IDLE — after QUIT_GRACE once its player saved and quit)
 const FLOOR_MB = Number(process.env.ORTHROS_MINECRAFT_FLOOR_MB ?? 16384); // (the machine's free memory left to the other services)
-const QUOTA = W.quotaMB * 1048576, QUOTA_STOP = 1.5; // (an account's disk; a world played on past QUOTA_STOP times it is stopped)
+const QUOTA_STOP = 1.5; // (a world played on past QUOTA_STOP times its account's disk is stopped)
 /** The memory limit of this process' cgroup and its parents (the unit's MemoryMax), in MB: Infinity without one. */
 const cgroupLimitMB = () => {
   let limit = Infinity;
@@ -122,6 +129,16 @@ const writeMeta = (w) => {
   try { fs.writeFileSync(tmp, JSON.stringify(w.meta, null, 2)); fs.renameSync(tmp, f); } catch (e) { console.error(`${f}: ${e.message}`); }
 };
 /**
+ * A world's folder under its account's: moved there when its account was merged into another (orthros-world.json's owner
+ * is the one that counts), once nothing runs or reads in it.
+ */
+const settle = (w) => {
+  const dir = path.join(root, ownerDir(w.owner), w.id), from = path.dirname(w.dir);
+  if (w.dir === dir || w.child || w.pending || w.exporting || w.optimizing) return;
+  try { fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.renameSync(w.dir, dir); w.dir = dir; } catch (e) { console.error(`${w.dir}: ${e.message}`); return; }
+  try { fs.rmdirSync(from); } catch { /* other worlds in it */ }
+};
+/**
  * The game's version of a world's data (its level.dat: levelDatVersion) — null when it has none (never played); a
  * level.dat that cannot be read counts as older than any (dataVersion -1: copied before a server writes in it).
  */
@@ -141,6 +158,7 @@ for (const o of fs.existsSync(root) ? fs.readdirSync(root) : []) {
     if (!args.includes('--report')) for (const f of (() => { try { return fs.readdirSync(path.join(dir, 'backups')); } catch { return []; } })()) if (f.endsWith('.part')) fs.rmSync(path.join(dir, 'backups', f), { force: true });
   }
 }
+if (!args.includes('--report')) for (const w of worlds.values()) settle(w);
 const older = [...worlds.values()].filter((w) => w.level && w.level.dataVersion < release.dataVersion).length;
 console.log(`${id}: ${worlds.size} worlds${older ? ` (${older} of an older version: upgraded at their next start, after a copy)` : ''}, Minecraft ${release.version} (${W.server}), ports ${W.ports[0]}-${W.ports[1]}, at most ${MAX_RUNNING} running`);
 
@@ -152,6 +170,15 @@ const worldSize = (w) => { if (w.size === null || w.child) { try { w.size = size
 const backupsSize = (w) => { try { return sizeOf(path.join(w.dir, BACKUPS)); } catch { return 0; } };
 const usage = (owner) => [...worlds.values()].filter((w) => w.owner === owner).reduce((n, w) => n + worldSize(w), 0);
 const running = () => [...worlds.values()].filter((w) => w.child);
+/** The accounts that are guests' (the Orthros server says it with each request; kept in their worlds' orthros-world.json). */
+const guests = new Set([...worlds.values()].filter((w) => w.meta.guest).map((w) => w.owner));
+function noteGuest(owner, guest) {
+  if (typeof owner !== 'string' || typeof guest !== 'boolean' || guests.has(owner) === guest) return;
+  if (guest) guests.add(owner); else guests.delete(owner);
+  for (const w of worlds.values()) if (w.owner === owner && !!w.meta.guest !== guest) { w.meta.guest = guest || undefined; writeMeta(w); }
+}
+/** An account's most worlds and its disk, in bytes. */
+const limitsOf = (owner) => { const l = guests.has(owner) ? W.guest : W; return { maxWorlds: l.maxWorlds, quota: l.quotaMB * 1048576 }; };
 const availableMB = () => Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? 0) / 1024;
 
 const view = (w) => ({
@@ -164,7 +191,7 @@ const view = (w) => ({
   // (the client version that joins it: its server's; and how its data compares with that server's — older: upgraded at
   // its next start, after a copy; newer: not started —, as the game's list marks such a world's version)
   clientVersion: W.clientVersion, ...(w.level && w.level.dataVersion !== release.dataVersion ? { versionStatus: w.level.dataVersion < release.dataVersion ? 'older' : 'newer' } : {}),
-  state: w.optimizing ? 'optimizing' : w.pending ? 'starting' : w.state, ...(w.error ? { error: w.error } : {}), ...(w.child && w.state === 'running' && !w.optimizing ? { port: w.port } : {}),
+  state: w.optimizing ? 'optimizing' : w.pending ? 'starting' : w.state, ...(w.error ? { error: w.error } : {}), ...(w.child && w.state === 'running' && !w.optimizing ? { port: w.port, player: w.meta.player } : {}),
   ...(w.progress !== undefined ? { progress: w.progress } : {}), ...(w.stage ? { stage: w.stage } : {}),
   ...(w.optimize ? { optimize: { state: w.optimize.state, status: w.optimize.status, done: w.optimize.done, total: w.optimize.total, percent: w.optimize.percent } } : {}),
   ...(w.lan ? { lan: { gameMode: w.lan.gameMode, commands: w.lan.commands } } : {}),
@@ -177,7 +204,7 @@ const view = (w) => ({
 const backupRoom = (w) => {
   let folder = 0; try { folder = sizeOf(path.join(w.dir, 'world')); } catch { /* none */ }
   const mine = [...worlds.values()].filter((o) => o.owner === w.owner);
-  return mine.reduce((n, o) => n + worldSize(o) + backupsSize(o), 0) + folder <= QUOTA_STOP * QUOTA;
+  return mine.reduce((n, o) => n + worldSize(o) + backupsSize(o), 0) + folder <= QUOTA_STOP * limitsOf(w.owner).quota;
 };
 
 /**
@@ -279,7 +306,7 @@ function launch(w, player, { upgrade = false, optimize = null } = {}) {
       Object.assign(w.optimize, w.optimize.ready && w.optimize.finished && !w.optimize.failed ? { state: 'done', status: 'optimizeWorld.stage.finished', percent: 100 } : { state: 'failed', status: 'optimizeWorld.stage.failed' });
       console.log(`world ${w.id} "${w.meta.name}": optimization ${w.optimize.state} (${w.optimize.done} / ${w.optimize.total} chunks)`);
     }
-    writeMeta(w);
+    writeMeta(w); settle(w);
   }
   console.log(`world ${w.id} "${w.meta.name}" (${w.owner}) ${optimize ? `optimizing on ${port}${optimize.eraseCache ? ', its cached data erased' : ''}` : `starting on ${port} for ${player}${upgrade ? `, upgraded from ${w.level?.name ?? '?'} to ${release.version}` : ''}`}`);
 }
@@ -403,7 +430,7 @@ async function probe(w) {
   else if (w.paused) { w.paused = false; w.rcon?.command('tick unfreeze').catch(() => {}); }
   // (an account well over its disk — a world played on keeps growing: flights over new land —: stopped, saved, and not
   // played again until the account frees room, play's 'quota'; its files' size read every minute)
-  if (ticks % 60 < 5 && usage(w.owner) > QUOTA_STOP * QUOTA) { w.error = 'quota'; halt(w, `its account is over ${QUOTA_STOP} × its disk quota`); return; }
+  if (ticks % 60 < 5 && usage(w.owner) > QUOTA_STOP * limitsOf(w.owner).quota) { w.error = 'quota'; halt(w, `its account is over ${QUOTA_STOP} × its disk quota`); return; }
   // (stopped IDLE s after its last player left; QUIT_GRACE s after its player saved and quit)
   const quit = !!w.quitAt && !w.players;
   if (quit ? Date.now() - w.quitAt > QUIT_GRACE * 1000 : idleFor(w, w.players, IDLE)) halt(w, quit ? 'its player saved and quit' : `${IDLE} s without players`);
@@ -472,7 +499,7 @@ async function play(w, player) {
   if (w.optimizing) return [409, { error: 'busy' }];
   if (w.pending || (w.child && !w.stopping && w.meta.player === player)) return [w.state === 'running' && !w.pending ? 200 : 202, { world: view(w) }];
   // (an account over its disk quota plays none of its worlds until it frees room: a played world grows)
-  if (usage(w.owner) >= QUOTA) return [409, { error: 'quota' }];
+  if (usage(w.owner) >= limitsOf(w.owner).quota) return [409, { error: 'quota' }];
   const { error, upgrade, upgradeCopy } = versionCheck(w);
   if (error) { console.log(`world ${w.id}: not started (${error})`); return [409, { error }]; }
   // (one of an account's worlds at a time: the game runs one; another of its own stopped first, saved)
@@ -586,8 +613,9 @@ function convertBrowserWorld(archive, worldDir, player, signal) {
 }
 
 function importQuota(owner, bytes) {
-  if ([...worlds.values()].filter((w) => w.owner === owner).length >= W.maxWorlds) return 'many';
-  return usage(owner) + bytes >= QUOTA ? 'quota' : null;
+  const { maxWorlds, quota } = limitsOf(owner);
+  if ([...worlds.values()].filter((w) => w.owner === owner).length >= maxWorlds) return 'many';
+  return usage(owner) + bytes >= quota ? 'quota' : null;
 }
 
 /** Publish a private world only once its data and the original archive are on disk. */
@@ -599,7 +627,7 @@ async function importBrowserWorld(req, res, owner, player) {
   if (running().length > MAX_DURING_IMPORT) return [503, { error: 'full' }];
   if (availableMB() - IMPORT_MB < FLOOR_MB) return [503, { error: 'memory' }];
   const cancel = new AbortController();
-  importing = cancel;
+  importing = Object.assign(cancel, { owner });
   const abort = () => cancel.abort();
   res.once('close', abort);
   let stage;
@@ -616,9 +644,11 @@ async function importBrowserWorld(req, res, owner, player) {
     await fs.promises.writeFile(archive, bytes, { flag: 'wx', mode: 0o600, signal: cancel.signal });
     const result = await convertBrowserWorld(archive, path.join(stage, 'world'), player, cancel.signal);
     cancel.signal.throwIfAborted();
+    if (result.failed) throw Object.assign(new Error('world conversion out of time'), { status: 504, error: result.failed });
     if (result.refused) {
-      console.log(`browser world import refused for ${owner}: ${result.refused}`);
-      return [422, { error: 'importUnsupported' }];
+      console.log(`browser world import refused for ${owner}: ${result.refused} ${JSON.stringify(result.detail)}`);
+      // (why, for the player: refusalReason, and what it names — an item, a block, a file of the archive)
+      return result.reason === 'size' ? [413, { error: 'importSize', reason: 'world' }] : [422, { error: 'importUnsupported', reason: result.reason, detail: result.detail }];
     }
     const checked = worldRequest(result.settings);
     if (checked.error) throw new Error(`imported world settings: ${checked.error}`);
@@ -627,7 +657,7 @@ async function importBrowserWorld(req, res, owner, player) {
       wid = randomBytes(6).toString('hex');
       dir = path.join(accountDir, wid);
     } while (worlds.has(wid) || fs.existsSync(dir));
-    const meta = { id: wid, owner, player, name: checked.world.name, created: Date.now(), version: release.version, settings: checked.world };
+    const meta = { id: wid, owner, guest: guests.has(owner) || undefined, player, name: checked.world.name, created: Date.now(), version: release.version, settings: checked.world };
     const w = { id: wid, owner, dir: stage, meta, state: 'stopped', child: null, size: null };
     w.level = readLevel(w);
     if (w.level?.dataVersion !== release.dataVersion) throw new Error('imported world has an unexpected data version');
@@ -652,12 +682,46 @@ async function importBrowserWorld(req, res, owner, player) {
   }
 }
 
+/** A world gone, files and all: its server stopped at once, its folder out of the way, removed next. */
+async function removeWorld(w) {
+  if (w.child) await halt(w, 'deleted', { save: false });
+  // (stopping already, its world being saved: not waited for, nor left writing in a folder being removed)
+  if (w.child) await stopChild(w.child, { signal: 'SIGKILL' });
+  worlds.delete(w.id);
+  const gone = `${w.dir}.deleted-${Date.now()}`; fs.renameSync(w.dir, gone);
+  fs.promises.rm(gone, { recursive: true, force: true }).then(() => fs.promises.rmdir(path.dirname(gone)).catch(() => { /* other worlds in it */ }), (e) => console.error(`${gone}: ${e.message}`));
+  console.log(`world ${w.id} "${w.meta.name}" deleted`);
+}
+
+/**
+ * Account `from` merged into `into`: its worlds are `into`'s — one being played goes on, its folder moved once it has
+ * stopped (settle), its player's files at its next start when the name changes (movePlayer) —, or deleted (`into` null),
+ * its worlds with it. Asked again, nothing is left to do.
+ */
+async function goneAccount(from, into) {
+  const account = (o) => typeof o === 'string' && /^u:[\w-]{1,64}$/.test(o);
+  if (!account(from) || (into !== null && (!account(into) || into === from))) return [400, { error: 'account' }];
+  // (a browser world on its way into it: not published for an account that is gone)
+  if (importing?.owner === from) importing.abort();
+  const mine = [...worlds.values()].filter((w) => w.owner === from);
+  for (const w of mine) {
+    if (into === null) { await removeWorld(w); continue; }
+    w.owner = into; Object.assign(w.meta, { owner: into, guest: guests.has(into) || undefined }); writeMeta(w); settle(w);
+  }
+  guests.delete(from);
+  if (mine.length) console.log(`${from} ${into === null ? 'deleted' : `merged into ${into}`}: ${mine.length} worlds ${into === null ? 'deleted' : 'moved'}`);
+  return [200, { worlds: mine.length }];
+}
+
 const control = controlServer(W.control, async (req, url, res) => {
-  const owner = url.searchParams.get('owner');
+  const owner = url.searchParams.get('owner'), guest = url.searchParams.get('guest');
+  if (owner && guest !== null) noteGuest(owner, guest === '1');
+  if (url.pathname === '/accounts' && req.method === 'POST') { const body = await readJson(req, 1024); return goneAccount(body?.from, body?.into); }
   if (url.pathname === '/worlds' && req.method === 'GET') {
     if (!owner) return [400, { error: 'owner' }];
     const mine = [...worlds.values()].filter((w) => w.owner === owner).map(view).sort((a, b) => (b.lastPlayed ?? b.created) - (a.lastPlayed ?? a.created));
-    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota: QUOTA }, maxWorlds: W.maxWorlds, running: running().length, maxRunning: MAX_RUNNING, clientVersion: W.clientVersion, browserImport: BROWSER_IMPORT }];
+    const { maxWorlds, quota } = limitsOf(owner);
+    return [200, { worlds: mine, usage: { bytes: mine.reduce((n, w) => n + w.size, 0), quota }, maxWorlds, running: running().length, maxRunning: MAX_RUNNING, clientVersion: W.clientVersion, browserImport: BROWSER_IMPORT }];
   }
   if (url.pathname === '/worlds/import' && req.method === 'POST') {
     const result = await importBrowserWorld(req, res, owner, url.searchParams.get('player'));
@@ -668,13 +732,14 @@ const control = controlServer(W.control, async (req, url, res) => {
     const body = await readJson(req, 4096), checked = worldRequest(body?.world);
     if (typeof body?.owner !== 'string' || !body.owner) return [400, { error: 'owner' }];
     if (checked.error) return [400, checked];
-    const mine = [...worlds.values()].filter((w) => w.owner === body.owner);
-    if (mine.length >= W.maxWorlds) return [409, { error: 'many' }];
-    if (usage(body.owner) >= QUOTA) return [409, { error: 'quota' }];
+    noteGuest(body.owner, body.guest);
+    const mine = [...worlds.values()].filter((w) => w.owner === body.owner), { maxWorlds, quota } = limitsOf(body.owner);
+    if (mine.length >= maxWorlds) return [409, { error: 'many' }];
+    if (usage(body.owner) >= quota) return [409, { error: 'quota' }];
     let wid; do wid = randomBytes(6).toString('hex'); while (worlds.has(wid));
     const dir = path.join(root, ownerDir(body.owner), wid);
     fs.mkdirSync(dir, { recursive: true });
-    const w = { id: wid, owner: body.owner, dir, meta: { id: wid, owner: body.owner, name: checked.world.name, created: Date.now(), version: release.version, settings: checked.world }, state: 'stopped', child: null, size: null };
+    const w = { id: wid, owner: body.owner, dir, meta: { id: wid, owner: body.owner, guest: guests.has(body.owner) || undefined, name: checked.world.name, created: Date.now(), version: release.version, settings: checked.world }, state: 'stopped', child: null, size: null };
     writeMeta(w); worlds.set(wid, w);
     console.log(`world ${wid} "${w.meta.name}" created for ${body.owner}`);
     return [201, { world: view(w) }];
@@ -691,6 +756,7 @@ const control = controlServer(W.control, async (req, url, res) => {
   }
   if (req.method !== 'POST' || !action || action === 'export') return [405, { error: 'method' }];
   const body = await readJson(req, 1024), w = own(wid, body?.owner);
+  noteGuest(w.owner, body.guest);
   if (action === 'play') return play(w, body.player);
   if (action === 'optimize') return optimizeWorld(w, { backup: body.backup === true, eraseCache: body.eraseCache === true });
   if (action === 'rename') {
@@ -698,15 +764,7 @@ const control = controlServer(W.control, async (req, url, res) => {
     if (!name) return [400, { error: 'worldName' }];
     w.meta.name = name; writeMeta(w); return [200, { world: view(w) }];
   }
-  if (action === 'delete') {
-    if (w.child) await halt(w, 'deleted', { save: false });
-    worlds.delete(wid);
-    // (out of the way at once, removed next)
-    const gone = `${w.dir}.deleted-${Date.now()}`; fs.renameSync(w.dir, gone);
-    fs.promises.rm(gone, { recursive: true, force: true }).catch((e) => console.error(`${gone}: ${e.message}`));
-    console.log(`world ${wid} "${w.meta.name}" deleted`);
-    return [200, { deleted: wid }];
-  }
+  if (action === 'delete') { await removeWorld(w); return [200, { deleted: wid }]; }
   if (!w.child || w.state !== 'running' || !w.rcon || w.optimizing) return [409, { error: 'stopped' }];
   if (action === 'lan') {
     // (the game's Open to LAN: once — its settings kept until the world stops —, its guests' game mode the server's default
@@ -723,11 +781,13 @@ const control = controlServer(W.control, async (req, url, res) => {
   }
   if (action === 'admit') {
     // (a guest of a world open to LAN, its name checked by the Orthros server: on the whitelist — written at each start
-    // with its owner alone)
+    // with its owner alone. Never under the name the world is played with — given up since, another player may have chosen
+    // it —: offline, the game would take them for its owner, inventory, operator and all)
     if (!w.lan) return [409, { error: 'closed' }];
     const player = body.player;
     if (player !== null && (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player))) return [400, { error: 'player' }];
-    if (player !== null && player !== w.meta.player) {
+    if (player !== null && player.toLowerCase() === w.meta.player?.toLowerCase()) return [409, { error: 'host' }];
+    if (player !== null) {
       const file = path.join(w.dir, 'whitelist.json');
       let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none */ }
       if (!list.some((e) => e?.name === player)) {
