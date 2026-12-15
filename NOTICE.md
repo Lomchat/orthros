@@ -98,6 +98,9 @@ about the game that let the client behave as it does, no file of the game:
 - the blocks' sound types (each block's sound events, volume and pitch, and the block tags its steps read), generated
   from the 26.3 and 26.4 server jars by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
   `client.blockSounds` (`0028-gameplay-sounds.patch`, `0158-data-26-4-and-sounds.patch`);
+- what a piston does to each block (moved, broken, only pushed, left where it is: the names of the blocks that are not
+  simply moved), from the 26.4 server jar by `tools/minecraft/push-reactions.mjs` with `DumpPushReactions.java`, checked by
+  `lock.json` `client.pushReactions` (the pistons' patch of r18);
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a
   hand opens them, the buckets' fluids and sounds, the blocks fire burns, the tags those rules read), read from the 26.3

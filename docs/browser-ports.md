@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4529,7 +4529,7 @@ Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows
 
 ### Minecraft client r13
 
-Source patches `0139`–`0141` animate piston block entities from their NBT. A matching block event can also animate the head on extension and on normal piston retraction within one chunk section. The temporary changes are made in the renderer's world view. The piston section's terrain uploads finish before the moving model is drawn, and the server's block updates restore the final model. Cross-section motion and the pull on the block-event path still use the server's final states.
+Source patches `0139`–`0141` animate piston block entities from their NBT, and the head from a piston's event. After r17 the whole of it is made again: "Pistons", below.
 
 ### Minecraft client r17
 
@@ -4648,6 +4648,71 @@ Source patch `0159-entity-live-state.patch`.
 - **Clouds.** The Cloud Distance is the game's 64 chunks by default (32 on a weak mobile GPU), with the game's linear fade; its Auto setting, which followed the render distance, is gone and a saved one becomes the default. The geometry is built again every 48 blocks (4 ms at 64 chunks) instead of every 12.
 - **Decorated pots.** Their tooltip and chat links read 26.3's component (a stack for each side) and the list of items before it.
 - `src/entityLiveState.test.ts` sends moves through the renderer's own `Entities` and reads what is drawn; `vitest.config.ts` gives such tests an empty version of the model data the build makes.
+
+### Pistons (after r17)
+
+Read in the 26.3 client jar (`PistonBaseBlock.triggerEvent` and `moveBlocks`, `PistonStructureResolver`,
+`PistonMovingBlockEntity`, `PistonHeadRenderer`, `Entity.limitPistonMovement`). A server says only that a piston extends or
+retracts (`block_action`), then, three ticks later, where each block is: the game's client works out the rest in its own
+world, and so does this one now, in code and a table of their own (a chunk that comes three seconds after the world shows,
+or at the first piston; an event waits for it 100 ms at most).
+
+- **What moves** (`src/pistonStructure.ts`): the game's resolver — a line of up to 12 blocks, what slime and honey hold at
+  their sides and behind them, the blocks broken in front (their particles and sound are the client's: the server sends
+  none). What a piston does to each block is `src/pistonPushReactions.json`, from the game's jar
+  (`node tools/minecraft/push-reactions.mjs --out <client tree>/src`, `--check`, `lock.json` `client.pushReactions`:
+  26.4's, 26.3's with three blocks more; it serves every version). Against a vanilla 26.3 server, 336 events of random
+  contraptions (slime, honey, blocks that stay, break or are only pushed, both pistons, six directions, 481 blocks moved):
+  the same blocks, every time.
+- **The client's world meanwhile** (`src/movingPistons.ts`): `bot.world` stays the server's; what differs is kept over it
+  (the moving blocks, the places left, the piston's base) and shown to the renderer and to the player's physics. The
+  server's own state for a place always wins. A block it says nothing about is set down after eight ticks, as in the game,
+  and the world is the server's again five seconds later. A pulse too short leaves the block it was pushing. A chunk brings
+  the moves under way with their block entities (a machine stopped by `/tick freeze`), in the columns the world has before
+  its renderer too: 26.3 writes their block as `{ id, properties }`, or its name alone for the default state, where older
+  versions have `{ Name, Properties }` (`lib/movingPiston.ts` reads them all; r17 read the older one only).
+- **The slide** (the renderer's `three/movingBlocks.ts`): two ticks, the blocks of one event together, over section and
+  chunk borders too. A block is in its section's mesh or drawn by itself, never in neither: drawn at its old place as soon
+  as a new mesh is without it, sliding once every section of the event is on screen, kept at its new place until the mesh
+  that has it there is on screen. Its faces take the light and the shade the terrain gives them, but for the ambient
+  occlusion of the blocks around; grass and a cauldron's water, their biome's colour where they come from, not blended
+  (`MovingBlockRenderState.getBlockTint`). A slow mesher shows the slide later or cuts it short. Should this code fail, the
+  frame is drawn all the same and the server's states alone show.
+- **The buffers' uploads** (`three/uploadRanges.ts`): the sections' shared buffers sent the GPU one range a frame, and a
+  block's change makes several (each section around meshed again with its light, each old mesh cleared). They now send what
+  fits the same budget of a frame, 32 ranges at most: every change of blocks shows sooner, not the pistons' alone.
+- **The player** (`src/mineflayer/pistonPushes.ts`): carried by a moving block (0.51 block a tick at most), launched by
+  slime, taken along by honey, stopped by the blocks where they are on their way or pushed up a step (a slab). Whatever the
+  way it is pushed, it is off the ground for its next tick (`Entity.move`): the air's drag, not the ground's friction,
+  without which a launch along the floor ended 0.8 block short. The server moves its copy alike; a player
+  far behind it (a slow page, a long way) is put right by the server, as with the game's own client. In a vehicle, nothing;
+  the other entities are the server's.
+- **A head nobody takes away**: when what is in front cannot be pulled, the server removes a sticky piston's head without
+  telling (its `setBlock` there lacks the clients' flag). The head stayed in the client's world, solid and drawn:
+  `src/blockEntityEvents.ts` removes it when the base is back.
+
+Before 1.13 (the 1.12.2 client) the blocks go to their places without a slide. This browser's single player has no
+working piston: Space Squid does not run them.
+
+Checked 2026-12-15 on a scratch vanilla 26.3 server. In a browser (SwiftShader, about 8 frames a second):
+
+- pushes and pulls over a chunk border, slime and honey contraptions, stained glass, ice, grass, a water cauldron: no frame
+  without one of their blocks, their colours the terrain's, on a piston clock at 5 and 20 ticks a second too; a head that
+  could pull nothing gone from the client's world;
+- the first piston of a session slides; a machine frozen on its way before the player joins is drawn there, solid, and ends
+  its move at `/tick unfreeze`; with the moving blocks' code made to fail, the frames go on;
+- the sections' shared buffers read back from the GPU after three rounds of some 95 scattered changes with chunks loading:
+  the same as the client's arrays;
+- 0.03 ms a frame while nothing new moves, 1 to 3 ms in the frame that draws new blocks.
+
+The player at 20 ticks a second (the client's physics, in Node): lifted, launched up and along the floor, pushed aside, up a
+slab and against a wall, carried by honey both ways, its floor pulled away: each time at the server's place to the
+thousandth, with no correction but one lift in thirteen, put back once by the hundredth it was above. With 60 or 150 ms more
+each way the server corrects some of them once, which can cut a slime launch short. The server's recorded events replayed into the client's and the renderer's own code, with meshers and frames of
+a PC, a phone and SwiftShader: at 60 frames a second a push starts to show 85 ms after its event (108 with one range a
+frame), at a phone's pace 151 (319). On a mesher slower than the pistons it follows, a block can show at two places for a few
+frames. Unit tests: `src/movingPistons.test.ts` (an event to what the renderer is told and where the player goes), the
+renderer's `movingBlocks.test.ts` and `uploadRanges.test.ts`.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (an Orthros account's private worlds on the game's own server, below
@@ -8718,9 +8783,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   sun shadows' depth pass (2 casters); no request outside the dev server. 693 chests in view (4 parts meshes, 13 936
   triangles moved out of the static mesh, not added), one browser, SwiftShader, 2 × 60 frames each: frame median 100.1 /
   100.2 ms with this change, 102.8 / 100.0 ms with the r5 release it starts from, 100.6 / 100.1 ms with this change
-  again (p90 117 / 128-117 / 117 ms): no difference measured. Not done: pistons sliding (the client would have to
-  resolve the pushed blocks as PistonStructureResolver, with each block's push reaction, which minecraft-data lacks),
-  the spawner's and trial spawner's turning mob, the vault's item, the conduit's cage and eye, the end gateway's beam
+  again (p90 117 / 128-117 / 117 ms): no difference measured. Not done here: pistons sliding (since r18:
+  "Pistons"), the spawner's and trial spawner's turning mob, the vault's item, the conduit's cage and eye, the end gateway's beam
   (when it teleports or spawns), decorated pots' sherd faces, dyed shulker boxes' own colours (mc-assets draws every
   dyed box with the white texture), Christmas chests, cracks on a chest drawn closed while it is open; the campfire's
   and shelf's items need the main-thread renderer (the off-thread one, which Orthros does not offer, has no block entity

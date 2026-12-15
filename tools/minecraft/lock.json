@@ -171,6 +171,14 @@
         }
       }
     },
+    "pushReactions": {
+      "version": "26.4",
+      "generator": "tools/minecraft/push-reactions.mjs (with DumpPushReactions.java), run on the vanilla server of that version (official-server.mjs, its jar pinned by blockSounds above: read, never served)",
+      "output": "src/pistonPushReactions.json of the client's source patches, in the chunk of the client's moving pistons (src/movingPistons.ts), loaded once a world shows",
+      "about": "the blocks a piston leaves where they are, breaks, or pushes without pulling (BlockState.getPistonPushReaction, unbreakable blocks, block entities); any other is pushed and pulled. The client resolves with it the blocks a piston's event moves, as the game's client does, and slides them. 26.4's table is 26.3's with the three blocks 26.4 adds: it serves every version",
+      "file": "pistonPushReactions.json",
+      "sha256": "9be38425ce9ba84a5ec6ad83fec78b7316236337da1f6e3b19baa39f3cc20f27"
+    },
     "useTables": {
       "version": "26.3",
       "generator": "tools/minecraft/use-tables.mjs (with DumpUseTables.java), run on the official 26.3 server below (official-server.mjs: downloaded once into the builds' cache, read, never served)",
