@@ -161,6 +161,8 @@ try {
     check('private: its icon taken', icon);
     await saveAndQuit(page, frame);
     await recreate(page, frame, 'private', title);
+    // (the world deleted: the next check finds none, as this one did)
+    await cleanup(); cleanup = async () => {};
     await context.close();
   }
   const context = await browser.newContext(options), player = `Cb${Math.random().toString(36).slice(2, 8)}`, title = `Navigateur ${player}`;

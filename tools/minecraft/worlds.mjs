@@ -798,8 +798,9 @@ const control = controlServer(W.control, async (req, url, res) => {
   }
   if (req.method === 'GET' && action === 'options') {
     // (as its files have it; a world never played: as it was asked for)
-    const w = own(wid, owner), { flat, biome, gameRules, experiments, bonusChest } = { ...w.meta.settings, ...readWorldOptions(path.join(w.dir, 'world')) };
-    return [200, { flat, biome, gameRules, experiments, bonusChest }];
+    const w = own(wid, owner), asked = w.meta.settings, files = readWorldOptions(path.join(w.dir, 'world')), { flat, biome, gameRules, experiments } = { ...asked, ...files };
+    // (a chest placed by the console, before r18, is not in the world's own settings)
+    return [200, { flat, biome, gameRules, experiments, bonusChest: !!(asked.bonusChest || files.bonusChest) }];
   }
   if (req.method === 'GET' && action === 'icon') {
     const w = own(wid, owner);

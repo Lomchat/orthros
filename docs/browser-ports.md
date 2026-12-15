@@ -9669,7 +9669,9 @@ no account of the game's publisher — single player (an Orthros account's priva
     when the page's account changes — the header's Account window, while the client runs: `play.js` sends the client an
     `orthros-account` event —: never a "no" for the rest of the page's life, and only Orthros' own refusal is one, not a
     proxy's page; with r16, a session lost once — signed out, then in again — left the player on this browser's creation
-    screen until a reload); with no world on either side, the game's Create New World opens by itself as in the game —
+    screen until a reload; since r18 an answer still under way, asked for before, is not taken for the new one, and this
+    browser's creation, when it opened by itself, gives way to the list once the account has worlds, unless its player has
+    typed something); with no world on either side, the game's Create New World opens by itself as in the game —
     never while the browser keeps worlds, whose tab is the way to them and to playing here when Orthros cannot start a
     world (`full`, `memory`); Create New World is the game's own screen and options; Load World starts the world's server (the loading
     screen shows the game's "Preparing spawn area"), then joins it as a server through the gateway; Edit renames, Export
