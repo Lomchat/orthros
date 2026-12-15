@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.3` (Mojang's server of private worlds; `minecraft-server-26.1.2` before it, the tables read in its classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4525,7 +4525,7 @@ Source patch `0137-inventory-keyboard.patch` makes Tab move between inventory sl
 
 Wave 5b (release r18, `keyboard-and-menus`) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world or a dialog's choice), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only.
 
-Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock.
+Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock. The other animals': "Every animal's and monster's own poses".
 
 ### Minecraft client r13
 
@@ -4973,13 +4973,13 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **Entity models** (`entity-models.mjs`: their layers from the 26.3 client jar; the renderer's patch): the sulfur
     cube as `SulfurCubeRenderer` draws it — its inner cube under the translucent outer one, the small model for a baby,
     its size, and the block it holds (its body slot) in place of the inner cube —, and the cushion in its colour
-    (`CushionRenderer`). Not drawn: its squish and its fuse's swell, a head it wears.
+    (`CushionRenderer`). Its squish, its fuse's swell and flash, a head it wears: "Every animal's and monster's own
+    poses".
   - **The page** keeps a player's choice of an older version only (`clientVersion` in the browser, empty for the
     newest): a newer first version in the manifest reaches everyone else at once.
   - **Not done**: the movement attributes 26.2 added (`air_drag_modifier`, `friction_modifier`, `bounciness`: their
-    defaults change nothing; a server that sets them is not predicted), `name_tag_distance`, the falling blocks'
-    transient block (`add_transient_block`: the block arrives with its own update), the server's post effects; single
-    player stays 1.21.4 (Space Squid) and private worlds 26.1.2.
+    defaults change nothing; a server that sets them is not predicted), `name_tag_distance`, the server's post effects;
+    single player stays 1.21.4 (Space Squid) and private worlds 26.1.2.
   - **26.4's biomes and the mesher** (`src-patches/0157-mesher-26-4-biomes.patch`: `src/mineflayer/plugins/rawMapChunk.ts`): 26.4 sends a section's biomes block by
     block (16×16×16 values, `Strategy.createForBiomes`; ViaVersion expands an older server's the same way), where 1.18 to
     26.3 send 4×4×4 cells. The mesher's Rust parser, which reads the `map_chunk` packets themselves
@@ -8262,7 +8262,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     game's model does: `QuadrupedModel` (head, legs), `ChickenModel` (legs, wings beating while it flies),
     `HumanoidModel` and the zombies' raised arms (higher when aggressive), `VillagerModel` (the head shaking while
     unhappy), the babies' own keyframe animations (armadillo, camel, fox, rabbit, axolotl, sniffer), the rarer ones by
-    their parts' names. A mob is drawn again when it grows up or its variant changes its model (`Entities.update`). The
+    their models' own code ("Every animal's and monster's own poses"). A mob is drawn again when it grows up or its variant changes its model (`Entities.update`). The
     humanoid babies (zombie, husk, drowned, zombie villager, piglin, zombified piglin) wear their armour as
     `HumanoidArmorLayer` draws it on a baby: its baby armour model set's layers (helmet, chestplate, leggings, boots —
     the zombies' set and the piglins'), moved with the baby's parts, in the armour's `humanoid_baby` texture (leather
@@ -8301,9 +8301,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **Not done**: a baby's head items other than armour (pumpkins, heads, skulls: `CustomHeadLayer`), armour trims and
     the enchantment glint on a baby (an adult's worn heads and trims: "Held items and worn armour"), the drowned's
     trident pose and the 3D trident in its hand, the piglins' crossbow poses; an invisible baby's armour is hidden with
-    it (the game still draws it); the rarer babies' own setupAnim (horses, bees, squids, dolphins, striders, piglins'
-    poses: head and legs only); the cats' and wolves' sitting and lying poses, a sheep eating (event animations, not
-    this change); the adult llama's carpet on its model rather than grown over it; adult rabbits on the renderer's older
+    it (the game still draws it); the adult llama's carpet on its model rather than grown over it; adult rabbits on the renderer's older
     model (its older textures); horse saddles and armour, wolf armour (equipment layers); a jeb_ sheep's undercoat stays
     white; a glow squid stays lit while dark; the local player's own stuck arrows and flip in third person (its model is
     not updated from metadata). The renderer keeps a debug trace of each mob's look when the page sets
@@ -8492,8 +8490,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     server), the multi-threaded renderer (its worker bundle is built from the same sources). Not done: a
     player's body turning behind its head (the renderer turns the whole model with the head), the game's keyframe
     animations of the frog, warden, sniffer, goat and armadillo-era mobs the renderer draws with its own models,
-    illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking, foxes,
-    pandas and polar bears' own poses, hoglins' and ravagers' attacks, the dragon; the overlay also reddens held items
+    illagers' arm poses (crossed arms, spells, crossbows), the drowned's trident and swimming, a witch drinking (since
+    done, as the animals' and the dragon's poses: below); the overlay also reddens held items
     and armour, which the game draws without it.
 - **Keyframe animations** (`src-patches/0088-keyframe-animations.patch`, 2026-12-11: the renderer's
   `keyframeAnimations.ts`, `vanillaModel.ts`, `vanillaEntities.ts`, `mobModels.ts`, `mobLook.ts`, `entities.ts`; the
@@ -8562,9 +8560,70 @@ no account of the game's publisher — single player (an Orthros account's priva
     checked in Node), the sniffer's states, the creaking's, a resting bat, the copper golem's chest interactions, the
     baby axolotl (built after the run; checked in Node), Space Squid and 26.1. Not done: the warden's heartbeat sound
     (the game's client plays it itself), its digging and emerging particles and the breeze's ground and jump-trail
-    particles, items held by the copper golem and the block on its antenna, the adult axolotl (its own code animations),
-    a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
+    particles, items held by the copper golem and the block on its antenna, a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
     as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
+- **Every animal's and monster's own poses** (package animal-poses-complete, 2026-12-15: the renderer's `modelPoses.ts`,
+  `animalModels.ts`, `monsterModels.ts`, `dragonModel.ts`, `dragonPhases.ts`, `modelItems.ts`, `surfaceEffects.ts`,
+  `laterModels.ts` and `three/transientBlocks.ts`; the client's `src/entityPoseEvents.ts`, `src/keyframeAnimations.ts`,
+  `src/dragonPodium.ts`). 35 mobs were still drawn with the renderer's own older models, standing in their rest pose or
+  moving by a few of their parts. They now have the game's models and its code's poses, read from the 26.3 client (each
+  renderer's `extractRenderState` and `setupRotations`, each model's `setupAnim`, each entity's client ticks and events):
+  - **Animals**: foxes (sitting, asleep, crouching, pouncing, head in the snow, curious), pandas (sitting, eating,
+    sneezing, on their back, rolling, unhappy; a worried one hiding its face in a thunderstorm), polar bears on their
+    hind legs, bees (bobbing unless angry, rolling, their sting gone), parrots and allays dancing, cats and ocelots
+    (sitting, lying, relaxed, sneaking, running; a cat on its sleeping owner), goats lowering their head to ram, their
+    horns lost, turtles on land, swimming, laying, with their egg belly, dolphins, squids (their stroke, their body along
+    it), axolotls (swimming, hovering, crawling, still, playing dead), fish on their side out of water, the pufferfish's
+    three sizes, tadpoles; wolves shaking themselves dry (entity events 8 and 56). **Their babies** on their own models'
+    code: foals eating and rearing (a donkey's foal's neck is down whatever it looks at, as the game's), wolf pups,
+    kittens, striders… — they moved by their parts' names. A lamb's head goes down 4.5 pixels as it grazes, not 9 (it
+    sank into the ground).
+  - **Monsters**: ravagers (biting — event 4 —, stunned by a shield — 39 — then roaring), hoglins and zoglins butting,
+    slimes and magma cubes **at their size** (every one was drawn at size 1), squashed as they land and stretched as they
+    jump, the sulfur cube (the same while it holds nothing, swelling in the last half second of its fuse, the block it
+    holds flashing white, the head it wears), guardians (tail, spikes, the eye on who their beam charges on, else on the
+    viewer), shulkers (on the face they hold, their lid opening, their colour), silverfish and endermites wriggling, the
+    snow golem's body turning after its head, with its pumpkin, phantoms (their size, their dive), vexes charging, ghasts about to shoot, the wither at its size (it was half of it), breathing, its side heads toward their own
+    targets.
+  - **The ender dragon**: its wings, jaw, legs, its neck and tail along the way it flew (its place and turn over its last
+    64 ticks, kept by its model: the server sends its place only), banking; hovering, it sits (phase 10, also a dragon's
+    whose phase was never sent: its neck, its wings' beat, its head's box). Its **death**: the page deleted it at its
+    killing blow (entity event 3); now that blow is the game's (`EnderDragon.handleKillingBlow`, `dragonKillingBlow` in
+    `entityPoseEvents.ts`) — in flight it keeps a last health point and flies to its portal, sitting it dies where it is —
+    and, its health at 0, it dissolves in rays of light over 200 ticks, until the server removes it.
+  - **Held**: a fox's item in its mouth, a panda's in its paws, a dolphin's, an allay's. **Primed TNT** swells and
+    flashes; a falling block keeps its orientation (an anvil turned a quarter as it landed), and the block it becomes is
+    drawn from the moment it lands until its section is meshed (26.3's `add_transient_block`, a second at most).
+  - What a model asks of the world comes with its entity (`mobLook.told`, `TOLD` in `entityPoseEvents.ts`): the jukebox a
+    parrot dances by (level events 1010 and 1011 within 3 blocks of it, until it is farther than 3.46 or the jukebox is
+    gone), the thunder, who a wither's side heads look at, the exit portal's top as the dragon lands or leaves.
+  - **Where they load**: with the renderer's older models, in the chunk a join asks for after the page's first download
+    (`legacyModelsData.ts`), their parts in a file of their own (`generated/vanillaLaterModels.json`, `lock.json`
+    `client.entityModels.later`); `laterModels.ts` names them for the page. An entity of one that comes first is drawn
+    once they are there. The older models they replace left that chunk: 90.5 KB in brotli before, 69.1 KB now; the page
+    itself did not grow (1,764 KB).
+  - **Checked against the game**: `node tools/minecraft/model-poses.mjs <client tree>` gives the game's own models
+    (`DumpModelPoses.java`, from the pinned client jar) random render states and the same to the ports, and compares
+    every part's place, turn, scale and visibility (a guardian's eye among them, on someone placed at random) and the matrix
+    the model is drawn with: 56 models, 2,030 states, all within a hundredth of a pixel (the client's
+    `src/gamePoses.test.ts`, skipped in a build). Run it after a change of these poses, or for another version of the game.
+  - **Checked in a browser** 2026-12-15 (headless Chromium, SwiftShader, a scratch vanilla 26.3 server; the flags the
+    mobs' AI would set given as the server's own packets to the client): each mob above drawn with its game's model; foxes
+    sitting, asleep, crouching and with berries in the mouth, pandas sitting, on their back and rolling, polar bears
+    standing, a parrot dancing by a jukebox and one too far not, both still once it was broken, cats sitting and lying, a
+    shulker open, a vex charging, a ghast about to shoot, a sulfur cube holding TNT swelling and flashing, one wearing a
+    creeper's head, slimes at their size, the babies, a falling block landing (drawn 0.3 s until its section was meshed),
+    the dragon beating its wings and flying; no page error. Two dragons killed there by `/damage … by` the player: one
+    hovering (dead at the blow, drawn dissolving for 200 ticks, then removed), one in flight (health 1 and phase 9, 7 s to
+    the middle of the world, then its 200 ticks); a guardian's eye on the viewer, then on a cow at its left and at its right
+    with its beam, a ravager's roar, a wolf's shake, an anvil falling as it was placed; in the single player (Space Squid,
+    1.21.4), a dragon's 200 ticks of death too. `src/dragonDeath.test.ts` takes the blow through the server's packets to the
+    model. In Node: the slime's squash and stretch. Their cost: 1 to 2.5 µs a mob and frame in Node. Not seen on screen: a
+    goat's ram from the front, the other mobs in the 1.21.4 single player.
+  - **Not done**: the parrots on a player's shoulders (`ParrotOnShoulderLayer`), the swell and flash of a TNT minecart,
+    a vex's or an allay's off-hand item, the 20 blocks a dying dragon rises in the single player (Space Squid leaves it in
+    place). As the game's: a fox's legs kicking with its head in the snow count the game's frames (60 a second here), a baby
+    panda sitting (only a worried one in a thunderstorm does) has its head off its body.
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image
