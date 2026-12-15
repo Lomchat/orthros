@@ -4509,7 +4509,7 @@ Source patches `0104`–`0123` extend the browser client and its pinned dependen
 
 ### Minecraft client r9
 
-Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighting clocks, notification duration, stronger block outlines, and keyboard focus for the server list. The cloud distance follows the render distance until a player sets a distance or chooses a graphics preset. Adult sheep graze using their animation clock, including the wool layer.
+Patches `0124`–`0129` add retryable browser-world deletion, pause-aware lighting clocks, notification duration, stronger block outlines, and keyboard focus for the server list. The cloud distance follows the render distance until a player sets a distance or chooses a graphics preset (until r16: below, "Entities drawn from their live state"). Adult sheep graze using their animation clock, including the wool layer.
 
 ### Minecraft client r10
 
@@ -4530,6 +4530,16 @@ Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows
 Source patches `0139`–`0141` animate piston block entities from their NBT. A matching block event can also animate the head on extension and on normal piston retraction within one chunk section. The temporary changes are made in the renderer's world view. The piston section's terrain uploads finish before the moving model is drawn, and the server's block updates restore the final model. Cross-section motion and the pull on the block-event path still use the server's final states.
 
 The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. Player-facing import requires conversion of the world's generation settings and account integration.
+
+### Entities drawn from their live state (after r16)
+
+- **One state per entity.** `SceneEntity.originalEntity` (the renderer's `three/entities.ts`) is the entity's data as the client last sent it. `setLiveData` replaces it at each update and each move, because `appViewer.ts` sends the whole entity with every event. Before, it stayed as the entity spawned while a second copy (`_latest`) followed some updates, and whatever read the first one froze: heads (a mob's drawn head was 18 to 114 degrees from the server's on average), riders' legs, a piglin's admiring pose, the arm a mob holds its item in, a text display's team, the entity drawn again after a resource pack (back where it had spawned). Read an entity's data there and keep no other copy.
+- **Heads.** A mob's head target is set when its data comes, not at each frame, and the same yaw sent again is not a new one (`setHeadTarget`), as LivingEntity.lerpHeadTo is called by the head packet alone. The body's ticks follow the clock below 30 frames a second, and a frame longer than the yaw's easing (120 ms) uses the yaw it ends at.
+- **Riders.** The server sends nothing of a rider's position while it rides (ServerEntity.sendChanges); each client seats it. `src/mineflayer/riders.ts` has the game's attachment points (EntityType's and the babies', 26.3) and gives each vehicle's seats to the renderer (`renderHints.passengerSeats`), which holds the riders to them each frame; their position in the client follows too, for the crosshair and collisions. Before, only players in boats, in minecarts and on horses followed; a jockey, a villager in a boat or a pillager on a ravager stayed where it had got on. A rider's body is its living mount's (LivingEntityRenderer.solveBodyRot); in a boat a mob faces as the boat has it. Not done: a rearing horse's and a walking strider's moving seat. Clients before 1.20.2 use the same points, where that game had others.
+- **Distances.** The entity culling takes a painting's size from its variant and a display's `view_range` from the version's metadata keys (`entity.metadata` is an array).
+- **Clouds.** The Cloud Distance is the game's 64 chunks by default (32 on a weak mobile GPU), with the game's linear fade; its Auto setting, which followed the render distance, is gone and a saved one becomes the default. The geometry is built again every 48 blocks (4 ms at 64 chunks) instead of every 12.
+- **Decorated pots.** Their tooltip and chat links read 26.3's component (a stack for each side) and the list of items before it.
+- `src/entityLiveState.test.ts` sends moves through the renderer's own `Entities` and reads what is drawn; `vitest.config.ts` gives such tests an empty version of the model data the build makes.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (a signed-in player's private worlds on the game's own server, below
