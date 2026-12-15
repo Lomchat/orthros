@@ -4504,7 +4504,7 @@ Source patches `0104`–`0123` extend the browser client and its pinned dependen
 - The in-browser server keeps player statistics, merges dropped stacks, sends its biome registry in wire order and preserves shared movement flags over LAN. Older-server statistics use the registries of 1.16.5, 1.20.4 and 1.21.4.
 - Command blocks offer command suggestions. Structure blocks show their bounds. The creative inventory updates operator tabs when permissions change.
 - Resource packs can replace interface sprites and extend sound events. The built-in packs load on selection. A player can set the policy for packs from a listed server and clear cached server packs from Orthros storage settings.
-- Video settings apply to terrain, clouds, entity distance and local simulation. Texture filtering and mipmaps retain the previous sampling defaults until the player chooses a setting or preset. The mesher uses light levels 0–15 and custom biomes use the climate colormaps generated at build time.
+- Video settings apply to terrain, clouds, entity distance and local simulation. Texture filtering and mipmaps kept the plain atlas until a player chose a setting or preset; from r18 a computer starts with the game's ("Terrain textures"). The mesher uses light levels 0–15 and custom biomes use the climate colormaps generated at build time.
 
 
 ### Minecraft client r9
@@ -6071,7 +6071,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   `trims/items/*_trim` with `color_palettes/<material>`, from mc-assets' files): `lib/itemIcon.ts` draws the model's
   layers multiplied by their tints — the inventory's icon when the stack's colours are its own (a healing potion red,
   dyed leather, a firework star, a trim), every 3D item with more than one layer or a tint (a held potion is its bottle
-  and its colour), worn leather in its `dyed_color` (else the game's undyed #a06540). **Item model properties**
+  and its colour), worn leather in its `dyed_color` (else the game's undyed #a06540). From r18 every tinted model takes
+  its item definition's colours, its blocks too: the grass colormap at the source's temperature and downfall (#7cbd6b) for
+  grass blocks, ferns and tall grass, each leaves' constant, a lily pad's — in the hand, dropped and framed they had the
+  plains' grass colour whatever the block, or none, and in the inventory a grass block's top, ferns, vines, lily pads, plain
+  potions, tipped arrows and undyed leather were grey —; a block an enderman or a minecart
+  carries and a block display take `BlockTintSource.color`. **Item model properties**
   (`lib/itemModelProperties.ts`, read by mc-assets' item definitions through a patch: a property given as a function of
   the model node reading it): the compass toward the level's spawn (`set_default_spawn_position`'s global position), a
   lodestone or the last death location, spinning elsewhere, its needle wobbling as `CompassAngleState`; the clock from
@@ -7924,7 +7929,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   `weather.js` builds on this one). The splashes (rain, and smoke on lava, magma and lit campfires) are drawn by the
   particles (`weatherOutputs.splash`), under the Particles option as 26.3's `tickWeatherEffects` (Decreased halves the
   tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories), the
-  End's flashes in the sky, vanilla's seeded jitter of the biome between cells (borders may differ by a column). Checked
+  End's flashes in the sky. The rain follows the biome of each block (from r18: "Biome borders"). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (its own world, commands by RCON; no live server), one browser: clear,
   no columns; `/weather rain` over plains, the server's level to 1, 429-440 rain columns, the fog colour from (0.68,
   0.80, 1.0) to (0.33, 0.37, 0.53), the sun gone, `weather.rain` played; `/weather thunder`, fog (0.15, 0.17, 0.24); a
@@ -8092,10 +8097,44 @@ no account of the game's publisher — single player (an Orthros account's priva
   whatever registry it sends (its 1.21.4 one misses pale_garden: every later id would move), so there the meshers keep
   minecraft-data's list (`WorldView.biomesByServerRegistry`, set by the client's `src/index.ts`), and the sky and fog
   read each biome of that list by its name in the registry the server sent (a warm ocean had a warped forest's purple
-  fog, a swamp a taiga's water). Not done: vanilla's
-  seeded jitter of a block's biome between 4x4x4 cells (BiomeManager; the seed is not sent to the meshers: blended
-  borders follow the cells' grid), and the flowing textures stay at 16x16 in the atlas (vanilla keeps them 32x32: the
-  flowing faces show 8 texels per block where the game shows 16).
+  fog, a swamp a taiga's water).
+- **Biome borders** (r18; the renderer's `src/mesher-shared/biomeZoom.ts` and `src/lib/blockBiome.ts`, the client's
+  `src/mineflayer/blockTints.ts`; `BiomeManager` of the 26.3 client). A chunk holds one biome per 4x4x4 cell from 1.15
+  to 26.3, and the game gives a block the biome of one of the eight cells around it: the nearest once each cell is moved
+  by an offset drawn from its place and the world's hashed seed (in the login and respawn packets). Until r17 the
+  colours stopped at the cells' straight edges and the rain with them, up to two columns from where the game has them.
+  The seed is sent to the meshers with the biome registry (`biomeZoom`), which find each column's biome as the game does
+  (groups of blocks whose eight cells agree are read at once: 0.3 ms for 1,024 tinted blocks of a section as before, 0.9
+  along a border). On the main thread the same is used for what the game asks by block: where it rains and snows
+  (`Level.getPrecipitationAt`), the rain in the fog, the debug screen's biome, the tints of broken blocks' fragments, of
+  falling leaves, of blocks moved by a piston and of falling blocks — the particles had minecraft-data's colours of the
+  biome's name, not blended, and a moved grass block the plains' —; the sky, the fog, the music and the ambient sounds
+  read the cells, as the game's environment attributes. Neither 26.4 (its chunks hold each block's biome: the server did
+  it) nor the versions before 1.15 (one biome per column) need it. `biomeZoom.test.ts` holds 26.3's own answers (its
+  client jar run with Java 25, 384,000 blocks by a digest) and the blended colours along a border, at the world's floor
+  and over a chunk's edge.
+- **Terrain textures** (r18): the assets package's blocks atlas has every texture at 16x16. Those the game has larger
+  keep their own size in the atlas the client makes (`lib/blockEntityTextures.ts` `largerBlockTextures`; it still fits
+  1024x1024): flowing water and lava, 32x32 from the animations' frames — 16 texels a block where they showed 8 —, and
+  the shelves', dried ghasts' tentacles', shelf mushrooms' (32) and straw beds' (64), taken from the client jar at each
+  build (`tools/minecraft/block-textures.mjs`, `lock.json` `blockTextures`) into the release's `textures/block/` and
+  fetched 5 s after the world is first drawn: 8 KB that are not part of a join (the 16x16 ones stand in until then).
+  **Mipmap Levels** 4 and **Texture Filtering** RGSS, the game's own (its Fancy preset, `GraphicsPreset`), are the
+  defaults of a computer, where far terrain shimmered without them; phones, tablets and software renderers keep the
+  plain atlas. The filtered atlas is the terrain's alone (`worldRendererThree` `terrainAtlas`, `three/terrainAtlas.ts`):
+  the hand, the items, the entities and the particles read the plain one, the nearest texel at any distance, as with the
+  game's own samplers — shared, as it was for who chose a preset, it took a held torch's thickness, the dyed shulker
+  boxes' and the pots' textures. The game's atlas has a margin around each sprite (`Stitcher`), this one none: the block
+  shaders keep each sample inside its 16x16 tile, half a texel of its mip level from the edge
+  (`shaders/terrainSamplingGlsl.ts`: without it dark lines ran between the blocks), and a face's texture coordinates are
+  drawn in by 1/32 of a texel (`insetQuadUvs`: the dots and dashes that showed at some blocks' edges, with the plain
+  atlas too). Checked 2026-12-15 on a scratch 26.3 server, in one browser against r17's client: the grass of 168 columns
+  among 64 patches of five biomes has the biome the server gives each (`execute if biome`), the rain falls in 54 of 54
+  columns where that biome has rain, along a desert's edge, flowing water and lava, framed, held and inventory items,
+  shelves, shulker boxes and pots looked at beside r17's. What the filtering costs was measured with the software
+  renderer only (1000x640): 248 ms a frame with the plain atlas, 261 with mip levels, 279 with RGSS (r17's shaders: 255,
+  296, 306); making the atlas' levels 0.17 s of a join, the animated textures 1.6 ms a game tick instead of 0.5. Not
+  measured on a player's graphics card, nor on a weak one.
 - **Entity models** (`src-patches/0020-entity-models.patch`, 2026-12-10). The client's renderer (minecraft-renderer
   0.1.157) had no model for most mobs and objects added since 1.17: a magenta box labelled with the entity's name, or
   nothing; every boat looked like an oak boat, chest boats had no chest, minecarts carried no block, paintings were
