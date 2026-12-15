@@ -9,7 +9,12 @@ import { patchWorldProtocol26_4 } from './world-protocol-26.4.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const namespace = 'minecraft:';
 const nameOf = key => key.replace(/^minecraft:/, '');
-const title = name => name.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+// minecraft-data's names of the synched entity data, from the game's constants (DATA_BABY_ID: baby).
+const metadataNames = { trusted_id_0: 'trusted_0', trusted_id_1: 'trusted_1', villager_data_finalized: 'villager_finalized' };
+export const metadataKey = constant => {
+  const name = constant.replace(/^DATA_/, '').replace(/^ID_/, '').replace(/_ID$/, '').toLowerCase();
+  return metadataNames[name] ?? name;
+};
 
 export function overlay26_4(read, work, buildProtocol) {
   const pin = JSON.parse(fs.readFileSync(path.join(here, 'experiments/login-26.4/pin.json'), 'utf8'));
@@ -38,6 +43,13 @@ export function overlay26_4(read, work, buildProtocol) {
   const zipFiles = new Set(execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 8 << 20 }).trim().split('\n'));
   const zipJson = file => JSON.parse(execFileSync('unzip', ['-p', jar, file], { encoding: 'utf8' }));
 
+  const language = zipJson('assets/minecraft/lang/en_us.json');
+  const displayName = (kinds, name) => {
+    const key = kinds.map(kind => `${kind}.minecraft.${name}`).find(key => language[key]);
+    if (!key) throw new Error(`No 26.4 name for ${kinds.join(' or ')} ${name}`);
+    return language[key];
+  };
+
   const items = registryNames('item');
   const itemIds = new Map(items.map((name, id) => [name, id]));
   const oldItems = read('items');
@@ -50,7 +62,8 @@ export function overlay26_4(read, work, buildProtocol) {
   };
   const itemData = items.map((name, id) => {
     const [stackSize, maxDurability] = official.items[name];
-    const item = { displayName: title(name), ...oldItemByName.get(name), id, name, stackSize };
+    const old = oldItemByName.get(name);
+    const item = { displayName: old?.displayName ?? displayName(['block', 'item'], name), ...old, id, name, stackSize };
     if (maxDurability) item.maxDurability = maxDurability;
     else delete item.maxDurability;
     return item;
@@ -105,7 +118,7 @@ export function overlay26_4(read, work, buildProtocol) {
         const lootFile = `data/minecraft/loot_table/blocks/${name}.json`;
         const drops = zipFiles.has(lootFile) ? [...new Set(lootItems(zipJson(lootFile)))].filter(name => itemIds.has(name)).map(name => itemIds.get(name)) : [];
         return {
-          ...shape, hardness, resistance, emitLight, filterLight, transparent, displayName: title(name), stackSize: itemData[itemIds.get(name)]?.stackSize ?? 64,
+          ...shape, hardness, resistance, emitLight, filterLight, transparent, displayName: displayName(['block'], name), stackSize: itemData[itemIds.get(name)]?.stackSize ?? 64,
           diggable: hardness >= 0, material: tool ? `mineable/${tool}` : 'default', drops,
           boundingBox: shapes.some(shape => shape.length) ? 'block' : 'empty',
           ...(requiresTool && tool && { harvestTools: harvest(tool) }),
@@ -120,7 +133,10 @@ export function overlay26_4(read, work, buildProtocol) {
   const entities = registryNames('entity_type').map((name, id) => {
     const [width, height] = official.entities[name];
     const base = oldEntities.get(name) ?? oldEntities.get(name === 'ice_ball' ? 'snowball' : 'zombie');
-    return { ...base, id, internalId: id, name, width, height, displayName: oldEntities.get(name)?.displayName ?? title(name) };
+    const metadataKeys = official.metadata[name].map(metadataKey);
+    const unknown = base.metadataKeys.filter(key => !metadataKeys.includes(key));
+    if (unknown.length) throw new Error(`${name}: 26.3's synched data ${unknown} not in the 26.4 classes`);
+    return { ...base, id, internalId: id, name, width, height, metadataKeys, displayName: oldEntities.get(name)?.displayName ?? displayName(['entity'], name) };
   });
   const oldBiomes = read('biomes');
   const biomes = official.biomes.map((name, id) => {
@@ -128,7 +144,7 @@ export function overlay26_4(read, work, buildProtocol) {
     const { temperature, has_precipitation, effects } = zipJson(`data/minecraft/worldgen/biome/${name}.json`);
     const waterColor = effects?.water_color;
     const color = typeof waterColor === 'string' ? parseInt(waterColor.slice(1), 16) : waterColor;
-    return { ...base, id, name, temperature, has_precipitation, color: color ?? base.color, displayName: base.name === name ? base.displayName : title(name) };
+    return { ...base, id, name, temperature, has_precipitation, color: color ?? base.color, displayName: base.name === name ? base.displayName : displayName(['biome'], name) };
   });
   const recipes = read('recipes');
   const ingredient = item => item === null ? null : typeof item === 'number' ? itemId(item)
@@ -139,13 +155,8 @@ export function overlay26_4(read, work, buildProtocol) {
     ...(inShape && { inShape: inShape.map(row => row.map(ingredient)) }),
     ...(outShape && { outShape: outShape.map(row => row.map(ingredient)) }),
   });
-  const language = read('language');
-  for (const [prefix, names] of [['block', newBlocks], ['item', items.filter(name => !oldItemByName.has(name))], ['entity', entities.filter(entity => !oldEntities.has(entity.name)).map(entity => entity.name)]]) {
-    for (const name of names) language[`${prefix}.minecraft.${name}`] = title(name);
-  }
   const effects = read('effects');
-  effects.push({ id: registryNames('mob_effect').indexOf('freezing'), name: 'Freezing', displayName: 'Freezing', type: 'bad' });
-  language['effect.minecraft.freezing'] = 'Freezing';
+  effects.push({ id: registryNames('mob_effect').indexOf('freezing'), name: 'Freezing', displayName: displayName(['effect'], 'freezing'), type: 'bad' });
   const sounds = registryNames('sound_event').map((name, id) => ({ id, name }));
   const particles = registryNames('particle_type').map((name, id) => ({ id, name }));
   const version = JSON.parse(execFileSync('unzip', ['-p', jar, 'version.json'], { encoding: 'utf8' }));

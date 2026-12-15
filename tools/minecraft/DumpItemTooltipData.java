@@ -112,6 +112,15 @@ public class DumpItemTooltipData {
     throw new IllegalArgumentException("no JSON form for " + v.getClass());
   }
 
+  /** A dye's firework colour: the dye's own, from 26.4 the firework explosion's table of them */
+  static Object fireworkColor(Object dye) throws Exception {
+    try {
+      return call(dye, "getFireworkColor");
+    } catch (NoSuchMethodException from26_4) {
+      return Class.forName("net.minecraft.world.item.component.FireworkExplosion").getMethod("defaultFireworkTint", dye.getClass()).invoke(null, dye);
+    }
+  }
+
   /** A tropical fish variant: [pattern, base colour, pattern colour] */
   static String fishVariant(Object variant) throws Exception {
     return "[" + q(call(call(variant, "pattern"), "getSerializedName")) + "," + q(call(call(variant, "baseColor"), "getName")) + ","
@@ -195,7 +204,7 @@ public class DumpItemTooltipData {
     for (Object dye : (Object[]) Class.forName("net.minecraft.world.item.DyeColor").getMethod("values").invoke(null)) {
       if (!first) sb.append(',');
       first = false;
-      sb.append('[').append(q(call(dye, "getName"))).append(',').append(call(dye, "getFireworkColor")).append(']');
+      sb.append('[').append(q(call(dye, "getName"))).append(',').append(fireworkColor(dye)).append(']');
     }
 
     // ---- the equipment slot groups, in the order the tooltip lists them

@@ -44,7 +44,7 @@ upstream notices in its `notices/` folder.
 | librw | aap, Orthros' fork [Lomchat/librw](https://github.com/Lomchat/librw) | MIT | Vice City's renderer |
 | minecraft-web-client | [zardoy/minecraft-web-client](https://github.com/zardoy/minecraft-web-client) | MIT | Minecraft (`minecraft`) |
 | minecraft-renderer | [zardoy/minecraft-renderer](https://github.com/zardoy/minecraft-renderer) | MIT | the Minecraft client's renderer (its worker bundles rebuilt with Orthros' patch) |
-| minecraft-data with 26.2 through 26.4 | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) 3.117.0, contributions for 26.2 and 26.3 named in `tools/minecraft/lock.json` and the 26.4 overlay built from Mojang's official registry reports and protocol layouts by `tools/minecraft/minecraft-data.mjs` | MIT | the Minecraft client's game data (`3.117.0-orthros.3`, built by `tools/minecraft/minecraft-data.mjs` and kept in `data/engines/src/`) |
+| minecraft-data with 26.2 through 26.4 | [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) 3.117.0, contributions for 26.2 and 26.3 named in `tools/minecraft/lock.json` and the 26.4 overlay built from Mojang's official registry reports and protocol layouts by `tools/minecraft/minecraft-data.mjs` | MIT | the Minecraft client's game data (`3.117.0-orthros.4`, built by `tools/minecraft/minecraft-data.mjs` and kept in `data/engines/src/`) |
 | mc-assets 0.2.96 | [zardoy/mc-assets](https://github.com/zardoy/mc-assets), pinned in `src-patches/0153-26-4-assets.patch` | MIT | the Minecraft client's texture atlases, models and GUI sprites, including 26.4 content |
 | The Minecraft client's other dependencies Orthros patches (mineflayer, mineflayer-mouse, minecraft-protocol, net-browserify, prismarine-*, minecraft-inventory, mc-assets, `@zardoy/flying-squid`, `@nxg-org/mineflayer-physics-util`, mcraft-fun-mineflayer, browserfs…) | the client's `pnpm-lock.yaml` | their own (each package's licence file) | the Minecraft client, its single player |
 | Emscripten ports linked into the builds: SDL2, mpg123; OpenAL Soft headers | | zlib, LGPL-2.1, LGPL-2.0 | the ports' WebAssembly builds |
@@ -91,12 +91,12 @@ about the game that let the client behave as it does, no file of the game:
   registries and item components reports, its `MobEffects`: `0038-icon-glint-tints.patch`);
 - the items' defaults shown in tooltips and their component counts, the potions' effects, the effects' categories and
   attribute modifiers, the attributes' sentiments, the dyes' firework colours and the renamed language keys
-  (`lang/deprecated.json`), generated from the 26.1.2 server's reports and registries by
+  (`lang/deprecated.json`), generated from the 26.1.2, 26.3 and 26.4 servers' reports and registries by
   `tools/minecraft/item-tooltip-data.mjs` with `DumpItemTooltipData.java` (`0033-item-tooltips-names.patch`), and each
   item's default combat components — a spear's attack range, kinetic and piercing weapon, swing, minimum attack charge
   and use effects — read the same way (`0090-spears-and-default-components.patch`);
 - the blocks' sound types (each block's sound events, volume and pitch, and the block tags its steps read), generated
-  from the 26.1.2 server jar by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
+  from the 26.3 and 26.4 server jars by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
   `client.blockSounds` (`0028-gameplay-sounds.patch`);
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a

@@ -4755,10 +4755,13 @@ no account of the game's publisher — single player (a signed-in player's priva
     `teleportConfirmHasPosition`, and Orthros' `animateWithoutSwings`: #1354), the player list's action order and
     `listed` field fixed (#1350, #1353), 26.3's `spectator_action` entity an `optvarint` as 26.2's (the game's
     `OPTIONAL_VAR_INT`: 0 for none, else the id + 1; the data had an option, a boolean then a varint, and the server
-    disconnects on the byte left over), packed the same bytes every time (`3.117.0-orthros.2`, its SHA-256 in the lock).
+    disconnects on the byte left over), its rotation-only entity packet's order (`entity-look-on-ground`) and 26.2's and
+    26.3's `minecraft:team_color` command argument, packed the same bytes every time (its version and SHA-256 in the lock).
     `minecraft-data.mjs check <version> --reports <dir> --base-reports <dir>` compares it with the vanilla server's
     reports (`minecraft-data.mjs reports <server jar> <dir>`: its data generator): every block and state, item, entity,
-    sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical (2026-12-11).
+    sound, particle and attribute id, every packet id, the item component types — 26.2 and 26.3 identical (2026-12-11) —,
+    and from 26.3 each entity type's metadata in its index's order, read from the server's classes
+    (`DumpWorldData26_4.java`, the reports' `entity_data.json`): 26.3 and 26.4 identical (2026-12-15).
     The client's `package.json` overrides minecraft-data with `file:vendor/<it>` (the lockfile's integrity its sha512):
     `lib.sh mc_minecraft_data` puts it in the build tree's `vendor/` from `data/engines/src/` (where
     `install-engine.mjs` keeps it), else the builds' cache, else builds it. Its 26.2 and 26.3 add 0.3 MB to the client's
@@ -6025,7 +6028,8 @@ no account of the game's publisher — single player (a signed-in player's priva
   (`tools/minecraft/item-tooltip-data.mjs`, its data generator's item reports and `DumpItemTooltipData.java` reading its
   registries: defaults shown in tooltips, each item's default component count, the potions' effects, the effects'
   categories and attribute modifiers, the attributes' sentiments, the dyes' firework colours, the renamed language keys)
-  as `src/react/inventory/itemTooltipData.ts` in the patch — run it again when the client's game version moves —, and
+  as `src/react/inventory/itemTooltipData.ts` in the patch, 26.1.2's — what 26.3 and 26.4 have otherwise in
+  `itemTooltipData-<version>.json` (`--newer --version <v>`), loaded on such a server; run it for a newer one —, and
   the data-driven registries (trim materials and patterns, banner patterns, instruments, songs, paintings, enchantments'
   effects) from the server's `registry_data`, else the version's own. The game's renamed language keys
   (`lang/deprecated.json`: a smithing template is called "Netherite Upgrade", a banner pattern after its pattern, a
@@ -8210,10 +8214,10 @@ no account of the game's publisher — single player (a signed-in player's priva
     — a harnessed ghast's harness comes after its spawn and data), and from the bot's start (`inject_allowed`, after the
     plugins): registered when the world had loaded, an entity there at the join (a hovering happy ghast, a text display,
     an end crystal) had already fallen, for good.
-  - Found, not changed here: 26.3's rotation-only entity packet (`ClientboundMoveEntityPacket.Rot`) writes onGround
-    before the yaw and pitch (26.1.2 and 26.2 after them); the vendored 26.3 `protocol.json` has the old order, so a mob
-    turning without moving reads as yaw 0 and its yaw as its pitch. `minecraft-data.mjs` has the fix
-    (`entity-look-on-ground`), not yet in the lock's `fixes`: it needs the data rebuilt.
+  - Found, fixed since (minecraft-data `3.117.0-orthros.4`, 2026-12-15): 26.3's rotation-only entity packet
+    (`ClientboundMoveEntityPacket.Rot`) writes onGround before the yaw and pitch (26.1.2 and 26.2 after them); the
+    vendored 26.3 `protocol.json` had the old order, so a mob turning without moving read as yaw 0 and its yaw as its
+    pitch, on 26.3 (the default) and 26.4 (`minecraft-data.mjs` `entity-look-on-ground`).
   - Checked (2026-12-11) in a browser (SwiftShader) through the slot guard, dev server on 8439 and a scratch vanilla
     26.3 server (flat world, RCON), each lead's ends read from the drawn geometry and compared with the game's formulas
     on the server's positions: a horse and a llama on the player's lead (to its right hand, 0.8 up, 0.07 ahead), a boat
@@ -8950,10 +8954,13 @@ no account of the game's publisher — single player (a signed-in player's priva
   absorbs a merged orb one at a time and keeps it until the server removes it); the totem; the arrow-hit, pufferfish and
   elder guardian game events; eating and drinking at the game's random volume and pitch; a sound played without a
   position with its variant's volume and pitch; the interface click at 0.25. Each block's sound type is the game's own
-  table (`src/sounds/blockSounds.json` of the patch: every block's step, break, place, hit and fall events, volume and
-  pitch, and the tags its steps read), read from the vanilla server jar of `lock.json` `server` by `node
-  tools/minecraft/block-sounds.mjs --out <file>` (with `DumpBlockSounds.java`, Java 25: the jar's own bootstrap and data
-  pack) and checked by `lock.json` `client.blockSounds` (`--check <file>`); an older client version whose map lacks a
+  table (`src/sounds/blockSounds.json` of the patch, 26.3's, which serves every version before it: every block's step,
+  break, place, hit and fall events, volume and pitch, and the tags its steps read), read from the vanilla server jars by
+  `node tools/minecraft/block-sounds.mjs --out <client tree>/src/sounds` (with `DumpBlockSounds.java`, Java 25: the jar's
+  own bootstrap and data pack) and checked by `lock.json` `client.blockSounds` (`--check <the same folder>`). From 26.4
+  the sounds are a registry the server sends (`minecraft:block_sound_set`; ViaVersion too): the client then loads 26.4's
+  table (`blockSounds-26.4.json`, which names each block's set) and the server's sets replace the game's
+  (`blockSounds.ts`). An older client version whose map lacks a
   newer event gets the older group's (iron → metal, cherry wood → wood), else stone's. Space Squid (single player for
   guests) no longer sends the placer its own place sound nor a pick-up pop of its own (its dependency patch). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (RCON): sand, wool and carpet steps (2.4 a second walking, 3.5
@@ -9802,7 +9809,24 @@ no account of the game's publisher — single player (a signed-in player's priva
   `./rcon.py`). A newer server than the client's version (26.3 against 26.1, before `0065-native-26-3.patch`, or an
   older version a player chose) shows the blocks, items and mobs added since with ViaBackwards' stand-ins, their nearest
   older look. ViaVersion and ViaBackwards 5.13.0 accept a 26.4 client on a Paper 26.3 server. A vanilla 26.4 server gives
-  the 26.4 client the new blocks, items and server behavior. Enable 26.4 in a manifest only for backends that accept it.
+  the 26.4 client the new blocks, items, mobs and server behavior. Enable 26.4 in a manifest only for backends that accept it.
+- **26.4 beside 26.3** (2026-12-15): what the client knows by a version or a name, checked against the official 26.3 and
+  26.4 jars class by class. Its data (`tools/minecraft/data-26.4.mjs`) takes every text from 26.4's own `en_us.json` and
+  every entity's metadata from the server's classes (a Zombie's new `frostbite_conversion` moved a zombie villager's
+  profession and cure); the `bubble_column_up` and `current_down` particles have their float. 26.4 renamed Brigadier's
+  argument types (`minecraft:integer`, `greedy_string`…): `commandTree.ts` reads both names, and 26.3's `slot_source`,
+  `team_color`, `swing_animation` and number providers. The Statistics screen, the tooltips and names
+  (`itemTooltipTables.ts`: each version's `itemTooltipData-<version>.json` from `item-tooltip-data.mjs --newer`, a chunk
+  loaded once the world is there), the renamed texts (`gameLanguageRenames.ts`: a language file holds every version's, a
+  newer rename applies only where the version's English has it), the Freezing effect and its potions' colour, icon and
+  particle follow the version. The Frostbite is drawn with the game's model (`frostbiteModel.ts`: its layers are not in the
+  26.3 client jar the other models come from), an ice ball as a thrown item, flying on between the server's updates (the
+  potions and experience bottles too, at their own gravity); brittle ice slides; level events 1052 to 1058 are heard, and
+  26.3's splash potions once, by their own event. The assets package has 26.4's jukebox only: a version before draws its
+  own (`src/olderBlockTextures.ts`, two files of the release's `vanilla-assets/`). Checked on scratch vanilla 26.4 and 26.3
+  servers (a Frostbite, its baby and one in armour, zombie villagers with their clothes, an ice ball, a mob turned by
+  `/rotate` alone, commands typed, the statistics, 1.6 blocks slid on brittle ice against 0.3 on stone) and with the 26.4
+  client on FC2M2 (ViaVersion sends the block sound sets). Not drawn: the jukebox screen's "playing next" line.
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
