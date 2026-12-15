@@ -9966,8 +9966,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   Paper's own handler does. Paper's `proxy-protocol: true` would do it too, but then wants the header of every connection:
   the game's own clients on 25565 could no longer join. A gateway connection without the header joins as before, so the
   order is: the plugin first (restart), then the manifest's setting (read at the next `/api/manifests`); the other way
-  round to go back. After a Paper upgrade, check that its log still says "en-tête PROXY v2 lu" at the start, and a web
-  player's address in "logged in with".
+  round to go back. After a Paper upgrade, check this start's log (the journal: `logs/latest.log` is put aside at
+  midnight) with `journalctl --no-pager -o cat _SYSTEMD_INVOCATION_ID="$(systemctl show -p InvocationID --value
+  minecraft-pc)" | grep OrthrosRealIp`: the line "en-tête PROXY v2 lu", and not "Ce Paper n'a plus les champs attendus"
+  before it (the header is then taken off, the 127.65 address kept), and a web player's address in "logged in with".
   What changes with real addresses: Paper's `connection-throttle` (4 s between two logins of an address, loopback ones
   exempt) now applies to browser players as it does to the game's own clients; an IPv6 player's ban works, which the game
   itself never checks (its `IpBanList` cuts the address at the first colon): the plugin refuses the login with the game's
