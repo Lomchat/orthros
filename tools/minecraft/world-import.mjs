@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { crc32, gunzipSync, inflateSync, inflateRawSync, gzipSync, deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { readNbt } from '../../src/server/ports/minecraft-worlds.js';
+import { readNbt, decodeModifiedUtf8 } from '../../src/server/ports/minecraft-worlds.js';
 import { WORLD_IMPORT_ZIP_MAX } from '../../src/server/ports/minecraft-world-upload.js';
 
 // (a Space Squid chunk is 38 KB of NBT: the total holds `chunks` of them and more. They are decoded one at a time)
@@ -103,7 +103,7 @@ function nbtDocument(buf) {
   const text = () => {
     const n = buf.readUInt16BE(take(2)), from = take(n);
     for (let i = from; i < at; i++) if (buf[i] === 0 || buf[i] >= 0xf0) { foreign.push([from, at]); break; }
-    return buf.toString('utf8', from, at);
+    return decodeModifiedUtf8(buf, from, at);
   };
   const payload = (type, depth, where) => {
     need(depth <= 64 && ++nodes <= 200_000, 'nbt-complexity');
@@ -136,7 +136,7 @@ export function javaNbt(buf, foreign = nbtDocument(buf).foreign) {
   if (!foreign.length) return buf;
   const parts = []; let from = 0;
   for (const [start, end] of foreign) {
-    const units = [...buf.toString('utf8', start, end)].flatMap((c) => c === '\0' ? [Buffer.from([0xc0, 0x80])] : c.length === 1 ? [Buffer.from(c)]
+    const units = [...decodeModifiedUtf8(buf, start, end)].flatMap((c) => c === '\0' ? [Buffer.from([0xc0, 0x80])] : c.length === 1 ? [Buffer.from(c)]
       : [0, 1].map((i) => { const u = c.charCodeAt(i); return Buffer.from([0xe0 | u >> 12, 0x80 | u >> 6 & 63, 0x80 | u & 63]); }));
     const bytes = Buffer.concat(units), length = Buffer.alloc(2);
     need(bytes.length <= 65535, 'nbt-size');

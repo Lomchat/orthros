@@ -117,6 +117,25 @@ export function offlineUuid(name) {
 }
 
 /**
+ * A string of an NBT document: Java's "modified UTF-8" (a character above U+FFFF as two surrogates of three bytes each,
+ * U+0000 as C0 80), which the client writes since r18; plain 4-byte UTF-8, as earlier worlds have it, is read as well.
+ */
+export function decodeModifiedUtf8(buf, from, to) {
+  let plain = true;
+  for (let i = from; i < to; i++) if (buf[i] === 0xc0 || buf[i] === 0xed) { plain = false; break; }
+  if (plain) return buf.toString('utf8', from, to);
+  let out = '';
+  for (let i = from; i < to;) {
+    const b = buf[i];
+    if (b < 0x80) { out += String.fromCharCode(b); i++; }
+    else if ((b & 0xe0) === 0xc0 && i + 1 < to) { out += String.fromCharCode((b & 0x1f) << 6 | buf[i + 1] & 0x3f); i += 2; }
+    else if ((b & 0xf0) === 0xe0 && i + 2 < to) { out += String.fromCharCode((b & 0x0f) << 12 | (buf[i + 1] & 0x3f) << 6 | buf[i + 2] & 0x3f); i += 3; }
+    else { const n = (b & 0xf8) === 0xf0 ? 4 : 1; out += buf.toString('utf8', i, Math.min(i + n, to)); i += n; }
+  }
+  return out;
+}
+
+/**
  * A document of the game's Named Binary Tags (NBT: big-endian, uncompressed), its root compound as plain values —
  * compounds objects, lists arrays, longs BigInts, byte arrays Buffers, int and long arrays arrays. A truncated or
  * malformed one throws.
@@ -124,7 +143,7 @@ export function offlineUuid(name) {
 export function readNbt(buf) {
   let at = 0;
   const take = (n) => { if (n < 0 || at + n > buf.length) throw new Error('nbt: truncated'); const from = at; at += n; return from; };
-  const str = () => { const n = buf.readUInt16BE(take(2)); return buf.toString('utf8', take(n), at); };
+  const str = () => { const n = buf.readUInt16BE(take(2)); const from = take(n); return decodeModifiedUtf8(buf, from, at); };
   const payload = (type, depth) => {
     if (depth > 512) throw new Error('nbt: too deep');
     switch (type) {

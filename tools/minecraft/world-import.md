@@ -75,9 +75,11 @@ and bytes of valid records are retained. The source copy keeps every original re
 
 ## Strings
 
-prismarine-nbt writes plain UTF-8, Java reads its modified UTF-8: one emoji in a world's or
-an item's name and the game reads nothing of the document. `javaNbt` writes the strings of
-`level.dat`, of the players and of the chunks again as Java does.
+Since client r18 prismarine-nbt writes Java's modified UTF-8 itself, so new worlds need no
+rewriting; worlds saved before wrote plain UTF-8, and one emoji in a world's or an item's name
+made the game read nothing of the document. `javaNbt` writes the strings of `level.dat`, of the
+players and of the chunks that are still plain again as Java does, and every reader here
+(`readNbt`, `decodeModifiedUtf8`) accepts both encodings.
 
 ## Players, items and block entities
 
