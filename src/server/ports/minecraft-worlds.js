@@ -327,7 +327,9 @@ function managerImport(port, owner, player, bytes, signal) {
  * for that account, the game in its library:
  *   GET    worlds                  { worlds: [...], usage, maxWorlds, running, maxRunning, clientVersion }
  *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest }   201 { world }
- *   POST   worlds/import           a browser world's application/zip export, copied into a new private world
+ *   POST   worlds/import           a browser world's application/zip export, copied into a new private world: 201 { world },
+ *                                  or 422 { error: importUnsupported, reason, detail } (what stands in the way and its
+ *                                  name: tools/minecraft/world-import.mjs refusalReason), 413 importSize, 408 importUpload
  *   GET    worlds/<id>             { world } (its state while it starts: starting, running, stopped, failed)
  *   PATCH  worlds/<id> { name }    renamed
  *   DELETE worlds/<id>             gone, files and all
@@ -347,7 +349,10 @@ function managerImport(port, owner, player, bytes, signal) {
  */
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
-  let importing = false;
+  // (the browser worlds being sent or waiting: each holds its ZIP in memory; converted one at a time, in turn — a slow
+  // upload keeps no one else's waiting)
+  const MAX_UPLOADS = 3;
+  let uploads = 0, converting = Promise.resolve();
   const handle = (req, res, url) => {
     const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/(import)|\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize))?)?$/.exec(url.pathname);
     if (!m) return false;
@@ -393,15 +398,25 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       if (req.method !== 'POST') { send(405, { error: 'method' }); return true; }
       const player = registry.mine(version, { account: owner, guest: null })[0];
       if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
-      if (importing) { send(409, { error: 'busy' }); return true; }
-      importing = true;
+      if (uploads >= MAX_UPLOADS) { send(409, { error: 'busy' }); return true; }
+      uploads++;
       const cancel = new AbortController();
       res.once('close', () => cancel.abort());
       readWorldUpload(req, cancel.signal).then(async ({ status, error, bytes }) => {
         if (error) { send(status, { error }); return; }
-        const [code, out] = await managerImport(w.control, owner, player, bytes, cancel.signal);
+        const turn = converting.then(async () => {
+          for (let tries = 0; ; tries++) {
+            cancel.signal.throwIfAborted();
+            const answer = await managerImport(w.control, owner, player, bytes, cancel.signal);
+            // (busy: still ending one given up)
+            if (answer[1]?.error !== 'busy' || tries >= 10) return answer;
+            await new Promise((resolve) => { setTimeout(resolve, 1000); });
+          }
+        });
+        converting = turn.catch(() => {});
+        const [code, out] = await turn;
         send(code, out);
-      }).catch(() => send(503, { error: 'offline' })).finally(() => { importing = false; });
+      }).catch(() => send(503, { error: 'offline' })).finally(() => { uploads--; });
     } else if (!id && req.method === 'POST') {
       withBody(2048, (body) => {
         const checked = worldRequest(body);

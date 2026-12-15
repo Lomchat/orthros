@@ -1,9 +1,11 @@
 // The manager runs ZIP validation and Mojang's DataFixer out of process. Only
-// the staged archive and staging directory belong to this conversion.
+// the staged archive and staging directory belong to this conversion. Its answer, on stdout: { settings }, { refused:
+// the code, reason: what it means for the player (refusalReason), detail: what it names }, or { failed: 'importTimeout' }
+// when the machine was too slow; anything else fails (exit 1, the error on stderr).
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { WorldImportError } from './world-import.mjs';
-import { materializeBrowserWorld } from './world-import-materialize.mjs';
+import { refusalReason, WorldImportError } from './world-import.mjs';
+import { materializeBrowserWorld, WorldImportTimeout } from './world-import-materialize.mjs';
 
 const [archive, worldDir, player, java, releaseFile] = process.argv.slice(2);
 try {
@@ -13,6 +15,7 @@ try {
   });
   process.stdout.write(JSON.stringify({ settings }));
 } catch (error) {
-  if (error instanceof WorldImportError) process.stdout.write(JSON.stringify({ refused: error.code }));
+  if (error instanceof WorldImportError) process.stdout.write(JSON.stringify({ refused: error.code, reason: refusalReason(error.code), detail: error.detail.slice(0, 120) }));
+  else if (error instanceof WorldImportTimeout) process.stdout.write(JSON.stringify({ failed: 'importTimeout' }));
   else { console.error(error); process.exitCode = 1; }
 }
