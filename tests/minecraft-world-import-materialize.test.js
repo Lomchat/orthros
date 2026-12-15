@@ -94,6 +94,9 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
   const nether = region([{ DataVersion: I(4189), xPos: I(0), zPos: I(0), yPos: I(0), Status: S('full'),
     sections: list(10, [{ Y: B(4), biomes: C({ palette: list(8, ['minecraft:badlands']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:air') }, { Name: S('minecraft:chest'), Properties: C({ facing: S('north'), type: S('single'), waterlogged: S('false') }) }]), data: [12, [1n, ...Array(255).fill(0n)]] }) }]),
     block_entities: list(10, [{ id: S('minecraft:chest'), x: I(0), y: I(64), z: I(0), Items: list(10, [stack(0, 'snowball', 17), ...Array.from({ length: 26 }, (_, i) => stack(i + 1, 'ender_pearl', 17))]) }]) }]);
+  // (three chunks of its empty End, under one of the pillars)
+  const end = region([0, 1, 2].map((x) => ({ DataVersion: I(4189), xPos: I(x), zPos: I(0), yPos: I(0), Status: S('full'), block_entities: list(10, []),
+    sections: list(10, [{ Y: B(4), biomes: C({ palette: list(8, ['minecraft:badlands']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:air') }]) }) }]) })));
   try {
     await materializeBrowserWorld(source({ LevelName: S('Monde 🎮') }, {
       files: [['entities/r.0.0.mca', creatures(1, [entity('cow', [20, 5, 3], { Health: F(7) })])]],
@@ -122,10 +125,12 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
     // Land the game makes: a flat forest, its leaf litter — air in the browser — nowhere over what was dug or under a floor; a
     // cow saved in the file of the chunk it just left, taken (the game puts it by its position).
     const forest = C({ layers: list(10, [['air', 64], ['bedrock', 1], ['dirt', 3], ['grass_block', 1]].map(([block, height]) => ({ block: S('minecraft:' + block), height: I(height) }))), biome: S('minecraft:forest'), features: B(1), structure_overrides: list(8, []) });
-    await materializeBrowserWorld(source({ generatorOptions: forest }, { worked: true, files: [['DIM-1/region/r.0.0.mca', nether], ['entities/r.0.0.mca', creatures(0, [entity('cow', [20, 5, 3], { Health: F(7) })])]] }), dir + '/world', options);
+    await materializeBrowserWorld(source({ generatorOptions: forest }, { worked: true, files: [['DIM-1/region/r.0.0.mca', nether], ['DIM1/region/r.0.0.mca', end], ['entities/r.0.0.mca', creatures(0, [entity('cow', [20, 5, 3], { Health: F(7) })])]] }), dir + '/world', options);
     const ground = await chunksOf('overworld/region'), litter = (x) => JSON.stringify(ground.find((c) => c.xPos === x && c.zPos === 0).sections.map((section) => section.block_states?.palette ?? []), (k, v) => typeof v === 'bigint' ? String(v) : v).includes('leaf_litter');
     assert.deepEqual([litter(1), litter(0)], [true, false]);
     assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:cow' && e.Health === 7).map((e) => e.Pos)), [[20, 5, 3]]);
+    // the End: the game's island and its crystals
+    assert.ok((await chunksOf('the_end/entities')).some((c) => c.Entities.some((e) => e.id === 'minecraft:end_crystal')));
     // the Nether: the chunk as it was left with the dimension's biomes, the game's own land started around it; the chest full of whole stacks, the rest lying by it
     const land = await chunksOf('the_nether/region'), made = land.find((c) => c.xPos === 0 && c.zPos === 0), names = (c, y, what = 'block_states') => c.sections.find((s) => s.Y === y)[what].palette.map((p) => p.id ?? p[''] ?? p);
     assert.deepEqual([names(made, 0), names(made, 4).toSorted(), made.Status, made.isLightOn, names(made, 4, 'biomes').includes('minecraft:badlands')], [['minecraft:air'], ['minecraft:air', 'minecraft:chest'], 'minecraft:full', 1, false]);

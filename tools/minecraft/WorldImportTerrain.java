@@ -159,13 +159,15 @@ final class WorldImportTerrain extends MinecraftServer {
   }
 
   /** A chunk the game made and what the browser world has of it: its sections (null: air), block entities, the stacks its
-   * containers cannot hold. `differ`: how many of its blocks the two make otherwise; `plain`: plain(). */
-  private record Saved(LevelChunk chunk, LevelChunkSection[] sections, List<CompoundTag> blockEntities, List<WorldImportItems.Loose> loose, boolean plain, int differ) {}
+   * containers cannot hold. `empty`, `plain`: of the End and of the Nether plain() says; `differ`: how many of its blocks the two make
+   * otherwise (the air of an empty End is none of the player's). */
+  private record Saved(LevelChunk chunk, LevelChunkSection[] sections, List<CompoundTag> blockEntities, List<WorldImportItems.Loose> loose, boolean empty, boolean plain, int differ) {}
   private Saved saved(ServerLevel level, LevelChunk chunk, SerializableChunkData data) {
     LevelChunkSection[] sections = new LevelChunkSection[level.getSectionsCount()];
     for (var section : data.sectionData()) if (section.chunkSection() != null) sections[level.getSectionIndexFromSectionY(section.y())] = section.chunkSection();
-    int[] differ = { 0 }; compare(chunk, sections, (pos, there, here) -> { if (!shownAs(here, there)) differ[0]++; });
-    return new Saved(chunk, sections, data.blockEntities(), List.copyOf(WorldImportItems.loose), plain(level, data), differ[0]);
+    boolean plain = plain(level, data), empty = plain && level.dimension() == Level.END;
+    int[] differ = { 0 }; compare(chunk, sections, (pos, there, here) -> { if (!(empty && there.isAir()) && !shownAs(here, there)) differ[0]++; });
+    return new Saved(chunk, sections, data.blockEntities(), List.copyOf(WorldImportItems.loose), empty, plain && !empty, differ[0]);
   }
   private interface Difference { void at(BlockPos pos, BlockState there, BlockState here); }
   /** Each block the browser world has (`there`) otherwise than the game made it (`here`), from the bottom up. */
@@ -209,9 +211,9 @@ final class WorldImportTerrain extends MinecraftServer {
   private void put(ServerLevel level, Saved saved, int most) {
     LevelChunk chunk = saved.chunk; LevelChunkSection[] sections = saved.sections;
     for (BlockPos pos : chunk.getBlockEntitiesPos()) chunk.getBlockEntity(pos); // (out of their tags before one is replaced)
-    boolean empty = saved.plain && level.dimension() == Level.END, foreign = (saved.plain && !empty) || saved.differ > most; // (empty: no land made there, the air is none of the player's)
+    boolean foreign = saved.plain || saved.differ > most;
     Map<BlockPos, BlockState> changed = new LinkedHashMap<>(), newer = new LinkedHashMap<>();
-    compare(chunk, sections, (pos, there, here) -> { if (!(empty && there.isAir())) (shownAs(here, there) ? newer : changed).put(pos, there); });
+    compare(chunk, sections, (pos, there, here) -> { if (!(saved.empty && there.isAir())) (shownAs(here, there) ? newer : changed).put(pos, there); });
     if (foreign) changed.putAll(newer);
     changed.forEach((pos, state) -> set(level, chunk, pos, state));
     if (!foreign) newer.forEach((pos, shown) -> { if (!stays(level, pos, chunk.getBlockState(pos), shown, changed.keySet())) { set(level, chunk, pos, shown); blocks++; } });

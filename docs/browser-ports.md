@@ -9429,6 +9429,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   - *A dimension entered while another one's land is still being made* (r18, `worldGenerations/noise.js`): the dimensions
     share `minecraft-worldgen`'s workers, and a worker done told only the dimension it had worked for: chunks asked while
     the Overworld's filled every worker were never begun (the Nether never came). All are told now.
+  - *A dimension left while its chunks are still coming* (r18, `modules/world.js` `sendNearbyChunks`): the ones already asked
+    were sent after the way back, and the client read the Nether's 256 blocks as the Overworld's 384: "Attempted to read
+    beyond the bounds", the game lost. None is sent once the player is in another world; `squid-check.mjs` checks it. The
+    plain Nether of a superflat world has its own height too: on a first visit the client saw it 64 blocks too high.
   - *The indicator*: "Saving world" ("Sauvegarde du monde...") at the bottom right while a save runs — 5 GUI pixels from
     the right, its 9-pixel line 5 above the bottom, white with its shadow, its alpha going a fifth of the way to 1 each
     tick (50 ms) while saving and back to 0 after, over the screens too (the pause saves). Its option Autosave Indicator
