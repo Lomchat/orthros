@@ -4529,6 +4529,24 @@ Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows
 
 Source patches `0139`–`0141` animate piston block entities from their NBT. A matching block event can also animate the head on extension and on normal piston retraction within one chunk section. The temporary changes are made in the renderer's world view. The piston section's terrain uploads finish before the moving model is drawn, and the server's block updates restore the final model. Cross-section motion and the pull on the block-event path still use the server's final states.
 
+### Minecraft client r17
+
+Source patches `0157`–`0162` (2026-12-15), each described where its subject is:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0157-mesher-26-4-biomes` | 26.4's terrain drawn whole above a cave biome's border | below, "26.4's biomes and the mesher" |
+| `0158-data-26-4-and-sounds` | 26.4's own data, texts, commands, sounds and mobs; knockback and thrown items on every 26.x server | below, "26.4 beside 26.3" |
+| `0159-entity-live-state` | heads, riders, paintings, displays and clouds as the game draws them | "Entities drawn from their live state" |
+| `0160-world-import-fidelity` | a browser world copied with its items, blocks and player; a refusal says what stands in the way | below, "Copy a browser world to Orthros"; `tools/minecraft/world-import.md` |
+| `0161-guest-private-worlds` | private worlds for guest accounts; the account's worlds asked for again | below, "Guest accounts" |
+| `0162-slow-link-regain` | a first visit's download under a ceiling | "What a first visit downloads" |
+
+Applied in this order: `0162` is made over the five others (their code weighs 6 KB more before the title screen and 3 in the
+game data; the tooltips' tables of 26.3 and 26.4 come once the world shows). The renderer's patch is one file that four of
+them change: each carries the merged state at its own place. The servers' side of r17 (private worlds for guests, the
+browser worlds' import, the players' real address) is in Orthros' own code.
+
 ### What a first visit downloads
 
 Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
@@ -4536,11 +4554,14 @@ world shows; a new release brings them all again. On the owner's slow link 85 KB
 patch added its few KB: the world shown at 56.6 s in r7, 60 to 64 s in r16 (85 KB/s, a join at once). What the 290 KB
 were: 26.4's game data in front of 26.3's, so that every join at 26.3 loaded two parts (+115 KB); the full biome
 colormaps, bundled in the WebAssembly mesher's worker and in the page (+90 KB); the new code (+70 KB). The r17 client
-(one patch, "first download") takes these out and what had never needed to be there:
+(`src-patches/0162-slow-link-regain.patch`) takes these out and what had never needed to be there:
 
 - **Build** (`rsbuild.config.ts`): the scripts are made for Chrome and Edge 120, Firefox 121 and Safari 17.2 or newer, in
   place of package.json's browsers down to iOS 14 (polyfills 55 → 20 KB, and no syntax made older), and their functions'
-  names are shortened, their classes' kept (mineflayer reads `constructor.name`): −230 KB together.
+  names are shortened, their classes' kept (mineflayer reads `constructor.name`): −230 KB together. With this target a
+  `let` or `const` read before its declaration throws, as the language says, where the older syntax read `undefined`:
+  the renderer's name tags had one (`keepNameTagsUpright`), each frame lost while another player was there. No other is
+  in the built files (2026-12-15, every script's scopes read); most of the renderer is `@ts-nocheck`, so tsc tells none.
 - **Libraries loaded at their first use**: ZenFS when a resource pack is mounted (`src/packZipFs.ts`), JSZip when one is
   listed or added (when it cannot be loaded, the link down, the pack stays listed by its name, and one being added gets
   the game's "Failed to copy packs": neither is taken for a bad pack), the part of crypto-browserify an offline server
@@ -4582,10 +4603,14 @@ the title screen's own loading ahead is over — so that a screen's first openin
 | world shown | 56.6 s | 64.4, 59.9 s | 46.1, 45.8 s |
 
 (2026-12-15, SwiftShader on 4 cores, from the page's address to a join half a second after the title screen; one run for
-r7, two for r16 and r17. Of r16's, the second is the one to compare: in its first the server's socket had brought 125 KB
-before the world showed, 47 to 53 KB in every other run.) With 5 s spent on the port's page choosing a name, the title
+r7, two for r16 and r17, this patch's build before the five others were under it. Of r16's, the second is the one to
+compare: in its first the server's socket had brought 125 KB before the world showed, 47 to 53 KB in every other run.) With 5 s spent on the port's page choosing a name, the title
 screen comes 18.6 s after Play instead of 23. `check.mjs` said 62 and 69 s for r7 and r16: it looked at the world only
 once the server's list, cached some seconds, named the player; its SHOWN is each page's own since.
+
+The six patches of r17 together (2026-12-15): 1,765 KB before the title screen, 1,101 more for a join; by `check.mjs --net 85`
+the world shown at 50.6 and 49.8 s with 3,541 and 3,530 KB over HTTP — by r16's `check.mjs` 52.7 and 52.6 s, 3,575 KB,
+where r16 took 68.9 s and 4,697 KB the same day.
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -4612,9 +4637,11 @@ The [offline browser-world preparation tool](../tools/minecraft/world-import.md)
 
 ### Entities drawn from their live state (after r16)
 
+Source patch `0159-entity-live-state.patch`.
+
 - **One state per entity.** `SceneEntity.originalEntity` (the renderer's `three/entities.ts`) is the entity's data as the client last sent it. `setLiveData` replaces it at each update and each move, because `appViewer.ts` sends the whole entity with every event. Before, it stayed as the entity spawned while a second copy (`_latest`) followed some updates, and whatever read the first one froze: heads (a mob's drawn head was 18 to 114 degrees from the server's on average), riders' legs, a piglin's admiring pose, the arm a mob holds its item in, a text display's team, the entity drawn again after a resource pack (back where it had spawned). Read an entity's data there and keep no other copy.
 - **Heads.** A mob's head target is set when its data comes, not at each frame, and the same yaw sent again is not a new one (`setHeadTarget`), as LivingEntity.lerpHeadTo is called by the head packet alone. The body's ticks follow the clock below 30 frames a second, and a frame longer than the yaw's easing (120 ms) uses the yaw it ends at.
-- **Riders.** The server sends nothing of a rider's position while it rides (ServerEntity.sendChanges); each client seats it. `src/mineflayer/riders.ts` has the game's attachment points (EntityType's and the babies', 26.3) and gives each vehicle's seats to the renderer (`renderHints.passengerSeats`), which holds the riders to them each frame; their position in the client follows too, for the crosshair and collisions. mineflayer's prediction of the mobs between packets leaves riders out (`src/mineflayer/entityPrediction.ts`): it put them back each tick where they had stood, drawn on their seat but hit elsewhere. Before, only players in boats, in minecarts and on horses followed; a jockey, a villager in a boat or a pillager on a ravager stayed where it had got on. A rider's body is its living mount's (LivingEntityRenderer.solveBodyRot); in a boat a mob faces as the boat has it. A rider that gets off is let go as its data comes (`updateEntityPosition`), before the move that puts it down: let go at the next frame, that move was stopped with it and the rider stayed drawn on its seat until it moved again. Not done: a rearing horse's and a walking strider's moving seat. Clients before 1.20.2 use the same points, where that game had others.
+- **Riders.** The server sends nothing of a rider's position while it rides (ServerEntity.sendChanges); each client seats it. `src/mineflayer/riders.ts` has the game's attachment points (EntityType's and the babies', 26.3's and 26.4's: the frostbite alone is new) and gives each vehicle's seats to the renderer (`renderHints.passengerSeats`), which holds the riders to them each frame; their position in the client follows too, for the crosshair and collisions. mineflayer's prediction of the mobs between packets leaves riders out (`src/mineflayer/entityPrediction.ts`): it put them back each tick where they had stood, drawn on their seat but hit elsewhere. Before, only players in boats, in minecarts and on horses followed; a jockey, a villager in a boat or a pillager on a ravager stayed where it had got on. A rider's body is its living mount's (LivingEntityRenderer.solveBodyRot); in a boat a mob faces as the boat has it. A rider that gets off is let go as its data comes (`updateEntityPosition`), before the move that puts it down: let go at the next frame, that move was stopped with it and the rider stayed drawn on its seat until it moved again. Not done: a rearing horse's and a walking strider's moving seat. Clients before 1.20.2 use the same points, where that game had others.
 - **Distances.** The entity culling takes a painting's size from its variant and a display's `view_range` from the version's metadata keys (`entity.metadata` is an array).
 - **Clouds.** The Cloud Distance is the game's 64 chunks by default (32 on a weak mobile GPU), with the game's linear fade; its Auto setting, which followed the render distance, is gone and a saved one becomes the default. The geometry is built again every 48 blocks (4 ms at 64 chunks) instead of every 12.
 - **Decorated pots.** Their tooltip and chat links read 26.3's component (a stack for each side) and the list of items before it.
@@ -4886,7 +4913,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     defaults change nothing; a server that sets them is not predicted), `name_tag_distance`, the falling blocks'
     transient block (`add_transient_block`: the block arrives with its own update), the server's post effects; single
     player stays 1.21.4 (Space Squid) and private worlds 26.1.2.
-  - **26.4's biomes and the mesher** (`src/mineflayer/plugins/rawMapChunk.ts`): 26.4 sends a section's biomes block by
+  - **26.4's biomes and the mesher** (`src-patches/0157-mesher-26-4-biomes.patch`: `src/mineflayer/plugins/rawMapChunk.ts`): 26.4 sends a section's biomes block by
     block (16×16×16 values, `Strategy.createForBiomes`; ViaVersion expands an older server's the same way), where 1.18 to
     26.3 send 4×4×4 cells. The mesher's Rust parser, which reads the `map_chunk` packets themselves
     (`mapChunkListener.ts`) and is not rebuilt, knows only the cells: behind a section of several biomes it took the rest
@@ -9502,7 +9529,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds in the
   browser (its second tab).
   - **Guest accounts** (D173: no name yet; `worlds.guest` `{ maxWorlds, quotaMB }`, 3 worlds and 512 MB where it says
-    neither; without it, none) have private worlds too — the owner's decision, 2026-12-15. The Orthros server tells the
+    neither; without it, none) have private worlds too — the owner's decision, 2026-12-15; the client's part is
+    `src-patches/0161-guest-private-worlds.patch`. The Orthros server tells the
     manager with each request whether the account is a guest's (`guest`; kept in its worlds' `orthros-world.json`): its
     limits in place of the version's, and the same margin (1.5 ×). A guest account plays them under a name made of its
     id (`guestPlayer`: `Invite` and 10 digits and letters, always the same): its inventory, its advancements and the
@@ -9654,7 +9682,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     (`src-patches/0080-private-worlds-26-3.patch`): a world is joined with its own `clientVersion` (the manager's), the
     loading screen names an upgrade's stages, Select World marks an older or newer world's version, and Edit World has
     Optimize World (`src/react/OptimizeWorld.tsx`).
-  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`): in Singleplayer, open
+  - **Copy a browser world to Orthros** (`src-patches/0142-browser-world-import.patch`, `0160-world-import-fidelity.patch`): in Singleplayer, open
     **In this browser**, select a 1.21.4 superflat world and choose **Edit → Copy to Orthros**. The client
     sends the existing ZIP export, deflated, and selects the new world in the private list when the copy succeeds; a
     refusal names what stands in the way (an item, a block, a visit to the Nether). Local play
@@ -9969,14 +9997,14 @@ no account of the game's publisher — single player (an Orthros account's priva
   older version a player chose) shows the blocks, items and mobs added since with ViaBackwards' stand-ins, their nearest
   older look. ViaVersion and ViaBackwards 5.13.0 accept a 26.4 client on a Paper 26.3 server. A vanilla 26.4 server gives
   the 26.4 client the new blocks, items, mobs and server behavior. Enable 26.4 in a manifest only for backends that accept it.
-- **26.4 beside 26.3** (2026-12-15): what the client knows by a version or a name, checked against the official 26.3 and
+- **26.4 beside 26.3** (`src-patches/0158-data-26-4-and-sounds.patch`, 2026-12-15): what the client knows by a version or a name, checked against the official 26.3 and
   26.4 jars class by class. Its data (`tools/minecraft/data-26.4.mjs`) takes every text from 26.4's own `en_us.json` and
   every entity's metadata from the server's classes (a Zombie's new `frostbite_conversion` moved a zombie villager's
   profession and cure); the `bubble_column_up` and `current_down` particles have their float. 26.4 renamed Brigadier's
   argument types (`minecraft:integer`, `greedy_string`…): `commandTree.ts` reads both names, and 26.3's `slot_source`,
   `team_color`, `swing_animation` and number providers. The Statistics screen, the tooltips and names
   (`itemTooltipTables.ts`: each version's `itemTooltipData-<version>.json` from `item-tooltip-data.mjs --newer`, a chunk
-  loaded once the world is there), the renamed texts (`gameLanguageRenames.ts`: a language file holds every version's, a
+  loaded once the world shows), the renamed texts (`gameLanguageRenames.ts`: a language file holds every version's, a
   newer rename applies only where the version's English has it), the Freezing effect and its potions' colour, icon and
   particle follow the version. The Frostbite is drawn with the game's model (`frostbiteModel.ts`: its layers are not in the
   26.3 client jar the other models come from), an ice ball as a thrown item, flying on between the server's updates (the

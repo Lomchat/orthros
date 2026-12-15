@@ -1,0 +1,1820 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index f2e84e9..893d43f 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -37,7 +37,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..413340e55c4cd936ad0faec7a39ce829e2af23a5 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..68eb2f0898dda0a5591351b678dc087e7b554522 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -85,7 +85,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..413340e55c4cd936ad0faec7a39ce829
+ +  /** Entity Distance (Options.entityDistanceScaling, 0.5-5): the entities' render distance (Entity.shouldRenderAtSqrDistance) */
+ +  entityDistanceScaling: 1,
+ +  /** Cloud Distance (Options.cloudRange, 2-128 chunks): clouds built and faded out within it */
+-+  cloudRange: 0,
+++  cloudRange: 64,
+ +  /** Clouds Fast (CloudStatus.FAST): flat clouds, one face per cell */
+ +  cloudsFast: false,
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+@@ -13714,7 +13714,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab7f7d1051 100644
++index b821d1897a4c4709676891643f85684014e4ff02..d375d1d4156f1d7aca706d98b7d4feb5f310a5ce 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
+@@ -13754,6 +13754,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
++@@ -30,7 +45,7 @@ import {
++   type BoatPaddleAnimationState
++ } from './entity/boatPaddleAnimation'
++ import { releaseVehiclePassengerPosition } from './entity/vehiclePassengerRendering'
++-import { updateVehiclePassengerPositions as applyVehiclePassengerPositions } from './entity/vehiclePassengerUpdate'
+++import { boatSeats, updateVehiclePassengerPositions as applyVehiclePassengerPositions } from './entity/vehiclePassengerUpdate'
++ import { applyNetworkHeadPitch, storeNetworkHeadPitch, storeNetworkHeadYaw } from './entity/networkHeadPitchRendering'
++ import { processRemoteBoatPassengerRotations, type RemoteBoatPassengerEntity } from './entity/remoteBoatPassengerRotation'
++ import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+ @@ -60,13 +75,68 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+@@ -13821,7 +13830,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +import type { GlowingEntity } from './entityOutline'
+ +import { lightBrightness, rawLightAtEyes } from './vignetteMath'
+ +import { createEntityHitbox, updateEntityHitbox } from './entityHitbox'
+-+import { bodyTurnKind, createBodyTurn, frameBodyTurn, mobMaxHeadYRot, setHeadTarget, type BodyTurn } from './entity/bodyRotation'
+++import { boatRiderTurn, bodyTurnKind, createBodyTurn, frameBodyTurn, mobMaxHeadYRot, riderTurn, setHeadTarget, type BodyTurn } from './entity/bodyRotation'
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+@@ -14136,7 +14145,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -392,6 +631,31 @@ export type SceneEntity = THREE.Object3D & {
++@@ -389,9 +628,35 @@ export type SceneEntity = THREE.Object3D & {
++   username?: string
++   uuid?: string
++   additionalCleanup?: () => void
+++  /** The entity's data as the client last gave it, whole, at its spawn and at each update and move since (Entities.setLiveData) */
+    originalEntity: import('prismarine-entity').Entity & { delete?; pos?; name; team?: Team; renderHints?: EntityRenderHints }
+  }
+  
+@@ -14168,7 +14181,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +666,77 @@ export class Entities {
++@@ -402,10 +667,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -14211,7 +14224,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +  isEntityFrozen(entity: SceneEntity, isPlayerEntity = false): boolean {
+ +    if (this.tickState.paused) return true
+ +    if (!this.tickState.frozen || isPlayerEntity) return false
+-+    const original = (entity.userData._latest ?? entity.originalEntity) as any
+++    const original = entity.originalEntity as any
+ +    if (original?.type === 'player' || original?.name === 'player' || entity.userData.renderHints?.localVehicle) return false
+ +    const carriesPlayer = (e: any, depth = 0): boolean =>
+ +      depth < 8 && (e?.passengers ?? []).some((p: any) => p?.type === 'player' || carriesPlayer(p, depth + 1))
+@@ -14247,7 +14260,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -457,9 +788,25 @@ export class Entities {
++@@ -457,9 +789,25 @@ export class Entities {
+        this.playerEntity = group
+        this.syncSceneAttachment(group)
+  
+@@ -14274,7 +14287,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +820,63 @@ export class Entities {
++@@ -473,19 +821,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -14339,7 +14352,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +896,46 @@ export class Entities {
++@@ -505,20 +897,46 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -14382,7 +14395,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +    // (the game draws no hitbox for an invisible entity)
+ +    hitbox.visible = !entity.userData._hitboxHidden
+ +    if (!hitbox.visible) return
+-+    const original = (entity.userData._hitboxEntity ?? entity.originalEntity ?? {}) as SceneEntity['originalEntity']
+++    const original = (entity.originalEntity ?? {}) as SceneEntity['originalEntity']
+ +    // (the local player's model turns with the camera, applyLocalThirdPersonPlayerRotation: its view line too)
+ +    const look = entity === this.playerEntity ? this.worldRenderer.cameraShake.getBaseRotation() : undefined
+ +    updateEntityHitbox(
+@@ -14395,7 +14408,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    }
+  
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+-@@ -561,17 +978,31 @@ export class Entities {
++@@ -561,17 +979,31 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -14430,12 +14443,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,8 +1016,14 @@ export class Entities {
++@@ -585,8 +1017,15 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+ +      let limbAnimation: ReturnType<typeof updateHorseHeadAnimationFrame> | undefined
+-+      if (!isPlayerEntity) this.turnBody(entity, dt)
+++      // (its ticks by the clock: at less than 30 frames a second too, where frameDt runs late)
+++      if (!isPlayerEntity) this.turnBody(entity, wallDt * scale)
+  
+        if (playerObject?.animation) {
+ +        // (the game's player model: its walk from its moves, its pose from its metadata, entityPoses.ts)
+@@ -14445,7 +14459,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+          playerObject.animation.update(playerObject, dt)
+        }
+  
+-@@ -599,7 +1036,6 @@ export class Entities {
++@@ -599,7 +1038,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -14453,7 +14467,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +1056,14 @@ export class Entities {
++@@ -620,7 +1058,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -14469,7 +14483,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -646,7 +1089,11 @@ export class Entities {
++@@ -646,7 +1091,11 @@ export class Entities {
+  
+          const occlusionVisible = this.worldRenderer.isPositionOcclusionVisible(world.x, world.y, world.z)
+  
+@@ -14477,12 +14491,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +        entity.visible = !!(
+ +          (distanceSquared < VISIBLE_DISTANCE || this.worldRenderer.shouldObjectVisible(entity)) &&
+ +          occlusionVisible &&
+-+          entityInViewDistance(entity.userData._latest ?? entity.originalEntity, distanceSquared, viewScale)
+++          entityInViewDistance(entity.originalEntity, distanceSquared, viewScale, this.mcData, entity.userData._painting)
+ +        )
+  
+          this.maybeRenderPlayerSkin(entityIdRaw)
+        }
+-@@ -664,8 +1111,335 @@ export class Entities {
++@@ -664,8 +1113,346 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -14655,7 +14669,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +  private bodyTurnOf(e: SceneEntity, entity: SceneEntity['originalEntity'], yaw: number | undefined): BodyTurn | undefined {
+ +    let t = e.userData._bodyTurn as BodyTurn | undefined
+ +    if (t || e === this.playerEntity) return t
+-+    const kind = bodyTurnKind(e.originalEntity ?? entity)
+++    const kind = bodyTurnKind(entity)
+ +    if (!kind) return undefined
+ +    const start = typeof yaw === 'number' && Number.isFinite(yaw) ? yaw : Number.isFinite(e.rotation.y) ? e.rotation.y : 0
+ +    const headYaw = (entity as any).headYaw
+@@ -14670,15 +14684,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +    const t = ud._bodyTurn as BodyTurn | undefined
+ +    if (!t) return
+ +    const original = entity.originalEntity as any
+-+    const headYaw = original?.headYaw
+-+    if (t.kind === 'mob' && typeof headYaw === 'number' && Number.isFinite(headYaw)) setHeadTarget(t, headYaw)
+-+    // (riding: turned with its mount by the renderer's own rules, its group at its yRot)
+-+    if (original?.vehicle || ud._passengerVehicleId != null || ud._boatPassengerVehicleId != null) {
+++    const mount = original?.vehicle ? this.entities[original.vehicle.id] : undefined
+++    const livingMount = mount && LIVING_TYPES.has(mount.originalEntity.type) ? mount : undefined
+++    // (a player in a boat or a minecart: turned with it by the renderer's own rules, its group at its yRot)
+++    if (t.kind === 'avatar' && !livingMount && (original?.vehicle || ud._passengerVehicleId != null || ud._boatPassengerVehicleId != null)) {
+ +      entity.rotation.y = t.yaw.y
+ +      ud._bodyHeadYRot = undefined
+ +      return
+ +    }
+-+    const world = this.worldRenderer.sceneOrigin.getWorldPosition(entity)
+++    // (a rider does not move by itself: Entity.rideTick)
+++    const world = original?.vehicle ? { x: t.x ?? 0, z: t.z ?? 0 } : this.worldRenderer.sceneOrigin.getWorldPosition(entity)
+ +    const meta = ud._living?.meta ?? {}
+ +    let maxHead = 50
+ +    if (t.kind === 'mob') maxHead = mobMaxHeadYRot(original?.name, meta)
+@@ -14690,7 +14705,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +    }
+ +    const swinging = t.kind === 'avatar' && (entity.playerObject?.animation as any)?._swingTime != null
+ +    const carryingMob = t.kind === 'mob' && Array.isArray(original?.passengers) && original.passengers.some(p => p && p.type !== 'player')
+-+    const { bodyYaw, headYRot } = frameBodyTurn(t, dt * 1000, () => ({ yaw: t.yaw.y, x: world?.x ?? 0, z: world?.z ?? 0, maxHead, swinging, carryingMob, headIsYRot: t.kind === 'avatar' }))
+++    // (a frame as long as its yaw's easing: the yaw it eases to, as after that many ticks — else its head was held back by
+++    // the yaw it no longer has, and stayed there)
+++    const yaw = t.kind === 'mob' && dt * 1000 >= ENTITY_TWEEN_DURATION_MS && Number.isFinite(original?.yaw) ? original.yaw : t.yaw.y
+++    const own = frameBodyTurn(t, dt * 1000, () => ({ yaw, x: world?.x ?? 0, z: world?.z ?? 0, maxHead, swinging, carryingMob, headIsYRot: t.kind === 'avatar' }))
+++    const headYaw = own.bodyYaw - own.headYRot
+++    // (on a living mount its body is drawn as its mount's; a mob in a boat faces as the boat has it)
+++    const { bodyYaw, headYRot } = livingMount
+++      ? riderTurn(headYaw, livingMount.rotation.y)
+++      : mount && isBoatEntityName(mount.originalEntity.name)
+++        ? boatRiderTurn(headYaw, mount.rotation.y, maxHead, original.type === 'animal' && mount.originalEntity.passengers?.length === boatSeats(mount.originalEntity.name) ? original.id : undefined)
+++        : own
+ +    entity.rotation.y = bodyYaw
+ +    ud._bodyHeadYRot = headYRot
+ +    // (the head's turn its model reads: mobAnimation.ts in radians, the game's models in degrees)
+@@ -14819,7 +14844,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1475,41 @@ export class Entities {
++@@ -701,41 +1488,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -14889,7 +14914,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,7 +1527,8 @@ export class Entities {
++@@ -753,7 +1540,8 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -14899,7 +14924,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      })
+    }
+  
+-@@ -771,72 +1546,12 @@ export class Entities {
++@@ -771,72 +1559,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -14977,7 +15002,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1578,8 @@ export class Entities {
++@@ -863,13 +1591,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -14989,11 +15014,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ -    const nametag = addNametag({ username, voiceState: state }, this.entitiesOptions, mesh, this.worldRenderer.version)
+ -    applyPlayerNametagTransform(nametag, playerObject)
+ +    if (!e?.playerObject) return
+-+    this.refreshNameTag(e, e.userData._latest ?? e.originalEntity)
+++    this.refreshNameTag(e, e.originalEntity)
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1599,8 @@ export class Entities {
++@@ -889,7 +1612,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -15003,7 +15028,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1644,7 @@ export class Entities {
++@@ -933,9 +1657,7 @@ export class Entities {
+        return
+      }
+  
+@@ -15014,7 +15039,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1662,12 @@ export class Entities {
++@@ -953,8 +1675,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -15029,7 +15054,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1704,23 @@ export class Entities {
++@@ -991,13 +1717,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -15055,7 +15080,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1763,24 @@ export class Entities {
++@@ -1040,14 +1776,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -15082,7 +15107,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1798,15 @@ export class Entities {
++@@ -1065,14 +1811,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -15101,7 +15126,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        return
+      }
+  
+-@@ -1091,12 +1825,31 @@ export class Entities {
++@@ -1091,12 +1838,31 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -15138,7 +15163,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1120,7 +1873,21 @@ export class Entities {
++@@ -1120,7 +1886,21 @@ export class Entities {
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+@@ -15161,7 +15186,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1136,14 +1903,22 @@ export class Entities {
++@@ -1136,14 +1916,22 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -15186,7 +15211,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +1927,11 @@ export class Entities {
++@@ -1152,6 +1940,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -15198,7 +15223,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +1943,14 @@ export class Entities {
++@@ -1163,9 +1956,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -15214,7 +15239,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +1958,49 @@ export class Entities {
++@@ -1173,17 +1971,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -15268,7 +15293,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2012,8 @@ export class Entities {
++@@ -1195,7 +2025,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -15278,7 +15303,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2021,12 @@ export class Entities {
++@@ -1203,6 +2034,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -15291,7 +15316,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2062,17 @@ export class Entities {
++@@ -1238,8 +2075,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -15311,7 +15336,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1259,7 +2092,9 @@ export class Entities {
++@@ -1259,7 +2105,9 @@ export class Entities {
+            const object = this.getItemMesh(
+              item,
+              {
+@@ -15322,7 +15347,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1280,7 +2115,7 @@ export class Entities {
++@@ -1280,7 +2128,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -15331,7 +15356,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+                }
+              }
+  
+-@@ -1292,53 +2127,54 @@ export class Entities {
++@@ -1292,53 +2140,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -15408,7 +15433,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2185,36 @@ export class Entities {
++@@ -1349,16 +2198,34 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -15436,22 +15461,22 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        }
+      } else {
+        mesh = e.children.find(c => c.name === 'mesh')
++-      if (entity.renderHints) {
++-        e.originalEntity.renderHints = entity.renderHints
++-      }
+ +      // (a bolt's next flash: its new shape)
+ +      if (entity.name === 'lightning_bolt' && mesh) updateLightningBolt(mesh, entity.lightningSeed)
+-       if (entity.renderHints) {
+-         e.originalEntity.renderHints = entity.renderHints
+-       }
+++      this.setLiveData(e, entity)
+ +      // (stacks merged on the ground: the copies follow the count)
+ +      if (entity.name === 'item' && mesh) this.updateDroppedItem(mesh, e, entity)
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,28 +2225,32 @@ export class Entities {
++@@ -1369,28 +2236,30 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+ +    // (invisibility, flames, glowing outline, shadow: entityRenderDetails)
+-+    e.userData._latest = entity
+ +    this.applyEntityFlags(e, mesh!, entity, Number(meta0 ?? 0), meta.baby === true)
+      const isInvisible =
+        ((meta0 ?? 0) as unknown as number) & 0x20 ||
+@@ -15461,8 +15486,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ -        child.visible = !isInvisible
+ -      }
+ -    }
+-+    // (its hitbox, F3 + B: from this entity's latest data — its pose —, none while invisible)
+-+    e.userData._hitboxEntity = entity
+++    // (its hitbox, F3 + B: none while invisible)
+ +    e.userData._hitboxHidden = !!isInvisible
+      // ---
+ -    // set baby size
+@@ -15492,7 +15516,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        let nameTagTextOpacity: any
+        if (textDisplayMeta?.text_opacity) {
+          const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
+-@@ -1403,6 +2263,7 @@ export class Entities {
++@@ -1403,6 +2272,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -15500,7 +15524,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2277,10 @@ export class Entities {
++@@ -1416,69 +2286,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -15571,7 +15595,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2293,9 @@ export class Entities {
++@@ -1491,7 +2302,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -15582,7 +15606,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2304,7 @@ export class Entities {
++@@ -1500,9 +2313,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -15593,7 +15617,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2318,45 @@ export class Entities {
++@@ -1516,35 +2327,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -15655,7 +15679,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2370,182 @@ export class Entities {
++@@ -1558,6 +2379,183 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -15711,6 +15735,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +      const variant = resolvePaintingVariant(meta.painting_variant, entity['paintingVariant'])
+ +      const direction = meta.direction ?? entity['objectData'] ?? 3
+ +      if (changed('_paintingKey', [variant, direction])) {
+++        e.userData._painting = variant
+ +        const painting = createPaintingMesh(variant)
+ +        const placement = paintingPlacement(direction, variant.width, variant.height, entity.yaw ?? 0)
+ +        painting.position.copy(placement.position)
+@@ -15838,9 +15863,36 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1605,12 +2593,37 @@ export class Entities {
++@@ -1596,6 +2594,18 @@ export class Entities {
++     syncBoatPaddleAnimationTargets(animState, leftActive, rightActive)
++   }
++ 
+++  /**
+++   * (Orthros) The entity's data as the client gives it now, in place of what it had: the client sends it whole at each
+++   * event of it, a move included (appViewer.ts emitEntity), and everything read of an entity between two events — its
+++   * name tag, box, riders and mount, pose — is read there. A copy kept from its spawn would stay as it spawned.
+++   */
+++  private setLiveData(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+++    // (the model given to it by updateEntityModel: not the client's data)
+++    const customModel = e.originalEntity?.['customModel']
+++    if (customModel && !entity['customModel']) entity['customModel'] = customModel
+++    e.originalEntity = entity
+++  }
+++
++   updateEntityPosition(
++     entity: SceneEntity['originalEntity'],
++     justAdded: boolean,
++@@ -1604,13 +2614,47 @@ export class Entities {
++   ) {
+      const e = this.entities[entity.id]
+      if (!e) return
+++    this.setLiveData(e, entity)
+++    // (off what it rode, or on something else: let go here, before the move that puts it down, which the next frame —
+++    // updateVehiclePassengerPositions, finding it on no seat — would stop, the rider left drawn where it sat)
+++    const rode = e.userData._passengerVehicleId ?? e.userData._boatPassengerVehicleId
+++    if (rode !== undefined && rode !== String((entity as any).vehicle?.id)) {
+++      releaseVehiclePassengerPosition(e, rode, this.worldRenderer.sceneOrigin.getWorldPosition(e))
+++    }
+      this.applyEntityRenderHints(e, entity)
+ +    // (where its hitbox's view line points, F3 + B: its head's yaw and pitch)
+ +    const look = overrides?.rotation?.head
+@@ -15872,11 +15924,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +      if (typeof entity.pitch === 'number' && Number.isFinite(entity.pitch)) e.userData._headXRot = -entity.pitch
+ +      if (typeof (entity as any).onGround === 'boolean') e.userData._onGround = (entity as any).onGround
+ +    }
+-+    if (!headRotationOnly && entity.position) trackVelocity(e.userData, entity.position)
+++    // (a rider has no speed nor walk of its own: Entity.rideTick, LivingEntity.calculateEntityAnimation)
+++    const moves = !headRotationOnly && !(entity as any).vehicle
+++    if (moves && entity.position) trackVelocity(e.userData, entity.position)
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2633,8 @@ export class Entities {
++@@ -1620,7 +2664,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -15886,14 +15940,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2649,14 @@ export class Entities {
++@@ -1635,13 +2680,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+ +        if (ANIMATION_DURATION > 0 && this.isEntityFrozen(e)) e.userData._posTween.pause()
+        }
+        const horseAnimation = (e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? e.userData[LEG_ANIMATION_USER_DATA_KEY]) as HorseHeadAnimationState | undefined
+-       if (!headRotationOnly && horseAnimation && Number.isFinite(entity.position.x) && Number.isFinite(entity.position.z)) {
++-      if (!headRotationOnly && horseAnimation && Number.isFinite(entity.position.x) && Number.isFinite(entity.position.z)) {
+++      if (moves && horseAnimation && Number.isFinite(entity.position.x) && Number.isFinite(entity.position.z)) {
+          setHorseHeadAnimationPosition(horseAnimation, entity.position)
+        }
+      }
+@@ -15902,16 +15957,20 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1651,18 +2666,22 @@ export class Entities {
++@@ -1651,18 +2697,25 @@ export class Entities {
+          targetYaw = headYawWorld
+        }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+ -      targetYaw = entity.yaw
++-    }
+ +      targetYaw = entity.name === 'cushion' ? cushionYaw(entity.yaw) : entity.yaw
+-     }
+++    }
+ +    // (Orthros) a living entity's yRot eased here, its body turned from it each frame as the game's client turns it
+ +    // (turnBody: bodyRotation.ts)
+-+    const yawTarget = this.bodyTurnOf(e, entity, targetYaw)?.yaw ?? e.rotation
+++    const turn = this.bodyTurnOf(e, entity, targetYaw)
+++    const yawTarget = turn?.yaw ?? e.rotation
+++    const turnedHeadYaw = (entity as any).headYaw
+++    if (turn?.kind === 'mob' && typeof turnedHeadYaw === 'number' && Number.isFinite(turnedHeadYaw)) setHeadTarget(turn, turnedHeadYaw)
+      if (typeof targetYaw === 'number' && Number.isFinite(targetYaw)) {
+        // Stop previous rotation tween to prevent accumulation (mirror _posTween)
+        e.userData._rotTween?.stop()
+@@ -15930,7 +15989,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        }
+      }
+  
+-@@ -1721,29 +2740,67 @@ export class Entities {
++@@ -1721,29 +2774,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -16009,7 +16068,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2808,473 @@ export class Entities {
++@@ -1751,12 +2842,473 @@ export class Entities {
+      })
+    }
+  
+@@ -16049,7 +16108,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +        }
+ +        hasCustomName = name !== undefined && name !== null && name !== ''
+ +      }
+-     }
+++    }
+ +    e.userData._hasCustomName = hasCustomName
+ +    const component = name === undefined || name === null || name === '' ? undefined : teamFormattedName(entity.team, name)
+ +    const scoreText = (entity as { belowNameDisplay?: unknown }).belowNameDisplay
+@@ -16232,7 +16291,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +    const highlightPlayers = !!state.spectatorOutlines && this.worldRenderer.playerStateUtils.isSpectator()
+ +    for (const e of [...Object.values(this.entities), this.playerEntity]) {
+ +      if (!e?.visible) continue
+-+      const data = (e === this.playerEntity ? e.originalEntity : (e.userData._latest ?? e.originalEntity)) as SceneEntity['originalEntity']
+++      const data = e.originalEntity
+ +      if (!e.userData._glowing && !(highlightPlayers && (data?.type === 'player' || data?.name === 'player'))) continue
+ +      // (the local player's team is the player state's: its model's data is the bot's own entity, without one)
+ +      const team = e === this.playerEntity ? state.team : data.team
+@@ -16287,7 +16346,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +    const casters: ShadowCaster[] = []
+ +    const all = this.playerEntity ? [...Object.values(this.entities), this.playerEntity] : Object.values(this.entities)
+ +    for (const e of all) {
+-+      const latest = (e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity']
+++      const latest = e.originalEntity
+ +      if (e !== this.playerEntity) this.updateNameTag(e, latest, frame)
+ +      if (e.userData._burning) {
+ +        setEntityFlames(e, e.visible, { width: latest.width ?? 0.6, height: latest.height ?? 1.8 }, atlas, atlasTexture)
+@@ -16351,7 +16410,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +      return meta
+ +    }
+ +    const toTether = (e: SceneEntity): TetherEntity | undefined => {
+-+      const latest = (e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity'] & { leashHolderId?: number | null; objectData?: number }
+++      const latest = e.originalEntity as SceneEntity['originalEntity'] & { leashHolderId?: number | null; objectData?: number }
+ +      const world = wr.sceneOrigin.getWorldPosition(e)
+ +      if (!world) return undefined
+ +      const flags = Number(e.userData._flags ?? 0)
+@@ -16378,12 +16437,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+ +        ageTicks: since === undefined ? undefined : (this.entityNow(e.userData) - since) / 50,
+ +        object: e
+ +      }
+-+    }
++     }
+ +    // (the entities a line or a beam starts from, then those they end at)
+ +    const wanted = new Set<number>()
+ +    const involved: SceneEntity[] = []
+ +    for (const e of Object.values(this.entities)) {
+-+      const latest = (e.userData._latest ?? e.originalEntity) as SceneEntity['originalEntity'] & { leashHolderId?: number | null; objectData?: number }
+++      const latest = e.originalEntity as SceneEntity['originalEntity'] & { leashHolderId?: number | null; objectData?: number }
+ +      const name = latest.name
+ +      if (name === 'fishing_bobber') {
+ +        if (latest.objectData !== undefined) wanted.add(latest.objectData)
+@@ -16488,7 +16547,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3284,8 @@ export class Entities {
++@@ -1766,7 +3318,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -16498,7 +16557,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3295,11 @@ export class Entities {
++@@ -1776,10 +3329,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -16512,7 +16571,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3313,24 @@ export class Entities {
++@@ -1793,21 +3347,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -16545,7 +16604,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3345,58 @@ export class Entities {
++@@ -1822,11 +3379,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -16606,7 +16665,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3484,16 @@ export class Entities {
++@@ -1914,33 +3518,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -16649,7 +16708,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,25 +3541,138 @@ export class Entities {
++@@ -1988,25 +3575,138 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -16800,7 +16859,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..a2fc0df98ab05ce1aff9008067a145ab
+        }
+      }
+    }
+-@@ -2058,103 +3724,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3758,163 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -18238,10 +18297,10 @@ index 0000000000000000000000000000000000000000..bb89039248b5a995b546c20067188027
+ +})
+ diff --git a/src/three/entity/bodyRotation.ts b/src/three/entity/bodyRotation.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..03a50b73df183a2fad88c3888388e3febbc6b6dd
++index 0000000000000000000000000000000000000000..cc9889090535b6195d2f68724d022483729d57c8
+ --- /dev/null
+ +++ b/src/three/entity/bodyRotation.ts
+-@@ -0,0 +1,171 @@
++@@ -0,0 +1,191 @@
+ +//@ts-nocheck
+ +// (Orthros) The body's turn of a living entity as the game's client ticks it (26.3 client jar): the server sends where an
+ +// entity looks (its yRot and head yaw), not its body's yaw (yBodyRot), which each client works out at every tick of the
+@@ -18316,10 +18375,10 @@ index 0000000000000000000000000000000000000000..03a50b73df183a2fad88c3888388e3fe
+ +  return { kind, yaw: { y: yaw }, head, headO: head, headTarget: head, headSteps: 0, body: head, bodyO: head, lastStableHead: head, stableTime: 0, acc: 0 }
+ +}
+ +
+-+/** A new head yaw from the server (the renderer's yaw): eased to over 3 ticks */
+++/** A new head yaw from the server (the renderer's yaw): eased to over 3 ticks (given again with each move: the same one, nothing) */
+ +export function setHeadTarget(t: BodyTurn, headYaw: number) {
+ +  const target = gameYRot(headYaw)
+-+  if (Math.abs(wrapDegrees(target - t.headTarget)) < 1e-6 && t.headSteps === 0) return
+++  if (Math.abs(wrapDegrees(target - t.headTarget)) < 1e-6) return
+ +  t.headTarget = t.head + wrapDegrees(target - t.head)
+ +  t.headSteps = 3
+ +}
+@@ -18411,6 +18470,26 @@ index 0000000000000000000000000000000000000000..03a50b73df183a2fad88c3888388e3fe
+ +  return { bodyYaw: rendererYaw(body), headYRot: wrapDegrees(head - body) * DEG }
+ +}
+ +
+++/**
+++ * LivingEntityRenderer.solveBodyRot: an entity riding a living one is drawn with its body as its mount's — within 85° of
+++ * its head, and a fifth of the head's turn further once that is past 50°. `headYaw`, `mountBodyYaw`: the renderer's yaws;
+++ * the result as frameBodyTurn's.
+++ */
+++export function riderTurn(headYaw: number, mountBodyYaw: number): { bodyYaw: number; headYRot: number } {
+++  const turn = clamp(wrapDegrees(gameYRot(headYaw) - gameYRot(mountBodyYaw)), -85, 85)
+++  const headYRot = turn - (Math.abs(turn) > 50 ? turn * 0.2 : 0)
+++  return { bodyYaw: headYaw + headYRot * DEG, headYRot: headYRot * DEG }
+++}
+++
+++/**
+++ * AbstractBoat.clampRotation: a mob in a boat faces as the boat does, its head within `maxHead` of that — `sideways`: an
+++ * animal in a full boat, to one side or the other by its id (`boatYaw`: the renderer's)
+++ */
+++export function boatRiderTurn(headYaw: number, boatYaw: number, maxHead: number, sideways?: number): { bodyYaw: number; headYRot: number } {
+++  const body = gameYRot(boatYaw) + (sideways === undefined ? 0 : sideways % 2 === 0 ? 90 : 270)
+++  return { bodyYaw: rendererYaw(body), headYRot: clamp(wrapDegrees(gameYRot(headYaw) - body), -maxHead, maxHead) * DEG }
+++}
+++
+ +/** Mob.getMaxHeadYRot (an armadillo rolled up for fear: 0) */
+ +export const mobMaxHeadYRot = (name: string, meta: Record<string, any> = {}) => (name === 'armadillo' && meta.armadillo_state && meta.armadillo_state !== 'idle' ? 0 : (MAX_HEAD_YROT[name] ?? 75))
+ diff --git a/src/three/entity/entityBlockLight.ts b/src/three/entity/entityBlockLight.ts
+@@ -19758,10 +19837,10 @@ index 0000000000000000000000000000000000000000..17a1cf1f45ed70552aff54f8c050896b
+ +}
+ diff --git a/src/three/entity/entityViewDistance.ts b/src/three/entity/entityViewDistance.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..0d4740622ec0de48f8b2d437029acf8ff4a33cc4
++index 0000000000000000000000000000000000000000..422361f2d78c4bf86e4b035441178da907f174ea
+ --- /dev/null
+ +++ b/src/three/entity/entityViewDistance.ts
+-@@ -0,0 +1,71 @@
++@@ -0,0 +1,85 @@
+ +//@ts-nocheck
+ +/**
+ + * (Orthros) How far an entity is drawn, as the game's (26.3: Entity.shouldRenderAtSqrDistance and its overrides): its
+@@ -19769,7 +19848,7 @@ index 0000000000000000000000000000000000000000..0d4740622ec0de48f8b2d437029acf8f
+ + * Distance (Options.entityDistanceScaling, 50-500 %: LevelExtractor sets Entity.setViewScale each frame). Other players
+ + * and arrows count ten times their size; armour stands and the projectiles four times, without the view scale; an item
+ + * frame 16 blocks' worth; a few have a fixed distance (leash knot 32 blocks, fishing bobber and firework 64, shulker
+-+ * bullet 128), a display entity its view_range, a phantom any distance.
+++ * bullet 128), a display entity its view_range, a phantom any distance. A painting's box is its variant's, not its type's.
+ + */
+ +
+ +/** Entity.getViewScale: the view scale for a render distance (chunks) and Entity Distance (1 = 100 %) */
+@@ -19781,6 +19860,12 @@ index 0000000000000000000000000000000000000000..0d4740622ec0de48f8b2d437029acf8f
+ +const ARROWS = new Set(['arrow', 'spectral_arrow', 'trident'])
+ +const DISPLAYS = new Set(['block_display', 'item_display', 'text_display'])
+ +
+++/** An entity's data value by its name: entity.metadata is an array the version's metadataKeys give the names of */
+++const dataValue = (entity: DrawnEntity, name: string, key: string, mcData?: { entitiesByName?: Record<string, any> }): any => {
+++  const index = mcData?.entitiesByName?.[name]?.metadataKeys?.indexOf(key) ?? -1
+++  return index < 0 ? undefined : (entity?.metadata as any)?.[index]
+++}
+++
+ +/** AABB.getSize: the mean of its three sides (NaN: 1) */
+ +const boxSize = (entity: { width?: number; height?: number }) => {
+ +  const width = Number(entity.width)
+@@ -19789,8 +19874,19 @@ index 0000000000000000000000000000000000000000..0d4740622ec0de48f8b2d437029acf8f
+ +  return Number.isFinite(size) ? size : NaN
+ +}
+ +
+-+/** Whether `entity` (prismarine-entity's: name, width, height) is drawn at `distanceSquared` blocks² from the camera */
+-+export function entityInViewDistance(entity: { name?: string; width?: number; height?: number; metadata?: unknown }, distanceSquared: number, viewScale: number): boolean {
+++type DrawnEntity = { name?: string; width?: number; height?: number; metadata?: unknown }
+++
+++/**
+++ * Whether `entity` (prismarine-entity's: name, width, height, metadata) is drawn at `distanceSquared` blocks² from the
+++ * camera. `mcData`: the version's, which names its metadata; `painting`: a painting's variant as drawn (its size in blocks).
+++ */
+++export function entityInViewDistance(
+++  entity: DrawnEntity,
+++  distanceSquared: number,
+++  viewScale: number,
+++  mcData?: { entitiesByName?: Record<string, any> },
+++  painting?: { width: number; height: number }
+++): boolean {
+ +  const name = String(entity?.name ?? '').replace(/^minecraft:/, '')
+ +  switch (name) {
+ +    case 'phantom':
+@@ -19813,10 +19909,14 @@ index 0000000000000000000000000000000000000000..0d4740622ec0de48f8b2d437029acf8f
+ +    }
+ +  }
+ +  if (DISPLAYS.has(name)) {
+-+    const d = displayViewRange(entity) * 64 * viewScale
+++    // (Display.getViewRange, 1 by default)
+++    const range = Number(dataValue(entity, name, 'view_range', mcData) ?? 1)
+++    const d = (Number.isFinite(range) ? range : 1) * 64 * viewScale
+ +    return distanceSquared < d * d
+ +  }
+ +  let size = boxSize(entity)
+++  // (Painting.calculateBoundingBox: its variant's width and height in blocks, 1/16 thick)
+++  if (painting) size = (painting.width + painting.height + 0.0625) / 3
+ +  if (name === 'player' || ARROWS.has(name)) {
+ +    size = (Number.isNaN(size) ? 1 : size * 10) * 64 * viewScale
+ +  } else if (name === 'armor_stand' || THROWN.has(name) || HURTING.has(name)) {
+@@ -19826,13 +19926,6 @@ index 0000000000000000000000000000000000000000..0d4740622ec0de48f8b2d437029acf8f
+ +  }
+ +  return distanceSquared < size * size
+ +}
+-+
+-+/** A display entity's view_range (Display.getViewRange, default 1) when its metadata has it */
+-+const displayViewRange = (entity: { metadata?: unknown }) => {
+-+  const meta = entity?.metadata as Record<string, unknown> | unknown[] | undefined
+-+  const value = meta && !Array.isArray(meta) ? (meta as Record<string, unknown>).view_range ?? (meta as Record<string, unknown>).viewRange : undefined
+-+  return typeof value === 'number' && Number.isFinite(value) ? value : 1
+-+}
+ diff --git a/src/three/entity/frostbiteModel.ts b/src/three/entity/frostbiteModel.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..5a28c995b47d3d1a9602cc2986c267ec97228d0b
+@@ -20570,7 +20663,7 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
+ +  return undefined
+ +}
+ diff --git a/src/three/entity/interpolationPolicy.ts b/src/three/entity/interpolationPolicy.ts
+-index b12976c11ed54c88dbc564a8843dd20b90fa1559..9614973b355c0a22ecdfaacade7d8ad331159496 100644
++index b12976c11ed54c88dbc564a8843dd20b90fa1559..e42bdfa5fc5d0afffd037999fe211a8ed9c89984 100644
+ --- a/src/three/entity/interpolationPolicy.ts
+ +++ b/src/three/entity/interpolationPolicy.ts
+ @@ -17,6 +17,11 @@ export type Vec3Like = { x: number; y: number; z: number }
+@@ -20585,7 +20678,16 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..9614973b355c0a22ecdfaacade7d8ad3
+    localVehicleVerticalCameraLock?: 'horse'
+    /** Render-only: lock locally controlled horse yaw to camera each frame. */
+    localVehicleYawLock?: 'horse'
+-@@ -107,15 +112,21 @@ export function resolveLocalVehicleWorldPosition(args: {
++@@ -25,6 +30,8 @@ export type EntityRenderHints = {
++   boatPaddleRight?: boolean
++   passengerIds?: number[]
++   passengerLayout?: 'boat' | 'minecart' | 'horse'
+++  /** (Orthros) the riders' seats (vehiclePassengerUpdate.ts RiderSeat): those the layout above does not place sit there */
+++  passengerSeats?: Array<{ id: number; x: number; y: number; z: number }>
++   /** @deprecated Use passengerIds */
++   boatPassengerIds?: number[]
++ }
++@@ -107,15 +114,21 @@ export function resolveLocalVehicleWorldPosition(args: {
+    vehicleName: string | undefined
+    vehicleHeight: number
+    verticalCameraLock?: 'horse'
+@@ -27284,6 +27386,59 @@ index 0000000000000000000000000000000000000000..6c784c2639ee056f3e60a86ed471e8dd
+ +    return this.parts.get(name)?.[0]?.userData.pose
+ +  }
+ +}
++diff --git a/src/three/entity/vehiclePassengerUpdate.ts b/src/three/entity/vehiclePassengerUpdate.ts
++index 1e6e771465cd49eed01c0b70bbbcf3b98e6ad063..30335b163610495f175bf14378b7300a26406e82 100644
++--- a/src/three/entity/vehiclePassengerUpdate.ts
+++++ b/src/three/entity/vehiclePassengerUpdate.ts
++@@ -29,6 +29,22 @@ export type VehiclePassengerVehicle = {
++   realName?: string
++ }
++ 
+++/**
+++ * (Orthros) A rider's seat as the client gives it (its mineflayer/riders.ts): its feet from the vehicle's — x to the
+++ * vehicle's left, y up, z ahead —, before the vehicle's yaw.
+++ */
+++export type RiderSeat = { id: number; x: number; y: number; z: number }
+++
+++/** AbstractBoat.getMaxPassengers: two, one beside a chest */
+++export const boatSeats = (name: string) => (name.includes('chest') ? 1 : 2)
+++
+++/** A seat turned by its vehicle's yaw (the renderer's: the game's Vec3.yRot(-yRot), the yaw being π − yRot) */
+++export function turnSeat(seat: Vec3Like, yaw: number): Vec3Like {
+++  const cos = Math.cos(yaw)
+++  const sin = Math.sin(yaw)
+++  return { x: -seat.x * cos - seat.z * sin, y: seat.y, z: -seat.z * cos + seat.x * sin }
+++}
+++
++ export function updateVehiclePassengerPositions(args: {
++   entities: Record<string, VehiclePassengerSceneEntity | VehiclePassengerVehicle>
++   localPlayer: VehiclePassengerSceneEntity | null
++@@ -81,6 +97,25 @@ export function updateVehiclePassengerPositions(args: {
++     }
++   }
++ 
+++  // (Orthros) the other riders — mobs on anything, players on a pig, a camel… —, each on the seat the client gives it
+++  for (const vehicle of Object.values(args.entities) as VehiclePassengerVehicle[]) {
+++    const seats = vehicle.userData.renderHints?.passengerSeats
+++    if (!seats?.length) continue
+++    const vehicleWorldPos = args.getWorldPosition(vehicle)
+++    if (!isFiniteVec3(vehicleWorldPos)) continue
+++    for (const seat of seats) {
+++      const rider = args.entities[seat.id] as VehiclePassengerSceneEntity | undefined
+++      if (!rider || attachedPassengers.has(rider)) continue
+++      const offset = turnSeat(seat, vehicle.rotation.y)
+++      anchorVehiclePassengerPosition(
+++        rider,
+++        { x: vehicleWorldPos.x + offset.x, y: vehicleWorldPos.y + offset.y, z: vehicleWorldPos.z + offset.z },
+++        String(vehicle.originalEntity.id)
+++      )
+++      attachedPassengers.add(rider)
+++    }
+++  }
+++
++   for (const passenger of [...Object.values(args.entities), ...(args.localPlayer ? [args.localPlayer] : [])] as VehiclePassengerSceneEntity[]) {
++     const vehicleId = passenger.userData._passengerVehicleId ?? (passenger.userData._boatPassengerVehicleId as string | undefined)
++     if (vehicleId === undefined || attachedPassengers.has(passenger)) continue
+ diff --git a/src/three/entityHitbox.ts b/src/three/entityHitbox.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..7afb5d5ab4ff5da5522f20f8d4a74d5849e6f18e
+@@ -30513,7 +30668,7 @@ index 6e4e6bec239d0ee3fce9320f3f9f4d5f2d8adccb..3a15fcc0210b17824e187dcd8e64c994
+    const localY = -Math.random() * 0.6 - 0.3
+    _itemParticleOffset.set(localX, localY, -0.6).applyQuaternion(camQuat)
+ diff --git a/src/three/modules/clouds.ts b/src/three/modules/clouds.ts
+-index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f4776adf10e 100644
++index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..cfa56c402cd7ba0b303a74ad573d92b61a326bc6 100644
+ --- a/src/three/modules/clouds.ts
+ +++ b/src/three/modules/clouds.ts
+ @@ -3,7 +3,6 @@ import * as THREE from 'three'
+@@ -30524,7 +30679,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+  import { loadCloudCover } from '../cloudCover'
+  import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGeometry'
+  
+-@@ -11,8 +10,8 @@ import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGe
++@@ -11,8 +10,13 @@ import { buildCloudGeometry, CLOUD_CELL_SIZE, type CloudCover } from '../cloudGe
+  const DRIFT_BLOCKS_PER_SECOND = 0.03 * 20
+  /** Vanilla offsets the slab bottom by +0.33 from the dimension's cloud height. */
+  const HEIGHT_BIAS = 0.33
+@@ -30532,10 +30687,15 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+ -const MAX_RADIUS = 576
+ +/** (Orthros) the game's default Cloud Distance (Options.cloudRange, chunks: the Fancy preset's) */
+ +const DEFAULT_CLOUD_RANGE = 64
+++/**
+++ * (Orthros) The cells the geometry's centre moves by: it is built half that wider than the clouds show, and again once
+++ * every 48 blocks moved rather than every 12 (at the game's Cloud Distance: 4 ms and 2 MB each time).
+++ */
+++const CENTER_STEP = 4
+  const OPACITY = 0.8
+  
+  const threeVersion = parseInt(THREE.REVISION.replaceAll(/\D+/g, ''), 10)
+-@@ -21,10 +20,11 @@ const vertexShader = /* glsl */ `
++@@ -21,10 +25,11 @@ const vertexShader = /* glsl */ `
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    attribute float shade;
+@@ -30549,7 +30709,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+      vShade = shade;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      #include <logdepthbuf_vertex>
+-@@ -38,11 +38,12 @@ const fragmentShader = /* glsl */ `
++@@ -38,11 +43,12 @@ const fragmentShader = /* glsl */ `
+    uniform float opacity;
+    uniform float fadeStart;
+    uniform float fadeEnd;
+@@ -30564,18 +30724,20 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+      if (alpha <= 0.0) discard;
+      gl_FragColor = vec4(color * vShade, alpha);
+      #include <tonemapping_fragment>
+-@@ -52,7 +53,9 @@ const fragmentShader = /* glsl */ `
++@@ -52,8 +58,10 @@ const fragmentShader = /* glsl */ `
+  
+  /**
+   * Vanilla "fancy" clouds: a 4-block-thick slab of 12×12 cells taken from clouds.png, with real top,
+ - * bottom and side faces. The cells around the camera are rebuilt only when the camera or the drifting
++- * pattern crosses a cell boundary; everything finer than that is a mesh position offset.
+ + * bottom and side faces; (Orthros) "fast" ones (config.cloudsFast) one flat face per cell at the slab's bottom, in the top
+ + * face's colour (CloudRenderer.buildFlatCell). Built and faded out — linearly from the camera, as the game's — within
+ + * the Cloud Distance (config.cloudRange, chunks; the cloud fog end of cameraEnvironment.ts when nearer). The cells around the camera are rebuilt only when the camera or the drifting
+-  * pattern crosses a cell boundary; everything finer than that is a mesh position offset.
+++ * pattern has moved CENTER_STEP cells; everything finer than that is a mesh position offset.
+   * A colour-less depth pre-pass over the same geometry keeps overlapping faces from blending twice.
+   *
+-@@ -66,8 +69,8 @@ export class CloudsModule implements RendererModuleController {
++  * The geometry is only ever swapped between frames (in `render`, after the frame was drawn). Doing it while a frame is
++@@ -66,8 +74,8 @@ export class CloudsModule implements RendererModuleController {
+    private readonly uniforms = {
+      color: { value: new THREE.Color(1, 1, 1) },
+      opacity: { value: OPACITY },
+@@ -30586,7 +30748,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+    }
+    private meshes?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[]
+    private cover?: CloudCover
+-@@ -77,11 +80,9 @@ export class CloudsModule implements RendererModuleController {
++@@ -77,11 +85,9 @@ export class CloudsModule implements RendererModuleController {
+    private builtCenterZ = 0
+    private enabled = false
+    private drift = 0
+@@ -30598,7 +30760,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+      this.group.name = 'clouds'
+    }
+  
+-@@ -100,11 +101,8 @@ export class CloudsModule implements RendererModuleController {
++@@ -100,11 +106,8 @@ export class CloudsModule implements RendererModuleController {
+  
+    autoEnableCheck(): boolean {
+      const cfg = this.worldRenderer.worldRendererConfig
+@@ -30612,7 +30774,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+    }
+  
+    /** After the frame was drawn: advance the drift and re-centre the geometry if a cell boundary was crossed. */
+-@@ -166,8 +164,8 @@ export class CloudsModule implements RendererModuleController {
++@@ -166,8 +169,8 @@ export class CloudsModule implements RendererModuleController {
+      )
+    }
+  
+@@ -30623,7 +30785,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
+      geometry.setAttribute('shade', new THREE.BufferAttribute(data.shades, 1))
+-@@ -179,9 +177,13 @@ export class CloudsModule implements RendererModuleController {
++@@ -179,9 +182,10 @@ export class CloudsModule implements RendererModuleController {
+      old.dispose()
+    }
+  
+@@ -30632,18 +30794,21 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+    private cloudRadius(): number {
+ -    return THREE.MathUtils.clamp(this.worldRenderer.viewDistance * 16 * 2, MIN_RADIUS, MAX_RADIUS)
+ +    const range = Number(this.worldRenderer.worldRendererConfig.cloudRange)
+-+    if (!Number.isFinite(range) || range <= 0) {
+-+      return THREE.MathUtils.clamp(this.worldRenderer.viewDistance * 32, 256, 576)
+-+    }
+-+    return THREE.MathUtils.clamp(Math.round(range), 2, 128) * 16
+++    return THREE.MathUtils.clamp(range > 0 ? Math.round(range) : DEFAULT_CLOUD_RANGE, 2, 128) * 16
+    }
+  
+    /** Rebuild the geometry when the camera or the drifting pattern left the cell it is centred on. Only call between frames. */
+-@@ -192,21 +194,22 @@ export class CloudsModule implements RendererModuleController {
+-     const centerX = Math.floor((sceneOrigin.x + this.drift) / CLOUD_CELL_SIZE)
+-     const centerZ = Math.floor(sceneOrigin.z / CLOUD_CELL_SIZE)
+-     const radiusCells = Math.ceil(this.cloudRadius() / CLOUD_CELL_SIZE)
++@@ -189,24 +193,25 @@ export class CloudsModule implements RendererModuleController {
++     if (!this.cover || !this.meshes) return
++     const { sceneOrigin } = this.worldRenderer
++     // Pattern space is world space shifted by the drift, so world x = pattern x - drift.
++-    const centerX = Math.floor((sceneOrigin.x + this.drift) / CLOUD_CELL_SIZE)
++-    const centerZ = Math.floor(sceneOrigin.z / CLOUD_CELL_SIZE)
++-    const radiusCells = Math.ceil(this.cloudRadius() / CLOUD_CELL_SIZE)
+ -    const key = `${centerX},${centerZ},${radiusCells}`
+++    const centerX = Math.round((sceneOrigin.x + this.drift) / CLOUD_CELL_SIZE / CENTER_STEP) * CENTER_STEP
+++    const centerZ = Math.round(sceneOrigin.z / CLOUD_CELL_SIZE / CENTER_STEP) * CENTER_STEP
+++    const radiusCells = Math.ceil(this.cloudRadius() / CLOUD_CELL_SIZE) + CENTER_STEP / 2
+ +    const flat = this.worldRenderer.worldRendererConfig.cloudsFast === true
+ +    const key = `${centerX},${centerZ},${radiusCells},${flat}`
+      if (key === this.builtKey) return
+@@ -30667,7 +30832,7 @@ index 4ae9e97370bfa9ab0a5ae35f893527ff0c36074a..4911d7939dca16ee39d1f55a403a3f47
+  
+      // Compute in doubles so the GPU only ever sees camera-relative offsets. The cell is the one the installed geometry
+      // was built around, which may lag the camera by a frame, the geometry covers far more than that.
+-@@ -218,18 +221,18 @@ export class CloudsModule implements RendererModuleController {
++@@ -218,18 +223,18 @@ export class CloudsModule implements RendererModuleController {
+      )
+      this.group.updateMatrixWorld(true)
+  
+@@ -38867,6 +39032,46 @@ index 0000000000000000000000000000000000000000..360716ee33eb42daa934a146aa97a18c
+ +  expect(projection.elements[0]).toBeCloseTo(1 / k)
+ +  expect(projection.elements[5]).toBeCloseTo(1)
+ +})
++diff --git a/src/three/tests/clouds.test.ts b/src/three/tests/clouds.test.ts
++index 84efa6ec91de3ff4c908e61e83285dea470b9d63..a04c11b0c01f88e0eb2d34e15f10e91971770fa3 100644
++--- a/src/three/tests/clouds.test.ts
+++++ b/src/three/tests/clouds.test.ts
++@@ -100,8 +100,8 @@ test('builds volumetric cloud geometry once clouds.png has loaded and follows th
++   expect(depthPass.geometry).toBe(geometry)
++   expect(scene.getObjectByName('clouds')!.position.x).toBeCloseTo(before - 3)
++ 
++-  // Crossing a cell boundary rebuilds around the new cell once the frame is over.
++-  worldRenderer.sceneOrigin.x += 24
+++  // Moving a few cells away rebuilds around the new ones once the frame is over.
+++  worldRenderer.sceneOrigin.x += 48
++   renderFrame()
++   endFrame()
++   expect(depthPass.geometry).not.toBe(geometry)
++@@ -173,8 +173,9 @@ test('the layer position follows the cell of the installed geometry, so it never
++     if (cloudMeshes(group.parent as THREE.Scene)[0]!.geometry !== geometryBefore) rebuilds++
++   }
++   expect(rebuilds).toBeGreaterThan(0)
++-  // the jump to the new cell happens in the frame after the rebuild together with the new geometry, bounded by one cell
++-  expect(maxStep).toBeLessThanOrEqual(2 + 12 + 1e-6)
+++  // the jump to the new cell happens in the frame after the rebuild together with the new geometry, bounded by the step
+++  // the centre moves by (4 cells)
+++  expect(maxStep).toBeLessThanOrEqual(2 + 48 + 1e-6)
++ })
++ 
++ test('a position update never needs a rebuild for the frame that is drawn', async () => {
++@@ -183,10 +184,10 @@ test('a position update never needs a rebuild for the frame that is drawn', asyn
++   const geometry = depthPass.geometry
++   const x = group.position.x
++   // stale by one frame: still the same cell as the installed geometry, so the layer keeps its camera-relative position
++-  worldRenderer.sceneOrigin.x += 13
+++  worldRenderer.sceneOrigin.x += 25
++   renderFrame()
++   expect(depthPass.geometry).toBe(geometry)
++-  expect(group.position.x).toBeCloseTo(x - 13)
+++  expect(group.position.x).toBeCloseTo(x - 25)
++   endFrame()
++   expect(depthPass.geometry).not.toBe(geometry)
++ })
+ diff --git a/src/three/tests/sectionFade.test.ts b/src/three/tests/sectionFade.test.ts
+ index 09bcf1338a32512cf0f77b2c83019f78b9a0be66..5418556a240fb9e5f5436848caa45965627f9dca 100644
+ --- a/src/three/tests/sectionFade.test.ts
+diff --git a/src/appViewer.ts b/src/appViewer.ts
+index ee934f7..fc30fc2 100644
+--- a/src/appViewer.ts
++++ b/src/appViewer.ts
+@@ -17,6 +17,7 @@ import { watchOptionsAfterWorldViewInit } from './watchOptions'
+ import { updateLightRemeshBlockKey } from './mineflayer/updateLightRemeshKey'
+ import { buildEntityRenderHints } from './boatRenderHints'
+ import { mobLookOf } from './mobVariants'
++import { riderSeats } from './mineflayer/riders'
+ import { redrawBlockEntity } from './blockEntities'
+ import { DEATH_FALLBACK_MS, connectEntityPoses, poseHints, showsDeath, updateBedFacing } from './entityPoseEvents'
+ import { connectBlockEntityEvents } from './blockEntityEvents'
+@@ -178,6 +179,8 @@ const connectAppWorldViewToBot = () => {
+       version: bot.version,
+       entityMetadataKeys: bot.registry.entitiesByName[e.name]?.metadataKeys,
+     })
++    // (its riders' seats, which the renderer keeps them on)
++    if (e.passengers?.length) renderHints.passengerSeats = riderSeats(bot, e)
+     appViewer.worldView?.emit(name as any, {
+       ...e,
+       ...eventMetadata,
+@@ -197,10 +200,12 @@ const connectAppWorldViewToBot = () => {
+     return typeof id === 'number' ? (bot as any).paintingVariants?.[id] : undefined
+   }
+ 
++  // (Orthros) a vehicle and its riders, drawn again once the packet has changed them all: the riders too, whose pose and
++  // body follow what they ride (entities.ts turnBody, animateMobRig)
+   const pendingPassengerVehicles = new Map<number, any>()
+   let passengerVehicleFlushScheduled = false
+   const queuePassengerVehicleRefresh = (vehicle: any) => {
+-    if (!vehicle) return
++    if (!vehicle || vehicle === bot.entity) return
+     pendingPassengerVehicles.set(vehicle.id, vehicle)
+     if (passengerVehicleFlushScheduled) return
+     passengerVehicleFlushScheduled = true
+@@ -209,7 +214,8 @@ const connectAppWorldViewToBot = () => {
+       const vehicles = [...pendingPassengerVehicles.values()]
+       pendingPassengerVehicles.clear()
+       for (const pendingVehicle of vehicles) {
+-        emitEntity(pendingVehicle)
++        // (removed meanwhile, in the same bundle: not drawn anew)
++        if (bot.entities[pendingVehicle.id] === pendingVehicle) emitEntity(pendingVehicle)
+       }
+     })
+   }
+@@ -223,6 +229,8 @@ const connectAppWorldViewToBot = () => {
+         e.position.translate(0.5, 0.5, 0.5)
+       }
+       emitEntity(e)
++      // (a rider known by its vehicle before it came: its seat is known now)
++      queuePassengerVehicleRefresh(e.vehicle)
+     },
+     entityUpdate (e: any) {
+       emitEntity(e)
+@@ -233,11 +241,17 @@ const connectAppWorldViewToBot = () => {
+     entityMoved (e: any, eventMetadata: EntityMovedMetadata = {}) {
+       emitEntity(e, 'entityMoved', eventMetadata)
+     },
+-    entityAttach (_passenger: any, vehicle: any) {
++    entityAttach (passenger: any, vehicle: any) {
+       queuePassengerVehicleRefresh(vehicle)
++      queuePassengerVehicleRefresh(passenger)
+     },
+-    entityDetach (_passenger: any, vehicle: any) {
++    entityDetach (passenger: any, vehicle: any) {
+       queuePassengerVehicleRefresh(vehicle)
++      queuePassengerVehicleRefresh(passenger)
++    },
++    // (its hands' items swapped, F: the server tells the swap alone, not the items — LivingEntity.handleHandSwap)
++    entityHandSwap (e: any) {
++      emitEntity(e)
+     },
+     entityDead (e: any) {
+       if (e === bot.entity) {
+@@ -267,6 +281,9 @@ const connectAppWorldViewToBot = () => {
+       deadEntities.delete(e.id)
+       dyingEntities.delete(e.id)
+       appViewer.worldView?.emit('entity', { id: e.id, delete: true })
++      // (its riders no longer ride, what it rode no longer carries it: mineflayer tells neither)
++      queuePassengerVehicleRefresh(e.vehicle)
++      for (const passenger of e.passengers ?? []) queuePassengerVehicleRefresh(passenger)
+     },
+     chunkColumnLoad (pos: Vec3) {
+       const now = performance.now()
+diff --git a/src/boatRenderHints.ts b/src/boatRenderHints.ts
+index d2b782d..c130fa7 100644
+--- a/src/boatRenderHints.ts
++++ b/src/boatRenderHints.ts
+@@ -31,6 +31,8 @@ export type VehicleRenderHints = {
+   localVehicleYawLock?: 'horse'
+   passengerIds?: number[]
+   passengerLayout?: 'boat' | 'minecart' | 'horse'
++  /** (Orthros) its riders' seats (mineflayer/riders.ts) */
++  passengerSeats?: Array<{ id: number, x: number, y: number, z: number }>
+   boatWaterPatchVisible?: boolean
+   boatPaddleLeft?: boolean
+   boatPaddleRight?: boolean
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 6fa8c21..0bbf5d4 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -110,8 +110,8 @@ export const defaultOptions = {
+   mipmapLevels: 0,
+   /** Entity Distance (entityDistanceScaling, 0.5-5) */
+   entityDistanceScaling: 1,
+-  /** Cloud Distance (cloudRange, 2-128 chunks), 0 follows render distance */
+-  cloudRange: 0,
++  /** Cloud Distance (cloudRange, 2-128 chunks) */
++  cloudRange: lowEndDevice ? 32 : 64,
+   /** Clouds: Fast (flat) rather than Fancy, when cloudsRendering */
+   cloudsFast: false,
+   /** See-Through Leaves (cutoutLeaves) */
+diff --git a/src/entityLiveState.test.ts b/src/entityLiveState.test.ts
+new file mode 100644
+index 0000000..87add1c
+--- /dev/null
++++ b/src/entityLiveState.test.ts
+@@ -0,0 +1,165 @@
++// An entity is drawn from what the server says of it now, not as it spawned: the renderer once kept each entity's first
++// data (originalEntity) and read its head, its mount and its state there at every frame, so mobs walked with their head
++// twisted and riders stood. These go through the renderer's own Entities — a move as the client sends it, then frames.
++import { EventEmitter } from 'node:events'
++import fs from 'node:fs'
++import { createRequire } from 'node:module'
++import { expect, test, vi } from 'vitest'
++import * as THREE from 'three'
++import { Vec3 } from 'vec3'
++import PrismarineRegistry from 'prismarine-registry'
++import * as physicsUtil from '@nxg-org/mineflayer-physics-util'
++import { Entities } from 'minecraft-renderer/src/three/entities'
++import { MOB_RIG_USER_DATA_KEY } from 'minecraft-renderer/src/three/entity/mobAnimation'
++import riders, { riderSeats } from './mineflayer/riders'
++
++// (the renderer's default skins, which it loads at once: no page here)
++vi.hoisted(() => { globalThis.fetch = (async () => new Promise(() => {})) as any })
++
++const DEG = Math.PI / 180
++/** the game's yRot (degrees) as mineflayer's yaw, and back */
++const yaw = (yRot: number) => (180 - yRot) * DEG
++const yRot = (angle: number) => Math.round(((180 - angle / DEG) % 360 + 540) % 360 - 180)
++
++/** The renderer's Entities on an empty scene, the entities given drawn by a model that only says what it is told */
++const scene = (...spawned: any[]) => {
++  const worldRenderer = { version: '26.3', sceneOrigin: { getWorldPosition: (e: any) => ({ x: e.position.x, y: e.position.y, z: e.position.z }) } }
++  const entities: any = Object.create(Entities.prototype)
++  Object.assign(entities, { entities: {}, playerEntity: null, worldRenderer, tickState: { msPerTick: 50, frozen: false, paused: false } })
++  for (const data of spawned) {
++    const group: any = new THREE.Group()
++    group.originalEntity = { ...data }
++    group.realName = data.name
++    group.position.copy(data.position)
++    group.userData = { [MOB_RIG_USER_DATA_KEY]: { animate (input: any) { group.told = input } } }
++    entities.entities[data.id] = group
++    entities.updateEntityPosition({ ...data }, true, {})
++  }
++  return {
++    entities,
++    /** what the server changed, as appViewer.ts hands it over: the entity's data whole, anew */
++    moved: (data: any, headOnly = false) => entities.updateEntityPosition({ ...data }, false, {}, headOnly),
++    ticks (n: number, seconds = 0.05) {
++      for (let i = 0; i < n; i++) {
++        for (const group of Object.values<any>(entities.entities)) {
++          entities.turnBody(group, seconds)
++          entities.animateMobRig(group, undefined)
++        }
++        entities.updateVehiclePassengerPositions()
++      }
++    },
++  }
++}
++
++const mob = (id: number, name: string, at: number[], data = {}) => ({ id, name, type: 'hostile', position: new Vec3(at[0], at[1], at[2]), yaw: yaw(0), headYaw: yaw(0), pitch: 0, metadata: [], passengers: [], ...data }) as any
++
++test('the heads and bodies of mobs follow the server after their spawn', () => {
++  const cow = mob(5, 'cow', [0, 64, 0])
++  const { entities, moved, ticks } = scene(cow)
++  const drawn = () => ({ body: yRot(entities.entities[5].rotation.y), head: Math.round(entities.entities[5].told.headYRot / DEG) })
++  // (standing, its head turned 60°: eased there over 3 ticks, its body to it once the head has kept still)
++  cow.headYaw = yaw(60)
++  moved(cow, true)
++  ticks(4)
++  expect(drawn().body + drawn().head).toBe(60)
++  // (walking north, the same head yaw sent again with each step: its head is ahead, not at the side)
++  cow.yaw = yaw(170)
++  cow.headYaw = yaw(170)
++  for (let i = 0; i < 20; i++) {
++    cow.position.z -= 0.2
++    moved(cow)
++    entities.entities[5].position.z = cow.position.z
++    entities.entities[5].userData._bodyTurn.yaw.y = cow.yaw
++    ticks(1)
++  }
++  expect(drawn()).toEqual({ body: 170, head: 0 })
++  ticks(40)
++  expect(drawn()).toEqual({ body: 170, head: 0 })
++  // (at 3 frames a second, a step and a turn just before a frame, its yaw eased by the next one only)
++  cow.yaw = yaw(0)
++  cow.headYaw = yaw(0)
++  cow.position.z += 1
++  entities.entities[5].position.z = cow.position.z
++  moved(cow)
++  ticks(1, 0.33)
++  expect(drawn()).toEqual({ body: 0, head: 0 })
++})
++
++test('a rider sits on its vehicle, turned with it, and stands once off; a piglin admires what it is given', () => {
++  const registry: any = PrismarineRegistry('26.3')
++  const ravager = mob(7, 'ravager', [10, 64, 10], { height: 2.2, width: 1.95 })
++  const pillager = mob(8, 'pillager', [0, 64, 0], { height: 1.95, width: 0.6, mobLook: { admiring: false } })
++  const { entities, moved, ticks } = scene(ravager, pillager)
++  const bot: any = Object.assign(new EventEmitter(), { registry, entities: { 7: ravager, 8: pillager } })
++  riders(bot)
++  ticks(1)
++  expect(entities.entities[8].told).toMatchObject({ isPassenger: false, look: { admiring: false } })
++
++  ravager.passengers = [pillager]
++  pillager.vehicle = ravager
++  pillager.mobLook = { admiring: true }
++  ravager.yaw = yaw(90)
++  bot.emit('entityAttach', pillager, ravager)
++  entities.entities[7].userData.renderHints = { passengerSeats: riderSeats(bot, ravager) }
++  moved(ravager)
++  moved(pillager)
++  entities.entities[7].userData._bodyTurn = undefined
++  entities.entities[7].rotation.y = ravager.yaw
++  ticks(1)
++  expect(entities.entities[8].told).toMatchObject({ isPassenger: true, look: { admiring: true } })
++  // (its head still looking south, its mount facing west: its body 85° from its head, less a fifth of that)
++  expect(yRot(entities.entities[8].rotation.y)).toBe(68)
++  // (the ravager's seat 2.2625 up and 1/16 behind its middle, the pillager's 0.6 under it; facing west: behind is east)
++  for (const at of [pillager.position, entities.entities[8].position]) {
++    expect([at.x, at.y, at.z].map(v => Math.round(v * 1e4) / 1e4)).toEqual([10.0625, 65.6625, 10])
++  }
++
++  ravager.passengers = []
++  pillager.vehicle = null
++  entities.entities[7].userData.renderHints = { passengerSeats: [] }
++  // (put down beside it in the same tick, then nothing more of it: drawn there, not on the seat it left)
++  pillager.position.set(12, 64, 10)
++  moved(pillager)
++  ticks(1)
++  expect(entities.entities[8].told.isPassenger).toBe(false)
++  entities.entities[8].userData._posTween?.update(performance.now() + 1000)
++  ticks(1)
++  expect(entities.entities[8].position.toArray()).toEqual([12, 64, 10])
++})
++
++test('a rider keeps its seat in the client too, where the crosshair finds it: mineflayer predicts no fall of it', async () => {
++  const registry: any = PrismarineRegistry('26.3')
++  const ravager = mob(7, 'ravager', [10, 64, 10], { height: 2.2, width: 1.95, velocity: new Vec3(0, 0, 0) })
++  const pillager = mob(8, 'pillager', [0, 64, 0], { height: 1.95, width: 0.6, velocity: new Vec3(0, 0, 0), effects: {}, attributes: {}, equipment: [] })
++  const air = { type: 0, name: 'air', shapes: [], boundingBox: 'empty', metadata: 0, getProperties: () => ({}) }
++  const getBlock = (position: Vec3) => ({ ...air, position })
++  const bot: any = Object.assign(new EventEmitter(), { registry, version: '26.3', entities: { 7: ravager, 8: pillager }, blockAt: getBlock, physicsWorld: { getBlock }, supportFeature: () => true })
++  const customEvents = new EventEmitter()
++  vi.stubGlobal('customEvents', customEvents)
++  vi.stubGlobal('bot', bot)
++  // (as the client starts them: mineflayer's prediction — given the physics package, of which the tests have the sources
++  // alone —, its limits, the seats)
++  ;(physicsUtil as any).initSetup(registry)
++  const entityPhysics: any = {}
++  // eslint-disable-next-line no-new-func
++  new Function('module', 'require', fs.readFileSync(createRequire(import.meta.url).resolve('mineflayer/lib/plugins/entity_physics'), 'utf8'))(entityPhysics, () => physicsUtil)
++  entityPhysics.exports(bot)
++  await import('./mineflayer/entityPrediction')
++  customEvents.emit('mineflayerBotCreated')
++  bot.emit('inject_allowed')
++  riders(bot)
++  const ticks = (n: number) => { for (let i = 0; i < n; i++) bot.emit('entityPhysicsTick') }
++  bot.emit('entitySpawn', pillager)
++  ticks(3)
++  expect(pillager.position.y).toBeLessThan(64)
++
++  ravager.passengers = [pillager]
++  pillager.vehicle = ravager
++  bot.emit('entityAttach', pillager, ravager)
++  ticks(3)
++  // (its head turned: the prediction made again on each of its events)
++  bot.emit('entityMoved', pillager, { headRotationOnly: true })
++  ticks(3)
++  expect(pillager.position.distanceTo(new Vec3(10, 65.6625, 9.9375))).toBeLessThan(1e-6)
++  vi.unstubAllGlobals()
++})
+diff --git a/src/mineflayer/entityPrediction.ts b/src/mineflayer/entityPrediction.ts
+index 7771d18..2b4ce0f 100644
+--- a/src/mineflayer/entityPrediction.ts
++++ b/src/mineflayer/entityPrediction.ts
+@@ -4,6 +4,7 @@ import type { Entity } from 'prismarine-entity'
+ // dragon, end crystals, arrows, fireballs, ender pearls and eyes of ender would fall (the server sends small relative moves, so the error also never goes away).
+ // (Orthros) Nor a happy ghast (it hovers: it was drawn on the ground, its leads with it), nor what a lead holds: the server
+ // pulls it (Leashable.tickLeash: a happy ghast lifts a boat), the game's client only follows the server's positions.
++// Nor a rider: its vehicle carries it (riders.ts seats it) — the prediction put it back each tick where it had stood.
+ const serverSteered = /^(blaze|ghast|happy_ghast|phantom|bat|allay|vex|bee|parrot|ender_dragon|end_crystal|eye_of_ender|ender_pearl|arrow|spectral_arrow|trident|small_fireball|fireball|dragon_fireball|wither_skull|firework_rocket|llama_spit|shulker_bullet|snowball|ice_ball|egg|potion|splash_potion|lingering_potion|experience_bottle|eye_of_ender_signal|thrown_enderpearl|ender_crystal|ender_dragon_part)$/
+ // Nor what the game's own client never moves (their tick moves nothing: displays, paintings and item frames, markers,
+ // interactions, the ominous item spawner…), nor the wind charges (flown like the fireballs above, without gravity), nor
+@@ -19,7 +20,7 @@ const SYNCED = ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate',
+ customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
+   const dropPrediction = (e: Entity) => {
+     const leashHolder = (e as { leashHolderId?: number | null }).leashHolderId
+-    if ((e.name && serverSteered.test(e.name)) || (leashHolder !== undefined && leashHolder !== null)) bot.entityPhysics?.contexts.delete(e.id)
++    if ((e.name && serverSteered.test(e.name)) || (leashHolder !== undefined && leashHolder !== null) || e.vehicle) bot.entityPhysics?.contexts.delete(e.id)
+   }
+   const dropFallPrediction = (e: Entity) => {
+     if (!e.name) return
+@@ -30,4 +31,5 @@ customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
+     bot.on(event, dropPrediction)
+     bot.on(event, dropFallPrediction)
+   }
++  bot.on('entityAttach', dropPrediction)
+ }))
+diff --git a/src/mineflayer/plugins/mouse.ts b/src/mineflayer/plugins/mouse.ts
+index d98dcbe..660b4f2 100644
+--- a/src/mineflayer/plugins/mouse.ts
++++ b/src/mineflayer/plugins/mouse.ts
+@@ -13,6 +13,7 @@ import { playerState } from '../playerState'
+ import { playerSwingDurationMs } from '../attackStrength'
+ import { sendVideoInteraction, videoCursorInteraction } from '../../customChannels'
+ import entityDimensions from '../entityDimensions'
++import riders from '../riders'
+ import entityBoxes from '../entityBoxes'
+ import { itemAllowsBlock, trackBlockTags } from '../blockPredicate'
+ import { vanillaUseItem } from '../useItemHands'
+@@ -126,6 +127,7 @@ function cursorBlockDisplay (bot: Bot) {
+ 
+ export default (bot: Bot) => {
+   bot.loadPlugin(entityDimensions)
++  bot.loadPlugin(riders)
+   // (the boxes of hanging entities and of the ender dragon's parts, the server's redirectable_projectile tag)
+   bot.loadPlugin(entityBoxes)
+   trackBlockTags(bot)
+diff --git a/src/mineflayer/riders.ts b/src/mineflayer/riders.ts
+new file mode 100644
+index 0000000..3747108
+--- /dev/null
++++ b/src/mineflayer/riders.ts
+@@ -0,0 +1,123 @@
++// Entities riding others, where the game's client puts them: while an entity rides, the server sends nothing of its position
++// (ServerEntity.sendChanges: only its rotation) and each client sits it on its vehicle at every tick (ClientLevel.tickPassenger:
++// Entity.positionRider) — the vehicle's passenger attachment point, turned by its yaw, less the rider's own vehicle attachment
++// point. A jockey, a villager in a boat or a minecart, a pillager on a ravager, a player on another's camel stayed where they had
++// got on. `riderSeats`: the seats of a vehicle's riders, which the renderer holds them to each frame (minecraft-renderer
++// entity/vehiclePassengerUpdate.ts, through appViewer.ts); the plugin: their positions in the client (the crosshair, collisions).
++// The local player sits by mineflayer's physics.
++// Numbers: EntityType's and the babies' EntityDimensions of the 26.4 game (their EntityAttachments), read by running its classes:
++// 26.3's, and the frostbite.
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { getEntityScale } from 'mineflayer-mouse/dist/reach'
++import { isBoatEntityName } from 'minecraft-renderer/src/three/entity/boatModelRotation'
++import { turnSeat, type RiderSeat } from 'minecraft-renderer/src/three/entity/vehiclePassengerUpdate'
++
++type Point = [y: number, z: number]
++type Player = Pick<Bot, 'registry' | 'entity'>
++
++/** A vehicle's seat (EntityAttachment.PASSENGER) where it is not the top of its box: its height, how far ahead of its middle */
++const SEAT: Record<string, Point> = {
++  cat: [0.5125, 0], chicken: [0.7, -0.1], cow: [1.368_75, 0], donkey: [1.1125, 0], drowned: [2.0125, 0], elder_guardian: [2.350_625, 0],
++  enderman: [2.806_25, 0], endermite: [0.2375, 0], ender_dragon: [3, 0], evoker: [2, 0], fox: [0.6375, -0.25], frog: [0.375, -0.25],
++  frostbite: [2.0125, 0],
++  ghast: [4.0625, 0], goat: [1.1125, 0], guardian: [0.975, 0], hoglin: [1.493_75, 0], horse: [1.443_75, 0], husk: [2.075, 0],
++  illusioner: [2, 0], llama: [1.37, -0.3], mooshroom: [1.368_75, 0], mule: [1.2125, 0], nautilus: [1.1375, 0], ocelot: [0.6375, 0],
++  parrot: [0.4625, 0], phantom: [0.3375, 0], pig: [0.868_75, 0], piglin: [2.0125, 0], piglin_brute: [2.0125, 0], pillager: [2, 0],
++  ravager: [2.2625, -0.0625], sheep: [1.2375, 0], silverfish: [0.2375, 0], skeleton_horse: [1.318_75, 0], sniffer: [2.093_75, 0],
++  spider: [0.765, 0], trader_llama: [1.37, -0.3], turtle: [0.556_25, -0.25], vex: [0.7375, 0], vindicator: [2, 0], warden: [3.15, 0],
++  witch: [2.2625, 0], wolf: [0.818_75, -0.0625], zoglin: [1.493_75, 0], zombie: [2.0125, 0], zombie_horse: [1.318_75, 0],
++  zombie_nautilus: [1.1375, 0], zombie_villager: [2.125, 0], zombified_piglin: [2, 0],
++}
++/** The babies' own (their BABY_DIMENSIONS) */
++const BABY_SEAT: Record<string, Point> = {
++  axolotl: [0.1875, 0], cat: [0.3125, 0], chicken: [0.375, 0], cow: [0.75, 0], dolphin: [0.3125, 0], fox: [0.375, 0], goat: [0.531_25, 0],
++  hoglin: [0.875, 0], horse: [1.0325, 0], llama: [0.81, -0.15], mooshroom: [0.75, 0], nautilus: [0.5, 0], ocelot: [0.3125, 0],
++  panda: [0.5625, 0], pig: [0.5, 0], polar_bear: [0.625, 0], sheep: [0.5625, 0], skeleton_horse: [0.945, 0], strider: [0.656_25, 0],
++  trader_llama: [0.81, -0.15], turtle: [0.12, -0.075], wolf: [0.4375, 0], zoglin: [0.875, 0], zombie_horse: [0.945, 0],
++}
++/** A happy ghast's four seats, by the rider's place: [to its left, up, ahead] */
++const HAPPY_GHAST_SEATS = [[0, 4, 1.7], [-1.7, 4, 0], [0, 4, -1.7], [1.7, 4, 0]]
++
++/** A rider's own point (EntityAttachment.VEHICLE) over its feet, which comes on the seat; the others' is their feet */
++const RIDER_POINT: Record<string, number> = {
++  allay: -0.04, bogged: 0.7, drowned: 0.7, evoker: 0.6, frostbite: 0.7, ghast: -0.5, giant: 3.75, happy_ghast: -0.5, husk: 0.7, illusioner: 0.6, mannequin: 0.6,
++  parched: 0.7, phantom: 0.125, piglin: 0.7, piglin_brute: 0.7, pillager: 0.6, player: 0.6, skeleton: 0.7, stray: 0.7, vex: -0.04, vindicator: 0.6,
++  wither_skeleton: 0.875, zombie: 0.7, zombie_villager: 0.7, zombified_piglin: 0.7,
++}
++const BABY_RIDER_POINT: Record<string, number> = {
++  drowned: 0.1875, frostbite: 0.1875, happy_ghast: -0.118_75, husk: 0.1875, piglin: 0.1875, zombie: 0.1875, zombie_villager: 0.125, zombified_piglin: 0.1875,
++}
++
++const SITTING = 10
++
++const metadataOf = (bot: Player, entity: Entity, key: string): any => {
++  const index = bot.registry.entitiesByName[entity.name!]?.metadataKeys?.indexOf(key) ?? -1
++  return index < 0 ? undefined : (entity.metadata as any)?.[index]
++}
++
++/** Entity.getPassengerAttachmentPoint and its overrides: the seat of the vehicle's `index`th rider, [to its left, up, ahead] */
++function seatOf (bot: Player, vehicle: Entity, rider: Entity, index: number): [number, number, number] {
++  const name = vehicle.name!
++  const height = vehicle.height ?? 0
++  const scale = getEntityScale(vehicle)
++  const several = vehicle.passengers.length > 1
++  if (isBoatEntityName(name)) {
++    const raft = name.endsWith('raft')
++    const chest = name.includes('chest')
++    // (an animal a little ahead of another rider's place)
++    const ahead = several ? (index === 0 ? 0.2 : -0.6) + (bot.registry.entitiesByName[rider.name!]?.type === 'animal' ? 0.2 : 0) : chest ? 0.15 : 0
++    return [0, height * (raft ? 0.888_888_9 : 1 / 3), ahead]
++  }
++  if (name === 'minecart' || name.endsWith('_minecart')) return [0, rider.name === 'villager' || rider.name === 'wandering_trader' ? 0 : 0.1875, 0]
++  if (name === 'camel' || name === 'camel_husk') {
++    return [0, height + (metadataOf(bot, vehicle, 'pose') === SITTING ? -0.175 : -0.375) * scale, (several && index > 0 ? -0.7 : 0.5) * scale]
++  }
++  const baby = metadataOf(bot, vehicle, 'baby') === true
++  if (name === 'happy_ghast' && !baby) {
++    const [x, y, z] = HAPPY_GHAST_SEATS[Math.min(index, 3)]
++    return [x * scale, y * scale, z * scale]
++  }
++  // (a cube sinks under its rider: AbstractCubeMob)
++  if (name === 'slime' || name === 'magma_cube') return [0, height - 0.015_625 * Number(metadataOf(bot, vehicle, 'size') ?? 1) * scale, 0]
++  const seat = baby ? BABY_SEAT[name] : SEAT[name]
++  return seat ? [0, seat[0] * scale, seat[1] * scale] : [0, height, 0]
++}
++
++/** Entity.getVehicleAttachmentPoint: the rider's point that comes on its seat, over its feet */
++function riderPointOf (bot: Player, vehicle: Entity, rider: Entity): number {
++  const name = rider.name ?? ''
++  const scale = getEntityScale(rider)
++  // (a spider on something no wider than itself lies over it: Spider, CaveSpider)
++  if (name === 'spider' || name === 'cave_spider') return (vehicle.width ?? 0) <= (rider.width ?? 0) ? (name === 'spider' ? 0.3125 : 0.218_75) * scale : 0
++  return ((metadataOf(bot, rider, 'baby') === true ? BABY_RIDER_POINT : RIDER_POINT)[name] ?? 0) * scale
++}
++
++/** Where a vehicle's riders' feet are, from its own: not turned yet by its yaw (turnSeat); the local player left out */
++export function riderSeats (bot: Player, vehicle: Entity): RiderSeat[] {
++  const seats: RiderSeat[] = []
++  for (const [index, rider] of vehicle.passengers.entries()) {
++    if (!rider?.name || rider === bot.entity) continue
++    const [x, y, z] = seatOf(bot, vehicle, rider, index)
++    seats.push({ id: rider.id, x, y: y - riderPointOf(bot, vehicle, rider), z })
++  }
++  return seats
++}
++
++export default (bot: Bot) => {
++  const place = (vehicle: Entity, depth = 0) => {
++    if (!vehicle?.name || !vehicle.passengers?.length || depth > 8) return
++    for (const seat of riderSeats(bot, vehicle)) {
++      const rider = bot.entities[seat.id]
++      if (!rider) continue
++      const { x, y, z } = turnSeat(seat, vehicle.yaw || 0)
++      rider.position.set(vehicle.position.x + x, vehicle.position.y + y, vehicle.position.z + z)
++      place(rider, depth + 1)
++    }
++  }
++  bot.on('entityMoved', (vehicle) => place(vehicle))
++  // (mineflayer predicts no move of a rider: entityPrediction.ts)
++  bot.on('entityAttach', (_rider, vehicle) => place(vehicle))
++  // (the seat of who stays follows how many they are)
++  bot.on('entityDetach', (_rider, vehicle) => place(vehicle))
++}
+diff --git a/src/mineflayer/videoAtlas.test.ts b/src/mineflayer/videoAtlas.test.ts
+index efc8ad1..ce3986a 100644
+--- a/src/mineflayer/videoAtlas.test.ts
++++ b/src/mineflayer/videoAtlas.test.ts
+@@ -15,4 +15,12 @@ test('entity distance scales the ordinary mob culling threshold', () => {
+   const mob = { name: 'cow', width: 1, height: 1 }
+   expect(entityInViewDistance(mob, 40 ** 2, entityViewScale(8, 0.5))).toBe(false)
+   expect(entityInViewDistance(mob, 40 ** 2, entityViewScale(8, 1))).toBe(true)
++  // (a painting by its variant's blocks, not its type's half block; a display by its view_range, found by its name in the
++  // version's metadata keys — entity.metadata is an array)
++  const painting = { name: 'painting', width: 0.5, height: 0.5 }
++  expect(entityInViewDistance(painting, 170 ** 2, 1, undefined, { width: 4, height: 4 })).toBe(true)
++  expect(entityInViewDistance(painting, 173 ** 2, 1, undefined, { width: 4, height: 4 })).toBe(false)
++  const mcData = { entitiesByName: { text_display: { metadataKeys: ['shared_flags', 'view_range'] } } }
++  const display = (range?: number) => ({ name: 'text_display', metadata: [0, range] })
++  expect([5, 0.1, undefined].map(range => [10, 60, 300].filter(d => entityInViewDistance(display(range), d * d, 1, mcData)))).toEqual([[10, 60, 300], [], [10, 60]])
+ })
+diff --git a/src/optionsStorage.ts b/src/optionsStorage.ts
+index ed85a68..179510d 100644
+--- a/src/optionsStorage.ts
++++ b/src/optionsStorage.ts
+@@ -80,6 +80,9 @@ const migrateOptions = (options: Partial<AppOptions & Record<string, any>>) => {
+     options.renderDistance = defaultOptions.renderDistance
+   }
+ 
++  // (Orthros) the Cloud Distance once had an Auto, saved as 0 (a short one): the game's default now
++  if (options.cloudRange === 0) delete options.cloudRange
++
+   // (Orthros) the client's linear mouse sensitivity as the game's Sensitivity, at the same speed (vanillaInput.ts)
+   if ('mouseSensX' in options || 'mouseSensY' in options) {
+     migrateMouseSensitivity(options, typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index 4368589..3a9ab4c 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -380,10 +380,7 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+           set (p) { options.entityDistanceScaling = p / 4 },
+         }),
+         menuBlur,
+-        slider('cloudRange', 1, 128, (v) => valueLabel(text(['options.renderCloudsDistance', 'Cloud Distance']), v === 1 ? text(['options.guiScale.auto', 'Auto']) : text(['options.chunks', '%s Chunks'], v)), {
+-          position: () => options.cloudRange || 1,
+-          set (v) { options.cloudRange = v === 1 ? 0 : v },
+-        }),
++        slider('cloudRange', 2, 128, (v) => valueLabel(text(['options.renderCloudsDistance', 'Cloud Distance']), text(['options.chunks', '%s Chunks'], v))),
+         bool('cutoutLeaves', ['options.cutoutLeaves', 'See-Through Leaves'], {
+           tooltip: optionTooltip(['options.cutoutLeaves.tooltip', 'Allows you to see through gaps in leaves. Disabling improves performance.']),
+         }),
+diff --git a/src/react/inventory/itemTooltipLines.test.ts b/src/react/inventory/itemTooltipLines.test.ts
+index cd96b64..d305a85 100644
+--- a/src/react/inventory/itemTooltipLines.test.ts
++++ b/src/react/inventory/itemTooltipLines.test.ts
+@@ -31,6 +31,23 @@ const tooltip = (name: string, components: Array<{ type: string, data?: any }>,
+   })
+ }
+ 
++test('the sides of a decorated pot: a stack for each since 26.3, a list of items before, in a slot as in chat', () => {
++  const lines = (version: string, decorations: (id: (name: string) => number) => any, chat: any) => {
++    const registry: any = PrismarineRegistry(version)
++    const slot: any = { name: 'decorated_pot', count: 1, components: [{ type: 'pot_decorations', data: decorations(name => registry.itemsByName[name].id) }], removedComponents: [] }
++    const stacks = [slot, showItemRaw(registry, { id: 'minecraft:decorated_pot', components: { 'minecraft:pot_decorations': chat } })!]
++    return stacks.map(raw => rawItemTooltip(raw, 'decorated_pot', { registry })!.map(line => formatMessage(line).map(part => part.text).join('')))
++  }
++  const sides = ['Decorated Pot', '', 'Heart Pottery Sherd', 'Angler Pottery Sherd', 'Brick', 'Brick']
++  const list = ['brick', 'angler_pottery_sherd', 'brick', 'heart_pottery_sherd']
++  expect(lines('26.1', id => ({ decorations: list.map(id) }), list.map(name => `minecraft:${name}`))).toEqual([sides, sides])
++  // (a side without a stack is left out)
++  const stack = (itemId: number) => ({ itemId, itemCount: 1, components: [], removeComponents: [] })
++  const bySide = (id: (name: string) => number) => ({ back: undefined, left: stack(id('angler_pottery_sherd')), right: stack(id('brick')), front: stack(id('heart_pottery_sherd')) })
++  const chat = { left: { id: 'minecraft:angler_pottery_sherd' }, right: { id: 'minecraft:brick' }, front: { id: 'minecraft:heart_pottery_sherd' } }
++  expect(lines('26.3', bySide, chat)).toEqual([sides.slice(0, -1), sides.slice(0, -1)])
++})
++
+ test('names, default attributes, enchantments\' attributes, potions, as the game shows them', () => {
+   // (the sword's attack is its type's default, added to the player's base; an enchanted sword's name is aqua)
+   expect(tooltip('diamond_sword', [{ type: 'enchantments', data: { enchantments: [{ id: registry.enchantmentsByName.sharpness.id, level: 3 }] } }])).toEqual([
+diff --git a/src/react/inventory/itemTooltipLines.ts b/src/react/inventory/itemTooltipLines.ts
+index 81cb743..c036303 100644
+--- a/src/react/inventory/itemTooltipLines.ts
++++ b/src/react/inventory/itemTooltipLines.ts
+@@ -691,13 +691,19 @@ const addDetails = (stack: TooltipStack, details: Details, context: TooltipConte
+     }
+   }
+   if (show('pot_decorations')) {
+-    // ([back, left, right, front], each a sherd or a brick; shown front, left, right, back, unless all bricks)
+-    const sides = get(stack, 'pot_decorations')?.decorations ?? []
+-    const names = [3, 1, 2, 0].map(i => registry?.items?.[sides[i]]?.name ?? 'brick')
+-    if (names.some(side => side !== 'brick')) {
+-      add({ text: '' })
+-      for (const side of names) add({ text: '', color: 'gray', extra: [typeName(registry, side)] })
++    // (front, left, right, back)
++    const pot = get(stack, 'pot_decorations')
++    let sides: Text[]
++    if (pot?.decorations) {
++      // (a list of items [back, left, right, front], each a sherd or a brick; not shown when all are bricks)
++      const names = [3, 1, 2, 0].map(i => registry?.items?.[pot.decorations[i]]?.name ?? 'brick')
++      sides = names.some(side => side !== 'brick') ? names.map(side => typeName(registry, side)) : []
++    } else {
++      // (26.3+: PotDecorations, a stack for each side that has one, shown by its name; not shown when no side has)
++      sides = ['front', 'left', 'right', 'back'].map(side => stackOfTemplate(registry, pot?.[side])).filter(Boolean).map(side => itemHoverName(registry, side!))
+     }
++    if (sides.length > 0) add({ text: '' })
++    for (const side of sides) add({ text: '', color: 'gray', extra: [side] })
+   }
+   if (show('written_book_content')) {
+     const book = get(stack, 'written_book_content')
+diff --git a/src/react/inventory/showItemStack.ts b/src/react/inventory/showItemStack.ts
+index 16faf49..873d127 100644
+--- a/src/react/inventory/showItemStack.ts
++++ b/src/react/inventory/showItemStack.ts
+@@ -145,6 +145,10 @@ const componentOf = (registry: any, type: string, value: any): any => {
+       }
+     }
+     case 'pot_decorations':
++      // (26.3+: a stack for each side that has one; a list of items before)
++      if (value && typeof value === 'object' && !Array.isArray(value)) {
++        return Object.fromEntries(['back', 'left', 'right', 'front'].map(side => [side, templateOf(registry, value[side])]))
++      }
+       return { decorations: list(value).map(name => registry?.itemsByName?.[strip(name)]?.id ?? 0) }
+     case 'suspicious_stew_effects':
+       return { effects: list(value).map(e => ({ effect: e.id, duration: e.duration ?? 160 })) }
+diff --git a/src/videoSettings.ts b/src/videoSettings.ts
+index 6424de6..7426701 100644
+--- a/src/videoSettings.ts
++++ b/src/videoSettings.ts
+@@ -168,7 +168,7 @@ export const watchVideoSettings = () => {
+     config.textureFiltering = o.textureFiltering
+     config.maxAnisotropyBit = Math.min(3, Math.max(1, Math.round(o.maxAnisotropyBit)))
+     config.entityDistanceScaling = Math.min(5, Math.max(0.5, o.entityDistanceScaling))
+-    config.cloudRange = o.cloudRange > 0 ? Math.min(128, Math.max(2, Math.round(o.cloudRange))) : 0
++    config.cloudRange = Math.min(128, Math.max(2, Math.round(o.cloudRange)))
+     config.cloudsFast = o.cloudsFast
+   })
+   // (Options: biomeBlendRadius and cutoutLeaves call LevelExtractor.allChanged)
+diff --git a/vitest.config.ts b/vitest.config.ts
+index c196fc9..f28d650 100644
+--- a/vitest.config.ts
++++ b/vitest.config.ts
+@@ -4,8 +4,19 @@ import { defineConfig } from 'vitest/config'
+ 
+ const physicsUtilSrcRoot = path.join(__dirname, 'node_modules/@nxg-org/mineflayer-physics-util/src')
+ 
++// (Orthros) the game's models and animations, which the client's build makes from its jar (empty here), and the renderer's
++// other bundled files: for the tests that load its whole entities.ts
++const BUILD_JSON = /\/(vanillaModels|vanillaAnimations)\.json$/
++
+ export default defineConfig({
+   root: 'src',
++  assetsInclude: [/\.(obj|mtl)$/],
++  plugins: [{
++    name: 'orthros-build-json',
++    enforce: 'pre',
++    resolveId: id => (BUILD_JSON.test(id) ? '\0orthros-build-json.js' : undefined),
++    load: id => (id === '\0orthros-build-json.js' ? 'export default {}' : undefined),
++  }],
+   resolve: {
+     alias: fs.existsSync(physicsUtilSrcRoot) ? {
+       '@nxg-org/mineflayer-physics-util': path.join(__dirname, './scripts/mineflayerPhysicsUtilEntry.ts'),
+@@ -13,5 +24,6 @@ export default defineConfig({
+     } : {},
+   },
+   test: {
++    server: { deps: { inline: [/@tweenjs/, /minecraft-renderer/] } },
+   },
+ })

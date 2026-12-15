@@ -1,0 +1,669 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 70de40f..536bb37 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -107,6 +107,44 @@ index 376eb698059ae4ea50c5c9ee26c6abb58228b656..13d03a1f051ec06014feb58e477f6d54
+              else
+                  throw new user_error_1.default('Command not found');
+          }
++diff --git a/dist/lib/containers/store.js b/dist/lib/containers/store.js
++index c4665e95896ec68cb8b952cf932bc79cd82397b4..8931e52e6fc9757ff85c783674abe685e5c26336 100644
++--- a/dist/lib/containers/store.js
+++++ b/dist/lib/containers/store.js
++@@ -5,6 +5,7 @@ exports.createContainerStore = createContainerStore;
++ const gameData_1 = require("./gameData");
++ const loot_1 = require("./loot");
++ const blockRenames_1 = require("../../blockRenames");
+++const itemNbt_1 = require("../itemNbt");
++ /** names of the block entity of each container block (flattened id, pre-1.11 id) */
++ const LEGACY_IDS = { chest: 'Chest', trapped_chest: 'Chest', ender_chest: 'EnderChest', hopper: 'Hopper', dispenser: 'Trap', dropper: 'Dropper', furnace: 'Furnace', shulker_box: 'ShulkerBox' };
++ const str = (value) => ({ type: 'string', value });
++@@ -74,7 +75,7 @@ function createContainerStore(serv, options) {
++         itemToNbt(item, slot) {
++             const out = { Slot: { type: 'byte', value: slot }, id: str(`minecraft:${item.name}`) };
++             if (withComponents)
++-                out.count = int(item.count);
+++                Object.assign(out, (0, itemNbt_1.itemDataToNbt)(item, mcData));
++             else
++                 out.Count = { type: 'byte', value: item.count };
++             if (!flat)
++@@ -88,13 +89,15 @@ function createContainerStore(serv, options) {
++             const def = mcData.itemsByName[name] ?? mcData.blocksByName[name];
++             if (!def)
++                 return null;
+++            if (withComponents)
+++                return (0, itemNbt_1.itemFromNbt)(ItemClass, def, nbtItem, mcData);
++             const count = (nbtItem.Count ?? nbtItem.count)?.value ?? 1;
++             if (!flat)
++                 return new ItemClass(def.id, count, nbtItem.Damage?.value ?? 0);
++             const tag = nbtItem.tag;
++             if (tag && !tag.name)
++                 tag.name = '';
++-            return withComponents || !tag ? new ItemClass(def.id, count) : new ItemClass(def.id, count, 0, tag);
+++            return !tag ? new ItemClass(def.id, count) : new ItemClass(def.id, count, 0, tag);
++         },
++         readSlots(entity, size) {
++             const slots = new Array(size).fill(null);
+ diff --git a/dist/lib/damageTypes.js b/dist/lib/damageTypes.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..b11a372547db6a88afb8ea5e33c613ca6616d069
+@@ -167,6 +205,155 @@ index 0000000000000000000000000000000000000000..b11a372547db6a88afb8ea5e33c613ca
+ +        intentionalDesign: flags.includes('design')
+ +    };
+ +}
++diff --git a/dist/lib/itemNbt.js b/dist/lib/itemNbt.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..0e56e1a7ad742d0f7821469bb3fbdac71861de9f
++--- /dev/null
+++++ b/dist/lib/itemNbt.js
++@@ -0,0 +1,143 @@
+++"use strict";
+++// (Orthros) a stack as the game of its version saves it, and back. From 1.20.5: { id, count, components } — a tool's
+++// damage, an anvil's name and enchantments, a potion's kind were only in memory, a world loaded again had lost them (and
+++// a chest repaired what was put in it) —, before: { id, Count, tag }. The stacks saved as before under 1.21.4 (`tag`'s
+++// Damage, until r16) still read. The components without an entry below are those Space Squid neither makes nor reads:
+++// not saved.
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.itemFromNbt = exports.itemDataToNbt = exports.setDamage = void 0;
+++const prismarine_nbt_1 = require("prismarine-nbt");
+++const food_1 = require("./modules/food");
+++const int = (value) => ({ type: 'int', value });
+++const str = (value) => ({ type: 'string', value });
+++const bool = (value) => ({ type: 'byte', value: value ? 1 : 0 });
+++const comp = (value) => ({ type: 'compound', value });
+++const list = (type, value) => value.length ? { type: 'list', value: { type, value } } : { type: 'list', value: { type: 'end', value: [] } };
+++const ints = (value) => ({ type: 'intArray', value });
+++const items = (tag) => tag?.value?.value ?? [];
+++// a text component: the packets' NBT in memory, the game's JSON in a save of 1.21.4
+++const STYLE = ['bold', 'italic', 'underlined', 'strikethrough', 'obfuscated', 'interpret'];
+++const textToNbt = (text) => {
+++    const plain = typeof text === 'object' && text !== null && 'type' in text ? (0, prismarine_nbt_1.simplify)(text) : text;
+++    return str(JSON.stringify(plain, (key, v) => (STYLE.includes(key) && typeof v === 'number' ? v !== 0 : v)));
+++};
+++const jsonToNbt = (v) => typeof v === 'boolean' ? bool(v) : typeof v === 'number' ? (Number.isInteger(v) ? int(v) : { type: 'double', value: v })
+++    : Array.isArray(v) ? list('compound', v.map((x) => (typeof x === 'object' && x && !Array.isArray(x) ? jsonToNbt(x).value : { text: str(String(x)) })))
+++        : v && typeof v === 'object' ? comp(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, jsonToNbt(x)]))) : str(String(v ?? ''));
+++const textFromNbt = (tag) => jsonToNbt(JSON.parse(tag.value));
+++const enchantments = (key) => ({
+++    save: (data, mcData) => {
+++        const levels = (data.enchantments ?? []).flatMap(({ id, level }) => (mcData.enchantments[id] ? [[`minecraft:${mcData.enchantments[id].name}`, int(level)]] : []));
+++        return levels.length ? comp({ levels: comp(Object.fromEntries(levels)), ...(data[key] === false ? { show_in_tooltip: bool(false) } : {}) }) : undefined;
+++    },
+++    load: (tag, mcData) => ({
+++        enchantments: Object.entries(tag.value.levels?.value ?? tag.value).flatMap(([name, level]) => {
+++            const known = mcData.enchantmentsByName[name.replace('minecraft:', '')];
+++            return known ? [{ id: known.id, level: level.value }] : [];
+++        }),
+++        [key]: tag.value.show_in_tooltip?.value !== 0
+++    })
+++});
+++const SHAPES = ['small_ball', 'large_ball', 'star', 'creeper', 'burst'];
+++const number = { save: (data) => int(data), load: (tag) => tag.value };
+++/** the components saved: their packet data (minecraft-data's 1.21.4 protocol) and the game's NBT */
+++const COMPONENTS = {
+++    damage: number, repair_cost: number, map_id: number, ominous_bottle_amplifier: number,
+++    custom_name: { save: textToNbt, load: textFromNbt },
+++    lore: { save: (data) => list('string', data.map((line) => textToNbt(line).value)), load: (tag) => items(tag).map((line) => textFromNbt({ value: line })) },
+++    enchantments: enchantments('showTooltip'), stored_enchantments: enchantments('showInTooltip'),
+++    unbreakable: { save: (data) => comp(data === false ? { show_in_tooltip: bool(false) } : {}), load: (tag) => tag.value.show_in_tooltip?.value !== 0 },
+++    dyed_color: {
+++        save: (data) => comp({ rgb: int(data.color), ...(data.showTooltip === false ? { show_in_tooltip: bool(false) } : {}) }),
+++        load: (tag) => ({ color: tag.value.rgb?.value ?? tag.value, showTooltip: tag.value.show_in_tooltip?.value !== 0 })
+++    },
+++    enchantment_glint_override: { save: bool, load: (tag) => tag.value !== 0 },
+++    custom_data: { save: (data) => comp(data.value), load: (tag) => ({ ...tag, name: '' }) },
+++    potion_contents: {
+++        save: (data) => comp({
+++            ...(food_1.POTIONS[data.potionId] ? { potion: str(`minecraft:${food_1.POTIONS[data.potionId][0]}`) } : {}),
+++            ...(typeof data.customColor === 'number' ? { custom_color: int(data.customColor) } : {}),
+++            ...(data.customName ? { custom_name: str(data.customName) } : {})
+++        }),
+++        load: (tag) => {
+++            const potion = tag.value.potion?.value.replace('minecraft:', ''), potionId = food_1.POTIONS.findIndex(([name]) => name === potion);
+++            return {
+++                potionId: potionId < 0 ? undefined : potionId, customColor: tag.value.custom_color?.value, customName: tag.value.custom_name?.value,
+++                customEffects: []
+++            };
+++        }
+++    },
+++    fireworks: {
+++        save: (data) => comp({ flight_duration: { type: 'byte', value: data.flightDuration }, explosions: list('compound', (data.explosions ?? []).map((e) => ({ shape: str(SHAPES[e.shape] ?? e.shape), colors: ints(e.colors ?? []), fade_colors: ints(e.fadeColors ?? []), has_trail: bool(e.hasTrail), has_twinkle: bool(e.hasTwinkle) }))) }),
+++        load: (tag) => ({ flightDuration: tag.value.flight_duration?.value ?? 1, explosions: items(tag.value.explosions).map((e) => ({ shape: e.shape.value, colors: e.colors?.value ?? [], fadeColors: e.fade_colors?.value ?? [], hasTrail: !!e.has_trail?.value, hasTwinkle: !!e.has_twinkle?.value })) })
+++    }
+++};
+++const setComponent = (item, type, data) => {
+++    const component = { type, data };
+++    item.components = (item.components ?? []).filter(c => c.type !== type).concat(component);
+++    item.componentMap.set(type, component);
+++};
+++/** a tool's wear, where its version keeps it: from 1.20.5 its component, which the client is sent */
+++const setDamage = (item, damage) => {
+++    if (!item.componentMap) {
+++        item.durabilityUsed = damage;
+++        return;
+++    }
+++    setComponent(item, 'damage', damage);
+++    if (item.nbt?.value?.Damage)
+++        delete item.nbt.value.Damage;
+++};
+++exports.setDamage = setDamage;
+++/** a stack's count and data (without its id, nor its slot), `item` of a class with `mcData` */
+++const itemDataToNbt = (item, mcData) => {
+++    if (!item.componentMap)
+++        return { Count: { type: 'byte', value: item.count }, ...(item.nbt && Object.keys(item.nbt.value ?? {}).length ? { tag: item.nbt } : {}) };
+++    // (prismarine-item's setters write the map only)
+++    const all = new Map([...(item.components ?? []).map((c) => [c.type, c]), ...item.componentMap]);
+++    const damage = item.nbt?.value?.Damage?.value;
+++    if (damage && !all.has('damage'))
+++        all.set('damage', { type: 'damage', data: damage });
+++    const components = {};
+++    for (const [type, { data }] of all) {
+++        let value;
+++        try {
+++            value = COMPONENTS[type]?.save(data, mcData);
+++        }
+++        catch (err) {
+++            console.warn(`${item.name}: its ${type} is not saved`, err);
+++        }
+++        if (value && !(type === 'damage' && data === 0))
+++            components[`minecraft:${type}`] = value;
+++    }
+++    return { count: int(item.count), ...(Object.keys(components).length ? { components: comp(components) } : {}) };
+++};
+++exports.itemDataToNbt = itemDataToNbt;
+++/** a saved stack's item (`def`: its type), its data with it */
+++const itemFromNbt = (Item, def, saved, mcData) => {
+++    const count = (saved.Count ?? saved.count)?.value ?? 1;
+++    const tag = saved.tag;
+++    if (tag && !tag.name)
+++        tag.name = '';
+++    const item = tag ? new Item(def.id, count, 0, tag) : new Item(def.id, count);
+++    if (!item.componentMap)
+++        return item;
+++    if (tag?.value?.Damage) {
+++        if (tag.value.Damage.value > 0)
+++            (0, exports.setDamage)(item, tag.value.Damage.value);
+++        else
+++            delete tag.value.Damage;
+++    }
+++    for (const [name, value] of Object.entries(saved.components?.value ?? {})) {
+++        const type = name.replace('minecraft:', '');
+++        try {
+++            const data = COMPONENTS[type]?.load(value, mcData);
+++            if (data !== undefined)
+++                setComponent(item, type, data);
+++        }
+++        catch (err) {
+++            console.warn(`${item.name}: its saved ${type} is not read`, err);
+++        }
+++    }
+++    return item;
+++};
+++exports.itemFromNbt = itemFromNbt;
+ diff --git a/dist/lib/itemStacks.js b/dist/lib/itemStacks.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..54fa1f39242d0f4246a264e6d5bf7401721cee5c
+@@ -1251,18 +1438,19 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..9954e0ffdb765c33ff50da0161c27129
+          catch (err) {
+              if (err.userError)
+ diff --git a/dist/lib/modules/containers.js b/dist/lib/modules/containers.js
+-index e330ad75e6b01fc02c8562271142f272e4504097..9ccf05f8460f47b8595ee5170a2c79dfa070f7df 100644
++index e330ad75e6b01fc02c8562271142f272e4504097..0af4df34b58cb60ff84249bcf61e090421c6a4e5 100644
+ --- a/dist/lib/modules/containers.js
+ +++ b/dist/lib/modules/containers.js
+-@@ -7,6 +7,7 @@ exports.player = exports.server = void 0;
++@@ -7,6 +7,8 @@ exports.player = exports.server = void 0;
+  const vec3_1 = require("vec3");
+  const user_error_1 = __importDefault(require("../user_error"));
+  const store_1 = require("../containers/store");
+++const itemNbt_1 = require("../itemNbt");
+ +const itemStacks_1 = require("../itemStacks");
+  const HORIZONTAL = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
+  const CLOCKWISE = { north: 'east', east: 'south', south: 'west', west: 'north' };
+  const COUNTER_CLOCKWISE = Object.fromEntries(Object.entries(CLOCKWISE).map(([a, b]) => [b, a]));
+-@@ -210,9 +211,8 @@ const server = (serv, options) => {
++@@ -210,9 +212,8 @@ const server = (serv, options) => {
+                  continue;
+              serv.spawnObject(entityId, world, pos.offset(0.5, 0.5, 0.5), {
+                  velocity: new vec3_1.Vec3(Math.random() * 2 - 1, Math.random() * 2 + 1, Math.random() * 2 - 1),
+@@ -1274,6 +1462,15 @@ index e330ad75e6b01fc02c8562271142f272e4504097..9ccf05f8460f47b8595ee5170a2c79df
+                  pickupTime: 500,
+                  deathTime: 60 * 5 * 1000
+              });
++@@ -319,6 +320,8 @@ const player = (player, serv) => {
++     const store = () => serv.containers;
++     /** the 27 slots of the ender chest of the player (saved in the player data as `EnderItems`) */
++     player.enderChest = new Array(27).fill(null);
+++    /** (Orthros) a stack of theirs as their file keeps it: its count and data (playerDat.js) */
+++    player.itemData = (item) => (0, itemNbt_1.itemDataToNbt)(item, serv.mcData);
++     player.enderChestToNbt = () => player.enderChest.flatMap((item, slot) => item ? [store().itemToNbt(item, slot)] : []);
++     player.loadEnderChest = (nbtItems) => {
++         player.enderChest = new Array(27).fill(null);
+ diff --git a/dist/lib/modules/crafting.js b/dist/lib/modules/crafting.js
+ index c577658d9a2f3058d10da5251489999c3f277f49..346fdc75f4637586315e085209bc385b364c6482 100644
+ --- a/dist/lib/modules/crafting.js
+@@ -1938,6 +2135,27 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..262e3653c75038e150b400b8e57426a5
+ +    return item.name !== 'debug_stick' && (typeof rule === 'boolean' ? rule : !CREATIVE_NO_DESTROY.test(item.name));
+ +};
+ +const directionToVector =[new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
++diff --git a/dist/lib/modules/durability.js b/dist/lib/modules/durability.js
++index 8027688e4e0614f91ea740f976dae45cee8e8d85..4d19fae28546879429cad6ac8b8d742d60b96f40 100644
++--- a/dist/lib/modules/durability.js
+++++ b/dist/lib/modules/durability.js
++@@ -1,6 +1,7 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.player = void 0;
+++const itemNbt_1 = require("../itemNbt");
++ /**
++  * Tool wear: mining blocks and hitting mobs use up the durability of the tool in the hand (survival and adventure only). A tool that is used up is removed and the
++  * clients get the "item broke" status (`entity_status` 47 main hand / 48 off hand): the client plays the break sound and shows the particles.
++@@ -21,7 +22,7 @@ const player = function (player, serv) {
++         if (!max)
++             return false;
++         const used = (item.durabilityUsed ?? 0) + amount;
++-        item.durabilityUsed = used;
+++        (0, itemNbt_1.setDamage)(item, used);
++         if (used >= max) {
++             player.inventory.updateSlot(slot, null);
++             player._client.write('entity_status', { entityId: player.id, entityStatus: 47 });
+ diff --git a/dist/lib/modules/effects.js b/dist/lib/modules/effects.js
+ index 390a6157f69b160ab42553993a0f46bfbcbf5ad4..4b6f9acf7e1e8152bdb96db1775b98d938d37d58 100644
+ --- a/dist/lib/modules/effects.js
+@@ -4794,10 +5012,14 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..036b4c93729cc6d068e73c5833dadbf8
+  exports.player = player;
+  const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
+ diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
+-index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec291381a0 100644
++index ea8296e321214717226e9649dad33841ddd1de14..df33441240cd7082d4b1a856392e5f87d3e4ba81 100644
+ --- a/dist/lib/modules/playerLogin.js
+ +++ b/dist/lib/modules/playerLogin.js
+-@@ -45,6 +45,7 @@ const playerDat = __importStar(require("../playerDat"));
++@@ -42,9 +42,11 @@ const vec3_1 = require("vec3");
++ const crypto = __importStar(require("crypto"));
++ const prismarine_item_1 = __importDefault(require("prismarine-item"));
++ const playerDat = __importStar(require("../playerDat"));
+++const itemNbt_1 = require("../itemNbt");
+  const convertInventorySlotId = __importStar(require("../convertInventorySlotId"));
+  const utils_1 = require("../utils");
+  const dimensionCodec_1 = require("./dimensionCodec");
+@@ -4805,7 +5027,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+  const server = function (serv, options) {
+      serv.players ??= [];
+      serv.uuidToPlayer = {};
+-@@ -72,7 +73,23 @@ const server = function (serv, options) {
++@@ -72,7 +74,23 @@ const server = function (serv, options) {
+                  client.write('select_known_packs', { packs: [] });
+              }
+          });
+@@ -4829,7 +5051,16 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+      const patchClient = (client, player) => {
+          client.oldAddListener ??= client.on.bind(client);
+          client.patchedAddListener = (name, ...args) => {
+-@@ -294,7 +311,8 @@ const player = async function (player, serv, settings) {
++@@ -259,6 +277,8 @@ const player = async function (player, serv, settings) {
++                 // todo use supports
++                 if (mcData.version['<']('1.13'))
++                     newItem = new Item(theItem.id, (item.Count ?? item.count)?.value ?? 1, (item.Damage ?? item.damage).value);
+++                else if (serv.supportFeature('itemsWithComponents'))
+++                    newItem = (0, itemNbt_1.itemFromNbt)(Item, theItem, item, mcData);
++                 else if (item.tag)
++                     newItem = new Item(theItem.id, (item.Count ?? item.count)?.value ?? 1, item.tag);
++                 else
++@@ -294,7 +314,8 @@ const player = async function (player, serv, settings) {
+              ...serv.mcData.loginPacket, // for new fields
+              ...(worldState ? { worldState } : {}),
+              entityId: player.id,
+@@ -4839,7 +5070,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+              gameMode: player.gameMode,
+              previousGameMode: player.prevGameMode,
+              worldNames: Object.values(serv.dimensionNames),
+-@@ -309,11 +327,13 @@ const player = async function (player, serv, settings) {
++@@ -309,11 +330,13 @@ const player = async function (player, serv, settings) {
+              hashedSeed: serv.hashedSeed,
+              difficulty: serv.difficulty,
+              viewDistance,
+@@ -4856,7 +5087,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+              isDebug: false,
+              isFlat: settings.generation?.name === 'superflat',
+              enforcesSecureChat: serv._server.options?.enforcesSecureChat
+-@@ -322,7 +342,8 @@ const player = async function (player, serv, settings) {
++@@ -322,7 +345,8 @@ const player = async function (player, serv, settings) {
+          if (serv.supportFeature('difficultySentSeparately')) {
+              player._client.write('difficulty', {
+                  difficulty: serv.difficulty,
+@@ -4866,7 +5097,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+              });
+          }
+      }
+-@@ -430,7 +451,8 @@ const player = async function (player, serv, settings) {
++@@ -430,7 +454,8 @@ const player = async function (player, serv, settings) {
+          });
+      }
+      function announceJoin() {
+@@ -4876,7 +5107,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+          player.emit('connected');
+      }
+      player.waitPlayerLogin = () => {
+-@@ -450,7 +472,7 @@ const player = async function (player, serv, settings) {
++@@ -450,7 +475,7 @@ const player = async function (player, serv, settings) {
+          // todo cleanup
+          if (+settings.version.split('.')[1] >= 18) {
+              player._client.write('simulation_distance', {
+@@ -4885,7 +5116,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..0676f505aed45a1f6b1d38675f1b4aec
+              });
+          }
+          if (serv.supportFeature('updateViewPosition')) {
+-@@ -495,6 +517,8 @@ const player = async function (player, serv, settings) {
++@@ -495,6 +520,8 @@ const player = async function (player, serv, settings) {
+          player.sendSelfPosition(false);
+          player.sendAbilities();
+          sendWorldInfo();
+@@ -6799,10 +7030,17 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..7c18c2909ad54c5fa62e50cfa4b3be1c
+          await player.sendMap();
+          player.sendSelfPosition(false);
+ diff --git a/dist/lib/playerDat.js b/dist/lib/playerDat.js
+-index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379ce2979eac 100644
++index b43e252f05bc98aaadb2178da8fc8428461916e8..2f82b505f6edbfd165fedb38fad4ac644e1f27f6 100644
+ --- a/dist/lib/playerDat.js
+ +++ b/dist/lib/playerDat.js
+-@@ -20,8 +20,14 @@ const nbtParse = (0, util_1.promisify)(prismarine_nbt_1.parse);
++@@ -14,14 +14,21 @@ const long_1 = __importDefault(require("long"));
++ const node_gzip_1 = require("node-gzip");
++ const util_1 = require("util");
++ const convertInventorySlotId_1 = require("./convertInventorySlotId");
+++const experience_1 = require("./experience");
++ // In-memory storage for player data when worldFolder is falsey
++ const inMemoryStorage = new Map();
++ const nbtParse = (0, util_1.promisify)(prismarine_nbt_1.parse);
+  const playerDefaults = {
+      health: 20,
+      food: 20,
+@@ -6817,7 +7055,7 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379c
+  exports.playerDefaults = playerDefaults;
+  /**
+   * @param {string} uuid
+-@@ -55,6 +61,13 @@ async function read(uuid, getSpawnPoint, worldFolder, useInMemoryStorage) {
++@@ -55,6 +62,13 @@ async function read(uuid, getSpawnPoint, worldFolder, useInMemoryStorage) {
+              player: {
+                  health: playerData.Health.value,
+                  food: playerData.foodLevel.value,
+@@ -6831,9 +7069,12 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379c
+                  gameMode: playerData.playerGameType.value,
+                  xp: playerData.XpTotal.value,
+                  heldItemSlot: playerData.SelectedItemSlot.value,
+-@@ -84,8 +97,10 @@ async function read(uuid, getSpawnPoint, worldFolder, useInMemoryStorage) {
++@@ -82,14 +96,17 @@ async function read(uuid, getSpawnPoint, worldFolder, useInMemoryStorage) {
++         return newPlayerData();
++     }
+  }
+- function playerInventoryToNBT(playerInventory, theFlattening) {
++-function playerInventoryToNBT(playerInventory, theFlattening) {
+++function playerInventoryToNBT(playerInventory, theFlattening, itemData) {
+      const nbtInventory = [];
+ -    playerInventory.slots.forEach(item => {
+ -        if (item) {
+@@ -6842,9 +7083,29 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379c
+ +        // hotbar slots 0-4: the result duplicated, grid items over the hotbar's)
+ +        if (item && index > 4) {
+              const nbtItem = {
+++                // (Orthros) the slot it is in: a stack moved while a chest was open kept that window's slot number
+                  Slot: {
+                      type: 'byte',
+-@@ -136,6 +151,19 @@ function dimensionOf(player) {
++-                    value: (0, convertInventorySlotId_1.toNBT)(item.slot)
+++                    value: (0, convertInventorySlotId_1.toNBT)(index)
++                 },
++                 id: {
++                     type: 'string',
++@@ -100,7 +117,12 @@ function playerInventoryToNBT(playerInventory, theFlattening) {
++                     value: item.count
++                 }
++             };
++-            if (!theFlattening) {
+++            // (Orthros) from 1.20.5, the version's own format: its components (itemNbt.js)
+++            if (item.componentMap && itemData) {
+++                delete nbtItem.Count;
+++                Object.assign(nbtItem, itemData(item));
+++            }
+++            else if (!theFlattening) {
++                 Object.assign(nbtItem, {
++                     Damage: {
++                         type: 'short',
++@@ -136,6 +158,24 @@ function dimensionOf(player) {
+          return 'minecraft:the_end';
+      return `flyingsquid:${w.worldName}`;
+  }
+@@ -6860,11 +7121,16 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379c
+ +        value.active_effects = { type: 'list', value: { type: 'compound', value: effects } };
+ +    else
+ +        delete value.active_effects;
+++}
+++/** (Orthros) the level and the bar beside the points, as the game saves them: it reads the three (Player.readAdditionalSaveData) */
+++function writeExperience(value, player) {
+++    value.XpLevel = { type: 'int', value: (0, experience_1.getXpLevel)(player.xp) };
+++    value.XpP = { type: 'float', value: (0, experience_1.distanceToXpLevel)(player.xp) };
+ +}
+  async function save(player, worldFolder, snakeCase, theFlattening, useInMemoryStorage) {
+      if (worldFolder === undefined) {
+          if (useInMemoryStorage) {
+-@@ -143,6 +171,12 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
++@@ -143,6 +183,12 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
+                  player: {
+                      health: player.health,
+                      food: player.food,
+@@ -6877,22 +7143,51 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..98c1dba28deec2c984099f956a9f379c
+                      gameMode: player.gameMode,
+                      xp: player.xp,
+                      heldItemSlot: player.heldItemSlot,
+-@@ -168,6 +202,7 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
++@@ -154,7 +200,7 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
++                     flying: player.flying ?? 0,
++                     ...(player.bedSpawn ? { bedSpawn: player.bedSpawn.clone() } : {})
++                 },
++-                inventory: playerInventoryToNBT(player.inventory, theFlattening),
+++                inventory: playerInventoryToNBT(player.inventory, theFlattening, player.itemData),
++                 enderItems: player.enderChestToNbt?.() ?? []
++             };
++             inMemoryStorage.set(player.uuid, playerData);
++@@ -168,14 +214,16 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
+          // todo remove this block of code
+          newUncompressedData.value.Health.value = player.health;
+          newUncompressedData.value.foodLevel.value = player.food;
+ +        writeSurvival(newUncompressedData.value, player);
+          newUncompressedData.value.playerGameType.value = player.gameMode;
+          newUncompressedData.value.XpTotal.value = player.xp;
+++        writeExperience(newUncompressedData.value, player);
+          newUncompressedData.value.SelectedItemSlot.value = player.heldItemSlot;
+-@@ -198,6 +233,7 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
++         newUncompressedData.value.Dimension = { type: 'string', value: dimensionOf(player) };
++         newUncompressedData.value.Pos.value.value = [player.position.x, player.position.y, player.position.z];
++         newUncompressedData.value.Rotation.value.value = [player.yaw, player.pitch];
++         newUncompressedData.value.OnGround.value = Number(player.onGround);
++-        newUncompressedData.value.Inventory.value.value = playerInventoryToNBT(player.inventory, theFlattening);
+++        newUncompressedData.value.Inventory.value.value = playerInventoryToNBT(player.inventory, theFlattening, player.itemData);
++         const ender = player.enderChestToNbt?.() ?? [];
++         newUncompressedData.value.EnderItems = ender.length ? { type: 'list', value: { type: 'compound', value: ender } } : { type: 'list', value: { type: 'end', value: [] } };
++         newUncompressedData.value.abilities.value.flying.value = player.flying ?? 0;
++@@ -198,6 +246,8 @@ async function save(player, worldFolder, snakeCase, theFlattening, useInMemorySt
+      catch (e) {
+          /** @type {any} */
+          const newUncompressedData = getNewPlayerData(player, snakeCase, theFlattening);
+ +        writeSurvival(newUncompressedData.value, player);
+++        writeExperience(newUncompressedData.value, player);
+          const newDataCompressed = await (0, node_gzip_1.gzip)((0, prismarine_nbt_1.writeUncompressed)(newUncompressedData));
+          try {
+              await fs_1.promises.mkdir(`${worldFolder}/playerdata/`, { recursive: true });
++@@ -540,7 +590,7 @@ const getNewPlayerData = (player, snakeCase, theFlattening) => {
++                 type: 'list',
++                 value: {
++                     type: 'compound',
++-                    value: playerInventoryToNBT(player.inventory, theFlattening)
+++                    value: playerInventoryToNBT(player.inventory, theFlattening, player.itemData)
++                 }
++             },
++             foodTickTimer: {
+ diff --git a/dist/lib/registryCodec.js b/dist/lib/registryCodec.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..25baae1e1cbe68f6f8a630a354c08568958c9089
+diff --git a/src/orthrosWorldImport.test.ts b/src/orthrosWorldImport.test.ts
+index 78647f4..4d2af57 100644
+--- a/src/orthrosWorldImport.test.ts
++++ b/src/orthrosWorldImport.test.ts
+@@ -1,7 +1,7 @@
+ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+ const shared = vi.hoisted(() => ({ texts: { fr: {} as Record<string, string> } }))
+ vi.mock('./uiLanguageTexts', () => ({ ORTHROS_TEXTS: shared.texts }))
+-vi.mock('./uiLanguage', () => ({ formatText: (text: string) => text, translateUi: (text: string) => shared.texts.fr[text] ?? text, uiText: (_key: string, text: string) => text }))
++vi.mock('./uiLanguage', () => ({ formatText: (text: string, [arg]: unknown[] = []) => text.replace('%s', String(arg)), translateUi: (text: string) => shared.texts.fr[text] ?? text, uiText: (_key: string, text: string) => text }))
+ vi.mock('./appStatus', () => ({ lastConnectOptions: { value: null }, setLoadingScreenStatus() {} }))
+ vi.mock('./react/ServersList', () => ({ getConnectProxy() {}, getCurrentUsername() {} }))
+ const candidate = { version: '1.21.4', creation: { type: 'flat' } }
+@@ -47,6 +47,12 @@ test('structured refusals and offline failures stay recoverable and show French
+   fetchMock.mockResolvedValueOnce(response({ error: 'importUnsupported' }, 400))
+   expect((await api.importServerWorld(new Blob(['zip']))).error).toBe('importUnsupported')
+   expect(api.importErrorText('importUnsupported')).toContain('copie du navigateur est conservée')
++  // what stands in the way, named: the server's reason and detail, all the way to the player's text
++  fetchMock.mockResolvedValueOnce(response({ error: 'importUnsupported', reason: 'item', detail: 'minecraft:snowball x17' }, 422))
++  const refused = await api.importServerWorld(new Blob(['zip']))
++  const { importRefusalText } = await import('./worldImportRefusal')
++  expect(importRefusalText(refused.reason, refused.detail)).toMatch(/^Un objet ne peut pas être copié : minecraft:snowball x17\. .*conservée\.$/)
++  expect(importRefusalText('brandNewReason')).toBeUndefined()
+   expect(api.importErrorText('brandNewCode')).toBe('Le monde n’a pas pu être importé. La copie du navigateur est conservée.')
+   fetchMock.mockRejectedValueOnce(new Error('network'))
+   expect((await api.importServerWorld(new Blob(['zip']))).error).toBe('offline')
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index 6f60cea..c006e83 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -70,9 +70,10 @@ const EN = {
+   returnToMenu: 'Save and Quit to Title', savingLevel: 'Saving world', preparing: 'Preparing spawn area: %s%%', connecting: 'Connecting to the server...',
+   backingUp: 'Creating Backup', upgrading: 'Upgrading World Files',
+   browserImport: 'Copy to Orthros', browserImportPacking: 'Preparing the world archive...', browserImportSending: 'Sending and importing the world...',
+-  browserImportInfo: 'Compatible 1.21.4 superflat Overworld only. Unsupported content is refused; the browser copy is kept.',
+-  'error.importUnsupported': 'This world is not supported: only compatible 1.21.4 superflat Overworld worlds can be copied. The browser copy is kept.',
++  browserImportInfo: 'Superflat worlds only for now, with what their chests and your inventory hold. The browser copy is kept.',
++  'error.importUnsupported': 'This world could not be copied to Orthros. The browser copy is kept.',
+   'error.importSize': 'The ZIP archive exceeds 32 MiB. The browser copy is kept.',
++  'error.importUpload': 'The world could not be sent: the connection was interrupted or is too slow. The browser copy is kept.',
+   'error.importType': 'The world must be sent as a ZIP archive.',
+   'error.importTimeout': 'The import took too long. The browser copy is kept: try again later.',
+   'error.storage': 'The copy could not be saved on Orthros. The browser copy is kept.',
+@@ -114,9 +115,10 @@ Object.assign(ORTHROS_TEXTS.fr ??= {}, {
+   [EN.browserImport]: 'Copier vers Orthros',
+   [EN.browserImportPacking]: 'Préparation de l’archive du monde…',
+   [EN.browserImportSending]: 'Envoi et importation du monde…',
+-  [EN.browserImportInfo]: 'Overworld superplat 1.21.4 compatible uniquement. Les contenus non pris en charge sont refusés ; la copie du navigateur est conservée.',
+-  [EN['error.importUnsupported']]: 'Ce monde n’est pas pris en charge : seuls les Overworlds superplats 1.21.4 compatibles peuvent être copiés. La copie du navigateur est conservée.',
++  [EN.browserImportInfo]: 'Mondes plats uniquement pour le moment, avec le contenu de leurs coffres et votre inventaire. La copie du navigateur est conservée.',
++  [EN['error.importUnsupported']]: 'Ce monde n’a pas pu être copié vers Orthros. La copie du navigateur est conservée.',
+   [EN['error.importSize']]: 'L’archive ZIP dépasse 32 Mio. La copie du navigateur est conservée.',
++  [EN['error.importUpload']]: 'Le monde n’a pas pu être envoyé : la connexion a été interrompue ou est trop lente. La copie du navigateur est conservée.',
+   [EN['error.importType']]: 'Le monde doit être envoyé sous forme d’archive ZIP.',
+   [EN['error.importTimeout']]: 'L’importation a pris trop de temps. La copie du navigateur est conservée : réessayez plus tard.',
+   [EN['error.storage']]: 'La copie n’a pas pu être enregistrée sur Orthros. La copie du navigateur est conservée.',
+@@ -198,12 +200,13 @@ export const currentServerWorld = () => {
+ 
+ export const createServerWorld = async (world: NewServerWorld) => call('POST', '', world)
+ /** The ZIP body is sent directly, with the same same-origin session as the other world APIs. Never JSON/base64. */
+-export const importServerWorld = async (zip: Blob): Promise<{ world?: ServerWorld; error?: string; status: number }> => {
++export const importServerWorld = async (zip: Blob): Promise<{ world?: ServerWorld; error?: string; reason?: string; detail?: string; status: number }> => {
+   if (zip.size > MAX_BROWSER_IMPORT_ZIP_BYTES) return { status: 413, error: 'importSize' }
+   try {
+     const out = await call('POST', '/import', zip)
+     if (out.status === 201 && out.world) return out
+-    return { status: out.status, error: out.error ?? 'importFailed' }
++    // (`reason`, `detail`: why Orthros refuses it — worldImportRefusal.ts)
++    return { status: out.status, error: out.error ?? 'importFailed', reason: out.reason, detail: out.detail }
+   } catch { return { status: 0, error: 'offline' } }
+ }
+ 
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index 68b4094..9f4fc6b 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -411,7 +411,11 @@ const Inner = () => {
+               catch (error) { throw new WorldActionError(importErrorText(error instanceof WorldArchiveSizeError ? 'importSize' : undefined)) }
+               progress(tr('browserImportSending'))
+               const out = await importServerWorld(zip)
+-              if (out.error || !out.world) throw new WorldActionError(importErrorText(out.error))
++              if (out.error || !out.world) {
++                // (the refusals' texts: loaded with one only)
++                const refusal = out.reason && await import('../worldImportRefusal').then(m => m.importRefusalText(out.reason, out.detail), () => undefined)
++                throw new WorldActionError(refusal || importErrorText(out.error))
++              }
+               // Closing Edit World remounts the normal private list, which re-reads GET worlds and focuses this copy.
+               worldsProxy.importedWorldId = out.world.id
+               worldsProxy.selectedProvider = 'orthros'
+diff --git a/src/worldArchive.ts b/src/worldArchive.ts
+index b75d0c5..d723693 100644
+--- a/src/worldArchive.ts
++++ b/src/worldArchive.ts
+@@ -7,7 +7,10 @@ export class WorldArchiveSizeError extends Error {
+   constructor () { super('World ZIP exceeds the size limit'); this.name = 'WorldArchiveSizeError' }
+ }
+ 
+-/** No compression, as the existing browser export: its raw file size is a safe lower bound for its ZIP size. */
++/**
++ * Its files deflated (a region's 4 KiB sectors are mostly empty: 2.5 MB of a flat world are 200 KB on a slow line). `maxBytes`, of the
++ * ZIP — and four times it of files, what Orthros unpacks at most: no need to pack more.
++ */
+ export const createWorldZip = async (worldPath: string, maxBytes?: number): Promise<Blob> => {
+   const zip = new JSZip()
+   let bytes = 0
+@@ -21,13 +24,13 @@ export const createWorldZip = async (worldPath: string, maxBytes?: number): Prom
+         await addFolder(source, archive)
+       } else {
+         bytes += stat.size
+-        if (maxBytes !== undefined && bytes > maxBytes) throw new WorldArchiveSizeError()
++        if (maxBytes !== undefined && bytes > 4 * maxBytes) throw new WorldArchiveSizeError()
+         zip.file(archive, await fs.promises.readFile(source))
+       }
+     }
+   }
+   await addFolder(worldPath)
+-  const blob = await zip.generateAsync({ type: 'blob' })
++  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
+   if (maxBytes !== undefined && blob.size > maxBytes) throw new WorldArchiveSizeError()
+   return blob
+ }
+diff --git a/src/worldImportRefusal.ts b/src/worldImportRefusal.ts
+new file mode 100644
+index 0000000..2b471e0
+--- /dev/null
++++ b/src/worldImportRefusal.ts
+@@ -0,0 +1,34 @@
++// Orthros: why a browser world could not be copied to the account (the server's `reason` and the `detail` it names:
++// Orthros' tools/minecraft/world-import.mjs refusalReason), for the player: what stands in the way, and what they can
++// do about it. Loaded when a copy is refused.
++import { gameText } from './gameLanguageState'
++import { formatText, translateUi } from './uiLanguage'
++import { ORTHROS_TEXTS } from './uiLanguageTexts'
++
++const REASONS: Record<string, [english: string, french: string]> = {
++  terrain: ['Only Superflat worlds can be copied to Orthros for now.', 'Seuls les mondes de type « Monde plat » peuvent être copiés vers Orthros pour le moment.'],
++  dimensions: ['You have been to the Nether, the End or another world from this one: such worlds cannot be copied yet.', 'Vous êtes allé dans le Nether, l’End ou un autre monde depuis celui-ci : ces mondes ne peuvent pas encore être copiés.'],
++  version: ['Only worlds of version 1.21.4 can be copied (this one: %s).', 'Seuls les mondes de la version 1.21.4 peuvent être copiés (celui-ci : %s).'],
++  entities: ['This world keeps creatures or other entities, which cannot be copied yet (%s).', 'Ce monde garde des créatures ou d’autres entités, qui ne peuvent pas encore être copiées (%s).'],
++  item: ['An item cannot be copied: %s. Take it out of your inventory or of its chest, then try again.', 'Un objet ne peut pas être copié : %s. Retirez-le de votre inventaire ou de son coffre, puis réessayez.'],
++  block: ['A block cannot be copied: %s. Break it, then try again.', 'Un bloc ne peut pas être copié : %s. Cassez-le, puis réessayez.'],
++  player: ['The player’s data of this world cannot be read (%s).', 'Les données du joueur de ce monde ne peuvent pas être lues (%s).'],
++  settings: ['A setting of this world cannot be copied (%s).', 'Un réglage de ce monde ne peut pas être copié (%s).'],
++  world: ['This world is too large: 8,192 chunks at most can be copied.', 'Ce monde est trop grand : 8 192 chunks au maximum peuvent être copiés.'],
++  archive: ['The files of this world are damaged, or include one that cannot be copied (%s).', 'Les fichiers de ce monde sont endommagés, ou l’un d’eux ne peut pas être copié (%s).'],
++}
++const KEPT = 'The browser copy is kept.'
++Object.assign(ORTHROS_TEXTS.fr ??= {}, Object.fromEntries(Object.values(REASONS)), { [KEPT]: 'La copie du navigateur est conservée.' })
++
++/** `minecraft:snowball x17`: the item's (or block's, or creature's) name in the player's language first. */
++const named = (detail: string) => {
++  const key = detail.split(' ')[0].replace(':', '.')
++  const name = gameText(`item.${key}`, '') || gameText(`block.${key}`, '') || gameText(`entity.${key}`, '')
++  return name ? `${name} (${detail})` : detail || '?'
++}
++
++/** The refusal's text, undefined for a reason this client does not know. */
++export const importRefusalText = (reason: string | undefined, detail = '') => {
++  const text = reason === undefined ? undefined : REASONS[reason]?.[0]
++  return text && `${formatText(translateUi(text), [named(detail)])} ${translateUi(KEPT)}`
++}

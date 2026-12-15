@@ -1,0 +1,336 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 15b9004..e72a15e 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -6162,7 +6162,7 @@ index 0000000000000000000000000000000000000000..d831f9a30e7e9aa734de7aca6202ccab
+ +{"grass":"","foliage":"","dryFoliage":""}
+ diff --git a/src/mesher-shared/blockColors.ts b/src/mesher-shared/blockColors.ts
+ new file mode 100644
+-index 0000000..20a6ea8
++index 0000000000000000000000000000000000000000..20a6ea8b3cd384a8e7e8208a99cb01d9d55f50c7
+ --- /dev/null
+ +++ b/src/mesher-shared/blockColors.ts
+ @@ -0,0 +1,462 @@
+@@ -7902,7 +7902,7 @@ index 0000000000000000000000000000000000000000..626e6d7d5433ca4922180f7c287cd81e
+ +  expect(culled(oxidized.defaultState)).toBe(false)
+ +})
+ diff --git a/src/mesher-shared/world.ts b/src/mesher-shared/world.ts
+-index f042d05..f532562 100644
++index f042d05041cba1d62f7247b85d8a6f2029f3ee88..f532562278193110e7fc50ad154c66c2c1ca9e61 100644
+ --- a/src/mesher-shared/world.ts
+ +++ b/src/mesher-shared/world.ts
+ @@ -48,6 +48,18 @@ type BlockDataPrecomputed = {
+@@ -40431,7 +40431,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+ diff --git a/src/wasm-mesher/bridge/convertChunk.ts b/src/wasm-mesher/bridge/convertChunk.ts
+-index 9757aff..c40fc7b 100644
++index 9757aff7050eb61ff9cf57f4da502361e24c6d51..c40fc7b5d4f9c9108484a2e1b1954c851599edb9 100644
+ --- a/src/wasm-mesher/bridge/convertChunk.ts
+ +++ b/src/wasm-mesher/bridge/convertChunk.ts
+ @@ -129,7 +129,7 @@ export function convertChunkToWasm(
+@@ -41063,10 +41063,10 @@ index 3532219b3afa4ce59ba9e1d070bba44b1ad6f437..2121f2318a3154faf048b4ca77ca95b2
+        continue
+ diff --git a/src/worldView/biomeSkySampler.ts b/src/worldView/biomeSkySampler.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..b159fdb12d041a2f89ab535cd4f8d337219c2c15
++index 0000000000000000000000000000000000000000..c5f0c6c936e3a7dced9ffeba674c2e3a9b72acd2
+ --- /dev/null
+ +++ b/src/worldView/biomeSkySampler.ts
+-@@ -0,0 +1,203 @@
++@@ -0,0 +1,211 @@
+ +//@ts-nocheck
+ +import { Vec3 } from 'vec3'
+ +import { type BiomeSky, type DimensionSky, defaultBiomeSky, resolveBiomeSky } from '../lib/skyEnvironment'
+@@ -41224,7 +41224,15 @@ index 0000000000000000000000000000000000000000..b159fdb12d041a2f89ab535cd4f8d337
+ +    for (let a = 0; a < BREADTH; a++) {
+ +      for (let b = 0; b < BREADTH; b++) {
+ +        for (let c = 0; c < BREADTH; c++) {
+-+          this.cells[(a * BREADTH + b) * BREADTH + c] = this.cellAt((ix - 2 + a) * 4, (iy - 2 + b) * 4, (iz - 2 + c) * 4, dimension, biomes)
+++          // (a cell's biome is its middle block's: the same anywhere in the cell before 26.4, whose columns hold a biome per
+++          // block and whose client reads that one — SpatialAttributeInterpolator.sampleBiomes)
+++          this.cells[(a * BREADTH + b) * BREADTH + c] = this.cellAt(
+++            (ix - 2 + a) * 4 + 2,
+++            (iy - 2 + b) * 4 + 2,
+++            (iz - 2 + c) * 4 + 2,
+++            dimension,
+++            biomes
+++          )
+ +        }
+ +      }
+ +    }
+diff --git a/src/mineflayer/plugins/mapChunkListener.test.ts b/src/mineflayer/plugins/mapChunkListener.test.ts
+new file mode 100644
+index 0000000..25c0c3e
+--- /dev/null
++++ b/src/mineflayer/plugins/mapChunkListener.test.ts
+@@ -0,0 +1,111 @@
++import { EventEmitter } from 'events'
++import fs from 'fs'
++import path from 'path'
++import { beforeAll, describe, expect, it, vi } from 'vitest'
++import MinecraftData from 'minecraft-data'
++import PrismarineRegistry from 'prismarine-registry'
++import PrismarineChunk from 'prismarine-chunk'
++import { createSerializer } from 'minecraft-protocol/src/transforms/serializer'
++import * as wasm from 'minecraft-renderer/src/wasm-mesher/runtime-build/wasm_mesher.js'
++import { getGlobalPaletteBits } from 'minecraft-renderer/src/wasm-mesher/bridge/convertChunk'
++import mapChunkListener from './mapChunkListener'
++
++// The columns the WebAssembly mesher draws are read by its own parser from the packets mapChunkListener forwards. It
++// knows 1.18-26.3's 4×4×4 biomes only: fed with 26.4's as they came, it lost the terrain above a section of two biomes.
++
++const fed = vi.hoisted(() => [] as any[])
++vi.mock('../../appViewer', () => ({
++  appViewer: { backend: { backendMethods: { feedChunkPacket: (payload: any) => fed.push(payload) } } }
++}))
++
++const MIN_Y = -64
++const HEIGHT = 384
++const SURFACE = 80
++
++beforeAll(() => {
++  const dir = path.join(__dirname, '../../../node_modules/minecraft-renderer/src/wasm-mesher/runtime-build')
++  wasm.initSync({ module: fs.readFileSync(path.join(dir, 'wasm_mesher_bg.wasm')) })
++})
++
++/** A server's column (ground up to SURFACE) sent to a client of `version`: the packet received, what the mesher was given. */
++const receive = (version: string, biomeAt: (x: number, y: number, z: number) => number, manyStates = false) => {
++  const data = MinecraftData(version)
++  const column = new (PrismarineChunk(version) as any)({ minY: MIN_Y, worldHeight: HEIGHT })
++  const stone = data.blocksByName.stone.defaultState
++  for (let y = MIN_Y; y < MIN_Y + HEIGHT; y++) {
++    for (let z = 0; z < 16; z++) {
++      for (let x = 0; x < 16; x++) {
++        // (more than 256 states in a section: no palette, a value is the registry's own)
++        if (y < SURFACE) column.setBlockStateId({ x, y, z }, manyStates && y < -48 ? 1 + (((y & 15) << 8) | (z << 4) | x) : stone)
++        else column.setSkyLight({ x, y, z }, 15)
++        const biome = biomeAt(x, y, z)
++        if (biome) column.setBiome({ x, y, z }, biome)
++      }
++    }
++  }
++  const packet: Buffer = (createSerializer as any)({ state: 'play', isServer: true, version, customPackets: {} }).createPacketBuffer({
++    name: 'map_chunk',
++    params: {
++      x: 3,
++      z: -2,
++      heightmaps: [{ type: 'world_surface', data: Array.from({ length: 37 }, () => [0x12_34, 0x56_78]) }],
++      chunkData: column.dump(),
++      blockEntities: [],
++      ...column.dumpLight()
++    }
++  })
++
++  const events = new EventEmitter()
++  const client = new EventEmitter()
++  Object.assign(globalThis, {
++    customEvents: events,
++    bot: {
++      _client: client,
++      protocolVersion: data.version.version,
++      registry: PrismarineRegistry(version),
++      world: { getColumn: () => undefined },
++      game: { height: HEIGHT }
++    }
++  })
++  mapChunkListener()
++  events.emit('mineflayerBotCreated')
++  fed.length = 0
++  client.emit('raw.map_chunk', packet)
++  return { column, packet, given: fed[0] }
++}
++
++const meshedAs = (version: string, given: any) => {
++  const bits = getGlobalPaletteBits(version)
++  return (wasm as any).parseMapChunkV18Plus(given.rawPacket, given.numSections, bits.blocks, bits.biomes, given.protocol)
++}
++
++const wrongBlocks = (column: any, parsed: any) => {
++  let wrong = parsed.blockStates.length === HEIGHT * 256 ? 0 : -1
++  for (let i = 0; i < parsed.blockStates.length; i++) {
++    const pos = { x: i & 15, y: MIN_Y + (i >> 8), z: (i >> 4) & 15 }
++    if (parsed.blockStates[i] !== column.getBlockStateId(pos)) wrong++
++  }
++  return wrong
++}
++
++describe('the packets given to the WebAssembly mesher', () => {
++  it('26.4: every block of a column is there whatever the height of its biome borders', () => {
++    for (let border = 0; border < 16; border++) {
++      // a cave biome under the surface's, their border uneven, and a section of more than 8 biomes
++      const { column, given } = receive('26.4', (x, y, z) => {
++        if (y >= 32 && y < 48) return (x + z) % 20
++        return y < border + ((x * 5 + z * 3) % 4) ? 5 : 9
++      }, border % 4 === 0)
++      const parsed = meshedAs('26.4', given)
++      expect({ border, wrong: wrongBlocks(column, parsed) }).toEqual({ border, wrong: 0 })
++      expect([parsed.x, parsed.z, parsed.bytesRead]).toEqual([3, -2, given.rawPacket.length])
++      expect([parsed.skyLight[(SURFACE - 1 - MIN_Y) * 256], parsed.skyLight[(SURFACE - MIN_Y) * 256]]).toEqual([0, 15])
++    }
++  })
++
++  it('26.3: the packet is given as it was received', () => {
++    const { column, packet, given } = receive('26.3', (x, y) => (y < 8 ? 5 : 9))
++    expect(Buffer.compare(Buffer.from(given.rawPacket), packet)).toBe(0)
++    expect(wrongBlocks(column, meshedAs('26.3', given))).toBe(0)
++  })
++})
+diff --git a/src/mineflayer/plugins/mapChunkListener.ts b/src/mineflayer/plugins/mapChunkListener.ts
+index 4dd8614..d188bf4 100644
+--- a/src/mineflayer/plugins/mapChunkListener.ts
++++ b/src/mineflayer/plugins/mapChunkListener.ts
+@@ -17,6 +17,7 @@
+  */
+ 
+ import { appViewer } from '../../appViewer'
++import { BLOCK_BIOMES_PROTOCOL, copyMapChunkForMesher } from './rawMapChunk'
+ 
+ // 1.17 max bits per block (long-array values use 15 bpv when bitsPerBlock
+ // exceeds the per-section palette threshold of 8). Matches
+@@ -80,6 +81,14 @@ export default () => {
+ }
+ 
+ const botInit = () => {
++  // the bits of a block state in a section without a palette: those of the version's highest one (prismarine-chunk's
++  // and the WASM parser's maxBitsPerBlock)
++  let blockStateBits = 0
++  const getBlockStateBits = () => {
++    if (!blockStateBits) blockStateBits = 32 - Math.clz32(Math.max(...bot.registry.blocksArray.map(block => block.maxStateId ?? 0)))
++    return blockStateBits
++  }
++
+   bot._client.on('raw.map_chunk', (rawBuffer: Buffer | Uint8Array) => {
+     try {
+       const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer)
+@@ -104,8 +113,14 @@ const botInit = () => {
+ 
+       // Copy out of mineflayer's buffer so the WASM worker can keep the
+       // bytes around (mineflayer may pool/reuse the underlying memory).
+-      const rawPacket = new Uint8Array(buf.byteLength)
+-      rawPacket.set(buf)
++      let rawPacket: Uint8Array
++      if (protocol >= BLOCK_BIOMES_PROTOCOL) {
++        // (26.4's sections, their biomes in a form the WASM parser reads: rawMapChunk.ts)
++        rawPacket = copyMapChunkForMesher(buf, pid.bytesRead, numSections, getBlockStateBits())
++      } else {
++        rawPacket = new Uint8Array(buf.byteLength)
++        rawPacket.set(buf)
++      }
+ 
+       appViewer.backend?.backendMethods?.feedChunkPacket?.({
+         kind: 'setRawMapChunk',
+diff --git a/src/mineflayer/plugins/rawMapChunk.ts b/src/mineflayer/plugins/rawMapChunk.ts
+new file mode 100644
+index 0000000..48dbb8a
+--- /dev/null
++++ b/src/mineflayer/plugins/rawMapChunk.ts
+@@ -0,0 +1,108 @@
++/**
++ * The meshers' copy of a `map_chunk` packet from 26.4 (protocol 778) on.
++ *
++ * 26.4 sends the biomes of a section block by block (16×16×16 values, BiomeManager's zoom done by the server:
++ * Strategy.createForBiomes), where 1.18 to 26.3 send its 4×4×4 cells. The WebAssembly mesher reads the packet's own
++ * bytes (minecraft-renderer, wasm-mesher/worker/mesherWasm.ts: a Rust parser this build does not rebuild) and knows only
++ * the cells: behind a section holding several biomes — a cave biome under the surface's — it read the rest of the biomes
++ * as the next sections. It then failed (the column was walked in JavaScript instead, slower) or, without an error, gave
++ * air or blocks that are not there up to the sky.
++ *
++ * So each section's biomes are written in this copy as one value, which that parser reads the same in every version. The
++ * mesher draws nothing from them: the tints are taken block by block from the decoded column, whose biomes stay whole
++ * (mesher-shared/blockColors.ts). It also leaves up to 2 KB a section out of what is copied to each mesher.
++ */
++
++/** The first protocol whose sections hold a biome per block (26.4). */
++export const BLOCK_BIOMES_PROTOCOL = 778
++
++const BLOCKS_IN_SECTION = 4096
++/** a section's counts before its blocks: the blocks that are not air, the fluids (26.1+), a short each */
++const SECTION_COUNTS_BYTES = 4
++/** the most bits a value has with a palette of the section's own, for blocks and for 26.4's biomes alike */
++const MAX_PALETTE_BITS = 8
++/** a container of one value: 0 bits a value, then that value (the registry's first biome, 0) */
++const ONE_BIOME_BYTES = 2
++
++const varIntSize = (value: number): number => {
++  let size = 1
++  while ((value >>>= 7) !== 0) size++
++  return size
++}
++
++/**
++ * @param packet the whole packet, its id included
++ * @param body where its body starts (the column's x)
++ * @param sections the sections of the world's height
++ * @param blockStateBits the bits of a block state written without a palette (the registry's)
++ * @throws RangeError the packet is not one of 26.4
++ */
++export const copyMapChunkForMesher = (packet: Uint8Array, body: number, sections: number, blockStateBits: number): Uint8Array => {
++  let pos = body
++  const varInt = (): number => {
++    let value = 0
++    for (let shift = 0; shift < 35; shift += 7) {
++      const byte = packet[pos++]
++      if (byte === undefined) break
++      value |= (byte & 0x7F) << shift
++      if (byte < 0x80) return value
++    }
++    throw new RangeError(`map_chunk: no varint before byte ${pos}`)
++  }
++  /** Past a container of a section's 4096 values: its bits a value, its palette, its longs (no value across two). */
++  const skipContainer = (directBits?: number): void => {
++    const bits = packet[pos++]
++    if (bits === 0) {
++      varInt()
++      return
++    }
++    if (bits <= MAX_PALETTE_BITS) {
++      for (let entries = varInt(); entries > 0; entries--) varInt()
++    }
++    const valueBits = bits > MAX_PALETTE_BITS ? directBits ?? bits : bits
++    pos += Math.ceil(BLOCKS_IN_SECTION / Math.floor(64 / valueBits)) * 8
++  }
++
++  pos += 8 // x, z
++  for (let heightmaps = varInt(); heightmaps > 0; heightmaps--) {
++    varInt() // its type
++    const longs = varInt() // (read first: `pos += varInt()` would add to the position before it)
++    pos += longs * 8
++  }
++  const lengthAt = pos
++  const dataLength = varInt()
++  const data = pos
++  const end = data + dataLength
++
++  /** where each section's counts and blocks start and end: the bytes kept */
++  const kept: number[] = []
++  let keptBytes = 0
++  for (let section = 0; section < sections; section++) {
++    const start = pos
++    pos += SECTION_COUNTS_BYTES
++    skipContainer(blockStateBits)
++    kept.push(start, pos)
++    keptBytes += pos - start + ONE_BIOME_BYTES
++    skipContainer()
++  }
++  if (!(pos <= end && end <= packet.length)) {
++    throw new RangeError(`map_chunk: ${sections} sections end at byte ${pos}, its sections' data at ${end} of ${packet.length}`)
++  }
++
++  const copy = new Uint8Array(lengthAt + varIntSize(keptBytes) + keptBytes + packet.length - end)
++  copy.set(packet.subarray(0, lengthAt))
++  let at = lengthAt
++  let length = keptBytes
++  while (length > 0x7F) {
++    copy[at++] = (length & 0x7F) | 0x80
++    length >>>= 7
++  }
++  copy[at++] = length
++  for (let i = 0; i < kept.length; i += 2) {
++    copy.set(packet.subarray(kept[i], kept[i + 1]), at)
++    at += kept[i + 1] - kept[i] + ONE_BIOME_BYTES // (the biome's two bytes: zeros, as the copy was made)
++  }
++  // (the block entities and the light, as they were)
++  copy.set(packet.subarray(end), at)
++  return copy
++}

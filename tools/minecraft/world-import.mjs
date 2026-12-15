@@ -21,7 +21,7 @@ const REASONS = { size: ['zip-size', 'zip-expanded', 'region-nbt-limit', 'region
   dimensions: ['source-dimension', 'source-dimensions', 'source-extra-worlds'], entities: ['source-entities'],
   item: ['source-item'], block: ['source-block-state', 'source-block-entity'], player: ['source-player', 'source-player-name', 'source-player-extraction'],
   settings: ['source-rules', 'source-settings', 'source-spawn', 'source-game-mode'] };
-/** What a refusal's code means for the player — the client has a text for each (orthrosWorlds.ts) —; anything else is
+/** What a refusal's code means for the player — the client has a text for each (worldImportRefusal.ts) —; anything else is
  * an archive that is damaged or not one of this client's (`archive`). */
 export const refusalReason = (code) => Object.keys(REASONS).find((reason) => REASONS[reason].includes(code)) ?? 'archive';
 const refuse = (code, detail) => { throw new WorldImportError(code, detail); };
