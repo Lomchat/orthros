@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The web client's single player (Space Squid: @zardoy/flying-squid, Orthros' patch of it) and a mineflayer bot, both
 // from a built client tree (dev.sh's or build.sh's), joined in memory as the client joins them (its customServer.ts and
-// customClient.js): no browser, ~10 s. What a player does in an inventory, checked against the server's own state and
+// customClient.js): no browser, ~30 s. What a player does in an inventory, checked against the server's own state and
 // the client's view of it (no ghost item): survival 2x2 crafting (logs, planks, a crafting table — shift-click crafts
 // while the ingredients last, a drag shares a stack), closing gives the cursor and the grid back, shift-click, number
 // keys, F, a double click, Q and Ctrl+Q, a click outside the window, a chest without duplication, a crafting table (a
@@ -70,6 +70,8 @@ class LocalServer extends EventEmitter {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** what was sent has been answered: 150 ms, in as many turns as a round trip takes even when the machine is busy */
+const settle = async () => { for (let i = 0; i < 15; i++) await sleep(10); };
 /** `promise`, or a failure after `ms` */
 const within = (promise, what, ms = 5000) => Promise.race([promise, sleep(ms).then(() => { throw new Error(`timed out: ${what}`); })]);
 const until = async (what, test, ms = 5000) => {
@@ -103,7 +105,8 @@ async function start(worldFolder, options = {}) {
   bot.emit('inject_allowed');
   bot._client.emit('connect');
   await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
-  await until('the player on the server', () => serv.players[0]);
+  // (the client spawns before the server's login is over: its inventory comes after the first chunks)
+  await until('the player in the world on the server', () => serv.players[0]?.inWorld);
   assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
   // (the server quits — its player let go at once over the in-memory channel, the client's Save and Quit waits for it)
   const stop = async () => {
@@ -124,7 +127,6 @@ async function main() {
   const inv = () => player.inventory;
   const total = (name, w = inv()) => w.slots.reduce((a, s) => a + (s?.name === name ? s.count : 0), 0);
   const clientTotal = (name) => bot.inventory.slots.reduce((a, s) => a + (s?.name === name ? s.count : 0), 0);
-  const settle = () => sleep(150);
   /** the client's inventory as the server's: '' or the first difference */
   const difference = () => {
     for (let i = 0; i < 46; i++) {
@@ -197,14 +199,17 @@ async function main() {
   await settle();
   assert.equal(inv().selectedItem?.count, 64, 'a double click gathers the stacks');
   await checkView('after a double click');
+  const items = (name) => Object.values(serv.entities).filter((e) => e.name === 'item' && e.item?.name === name);
   raw(-999, 1, 0);
   await settle();
+  assert.deepEqual(items('cobblestone').map((e) => e.item.count), [1], 'a right click outside throws one');
+  assert.equal(inv().selectedItem?.count, 63, 'and keeps the rest on the cursor');
   raw(-999, 0, 0);
   await settle();
   assert.equal(inv().selectedItem, null);
   await checkView('after a click outside the window');
-  const items = (name) => Object.values(serv.entities).filter((e) => e.name === 'item' && e.item?.name === name);
-  assert.deepEqual(items('cobblestone').map((e) => e.item.count).sort((a, b) => a - b), [1, 63], 'thrown: one, then the rest');
+  // (their total: the second throw follows the first within reach of a ground merge about one time in ten, as in the game)
+  assert.equal(items('cobblestone').reduce((n, e) => n + e.item.count, 0), 64, 'a left click outside throws the rest');
   inv().updateSlot(20, new Item(id('dirt'), 10));
   await settle();
   await bot.clickWindow(20, 0, 4);
@@ -286,7 +291,8 @@ async function main() {
   // ---- the game's autosave: every 6000 ticks of the server, a paused game counting none (the ticks left set low here)
   assert.equal(serv.autosaveInterval, 6000, 'an autosave every 6000 ticks (5 minutes)');
   const saves = [];
-  serv.on('saving', (on) => saves.push(on));
+  let next = 0;
+  serv.on('saving', (on) => { saves.push(on); if (on) next = serv.ticksUntilAutosave; });
   serv.pause();
   serv.ticksUntilAutosave = 3;
   await sleep(400);
@@ -294,7 +300,7 @@ async function main() {
   serv.resume();
   await until('the autosave after 3 ticks', () => saves.length === 2);
   assert.deepEqual(saves, [true, false], 'one save, said as it starts and ends (the "Saving world" indicator)');
-  assert.ok(serv.ticksUntilAutosave > 5990, 'the next one 6000 ticks later');
+  assert.ok(next > 5990, `the next one 6000 ticks later (${next} left as it starts)`);
   assert.equal(serv.isSaving, false);
 
   // ---- saved, loaded again: the same inventory, its stacks with their data — a worn tool (its wear sent to the client:
@@ -363,7 +369,6 @@ async function survival() {
   const Item = serv.PrismarineItem;
   const id = (name) => serv.mcData.itemsByName[name].id;
   const inv = () => player.inventory;
-  const settle = () => sleep(150);
   // (what the client was told, as the game's translation keys)
   const said = [];
   bot._client.on('system_chat', (p) => said.push(p.content?.type ? nbt.simplify(p.content) : p.content));
@@ -489,15 +494,15 @@ async function survival() {
   await until('rain on the client (/weather rain starts rain)', () => bot.isRaining, 3000);
   await command('time set 1000');
   await command('time add 1d');
-  assert.equal(serv.time, 25000, 'the day time does not wrap');
+  assert.equal(Math.floor(serv.time / 1000), 25, 'the day time does not wrap');
   await until('the moon of the next day', () => bot.time.day === 1 && bot.time.moonPhase === 1, 3000);
 
   // ---- saved, loaded again: the rules typed, the day stopped then going on again (doDaylightCycle was read backwards,
   // then a second copy of it kept the day still once the rule was set again), food kept
   await command('gamerule advance_time false');
   player.food = 13;
-  await serv.writeLevelDat();
-  await serv.savePlayersSingleplayer();
+  // (the game's save, as the client's: it waits for a background write of the players, which puts back the level it read)
+  await serv.saveEverything();
   await stop();
   await sleep(300);
   ({ serv, bot, player, stop } = await start(world, { difficulty: 0 }));
@@ -528,7 +533,7 @@ async function worldSettings() {
   });
   await until('its torches', async () => (await Promise.all([[0, -1], [0, 1], [-1, 0], [1, 0]].map(([x, z]) => serv.overworld.getBlock(chest.offset(x, 0, z))))).every((b) => b.name === 'torch'));
   assert.equal((await serv.containers.entityAt(serv.overworld, chest))?.LootTable?.value, 'minecraft:chests/spawn_bonus_chest');
-  await serv.writeLevelDat();
+  await serv.saveEverything();
   await stop();
   const { gunzipSync, gzipSync } = await import('node:zlib'), nbt = req('prismarine-nbt');
   const levelFile = path.join(world, 'level.dat');
@@ -544,7 +549,7 @@ async function worldSettings() {
   delete old.value.Data.value.GameType;
   fs.writeFileSync(levelFile, gzipSync(nbt.writeUncompressed(old)));
   ({ serv, bot, player, stop } = await start(world));
-  await serv.writeLevelDat();
+  await serv.saveEverything();
   await stop();
   assert.equal(nbt.simplify(levelRaw()).Data.GameType, undefined, 'an older world\'s unknown mode is not saved as Survival');
 }
