@@ -4652,8 +4652,8 @@ Source patch `0159-entity-live-state.patch`.
 Read in the 26.3 client jar (`PistonBaseBlock.triggerEvent` and `moveBlocks`, `PistonStructureResolver`,
 `PistonMovingBlockEntity`, `PistonHeadRenderer`, `Entity.limitPistonMovement`). A server says only that a piston extends or
 retracts (`block_action`), then, three ticks later, where each block is: the game's client works out the rest in its own
-world, and so does this one now, in code and a table of their own (a chunk the first piston asks for, or that comes with
-the later code).
+world, and so does this one now, in code and a table of their own (a chunk that comes three seconds after the world shows,
+or at the first piston; an event waits for it 100 ms at most).
 
 - **What moves** (`src/pistonStructure.ts`): the game's resolver — a line of up to 12 blocks, what slime and honey hold at
   their sides and behind them, the blocks broken in front (their particles and sound are the client's: the server sends
@@ -4665,17 +4665,24 @@ the later code).
 - **The client's world meanwhile** (`src/movingPistons.ts`): `bot.world` stays the server's; what differs is kept over it
   (the moving blocks, the places left, the piston's base) and shown to the renderer and to the player's physics. The
   server's own state for a place always wins. A block it says nothing about is set down after eight ticks, as in the game,
-  and the world is the server's again five seconds later. A pulse too short leaves the block it was pushing.
+  and the world is the server's again five seconds later. A pulse too short leaves the block it was pushing. A chunk brings
+  the moves under way with their block entities (a machine stopped by `/tick freeze`), in the columns the world has before
+  its renderer too: 26.3 writes their block as `{ id, properties }`, or its name alone for the default state, where older
+  versions have `{ Name, Properties }` (`lib/movingPiston.ts` reads them all; r17 read the older one only).
 - **The slide** (the renderer's `three/movingBlocks.ts`): two ticks, the blocks of one event together, over section and
   chunk borders too. A block is in its section's mesh or drawn by itself, never in neither: drawn at its old place as soon
   as a new mesh is without it, sliding once every section of the event is on screen, kept at its new place until the mesh
   that has it there is on screen. Its faces take the light and the shade the terrain gives them, but for the ambient
-  occlusion of the blocks around. A slow mesher shows the slide later or cuts it short.
+  occlusion of the blocks around; grass and a cauldron's water, their biome's colour where they come from, not blended
+  (`MovingBlockRenderState.getBlockTint`). A slow mesher shows the slide later or cuts it short. Should this code fail, the
+  frame is drawn all the same and the server's states alone show.
 - **The buffers' uploads** (`three/uploadRanges.ts`): the sections' shared buffers sent the GPU one range a frame, and a
   block's change makes several (each section around meshed again with its light, each old mesh cleared). They now send what
   fits the same budget of a frame, 32 ranges at most: every change of blocks shows sooner, not the pistons' alone.
 - **The player** (`src/mineflayer/pistonPushes.ts`): carried by a moving block (0.51 block a tick at most), launched by
-  slime, taken along by honey, stopped by the blocks where they are on their way. The server moves its copy alike; a player
+  slime, taken along by honey, stopped by the blocks where they are on their way or pushed up a step (a slab). Whatever the
+  way it is pushed, it is off the ground for its next tick (`Entity.move`): the air's drag, not the ground's friction,
+  without which a launch along the floor ended 0.8 block short. The server moves its copy alike; a player
   far behind it (a slow page, a long way) is put right by the server, as with the game's own client. In a vehicle, nothing;
   the other entities are the server's.
 - **A head nobody takes away**: when what is in front cannot be pulled, the server removes a sticky piston's head without
@@ -4685,17 +4692,25 @@ the later code).
 Before 1.13 (the 1.12.2 client) the blocks go to their places without a slide. This browser's single player has no
 working piston: Space Squid does not run them.
 
-Checked 2026-12-15 on a scratch vanilla 26.3 server: in a browser (SwiftShader, 8 frames a second), a sticky piston pushing
-three blocks over a chunk border and pulling one back, no frame without one of them, their colours the terrain's; a slime
-contraption of eight blocks breaking a flower; a head that could pull nothing gone from the client's world; a player lifted
-by a block, pushed off it and launched by slime, ending where the server has it, which put it right once each time (at that
-frame rate; the launch went six blocks up at 5 ticks a second, and was cut short by it at 10); 0.03 ms a frame while nothing
-new moves, 1 to 3 ms in the frame that draws new blocks. Made after that and checked without a browser — an event whose
-blocks the next one takes on at once, the buffers' uploads —: the server's recorded events replayed into the client's and the renderer's own code, its real
-buffers and three's upload code on a copy of the GPU's memory, with meshers and frames of a PC, a phone and SwiftShader: no
-frame without a block; at 60 frames a second a push starts to show 85 ms after its event (108 with one range a frame), on a
-phone's pace 151 (319). On a mesher slower than the pistons it follows, a block can show at two places for a few frames. Unit tests: `src/movingPistons.test.ts` (an event to what the renderer is told and where the player goes),
-the renderer's `movingBlocks.test.ts` and `uploadRanges.test.ts`.
+Checked 2026-12-15 on a scratch vanilla 26.3 server. In a browser (SwiftShader, about 8 frames a second):
+
+- pushes and pulls over a chunk border, slime and honey contraptions, stained glass, ice, grass, a water cauldron: no frame
+  without one of their blocks, their colours the terrain's, on a piston clock at 5 and 20 ticks a second too; a head that
+  could pull nothing gone from the client's world;
+- the first piston of a session slides; a machine frozen on its way before the player joins is drawn there, solid, and ends
+  its move at `/tick unfreeze`; with the moving blocks' code made to fail, the frames go on;
+- the sections' shared buffers read back from the GPU after three rounds of some 95 scattered changes with chunks loading:
+  the same as the client's arrays;
+- 0.03 ms a frame while nothing new moves, 1 to 3 ms in the frame that draws new blocks.
+
+The player at 20 ticks a second (the client's physics, in Node): lifted, launched up and along the floor, pushed aside, up a
+slab and against a wall, carried by honey both ways, its floor pulled away: each time at the server's place to the
+thousandth, with no correction but one lift in thirteen, put back once by the hundredth it was above. With 60 or 150 ms more
+each way the server corrects some of them once, which can cut a slime launch short. The server's recorded events replayed into the client's and the renderer's own code, with meshers and frames of
+a PC, a phone and SwiftShader: at 60 frames a second a push starts to show 85 ms after its event (108 with one range a
+frame), at a phone's pace 151 (319). On a mesher slower than the pistons it follows, a block can show at two places for a few
+frames. Unit tests: `src/movingPistons.test.ts` (an event to what the renderer is told and where the player goes), the
+renderer's `movingBlocks.test.ts` and `uploadRanges.test.ts`.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (an Orthros account's private worlds on the game's own server, below
