@@ -34,9 +34,13 @@ class WorldImportMaterialize {
   static CompoundTag overworld(JsonObject config) {
     String terrain = config.get("terrain").getAsString();
     if (terrain.equals("flat")) {
-      CompoundTag flat = comp("biome", config.get("biome").getAsString()); flat.putBoolean("lakes", false); flat.putBoolean("features", false);
-      flat.put("structure_overrides", new ListTag()); ListTag layers = new ListTag();
-      for (JsonElement layer : config.getAsJsonArray("layers")) {
+      JsonObject made = config.getAsJsonObject("flat"); ListTag layers = new ListTag();
+      CompoundTag flat = comp("biome", made.get("biome").getAsString()); flat.putBoolean("lakes", made.get("lakes").getAsBoolean()); flat.putBoolean("features", made.get("features").getAsBoolean());
+      if (made.has("structures")) { // (none said: every structure set, as the game reads it; one with a #: a tag)
+        List<String> sets = new ArrayList<>(); for (JsonElement set : made.getAsJsonArray("structures")) sets.add(set.getAsString());
+        if (sets.size() == 1 && sets.get(0).startsWith("#")) flat.putString("structure_overrides", sets.get(0)); else flat.put("structure_overrides", strings(sets.toArray(String[]::new)));
+      }
+      for (JsonElement layer : made.getAsJsonArray("layers")) {
         CompoundTag l = comp("block", layer.getAsJsonArray().get(1).getAsString()); l.putInt("height", layer.getAsJsonArray().get(0).getAsInt()); layers.add(l);
       }
       flat.put("layers", layers); CompoundTag generator = comp("type", "minecraft:flat"); generator.put("settings", flat);
@@ -130,9 +134,9 @@ class WorldImportMaterialize {
     data.putInt("DataVersion", 4189); data.putInt("version", 19133);
     CompoundTag version = comp("Name", "1.21.4"); version.putInt("Id", 4189); version.putBoolean("Snapshot", false); data.put("Version", version);
     data.putString("LevelName", config.get("name").getAsString());
-    // (a superflat world's spawn is Space Squid's; another world's, when it has not been set, is the game's to find: the
+    // (the spawn of Space Squid's own superflat world is where it is; another world's, when it has not been set, is the game's to find: the
     // same place, from the same climate)
-    boolean flat = config.get("terrain").getAsString().equals("flat");
+    boolean flat = config.get("squidFlat").getAsBoolean();
     if (flat || source.contains("SpawnX")) { data.putInt("SpawnX", source.getIntOr("SpawnX", 0)); data.putInt("SpawnY", source.getIntOr("SpawnY", 5)); data.putInt("SpawnZ", source.getIntOr("SpawnZ", 0)); data.putFloat("SpawnAngle", source.getFloatOr("SpawnAngle", 0)); }
     data.putBoolean("initialized", flat || source.contains("SpawnX"));
     // (what an older save does not say, as the import settled it; a hardcore world is hard, as the game makes it)

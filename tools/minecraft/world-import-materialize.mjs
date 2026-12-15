@@ -1,6 +1,6 @@
 // Turn a Space Squid save into a NEW private-world directory, what is in it checked by the game itself (the
-// WorldImport*.java helpers, on the pinned server's classes): a superflat Overworld's chunks as they are, with the
-// layers its generator makes; every other terrain — the other world types, the Nether, the End — generated again by the
+// WorldImport*.java helpers, on the pinned server's classes): a superflat Overworld of Space Squid's own generator, its
+// chunks as they are, with the layers it makes; every other terrain — the other world types, the Nether, the End — generated again by the
 // game from the same seed, with what the player changed (WorldImportTerrain.java).
 // Authentication, original ZIP retention, quotas and admission belong to the manager. This module never changes any
 // existing world.
@@ -39,7 +39,7 @@ const entryAt = (container, index, min) => {
   const value = Number((BigInt.asUintN(64, word) >> BigInt((index % perLong) * bits)) & ((1n << BigInt(bits)) - 1n));
   need(palette[value], 'source-flat-layout'); return palette[value];
 };
-const AIR = 'minecraft:air', SQUID_FLAT = { biome: 'minecraft:plains', layers: [[64, AIR], [1, 'minecraft:bedrock'], [3, 'minecraft:dirt'], [1, 'minecraft:grass_block']] };
+const AIR = 'minecraft:air', SQUID_FLAT = { biome: 'minecraft:plains', features: false, lakes: false, structures: [], layers: [[64, AIR], [1, 'minecraft:bedrock'], [3, 'minecraft:dirt'], [1, 'minecraft:grass_block']] };
 /**
  * The layers and the biome of a superflat chunk (`sections` by Y) as its generator made it — every layer one block — or
  * null: one built in. The layers [height, block] from y -64 up to the last one that is not air; the biome is read there:
@@ -95,13 +95,14 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const withStats = idsIn('stats'), ownStats = [uuid, sourceUuid].find((id) => withStats.includes(id)) ?? (withStats.length === 1 ? withStats[0] : undefined);
   const stats = [...ownStats ? [[uuid, ownStats]] : [], ...others.filter((id) => id !== ownStats && withStats.includes(id)).map((id) => [id, id])]
     .map(([id, from]) => [id, checked.files.get(`stats/${from}.json`)]);
+  const squidFlat = checked.terrain === 'flat' && !checked.flat;
   const states = new Map(), flats = new Map(), copied = []; // (copied: a superflat Overworld's chunks, kept as they are)
   for (const dimension of Object.keys(DIMENSIONS)) {
     for (const { Position: [x, z], Entities } of chunksOf(checked, dimension, 'entities')) {
       for (const entity of Entities) need(typeof entity?.id === 'string' && /^[a-z0-9_.:/-]{1,128}$/.test(entity.id) && entity.Pos?.length === 3 &&
         Math.floor(entity.Pos[0] / 16) === x && Math.floor(entity.Pos[2] / 16) === z, 'source-entities', entity?.id);
     }
-    const asItIs = dimension === '' && checked.terrain === 'flat';
+    const asItIs = dimension === '' && squidFlat;
     for (const chunk of chunksOf(checked, dimension, 'region')) {
       const sections = new Map(chunk.sections.map(s => [s.Y, s]));
       for (const section of chunk.sections) for (const state of section.block_states?.palette ?? []) {
@@ -119,13 +120,13 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
     }
   }
   // the layers most of the untouched chunks have: the generator's (its own when every chunk was built in)
-  const flat = [...flats.values()].sort((a, b) => b.chunks - a.chunks)[0]?.made ?? SQUID_FLAT, made = new Set([AIR, ...flat.layers.map(([, name]) => name)]);
+  const flat = checked.flat ?? { ...SQUID_FLAT, ...[...flats.values()].sort((a, b) => b.chunks - a.chunks)[0]?.made }, made = new Set([AIR, ...flat.layers.map(([, name]) => name)]);
   // (those the game's code reads: with block entities, or a block that may miss its own)
   const chunks = copied.filter((c) => c.entities || [...c.names].some((name) => !made.has(name))).map((c) => c.at);
   // (the End's fight as Space Squid keeps it: won, or still to come)
   const end = checked.files.get('flyingsquid-end.json'), dragonKilled = !!end && JSON.parse(end.toString('utf8'))?.dragonKilled === true;
   return { checked, level, uuid, dragonKilled, dimension: playerDimension(level.Player), gameType, states: [...states.values()], chunks, others, stats, settings: requested.world,
-    terrain: checked.terrain, biome: checked.terrain === 'flat' ? flat.biome : checked.biome, layers: checked.terrain === 'flat' ? flat.layers : undefined };
+    terrain: checked.terrain, biome: checked.biome, flat: checked.terrain === 'flat' ? flat : undefined, squidFlat };
 }
 
 /** The conversion out of time: a loaded machine, not the world nor the disk. */
@@ -176,8 +177,8 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.writeFile(path.join(work, 'source-level.dat'), forJava(plan.checked.files.get('level.dat')), { mode: 0o600 });
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(javaNbt(plan.checked.playerNbt)), { mode: 0o600 });
     for (const id of plan.others) await fs.writeFile(path.join(work, `${id}.dat`), forJava(plan.checked.files.get(`playerdata/${id}.dat`)), { mode: 0o600 });
-    const { settings, uuid, dimension, terrain, biome, layers, dragonKilled, gameType, states, chunks, others } = plan, shown = JSON.parse(await fs.readFile(SHOWN, 'utf8'));
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, dimension, terrain, biome, layers, dragonKilled, gameType, states, chunks, others, shown }), { mode: 0o600 });
+    const { settings, uuid, dimension, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others } = plan, shown = JSON.parse(await fs.readFile(SHOWN, 'utf8'));
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, dimension, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, shown }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       ...['WorldImportItems', 'WorldImportPlayerFix', 'WorldImportTerrain', 'WorldImportMaterialize'].map((name) => path.join(here, `${name}.java`))], options);
@@ -187,7 +188,7 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
       if (!content.length) continue;
       // the creatures, and a superflat Overworld's chunks, in the world; the other chunks beside, for WorldImportTerrain
       const [, folder, kind, file] = /^(.*\/)?(region|entities)\/(.*)$/.exec(name), dimension = DIMENSIONS[folder ?? ''];
-      const target = kind === 'entities' || (dimension === 'overworld' && terrain === 'flat') ? path.join(destination, name) : path.join(work, 'regions', dimension, file);
+      const target = kind === 'entities' || (dimension === 'overworld' && squidFlat) ? path.join(destination, name) : path.join(work, 'regions', dimension, file);
       await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
       await fs.writeFile(target, content, { flag: 'wx', mode: 0o600 });
     }

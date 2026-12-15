@@ -105,7 +105,7 @@ final class WorldImportTerrain extends MinecraftServer {
   }
 
   /** The chunks of `level` saved in `regions` (1.21.4's), generated and given what the browser world has in them.
-   * `emptyLand`: the browser made no land there (a superflat world's End), its air is none of the player's. */
+   * `emptyLand`: the browser made no land there (the End of Space Squid's own superflat world), its air is none of the player's. */
   private void merge(ServerLevel level, Path regions, boolean emptyLand) throws Exception {
     List<ChunkPos> saved = new ArrayList<>(); Map<Path, RegionFile> open = new HashMap<>();
     var info = new RegionStorageInfo("import", level.dimension(), "chunk");
@@ -209,7 +209,7 @@ final class WorldImportTerrain extends MinecraftServer {
       for (var entry : config.getAsJsonObject("shown").entrySet()) server.shown.put(entry.getKey(), entry.getValue().getAsString());
       for (ServerLevel level : server.getAllLevels()) {
         Path saved = regions.resolve(level.dimension().identifier().getPath());
-        if (Files.isDirectory(saved)) server.merge(level, saved, level.dimension() == Level.END && config.get("terrain").getAsString().equals("flat"));
+        if (Files.isDirectory(saved)) server.merge(level, saved, level.dimension() == Level.END && config.get("squidFlat").getAsBoolean());
         if (level.getDragonFight() != null && config.get("dragonKilled").getAsBoolean()) server.dragonKilled(level);
       }
     } finally { server.stopServer(); }

@@ -57,9 +57,8 @@ test('materialization keeps played columns, derives settings from source and bin
     files: [[`playerdata/${old}.dat`, gzipSync(nbt({}))], [`stats/${old}.json`, stats(1)], [`stats/${mine}.json`, stats(2)]],
   }), 'ImportDest');
   assert.equal(plan.uuid, mine);
-  assert.equal(plan.biome, 'minecraft:plains', 'the biome of the grass, not the default one under the world');
   assert.deepEqual(plan.settings, { name: 'Imported', seed: '-123', type: 'flat', gameMode: 'survival', difficulty: 'peaceful', cheats: true, structures: true, bonusChest: false });
-  assert.deepEqual([plan.terrain, plan.layers], ['flat', [[64, 'minecraft:air'], [1, 'minecraft:bedrock'], [3, 'minecraft:dirt'], [1, 'minecraft:grass_block']]]);
+  assert.deepEqual([plan.squidFlat, plan.flat], [true, { layers: [[64, 'minecraft:air'], [1, 'minecraft:bedrock'], [3, 'minecraft:dirt'], [1, 'minecraft:grass_block']], biome: 'minecraft:plains', features: false, lakes: false, structures: [] }]);
   assert.deepEqual([plan.chunks, plan.others, plan.stats.map(([id, json]) => [id, String(json)])], [[[0, 0]], [old], [[mine, '{"stats":2}'], [old, '{"stats":1}']]], "each player's file under its name, the owner's statistics those of their name now");
   // (a page closed between level.dat's write and its player's: the player's own file stands for it)
   const mineOnly = [[`playerdata/${mine}.dat`, gzipSync(nbt({ Dimension: I(0), Pos: list(6, [1, 5, 1]), UUIDMost: [4, 7], UUIDLeast: [4, 8], XpTotal: I(9) }))]];
@@ -69,10 +68,11 @@ test('materialization keeps played columns, derives settings from source and bin
   const older = browserWorldMaterializationPlan(source({ GameType: undefined, Difficulty: undefined, MapFeatures: undefined, LevelName: S('Famille 👨‍👩‍👧') }, { player: { playerGameType: I(1) } }), 'ImportDest').settings;
   assert.deepEqual([older.name, older.gameMode, older.difficulty, older.structures], ['Famille 👨👩👧', 'creative', 'normal', true]);
   // (the other types, and a flat world of other layers: what the game's own generator is told)
-  const made = (overrides, options) => { const { terrain, biome, layers } = browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'); return [terrain, biome, layers?.[2]]; };
+  const made = (overrides, options) => { const { terrain, biome, flat, squidFlat } = browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'); return [terrain, biome ?? flat?.biome, flat?.layers[squidFlat ? 2 : 0]]; };
   assert.deepEqual([made({ generatorName: S('default') }), made({ generatorName: S('largeBiomes') }), made({}, { layer: 'sand' }),
+    made({ generatorOptions: C({ layers: list(10, [{ block: S('minecraft:water'), height: I(90) }]), biome: S('minecraft:ocean'), features: B(1) }) }),
     made({ generatorName: S('buffet'), generatorOptions: C({ biome_source: C({ options: C({ biomes: list(8, ['minecraft:desert']) }) }) }) })],
-  [['normal', undefined, undefined], ['large_biomes', undefined, undefined], ['flat', 'minecraft:plains', [3, 'minecraft:sand']], ['single_biome_surface', 'minecraft:desert', undefined]]);
+  [['normal', undefined, undefined], ['large_biomes', undefined, undefined], ['flat', 'minecraft:plains', [3, 'minecraft:sand']], ['flat', 'minecraft:ocean', [90, 'minecraft:water']], ['single_biome_surface', 'minecraft:desert', undefined]]);
   for (const [overrides, options, code, reason] of [
     [{ generatorName: S('all_the_blocks') }, {}, 'source-generator', 'terrain'], [{ GameType: I(7) }, {}, 'source-game-mode', 'settings'], [{ SpawnY: I(999) }, {}, 'source-spawn', 'settings'],
     [{}, { files: [['dimensions/flyingsquid/mine/region/r.0.0.mca', Buffer.alloc(8192)]] }, 'source-dimensions', 'dimensions'],

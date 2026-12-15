@@ -14,11 +14,14 @@ and a world that holds others made with `/mv create`.
 
 ## The land
 
-A **superflat** Overworld's chunks are copied as they are. The layers of its generator are read
+A **superflat** Overworld of Space Squid's own generator is copied as it is. The layers of its generator are read
 from the chunks nobody built in (every layer one block): the ones most of them have, with the
 biome at the top layer — the sections under y 0 keep Space Squid's default one. A block that needs
 a block entity and was saved without one (Space Squid writes a chest's once it is opened) gets
 the one the game makes with it.
+
+A superflat world with settings of its own (`generatorOptions`: layers, biome, features, structures,
+in the game's form) is made by the game's flat generator with them, as the others.
 
 **Every other land** is generated again by the game: `WorldImportTerrain.java` opens the staged
 world with the pinned 26.3 server's own classes — a server without network, players nor ticks —,

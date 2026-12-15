@@ -224,14 +224,24 @@ export function inspectBrowserRegion(buf, regionX, regionZ, budget = { chunks: 0
   return { chunks, data: changed ? Buffer.concat([header, ...records]) : buf };
 }
 
-/** The world type and, in a Single Biome world, its biome (generatorOptions: the game's "buffet" before 1.16). */
+const blockOrBiome = (id) => typeof id === 'string' && /^minecraft:[a-z0-9_]{1,64}$/.test(id);
+/** The world type and what its generatorOptions say (the game's form before 1.16): a Single Biome world's biome ("buffet"),
+ * a customised superflat one's settings — the game's FlatLevelGeneratorSettings —, its layers [height, block] from the
+ * bottom up. Without them a superflat world is Space Squid's own (world-import-materialize.mjs flatLayers). */
 function terrainOf(level) {
   const terrain = Object.hasOwn(TERRAINS, level.generatorName) ? TERRAINS[level.generatorName] : undefined;
   need(terrain, 'source-generator', level.generatorName);
   need(!level.WorldGenSettings, 'source-custom-generation');
+  const options = level.generatorOptions;
+  if (terrain === 'flat' && Array.isArray(options?.layers) && options.layers.length) {
+    const { layers, biome = 'minecraft:plains', features = 0, lakes = 0, structure_overrides: structures } = options;
+    need(layers.length <= 384 && layers.every((l) => blockOrBiome(l?.block) && Number.isInteger(l.height) && l.height >= 1 && l.height <= 4064) && blockOrBiome(biome), 'source-custom-generation', 'layers');
+    need(structures === undefined || (Array.isArray(structures) && structures.length <= 64 && structures.every((s) => typeof s === 'string' && /^#?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(s))), 'source-custom-generation', 'structures');
+    return { terrain, flat: { layers: layers.map((l) => [l.height, l.block]), biome, features: !!features, lakes: !!lakes, structures } };
+  }
   if (terrain !== 'single_biome_surface') return { terrain };
-  const biome = level.generatorOptions?.biome_source?.options?.biomes?.[0] ?? 'minecraft:plains';
-  need(typeof biome === 'string' && /^minecraft:[a-z0-9_]{1,64}$/.test(biome), 'source-custom-generation', biome);
+  const biome = options?.biome_source?.options?.biomes?.[0] ?? 'minecraft:plains';
+  need(blockOrBiome(biome), 'source-custom-generation', biome);
   return { terrain, biome };
 }
 
@@ -248,7 +258,7 @@ export function inspectBrowserWorldZip(input, playerId) {
   need(data && data.Version?.Name === SOURCE_VERSION &&
     (data.DataVersion === undefined || data.DataVersion === SOURCE_DATA_VERSION), 'source-version', data?.Version?.Name);
   need(typeof data.RandomSeed === 'bigint', 'source-generator', data.generatorName);
-  const { terrain, biome } = terrainOf(data);
+  const { terrain, biome, flat } = terrainOf(data);
   // (Space Squid writes level.dat, then its player in it: a page closed in between leaves the player in playerdata/ alone)
   let playerNbt;
   if (!data.Player) {
@@ -283,11 +293,11 @@ export function inspectBrowserWorldZip(input, playerId) {
     }
   }
   // (a world left untouched: the client leaves such land out of a large archive, the game makes it again)
-  need(budget.chunks > 0 || terrain !== 'flat', 'source-no-chunks');
+  need(budget.chunks > 0 || terrain !== 'flat' || flat, 'source-no-chunks');
   playerNbt ??= Buffer.concat([Buffer.from([10, 0, 0]), playerPayload]);
   need(JSON.stringify(nbtDocument(playerNbt).value, (_, v) => typeof v === 'bigint' ? String(v) : v) ===
     JSON.stringify(data.Player, (_, v) => typeof v === 'bigint' ? String(v) : v), 'source-player-extraction');
-  return { zip, files, directories, convertedRegions, level: data, playerNbt, terrain, biome, report: {
+  return { zip, files, directories, convertedRegions, level: data, playerNbt, terrain, biome, flat, report: {
     status: 'validated-source-only', playable: false, sourceVersion: SOURCE_VERSION, dataVersion: SOURCE_DATA_VERSION, sourceGenerator: data.generatorName,
     zipSha256: sha256(zip), bytes: zip.length, expandedBytes: [...files.values()].reduce((n, b) => n + b.length, 0),
     files: [...files].map(([name, b]) => ({ name, bytes: b.length, sha256: sha256(b) })), regions,
