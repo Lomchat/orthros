@@ -4793,6 +4793,23 @@ no account of the game's publisher — single player (a signed-in player's priva
     defaults change nothing; a server that sets them is not predicted), `name_tag_distance`, the falling blocks'
     transient block (`add_transient_block`: the block arrives with its own update), the server's post effects; single
     player stays 1.21.4 (Space Squid) and private worlds 26.1.2.
+  - **26.4's biomes and the mesher** (`src/mineflayer/plugins/rawMapChunk.ts`): 26.4 sends a section's biomes block by
+    block (16×16×16 values, `Strategy.createForBiomes`; ViaVersion expands an older server's the same way), where 1.18 to
+    26.3 send 4×4×4 cells. The mesher's Rust parser, which reads the `map_chunk` packets themselves
+    (`mapChunkListener.ts`) and is not rebuilt, knows only the cells: behind a section of several biomes it took the rest
+    of the biomes for the next sections: an error (the column then walked in JavaScript), or none and the column went on
+    with air or blocks that are not there. Measured 2026-12-15 on r16: none of 178 columns of a vanilla 26.4 server read
+    right (122 errors, 56 wrong without one), 58 of FC2M2's 265 around its spawn wrong (21 without an error); in the
+    browser above a lush caves border, 10 of the 49 columns around the player drawn wrong, none now. From protocol 778
+    the meshers' copy of the packet has each section's biomes written as one value, which that parser reads in every
+    version: all 178 and 265 right, blocks and light as prismarine-chunk reads them, the geometry that of the decoded
+    columns (200 meshes compared, alone or with their neighbours). The tints are not concerned: both
+    meshers take them block by block from the decoded column (`blockColors.ts`). The copy costs 20-25 µs a column on the
+    main thread and is 5-6 % smaller than the packet; a column and its 8 neighbours mesh in 35 ms as on 26.3, against
+    82 ms by walking the decoded columns (Node, FC2M2's columns). 26.3 and older are given as they are received. The
+    sky's biome samples (`biomeSkySampler.ts`) read the middle block of each 4×4×4 cell, as 26.4's
+    `SpatialAttributeInterpolator.sampleBiomes` does; before 26.4 it is the cell's own biome. Test:
+    `mapChunkListener.test.ts` (the listener fed with packets, its copy read by the shipped WebAssembly).
   - **Install**: `tools/backup.sh snapshot -m "minecraft 26.3"`; a release built with this patch
     (`build.sh`: it installs the minecraft-data archive in `data/engines/src/` and the sound pack
     `minecraft-sounds-26.3` — the files the 26.1 pack has linked from it); the version's manifest: its engine, and
