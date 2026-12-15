@@ -154,7 +154,7 @@ function run(command, args, { signal, deadline, cwd }) {
 }
 
 /** Destination must not exist. Parent retains input ZIP outside this world and admits only authenticated `player`.
- * Java heap 1500m, four workers for the terrain; compiler heap256m; one deadline (WorldImportTimeout), AbortSignal stops the current child. */
+ * Java heap 1500m, three workers for the terrain (the unit's processors are shared with the worlds being played); compiler heap256m; one deadline (WorldImportTimeout), AbortSignal stops the current child. */
 export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { player, java, serverDir, release, signal, deadlineMs = WORLD_IMPORT_MS } = {}) {
   const deadline = Date.now() + deadlineMs;
   need(release?.version === '26.3' && release.dataVersion === 5023, 'source-target-version');
@@ -192,9 +192,12 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
       await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
       await fs.writeFile(target, content, { flag: 'wx', mode: 0o600 });
     }
+    // (the picture the world list shows: the game's own file)
+    const icon = plan.checked.files.get('icon.png');
+    if (icon && icon.length <= 256 * 1024 && icon.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) await fs.writeFile(path.join(destination, 'icon.png'), icon, { flag: 'wx', mode: 0o600 });
     if (plan.stats.length) await fs.mkdir(path.join(destination, 'stats'));
     for (const [id, json] of plan.stats) await fs.writeFile(path.join(destination, 'stats', `${id}.json`), json, { flag: 'wx', mode: 0o600 });
-    const log = await run(java, ['-Xmx1500m', '-XX:ActiveProcessorCount=5', '-cp', work + path.delimiter + cp, 'WorldImportMaterialize', work, destination], options);
+    const log = await run(java, ['-Xmx1500m', '-XX:ActiveProcessorCount=4', '-cp', work + path.delimiter + cp, 'WorldImportMaterialize', work, destination], options);
     return { settings: plan.settings, leftOut: [...log.matchAll(/^LEFT OUT (.*)$/gm)].map((m) => m[1].slice(0, 200)) };
   } catch (error) {
     if (created) await fs.rm(destination, { recursive: true, force: true }).catch(() => {});

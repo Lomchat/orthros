@@ -48,8 +48,9 @@ Space Squid leaves empty, the air is not the player's: the game's island is ther
 The End of a world whose dragon is dead (`flyingsquid-end.json`) has no crystal left and its first
 gateway open, as the kill leaves it. The spawn, when the world never set one, is found by the game.
 
-2,126 chunks take 73 s on a busy machine (9 s of validation, 5 s of the server's data, 27 ms a chunk
-with four workers), 2.1 GB of memory at most.
+2,126 chunks take 80 s on a busy machine (9 s of validation, 5 s of the server's data, 27 ms a chunk
+with three workers: the unit's four processors are shared with the worlds being played), 2.1 GB of
+memory at most.
 
 ### A world too large to send
 
