@@ -26,7 +26,16 @@ test('a world\'s server: loopback only, its owner\'s name only, the game\'s sing
   assert.equal(offlineUuid('Steve_42'), 'fab7127a-3f71-352a-8315-b11bad816c86');
   assert.deepEqual(worldRequest({ name: 'x', gameMode: 'creative' }).world, { name: 'x', seed: '', type: 'normal', gameMode: 'creative', difficulty: 'normal', cheats: true, structures: true, bonusChest: false });
   assert.equal(worldRequest({ name: ' ' }).error, 'worldName'); assert.equal(worldRequest({ name: 'x', type: 'debug_all_block_states' }).error, 'type');
-  // (Create World's Single Biome: the game's preset of the same name — plains, its customizer aside)
+  // (what a world is customised with reaches its server's console and properties: only what the game's names and values can be)
+  const flat = { layers: [{ block: 'bedrock', height: 1 }, { block: 'stone', height: 0 }, { block: 'minecraft:dirt', height: 2 }], biome: 'plains', structure_overrides: ['villages'] };
+  const made = worldRequest({ name: 'x', type: 'flat', flat, gameRules: { keep_inventory: true, random_tick_speed: 0 }, experiments: ['trade_rebalance', 'minecart_improvements'] }).world;
+  assert.deepEqual(made.gameRules, { keep_inventory: true, random_tick_speed: 0 });
+  const madeProps = serverProperties(made, { port: 1, rconPort: 2, rconPassword: 'x' }).split('\n');
+  assert.ok(madeProps.includes('initial-enabled-packs=vanilla,minecart_improvements,trade_rebalance'));
+  assert.deepEqual(JSON.parse(madeProps.find((l) => l.startsWith('generator-settings=')).slice(19).replace(/\\(.)/g, '$1')), { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:dirt', height: 2 }], biome: 'minecraft:plains', features: false, lakes: false, structure_overrides: ['minecraft:villages'] });
+  for (const [bad, error] of [[{ gameRules: { 'pvp true\nop': true } }, 'gameRules'], [{ gameRules: { pvp: 'true\nstop' } }, 'gameRules'], [{ experiments: ['../x'] }, 'experiments'],
+    [{ biome: 'a b' }, 'biome'], [{ flat: { ...flat, layers: [{ block: 'dirt', height: 4065 }] } }, 'flat'], [{ flat: { ...flat, biome: '"}' } }, 'flat']]) assert.equal(worldRequest({ name: 'x', ...bad }).error, error);
+  // (Create World's Single Biome: the game's preset of the same name — plains; another biome by a data pack of its own)
   assert.match(serverProperties(worldRequest({ name: 'x', type: 'single_biome_surface' }).world, { port: 1, rconPort: 2, rconPassword: 'x' }), /^level-type=minecraft\\:single_biome_surface$/m);
   // (at most maxRunning JVMs, none that would leave the machine under its floor, nor more than the unit's MemoryMax holds:
   // the kernel would kill one, its player's last minutes lost)

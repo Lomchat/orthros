@@ -152,7 +152,7 @@ class WorldImportMaterialize {
     dimensions.put("minecraft:the_nether", dimension("minecraft:the_nether", noise("minecraft:nether", "minecraft:multi_noise", "minecraft:nether")));
     dimensions.put("minecraft:the_end", dimension("minecraft:the_end", noise("minecraft:end", "minecraft:the_end", null)));
     CompoundTag gen = new CompoundTag(); gen.putLong("seed", source.getLong("RandomSeed").orElseThrow());
-    gen.putBoolean("generate_features", config.get("structures").getAsBoolean()); gen.putBoolean("bonus_chest", false); gen.put("dimensions", dimensions); data.put("WorldGenSettings", gen);
+    gen.putBoolean("generate_features", config.get("structures").getAsBoolean()); gen.putBoolean("bonus_chest", source.getBooleanOr("BonusChest", false)); gen.put("dimensions", dimensions); data.put("WorldGenSettings", gen);
     CompoundTag root = new CompoundTag(); root.put("Data", data); NbtIo.writeCompressed(root, world.resolve("level.dat"));
     SharedConstants.tryDetectVersion();
     try (var access = LevelStorageSource.createDefault(world.getParent()).createAccess(world.getFileName().toString())) {

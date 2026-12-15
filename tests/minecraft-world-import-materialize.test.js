@@ -6,6 +6,7 @@ import { gunzipSync, gzipSync, deflateSync, inflateSync } from 'node:zlib';
 import { browserWorldMaterializationPlan, materializeBrowserWorld, WorldImportTimeout } from '../tools/minecraft/world-import-materialize.mjs';
 import { refusalReason } from '../tools/minecraft/world-import.mjs';
 import { offlineUuid, readNbt } from '../src/server/ports/minecraft-worlds.js';
+import { readWorldOptions } from '../src/server/ports/minecraft-world-options.js';
 import { FULL } from './depth.js';
 import { nbt, zip } from './fixtures/minecraft-world-import.js';
 
@@ -71,8 +72,9 @@ test('materialization keeps played columns, derives settings from source and bin
   const made = (overrides, options) => { const { terrain, biome, flat, squidFlat } = browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'); return [terrain, biome ?? flat?.biome, flat?.layers[squidFlat ? 2 : 0]]; };
   assert.deepEqual([made({ generatorName: S('default') }), made({ generatorName: S('largeBiomes') }), made({}, { layer: 'sand' }),
     made({ generatorOptions: C({ layers: list(10, [{ block: S('minecraft:water'), height: I(90) }]), biome: S('minecraft:ocean'), features: B(1) }) }),
+    made({ generatorOptions: C({ layers: list(10, [{ block: S('minecraft:stone'), height: I(0) }]) }) }), // (a world of air)
     made({ generatorName: S('buffet'), generatorOptions: C({ biome_source: C({ options: C({ biomes: list(8, ['minecraft:desert']) }) }) }) })],
-  [['normal', undefined, undefined], ['large_biomes', undefined, undefined], ['flat', 'minecraft:plains', [3, 'minecraft:sand']], ['flat', 'minecraft:ocean', [90, 'minecraft:water']], ['single_biome_surface', 'minecraft:desert', undefined]]);
+  [['normal', undefined, undefined], ['large_biomes', undefined, undefined], ['flat', 'minecraft:plains', [3, 'minecraft:sand']], ['flat', 'minecraft:ocean', [90, 'minecraft:water']], ['flat', 'minecraft:plains', undefined], ['single_biome_surface', 'minecraft:desert', undefined]]);
   for (const [overrides, options, code, reason] of [
     [{ generatorName: S('all_the_blocks') }, {}, 'source-generator', 'terrain'], [{ GameType: I(7) }, {}, 'source-game-mode', 'settings'], [{ SpawnY: I(999) }, {}, 'source-spawn', 'settings'],
     [{}, { files: [['dimensions/flyingsquid/mine/region/r.0.0.mca', Buffer.alloc(8192)]] }, 'source-dimensions', 'dimensions'],
@@ -140,6 +142,11 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
     await fs.rm(dir + '/world', { recursive: true });
     await assert.rejects(materializeBrowserWorld(source({}, { blocks: [[2, 'barrel', { facing: 'up', open: 'false' }, { Items: list(10, [stack(0, 'moon_cheese')]) }]] }), dir + '/world', options), { code: 'source-item', detail: 'minecraft:moon_cheese' });
     await assert.rejects(fs.stat(dir + '/world'), { code: 'ENOENT' });
+    // (a superflat world with its own settings — every one made since r18 —: its new land goes on as it was made)
+    const flat = { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:sandstone', height: 300 }], biome: 'minecraft:desert', features: true, lakes: false, structure_overrides: ['minecraft:villages'] };
+    await materializeBrowserWorld(source({ BonusChest: B(1), generatorOptions: C({ layers: list(10, flat.layers.map((l) => ({ block: S(l.block), height: I(l.height) }))), biome: S(flat.biome), features: B(1), lakes: B(0), structure_overrides: list(8, flat.structure_overrides) }) }), dir + '/world', options);
+    const kept = readWorldOptions(dir + '/world');
+    assert.deepEqual([kept.flat, kept.bonusChest, kept.gameRules.keep_inventory], [flat, true, 0]);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 

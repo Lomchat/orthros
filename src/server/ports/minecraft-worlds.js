@@ -17,6 +17,7 @@ import { managerRequest } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { ownersOf } from './minecraft.js';
 import { readWorldUpload, WORLD_IMPORT_MS } from './minecraft-world-upload.js';
+import { creationProperties, ICON_BYTES, isWorldIcon, managementProperties, simulationDistance, worldOptions } from './minecraft-world-options.js';
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -91,7 +92,8 @@ const text = (v, max) => (typeof v === 'string' && !/\p{C}/u.test(v) && v.trim()
 /**
  * A new world as a player asks for it (the game's world creation): { world: { name, seed, type, gameMode, difficulty,
  * cheats, structures, bonusChest } } — the game's defaults where a field is absent: survival, normal, commands allowed
- * in creative only, structures, no bonus chest; hardcore is hard, without commands nor bonus chest —, or { error }.
+ * in creative only, structures, no bonus chest; hardcore is hard, without commands nor bonus chest —, and what it is
+ * customised with (worldOptions: flat, biome, gameRules, experiments), or { error }.
  */
 export function worldRequest(body) {
   if (!isObject(body)) return { error: 'json' };
@@ -105,7 +107,9 @@ export function worldRequest(body) {
   const difficulty = gameMode === 'hardcore' ? 'hard' : body.difficulty ?? 'normal';
   if (!DIFFICULTIES.includes(difficulty)) return { error: 'difficulty' };
   for (const k of ['cheats', 'structures', 'bonusChest']) if (body[k] !== undefined && typeof body[k] !== 'boolean') return { error: k };
-  return { world: { name, seed, type, gameMode, difficulty, cheats: gameMode === 'hardcore' ? false : body.cheats ?? gameMode === 'creative', structures: body.structures ?? true, bonusChest: gameMode === 'hardcore' ? false : body.bonusChest ?? false } };
+  const { options, error } = worldOptions(body);
+  if (error) return { error };
+  return { world: { name, seed, type, gameMode, difficulty, ...options, cheats: gameMode === 'hardcore' ? false : body.cheats ?? gameMode === 'creative', structures: body.structures ?? true, bonusChest: gameMode === 'hardcore' ? false : body.bonusChest ?? false } };
 }
 
 /** The game's UUID of a player in offline mode: Java's UUID.nameUUIDFromBytes("OfflinePlayer:" + name) (MD5, version 3). */
@@ -251,19 +255,22 @@ export const propertiesText = (entries) => Object.entries(entries).map(([k, v]) 
  * with the world's own settings (seed, type, mode, difficulty, structures). `cheats` is ops.json's, not a property:
  * the owner's entry there is of level 4; a player made an operator otherwise (Open to LAN's guests, /op) gets
  * `op-permission-level` 2, the game's gameplay commands — not the dedicated server's /ban, /op, /whitelist, /stop,
- * /transfer, which the game's own LAN world never has.
+ * /transfer, which the game's own LAN world never has. `simulation`: the player's Simulation Distance, in chunks;
+ * `managementSecret`: the server's management protocol on, for a change of it while it runs (minecraft-world-options.js).
  */
-export function serverProperties(world, { port, rconPort, rconPassword, viewDistance = 8, motd = world.name }) {
+export function serverProperties(world, { port, rconPort, rconPassword, viewDistance = 8, motd = world.name, simulation, managementSecret }) {
   return propertiesText({
     'server-ip': '127.0.0.1', 'server-port': port, 'online-mode': false, 'enforce-secure-profile': false, 'prevent-proxy-connections': false,
     'enable-rcon': true, 'rcon.port': rconPort, 'rcon.password': rconPassword, 'broadcast-rcon-to-ops': false, 'broadcast-console-to-ops': false,
-    'enable-status': true, 'hide-online-players': false, 'log-ips': false, 'management-server-enabled': false, 'enable-query': false,
+    'enable-status': true, 'hide-online-players': false, 'log-ips': false, 'enable-query': false,
+    ...(managementSecret ? managementProperties(managementSecret) : { 'management-server-enabled': false }),
     'level-name': 'world', 'level-seed': world.seed ?? '', 'level-type': WORLD_TYPES[world.type] ?? WORLD_TYPES.normal, 'generate-structures': world.structures !== false,
+    ...creationProperties(world),
     gamemode: world.gameMode === 'creative' ? 'creative' : 'survival', 'force-gamemode': false, hardcore: world.gameMode === 'hardcore',
     difficulty: world.gameMode === 'hardcore' ? 'hard' : world.difficulty ?? 'normal',
     'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 2, 'player-idle-timeout': 0,
     'max-players': 8, 'white-list': true, 'enforce-whitelist': true, 'pause-when-empty-seconds': 60,
-    'view-distance': viewDistance, 'simulation-distance': Math.min(viewDistance, 10), motd: motd.slice(0, 59),
+    'view-distance': viewDistance, 'simulation-distance': simulationDistance(simulation, viewDistance), motd: motd.slice(0, 59),
   });
 }
 
@@ -286,14 +293,14 @@ export const runningFit = ({ maxRunning, heapMB, limitMB }) => Math.max(0, Math.
 /**
  * A console of the game's server (its RCON protocol: little-endian length, id, type, text, two zero bytes) on
  * `host`:`port`: a promise of { command(text) → promise of its answer, close() }, logged in with `password`.
- * Commands go one at a time; a connection lost fails them.
+ * Commands go one at a time; a connection lost fails them, and each one asked after it.
  */
 export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000 }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port });
-    let buf = Buffer.alloc(0), id = 0, waiting = null, chain = Promise.resolve(), ready = false;
+    let buf = Buffer.alloc(0), id = 0, waiting = null, chain = Promise.resolve(), ready = false, closed = false;
     const frame = (rid, type, body) => { const b = Buffer.from(body, 'utf8'), out = Buffer.alloc(14 + b.length); out.writeInt32LE(10 + b.length, 0); out.writeInt32LE(rid, 4); out.writeInt32LE(type, 8); b.copy(out, 12); return out; };
-    const fail = (error) => { const w = waiting; waiting = null; w?.reject(error); if (!ready) reject(error); };
+    const fail = (error) => { closed = true; const w = waiting; waiting = null; w?.reject(error); if (!ready) reject(error); };
     socket.setTimeout(timeout, () => { if (waiting) socket.destroy(new Error('rcon: no answer')); });
     socket.on('error', fail);
     socket.on('close', () => fail(new Error('rcon: closed')));
@@ -306,7 +313,10 @@ export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000
         if (w) { if (rid === -1) w.reject(new Error('rcon: refused')); else w.resolve(body); }
       }
     });
-    const send = (type, body) => new Promise((ok, ko) => { waiting = { resolve: ok, reject: ko }; socket.write(frame(++id, type, body)); });
+    const send = (type, body) => new Promise((ok, ko) => {
+      if (closed) { ko(new Error('rcon: closed')); return; }
+      waiting = { resolve: ok, reject: ko }; socket.write(frame(++id, type, body));
+    });
     socket.on('connect', () => {
       send(3, password).then(() => {
         ready = true;
@@ -367,7 +377,8 @@ function managerImport(port, params, bytes, signal) {
  * version's worlds' manager (tools/minecraft/worlds.mjs, on 127.0.0.1:<worlds.control>) for that account — told each time
  * whether it is a guest's, whose limits are its own —, the game in its library:
  *   GET    worlds                  { worlds: [...], usage, maxWorlds, running, maxRunning, clientVersion }
- *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest }   201 { world }
+ *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest, flat, biome, gameRules,
+ *                  experiments }   201 { world } (worldRequest)
  *   POST   worlds/import           a browser world's application/zip export, copied into a new private world: 201 { world },
  *                                  or 422 { error: importUnsupported, reason, detail } (what stands in the way and its
  *                                  name: tools/minecraft/world-import.mjs refusalReason), 413 importSize, 408 importUpload;
@@ -377,7 +388,12 @@ function managerImport(port, params, bytes, signal) {
  *   GET    worlds/<id>             { world } (its state while it starts: starting, running, stopped, failed)
  *   PATCH  worlds/<id> { name }    renamed
  *   DELETE worlds/<id>             gone, files and all
- *   POST   worlds/<id>/play        its server started for the player's name (202, then GET until running), or
+ *   GET    worlds/<id>/options     { flat, biome, gameRules, experiments, bonusChest }: what Re-Create takes of it, as its
+ *                                  files have it (minecraft-world-options.js readWorldOptions)
+ *   GET, PUT, DELETE worlds/<id>/icon   its icon (image/png, 64 × 64), as the game keeps one: taken by the client at its
+ *                                  first play; its world says the time it was taken (`icon`)
+ *   POST   worlds/<id>/simulation { distance }   the player's Simulation Distance, at once while it runs
+ *   POST   worlds/<id>/play { simulationDistance }   its server started for the player's name (202, then GET until running), or
  *                                  503 { error: full | memory }, 409 { error: quota } (the account's disk)
  *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open — not while it
  *                                  is open to LAN (the game pauses no world others play)
@@ -402,7 +418,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
   // (the copies that outlived their request, by manifest and account: { answer: null until it is there })
   const copies = new Map();
   const handle = (req, res, url) => {
-    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/(import)|\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize))?)?$/.exec(url.pathname);
+    const m = /^\/api\/minecraft\/([^/]+)\/worlds(?:\/(import)|\/([0-9a-f]{12})(?:\/(play|pause|save|export|optimize|options|icon|simulation))?)?$/.exec(url.pathname);
     if (!m) return false;
     const [, versionId, upload, id, action] = m;
     const send = (code, body) => {
@@ -437,12 +453,22 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       else if (!id) request(w.control, 'GET', null, `/worlds?${q}`).then(([status, out]) => send(status, status === 200 ? { ...out, clientVersion: out?.clientVersion ?? w.clientVersion } : out), () => send(503, { error: 'offline' }));
       else if (action === 'export') stream(w.control, `/worlds/${id}/export?${q}`, res).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); else res.destroy(); });
       else if (!action) ask('GET', `/worlds/${id}?${q}`);
+      else if (action === 'options') ask('GET', `/worlds/${id}/options?${q}`);
+      else if (action === 'icon') {
+        request(w.control, 'GET', null, `/worlds/${id}/icon?${q}`).then(([status, out]) => {
+          if (status !== 200 || typeof out?.icon !== 'string') { send(status === 200 ? 502 : status, out); return; }
+          // (its address changes with it: ?v=<the time it was taken>)
+          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': url.searchParams.has('v') ? 'private, max-age=31536000, immutable' : 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          res.end(Buffer.from(out.icon, 'base64'));
+        }).catch(() => { if (!res.headersSent) send(503, { error: 'offline' }); });
+      }
       else send(405, { error: 'method' });
       return true;
     }
     if (!sameOrigin(req)) { send(403, { error: 'forbidden' }); return true; }
-    // (an account's changes one at a time, 30 a minute; the pause menu's pause and save beside them, 120 a minute)
-    const light = action === 'pause' || action === 'save', key = light ? `${owner} light` : owner;
+    // (an account's changes one at a time, 30 a minute; the pause menu's pause and save, a world's icon and its simulation
+    // distance beside them, 120 a minute)
+    const light = ['pause', 'save', 'icon', 'simulation'].includes(action), key = light ? `${owner} light` : owner;
     const t = now(), list = (recent.get(key) ?? []).filter((at) => t - at < 60000);
     if ((!light && busy.has(owner)) || list.length >= (light ? 120 : 30)) { send(429, { error: 'wait' }); return true; }
     list.push(t); recent.set(key, list); if (recent.size > 5000) recent.delete(recent.keys().next().value);
@@ -481,7 +507,8 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
         setTimeout(() => { if (copies.get(copyKey) === copy) copies.delete(copyKey); }, 15 * 60_000).unref();
       }).catch(() => send(503, { error: 'offline' })).finally(() => { uploads--; });
     } else if (!id && req.method === 'POST') {
-      withBody(2048, (body) => {
+      // (a superflat world's layers, its rules)
+      withBody(32768, (body) => {
         const checked = worldRequest(body);
         if (checked.error) { send(400, checked); return; }
         ask('POST', '/worlds', { owner, guest, world: checked.world });
@@ -493,7 +520,18 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     } else if (id && action === 'play' && req.method === 'POST') {
       const player = playerName();
       if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
-      ask('POST', `/worlds/${id}/play`, { owner, guest, player });
+      withBody(256, (body) => ask('POST', `/worlds/${id}/play`, { owner, guest, player, simulation: body?.simulationDistance }));
+    } else if (id && action === 'simulation' && req.method === 'POST') {
+      withBody(256, (body) => ask('POST', `/worlds/${id}/simulation`, { owner, distance: body?.distance }));
+    } else if (id && action === 'icon' && req.method === 'DELETE') {
+      ask('POST', `/worlds/${id}/icon`, { owner, icon: null });
+    } else if (id && action === 'icon' && req.method === 'PUT') {
+      const parts = []; let size = 0;
+      req.on('data', (d) => { size += d.length; if (size > ICON_BYTES) req.destroy(); else parts.push(d); });
+      req.on('end', () => {
+        const png = Buffer.concat(parts);
+        if (!isWorldIcon(png)) send(400, { error: 'icon' }); else ask('POST', `/worlds/${id}/icon`, { owner, icon: png.toString('base64') });
+      });
     } else if (id && action === 'optimize' && req.method === 'POST') {
       withBody(256, (body) => ask('POST', `/worlds/${id}/optimize`, { owner, guest, backup: body?.backup === true, eraseCache: body?.eraseCache === true }));
     } else if (id && (action === 'pause' || action === 'save') && req.method === 'POST') {

@@ -233,11 +233,11 @@ function terrainOf(level) {
   need(terrain, 'source-generator', level.generatorName);
   need(!level.WorldGenSettings, 'source-custom-generation');
   const options = level.generatorOptions;
-  if (terrain === 'flat' && Array.isArray(options?.layers) && options.layers.length) {
+  if (terrain === 'flat' && Array.isArray(options?.layers)) { // (no layer at all: a world of air, which the game makes too)
     const { layers, biome = 'minecraft:plains', features = 0, lakes = 0, structure_overrides: structures } = options;
-    need(layers.length <= 384 && layers.every((l) => blockOrBiome(l?.block) && Number.isInteger(l.height) && l.height >= 1 && l.height <= 4064) && blockOrBiome(biome), 'source-custom-generation', 'layers');
+    need(layers.length <= 512 && layers.every((l) => blockOrBiome(l?.block) && Number.isInteger(l.height) && l.height >= 0) && layers.reduce((n, l) => n + l.height, 0) <= 4064 && blockOrBiome(biome), 'source-custom-generation', 'layers');
     need(structures === undefined || (Array.isArray(structures) && structures.length <= 64 && structures.every((s) => typeof s === 'string' && /^#?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(s))), 'source-custom-generation', 'structures');
-    return { terrain, flat: { layers: layers.map((l) => [l.height, l.block]), biome, features: !!features, lakes: !!lakes, structures } };
+    return { terrain, flat: { layers: layers.filter((l) => l.height).map((l) => [l.height, l.block]), biome, features: !!features, lakes: !!lakes, structures } };
   }
   if (terrain !== 'single_biome_surface') return { terrain };
   const biome = options?.biome_source?.options?.biomes?.[0] ?? 'minecraft:plains';
