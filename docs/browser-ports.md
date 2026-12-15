@@ -10150,3 +10150,44 @@ no account of the game's publisher — single player (an Orthros account's priva
     then stopped on the check's own `/give`, whose answer came behind the chunks after the 2 s it waited (it now waits
     up to 15 s), not on the client. One 404 in the page's console in each run, not identified (the dev server logs no
     requests).
+
+### Older client versions, complete (release r18, wave 5b, package `older-versions-complete`)
+
+The versions offered besides 26.x and 1.21.4 are 1.20.4, 1.16.5 and 1.12.2. What each lacked, read in that version's own
+client jar (javap on the official jar and mappings), now done in the client tree (patch of release r18):
+
+- **Statistics, 1.12.2.** Its packet is name based (`stat.walkOneCm`, one entry per statistic). `scripts/orthros/legacyStats12.py`
+  reads the 50 basic statistics of `StatList` (formatter classes: default, time, distance, divide by ten) into `src/legacyStats12.ts`;
+  `StatsCounter.apply` maps a name to its place in that list and the General tab shows them with the modern client's own
+  French texts (`stat.minecraft.walk_one_cm`…). Its Items and Mobs tabs stay empty: ViaBackwards (5.13.0) sends a 1.12.2 client
+  the custom statistics only (a bot on a 1.12.2 connection received `stat.playOneMinute`, `stat.timeSinceDeath`, nothing for blocks or
+  mobs), as the server of a real 1.12.2 would send more. 1.13-1.15 and 1.17-1.19 are not offered: their General list stays empty.
+- **Recipe book, 1.16.2 to 1.21.1** (`src/core/legacyRecipes.ts`, wired in `recipeBook.ts`; checked on 1.16.5 and 1.20.4).
+  `declare_recipes` (each recipe by its string id, group, ingredients as item lists, result) makes the entries the 1.21.2 book's
+  screen already reads; `unlock_recipes` (init with highlights, add with a toast, remove, and the four books' settings) fills
+  the known ones; clicking a recipe sends `craft_recipe_request` with the recipe's string id (the server fills the grid:
+  1.16.5 and 1.20.4 made a stick from planks) and `craft_recipe_response` shows the ghost recipe. Collections are made from every
+  declared recipe, the unknown ones too, as `ClientRecipeBook#categorizeAndGroupRecipes` does (a collection is where its first
+  declared recipe is: `KnownRecipes.position`). Categories as the client of the version chose them: from 1.19.3 the packet's
+  `category`; before, by the result item's creative tab for crafting (`ClientRecipeBook#getCategory`: building blocks, redstone,
+  tools and combat, else misc — `scripts/orthros/legacyItemTabs.py` reads the 1.16.5 client's `Items` into
+  `src/legacyItemTabs.ts`, which serves 1.16.2 to 1.19.2) and, for furnaces, food (edible), blocks (a block item) or misc. Special
+  recipes, stonecutting, smithing and the campfire are no book's. **1.12.2 has no recipe book**: its server sends no recipe list
+  (no `declare_recipes`) and ViaBackwards no `unlock_recipes` to it; the client would need its own recipe registry (not
+  done).
+- **Loom before 1.19** (`legacyLoomPatterns`, `StationLayers.tsx`): `LoomMenu`'s button ids are `BannerPattern`'s ordinals (1 to 34 for a
+  banner and a dye; with a pattern item the one pattern the server chose, 35 to 40, shown alone and not clickable, as `LoomScreen`'s
+  displaySpecialPattern). 1.12.2 has no loom. Not run in a browser (no loom window driven).
+- **Paintings before 1.19** (`legacyPaintings.ts`, mineflayer and minecraft-renderer dependency patches, `appViewer.ts`,
+  `entityBoxes.ts`): their `spawn_entity_painting` made no entity at all; it now does (the block, the motive, the facing). 1.12 names
+  the motive (`Wanderer`), 1.14+ numbers it (`Motive`'s 26 in registry order, read from the 1.16.5 jar; 1.17 and 1.18 are taken to
+  have earth, wind, water and fire before the donkey: not verified, not offered). Seen on 1.16.5 and 1.12.2: the 1 x 2 painting, drawn and
+  targetable.
+- **Hearts before 1.17** (`react/legacyHudIndexes.ts`): minecraft-data lists no entity data keys there, so the absorption hearts
+  and the vehicle's hearts read nothing. The indexes are the game's (absorption 11 in 1.12, 14 in 1.14 to 1.16; a living entity's health 7 and 8).
+  Seen on 1.16.5 and 1.12.2 (`/effect give … absorption`: the golden row). The vehicle's hearts were not ridden in a browser.
+- **Hardcore** (mineflayer patch, `parseGameMode`): before 1.16 the login's game mode byte carries the hardcore flag (a hardcore world's
+  creative player is 9, its spectator 11); mineflayer took every value above 3 for survival. The mask now keeps the mode. The hearts'
+  hardcore sprites already came from `bot.game.hardcore`. Not run on a hardcore server.
+- **Pick block** needed nothing: `pickBlock.ts` already follows the game's client of those versions (`pick_item` from 1.13, the hotbar
+  only before, an item frame giving the frame, which is what a pre-1.21.4 client picks).
