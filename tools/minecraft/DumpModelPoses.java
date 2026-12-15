@@ -141,6 +141,17 @@ public class DumpModelPoses {
         }
         // (a shulker's head turns from its body, here at 0)
         if (name.equals("shulker")) field(stateClass, "yHeadRot").setFloat(state, field(stateClass, "yRot").getFloat(state));
+        // (a guardian's eye: its look from a body turned at random, who it looks at from its eyes — no one now and then)
+        if (name.endsWith("guardian") && RANDOM.nextInt(4) > 0) {
+          Class<?> vec = Class.forName("net.minecraft.world.phys.Vec3");
+          Constructor<?> at = vec.getConstructor(double.class, double.class, double.class);
+          float body = between(-180, 180), x = between(-15, 15), y = between(-8, 8), z = between(-15, 15);
+          float head = body + field(stateClass, "yRot").getFloat(state);
+          field(stateClass, "lookDirection").set(state, vec.getMethod("directionFromRotation", float.class, float.class).invoke(null, field(stateClass, "xRot").getFloat(state), head));
+          field(stateClass, "eyePosition").set(state, at.newInstance(100, 60, -50));
+          field(stateClass, "lookAtPosition").set(state, at.newInstance(100.0 + x, 60.0 + y, -50.0 + z));
+          written.append("\"facing\":").append(Math.toRadians(180 - body)).append(",\"look\":{\"x\":").append(x).append(",\"y\":").append(y).append(",\"z\":").append(z).append("},");
+        }
         if (dragon) {
           Object history = field(stateClass, "flightHistory").get(state);
           Method record = history.getClass().getMethod("record", double.class, float.class);

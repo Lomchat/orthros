@@ -8496,8 +8496,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     particles, items held by the copper golem and the block on its antenna, a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
     as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
 - **Every animal's and monster's own poses** (package animal-poses-complete, 2026-12-15: the renderer's `modelPoses.ts`,
-  `animalModels.ts`, `monsterModels.ts`, `dragonModel.ts`, `modelItems.ts`, `surfaceEffects.ts`, `laterModels.ts` and
-  `three/transientBlocks.ts`; the client's `src/entityPoseEvents.ts`, `src/keyframeAnimations.ts`,
+  `animalModels.ts`, `monsterModels.ts`, `dragonModel.ts`, `dragonPhases.ts`, `modelItems.ts`, `surfaceEffects.ts`,
+  `laterModels.ts` and `three/transientBlocks.ts`; the client's `src/entityPoseEvents.ts`, `src/keyframeAnimations.ts`,
   `src/dragonPodium.ts`). 35 mobs were still drawn with the renderer's own older models, standing in their rest pose or
   moving by a few of their parts. They now have the game's models and its code's poses, read from the 26.3 client (each
   renderer's `extractRenderState` and `setupRotations`, each model's `setupAnim`, each entity's client ticks and events):
@@ -8514,13 +8514,16 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **Monsters**: ravagers (biting — event 4 —, stunned by a shield — 39 — then roaring), hoglins and zoglins butting,
     slimes and magma cubes **at their size** (every one was drawn at size 1), squashed as they land and stretched as they
     jump, the sulfur cube (the same while it holds nothing, swelling in the last half second of its fuse, the block it
-    holds flashing white, the head it wears), guardians (tail, spikes, the eye toward the viewer), shulkers (on the face
-    they hold, their lid opening, their colour), silverfish and endermites wriggling, the snow golem's body turning after
-    its head, with its pumpkin, phantoms (their size, their dive), vexes charging, ghasts about to shoot, the wither at its size (it was half of it), breathing, its side heads toward their own
+    holds flashing white, the head it wears), guardians (tail, spikes, the eye on who their beam charges on, else on the
+    viewer), shulkers (on the face they hold, their lid opening, their colour), silverfish and endermites wriggling, the
+    snow golem's body turning after its head, with its pumpkin, phantoms (their size, their dive), vexes charging, ghasts about to shoot, the wither at its size (it was half of it), breathing, its side heads toward their own
     targets.
   - **The ender dragon**: its wings, jaw, legs, its neck and tail along the way it flew (its place and turn over its last
-    64 ticks, kept by its model: the server sends its place only), banking; dying, it dissolves in rays of light over
-    200 ticks (it was drawn whole to the end).
+    64 ticks, kept by its model: the server sends its place only), banking; hovering, it sits (phase 10, also a dragon's
+    whose phase was never sent: its neck, its wings' beat, its head's box). Its **death**: the page deleted it at its
+    killing blow (entity event 3); now that blow is the game's (`EnderDragon.handleKillingBlow`, `dragonKillingBlow` in
+    `entityPoseEvents.ts`) — in flight it keeps a last health point and flies to its portal, sitting it dies where it is —
+    and, its health at 0, it dissolves in rays of light over 200 ticks, until the server removes it.
   - **Held**: a fox's item in its mouth, a panda's in its paws, a dolphin's, an allay's. **Primed TNT** swells and
     flashes; a falling block keeps its orientation (an anvil turned a quarter as it landed), and the block it becomes is
     drawn from the moment it lands until its section is meshed (26.3's `add_transient_block`, a second at most).
@@ -8534,21 +8537,26 @@ no account of the game's publisher — single player (an Orthros account's priva
     itself did not grow (1,764 KB).
   - **Checked against the game**: `node tools/minecraft/model-poses.mjs <client tree>` gives the game's own models
     (`DumpModelPoses.java`, from the pinned client jar) random render states and the same to the ports, and compares
-    every part's place, turn, scale and visibility and the matrix the model is drawn with: 56 models, 2,030 states, all
-    within a hundredth of a pixel (the client's `src/gamePoses.test.ts`, skipped in a build). Run it after a change of
-    these poses, or for another version of the game.
+    every part's place, turn, scale and visibility (a guardian's eye among them, on someone placed at random) and the matrix
+    the model is drawn with: 56 models, 2,030 states, all within a hundredth of a pixel (the client's
+    `src/gamePoses.test.ts`, skipped in a build). Run it after a change of these poses, or for another version of the game.
   - **Checked in a browser** 2026-12-15 (headless Chromium, SwiftShader, a scratch vanilla 26.3 server; the flags the
     mobs' AI would set given as the server's own packets to the client): each mob above drawn with its game's model; foxes
     sitting, asleep, crouching and with berries in the mouth, pandas sitting, on their back and rolling, polar bears
     standing, a parrot dancing by a jukebox and one too far not, both still once it was broken, cats sitting and lying, a
     shulker open, a vex charging, a ghast about to shoot, a sulfur cube holding TNT swelling and flashing, one wearing a
     creeper's head, slimes at their size, the babies, a falling block landing (drawn 0.3 s until its section was meshed),
-    the dragon beating its wings and flying; no page error. In Node: the slime's squash and stretch, the dragon's death
-    (it died out of the picture). Their cost: 1 to 2.5 µs a mob and frame in Node. Not seen on screen: a ravager's roar,
-    a goat's ram, a wolf's shake, a guardian's eye, a falling anvil's turn, the 1.21.4 single player.
+    the dragon beating its wings and flying; no page error. Two dragons killed there by `/damage … by` the player: one
+    hovering (dead at the blow, drawn dissolving for 200 ticks, then removed), one in flight (health 1 and phase 9, 7 s to
+    the middle of the world, then its 200 ticks); a guardian's eye on the viewer, then on a cow at its left and at its right
+    with its beam, a ravager's roar, a wolf's shake, an anvil falling as it was placed; in the single player (Space Squid,
+    1.21.4), a dragon's 200 ticks of death too. `src/dragonDeath.test.ts` takes the blow through the server's packets to the
+    model. In Node: the slime's squash and stretch. Their cost: 1 to 2.5 µs a mob and frame in Node. Not seen on screen: a
+    goat's ram from the front, the other mobs in the 1.21.4 single player.
   - **Not done**: the parrots on a player's shoulders (`ParrotOnShoulderLayer`), the swell and flash of a TNT minecart,
-    a vex's or an allay's off-hand item. As the game's: a fox's legs kicking with its head in the snow count the game's
-    frames (60 a second here), a baby panda sitting (only a worried one in a thunderstorm does) has its head off its body.
+    a vex's or an allay's off-hand item, the 20 blocks a dying dragon rises in the single player (Space Squid leaves it in
+    place). As the game's: a fox's legs kicking with its head in the snow count the game's frames (60 a second here), a baby
+    panda sitting (only a worried one in a thunderstorm does) has its head off its body.
 - **Maps** (`src-patches/0021-maps.patch`: the client's `src/mineflayer/maps.ts`, the renderer's `heldMap.ts`,
   `entities.ts`, `holdingBlock.ts`) work as in the game (`ClientPacketListener.handleMapItemData`, `MapRenderer`,
   `ItemInHandRenderer`, read in the 26.1 client, which is not obfuscated): the client kept only a map's first full image
