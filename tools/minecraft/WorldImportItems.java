@@ -46,6 +46,12 @@ class WorldImportItems {
     if (!BuiltInRegistries.ITEM.getOptional(Identifier.parse("minecraft:stone")).orElseThrow().builtInRegistryHolder().areComponentsBound())
       BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup).forEach(pending -> pending.apply());
   }
+  /** Whether the game has `id` in a registry of its data (a biome, a structure set) or of its blocks. */
+  static boolean known(net.minecraft.resources.ResourceKey<? extends net.minecraft.core.Registry<?>> registry, String id) {
+    Identifier name = Identifier.tryParse(id);
+    return name != null && (registry == net.minecraft.core.registries.Registries.BLOCK ? BuiltInRegistries.BLOCK.containsKey(name)
+      : lookup.lookupOrThrow(registry).listElementIds().anyMatch(key -> key.identifier().equals(name)));
+  }
   static DynamicOps<Tag> ops() { return lookup.createSerializationContext(NbtOps.INSTANCE); }
   static CompoundTag fix(DSL.TypeReference type, CompoundTag tag, int from, int to) {
     return (CompoundTag)DataFixers.getDataFixer().update(type, new Dynamic<Tag>(NbtOps.INSTANCE, tag.copy()), from, to).getValue();

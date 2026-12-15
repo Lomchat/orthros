@@ -32,15 +32,19 @@ class WorldImportMaterialize {
   }
   /** The overworld's generator of the world's type, as the game's world presets have it (WorldPresets): `terrain` its name there. */
   static CompoundTag overworld(JsonObject config) {
+    java.util.function.BiConsumer<ResourceKey<? extends net.minecraft.core.Registry<?>>, String> known = (registry, id) -> WorldImportItems.need(WorldImportItems.known(registry, id), "source-custom-generation", id);
     String terrain = config.get("terrain").getAsString();
     if (terrain.equals("flat")) {
       JsonObject made = config.getAsJsonObject("flat"); ListTag layers = new ListTag();
       CompoundTag flat = comp("biome", made.get("biome").getAsString()); flat.putBoolean("lakes", made.get("lakes").getAsBoolean()); flat.putBoolean("features", made.get("features").getAsBoolean());
       if (made.has("structures")) { // (none said: every structure set, as the game reads it; one with a #: a tag)
         List<String> sets = new ArrayList<>(); for (JsonElement set : made.getAsJsonArray("structures")) sets.add(set.getAsString());
+        for (String set : sets) if (!set.startsWith("#")) known.accept(Registries.STRUCTURE_SET, set);
         if (sets.size() == 1 && sets.get(0).startsWith("#")) flat.putString("structure_overrides", sets.get(0)); else flat.put("structure_overrides", strings(sets.toArray(String[]::new)));
       }
+      known.accept(Registries.BIOME, made.get("biome").getAsString());
       for (JsonElement layer : made.getAsJsonArray("layers")) {
+        known.accept(Registries.BLOCK, layer.getAsJsonArray().get(1).getAsString());
         CompoundTag l = comp("block", layer.getAsJsonArray().get(1).getAsString()); l.putInt("height", layer.getAsJsonArray().get(0).getAsInt()); layers.add(l);
       }
       flat.put("layers", layers); CompoundTag generator = comp("type", "minecraft:flat"); generator.put("settings", flat);
@@ -48,7 +52,7 @@ class WorldImportMaterialize {
     }
     String settings = Set.of("amplified", "large_biomes").contains(terrain) ? "minecraft:" + terrain : "minecraft:overworld";
     CompoundTag generator = noise(settings, "minecraft:multi_noise", "minecraft:overworld");
-    if (terrain.equals("single_biome_surface")) { CompoundTag one = comp("type", "minecraft:fixed"); one.putString("biome", config.get("biome").getAsString()); generator.put("biome_source", one); }
+    if (terrain.equals("single_biome_surface")) { known.accept(Registries.BIOME, config.get("biome").getAsString()); CompoundTag one = comp("type", "minecraft:fixed"); one.putString("biome", config.get("biome").getAsString()); generator.put("biome_source", one); }
     return generator;
   }
   public static void main(String[] args) {
@@ -172,8 +176,9 @@ class WorldImportMaterialize {
     try { GameRules.codec(FeatureFlags.DEFAULT_FLAGS).parse(NbtOps.INSTANCE, rules).getOrThrow(); }
     catch (Exception failure) { throw new WorldImportItems.Refused("source-rules", ""); }
     NbtIo.writeCompressed(rulesFile, rulesPath);
-    if (Files.isDirectory(work.resolve("regions"))) WorldImportTerrain.merge(world, work.resolve("regions"), config);
-    if (!Files.isDirectory(world.resolve("dimensions/minecraft/overworld/region")) || !Files.isRegularFile(world.resolve("players/data").resolve(uuid + ".dat"))) {
+    boolean generated = !flat || Files.isDirectory(work.resolve("regions"));
+    if (generated) WorldImportTerrain.merge(world, work.resolve("regions"), config);
+    if ((!generated && !Files.isDirectory(world.resolve("dimensions/minecraft/overworld/region"))) || !Files.isRegularFile(world.resolve("players/data").resolve(uuid + ".dat"))) {
       throw new IllegalStateException("official file fixer did not produce the 26.3 layout");
     }
     OUT.println("WORLD_MATERIALIZED uuid=" + uuid + " target=5023");

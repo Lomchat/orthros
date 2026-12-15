@@ -93,7 +93,6 @@ final class WorldImportTerrain extends MinecraftServer {
     server.initServer();
     return server;
   }
-  void shut() { stopServer(); }
 
   private final Map<String, String> shown = new HashMap<>();
   private long blocks, stored;

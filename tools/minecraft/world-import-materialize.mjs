@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateSync, gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
-import { DIMENSIONS, inspectBrowserWorldZip, javaNbt, playerDimension, WorldImportError } from './world-import.mjs';
+import { DIMENSIONS, inspectBrowserWorldZip, javaNbt, WorldImportError } from './world-import.mjs';
 import { readNbt, offlineUuid, worldRequest } from '../../src/server/ports/minecraft-worlds.js';
 import { WORLD_IMPORT_MS } from '../../src/server/ports/minecraft-world-upload.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -125,7 +125,7 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const chunks = copied.filter((c) => c.entities || [...c.names].some((name) => !made.has(name))).map((c) => c.at);
   // (the End's fight as Space Squid keeps it: won, or still to come)
   const end = checked.files.get('flyingsquid-end.json'), dragonKilled = !!end && JSON.parse(end.toString('utf8'))?.dragonKilled === true;
-  return { checked, level, uuid, dragonKilled, dimension: playerDimension(level.Player), gameType, states: [...states.values()], chunks, others, stats, settings: requested.world,
+  return { checked, level, uuid, dragonKilled, gameType, states: [...states.values()], chunks, others, stats, settings: requested.world,
     terrain: checked.terrain, biome: checked.biome, flat: checked.terrain === 'flat' ? flat : undefined, squidFlat };
 }
 
@@ -136,7 +136,7 @@ function run(command, args, { signal, deadline, cwd }) {
     if (signal?.aborted) { reject(new Error('world import aborted')); return; }
     const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '', stopped = false;
-    const append = b => { log = (log + b.toString()).slice(-16384); };
+    const append = b => { log = (log + b.toString()).slice(-65536); };
     child.stdout.on('data', append); child.stderr.on('data', append);
     const kill = () => { stopped = true; child.kill('SIGKILL'); };
     const timer = setTimeout(kill, Math.max(1, deadline - Date.now()));
@@ -177,8 +177,8 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.writeFile(path.join(work, 'source-level.dat'), forJava(plan.checked.files.get('level.dat')), { mode: 0o600 });
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(javaNbt(plan.checked.playerNbt)), { mode: 0o600 });
     for (const id of plan.others) await fs.writeFile(path.join(work, `${id}.dat`), forJava(plan.checked.files.get(`playerdata/${id}.dat`)), { mode: 0o600 });
-    const { settings, uuid, dimension, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others } = plan, shown = JSON.parse(await fs.readFile(SHOWN, 'utf8'));
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, dimension, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, shown }), { mode: 0o600 });
+    const { settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others } = plan, shown = JSON.parse(await fs.readFile(SHOWN, 'utf8'));
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, shown }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       ...['WorldImportItems', 'WorldImportPlayerFix', 'WorldImportTerrain', 'WorldImportMaterialize'].map((name) => path.join(here, `${name}.java`))], options);

@@ -160,7 +160,7 @@ dimension's `region/`, as the game keeps them: Space Squid writes them there sin
 in memory only, a world left lost them). Each is checked — a type the game has, inside its chunk,
 its stack read —, the files copied; the game adds them to its own mobs of the chunk.
 
-`world-import-blocks.json` is made from the client's `minecraft-data` and the substitutions of Space
+`world-import-blocks.json` is made by `world-import-blocks.mjs` from the client's `minecraft-data` and the substitutions of Space
 Squid's generator (`worldGenerations/noise.js` `mapState`): for each block of 26.3 that 1.21.4 lacks,
 the one put in its place.
 
