@@ -1,18 +1,21 @@
-// The Minecraft ports' private worlds (docs/browser-ports.md, "Minecraft ports", "Private worlds"): a signed-in
-// player's single player runs on Mojang's own dedicated server of the game — vanilla, the version the web client speaks —
+// The Minecraft ports' private worlds (docs/browser-ports.md, "Minecraft ports", "Private worlds"): an Orthros
+// account's single player runs on Mojang's own dedicated server of the game — vanilla, the version the web client speaks —
 // one JVM per world, started when its owner plays it and stopped once they have left it (tools/minecraft/worlds.mjs,
 // unit tools/minecraft/orthros-minecraft@.service), its files kept by Orthros for that account. The client lists,
 // creates and joins them through this server (`minecraftWorlds`: /api/minecraft/<manifest>/worlds…, asked of the
 // worlds' manager on 127.0.0.1), and joins one as it joins any server, through the gateway (minecraft.js), at the
-// address `w-<world id>.<manifest>:443` — which the gateway opens for the world's owner only. A guest (no named Orthros
-// account) keeps the client's own single player in the browser. Nothing here names a world, a server or a game
-// version: the manifest's `minecraft.worlds` does.
+// address `w-<world id>.<manifest>:443` — which the gateway opens for the world's owner only. A guest account (D173: no
+// name yet) has its own too, fewer (the manifest's `worlds.guest`; without it, none: the client's own single player in
+// the browser), played under a name made of its id (`guestPlayer`). The worlds follow the account: named, it keeps
+// them; merged into another, they are the other's; deleted, they are gone (`followAccounts`). Nothing here names a
+// world, a server or a game version: the manifest's `minecraft.worlds` does.
 import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import zlib from 'node:zlib';
 import { managerRequest } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
+import { ownersOf } from './minecraft.js';
 import { readWorldUpload } from './minecraft-world-upload.js';
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -33,7 +36,8 @@ export const MAX_RUNNING = 6;
  * server's release in data/engines/, tools/minecraft/install-server.mjs), `clientVersion` (the client's version that
  * joins it: its protocol), `control` (the manager's HTTP port on 127.0.0.1), `ports` [first, last] (the running worlds'
  * game ports; each one's console, RCON, on its port + 100), `maxRunning`, `maxWorlds` (an account's), `quotaMB` (an
- * account's disk), `heapMB` (each JVM's heap), `idleSeconds`, `viewDistance`.
+ * account's disk), `heapMB` (each JVM's heap), `idleSeconds`, `viewDistance`, `guest` { maxWorlds, quotaMB } (a guest
+ * account's, in their place; absent: no private world for guests).
  */
 export function worldsProblem(w, servers = []) {
   if (w === undefined) return null;
@@ -47,11 +51,28 @@ export function worldsProblem(w, servers = []) {
   if (!int(w.maxRunning ?? 4, 1, MAX_RUNNING) || !int(w.maxWorlds ?? 10, 1, 100) || !int(w.quotaMB ?? 2048, 64, 65536) || !int(w.heapMB ?? 1280, 512, 4096)
     || !int(w.idleSeconds ?? 300, 30, 3600) || !int(w.viewDistance ?? 8, 3, 32))
     return `minecraft.worlds : maxRunning (1-${MAX_RUNNING}), maxWorlds (1-100), quotaMB (64-65536), heapMB (512-4096), idleSeconds (30-3600), viewDistance (3-32)`;
+  if (w.guest !== undefined && !(isObject(w.guest) && int(w.guest.maxWorlds ?? GUEST_WORLDS.maxWorlds, 1, 100) && int(w.guest.quotaMB ?? GUEST_WORLDS.quotaMB, 64, 65536)))
+    return 'minecraft.worlds.guest : { maxWorlds (1-100), quotaMB (64-65536) }, ceux d’un compte invité (absent : pas de monde privé pour les invités)';
   return null;
 }
 
+/** A guest account's worlds and disk, where `worlds.guest` says none. */
+const GUEST_WORLDS = { maxWorlds: 3, quotaMB: 512 };
 /** The worlds' settings a manifest gives, its defaults filled in. */
-export const worldsSettings = (w) => ({ maxRunning: 4, maxWorlds: 10, quotaMB: 2048, heapMB: 1280, idleSeconds: 300, viewDistance: 8, ...w });
+export const worldsSettings = (w) => ({ maxRunning: 4, maxWorlds: 10, quotaMB: 2048, heapMB: 1280, idleSeconds: 300, viewDistance: 8, ...w, guest: { ...GUEST_WORLDS, ...w.guest } });
+
+/**
+ * The name a guest account (D173: it has none) plays its private worlds with — "Invite" and 10 digits and letters made of
+ * the account's id: the game's (WORLD_PLAYER), always the same, so its inventory stays its own. Only there: on a server
+ * a player has the name they chose (minecraft.js nameRegistry). A guest account named since plays with its chosen name,
+ * its inventory moved to it (tools/minecraft/worlds.mjs movePlayer, as after any change of name).
+ */
+export const guestPlayer = (userId) => {
+  const n = BigInt(`0x${crypto.createHash('sha256').update(`orthros-guest:${userId}`).digest('hex')}`) % 36n ** 10n;
+  return `Invite${n.toString(36).padStart(10, '0')}`;
+};
+/** Whether `name` has a `guestPlayer`'s form (the game's same player whatever the case): nobody's to choose (minecraft.js nameRegistry). */
+export const isGuestPlayer = (name) => /^invite[0-9a-z]{10}$/i.test(name);
 
 /**
  * The version and world an address names — `w-<id>.<version>`, a port or not: a world's address as the client joins it
@@ -297,8 +318,8 @@ export function managerStream(port, where, res) {
 }
 
 /** Upload to the manager on loopback. A conversion can take longer than a JSON request. */
-function managerImport(port, owner, player, bytes, signal) {
-  const query = new URLSearchParams({ owner, player });
+function managerImport(port, params, bytes, signal) {
+  const query = new URLSearchParams(params);
   return new Promise((resolve, reject) => {
     const req = http.request({
       host: '127.0.0.1', port, path: `/worlds/import?${query}`, method: 'POST', timeout: 110_000, signal,
@@ -322,9 +343,10 @@ function managerImport(port, owner, player, bytes, signal) {
 }
 
 /**
- * /api/minecraft/<manifest>/worlds…, for a signed-in player (a named Orthros account; a guest: 401 — the client's own
- * single player is theirs), asked of the version's worlds' manager (tools/minecraft/worlds.mjs, on 127.0.0.1:<worlds.control>)
- * for that account, the game in its library:
+ * /api/minecraft/<manifest>/worlds…, for a signed-in player (`identify`: an Orthros account, a guest one — `guest` —
+ * where the manifest's `worlds.guest` says so; else 401 — the client's own single player is theirs), asked of the
+ * version's worlds' manager (tools/minecraft/worlds.mjs, on 127.0.0.1:<worlds.control>) for that account — told each time
+ * whether it is a guest's, whose limits are its own —, the game in its library:
  *   GET    worlds                  { worlds: [...], usage, maxWorlds, running, maxRunning, clientVersion }
  *   POST   worlds { name, seed, type, gameMode, difficulty, cheats, structures, bonusChest }   201 { world }
  *   POST   worlds/import           a browser world's application/zip export, copied into a new private world: 201 { world },
@@ -341,11 +363,13 @@ function managerImport(port, owner, player, bytes, signal) {
  *   POST   worlds/<id>/optimize { backup, eraseCache }   the game's Optimize World: every chunk upgraded to the
  *                                  server's version (202, then GET: its `optimize` progress until it is stopped again)
  *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
- * Changes need the page's origin. `lookup(version, id, owner)`: the port of the owner's running world (the gateway's
- * question), or null. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
+ * Changes need the page's origin. `lookup(version, id, owner)`: the owner's running world, { port, player } — the name it
+ * was started for, the one its server lets in — (the gateway's question), or null. `followAccounts(gone, versions)`: the
+ * worlds of the accounts merged or deleted. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
  * null when it cannot), `publish(version, id, owner, { gameMode, commands })` ([status, answer] of the manager's
- * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: the
- * world's port, or null; player null: the game's status request). `handle(req, res, url)` answers or returns false.
+ * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: { port },
+ * or { error } — 'host': the name its own player has there, 'closed' —; player null: the game's status request).
+ * `handle(req, res, url)` answers or returns false.
  */
 export function minecraftWorlds({ getManifest, registry, identify = () => undefined, allowed = () => true, request = managerRequest, stream = managerStream, now = () => Date.now() }) {
   const busy = new Set(), recent = new Map();
@@ -367,10 +391,13 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     const version = decodeURIComponent(versionId), man = getManifest(version), mc = man?.runtime === 'minecraft' ? man.minecraft : null;
     if (!mc?.worlds) { send(404, { error: 'none' }); return true; }
     const user = identify(req);
-    if (!user) { send(401, { error: 'signin' }); return true; }
+    if (!user || (user.guest && (!mc.worlds.guest || mc.guests === false))) { send(401, { error: 'signin' }); return true; }
     // (a game in the player's library only: a world costs this machine a JVM and its disk)
     if (!allowed(req, version)) { send(403, { error: 'library' }); return true; }
-    const owner = `u:${user.id}`, w = mc.worlds, q = `owner=${encodeURIComponent(owner)}`;
+    const owner = `u:${user.id}`, guest = !!user.guest, w = mc.worlds, q = `owner=${encodeURIComponent(owner)}&guest=${guest ? 1 : 0}`;
+    // (the name the account plays with: the one it chose on the page — or that this browser chose before the account had a
+    // name —, a guest account's its own; the world's server lets that one in only)
+    const playerName = () => (guest ? guestPlayer(user.id) : registry.mine(version, { account: owner, guest: null })[0] ?? registry.mine(version, ownersOf(req, user))[0]);
     const ask = (method, where, body) => request(w.control, method, body, where).then(([status, out]) => send(status, out), () => send(503, { error: 'offline' }));
     const withBody = (max, then) => {
       let body = '';
@@ -396,7 +423,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     if (!light) { busy.add(owner); res.on('close', () => busy.delete(owner)); }
     if (upload) {
       if (req.method !== 'POST') { send(405, { error: 'method' }); return true; }
-      const player = registry.mine(version, { account: owner, guest: null })[0];
+      const player = playerName();
       if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
       if (uploads >= MAX_UPLOADS) { send(409, { error: 'busy' }); return true; }
       uploads++;
@@ -407,7 +434,9 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
         const turn = converting.then(async () => {
           for (let tries = 0; ; tries++) {
             cancel.signal.throwIfAborted();
-            const answer = await managerImport(w.control, owner, player, bytes, cancel.signal);
+            // (its account merged or deleted while the copy waited: no world published for an account that is gone)
+            if (identify(req)?.id !== user.id) return [401, { error: 'signin' }];
+            const answer = await managerImport(w.control, { owner, player, guest: guest ? 1 : 0 }, bytes, cancel.signal);
             // (busy: still ending one given up)
             if (answer[1]?.error !== 'busy' || tries >= 10) return answer;
             await new Promise((resolve) => { setTimeout(resolve, 1000); });
@@ -421,31 +450,30 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
       withBody(2048, (body) => {
         const checked = worldRequest(body);
         if (checked.error) { send(400, checked); return; }
-        ask('POST', '/worlds', { owner, world: checked.world });
+        ask('POST', '/worlds', { owner, guest, world: checked.world });
       });
     } else if (id && !action && req.method === 'PATCH') {
-      withBody(512, (body) => { const name = text(body?.name ?? '', 64); if (!name) send(400, { error: 'worldName' }); else ask('POST', `/worlds/${id}/rename`, { owner, name }); });
+      withBody(512, (body) => { const name = text(body?.name ?? '', 64); if (!name) send(400, { error: 'worldName' }); else ask('POST', `/worlds/${id}/rename`, { owner, guest, name }); });
     } else if (id && !action && req.method === 'DELETE') {
       ask('POST', `/worlds/${id}/delete`, { owner });
     } else if (id && action === 'play' && req.method === 'POST') {
-      // (the name the account plays with: the one it chose on the page — the gateway lets only that one in)
-      const player = registry.mine(version, { account: owner, guest: null })[0];
+      const player = playerName();
       if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
-      ask('POST', `/worlds/${id}/play`, { owner, player });
+      ask('POST', `/worlds/${id}/play`, { owner, guest, player });
     } else if (id && action === 'optimize' && req.method === 'POST') {
-      withBody(256, (body) => ask('POST', `/worlds/${id}/optimize`, { owner, backup: body?.backup === true, eraseCache: body?.eraseCache === true }));
+      withBody(256, (body) => ask('POST', `/worlds/${id}/optimize`, { owner, guest, backup: body?.backup === true, eraseCache: body?.eraseCache === true }));
     } else if (id && (action === 'pause' || action === 'save') && req.method === 'POST') {
       withBody(256, (body) => ask('POST', `/worlds/${id}/${action}`, { owner, paused: body?.paused === true, quit: body?.quit === true }));
     } else send(405, { error: 'method' });
     return true;
   };
-  /** The port of `owner`'s world `id` while it runs, or null. */
+  /** `owner`'s world `id` while it runs, { port, player }, or null. */
   const lookup = async (version, id, owner) => {
     const w = getManifest(version)?.minecraft?.worlds;
     if (!w || !owner || !WORLD_ID.test(id)) return null;
     try {
       const [status, out] = await request(w.control, 'GET', null, `/worlds/${id}?owner=${encodeURIComponent(owner)}`);
-      return status === 200 && out?.world?.state === 'running' && Number.isInteger(out.world.port) ? out.world.port : null;
+      return status === 200 && out?.world?.state === 'running' && Number.isInteger(out.world.port) ? { port: out.world.port, player: out.world.player ?? null } : null;
     } catch { return null; }
   };
   const control = (version) => getManifest(version)?.minecraft?.worlds?.control;
@@ -460,9 +488,36 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     return request(control(version), 'POST', { owner, gameMode, commands }, `/worlds/${id}/lan`);
   };
   const admit = async (version, id, owner, player) => {
-    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !WORLD_PLAYER.test(player ?? ''))) return null;
+    if (!control(version) || !WORLD_ID.test(id) || (player !== null && !WORLD_PLAYER.test(player ?? ''))) return { error: 'closed' };
     const [status, out] = await request(control(version), 'POST', { owner, player }, `/worlds/${id}/admit`);
-    return status === 200 && Number.isInteger(out?.port) ? out.port : null;
+    return status === 200 && Number.isInteger(out?.port) ? { port: out.port } : { error: out?.error === 'host' ? 'host' : 'closed' };
   };
-  return { handle, lookup, world, publish, admit };
+  /**
+   * The accounts merged into another or deleted — accounts.js `gone`, kept there until done: `next()` the oldest one left,
+   * { id, from, into } (`into` null: deleted), `done(id)` — followed by their worlds: the manager of each of `versions()`
+   * told (its /accounts), one account after the other; a manager that does not answer (it restarts) is asked again every
+   * `retryMs`, and so is the catalogue while no version of it has private worlds (a manifest being changed, its game's
+   * folder away for a moment): no world is left to an account nobody can sign in to. Returns what to call when an account
+   * has gone.
+   */
+  const followAccounts = (gone, versions, { retryMs = 60000 } = {}) => {
+    let running = false, timer = null;
+    const tell = async ({ from, into }) => {
+      const managers = new Set(versions().map(control).filter(Boolean));
+      if (!managers.size) throw new Error('no manager');
+      for (const c of managers) {
+        const [status, out] = await request(c, 'POST', { from: `u:${from}`, into: into === null ? null : `u:${into}` }, '/accounts');
+        if (status !== 200) throw new Error(`${status} ${out?.error ?? ''}`);
+      }
+    };
+    const run = async () => {
+      if (running) return;
+      running = true; clearTimeout(timer); timer = null;
+      try { for (let g = gone.next(); g; g = gone.next()) { await tell(g); gone.done(g.id); } } catch {
+        timer = setTimeout(run, retryMs); timer.unref?.();
+      } finally { running = false; }
+    };
+    return run;
+  };
+  return { handle, lookup, world, publish, admit, followAccounts };
 }

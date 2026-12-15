@@ -140,6 +140,9 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, game_id TEXT NOT NULL,
       created_at INTEGER NOT NULL, PRIMARY KEY(user_id, game_id)
     );
+    -- (accounts merged into another or deleted — into_id null —, kept until what their players have outside this database
+    -- has followed: api.gone)
+    CREATE TABLE IF NOT EXISTS gone_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL, into_id TEXT, at INTEGER NOT NULL);
   `);
   // (a guest account, D173: made for a visitor who gets a game without an account — no name ('~' and hex: no
   // username can be typed so), no password —, until it is named or signed in to another account)
@@ -225,6 +228,12 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     if (from && from !== user.id) mergeGuest(from, user.id);
     return newSession(user, secure);
   }
+  let onGone = () => {};
+  /** Account `fromId` deleted, its things now account `intoId`'s or nobody's (null): inside the caller's transaction. */
+  function removeAccount(fromId, intoId = null) {
+    db.prepare('INSERT INTO gone_accounts(from_id,into_id,at) VALUES(?,?,?)').run(fromId, intoId, Date.now());
+    db.prepare('DELETE FROM users WHERE id=?').run(fromId);
+  }
   /** A guest account for a visitor without one (library.js: a code entered): { user, cookies }. */
   function createGuest(secure) {
     let username;
@@ -256,10 +265,10 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       }
       db.prepare('INSERT OR IGNORE INTO favorites(user_id,game_id,created_at) SELECT ?, game_id, created_at FROM favorites WHERE user_id=?').run(toId, guestId);
       library.mergeInto(guestId, toId);
-      db.prepare('DELETE FROM users WHERE id=?').run(guestId);
+      removeAccount(guestId, toId);
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } console.error(`accounts: guest ${guestId} not merged into ${toId}:`, e); return; }
-    library.changed();
+    library.changed(); onGone();
   }
   function signIn(req, res, user, secure) {
     reply(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookies(user, secure, req) });
@@ -466,8 +475,9 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       // name the player knows, its own word: `guest`)
       if (user.guest ? body?.guest !== true : !record.password_hash ? body?.username !== user.username : typeof body?.password !== 'string' || !await verifyPassword(body.password, record.password_hash))
         return reply(res, 403, { error: record.password_hash ? 'Mot de passe incorrect.' : 'Saisis ton identifiant pour confirmer.' });
-      db.prepare('DELETE FROM users WHERE id=?').run(user.id);
-      library.changed();
+      db.exec('BEGIN IMMEDIATE');
+      try { removeAccount(user.id); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+      library.changed(); onGone();
       return reply(res, 200, { ok: true }, { 'Set-Cookie': [cookie('', secure, 0), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] });
     }
     // (hidden games, a code entered, the administration: library.js)
@@ -655,6 +665,16 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
   api.session = session;
   api.namedSession = namedSession;
   api.library = library;
+  /**
+   * The accounts merged into another or deleted, for what their players have outside this database (the Minecraft private
+   * worlds: minecraft-worlds.js followAccounts): `next()` the oldest one left, { id, from, into } (null: deleted) —
+   * `done(id)` once it has followed —, `listen(fn)`: called when there is a new one.
+   */
+  api.gone = {
+    next: () => db.prepare('SELECT id, from_id "from", into_id "into" FROM gone_accounts ORDER BY id LIMIT 1').get(),
+    done: (id) => { db.prepare('DELETE FROM gone_accounts WHERE id=?').run(id); },
+    listen: (fn) => { onGone = fn; },
+  };
   api.googleEnabled = () => google.enabled();
   api.registerPortToken = (user, installation, token) => {
     db.prepare('DELETE FROM port_tokens WHERE expires_at<=?').run(Date.now());

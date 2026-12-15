@@ -77,7 +77,7 @@ test('the gateway opens a private world to its owner only, running, and its toke
   registry.claim('mc', 'Alice', { account: 'u:1', guest: null }); registry.claim('mc', 'Bob', { account: 'u:2', guest: null });
   // (the signed-in account from a header; the manager's answer: world 0123456789ab is u:1's and runs)
   const identify = (req) => (req.headers['x-user'] ? { id: Number(req.headers['x-user']), username: 'n' } : null);
-  const worlds = { lookup: async (version, id, owner) => (version === 'mc' && id === '0123456789ab' && owner === 'u:1' ? game.address().port : null) };
+  const worlds = { lookup: async (version, id, owner) => (version === 'mc' && id === '0123456789ab' && owner === 'u:1' ? { port: game.address().port, player: 'Alice' } : null) };
   const gw = minecraftGateway({ getManifest: (v) => (v === 'mc' ? manifest : null), accept: acceptWebSocket, registry, identify, worlds });
   const server = http.createServer((req, res) => { if (!gw.http(req, res, new URL(req.url, 'http://x'))) { res.writeHead(404); res.end(); } });
   server.on('upgrade', (req, socket) => { if (!gw.handle(req, socket, new URL(req.url, 'http://x'))) socket.destroy(); });
@@ -160,7 +160,7 @@ test('a browser world upload is bounded and bound to the signed-in library accou
   assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { error: 'importSize' });
 
   const first = upload('1');
-  assert.deepEqual(await observed, { path: '/worlds/import?owner=u%3A1&player=Alice', body: zip });
+  assert.deepEqual(await observed, { path: '/worlds/import?owner=u%3A1&player=Alice&guest=0', body: zip });
   // (someone else's, sent meanwhile: its conversion waits for its turn, not refused once sent; more than three: not sent)
   const before = seen, others = [upload('2'), upload('5')];
   while (seen < before + 2) await new Promise((resolve) => setTimeout(resolve, 5));
