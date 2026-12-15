@@ -25,7 +25,8 @@ const KB = (bytes) => (bytes / 1024).toFixed(1);
 
 /**
  * What a join at the client's default version loads before its world shows, beside the page's files (names in app/; the
- * player's language, 103 KB of French that an install adds to the release, apart).
+ * player's language, 103 KB of French that an install adds to the release, and the chunks of the block models and of the
+ * renderer's older mob models, 161 and 89 KB of the game's data whose names are numbers, apart).
  */
 export const JOIN_FILES = [/^mc-data\/0\.[\da-f]+\.json$/, /^mesherWasm\.js$/, /^wasm_mesher_bg\.wasm$/,
   /^static\/image\/(?:blocksAtlasLatest|itemsAtlasLatest|blocksAnimationsAtlas)\.[\w.]+$/];

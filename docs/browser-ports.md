@@ -4533,23 +4533,32 @@ Source patches `0139`–`0141` animate piston block entities from their NBT. A m
 
 Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
 world shows; a new release brings them all again. On the owner's slow link 85 KB are a second. From r7 to r16 each
-patch added its few KB: the world shown at 56.6 s in r7, 64.4 s in r16 (85 KB/s, a join at once). What the 290 KB were:
-26.4's game data in front of 26.3's, so that every join at 26.3 loaded two parts (+115 KB); the full biome colormaps,
-bundled in the WebAssembly mesher's worker and in the page (+90 KB); the new code (+70 KB). The r17 client (one patch,
-"first download") takes these out and what had never needed to be there:
+patch added its few KB: the world shown at 56.6 s in r7, 60 to 64 s in r16 (85 KB/s, a join at once). What the 290 KB
+were: 26.4's game data in front of 26.3's, so that every join at 26.3 loaded two parts (+115 KB); the full biome
+colormaps, bundled in the WebAssembly mesher's worker and in the page (+90 KB); the new code (+70 KB). The r17 client
+(one patch, "first download") takes these out and what had never needed to be there:
 
 - **Build** (`rsbuild.config.ts`): the scripts are made for Chrome and Edge 120, Firefox 121 and Safari 17.2 or newer, in
   place of package.json's browsers down to iOS 14 (polyfills 55 → 20 KB, and no syntax made older), and their functions'
   names are shortened, their classes' kept (mineflayer reads `constructor.name`): −230 KB together.
-- **Libraries loaded at their first use**: ZenFS when a resource pack is mounted (`src/packZipFs.ts`), JSZip, the part of
-  crypto-browserify an offline server never asks for (`src/shims/crypto.js`: an online server's encryption request loads
-  it), minecraft-protocol's server half (`src/protocolServer.ts`: single player, a packets replay), framer-motion whole
-  and semver for a mod. protodef's schema validator and aes-js are no longer in the client (`src/shims/`).
-- **Screens** behind `src/react/laterScreen.tsx`: the sign editor (with its markdown library), key binds, the client's
-  settings, the full map, the win screen, the command, structure, jigsaw and test blocks' screens, Advancements,
-  Statistics, Social Interactions, the touch buttons. And the renderer's own older mob models
-  (`three/entity/legacyModels.ts`, 100 KB): on a slow link the mobs they draw — zombies, skeletons, spiders… — come about a
-  second after the world; on a fast one they load with the join.
+- **Libraries loaded at their first use**: ZenFS when a resource pack is mounted (`src/packZipFs.ts`), JSZip when one is
+  listed or added (when it cannot be loaded, the link down, the pack stays listed by its name, and one being added gets
+  the game's "Failed to copy packs": neither is taken for a bad pack), the part of crypto-browserify an offline server
+  never asks for (`src/shims/crypto.js`: an online server's encryption request loads it), minecraft-protocol's server half
+  (`src/protocolServer.ts`: single player, a packets replay), framer-motion whole and semver for a mod. protodef's schema
+  validator and aes-js are no longer in the client (`src/shims/`).
+- **Screens** behind `src/react/laterScreen.tsx`: the sign editor, key binds, the client's settings, the full map, the win
+  screen, the command, structure, jigsaw and test blocks' screens, Advancements, Statistics, Social Interactions, the
+  touch buttons. The formatted sign editor's markdown library (103 KB), which r16 loaded as each world showed, comes at
+  the first sign it edits (the client's setting `wysiwygSignEditor`, "never" here: so for nobody by default).
+- **The renderer's own older mob models** (`three/entity/legacyModels.ts`, 89 KB: zombies, skeletons, spiders, squids,
+  armour stands…) are a chunk of their own, out of the scripts before the title screen. A join asks for them once its
+  block models and atlases are in (`loadJoinTextures`), while these are read and the connection starts and the link has
+  nothing else to bring: at 85 KB/s they are there 2.1 s before the world shows and 0.9 s before the first entity, none
+  of FC2M2's 113 was drawn without its model, and the world shows no later for them. (Asked for as the world showed, in
+  this patch's first version, they shared the link with the chunks and the sounds: zombies and skeletons unseen for 5 s.)
+  Should they come late all the same — a load that failed is tried again at the next such mob —, what was made without
+  them is made again then, and only that: its entity (`drawAwaitingModels`), a spawner's mob, the smithing table's stand.
 - **Images** (`scripts/lateImages.ts`): those of late screens are files fetched when drawn — their texture's path in their
   address, `static/image/mc/<path>.<digest>.png`, so that a resource pack still replaces them (`src/packTextures.ts`) —;
   the larger ones the first scripts keep are lossless WebP (`scripts/webpAtlases.mjs`).
@@ -4568,14 +4577,15 @@ the title screen's own loading ahead is over — so that a screen's first openin
 | 85 KB/s, 100 ms, cold cache, FC2M2 at 26.3 | r7 | r16 | r17 |
 | --- | --- | --- | --- |
 | before the title screen, brotli | 2,544 KB | 2,620 KB | 1,759 KB |
-| over HTTP before the world shows | 4,393 KB | 4,685 KB | 3,441 KB |
-| title screen | 36.3 s | 37.5 s | 27.2 s |
-| world shown | 56.6 s | 64.4 s | 46.6 s |
+| over HTTP before the world shows | 4,393 KB | 4,685 KB | 3,544 KB |
+| title screen | 36.3 s | 37.5, 37.3 s | 27.1, 27.0 s |
+| world shown | 56.6 s | 64.4, 59.9 s | 46.1, 45.8 s |
 
-(2026-12-15, one run each, one after the other in one browser slot, SwiftShader on 4 cores, from the page's address to a
-join half a second after the title screen.) With 5 s spent on the port's page choosing a name, the title screen comes
-18.6 s after Play instead of 23. `check.mjs` said 62 and 69 s for r7 and r16: it looked at the world only once the
-server's list, cached some seconds, named the player; its SHOWN is each page's own since.
+(2026-12-15, SwiftShader on 4 cores, from the page's address to a join half a second after the title screen; one run for
+r7, two for r16 and r17. Of r16's, the second is the one to compare: in its first the server's socket had brought 125 KB
+before the world showed, 47 to 53 KB in every other run.) With 5 s spent on the port's page choosing a name, the title
+screen comes 18.6 s after Play instead of 23. `check.mjs` said 62 and 69 s for r7 and r16: it looked at the world only
+once the server's list, cached some seconds, named the player; its SHOWN is each page's own since.
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -4583,7 +4593,8 @@ or `laterModal('<modal>', …)` when it watches its own modal; a library with `l
 image over 2 KB by a line in `LATE_IMAGES`; data for another version or a rare case as a file the code fetches. Code that
 must listen from the world's start (packet handlers, stores) stays, its screen apart. `mc_check_dist` weighs each build
 (`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: 1,800 KB before the
-title screen, 1,110 more before a world. A ceiling is raised only for what every first visit must have.
+title screen, 1,110 more before a world (the language, the block models' and the mob models' chunks apart). A ceiling is
+raised only for what every first visit must have.
 
 To see what came in, then to measure:
 
