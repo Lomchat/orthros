@@ -1,0 +1,2055 @@
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index 9055074..a154b23 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -414,14 +414,14 @@ index de27bf540fae291aa42813411efee115d9a788fe..b0b103841c06d12d32b53ba1f4805454
+          }}
+        />
+ diff --git a/src/components/InventoryWindow/BeaconEffects.tsx b/src/components/InventoryWindow/BeaconEffects.tsx
+-index 3399f95091273b4bb64468f1e22707f22e1760ec..9308afb1c8fec79145c75b9d050973f65fceba99 100644
++index 3399f95091273b4bb64468f1e22707f22e1760ec..a5d92e85ded86b76505ca241493f741588a17ea3 100644
+ --- a/src/components/InventoryWindow/BeaconEffects.tsx
+ +++ b/src/components/InventoryWindow/BeaconEffects.tsx
+ @@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
+  import { useInventoryContext } from '../../context/InventoryContext'
+  import { useTextures } from '../../context/TextureContext'
+  import { useScale } from '../../context/ScaleContext'
+-+import { vanillaTextStyle } from './vanillaText'
+++import { centeredText, vanillaTextStyle } from './vanillaText'
+  
+  // Bundled payment item textures (not available via texture provider in the full client)
+  import netherite_ingot_png from '../../assets/beacon/netherite_ingot.png'
+@@ -462,9 +462,10 @@ index 3399f95091273b4bb64468f1e22707f22e1760ec..9308afb1c8fec79145c75b9d050973f6
+ -    fontFamily: "'Minecraft', monospace",
+ -    color: '#E0E0E0',
+ -    textShadow: 'none',
+-     transform: 'translateX(-50%)',
++-    transform: 'translateX(-50%)',
+ -    whiteSpace: 'nowrap',
+ -    pointerEvents: 'none',
+++    ...centeredText(scale, 'up'),
+    })
+  
+    return (
+@@ -1103,14 +1104,14 @@ index ea5b9db3d1d3be520e09e8d4377e594de2033543..6824825c1743977e0101eab3cb32f330
+              width: 24 * scale,
+              height: 24 * scale,
+ diff --git a/src/components/InventoryWindow/InventoryBackground.tsx b/src/components/InventoryWindow/InventoryBackground.tsx
+-index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..1bd1094f5ed19ac14898834654ed786d3fadd65d 100644
++index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..fe598ca66dd9ca460eee0c642ff30c1c30fb9158 100644
+ --- a/src/components/InventoryWindow/InventoryBackground.tsx
+ +++ b/src/components/InventoryWindow/InventoryBackground.tsx
+ @@ -3,6 +3,7 @@ import { useTextures } from '../../context/TextureContext'
+  import { useScale } from '../../context/ScaleContext'
+  import { MessageFormattedString } from '../Text/MessageFormattedString'
+  import type { InventoryTypeDefinition } from '../../registry'
+-+import { vanillaTextStyle } from './vanillaText'
+++import { centeredText, vanillaTextStyle } from './vanillaText'
+  
+  /**
+   * For generic_9xN (N < 6): CSS-stitch the 6-row generic_54 texture using two
+@@ -1131,7 +1132,7 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..1bd1094f5ed19ac14898834654ed786d
+    showDebug
+  }: InventoryBackgroundProps) {
+    const textures = useTextures()
+-@@ -112,26 +116,39 @@ export function InventoryBackground({
++@@ -112,26 +116,40 @@ export function InventoryBackground({
+              alt=""
+              aria-hidden
+              draggable={false}
+@@ -1151,11 +1152,13 @@ index 4db1b4e47acc129fd782d7323ca394a2e9d63fa6..1bd1094f5ed19ac14898834654ed786d
+ +            ...vanillaTextStyle(scale, '#404040', false),
+              position: 'absolute',
+              top: (6 + (definition.titleOffset?.y ?? 0)) * scale,
+-             left: (8 + (definition.titleOffset?.x ?? 0)) * scale,
++-            left: (8 + (definition.titleOffset?.x ?? 0)) * scale,
+ -            fontSize: 7 * scale,
+ -            fontFamily: "'Minecraftia', 'Minecraft', monospace",
+ -            pointerEvents: 'none',
+ -            lineHeight: 1,
+++            left: (definition.titleCentered ? definition.backgroundWidth / 2 : 8 + (definition.titleOffset?.x ?? 0)) * scale,
+++            ...(definition.titleCentered ? centeredText(scale, 'down') : {}),
+            }}
+          >
+ -          <MessageFormattedString text={title} fallbackColor="#404040" />
+@@ -1345,7 +1348,7 @@ index d2b1e5cb20dad7f299c4b6e0fbedec33b771a27d..adaeb50c9c0235cfe1ae940073e289a5
+          position: 'absolute',
+          left: (x + visibleX) * scale,
+ diff --git a/src/components/InventoryWindow/VillagerTradeList.tsx b/src/components/InventoryWindow/VillagerTradeList.tsx
+-index 95face0120cdbccb64cccab5c077b72a7db42374..9a59bf494fab4dc49a2b9ac5d8b9d6ad841584d2 100644
++index 95face0120cdbccb64cccab5c077b72a7db42374..e2b2c05b916630b8370f6c458346edcfe3cd467b 100644
+ --- a/src/components/InventoryWindow/VillagerTradeList.tsx
+ +++ b/src/components/InventoryWindow/VillagerTradeList.tsx
+ @@ -1,136 +1,446 @@
+@@ -1360,7 +1363,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..9a59bf494fab4dc49a2b9ac5d8b9d6ad
+  import { Tooltip } from '../Tooltip'
+ +import { MessageFormattedString } from '../Text/MessageFormattedString'
+ +import { bundleItemsToShow } from '../Tooltip/BundleTooltip'
+-+import { vanillaTextStyle } from './vanillaText'
+++import { centeredText, vanillaTextStyle } from './vanillaText'
+ +import { useChoiceNavigation } from '../../hooks/useChoiceNavigation'
+  
+ -interface TradeRowProps {
+@@ -1464,7 +1467,7 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..9a59bf494fab4dc49a2b9ac5d8b9d6ad
+ +        position: 'absolute',
+ +        top: LABEL_Y * scale,
+ +        left: centerX * scale,
+-+        transform: 'translateX(-50%)',
+++        ...centeredText(scale, 'up'),
+ +        // (the game's font size: vanillaText)
+ +        ...vanillaTextStyle(scale, LABEL_COLOR, false),
+ +      }}
+@@ -1903,10 +1906,10 @@ index 95face0120cdbccb64cccab5c077b72a7db42374..9a59bf494fab4dc49a2b9ac5d8b9d6ad
+  }
+ diff --git a/src/components/InventoryWindow/vanillaText.ts b/src/components/InventoryWindow/vanillaText.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..dd0b3ceb2a3dd7475d73b6deb27d303e34d47e76
++index 0000000000000000000000000000000000000000..31f85d9109e3d691ddcd332e12acc2524360702c
+ --- /dev/null
+ +++ b/src/components/InventoryWindow/vanillaText.ts
+-@@ -0,0 +1,24 @@
++@@ -0,0 +1,38 @@
+ +import type React from 'react'
+ +import { getColorShadow } from '../Text/MessageFormatted'
+ +
+@@ -1923,12 +1926,26 @@ index 0000000000000000000000000000000000000000..dd0b3ceb2a3dd7475d73b6deb27d303e
+ +    fontSize: 10 * scale,
+ +    lineHeight: '0.7em',
+ +    color,
+-+    whiteSpace: 'nowrap',
+++    // (every space of a server's title kept, as the game draws it)
+++    whiteSpace: 'pre',
+ +    textShadow: shadow ? `${scale}px ${scale}px 0 ${getColorShadow(color)}` : 'none',
+ +    pointerEvents: 'none',
+ +  }
+ +}
+ +
+++let canRound: boolean | undefined
+++/**
+++ * (Orthros) A text centred on its `left` in whole font pixels, as the game's integers place it: half its width left of it,
+++ * cut to a whole pixel — `up`, the game's x − width / 2 — or the pixel further — `down`, its (window − width) / 2. (A
+++ * browser without CSS's round(), Chrome before 125: a half pixel off when the width is odd.)
+++ */
+++export function centeredText(scale: number, rounding: 'up' | 'down'): React.CSSProperties {
+++  // (a tenth of a CSS pixel: the width the browser measures, a hair over or under whole pixels)
+++  const transform = `translateX(round(${rounding}, -50% ${rounding === 'up' ? '-' : '+'} 0.1px, ${scale}px))`
+++  canRound ??= typeof CSS !== 'undefined' && CSS.supports('transform', transform)
+++  return { transform: canRound ? transform : 'translateX(-50%)' }
+++}
+++
+ +/** The width in font pixels of digits in the game's default font (each 5 pixels and its 1-pixel spacing). */
+ +export const digitsWidth = (text: string) => text.length * 6
+ diff --git a/src/components/ItemCanvas/ItemCanvas.module.css b/src/components/ItemCanvas/ItemCanvas.module.css
+@@ -1957,7 +1974,7 @@ index 0000000000000000000000000000000000000000..a1bf04346b4c25e13144991a0530a6bb
+ +  animation-iteration-count: infinite, infinite;
+ +}
+ diff --git a/src/components/ItemCanvas/ItemCanvas.tsx b/src/components/ItemCanvas/ItemCanvas.tsx
+-index 2715871dc3e81de209a261a679d115bf4684b47d..896e60769e5267e68c5cdef1da421b7a67fcc87e 100644
++index 2715871dc3e81de209a261a679d115bf4684b47d..384ba05ee3934ae9532ef69f85400bebb4a81fe6 100644
+ --- a/src/components/ItemCanvas/ItemCanvas.tsx
+ +++ b/src/components/ItemCanvas/ItemCanvas.tsx
+ @@ -1,9 +1,11 @@
+@@ -2117,7 +2134,16 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..896e60769e5267e68c5cdef1da421b7a
+  
+    // Font size for count: ~38% of slot size, min 7px, shadow offset = 1 scaled pixel
+    const countFontSize = Math.max(7, Math.round(renderSize * 0.5))
+-@@ -193,8 +296,11 @@ export const ItemCanvas = memo(function ItemCanvas({
++@@ -164,6 +267,8 @@ export const ItemCanvas = memo(function ItemCanvas({
++         width: renderSize,
++         height: renderSize,
++         flexShrink: 0,
+++        // (the glint is added to the icon alone: blended with all of a screen, it takes a blur behind that screen away)
+++        isolation: item.glint ? 'isolate' : undefined,
++         ...style,
++       }}
++     >
++@@ -193,8 +298,11 @@ export const ItemCanvas = memo(function ItemCanvas({
+          />
+        ) : null /* still loading — render nothing (slot stays empty) */}
+  
+@@ -2130,7 +2156,7 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..896e60769e5267e68c5cdef1da421b7a
+          // Derive mcPx from renderSize so the bar always fits the container,
+          // even at fractional scales where contentSize ≠ 16 * round(scale).
+          const mcPx = Math.max(1, Math.floor(renderSize / 16))
+-@@ -202,8 +308,8 @@ export const ItemCanvas = memo(function ItemCanvas({
++@@ -202,8 +310,8 @@ export const ItemCanvas = memo(function ItemCanvas({
+          const bgBottom = mcPx
+          const bgWidth = 13 * mcPx
+          const bgHeight = 2 * mcPx
+@@ -2141,7 +2167,7 @@ index 2715871dc3e81de209a261a679d115bf4684b47d..896e60769e5267e68c5cdef1da421b7a
+          const fillHeight = mcPx
+          const fillBottom = 2 * mcPx
+          return (
+-@@ -230,6 +336,20 @@ export const ItemCanvas = memo(function ItemCanvas({
++@@ -230,6 +338,20 @@ export const ItemCanvas = memo(function ItemCanvas({
+          )
+        })()}
+  
+@@ -2371,7 +2397,7 @@ index ab900d528503b20c393ceca95fb565f28aa120e7..5bd2fe9e97a77b7d781a1e9861d2f808
+  .mobileOverlay {
+    position: fixed;
+ diff --git a/src/components/Slot/Slot.tsx b/src/components/Slot/Slot.tsx
+-index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587f5cabc50 100644
++index 8a5e2305badd7964a539e6b056af50f457613469..e8e1e824f8a30b7f8dd38dc51c6ae7ea96ee46c9 100644
+ --- a/src/components/Slot/Slot.tsx
+ +++ b/src/components/Slot/Slot.tsx
+ @@ -6,7 +6,12 @@ import { ItemCanvas } from '../ItemCanvas'
+@@ -2434,7 +2460,16 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+    } = useInventoryContext()
+  
+    const { contentSize } = useScale()
+-@@ -130,24 +159,66 @@ export function Slot({
++@@ -73,6 +102,8 @@ export function Slot({
++   const labelRef = useRef<HTMLDivElement>(null)
++   const lastClickTimeRef = useRef(0)
++   const [mobileTouchPos, setMobileTouchPos] = useState({ x: 0, y: 0 })
+++  // (the pointer is over the slot: its item's tooltip shows while nothing is carried — AbstractContainerScreen.extractTooltip —,
+++  // a click on it or not)
++   const [showTooltip, setShowTooltip] = useState(false)
++   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
++   const [labelFontSize, setLabelFontSize] = useState<number | undefined>(undefined)
++@@ -130,24 +161,66 @@ export function Slot({
+    const isFocused = !disableFocusSwap && focusedSlot === index
+    const showPKeyNumber = !disableFocusSwap && pKeyActive && index >= 0 && index <= 99
+  
+@@ -2506,7 +2541,7 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+  
+    const handleMouseDown = useCallback(
+      (e: React.MouseEvent) => {
+-@@ -155,19 +226,48 @@ export function Slot({
++@@ -155,19 +228,47 @@ export function Slot({
+        e.preventDefault()
+        dragEndedRef.current = false
+        const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
+@@ -2551,7 +2586,6 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+ +      // (nothing on the cursor: the game clicks at the press — PICKUP, or QUICK_MOVE with Shift —, its release skipped)
+ +      const mode = e.shiftKey ? 'shift' : 'normal'
+ +      if (selectableBundle && mode === 'shift') selectBundleItem(-1)
+-+      setShowTooltip(false)
+ +      sendAction({ type: 'click', slotIndex: index, button, mode })
+ +      pressRef.current.skipNextRelease = true
+      },
+@@ -2561,7 +2595,7 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+    )
+  
+    const handleMouseUp = useCallback(
+-@@ -176,8 +276,38 @@ export function Slot({
++@@ -176,8 +277,38 @@ export function Slot({
+        e.preventDefault()
+        e.stopPropagation()
+        const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
+@@ -2602,7 +2636,7 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+          return
+        }
+  
+-@@ -204,15 +334,17 @@ export function Slot({
++@@ -204,15 +335,17 @@ export function Slot({
+        }
+  
+        // Suppress the second mouseup of a double-click to prevent it from
+@@ -2622,7 +2656,13 @@ index 8a5e2305badd7964a539e6b056af50f457613469..5e484d350241a9c7800b7e705ed67587
+  
+        if (disableFocusSwap && !onClickOverride) {
+          if (button === 'middle') {
+-@@ -240,52 +372,39 @@ export function Slot({
++@@ -234,58 +367,44 @@ export function Slot({
++         if (resultSlot && heldItem && !item && mode === 'normal') {
++           // Cannot place items into result/output slots
++         } else {
++-          if (button === 'left' || button === 'right') setShowTooltip(false)
++           sendAction({ type: 'click', slotIndex: index, button, mode })
++         }
+        }
+        if (isDragging) endDrag()
+      },
+@@ -3336,7 +3376,7 @@ index c7f1e3477667a66c445f462b1021b39558965c4d..5f973511154df18b7d9c55ffe0985b28
+    )
+  }
+ diff --git a/src/components/Tooltip/Tooltip.module.css b/src/components/Tooltip/Tooltip.module.css
+-index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..51823299cec0590fa059d756b68d4a77d0e67be9 100644
++index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..4c7c38e75617f963ce50a79eaa5f874b7d209581 100644
+ --- a/src/components/Tooltip/Tooltip.module.css
+ +++ b/src/components/Tooltip/Tooltip.module.css
+ @@ -1,25 +1,39 @@
+@@ -3372,11 +3412,13 @@ index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..51823299cec0590fa059d756b68d4a77
+ -    inset 0 -1px 0 0 #444444,
+ -    0 0 0 1px #100010;
+ +  line-height: calc(10 * var(--mc-tooltip-px));
+++  /* (its texts as the game draws them: on one line, every space kept — an attribute's line starts with one) */
+++  white-space: pre;
+  }
+  
+  .name {
+ -  font-weight: bold;
+-   white-space: nowrap;
++-  white-space: nowrap;
+ -  margin-bottom: 1px;
+ +  min-height: calc(10 * var(--mc-tooltip-px));
+ +}
+@@ -3387,23 +3429,21 @@ index bbf03267c96cc9aea8d2487f46bba44b99b81e8f..51823299cec0590fa059d756b68d4a77
+ +
+ +/* (Orthros: a line of the game's tooltip; an empty one keeps its height) */
+ +.line {
+-+  white-space: nowrap;
+ +  min-height: calc(10 * var(--mc-tooltip-px));
+  }
+  
+  .section {
+-@@ -28,25 +42,24 @@
++@@ -28,25 +42,22 @@
+  }
+  
+  .enchantment {
+ -  color: #8080ff;
++-  white-space: nowrap;
+ +  color: #aaaaaa;
+-+  white-space: nowrap;
+ +}
+ +
+ +.extraLine {
+ +  color: #ffffff;
+-   white-space: nowrap;
+  }
+  
+  .lore {
+@@ -5008,7 +5048,7 @@ index 0000000000000000000000000000000000000000..410a76cea6e111362adbea1135d9f1d9
+ +  return rows
+ +}
+ diff --git a/src/registry/inventories.ts b/src/registry/inventories.ts
+-index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a456901e226 100644
++index 174f4eccb422d5ffcad64222d581213af48a1652..36f6dd2ae7291d9dea7e5564b092db8d25734646 100644
+ --- a/src/registry/inventories.ts
+ +++ b/src/registry/inventories.ts
+ @@ -1,4 +1,4 @@
+@@ -5136,7 +5176,35 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+      slots: [
+        { x: 124, y: 35, group: 'result', resultSlot: true },
+        ...gridSlots(3, 3, 30, 17, 'crafting'),
+-@@ -374,7 +446,12 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -251,6 +323,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     backgroundTexture: '1.21.11/textures/gui/container/furnace.png',
++     backgroundWidth: 176,
++     backgroundHeight: 166,
+++    titleCentered: true,
++     properties: {
++       litTime: { dataSlot: 0, description: 'Fuel burn time remaining' },
++       litDuration: { dataSlot: 1, description: 'Max fuel burn time' },
++@@ -291,6 +364,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     backgroundTexture: '1.21.11/textures/gui/container/blast_furnace.png',
++     backgroundWidth: 176,
++     backgroundHeight: 166,
+++    titleCentered: true,
++     properties: {
++       litTime: { dataSlot: 0, description: 'Fuel burn time remaining' },
++       litDuration: { dataSlot: 1, description: 'Max fuel burn time' },
++@@ -331,6 +405,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     backgroundTexture: '1.21.11/textures/gui/container/smoker.png',
++     backgroundWidth: 176,
++     backgroundHeight: 166,
+++    titleCentered: true,
++     properties: {
++       litTime: { dataSlot: 0, description: 'Fuel burn time remaining' },
++       litDuration: { dataSlot: 1, description: 'Max fuel burn time' },
++@@ -371,10 +446,16 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     backgroundTexture: '1.21.11/textures/gui/container/brewing_stand.png',
++     backgroundWidth: 176,
++     backgroundHeight: 166,
+++    titleCentered: true,
+      properties: {
+        brewTime: { dataSlot: 0, description: 'Brew time remaining (0-400)' },
+        fuelLevel: { dataSlot: 1, description: 'Fuel level (0-20)' },
+@@ -5149,7 +5217,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+      progressBars: [
+        {
+          id: 'brew_arrow',
+-@@ -382,25 +459,37 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -382,25 +463,37 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+          direction: 'down',
+          textureX: 0, textureY: 0,
+          spriteTexture: '1.21.11/textures/gui/sprites/container/brewing_stand/brew_progress.png',
+@@ -5196,7 +5264,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        ...playerInv(84),
+      ],
+    },
+-@@ -457,8 +546,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -457,8 +550,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+        bottomLevelClue: { dataSlot: 9, description: 'Bottom enchantment level clue (e.g. I)' },
+      },
+      slots: [
+@@ -5207,7 +5275,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        ...playerInv(84),
+      ],
+    },
+-@@ -470,14 +559,16 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -470,14 +563,16 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      backgroundTexture: '1.21.11/textures/gui/container/smithing.png',
+      backgroundWidth: 176,
+      backgroundHeight: 166,
+@@ -5229,7 +5297,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        { x: 98, y: 48, group: 'result', resultSlot: true },
+        ...playerInv(84),
+      ],
+-@@ -493,6 +584,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -493,6 +588,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+        x: 50,
+        y: 13,
+      },
+@@ -5237,7 +5305,23 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+      slots: [
+        { x: 27, y: 47, group: 'input', label: 'Base' },
+        { x: 76, y: 47, group: 'addition', label: 'Material' },
+-@@ -567,8 +659,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -522,6 +618,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     backgroundTexture: '1.21.11/textures/gui/container/dispenser.png',
++     backgroundWidth: 176,
++     backgroundHeight: 166,
+++    titleCentered: true,
++     slots: [
++       ...gridSlots(3, 3, 62, 17, 'container'),
++       ...playerInv(84),
++@@ -534,6 +631,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++     backgroundTexture: '1.21.11/textures/gui/container/dispenser.png',
++     backgroundWidth: 176,
++     backgroundHeight: 166,
+++    titleCentered: true,
++     slots: [
++       ...gridSlots(3, 3, 62, 17, 'container'),
++       ...playerInv(84),
++@@ -567,8 +665,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      entityDisplay: { x: 26, y: 18, width: 52, height: 52 },
+      entityPlaceholder: 'horse',
+      slots: [
+@@ -5248,7 +5332,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        ...playerInv(84),
+      ],
+    },
+-@@ -583,7 +675,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -583,7 +681,7 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      entityPlaceholder: 'horse',
+      slots: [
+        // Saddle (0); slot 1 (horse armor) is absent for donkeys — gap is intentional
+@@ -5257,7 +5341,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        // Chest items start at index 2; explicit index jumps the counter over the gap
+        ...gridSlots(5, 3, 80, 18, 'chest').map((s, i) => i === 0 ? { ...s, index: 2 } : s),
+        ...playerInv(84),
+-@@ -599,7 +691,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -599,7 +697,8 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      entityDisplay: { x: 26, y: 18, width: 52, height: 52 },
+      entityPlaceholder: 'llama',
+      slots: [
+@@ -5267,7 +5351,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        ...gridSlots(5, 3, 80, 18, 'chest').map((s, i) => i === 0 ? { ...s, index: 2 } : s),
+        ...playerInv(84),
+      ],
+-@@ -609,13 +702,16 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -609,13 +708,16 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      name: 'villager',
+      aliases: ['merchant'],
+      title: 'Villager',
+@@ -5286,7 +5370,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        ...gridSlots(9, 3, 108, 84, 'inventory'),
+        ...hotbarSlots(142, 108),
+      ],
+-@@ -652,6 +748,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -652,6 +754,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      backgroundTexture: '1.21.11/textures/gui/container/cartography_table.png',
+      backgroundWidth: 176,
+      backgroundHeight: 166,
+@@ -5296,7 +5380,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+      slots: [
+        { x: 15, y: 15, group: 'input', label: 'Map' },
+        { x: 15, y: 52, group: 'input', label: 'Paper/Map' },
+-@@ -666,11 +765,14 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -666,11 +771,14 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      backgroundTexture: '1.21.11/textures/gui/container/loom.png',
+      backgroundWidth: 176,
+      backgroundHeight: 166,
+@@ -5316,7 +5400,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+        ...playerInv(84),
+      ],
+    },
+-@@ -681,6 +783,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -681,6 +789,9 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+      backgroundTexture: '1.21.11/textures/gui/container/stonecutter.png',
+      backgroundWidth: 176,
+      backgroundHeight: 166,
+@@ -5326,7 +5410,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+      slots: [
+        { x: 20, y: 33, group: 'input' },
+        { x: 143, y: 33, group: 'result', resultSlot: true },
+-@@ -742,9 +847,18 @@ export const inventoryDefinitions = makeInventoryDefinitions({
++@@ -742,9 +853,18 @@ export const inventoryDefinitions = makeInventoryDefinitions({
+   * Format: versioned mc-assets path, e.g. "1.21.11/textures/gui/sprites/container/anvil/text_field.png"
+   */
+  export const registryExtraTextures: string[] = [
+@@ -5345,7 +5429,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+    // Furnace / blast furnace / smoker progress bar sprites
+    '1.21.11/textures/gui/sprites/container/furnace/lit_progress.png',
+    '1.21.11/textures/gui/sprites/container/furnace/burn_progress.png',
+-@@ -755,6 +869,7 @@ export const registryExtraTextures: string[] = [
++@@ -755,6 +875,7 @@ export const registryExtraTextures: string[] = [
+    // Brewing stand progress bar sprites
+    '1.21.11/textures/gui/sprites/container/brewing_stand/brew_progress.png',
+    '1.21.11/textures/gui/sprites/container/brewing_stand/fuel_length.png',
+@@ -5353,7 +5437,7 @@ index 174f4eccb422d5ffcad64222d581213af48a1652..8faa374b05ac934c69e95f2490266a45
+    // Enchanting table slot backgrounds & level icons
+    '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot.png',
+    '1.21.11/textures/gui/sprites/container/enchanting_table/enchantment_slot_disabled.png',
+-@@ -779,4 +894,36 @@ export const registryExtraTextures: string[] = [
++@@ -779,4 +900,36 @@ export const registryExtraTextures: string[] = [
+    '1.21.11/textures/mob_effect/jump_boost.png',
+    '1.21.11/textures/mob_effect/strength.png',
+    '1.21.11/textures/mob_effect/regeneration.png',
+@@ -5413,7 +5497,7 @@ index 0000000000000000000000000000000000000000..3690d25ed38e7d335a8ea9fd205a7be8
+ +  return steps(e)
+ +}
+ diff --git a/src/types.ts b/src/types.ts
+-index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..63eefbf3aceb86947363050491d8548deae3284d 100644
++index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..f9947fbea08526029e7b9f849563dfbd8c1ee8ed 100644
+ --- a/src/types.ts
+ +++ b/src/types.ts
+ @@ -27,10 +27,61 @@ export interface ItemStack {
+@@ -5569,10 +5653,12 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..63eefbf3aceb86947363050491d8548d
+  }
+  
+  export interface EntityDisplayArea {
+-@@ -180,6 +270,18 @@ export interface InventoryTypeDefinition {
++@@ -180,6 +270,20 @@ export interface InventoryTypeDefinition {
+    playerInventoryOffset?: { x: number; y: number }
+    /** Pixel offset applied to the title position relative to the default (6px top, 8px left). */
+    titleOffset?: { x: number; y: number }
+++  /** (Orthros) The title centred over the window (the game's titleLabelX = (imageWidth − its width) / 2), in place of 8px left. */
+++  titleCentered?: boolean
+ +  /**
+ +   * Pixel offset of the player inventory's label ("Inventory", drawn by the game's container screens) from its default
+ +   * place: 8px left, 94px above the bottom.
+@@ -5588,7 +5674,7 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..63eefbf3aceb86947363050491d8548d
+    properties?: Record<string, { dataSlot: number; description: string }>
+    windowType?: number | string
+    hasTitle?: boolean
+-@@ -232,6 +334,11 @@ export interface TradeOffer {
++@@ -232,6 +336,11 @@ export interface TradeOffer {
+    priceMultiplier: number
+    demand: number
+    specialPrice: number
+@@ -5600,7 +5686,7 @@ index 3a1ab3e5ea804b6f338e571a6a34b166b4979e00..63eefbf3aceb86947363050491d8548d
+  }
+  
+  export interface VillagerWindowState extends InventoryWindowState {
+-@@ -241,6 +348,12 @@ export interface VillagerWindowState extends InventoryWindowState {
++@@ -241,6 +350,12 @@ export interface VillagerWindowState extends InventoryWindowState {
+    villagerXp: number
+    isRegularVillager: boolean
+    canRestock: boolean
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 265a8a0..c30db9a 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -1767,10 +1767,10 @@ index 87386df762b831464e2b98adfc17fa580832bf00..87550a912dc7d0f31a80601290b181e7
+          if (!blockModelsResolved[name] && !hasStandardDisplay) {
+ diff --git a/src/lib/itemDisplay.ts b/src/lib/itemDisplay.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..aff1af55904ebc54f81ba398f0e305eb5cc0f573
++index 0000000000000000000000000000000000000000..d71b18ab36e42086e19aef55238134a3fb6e9400
+ --- /dev/null
+ +++ b/src/lib/itemDisplay.ts
+-@@ -0,0 +1,172 @@
++@@ -0,0 +1,173 @@
+ +//@ts-nocheck
+ +// (Orthros) Item models' display transforms, as the game applies them (ItemTransform.apply): an item model's `display`
+ +// block for each context (first and third person in either hand, on the ground, in a frame, on the head…), found up its
+@@ -1852,8 +1852,9 @@ index 0000000000000000000000000000000000000000..aff1af55904ebc54f81ba398f0e305eb
+ +  if (own) return own
+ +  const model = store?.get(version, key)
+ +  if (!model) return undefined
+-+  // (an inventory sprite the store put in place of a special model's base: no display of its own)
+-+  if (typeof model.textures?.layer0 === 'string' && model.textures.layer0.startsWith('invsprite_')) return undefined
+++  // (an inventory sprite the store put in place of a special model's base: no display of its own — a dyed shulker box's is
+++  // the undyed one's, item/template_shulker_box's)
+++  if (typeof model.textures?.layer0 === 'string' && model.textures.layer0.startsWith('invsprite_')) return /^item\/\w+_shulker_box$/.test(key) ? { parent: 'item/shulker_box' } : undefined
+ +  return model
+ +}
+ +
+@@ -9860,10 +9861,10 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
+  
+ diff --git a/src/three/bannerItems.ts b/src/three/bannerItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..863795ecfdd70ce40f585cd59698def31b1fd0ba
++index 0000000000000000000000000000000000000000..0f04f396b65b02e685f29d5f8b4ca52e08d95c7a
+ --- /dev/null
+ +++ b/src/three/bannerItems.ts
+-@@ -0,0 +1,326 @@
++@@ -0,0 +1,343 @@
+ +//@ts-nocheck
+ +// (Orthros) Banners and shields as items, with their patterns, as the game's BannerSpecialRenderer and
+ +// ShieldSpecialRenderer draw them (BannerRenderer.submitPatterns): the banner's or shield's texture
+@@ -9883,8 +9884,11 @@ index 0000000000000000000000000000000000000000..863795ecfdd70ce40f585cd59698def3
+ +import { bannerLayers, DYE_DIFFUSE_COLORS, DYE_NAMES, entityImage, type BannerLayer } from './bannerRenderer'
+ +
+ +export type PatternedKind = 'banner' | 'shield'
+-+/** A banner or shield to draw with its patterns: its base colour (a dye's name) and its layers, bottom first */
+-+export type PatternedLook = { kind: PatternedKind; color: string; layers: BannerLayer[] }
+++/**
+++ * A banner or shield to draw with its patterns: its base colour (a dye's name; none: a shield on its no-pattern texture,
+++ * ShieldSpecialRenderer's without patterns nor base colour) and its layers, bottom first
+++ */
+++export type PatternedLook = { kind: PatternedKind; color?: string; layers: BannerLayer[] }
+ +
+ +const bare = (value: unknown) => String(value ?? '').replace(/^minecraft:/, '')
+ +
+@@ -9935,6 +9939,19 @@ index 0000000000000000000000000000000000000000..863795ecfdd70ce40f585cd59698def3
+ +  return undefined
+ +}
+ +
+++/**
+++ * A plain banner's or shield's look from its item model's special part (getItemModelResolved: minecraft:banner,
+++ * minecraft:shield), for its inventory icon: the game draws it as the patterned ones, at the screen's resolution; the store
+++ * has a 16-pixel sprite of it. Undefined for another special model.
+++ */
+++export function plainItemLook(special: { type?: string; color?: string } | undefined): PatternedLook | undefined {
+++  const type = bare(special?.type)
+++  if (type === 'shield') return { kind: 'shield', layers: [] }
+++  if (type !== 'banner') return undefined
+++  const color = bare(special!.color) || 'white'
+++  return DYE_NAMES.includes(color) ? { kind: 'banner', color, layers: [] } : undefined
+++}
+++
+ +export const patternedKey = (look: PatternedLook) => `${look.kind}|${look.color}|${look.layers.map(layer => `${layer.pattern}:${layer.color}`).join(',')}`
+ +
+ +// ---------------------------------------------------------------- the texture
+@@ -9943,17 +9960,18 @@ index 0000000000000000000000000000000000000000..863795ecfdd70ce40f585cd59698def3
+ + * Each kind's texture, the masks' folder and the part of the texture its patterns cover (the flag's box, uv (0, 0) of 20 by
+ + * 40 by 1: 42 by 41 pixels; the shield's plate, uv (0, 0) of 12 by 22 by 1: 26 by 23)
+ + */
+-+const KINDS: Record<PatternedKind, { texture: string; masks: string; cover: [number, number, number, number] }> = {
+++const KINDS: Record<PatternedKind, { texture: string; plain?: string; masks: string; cover: [number, number, number, number] }> = {
+ +  banner: { texture: 'textures/entity/banner/banner_base.png', masks: 'textures/entity/banner', cover: [0, 0, 42, 41] },
+-+  shield: { texture: 'textures/entity/shield/shield_base.png', masks: 'textures/entity/shield', cover: [0, 0, 26, 23] }
+++  shield: { texture: 'textures/entity/shield/shield_base.png', plain: 'textures/entity/shield/shield_base_nopattern.png', masks: 'textures/entity/shield', cover: [0, 0, 26, 23] }
+ +}
+ +const TEXTURE_SIZE = 64
+ +
+ +/** Draws the look's texture on a 64-pixel canvas; false when the kind's own texture could not be had */
+ +export async function composePatterned(look: PatternedLook, canvas: OffscreenCanvas | HTMLCanvasElement): Promise<boolean> {
+ +  const kind = KINDS[look.kind]
+-+  const layers = [{ pattern: 'base', color: look.color }, ...look.layers]
+-+  const [base, ...masks] = await Promise.all([entityImage(kind.texture), ...layers.map(layer => entityImage(`${kind.masks}/${layer.pattern}.png`))])
+++  const plain = look.color === undefined ? kind.plain : undefined
+++  const layers = plain ? [] : [{ pattern: 'base', color: look.color }, ...look.layers]
+++  const [base, ...masks] = await Promise.all([entityImage(plain ?? kind.texture), ...layers.map(layer => entityImage(`${kind.masks}/${layer.pattern}.png`))])
+ +  if (!base) return false
+ +  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D
+ +  ctx.imageSmoothingEnabled = false
+@@ -10139,7 +10157,7 @@ index 0000000000000000000000000000000000000000..863795ecfdd70ce40f585cd59698def3
+ +const flatShade = (normal: THREE.Vector3) => Math.min(1, 0.6 * FLAT_LIGHTS.reduce((sum, light) => sum + Math.max(0, light.dot(normal)), 0) + 0.4)
+ +
+ +/**
+-+ * The inventory's icon of a banner or shield with its patterns (`size` pixels for the slot's 16): the model on its texture,
+++ * The inventory's icon of a banner or shield, with its patterns or plain (`size` pixels for the slot's 16): the model on its texture,
+ + * placed by its model's gui display transform (item/template_banner, item/shield) as the game draws a 3D item in a slot —
+ + * 16 pixels a block, y down, orthographic —, its faces shaded by the GUI's flat item lighting. Undefined when the texture
+ + * could not be had.
+@@ -14538,7 +14556,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58eb4dc6a7 100644
++index b821d1897a4c4709676891643f85684014e4ff02..d04cc2bae3d26dee0f864a972fad5be9d337ba54 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
+@@ -15183,7 +15201,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,20 +902,60 @@ export class Entities {
++@@ -505,22 +902,62 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -15195,8 +15213,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsTexturesUpdated', () => this.reloadEntities(), signal)
+ +    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsInventoryReady', () => this.reloadEntities(), signal)
+ +    whenLegacyModels(() => this.drawAwaitingModels(), signal)
+-   }
+- 
+++  }
+++
+ +  /**
+ +   * (Orthros) The renderer's older models are here (entity/legacyModels.ts): the entities made without them made again, as
+ +   * they are now — those only: the others keep what came since their spawn
+@@ -15208,8 +15226,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +      this.update({ ...entity, delete: true } as SceneEntity['originalEntity'], {})
+ +      this.update(entity, {})
+ +    }
+-+  }
+-+
++   }
++ 
+ +  /** (Orthros) 'basic': the game's hitboxes (F3 + B, entityHitbox.ts) on every entity, the local player's model included */
+    setDebugMode(mode: string, entity: THREE.Object3D | null = null) {
+      this.debugMode = mode
+@@ -15226,13 +15244,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +        mesh.add(hitbox)
+        }
+ -      // todo advanced
+--    }
+ +      if (!hitbox) continue
+ +      hitbox.visible = this.debugMode === 'basic'
+ +      if (hitbox.visible) this.syncEntityHitbox(mesh as SceneEntity)
+-+    }
+-+  }
+-+
++     }
++   }
++ 
+ +  /** The hitbox of an entity sized for it now: its pose, its view, the parent's rotation undone (each frame while shown) */
+ +  private syncEntityHitbox(entity: SceneEntity) {
+ +    const hitbox = entity.children.find(c => c.name === 'debug')
+@@ -15250,9 +15267,11 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +      look?.yaw ?? entity.userData._lookYaw ?? original.yaw ?? 0,
+ +      look?.pitch ?? entity.userData._lookPitch ?? original.pitch ?? 0
+ +    )
+-   }
+- 
+++  }
+++
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
++     this.currentlyRendering = rendering && this.isRenderingAllowed()
++     this.setSceneAttached(this.currentlyRendering, entity)
+ @@ -561,17 +998,31 @@ export class Entities {
+  
+    render() {
+@@ -16012,6 +16031,9 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ -  playAnimation(entityPlayerId, animation: 'walking' | 'running' | 'oneSwing' | 'idle' | 'crouch' | 'crouchWalking' | 'riding') {
+ -    const playerObject =
+ -      entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : (this.getPlayerObject(entityPlayerId) ?? this.playerEntity?.playerObject)
++-
++-    if (!playerObject) return
++-    this.applyMovementAnimation(playerObject, animation)
+ +  /**
+ +   * A player model's movement animation or swing (oneSwingOffHand: the off hand's); a mob's swing (its model's arms:
+ +   * mobAnimation.ts); `event:<n>`: an entity event (entity_status) its model plays (a sheep grazing, an iron golem's
+@@ -16031,9 +16053,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +    }
+ +    // (another entity's id is never the local player's model: a mob's swing made the player's own model swing)
+ +    const playerObject = entityPlayerId === 'player_entity' ? this.playerEntity?.playerObject : this.getPlayerObject(entityPlayerId)
+- 
+--    if (!playerObject) return
+--    this.applyMovementAnimation(playerObject, animation)
+++
+ +    if (!playerObject) {
+ +      if (animation !== 'oneSwing') return
+ +      ;(this.entities[entityPlayerId]?.userData[MOB_RIG_USER_DATA_KEY] as MobRig | undefined)?.swing()
+@@ -16072,7 +16092,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +      const built = buildSpecialItem(this.worldRenderer, special)
+ +      if (built) {
+ +        if (built.glint && hasGlint(lookItem(item))) addGlintOverlay(built.object, built.glint)
+-+        return this.placeItemDisplay({ mesh: built.object, isBlock: true, modelName: madeName, cleanup: built.cleanup }, textureUv.displayModel, display)
+++        return this.placeItemDisplay({ mesh: built.object, isBlock: true, modelName: madeName, cleanup: blockItemCleanup(built.object, built.cleanup) }, textureUv.displayModel, display)
+ +      }
+ +      // (not drawable: the flat item below, under the same name — else every caller comparing it would make it again)
+ +    }
+@@ -16092,7 +16112,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+        )
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1136,14 +1984,22 @@ export class Entities {
++@@ -1136,14 +1984,23 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -16111,13 +16131,14 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+          mesh: outerGroup,
+          isBlock: true,
+ -        modelName: textureUv.modelName
+-+        modelName: madeName
+++        modelName: madeName,
+++        cleanup: blockItemCleanup(outerGroup)
+        }
+ +      return display ? this.placeItemDisplay(madeBlock, textureUv.displayModel, display) : madeBlock
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +2008,11 @@ export class Entities {
++@@ -1152,6 +2009,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -16129,7 +16150,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +2024,14 @@ export class Entities {
++@@ -1163,9 +2025,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -16145,7 +16166,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +2039,49 @@ export class Entities {
++@@ -1173,17 +2040,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -16199,7 +16220,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2093,8 @@ export class Entities {
++@@ -1195,7 +2094,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -16209,7 +16230,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2102,12 @@ export class Entities {
++@@ -1203,6 +2103,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -16222,7 +16243,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2143,17 @@ export class Entities {
++@@ -1238,8 +2144,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -16242,7 +16263,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1253,13 +2167,15 @@ export class Entities {
++@@ -1253,13 +2168,15 @@ export class Entities {
+            entity.name === 'tnt' || entity.type === 'projectile'
+              ? { name: entity.name }
+              : entity.name === 'falling_block'
+@@ -16260,7 +16281,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1271,6 +2187,9 @@ export class Entities {
++@@ -1271,6 +2188,9 @@ export class Entities {
+              } else {
+                mesh.scale.set(2, 2, 2)
+                mesh.position.set(0, 0.5, 0)
+@@ -16270,7 +16291,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+              }
+              // set faces
+              // mesh.position.set(targetPos.x + 0.5 + 2, targetPos.y + 0.5, targetPos.z + 0.5)
+-@@ -1280,7 +2199,7 @@ export class Entities {
++@@ -1280,7 +2200,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -16279,7 +16300,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+                }
+              }
+  
+-@@ -1292,53 +2211,54 @@ export class Entities {
++@@ -1292,53 +2212,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -16356,7 +16377,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2269,34 @@ export class Entities {
++@@ -1349,16 +2270,34 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -16395,7 +16416,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,28 +2307,30 @@ export class Entities {
++@@ -1369,28 +2308,30 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -16439,7 +16460,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+        let nameTagTextOpacity: any
+        if (textDisplayMeta?.text_opacity) {
+          const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
+-@@ -1403,6 +2343,7 @@ export class Entities {
++@@ -1403,6 +2344,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -16447,7 +16468,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2357,10 @@ export class Entities {
++@@ -1416,69 +2358,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -16518,7 +16539,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2373,9 @@ export class Entities {
++@@ -1491,7 +2374,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -16529,7 +16550,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2384,7 @@ export class Entities {
++@@ -1500,9 +2385,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -16540,7 +16561,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2398,45 @@ export class Entities {
++@@ -1516,35 +2399,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -16602,7 +16623,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2450,161 @@ export class Entities {
++@@ -1558,6 +2451,161 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -16764,7 +16785,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1596,6 +2643,18 @@ export class Entities {
++@@ -1596,6 +2644,18 @@ export class Entities {
+      syncBoatPaddleAnimationTargets(animState, leftActive, rightActive)
+    }
+  
+@@ -16783,7 +16804,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+    updateEntityPosition(
+      entity: SceneEntity['originalEntity'],
+      justAdded: boolean,
+-@@ -1604,13 +2663,47 @@ export class Entities {
++@@ -1604,13 +2664,47 @@ export class Entities {
+    ) {
+      const e = this.entities[entity.id]
+      if (!e) return
+@@ -16831,7 +16852,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2713,8 @@ export class Entities {
++@@ -1620,7 +2714,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -16841,7 +16862,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2729,14 @@ export class Entities {
++@@ -1635,13 +2730,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -16858,14 +16879,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1651,18 +2746,25 @@ export class Entities {
++@@ -1651,18 +2747,25 @@ export class Entities {
+          targetYaw = headYawWorld
+        }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+ -      targetYaw = entity.yaw
+--    }
+ +      targetYaw = entity.name === 'cushion' ? cushionYaw(entity.yaw) : entity.yaw
+-+    }
++     }
+ +    // (Orthros) a living entity's yRot eased here, its body turned from it each frame as the game's client turns it
+ +    // (turnBody: bodyRotation.ts)
+ +    const turn = this.bodyTurnOf(e, entity, targetYaw)
+@@ -16890,7 +16910,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+        }
+      }
+  
+-@@ -1721,29 +2823,67 @@ export class Entities {
++@@ -1721,29 +2824,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -16969,7 +16989,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2891,473 @@ export class Entities {
++@@ -1751,12 +2892,473 @@ export class Entities {
+      })
+    }
+  
+@@ -17197,7 +17217,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +      // (the local player's team is the player state's: its model's data is the bot's own entity, without one)
+ +      const team = e === this.playerEntity ? state.team : data.team
+ +      list.push({ root: e, color: teamColor(team) })
+-+    }
++     }
+ +    return list
+ +  }
+ +
+@@ -17356,7 +17376,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +        continue
+ +      }
+ +      involved.push(e)
+-     }
+++    }
+ +    if (involved.length === 0) {
+ +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
+ +      return
+@@ -17448,7 +17468,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3367,8 @@ export class Entities {
++@@ -1766,7 +3368,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -17458,7 +17478,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3378,11 @@ export class Entities {
++@@ -1776,10 +3379,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -17472,7 +17492,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3396,24 @@ export class Entities {
++@@ -1793,21 +3397,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -17505,7 +17525,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3428,58 @@ export class Entities {
++@@ -1822,11 +3429,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -17566,7 +17586,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3567,16 @@ export class Entities {
++@@ -1914,33 +3568,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -17609,14 +17629,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,25 +3624,140 @@ export class Entities {
++@@ -1988,25 +3625,255 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+ -    if (!entityMesh || !entity.equipment) return
+ +    if (!entityMesh) return
+++    // (Orthros) the local player's own model: the third person's, and its inventory's (previewPlayer)
+++    const local = entityMesh === this.playerEntity || !!entityMesh.userData.localPreview
+ +    // (a player model's skin parts and main hand: its swing and its held items on that side)
+-+    const settings = entityMesh.playerObject && entity.type === 'player' ? this.playerModelSettings(entity, entityMesh === this.playerEntity) : undefined
+++    const settings = entityMesh.playerObject && entity.type === 'player' ? this.playerModelSettings(entity, local) : undefined
+ +    if (settings) {
+ +      const { playerObject } = entityMesh
+ +      applyModelParts(playerObject, settings.parts)
+@@ -17643,7 +17665,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +    const mainSide = settings?.leftHanded ? 'left' : 'right'
+ +    // (Orthros) the hand in use (living entity flags: 0x01 using, 0x02 the off hand); the local player's: its own session
+ +    let usingHand: 0 | 1 | undefined
+-+    if (entityMesh === this.playerEntity) {
+++    if (local) {
+ +      const session = this.worldRenderer.playerStateReactive.itemUseSession
+ +      usingHand = session?.status === 'active' ? session.hand : undefined
+ +    } else {
+@@ -17651,7 +17673,6 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +      usingHand = living & 0x01 ? (living & 0x02 ? 1 : 0) : undefined
+ +    }
+ +    // (the local player's stacks are found by the item models' context: no using_item given for them)
+-+    const local = entityMesh === this.playerEntity
+ +    // (Orthros) a mob holding as the game's humanoids: its main hand's item in its main arm, the right one unless it is
+ +    // left-handed (Mob flag 2) — the game's arms (humanoidLayers.ts); else the renderer's own sides
+ +    const gameArms = !isPlayer && holdsAsGame(entity.name)
+@@ -17680,9 +17701,6 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ -      playerObject.backEquipment = entity.equipment.some(item => item?.name === 'elytra') ? 'elytra' : 'cape'
+ -      if (playerObject.backEquipment === 'elytra') {
+ -        void this.loadAndApplyCape(entity.id, elytraTexture)
+--      }
+--      if (playerObject.cape.map === null) {
+--        playerObject.cape.visible = false
+ +  /**
+ +   * (Orthros) A player's elytra as WingsLayer draws it (AvatarRenderer): its skin model's wings while an elytra — an
+ +   * equippable whose asset has wings — is worn in the chest slot, in its owner's cape while the cape is shown
+@@ -17758,11 +17776,127 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +        e.traverse(c => {
+ +          if (c['additionalCleanup']) c['additionalCleanup']()
+ +        })
+++        disposeObject(e)
++       }
++-      if (playerObject.cape.map === null) {
++-        playerObject.cape.visible = false
+++    }
+++  }
+++
+++  /**
+++   * (Orthros) The local player drawn outside the world, in its inventory screens (InventoryScreen, CreativeModeInventoryScreen):
+++   * its third person model again, with that one's skin and cape — dressed by the same code (its skin parts, armour, trims,
+++   * glint, elytra, the items in its hands, arrows stuck in it) and posed as it is now, but for its body's turn and its
+++   * head's, which the screen gives; not in the scene, not lit by the world. `frame` brings all of it up to date, before
+++   * each drawing (false: no skin yet, nothing to show); `look` in radians: the model's yaw, the head's turn from the body
+++   * (the game's sign) and its pitch (up), and its pose, the client's own (not every version or server sends him it).
+++   */
+++  previewPlayer(): { object: THREE.Object3D; frame: (entity: SceneEntity['originalEntity'], look: { yaw: number; headYRot: number; pitch: number; pose: number }) => boolean; dispose: () => void } {
+++    const e = new THREE.Group() as unknown as SceneEntity
+++    e.name = 'entity'
+++    const ud = e.userData
+++    ud.localPreview = true
+++    ud._since = performance.now()
+++    const mesh = new THREE.Group()
+++    mesh.name = 'mesh'
+++    const playerObject = this.setupPlayerObject({} as SceneEntity['originalEntity'], mesh, {})
+++    e.playerObject = playerObject
+++    playerObject.ears.visible = playerObject.cape.visible = playerObject.elytra.visible = false
+++    e.add(mesh)
+++    const { skin, cape, ears, elytra } = playerObject
+++    let disposed = false
+++    // (no third person model — the client draws no entities —: its skin loaded for this one)
+++    let ownSkin: THREE.Texture | undefined
+++    if (!this.playerEntity) {
+++      const url = this.worldRenderer.playerStateReactive.playerSkin || stevePngUrl
+++      loadSkinImage(url)
+++        .then(({ canvas }) => {
+++          if (disposed) return
+++          ownSkin = new THREE.CanvasTexture(canvas)
+++          ownSkin.magFilter = ownSkin.minFilter = THREE.NearestFilter
+++          skin.map = ownSkin as any
+++          skin.modelType = skinModelType(url, canvas)
+++        })
+++        .catch(error => console.error('Error loading skin:', error))
+++    }
+++    /** what it was dressed for last: the same stacks, settings and textures, kept as it is */
+++    let dressed: unknown[] = []
+++    const dress = (entity: SceneEntity['originalEntity'], flags: number) => {
+++      const state = this.worldRenderer.playerStateReactive
+++      const worn = [...(entity.equipment ?? []), state.skinParts, state.mainHand, state.itemUseSession?.status, flags, cape.map, this.worldRenderer.resourcesManager.currentResources]
+++      if (worn.length === dressed.length && worn.every((value, i) => value === dressed[i])) return
+++      dressed = worn
+++      this.updateEntityEquipment(e, entity)
+++      setEntityBodyVisibility(mesh, flags & 0x20 ? 'hidden' : 'visible', playerObject, this.entityLightSharedMaterials())
+++    }
+++    return {
+++      object: e,
+++      frame: (data, look) => {
+++        const entity = { ...data, name: 'player' } as SceneEntity['originalEntity']
+++        e.originalEntity = entity
+++        const world = this.playerEntity
+++        const own = world?.playerObject
+++        if (own) {
+++          if (own.skin.map && own.skin.map !== skin.map) {
+++            skin.map = own.skin.map
+++            skin.modelType = own.skin.modelType
+++          }
+++          if (cape.map !== own.cape.map) {
+++            if (elytra.map === cape.map) elytra.map = null
+++            cape.map = own.cape.map
+++            playerObject.userData.elytraKey = undefined
+++          }
+++          if (ears.map !== own.ears.map) ears.map = own.ears.map
+++          ears.visible = own.ears.visible
+++        }
+++        if (!skin.map) return false
+++        ud._living = { ...readLivingMeta(entity, this.mcData), pose: look.pose }
+++        ud._equipment = entity.equipment
+++        dress(entity, ud._living.shared)
+++        applyStuckInBody(e, entity, this.mcData)
+++        // (its moves, its ticked state and its arms' swing: the third person model's, not advanced here)
+++        ud._tick = world?.userData._tick && { ...world.userData._tick }
+++        ud._vel = world?.userData._vel
+++        ud._velAt = world?.userData._velAt
+++        const anim = playerObject.animation as any
+++        const from = own?.animation as any
+++        if (from) for (const key of ['_swingTime', '_swingDuration', '_swingOffHand', '_bodyYaw', 'isRiding']) anim[key] = from[key]
+++        const state = this.worldRenderer.playerStateReactive
+++        const session = state.itemUseSession
+++        // (EntityPortraitWidget: the head level while it glides)
+++        const pitch = ud._living.pose === POSE.FALL_FLYING ? 0 : look.pitch
+++        const root = preparePlayerPose(anim, ud, {
+++          pitch,
+++          headYRot: look.headYRot,
+++          limb: from && { limbSwing: from.javaState.walkPos, limbSwingAmount: from.javaState.walkSpeed },
+++          dt: 0,
+++          ageTicks: (performance.now() - ud._since) / 50,
+++          local: { sneaking: !!state.sneaking, inWater: !!state.inWater, use: session ? { hand: session.hand, action: session.action, elapsedTicks: session.elapsedTicks, status: session.status } : undefined }
+++        })
+++        playerObject.animation!.update(playerObject, 0)
+++        e.rotation.y = look.yaw
+++        applyMeshPose(mesh, rootTransform(rootM, e, 'player', { ...root, bodyYaw: look.yaw }) ? rootM : null)
+++        followArmorParts(e)
+++        return true
+++      },
+++      dispose: () => {
+++        disposed = true
+++        // (its items given back first: a flat one's geometry is shared; then the textures that are the third person model's)
+++        this.addItemModel(e, 'left', undefined, true)
+++        this.addItemModel(e, 'right', undefined, true)
+++        removeHeadItem(e)
+++        applyStuckInBody(e, { name: 'player', metadata: [] }, this.mcData)
+++        e.traverse(c => {
+++          if (c['additionalCleanup']) c['additionalCleanup']()
+++        })
+++        if (elytra.map !== cape.map) elytra.map?.dispose()
+++        elytra.map = cape.map = ears.map = null
+++        ownSkin?.dispose()
+ +        disposeObject(e)
+        }
+      }
+    }
+-@@ -2058,103 +3809,165 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +3925,177 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -17810,23 +17944,22 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ -    } else {
+ -      texturePath = stevePngUrl
+ -    }
+--  }
+++    addHeadItem(worldRenderer, entityMesh as SceneEntity, item)
+++    return
++   }
+ -  const armorMaterial = itemParts[0]
+ -  if (!texturePath) {
+ -    // TODO: Support mirroring on certain parts of the model
+ -    const armorTextureName = `${armorMaterial}_layer_${layer}${overlay ? '_overlay' : ''}`
+ -    texturePath = worldRenderer.resourcesManager.currentResources.customTextures.armor?.textures[armorTextureName]?.src ?? armorTextures[armorTextureName]
+-+    addHeadItem(worldRenderer, entityMesh as SceneEntity, item)
+-+    return
+-   }
+--  if (!texturePath || !armorModel[slotType]) {
+ +  if (slotType === 'head') removeHeadItem(entityMesh)
+ +  let texturePath
+ +  if (isPlayerHead) {
+ +    // (its profile: the item's `profile` component (1.20.5+), else its NBT's; the skin as the game shows it, never fetched
+ +    // from the publisher's site — playerHeadSkinUrl)
+ +    texturePath = playerHeadSkinUrl(itemHeadProfile(item), worldRenderer.worldRendererConfig.skinTexturesProxy)
+-+  }
++   }
++-  if (!texturePath || !armorModel[slotType]) {
+ +  texturePath ??= customTexture ?? layers?.[0]?.url
+ +  // (Orthros) a player head worn: the skull model as CustomHeadLayer draws it, 1.1875 times from the neck — not a helmet
+ +  const model = armorModel[isPlayerHead ? 'player_head' : slotType]
+@@ -17894,12 +18027,6 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ -    addArmorModel(worldRenderer, entityMesh, slotType, item, layer, true)
+ -  } else {
+ -    material.color.setHex(0xff_ff_ff)
+--  }
+--  const group = new THREE.Object3D()
+--  group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
+--  group.add(mesh)
+--
+--  entityMesh.add(mesh)
+ +  mesh.userData.armorKey = key
+ +  // (Orthros) the composed texture: the asset's layers, leather dyed, the trim recoloured (mobTextures.ts). The mesh
+ +  // holds one reference to the one wanted (`armorTexture`) and one to the one shown (`armorTextureShown`) when they
+@@ -17920,12 +18047,16 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +    // (the same composition again — the glint changed —: its new reference given back)
+ +    if (texture === shown) releaseMobTexture(texture)
+ +    mesh['additionalCleanup'] = () => releaseArmorTextures(mesh)
+-+  }
++   }
++-  const group = new THREE.Object3D()
++-  group.name = `armor_${slotType}${overlay ? '_overlay' : ''}`
++-  group.add(mesh)
+ +  material.color.setHex(0xff_ff_ff)
+ +  // (Orthros) the enchantment glint on each layer (EquipmentLayerRenderer: the armour glint texture)
+ +  removeGlintOverlay(mesh)
+ +  if (!isPlayerHead && hasGlint(lookItem(item))) addGlintOverlay(mesh, 'armor')
+-+
++ 
++-  entityMesh.add(mesh)
+ +  if (!mesh.parent) entityMesh.add(mesh)
+  }
+  
+@@ -17992,6 +18123,18 @@ index b821d1897a4c4709676891643f85684014e4ff02..caabff40d9286b899883feb348ecae58
+ +  entityMesh.userData.headItemKey = undefined
+ +}
+ +
+++/**
+++ * (Orthros) What gives back an item made of block models: their geometries, made for it alone (renderBlockThree) where a flat
+++ * item's is shared (itemMesh.ts), then its own `cleanup`. They stayed in every renderer that drew them.
+++ */
+++const blockItemCleanup = (object: THREE.Object3D, cleanup?: () => void) => () => {
+++  object.traverse(c => {
+++    const { geometry } = c as THREE.Mesh
+++    if (geometry?.name === 'block-geometry') geometry.dispose()
+++  })
+++  cleanup?.()
+++}
+++
+ +/** (Orthros) getItemMesh's `orthros:display`: the display context and the hand (lib/itemDisplay.ts). */
+ +export type ItemDisplayRequest = { context: string; leftHand?: boolean; mirror?: boolean }
+ +
+@@ -33213,10 +33356,10 @@ index e83c2b2538e2bb1691a0f39594dd8b579e33983e..7622309250377576d2e9d86ec6e8b2f7
+        const material = new THREE.MeshStandardMaterial({
+ diff --git a/src/three/liveItems.ts b/src/three/liveItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..b753e93439bf7aa9254486c58846c60eb7733795
++index 0000000000000000000000000000000000000000..4dce570eb5bc4882f68daf0f40590692f3a68992
+ --- /dev/null
+ +++ b/src/three/liveItems.ts
+-@@ -0,0 +1,148 @@
++@@ -0,0 +1,149 @@
+ +//@ts-nocheck
+ +// (Orthros) The items drawn in the world whose model reads a property that changes while they are shown — a compass's
+ +// needle, a clock's face, a crossbow being loaded… (lib/itemModelProperties.ts LIVE_ITEM_MODEL_PROPERTIES) —: in item
+@@ -33327,7 +33470,8 @@ index 0000000000000000000000000000000000000000..b753e93439bf7aa9254486c58846c60e
+ +    for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+ +      const entity = (node as any).originalEntity
+ +      if (!entity) continue
+-+      return node === this.host.playerEntity || this.host.entities[entity.id] === node ? node : undefined
+++      // (the local player's model in its inventory: entities.ts previewPlayer)
+++      return node === this.host.playerEntity || node.userData.localPreview || this.host.entities[entity.id] === node ? node : undefined
+ +    }
+ +    return undefined
+ +  }
+@@ -33361,7 +33505,7 @@ index 0000000000000000000000000000000000000000..b753e93439bf7aa9254486c58846c60e
+ +  /** Another entity holding it (LivingEntity: its body's yaw, the entity's drawn yaw in the game's degrees). The local
+ +   * player holds its own items itself (no holder: its wobbling needle). */
+ +  entityOwner(root: THREE.Object3D, id: number | undefined) {
+-+    if (root === this.host.playerEntity) return undefined
+++    if (root === this.host.playerEntity || root.userData.localPreview) return undefined
+ +    return this.owner(root, id, () => 180 - root.rotation.y * DEGREES)
+ +  }
+ +}
+diff --git a/src/advancementsTree.test.ts b/src/advancementsTree.test.ts
+index 47cbc09..9a957cf 100644
+--- a/src/advancementsTree.test.ts
++++ b/src/advancementsTree.test.ts
+@@ -1,4 +1,5 @@
+ import { describe, expect, test } from 'vitest'
++import { createDeserializer } from 'minecraft-protocol/src/transforms/serializer'
+ import { AdvancementsTree, customStatsOf, formatStat, StatsCounter } from './advancementsTree'
+ 
+ const itemNameOf = (id: number) => ({ 1: 'stone', 2: 'oak_log' }[id])
+@@ -89,12 +90,23 @@ describe('advancements', () => {
+     expect(customStatsOf('1.12')).toEqual(rows)
+   })
+ 
+-  test('26.3: the display named x and y, the custom statistics with sleep_in_straw_bed after sleep_in_bed', () => {
++  // (the place in the tab beside the display since 26.3, in it before: read in the wrong one, a tab's advancements were all
++  // drawn on one spot)
++  test('each advancement at its place: a 26.4 server\'s own packet, and an older one\'s', () => {
++    // (Mojang's 26.4 server: advancement grant … only minecraft:story/root)
++    const bytes = Buffer.from('hgEAAxptaW5lY3JhZnQ6c3RvcnkvbWluZV9zdG9uZQEUbWluZWNyYWZ0OnN0b3J5L3Jvb3QBCggACXRyYW5zbGF0ZQAjYWR2YW5jZW1lbnRzLnN0b3J5Lm1pbmVfc3RvbmUudGl0bGUACggACXRyYW5zbGF0ZQApYWR2YW5jZW1lbnRzLnN0b3J5Lm1pbmVfc3RvbmUuZGVzY3JpcHRpb24AmggBAAAAAAAAAgEBCWdldF9zdG9uZQE/gAAAP+AAAB1taW5lY3JhZnQ6c3RvcnkvdXBncmFkZV90b29scwEabWluZWNyYWZ0OnN0b3J5L21pbmVfc3RvbmUBCggACXRyYW5zbGF0ZQAmYWR2YW5jZW1lbnRzLnN0b3J5LnVwZ3JhZGVfdG9vbHMudGl0bGUACggACXRyYW5zbGF0ZQAsYWR2YW5jZW1lbnRzLnN0b3J5LnVwZ3JhZGVfdG9vbHMuZGVzY3JpcHRpb24ApAgBAAAAAAAAAgEBDXN0b25lX3BpY2theGUBQAAAAD/gAAAUbWluZWNyYWZ0OnN0b3J5L3Jvb3QAAQoIAAl0cmFuc2xhdGUAHWFkdmFuY2VtZW50cy5zdG9yeS5yb290LnRpdGxlAAoIAAl0cmFuc2xhdGUAI2FkdmFuY2VtZW50cy5zdG9yeS5yb290LmRlc2NyaXB0aW9uAEIBAAAAAAAAASxtaW5lY3JhZnQ6Z3VpL2FkdmFuY2VtZW50cy9iYWNrZ3JvdW5kcy9zdG9uZQEBDmNyYWZ0aW5nX3RhYmxlAQAAAAA/4AAAAAMabWluZWNyYWZ0OnN0b3J5L21pbmVfc3RvbmUBCWdldF9zdG9uZQAdbWluZWNyYWZ0OnN0b3J5L3VwZ3JhZGVfdG9vbHMBDXN0b25lX3BpY2theGUAFG1pbmVjcmFmdDpzdG9yeS9yb290AQ5jcmFmdGluZ190YWJsZQEAAAGifqYvvAE=', 'base64')
++    const { name, params } = (createDeserializer({ state: 'play', isServer: false, version: '26.4', customPackets: undefined } as any).parsePacketBuffer(bytes) as any).data
++    expect(name).toBe('advancements')
+     const tree = new AdvancementsTree()
+-    const root = entry('story/root', undefined, false)
+-    const displayData = { ...root.value.displayData, xCord: undefined, yCord: undefined, x: 2, y: 1.5 }
+-    tree.update({ reset: true, advancementMapping: [{ key: root.key, value: { ...root.value, displayData } }] }, itemNameOf)
+-    expect([tree.nodes.get('story/root')!.x, tree.nodes.get('story/root')!.y]).toEqual([2, 1.5])
++    tree.update(params, itemNameOf)
++    expect([...tree.nodes.values()].map(({ id, x, y }) => [id, x, y])).toEqual([
++      ['minecraft:story/root', 0, 1.75], ['minecraft:story/mine_stone', 1, 1.75], ['minecraft:story/upgrade_tools', 2, 1.75],
++    ])
++    tree.update({ reset: true, advancementMapping: [entry('story/root', undefined, false)] }, itemNameOf)
++    expect([...tree.nodes.values()].map(({ x, y }) => [x, y])).toEqual([[1, 0.5]])
++  })
++
++  test('26.3: the custom statistics with sleep_in_straw_bed after sleep_in_bed', () => {
+     const names = (version: string) => customStatsOf(version).map(([name]) => name)
+     expect(names('26.2')).toEqual(names('26.1'))
+     expect(names('26.3')).toHaveLength(78)
+diff --git a/src/advancementsTree.ts b/src/advancementsTree.ts
+index 49ad608..5c02d2a 100644
+--- a/src/advancementsTree.ts
++++ b/src/advancementsTree.ts
+@@ -59,16 +59,19 @@ export const stackItemName = (stack: any, itemNameOf: (id: number) => string | u
+   return name ? { name, components: stack.components } : null
+ }
+ 
++/** an advancement of the packet: its place in its tab beside it since 26.3, in its display before (xCord, yCord) */
++export interface AdvancementEntry { key: string, value: any, x?: number, y?: number }
++
+ export interface AdvancementsPacket {
+   reset?: boolean
+-  advancementMapping?: Array<{ key: string, value: any }>
++  advancementMapping?: AdvancementEntry[]
+   identifiers?: string[]
+   progressMapping?: Array<{ key: string, value: Array<{ criterionIdentifier: string, criterionProgress?: unknown }> }>
+   showAdvancements?: boolean
+ }
+ 
+ /** one entry of the packet's advancements as the client keeps it */
+-export const readAdvancement = (key: string, value: any, itemNameOf: (id: number) => string | undefined): Advancement => {
++export const readAdvancement = ({ key, value, x, y }: AdvancementEntry, itemNameOf: (id: number) => string | undefined): Advancement => {
+   const data = value?.displayData
+   const flags = data?.flags ?? {}
+   const display: AdvancementDisplay | undefined = data ? {
+@@ -84,9 +87,8 @@ export const readAdvancement = (key: string, value: any, itemNameOf: (id: number
+     id: key,
+     parent: value?.parentId ?? undefined,
+     display,
+-    // (26.3's packet names them x and y)
+-    x: data?.xCord ?? data?.x ?? 0,
+-    y: data?.yCord ?? data?.y ?? 0,
++    x: x ?? data?.xCord ?? 0,
++    y: y ?? data?.yCord ?? 0,
+     requirements: Array.isArray(value?.requirements) ? value.requirements : [],
+   }
+ }
+@@ -110,7 +112,7 @@ export class AdvancementsTree {
+       this.progress.clear()
+     }
+     for (const id of packet.identifiers ?? []) this.remove(id)
+-    let pending = (packet.advancementMapping ?? []).map(({ key, value }) => readAdvancement(key, value, itemNameOf))
++    let pending = (packet.advancementMapping ?? []).map(entry => readAdvancement(entry, itemNameOf))
+     // (AdvancementTree#addAll: each pass inserts those whose parent is there; what never finds its parent is dropped)
+     while (pending.length) {
+       const next = pending.filter(advancement => {
+diff --git a/src/bannerItems.ts b/src/bannerItems.ts
+index b32630e..b870ff8 100644
+--- a/src/bannerItems.ts
++++ b/src/bannerItems.ts
+@@ -3,10 +3,10 @@
+ // - the banner patterns a banner_patterns component names by registry id: the server's banner_pattern registry
+ //   (registry_data), else the game's own (stationLists.ts bannerPatternEntries) — given to the renderer through the item
+ //   model context (itemModelContext.ts);
+-// - the inventory's icon of a patterned banner or shield, drawn as the game draws it in a slot (the renderer's
++// - the inventory's icon of a banner or shield, patterned or plain, drawn as the game draws it in a slot (the renderer's
+ //   drawPatternedIcon: the model on its texture, the gui display transform, the GUI's flat item lighting), once per look;
+-//   until it is drawn the plain icon shows, and the slot asks again at the next tick (sharedConnectorSetup.ts `live`).
+-import { drawPatternedIcon, patternedItemLook, patternedKey } from 'minecraft-renderer/src/three/bannerItems'
++//   until it is drawn its sprite shows, and the slot asks again at the next tick (sharedConnectorSetup.ts `live`).
++import { drawPatternedIcon, patternedItemLook, patternedKey, plainItemLook, type PatternedLook } from 'minecraft-renderer/src/three/bannerItems'
+ import { bannerPatternEntries } from './react/inventory/stationLists'
+ import { registryEntries } from './react/inventory/itemTooltipLines'
+ 
+@@ -27,14 +27,20 @@ export const bannerPatternAsset = (id: number): string | undefined => {
+ const icons = new Map<string, { url?: string }>()
+ /** (the game draws a 3D item in a slot at the screen's resolution: 16 pixels times the GUI scale — scaleInterface.ts
+  * currentScaling, on window — and the device's pixel ratio) */
+-const iconSize = () => Math.min(128, Math.max(16, Math.round(16 * ((globalThis as any).currentScaling?.scale || 2) * (globalThis.devicePixelRatio || 1))))
++export const iconSize = () => Math.min(128, Math.max(16, Math.round(16 * ((globalThis as any).currentScaling?.scale || 2) * (globalThis.devicePixelRatio || 1))))
+ 
+-/**
+- * The inventory's icon of a stack that is a banner or shield with patterns: `texture` once drawn, `pending` while it is
+- * being drawn (the plain icon shows meanwhile); undefined for any other stack.
+- */
+-export const patternedItemIcon = (item: { name: string, nbt?: any, components?: any[] }): { texture?: string, pending: boolean } | undefined => {
+-  const look = patternedItemLook(item.name, item as any, bannerPatternAsset, (globalThis as any).bot?.version)
++/** An icon drawn here or in react/inventory/specialItemIcon.ts: `texture` once drawn, `pending` while it is being drawn (the sprite shows meanwhile) */
++export type DrawnIcon = { texture?: string, pending: boolean }
++
++/** The inventory's icon of a stack that is a banner or shield with patterns; undefined for any other stack. */
++export const patternedItemIcon = (item: { name: string, nbt?: any, components?: any[] }): DrawnIcon | undefined => (
++  iconOfLook(patternedItemLook(item.name, item as any, bannerPatternAsset, (globalThis as any).bot?.version))
++)
++
++/** The inventory's icon of a plain banner or shield, from its item model's special part (getItemModelResolved); undefined for another model. */
++export const plainBannerIcon = (special: Record<string, any> | undefined): DrawnIcon | undefined => iconOfLook(plainItemLook(special))
++
++const iconOfLook = (look: PatternedLook | undefined): DrawnIcon | undefined => {
+   if (!look) return undefined
+   const size = iconSize()
+   const key = `${patternedKey(look)}|${size}`
+diff --git a/src/react/BossBarOverlay.css b/src/react/BossBarOverlay.css
+index 9589f5c..20bccff 100644
+--- a/src/react/BossBarOverlay.css
++++ b/src/react/BossBarOverlay.css
+@@ -25,7 +25,8 @@
+   text-align: center;
+   color: #fff;
+   margin-bottom: -1px;
+-  white-space: nowrap;
++  /* (a server's runs of spaces kept, as the game draws them) */
++  white-space: pre;
+   overflow: hidden;
+ }
+ .bossbar {
+diff --git a/src/react/GuiItem.tsx b/src/react/GuiItem.tsx
+index 8f6f915..4fcb4e6 100644
+--- a/src/react/GuiItem.tsx
++++ b/src/react/GuiItem.tsx
+@@ -51,7 +51,8 @@ export const GuiItem = ({ item, x, y }: { item: { name: string, components?: unk
+   if (!src) return null
+   const glint = itemGlintTexture(item as any)
+   if (!glint) return <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, imageRendering: 'pixelated', pointerEvents: 'none' }} />
+-  return <div style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, pointerEvents: 'none' }}>
++  // (isolated: the glint is added to the icon alone — blended with all of the screen, it took the menus' blur away)
++  return <div style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, pointerEvents: 'none', isolation: 'isolate' }}>
+     <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: 0, top: 0, width: 16, height: 16, imageRendering: 'pixelated' }} />
+     <ItemGlint icon={src} glint={glint} size={16} />
+   </div>
+diff --git a/src/react/HeldItemName.tsx b/src/react/HeldItemName.tsx
+index f9140e0..6d4f0b5 100644
+--- a/src/react/HeldItemName.tsx
++++ b/src/react/HeldItemName.tsx
+@@ -80,6 +80,7 @@ export default function HeldItemName () {
+         right: 0,
+         fontSize: 10,
+         textAlign: 'center',
++        whiteSpace: 'pre',
+         pointerEvents: 'none',
+       }}
+     >
+diff --git a/src/react/Title.css b/src/react/Title.css
+index b6cf7b9..b6151a2 100644
+--- a/src/react/Title.css
++++ b/src/react/Title.css
+@@ -3,7 +3,8 @@
+     inset: 0;
+     z-index: -1;
+     pointer-events: none;
+-    white-space: nowrap;
++    /* (on one line, a server's runs of spaces kept, as the game draws them) */
++    white-space: pre;
+ }
+ 
+ /* (Orthros) where vanilla draws them (26.1's Gui), in GUI pixels: the text's 10px is the game's size (a pixel of its font
+diff --git a/src/react/deathScreen.css b/src/react/deathScreen.css
+index dd9051b..b7f38a6 100644
+--- a/src/react/deathScreen.css
++++ b/src/react/deathScreen.css
+@@ -6,7 +6,7 @@
+     z-index: 10;
+     color: white;
+     text-align: center;
+-    white-space: nowrap;
++    white-space: pre;
+ }
+ 
+ /* the title drawn at twice the size, its top at y 30 of the scaled pose */
+diff --git a/src/react/inventory/CreativeInventory.tsx b/src/react/inventory/CreativeInventory.tsx
+index a8f4b61..9171de2 100644
+--- a/src/react/inventory/CreativeInventory.tsx
++++ b/src/react/inventory/CreativeInventory.tsx
+@@ -426,7 +426,7 @@ const CreativeWindow = ({ session, map }: { session: CreativeSession, map: Stack
+       />
+     </div>}
+     {tab.data.type === 'inventory' && options.inventoryPlayerModel && <div style={{ position: 'absolute', left: 73 * scale, top: 6 * scale, width: 32 * scale, height: 43 * scale }}>
+-      <PlayerModelViewer width={32 * scale} height={43 * scale} />
++      <PlayerModelViewer width={32 * scale} height={43 * scale} size={20} />
+     </div>}
+     {slots.map(slot => <ScreenSlot key={slot.index} {...slot} />)}
+     {tab.data.type === 'inventory' && <DestroySlot />}
+diff --git a/src/react/inventory/InventoryKeyboard.css b/src/react/inventory/InventoryKeyboard.css
+index d38d0f5..c6964af 100644
+--- a/src/react/inventory/InventoryKeyboard.css
++++ b/src/react/inventory/InventoryKeyboard.css
+@@ -1,7 +1,6 @@
+ .mc-inv-overlay-window > .mc-inv-root .mc-inv-slot-wrapper > [data-slot]:focus-visible,
+ .creative-inventory .mc-inv-slot-wrapper > [data-slot]:focus-visible,
+-.creative-tab:focus-visible,
+-.mc-inv-profession-choice:focus-visible {
++.creative-tab:focus-visible {
+   outline: 1px solid white;
+   z-index: 1;
+ }
+@@ -12,6 +11,9 @@
+   background: transparent;
+ }
+ 
++/* (its outline inside its button, which keeps its place in the drawing order: a villager's offers are drawn over their
++   buttons, and a raised one hid its own) */
+ .mc-inv-profession-choice:focus-visible {
++  outline: 1px solid white;
+   outline-offset: -1px;
+ }
+diff --git a/src/react/inventory/MountModelViewer.tsx b/src/react/inventory/MountModelViewer.tsx
+index 3d2cf38..f7fe868 100644
+--- a/src/react/inventory/MountModelViewer.tsx
++++ b/src/react/inventory/MountModelViewer.tsx
+@@ -41,10 +41,10 @@ export const getPreviewRenderer = () => {
+ }
+ 
+ /** A scene lit as the game lights an entity in a screen (ENTITY_IN_UI_LIGHTS: fixed to the view — the camera looking
+- * along -z unturned, the scene's axes are the view's) */
+-export const addEntityInUiLights = (scene: THREE.Scene) => {
++ * along -z unturned, the scene's axes are the view's), or by two other `lights` of its */
++export const addEntityInUiLights = (scene: THREE.Scene, lights = ENTITY_IN_UI_LIGHTS) => {
+   scene.add(new THREE.AmbientLight(0xff_ff_ff, AMBIENT_LIGHT * Math.PI))
+-  for (const [x, y, z] of ENTITY_IN_UI_LIGHTS) {
++  for (const [x, y, z] of lights) {
+     const light = new THREE.DirectionalLight(0xff_ff_ff, DIFFUSE_LIGHT * Math.PI)
+     light.position.set(x, y, z).normalize()
+     scene.add(light)
+@@ -52,17 +52,57 @@ export const addEntityInUiLights = (scene: THREE.Scene) => {
+ }
+ 
+ /** A material shaded under those lights as the game's: the light at most 1, the colour never brighter than the
+- * texture's (minecraft_mix_light's min(1, …)) */
++ * texture's (minecraft_mix_light's min(1, …)) — three.js' Lambert material, or its standard one (a player's skin, a flat
++ * item), without its shine */
+ export const entityInUiShading = (material: THREE.Material) => {
+   material.onBeforeCompile = (shader) => {
+     shader.fragmentShader = shader.fragmentShader.replace(
+       'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+       'vec3 outgoingLight = min(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, diffuseColor.rgb) + totalEmissiveRadiance;',
++    ).replace(
++      'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',
++      'vec3 outgoingLight = min(totalDiffuse, diffuseColor.rgb) + totalEmissiveRadiance;',
+     )
+   }
+   material.customProgramCacheKey = () => 'orthros-entity-in-ui'
+ }
+ 
++const shaded = new WeakSet<THREE.Material>()
++const litCopies = new WeakMap<THREE.Material, THREE.MeshLambertMaterial>()
++/** The blocks' material (the world's, shared: the light of a place is not its own) as one that takes a screen's lights */
++const litCopy = (material: THREE.MeshBasicMaterial) => {
++  let copy = litCopies.get(material)
++  if (!copy) {
++    const { vertexColors, transparent, alphaTest, side } = material
++    copy = new THREE.MeshLambertMaterial({ vertexColors, transparent, alphaTest, side })
++    entityInUiShading(copy)
++    shaded.add(copy)
++    litCopies.set(material, copy)
++  }
++  if (copy.map !== material.map) {
++    copy.map = material.map
++    copy.needsUpdate = true
++  }
++  return copy
++}
++/** What the renderer made for a screen — an entity with what it wears and holds (Entities.previewEntity, previewPlayer), an
++ *  item (getItemMesh) — shaded as the game shades it there: its materials not shaded yet, each its own; a block it holds or
++ *  wears on a material of the screen's. The glint is not lit. */
++export const shadeEntityInUi = (object: THREE.Object3D) => {
++  object.traverse(node => {
++    const mesh = node as THREE.Mesh
++    if (!mesh.material || node.userData?.glintOverlay) return
++    if (!Array.isArray(mesh.material) && (mesh.material as THREE.MeshBasicMaterial).isMeshBasicMaterial && (mesh.material as THREE.MeshBasicMaterial).map) {
++      mesh.material = litCopy(mesh.material as THREE.MeshBasicMaterial)
++    }
++    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
++      if (shaded.has(m) || !((m as THREE.MeshLambertMaterial).isMeshLambertMaterial || (m as THREE.MeshStandardMaterial).isMeshStandardMaterial)) continue
++      shaded.add(m)
++      entityInUiShading(m)
++    }
++  })
++}
++
+ /** The preview's own copy of one of the world's materials (its textures still shared), at its colour before the world's
+  * light: the world's are lit by the light where the entity stands (near black at night or under a roof), the game
+  * draws the entity in the inventory at full brightness. */
+diff --git a/src/react/inventory/PlayerModelViewer.tsx b/src/react/inventory/PlayerModelViewer.tsx
+index c41bd0e..b7a4e6b 100644
+--- a/src/react/inventory/PlayerModelViewer.tsx
++++ b/src/react/inventory/PlayerModelViewer.tsx
+@@ -1,44 +1,89 @@
+-import { useEffect, useState } from 'react'
+-import { subscribeKey } from 'valtio/utils'
+-import { ALL_MODEL_PARTS, loadSkinFromUsername } from 'minecraft-renderer/src/lib/utils/skins'
+-import { ownDefaultSkinUrl } from '../../skinCustomization'
+-import { PlayerModelCanvas } from '../OverlayModelViewer'
++// Orthros: the player in its inventory screens, as the game draws it (InventoryScreen, CreativeModeInventoryScreen:
++// EntityPortraitWidget.extractEntityInInventoryFollowsMouse, InventoryScreen's before 26.4): its third person model — what
++// it wears and holds, its pose, its skin, the renderer's own (Entities.previewPlayer) —, `size` GUI pixels a block, its
++// middle 1/16 of a block above the box's, turned towards the mouse (its body and its head by 20° × atan(dx / 40), the
++// view by 20° × atan(dy / 40), in GUI pixels, from its eyes since 26.4, from the box's middle before), lit as an entity in
++// a screen; drawn each frame, as its arms move and its glint. The mount preview's renderer and lights (MountModelViewer.tsx).
++import { useEffect, useRef } from 'react'
++import * as THREE from 'three'
++import { getBotPose } from 'mineflayer-mouse/dist/reach'
++import { useScale } from 'minecraft-inventory/src'
++import { globalMouse } from 'minecraft-inventory/src/utils/globalMouse'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { entityHitboxDimensions } from 'minecraft-renderer/src/three/entityHitbox'
++import type { Entities } from 'minecraft-renderer/src/three/entities'
++import { addEntityInUiLights, getPreviewRenderer, shadeEntityInUi } from './MountModelViewer'
+ 
+-/**
+- * Thin wrapper around PlayerModelCanvas that handles skin resolution:
+- * 1. Uses appViewer.playerState.reactive.playerSkin when available (reactive, updates on change)
+- * 2. Falls back to the game's default skin of the player's UUID, then to loadSkinFromUsername(bot.username) (when that
+- *    lookup is enabled)
+- * Its skin parts follow the player's Skin Customization (playerState.reactive.skinParts).
+- */
+-export function PlayerModelViewer ({ width, height }: { width: number; height: number }) {
+-  const [skinUrl, setSkinUrl] = useState<string>(() => appViewer?.playerState?.reactive?.playerSkin ?? ownDefaultSkinUrl())
+-  const [modelParts, setModelParts] = useState<number>(() => appViewer?.playerState?.reactive?.skinParts ?? ALL_MODEL_PARTS)
++/** How far its middle is above the box's, in blocks */
++const OFFSET_Y = 0.0625
++const TURN = 20 * Math.PI / 180
+ 
+-  useEffect(() => {
+-    const reactive = appViewer?.playerState?.reactive
+-    if (!reactive) return
++export function PlayerModelViewer ({ width, height, size = 30 }: { width: number; height: number; size?: number }) {
++  const ref = useRef<HTMLDivElement>(null)
++  const { scale } = useScale()
+ 
+-    // Keep skinUrl in sync with playerState changes (e.g. resource pack swap, skin update)
+-    const unsubscribe = subscribeKey(reactive, 'playerSkin', (skin) => {
+-      if (skin) setSkinUrl(skin)
+-    })
+-    const unsubscribeParts = subscribeKey(reactive, 'skinParts', (parts) => {
+-      setModelParts(parts ?? ALL_MODEL_PARTS)
+-    })
++  useEffect(() => {
++    const container = ref.current
++    if (!container) return
++    const renderer = getPreviewRenderer()
++    renderer.setPixelRatio(window.devicePixelRatio || 1)
++    renderer.setSize(width, height)
++    renderer.clear()
++    container.appendChild(renderer.domElement)
++    const halfW = width / 2 / (size * scale)
++    const halfH = height / 2 / (size * scale)
++    const camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 100)
++    camera.position.set(0, 0, 20)
++    const scene = new THREE.Scene()
++    addEntityInUiLights(scene)
++    // (the view's pitch turns it about its feet, where the game's entity stands)
++    const pivot = new THREE.Group()
++    scene.add(pivot)
++    const eyeLevel = versionToNumber(bot.version) >= versionToNumber('26.4')
+ 
+-    // If there is no locally cached skin, fetch it from Mojang by username
+-    if (!reactive.playerSkin) {
+-      void loadSkinFromUsername(bot.username, 'skin').then(url => {
+-        if (url) setSkinUrl(url)
+-      })
++    let entities: Entities | undefined
++    let player: ReturnType<Entities['previewPlayer']> | undefined
++    const drop = () => {
++      pivot.clear()
++      player?.dispose()
++      player = undefined
++    }
++    let frame = 0
++    const draw = () => {
++      frame = requestAnimationFrame(draw)
++      if (renderer.domElement.parentElement !== container || !bot?.entity) return
++      // (the world's renderer, made again in another dimension)
++      const current = (globalThis as any).world?.entities as Entities | undefined
++      if (current !== entities) {
++        drop()
++        entities = current
++        player = entities?.previewPlayer?.()
++        if (player) pivot.add(player.object)
++      }
++      if (!player) return
++      // (its pose's box, not times its scale attribute as bot.entity's height is: the game draws it here at a scale of 1)
++      const pose = getBotPose(bot as any)
++      const box = entityHitboxDimensions({ name: 'player', metadata: { 6: pose } })
++      const rect = container.getBoundingClientRect()
++      const eyes = eyeLevel ? (box.height / 2 + OFFSET_Y - box.eyeHeight) * size : 0
++      // (no mouse yet — a touch screen —: facing the viewer)
++      const mouse = globalMouse.x < -9000 ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 + eyes * scale } : globalMouse
++      const turn = Math.atan(((rect.left + rect.width / 2 - mouse.x) / scale) / 40) * TURN
++      const pitch = Math.atan(((rect.top + rect.height / 2 - mouse.y) / scale + eyes) / 40) * TURN
++      pivot.position.y = -(box.height / 2 + OFFSET_Y)
++      pivot.rotation.x = -pitch
++      if (!player.frame(bot.entity as any, { yaw: Math.PI - turn, headYRot: turn, pitch, pose })) return
++      shadeEntityInUi(player.object)
++      renderer.render(scene, camera)
+     }
++    draw()
+ 
+     return () => {
+-      unsubscribe()
+-      unsubscribeParts()
++      cancelAnimationFrame(frame)
++      drop()
++      if (renderer.domElement.parentElement === container) renderer.domElement.remove()
+     }
+-  }, [])
++  }, [width, height, size, scale])
+ 
+-  return <PlayerModelCanvas width={width} height={height} skinUrl={skinUrl} modelParts={modelParts} followCursor />
++  return <div ref={ref} data-test-id='player-preview' style={{ width, height, overflow: 'hidden', pointerEvents: 'none' }} />
+ }
+diff --git a/src/react/inventory/SmithingArmorStand.tsx b/src/react/inventory/SmithingArmorStand.tsx
+index 6750a3e..f57f75d 100644
+--- a/src/react/inventory/SmithingArmorStand.tsx
++++ b/src/react/inventory/SmithingArmorStand.tsx
+@@ -13,7 +13,7 @@ import { itemComponent } from 'minecraft-renderer/src/lib/itemUseAnimation'
+ import { removedItemComponents } from 'minecraft-renderer/src/lib/itemLook'
+ import { legacyModels, loadLegacyModels } from 'minecraft-renderer/src/three/entity/legacyModels'
+ import { equippableSlot } from '../../equipmentOverlays'
+-import { addEntityInUiLights, entityInUiShading, getPreviewRenderer } from './MountModelViewer'
++import { addEntityInUiLights, getPreviewRenderer, shadeEntityInUi } from './MountModelViewer'
+ 
+ /** The stand's box in the screen (ARMOR_STAND_LEFT, _TOP, _RIGHT, _BOTTOM) */
+ const BOX = { x: 121, y: 20, w: 40, h: 60 }
+@@ -71,20 +71,6 @@ const texturesKey = (object: THREE.Object3D) => {
+   return key
+ }
+ 
+-/** The stand's own materials (its model, its armour, its wings) shaded as the game's entity in a screen; its items' and
+- *  their glint's are left as they are made (shared, or not lit the same) */
+-const shadeOwnMaterials = (object: THREE.Object3D) => {
+-  const visit = (node: THREE.Object3D) => {
+-    if (node.name.startsWith('custom_item_') || node.name === 'custom_head_item' || node.userData?.glintOverlay) return
+-    const { material } = node as THREE.Mesh
+-    for (const m of Array.isArray(material) ? material : material ? [material] : []) {
+-      if ((m as THREE.MeshLambertMaterial).isMeshLambertMaterial) entityInUiShading(m)
+-    }
+-    for (const child of node.children) visit(child)
+-  }
+-  visit(object)
+-}
+-
+ export const SmithingArmorStand = ({ result }: { result: any }) => {
+   const ref = useRef<HTMLDivElement>(null)
+   const { scale } = useScale()
+@@ -114,7 +100,7 @@ export const SmithingArmorStand = ({ result }: { result: any }) => {
+     }
+     if (!made) return
+     const { object, dispose } = made
+-    shadeOwnMaterials(object)
++    shadeEntityInUi(object)
+ 
+     const renderer = getPreviewRenderer()
+     renderer.setPixelRatio(window.devicePixelRatio || 1)
+diff --git a/src/react/inventory/sharedConnectorSetup.ts b/src/react/inventory/sharedConnectorSetup.ts
+index ddedb50..0401688 100644
+--- a/src/react/inventory/sharedConnectorSetup.ts
++++ b/src/react/inventory/sharedConnectorSetup.ts
+@@ -12,9 +12,10 @@ import { options } from '../../optionsStorage'
+ import { getItemTooltipDetails } from './itemComponents'
+ import { currentTooltipContext, defineDefaultTooltip, inventoryTooltip } from './itemTooltipLines'
+ import { changesWhileShown, itemGlintTexture, liveItemTexture } from './itemIconLook'
++import { specialItemIcon } from './specialItemIcon'
+ import { getBundleDetails } from './bundleContents'
+ import { cooldownGroupOf } from '../../mineflayer/itemCooldowns'
+-import { patternedItemIcon } from '../../bannerItems'
++import { patternedItemIcon, plainBannerIcon } from '../../bannerItems'
+ import { hasGameModePermission } from '../../debugScreen'
+ import { gameText } from '../../gameLanguageState'
+ import { isPlayingNext } from '../../windowTypes'
+@@ -133,16 +134,20 @@ export function resolveItemTextures (item: {
+     // (Orthros) the model as the game picks it for this stack and its holder (the item model properties: a compass, a
+     // clock, a loaded crossbow… — the stack object itself, so the held ones are known), its tints, whether it changes
+     const resources = appViewer.resourcesManager.currentResources
+-    const { model: modelName, name, tints, watch } = getItemModelResolved(
++    const { model: modelName, name, tints, watch, special, base } = getItemModelResolved(
+       item as any,
+       { 'minecraft:display_context': 'gui' },
+       appViewer.resourcesManager,
+       appViewer.playerState.reactive
+     )
++    // (Orthros) what the game draws in 3D at the interface's scale where the store has a 16-pixel sprite: a shield or banner
++    // without patterns (as the patterned ones), a head, a conduit, a shulker box
++    const drawn3d = patterned ?? plainBannerIcon(special) ?? specialItemIcon(item, special, base)
++    if (drawn3d?.texture) return { texture: drawn3d.texture, live: changesWhileShown(watch) }
+     // (Orthros) a stack whose colours are its own (a potion, dyed leather, a firework star) or an armour trim: its layers
+     const drawing = getItemDrawing(resources, modelName, tints, item)
+     // (an icon that changes while shown, or a trim whose palettes still load, is resolved again each tick)
+-    const live = changesWhileShown(watch) || (!drawing && hasTrimLayer(getItemModelLayers(resources, modelName))) || !!patterned?.pending
++    const live = changesWhileShown(watch) || (!drawing && hasTrimLayer(getItemModelLayers(resources, modelName))) || !!drawn3d?.pending
+     if (drawing) {
+       const cacheKey = `drawing:${drawing.key}`
+       if (!spriteCache.has(cacheKey)) spriteCache.set(cacheKey, (drawing.canvas as HTMLCanvasElement).toDataURL())
+@@ -168,7 +173,10 @@ export function resolveItemTextures (item: {
+  */
+ export function enrichItemStack (item: ItemStack & { name?: string; nbt?: any; components?: any[] }): void {
+   if (!item.name) return
+-  const resolved = resolveItemTextures({ name: item.name, nbt: item.nbt, components: (item as any).components })
++  const resolve = () => resolveItemTextures({ name: item.name!, nbt: item.nbt, components: (item as any).components })
++  const resolved = resolve()
++  // (an icon not drawn yet — a shield's, a banner's — or that changes: followed while it is shown, as a slot's)
++  if (resolved.live) item.liveTexture = liveItemTexture(item, resolve)
+   if (resolved.texture !== undefined) item.texture = resolved.texture
+   if (resolved.blockTexture !== undefined) item.blockTexture = resolved.blockTexture
+   item.glint ??= itemGlintTexture(item as any)
+@@ -189,6 +197,11 @@ export function enrichItemStackLazily (item: ItemStack & { name?: string; nbt?:
+   }
+   Object.defineProperty(item, 'texture', { get: () => resolve().texture, configurable: true, enumerable: true })
+   Object.defineProperty(item, 'blockTexture', { get: () => resolve().blockTexture, configurable: true, enumerable: true })
++  Object.defineProperty(item, 'liveTexture', {
++    get: () => (resolve().live ? liveItemTexture(item, () => resolveItemTextures({ name: item.name!, nbt: item.nbt, components: (item as any).components })) : undefined),
++    configurable: true,
++    enumerable: true,
++  })
+   item.glint ??= itemGlintTexture(item as any)
+   defineDefaultTooltip(item, () => options.advancedItemTooltips)
+ }
+diff --git a/src/react/inventory/specialItemIcon.ts b/src/react/inventory/specialItemIcon.ts
+new file mode 100644
+index 0000000..7efdb23
+--- /dev/null
++++ b/src/react/inventory/specialItemIcon.ts
+@@ -0,0 +1,107 @@
++// Orthros: the inventory's icon of the items the game draws with a special model (SpecialModelRenderers) and the asset store
++// has as a blurred 16-pixel sprite — the heads and skulls, the conduit, the shulker boxes (a dyed one there a plain cube) —,
++// drawn as the game draws them in a slot (GuiItemAtlas): the renderer's 3D item in its gui display, a block as wide as the
++// slot, at the interface's scale, orthographic, under the GUI's lights for a 3D item (Lighting ITEMS_3D). Once per look and
++// size; until it is drawn its sprite shows, and the slot asks again at the next tick (sharedConnectorSetup.ts `live`).
++import * as THREE from 'three'
++import { specialItemKey, specialItemSpec, withHeadSkin } from 'minecraft-renderer/src/lib/specialItemSpec'
++import { iconSize, type DrawnIcon } from '../../bannerItems'
++import { addEntityInUiLights, getPreviewRenderer, shadeEntityInUi } from './MountModelViewer'
++
++const TYPES = new Set(['head', 'player_head', 'conduit', 'shulker_box'])
++
++/** Lighting.Entry.ITEMS_3D: DIFFUSE_LIGHT_0 and _1 turned by scaling(1, -1, 1) · rotateYXZ(1.0821041, 3.2375858, 0) ·
++ *  rotateYXZ(-π / 8, 3π / 4, 0), here in the view's space, y up */
++const ITEM_LIGHTS: Array<[number, number, number]> = [[-0.933, 0.263, -0.244], [-0.104, 0.977, 0.188]]
++
++const MAX_ICONS = 512
++
++type Made = { mesh: THREE.Object3D, cleanup?: () => void }
++const icons = new Map<string, { url?: string, made?: Made, failed?: boolean }>()
++/** the atlases they were drawn from: drawn again from others (a resource pack) */
++let drawnFrom: unknown
++
++let stage: { scene: THREE.Scene, camera: THREE.OrthographicCamera } | undefined
++const draw = (object: THREE.Object3D, size: number) => {
++  if (!stage) {
++    stage = { scene: new THREE.Scene(), camera: new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.1, 100) }
++    stage.camera.position.z = 20
++    addEntityInUiLights(stage.scene, ITEM_LIGHTS)
++  }
++  shadeEntityInUi(object)
++  const renderer = getPreviewRenderer()
++  const target = new THREE.WebGLRenderTarget(size, size)
++  const pixels = new Uint8Array(size * size * 4)
++  stage.scene.add(object)
++  try {
++    renderer.setRenderTarget(target)
++    renderer.render(stage.scene, stage.camera)
++    renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels)
++  } finally {
++    renderer.setRenderTarget(null)
++    stage.scene.remove(object)
++    target.dispose()
++  }
++  const canvas = document.createElement('canvas')
++  canvas.width = size
++  canvas.height = size
++  // (the target's rows from the bottom)
++  const image = new ImageData(size, size)
++  for (let y = 0; y < size; y++) image.data.set(pixels.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4)
++  canvas.getContext('2d')!.putImageData(image, 0, 0)
++  return canvas.toDataURL()
++}
++
++/** Its textures are there (a player's head: its skin comes after it is made) */
++const isReady = (object: THREE.Object3D) => {
++  let ready = true
++  object.traverse(node => {
++    const { material } = node as THREE.Mesh
++    if (material && !(material as THREE.MeshLambertMaterial).map?.image) ready = false
++  })
++  return ready
++}
++
++const giveBack = ({ cleanup }: Made) => cleanup?.()
++
++/** The icon of a stack whose item model is one of these (getItemModelResolved's `special` and `base`); undefined: another, or not drawable. */
++export const specialItemIcon = (item: { name: string, nbt?: any, components?: any[] }, special: Record<string, any> | undefined, base: string | undefined): DrawnIcon | undefined => {
++  if (!special || !TYPES.has(String(special.type).replace(/^minecraft:/, ''))) return undefined
++  const entities = (globalThis as any).world?.entities
++  const resources = (globalThis as any).appViewer?.resourcesManager?.currentResources
++  const spec = withHeadSkin(specialItemSpec({ special }), item)
++  if (!entities || !resources || !spec) return undefined
++  if (resources !== drawnFrom) {
++    for (const { made } of icons.values()) if (made) giveBack(made)
++    icons.clear()
++    drawnFrom = resources
++  }
++  const size = iconSize()
++  const key = `${base}|${specialItemKey(spec)}|${size}`
++  let icon = icons.get(key)
++  if (!icon) {
++    icon = {}
++    icons.set(key, icon)
++    // (a server's menus of players' heads: the oldest let go)
++    const [oldest, { made }] = icons.entries().next().value
++    if (icons.size > MAX_ICONS) {
++      if (made) giveBack(made)
++      icons.delete(oldest)
++    }
++  }
++  if (icon.failed) return undefined
++  if (!icon.url) {
++    try {
++      icon.made ??= entities.getItemMesh(item, { 'minecraft:display_context': 'gui', 'orthros:display': { context: 'gui' } })
++      if (!icon.made) throw new Error('no model')
++      if (!isReady(icon.made.mesh)) return { pending: true }
++      icon.url = draw(icon.made.mesh, size)
++    } catch (err) {
++      console.warn(`${item.name}: its icon not drawn`, err)
++      icon.failed = true
++    }
++    if (icon.made) giveBack(icon.made)
++    icon.made = undefined
++  }
++  return icon.url ? { texture: icon.url, pending: false } : undefined
++}
+diff --git a/src/utils.ts b/src/utils.ts
+index fad5602..035e66c 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -27,6 +27,14 @@ export const inGameError = err => {
+   miscUiState.hasErrors = true
+ }
+ 
++/**
++ * (Orthros) The browser or the system has no raw mouse input (NotSupportedError): the ordinary lock is asked at once from
++ * then on, for the session. Chrome gives the mouse back without a click, after a screen the page freed it for, to the next
++ * request only, and a refused one counts: the second request then wanted a click (a chest closed with Esc: the next press
++ * only captured the mouse).
++ */
++let rawInputRefused = false
++
+ export const pointerLock = {
+   get hasPointerLock () {
+     return document.pointerLockElement
+@@ -49,10 +57,11 @@ export const pointerLock = {
+     // page's — and refuses only after its own Escape freed it out of full screen (it wants a click then: the hint).
+     //@ts-expect-error
+     const promise: any = document.documentElement.requestPointerLock({
+-      unadjustedMovement: options.mouseRawInput
++      unadjustedMovement: options.mouseRawInput && !rawInputRefused
+     })
+     promise?.catch(error => {
+       if (error.name === 'NotSupportedError') {
++        rawInputRefused = true
+         // (Orthros: not once a screen has opened since — the death screen of a player who joins dead —: it has freed the
+         // mouse already, nothing would free it again, and no button of it would get a click)
+         if (!isGameActive(true)) return
+diff --git a/src/windowTypes.ts b/src/windowTypes.ts
+index e128ea3..c606e23 100644
+--- a/src/windowTypes.ts
++++ b/src/windowTypes.ts
+@@ -195,6 +195,7 @@ const registerCrafterScreen = () => {
+     backgroundTexture: '1.21.11/textures/gui/container/crafter.png',
+     backgroundWidth: 176,
+     backgroundHeight: 166,
++    titleCentered: true,
+     slots,
+   })
+ }

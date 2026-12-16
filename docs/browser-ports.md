@@ -4613,7 +4613,7 @@ is now made only while no screen is open. Checked on private 26.4 worlds left de
 click on Ressusciter does nothing, with r19 it respawns. With Raw Input off there is one request only, and r18 has no fault.
 
 The player in the inventory is black for a moment after it opens, in r18 as in r19: the canvas is shown once the skin is on
-it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background. (Not after r19: it
+it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background. (Since r20 it
 has the skin of the third person model at once, below.)
 
 `check-create-world.mjs` takes a superflat layer's most common block around the player: this preset has the biome's features,
@@ -4656,9 +4656,30 @@ Going back to r18: a chunk with a section past 256 states then does not show (r1
 read, "Bits per biome is too big"). Nothing of it is lost on disk and it shows again in r19, but r18's own defects are back in the
 meantime: saved blocks drift, and a section that goes past 256 states there is lost.
 
-### The inventory screens after an evening's play (after r19)
+### Minecraft client r20
 
-The source patch `evening-interface` (2026-12-16): nine defects two testers met in an evening in a private 26.4 world
+Source patches `0175` and `0176` (2026-12-16): the 17 defects two testers met in an evening in a private 26.4 world, all in r18
+already. No change on the servers' side.
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0175-evening-interface` | the player in the inventory dressed and armed; advancements in their places on 26.3 and 26.4; titles, tooltips, icons, the mouse after a container | just below |
+| `0176-evening-world` | a player stands on an idle boat; two riders at their ends; the bed's view; one's own model lies down; chests, large stacks, rockets | below, "An evening in a private world" |
+
+Both change `patches/minecraft-renderer.patch`, merged as sources: `src/three/entities.ts` is the one file they share, without a
+conflict. They meet in the shulker boxes (the inside `0176` gives their model is in the icon, the hand and the portrait
+`0175` draws) and in one's own model (both pose the group named `mesh`). `0176`'s patches of `mineflayer` and of
+`@zardoy/flying-squid` go together: the same encoding of relative moves on both sides.
+
+Seen on the merged build (one browser, two players, a scratch 26.4 server): each of the 17 defects' scenes again, and the
+shulker boxes as icons, in the hands, in the portrait and open in the world. An icon drawn in 3D (a head, a shulker box, a
+shield, a banner) is read back from the GPU, once per look and size: about 140 ms each under SwiftShader, so an inventory
+with 16 such looks fills 2 to 3 s later than r19's the first time it opens there; not measured on a real GPU. In the world r19
+and r20 draw at the same speed (104 ms a frame, one page, the same place).
+
+### The inventory screens after an evening's play
+
+The source patch `0175-evening-interface.patch` (2026-12-16): nine defects two testers met in an evening in a private 26.4 world
 (`data/proof/minecraft-2026-12-15/pw264/evening.json`), all in r18 already. Read in the 26.4 client jar.
 
 - **The player in the inventory wears and holds what he has.** It was a model apart, with the skin alone. It is now the third
@@ -4710,7 +4731,7 @@ block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot 
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
-the world itself, all of it in r18 too, is mended by the client patch of package `evening-world` (2026-12-16). Its renderer
+the world itself, all of it in r18 too, is mended by `0176-evening-world.patch` (2026-12-16). Its renderer
 part is in `patches/minecraft-renderer.patch`.
 
 - **Getting off a boat on water.** The player stood on it, fell through, was pulled back, without end. Two causes. mineflayer
@@ -4819,7 +4840,8 @@ the world shown at 50.6 and 49.8 s with 3,541 and 3,530 KB over HTTP — by r16'
 where r16 took 68.9 s and 4,697 KB the same day. With the eight of r18 (2026-12-16): 1,780 KB before the title screen, 1,103 more for a
 join, the world shown at 50.1 s with 3,533 KB over HTTP (other checks running on the machine). With r19's two
 (2026-12-16): 1,782 KB and 1,103, the world shown at 51.0 s with 3,540 KB; by `check-worlds.mjs --net 85` a new private world
-on the 26.4 server drawn 22.4 s after Create with 3,882 KB.
+on the 26.4 server drawn 22.4 s after Create with 3,882 KB. With r20's two (2026-12-16): 1,785 KB and 1,103, the world shown
+at 50.8 s with 3,539 KB.
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -8990,7 +9012,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     the device's pixel ratio, at most 128; one icon per look and size), its faces
     shaded by the GUI's flat item lighting (gui_light front: `ITEMS_FLAT`, min(1, 0.6 × both lights + 0.4)); until it is
     drawn (its textures loading) the plain icon shows and the slot asks again at the next tick. (Plain ones too since
-    `evening-interface`, above.)
+    `0175-evening-interface.patch`, above.)
   - *Banners sway* (BannerRenderer: each flag turned about its top edge by (−0.0125 + 0.01 cos(2π t)) π, t =
     (floorMod(x·7 + y·9 + z·13 + gameTime, 100) + partial tick) / 100: between −0.45° and −4.05°, its bottom out from
     the pole or wall, neighbours out of phase): the cloth of the block's model is meshed with the animated parts
