@@ -4668,9 +4668,14 @@ The source patch `evening-interface` (2026-12-16): nine defects two testers met 
   model's state, read, never advanced here), dressed again when a stack or a setting changes. `PlayerModelViewer.tsx` draws it
   each frame as `EntityPortraitWidget.extractEntityInInventoryFollowsMouse` does: 30 GUI pixels a block (20 in creative), its
   middle 1/16 of a block over the box's, body and head turned by 20° × atan(dx / 40), the view by 20° × atan(dy / 40) about
-  the feet — measured from the eyes since 26.4, from the box's middle before —, under the lights of an entity in a screen. It
+  the feet — measured from the eyes since 26.4, from the box's middle before —, under the lights of an entity in a screen. The
+  box is his pose's at a scale of 1 whatever his `scale` attribute, as the game divides his by it; the pose is the client's
+  own (`getBotPose`), which Space Squid and the versions before 1.14 never send him. It
   shares the mount preview's WebGL renderer, so opening the inventory makes no new one; 0.1 ms a frame on the page's thread.
   Not done: the red of a hit and the flames on it.
+- **A block held, worn or dropped gives its geometry back** (`getItemMesh`'s `cleanup`, `blockItemCleanup`): one is
+  made for each, and only flat items' were. Third person, a block changed in the player's hand, in an armour stand's and on
+  its head, 16 times: 185 WebGL buffers more in r19, none now; nothing more in the inventory's context after 35 openings.
 - **What the previews hold is lit as the game lights it** (`shadeEntityInUi`, the smithing table's stand too): flat items
   lost their shine, and blocks, which took no light at all, have their faces' shades.
 - **Advancements** (26.3 and later): the packet has each advancement's place beside its value, not in its display any more;
@@ -4695,8 +4700,12 @@ The source patch `evening-interface` (2026-12-16): nine defects two testers met 
 
 Checked (SwiftShader, French, one browser): each defect seen on r19's build, then the same scene on the new one, on Mojang's
 26.4 server; the portrait, the icons and Advancements on its 26.3 server; the portrait and the icons in a browser world at
-1.21.4. Not checked: a browser with raw input, a real GPU, 1.12 to 1.20 servers, the portrait invisible, with arrows stuck in
-it or left-handed.
+1.21.4. The portrait at scales 0.5 to 3, crouched under a ceiling at 0.5, 1 and 2, crawling, gliding, in a minecart, in the
+creative tab. Not checked: a browser with raw input, a real GPU, 1.12 to 1.20 servers, arrows stuck in the portrait.
+
+Seen on the way, in r19 already, not fixed: what an armour stand wears on its head other than a helmet (a skull, a pumpkin, a
+block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot from the waist (`[0, 12, 0]`), where
+`headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'.
 
 ### What a first visit downloads
 
