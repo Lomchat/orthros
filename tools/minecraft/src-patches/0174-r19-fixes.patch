@@ -1,0 +1,995 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index eeebe19..20b4d11 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -6913,7 +6913,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202a7dadf0d 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..09802c1a109628d70f160cd9e15df9373097f9c3 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -59,6 +59,22 @@ const blockRenames_1 = require("../../blockRenames");
+@@ -7044,13 +7044,72 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          }
+          catch (err) {
+              seed = newSeed;
+-@@ -188,7 +253,22 @@ const server = async function (serv, options) {
++@@ -174,6 +239,56 @@ const server = async function (serv, options) {
++         world['min_y'] = generation.options.minY;
++         world['height'] = generation.options.worldHeight;
++     };
+++    /**
+++     * (Orthros) The sections a chunk was saved without — having held over 256 different blocks (8 biomes), until
+++     * prismarine-provider-anvil saved those too: its `lostSections` —, made again before anything sees the chunk: the land
+++     * the world's generator makes there, and the containers whose items the chunk still has. Whether it could: if not (a
+++     * world left meanwhile, its generator closed), air for now — the sections stay lost in the file, with what is built
+++     * there since, and are tried again the next time the chunk is read.
+++     */
+++    const restoreLostSections = async (world, chunkX, chunkZ, column) => {
+++        const lost = column.lostSections;
+++        let made;
+++        try {
+++            made = await world.chunkGenerator(chunkX, chunkZ);
+++        }
+++        catch (e) {
+++            serv.warn?.(`No land for the lost sections of chunk ${chunkX},${chunkZ}: ${e?.message}`);
+++        }
+++        if (made?.minY !== column.minY)
+++            made = undefined;
+++        const inChunk = (pos) => new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15);
+++        const isLost = (pos) => !!lost.find(s => s.y === pos.y >> 4)?.cells?.[(pos.y & 15) << 8 | (pos.z & 15) << 4 | pos.x & 15] && !column.getBlockStateId(inChunk(pos));
+++        const entitiesThere = (chunk) => Object.entries(chunk?.blockEntities ?? {}).map(([key, entity]) => [key, entity, new vec3_1.Vec3(...key.split(',').map(Number))]).filter(([, , pos]) => isLost(pos));
+++        const entities = entitiesThere(column);
+++        const landEntities = entitiesThere(made);
+++        for (const { y, cells, biomes } of made ? lost : []) {
+++            for (let i = 0; cells && i < 4096; i++) {
+++                const pos = new vec3_1.Vec3(i & 15, y * 16 + (i >> 8), i >> 4 & 15);
+++                if (isLost(pos))
+++                    column.setBlockStateId(pos, made.getBlockStateId(pos));
+++            }
+++            if (biomes)
+++                column.biomes[y - (column.minY >> 4)] = made.biomes[y - (column.minY >> 4)];
+++        }
+++        for (const [key, entity, pos] of entities) {
+++            const block = registry.blocksByName[String(entity.id?.value).replace('minecraft:', '')];
+++            if (block && entity.Items?.value?.value?.length)
+++                column.setBlockStateId(inChunk(pos), block.defaultState);
+++            else
+++                delete column.blockEntities[key];
+++        }
+++        for (const [key, entity] of landEntities)
+++            column.blockEntities[key] ??= entity;
+++        const ys = lost.filter(s => s.cells).map(s => s.y);
+++        if (made) {
+++            delete column.lostSections;
+++            column.restoredSections = new Set(ys);
+++        }
+++        if (ys.length)
+++            serv.emit('sectionsRestored', { world, chunkX, chunkZ, ys, made: !!made });
+++        return !!made;
+++    };
++     /**
++      * `World#getColumn` (prismarine-world) does `await Promise.resolve()` and only then checks
++      * `this.columns[key]` before deciding to invoke the chunk generator. If two callers ask for the
++@@ -188,7 +303,24 @@ const server = async function (serv, options) {
+          // prismarine-world stores whatever the chunk generator returned: an async generator (noise) would leave a Promise in `columns`, which then reaches the Anvil
+          // storage (toNBT(Promise): "Cannot convert undefined or null to object") and nothing is ever saved. Store the resolved chunk.
+          const originalSetColumn = world.setColumn.bind(world);
+ -        world.setColumn = async (chunkX, chunkZ, chunk, save) => originalSetColumn(chunkX, chunkZ, await chunk, save);
+ +        world.setColumn = async (chunkX, chunkZ, chunk, save) => {
+ +            const column = await chunk;
+++            if (column?.lostSections && await restoreLostSections(world, chunkX, chunkZ, column))
+++                return originalSetColumn(chunkX, chunkZ, column, true); // (saved again: restored once)
+ +            // (Orthros) a chunk just made is saved with LastUpdate 0, until something in it changes (saveAt: every block
+ +            // and block entity written): the land nobody touched is known, the game makes the same from the world's seed (but
+ +            // a data pack's, and the Nether of netherrack alone made with a superflat world)
+@@ -7068,7 +7127,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          const pending = new Map();
+          const original = world.getColumn.bind(world);
+          world.getColumn = (chunkX, chunkZ) => {
+-@@ -205,6 +285,45 @@ const server = async function (serv, options) {
++@@ -205,6 +337,45 @@ const server = async function (serv, options) {
+              pending.set(key, promise);
+              return promise;
+          };
+@@ -7114,7 +7173,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+      };
+      const generationModule = generations_1.default[generation.name] ? generations_1.default[generation.name] : require(generation.name);
+      const genOpts = generation.options;
+-@@ -226,8 +345,18 @@ const server = async function (serv, options) {
++@@ -226,8 +397,18 @@ const server = async function (serv, options) {
+      serv.overworld.generatorName = generation.name;
+      serv.overworld.strongholds = originalGenerator.strongholds;
+      serv.overworld.spawnPosition = originalGenerator.spawnPosition;
+@@ -7133,7 +7192,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+      // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
+      const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
+      const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
+-@@ -238,6 +367,8 @@ const server = async function (serv, options) {
++@@ -238,6 +419,8 @@ const server = async function (serv, options) {
+          : name === 'nether' && environment === 'nether' ? `${worldFolder}/DIM-1/region`
+              : name === 'end' && environment === 'end' ? `${worldFolder}/DIM1/region`
+                  : `${worldFolder}/dimensions/flyingsquid/${name}/region`;
+@@ -7142,16 +7201,17 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+      /** deletes the saved chunks of an extra world (used when a world is regenerated from another recipe) */
+      serv.deleteWorldData = (name) => {
+          const dir = regionDirOf(name, 'normal');
+-@@ -272,6 +403,8 @@ const server = async function (serv, options) {
++@@ -272,6 +455,9 @@ const server = async function (serv, options) {
+                  if (!c || sameSize || (c.minY === minY && c.worldHeight === height))
+                      return c;
+                  const out = (0, biomeFix_1.fixSetBiome)(new ChunkClass({ minY, worldHeight: height }));
+ +                out.lastUpdate = c.lastUpdate;
+ +                out.inhabitedTime = c.inhabitedTime;
+++                out.lostSections = c.lostSections;
+                  const pos = new vec3_1.Vec3(0, 0, 0);
+                  for (let y = Math.max(minY, c.minY); y < Math.min(minY + height, c.minY + c.worldHeight); y++) {
+                      pos.y = y;
+-@@ -334,6 +467,7 @@ const server = async function (serv, options) {
++@@ -334,6 +520,7 @@ const server = async function (serv, options) {
+          world.disposeGenerator = generator?.dispose;
+          world.strongholds = generator?.strongholds;
+          world.spawnPosition = generator?.spawnPosition;
+@@ -7159,7 +7219,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          world['height'] = opts.worldHeight;
+          dedupeGetColumn(world);
+          world.seed = worldSeed;
+-@@ -415,7 +549,7 @@ const server = async function (serv, options) {
++@@ -415,7 +602,7 @@ const server = async function (serv, options) {
+              gamemode: { 0: 'survival', 1: 'creative', 2: 'adventure', 3: 'spectator' }[gameMode] ?? 'survival',
+              previousGamemode: previousGameMode ?? 255,
+              isDebug: false,
+@@ -7168,7 +7228,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+              death: undefined,
+              portalCooldown: 0,
+              seaLevel: dimension === -1 ? 32 : dimension === 1 ? 0 : 63
+-@@ -469,6 +603,7 @@ const server = async function (serv, options) {
++@@ -469,6 +656,7 @@ const server = async function (serv, options) {
+          const key = usedKey(player.world, id);
+          if (!serv.chunksUsed[key]) {
+              serv.chunksUsed[key] = 0;
+@@ -7176,7 +7236,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          }
+          serv.chunksUsed[key]++;
+          player.loadedChunks[id] = true;
+-@@ -481,6 +616,7 @@ const server = async function (serv, options) {
++@@ -481,6 +669,7 @@ const server = async function (serv, options) {
+              serv.chunksUsed[key]--;
+          }
+          if (!serv.chunksUsed[key] && player.world.storageProvider) {
+@@ -7184,7 +7244,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+              // Never delete chunks when we do not have a storage provider! They will be lost
+              player.world.unloadColumn(chunkX, chunkZ);
+              return true;
+-@@ -518,6 +654,9 @@ const server = async function (serv, options) {
++@@ -518,6 +707,9 @@ const server = async function (serv, options) {
+      serv.savePlayersSingleplayer = async () => {
+          if (!worldFolder)
+              return;
+@@ -7194,7 +7254,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          const savedData = await serv.players[0].save();
+          // if we ever support level.dat saving this function needs to be changed i guess
+          const levelDatContent = await fs_1.default.promises.readFile(worldFolder + '/level.dat');
+-@@ -526,7 +665,7 @@ const server = async function (serv, options) {
++@@ -526,7 +718,7 @@ const server = async function (serv, options) {
+          parsed.value.Data.value.Player = savedData;
+          const newDataCompressed = await (0, node_gzip_1.gzip)(prismarine_nbt_1.default.writeUncompressed(parsed));
+          await fs_1.default.promises.writeFile(worldFolder + '/level.dat', newDataCompressed);
+@@ -7203,7 +7263,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+      };
+      // serv.commands.add({
+      //   base: 'data',
+-@@ -599,55 +738,172 @@ const server = async function (serv, options) {
++@@ -599,55 +791,172 @@ const server = async function (serv, options) {
+          setTimeout(() => { serv.writeLevelDat().catch((e) => serv.warn(`Could not write level.dat: ${e.message}`)); });
+      }
+      console.log('worlds init done');
+@@ -7404,7 +7464,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+              if (original === 'customized')
+                  return 'customized';
+              return original;
+-@@ -664,9 +920,27 @@ const levelDatWriter = (serv, options) => {
++@@ -664,9 +973,27 @@ const levelDatWriter = (serv, options) => {
+              //   }
+              // },
+              LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
+@@ -7433,7 +7493,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -685,6 +959,12 @@ const player = function (player, serv, settings) {
++@@ -685,6 +1012,18 @@ const player = function (player, serv, settings) {
+      player.save = async () => {
+          return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), serv.supportFeature('theFlattening'), settings.useInMemoryStorage ?? true);
+      };
+@@ -7442,11 +7502,17 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+ +    player.once('spawned', () => {
+ +        player.inWorld = true;
+ +        player.inventory?.on?.('updateSlot', () => serv.flushPlayersSoon?.());
+++        // (a player whose surroundings were lost, and made again as they were before they dug there: room where they stand)
+++        const feet = player.position.floored(), column = player.world.getLoadedColumnAt(feet);
+++        for (const pos of [feet, feet.offset(0, 1, 0)]) {
+++            if (column?.restoredSections?.has(pos.y >> 4) && column.getBlock(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15)).boundingBox === 'block')
+++                void serv.setBlock(player.world, pos, 0);
+++        }
+ +    });
+      player._unloadChunk = (chunkX, chunkZ) => {
+          serv._unloadPlayerChunk(chunkX, chunkZ, player);
+          if (serv.supportFeature('unloadChunkByEmptyChunk')) {
+-@@ -821,6 +1101,10 @@ const player = function (player, serv, settings) {
++@@ -821,6 +1160,10 @@ const player = function (player, serv, settings) {
+      };
+      const CHUNK_PREFETCH = 8;
+      player.sendNearbyChunks = (viewDistance, group = false, abortSignal) => {
+@@ -7457,7 +7523,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          player.lastPositionChunkUpdated = player.position;
+          const playerChunkX = Math.floor(player.position.x / 16);
+          const playerChunkZ = Math.floor(player.position.z / 16);
+-@@ -848,7 +1132,7 @@ const player = function (player, serv, settings) {
++@@ -848,7 +1191,7 @@ const player = function (player, serv, settings) {
+          return todo.reduce((acc, { chunkX, chunkZ }, i) => {
+              const p = acc
+                  .then(() => {
+@@ -7466,7 +7532,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+                      return;
+                  serv.abortSignal.throwIfAborted();
+                  for (let k = 1; k <= CHUNK_PREFETCH; k++)
+-@@ -858,7 +1142,7 @@ const player = function (player, serv, settings) {
++@@ -858,7 +1201,7 @@ const player = function (player, serv, settings) {
+                  return col;
+              })
+                  .then((column) => {
+@@ -7475,7 +7541,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+                      return;
+                  return player.sendChunk(chunkX, chunkZ, column);
+              });
+-@@ -886,6 +1170,15 @@ const player = function (player, serv, settings) {
++@@ -886,6 +1229,15 @@ const player = function (player, serv, settings) {
+              angle: 0,
+          });
+      };
+@@ -7491,7 +7557,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+      player._unloadAllChunks = () => {
+          Object.keys(player.loadedChunks)
+              .map((key) => key.split(',').map(a => parseInt(a)))
+-@@ -914,16 +1207,21 @@ const player = function (player, serv, settings) {
++@@ -914,16 +1266,21 @@ const player = function (player, serv, settings) {
+                  gamemode: opt.gamemode || player.gameMode,
+                  levelType: 'default',
+                  isDebug: false,
+@@ -7514,7 +7580,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+          player.sendSelfPosition(false);
+          player.emit('change_world');
+          await player.waitPlayerLogin();
+-@@ -936,5 +1234,7 @@ exports.usedServerPathsV1 = [
++@@ -936,5 +1293,7 @@ exports.usedServerPathsV1 = [
+      'level.dat',
+      'playerdata',
+      'Warp files',
+diff --git a/patches/minecraft-inventory.patch b/patches/minecraft-inventory.patch
+index ae6aae4..9055074 100644
+--- a/patches/minecraft-inventory.patch
++++ b/patches/minecraft-inventory.patch
+@@ -3511,7 +3511,7 @@ index 43a528252f535f5137d2efd7b37f833bb31c78ee..1101a87448bb2a4cace1ccc5c5dc1f48
+    )
+  
+ diff --git a/src/connector/mineflayer.ts b/src/connector/mineflayer.ts
+-index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5cac64f297 100644
++index 64b1e49c90f2e573040b430b4b1cb252eec40be3..066d387d5b6637353fc38aea25921e12218c75e3 100644
+ --- a/src/connector/mineflayer.ts
+ +++ b/src/connector/mineflayer.ts
+ @@ -93,6 +93,35 @@ export interface MineflayerConnectorOptions {
+@@ -3692,7 +3692,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+      const item1 = (win.slots[0] as RawSlot | null) ?? null
+      const item2 = (win.slots[1] as RawSlot | null) ?? null
+      try {
+-@@ -457,6 +565,11 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -457,14 +565,25 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+      emit({ type: 'playerUpdate', state: buildPlayerState() })
+    }
+  
+@@ -3704,7 +3704,21 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+    // Mineflayer emits 'setSlot:${windowId}' (e.g. 'setSlot:0'), not plain 'setSlot'.
+    // Always listen on window 0 (player inventory) and dynamically track container windows.
+    // Also listen for 'heldItemChanged' to track active hotbar slot changes.
+-@@ -472,7 +585,20 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++   let currentWindowSlotEvent: string | null = null
++   let currentWindowItemsEvent: string | null = null
++ 
+++  // (Orthros) the container this connector's screen shows, or last showed; null: the player's own inventory. The server
+++  // may have closed it already — then nothing is left to close: its window replaced by another (a container clicked twice
+++  // before it showed), the close_window of the first one's screen closed the second on the server, and left it on screen
+++  let shownWindow: typeof bot.currentWindow = bot.currentWindow ?? null
+++
++   const onWindowOpenInternal = () => {
++     const win = bot.currentWindow
+++    shownWindow = win
++     if (win) {
++       currentWindowSlotEvent = `setSlot:${win.id}`
++       currentWindowItemsEvent = `setWindowItems:${win.id}`
++@@ -472,7 +591,20 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+        bot.on(currentWindowItemsEvent as any, scheduleSlotUpdate)
+        // Reset properties and resolve window type for property mapping
+        for (const key of Object.keys(windowProperties)) delete windowProperties[key]
+@@ -3725,7 +3739,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+        ;(win as any).on('updateSlot', scheduleSlotUpdate)
+      }
+      if (!hotbarOnly) onWindowOpen()
+-@@ -493,6 +619,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -493,6 +625,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+      }
+      currentWindowType = null
+      for (const key of Object.keys(windowProperties)) delete windowProperties[key]
+@@ -3733,7 +3747,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+      if (!hotbarOnly) onWindowClose()
+      // In hotbar mode, emit a windowUpdate after close so the hotbar
+      // re-syncs from bot.inventory (now freshly copied back by mineflayer)
+-@@ -508,6 +635,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -508,6 +641,7 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+      const propName = slotMap[packet.property]
+      if (propName) {
+        windowProperties[propName] = packet.value
+@@ -3741,7 +3755,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+        const state = buildWindowState()
+        if (state) emit({ type: 'windowUpdate', state })
+      }
+-@@ -532,6 +660,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -532,6 +666,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+    bot.on('setSlot:0' as any, onSetSlot)
+    bot.on('setWindowItems:0' as any, scheduleSlotUpdate)
+    bot.on('heldItemChanged' as any, onHeldItemChanged)
+@@ -3750,7 +3764,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+    if (!hotbarOnly && ext._client) {
+      ext._client.on?.('craft_progress_bar' as any, onCraftProgressBar as any)
+    }
+-@@ -563,8 +693,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -563,8 +699,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+      
+      if (inventoryType === 'llama') {
+        // Llama inventory structure (per registry):
+@@ -3761,7 +3775,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+        // Slots 2-16: Llama chest (5×3 grid = 15 slots) - empty since we don't have entity data
+        for (let i = 2; i <= 16; i++) {
+          slots.push({ index: i, item: null })
+-@@ -612,6 +742,15 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -612,6 +748,15 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+      getWindowState: buildWindowState,
+      getPlayerState: buildPlayerState,
+      openPlayerInventory,
+@@ -3777,7 +3791,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+  
+      sendAction: async (action: InventoryAction) => {
+        logActionEvent('connector.action.start', action)
+-@@ -639,6 +778,17 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -639,6 +784,17 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+            return
+          }
+    
+@@ -3795,7 +3809,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+          const win = bot.currentWindow
+    
+          if (action.type === 'trade' && win) {
+-@@ -688,12 +838,16 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -688,12 +844,16 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+  
+            const targetItem = convert(win.slots[0] as RawSlot | null)
+            const lapisItem = convert(win.slots[1] as RawSlot | null)
+@@ -3812,7 +3826,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+            })
+            if (enchantBlock) {
+              logActionEvent('connector.action.skipped', action, {
+-@@ -730,7 +884,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -730,7 +890,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+            return
+          }
+    
+@@ -3822,7 +3836,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+            // Send name_item packet directly — don't use mineflayer's win.rename()
+            // because it tries to transfer items from player inventory into anvil,
+            // which fails when the user already placed items via the UI.
+-@@ -784,32 +939,52 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -784,32 +945,52 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+          }
+    
+          if (action.type === 'click' && action.mode === 'double') {
+@@ -3893,7 +3907,7 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+            logHelperIntent(action, 'bot.clickWindow', {
+              slot: action.slotIndex,
+              mouseButton,
+-@@ -819,69 +994,22 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -819,69 +1000,22 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+            onSetSlot()
+            logActionEvent('connector.action.success', action)
+          } else if (action.type === 'drag') {
+@@ -3975,7 +3989,22 @@ index 64b1e49c90f2e573040b430b4b1cb252eec40be3..75f0129e67aff19a1675c83fa4290f5c
+            } else {
+              // Drop from specific slot via Q key: mode=4
+              logHelperIntent(action, 'bot.clickWindow', {
+-@@ -940,6 +1068,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++@@ -894,9 +1028,11 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
++           }
++           logActionEvent('connector.action.success', action)
++         } else if (action.type === 'close') {
++-          if (win) {
++-            logHelperIntent(action, 'bot.closeWindow', { windowId: win.id })
++-            bot.closeWindow(win)
+++          if (shownWindow) {
+++            if (bot.currentWindow === shownWindow) {
+++              logHelperIntent(action, 'bot.closeWindow', { windowId: shownWindow.id })
+++              bot.closeWindow(shownWindow)
+++            }
++           } else {
++             // Player inventory (synthetic) — send close_window so server drops cursor items
++             if (ext._client) {
++@@ -940,6 +1076,8 @@ export function createMineflayerConnector(bot: MineflayerBot, options?: Mineflay
+          bot.off('setSlot:0' as any, onSetSlot)
+          bot.off('setWindowItems:0' as any, scheduleSlotUpdate)
+          bot.off('heldItemChanged' as any, onHeldItemChanged)
+diff --git a/patches/prismarine-block@1.23.0.patch b/patches/prismarine-block@1.23.0.patch
+index 27157dc..69ad578 100644
+--- a/patches/prismarine-block@1.23.0.patch
++++ b/patches/prismarine-block@1.23.0.patch
+@@ -18,7 +18,7 @@ index 087464374af2c746e4d36b661b50b386fad6b13c..bcf5a9eaff01dd9eadb8e31d1854639d
+      static fromStateId(stateId: number, biomeId: number): Block;
+  
+ diff --git a/index.js b/index.js
+-index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..0d8c77890315c8db58aa218ed71ff3f0a143e273 100644
++index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..6e067ed96c82bf9de9caa706ba4dd1229442009a 100644
+ --- a/index.js
+ +++ b/index.js
+ @@ -115,24 +115,34 @@ function provider (registry, { Biome, version }) {
+@@ -172,3 +172,16 @@ index 993a9e5fb9a95ec2253944526e02d0da4dfe475c..0d8c77890315c8db58aa218ed71ff3f0
+      }
+    }
+  
++@@ -510,7 +542,11 @@ function provider (registry, { Biome, version }) {
++       if (value === false || value === 'false') return 1
++     }
++     if (state.type === 'int') {
++-      return value
+++      // (Orthros) the value's index, as propValue reads it back, where the data list the values (1.17.1, 1.19+): they do not all
+++      // start at 0 — snow's layers 1 to 8, leaves' distance 1 to 7. Its value taken for its index, every block of a saved
+++      // world was read as the next state each time the world was opened: snow grew, oak leaves became spruce ones
+++      const index = state.values ? state.values.indexOf(String(value)) : -1
+++      return index < 0 ? value : index
++     }
++     // Assume by-name mapping for unknown properties
++     return state.values?.indexOf(value.toString()) ?? 0
+diff --git a/patches/prismarine-chunk@1.41.0.patch b/patches/prismarine-chunk@1.41.0.patch
+index 410b0e3..e5a6da7 100644
+--- a/patches/prismarine-chunk@1.41.0.patch
++++ b/patches/prismarine-chunk@1.41.0.patch
+@@ -15,7 +15,7 @@ index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..913559668c555f17289e2d31528e2e20
+    bedrock: {
+      0.14: () => require('./bedrock/0.14/chunk'),
+ diff --git a/src/pc/1.18/ChunkColumn.js b/src/pc/1.18/ChunkColumn.js
+-index a7672ea87982c9c2d918b5f75e118b377cbc0058..17f32355299e2958b2048888109e8817ab716089 100644
++index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047f0b37bf4 100644
+ --- a/src/pc/1.18/ChunkColumn.js
+ +++ b/src/pc/1.18/ChunkColumn.js
+ @@ -13,6 +13,13 @@ module.exports = (Block, mcData) => {
+@@ -109,11 +109,12 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..17f32355299e2958b2048888109e8817
+  
+          for (let y = 0; y < sections.length; y++) {
+            const isEmpty = incomingEmptyMask.get(y);
+-@@ -438,15 +450,15 @@ module.exports = (Block, mcData) => {
++@@ -438,15 +450,16 @@ module.exports = (Block, mcData) => {
+        this.sections[y + minCY] = ChunkSection.fromLocalPalette({
+          noSizePrefix,
+          hasFluidCount,
+ -        data: BitArray.fromLongArray(blockStates.data || {}, blockStates.bitsPerBlock),
+++        maxBitsPerBlock: this.maxBitsPerBlock,
+ +        data: BitArray.fromLongArray(blockStates.data || {}, blockStates.bitsPerBlock, blockStates.data && constants.BLOCK_SECTION_VOLUME),
+          palette: blockStates.palette
+            .map(e => Block.fromProperties(e.Name.replace('minecraft:', ''), e.Properties || {}) ?? raiseUnknownBlock(e))
+@@ -128,7 +129,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..17f32355299e2958b2048888109e8817
+          palette: biomes.palette
+            .map(e => mcData.biomesByName[e.replace('minecraft:', '')] ?? raiseUnknownBiome(e))
+            .map(e => e.id)
+-@@ -479,10 +491,10 @@ module.exports = (Block, mcData) => {
++@@ -479,10 +492,10 @@ module.exports = (Block, mcData) => {
+        return {
+          skyLight,
+          blockLight,
+@@ -190,7 +191,7 @@ index 8d40c9d302db32fb4521e9d87b137825133b533a..af814f3ed3a86e5291fa203ab17f1441
+        bitArray.data[j + 1] = array[i][0]
+        bitArray.data[j] = array[i][1]
+ diff --git a/src/pc/common/PaletteBiome.js b/src/pc/common/PaletteBiome.js
+-index d38896e6338930c463ea4ddcc8ba2eae0369f14f..567e39acad0760421ccf5bf5c98c2c51dc8ccc31 100644
++index d38896e6338930c463ea4ddcc8ba2eae0369f14f..af88dc7e9deac4e5cd661512f2c76974a9434ed5 100644
+ --- a/src/pc/common/PaletteBiome.js
+ +++ b/src/pc/common/PaletteBiome.js
+ @@ -5,19 +5,22 @@ const SingleValueContainer = paletteContainer.SingleValueContainer
+@@ -270,7 +271,7 @@ index d38896e6338930c463ea4ddcc8ba2eae0369f14f..567e39acad0760421ccf5bf5c98c2c51
+ -          data
+ -        })
+ +      ...options,
+-+      data: new IndirectPaletteContainer({ ...paletteOptions(options), palette, data })
+++      data: new IndirectPaletteContainer({ ...paletteOptions(options), palette, data }).withinMaxBits()
+      })
+    }
+  
+@@ -327,8 +328,42 @@ index d38896e6338930c463ea4ddcc8ba2eae0369f14f..567e39acad0760421ccf5bf5c98c2c51
+          palette
+        }).readBuffer(smartBuffer, bitsPerBiome)
+      })
++diff --git a/src/pc/common/PaletteChunkSection.js b/src/pc/common/PaletteChunkSection.js
++index 26ef5d837b611f121e7597519dca716473a4d97e..7d8e214a40c3009fccafbba17c4a65a40ad0c961 100644
++--- a/src/pc/common/PaletteChunkSection.js
+++++ b/src/pc/common/PaletteChunkSection.js
++@@ -113,7 +113,9 @@ module.exports = Block => {
++       this.data.write(smartBuffer)
++     }
++ 
++-    static fromLocalPalette ({ data, palette, noSizePrefix, hasFluidCount }) {
+++    // (maxBitsPerBlock, Orthros: the bits of any state, for the section without a palette it is or becomes — the
+++    // containers' default is 8, which cut every state of a loaded section when its 257th came)
+++    static fromLocalPalette ({ data, palette, noSizePrefix, hasFluidCount, maxBitsPerBlock = constants.GLOBAL_BITS_PER_BLOCK }) {
++       return new ChunkSection({
++         noSizePrefix,
++         hasFluidCount,
++@@ -123,13 +125,15 @@ module.exports = Block => {
++             value: palette[0],
++             bitsPerValue: constants.MIN_BITS_PER_BLOCK,
++             capacity: constants.BLOCK_SECTION_VOLUME,
++-            maxBits: constants.MAX_BITS_PER_BLOCK
+++            maxBits: constants.MAX_BITS_PER_BLOCK,
+++            maxBitsPerBlock
++           })
++           : new IndirectPaletteContainer({
++             noSizePrefix,
++             data,
++-            palette
++-          })
+++            palette,
+++            maxBitsPerBlock
+++          }).withinMaxBits()
++       })
++     }
++ 
+ diff --git a/src/pc/common/PaletteContainer.js b/src/pc/common/PaletteContainer.js
+-index 131e08c2ec70075cd76489faf7d20d52da091c88..2a4d90461c3129bdd4d51dd0cdda31c59b462b79 100644
++index 131e08c2ec70075cd76489faf7d20d52da091c88..474c2a4b72630254b2038f588e5b07c56afd9424 100644
+ --- a/src/pc/common/PaletteContainer.js
+ +++ b/src/pc/common/PaletteContainer.js
+ @@ -6,7 +6,7 @@ const varInt = require('./varInt')
+@@ -340,3 +375,16 @@ index 131e08c2ec70075cd76489faf7d20d52da091c88..2a4d90461c3129bdd4d51dd0cdda31c5
+        bitsPerValue: options?.bitsPerValue ?? constants.GLOBAL_BITS_PER_BLOCK,
+        capacity: options?.capacity ?? constants.BLOCK_SECTION_VOLUME
+      })
++@@ -87,6 +87,12 @@ class IndirectPaletteContainer {
++     return this
++   }
++ 
+++  // (Orthros) A palette read from a save is as long as it takes: past maxBits (256 blocks, 8 biomes) a section goes
+++  // without one, as in the game's memory and on the wire
+++  withinMaxBits () {
+++    return this.data.bitsPerValue > this.maxBits ? this.convertToDirect(this.maxBitsPerBlock) : this
+++  }
+++
++   convertToDirect (bitsPerValue) {
++     const direct = new DirectPaletteContainer({
++       noSizePrefix: this.noSizePrefix,
+diff --git a/patches/prismarine-provider-anvil@2.13.0.patch b/patches/prismarine-provider-anvil@2.13.0.patch
+new file mode 100644
+index 0000000..eccd3bf
+--- /dev/null
++++ b/patches/prismarine-provider-anvil@2.13.0.patch
+@@ -0,0 +1,267 @@
++diff --git a/src/1.13/chunk.js b/src/1.13/chunk.js
++index 797547ab74a92dd87a2826ae13f178354874765b..3ae39f55db3a7563f878f1383294af28baf7ca5b 100644
++--- a/src/1.13/chunk.js
+++++ b/src/1.13/chunk.js
++@@ -1,6 +1,8 @@
++ const nbt = require('prismarine-nbt')
++ const ChunkSection = require('prismarine-chunk')('1.13').section
++ const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
+++const BitArray = require('prismarine-chunk/src/pc/common/BitArray')
+++const packSection = require('../packSection')
++ 
++ module.exports = (Chunk, mcData) => {
++   function nbtChunkToPrismarineChunk (data) {
++@@ -66,7 +68,7 @@ module.exports = (Chunk, mcData) => {
++   function readSection (chunk, section) {
++     let chunkSection = chunk.sections[section.Y]
++     if (!chunkSection) {
++-      chunkSection = new ChunkSection()
+++      chunkSection = new ChunkSection({ maxBitsPerBlock: chunk.maxBitsPerBlock })
++       chunk.sections[section.Y] = chunkSection
++       chunk.sectionMask |= 1 << section.Y
++     }
++@@ -128,6 +130,14 @@ module.exports = (Chunk, mcData) => {
++       section.data.data[i * 2 + 1] = blockStates[i][0] >>> 0
++     }
++ 
+++    // (Orthros) past 256 blocks a section has no palette in memory, nor on the wire: its states themselves
+++    if (section.palette.length > 256) {
+++      const states = new BitArray({ bitsPerValue: section.maxBitsPerBlock, capacity: 4096 })
+++      for (let i = 0; i < 4096; i++) states.set(i, section.palette[section.data.get(i)])
+++      section.data = states
+++      section.palette = null
+++    }
+++
++     section.solidBlockCount = 0
++     for (let i = 0; i < 4096; i++) {
++       if (section.data.get(i) !== 0) {
++@@ -149,13 +159,14 @@ module.exports = (Chunk, mcData) => {
++   }
++ 
++   function writeSection (section, sectionY) {
+++    const { palette, data } = section.palette ? section : packSection(BitArray, 4096, 4, i => section.data.get(i))
++     return {
++       Y: {
++         type: 'byte',
++         value: sectionY
++       },
++-      Palette: writePalette(section.palette),
++-      BlockStates: writeBlocks(section.data),
+++      Palette: writePalette(palette),
+++      BlockStates: writeBlocks(data),
++       BlockLight: writeByteArray(section.blockLight),
++       SkyLight: writeByteArray(section.skyLight)
++     }
++diff --git a/src/1.14/chunk.js b/src/1.14/chunk.js
++index bcadc5488ef20f5c518a4e60dc887efa52a75efe..3757d66aa2a85bbb2adb41ce7a6463f62085fc19 100644
++--- a/src/1.14/chunk.js
+++++ b/src/1.14/chunk.js
++@@ -1,5 +1,6 @@
++ const nbt = require('prismarine-nbt')
++ const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
+++const packSection = require('../packSection')
++ 
++ module.exports = (mcVersion, worldVersion, noSpan) => {
++   const BitArray = require(`prismarine-chunk/src/pc/common/BitArray${noSpan ? 'NoSpan' : ''}`)
++@@ -59,6 +60,18 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++       for (const section of sections) {
++         if (section.Palette) {
++           readSection(chunk, section)
+++        } else if (section.BlockStates?.length) {
+++          // (Orthros) a section of over 256 blocks, which has no palette in memory, saved by this writer, until then, without
+++          // one: its states themselves, read back — in the bits of any state, or in 16 for a section that had been loaded
+++          // (since 1.16 four states a long either way: only in 16 bits is the top one of each quarter never set)
+++          const longs = section.BlockStates
+++          const bits = !noSpan ? longs.length / 64 : longs.every(long => !((long[0] | long[1]) & 0x80008000)) ? 16 : chunk.maxBitsPerBlock
+++          const states = new BitArray({ bitsPerValue: bits, capacity: 4096 })
+++          longs.forEach((long, i) => { states.data[i * 2] = long[1] >>> 0; states.data[i * 2 + 1] = long[0] >>> 0 })
+++          const { palette, data } = packSection(BitArray, 4096, 4, i => states.get(i))
+++          section.Palette = nbt.simplify(writePalette(palette))
+++          section.BlockStates = writeBlocks(data).value
+++          readSection(chunk, section)
++         }
++       }
++     }
++@@ -83,7 +96,7 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++       if (section.Y >= 0 && section.Y <= 16) {
++         let chunkSection = chunk.sections[section.Y]
++         if (!chunkSection) {
++-          chunkSection = new ChunkSection()
+++          chunkSection = new ChunkSection({ maxBitsPerBlock: chunk.maxBitsPerBlock })
++           chunk.sections[section.Y] = chunkSection
++           chunk.sectionMask |= 1 << section.Y
++         }
++@@ -171,6 +184,14 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++         section.data.data[i * 2 + 1] = blockStates[i][0] >>> 0
++       }
++ 
+++      // (Orthros) past 256 blocks a section has no palette in memory, nor on the wire: its states themselves
+++      if (section.palette.length > 256) {
+++        const states = new BitArray({ bitsPerValue: section.maxBitsPerBlock, capacity: 4096 })
+++        for (let i = 0; i < 4096; i++) states.set(i, section.palette[section.data.get(i)])
+++        section.data = states
+++        section.palette = null
+++      }
+++
++       section.solidBlockCount = 0
++       for (let i = 0; i < 4096; i++) {
++         if (section.data.get(i) !== 0) {
++@@ -192,14 +213,15 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++     }
++ 
++     function writeSection (section, sectionY, blockLight, skyLight) {
+++      const { palette, data } = section.palette ? section : packSection(BitArray, 4096, 4, i => section.data.get(i))
++       const nbtSection = {
++         Y: {
++           type: 'byte',
++           value: sectionY
++         },
++-        BlockStates: writeBlocks(section.data)
+++        Palette: writePalette(palette),
+++        BlockStates: writeBlocks(data)
++       }
++-      if (section.palette !== null) nbtSection.Palette = writePalette(section.palette)
++       if (blockLight !== null) nbtSection.BlockLight = writeByteArray(blockLight)
++       if (skyLight !== null) nbtSection.SkyLight = writeByteArray(skyLight)
++       return nbtSection
++diff --git a/src/1.18/chunk.js b/src/1.18/chunk.js
++index 0f0d41343baf48bc63441f87633ba258b999d732..17b45315c83705d1d4cb4ce6f45a91cd20c9147b 100644
++--- a/src/1.18/chunk.js
+++++ b/src/1.18/chunk.js
++@@ -1,5 +1,28 @@
++-const assert = require('assert')
++ const nbt = require('prismarine-nbt')
+++const BitArray = require('prismarine-chunk/src/pc/common/BitArrayNoSpan')
+++const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
+++const packSection = require('../packSection')
+++
+++// (Orthros) What this writer put, until then, in place of a section with no palette — over 256 blocks, over 8 biomes —:
+++// one block, or one biome, without a name. What it held is lost; its chunk was never read again, nor the world around it.
+++const LOST_BLOCK = 'minecraft:'
+++const LOST_BIOME = 'minecraft:undefined'
+++const LOST = -1 // (a lost cell's value for packSection)
+++
+++/** The cells of a section saved without their block (1 each); undefined: none */
+++const lostCells = ({ palette, data }, bitsPerBlock) => {
+++  if (!palette.some(({ Name }) => Name === LOST_BLOCK)) return undefined
+++  const indexes = palette.length > 1 && BitArray.fromLongArray(data, bitsPerBlock, 4096)
+++  return Uint8Array.from({ length: 4096 }, (_, i) => palette[indexes ? indexes.get(i) : 0].Name === LOST_BLOCK ? 1 : 0)
+++}
+++
+++// the palette and the cells to save of a section's container: its one value, its own palette, or one made of its values
+++const savedForm = (container, capacity, minBits) => {
+++  const { value, palette, data } = container
+++  if (!data) return { palette: [value] }
+++  const asItIs = palette && data.bitsPerValue === Math.max(minBits, neededBits(palette.length - 1))
+++  return asItIs ? container : packSection(BitArray, capacity, minBits, i => container.get(i))
+++}
++ 
++ module.exports = (ChunkColumn, registry) => {
++   const Block = require('prismarine-block')(registry)
++@@ -18,40 +41,31 @@ module.exports = (ChunkColumn, registry) => {
++       const skyLightSection = column.skyLightSections[y - minY + 1]
++ 
++       if (section) {
++-        section.palette = section.palette === undefined ? [section.data.value] : section.palette
++         let blockStates, biomes, blockLight, skyLight
++-        const blockPalette = section.palette.map(id => Block.fromStateId(id))
++-          .map(block => ({
++-            Name: nbt.string('minecraft:' + block.name),
+++        // (Orthros) a lost section whose land could not be made again stays one in the file, but for what was built there since
+++        const lost = column.lostSections?.find(s => s.y === y)
+++        const blocks = lost?.cells
+++          ? packSection(BitArray, 4096, 4, i => section.data.get(i) || (lost.cells[i] ? LOST : 0))
+++          : savedForm(section.data, 4096, 4)
+++        const cells = savedForm(biomeSection.data, 64, 1)
+++        const blockPalette = blocks.palette.map(id => id === LOST ? null : Block.fromStateId(id))
+++          .map(block => block === null ? { Name: nbt.string(LOST_BLOCK), Properties: nbt.comp({}) } : ({
+++            Name: nbt.string('minecraft:' + (block.name || 'air')), // (a state the version has not: never a block without a name)
++             Properties: nbt.comp(objPropsToNbt(block.getProperties()))
++           }))
++ 
++-        const biomePalette = biomeSection.data.palette ? biomeSection.data.palette : [biomeSection.data.value] // "SingleValue" palette mess
++-
++-        let bitsPerBlock = Math.ceil(Math.log2(blockPalette.length))
++-        const bitsPerBiome = Math.ceil(Math.log2(biomePalette.length))
++-
++-        if (!bitsPerBlock) {
+++        if (blockPalette.length === 1) {
++           blockStates = nbt.comp({ palette: nbt.list(nbt.comp(blockPalette)) })
++         } else {
++-          if (bitsPerBlock === 1 || bitsPerBlock === 2 || bitsPerBlock === 3) {
++-            bitsPerBlock = 4
++-          }
++-          assert.strictEqual(bitsPerBlock, section.data.data.bitsPerValue, `Computed bits per block for palette size of ${blockPalette.length} (${bitsPerBlock}) does not match bits per block in section, ${section.data.data.bitsPerValue}`)
++-
++-          const data = section.data.data.toLongArray()
++-          blockStates = nbt.comp({ palette: nbt.list(nbt.comp(blockPalette)), data: nbt.longArray(data) })
+++          blockStates = nbt.comp({ palette: nbt.list(nbt.comp(blockPalette)), data: nbt.longArray(blocks.data.toLongArray()) })
++         }
++ 
++-        const biomeNamesPalette = biomePalette.map(biomeId => 'minecraft:' + registry.biomes[biomeId]?.name ?? 'void')
+++        const biomeNamesPalette = lost?.biomes ? [LOST_BIOME] : cells.palette.map(biomeId => 'minecraft:' + (registry.biomes[biomeId]?.name ?? 'plains'))
++ 
++-        if (!bitsPerBiome) {
+++        if (biomeNamesPalette.length === 1) {
++           biomes = nbt.comp({ palette: nbt.list(nbt.string(biomeNamesPalette)) })
++         } else {
++-          assert.strictEqual(bitsPerBiome, biomeSection.data.data.bitsPerValue, `Computed bits per biome for palette size of ${biomeSection?.data?.palette?.length} (${bitsPerBiome}) does not match bits per biome in section ${biomeSection?.data?.data?.bitsPerValue}`)
++-
++-          const data = biomeSection.data.data.toLongArray()
++-          biomes = nbt.comp({ palette: nbt.list(nbt.string(biomeNamesPalette)), data: nbt.longArray(data) })
+++          biomes = nbt.comp({ palette: nbt.list(nbt.string(biomeNamesPalette)), data: nbt.longArray(cells.data.toLongArray()) })
++         }
++ 
++         if (blockLightSection) {
++@@ -137,6 +151,16 @@ module.exports = (ChunkColumn, registry) => {
++         bitsPerBlock = 4
++       }
++ 
+++      // (Orthros) a section saved without what it held: air until whoever has the world's generator puts its land back
+++      // (`lostSections`: its y, the cells without their block, whether its biomes are lost), and lost again if it is saved before
+++      if (!isNewFormat) {
+++        const { palette } = section.block_states
+++        const lost = { y: section.Y, cells: lostCells(section.block_states, bitsPerBlock), biomes: section.biomes?.palette?.length === 1 && section.biomes.palette[0] === LOST_BIOME }
+++        if (lost.cells) section.block_states.palette = palette.map(state => state.Name === LOST_BLOCK ? { Name: 'minecraft:air' } : state)
+++        if (lost.biomes) section.biomes.palette = ['minecraft:plains']
+++        if (lost.cells || lost.biomes) (column.lostSections ??= []).push(lost)
+++      }
+++
++       column.loadSection(section.Y, {
++         ...section.block_states ?? {
++           data: section.BlockStates,
++diff --git a/src/packSection.js b/src/packSection.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..805c7195f9df5b91f23f69d5cdbfc98ebe82d9d2
++--- /dev/null
+++++ b/src/packSection.js
++@@ -0,0 +1,29 @@
+++const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
+++
+++/**
+++ * (Orthros) A section that has no palette in memory — past 256 blocks (8 biomes) it holds the values themselves —, as the
+++ * game saves it, with one of any size: the values really in it, read cell by cell (`get`), and each cell's index there in
+++ * as few bits as the palette asks (`minBits` at least).
+++ */
+++module.exports = function packSection (BitArray, capacity, minBits, get) {
+++  const palette = []
+++  const indexes = new Map()
+++  const cells = new Uint16Array(capacity)
+++  let last, lastIndex
+++  for (let i = 0; i < capacity; i++) {
+++    const value = get(i)
+++    if (value !== last) {
+++      last = value
+++      lastIndex = indexes.get(value)
+++      if (lastIndex === undefined) {
+++        lastIndex = palette.length
+++        palette.push(value)
+++        indexes.set(value, lastIndex)
+++      }
+++    }
+++    cells[i] = lastIndex
+++  }
+++  const data = new BitArray({ bitsPerValue: Math.max(minBits, neededBits(palette.length - 1)), capacity })
+++  for (let i = 0; i < capacity; i++) data.set(i, cells[i])
+++  return { palette, data }
+++}
+diff --git a/src/localWorldSession.ts b/src/localWorldSession.ts
+index e33ba54..22a2972 100644
+--- a/src/localWorldSession.ts
++++ b/src/localWorldSession.ts
+@@ -12,12 +12,17 @@
+ //   its generator's workers stopped, its last chunks written —, then the title screen (Minecraft.disconnectWithSavingScreen);
+ // - kept by the browser: its storage asked to be persistent (never evicted when the disk runs short) when a world kept
+ //   in it opens — Orthros' page's pageStorage (storage-persist.js), the browser's own call outside Orthros.
++import { subscribeKey } from 'valtio/utils'
+ import { setLoadingScreenStatus } from './appStatus'
++import { displayClientChat } from './botUtils'
+ import { connectionExits } from './connectionExits'
+ import { saveServer } from './flyingSquidUtils'
+ import { gameText } from './gameLanguageState'
++import { miscUiState } from './globalState'
+ import { fsState } from './loadSave'
+ import { worldSaving } from './react/SavingIndicator'
++import { formatText, translateUi } from './uiLanguage'
++import { ORTHROS_TEXTS } from './uiLanguageTexts'
+ import { resetWorldgenStartup } from './worldgen/workerProgress'
+ 
+ /** how long the world's server may take to stop before the menus come back anyway */
+@@ -38,9 +43,47 @@ const askPersistentStorage = () => {
+   void Promise.resolve(asking).catch(() => {})
+ }
+ 
++const RESTORED = 'Part of this world could not be read: %s. An earlier version had saved it without its blocks. The land is back as it was first made, and the chests and barrels there kept their items; the rest of what was built there is lost.'
++const NOT_RESTORED = 'Part of this world could not be read: %s. An earlier version had saved it without its blocks, and its land could not be made again this time: it will be tried again at your next visit there.'
++const RESTORED_AREA = 'x %s to %s, y %s to %s, z %s to %s'
++Object.assign(ORTHROS_TEXTS.fr ??= {}, {
++  [RESTORED]: 'Une partie de ce monde n’a pas pu être lue : %s. Une version précédente l’avait enregistrée sans ses blocs. Le terrain est revenu tel qu’à sa création, les coffres et les tonneaux y ont gardé leurs objets ; le reste de ce qui y était construit est perdu.',
++  [NOT_RESTORED]: 'Une partie de ce monde n’a pas pu être lue : %s. Une version précédente l’avait enregistrée sans ses blocs, et son terrain n’a pas pu être recréé cette fois : nouvel essai à votre prochain passage.',
++  [RESTORED_AREA]: 'x %s à %s, y %s à %s, z %s à %s',
++})
++
++/**
++ * Sections saved without their blocks, whose land Space Squid has just made again (its world.js, restoreLostSections):
++ * said in the chat, once the world shows — the ones of a moment together. Saved again at once, they are said only once;
++ * those it could not make (`made` false) stay lost in the save, and are said at each visit until it can.
++ */
++const sayRestoredSections = (server: any) => {
++  const areas = { [RESTORED]: [] as string[], [NOT_RESTORED]: [] as string[] }
++  let timer: ReturnType<typeof setTimeout> | undefined
++  const say = () => {
++    clearTimeout(timer)
++    if (!miscUiState.gameLoaded) return
++    timer = setTimeout(() => {
++      if (localServer !== server) return
++      for (const [text, where] of Object.entries(areas)) {
++        if (where.length) displayClientChat({ text: formatText(translateUi(text), [where.splice(0).join(' ; ')]), color: 'yellow' })
++      }
++    }, 1000)
++  }
++  server.on?.('sectionsRestored', ({ chunkX, chunkZ, ys, made }: { chunkX: number, chunkZ: number, ys: number[], made: boolean }) => {
++    for (const y of ys) areas[made ? RESTORED : NOT_RESTORED].push(formatText(translateUi(RESTORED_AREA), [chunkX, y, chunkZ].flatMap(at => [at * 16, at * 16 + 15])))
++    say()
++  })
++  const unsubscribe = subscribeKey(miscUiState, 'gameLoaded', loaded => {
++    if (loaded && localServer === server) say()
++    else unsubscribe()
++  })
++}
++
+ /** A world's server just started (flyingSquidEvents.ts): its saves followed, its storage kept. */
+ export const startLocalWorldSession = (server: any) => {
+   if (!server) return
++  sayRestoredSections(server)
+   worldSaving.active = false
+   worldSaving.leaving = false
+   server.on?.('saving', (on: boolean) => {
+diff --git a/src/mineflayer/placementPrediction.ts b/src/mineflayer/placementPrediction.ts
+index 26c647b..2594dc8 100644
+--- a/src/mineflayer/placementPrediction.ts
++++ b/src/mineflayer/placementPrediction.ts
+@@ -464,8 +464,8 @@ const blockNameOf = (bot: Bot, item: Item | null | undefined) => {
+ 
+ /**
+  * mineflayer-mouse's blockPlacePredictionHandler: `predicted` is the plugin's guess (a block of the item at the position it
+- * computed, a few properties set from the clicked face — its name and state are not trusted: prismarine-block's
+- * fromProperties reads an int property's value as its index, so oak leaves came out as spruce leaves); `item` the hand's item
++ * computed, a few properties set from the clicked face — its name and state are not trusted: the properties it sets are not
++ * the ones the game's placement gives); `item` the hand's item
+  * (the main hand's by default); the context is the cursor's block (bot.mouse.cursorBlock: its face and hit point) and the
+  * player's look. `outcome.refused`: the game places nothing there (getPlacementState null: the use fails, no swing).
+  */
+@@ -519,8 +519,8 @@ export function predictPlacement (bot: Bot, predicted: Block, item?: Item | null
+ }
+ 
+ /** The state id of a block with these properties (in its states' order, each value's index among its values, booleans true
+- * first) — not prismarine-block's fromProperties, which takes an int property's value for its index (candles 1 to 4, leaves'
+- * distance 1 to 7: another state, or another block); null: a value the version's block does not have */
++ * first), as prismarine-block's fromProperties since Orthros' patch of it (it took an int property's value for its index);
++ * null: a value the version's block does not have, which fromProperties does not tell */
+ const stateIdOf = (data: any, values: State): number | null => {
+   let index = 0
+   for (const property of data.states ?? []) {
+diff --git a/src/react/inventory/inventoryClicks.test.ts b/src/react/inventory/inventoryClicks.test.ts
+index 9f46ecb..5d6ada8 100644
+--- a/src/react/inventory/inventoryClicks.test.ts
++++ b/src/react/inventory/inventoryClicks.test.ts
+@@ -178,6 +178,35 @@ test('a container\'s window: F swaps with the off-hand at once, a drag skips a f
+   expect(furnace.selectedItem?.count).toBe(8)
+ })
+ 
++test('a container the server replaced by another (clicked twice before it showed): its screen closes nothing on the server', async () => {
++  const { bot, packets, connector } = makeBot()
++  bot.closeWindow = (window: any) => {
++    bot._client.write('close_window', { windowId: window.id })
++    bot.currentWindow = null
++    bot.emit('windowClose', window)
++  }
++  const open = (id: number) => {
++    bot.currentWindow = windows.createWindow(id, 'minecraft:crafting', 'Crafting')
++    bot.emit('windowOpen', bot.currentWindow)
++  }
++  // (the first one shown, then closed by the server, its screen gone before the second one opens: a close_window 0 then
++  // reached the server after it had opened the second, and closed it there)
++  open(1)
++  const first = bot.currentWindow
++  bot.currentWindow = null
++  bot.emit('windowClose', first)
++  await connector.sendAction({ type: 'close' })
++  expect(packets).toEqual([])
++  // (the second one, its screen closed by the player: that window, once)
++  open(2)
++  const second = createMineflayerConnector(bot)
++  await second.sendAction({ type: 'close' })
++  await second.sendAction({ type: 'close' })
++  // (the player's own inventory, which the server never opened nor closes: what its grid and cursor hold given back)
++  await createMineflayerConnector(bot).sendAction({ type: 'close' })
++  expect(packets.map(p => [p.name, p.params.windowId])).toEqual([['close_window', 2], ['close_window', 0]])
++})
++
+ test('a bundle clicked on a stack: the server\'s answer awaited in a client\'s window, an ordinary click in a server\'s (Space Squid\'s)', () => {
+   for (const clientPrediction of [true, false]) {
+     const inv = windows.createWindow(0, 'minecraft:inventory', 'Inventory')
+diff --git a/src/worldImportRefusal.ts b/src/worldImportRefusal.ts
+index 4d9a5ec..1ef5229 100644
+--- a/src/worldImportRefusal.ts
++++ b/src/worldImportRefusal.ts
+@@ -12,6 +12,7 @@ const REASONS: Record<string, [english: string, french: string]> = {
+   entities: ['A creature or another entity cannot be copied: %s. Remove it, then try again.', 'Une créature ou une autre entité ne peut pas être copiée : %s. Retirez-la, puis réessayez.'],
+   item: ['An item cannot be copied: %s. Take it out of your inventory or of its chest, then try again.', 'Un objet ne peut pas être copié : %s. Retirez-le de votre inventaire ou de son coffre, puis réessayez.'],
+   block: ['A block cannot be copied: %s. Break it, then try again.', 'Un bloc ne peut pas être copié : %s. Cassez-le, puis réessayez.'],
++  lost: ['An earlier version saved a part of this world without its blocks, around x y z = %s. Play the world here and go there once: its land is made again. Then try again.', 'Une version précédente a enregistré une partie de ce monde sans ses blocs, autour de x y z = %s. Jouez dans ce monde ici et allez-y une fois : son terrain est refait. Puis réessayez.'],
+   player: ['The player’s data of this world cannot be read (%s).', 'Les données du joueur de ce monde ne peuvent pas être lues (%s).'],
+   settings: ['A setting of this world cannot be copied (%s).', 'Un réglage de ce monde ne peut pas être copié (%s).'],
+   world: ['This world is too large: 10,240 chunks at most can be copied.', 'Ce monde est trop grand : 10 240 chunks au maximum peuvent être copiés.'],

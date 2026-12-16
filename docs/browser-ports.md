@@ -10284,10 +10284,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   server with `public`, the address a player types in the game itself (Java Edition), the player's name and the client's
   version for the servers (`clientVersions`, the first by default; remembered by the browser). Play takes the name, then
   opens the client's own page in a frame (`app/<release>/index.html?username=<name>&mcVersion=<version>&b=<build>`: its
-  files under the release's id, cached for good — a new release, new addresses; `app/…` without it, revalidated; only the
-  manifest's current release is served, so when `engine` changes, forward or back, a page still open on the other one gets a
-  404 for every file it has not loaded yet and must be reloaded: look first at who plays, FC2M2's `players` in that status
-  and the private worlds' connections) on its
+  files under the release's id, cached for good — a new release, new addresses; `app/…` without it, revalidated; an
+  earlier release still installed is served under its own id too, so a page open since before the manifest moved on goes on
+  to its end with its own files) on its
   main menu: Singleplayer (private worlds, or worlds in IndexedDB of this origin: create, load, export) and "Connect to
   server" (shown as the game's Multiplayer), whose list shows the version's servers with their state ready to join
   ("The multiplayer screen"). The header follows its
