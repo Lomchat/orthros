@@ -85,3 +85,12 @@ test('only the exact observed Squid light-tag defect is repaired, preserving blo
   const again = inspectBrowserWorldZip(zip(entries(converted)));
   assert.equal(again.report.regions[0].chunks[0].repairedLightTag, false);
 });
+
+test('an emoji world name reads the same in plain UTF-8 (worlds before r18) and in modified UTF-8 (the client since r18)', () => {
+  const doc = (nameBytes) => Buffer.concat([Buffer.from([10, 0, 0, 8, 0, 1, 0x4e, nameBytes.length >> 8, nameBytes.length & 255]), nameBytes, Buffer.from([0])]);
+  const name = 'Monde 🎮 é';
+  const plain = Buffer.from(name, 'utf8');
+  const modified = Buffer.concat([...name].flatMap((c) => c.length === 1 ? [Buffer.from(c)] : [0, 1].map((i) => { const u = c.charCodeAt(i); return Buffer.from([0xe0 | u >> 12, 0x80 | u >> 6 & 63, 0x80 | u & 63]); })));
+  assert.equal(readNbt(doc(plain)).N, name);
+  assert.equal(readNbt(doc(modified)).N, name);
+});

@@ -160,7 +160,8 @@ try {
       await frame.evaluate(() => { if (window.activeModalStack.at(-1)?.reactType !== 'pause-screen') window.showModal({ reactType: 'pause-screen' }); });
       await quit.waitFor({ timeout: 3000 }).catch(() => {});
     }
-    await quit.click({ timeout: 10000 });
+    // (a page at 1 frame a second, its world full of animals under SwiftShader: the click waits for its frames, a minute or more)
+    await quit.click({ timeout: 120000 });
     await page.waitForTimeout(3000);
     frame = await client();
   };
@@ -222,14 +223,19 @@ try {
   const tabsGone = await tab.waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false);
   await context.addCookies(cookies);
   await page.waitForTimeout(2000);
-  // (a world the list shows then: a guest's, for the sign-in below)
-  const made = code && user ? (await (await api(worlds, { method: 'POST', data: { name: `Invité ${player}` } })).json()).world : null;
+  // (a world of the account's the list shows then — a guest's, for the sign-in below too —: with none anywhere, the
+  // game's creation opens by itself over the list as soon as it is read, its tabs seen for an instant or not at all)
+  const made = (await (await api(worlds, { method: 'POST', data: { name: `Invité ${player}` } })).json()).world;
   worldId = made?.id ?? null;
   await frame.getByRole('button', { name: /^(Retour|Annuler)$/ }).last().click();
   await frame.locator('[data-test-id="singleplayer-button"]').click();
   const tabsBack = await tab.waitFor({ timeout: 15000 }).then(() => true, () => false);
   await page.screenshot({ path: `${root}/tabs-back.png` });
-  log(`session lost: the tabs ${tabsGone ? 'gone' : 'NOT gone'}; back: ${tabsBack ? 'the tabs back' : 'the tabs NOT back'}`);
+  // (and they stay: the account's world listed, no creation over it)
+  const listBack = tabsBack && await frame.getByText(`Invité ${player}`).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+  await page.waitForTimeout(1000);
+  const stayed = listBack && await tab.isVisible() && !await creation.isVisible();
+  log(`session lost: the tabs ${tabsGone ? 'gone' : 'NOT gone'}; back: ${tabsBack ? 'the tabs back' : 'the tabs NOT back'}${stayed ? ', the account\'s list kept' : `, the list NOT kept (${JSON.stringify(await frame.evaluate(() => window.activeModalStack.map((m) => m.reactType)))})`}`);
   // (the guest signs in to an account from the page — its Account window's own call —: its world is the account's, the
   // list open in the client read again, the account's other worlds with it)
   let merged = true;
@@ -242,7 +248,7 @@ try {
     await page.screenshot({ path: `${root}/merged.png` });
     log(`signed in to ${user}: its worlds ${JSON.stringify(names)}, the guest's with them, ${merged ? 'in the list' : 'NOT in the list'}`);
   }
-  const ok = tabsGone && tabsBack && merged && first.name === second.name && /^Invite[0-9a-z]{10}$/.test(first.name) === !!code
+  const ok = tabsGone && tabsBack && stayed && merged && first.name === second.name && /^Invite[0-9a-z]{10}$/.test(first.name) === !!code
     && createdByItself && preparing && !preparing.includes('%%') && listKept && browserTabKept
     && optimized?.optimize?.state === 'done' && rowText.includes(`Version : ${optimized.version}`)
     && first.drawn > 0 && second.drawn > 0 && first.mode === 'creative' && dug.now === 'air' && dug.placedNow === 'stone' && still === 'air' && kept === 'stone' && second.mode === 'creative'

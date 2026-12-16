@@ -56,7 +56,7 @@ fs.cpSync(path.join(installed, 'src'), path.join(stage, 'src'), { recursive: tru
 // mc_entity_models —, not part of the patch: in their place in the sources, as the client's bundler puts them —
 // rsbuildSharedConfig.ts)
 const entityModels = JSON.parse(fs.readFileSync(path.join(HERE, 'lock.json'), 'utf8')).client.entityModels;
-for (const made of [entityModels?.output, entityModels?.animations]) {
+for (const made of [entityModels?.output, entityModels?.later, entityModels?.animations]) {
   if (made && fs.existsSync(made.file)) fs.copyFileSync(made.file, path.join(stage, made.rendererFile));
 }
 // What the meshers' bundles carried for nothing — every first join downloads the WebAssembly one's before its world:

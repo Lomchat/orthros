@@ -1,46 +1,111 @@
 # Importing a browser world
 
-On a named Orthros account, open **Singleplayer → In this browser**, select a superflat
-world, then choose **Edit → Copy to Orthros**. The private copy opens with Minecraft 26.3.
-The browser's copy stays playable in the local tab. The client deflates the archive (2.5 MB
-of a flat world are 200 KB); uploads are limited to 32 MiB and the exact uploaded archive
-remains in the private copy's storage as `browser-source.zip`.
+On an Orthros account (a guest one too), open **Singleplayer → In this browser**, select a world
+of Minecraft 1.21.4 — the version browser worlds have by default —, then choose **Edit → Copy to
+Orthros**. The private copy opens with Minecraft 26.3. The browser's copy stays playable in the
+local tab. The client deflates the archive (2.5 MB of a flat world are 200 KB, 1,000 chunks of
+ordinary land 6 MB); uploads are limited to 64 MiB and the exact uploaded archive remains in the
+private copy's storage as `browser-source.zip`.
 
-The importer takes Space Squid 1.21.4 superflat Overworld saves (the other terrains, the
-Nether and the End, and creatures are not converted yet). It verifies the flat layers from
-terrain that has not been edited, reads the biome there, at the grass — the sections under
-y 0 keep Space Squid's default biome —, and uses the save's seed, game mode, difficulty,
-rules, time, weather and spawn. Edited chunks are copied as they are, with their block
-entities: chests, barrels, furnaces, shulker boxes, signs and the others.
+Every world type of the browser's Create New World is taken (Default, Superflat, Large Biomes,
+AMPLIFIED, Single Biome; with or without structures), with its Nether and its End, its creatures
+and what lies on the ground — but the debug world, whose blocks the game never lets anyone change,
+and a world that holds others made with `/mv create`.
+
+## The land
+
+A **superflat** Overworld of Space Squid's own generator is copied as it is. The layers of its generator are read
+from the chunks nobody built in (every layer one block): the ones most of them have, with the
+biome at the top layer — the sections under y 0 keep Space Squid's default one. A block that needs
+a block entity and was saved without one (Space Squid writes a chest's once it is opened) gets
+the one the game makes with it.
+
+A superflat world with settings of its own (`generatorOptions`: layers, biome, features, structures,
+in the game's form) is made by the game's flat generator with them, as the others.
+
+**Every other land** is generated again by the game: `WorldImportTerrain.java` opens the staged
+world with the pinned 26.3 server's own classes — a server without network, players nor ticks —,
+from the same seed and settings, asks it for each saved chunk whole, and puts in it every block
+that differs from the browser's, quietly (no drop, no neighbour told; light, heightmaps and points
+of interest follow). Space Squid's generator, a port of 26.3's, gives the same land: what differs
+is the player's doing, plus some ores, trees and cave plants — the game itself makes ~400 blocks of
+a chunk otherwise from one run to the next, the browser's chunks differ by ~1,000 of 98,304. So
+every block is the one the browser showed, but the 192 blocks newer than 1.21.4, which it showed
+as another (`world-import-blocks.json`: leaf litter as air, cinnabar as stone): there the game's
+own stays — but a plant the browser showed as air, where what bears it (the block under it, behind it
+for a shelf mushroom) is the browser's: no litter floats over a hole nor lies on a house's floor. And the copy has what the browser could not give:
+
+- the structures' records (`/locate`, the eyes of ender, a fortress' and a monument's mobs), their
+  villagers, golems, shulkers, elytras, the animals of the land, trial spawners, vaults, pots;
+- no tree cut at the edge of the explored land: the game made the chunks around as well.
+
+The container of a structure keeps what the browser world has in it once it was opened there; one
+never opened keeps the game's loot. A mob the game put where the player built is taken out.
+
+**Land that is not the game's** is kept whole, without the game's structures and mobs (`/locate`
+would lead to a village that is not there), its biomes with it where the dimension has them; the
+land around it is the game's, with a hard border:
+
+- a superflat world's *plain Nether* (Space Squid makes one of netherrack alone): known by its biome,
+  the first of `prismarine-chunk`'s list (badlands), which the Nether does not have — the game's own
+  biomes stay, with their mobs to come. Its empty *End* is known the same way: the game's island is
+  there, the air is not the player's.
+- a *worldgen data pack's* (Create World → More → Data Packs):
+  nothing in the save says it, its blocks do. The game's chunk and the browser's differ by 417 blocks
+  (median of 1,104 chunks of five worlds; 3,937 at most), Terralith 2.6.5's by 6,593 to 40,858:
+  where most chunks of a batch (128 neighbours) differ by over 5,000, those that do are the pack's;
+  a chunk alone is from 16,384 on — under it, it is a quarry or a castle on the game's land. The pack
+  itself is not copied: land not explored yet is the standard game's (Edit World says so), and a chest
+  of the pack's structures never opened is empty, as it is in the browser, whose loot tables are the
+  game's alone.
+
+The End of a world whose dragon is dead (`flyingsquid-end.json`) has no crystal left and its first
+gateway open, as the kill leaves it. The spawn, when the world never set one, is found by the game.
+
+2,126 chunks take 80 s on a busy machine (9 s of validation, 5 s of the server's data, 27 ms a chunk
+with three workers: the unit's four processors are shared with the worlds being played), 2.1 GB of
+memory at most.
+
+### A world too large to send
+
+Space Squid saves a chunk it just made with `LastUpdate` 0, until a block or a container of it
+changes (since r18). When the archive passes 64 MiB the client leaves out the chunks so marked —
+first those further than four chunks from any that was touched, then all of them —: the game makes
+them again when the player comes there (`src/untouchedLand.ts`). A data pack's land and the plain
+Nether, which the game would not make again, are never marked; the chunks a browser saved before
+r18 neither: a world of more than some 10,000 of them is refused.
+
+## What is checked
 
 The owner's copy is the player of `level.dat`, under the reserved Minecraft name of the
-signed-in account: inventory, armour, off hand, ender chest, position, bed, health, hunger,
-effects, experience and statistics. The other files of `playerdata/` (an earlier name, the
+signed-in account: inventory, armour, off hand, ender chest, position and dimension, bed, health,
+hunger, effects, experience and statistics. The other files of `playerdata/` (an earlier name, the
 guests of a world open to LAN) keep their own names when they convert; one that does not is
-left out, the source archive keeps it.
+left out — the manager's log says so, the source archive keeps it.
 
-Nothing is refused for its kind. Each stack, block state and block entity goes through
+Nothing is refused for its kind. Each stack, block state, block entity and creature goes through
 Mojang's DataFixer and is read by the 26.3 server's own code: it is refused only when the
 game would drop or change it. The refusal names it: the answer is `422 { error:
 "importUnsupported", reason, detail }` (`refusalReason` in `world-import.mjs`), the client
 shows a text per reason (`worldImportRefusal.ts`). `413 importSize` is a world over the
 limits below, `408 importUpload` an upload that stalled for 30 s or took over 10 minutes,
-`504 importTimeout` a conversion over its 90 s.
+`504 importTimeout` a conversion over its 8 minutes.
 
 The manager runs `world-import-materialize.mjs` and `WorldImportMaterialize.java` in a
-bounded subprocess. Mojang's 26.3 DataFixer writes the vanilla world, moves its regions
-into `dimensions/minecraft/overworld/region` and separates game rules and generation
-settings into `data/minecraft`. The source archive and complete copy are published
-together under the account, within its world count and storage quotas. Up to three uploads
-are received at once; conversions run one at a time, in turn. A world of 7,921 chunks takes
-21 s, the 625 of the test export 11 s.
+bounded subprocess, after the worlds being played (`nice`). Mojang's 26.3 DataFixer writes the
+vanilla world, moves its regions into `dimensions/minecraft/overworld/region` and separates game
+rules and generation settings into `data/minecraft`. The source archive and complete copy are
+published together under the account, within its world count and storage quotas. Up to three
+uploads are received at once; conversions run one at a time, in turn.
+
+A copy that lasts more than 45 s is answered `202 { importing: true }` — a proxy on the way gives a
+request up after 100 s — and goes on; the client asks `GET …/worlds/import` until its answer.
 
 ## Inspecting a source offline
 
-`world-import.mjs` validates the current Space Squid 1.21.4 Overworld export. It accepts full
-Anvil chunks at DataVersion 4189 and worlds using the normal, noise or flat generator.
-Both inspection and diagnostic staging run offline. The private importer applies the
-additional superflat and content checks described above.
+`world-import.mjs` validates the current Space Squid 1.21.4 export: full Anvil chunks and
+entity chunks at DataVersion 4189, in the three dimensions. Both inspection and diagnostic
+staging run offline. The private importer applies the content checks described above.
 
 ```sh
 node tools/minecraft/world-import.mjs browser-world.zip
@@ -59,11 +124,10 @@ the new destination and writes these files.
 
 The accepted archive format is single-disk ZIP32 with STORE or DEFLATE records and
 matching local and central headers. The validator checks recognized paths, record ranges,
-CRC and expanded size. Limits are 32 MiB for the ZIP or a single file, 128 MiB extracted,
-4,096 entries, 2 MiB per NBT document, 448 MiB total decoded NBT (a Space Squid chunk is
-38 KB) and 8,192 chunks. It also checks
+CRC and expanded size. Limits are 64 MiB for the ZIP, 32 MiB for a single file, 192 MiB extracted,
+4,096 entries, 2 MiB per NBT document, 2 GiB total decoded NBT (a Space Squid chunk is
+38 KB on flat land, 150-190 KB elsewhere; one at a time) and 10,240 chunks. It also checks
 NBT depth, exact termination, Anvil sector ownership, chunk positions and compression.
-Dimension entries are limited to the empty directories the current exporter creates.
 
 ## Region repair
 
@@ -75,9 +139,11 @@ and bytes of valid records are retained. The source copy keeps every original re
 
 ## Strings
 
-prismarine-nbt writes plain UTF-8, Java reads its modified UTF-8: one emoji in a world's or
-an item's name and the game reads nothing of the document. `javaNbt` writes the strings of
-`level.dat`, of the players and of the chunks again as Java does.
+Since client r18 prismarine-nbt writes Java's modified UTF-8 itself, so new worlds need no
+rewriting; worlds saved before wrote plain UTF-8, and one emoji in a world's or an item's name
+made the game read nothing of the document. `javaNbt` writes the strings of `level.dat`, of the
+players and of the chunks that are still plain again as Java does, and every reader here
+(`readNbt`, `decodeModifiedUtf8`) accepts both encodings.
 
 ## Players, items and block entities
 
@@ -95,15 +161,28 @@ stack, the equipment and the effects read by the game's codecs.
 A stack saved as before 1.20.5 (`Count`, `tag`) goes through the game's componentization
 from 3700, the last version of that format, so its names are not migrated twice; one with
 `components` is 1.21.4's already. Renamed items and blocks (`chain`, `iron_chain` since
-1.21.9) are the same ones. A count above the item's limit, an unknown item or component is
-refused.
+1.21.9) are the same ones. A count above the item's limit — Space Squid's `/give` has none — is
+split: the rest goes to the free slots of the inventory or of the chest, what does not fit lies on
+the ground beside it, never to despawn. An unknown item or component is refused.
 
 A block entity gets the type its block has in the game (Space Squid names a white shulker
 box's after the block), a furnace's `BurnTime` and `CookTime` the names 1.21.4 gives them,
-and its leftover experience (`flyingsquidXp`) the recipes of its result (`RecipesUsed`). It
+and its leftover experience (`flyingsquidXp`) the recipes of its result (`RecipesUsed`; the server's
+recipes read once). It
 is then upgraded and loaded by the game: no problem reported, every stack there. One whose
 block is gone is dropped, as the game does. Only the chunks with one to correct are written
 again, still at 4189: the game upgrades the chunks as it loads them.
+
+The creatures, the stacks on the ground and the experience orbs are in `entities/` beside each
+dimension's `region/`, as the game keeps them: Space Squid writes them there since r18 (they were
+in memory only, a world left lost them). Each is checked — a type the game has, a position in the
+world, its stack read —, the files copied; the game adds them to its own mobs of the chunk. One in the file of a
+chunk it has just left (a page closed while Space Squid was saving, before r18's `entityStore.js`
+took them all at once) is copied too: the game puts an entity by its position.
+
+`world-import-blocks.json` is made by `world-import-blocks.mjs` from the client's `minecraft-data` and the substitutions of Space
+Squid's generator (`worldGenerations/noise.js` `mapState`): for each block of 26.3 that 1.21.4 lacks,
+the one put in its place.
 
 To convert a player alone, from the project root (a new output file, created exclusively):
 
@@ -120,15 +199,15 @@ nice -n 15 timeout 70 $java -Xmx1500m -cp "$scratch_dir:$classpath" WorldImportP
 
 Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the real server's
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
-shulker box — runs at full depth only (two JVMs, 20 s), where the server is installed or
-`ORTHROS_MC_SERVER_DIR` names it:
+shulker box, a cow; then a forest dug and floored, a chest of the plain Nether with too large
+stacks — runs at full depth only (25-35 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js
 ```
 
 What Space Squid writes is checked by `squid-check.mjs` (a stack's components and the level
-kept by a save, in the inventory and in a chest).
+kept by a save, in the inventory and in a chest; the creatures; `LastUpdate`).
 
 The real export fixture used
 `squid-check.mjs` and the client's `addFolderToZip`/JSZip exporter. It contained four

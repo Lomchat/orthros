@@ -78,29 +78,37 @@ for rel, sha in json.load(open(sys.argv[1]))["client"]["renderer"]["workerBuildF
 }
 
 # The game's entity models the renderer's patch draws (lock.json entityModels) in <tree>/generated/vanillaModels.json,
-# and its keyframe animations in <tree>/generated/vanillaAnimations.json, which the client's bundler and
-# renderer-workers.mjs put in place of the renderer's src/three/entity/vanillaModels.json and vanillaAnimations.json:
+# those a join loads after the first download in vanillaLaterModels.json, and its keyframe animations in
+# vanillaAnimations.json, which the client's bundler and renderer-workers.mjs put in place of the renderer's files of
+# those names in src/three/entity/:
 # read from the locked client jar by entity-models.mjs on this machine (Java 25; the jar, its version JSON and its
 # libraries fetched from Mojang's servers once, each checked by its SHA-1, and the outputs kept, in the builds' cache),
 # each checked by its SHA-256 — nothing read from Mojang's jar is in Git.
 mc_entity_models() { # <tree>
-  _mc_out=$1/$(mc_lock entityModels.output.file); _mc_want=$(mc_lock entityModels.output.sha256)
-  _mc_aout=$1/$(mc_lock entityModels.animations.file); _mc_awant=$(mc_lock entityModels.animations.sha256)
-  _mc_c=$base/cache/mc-models/vanillaModels-$_mc_want.json
-  _mc_ac=$base/cache/mc-models/vanillaAnimations-$_mc_awant.json
-  if [ ! -f "$_mc_c" ] || [ "$(mc_sha "$_mc_c")" != "$_mc_want" ] || [ ! -f "$_mc_ac" ] || [ "$(mc_sha "$_mc_ac")" != "$_mc_awant" ]; then
-    mkdir -p "$(dirname "$_mc_c")"
-    node "$root/tools/minecraft/entity-models.mjs" --version "$(mc_lock entityModels.version)" --out "$_mc_c.part" --animations-out "$_mc_ac.part" ||
+  _mc_dir=$base/cache/mc-models; mkdir -p "$_mc_dir"
+  # (the three files: what lock.json calls each, entity-models.mjs' option for it)
+  _mc_kept() { echo "$_mc_dir/$(basename "$(mc_lock "entityModels.$1.file")" .json)-$(mc_lock "entityModels.$1.sha256").json"; }
+  _mc_made=
+  for _mc_k in output later animations; do
+    _mc_c=$(_mc_kept $_mc_k)
+    [ -f "$_mc_c" ] && [ "$(mc_sha "$_mc_c")" = "$(mc_lock entityModels.$_mc_k.sha256)" ] || _mc_made=needed
+  done
+  if [ -n "$_mc_made" ]; then
+    node "$root/tools/minecraft/entity-models.mjs" --version "$(mc_lock entityModels.version)" \
+      --out "$(_mc_kept output).part" --later-out "$(_mc_kept later).part" --animations-out "$(_mc_kept animations).part" ||
       { echo "the entity models could not be read from the game's client jar (tools/minecraft/entity-models.mjs)" >&2; return 1; }
-    [ "$(mc_sha "$_mc_c.part")" = "$_mc_want" ] ||
-      { echo "entity-models.mjs wrote $(mc_sha "$_mc_c.part"), lock.json entityModels.output says $_mc_want" >&2; return 1; }
-    [ "$(mc_sha "$_mc_ac.part")" = "$_mc_awant" ] ||
-      { echo "entity-models.mjs wrote animations $(mc_sha "$_mc_ac.part"), lock.json entityModels.animations says $_mc_awant" >&2; return 1; }
-    command mv -f "$_mc_c.part" "$_mc_c"; command mv -f "$_mc_ac.part" "$_mc_ac"
+    for _mc_k in output later animations; do
+      _mc_c=$(_mc_kept $_mc_k)
+      [ "$(mc_sha "$_mc_c.part")" = "$(mc_lock entityModels.$_mc_k.sha256)" ] ||
+        { echo "entity-models.mjs wrote $(mc_sha "$_mc_c.part"), lock.json entityModels.$_mc_k says $(mc_lock entityModels.$_mc_k.sha256)" >&2; return 1; }
+      command mv -f "$_mc_c.part" "$_mc_c"
+    done
   fi
-  mkdir -p "$(dirname "$_mc_out")" "$(dirname "$_mc_aout")"
-  command cp -f --remove-destination "$_mc_c" "$_mc_out"; command cp -f --remove-destination "$_mc_ac" "$_mc_aout"
-  echo "entity models: $(mc_lock entityModels.output.file) and $(mc_lock entityModels.animations.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
+  for _mc_k in output later animations; do
+    _mc_out=$1/$(mc_lock entityModels.$_mc_k.file); mkdir -p "$(dirname "$_mc_out")"
+    command cp -f --remove-destination "$(_mc_kept $_mc_k)" "$_mc_out"
+  done
+  echo "entity models: $(mc_lock entityModels.output.file), $(mc_lock entityModels.later.file) and $(mc_lock entityModels.animations.file) from Minecraft $(mc_lock entityModels.version)'s client jar"
 }
 
 # Complete climate maps for datapack biomes, generated from the same pinned client jar as the models.
@@ -112,6 +120,11 @@ mc_biome_colormaps() { # <tree>
   fi
   mkdir -p "$(dirname "$_mc_out")"
   command cp -f --remove-destination "$_mc_c" "$_mc_out"
+}
+
+# The block textures larger in the game than in the client's assets package (lock.json blockTextures), from the same jar.
+mc_block_textures() { # <tree>
+  node "$root/tools/minecraft/block-textures.mjs" --out "$1/$(mc_lock blockTextures.dir)" --cache "$base/cache/mc-models"
 }
 
 # The client's minecraft-data with the versions after its pinned one (lock.json minecraftData: 26.2 through 26.4) in
@@ -166,7 +179,7 @@ mc_container() { # <tree> <step>...
 # the wire before the title screen, 4 s of an 85 KB/s link, that a static import of it would silently put back. And
 # what a first visit downloads within its ceiling (lock.json firstDownload: first-download.mjs says what came in).
 mc_check_dist() { # <dist>
-  for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js; do
+  for _mc_f in index.html sounds.js mesher.js mesherWasm.js lightOwnerWorker.js threeWorker.js textures/block/straw_bed.png; do
     [ -f "$1/$_mc_f" ] || { echo "the build made no $1/$_mc_f" >&2; return 1; }
   done
   grep -qF "\"sounds/$(mc_lock sounds.id)/\"" "$1/sounds.js" && grep -qF "\"$(mc_lock sounds.version)\":{" "$1/sounds.js" ||

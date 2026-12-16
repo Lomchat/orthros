@@ -105,19 +105,50 @@
       "output": {
         "file": "generated/vanillaModels.json",
         "rendererFile": "src/three/entity/vanillaModels.json",
-        "sha256": "a670b5fffd4d55a5d1ee4ad0b6a2eec60e6e0dc79adb0cfb500ebf37bc3632bf"
+        "sha256": "7a70005cdbf1afe870fe30f74cf0e2315462140b99aea46b84ad4fd78ad873a3"
+      },
+      "later": {
+        "file": "generated/vanillaLaterModels.json",
+        "rendererFile": "src/three/entity/vanillaLaterModels.json",
+        "sha256": "bf3dd17d977be576519fc57e43d552f8863bad2a15d05cbf701ea5c0aa5fc711"
       },
       "animations": {
         "file": "generated/vanillaAnimations.json",
         "rendererFile": "src/three/entity/vanillaAnimations.json",
         "sha256": "8ce7760bb77bc56d1481ee4d57f0757dff74eb62d9acb1e5dae19ca1c87a1927"
       },
-      "about": "the game's entity models the renderer lacked (model layers, the paintings' sizes, the entity sizes its leads, fishing lines and beams attach by) and every keyframe animation of the client (net.minecraft.client.animation.definitions), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json and generated/vanillaAnimations.json, each checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch, 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, 0088-keyframe-animations.patch — the warden, frog, sniffer, bat and adult rabbit, every mob's keyframe animations —, 0089-mob-equipment-layers.patch — the mounts' models and equipment layers, the elytra's wings, the bogged's and the parched's own models — and 0097-leads-and-beams.patch — the entity sizes —, are written against them), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json and vanillaAnimations.json (the animations a chunk of their own, loaded once the world shows): nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
+      "about": "the game's entity models the renderer lacked (model layers, the paintings' sizes, the entity sizes its leads, fishing lines and beams attach by) and every keyframe animation of the client (net.minecraft.client.animation.definitions), read from this client jar (its libraries listed by this version JSON, each checked by its SHA-1) at each build of the client (tools/minecraft/lib.sh mc_entity_models: Java 25 on the build's machine) into the tree's generated/vanillaModels.json and generated/vanillaAnimations.json, each checked by its SHA-256 (the renderer's patches, src-patches/0020-entity-models.patch, 0032-death-and-game-events.patch, 0040-mob-variants.patch, 0065-native-26-3.patch, 0071-block-entity-animations.patch — the enchanting table's and lectern's book —, 0088-keyframe-animations.patch — the warden, frog, sniffer, bat and adult rabbit, every mob's keyframe animations —, 0089-mob-equipment-layers.patch — the mounts' models and equipment layers, the elytra's wings, the bogged's and the parched's own models — and 0097-leads-and-beams.patch — the entity sizes —, are written against them; the animals and monsters with poses of their own, src-patches/0169-animal-poses-complete.patch, in vanillaLaterModels.json, loaded with the chunk a join asks for after the page's first download), which the client's bundler and renderer-workers.mjs put in place of minecraft-renderer's src/three/entity/vanillaModels.json and vanillaAnimations.json (the animations a chunk of their own, loaded once the world shows): nothing read from Mojang's jar is in Git; its textures are the client's own (mc-assets' latest entity and painting textures: the same files as this jar's, 795 of 795 compared 2026-12-10)"
     },
     "biomeColormaps": {
       "file": "generated/biomeColormaps.json",
       "sha256": "edd0f4dd4ad1d07193e9699b95f6d2745422127f87a8e5c09ff62c4ada8874a5",
       "about": "Full 256x256 grass, foliage and dry foliage climate colormaps from entityModels.clientJar, generated at build time by biome-colormaps.mjs; no game assets in Git. Base64 RGB pixels: the release's biome-colormaps.json, which the meshers' workers read at the first biome whose climate no vanilla biome has (the vanilla ones' colours are in their code)."
+    },
+    "blockTextures": {
+      "dir": "generated/block-textures",
+      "files": {
+        "acacia_shelf": "c17a5c58b25818492a27a01c8fa06e76495c88234ea19bc6c31672678fc2f747",
+        "bamboo_shelf": "6c8774fa4aa50f99d518fc56e94bea0ee6dd44293357e1876ff846f3e4c8c09d",
+        "birch_shelf": "73501db8e785121f52acf25521769da029f1336b0083e46eeb7b6704d904f20e",
+        "cherry_shelf": "9aa40570d84cb0dc96fcb14a96ccf524807d8785c17c0b972abfdc9e48e46e53",
+        "crimson_shelf": "a9cbeab454601698bcf5f57e16dd194c83ec6bc0392a87ca41eb0145f451be58",
+        "dark_oak_shelf": "b9384db0d02390a4fe5f50a294b9b4923fcd2fc42cead8e51a249222b2450b86",
+        "jungle_shelf": "cc825f467c2dc265614335fd3f3670e2ed6d1c25830eb3e3f5b2190329d0f0f2",
+        "mangrove_shelf": "4d430c32f094eb47b53b7a0dd929e39332f573b5293d2313f1f155c637471c7f",
+        "oak_shelf": "cb7cf9720f3e50d6cd2e67dd8fde89a4865aa507f84e38d1c0ae0e639dd52c87",
+        "pale_oak_shelf": "e10e0479f5e9d409e2bc2452dcbc0b5710f084527c0888037d591f3e13c1a5c1",
+        "poplar_shelf": "ad53b8a276a52211ded427669cdbc8608690e33abc7de64fc58875bc237cd5b9",
+        "spruce_shelf": "74af0ec4272efcadf0bb67e2f19e924c68b50c2a79c3692ec647541083b40dd9",
+        "warped_shelf": "bd1a4520f8afbc912c9568612b1e260e19d2b826ed2a220081af4987be74e087",
+        "dried_ghast_hydration_0_tentacles": "3956e8276f4a5c6db11d268b726cd1d84b18343d07ac1d47fb8f5918304a3ae1",
+        "dried_ghast_hydration_1_tentacles": "56d55f819cd0dac4755818b3073207745740b4109ac4bbd312af9c0319f0856f",
+        "dried_ghast_hydration_2_tentacles": "6a339ac299858bffbe0f6cd45f485e9a9399b6ed5b184229d764e09c96c51f65",
+        "dried_ghast_hydration_3_tentacles": "95e5cb9c7c31a8b446dc3d00e99a140ffd45a803bc892a67ef58e167af432970",
+        "shelf_mushroom_stage0": "d49b4be265bad489771ece8abe5ec6a2d69e83ba406d7a86a50321e5b2572675",
+        "shelf_mushroom_stage1": "20cbffc2a06321aca8312010442938dfa2c30d12e7b2958f63230c2f67d116e1",
+        "straw_bed": "13f0290a498a901e053d0720931a0cc5202761dc951301dda64e26be5336039b"
+      },
+      "about": "The block textures the assets package's atlas has at 16 x 16 and the game larger (32 x 32; the straw bed 64 x 64), from entityModels.clientJar (the same bytes in 26.4's jar), taken at build time by block-textures.mjs: the release's textures/block/, fetched once a world has shown; no game assets in Git."
     },
     "firstDownload": {
       "pageKB": 1800,
@@ -170,6 +201,14 @@
           "sha256": "883c2c7103efdfcc8755c05de851695a933f992c9dd8e3c8eb21f1b6357560fb"
         }
       }
+    },
+    "pushReactions": {
+      "version": "26.4",
+      "generator": "tools/minecraft/push-reactions.mjs (with DumpPushReactions.java), run on the vanilla server of that version (official-server.mjs, its jar pinned by blockSounds above: read, never served)",
+      "output": "src/pistonPushReactions.json of the client's source patches, in the chunk of the client's moving pistons (src/movingPistons.ts), loaded once a world shows",
+      "about": "the blocks a piston leaves where they are, breaks, or pushes without pulling (BlockState.getPistonPushReaction, unbreakable blocks, block entities); any other is pushed and pulled. The client resolves with it the blocks a piston's event moves, as the game's client does, and slides them. 26.4's table is 26.3's with the three blocks 26.4 adds: it serves every version",
+      "file": "pistonPushReactions.json",
+      "sha256": "9be38425ce9ba84a5ec6ad83fec78b7316236337da1f6e3b19baa39f3cc20f27"
     },
     "useTables": {
       "version": "26.3",

@@ -7,7 +7,8 @@
 // keys, F, a double click, Q and Ctrl+Q, a click outside the window, a chest without duplication, a crafting table (a
 // pattern at the top of its grid), a 64 stack and a worn pickaxe picked up whole, more than 100 entities, the pause (no
 // tick, deadlines moved on), the game's autosave (after its ticks, none while paused), the inventory after the world is
-// saved and loaded again (and a chest: the stacks' wear, name, enchantments and potion; the level beside the points), a block mined and its item kept together by a page closed without leaving (the players
+// saved and loaded again (and a chest: the stacks' wear, name, enchantments and potion; the level beside the points; the
+// creatures and the stacks on the ground; the chunks nothing changed marked so), the Nether left as soon as entered, a block mined and its item kept together by a page closed without leaving (the players
 // written after the chunks), and each server's quit ending at once. Then survival in a Normal world:
 // sprinting drains the food bar and a full one heals, eating bread, a potion of regeneration
 // and a poisonous one, a death (the death message, the inventory on the ground, nothing kept, the level event after the
@@ -318,6 +319,12 @@ async function main() {
   player.setXp(1400);
   const contents = () => player.inventory.slots.map((s) => (s ? `${s.name}x${s.count}` : '')).join(',');
   const before = contents();
+  // (the creatures and what lies on the ground, out of its reach; the chunks nothing changed since they were made, known)
+  const far = player.position.offset(12, 0, 12), creatures = () => Object.values(serv.entities).filter((e) => ['cow', 'fox'].includes(e.name) || e.item?.name === 'bone').map((e) => `${e.name} ${e.item?.count ?? e.health}`).sort();
+  for (const name of ['cow', 'fox']) serv.spawnMob(serv.mcData.entitiesByName[name].id, serv.overworld, far.clone()).health = 7;
+  serv.dropItem(serv.overworld, far, 'bone', 3);
+  await settle();
+  assert.deepEqual(creatures(), ['cow 7', 'fox 7', 'item 3']);
   await serv.saveEverything();
   await stop();
   await sleep(300);
@@ -332,6 +339,22 @@ async function main() {
   assert.equal(part(inv().slots[37], 'potion_contents')?.potionId, 25, 'the potion the one it was');
   const savedPlayer = (await req('prismarine-nbt').parse(fs.readFileSync(path.join(world, 'level.dat')))).parsed.value.Data.value.Player.value;
   assert.deepEqual([savedPlayer.XpLevel.value, savedPlayer.XpP.value > 0, savedPlayer.XpTotal.value], [30, true, 1400], 'the level and the bar beside the points, as the game reads them');
+
+  await until('the creatures and the stack on the ground back', () => creatures().length === 3);
+  assert.deepEqual(creatures(), ['cow 7', 'fox 7', 'item 3']);
+  const land = await serv.overworld.getColumn(60, 60);
+  assert.equal(Number(land.lastUpdate[0] || land.lastUpdate[1]), 0, 'a chunk just made is marked as such');
+  await serv.setBlock(serv.overworld, player.position.offset(960 - player.position.x, 0, 960 - player.position.z).floored(), 1);
+  assert.notEqual(Number(land.lastUpdate[1]), 0, 'until a block of it changes');
+  // (the Nether left while its chunks are still coming: none is sent after the way back, its height is not the Overworld's)
+  const unread = [], home = player.position.clone();
+  bot.on('error', (e) => unread.push(e.message));
+  void player.changeWorld(serv.netherworld, { dimension: -1, position: home.offset(160, 60, 0) });
+  for (let i = 0; i < 2000 && !(player.world === serv.netherworld && Object.keys(player.loadedChunks).length); i++) await sleep(1);
+  void player.changeWorld(serv.overworld, { dimension: 0, position: home });
+  await until('the Overworld around the player again', () => player.world === serv.overworld && Object.keys(player.loadedChunks).length >= 9);
+  await settle();
+  assert.deepEqual(unread, [], 'a dimension left at once: every chunk the client gets is one of the world it is in');
 
   // ---- the page closed without leaving the world (no save, no quit): a block mined and its item taken come back
   // together — the players' data written again a second after the world's changed chunks or the inventory
@@ -552,6 +575,30 @@ async function worldSettings() {
   await serv.saveEverything();
   await stop();
   assert.equal(nbt.simplify(levelRaw()).Data.GameType, undefined, 'an older world\'s unknown mode is not saved as Survival');
+  // (a superflat world with its own layers and the rules it was made with — Create World's Customize, Game Rules —: from
+  // the world's bottom up, the village and its settings in level.dat, and new land the same once it is loaded again with
+  // the client's defaults)
+  const flat = { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:sandstone', height: 3 }, { block: 'minecraft:water', height: 2 }], biome: 'minecraft:desert', features: false, lakes: false, structure_overrides: ['minecraft:villages'] };
+  const flatWorld = path.join(scratch, 'flat');
+  // (generated here, not in workers, from the page's own worldgen data)
+  const data = { workers: 0, zipBuffers: [{ name: 'worldgen.zip', data: fs.readFileSync(path.join(tree, 'generated/mc-worldgen-data.zip')) }] };
+  const column = async (x, z) => { const c = await serv.overworld.getColumn(x, z); return [-64, -63, -61, -60, -59, -58].map((y) => c.getBlock(new Vec3(3, y, 3)).name); };
+  const layers = ['bedrock', 'sandstone', 'sandstone', 'water', 'water', 'air'];
+  ({ serv, bot, player, stop } = await start(flatWorld, { generation: { name: 'default', options: { ...data, flat, seed: 12345 } }, gameRules: { keep_inventory: true, random_tick_speed: 7 }, bonusChest: true }));
+  assert.deepEqual(await column(0, 0), layers, 'the layers asked for, from the bottom of the world');
+  // (no dry ground but a village's: the game's spawn all the same, not a walk over the water)
+  const flatSpawn = await serv.getSpawnPoint(serv.overworld);
+  assert.ok(Math.abs(flatSpawn.x) <= 96 && Math.abs(flatSpawn.z) <= 96, `the spawn near the origin: ${flatSpawn}`);
+  assert.deepEqual([serv.gameRule('keep_inventory'), serv.gameRule('random_tick_speed'), serv.gameRule('mob_griefing')], [true, 7, true], 'the rules it was made with');
+  assert.equal(bot.game.levelType, 'flat', 'the client is told the world is flat (its horizon)');
+  await serv.saveEverything();
+  await stop();
+  const saved = nbt.simplify(nbt.parseUncompressed(gunzipSync(fs.readFileSync(path.join(flatWorld, 'level.dat'))))).Data;
+  assert.deepEqual([saved.generatorName, saved.generatorOptions, saved.BonusChest, saved.GameRules.keepInventory], ['flat', { ...flat, features: 0, lakes: 0 }, 1, 'true'], 'level.dat: what Re-Create reads');
+  ({ serv, bot, player, stop } = await start(flatWorld, { generation: { name: 'default', options: data } }));
+  assert.deepEqual(await column(40, 40), layers, 'new land of a world loaded again');
+  assert.equal(serv.gameRule('keep_inventory'), true);
+  await stop();
 }
 
 /** Each dig and use acknowledged once its block changes are sent, as the game's server does (the client keeps the blocks

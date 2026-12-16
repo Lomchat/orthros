@@ -1,0 +1,374 @@
+diff --git a/patches/prismarine-nbt@2.8.0.patch b/patches/prismarine-nbt@2.8.0.patch
+new file mode 100644
+index 0000000..e1ddae5
+--- /dev/null
++++ b/patches/prismarine-nbt@2.8.0.patch
+@@ -0,0 +1,121 @@
++diff --git a/compiler-mutf8.js b/compiler-mutf8.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..b84893a57121c414f98295c0524c9b771638f9e7
++--- /dev/null
+++++ b/compiler-mutf8.js
++@@ -0,0 +1,65 @@
+++/* global ctx */
+++// (Orthros) Java's modified UTF-8 (DataOutput.writeUTF / DataInput.readUTF), the encoding of every string of Java NBT, the
+++// network's included: a character outside the BMP is a pair of 3-byte surrogates (not one 4-byte sequence), NUL is C0 80.
+++// Buffer's 'utf8' turns those surrogates into replacement characters ("Lame 🎮" came back as "Lame ������"). The functions are
+++// compiled into the protocol's source: each is self-contained.
+++module.exports = {
+++  Read: {
+++    mutf8String: ['context', (buffer, offset) => {
+++      const length = ctx.u16(buffer, offset)
+++      const start = offset + length.size
+++      const end = start + length.value
+++      if (end > buffer.length) throw new Error('Read out of bounds')
+++      let plain = true
+++      for (let i = start; i < end; i++) if (buffer[i] === 0 || buffer[i] >= 0x80) { plain = false; break }
+++      if (plain) return { value: buffer.toString('utf8', start, end), size: end - offset }
+++      const units = []
+++      let i = start
+++      while (i < end) {
+++        const a = buffer[i]
+++        if (a < 0x80) { units.push(a); i += 1 } else if ((a & 0xE0) === 0xC0 && i + 1 < end) {
+++          units.push(((a & 0x1F) << 6) | (buffer[i + 1] & 0x3F)); i += 2
+++        } else if ((a & 0xF0) === 0xE0 && i + 2 < end) {
+++          units.push(((a & 0x0F) << 12) | ((buffer[i + 1] & 0x3F) << 6) | (buffer[i + 2] & 0x3F)); i += 3
+++        } else if ((a & 0xF8) === 0xF0 && i + 3 < end) { // (plain UTF-8, as a proxy may send it)
+++          const cp = (((a & 0x07) << 18) | ((buffer[i + 1] & 0x3F) << 12) | ((buffer[i + 2] & 0x3F) << 6) | (buffer[i + 3] & 0x3F)) - 0x10000
+++          units.push(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF)); i += 4
+++        } else { units.push(0xFFFD); i += 1 }
+++      }
+++      let value = ''
+++      for (let j = 0; j < units.length; j += 4096) value += String.fromCharCode.apply(null, units.slice(j, j + 4096))
+++      return { value, size: end - offset }
+++    }]
+++  },
+++
+++  Write: {
+++    mutf8String: ['context', (value, buffer, offset) => {
+++      let size = 0
+++      for (let i = 0; i < value.length; i++) {
+++        const c = value.charCodeAt(i)
+++        size += c >= 0x1 && c < 0x80 ? 1 : c < 0x800 ? 2 : 3
+++      }
+++      if (size > 0xFFFF) throw new Error('encoded string too long: ' + size + ' bytes')
+++      offset = ctx.u16(size, buffer, offset)
+++      for (let i = 0; i < value.length; i++) {
+++        const c = value.charCodeAt(i)
+++        if (c >= 0x1 && c < 0x80) buffer[offset++] = c
+++        else if (c < 0x800) { buffer[offset++] = 0xC0 | (c >> 6); buffer[offset++] = 0x80 | (c & 0x3F) } else {
+++          buffer[offset++] = 0xE0 | (c >> 12); buffer[offset++] = 0x80 | ((c >> 6) & 0x3F); buffer[offset++] = 0x80 | (c & 0x3F)
+++        }
+++      }
+++      return offset
+++    }]
+++  },
+++
+++  SizeOf: {
+++    mutf8String: ['context', (value) => {
+++      let size = 2
+++      for (let i = 0; i < value.length; i++) {
+++        const c = value.charCodeAt(i)
+++        size += c >= 0x1 && c < 0x80 ? 1 : c < 0x800 ? 2 : 3
+++      }
+++      return size
+++    }]
+++  }
+++}
++diff --git a/mutf8-interpreter.js b/mutf8-interpreter.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..eabec734ba6277162624432eb6a6cc8bbaabe196
++--- /dev/null
+++++ b/mutf8-interpreter.js
++@@ -0,0 +1,12 @@
+++// (Orthros) the interpreter's form of compiler-mutf8.js (the compiled one is what the protocol uses): the same functions,
+++// given the u16 they call on a context
+++const mutf8 = require('./compiler-mutf8')
+++const ctx = {
+++  u16: (...args) => {
+++    if (args.length === 2) return { value: args[0].readUInt16BE(args[1]), size: 2 }
+++    args[1].writeUInt16BE(args[0], args[2])
+++    return args[2] + 2
+++  }
+++}
+++const build = (kind) => new Function('ctx', 'return ' + mutf8[kind].mutf8String[1].toString())(ctx) // eslint-disable-line no-new-func
+++module.exports = [build('Read'), build('Write'), build('SizeOf')]
++diff --git a/nbt.js b/nbt.js
++index 4c4f8afc28ddd9d8839315d33e7ac4afb13bc0c5..7268fd2804d24084540c440cbcecc6a774cbf5d2 100644
++--- a/nbt.js
+++++ b/nbt.js
++@@ -8,6 +8,7 @@ const varintJson = JSON.stringify(require('./nbt-varint.json')).replace(/([if][0
++ 
++ function addTypesToCompiler (type, compiler) {
++   compiler.addTypes(require('./compiler-compound'))
+++  compiler.addTypes(require('./compiler-mutf8'))
++   compiler.addTypes(require('./compiler-tagname'))
++   compiler.addTypes(require('./optional').compiler)
++   let proto = beNbtJson
++@@ -16,7 +17,10 @@ function addTypesToCompiler (type, compiler) {
++   } else if (type === 'little') {
++     proto = leNbtJson
++   }
++-  compiler.addTypesToCompile(JSON.parse(proto))
+++  const types = JSON.parse(proto)
+++  // (Orthros) Java NBT's strings are modified UTF-8 (compiler-mutf8.js); Bedrock's are plain UTF-8
+++  if (type === 'big') types.shortString = 'mutf8String'
+++  compiler.addTypesToCompile(types)
++ }
++ 
++ function addTypesToInterpreter (type, compiler) {
++@@ -29,6 +33,7 @@ function addTypesToInterpreter (type, compiler) {
++     proto = leNbtJson
++   }
++   compiler.addTypes(JSON.parse(proto))
+++  if (type === 'big') compiler.types.shortString = require('./mutf8-interpreter')
++   compiler.types.nbtTagName = compiler.types.shortString
++ }
++ 
+diff --git a/src/mineflayer/blockSupport.verify.test.ts b/src/mineflayer/blockSupport.verify.test.ts
+deleted file mode 100644
+index d98b131..0000000
+--- a/src/mineflayer/blockSupport.verify.test.ts
++++ /dev/null
+@@ -1,33 +0,0 @@
+-import fs from 'node:fs'
+-import { expect, test } from 'vitest'
+-import minecraftData from 'minecraft-data'
+-import PrismarineBlock from 'prismarine-block'
+-import { faceSturdy, isCollisionFullBlock, isSolid, supportsCenter } from './blockSupport'
+-
+-// SCRATCH (not committed): blockSupport.ts against the 26.3 server's own answers (DumpBlockSupport.java)
+-const DIRS = ['down', 'up', 'north', 'south', 'west', 'east'] as const
+-test('every 26.3 block state', () => {
+-  const md = minecraftData('26.3') as any
+-  const Block = PrismarineBlock('26.3')
+-  const wrong: string[] = []
+-  let count = 0
+-  for (const line of fs.readFileSync('/tmp/orthros-scratch/mcdev/placement-prediction-leftovers/verify/dump.raw', 'utf8').split('\n')) {
+-    if (!line.startsWith('{"n"')) continue
+-    const d = JSON.parse(line)
+-    const data = md.blocksByName[d.n]
+-    let id = 0
+-    for (const st of data.states ?? []) {
+-      const v = d.p[st.name]
+-      id = id * st.num_values + (st.type === 'bool' ? (v === 'true' ? 0 : 1) : st.values.indexOf(v))
+-    }
+-    const b = Block.fromStateId(data.minStateId + id, 0)
+-    count++
+-    const bits = (fn: (block: any, dir: any) => boolean) => DIRS.reduce((acc, dir, i) => acc | (fn(b, dir) ? 1 << i : 0), 0)
+-    if (isSolid(b) !== d.solid) wrong.push(`solid ${d.n} ${line.slice(0, 120)}`)
+-    if (bits(faceSturdy) !== d.full) wrong.push(`full ${d.n} ${bits(faceSturdy)} ${d.full} ${JSON.stringify(d.p)}`)
+-    if (bits(supportsCenter) !== d.center) wrong.push(`center ${d.n} ${bits(supportsCenter)} ${d.center} ${JSON.stringify(d.p)}`)
+-    if (isCollisionFullBlock(b) !== d.cfull) wrong.push(`cfull ${d.n} ${JSON.stringify(d.p)}`)
+-  }
+-  console.log(`${count} states, ${wrong.length} differences`)
+-  expect(wrong.slice(0, 40)).toEqual([])
+-})
+diff --git a/src/mineflayer/entityPrediction.ts b/src/mineflayer/entityPrediction.ts
+index 2b4ce0f..dbc4acb 100644
+--- a/src/mineflayer/entityPrediction.ts
++++ b/src/mineflayer/entityPrediction.ts
+@@ -25,7 +25,10 @@ customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
+   const dropFallPrediction = (e: Entity) => {
+     if (!e.name) return
+     const noGravity = bot.registry.entitiesByName[e.name]?.metadataKeys?.indexOf('no_gravity') ?? -1
+-    if (notFalling.test(e.name) || (noGravity >= 0 && (e.metadata?.[noGravity] as unknown) === true)) bot.entityPhysics?.contexts.delete(e.id)
++    // (Mob.DATA_MOB_FLAGS_ID bit 1 = NoAI: such a mob's tick moves nothing, the game's client only follows the server's positions)
++    const mobFlags = bot.registry.entitiesByName[e.name]?.metadataKeys?.indexOf('mob_flags') ?? -1
++    const noAi = mobFlags >= 0 && (Number(e.metadata?.[mobFlags]) & 1) !== 0
++    if (notFalling.test(e.name) || noAi || (noGravity >= 0 && (e.metadata?.[noGravity] as unknown) === true)) bot.entityPhysics?.contexts.delete(e.id)
+   }
+   for (const event of SYNCED) {
+     bot.on(event, dropPrediction)
+diff --git a/src/mineflayer/placementPrediction.ts b/src/mineflayer/placementPrediction.ts
+index d74859e..a95c8ba 100644
+--- a/src/mineflayer/placementPrediction.ts
++++ b/src/mineflayer/placementPrediction.ts
+@@ -424,6 +424,12 @@ const familyState = (ctx: Context, name: string, state: State): Placement => {
+   }
+   if (name.endsWith('lightning_rod') || /amethyst_(cluster|bud)$|^ice_crystal$/.test(name)) return ['', { facing: ctx.face, ...waterlogged }]
+   if (name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil') return ['', { facing: CLOCKWISE[horizontal]! }]
++  // ShulkerBoxBlock.getStateForPlacement: the clicked face (a box placed on the floor stands up)
++  if (name.endsWith('shulker_box')) return ['', { facing: ctx.face }]
++  // (the generic fallback below is for horizontal facings only: a block facing up or down too has a rule of its own)
++  const facingValues = ((ctx.bot.registry.blocksByName[name] as any)?.states as Array<{ name: string, values?: string[] }> | undefined)
++    ?.find(s => s.name === 'facing')?.values
++  if (facingValues?.some(v => v === 'up' || v === 'down')) return undefined
+   // HorizontalDirectionalBlock facing the player: furnaces, workstations, pumpkins, glazed terracotta, hives…
+   if (has('facing') && Object.keys(state).every(key => ['facing', 'lit', 'waterlogged', 'has_book', 'powered', 'honey_level'].includes(key))
+     && !/_(door|wall_\w+|button|stairs)$|^(lectern|decorated_pot|campfire|soul_campfire|repeater|comparator)$/.test(name) && !isChest(name) && name !== 'ender_chest') {
+diff --git a/src/react/Button.tsx b/src/react/Button.tsx
+index 5b88f36..f6d5362 100644
+--- a/src/react/Button.tsx
++++ b/src/react/Button.tsx
+@@ -6,6 +6,7 @@ import { narrateFocusedWidget } from '../narrator'
+ import SharedHudVars from './SharedHudVars'
+ import PixelartIcon from './PixelartIcon'
+ import { withInjectableUi } from './extendableSystem'
++import { FitScrollingText } from './ScrollingText'
+ 
+ // testing in storybook from deathscreen
+ 
+@@ -63,6 +64,8 @@ const ButtonBase = (({ label, icon, children, inScreen, rootRef, type = 'button'
+     style.width = 20
+   }
+ 
++  // (one plain text, nothing beside it: the labels a screen gives, not a button holding a layout)
++  const plainText = !icon && !postLabel && !overlayColor && (typeof label === 'string') !== (typeof children === 'string')
+   const iconOnly = Boolean(icon && !label && !children && !postLabel)
+   const iconWidth = typeof style.width === 'number' ? style.width : 20
+   const iconStyles = iconOnly ? {
+@@ -106,9 +109,10 @@ const ButtonBase = (({ label, icon, children, inScreen, rootRef, type = 'button'
+       type={type}
+     >
+       {icon && <PixelartIcon className={buttonCss.icon} iconName={icon} styles={iconStyles} />}
+-      {label}
++      {/* (Orthros: a text wider than its widget scrolls, whichever widget: AbstractWidget.renderScrollingString) */}
++      {plainText && typeof label === 'string' && label ? <FitScrollingText>{label}</FitScrollingText> : label}
+       {postLabel}
+-      {children}
++      {plainText && typeof children === 'string' ? <FitScrollingText>{children}</FitScrollingText> : children}
+       {overlayColor && <div style={{
+         position: 'absolute',
+         inset: 0,
+diff --git a/src/react/ScrollingText.css b/src/react/ScrollingText.css
+index b00c976..4a0544c 100644
+--- a/src/react/ScrollingText.css
++++ b/src/react/ScrollingText.css
+@@ -20,3 +20,20 @@
+   from { transform: translateX(0); }
+   to { transform: translateX(calc(-1 * var(--overflow))); }
+ }
++
++/* FitScrollingText: as wide as its text, up to its widget, the game's 2 px margins outside the measured box */
++.mc-fit-text {
++  display: block;
++  flex: 0 1 auto;
++  min-width: 0;
++  margin: 0 2px;
++  max-width: none;
++  overflow: hidden;
++  white-space: pre;
++  text-align: center;
++  pointer-events: none;
++}
++
++.mc-fit-text > span {
++  display: inline-block;
++}
+diff --git a/src/react/ScrollingText.tsx b/src/react/ScrollingText.tsx
+index b37910b..748f131 100644
+--- a/src/react/ScrollingText.tsx
++++ b/src/react/ScrollingText.tsx
+@@ -3,7 +3,10 @@
+ // scrolled to its end and back — offset = overflow · (sin(π/2 · cos(2π t / period)) + 1) / 2, period max(overflow × 0.5,
+ // 3) seconds (PERIOD_PER_SCROLLED_PIXEL, MIN_SCROLL_PERIOD) —, its overflow hidden. Widths in the interface's pixels, the
+ // text measured in the game's font (guiText.ts).
+-// (OptionsScreens.tsx's WidgetText and AddServerOrConnect.tsx's ScrollingLabel do the same for their screens)
++// (FitScrollingText below is the one for a widget of unknown width: Button, Slider, the dialogs' buttons; OptionsScreens.tsx's
++// WidgetText and AddServerOrConnect.tsx's ScrollingLabel are the older ones, for a width the screen knows)
++import type React from 'react'
++import { useLayoutEffect, useRef, useState } from 'react'
+ import { textWidth } from './guiText'
+ import './ScrollingText.css'
+ 
+@@ -17,3 +20,31 @@ export const ScrollingText = ({ value, width, margin = 2 }: { value: string, wid
+     <span style={{ ['--overflow' as any]: `${overflow}px`, animationDuration: `${period / 2}s` }}>{value}</span>
+   </span>
+ }
++
++/**
++ * (Orthros) A widget's text of any widget (a Button's label, a Slider's), measured where it is drawn instead of from a width
++ * given by the caller: as wide as its text up to the widget less 2 pixels each side (AbstractWidget.getDefaultScrollingMargin),
++ * wider than that scrolled to its end and back as ScrollingText does. `children` is any inline content (a text, a formatted message).
++ */
++export const FitScrollingText = ({ children }: { children: React.ReactNode }) => {
++  const outer = useRef<HTMLSpanElement>(null)
++  const inner = useRef<HTMLSpanElement>(null)
++  const [overflow, setOverflow] = useState(0)
++  useLayoutEffect(() => {
++    const measure = () => {
++      if (!outer.current || !inner.current) return
++      // (the outer span is capped by the widget: its client width is the room)
++      setOverflow(Math.max(0, Math.ceil(inner.current.offsetWidth - outer.current.clientWidth)))
++    }
++    measure()
++    // (the text's translation, the font arriving, the widget resized)
++    const observer = new ResizeObserver(measure)
++    if (outer.current) observer.observe(outer.current)
++    if (inner.current) observer.observe(inner.current)
++    return () => observer.disconnect()
++  }, [children])
++  const period = Math.max(overflow * 0.5, 3)
++  return <span ref={outer} className={`mc-fit-text${overflow > 0 ? ' mc-scrolling-text-moving' : ''}`}>
++    <span ref={inner} style={overflow > 0 ? { ['--overflow' as any]: `${overflow}px`, animationDuration: `${period / 2}s` } : undefined}>{children}</span>
++  </span>
++}
+diff --git a/src/react/ServerDialogScreen.tsx b/src/react/ServerDialogScreen.tsx
+index bf4b668..dc00a51 100644
+--- a/src/react/ServerDialogScreen.tsx
++++ b/src/react/ServerDialogScreen.tsx
+@@ -23,6 +23,7 @@ import {
+ import { useIsModalActive } from './utilsApp'
+ import Screen from './Screen'
+ import Button from './Button'
++import { FitScrollingText } from './ScrollingText'
+ import Slider from './Slider'
+ import Input from './Input'
+ import McCheckbox from './worldDrop/McCheckbox'
+@@ -76,7 +77,7 @@ const WithTooltip = ({ tooltip, children, style }: { tooltip?: any, children: Re
+ 
+ const DialogButtonView = ({ button, onPress }: { button: DialogButton, onPress: () => void }) => <WithTooltip tooltip={button.tooltip}>
+   <Button style={{ width: button.width }} onClick={onPress}>
+-    <MessageFormattedString message={button.label} />
++    <FitScrollingText><MessageFormattedString message={button.label} /></FitScrollingText>
+   </Button>
+ </WithTooltip>
+ 
+@@ -183,7 +184,7 @@ const DialogInputView = ({ input, values }: { input: DialogInput, values: Record
+         setOption(i => (i + input.options.length - 1) % input.options.length)
+       }}
+     >
+-      <MessageFormattedString message={input.labelVisible ? translated('options.generic_value', '%s: %s', input.label, shown) : shown} />
++      <FitScrollingText><MessageFormattedString message={input.labelVisible ? translated('options.generic_value', '%s: %s', input.label, shown) : shown} /></FitScrollingText>
+     </Button>
+   }
+   const value = rangeValue(input, slider)
+@@ -396,7 +397,7 @@ export const PauseScreenDialogButton = () => {
+   const dialog = pauseScreenDialog()
+   if (!dialog) return null
+   return <Button className='button' style={{ width: '204px' }} onClick={() => showDialog(dialog)}>
+-    <MessageFormattedString message={externalTitle(dialog)} />
++    <FitScrollingText><MessageFormattedString message={externalTitle(dialog)} /></FitScrollingText>
+   </Button>
+ }
+ 
+diff --git a/src/react/Slider.tsx b/src/react/Slider.tsx
+index 1773a26..3a903de 100644
+--- a/src/react/Slider.tsx
++++ b/src/react/Slider.tsx
+@@ -1,4 +1,5 @@
+ // Slider.tsx
++import { FitScrollingText } from './ScrollingText'
+ import React, { useState, useEffect, useRef, useCallback } from 'react'
+ import { useFloating, arrow, FloatingArrow, offset as offsetMiddleware } from '@floating-ui/react'
+ import styles from './slider.module.css'
+@@ -209,7 +210,7 @@ const SliderBase: React.FC<Props> = ({
+         <div className={styles.disabled} title={disabledReason} />
+         <div className={`${styles['slider-thumb']} slider-thumb`} style={{ left: `calc((100% * ${ratio}) - (8px * ${ratio}))` }} />
+         <label className={styles.label}>
+-          {labelText}
++          {labelText.trim() && <FitScrollingText>{labelText.trim()}</FitScrollingText>}
+         </label>
+       </div>
+       {showGamepadTooltip && (
+diff --git a/src/react/slider.module.css b/src/react/slider.module.css
+index 2da3fc5..73ebc53 100644
+--- a/src/react/slider.module.css
++++ b/src/react/slider.module.css
+@@ -114,4 +114,5 @@
+     transform: translate(-50%, -50%);
+     z-index: 6;
+     width: max-content;
++    max-width: 100%;
+ }

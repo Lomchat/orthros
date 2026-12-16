@@ -1,0 +1,2637 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 132a3ab..550ce9c 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -3534,12 +3534,12 @@ index 0000000000000000000000000000000000000000..c475fffe9adbee213fc1e26551d26569
+ +}
+ diff --git a/src/lib/movingPiston.test.ts b/src/lib/movingPiston.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..df6c5dea2e48b7338aedad6ca16e120a75c077d0
++index 0000000000000000000000000000000000000000..b7fc8aa44f58274641ba2c0daa0cd404547ba444
+ --- /dev/null
+ +++ b/src/lib/movingPiston.test.ts
+-@@ -0,0 +1,32 @@
++@@ -0,0 +1,21 @@
+ +import { expect, test } from 'vitest'
+-+import { readMovingPiston, movingPistonOffset, movingPistonProgress, movingPistonMeshReady, PISTON_DIRECTIONS } from './movingPiston'
+++import { readMovingPiston, movingPistonOffset, movingPistonProgress, PISTON_DIRECTIONS } from './movingPiston'
+ +
+ +const tag = { blockState: { Name: 'minecraft:stone', Properties: {} }, facing: 5, progress: 0, extending: 1, source: 0 }
+ +
+@@ -3559,47 +3559,54 @@ index 0000000000000000000000000000000000000000..df6c5dea2e48b7338aedad6ca16e120a
+ +    }
+ +  }
+ +})
+-+
+-+test('mesh confirmation rejects a remaining static source/head, wrong direction and cross-section motion', () => {
+-+  const data = readMovingPiston({ x: 2, y: 64, z: 2 }, tag)!
+-+  expect(movingPistonMeshReady(data, { facing: 'east', pistonBack: 'stone' })).toBe(false)
+-+  expect(movingPistonMeshReady(data, { facing: 'west', pistonBack: 'air' })).toBe(false)
+-+  expect(movingPistonMeshReady(data, { facing: 'east', pistonBack: 'air' })).toBe(true)
+-+  expect(movingPistonMeshReady({ ...data, pos: { x: 16, y: 64, z: 2 } }, { facing: 'east', pistonBack: 'air' })).toBe(false)
+-+  const retract = { ...data, extending: false, source: true, block: { name: 'piston', properties: {} } }
+-+  expect(movingPistonMeshReady(retract, { facing: 'east', pistonFront: 'piston_head' })).toBe(false)
+-+  expect(movingPistonMeshReady(retract, { facing: 'east', pistonFront: 'air' })).toBe(true)
+-+})
+ diff --git a/src/lib/movingPiston.ts b/src/lib/movingPiston.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..1df46bc36b185b3fc03dabfab61dfc370c937b6e
++index 0000000000000000000000000000000000000000..e2215fba193d5025926845607cf5c19916058677
+ --- /dev/null
+ +++ b/src/lib/movingPiston.ts
+-@@ -0,0 +1,46 @@
+-+/** A server-confirmed moving_piston block entity; no push structure is inferred here. */
++@@ -0,0 +1,58 @@
+++/**
+++ * (Orthros) A block a piston moves, as the game's PistonMovingBlockEntity has it: at the place it goes to (`pos`), the
+++ * piston's facing, pushed (`extending`) or pulled back; `source`: the piston's own part — its head going out, the piston
+++ * taking its head back.
+++ */
+ +export type MovingPistonData = {
+ +  pos: { x: number; y: number; z: number }
+-+  block: { name: string; properties: Record<string, string> }
+++  block: { name: string; properties: Record<string, any> }
+ +  facing: number
+ +  progress: number
+ +  extending: boolean
+ +  source: boolean
+++  /** (Orthros) the colour of each tint index of the block where it is (a grass block's, a water cauldron's) */
+++  tints?: number[]
+ +}
+ +
+++/**
+++ * The moves of one piston's event, drawn together once every section they touch shows its mesh without the blocks on
+++ * their way: `marks`, the places that are moving_piston for the meshers (blockUpdate) until then, one at least in each.
+++ * `brought`: not an event but a move under way that a chunk brings, one of several of the same event.
+++ */
+++export type PistonStroke = { moves: MovingPistonData[]; marks: Array<MovingPistonData['pos']>; brought?: boolean }
+++
+ +export const PISTON_DIRECTIONS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const
+ +export const PISTON_FACINGS = ['down', 'up', 'north', 'south', 'west', 'east'] as const
+ +
+-+/** PistonMovingBlockEntity.getUpdateTag's plain NBT (after prismarine-nbt.simplify). Reject missing or corrupt states. */
+++/**
+++ * PistonMovingBlockEntity.getUpdateTag's plain NBT (after prismarine-nbt.simplify). Its block state is `{ Name, Properties }`,
+++ * in 26.3 `{ id, properties }`, or the name alone for a block's default state (no property here then). Reject missing or
+++ * corrupt states.
+++ */
+ +export function readMovingPiston(pos: MovingPistonData['pos'], tag: any): MovingPistonData | undefined {
+-+  const state = tag?.blockState
+-+  if (!state || typeof state.Name !== 'string' || !/^minecraft:[a-z0-9_]+$/.test(state.Name)) return undefined
+++  const state = typeof tag?.blockState === 'string' ? { id: tag.blockState } : tag?.blockState
+++  const id = state?.id ?? state?.Name
+++  if (typeof id !== 'string' || !/^minecraft:[a-z0-9_]+$/.test(id)) return undefined
+ +  if (!Number.isInteger(tag.facing) || tag.facing < 0 || tag.facing > 5 || !Number.isFinite(tag.progress)) return undefined
+ +  if (tag.extending !== true && tag.extending !== false && tag.extending !== 0 && tag.extending !== 1) return undefined
+ +  if (tag.source !== true && tag.source !== false && tag.source !== 0 && tag.source !== 1) return undefined
+ +  if (![pos.x, pos.y, pos.z].every(Number.isInteger)) return undefined
+-+  const properties = state.Properties ?? {}
+++  const properties = state.properties ?? state.Properties ?? {}
+ +  if (!properties || typeof properties !== 'object' || Array.isArray(properties) || Object.values(properties).some(v => typeof v !== 'string')) return undefined
+-+  const name = state.Name.slice(10)
+++  const name = id.slice(10)
+ +  if (['air', 'cave_air', 'void_air', 'moving_piston'].includes(name)) return undefined
+ +  return { pos: { ...pos }, block: { name, properties: { ...properties } }, facing: tag.facing,
+ +    progress: Math.max(0, Math.min(1, tag.progress)), extending: !!tag.extending, source: !!tag.source }
+@@ -3611,16 +3618,10 @@ index 0000000000000000000000000000000000000000..1df46bc36b185b3fc03dabfab61dfc37
+ +  const f = data.extending ? progress - 1 : 1 - progress
+ +  return PISTON_DIRECTIONS[data.facing]!.map(v => v * f) as [number, number, number]
+ +}
+-+
+-+/** Only start after one section mesh proves that the old block/head is absent. Cross-section moves stay conservative. */
+-+export const movingPistonMeshReady = (data: MovingPistonData, props: Record<string, any>): boolean => {
+-+  const direction = PISTON_DIRECTIONS[data.facing]!
+-+  const sign = data.extending ? -1 : 1
+-+  if ((['x', 'y', 'z'] as const).some((axis, i) => Math.floor(data.pos[axis] / 16) !== Math.floor((data.pos[axis] + sign * direction[i]!) / 16))) return false
+-+  if (props.facing !== PISTON_FACINGS[data.facing]) return false
+-+  const from = data.extending ? props.pistonBack : props.pistonFront
+-+  if (['air', 'cave_air', 'void_air', 'moving_piston'].includes(from)) return true
+-+  return data.source && data.extending && data.block.name === 'piston_head' && (from === 'piston' || from === 'sticky_piston')
+++/** Where the block comes from: drawn there at progress 0. */
+++export const movingPistonOrigin = (data: Pick<MovingPistonData, 'pos' | 'facing' | 'extending'>): MovingPistonData['pos'] => {
+++  const [x, y, z] = movingPistonOffset(data, 0)
+++  return { x: data.pos.x + x, y: data.pos.y + y, z: data.pos.z + z }
+ +}
+ diff --git a/src/lib/skyEnvironment.test.ts b/src/lib/skyEnvironment.test.ts
+ new file mode 100644
+@@ -5010,7 +5011,7 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+ +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
+ +}
+ diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
+-index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d0a670457eb855f39b99c535f944807ffc013a2f 100644
++index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..6e4b41b112db4e32b4315b2d8fa98d5deb675053 100644
+ --- a/src/lib/worldrendererCommon.ts
+ +++ b/src/lib/worldrendererCommon.ts
+ @@ -29,7 +29,6 @@ import { getPlayerStateUtils } from '../graphicsBackend/playerState'
+@@ -5027,7 +5028,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d0a670457eb855f39b99c535f944807f
+  import { shouldDispatchCoveringRemesh, validateMeshResultVersions } from '../lighting/versioning/clientLightVersions'
+ -import type { FeedChunkPacketPayload } from '../worldView/types'
+ +import type { BlockActionData, BlockBreakProgressData, FeedChunkPacketPayload } from '../worldView/types'
+-+import type { MovingPistonData } from './movingPiston'
+++import type { PistonStroke } from './movingPiston'
+  import { versionToNumber } from './utils'
+  import { parseColumn } from './columnSectionStates'
+ +import { takeMesherWorker } from './mesherWorkerPool'
+@@ -5156,7 +5157,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d0a670457eb855f39b99c535f944807f
+  
+ +  /** (Orthros) a block event of the game (worldView `blockAction`) */
+ +  blockAction?(data: BlockActionData): void
+-+  pistonMove?(data: MovingPistonData): void
+++  pistonMove?(stroke: PistonStroke): void
+ +  /** (Orthros) another player's breaking progress (worldView `blockBreakProgress`) */
+ +  blockBreakProgress?(data: BlockBreakProgressData): void
+ +  /** (Orthros) the beacons' beams (worldView `beaconBeams`) */
+@@ -5226,7 +5227,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..d0a670457eb855f39b99c535f944807f
+ +      },
+ +      signal
+ +    )
+-+    bindAbortableListener(worldEmitter, 'pistonMove', data => this.pistonMove?.(data), signal)
+++    bindAbortableListener(worldEmitter, 'pistonMove', stroke => this.pistonMove?.(stroke), signal)
+ +
+ +    bindAbortableListener(
+ +      worldEmitter,
+@@ -6159,10 +6160,10 @@ index 0000000000000000000000000000000000000000..07fc726432d552fe0aeb77a56cb85362
+ +]
+ diff --git a/src/mesher-shared/blockColors.ts b/src/mesher-shared/blockColors.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..562ed60df31c591f38ff7cd41a4753ffad91e1ab
++index 0000000000000000000000000000000000000000..f426679ad142c4d2e51432ba96c7f0f02c7e6491
+ --- /dev/null
+ +++ b/src/mesher-shared/blockColors.ts
+-@@ -0,0 +1,490 @@
++@@ -0,0 +1,497 @@
+ +// Block tints as vanilla Minecraft colours them (26.1: net.minecraft.client.color.block.BlockColors and BlockTintSources,
+ +// BiomeColors, ClientLevel.calculateBlockTint), shared by both meshers (models.ts, wasm-mesher render-from-wasm.ts and
+ +// its shader cubes) and by the liquids (liquidGeometry.ts):
+@@ -6427,6 +6428,13 @@ index 0000000000000000000000000000000000000000..562ed60df31c591f38ff7cd41a4753ff
+ +  return tints
+ +}
+ +
+++/** A biome's own colour at a column for one of the sources TINT_*, not blended (ColorResolver.getColor). */
+++export function biomeSourceColor(source: number, biome: any, x: number, z: number): number {
+++  const tints = biomeTints(biome)
+++  if (source === TINT_GRASS_BELOW) source = TINT_GRASS
+++  return source === TINT_GRASS && tints.swamp ? swampGrass(x, z) : sourceColor(tints, source)
+++}
+++
+ +/** Forget the colours computed per biome object (the biomes changed: a new server registry). */
+ +export function resetBiomeTints() {
+ +  biomeTintsCache.clear()
+@@ -6654,15 +6662,10 @@ index 0000000000000000000000000000000000000000..562ed60df31c591f38ff7cd41a4753ff
+ +  return gl
+ +}
+ diff --git a/src/mesher-shared/blockEntityMetadata.ts b/src/mesher-shared/blockEntityMetadata.ts
+-index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d2164e9b54c5e136e7930c0b5c44a48cbc3ed5bd 100644
++index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..5575396d0298fba6180389a5db22de3d19af448e 100644
+ --- a/src/mesher-shared/blockEntityMetadata.ts
+ +++ b/src/mesher-shared/blockEntityMetadata.ts
+-@@ -1,14 +1,21 @@
+- //@ts-nocheck
+- import { Vec3 } from 'vec3'
+-+import { PISTON_DIRECTIONS, PISTON_FACINGS } from '../lib/movingPiston'
+- 
+- export interface SignMeta {
++@@ -5,10 +5,16 @@ export interface SignMeta {
+    isWall: boolean
+    isHanging: boolean
+    rotation: number
+@@ -6679,7 +6682,7 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d2164e9b54c5e136e7930c0b5c44a48c
+  }
+  export interface BannerMeta {
+    isWall: boolean
+-@@ -18,12 +25,38 @@ export interface BannerMeta {
++@@ -18,12 +24,38 @@ export interface BannerMeta {
+    skyLightNorm: number
+  }
+  
+@@ -6718,7 +6721,7 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d2164e9b54c5e136e7930c0b5c44a48c
+  export interface BlockEntityMetadataOptions {
+    disableBlockEntityTextures?: boolean
+  }
+-@@ -32,6 +65,18 @@ type BlockLike = { name: string; getProperties(): any }
++@@ -32,6 +64,18 @@ type BlockLike = { name: string; getProperties(): any }
+  
+  type LightSampler = {
+    getChannelLightNorm(pos: Vec3): { block: number; sky: number }
+@@ -6737,17 +6740,13 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d2164e9b54c5e136e7930c0b5c44a48c
+  }
+  
+  export function collectBlockEntityMetadata(
+-@@ -43,6 +88,29 @@ export function collectBlockEntityMetadata(
++@@ -43,6 +87,25 @@ export function collectBlockEntityMetadata(
+    options: BlockEntityMetadataOptions,
+    world?: LightSampler
+  ): void {
+++  // (a place blocks are moving through: three/movingBlocks.ts waits for the mesh that is without them)
+ +  if (block.name === 'moving_piston' && target.overlays) {
+-+    const props = block.getProperties()
+-+    const facing = PISTON_FACINGS.indexOf(props.facing)
+-+    if (facing < 0) return
+-+    const direction = PISTON_DIRECTIONS[facing]!
+-+    const neighbor = (sign: number) => world?.getBlock?.(new Vec3(x + sign * direction[0], y + sign * direction[1], z + sign * direction[2]))?.name
+-+    target.overlays[`${x},${y},${z}`] = { name: block.name, props: { ...props, pistonBack: neighbor(-1), pistonFront: neighbor(1) }, blockLightNorm: 0, skyLightNorm: 1 }
+++    target.overlays[`${x},${y},${z}`] = { name: block.name, props: {}, blockLightNorm: 0, skyLightNorm: 1 }
+ +    return
+ +  }
+ +  if (target.overlays && (OVERLAY_BLOCKS.has(block.name) || block.name.endsWith('_shelf')) && !options.disableBlockEntityTextures) {
+@@ -6767,7 +6766,7 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d2164e9b54c5e136e7930c0b5c44a48c
+    if ((block.name.includes('_sign') || block.name === 'sign') && !options.disableBlockEntityTextures) {
+      const key = `${x},${y},${z}`
+      const props: any = block.getProperties()
+-@@ -54,10 +122,13 @@ export function collectBlockEntityMetadata(
++@@ -54,10 +117,13 @@ export function collectBlockEntityMetadata(
+      }
+      const isWall = block.name.endsWith('wall_sign') || block.name.endsWith('wall_hanging_sign')
+      const isHanging = block.name.endsWith('hanging_sign')
+@@ -6782,7 +6781,7 @@ index b3fae368bca0daec4ef3ab14eb018b4b7d50a627..d2164e9b54c5e136e7930c0b5c44a48c
+      }
+    } else if (block.name === 'player_head' || block.name === 'player_wall_head') {
+      const key = `${x},${y},${z}`
+-@@ -69,9 +140,12 @@ export function collectBlockEntityMetadata(
++@@ -69,9 +135,12 @@ export function collectBlockEntityMetadata(
+        east: 1
+      }
+      const isWall = block.name === 'player_wall_head'
+@@ -28426,6 +28425,126 @@ index 0000000000000000000000000000000000000000..8f1332695ef4818035969a9ad9051ca2
+ +  })
+ +  for (const overlay of overlays) overlay.removeFromParent()
+ +}
++diff --git a/src/three/globalBlockBuffer.ts b/src/three/globalBlockBuffer.ts
++index 5181771eec62e40f759a2f266e1faf20a24ae40d..8f09cd6652dcd48c7daf03e18d3049a720fb22be 100644
++--- a/src/three/globalBlockBuffer.ts
+++++ b/src/three/globalBlockBuffer.ts
++@@ -1,5 +1,6 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
+++import { takeUploadRanges } from './uploadRanges'
++ import type { CubeDrawSpan } from './cubeDrawSpans'
++ import {
++   createCubeMultiDrawScratch,
++@@ -475,25 +476,18 @@ export class GlobalBlockBuffer {
++   }
++ 
++   uploadDirtyRange(): void {
++-    const r = this.pendingRanges[0]
++-    if (!r) return
+++    const ranges = takeUploadRanges(this.pendingRanges, MAX_UPLOAD_FACES_PER_FRAME)
+++    if (ranges.length === 0) return
++ 
++-    const offset = r.start
++-    const count = Math.min(r.end - r.start + 1, MAX_UPLOAD_FACES_PER_FRAME)
++     const geometry = this.mesh.geometry
++ 
++     for (const name of ['a_w0', 'a_w1', 'a_w2', 'a_w3'] as const) {
++       const attr = geometry.getAttribute(name) as THREE.InstancedBufferAttribute
++       attr.clearUpdateRanges()
++-      attr.addUpdateRange(offset, count)
+++      for (const { start, count } of ranges) attr.addUpdateRange(start, count)
++       attr.needsUpdate = true
++     }
++ 
++-    if (offset + count > r.end) {
++-      this.pendingRanges.shift()
++-    } else {
++-      r.start = offset + count
++-    }
++     this.uploadEpoch++
++     if (isClientLightTraceEnabled()) {
++       recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
++diff --git a/src/three/globalLegacyBuffer.ts b/src/three/globalLegacyBuffer.ts
++index e785649fce4c42ec794c204501cbdf9e8bbf018d..7cc7cee146c592dbef0fd7e70f73f5589121ef73 100644
++--- a/src/three/globalLegacyBuffer.ts
+++++ b/src/three/globalLegacyBuffer.ts
++@@ -1,5 +1,6 @@
++ //@ts-nocheck
++ import * as THREE from 'three'
+++import { takeUploadRanges } from './uploadRanges'
++ import { sortIndicesByKeyDesc } from '../lib/utils/sortIndicesByKeyDesc'
++ import {
++   createLegacyMultiDrawScratch,
++@@ -714,57 +715,20 @@ export class GlobalLegacyBuffer {
++   }
++ 
++   uploadDirtyRange(): void {
++-    const r = this.pendingRanges[0]
++-    if (!r) return
++-
++-    const quadOffset = r.start
++-    const quadCount = Math.min(r.end - r.start + 1, MAX_UPLOAD_QUADS_PER_FRAME)
++-    const vertOffset = quadOffset * VERTS_PER_QUAD
++-    const vertCount = quadCount * VERTS_PER_QUAD
++-    const indexOffset = quadOffset * INDICES_PER_QUAD
++-    const indexCount = quadCount * INDICES_PER_QUAD
+++    const ranges = takeUploadRanges(this.pendingRanges, MAX_UPLOAD_QUADS_PER_FRAME)
+++    if (ranges.length === 0) return
++ 
++     const geometry = this.mesh.geometry
++-    const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute
++-    posAttr.clearUpdateRanges()
++-    posAttr.addUpdateRange(vertOffset * FLOATS_PER_VERT, vertCount * FLOATS_PER_VERT)
++-    posAttr.needsUpdate = true
++-
++-    const colorAttr = geometry.getAttribute('color') as THREE.BufferAttribute
++-    colorAttr.clearUpdateRanges()
++-    colorAttr.addUpdateRange(vertOffset * FLOATS_PER_VERT, vertCount * FLOATS_PER_VERT)
++-    colorAttr.needsUpdate = true
++-
++-    const skyAttr = geometry.getAttribute('a_skyLight') as THREE.BufferAttribute
++-    skyAttr.clearUpdateRanges()
++-    skyAttr.addUpdateRange(vertOffset * FLOATS_PER_LIGHT_VERT, vertCount * FLOATS_PER_LIGHT_VERT)
++-    skyAttr.needsUpdate = true
++-
++-    const blockAttr = geometry.getAttribute('a_blockLight') as THREE.BufferAttribute
++-    blockAttr.clearUpdateRanges()
++-    blockAttr.addUpdateRange(vertOffset * FLOATS_PER_LIGHT_VERT, vertCount * FLOATS_PER_LIGHT_VERT)
++-    blockAttr.needsUpdate = true
++-
++-    const uvAttr = geometry.getAttribute('uv') as THREE.BufferAttribute
++-    uvAttr.clearUpdateRanges()
++-    uvAttr.addUpdateRange(vertOffset * FLOATS_PER_UV_VERT, vertCount * FLOATS_PER_UV_VERT)
++-    uvAttr.needsUpdate = true
++-
++-    const originAttr = geometry.getAttribute('a_origin') as THREE.BufferAttribute
++-    originAttr.clearUpdateRanges()
++-    originAttr.addUpdateRange(vertOffset * FLOATS_PER_VERT, vertCount * FLOATS_PER_VERT)
++-    originAttr.needsUpdate = true
++-
++-    const indexAttr = geometry.index as THREE.BufferAttribute
++-    indexAttr.clearUpdateRanges()
++-    indexAttr.addUpdateRange(indexOffset, indexCount)
++-    indexAttr.needsUpdate = true
++-
++-    if (quadOffset + quadCount > r.end) {
++-      this.pendingRanges.shift()
++-    } else {
++-      r.start = quadOffset + quadCount
+++    const upload = (attr: THREE.BufferAttribute, perQuad: number) => {
+++      attr.clearUpdateRanges()
+++      for (const { start, count } of ranges) attr.addUpdateRange(start * perQuad, count * perQuad)
+++      attr.needsUpdate = true
++     }
+++    for (const name of ['position', 'color', 'a_origin']) upload(geometry.getAttribute(name) as THREE.BufferAttribute, VERTS_PER_QUAD * FLOATS_PER_VERT)
+++    for (const name of ['a_skyLight', 'a_blockLight']) upload(geometry.getAttribute(name) as THREE.BufferAttribute, VERTS_PER_QUAD * FLOATS_PER_LIGHT_VERT)
+++    upload(geometry.getAttribute('uv') as THREE.BufferAttribute, VERTS_PER_QUAD * FLOATS_PER_UV_VERT)
+++    upload(geometry.index as THREE.BufferAttribute, INDICES_PER_QUAD)
+++
++     this.uploadEpoch++
++     if (isClientLightTraceEnabled()) {
++       recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..4a8239e04b1ce4d38cebf723b6cbde3af49b72dd 100644
+ --- a/src/three/graphicsBackendBase.ts
+@@ -36133,263 +36252,422 @@ index 0000000000000000000000000000000000000000..10a6220ffe225d4e1d55e3732f987179
+ +}
+ diff --git a/src/three/movingBlocks.test.ts b/src/three/movingBlocks.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ac2d1608d213856bed1adc199c10c44ac90fcc7b
++index 0000000000000000000000000000000000000000..6d1de9bef7e40dbf39211e92cf7fcc812bc723b0
+ --- /dev/null
+ +++ b/src/three/movingBlocks.test.ts
+-@@ -0,0 +1,106 @@
++@@ -0,0 +1,132 @@
+ +import * as THREE from 'three'
+-+import { expect, test, vi } from 'vitest'
+-+vi.mock('../mesher-shared/standaloneRenderer', () => ({ getThreeBlockModelGroup(material: THREE.Material) {
+-+  const group = new THREE.Group()
+-+  group.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
+-+  return group
+-+} }))
+++import { beforeEach, expect, test, vi } from 'vitest'
+++
+++vi.mock('../mesher-shared/standaloneRenderer', () => ({
+++  renderBlockThree() {
+++    const geometry = new THREE.BoxGeometry()
+++    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 3).fill(1), 3))
+++    return geometry
+++  }
+++}))
+ +import { MovingBlocks } from './movingBlocks'
+++import type { MovingPistonData } from '../lib/movingPiston'
+++
+++const now = vi.spyOn(performance, 'now')
+++beforeEach(() => now.mockReturnValue(1000))
+ +
+-+test('a confirmed block moves on the level clock, freezes, and is disposed when the authoritative state replaces it', () => {
+-+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+++const setup = () => {
+ +  const scene = new THREE.Scene()
+-+  const light = { register: vi.fn(), update: vi.fn(), unregister: vi.fn() }
+-+  const slot = { displayedStart: 10, displayedCount: 6, candidateStart: 30, candidateCount: 4, pendingReplace: true, pendingMove: false, unuploadedRanges: 9 }
+-+  const trace = vi.fn((section: string) => section === '0,64,0' ? slot : { ...slot, pendingReplace: true })
+-+  const world = { chunkMeshManager: { hasPendingBufferWork: () => true, globalLegacyBuffer: { getGpuSlotTrace: trace }, globalBlockBuffer: { getGpuSlotTrace: () => undefined }, globalLegacyBlendBuffer: null }, material: new THREE.MeshBasicMaterial(), entities: { levelTickScale: 1 }, entityLightController: light,
+-+    resourcesManager: { currentResources: { version: '1.21.4', mcData: {}, worldBlockProvider: { getAllResolvedModels0_1: () => [] } } },
+-+    sceneOrigin: { addAndTrack: (o: THREE.Object3D) => scene.add(o), removeAndUntrack: (o: THREE.Object3D) => o.removeFromParent() } }
+-+  const moves = new MovingBlocks(world as any)
+-+  const pos = { x: 2, y: 64, z: 0 }
+-+  moves.receive({ pos, block: { name: 'stone', properties: {} }, facing: 5, progress: 0, extending: true, source: false })
+-+  expect(moves.size).toBe(1)
+-+  expect(scene.children).toHaveLength(0) // The old static block must disappear from the section before drawing its replacement.
+-+  moves.sectionMeshed('0,64,0', { '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonBack: 'stone' } } })
+-+  expect(scene.children).toHaveLength(0)
+-+  moves.sectionMeshed('0,64,0', { '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonBack: 'air' } } })
+-+  moves.update(1000)
+-+  expect(scene.children).toHaveLength(0) // The old GPU buffer is still visible until its upload completes.
+-+  // A slow level gets three client ticks to reach this section; unrelated section uploads never block it.
+-+  world.entities.levelTickScale = .05
+-+  moves.update(2500)
+-+  expect(moves.size).toBe(1)
+-+  slot.pendingReplace = false
+-+  slot.pendingMove = true
+-+  moves.update(2500)
+-+  expect(scene.children).toHaveLength(0)
+-+  slot.pendingMove = false
+-+  moves.update(2500)
+-+  expect(scene.children).toHaveLength(0) // The displayed old slot still differs from the candidate.
+-+  slot.displayedStart = slot.candidateStart
+-+  slot.displayedCount = slot.candidateCount
+-+  now.mockReturnValue(2500)
+-+  moves.update(2500)
+-+  expect(trace).toHaveBeenCalledWith('0,64,0')
+-+  const root = scene.children[0]!
+-+  const moving = root.children[0]!
+-+  const mesh = moving.children[0]!.children[0] as THREE.Mesh
+-+  const disposeGeometry = vi.spyOn(mesh.geometry, 'dispose')
+-+  const disposeMaterial = vi.spyOn(mesh.material as THREE.Material, 'dispose')
+-+  expect(moving.position.x).toBe(-1)
+-+  world.entities.levelTickScale = 1
+-+  moves.update(2550)
+-+  expect(moving.position.x).toBe(-.5)
+-+  world.entities.levelTickScale = 0
+-+  moves.update(2600)
+-+  expect(moving.position.x).toBe(-.5)
+-+  world.entities.levelTickScale = 1
+-+  moves.update(2650)
+-+  expect(moving.position.x).toBe(0)
+-+  moves.blockChanged(pos, 'stone')
+-+  expect(moves.size).toBe(0)
+-+  expect(scene.children).toHaveLength(0)
+-+  expect(disposeGeometry).toHaveBeenCalledOnce()
+-+  expect(disposeMaterial).toHaveBeenCalledOnce()
+-+  expect(light.unregister).toHaveBeenCalledWith(root)
+-+  world.material.dispose()
+-+  now.mockRestore()
+++  /** the sections whose new mesh is not uploaded yet */
+++  const uploading = new Set<string>()
+++  const world = {
+++    chunkMeshManager: { globalLegacyBuffer: { getGpuSlotTrace: (section: string) => ({ displayedStart: 0, displayedCount: 1, candidateStart: 0, candidateCount: 1, pendingReplace: uploading.has(section), pendingMove: false }) } },
+++    material: new THREE.MeshBasicMaterial(),
+++    entities: { levelTickScale: 1 },
+++    getSectionHeight: () => 16,
+++    worldRendererConfig: { enableLighting: false, shadingTheme: 'vanilla', cardinalLight: 'default' },
+++    resourcesManager: { currentResources: { worldBlockProvider: { getAllResolvedModels0_1: () => [] } } },
+++    sceneOrigin: { addAndTrack: (o: THREE.Object3D) => scene.add(o), removeAndUntrack: (o: THREE.Object3D) => o.removeFromParent() }
+++  }
+++  const blocks = new MovingBlocks(world as any)
+++  const meshed = (section: string, ...marks: string[]) => blocks.sectionMeshed(section, Object.fromEntries(marks.map(key => [key, { name: 'moving_piston' }])))
+++  /** where each block is drawn along x */
+++  const drawn = () => scene.children.map(root => root.position.x - .5 + root.children[0]!.position.x).sort((a, b) => a - b)
+++  return { blocks, world, uploading, meshed, drawn }
+++}
+++const stone = (x: number, extra: Partial<MovingPistonData> = {}): MovingPistonData => ({ pos: { x, y: 64, z: 0 }, block: { name: 'stone', properties: {} }, facing: 5, progress: 0, extending: true, source: false, ...extra })
+++
+++test('blocks pushed over a section border: each drawn once its old place is empty, they slide together, and stay until the new mesh is on screen', () => {
+++  const { blocks, uploading, meshed, drawn } = setup()
+++  // 14 and 15 go to 15 and 16
+++  blocks.receive({ moves: [stone(16), stone(15)], marks: [{ x: 15, y: 64, z: 0 }, { x: 16, y: 64, z: 0 }] })
+++  blocks.update(1000)
+++  expect(drawn()).toEqual([]) // (both still in the old meshes)
+++  meshed('0,64,0', '15,64,0')
+++  blocks.update(1020)
+++  expect(drawn()).toEqual([14, 15]) // their section's mesh is without them: drawn at their old places, held
+++  uploading.add('16,64,0')
+++  meshed('16,64,0', '16,64,0')
+++  blocks.update(1060)
+++  expect(drawn()).toEqual([14, 15])
+++  uploading.delete('16,64,0')
+++  blocks.update(1060)
+++  blocks.update(1110)
+++  expect(drawn()).toEqual([14.5, 15.5])
+++  blocks.update(1170)
+++  expect(drawn()).toEqual([15, 16])
+++  // the server's blocks
+++  blocks.blockChanged({ x: 15, y: 64, z: 0 }, 'stone')
+++  blocks.blockChanged({ x: 16, y: 64, z: 0 }, 'stone')
+++  meshed('0,64,0')
+++  uploading.add('16,64,0')
+++  meshed('16,64,0')
+++  blocks.update(1200)
+++  expect(drawn()).toEqual([16])
+++  uploading.delete('16,64,0')
+++  blocks.update(1210)
+++  expect(drawn()).toEqual([])
+++  expect(blocks.size).toBe(0)
+ +})
+ +
+-+test('a retracting source keeps the base fixed and slides its head inward, never outward', () => {
+-+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+-+  const scene = new THREE.Scene()
+-+  const world = { material: new THREE.MeshBasicMaterial(), entities: { levelTickScale: 1 },
+-+    resourcesManager: { currentResources: { version: '1.21.4', mcData: {}, worldBlockProvider: { getAllResolvedModels0_1: () => [] } } },
+-+    sceneOrigin: { addAndTrack: (o: THREE.Object3D) => scene.add(o), removeAndUntrack: (o: THREE.Object3D) => o.removeFromParent() } }
+-+  const moves = new MovingBlocks(world as any)
+-+  moves.receive({ pos: { x: 2, y: 64, z: 0 }, block: { name: 'piston', properties: { facing: 'east', extended: 'false' } }, facing: 5, progress: 0, extending: false, source: true })
+-+  moves.sectionMeshed('0,64,0', { '2,64,0': { name: 'moving_piston', props: { facing: 'east', pistonFront: 'air' } } })
+-+  moves.update(1000)
+-+  const root = scene.children[0]!
+-+  const moving = root.children[0]!
+-+  const base = root.children[1]!
+-+  expect(root.children).toHaveLength(2)
+-+  expect(moving.position.x).toBe(1)
+-+  moves.update(1050)
+-+  expect(moving.position.x).toBe(.5)
+-+  expect(base.position.x).toBe(0)
+-+  moves.update(1100)
+-+  expect(moving.position.x).toBe(0)
+-+  moves.clear()
+-+  world.material.dispose()
+-+  now.mockRestore()
+++test('the next event takes a block on from where the last one left it, the mesh between the two never made', () => {
+++  const { blocks, meshed, drawn } = setup()
+++  blocks.receive({ moves: [stone(3)], marks: [{ x: 3, y: 64, z: 0 }] })
+++  meshed('0,64,0', '3,64,0')
+++  blocks.update(1000)
+++  blocks.update(1100)
+++  expect(drawn()).toEqual([3])
+++  blocks.blockChanged({ x: 3, y: 64, z: 0 }, 'stone')
+++  // pulled back at once: 3 is left, 2 entered
+++  blocks.receive({ moves: [stone(2, { extending: false })], marks: [{ x: 2, y: 64, z: 0 }] })
+++  blocks.update(1110)
+++  expect(drawn()).toEqual([3])
+++  meshed('0,64,0', '2,64,0')
+++  blocks.update(1120)
+++  expect(drawn()).toEqual([3])
+++  blocks.update(1170)
+++  expect(drawn()).toEqual([2.5])
+++  // a third event whose mesh is the very same one
+++  blocks.blockChanged({ x: 2, y: 64, z: 0 }, 'stone')
+++  blocks.receive({ moves: [stone(2)], marks: [{ x: 2, y: 64, z: 0 }] })
+++  blocks.sectionUnchanged('0,64,0')
+++  blocks.update(1230)
+++  expect(drawn()).toEqual([1])
+ +})
+ +
+-+test('pending expiry follows about three level ticks, bounded between one and five seconds', () => {
+-+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+-+  for (const [scale, lifetime] of [[1, 1000], [.05, 3000], [.001, 5000]]) {
+-+    const moves = new MovingBlocks({ entities: { levelTickScale: scale } } as any)
+-+    moves.receive({ pos: { x: 2, y: 64, z: 0 }, block: { name: 'stone', properties: {} }, facing: 5, progress: 0, extending: true, source: false })
+-+    moves.update(1000 + lifetime - 1)
+-+    expect(moves.size).toBe(1)
+-+    moves.update(1000 + lifetime + 1)
+-+    expect(moves.size).toBe(0)
+-+  }
+-+  now.mockRestore()
+++test('a mesher seconds late: the server\'s blocks come before the mesh without them — no hole, the slide late, then the new mesh', () => {
+++  const { blocks, meshed, drawn } = setup()
+++  blocks.receive({ moves: [stone(16), stone(15)], marks: [{ x: 15, y: 64, z: 0 }, { x: 16, y: 64, z: 0 }] })
+++  blocks.update(4000)
+++  blocks.blockChanged({ x: 15, y: 64, z: 0 }, 'stone')
+++  blocks.blockChanged({ x: 16, y: 64, z: 0 }, 'stone')
+++  // the mesh made before the server's blocks, at last
+++  meshed('0,64,0', '15,64,0')
+++  meshed('16,64,0', '16,64,0')
+++  blocks.update(4100)
+++  expect(drawn()).toEqual([14, 15])
+++  blocks.update(4150)
+++  expect(drawn()).toEqual([14.5, 15.5])
+++  meshed('0,64,0')
+++  blocks.update(4150)
+++  expect(drawn()).toEqual([15.5])
+++  meshed('16,64,0')
+++  blocks.update(4160)
+++  expect(drawn()).toEqual([])
+++  expect(blocks.size).toBe(0)
+++
+++  // and the mesh between the two never made: nothing to draw
+++  blocks.receive({ moves: [stone(15)], marks: [{ x: 15, y: 64, z: 0 }] })
+++  blocks.blockChanged({ x: 15, y: 64, z: 0 }, 'stone')
+++  meshed('0,64,0')
+++  blocks.update(4200)
+++  expect(drawn()).toEqual([])
+++  expect(blocks.size).toBe(0)
+++})
+++
+++test('the moves under way a chunk brings, one by one: a block on its way to the place another leaves stays', () => {
+++  const { blocks, meshed, drawn } = setup()
+++  for (const x of [1, 2, 3]) blocks.receive({ moves: [stone(x, { progress: .5 })], marks: [{ x, y: 64, z: 0 }], brought: true })
+++  meshed('0,64,0', '1,64,0', '2,64,0', '3,64,0')
+++  blocks.update(1000)
+++  expect(drawn()).toEqual([.5, 1.5, 2.5])
+ +})
+ diff --git a/src/three/movingBlocks.ts b/src/three/movingBlocks.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..73680198f5cd9f37e06830a87669dcc4b08b2f3c
++index 0000000000000000000000000000000000000000..44cee775352bfd3746d6cdc8115d02bdce149ac4
+ --- /dev/null
+ +++ b/src/three/movingBlocks.ts
+-@@ -0,0 +1,142 @@
+-+// Confirmed moving_piston block entities, drawn independently of section meshing. No terrain traversal or work when idle.
++@@ -0,0 +1,275 @@
+++// (Orthros) The blocks pistons move (PistonHeadRenderer, MovingBlockRenderState), drawn out of their sections' meshes
+++// while they slide. The client gives the moves of one piston's event together (WorldView 'pistonMove', its
+++// src/movingPistons.ts), once the places they leave and enter are air and moving_piston for the meshers. Nothing may
+++// blink: a block is drawn at its old place as soon as its section has a new mesh without it, they all start together once
+++// every section of the event has its new mesh on screen, and each is drawn until the mesh that has it at its new place —
+++// the server's block — is on screen (a block drawn twice at one place does not show). A slow mesher shows the slide later
+++// or cuts it short: never a hole. No work when nothing moves.
+ +import * as THREE from 'three'
+-+import PrismarineBlockLoader from 'prismarine-block'
+-+import { getThreeBlockModelGroup } from '../mesher-shared/standaloneRenderer'
+-+import { movingPistonOffset, movingPistonProgress, movingPistonMeshReady, PISTON_FACINGS, type MovingPistonData } from '../lib/movingPiston'
+++import { renderBlockThree } from '../mesher-shared/standaloneRenderer'
+++import { getSideShading } from '../mesher-shared/vertexShading'
+++import { movingPistonOffset, movingPistonOrigin, movingPistonProgress, PISTON_FACINGS, type MovingPistonData, type PistonStroke } from '../lib/movingPiston'
+ +import type { WorldRendererThree } from './worldRendererThree'
+ +
+-+const MAX_MOVING = 128
+-+const keyOf = (p: MovingPistonData['pos']) => `${p.x},${p.y},${p.z}`
+-+
+-+type Entry = { data: MovingPistonData; signature: string; root: THREE.Group; moving: THREE.Group; ticks: number; at: number; short?: boolean; material: THREE.Material }
+++/** (forty pistons moving all they can, at once) */
+++const MAX_MOVING = 512
+++/** An event whose sections are not all meshed by then: what is drawn of it slides all the same. */
+++const STROKE_LIFETIME_MS = 2000
+++/** The same for one none of whose sections has been meshed: the world's first ones, with the moving pistons it has. */
+++const UNMESHED_LIFETIME_MS = 15_000
+++/** A block whose end the client never told: five seconds. */
+++const MAX_TICKS = 100
+++
+++type Pos = MovingPistonData['pos']
+++const keyOf = (p: Pos) => `${p.x},${p.y},${p.z}`
+++
+++type Entry = {
+++  data: MovingPistonData
+++  /** its event's number */
+++  event: number
+++  key: string
+++  section: string
+++  root: THREE.Group
+++  moving: THREE.Group
+++  /** a piston's head out of its base and, near it, its short one */
+++  long?: THREE.Object3D
+++  short?: THREE.Object3D
+++  /** at its old place until its whole event is on screen */
+++  held: boolean
+++  ticks: number
+++  at: number
+++  /** the world has its block again: drawn until its section's mesh has it (`meshed`) */
+++  ending: boolean
+++  meshed: boolean
+++}
+++type Stroke = {
+++  /** the events in the order they came */
+++  event: number
+++  brought: boolean
+++  moves: MovingPistonData[]
+++  entries: Map<MovingPistonData, Entry>
+++  /** by section, the marks its new mesh has, whether it came — the blocks that left are out of it —, and was on screen */
+++  sections: Map<string, { marks: Set<string>; meshed: boolean; shown: boolean }>
+++  /** the marks the world has blocks at again, and those a mesh has them at */
+++  changed: Set<string>
+++  landed: Set<string>
+++  /** the places a later event took the block from: what the event moved has ended its way */
+++  taken: Set<string>
+++  at: number
+++}
+ +
+ +export class MovingBlocks {
+-+  private readonly entries = new Map<string, Entry>()
+-+  private readonly pending = new Map<string, { data: MovingPistonData; at: number; ready?: boolean; sectionKey?: string }>()
+++  private readonly entries = new Set<Entry>()
+++  private readonly strokes = new Set<Stroke>()
+++  private events = 0
+++  /** the moving places of the sections' meshes on screen (or about to be), of those that had some */
+++  private readonly marksOf = new Map<string, ReadonlySet<string>>()
+ +  constructor(private readonly world: WorldRendererThree) {}
+-+  get size() { return this.entries.size + this.pending.size }
+++  get size() {
+++    return this.entries.size + this.strokes.size
+++  }
+ +
+-+  receive(data: MovingPistonData): void {
+-+    const key = keyOf(data.pos)
+-+    if (this.pending.size >= MAX_MOVING) this.pending.delete(this.pending.keys().next().value!)
+-+    this.pending.set(key, { data, at: performance.now() })
+++  private sectionOf({ x, y, z }: Pos) {
+++    const height = this.world.getSectionHeight()
+++    return `${Math.floor(x / 16) * 16},${Math.floor(y / height) * height},${Math.floor(z / 16) * 16}`
+ +  }
+ +
+-+  /** Called after the new static section buffers replace the old ones, never before. */
+-+  sectionMeshed(sectionKey: string, overlays: Record<string, { name: string; props: Record<string, any> }>) {
+-+    for (const [key, meta] of Object.entries(overlays)) {
+-+      const pending = this.pending.get(key)
+-+      if (meta.name !== 'moving_piston' || !pending || !movingPistonMeshReady(pending.data, meta.props)) continue
+-+      pending.ready = true
+-+      pending.sectionKey = sectionKey
+++  receive({ moves, marks, brought = false }: PistonStroke): void {
+++    const stroke: Stroke = { event: this.events++, brought, moves, entries: new Map(), sections: new Map(), changed: new Set(), landed: new Set(), taken: new Set(), at: performance.now() }
+++    for (const mark of marks) {
+++      const section = this.sectionOf(mark)
+++      if (!stroke.sections.has(section)) stroke.sections.set(section, { marks: new Set(), meshed: false, shown: false })
+++      stroke.sections.get(section)!.marks.add(keyOf(mark))
+ +    }
+++    this.strokes.add(stroke)
+++  }
+++
+++  /** A section's new mesh replaces its old one, with these moving places. */
+++  sectionMeshed(sectionKey: string, overlays: Record<string, { name: string }>) {
+++    this.sectionMarked(sectionKey, new Set(Object.keys(overlays).filter(key => overlays[key]!.name === 'moving_piston')))
+++  }
+++
+++  /** A section's new mesh is the one it has. */
+++  sectionUnchanged(sectionKey: string) {
+++    this.sectionMarked(sectionKey, this.marksOf.get(sectionKey) ?? new Set())
+ +  }
+ +
+-+  private start(data: MovingPistonData): void {
+-+    const key = keyOf(data.pos)
+-+    const signature = JSON.stringify(data)
+-+    if (this.entries.get(key)?.signature === signature) return
+-+    this.remove(key)
+-+    const resources = this.world.resourcesManager.currentResources
+-+    if (!resources?.worldBlockProvider || !resources.mcData) return
+++  private sectionMarked(sectionKey: string, marks: ReadonlySet<string>) {
+++    if (marks.size > 0) this.marksOf.set(sectionKey, marks)
+++    else this.marksOf.delete(sectionKey)
+++    for (const stroke of this.strokes) {
+++      const section = stroke.sections.get(sectionKey)
+++      if (!section) continue
+++      if ([...section.marks].every(key => marks.has(key) || stroke.changed.has(key))) section.meshed = true
+++      for (const key of section.marks) if (stroke.changed.has(key) && !marks.has(key)) stroke.landed.add(key)
+++    }
+++    for (const entry of this.entries) {
+++      if (entry.section === sectionKey) entry.meshed = entry.ending && !marks.has(entry.key)
+++    }
+++  }
+++
+++  /** The world's block changed there: the server's, or the client's own once the move is over. */
+++  blockChanged(pos: Pos, name?: string) {
+++    if (name === 'moving_piston') return
+++    const key = keyOf(pos)
+++    for (const entry of this.entries) if (entry.key === key) entry.ending = true
+++    for (const stroke of this.strokes) stroke.changed.add(key)
+++  }
+++
+++  /** What is drawn of the event slides from now on. */
+++  private release(stroke: Stroke) {
+++    for (const entry of stroke.entries.values()) entry.held = false
+++    this.strokes.delete(stroke)
+++  }
+++
+++  update(now: number): void {
+++    for (const stroke of this.strokes) this.updateStroke(stroke, now)
+++    for (const entry of this.entries) {
+++      if (!entry.held) entry.ticks += (Math.max(0, now - entry.at) / 50) * this.world.entities.levelTickScale
+++      entry.at = now
+++      if ((entry.meshed && this.sectionGpuReady(entry.section)) || entry.ticks > MAX_TICKS) this.remove(entry)
+++      else this.pose(entry)
+++    }
+++  }
+++
+++  private updateStroke(stroke: Stroke, now: number) {
+++    for (const [key, section] of stroke.sections) if (section.meshed && this.sectionGpuReady(key)) section.shown = true
+++    const all = [...stroke.sections.values()].every(section => section.shown)
+++    for (const move of stroke.moves) {
+++      // (its section's mesh on screen already has it where it goes: too late for it)
+++      if (stroke.entries.has(move) || stroke.taken.has(keyOf(move.pos)) || (stroke.landed.has(keyOf(move.pos)) && this.sectionGpuReady(this.sectionOf(move.pos)))) continue
+++      const origin = movingPistonOrigin(move)
+++      // (a piston taking its head back is drawn whole, from its own place)
+++      const section = this.sectionOf(move.source && !move.extending ? move.pos : origin)
+++      if (all || stroke.sections.get(section)?.meshed) this.create(stroke, move, keyOf(origin), now)
+++    }
+++    if (all) {
+++      const places = new Set(stroke.moves.map(move => keyOf(move.pos)))
+++      for (const entry of this.entries) if (entry.event < stroke.event && places.has(entry.key)) this.remove(entry)
+++    }
+++    const meshed = [...stroke.sections.values()].some(section => section.meshed)
+++    if (all || now - stroke.at > (meshed ? STROKE_LIFETIME_MS : UNMESHED_LIFETIME_MS)) this.release(stroke)
+++  }
+++
+++  private create(stroke: Stroke, data: MovingPistonData, origin: string, now: number) {
+++    // (a block an earlier event moved there goes on from there, and the others of that event are where it left them; of the
+++    // moves a chunk brings, all one event's, a block may well come to the place another leaves)
+++    for (const entry of this.entries) if (!stroke.brought && entry.event < stroke.event && entry.key === origin) this.remove(entry)
+++    for (const earlier of this.strokes) {
+++      if (stroke.brought || earlier.event >= stroke.event || !earlier.moves.some(move => keyOf(move.pos) === origin)) continue
+++      earlier.taken.add(origin)
+++      for (const entry of earlier.entries.values()) this.end(entry)
+++    }
+++    if (this.entries.size >= MAX_MOVING) return
+ +    const root = new THREE.Group()
+ +    root.name = 'moving-piston'
+ +    const moving = new THREE.Group()
+ +    root.add(moving)
+-+    const material = this.world.material.clone()
+-+    const entry: Entry = { data, signature, root, moving, ticks: 0, at: performance.now(), material }
+++    const entry: Entry = { data, event: stroke.event, key: keyOf(data.pos), section: this.sectionOf(data.pos), root, moving, held: true, ticks: data.progress * 2, at: now, ending: stroke.changed.has(keyOf(data.pos)), meshed: stroke.landed.has(keyOf(data.pos)) }
+ +    try {
+-+      if (data.source && !data.extending && /^(sticky_)?piston$/.test(data.block.name)) {
+-+        // PistonRenderer: a retracting source draws its extended base stationary and its head moving into it.
+-+        this.addBlock(root, data.block.name, { ...data.block.properties, extended: 'true' }, material)
+-+        this.setHead(entry, data.progress >= .5)
+-+      } else if (data.block.name === 'piston_head') this.setHead(entry, data.progress <= .5)
+-+      else this.addBlock(moving, data.block.name, data.block.properties, material)
+-+    } catch (error) {
+-+      this.dispose(entry)
+-+      return // Unknown states are left to the server's ordinary block updates, never guessed.
+++      const retracting = data.source && !data.extending && /^(sticky_)?piston$/.test(data.block.name)
+++      if (retracting || data.block.name === 'piston_head') {
+++        // PistonHeadRenderer: a retracting piston is its extended base, still, and its head coming back into it
+++        if (retracting) root.add(this.blockMesh(data, data.block.name, { ...data.block.properties, extended: 'true' }))
+++        const type = data.block.name === 'sticky_piston' || data.block.properties.type === 'sticky' ? 'sticky' : 'normal'
+++        const head = (short: boolean) => this.blockMesh(data, 'piston_head', { facing: PISTON_FACINGS[data.facing], type, short: String(short) })
+++        moving.add((entry.long = head(false)), (entry.short = head(true)))
+++      } else moving.add(this.blockMesh(data, data.block.name, data.block.properties))
+++    } catch (err) {
+++      // (a block without a model here: the server's states alone)
+++      console.warn('[renderer] moving block', data.block.name, err)
+++      this.disposeGeometry(root)
+++      stroke.moves = stroke.moves.filter(move => move !== data)
+++      return
+ +    }
+-+    if (this.entries.size >= MAX_MOVING) this.remove(this.entries.keys().next().value!)
+-+    this.entries.set(key, entry)
+++    if (stroke.taken.size > 0) this.end(entry)
+++    stroke.entries.set(data, entry)
+++    this.entries.add(entry)
+ +    this.world.sceneOrigin.addAndTrack(root)
+-+    this.world.entityLightController?.register(root)
+-+    this.pose(entry, data.progress)
+++    this.pose(entry)
+ +  }
+ +
+-+  private addBlock(parent: THREE.Group, name: string, properties: Record<string, string>, material: THREE.Material) {
+-+    const resources = this.world.resourcesManager.currentResources!
+-+    const block = PrismarineBlockLoader(resources.version).fromProperties(name, properties, 1)
+-+    const models = resources.worldBlockProvider!.getAllResolvedModels0_1({ name, properties: block.getProperties() }, false)
+-+    const mesh = getThreeBlockModelGroup(material, models, block, block.biome.name, resources.mcData!)
+-+    mesh.rotation.set(0, 0, 0) // standaloneRenderer's item-preview turn is not a world block's orientation.
+-+    parent.add(mesh)
+++  private end(entry: Entry) {
+++    entry.held = false
+++    entry.ticks = Math.max(entry.ticks, 2)
+ +  }
+ +
+-+  private setHead(entry: Entry, short: boolean) {
+-+    this.disposeGeometry(entry.moving)
+-+    entry.moving.clear()
+-+    this.addBlock(entry.moving, 'piston_head', { facing: PISTON_FACINGS[entry.data.facing], type: entry.data.block.name === 'sticky_piston' || entry.data.block.properties.type === 'sticky' ? 'sticky' : 'normal', short: String(short) }, entry.material)
+-+    entry.short = short
+-+    this.world.entityLightController?.invalidateMaterials(entry.root)
+-+  }
+-+
+-+  private pose(entry: Entry, progress: number) {
+-+    const [dx, dy, dz] = movingPistonOffset(entry.data, progress)
+-+    entry.root.position.set(entry.data.pos.x + .5, entry.data.pos.y + .5, entry.data.pos.z + .5)
+-+    entry.moving.position.set(dx, dy, dz)
+-+    const short = entry.data.extending ? progress <= .5 : progress >= .5
+-+    if (entry.short !== undefined && entry.short !== short) this.setHead(entry, short)
+-+    this.world.entityLightController?.update(entry.root, { x: entry.root.position.x + dx, y: entry.root.position.y + dy, z: entry.root.position.z + dz })
+++  /** A block's model, lit as its section's mesh lights it but for the shade of the blocks around it (ambient occlusion). */
+++  private blockMesh(data: MovingPistonData, name: string, properties: Record<string, any>) {
+++    const resources = this.world.resourcesManager.currentResources!
+++    const models = resources.worldBlockProvider!.getAllResolvedModels0_1({ name, properties }, false)!
+++    const geometry = renderBlockThree(models, { orthrosTint: data.tints?.[0] ?? 0xff_ff_ff } as any, 'plains', resources.mcData!)
+++    this.light(geometry, data)
+++    const mesh = new THREE.Mesh(geometry, this.world.material)
+++    mesh.position.set(-.5, -.5, -.5)
+++    return mesh
+ +  }
+ +
+-+  update(now: number): void {
+-+    for (const [key, item] of this.pending) {
+-+      const scale = this.world.entities.levelTickScale
+-+      const lifetime = Math.min(5000, Math.max(1000, scale > 0 ? 150 / scale : 5000))
+-+      if (now - item.at > lifetime) { this.pending.delete(key); continue }
+-+      // Only this section matters: other columns may keep uploading while this piston is already safe to draw.
+-+      if (item.ready && item.sectionKey && this.sectionGpuReady(item.sectionKey)) {
+-+        this.pending.delete(key)
+-+        this.start(item.data)
+++  /** Each face's shade and light: the brightest of the cells it looks on (its own for one inside its block), at both ends. */
+++  private light(geometry: THREE.BufferGeometry, data: MovingPistonData) {
+++    const { enableLighting, shadingTheme, cardinalLight } = this.world.worldRendererConfig
+++    const normals = geometry.getAttribute('normal')
+++    const colors = geometry.getAttribute('color')
+++    const ends = [data.pos, movingPistonOrigin(data)]
+++    const color = { r: 1, g: 1, b: 1 }
+++    // (four vertices a face)
+++    for (let i = 0; i < normals.count; i += 4) {
+++      const normal = [normals.getX(i), normals.getY(i), normals.getZ(i)] as const
+++      if (enableLighting !== false) {
+++        let block = 0
+++        let sky = 0
+++        for (const end of ends) {
+++          for (const out of [0, 1]) {
+++            const light = this.world.rendererLightCache.getLight(end.x + Math.round(normal[0]) * out, end.y + Math.round(normal[1]) * out, end.z + Math.round(normal[2]) * out)
+++            block = Math.max(block, light.block)
+++            sky = Math.max(sky, light.sky)
+++          }
+++        }
+++        this.world.lightmap.sample(block, sky, color)
+ +      }
+++      const shade = getSideShading(normal, shadingTheme, cardinalLight)
+++      for (let v = i; v < i + 4; v++) colors.setXYZ(v, colors.getX(v) * color.r * shade, colors.getY(v) * color.g * shade, colors.getZ(v) * color.b * shade)
+ +    }
+-+    for (const [key, entry] of this.entries) {
+-+      entry.ticks += Math.max(0, now - entry.at) / 50 * this.world.entities.levelTickScale
+-+      entry.at = now
+-+      // A missed authoritative replacement must not leave a ghost indefinitely.
+-+      if (entry.ticks > 10) { this.remove(key); continue }
+-+      this.pose(entry, movingPistonProgress(entry.data.progress, entry.ticks))
+++  }
+++
+++  private pose(entry: Entry) {
+++    const { data } = entry
+++    const progress = movingPistonProgress(0, entry.ticks)
+++    entry.root.position.set(data.pos.x + .5, data.pos.y + .5, data.pos.z + .5)
+++    entry.moving.position.set(...movingPistonOffset(data, progress))
+++    if (entry.long && entry.short) {
+++      entry.short.visible = data.extending ? progress <= .5 : progress >= .5
+++      entry.long.visible = !entry.short.visible
+ +    }
+ +  }
+ +
+++  /** Whether the section is drawn with its new mesh (cubes, other blocks and blended ones: a buffer each, uploading in turn). */
+ +  private sectionGpuReady(sectionKey: string): boolean {
+ +    const manager = this.world.chunkMeshManager
+-+    for (const buffer of [manager?.globalBlockBuffer, manager?.globalLegacyBuffer, manager?.globalLegacyBlendBuffer]) {
+++    return [manager?.globalBlockBuffer, manager?.globalLegacyBuffer, manager?.globalLegacyBlendBuffer].every(buffer => {
+ +      const slot = buffer?.getGpuSlotTrace(sectionKey)
+-+      // An absent slot means this buffer has no static geometry for the section.
+-+      if (!slot) continue
+-+      if (slot.pendingReplace || slot.pendingMove || slot.displayedStart !== slot.candidateStart || slot.displayedCount !== slot.candidateCount) return false
+-+      // unuploadedRanges belongs to the whole buffer, not this section: deliberately not a gate.
+-+    }
+-+    return true
+++      // (no slot: nothing of the section in this buffer; pendingMove: a section moved inside its buffer, its new mesh drawn
+++      // from the old place meanwhile; unuploadedRanges is the whole buffer's)
+++      return !slot || (!slot.pendingReplace && (slot.pendingMove || (slot.displayedStart === slot.candidateStart && slot.displayedCount === slot.candidateCount)))
+++    })
+ +  }
+ +
+-+  blockChanged(pos: MovingPistonData['pos'], name?: string) {
+-+    if (name !== 'moving_piston') { this.remove(keyOf(pos)); this.pending.delete(keyOf(pos)) }
+-+  }
+ +  unloadColumn(x: number, z: number) {
+-+    for (const [key, item] of this.pending) if (Math.floor(item.data.pos.x / 16) === Math.floor(x / 16) && Math.floor(item.data.pos.z / 16) === Math.floor(z / 16)) this.pending.delete(key)
+-+    for (const [key, entry] of this.entries) if (Math.floor(entry.data.pos.x / 16) === Math.floor(x / 16) && Math.floor(entry.data.pos.z / 16) === Math.floor(z / 16)) this.remove(key)
+++    const inColumn = (pos: Pos) => Math.floor(pos.x / 16) === Math.floor(x / 16) && Math.floor(pos.z / 16) === Math.floor(z / 16)
+++    for (const stroke of this.strokes) if (stroke.moves.some(move => inColumn(move.pos) || inColumn(movingPistonOrigin(move)))) this.release(stroke)
+++    for (const entry of this.entries) if (inColumn(entry.data.pos)) this.remove(entry)
+ +  }
+-+  private disposeGeometry(root: THREE.Object3D) { root.traverse(child => (child as THREE.Mesh).geometry?.dispose()) }
+-+  private dispose(entry: Entry) { this.disposeGeometry(entry.root); entry.material.dispose() }
+-+  private remove(key: string) {
+-+    const entry = this.entries.get(key)
+-+    if (!entry) return
+++  private disposeGeometry(root: THREE.Object3D) {
+++    root.traverse(child => (child as THREE.Mesh).geometry?.dispose())
+++  }
+++  private remove(entry: Entry) {
+ +    this.world.sceneOrigin.removeAndUntrack(entry.root)
+-+    this.world.entityLightController?.unregister(entry.root)
+-+    this.dispose(entry)
+-+    this.entries.delete(key)
+++    this.disposeGeometry(entry.root)
+++    this.entries.delete(entry)
+++  }
+++  clear() {
+++    for (const entry of this.entries) this.remove(entry)
+++    this.strokes.clear()
+++    this.marksOf.clear()
+ +  }
+-+  clear() { for (const key of this.entries.keys()) this.remove(key); this.pending.clear() }
+ +}
+ diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
+ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372178520ab 100644
+@@ -39571,6 +39849,78 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..564b806430280bba77b7b71a3d8da32c
+      }
+    }
+  
++diff --git a/src/three/uploadRanges.test.ts b/src/three/uploadRanges.test.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..30efd1b75fb846b89c6bfc9cdb347950d926f3d7
++--- /dev/null
+++++ b/src/three/uploadRanges.test.ts
++@@ -0,0 +1,38 @@
+++import * as THREE from 'three'
+++import { expect, test } from 'vitest'
+++// @ts-ignore (three's own code of what it sends the GPU)
+++import { WebGLAttributes } from 'three/src/renderers/webgl/WebGLAttributes.js'
+++import { GlobalBlockBuffer } from './globalBlockBuffer'
+++
+++test('several sections meshed again are all on the GPU after one frame, the others untouched', () => {
+++  let bound: any
+++  const gl: any = {
+++    UNSIGNED_INT: 1, createBuffer: () => ({}), bindBuffer: (_: any, buffer: any) => { bound = buffer },
+++    bufferData: (_: any, array: Uint32Array) => { bound.data = array.slice() },
+++    bufferSubData: (_: any, offset: number, array: Uint32Array, start: number, count: number) => bound.data.set(array.subarray(start, start + count), offset / 4)
+++  }
+++  const gpu = WebGLAttributes(gl)
+++  const buffer = new GlobalBlockBuffer(new THREE.ShaderMaterial(), new THREE.Scene())
+++  const word = () => (buffer as any).mesh.geometry.getAttribute('a_w0')
+++  const frame = () => {
+++    buffer.compactStep()
+++    if (buffer.hasPendingUploads()) buffer.uploadDirtyRange()
+++    gpu.update(word(), 1)
+++  }
+++  const faces = (value: number, count: number) => Uint32Array.from({ length: count * 4 }, (_, i) => (i % 4 === 0 ? value : 0))
+++  /** what is drawn of a section: its first word, for each face */
+++  const drawn = (section: string) => {
+++    const start = buffer.getSectionDrawStart(section)
+++    return start === undefined ? undefined : [...gpu.get(word()).buffer.data.slice(start, start + buffer.getSectionDrawCount(section)!)]
+++  }
+++  for (const [i, section] of ['a', 'b', 'c', 'd'].entries()) buffer.addSection(section, faces(i + 1, 3), 3)
+++  for (let i = 0; i < 4; i++) frame()
+++  expect(drawn('c')).toEqual([3, 3, 3])
+++  // (places of their own, apart: larger, and the holes between them)
+++  buffer.addSection('a', faces(11, 5), 5)
+++  buffer.addSection('c', faces(13, 2), 2)
+++  frame()
+++  expect([drawn('a'), drawn('b')]).toEqual([[1, 1, 1], [2, 2, 2]])
+++  frame()
+++  expect([drawn('a'), drawn('b'), drawn('c'), drawn('d')]).toEqual([[11, 11, 11, 11, 11], [2, 2, 2], [13, 13], [4, 4, 4]])
+++})
++diff --git a/src/three/uploadRanges.ts b/src/three/uploadRanges.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..51b6dbfc94e439de0a52d9a2288adfd568339fab
++--- /dev/null
+++++ b/src/three/uploadRanges.ts
++@@ -0,0 +1,22 @@
+++// (Orthros) What the global section buffers send the GPU in a frame. A block changed (dug, placed, moved by a piston) gives
+++// its section a new place in each buffer, so do the sections around it, with their light, and each old place is cleared: one
+++// range a frame, as it was, showed the change that many frames late — a piston's blocks had ended their move by then.
+++
+++type Range = { start: number; end: number }
+++
+++/** The GPU calls a frame spends on them at most (a buffer's attributes each) */
+++const MAX_RANGES_PER_FRAME = 32
+++
+++/** Takes the first of the pending ranges out, up to `budget` elements in all (a long range in part). */
+++export const takeUploadRanges = (pending: Range[], budget: number): Array<{ start: number; count: number }> => {
+++  const taken: Array<{ start: number; count: number }> = []
+++  while (budget > 0 && pending.length > 0 && taken.length < MAX_RANGES_PER_FRAME) {
+++    const range = pending[0]!
+++    const count = Math.min(range.end - range.start + 1, budget)
+++    taken.push({ start: range.start, count })
+++    budget -= count
+++    if (range.start + count > range.end) pending.shift()
+++    else range.start += count
+++  }
+++  return taken
+++}
+ diff --git a/src/three/vignetteMath.ts b/src/three/vignetteMath.ts
+ index b898e07f11c5f6afb824c593d33be1277e6fb987..d39621c84585d16edbcea8ccf54922f695152c22 100644
+ --- a/src/three/vignetteMath.ts
+@@ -40185,7 +40535,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..8a9d6a7bb94a1d295ca60726f1627959
+    if (!resources) return null
+    const { tintPalette } = resources
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e96443749198 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..68a2d9c4bd98db6aa99eeca44346c8251b4d2ca0 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,16 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -40213,7 +40563,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+ +import { BlockEntityAnimations } from './blockEntityAnimations'
+ +import { BlockEntityOverlays, type BeaconBeam } from './blockEntityOverlays'
+ +import { MovingBlocks } from './movingBlocks'
+-+import type { MovingPistonData } from '../lib/movingPiston'
+++import type { PistonStroke } from '../lib/movingPiston'
+  import { getItemUv } from './appShared'
+  import { Entities } from './entities'
+  import {
+@@ -40266,7 +40616,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    performanceMonitor!: PerformanceMonitor
+    cameraGroupVr?: THREE.Object3D
+    material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+-@@ -130,9 +157,21 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -130,9 +157,22 @@ export class WorldRendererThree extends WorldRendererCommon {
+    readonly blockEffects = new BlockEffects()
+    /** Screen-space effects (FXAA, bloom, grading...), no-op while all are off */
+    readonly postProcessing = new PostProcessing()
+@@ -40282,13 +40632,14 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+ +  /** (Orthros) enchanting tables' and lecterns' books, end portals, campfires' items, beacons' beams (three/blockEntityOverlays.ts) */
+ +  readonly blockEntityOverlays = new BlockEntityOverlays(this)
+ +  private movingBlocks?: MovingBlocks
+++  private movingBlocksFailed = false
+ +  /** (Orthros) structure blocks' bounding boxes and invisible blocks (three/boundingBoxGizmos.ts) */
+ +  readonly boundingBoxGizmos = new BoundingBoxGizmos(this)
+ +  private blockEntityUpdateFailed = false
+    onRender: Array<(deltaTime: number) => void> = []
+    private lastRenderTime = 0
+    private animatedFov = 0
+-@@ -193,6 +232,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -193,6 +233,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+    fireworksLegacy: FireworksRenderer
+    DEBUG_RAYCAST = false
+    skyboxRenderer: SkyboxRenderer
+@@ -40297,7 +40648,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    fireworks: FireworksManager
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+-@@ -244,8 +285,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -244,8 +286,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -40307,7 +40658,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +294,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +295,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -40327,7 +40678,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -533,7 +570,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -533,7 +571,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.cinimaticScript.stopScript()
+        // Clear fireworks
+        this.fireworks.clear()
+@@ -40339,7 +40690,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      })
+    }
+  
+-@@ -597,6 +637,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +638,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -40352,7 +40703,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -612,7 +658,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -612,7 +659,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
+          recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
+        }
+@@ -40361,7 +40712,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      })
+      this.onReactivePlayerStateUpdated('perspective', value => {
+        // Update camera perspective when it changes
+-@@ -627,9 +673,17 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -627,9 +674,17 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveConfigUpdated('showChunkBorders', value => {
+        this.updateShowChunksBorder(value)
+      })
+@@ -40379,7 +40730,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      this.onReactiveConfigUpdated('shaderCubeDebugMode', () => {
+        this.chunkMeshManager.syncCubeShaderUniforms()
+        this.chunkMeshManager.syncLegacyShaderUniforms()
+-@@ -657,6 +711,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +712,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -40389,7 +40740,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +791,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +792,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -40402,7 +40753,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -749,13 +806,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -749,13 +807,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const oldTexture = this.material.map
+      const oldItemsTexture = this.itemsTexture
+  
+@@ -40418,7 +40769,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      this.blockEffects.setTileFlagsFromAtlas(resources.blocksAtlasJson)
+      this.chunkMeshManager.syncCubeShaderUniforms()
+      this.chunkMeshManager.syncLegacyShaderUniforms()
+-@@ -782,6 +836,76 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -782,6 +837,76 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -40495,7 +40846,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    private setupBlockAnimations(atlasTexture: THREE.Texture, resources: NonNullable<typeof this.resourcesManager.currentResources>) {
+      this.blockAnimations?.dispose()
+      this.blockAnimations = undefined
+-@@ -795,7 +919,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -795,7 +920,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+          version: resources.texturesVersion,
+          animations,
+          framesImage,
+@@ -40505,7 +40856,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+        })
+      } catch (err) {
+        console.warn('Animated block textures are disabled:', err)
+-@@ -823,7 +948,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +949,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -40514,7 +40865,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +957,73 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +958,73 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -40599,7 +40950,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -893,7 +1067,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +1068,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+      if (this.debugOverlayAdded) return
+      this.debugOverlayAdded = true
+      const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
+@@ -40609,7 +40960,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+        pane.setVisibility(this.displayAdvancedStats)
+        if (this.displayAdvancedStats) {
+          const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
+-@@ -932,6 +1107,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -932,6 +1108,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          this.backendInfoReport = text
+        }
+      }, 200)
+@@ -40617,7 +40968,31 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    }
+  
+    /**
+-@@ -1303,8 +1479,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1053,6 +1230,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++       if (!this.chunkMeshManager.sectionHasRenderableContent(update.geometry)) {
++         this.chunkMeshManager.releaseSection(update.key)
++         this.chunkMeshManager.registerSectionOcclusion(update.key, update.geometry)
+++        this.movingPistonsMeshed(update.key, {})
++         continue
++       }
++ 
++@@ -1102,6 +1280,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++         // the mesher made the same mesh the section shows: keep it. If what is shown is not the mesh it compared with (replaced or dropped
++         // meanwhile, or a newer one is buffered), ask for the full mesh.
++         if (this.installedGeometryIds.get(data.key) !== data.sameAs || this.pendingSectionUpdates.has(data.key)) this.requestFullGeometry(data.key)
+++        else this.movingBlocks?.sectionUnchanged(data.key)
++         return
++       }
++ 
++@@ -1126,6 +1305,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++       if (!this.chunkMeshManager.sectionHasRenderableContent(data.geometry)) {
++         this.chunkMeshManager.releaseSection(data.key)
++         this.chunkMeshManager.registerSectionOcclusion(data.key, data.geometry)
+++        this.movingPistonsMeshed(data.key, {})
++         return
++       }
++       this.chunkMeshManager.updateSection(data.key, data.geometry)
++@@ -1303,8 +1483,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+      this.lastFovAnimTime = now
+  
+@@ -40630,7 +41005,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+        this.camera.updateProjectionMatrix()
+      }
+    }
+-@@ -1468,11 +1647,45 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1651,41 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -40642,10 +41017,6 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+ +      // (the banners' sway: the level's game time — lib/itemModelProperties.ts gameTime, from the app; swayBanners below)
+ +      this.blockEntityAnimations.update(start, this.playerStateReactive.itemModelContext?.gameTime)
+ +      this.blockEntityOverlays.update(start)
+-+      if (this.movingBlocks) {
+-+        this.movingBlocks.update(start)
+-+        if (!this.movingBlocks.size) this.movingBlocks = undefined
+-+      }
+ +      // (the signs' glow outline by distance, obfuscated text, the text's language: three/signEffects.ts)
+ +      this.chunkMeshManager.updateSignEffects(start)
+ +    } catch (err) {
+@@ -40677,17 +41048,26 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1748,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1535,6 +1748,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.clearCullDirty()
+      }
+      this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+ +    // (Orthros) the banners' sway, of the sections drawn now that the frame's culling is done (three/blockEntityAnimations.ts)
+ +    this.blockEntityAnimations.swayBanners()
+ +    this.lightmapController.frame(start)
+++    // (Orthros) pistons' moving blocks: in the frame that shows the sections' meshes without them, or with them again
+++    // (a failure there must not stop the frame: the server's states alone then)
+++    try {
+++      this.movingBlocks?.update(start)
+++    } catch (err) {
+++      if (!this.movingBlocksFailed) console.error('[renderer] moving blocks', err)
+++      this.movingBlocksFailed = true
+++      this.movingBlocks?.clear()
+++    }
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1548,20 +1764,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1548,20 +1773,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
+@@ -40726,7 +41106,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1606,9 +1840,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +1849,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -40750,7 +41130,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +1873,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +1882,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -40769,7 +41149,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      }
+      return info
+    }
+-@@ -1644,43 +1897,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +1906,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -40813,7 +41193,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +1918,59 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +1927,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -40824,10 +41204,15 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+ +    this.blockEntityOverlays.blockEvent(`${data.pos.x},${data.pos.y},${data.pos.z}`, data.blockName, data.type, data.data)
+ +  }
+ +
+-+  movingPistonsMeshed(sectionKey: string, overlays: Record<string, any>): void { this.movingBlocks?.sectionMeshed(sectionKey, overlays) }
+++  /** (Orthros) a section's new mesh, its moving pistons kept in mind: the app may tell what moves there only later */
+++  movingPistonsMeshed(sectionKey: string, overlays: Record<string, any>): void {
+++    if (Object.values(overlays).some(overlay => overlay.name === 'moving_piston')) this.movingBlocks ??= new MovingBlocks(this)
+++    this.movingBlocks?.sectionMeshed(sectionKey, overlays)
+++  }
+ +
+-+  pistonMove(data: MovingPistonData): void {
+-+    ;(this.movingBlocks ??= new MovingBlocks(this)).receive(data)
+++  /** (Orthros) a piston's event moves blocks (three/movingBlocks.ts) */
+++  pistonMove(stroke: PistonStroke): void {
+++    ;(this.movingBlocks ??= new MovingBlocks(this)).receive(stroke)
+ +  }
+ +
+ +  /** (Orthros) the conduits, active or not and hunting or not (three/blockEntityVisuals.ts), from the app */
+@@ -40873,7 +41258,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1753,6 +2016,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2030,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+    removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
+      super.removeColumn(x, z, opts)
+@@ -40881,7 +41266,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..28c36225ea136e9e27c4aab26b61e964
+  
+      this.clearPendingSectionUpdatesForChunk(x, z)
+      this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
+-@@ -1794,15 +2058,26 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1794,15 +2072,26 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.pendingSectionUpdates.clear()
+      this.pendingSectionBufferStartTimes.clear()
+      this.chunkMeshManager.dispose()
+@@ -41770,18 +42155,18 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
+      this.order = generateSpiralMatrix(viewDistance)
+        .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
+ diff --git a/src/worldView/types.ts b/src/worldView/types.ts
+-index b861522b143268cce00ce7eb36437723bc7ffada..1ba50821c773b1d4012d94ad9b45226433a52272 100644
++index b861522b143268cce00ce7eb36437723bc7ffada..8b00c82b49337221f3c3c8317e660947ed6f00c7 100644
+ --- a/src/worldView/types.ts
+ +++ b/src/worldView/types.ts
+ @@ -4,6 +4,7 @@
+   */
+  
+  import { Vec3 } from 'vec3'
+-+import type { MovingPistonData } from '../lib/movingPiston'
+++import type { PistonStroke } from '../lib/movingPiston'
+  
+  /** Chunk position key format: "x,z" e.g. "16,16" */
+  export type ChunkPosKey = string
+-@@ -157,4 +158,74 @@ export type WorldViewEvents = {
++@@ -157,4 +158,75 @@ export type WorldViewEvents = {
+    end: () => void
+    biomeUpdate: (data: BiomeUpdateData) => void
+    biomeReset: () => void
+@@ -41789,7 +42174,8 @@ index b861522b143268cce00ce7eb36437723bc7ffada..1ba50821c773b1d4012d94ad9b452264
+ +  biomeRegistry: (biomes: MesherBiome[]) => void
+ +  /** (Orthros) a block event (ClientboundBlockEventPacket): chests' and shulker boxes' lids, bells… */
+ +  blockAction: (data: BlockActionData) => void
+-+  pistonMove: (data: MovingPistonData) => void
+++  /** (Orthros) the blocks a piston's event moves (three/movingBlocks.ts), their places made moving_piston or air just before */
+++  pistonMove: (stroke: PistonStroke) => void
+ +  /** (Orthros) another player's breaking progress (ClientboundBlockDestructionPacket), the block as it is drawn */
+ +  blockBreakProgress: (data: BlockBreakProgressData) => void
+ +  /**
+diff --git a/src/blockEntityEvents.ts b/src/blockEntityEvents.ts
+index 7023d75..a795e44 100644
+--- a/src/blockEntityEvents.ts
++++ b/src/blockEntityEvents.ts
+@@ -10,7 +10,7 @@
+ //   model, air ends it. The server never sends a player their own (mouse.ts draws it).
+ import { Vec3 } from 'vec3'
+ import { addParticle } from './particles'
+-import { connectMovingPistons } from './movingPistons'
++import { later } from './laterCode'
+ 
+ type Pos = { x: number, y: number, z: number }
+ 
+@@ -21,8 +21,66 @@ const blockModelOf = (block: any) => (block && block.name !== 'air' && block.nam
+   ? { name: block.name as string, properties: (block.getProperties?.() ?? {}) as Record<string, string | number | boolean> }
+   : undefined)
+ 
++const FACING_STEPS: Record<string, Vec3> = {
++  down: new Vec3(0, -1, 0), up: new Vec3(0, 1, 0), north: new Vec3(0, 0, -1), south: new Vec3(0, 0, 1), west: new Vec3(-1, 0, 0), east: new Vec3(1, 0, 0),
++}
++
++/** the pistons' moves in the client's own world (movingPistons.ts): code and a table of their own */
++const movingPistons = later(async () => import('./movingPistons'))
++/** an event's blocks have ended their move by then: the server's states are there */
++const PISTON_MOVE_MS = 100
++/** (not on the join's way: a little after the world shows, for the first piston there) */
++const PISTONS_CODE_AFTER_MS = 3000
++/** a moving piston's block entity, as a chunk gives it */
++const isMovingPiston = (tag: any) => !!(tag?.value?.blockState ?? tag?.blockState)
++
++/**
++ * A piston's event (PistonBaseBlock.triggerEvent) and the moving pistons a chunk brings with their block entity, given to
++ * movingPistons.ts, whose code comes a little after the world shows, or at the first of them. Before 1.13 the server's
++ * states alone are shown.
++ */
++const connectPistons = () => {
++  if (!(bot.registry as any).version['>=']('1.13')) return
++  const ownBot = bot
++  let pistons: ReturnType<typeof import('./movingPistons')['createMovingPistons']> | undefined
++  const ready = (use: (loaded: NonNullable<typeof pistons>) => void) => {
++    const start = ({ createMovingPistons }: typeof import('./movingPistons')) => {
++      if (ownBot === bot) use(pistons ??= createMovingPistons(ownBot))
++    }
++    if (movingPistons.value) start(movingPistons.value)
++    else movingPistons().then(start).catch(err => { console.warn('The pistons\' code did not load:', err) })
++  }
++  bot._client.on('block_action', (packet: any) => {
++    const name = bot.registry.blocks[packet.blockId]?.name
++    if (name !== 'piston' && name !== 'sticky_piston') return
++    const at = performance.now()
++    ready(loaded => { if (performance.now() - at < PISTON_MOVE_MS) loaded.blockEvent(packet) })
++  })
++  bot._client.on('map_chunk', (packet: any) => {
++    const hasMoved = packet.blockEntities?.some((entry: any) => isMovingPiston(entry.nbtData ?? entry))
++    // (mineflayer sets a chunk's block entities after its chunkColumnLoad)
++    if (hasMoved) queueMicrotask(() => ready(loaded => loaded.scanColumn(packet.x, packet.z)))
++  })
++  // (the first columns are there before the renderer is: a moving piston in them stays one while the ticks are frozen)
++  for (const { chunkX, chunkZ, column } of (bot.world as any).getColumns?.() ?? []) {
++    if (Object.values(column?.blockEntities ?? {}).some(isMovingPiston)) ready(loaded => loaded.scanColumn(Number(chunkX), Number(chunkZ)))
++  }
++  setTimeout(() => ready(() => {}), PISTONS_CODE_AFTER_MS)
++  // A sticky piston that cannot pull what is in front of its head: the server takes the head away without a word
++  // (PistonBaseBlock.moveBlocks: a setBlock without the clients' flag), the game's client having done so at the event. The
++  // head would stay in the world; it goes with the base's own end here, whether the event came or not.
++  bot.on('blockUpdate', (_oldBlock: any, base: any) => {
++    if (base?.name !== 'sticky_piston' && base?.name !== 'piston') return
++    const { facing, extended } = base.getProperties()
++    if (String(extended) === 'true') return
++    const front = base.position.plus(FACING_STEPS[facing])
++    const head = bot.world.getBlock(front)
++    if (head?.name === 'piston_head' && head.getProperties().facing === facing) bot.world.setBlockStateId(front, bot.registry.blocksByName.air.defaultState ?? 0)
++  })
++}
++
+ export const connectBlockEntityEvents = () => {
+-  connectMovingPistons()
++  connectPistons()
+   /** breaker → the block it cracks, its stage, when it was last updated (an entry is forgotten 400 ticks after: 20 s) */
+   const breaking = new Map<number, { pos: Pos, stage: number, at: number }>()
+ 
+diff --git a/src/mineflayer/pistonPushes.ts b/src/mineflayer/pistonPushes.ts
+new file mode 100644
+index 0000000..7fba98d
+--- /dev/null
++++ b/src/mineflayer/pistonPushes.ts
+@@ -0,0 +1,252 @@
++// (Orthros) What the client's moving pistons (src/movingPistons.ts) do to the local player, whose moves are the client's
++// own: the server moves its copy of the player alike and expects the same of the client. As PistonMovingBlockEntity
++// (26.3): a moving block carries the player it runs into (moveCollidedEntities, 0.51 a tick at most on an axis:
++// Entity.limitPistonMovement), a slime block launches it, a honey block takes along who stands on it (moveStuckEntities),
++// a retracting piston's head does not leave it inside its base (fixEntityWithinPistonBase); and the player stands on the
++// blocks and is stopped by them where they are on their way (getCollisionShape). Other entities are the server's.
++import { Vec3 } from 'vec3'
++import { PISTON_FACINGS } from 'minecraft-renderer/src/lib/movingPiston'
++import type { Moving } from '../movingPistons'
++import { STEPS, keyOf, type Cell } from '../pistonStructure'
++
++type Box = { minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number }
++
++const PUSH_OFFSET = 0.01
++/** PistonMovingBlockEntity.TICK_MOVEMENT */
++const TICK_MOVEMENT = 0.51
++const PROGRESS_A_TICK = 0.5
++/** the player's step_height, as the game has it by default */
++const STEP_HEIGHT = 0.6
++const AXES = ['X', 'Y', 'Z'] as const
++const min = (box: Box, axis: number) => box[`min${AXES[axis]}`]
++const max = (box: Box, axis: number) => box[`max${AXES[axis]}`]
++
++const intersects = (a: Box, b: Box) => AXES.every((_, axis) => min(a, axis) < max(b, axis) && max(a, axis) > min(b, axis))
++const moved = (box: Box, x: number, y: number, z: number): Box => ({
++  minX: box.minX + x, minY: box.minY + y, minZ: box.minZ + z, maxX: box.maxX + x, maxY: box.maxY + y, maxZ: box.maxZ + z,
++})
++const union = (a: Box, b: Box): Box => ({
++  minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), minZ: Math.min(a.minZ, b.minZ),
++  maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY), maxZ: Math.max(a.maxZ, b.maxZ),
++})
++const axisOf = (direction: number) => STEPS[direction].findIndex(step => step !== 0)
++const stepOf = (direction: number) => STEPS[direction][axisOf(direction)]
++
++/** PistonMath.getMovementArea: what the box's front sweeps moving by `amount` */
++const movementArea = (box: Box, direction: number, amount: number): Box => {
++  const axis = axisOf(direction)
++  const d = amount * stepOf(direction)
++  const front = d < 0 ? min(box, axis) : max(box, axis)
++  return { ...box, [`min${AXES[axis]}`]: front + Math.min(d, 0), [`max${AXES[axis]}`]: front + Math.max(d, 0) }
++}
++/** PistonMovingBlockEntity.getMovement: how far `box` has to go to be out of `area` */
++const movementOut = (area: Box, direction: number, box: Box) => {
++  const axis = axisOf(direction)
++  return stepOf(direction) > 0 ? max(area, axis) - min(box, axis) : max(box, axis) - min(area, axis)
++}
++
++/** PistonMovingBlockEntity.getMovementDirection */
++const motionOf = (entity: Moving) => (entity.extending ? entity.facing : entity.facing ^ 1)
++const isRetractingPiston = (entity: Moving) => !entity.extending && entity.source && /^(sticky_)?piston$/.test(entity.block.name)
++
++export const createPistonPushes = (
++  bot: typeof __type_bot, Block: any, moving: ReadonlyMap<string, Moving>, shown: ReadonlyMap<string, { stateId: number }>,
++) => {
++  const shapes = new Map<number, Box[]>()
++  const shapesOf = (stateId: number) => {
++    let boxes = shapes.get(stateId)
++    if (!boxes) {
++      boxes = (Block.fromStateId(stateId, 0).shapes as number[][]).map(([minX, minY, minZ, maxX, maxY, maxZ]) => ({ minX, minY, minZ, maxX, maxY, maxZ }))
++      shapes.set(stateId, boxes)
++    }
++    return boxes
++  }
++  const headShapes = (entity: Moving, short: boolean) => {
++    const type = entity.block.name === 'sticky_piston' || entity.block.properties.type === 'sticky' ? 'sticky' : 'normal'
++    return shapesOf(Block.fromProperties('piston_head', { facing: PISTON_FACINGS[entity.facing], type, short: String(short) }, 0).stateId)
++  }
++  /** where the entity's block is on its way: PistonMovingBlockEntity.moveByPositionAndProgress */
++  const offsetOf = ({ pos, facing, extending, progress }: Moving) => {
++    const along = extending ? progress - 1 : 1 - progress
++    const [x, y, z] = STEPS[facing]
++    return [pos.x + x * along, pos.y + y * along, pos.z + z * along] as const
++  }
++
++  /** PistonMovingBlockEntity.getCollisionShape; `noClip`: the direction of the block moving the player now */
++  const collisionBoxes = (entity: Moving, noClip?: number): Box[] => {
++    const { pos, source, extending, progress } = entity
++    const base = isRetractingPiston(entity)
++      ? shapesOf(Block.fromProperties(entity.block.name, { ...entity.block.properties, extended: 'true' }, 0).stateId).map(box => moved(box, pos.x, pos.y, pos.z))
++      : []
++    if (progress < 1 && noClip === motionOf(entity)) return base
++    const own = source ? headShapes(entity, extending !== (1 - progress < 0.25)) : shapesOf(entity.stateId)
++    return [...base, ...own.map(box => moved(box, ...offsetOf(entity)))]
++  }
++
++  const playerBox = (): Box => {
++    const { position: { x, y, z }, width, height } = bot.entity
++    const half = (width ?? 0.6) / 2
++    return { minX: x - half, minY: y, minZ: z - half, maxX: x + half, maxY: y + (height ?? 1.8), maxZ: z + half }
++  }
++
++  // ---------- the player's own moves: the blocks as they are for the client ----------
++
++  const { physicsWorld } = bot as any
++  let noClip: number | undefined
++  if (physicsWorld) {
++    const { getBlock, getBlockStateId, getEntityCollisions } = physicsWorld
++    const stateOver = (pos: Cell) => {
++      if (moving.size === 0 && shown.size === 0) return undefined
++      const key = keyOf({ x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) })
++      return moving.get(key)?.marker ?? shown.get(key)?.stateId
++    }
++    physicsWorld.getBlockStateId = (pos: Cell) => stateOver(pos) ?? getBlockStateId(pos)
++    physicsWorld.getBlock = (pos: any) => {
++      const block = getBlock(pos)
++      const stateId = stateOver(pos)
++      if (stateId === undefined || !block) return block
++      const over = Block.fromStateId(stateId, block.biome?.id ?? 0)
++      over.position = block.position
++      return over
++    }
++    // (Level.getBlockCollisions: a moving piston's shape is its block entity's)
++    physicsWorld.getEntityCollisions = (box: Box) => {
++      const boxes: Box[] = getEntityCollisions?.(box) ?? []
++      if (moving.size === 0) return boxes
++      return [...boxes, ...[...moving.values()].flatMap(entity => collisionBoxes(entity, noClip)).filter(other => intersects(other, box))]
++    }
++  }
++
++  // ---------- the moving blocks' push ----------
++
++  /** Entity.limitPistonMovement: what pistons moved the player by this tick, on each axis */
++  let deltas = [0, 0, 0]
++  let deltasTick = -1
++  /** the blocks in the player's way, as far as a piston's push meets them */
++  const worldBoxes = (area: Box): Box[] => {
++    const boxes: Box[] = [...physicsWorld.getEntityCollisions(area)]
++    // (a fence under it reaches half a block up)
++    for (let y = Math.floor(area.minY) - 1; y <= Math.floor(area.maxY); y++) {
++      for (let x = Math.floor(area.minX); x <= Math.floor(area.maxX); x++) {
++        for (let z = Math.floor(area.minZ); z <= Math.floor(area.maxZ); z++) {
++          const stateId = physicsWorld.getBlockStateId(new Vec3(x, y, z))
++          if (stateId) for (const box of shapesOf(stateId)) boxes.push(moved(box, x, y, z))
++        }
++      }
++    }
++    return boxes
++  }
++
++  /** Shapes.collide: how far of `d` the box goes along the axis before one of these stops it */
++  const travel = (box: Box, axis: number, d: number, others: Box[]) => {
++    const across = [0, 1, 2].filter(other => other !== axis)
++    for (const other of others) {
++      if (!across.every(side => min(box, side) < max(other, side) - 1e-7 && max(box, side) > min(other, side) + 1e-7)) continue
++      if (d > 0 && max(box, axis) <= min(other, axis) + 1e-7) d = Math.min(d, min(other, axis) - max(box, axis))
++      else if (d < 0 && min(box, axis) >= max(other, axis) - 1e-7) d = Math.max(d, max(other, axis) - min(box, axis))
++    }
++    return d
++  }
++  /** Entity.collide: [along the axis, up] — stopped sideways on the ground, over the lowest step that lets it further */
++  const collide = (box: Box, axis: number, wanted: number): [number, number] => {
++    const swept = { ...box, [`min${AXES[axis]}`]: min(box, axis) + Math.min(wanted, 0), [`max${AXES[axis]}`]: max(box, axis) + Math.max(wanted, 0) }
++    const d = travel(box, axis, wanted, worldBoxes(swept))
++    if (axis === 1 || Math.abs(wanted - d) <= 1e-7 || !bot.entity.onGround) return [d, 0]
++    const others = worldBoxes({ ...swept, maxY: swept.maxY + STEP_HEIGHT })
++    const heights = others.flatMap(other => [other.minY - box.minY, other.maxY - box.minY]).filter(height => height > 1e-7 && height <= STEP_HEIGHT)
++    for (const height of heights.sort((a, b) => a - b)) {
++      const up = travel(box, 1, height, others)
++      const further = travel(moved(box, 0, up, 0), axis, wanted, others)
++      if (Math.abs(further) > Math.abs(d) + 1e-7) return [further, up]
++    }
++    return [d, 0]
++  }
++
++  /** PistonMovingBlockEntity.moveEntityByPiston: Entity.move(PISTON) of the player, through the blocks moving that way */
++  const moveByPiston = (clip: number, distance: number, direction: number) => {
++    const axis = axisOf(direction)
++    const step = stepOf(direction)
++    const total = Math.min(TICK_MOVEMENT, Math.max(-TICK_MOVEMENT, distance * step + deltas[axis]))
++    const wanted = total - deltas[axis]
++    deltas[axis] = total
++    if (Math.abs(wanted) <= 1e-5) return
++    noClip = clip
++    try {
++      const [d, up] = collide(playerBox(), axis, wanted)
++      const name = (['x', 'y', 'z'] as const)[axis]
++      bot.entity.position[name] += d
++      if (up > 0) {
++        bot.entity.position.y += up
++        bot.entity.velocity.y = 0
++      }
++      if (Math.abs(wanted - d) > 1e-7) bot.entity.velocity[name] = 0
++      // Entity.move's setOnGroundWithMovement, whatever the axis: on the ground only once it falls onto something. The
++      // player's next tick is then the air's — its drag, not the ground's friction (the engine reads lastOnGround).
++      const landed = axis === 1 && wanted < d
++      Object.assign(bot.entity, { onGround: landed, lastOnGround: landed })
++    } finally {
++      noClip = undefined
++    }
++  }
++
++  let ticks = 0
++  bot.on('physicsTickBegin' as any, () => { ticks++ })
++
++  /** The tick of a moving block that takes it from its progress to half a block further, and the player with it. */
++  const carry = (entity: Moving) => {
++    if (!physicsWorld || !bot.entity || bot.vehicle || bot.game?.gameMode === 'spectator' || (bot.health ?? 20) <= 0) return
++    if (deltasTick !== ticks) {
++      deltasTick = ticks
++      deltas = [0, 0, 0]
++    }
++    const direction = motionOf(entity)
++    const { x, y, z } = bot.entity.position
++    // (nothing of it reaches a player further than that)
++    if (Math.abs(entity.pos.x + 0.5 - x) > 3 || Math.abs(entity.pos.z + 0.5 - z) > 3 || Math.abs(entity.pos.y - y) > 4) return
++    // moveCollidedEntities
++    const own = isRetractingPiston(entity) ? headShapes(entity, entity.progress > 0.25) : shapesOf(entity.stateId)
++    const boxes = own.map(box => moved(box, ...offsetOf(entity)))
++    if (boxes.length > 0) {
++      let bounds = boxes[0]
++      for (const box of boxes) bounds = union(bounds, box)
++      if (intersects(union(bounds, movementArea(bounds, direction, PROGRESS_A_TICK)), playerBox())) {
++        const axis = axisOf(direction)
++        if (entity.block.name === 'slime_block') bot.entity.velocity[(['x', 'y', 'z'] as const)[axis]] = stepOf(direction)
++        let distance = 0
++        for (const box of boxes) {
++          const area = movementArea(box, direction, PROGRESS_A_TICK)
++          if (!intersects(area, playerBox())) continue
++          distance = Math.max(distance, movementOut(area, direction, playerBox()))
++          if (distance >= PROGRESS_A_TICK) break
++        }
++        if (distance > 0) {
++          moveByPiston(direction, Math.min(distance, PROGRESS_A_TICK) + PUSH_OFFSET, direction)
++          if (!entity.extending && entity.source) outOfBase(entity.pos, direction)
++        }
++      }
++    }
++    // moveStuckEntities
++    if (entity.block.name === 'honey_block' && axisOf(direction) !== 1 && bot.entity.onGround) {
++      const top = Math.max(...own.map(box => box.maxY))
++      const area = moved({ minX: 0, minY: top, minZ: 0, maxX: 1, maxY: 1.500_001, maxZ: 1 }, ...offsetOf(entity))
++      const { x, z } = bot.entity.position
++      if (intersects(area, playerBox()) && x >= area.minX && x <= area.maxX && z >= area.minZ && z <= area.maxZ) moveByPiston(direction, PROGRESS_A_TICK, direction)
++    }
++  }
++
++  /** PistonMovingBlockEntity.fixEntityWithinPistonBase */
++  const outOfBase = (pos: Cell, direction: number) => {
++    const box = playerBox()
++    const base: Box = { minX: pos.x, minY: pos.y, minZ: pos.z, maxX: pos.x + 1, maxY: pos.y + 1, maxZ: pos.z + 1 }
++    if (!intersects(box, base)) return
++    const back = direction ^ 1
++    const distance = movementOut(base, back, box) + PUSH_OFFSET
++    const within: Box = {
++      minX: Math.max(box.minX, base.minX), minY: Math.max(box.minY, base.minY), minZ: Math.max(box.minZ, base.minZ),
++      maxX: Math.min(box.maxX, base.maxX), maxY: Math.min(box.maxY, base.maxY), maxZ: Math.min(box.maxZ, base.maxZ),
++    }
++    if (Math.abs(distance - (movementOut(base, back, within) + PUSH_OFFSET)) < PUSH_OFFSET) moveByPiston(direction, Math.min(distance, PROGRESS_A_TICK) + PUSH_OFFSET, back)
++  }
++
++  return { carry }
++}
+diff --git a/src/movingPistons.test.ts b/src/movingPistons.test.ts
+index 244f006..e420fd8 100644
+--- a/src/movingPistons.test.ts
++++ b/src/movingPistons.test.ts
+@@ -1,97 +1,181 @@
++// (Orthros) A piston's event (block_action) as the server sends it, the blocks of a small 26.1 world, what the renderer is
++// told and where the local player goes: the client shows blocks moving that the server moves, no other, and carries its
++// player as the server carries it (a wrong guess shows blocks flying off and back, or pulls the player back).
+ import { EventEmitter } from 'node:events'
+-import { afterEach, expect, test, vi } from 'vitest'
++import { beforeEach, expect, test, vi } from 'vitest'
+ import { Vec3 } from 'vec3'
+-import PrismarineBlockLoader from 'prismarine-block'
+-import { connectMovingPistons } from './movingPistons'
++import minecraftData from 'minecraft-data'
++import prismarineBlock from 'prismarine-block'
++import { BotcraftPhysics } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines/botcraft'
++import { EPhysicsCtx } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/settings'
++import { ControlStateHandler } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/player'
++import { applyMdToNewEntity } from '../node_modules/@nxg-org/mineflayer-physics-util/src/util/physicsUtils'
++import { createMovingPistons } from './movingPistons'
+ 
+-const Block = PrismarineBlockLoader('1.21.4')
+-afterEach(() => { vi.useRealTimers() })
++// (the clock follows the page's state: not here)
++vi.mock('./gameClock', () => ({ gameTicks: { runsNormally: true, paused: false } }))
+ 
+-const setup = (name = 'piston', extended = false) => {
+-  const blocks = new Map<string, any>()
+-  const pos = new Vec3(5, 64, 5)
+-  const key = (p: any) => `${p.x},${p.y},${p.z}`
+-  const block = (name: string, properties: Record<string, string>, position: Vec3) => {
+-    const value = Block.fromProperties(name, properties, 1)
+-    value.position = position
+-    return value
++const VERSION = '26.1'
++const registry = minecraftData(VERSION)
++const Block = prismarineBlock(VERSION) as any
++const state = (name: string, properties: Record<string, string> = {}): number => {
++  return Object.keys(properties).length ? Block.fromProperties(name, properties, 0).stateId : registry.blocksByName[name].defaultState
++}
++const nameOf = (stateId: number) => registry.blocksByStateId[stateId].name
++const FACINGS = ['down', 'up', 'north', 'south', 'west', 'east']
++
++const setup = (blocks: Record<string, string | [string, Record<string, string>]>) => {
++  const world = new Map(Object.entries(blocks).map(([key, block]) => [key, typeof block === 'string' ? state(block) : state(...block)]))
++  const keyOf = (p: any) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
++  const getBlockStateId = (p: any) => world.get(keyOf(p)) ?? 0
++  const blockAt = (p: any) => {
++    const block = Block.fromStateId(getBlockStateId(p), 0)
++    block.position = new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))
++    return block
++  }
++  const bot: any = new EventEmitter()
++  Object.assign(bot, {
++    _client: new EventEmitter(), version: VERSION, registry, blockAt, game: { minY: -64, height: 384 }, health: 20,
++    world: { getBlockStateId, getBlock: blockAt, getBiome: () => registry.biomesByName.plains.id }, physicsWorld: { getBlock: blockAt, getBlockStateId },
++  })
++  /** what the renderer shows, and what the events told it to slide */
++  const shown = new Map(world)
++  const moves: any[] = []
++  const strokes: any[] = []
++  const worldView = {
++    emit (name: string, value: any) {
++      if (name === 'blockUpdate') shown.set(keyOf(value.pos), value.stateId)
++      if (name !== 'pistonMove') return
++      strokes.push(value)
++      for (const mark of value.marks) expect(nameOf(shown.get(keyOf(mark))!)).toBe('moving_piston')
++      moves.push(Object.fromEntries(value.moves.map((m: any) => [keyOf(m.pos), m.block.name])))
++    },
+   }
+-  blocks.set(key(pos), block(name, { facing: 'east', extended: String(extended) }, pos))
+-  const head = pos.offset(1, 0, 0)
+-  blocks.set(key(head), extended ? block('piston_head', { facing: 'east', type: name === 'sticky_piston' ? 'sticky' : 'normal', short: 'false' }, head) : block('air', {}, head))
+-  const client = new EventEmitter()
+-  const bot = new EventEmitter()
+-  Object.assign(bot, { _client: client, registry: { blocks: { 1: { name: 'piston' }, 2: { name: 'sticky_piston' } } }, physics: { physicsIntervalMs: 50 }, world: { getColumns: () => [] }, blockAt: (p: any) => blocks.get(key(p)) })
+-  const emitted: any[] = []
+-  const visual = new Map<string, number>()
+-  const view = { emit: (name: string, value: any) => { emitted.push([name, value]); if (name === 'blockUpdate') visual.set(key(value.pos), value.stateId) } }
+-  Object.assign(globalThis, { bot, appViewer: { worldView: view } })
+-  connectMovingPistons()
+-  // The canonical existing appViewer listener forwards every authoritative block update after ours cancels its timer.
+-  bot.on('blockUpdate', (_old, value) => (globalThis as any).appViewer.worldView.emit('blockUpdate', { pos: value.position, stateId: value.stateId }))
+-  const action = (type: number, facing = 5) => client.emit('block_action', { location: pos, blockId: name === 'sticky_piston' ? 2 : 1, byte1: type, byte2: facing })
+-  const serverUpdate = (value: any) => { const old = blocks.get(key(value.position)); blocks.set(key(value.position), value); bot.emit('blockUpdate', old, value) }
+-  return { bot, client, blocks, emitted, visual, view, pos, head, key, block, action, serverUpdate }
++  ;(globalThis as any).appViewer = { worldView }
++  const broken: string[] = []
++  bot._client.on('world_event', ({ effectId, data }: any) => { if (effectId === 2001) broken.push(nameOf(data)) })
++  const pistons = createMovingPistons(bot)
++  const event = (at: string, type: number, facing: string) => {
++    const [x, y, z] = at.split(',').map(Number)
++    pistons.blockEvent({ location: { x, y, z }, byte1: type, byte2: FACINGS.indexOf(facing) })
++  }
++  /** the server's word (mineflayer's blockUpdate, then appViewer's listener) */
++  const server = (updates: Record<string, string | [string, Record<string, string>]>) => {
++    for (const [key, block] of Object.entries(updates)) {
++      const position = new Vec3(...key.split(',').map(Number) as [number, number, number])
++      const old = blockAt(position)
++      world.set(key, typeof block === 'string' ? state(block) : state(...block))
++      bot.emit('blockUpdate', old, blockAt(position))
++      worldView.emit('blockUpdate', { pos: position, stateId: world.get(key) })
++    }
++  }
++  const tick = (n = 1) => { for (let i = 0; i < n; i++) bot.emit('physicsTickBegin') }
++  const shownNames = () => Object.fromEntries([...shown].filter(([, id]) => id !== 0).map(([key, id]) => [key, nameOf(id)]))
++  return { bot, event, server, tick, moves, strokes, broken, shownNames }
+ }
+ 
+-test('a coherent extension creates only a visual moving head; a normal server update immediately wins and cancels restoration', () => {
+-  vi.useFakeTimers()
+-  const f = setup('sticky_piston')
+-  f.action(0, 4) // wrong facing: do not infer a head
+-  expect(f.emitted).toHaveLength(0)
+-  f.action(0)
+-  expect(f.emitted.map(([name]) => name)).toEqual(['blockUpdate', 'pistonMove'])
+-  const moving = Block.fromStateId(f.visual.get(f.key(f.head))!, 1)
+-  expect(moving.name).toBe('moving_piston')
+-  expect(moving.getProperties()).toMatchObject({ facing: 'east', type: 'sticky' })
+-  expect(f.emitted[1][1]).toMatchObject({ pos: f.head, block: { name: 'piston_head' }, extending: true, source: true })
+-  expect(f.blocks.get(f.key(f.head)).name).toBe('air') // collision and bot.world are untouched
+-  expect(f.bot.listenerCount('physicsTick')).toBe(0)
+-  const actual = f.block('piston_head', { facing: 'east', type: 'sticky', short: 'false' }, f.head)
+-  f.serverUpdate(actual)
+-  expect(f.visual.get(f.key(f.head))).toBe(actual.stateId)
+-  const count = f.emitted.length
+-  vi.advanceTimersByTime(6000)
+-  expect(f.emitted).toHaveLength(count)
+-  expect(vi.getTimerCount()).toBe(0)
++beforeEach(() => { vi.clearAllMocks() })
++
++test('a slime block takes along what it holds — not honey, obsidian, glazed terracotta — and the line breaks a torch', () => {
++  const f = setup({
++    '0,64,0': ['sticky_piston', { facing: 'east', extended: 'false' }],
++    '1,64,0': 'slime_block', '2,64,0': 'stone', '3,64,0': 'torch',
++    '1,65,0': 'oak_planks', '2,65,0': 'stone', '1,63,0': 'obsidian', '1,64,1': 'honey_block', '1,64,-1': 'white_glazed_terracotta',
++  })
++  f.event('0,64,0', 0, 'east')
++  expect(f.moves).toEqual([{ '1,64,0': 'piston_head', '2,64,0': 'slime_block', '3,64,0': 'stone', '2,65,0': 'oak_planks', '3,65,0': 'stone' }])
++  expect(f.broken).toEqual(['torch'])
++  expect(f.shownNames()).toMatchObject({ '1,63,0': 'obsidian', '1,64,1': 'honey_block', '1,64,-1': 'white_glazed_terracotta' })
++  expect(f.shownNames()['1,65,0']).toBeUndefined()
+ })
+ 
+-test('normal retraction restores authoritative states on timeout, never another worldView; lifecycle clears timers and sticky retraction stays conservative', () => {
+-  vi.useFakeTimers()
+-  const f = setup('piston', true)
+-  f.action(1)
+-  expect(f.emitted.map(([name]) => name)).toEqual(['blockUpdate', 'blockUpdate', 'pistonMove'])
+-  expect(Block.fromStateId(f.visual.get(f.key(f.head))!, 1).name).toBe('air')
+-  expect(Block.fromStateId(f.visual.get(f.key(f.pos))!, 1).name).toBe('moving_piston')
+-  expect(f.blocks.get(f.key(f.pos)).name).toBe('piston')
+-  // Re-read bot.blockAt at timeout: this changed state must replace the pre-event snapshot.
+-  const changed = f.block('stone', {}, f.pos)
+-  f.blocks.set(f.key(f.pos), changed)
+-  vi.advanceTimersByTime(251)
+-  expect(f.visual.get(f.key(f.pos))).toBe(changed.stateId)
+-  expect(Block.fromStateId(f.visual.get(f.key(f.head))!, 1).name).toBe('piston_head')
++test('thirteen blocks do not move; a retraction pulls one block, and a short pulse leaves it', () => {
++  const line = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${i + 1},64,0`, 'stone']))
++  const piston = (extended: boolean): [string, Record<string, string>] => ['sticky_piston', { facing: 'east', extended: String(extended) }]
++  const blocked = setup({ '0,64,0': piston(false), ...line(13) })
++  blocked.event('0,64,0', 0, 'east')
++  expect(blocked.moves).toEqual([])
+ 
+-  const replaced = setup('piston', true)
+-  replaced.action(1)
+-  const other: any[] = []
+-  ;(globalThis as any).appViewer.worldView = { emit: (...args: any[]) => other.push(args) }
+-  vi.advanceTimersByTime(251)
+-  expect(replaced.emitted).toHaveLength(3)
+-  expect(other).toHaveLength(0)
++  const f = setup({ '0,64,0': piston(false), ...line(2) })
++  f.event('0,64,0', 0, 'east')
++  expect(f.moves).toEqual([{ '1,64,0': 'piston_head', '2,64,0': 'stone', '3,64,0': 'stone' }])
++  expect(f.shownNames()).toEqual({ '0,64,0': 'sticky_piston', '1,64,0': 'moving_piston', '2,64,0': 'moving_piston', '3,64,0': 'moving_piston' })
++  // the server: the base at once, the blocks three ticks later
++  const head: [string, Record<string, string>] = ['piston_head', { facing: 'east', type: 'sticky', short: 'false' }]
++  f.server({ '0,64,0': piston(true) })
++  f.tick(3)
++  f.server({ '1,64,0': head, '2,64,0': 'stone', '3,64,0': 'stone' })
++  f.event('0,64,0', 1, 'east')
++  expect(f.moves[1]).toEqual({ '0,64,0': 'sticky_piston', '1,64,0': 'stone' })
++  expect(f.shownNames()).toEqual({ '0,64,0': 'moving_piston', '1,64,0': 'moving_piston', '3,64,0': 'stone' })
+ 
+-  const lifecycle = setup('piston', true)
+-  lifecycle.action(1)
+-  lifecycle.bot.emit('respawn')
+-  expect(vi.getTimerCount()).toBe(0)
+-  lifecycle.action(1)
+-  lifecycle.bot.emit('end')
+-  expect(vi.getTimerCount()).toBe(0)
++  // a pulse of one tick: the block stays where it was being pushed
++  const pulse = setup({ '0,64,0': piston(false), '1,64,0': 'stone' })
++  pulse.event('0,64,0', 0, 'east')
++  pulse.tick()
++  pulse.event('0,64,0', 1, 'east')
++  expect(pulse.moves[1]).toEqual({ '0,64,0': 'sticky_piston' })
++  expect(pulse.shownNames()).toMatchObject({ '2,64,0': 'stone' })
++})
++
++test('a moving piston the server sends slides on from where it is: its state as 26.3 writes it, the default one by its name alone', () => {
++  const marker: [string, Record<string, string>] = ['moving_piston', { facing: 'east', type: 'normal' }]
++  const f = setup({ '3,64,0': marker })
++  const position = new Vec3(3, 64, 0)
++  const moving = (blockState: unknown) => f.bot.emit('blockEntityData', { name: 'moving_piston', position, stateId: state(...marker), blockEntity: { blockState, facing: 5, progress: 0.5, source: 0, extending: 1 } })
++  moving('minecraft:grass_block')
++  expect(f.strokes[0].moves[0]).toMatchObject({ block: { name: 'grass_block', properties: { snowy: false } }, progress: 0.5, tints: [0x91_bd_59, 0xff_ff_ff] })
++  f.server({ '3,64,0': 'air' })
++  f.server({ '3,64,0': marker })
++  moving({ id: 'minecraft:oak_log', properties: { axis: 'x' } })
++  expect(f.strokes[1].moves[0].block).toEqual({ name: 'oak_log', properties: { axis: 'x' } })
++})
+ 
+-  const sticky = setup('sticky_piston', true)
+-  sticky.action(1)
+-  expect(sticky.emitted).toHaveLength(0)
+-  sticky.bot.emit('blockEntityData', { name: 'moving_piston', position: sticky.pos, blockEntity: {
+-    blockState: { Name: 'minecraft:stone' }, facing: 5, progress: .5, source: 0, extending: 1
+-  } })
+-  expect(sticky.emitted[0]).toMatchObject(['pistonMove', { block: { name: 'stone' }, progress: .5 }])
++test('without the server\'s word the blocks are set down, then the world is shown as the server last said', () => {
++  const f = setup({ '0,64,0': ['piston', { facing: 'east', extended: 'false' }], '1,64,0': 'stone' })
++  f.event('0,64,0', 0, 'east')
++  f.tick(8)
++  expect(f.shownNames()).toEqual({ '0,64,0': 'piston', '1,64,0': 'piston_head', '2,64,0': 'stone' })
++  f.tick(101)
++  expect(f.shownNames()).toEqual({ '0,64,0': 'piston', '1,64,0': 'stone' })
++})
++
++test('the player stands on the block a piston lifts, is pushed by one, and launched by slime, up or along the floor', () => {
++  EPhysicsCtx.loadData(registry)
++  const floor = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`${i % 10 - 3},62,${Math.floor(i / 10) - 3}`, 'stone']))
++  const ride = (blocks: Parameters<typeof setup>[0], at: [number, number, number], facing: string, ticks: number) => {
++    const f = setup({ ...floor, ...blocks })
++    Object.assign(f.bot, {
++      // (standing: gravity's pull of each tick, stopped by the floor)
++      entity: { position: new Vec3(...at), velocity: new Vec3(0, -0.0784, 0), onGround: true, yaw: 0, pitch: 0, effects: [], attributes: {}, equipment: [], metadata: [] },
++      inventory: { slots: [] }, food: 20, game: { ...f.bot.game, gameMode: 'survival', dimension: 'overworld' }, abilities: { flyingSpeed: 0.05, walkingSpeed: 0.1 },
++      getControlState: () => false, setControlState () {}, getEquipmentDestSlot: () => 6,
++    })
++    f.bot.entity = applyMdToNewEntity(EPhysicsCtx, registry.entitiesByName.player, f.bot.entity)
++    const physics = new BotcraftPhysics(registry)
++    const ctx = EPhysicsCtx.FROM_BOT(physics, f.bot)
++    ctx.state.control = ControlStateHandler.DEFAULT()
++    f.event('0,63,0', 0, facing)
++    const heights: number[] = []
++    for (let i = 0; i < ticks; i++) {
++      f.tick()
++      ctx.state.update(f.bot)
++      ;(physics.simulate(ctx, f.bot.physicsWorld) as any).apply(f.bot)
++      heights.push(f.bot.entity.position.y)
++    }
++    return { position: f.bot.entity.position as Vec3, velocity: f.bot.entity.velocity as Vec3, heights }
++  }
++  const up: [string, Record<string, string>] = ['piston', { facing: 'up', extended: 'false' }]
++  const lift = ride({ '0,63,0': up, '0,64,0': 'stone' }, [0.5, 65, 0.5], 'up', 5)
++  expect(lift.heights.map(y => Math.round(y * 10) / 10)).toEqual([65.5, 66, 66, 66, 66])
++  const launched = ride({ '0,63,0': up, '0,64,0': 'slime_block' }, [0.5, 65, 0.5], 'up', 5)
++  expect(launched.position.y).toBeGreaterThan(68)
++  // pushed off along the floor by slime: in the air for its next tick (no friction), then it slides to where the server
++  // has it — 18.810 from 15.4 on a vanilla 26.3 server, its piston at 13
++  const slid = ride({ '0,63,0': ['piston', { facing: 'east', extended: 'false' }], '1,63,0': 'slime_block' }, [2.4, 63, 0.5], 'east', 40)
++  expect(slid.position.x).toBeCloseTo(5.81, 2)
++  // beside the piston's front, on the floor: out of the way by the block and its offset, 0.01
++  const pushed = ride({ '0,63,0': ['piston', { facing: 'east', extended: 'false' }], '1,63,0': 'stone' }, [2.4, 63, 0.5], 'east', 3)
++  expect(pushed.position.x).toBeGreaterThanOrEqual(3.3)
++  expect(pushed.position.x).toBeLessThan(3.35)
+ })
+diff --git a/src/movingPistons.ts b/src/movingPistons.ts
+index 8f9bb2f..2d69b11 100644
+--- a/src/movingPistons.ts
++++ b/src/movingPistons.ts
+@@ -1,128 +1,295 @@
+-// Piston block entities and a visual-only source head/base from a coherent block_action. Vanilla usually sends no
+-// moving_piston state to the client: only worldView receives the provisional state, never bot.world or collision.
+-// Other moved blocks require real NBT; no push structure is inferred. The renderer's static-mesh barrier still applies.
++// (Orthros) Pistons move their blocks in the client's own world, as the game's client does: the server says only that a
++// piston extends or retracts (block_action), then, about three ticks later, where every block ended. What moves is worked
++// out here (PistonBaseBlock.triggerEvent and moveBlocks, pistonStructure.ts); each block slides over two ticks
++// (PistonMovingBlockEntity), drawn by the renderer (its three/movingBlocks.ts), and carries the player
++// (mineflayer/pistonPushes.ts).
++//
++// bot.world is the server's: what differs meanwhile is kept over it (`moving`: a moving_piston and what it carries;
++// `shown`: another state — the place left, the piston's base), shown by the renderer and met by the player's physics,
++// until the server's own state for that place comes, which always wins. A block the server says nothing about is set down
++// after the game's eight ticks, and forgotten for the server's state five seconds later.
++// A moving piston the server sends with a chunk brings its block entity: it moves from the progress it has.
++// This module and its table are a chunk of their own (blockEntityEvents.ts loads it).
+ import { Vec3 } from 'vec3'
+-import { readMovingPiston, PISTON_DIRECTIONS, PISTON_FACINGS, type MovingPistonData } from 'minecraft-renderer/src/lib/movingPiston'
+-
+-const hasMovedState = (tag: any) => !!(tag?.value?.blockState ?? tag?.blockState)
+-
+-export const connectMovingPistons = () => {
+-  const waiting = new Map<string, { data: MovingPistonData; at: number }>()
+-  const keyOf = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`
+-  type View = NonNullable<typeof appViewer.worldView>
+-  const visual = new Map<string, { pos: Vec3; view: View; timer?: ReturnType<typeof setTimeout> }>()
+-  const clearVisual = (key: string, restore = false) => {
+-    const item = visual.get(key)
+-    if (!item) return
+-    visual.delete(key)
+-    if (item.timer !== undefined) clearTimeout(item.timer)
+-    if (!restore || appViewer.worldView !== item.view) return
+-    // Re-read the authoritative world, rather than restoring a stale pre-event snapshot.
+-    const block = bot.blockAt(item.pos)
+-    if (block) item.view.emit('blockUpdate', { pos: item.pos, stateId: block.stateId })
++import PrismarineBlock from 'prismarine-block'
++import { movingPistonOrigin, readMovingPiston, PISTON_FACINGS, type MovingPistonData } from 'minecraft-renderer/src/lib/movingPiston'
++import { biomeSourceColor, blockTintSource } from 'minecraft-renderer/src/mesher-shared/blockColors'
++import { currentBlockName } from './sounds/olderVersions'
++import { gameTicks } from './gameClock'
++import { isAir, isPushable, keyOf, relative, resolvePistonStructure, type Cell, type PistonLevel } from './pistonStructure'
++import { createPistonPushes } from './mineflayer/pistonPushes'
++
++/** A PistonMovingBlockEntity of the client: what the renderer draws, and the state it leaves. */
++export type Moving = MovingPistonData & { stateId: number, ticks: number, marker: number }
++
++/** PistonMovingBlockEntity.tick: two ticks of motion, the tick that sees its end, five more on the client. */
++const TICKS_UNTIL_SET = 8
++const TICKS_UNTIL_FORGOTTEN = 100
++
++const sectionOf = (p: Cell) => `${p.x >> 4},${p.y >> 4},${p.z >> 4}`
++
++export const createMovingPistons = (bot: typeof __type_bot) => {
++  const registry = bot.registry as any
++  const Block = PrismarineBlock(bot.version) as any
++  const moving = new Map<string, Moving>()
++  const shown = new Map<string, { cell: Cell, stateId: number, ticks: number }>()
++  const air: number = registry.blocksByName.air.defaultState ?? 0
++  const view = () => appViewer.worldView
++  const pushes = createPistonPushes(bot, Block, moving, shown)
++  const stateOf = (name: string, properties: Record<string, string>): number => Block.fromProperties(name, properties, 0).stateId
++  const propertiesOf = (stateId: number): Record<string, any> => Block.fromStateId(stateId, 0).getProperties()
++  const nameOf = (stateId: number) => currentBlockName(registry.blocksByStateId[stateId]?.name ?? 'air', bot.version)
++
++  /** The colour of each tint index of a moving block: its biome's where it comes from, not blended (MovingBlockRenderState). */
++  const tintsOf = ({ name, properties }: Moving['block'], { x, y, z }: Cell) => [0, 1].map(index => {
++    const source = blockTintSource(name, properties, index)
++    return source < 0 ? biomeSourceColor(source, registry.biomes?.[bot.world.getBiome(new Vec3(x, y, z))], x, z) : source
++  })
++
++  const worldState = (cell: Cell) => bot.world.getBlockStateId(new Vec3(cell.x, cell.y, cell.z)) ?? 0
++  const stateAt = (cell: Cell) => {
++    const key = keyOf(cell)
++    return moving.get(key)?.marker ?? shown.get(key)?.stateId ?? worldState(cell)
+   }
+-  const override = (pos: Vec3, stateId: number, view: View) => {
+-    const key = keyOf(pos)
+-    clearVisual(key)
+-    if (visual.size >= 128) clearVisual(visual.keys().next().value!, true)
+-    const item: { pos: Vec3; view: View; timer?: ReturnType<typeof setTimeout> } = { pos, view }
+-    visual.set(key, item)
+-    const tickMs = Number(bot.physics?.physicsIntervalMs) || 50
+-    const lifetime = Math.min(5000, Math.max(250, tickMs * 3 + 100))
+-    item.timer = setTimeout(() => clearVisual(key, true), lifetime)
+-    view.emit('blockUpdate', { pos, stateId })
++  const level: PistonLevel = {
++    get minY () { return (bot.game as any).minY ?? 0 },
++    get maxY () { return ((bot.game as any).minY ?? 0) + ((bot.game as any).height ?? 256) - 1 },
++    nameAt: cell => nameOf(stateAt(cell)),
++    isExtended: cell => String(propertiesOf(stateAt(cell)).extended) === 'true',
++    isWithinBorder: cell => (bot as any).physicsWorld?.isWithinBorder?.(cell.x, cell.z) ?? true,
++  }
++
++  // ---------- a piston's event: Level.setBlock and setBlockEntity here, all shown at its end ----------
++
++  let changed = new Map<string, Cell>()
++  const set = (cell: Cell, stateId: number) => {
++    const key = keyOf(cell)
++    moving.delete(key)
++    if (worldState(cell) === stateId) shown.delete(key)
++    else shown.set(key, { cell, stateId, ticks: 0 })
++    changed.set(key, cell)
++  }
++  const setMoving = (cell: Cell, entity: Omit<Moving, 'pos' | 'progress' | 'ticks' | 'block' | 'tints'>) => {
++    const key = keyOf(cell)
++    const block = { name: registry.blocksByStateId[entity.stateId].name, properties: propertiesOf(entity.stateId) }
++    shown.delete(key)
++    moving.set(key, { ...entity, pos: cell, block, tints: tintsOf(block, movingPistonOrigin({ ...entity, pos: cell })), progress: 0, ticks: 0 })
++    changed.set(key, cell)
+   }
+-  const visualSource = (data: MovingPistonData, baseBlock: any) => {
+-    const view = appViewer.worldView
+-    if (!view || (!data.extending && baseBlock.name !== 'piston')) return false
+-    const direction = PISTON_DIRECTIONS[data.facing]!
+-    const base = baseBlock.position
+-    const head = new Vec3(base.x + direction[0], base.y + direction[1], base.z + direction[2])
+-    if ((['x', 'y', 'z'] as const).some(axis => Math.floor(base[axis] / 16) !== Math.floor(head[axis] / 16))) return false
+-    if (!data.extending) {
+-      const headBlock = bot.blockAt(head)
+-      const props = headBlock?.getProperties()
+-      // A sticky retraction can pull a block into the head's place: only the unambiguous normal head is masked.
+-      if (headBlock?.name !== 'piston_head' || props?.facing !== PISTON_FACINGS[data.facing] || props?.type !== 'normal') return false
++
++  /** Shows what an event or a tick changed: the states first, then the moving blocks' places, the moves last. */
++  const show = (moves: Moving[], left: Cell[] = [], brought = false) => {
++    const marks: Cell[] = []
++    const others: Cell[] = []
++    for (const [key, cell] of changed) (moving.has(key) ? marks : others).push(cell)
++    changed = new Map()
++    const worldView = view()
++    if (!worldView) return
++    const emit = (cell: Cell, stateId: number) => worldView.emit('blockUpdate', { pos: new Vec3(cell.x, cell.y, cell.z), stateId })
++    // (a section blocks leave and none enters: one of the places left is marked too, so that the renderer sees when its
++    // mesh is without them — nothing is drawn there either way)
++    const marked = new Set(marks.map(sectionOf))
++    const markers = new Map<string, number>()
++    if (moves.length > 0) {
++      for (const cell of left) {
++        if (moving.has(keyOf(cell)) || marked.has(sectionOf(cell))) continue
++        marked.add(sectionOf(cell))
++        marks.push(cell)
++        markers.set(keyOf(cell), moves[0].marker)
++      }
++    }
++    for (const cell of others) if (!markers.has(keyOf(cell))) emit(cell, stateAt(cell))
++    for (const cell of marks) emit(cell, markers.get(keyOf(cell)) ?? stateAt(cell))
++    if (moves.length > 0) {
++      worldView.emit('pistonMove', {
++        moves: moves.map(({ pos, block, facing, progress, extending, source, tints }) => ({ pos, block, facing, progress, extending, source, tints })),
++        marks: marks.map(({ x, y, z }) => ({ x, y, z })),
++        brought,
++      })
++    }
++  }
++
++  /** PistonMovingBlockEntity.finalTick: cut short, the block is set down; the piston's own part is gone. */
++  const setDown = (cell: Cell) => {
++    const entity = moving.get(keyOf(cell))
++    if (entity) set(cell, entity.source ? air : entity.stateId)
++  }
++
++  /** PistonBaseBlock.moveBlocks */
++  const moveBlocks = (piston: Cell, facing: number, extending: boolean, sticky: boolean, left: Cell[]) => {
++    const front = relative(piston, facing)
++    if (!extending && level.nameAt(front) === 'piston_head') {
++      set(front, air)
++      left.push(front)
++    }
++    const structure = resolvePistonStructure(level, piston, facing, extending)
++    if (!structure) return false
++    const { toPush, toDestroy } = structure
++    const states = toPush.map(stateAt)
++    const vacated = new Map(toPush.map(cell => [keyOf(cell), cell]))
++    for (const cell of toDestroy) {
++      const broken = stateAt(cell)
++      // (its particles and sound: the client's own, the server sends none)
++      if (!/^(soul_)?fire$/.test(nameOf(broken))) bot._client.emit('world_event', { effectId: 2001, location: { ...cell }, data: broken, global: false })
++      set(cell, air)
++      left.push(cell)
++    }
++    const marker = stateOf('moving_piston', { facing: PISTON_FACINGS[facing], type: 'normal' })
++    for (let i = toPush.length - 1; i >= 0; i--) {
++      const to = relative(toPush[i], extending ? facing : facing ^ 1)
++      vacated.delete(keyOf(to))
++      setMoving(to, { stateId: states[i], facing, extending, source: false, marker })
++    }
++    if (extending) {
++      const type = sticky ? 'sticky' : 'normal'
++      vacated.delete(keyOf(front))
++      setMoving(front, {
++        stateId: stateOf('piston_head', { facing: PISTON_FACINGS[facing], type, short: 'false' }),
++        facing, extending, source: true, marker: stateOf('moving_piston', { facing: PISTON_FACINGS[facing], type }),
++      })
++    }
++    for (const cell of vacated.values()) {
++      set(cell, air)
++      left.push(cell)
+     }
+-    const Block = baseBlock.constructor
+-    let moving: number, air: number
+-    try {
+-      moving = Block.fromProperties('moving_piston', { facing: PISTON_FACINGS[data.facing], type: baseBlock.name === 'sticky_piston' ? 'sticky' : 'normal' }, baseBlock.biome?.id ?? 0).stateId
+-      air = Block.fromProperties('air', {}, 0).stateId
+-    } catch { return false }
+-    if (!Number.isInteger(moving) || !Number.isInteger(air)) return false
+-    if (!data.extending) override(head, air, view)
+-    override(new Vec3(data.pos.x, data.pos.y, data.pos.z), moving, view)
+-    // Ordering matters: the mesher receives the visual block states before the animation request.
+-    view.emit('pistonMove', data)
+     return true
+   }
+-  const confirm = (block: any) => {
+-    if (block?.name !== 'moving_piston') return
+-    const key = keyOf(block.position)
+-    const item = waiting.get(key)
+-    if (!item) return
+-    waiting.delete(key)
+-    if (Date.now() - item.at <= 250) appViewer.worldView?.emit('pistonMove', item.data)
++
++  /** PistonBaseBlock.triggerEvent on the client: 0 extends, 1 retracts, 2 retracts and leaves the block in front */
++  const trigger = (piston: Cell, type: number, data: number) => {
++    const name = level.nameAt(piston)
++    if (name !== 'piston' && name !== 'sticky_piston') return
++    const sticky = name === 'sticky_piston'
++    const own = stateAt(piston)
++    const facing = PISTON_FACINGS.indexOf(propertiesOf(own).facing)
++    if (facing < 0) return
++    const before = new Set(moving.values())
++    const left: Cell[] = []
++    if (type === 0) {
++      if (!moveBlocks(piston, facing, true, sticky, left)) return
++      set(piston, stateOf(name, { facing: PISTON_FACINGS[facing], extended: 'true' }))
++    } else if (type === 1 || type === 2) {
++      const front = relative(piston, facing)
++      setDown(front)
++      setMoving(piston, {
++        stateId: stateOf(name, { facing: PISTON_FACINGS[data & 7] ?? PISTON_FACINGS[facing], extended: 'false' }),
++        facing, extending: false, source: true, marker: stateOf('moving_piston', { facing: PISTON_FACINGS[facing], type: sticky ? 'sticky' : 'normal' }),
++      })
++      let takesFront = true
++      if (sticky) {
++        const pulled = relative(piston, facing, 2)
++        const carried = moving.get(keyOf(pulled))
++        if (carried?.facing === facing && carried.extending) {
++          // (a pulse too short: the block it was pushing is left there)
++          setDown(pulled)
++          takesFront = false
++        } else if (type === 1 && !isAir(level.nameAt(pulled)) && isPushable(level, pulled, facing ^ 1, false, facing)) {
++          moveBlocks(piston, facing, false, true, left)
++          takesFront = false
++        }
++      }
++      if (takesFront) {
++        set(front, air)
++        left.push(front)
++      }
++    } else {
++      return
++    }
++    show([...moving.values()].filter(entity => !before.has(entity)), left)
++  }
++
++  /** block_action for a piston (ClientLevel.blockEvent: the block at that place takes it) */
++  const blockEvent = (packet: { location: Cell, byte1: number, byte2: number }) => {
++    const { x, y, z } = packet.location
++    try {
++      trigger({ x, y, z }, packet.byte1, packet.byte2)
++    } catch (err) {
++      // (a block this version's data lacks: the server's states come anyway)
++      console.warn('Piston not animated:', err)
++      changed = new Map()
++    }
+   }
+-  const forward = (block: any) => {
++
++  // ---------- the moving pistons of a chunk: their block entity ----------
++
++  const readEntity = (block: any) => {
+     if (block?.name !== 'moving_piston') return
++    const data = readMovingPiston(block.position, block.blockEntity)
++    const key = block.position && keyOf(block.position)
++    if (!data || moving.has(key)) return
++    const pos = { x: data.pos.x, y: data.pos.y, z: data.pos.z }
++    const { name } = data.block
++    let stateId: number
+     try {
+-      const data = readMovingPiston(block.position, block.blockEntity)
+-      if (data) appViewer.worldView?.emit('pistonMove', data)
+-    } catch { /* a missing or invalid block entity must not fabricate a moved block */ }
++      // (no property given: the block's default state)
++      stateId = Object.keys(data.block.properties).length > 0 ? stateOf(name, data.block.properties) : registry.blocksByName[name].defaultState
++    } catch {
++      return
++    }
++    const moved = { name, properties: propertiesOf(stateId) }
++    // (progress: .5 a tick from the one it has)
++    const entity: Moving = { ...data, pos, block: moved, stateId, marker: block.stateId, ticks: Math.round(data.progress * 2), tints: tintsOf(moved, movingPistonOrigin(data)) }
++    moving.set(key, entity)
++    changed.set(key, pos)
++    show([entity], [], true)
+   }
+   const scanColumn = (chunkX: number, chunkZ: number) => {
+     const column = (bot.world as any).getColumn?.(chunkX, chunkZ)
+-    for (const [key, tag] of Object.entries(column?.blockEntities ?? {})) {
+-      if (!hasMovedState(tag)) continue
++    for (const [key, tag] of Object.entries<any>(column?.blockEntities ?? {})) {
++      if (!(tag?.value?.blockState ?? tag?.blockState)) continue
+       const [x, y, z] = key.split(',').map(Number)
+-      forward(bot.blockAt(new Vec3(chunkX * 16 + (x & 15), y, chunkZ * 16 + (z & 15))))
++      readEntity(bot.blockAt(new Vec3(chunkX * 16 + (x & 15), y, chunkZ * 16 + (z & 15))))
+     }
+   }
+-  bot.on('blockEntityData', forward)
+-  // The head/base is known from the piston event itself; other pushed blocks still require their real NBT.
+-  bot._client.on('block_action', (packet: any) => {
+-    const name = bot.registry.blocks[packet.blockId]?.name
+-    if (name !== 'piston' && name !== 'sticky_piston') return
+-    if (![0, 1, 2].includes(packet.byte1) || !Number.isInteger(packet.byte2) || packet.byte2 < 0 || packet.byte2 > 5) return
+-    const extending = packet.byte1 === 0
+-    const direction = PISTON_DIRECTIONS[packet.byte2]!
+-    const base = packet.location
+-    const baseBlock = bot.blockAt(new Vec3(base.x, base.y, base.z))
+-    if (baseBlock?.name !== name && (extending || baseBlock?.name !== 'moving_piston')) return
+-    if (baseBlock?.name === name && baseBlock.getProperties().facing !== PISTON_FACINGS[packet.byte2]) return
+-    const pos = { x: base.x + (extending ? direction[0] : 0), y: base.y + (extending ? direction[1] : 0), z: base.z + (extending ? direction[2] : 0) }
+-    const properties: Record<string, string> = extending ? { facing: PISTON_FACINGS[packet.byte2], type: name === 'sticky_piston' ? 'sticky' : 'normal', short: 'false' }
+-      : { facing: PISTON_FACINGS[packet.byte2], extended: 'false' }
+-    const data: MovingPistonData = { pos, block: { name: extending ? 'piston_head' : name, properties }, facing: packet.byte2, progress: 0, extending, source: true }
+-    const at = Date.now()
+-    for (const [key, item] of waiting) if (at - item.at > 250) waiting.delete(key)
+-    if (waiting.size >= 128) waiting.delete(waiting.keys().next().value!)
+-    waiting.set(keyOf(pos), { data, at })
+-    const current = bot.blockAt(new Vec3(pos.x, pos.y, pos.z))
+-    if (current?.name === 'moving_piston') confirm(current)
+-    else if (baseBlock?.name === name && visualSource(data, baseBlock)) waiting.delete(keyOf(pos))
+-  })
+-  bot.on('blockUpdate', (_old: any, block: any) => {
+-    // The existing appViewer blockUpdate listener publishes the real state; cancel our timer first.
+-    if (block?.position) clearVisual(keyOf(block.position))
+-    if (block?.name === 'moving_piston') confirm(block)
+-    else if (block?.position) waiting.delete(keyOf(block.position))
+-  })
++
++  // ---------- the ticks, and the server's word ----------
++
++  const tick = () => {
++    if (moving.size === 0 && shown.size === 0) return
++    if (!gameTicks.runsNormally || gameTicks.paused) return
++    for (const [key, entity] of moving) {
++      if (entity.ticks++ < 2) {
++        pushes.carry(entity)
++        entity.progress = Math.min(1, entity.progress + 0.5)
++      } else if (entity.ticks >= TICKS_UNTIL_SET) {
++        moving.delete(key)
++        set(entity.pos, entity.stateId)
++      }
++    }
++    for (const [key, state] of shown) {
++      if (state.ticks++ < TICKS_UNTIL_FORGOTTEN) continue
++      shown.delete(key)
++      changed.set(key, state.cell)
++    }
++    if (changed.size > 0) show([])
++  }
++  // (appViewer's own listener shows the renderer the server's state)
++  const onBlockUpdate = (oldBlock: any, newBlock: any) => {
++    if (moving.size === 0 && shown.size === 0) return
++    const pos = (newBlock ?? oldBlock)?.position
++    if (!pos) return
++    const key = keyOf(pos)
++    shown.delete(key)
++    if (newBlock?.name !== 'moving_piston') moving.delete(key)
++  }
+   const clear = () => {
+-    waiting.clear()
+-    for (const key of visual.keys()) clearVisual(key)
++    moving.clear()
++    shown.clear()
++  }
++  const onUnload = (pos: Vec3) => {
++    for (const places of [moving, shown]) {
++      for (const key of places.keys()) {
++        const [x, , z] = key.split(',').map(Number)
++        if (x >> 4 === pos.x >> 4 && z >> 4 === pos.z >> 4) places.delete(key)
++      }
++    }
+   }
++  bot.on('physicsTickBegin' as any, tick)
++  bot.on('blockUpdate', onBlockUpdate)
++  bot.on('blockEntityData' as any, readEntity)
++  bot.on('chunkColumnUnload', onUnload)
+   bot.on('respawn', clear)
+   bot.once('end', clear)
+-  // Mineflayer installs chunk block entities after chunkColumnLoad. No scan or microtask unless the packet has a piston tag.
+-  bot._client.on('map_chunk', (packet: any) => {
+-    if (packet.blockEntities?.some((entry: any) => hasMovedState(entry.nbtData ?? entry))) {
+-      queueMicrotask(() => scanColumn(packet.x, packet.z))
+-    }
+-  })
+-  // A world can already have its first columns when its renderer connects.
+-  for (const { chunkX, chunkZ } of (bot.world as any).getColumns?.() ?? []) scanColumn(Number(chunkX), Number(chunkZ))
++
++  return { blockEvent, scanColumn }
+ }
+diff --git a/src/pistonPushReactions.json b/src/pistonPushReactions.json
+new file mode 100644
+index 0000000..ae22f58
+--- /dev/null
++++ b/src/pistonPushReactions.json
+@@ -0,0 +1,6 @@
++{
++  "version": "26.4",
++  "immoveable": "acacia_hanging_sign acacia_shelf acacia_sign acacia_wall_hanging_sign acacia_wall_sign anvil bamboo_hanging_sign bamboo_shelf bamboo_sign bamboo_wall_hanging_sign bamboo_wall_sign barrel barrier beacon bedrock bee_nest beehive birch_hanging_sign birch_shelf birch_sign birch_wall_hanging_sign birch_wall_sign black_banner black_wall_banner blast_furnace blue_banner blue_wall_banner brewing_stand brown_banner brown_wall_banner calibrated_sculk_sensor campfire chain_command_block cherry_hanging_sign cherry_shelf cherry_sign cherry_wall_hanging_sign cherry_wall_sign chest chipped_anvil chiseled_bookshelf command_block conduit copper_chest crafter creaking_heart crimson_hanging_sign crimson_shelf crimson_sign crimson_wall_hanging_sign crimson_wall_sign crying_obsidian cyan_banner cyan_wall_banner damaged_anvil dark_oak_hanging_sign dark_oak_shelf dark_oak_sign dark_oak_wall_hanging_sign dark_oak_wall_sign daylight_detector dispenser dropper enchanting_table end_gateway end_portal end_portal_frame ender_chest exposed_copper_chest furnace gray_banner gray_wall_banner green_banner green_wall_banner grindstone hopper jigsaw jukebox jungle_hanging_sign jungle_shelf jungle_sign jungle_wall_hanging_sign jungle_wall_sign lectern light light_blue_banner light_blue_wall_banner light_gray_banner light_gray_wall_banner lime_banner lime_wall_banner lodestone magenta_banner magenta_wall_banner mangrove_hanging_sign mangrove_shelf mangrove_sign mangrove_wall_hanging_sign mangrove_wall_sign moving_piston nether_portal oak_hanging_sign oak_shelf oak_sign oak_wall_hanging_sign oak_wall_sign obsidian orange_banner orange_wall_banner oxidized_copper_chest pale_oak_hanging_sign pale_oak_shelf pale_oak_sign pale_oak_wall_hanging_sign pale_oak_wall_sign pink_banner pink_wall_banner piston piston_head poplar_hanging_sign poplar_shelf poplar_sign poplar_wall_hanging_sign poplar_wall_sign potent_sulfur purple_banner purple_wall_banner red_banner red_wall_banner reinforced_deepslate repeating_command_block respawn_anchor sculk_catalyst sculk_sensor sculk_shrieker smoker soul_campfire spawner spruce_hanging_sign spruce_shelf spruce_sign spruce_wall_hanging_sign spruce_wall_sign sticky_piston structure_block test_block test_instance_block trapped_chest trial_spawner vault warped_hanging_sign warped_shelf warped_sign warped_wall_hanging_sign warped_wall_sign waxed_copper_chest waxed_exposed_copper_chest waxed_oxidized_copper_chest waxed_weathered_copper_chest weathered_copper_chest white_banner white_wall_banner yellow_banner yellow_wall_banner",
++  "popped": "acacia_button acacia_door acacia_leaves acacia_pressure_plate acacia_sapling allium amethyst_cluster attached_melon_stem attached_pumpkin_stem azalea azalea_leaves azure_bluet bamboo bamboo_button bamboo_door bamboo_pressure_plate bamboo_sapling beetroots bell big_dripleaf big_dripleaf_stem birch_button birch_door birch_leaves birch_pressure_plate birch_sapling black_bed black_candle black_candle_cake black_shulker_box blue_bed blue_candle blue_candle_cake blue_orchid blue_shulker_box brain_coral brain_coral_fan brain_coral_wall_fan brittle_ice brown_bed brown_candle brown_candle_cake brown_mushroom brown_shulker_box bubble_column bubble_coral bubble_coral_fan bubble_coral_wall_fan budding_amethyst bush cactus cactus_flower cake candle candle_cake carrots carved_pumpkin cave_vines cave_vines_plant cherry_button cherry_door cherry_leaves cherry_pressure_plate cherry_sapling chorus_flower chorus_plant closed_eyeblossom cobweb cocoa comparator copper_door copper_golem_statue copper_lantern copper_torch copper_wall_torch cornflower creeper_head creeper_wall_head crimson_button crimson_door crimson_fungus crimson_pressure_plate crimson_roots cyan_bed cyan_candle cyan_candle_cake cyan_shulker_box dandelion dark_oak_button dark_oak_door dark_oak_leaves dark_oak_pressure_plate dark_oak_sapling dead_bush decorated_pot dragon_egg dragon_head dragon_wall_head exposed_copper_door exposed_copper_golem_statue exposed_copper_lantern fern fire fire_coral fire_coral_fan fire_coral_wall_fan firefly_bush flower_pot flowering_azalea flowering_azalea_leaves frogspawn glow_lichen golden_dandelion gray_bed gray_candle gray_candle_cake gray_shulker_box green_bed green_candle green_candle_cake green_shulker_box hanging_roots heavy_weighted_pressure_plate horn_coral horn_coral_fan horn_coral_wall_fan ice_crystal icicle iron_door jack_o_lantern jungle_button jungle_door jungle_leaves jungle_pressure_plate jungle_sapling kelp kelp_plant ladder lantern large_amethyst_bud large_fern lava leaf_litter lever light_blue_bed light_blue_candle light_blue_candle_cake light_blue_shulker_box light_gray_bed light_gray_candle light_gray_candle_cake light_gray_shulker_box light_weighted_pressure_plate lilac lily_of_the_valley lily_pad lime_bed lime_candle lime_candle_cake lime_shulker_box magenta_bed magenta_candle magenta_candle_cake magenta_shulker_box mangrove_button mangrove_door mangrove_leaves mangrove_pressure_plate mangrove_propagule medium_amethyst_bud melon melon_stem moss_block moss_carpet nether_sprouts nether_wart oak_button oak_door oak_leaves oak_pressure_plate oak_sapling open_eyeblossom orange_bed orange_candle orange_candle_cake orange_poplar_leaves orange_shulker_box orange_tulip oxeye_daisy oxidized_copper_door oxidized_copper_golem_statue oxidized_copper_lantern pale_hanging_moss pale_moss_block pale_moss_carpet pale_oak_button pale_oak_door pale_oak_leaves pale_oak_pressure_plate pale_oak_sapling peony piglin_head piglin_wall_head pink_bed pink_candle pink_candle_cake pink_petals pink_shulker_box pink_tulip pitcher_crop pitcher_plant player_head player_wall_head pointed_dripstone polished_blackstone_button polished_blackstone_pressure_plate poplar_button poplar_door poplar_pressure_plate poplar_sapling poppy potatoes potted_acacia_sapling potted_allium potted_azalea_bush potted_azure_bluet potted_bamboo potted_birch_sapling potted_blue_orchid potted_brown_mushroom potted_cactus potted_cherry_sapling potted_closed_eyeblossom potted_cornflower potted_crimson_fungus potted_crimson_roots potted_dandelion potted_dark_oak_sapling potted_dead_bush potted_fern potted_flowering_azalea_bush potted_golden_dandelion potted_jungle_sapling potted_lily_of_the_valley potted_mangrove_propagule potted_oak_sapling potted_open_eyeblossom potted_orange_tulip potted_oxeye_daisy potted_pale_oak_sapling potted_pink_tulip potted_poplar_sapling potted_poppy potted_red_mushroom potted_red_tulip potted_spruce_sapling potted_torchflower potted_warped_fungus potted_warped_roots potted_white_tulip potted_wither_rose pumpkin pumpkin_stem purple_bed purple_candle purple_candle_cake purple_shulker_box red_bed red_candle red_candle_cake red_mushroom red_poplar_leaves red_shrub red_shulker_box red_tulip redstone_torch redstone_wall_torch redstone_wire repeater resin_clump rose_bush scaffolding sculk_vein sea_pickle seagrass shelf_mushroom short_dry_grass short_grass shulker_box skeleton_skull skeleton_wall_skull small_amethyst_bud small_dripleaf snow soul_fire soul_lantern soul_torch soul_wall_torch spore_blossom spruce_button spruce_door spruce_leaves spruce_pressure_plate spruce_sapling stone_button stone_pressure_plate straw_bed structure_void sugar_cane sulfur_spike sunflower suspicious_gravel suspicious_sand sweet_berry_bush tall_dry_grass tall_grass tall_seagrass torch torchflower torchflower_crop tripwire tripwire_hook tube_coral tube_coral_fan tube_coral_wall_fan turtle_egg twisting_vines twisting_vines_plant vine wall_torch warped_button warped_door warped_fungus warped_pressure_plate warped_roots water waxed_copper_door waxed_copper_golem_statue waxed_copper_lantern waxed_exposed_copper_door waxed_exposed_copper_golem_statue waxed_exposed_copper_lantern waxed_oxidized_copper_door waxed_oxidized_copper_golem_statue waxed_oxidized_copper_lantern waxed_weathered_copper_door waxed_weathered_copper_golem_statue waxed_weathered_copper_lantern weathered_copper_door weathered_copper_golem_statue weathered_copper_lantern weeping_vines weeping_vines_plant wheat white_bed white_candle white_candle_cake white_shulker_box white_tulip wildflowers wither_rose wither_skeleton_skull wither_skeleton_wall_skull yellow_bed yellow_candle yellow_candle_cake yellow_poplar_leaves yellow_shulker_box zombie_head zombie_wall_head",
++  "push": "black_glazed_terracotta blue_glazed_terracotta brown_glazed_terracotta cyan_glazed_terracotta gray_glazed_terracotta green_glazed_terracotta light_blue_glazed_terracotta light_gray_glazed_terracotta lime_glazed_terracotta magenta_glazed_terracotta orange_glazed_terracotta pink_glazed_terracotta purple_glazed_terracotta red_glazed_terracotta white_glazed_terracotta yellow_glazed_terracotta"
++}
+diff --git a/src/pistonStructure.ts b/src/pistonStructure.ts
+new file mode 100644
+index 0000000..f78d54f
+--- /dev/null
++++ b/src/pistonStructure.ts
+@@ -0,0 +1,138 @@
++// (Orthros) The blocks a piston moves and the ones it breaks, worked out in the client's own world as the game's client
++// does (PistonStructureResolver and PistonBaseBlock.isPushable, 26.3): the server only says that the piston extends or
++// retracts. A line of blocks in front of it, with what slime and honey blocks hold to their sides, up to 12; nothing moves
++// when one of them cannot. What a piston does to each block: pistonPushReactions.json, from the game's own jar (Orthros'
++// tools/minecraft/push-reactions.mjs).
++import reactions from './pistonPushReactions.json'
++
++/** A Direction by its 3D data value (down, up, north, south, west, east): its step; the opposite one is `facing ^ 1`. */
++export const STEPS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const
++
++export type Cell = { x: number, y: number, z: number }
++export const keyOf = (p: Cell) => `${p.x},${p.y},${p.z}`
++export const relative = (p: Cell, facing: number, n = 1): Cell => {
++  const [x, y, z] = STEPS[facing]
++  return { x: p.x + x * n, y: p.y + y * n, z: p.z + z * n }
++}
++
++/** What the resolver reads of the level: a block's name (today's), and whether a piston is extended. */
++export type PistonLevel = {
++  minY: number
++  maxY: number
++  nameAt: (cell: Cell) => string
++  isExtended: (cell: Cell) => boolean
++  isWithinBorder: (cell: Cell) => boolean
++}
++
++const MAX_PUSH_DEPTH = 12
++const AIR = new Set(['air', 'cave_air', 'void_air'])
++const IMMOVEABLE = new Set(reactions.immoveable.split(' '))
++const POPPED = new Set(reactions.popped.split(' '))
++const PUSHED_ONLY = new Set(reactions.push.split(' '))
++
++export const isAir = (name: string) => AIR.has(name)
++const isPiston = (name: string) => name === 'piston' || name === 'sticky_piston'
++const isSticky = (name: string) => name === 'slime_block' || name === 'honey_block'
++/** (slime and honey do not hold each other) */
++const canStickToEachOther = (a: string, b: string) => {
++  if (isSticky(a) && isSticky(b) && a !== b) return false
++  return isSticky(a) || isSticky(b)
++}
++
++/**
++ * PistonBaseBlock.isPushable: whether the block at `cell` moves in the direction `motion`; `allowDestroy`: one the piston
++ * breaks counts; `pistonFacing`: the way the piston (or the line it is in) pushes — a block pushed only moves that way.
++ */
++export const isPushable = (level: PistonLevel, cell: Cell, motion: number, allowDestroy: boolean, pistonFacing: number) => {
++  if (cell.y < level.minY || cell.y > level.maxY || !level.isWithinBorder(cell)) return false
++  const name = level.nameAt(cell)
++  if (isAir(name)) return true
++  if ((motion === 0 && cell.y === level.minY) || (motion === 1 && cell.y === level.maxY)) return false
++  if (isPiston(name)) return !level.isExtended(cell)
++  if (IMMOVEABLE.has(name)) return false
++  if (POPPED.has(name)) return allowDestroy
++  return !PUSHED_ONLY.has(name) || motion === pistonFacing
++}
++
++/**
++ * PistonStructureResolver.resolve for the piston at `piston` facing `facing`, extending or pulling back: the blocks moved
++ * (each one's place before, in the game's order) and the ones broken; undefined when nothing can move.
++ */
++export const resolvePistonStructure = (level: PistonLevel, piston: Cell, facing: number, extending: boolean): { toPush: Cell[], toDestroy: Cell[] } | undefined => {
++  const push = extending ? facing : facing ^ 1
++  const start = relative(piston, facing, extending ? 1 : 2)
++  const pistonKey = keyOf(piston)
++  const toPush: Cell[] = []
++  const toDestroy: Cell[] = []
++  const indexInPush = (key: string) => toPush.findIndex(cell => keyOf(cell) === key)
++
++  if (!isPushable(level, start, push, false, facing)) {
++    if (!extending || !POPPED.has(level.nameAt(start))) return undefined
++    toDestroy.push(start)
++    return { toPush, toDestroy }
++  }
++
++  /** the blocks beside a sticky one, across the line it moves in */
++  const addBranches = (cell: Cell): boolean => {
++    const name = level.nameAt(cell)
++    for (let side = 0; side < 6; side++) {
++      if (side >> 1 === push >> 1) continue
++      const beside = relative(cell, side)
++      if (canStickToEachOther(level.nameAt(beside), name) && !addLine(beside, side)) return false
++    }
++    return true
++  }
++
++  const addLine = (from: Cell, direction: number): boolean => {
++    let name = level.nameAt(from)
++    if (isAir(name) || !isPushable(level, from, push, false, direction)) return true
++    if (keyOf(from) === pistonKey || indexInPush(keyOf(from)) >= 0) return true
++    // the blocks a sticky one pulls behind it
++    let behind = 1
++    if (behind + toPush.length > MAX_PUSH_DEPTH) return false
++    while (isSticky(name)) {
++      const cell = relative(from, push ^ 1, behind)
++      const before = name
++      name = level.nameAt(cell)
++      if (isAir(name) || !canStickToEachOther(before, name) || !isPushable(level, cell, push, false, push ^ 1) || keyOf(cell) === pistonKey) break
++      behind++
++      if (behind + toPush.length > MAX_PUSH_DEPTH) return false
++    }
++    let added = 0
++    for (let i = behind - 1; i >= 0; i--) {
++      toPush.push(relative(from, push ^ 1, i))
++      added++
++    }
++    // the blocks in front, up to air or one that breaks
++    for (let ahead = 1; ; ahead++) {
++      const cell = relative(from, push, ahead)
++      const collision = indexInPush(keyOf(cell))
++      if (collision >= 0) {
++        // (reorderListAtCollision: this line before the one it runs into)
++        const line = toPush.splice(toPush.length - added, added)
++        toPush.splice(collision, 0, ...line)
++        for (let i = 0; i <= collision + added; i++) {
++          if (isSticky(level.nameAt(toPush[i])) && !addBranches(toPush[i])) return false
++        }
++        return true
++      }
++      const next = level.nameAt(cell)
++      if (isAir(next)) return true
++      if (!isPushable(level, cell, push, true, push) || keyOf(cell) === pistonKey) return false
++      if (POPPED.has(next)) {
++        toDestroy.push(cell)
++        return true
++      }
++      if (toPush.length >= MAX_PUSH_DEPTH) return false
++      toPush.push(cell)
++      added++
++    }
++  }
++
++  if (!addLine(start, push)) return undefined
++  // (the list grows as it is read)
++  for (const cell of toPush) {
++    if (isSticky(level.nameAt(cell)) && !addBranches(cell)) return undefined
++  }
++  return { toPush, toDestroy }
++}
+diff --git a/src/worldBorder.ts b/src/worldBorder.ts
+index 260b245..12ed7f4 100644
+--- a/src/worldBorder.ts
++++ b/src/worldBorder.ts
+@@ -272,6 +272,8 @@ export const watchWorldBorder = (bot: typeof __type_bot) => {
+     physicsWorld.getBorderCollisions = (x: number, z: number, box: Box) => {
+       return border.isInsideCloseToBorder(x, z, box) ? border.collisionBoxes() : []
+     }
++    // (what a piston moves stays inside it: pistonStructure.ts)
++    physicsWorld.isWithinBorder = (x: number, z: number) => border.isWithinBounds(x, z)
+   }
+   Object.defineProperty(bot, 'worldBorder', { configurable: true, get: () => border })
+ 

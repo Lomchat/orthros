@@ -203,6 +203,9 @@ try {
   else if (spawned[0]) {
     const frame = await clientFrame(pages[0]);
     try {
+      // (an idle guest killed by a mob meanwhile: its death screen, over which no other opens, left first)
+      const respawn = frame.getByText(/^(Respawn|Ressusciter)$/).first();
+      if (await respawn.isVisible()) { await respawn.click(); await respawn.waitFor({ state: 'hidden', timeout: 10000 }); }
       await frame.evaluate(() => window.showModal({ reactType: 'pause-screen' }));
       await frame.locator('.screen-title').first().waitFor({ timeout: 10000 });
       french.pause = (await frame.locator('.screen-content').first().innerText()).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4);
