@@ -440,8 +440,10 @@ async function packedSections() {
  * (as one closed while the world is left) leaves it lost in the save, with what the player built in its air, whatever is saved. */
 async function lostSection(world, chunk) {
   const { Vec3 } = req('vec3'), Item = req('prismarine-item')(VERSION), chestAt = new Vec3(chunk.x * 16 + 2, 6, chunk.z * 16 + 2), builtAt = chestAt.offset(3, -5, 0);
-  let { serv, stop } = await start(world);
+  let { serv, player, stop } = await start(world);
   await serv.setBlockType(serv.overworld, chestAt, serv.mcData.blocksByName.chest.id);
+  // (left standing on the chest: the room made for a player whose surroundings come back must not take it)
+  player.position = chestAt.offset(0.5, 0.875, 0.5);
   await serv.containers.setSlot(serv.overworld, chestAt, 'chest', 27, 4, new Item(serv.mcData.itemsByName.diamond.id, 5));
   await serv.saveEverything();
   await stop();
@@ -454,7 +456,8 @@ async function lostSection(world, chunk) {
   const land = ['bedrock', 'dirt', 'grass_block', 'air'], none = ['air', 'air', 'air', 'air'];
   const fails = (serv) => { serv.overworld.chunkGenerator = async () => { throw new Error('worldgen pipeline closed'); }; };
   for (const [before, said, there] of [[fails, [[chunk.x, chunk.z, [0], false]], none], [undefined, [[chunk.x, chunk.z, [0], true]], land], [undefined, [], land]]) {
-    ({ serv, stop } = await start(world, {}, before));
+    ({ serv, player, stop } = await start(world, {}, before));
+    assert.ok(player.position.floored().equals(chestAt), 'the player back on the chest');
     const name = async (pos) => (await serv.overworld.getBlock(pos)).name;
     assert.deepEqual(serv.restored, said, 'the section made again, once, when its generator can');
     assert.deepEqual(await Promise.all([0, 1, 4, 5].map((y) => name(new Vec3(chunk.x * 16 + 9, y, chunk.z * 16 + 9)))), there, 'the land its generator makes');

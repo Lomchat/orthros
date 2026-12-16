@@ -10286,7 +10286,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   opens the client's own page in a frame (`app/<release>/index.html?username=<name>&mcVersion=<version>&b=<build>`: its
   files under the release's id, cached for good — a new release, new addresses; `app/…` without it, revalidated; an
   earlier release still installed is served under its own id too, so a page open since before the manifest moved on goes on
-  to its end with its own files) on its
+  with its own files, and reloads itself on the current release: an earlier one's `index.html` redirects there) on its
   main menu: Singleplayer (private worlds, or worlds in IndexedDB of this origin: create, load, export) and "Connect to
   server" (shown as the game's Multiplayer), whose list shows the version's servers with their state ready to join
   ("The multiplayer screen"). The header follows its

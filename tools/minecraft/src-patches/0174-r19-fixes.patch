@@ -1,5 +1,5 @@
 diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
-index eeebe19..20b4d11 100644
+index eeebe19..b0df62c 100644
 --- a/patches/@zardoy__flying-squid@0.0.141.patch
 +++ b/patches/@zardoy__flying-squid@0.0.141.patch
 @@ -6913,7 +6913,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..271968c0071e4fc4905ac56f7c297bb8
@@ -7,7 +7,7 @@ index eeebe19..20b4d11 100644
  +exports.player = player;
  diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
 -index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202a7dadf0d 100644
-+index da3339e628360f8b3dbacb33afed4ef90056bf27..09802c1a109628d70f160cd9e15df9373097f9c3 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..38f1b71ee3005c0eccfaf000b6236006858e8977 100644
  --- a/dist/lib/modules/world.js
  +++ b/dist/lib/modules/world.js
  @@ -59,6 +59,22 @@ const blockRenames_1 = require("../../blockRenames");
@@ -200,18 +200,23 @@ index eeebe19..20b4d11 100644
           await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
           serv.levelData = {
 -@@ -685,6 +959,12 @@ const player = function (player, serv, settings) {
-+@@ -685,6 +1012,18 @@ const player = function (player, serv, settings) {
++@@ -685,6 +1012,23 @@ const player = function (player, serv, settings) {
       player.save = async () => {
           return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), serv.supportFeature('theFlattening'), settings.useInMemoryStorage ?? true);
       };
-@@ -7442,11 +7502,17 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+@@ -7442,11 +7502,22 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
  +    player.once('spawned', () => {
  +        player.inWorld = true;
  +        player.inventory?.on?.('updateSlot', () => serv.flushPlayersSoon?.());
-++        // (a player whose surroundings were lost, and made again as they were before they dug there: room where they stand)
-++        const feet = player.position.floored(), column = player.world.getLoadedColumnAt(feet);
+++        // (a player whose surroundings were lost, and made again as they were before they dug there: room where they stand —
+++        // a block their body is really inside, not the one under their feet, and never one that holds items)
+++        const at = player.position, feet = at.floored(), column = player.world.getLoadedColumnAt(feet);
+++        const inside = (pos, [x0, y0, z0, x1, y1, z1]) => pos.x + x0 < at.x + 0.3 && pos.x + x1 > at.x - 0.3 && pos.z + z0 < at.z + 0.3 &&
+++            pos.z + z1 > at.z - 0.3 && pos.y + y0 < at.y + 1.8 && pos.y + y1 > at.y + 0.001;
 ++        for (const pos of [feet, feet.offset(0, 1, 0)]) {
-++            if (column?.restoredSections?.has(pos.y >> 4) && column.getBlock(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15)).boundingBox === 'block')
+++            if (!column?.restoredSections?.has(pos.y >> 4) || column.blockEntities?.[`${pos.x},${pos.y},${pos.z}`]?.Items?.value?.value?.length)
+++                continue;
+++            if (column.getBlock(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15)).shapes.some((shape) => inside(pos, shape)))
 ++                void serv.setBlock(player.world, pos, 0);
 ++        }
  +    });
@@ -219,52 +224,52 @@ index eeebe19..20b4d11 100644
           serv._unloadPlayerChunk(chunkX, chunkZ, player);
           if (serv.supportFeature('unloadChunkByEmptyChunk')) {
 -@@ -821,6 +1101,10 @@ const player = function (player, serv, settings) {
-+@@ -821,6 +1160,10 @@ const player = function (player, serv, settings) {
++@@ -821,6 +1165,10 @@ const player = function (player, serv, settings) {
       };
       const CHUNK_PREFETCH = 8;
       player.sendNearbyChunks = (viewDistance, group = false, abortSignal) => {
-@@ -7457,7 +7523,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+@@ -7457,7 +7528,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
           player.lastPositionChunkUpdated = player.position;
           const playerChunkX = Math.floor(player.position.x / 16);
           const playerChunkZ = Math.floor(player.position.z / 16);
 -@@ -848,7 +1132,7 @@ const player = function (player, serv, settings) {
-+@@ -848,7 +1191,7 @@ const player = function (player, serv, settings) {
++@@ -848,7 +1196,7 @@ const player = function (player, serv, settings) {
           return todo.reduce((acc, { chunkX, chunkZ }, i) => {
               const p = acc
                   .then(() => {
-@@ -7466,7 +7532,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+@@ -7466,7 +7537,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
                       return;
                   serv.abortSignal.throwIfAborted();
                   for (let k = 1; k <= CHUNK_PREFETCH; k++)
 -@@ -858,7 +1142,7 @@ const player = function (player, serv, settings) {
-+@@ -858,7 +1201,7 @@ const player = function (player, serv, settings) {
++@@ -858,7 +1206,7 @@ const player = function (player, serv, settings) {
                   return col;
               })
                   .then((column) => {
-@@ -7475,7 +7541,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+@@ -7475,7 +7546,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
                       return;
                   return player.sendChunk(chunkX, chunkZ, column);
               });
 -@@ -886,6 +1170,15 @@ const player = function (player, serv, settings) {
-+@@ -886,6 +1229,15 @@ const player = function (player, serv, settings) {
++@@ -886,6 +1234,15 @@ const player = function (player, serv, settings) {
               angle: 0,
           });
       };
-@@ -7491,7 +7557,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+@@ -7491,7 +7562,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
       player._unloadAllChunks = () => {
           Object.keys(player.loadedChunks)
               .map((key) => key.split(',').map(a => parseInt(a)))
 -@@ -914,16 +1207,21 @@ const player = function (player, serv, settings) {
-+@@ -914,16 +1266,21 @@ const player = function (player, serv, settings) {
++@@ -914,16 +1271,21 @@ const player = function (player, serv, settings) {
                   gamemode: opt.gamemode || player.gameMode,
                   levelType: 'default',
                   isDebug: false,
-@@ -7514,7 +7580,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
+@@ -7514,7 +7585,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..c9245f83f072473075383b6d412ea202
           player.sendSelfPosition(false);
           player.emit('change_world');
           await player.waitPlayerLogin();
 -@@ -936,5 +1234,7 @@ exports.usedServerPathsV1 = [
-+@@ -936,5 +1293,7 @@ exports.usedServerPathsV1 = [
++@@ -936,5 +1298,7 @@ exports.usedServerPathsV1 = [
       'level.dat',
       'playerdata',
       'Warp files',
