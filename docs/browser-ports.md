@@ -4586,6 +4586,24 @@ fall between two packets; item and world names hold emoji (`patches/prismarine-n
 UTF-8, which Orthros' own reader takes too); a button's or slider's label longer than its place scrolls as the game's does
 (`FitScrollingText`, `src/react/ScrollingText.tsx`), a server dialog's included.
 
+### Minecraft client r19
+
+Source patches `0171` and `0172` (2026-12-16), the release of the private worlds on Mojang's 26.4 server:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0171-client-26-4-parity` | the client's 26.4 level with its 26.3: rules, drawing (Improved Fog), screens, the ice caves in Single Biome | below, "26.4 level with 26.3" |
+| `0172-private-worlds-26-4` | a saved section grown past 32 blocks written as the game reads it (`patches/prismarine-chunk@1.41.0.patch`) | `tools/minecraft/world-import.md`, "Region repair" |
+
+They share no file. The worlds' side (the 26.4 server pinned, the importer made for it) is in Orthros' own code: "Private
+worlds", below. The client offers the ice caves only once the worlds' manager says it runs 26.4 (`clientVersion`).
+
+Checked together (2026-12-16, SwiftShader, French): `check.mjs` as two guests on FC2M2 in 26.3 and in 26.4; on a scratch worlds'
+manager with the 26.4 server, `check-worlds.mjs` for an account (`--restart`) and for a guest, `check-create-world.mjs`, a world
+of ice caves made in Single Biome (French "Cavernes de glace"), a browser world with its Nether copied and played, opened to LAN
+with a visitor, and a world of the 26.3 server upgraded. `check-create-world.mjs` takes a superflat layer's most common block
+around the player: this preset has the biome's features, and an ore under the player's feet failed it once.
+
 ### What a first visit downloads
 
 Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
@@ -4650,7 +4668,9 @@ once the server's list, cached some seconds, named the player; its SHOWN is each
 The six patches of r17 together (2026-12-15): 1,765 KB before the title screen, 1,101 more for a join; by `check.mjs --net 85`
 the world shown at 50.6 and 49.8 s with 3,541 and 3,530 KB over HTTP — by r16's `check.mjs` 52.7 and 52.6 s, 3,575 KB,
 where r16 took 68.9 s and 4,697 KB the same day. With the eight of r18 (2026-12-16): 1,780 KB before the title screen, 1,103 more for a
-join, the world shown at 50.1 s with 3,533 KB over HTTP (other checks running on the machine).
+join, the world shown at 50.1 s with 3,533 KB over HTTP (other checks running on the machine). With r19's two
+(2026-12-16): 1,782 KB and 1,103, the world shown at 51.0 s with 3,540 KB; by `check-worlds.mjs --net 85` a new private world
+on the 26.4 server drawn 22.4 s after Create with 3,882 KB.
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -10343,7 +10363,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   servers (a Frostbite, its baby and one in armour, zombie villagers with their clothes, an ice ball, a mob turned by
   `/rotate` alone, commands typed, the statistics, 1.6 blocks slid on brittle ice against 0.3 on stone) and with the 26.4
   client on FC2M2 (ViaVersion sends the block sound sets).
-- **26.4 level with 26.3** (`client264-parity`, the private worlds' version): every table, list and test the client keeps by
+- **26.4 level with 26.3** (`src-patches/0171-client-26-4-parity.patch`, the private worlds' version): every table, list and test the client keeps by
   version read again against both official client and server jars (decompiled, their data and their reports compared entry
   by entry). 26.4 needs no table of its own for the block uses (its transformers come from the server), the pistons'
   reactions (pinned for 26.4 already; 26.3's plus the three new blocks), the mobs' models, poses, sizes and riders (the
@@ -10383,7 +10403,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   players), its language files (a release's `app/lang/`), the bitmap fonts of text components, the win screen's texts,
   the title screen's splash texts and edition logo, its pack icon, and its panorama as WebP (`app/vanilla-assets/`), the
   entity models read from its client jar at each build (in the release's bundles), and the dedicated server of private
-  worlds (`data/engines/minecraft-server-26.3/`, before it `minecraft-server-26.1.2/`, run here, never served). The
+  worlds (`data/engines/minecraft-server-26.4/`, before it `-26.3/` and `-26.1.2/`, run here, never served). The
   patches carry tables of the game's values read in its classes and data (biome colours, map colours, default rarities
   and enchantment tags, the lightmap's, the blocks' sound types, the items' default components, potions, effects and
   attribute sentiments, the particles' numbers, the models' poses, the dyes' sign and pattern colours, the default
