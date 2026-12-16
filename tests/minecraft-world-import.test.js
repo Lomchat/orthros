@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { gzipSync, deflateSync, inflateSync, gunzipSync } from 'node:zlib';
 import { readNbt } from '../src/server/ports/minecraft-worlds.js';
-import { inspectBrowserWorldZip, stageBrowserWorldSource, repairBrowserChunkNbt, WorldImportError } from '../tools/minecraft/world-import.mjs';
+import { importsInto, inspectBrowserWorldZip, stageBrowserWorldSource, repairBrowserChunkNbt, WorldImportError } from '../tools/minecraft/world-import.mjs';
 
 import { string, nbt, region, zip, entries, level } from './fixtures/minecraft-world-import.js';
 
@@ -26,6 +26,12 @@ test('offline staging preserves the ZIP, region sectors, chest and player tags, 
     assert.deepEqual(input, original);
     assert.deepEqual(await fs.readFile(`${destination}/original.zip`), original);
   } finally { await fs.rm(scratch, { recursive: true, force: true }); }
+});
+
+test('browser worlds are copied for the server lock.json pins: another one, and the button would go without a word', async () => {
+  const { server } = JSON.parse(await fs.readFile(new URL('../tools/minecraft/lock.json', import.meta.url), 'utf8'));
+  assert.ok(importsInto(server), 'world-import-blocks.mjs run again for lock.json `server`');
+  assert.ok(!server.earlier.some(importsInto));
 });
 
 test('hostile ZIP paths, symlinks, duplicate records, header ambiguity and forged sizes/CRC are refused', () => {

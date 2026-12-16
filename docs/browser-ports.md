@@ -10021,7 +10021,9 @@ no account of the game's publisher — single player (an Orthros account's priva
     26.4 server (the r18 client with one dependency patch more, SwiftShader, French): `check-worlds.mjs --restart` (joined as
     26.4) and `check-create-world.mjs` passed; a forest world of this browser with a house, a pit, a chest, a cow and a
     villager copied in 26.8 s and played in 26.4, all of them there, no litter in the house nor over the pit; that world opened to LAN, a visitor in it as
-    26.4, the 26.4 blocks its host placed drawn. Under the unit's own sandbox (no network but loopback, nothing written
+    26.4, the 26.4 blocks its host placed drawn; a 26.3 world, its version in italics, loaded ("Mise à niveau des fichiers du
+    monde") and joined as 26.4 in 17 s; the same world under a 26.3 manager again, its version in red, refused with the game's
+    text, downloaded whole, then played in 26.3 from its copy restored by hand. Under the unit's own sandbox (no network but loopback, nothing written
     but its state) its server starts as fast (12.0 s, 8.5 s again): what it asks of Mojang at its start waits for nobody.
 - **The world screens** as the game's (`src-patches/0073-sp-world-screens.patch`, 2026-12-11; read in the 26.1 client's
   CreateWorldScreen, WorldCreationUiState, SelectWorldScreen, WorldSelectionList, LevelSummary, EditWorldScreen and
