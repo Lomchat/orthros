@@ -332,12 +332,12 @@
       }
     },
     "builtInPacks": {
-      "about": "the game's built-in resource packs, offered beside its own as its client offers them (ClientPackSource: Programmer Art, programmer_art; High Contrast, high_contrast — the Accessibility screen's High Contrast selects it): objects of the version's asset index (resources.download.minecraft.net, each checked by its SHA-1), put as they are in a release's app/vanilla-assets/resourcepacks/ with their pack.png and an index of their pack.mcmeta by tools/minecraft/builtin-packs.mjs (install-engine.mjs; dev.sh serve); a player's browser fetches a zip from this site when the player selects the pack (src-patches: src/resourcePack.ts), never from Mojang. 26.3's (26.1's index has other bytes): Programmer Art for pack formats 97 to 98, High Contrast for 29 to 98",
+      "about": "the game's built-in resource packs, offered beside its own as its client offers them (ClientPackSource: Programmer Art, programmer_art; High Contrast, high_contrast — the Accessibility screen's High Contrast selects it): objects of the version's asset index (resources.download.minecraft.net, each checked by its SHA-1), put as they are in a release's app/vanilla-assets/resourcepacks/ with their pack.png and an index of their pack.mcmeta by tools/minecraft/builtin-packs.mjs (install-engine.mjs; dev.sh serve); a player's browser fetches a zip from this site when the player selects the pack (src-patches: src/resourcePack.ts), never from Mojang. High Contrast is 26.3's (pack formats 29 to 98: 26.4's, 100 to 104, has no longer the icons of the menus this client draws, 26.3's); Programmer Art is 26.4's (its asset index, id 36, sha1 cfd8fc68af4ec633025523be2214337b2c1aa96f; formats 97 to 104): 26.3's files, the same bytes, and the bottom of 26.4's jukebox and the spectator menu's icons as 26.3 has them",
       "version": "26.3",
       "assetIndex": { "id": "34", "sha1": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1", "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json" },
       "objects": {
         "minecraft/resourcepacks/high_contrast.zip": "3d50584e5111fa2a9d28ab07a5383f9e577ab63e",
-        "minecraft/resourcepacks/programmer_art.zip": "13ab19f0b4dfe3571f8247561f08ea5d98b0dcfa"
+        "minecraft/resourcepacks/programmer_art.zip": "c3a549799670b640fa0e4195255f5f2f7c629100"
       }
     },
     "patches": "tools/minecraft/patches.json",
@@ -358,25 +358,44 @@
     }
   },
   "server": {
-    "id": "minecraft-server-26.3",
+    "id": "minecraft-server-26.4",
     "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175, D176): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers. `earlier`: the releases it replaced, still installable (install-server.mjs --version <v>): a world last played on one of them is upgraded by this one at its next start, after a copy (worlds.mjs)",
-    "version": "26.3",
-    "protocol": 777,
-    "dataVersion": 5023,
+    "version": "26.4",
+    "protocol": 778,
+    "dataVersion": 5136,
     "javaMajor": 25,
     "versionJson": {
-      "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
-      "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
-      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.3 (release, 2026-09-15)"
+      "url": "https://piston-meta.mojang.com/v1/packages/f28593f100192e4ff35c66734d29aad86fc7afd8/26.4.json",
+      "sha1": "f28593f100192e4ff35c66734d29aad86fc7afd8",
+      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.4 (release, 2026-12-08; as client.languages.versions 26.4)"
     },
     "jar": {
-      "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
-      "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
-      "sha256": "d052f14d7a173734fba553711e5b570162e2f2a313267ee31a21b975a679be64",
-      "size": 62294556
+      "url": "https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar",
+      "sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+      "sha256": "1b7108022d738aa558ae4834cc361f9fc0082f63b9d4962f21b191866e62465d",
+      "size": 64185881
     },
-    "why": "the newest release, the one the web client speaks natively since src-patches/0065-native-26-3.patch and FC2M2 runs (26.3, protocol 777): the client joins it as 26.3 (minecraft.worlds.clientVersion), without a protocol translator — its blocks, items, mobs and world generation in the private worlds",
+    "why": "the newest release, which the web client speaks natively since r16 (src-patches 0150 to 0158, protocol 778): the client joins it as 26.4 (minecraft.worlds.clientVersion), without a protocol translator — its blocks, items, mobs and world generation in the private worlds. The owner's decision, 2026-12-16; FC2M2 stays on 26.3",
     "earlier": [
+      {
+        "id": "minecraft-server-26.3",
+        "version": "26.3",
+        "protocol": 777,
+        "dataVersion": 5023,
+        "javaMajor": 25,
+        "versionJson": {
+          "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+          "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+          "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.3 (release, 2026-09-15)"
+        },
+        "jar": {
+          "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+          "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+          "sha256": "d052f14d7a173734fba553711e5b570162e2f2a313267ee31a21b975a679be64",
+          "size": 62294556
+        },
+        "why": "the private worlds' server from 2026-12-11 (src-patches/0080-private-worlds-26-3.patch) until 26.4; kept installable, and installed — the way back (docs/browser-ports.md, \"Private worlds\"), and the tables read in its classes name it (client.blockSounds 26.3, item-tooltip-data.mjs --version 26.3)"
+      },
       {
         "id": "minecraft-server-26.1.2",
         "version": "26.1.2",
@@ -394,7 +413,7 @@
           "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
           "size": 60417480
         },
-        "why": "the private worlds' server until 26.3 (the client spoke 26.1 at most: it joined it as 26.1, protocol 775 as 26.1 and 26.1.1); kept installable — the tables read in its classes name it (client.blockSounds, client.creativeTabs.versions 26.1, item-tooltip-data.mjs)"
+        "why": "the private worlds' server until 26.3 (the client spoke 26.1 at most: it joined it as 26.1, protocol 775 as 26.1 and 26.1.1); kept installable, and installed — the tables read in its classes name it (client.creativeTabs.versions 26.1, item-tooltip-data.mjs, StatsRegistry.java)"
       }
     ]
   }

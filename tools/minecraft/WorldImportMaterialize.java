@@ -1,5 +1,5 @@
 // Offline companion to world-import-materialize.mjs: use Mojang's NBT writer and file-layout upgrader, not a
-// hand-written approximation of 26.3's split world storage. Only the manager's new staging world is writable.
+// hand-written approximation of the game's split world storage (since 26.1). Only the manager's new staging world is writable.
 import java.nio.file.*;
 import java.util.*;
 import com.google.gson.*;
@@ -61,7 +61,7 @@ class WorldImportMaterialize {
     catch (Throwable failure) { failure.printStackTrace(); System.exit(1); }
   }
   static CompoundTag readNbt(Path file) throws Exception { return NbtIo.readCompressed(file, NbtAccounter.create(2 * 1024 * 1024)); }
-  /** A player's file under `uuid` in the world's 1.21.4 folders (the file fixer moves them to 26.3's). */
+  /** A player's file under `uuid` in the world's 1.21.4 folders (the file fixer moves them to the server's version's). */
   static void player(Path source, UUID uuid, Path world) throws Exception {
     CompoundTag saved = readNbt(source); List<CompoundTag> loose = new ArrayList<>();
     CompoundTag player = WorldImportPlayerFix.convertPlayer(saved, loose);
@@ -154,7 +154,6 @@ class WorldImportMaterialize {
     CompoundTag gen = new CompoundTag(); gen.putLong("seed", source.getLong("RandomSeed").orElseThrow());
     gen.putBoolean("generate_features", config.get("structures").getAsBoolean()); gen.putBoolean("bonus_chest", source.getBooleanOr("BonusChest", false)); gen.put("dimensions", dimensions); data.put("WorldGenSettings", gen);
     CompoundTag root = new CompoundTag(); root.put("Data", data); NbtIo.writeCompressed(root, world.resolve("level.dat"));
-    SharedConstants.tryDetectVersion();
     try (var access = LevelStorageSource.createDefault(world.getParent()).createAccess(world.getFileName().toString())) {
       var old = access.getUnfixedDataTagWithFallback();
       var fixed = DataFixers.getFileFixer().fix(access, old, new UpgradeProgress());
@@ -179,8 +178,8 @@ class WorldImportMaterialize {
     boolean generated = !flat || Files.isDirectory(work.resolve("regions"));
     if (generated) WorldImportTerrain.merge(world, work.resolve("regions"), config);
     if ((!generated && !Files.isDirectory(world.resolve("dimensions/minecraft/overworld/region"))) || !Files.isRegularFile(world.resolve("players/data").resolve(uuid + ".dat"))) {
-      throw new IllegalStateException("official file fixer did not produce the 26.3 layout");
+      throw new IllegalStateException("official file fixer did not produce the layout of " + SharedConstants.getCurrentVersion().name());
     }
-    OUT.println("WORLD_MATERIALIZED uuid=" + uuid + " target=5023");
+    OUT.println("WORLD_MATERIALIZED uuid=" + uuid + " target=" + WorldImportItems.TARGET);
   }
 }

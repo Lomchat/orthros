@@ -9,12 +9,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateSync, gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
-import { DIMENSIONS, inspectBrowserWorldZip, javaNbt, WorldImportError } from './world-import.mjs';
+import { BLOCKS, DIMENSIONS, importsInto, inspectBrowserWorldZip, javaNbt, WorldImportError } from './world-import.mjs';
 import { readNbt, offlineUuid, worldRequest } from '../../src/server/ports/minecraft-worlds.js';
 import { WORLD_IMPORT_MS } from '../../src/server/ports/minecraft-world-upload.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
-/** The blocks of 26.3 that 1.21.4 does not have, and the one Space Squid's generator puts in their place. */
-const SHOWN = path.join(here, 'world-import-blocks.json');
 const need = (condition, code, detail) => { if (!condition) throw new WorldImportError(code, detail); };
 
 /** The chunks of `kind` ('region', 'entities') in the folder `dimension` ('', 'DIM-1/', 'DIM1/'), as plain values. */
@@ -104,6 +102,9 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
     const asItIs = dimension === '' && squidFlat;
     for (const chunk of chunksOf(checked, dimension, 'region')) {
       const sections = new Map(chunk.sections.map(s => [s.Y, s]));
+      // (a section past 256 blocks, or 8 biomes, saved by the client before r19 as one without a name: the world played once there has its land again)
+      const lost = chunk.sections.find((s) => s.block_states?.palette?.some((state) => state?.Name === 'minecraft:') || s.biomes?.palette?.includes('minecraft:undefined'));
+      need(!lost, 'source-lost-section', lost && [chunk.xPos, lost.Y, chunk.zPos].map((at) => at * 16 + 8).join(' ') + (dimension && ` (${DIMENSIONS[dimension]})`));
       for (const section of chunk.sections) for (const state of section.block_states?.palette ?? []) {
         need(typeof state.Name === 'string' && Object.keys(state).every(k => ['Name', 'Properties'].includes(k)) &&
           (!state.Properties || (typeof state.Properties === 'object' && Object.values(state.Properties).every(v => typeof v === 'string'))), 'source-block-state', state?.Name);
@@ -156,7 +157,7 @@ function run(command, args, { signal, deadline, cwd }) {
  * Java heap 1500m, three workers for the terrain (the unit's processors are shared with the worlds being played); compiler heap256m; one deadline (WorldImportTimeout), AbortSignal stops the current child. */
 export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { player, java, serverDir, release, signal, deadlineMs = WORLD_IMPORT_MS } = {}) {
   const deadline = Date.now() + deadlineMs;
-  need(release?.version === '26.3' && release.dataVersion === 5023, 'source-target-version');
+  need(importsInto(release), 'source-target-version', release?.version);
   if (signal?.aborted) throw new Error('world import aborted');
   const plan = browserWorldMaterializationPlan(inputBuffer, player);
   if (signal?.aborted) throw new Error('world import aborted');
@@ -176,8 +177,8 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.writeFile(path.join(work, 'source-level.dat'), forJava(plan.checked.files.get('level.dat')), { mode: 0o600 });
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(javaNbt(plan.checked.playerNbt)), { mode: 0o600 });
     for (const id of plan.others) await fs.writeFile(path.join(work, `${id}.dat`), forJava(plan.checked.files.get(`playerdata/${id}.dat`)), { mode: 0o600 });
-    const { settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others } = plan, shown = JSON.parse(await fs.readFile(SHOWN, 'utf8'));
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, shown }), { mode: 0o600 });
+    const { settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others } = plan;
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, ...BLOCKS }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       ...['WorldImportItems', 'WorldImportPlayerFix', 'WorldImportTerrain', 'WorldImportMaterialize'].map((name) => path.join(here, `${name}.java`))], options);

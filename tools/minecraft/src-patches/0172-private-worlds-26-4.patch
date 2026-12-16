@@ -1,0 +1,101 @@
+diff --git a/patches/prismarine-chunk@1.41.0.patch b/patches/prismarine-chunk@1.41.0.patch
+index 5b793ab..410b0e3 100644
+--- a/patches/prismarine-chunk@1.41.0.patch
++++ b/patches/prismarine-chunk@1.41.0.patch
+@@ -1,5 +1,5 @@
+ diff --git a/src/index.js b/src/index.js
+-index 921d9d9..9135596 100644
++index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..913559668c555f17289e2d31528e2e201a37e6eb 100644
+ --- a/src/index.js
+ +++ b/src/index.js
+ @@ -18,7 +18,10 @@ const chunkImplementations = {
+@@ -15,7 +15,7 @@ index 921d9d9..9135596 100644
+    bedrock: {
+      0.14: () => require('./bedrock/0.14/chunk'),
+ diff --git a/src/pc/1.18/ChunkColumn.js b/src/pc/1.18/ChunkColumn.js
+-index a7672ea87982c9c2d918b5f75e118b377cbc0058..b0fd2aac8b25c7e2ce3aef221745136cf86964fb 100644
++index a7672ea87982c9c2d918b5f75e118b377cbc0058..17f32355299e2958b2048888109e8817ab716089 100644
+ --- a/src/pc/1.18/ChunkColumn.js
+ +++ b/src/pc/1.18/ChunkColumn.js
+ @@ -13,6 +13,13 @@ module.exports = (Block, mcData) => {
+@@ -109,15 +109,25 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..b0fd2aac8b25c7e2ce3aef221745136c
+  
+          for (let y = 0; y < sections.length; y++) {
+            const isEmpty = incomingEmptyMask.get(y);
+-@@ -445,7 +457,7 @@ module.exports = (Block, mcData) => {
++@@ -438,15 +450,15 @@ module.exports = (Block, mcData) => {
++       this.sections[y + minCY] = ChunkSection.fromLocalPalette({
++         noSizePrefix,
++         hasFluidCount,
++-        data: BitArray.fromLongArray(blockStates.data || {}, blockStates.bitsPerBlock),
+++        data: BitArray.fromLongArray(blockStates.data || {}, blockStates.bitsPerBlock, blockStates.data && constants.BLOCK_SECTION_VOLUME),
++         palette: blockStates.palette
++           .map(e => Block.fromProperties(e.Name.replace('minecraft:', ''), e.Properties || {}) ?? raiseUnknownBlock(e))
++           .map(e => e.stateId)
+        })
+  
+        this.biomes[y + minCY] = BiomeSection.fromLocalPalette({
+ -        noSizePrefix,
++-        data: BitArray.fromLongArray(biomes.data || {}, biomes.bitsPerBiome),
+ +        ...this.biomeOptions,
+-         data: BitArray.fromLongArray(biomes.data || {}, biomes.bitsPerBiome),
+++        data: BitArray.fromLongArray(biomes.data || {}, biomes.bitsPerBiome, biomes.data && constants.BIOME_SECTION_VOLUME),
+          palette: biomes.palette
+            .map(e => mcData.biomesByName[e.replace('minecraft:', '')] ?? raiseUnknownBiome(e))
++           .map(e => e.id)
+ @@ -479,10 +491,10 @@ module.exports = (Block, mcData) => {
+        return {
+          skyLight,
+@@ -134,13 +144,14 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..b0fd2aac8b25c7e2ce3aef221745136c
+      }
+  
+ diff --git a/src/pc/common/BitArrayNoSpan.js b/src/pc/common/BitArrayNoSpan.js
+-index 8d40c9d302db32fb4521e9d87b137825133b533a..b23b47c3edc9ce036e85f46032145d0d3e514b0b 100644
++index 8d40c9d302db32fb4521e9d87b137825133b533a..af814f3ed3a86e5291fa203ab17f14415da61c32 100644
+ --- a/src/pc/common/BitArrayNoSpan.js
+ +++ b/src/pc/common/BitArrayNoSpan.js
+-@@ -62,6 +62,30 @@ class BitArray {
++@@ -62,12 +62,38 @@ class BitArray {
+      return array
+    }
+  
++-  static fromLongArray (array, bitsPerValue) {
+ +  // java.util.BitSet.toByteArray(): bit i in bit (i % 8) of byte i / 8, trailing zero bytes dropped (26.3+ light masks)
+ +  toByteArray () {
+ +    const bytes = []
+@@ -155,19 +166,29 @@ index 8d40c9d302db32fb4521e9d87b137825133b533a..b23b47c3edc9ce036e85f46032145d0d
+ +
+ +  // java.util.BitSet.valueOf(byte[]) (26.3+ light masks: a Buffer or an array of bytes)
+ +  static fromByteArray (bytes, bitsPerValue) {
+-+    const bitArray = new BitArray({
++     const bitArray = new BitArray({
++-      capacity: Math.floor(64 / bitsPerValue) * array.length,
+ +      capacity: Math.floor(8 / bitsPerValue) * bytes.length,
+-+      bitsPerValue
+-+    })
++       bitsPerValue
++     })
++-    for (let i = 0; i < array.length; i++) {
+ +    for (let i = 0; i < bytes.length; i++) {
+ +      for (let b = 0; b < 8; b++) if ((bytes[i] >> b) & 1) bitArray.set(i * 8 + b, 1)
+ +    }
+ +    return bitArray
+ +  }
+ +
+-   static fromLongArray (array, bitsPerValue) {
+-     const bitArray = new BitArray({
+-       capacity: Math.floor(64 / bitsPerValue) * array.length,
+++  // capacity: how many values the longs hold, when the last one is not full (4096 of 5 bits: 341 and a third). Without it
+++  // a saved section grown past 32 blocks is written in one long too many, and the game refuses its chunk.
+++  static fromLongArray (array, bitsPerValue, capacity = Math.floor(64 / bitsPerValue) * array.length) {
+++    const bitArray = new BitArray({
+++      capacity,
+++      bitsPerValue
+++    })
+++    for (let i = 0; i < Math.min(array.length, bitArray.length()); i++) {
++       const j = i * 2
++       bitArray.data[j + 1] = array[i][0]
++       bitArray.data[j] = array[i][1]
+ diff --git a/src/pc/common/PaletteBiome.js b/src/pc/common/PaletteBiome.js
+ index d38896e6338930c463ea4ddcc8ba2eae0369f14f..567e39acad0760421ccf5bf5c98c2c51dc8ccc31 100644
+ --- a/src/pc/common/PaletteBiome.js

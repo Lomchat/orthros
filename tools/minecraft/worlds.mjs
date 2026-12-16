@@ -73,6 +73,7 @@ import { admission, backupFileName, levelDatVersion, offlineUuid, rconClient, ru
 import { readWorldUpload, WORLD_IMPORT_MS } from '../../src/server/ports/minecraft-world-upload.js';
 import { dropBiomePack, EXPERIMENTS, isWorldIcon, managementCall, managementPort, readWorldOptions, simulationDistance, writeBiomePack } from '../../src/server/ports/minecraft-world-options.js';
 import { LAN_GAME_MODES } from '../../src/server/ports/minecraft-lan.js';
+import { importsInto } from './world-import.mjs';
 import { controlServer, freeSlot, idleFor, onShutdown, readJson, stopChild } from '../../src/server/ports/supervisor.js';
 
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -117,7 +118,7 @@ if (MAX_RUNNING < W.maxRunning) console.error(`${id}: ${MAX_RUNNING} worlds at m
 // The converter's JVM, validation process and the upload buffers share the unit with running worlds.
 const IMPORT_MB = 3072;
 const MAX_DURING_IMPORT = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: LIMIT_MB - IMPORT_MB });
-const BROWSER_IMPORT = release.version === '26.3' && release.dataVersion === 5023 && LIMIT_MB >= IMPORT_MB + 512;
+const BROWSER_IMPORT = importsInto(release) && LIMIT_MB >= IMPORT_MB + 512;
 const IMPORT_RUNNER = fileURLToPath(new URL('./world-import-run.mjs', import.meta.url));
 const IMPORT_DIR = /^\.import-[a-zA-Z0-9]{6}$/;
 const META = 'orthros-world.json';

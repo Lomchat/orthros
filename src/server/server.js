@@ -2576,7 +2576,15 @@ export function createServer(opts = {}) {
       m = /^\/ports\/minecraft\/([^/]+)\/app\/(.+)$/.exec(p);
       if (m) {
         const man = getManifest(m[1]); if (man?.runtime !== 'minecraft') return send(res, 404, 'no such port');
-        const release = man.minecraft.engine, versioned = m[2].startsWith(`${release}/`), rel = versioned ? m[2].slice(release.length + 1) : m[2];
+        // (a page still open on an earlier release, after the manifest moved on, goes on with that release's files: any
+        // installed release of the web client, its release.json read, under its own id)
+        const asked = /^(minecraft-web-client-[\w.-]+)\//.exec(m[2])?.[1];
+        const release = asked && asked !== man.minecraft.engine && engineFile(enginesDir, asked, 'release.json') ? asked : man.minecraft.engine;
+        const versioned = m[2].startsWith(`${release}/`), rel = versioned ? m[2].slice(release.length + 1) : m[2];
+        // (its entry page, though, is always the current release's: a client that reloads itself comes back on that one)
+        if (rel === 'index.html' && release !== man.minecraft.engine) {
+          return send(res, 302, '', { Location: `/ports/minecraft/${encodeURIComponent(m[1])}/app/${man.minecraft.engine}/index.html${url.search}`, 'Cache-Control': 'no-store' });
+        }
         if (rel === 'config.json') {
           let shipped = {}; try { shipped = JSON.parse(fs.readFileSync(engineFile(enginesDir, release, 'app/config.json'), 'utf8')); } catch { /* none */ }
           return send(res, 200, JSON.stringify(clientConfig(m[1], man, shipped)), { 'Content-Type': 'application/json' });

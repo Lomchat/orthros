@@ -1,7 +1,7 @@
-// A Space Squid player (a browser world's) as the pinned 26.3 server reads one, by the game's own DataFixer. Its file
+// A Space Squid player (a browser world's) as the pinned server reads one, by the game's own DataFixer. Its file
 // mixes two ages: the envelope says 1343 (its UUID, its attributes), its stacks, effects, respawn and ender chest are
 // 1.21.4's (4189). Each part is upgraded from its own version: the envelope alone up to 4189, then the whole player —
-// the fixer itself moves the armour and the off hand from the inventory to `equipment` — up to 26.3.
+// the fixer itself moves the armour and the off hand from the inventory to `equipment` — up to the server's.
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.nbt.*;

@@ -97,11 +97,15 @@ async function customize(page, frame, kind, title) {
   await frame.getByRole('button', { name: 'Créer un nouveau monde' }).click();
 }
 
-/** In the world: its blocks as the preset has them, read by the client. */
+/** In the world: its blocks as the preset has them, read by the client — each layer's most common one around the player: this
+ * preset has the biome's features, so an ore may be under its feet (a private world's seed is drawn each time). */
 async function inWorld(page, frame, kind) {
   await frame.waitForFunction(() => !!window.bot?.entity?.position && window.bot.game?.gameMode, null, { timeout: 180000 });
   await frame.waitForFunction(() => { const p = window.bot.entity.position.floored(); return !!window.bot.blockAt(p.offset(0, -64 - p.y, 0)); }, null, { timeout: 60000 });
-  const seen = await frame.evaluate((ys) => { const b = window.bot, p = b.entity.position.floored(); return { y: p.y, flat: b.game.levelType, blocks: Object.fromEntries(ys.map((y) => [y, b.blockAt(p.offset(0, Number(y) - p.y, 0))?.name])) }; }, Object.keys(DESERT));
+  const seen = await frame.evaluate((ys) => { const b = window.bot, p = b.entity.position.floored(); return { y: p.y, flat: b.game.levelType, blocks: Object.fromEntries(ys.map((y) => {
+    const seen = {}; for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) { const n = b.blockAt(p.offset(x, Number(y) - p.y, z))?.name; if (n) seen[n] = (seen[n] ?? 0) + 1; }
+    return [y, Object.entries(seen).sort((one, other) => other[1] - one[1])[0]?.[0]]; // (a column not come yet counts for nothing)
+  })) }; }, Object.keys(DESERT));
   check(`${kind}: the preset's layers from the bottom of the world`, JSON.stringify(seen.blocks) === JSON.stringify(DESERT), seen);
   check(`${kind}: the client is told the world is flat`, seen.flat === 'flat', seen.flat);
   await frame.waitForFunction(() => Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length > 4 && !window.activeModalStack.length, null, { timeout: 60000 }).catch(() => {});

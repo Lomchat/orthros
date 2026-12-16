@@ -2,7 +2,7 @@
 
 On an Orthros account (a guest one too), open **Singleplayer → In this browser**, select a world
 of Minecraft 1.21.4 — the version browser worlds have by default —, then choose **Edit → Copy to
-Orthros**. The private copy opens with Minecraft 26.3. The browser's copy stays playable in the
+Orthros**. The private copy opens with Minecraft 26.4. The browser's copy stays playable in the
 local tab. The client deflates the archive (2.5 MB of a flat world are 200 KB, 1,000 chunks of
 ordinary land 6 MB); uploads are limited to 64 MiB and the exact uploaded archive remains in the
 private copy's storage as `browser-source.zip`.
@@ -24,14 +24,17 @@ A superflat world with settings of its own (`generatorOptions`: layers, biome, f
 in the game's form) is made by the game's flat generator with them, as the others.
 
 **Every other land** is generated again by the game: `WorldImportTerrain.java` opens the staged
-world with the pinned 26.3 server's own classes — a server without network, players nor ticks —,
-from the same seed and settings, asks it for each saved chunk whole, and puts in it every block
-that differs from the browser's, quietly (no drop, no neighbour told; light, heightmaps and points
-of interest follow). Space Squid's generator, a port of 26.3's, gives the same land: what differs
-is the player's doing, plus some ores, trees and cave plants — the game itself makes ~400 blocks of
-a chunk otherwise from one run to the next, the browser's chunks differ by ~1,000 of 98,304. So
-every block is the one the browser showed, but the 192 blocks newer than 1.21.4, which it showed
-as another (`world-import-blocks.json`: leaf litter as air, cinnabar as stone): there the game's
+world with the private worlds' server's own classes (26.4) — a server without network, players nor
+ticks —, from the same seed and settings, asks it for each saved chunk whole, and puts in it every
+block that differs from the browser's, quietly (no drop, no neighbour told; light, heightmaps and
+points of interest follow). Space Squid's generator, a port of the game's with 26.3's data, gives the
+same land: what differs is the player's doing, plus ores, trees and cave plants — the game itself
+makes ~400 blocks of a chunk otherwise from one run to the next; the browser's chunks differed by
+~1,000 of 98,304 from 26.3's, and by 1,200 to 5,700 in half of them from 26.4's, which places its ores and
+clay elsewhere, up to 27,000 where it has its ice caves (packed ice and calcite in the place of the stone). So
+every block is the one the browser showed — no ice cave under the land explored there, nor its biome, as in a
+world of 26.3 the game upgrades —, but the 192 blocks newer than 1.21.4 its generator knows, which it
+showed as another (`world-import-blocks.json`: leaf litter as air, cinnabar as stone): there the game's
 own stays — but a plant the browser showed as air, where what bears it (the block under it, behind it
 for a shelf mushroom) is the browser's: no litter floats over a hole nor lies on a house's floor. And the copy has what the browser could not give:
 
@@ -51,10 +54,20 @@ land around it is the game's, with a hard border:
   biomes stay, with their mobs to come. Its empty *End* is known the same way: the game's island is
   there, the air is not the player's.
 - a *worldgen data pack's* (Create World → More → Data Packs):
-  nothing in the save says it, its blocks do. The game's chunk and the browser's differ by 417 blocks
-  (median of 1,104 chunks of five worlds; 3,937 at most), Terralith 2.6.5's by 6,593 to 40,858:
-  where most chunks of a batch (128 neighbours) differ by over 5,000, those that do are the pack's;
-  a chunk alone is from 16,384 on — under it, it is a quarry or a castle on the game's land. The pack
+  nothing in the save says it, its land does. Two measures, which neither what a player builds nor the
+  ores 26.4 moved reach (8 worlds made by Space Squid, 2026-12-16, against 26.4's land):
+
+  | a chunk | the game's, 6 worlds (1,393 chunks) | Terralith 2.6.5's (393) |
+  |---|---|---|
+  | cells of 4 x 4 x 4 whose biome is not the game's, of 1,536 | 0 in 9 of 10, 90 at most | 16 at least, 1,206 in half |
+  | blocks of the land's shape (ground, water, lava or nothing, whatever stone or ore, trees aside) | 1 to 163 in half, 1,041 at most | 5 to 22,523, 2,304 to 10,421 in half |
+  | all blocks (the measure until 26.3: from 5,000 on) | 334 to 27,163 | 7,709 to 39,241 |
+
+  Where most chunks of a batch (128 neighbours, 32 looked at) have 8 such cells or 3,000 such blocks, those
+  that do are the pack's; a chunk alone is from 16,384 blocks of shape on — under it, it is a quarry or a castle
+  on the game's land. Biomes newer than 1.21.4, which the browser names as another, do not count, nor
+  does a world of one biome. Its biomes are kept block by block, drawn from the saved cells as
+  the game draws them (26.4 keeps a biome for each block, the versions before one for 64). The pack
   itself is not copied: land not explored yet is the standard game's (Edit World says so), and a chest
   of the pack's structures never opened is empty, as it is in the browser, whose loot tables are the
   game's alone.
@@ -62,9 +75,9 @@ land around it is the game's, with a hard border:
 The End of a world whose dragon is dead (`flyingsquid-end.json`) has no crystal left and its first
 gateway open, as the kill leaves it. The spawn, when the world never set one, is found by the game.
 
-2,126 chunks take 80 s on a busy machine (9 s of validation, 5 s of the server's data, 27 ms a chunk
-with three workers: the unit's four processors are shared with the worlds being played), 2.1 GB of
-memory at most.
+2,126 chunks take 90 s (9 s of validation, 5 s of the server's data, 36 ms a chunk with three
+workers: the unit's four processors are shared with the worlds being played; 88 s with 26.3's server
+the same day), 2.2 GB of memory at most.
 
 ### A world too large to send
 
@@ -84,7 +97,7 @@ guests of a world open to LAN) keep their own names when they convert; one that 
 left out — the manager's log says so, the source archive keeps it.
 
 Nothing is refused for its kind. Each stack, block state, block entity and creature goes through
-Mojang's DataFixer and is read by the 26.3 server's own code: it is refused only when the
+Mojang's DataFixer and is read by the server's own code: it is refused only when the
 game would drop or change it. The refusal names it: the answer is `422 { error:
 "importUnsupported", reason, detail }` (`refusalReason` in `world-import.mjs`), the client
 shows a text per reason (`worldImportRefusal.ts`). `413 importSize` is a world over the
@@ -92,7 +105,7 @@ limits below, `408 importUpload` an upload that stalled for 30 s or took over 10
 `504 importTimeout` a conversion over its 8 minutes.
 
 The manager runs `world-import-materialize.mjs` and `WorldImportMaterialize.java` in a
-bounded subprocess, after the worlds being played (`nice`). Mojang's 26.3 DataFixer writes the
+bounded subprocess, after the worlds being played (`nice`). The server's DataFixer writes the
 vanilla world, moves its regions into `dimensions/minecraft/overworld/region` and separates game
 rules and generation settings into `data/minecraft`. The source archive and complete copy are
 published together under the account, within its world count and storage quotas. Up to three
@@ -137,6 +150,16 @@ from this writer, checks the prefix independently and restores the tag as `TAG_B
 It checks the resulting NBT again and repacks the repaired records. The region timestamps
 and bytes of valid records are retained. The source copy keeps every original record.
 
+A section loaded from its file whose palette then grows past 32 blocks was saved in one long too many
+(411 for 410): the game refuses the chunk for it — the copy failed, and a world exported to the game lost it. `javaNbt`
+drops the empty longs past those the palette asks; the client writes them right since its prismarine-chunk
+patch of 2026-12-16 (`squid-check.mjs` checks it).
+
+A section that had held more than 256 block states was saved, before client r19, as one block without a name
+(`minecraft:`): its blocks are lost (more than 8 biomes: `minecraft:undefined`, its biomes are). Such a world is refused, `source-lost-section` (reason `lost`), with the section's centre
+(`8 72 24`, and the dimension when it is not the Overworld). Played in r19 and visited there once, the world
+has its land again and can be copied (docs/browser-ports.md, "Minecraft client r19").
+
 ## Strings
 
 Since client r18 prismarine-nbt writes Java's modified UTF-8 itself, so new worlds need no
@@ -148,11 +171,12 @@ players and of the chunks that are still plain again as Java does, and every rea
 ## Players, items and block entities
 
 `WorldImportPlayerFix.java` converts a player, `WorldImportItems.java` the stacks, block
-states and block entities, both with the installed 26.3 server's classes and Java 25.
+states and block entities, both with the installed server's classes and Java 25, up to its own data
+version (26.4: 5136).
 
 The player file carries DataVersion 1343, but only its envelope (its UUID, its attributes)
 is that old. Its stacks, effects, respawn and ender chest are 1.21.4's (4189). The envelope
-is upgraded alone from 1343 to 4189, then the whole player from 4189 to 5023: the fixer
+is upgraded alone from 1343 to 4189, then the whole player from 4189 to the server's: the fixer
 itself moves the slots 100-103 and -106 from `Inventory` to `equipment`. Space Squid saved
 the experience points alone until r16: the level and the bar are computed from them. UUID,
 position, rotation, motion, health, hunger, XP and abilities are checked after it, every
@@ -181,13 +205,15 @@ chunk it has just left (a page closed while Space Squid was saving, before r18's
 took them all at once) is copied too: the game puts an entity by its position.
 
 `world-import-blocks.json` is made by `world-import-blocks.mjs` from the client's `minecraft-data` and the substitutions of Space
-Squid's generator (`worldGenerations/noise.js` `mapState`): for each block of 26.3 that 1.21.4 lacks,
-the one put in its place.
+Squid's generator (`worldGenerations/noise.js` `mapState`): for each block of the generator's version (26.3) that 1.21.4
+lacks, the one put in its place; the biomes 1.21.4 lacks, and those the generator's version lacks; and the server the copies are made for (`target`, from
+`lock.json` `server`): with another one installed, the manager offers no copy. The 25 blocks 26.4 adds are not in it: no
+browser world ever showed one as another.
 
 To convert a player alone, from the project root (a new output file, created exclusively):
 
 ```sh
-server_dir="$PWD/data/engines/minecraft-server-26.3" scratch_dir=/tmp/orthros-scratch/import-player
+server_dir="$PWD/data/engines/minecraft-server-26.4" scratch_dir=/tmp/orthros-scratch/import-player
 classpath=$(jq -r --arg dir "$server_dir" '.classpath | map($dir + "/" + .) | join(":")' "$server_dir/release.json")
 mkdir -p "$scratch_dir"
 java=/usr/lib/jvm/java-25-openjdk-amd64/bin/java
@@ -200,7 +226,7 @@ nice -n 15 timeout 70 $java -Xmx1500m -cp "$scratch_dir:$classpath" WorldImportP
 Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the real server's
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
 shulker box, a cow; then a forest dug and floored, a chest of the plain Nether with too large
-stacks — runs at full depth only (25-35 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
+stacks — runs at full depth only (25-50 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js
@@ -227,3 +253,12 @@ manager, then joined it: the equipment, the enchanted sword, level 30, the ender
 bed and the effect read by the server's console, the furnace still burning with its
 experience, the chunks at 1600 1600 generated as plains. A stack of 17 snowballs was refused
 by its French name.
+
+On 2026-12-16 the importer moved to the 26.4 server. Worlds made by Space Squid in Node, copied, then every
+saved chunk compared with the copy: default (seeds 12345, 4242, 777: 215, 220 and 2,025 chunks; around ice caves, 326;
+around a dappled forest, 292), large biomes (184), amplified (156), a dappled forest as a single biome (134), with their
+Nether and End: no block lost, the structures' records there. Two made with Terralith (393 chunks): every block and
+biome kept, no structure record nor mob of the game's. The others of wave 5b again: litter over dug and floored ground,
+shelf mushrooms without their log, a superflat world's plain Nether (2,592 pearls in its chests, 5,184 beside them), 100 cows of which 36
+in a neighbour's file, the End of a dead dragon (no crystal, a gateway), a portal found by `/locate poi` — read by the real
+26.4 server.

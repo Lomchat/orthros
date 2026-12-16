@@ -82,6 +82,12 @@ public class DumpUseTables {
     return sound(event.value());
   }
 
+  /** a field that holds a sound event (up to 26.3) or its holder (26.4) */
+  static String soundField(Object o, String name) throws Exception {
+    Object value = field(o, name);
+    return sound(value instanceof Holder<?> holder ? (SoundEvent) holder.value() : (SoundEvent) value);
+  }
+
   static Object field(Object o, String name) throws Exception {
     for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass()) {
       try {
@@ -152,13 +158,13 @@ public class DumpUseTables {
           () -> new IllegalStateException(name + ": an inline block transformer")));
       }
       if (item instanceof SolidBucketItem solid) {
-        solidBuckets.add(name, array(id(BuiltInRegistries.BLOCK.getKey(solid.getBlock())), sound((SoundEvent) field(solid, "placeSound"))));
+        solidBuckets.add(name, array(id(BuiltInRegistries.BLOCK.getKey(solid.getBlock())), soundField(solid, "placeSound")));
       } else if (item instanceof BucketItem bucket) {
         Object content = field(bucket, "content");
         if (content == Fluids.EMPTY) continue;
         String fluid = id(BuiltInRegistries.FLUID.getKey((net.minecraft.world.level.material.Fluid) content));
         // (BucketItem.playEmptySound: lava's or the bucket's; a mob's bucket: its own, NEUTRAL)
-        String empty = item instanceof MobBucketItem mob ? sound((SoundEvent) field(mob, "emptySound"))
+        String empty = item instanceof MobBucketItem mob ? soundField(mob, "emptySound")
           : fluid.equals("lava") ? "item.bucket.empty_lava" : "item.bucket.empty";
         buckets.add(name, array(fluid, empty, item instanceof MobBucketItem));
       }

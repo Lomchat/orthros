@@ -78,6 +78,18 @@ test('a Minecraft version: checked by its own rules, listed with its page, its c
   fs.writeFileSync(path.join(engines, ENGINE, 'app', 'main.0123abcd.js'), 'x');
   assert.match((await fetch(`${base}/ports/minecraft/mc-survie/app/${ENGINE}/main.0123abcd.js`)).headers.get('cache-control'), /immutable/);
   assert.equal((await fetch(`${base}/ports/minecraft/mc-survie/app/main.0123abcd.js`)).headers.get('cache-control'), 'no-cache');
+  // (a page open since before a new release goes on with its own release's files; another engine's folder, or a release not
+  // installed, gives nothing)
+  const before = 'minecraft-web-client-0.0.1';
+  fs.mkdirSync(path.join(engines, before, 'app'), { recursive: true }); fs.writeFileSync(path.join(engines, before, 'app', 'later.js'), 'old');
+  const old = () => fetch(`${base}/ports/minecraft/mc-survie/app/${before}/later.js`);
+  assert.equal((await old()).status, 404);
+  fs.writeFileSync(path.join(engines, before, 'release.json'), '{}');
+  assert.equal(await (await old()).text(), 'old');
+  assert.match((await old()).headers.get('cache-control'), /immutable/);
+  // (but its entry page leads to the current release's, the address's parameters kept)
+  const entryPage = await fetch(`${base}/ports/minecraft/mc-survie/app/${before}/index.html?username=A`, { redirect: 'manual' });
+  assert.deepEqual([entryPage.status, entryPage.headers.get('location')], [302, `/ports/minecraft/mc-survie/app/${ENGINE}/index.html?username=A`]);
   // (the game's sounds: a sound pack's .ogg files by the pack's id, cached for good — nothing else of the engines folder)
   for (const f of ['minecraft/sounds/step/stone1.ogg', '1.12.2/minecraft/sounds/music/calm1.ogg', 'release.json']) {
     fs.mkdirSync(path.dirname(path.join(engines, 'minecraft-sounds-26.1', f)), { recursive: true }); fs.writeFileSync(path.join(engines, 'minecraft-sounds-26.1', f), 'OggS');

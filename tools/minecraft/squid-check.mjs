@@ -17,8 +17,9 @@
 // stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
 // in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
 // none); each dig and use acknowledged after its block changes (a creative dig, a door, a bucket) and a bucket's sound
-// not sent back to its user. It fails on a tree without Orthros' patch of
-// Space Squid.
+// not sent back to its user; a section of more than 32 blocks, then more than 256, saved as the game reads
+// it and read back block for block; a world with a section an earlier client saved without its blocks opened, its land
+// made again — at the next opening when the generator fails at this one. It fails on a tree without Orthros' patch of Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
@@ -81,8 +82,8 @@ const until = async (what, test, ms = 5000) => {
   throw new Error(`timed out: ${what}`);
 };
 
-/** The local server on `worldFolder` (superflat, survival; `options` over these), and the bot joined. */
-async function start(worldFolder, options = {}) {
+/** The local server on `worldFolder` (superflat, survival; `options` over these; `before`: what is done to it first), and the bot joined. */
+async function start(worldFolder, options = {}, before = () => {}) {
   window.serverDataChannel = {};
   const serv = createMCServer({
     'online-mode': false, version: VERSION, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
@@ -91,7 +92,10 @@ async function start(worldFolder, options = {}) {
     startingPearls: false, Server: LocalServer, ...options,
   });
   serv.looseProtocolMode = true;
+  serv.restored = [];
+  serv.on('sectionsRestored', ({ chunkX, chunkZ, ys, made }) => serv.restored.push([chunkX, chunkZ, ys, made]));
   if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));
+  before(serv);
   // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
   // Squid answers since a LAN guest's request does too)
   const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
@@ -382,6 +386,88 @@ async function main() {
   await worldSettings();
   await acknowledgements();
   await protocolFixes();
+  await packedSections();
+}
+
+/** A section built in over four visits, its palette grown past 32 blocks then, loaded again, past 256 — it has none then —: each
+ * block as it was placed at every visit, its properties too (snow's layers, a repeater's delay), and saved in as many
+ * longs as the game reads (one more, and it refuses the chunk: an exported world loses it). */
+async function packedSections() {
+  const world = path.join(scratch, 'packed'), { inflateSync } = await import('node:zlib'), nbt = req('prismarine-nbt'), { Vec3 } = req('vec3');
+  const placed = []; let chunk;
+  for (const names of [/^(snow|repeater|candle)$/, /_planks$|_wool$/, /^note_block$/, /^$/]) {
+    const { serv, player, stop } = await start(world);
+    chunk ??= player.position.floored().scaled(1 / 16).floored();
+    for (const [at, state] of placed) assert.equal(await serv.overworld.getBlockStateId(at), state, `${serv.PrismarineBlock.fromStateId(state, 0).name} (state ${state}) as it was placed, of ${placed.length}`);
+    const states = serv.mcData.blocksArray.filter((b) => names.test(b.name)).flatMap((b) => Array.from({ length: b.maxStateId - b.minStateId + 1 }, (_, i) => b.minStateId + i)).slice(0, 250);
+    for (const state of states) {
+      const n = placed.length, at = new Vec3(chunk.x * 16 + n % 16, 40, chunk.z * 16 + (n >> 4 & 15)).offset(0, n >> 8, 0);
+      await serv.overworld.setBlockStateId(at, state);
+      placed.push([at, state]);
+    }
+    await serv.saveEverything();
+    await stop();
+    await sleep(300);
+  }
+  const sizes = [];
+  for (const file of fs.readdirSync(path.join(world, 'region'))) {
+    const region = fs.readFileSync(path.join(world, 'region', file));
+    for (let i = 0; i < 1024 && region.length; i++) {
+      const at = (region.readUInt32BE(i * 4) >>> 8) * 4096; if (!at) continue;
+      for (const { block_states: { palette, data } } of nbt.simplify(nbt.parseUncompressed(inflateSync(region.subarray(at + 5, at + 4 + region.readUInt32BE(at))))).sections)
+        if (palette.length > 1) sizes.push([palette.length, data.length, Math.ceil(4096 / Math.floor(64 / Math.max(4, Math.ceil(Math.log2(palette.length)))))]);
+    }
+  }
+  assert.ok(sizes.some(([blocks]) => blocks > 256), 'a section of more than 256 blocks');
+  assert.deepEqual(sizes.filter(([, longs, read]) => longs !== read), [], 'each section saved in the longs the game reads');
+  // (the formats before 1.18, of a world made in an older version)
+  for (const version of ['1.13.2', '1.16.5']) {
+    const folder = path.join(scratch, version), Chunk = req('prismarine-chunk')(version), column = new Chunk(), at = (i) => new Vec3(i & 15, 20, i >> 4);
+    fs.mkdirSync(folder);
+    for (let i = 0; i < 256; i++) column.setBlockStateId(at(i), i * 20);
+    column.setBlockStateId(at(0), 33);
+    const anvil = new (req('prismarine-provider-anvil').Anvil(version))(folder);
+    await anvil.save(0, 0, column);
+    const back = await anvil.load(0, 0);
+    await anvil.close();
+    for (let i = 0; i < 256; i++) assert.equal(back.getBlockStateId(at(i)), i ? i * 20 : 33, `${version}: a section of 257 blocks`);
+  }
+  await lostSection(world, chunk);
+}
+
+/** The section the player stands in as the client saved one past 256 blocks before (one block without a name: the world could
+ * never be opened again): the land made again, a chest there with what it held, said once. A generator that fails first
+ * (as one closed while the world is left) leaves it lost in the save, with what the player built in its air, whatever is saved. */
+async function lostSection(world, chunk) {
+  const { Vec3 } = req('vec3'), Item = req('prismarine-item')(VERSION), chestAt = new Vec3(chunk.x * 16 + 2, 6, chunk.z * 16 + 2), builtAt = chestAt.offset(3, -5, 0);
+  let { serv, player, stop } = await start(world);
+  await serv.setBlockType(serv.overworld, chestAt, serv.mcData.blocksByName.chest.id);
+  // (left standing on the chest: the room made for a player whose surroundings come back must not take it)
+  player.position = chestAt.offset(0.5, 0.875, 0.5);
+  await serv.containers.setSlot(serv.overworld, chestAt, 'chest', 27, 4, new Item(serv.mcData.itemsByName.diamond.id, 5));
+  await serv.saveEverything();
+  await stop();
+  await sleep(300);
+  const anvil = new (req('prismarine-provider-anvil').Anvil(VERSION))(path.join(world, 'region'));
+  const saved = await anvil.loadRaw(chunk.x, chunk.z);
+  saved.value.sections.value.value.find((section) => section.Y.value === 0).block_states.value = { palette: { type: 'list', value: { type: 'compound', value: [{ Name: { type: 'string', value: 'minecraft:' }, Properties: { type: 'compound', value: {} } }] } } };
+  await anvil.saveRaw(chunk.x, chunk.z, saved);
+  await anvil.close();
+  const land = ['bedrock', 'dirt', 'grass_block', 'air'], none = ['air', 'air', 'air', 'air'];
+  const fails = (serv) => { serv.overworld.chunkGenerator = async () => { throw new Error('worldgen pipeline closed'); }; };
+  for (const [before, said, there] of [[fails, [[chunk.x, chunk.z, [0], false]], none], [undefined, [[chunk.x, chunk.z, [0], true]], land], [undefined, [], land]]) {
+    ({ serv, player, stop } = await start(world, {}, before));
+    assert.ok(player.position.floored().equals(chestAt), 'the player back on the chest');
+    const name = async (pos) => (await serv.overworld.getBlock(pos)).name;
+    assert.deepEqual(serv.restored, said, 'the section made again, once, when its generator can');
+    assert.deepEqual(await Promise.all([0, 1, 4, 5].map((y) => name(new Vec3(chunk.x * 16 + 9, y, chunk.z * 16 + 9)))), there, 'the land its generator makes');
+    assert.deepEqual([await name(chestAt), (await serv.containers.itemsOf(serv.overworld, chestAt, 27))[4]?.count], ['chest', 5], 'the chest and its items');
+    if (before) await serv.setBlockType(serv.overworld, builtAt, serv.mcData.blocksByName.gold_block.id); // (the chunk saved meanwhile)
+    assert.equal(await name(builtAt), 'gold_block', 'what was built there while it was lost');
+    await serv.saveEverything();
+    await stop();
+    await sleep(300);
+  }
 }
 
 /** Survival in a Normal world: hunger, food, potions, an explosion, death, rules, weather, time. */
