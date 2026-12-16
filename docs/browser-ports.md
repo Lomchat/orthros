@@ -4588,12 +4588,13 @@ UTF-8, which Orthros' own reader takes too); a button's or slider's label longer
 
 ### Minecraft client r19
 
-Source patches `0171` and `0172` (2026-12-16), the release of the private worlds on Mojang's 26.4 server:
+Source patches `0171` to `0173` (2026-12-16), the release of the private worlds on Mojang's 26.4 server:
 
 | patch | what it does | where |
 | --- | --- | --- |
 | `0171-client-26-4-parity` | the client's 26.4 level with its 26.3: rules, drawing (Improved Fog), screens, the ice caves in Single Biome | below, "26.4 level with 26.3" |
 | `0172-private-worlds-26-4` | a saved section grown past 32 blocks written as the game reads it (`patches/prismarine-chunk@1.41.0.patch`) | `tools/minecraft/world-import.md`, "Region repair" |
+| `0173-join-dead-mouse` | a player who joins dead can click Respawn (below) | `src/utils.ts` `pointerLock` |
 
 They share no file. The worlds' side (the 26.4 server pinned, the importer made for it) is in Orthros' own code: "Private
 worlds", below. The client offers the ice caves only once the worlds' manager says it runs 26.4 (`clientVersion`).
@@ -4601,8 +4602,20 @@ worlds", below. The client offers the ice caves only once the worlds' manager sa
 Checked together (2026-12-16, SwiftShader, French): `check.mjs` as two guests on FC2M2 in 26.3 and in 26.4; on a scratch worlds'
 manager with the 26.4 server, `check-worlds.mjs` for an account (`--restart`) and for a guest, `check-create-world.mjs`, a world
 of ice caves made in Single Biome (French "Cavernes de glace"), a browser world with its Nether copied and played, opened to LAN
-with a visitor, and a world of the 26.3 server upgraded. `check-create-world.mjs` takes a superflat layer's most common block
-around the player: this preset has the biome's features, and an ore under the player's feet failed it once.
+with a visitor, and a world of the 26.3 server upgraded.
+
+`0173` mends a fault r18 has too, bound to no game version. The client asks for the mouse as soon as no screen is open, raw
+(`unadjustedMovement`) first, and asks again without it where the browser or the system cannot give that (headless Chromium
+here). The second request came a moment later, when the death screen of a player who died in the last session had already
+opened and freed the mouse: the game then held the mouse over that screen, and its buttons got no click. The second request
+is now made only while no screen is open. Checked on private 26.4 worlds left dead (2026-12-16, SwiftShader): with r18 a
+click on Ressusciter does nothing, with r19 it respawns. With Raw Input off there is one request only, and r18 has no fault.
+
+The player in the inventory is black for a moment after it opens, in r18 as in r19: the canvas is shown once the skin is on
+it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background.
+
+`check-create-world.mjs` takes a superflat layer's most common block around the player: this preset has the biome's features,
+and an ore under the player's feet failed it once.
 
 ### What a first visit downloads
 
@@ -9982,7 +9995,10 @@ no account of the game's publisher — single player (an Orthros account's priva
     that runs the world: the Orthros server reads the manifest again at each catalog refresh, and a manager from before
     2026-12-11 gives no `clientVersion` of its own — the list's is then the manifest's, so a manifest changed while the
     old manager still runs the older server would have every join refused (the client speaking the new protocol). Once
-    the manager gives it (this code), the order no longer matters. Each world is then copied and upgraded at its next
+    the manager gives it (this code), the order no longer matters. Code that changes with the server's version is merged into the
+    live tree between that stop and that start: a manager runs the importer from the tree's files (`world-import-run.mjs`),
+    so one of the version before, left running over the new code, has every copied browser world refused, with a message
+    naming the wrong version. Each world is then copied and upgraded at its next
     start, not before. What is bound to a server's version, for the next one: `lock.json` `server` (the one before it to
     `server.earlier`), the importer's block table (`world-import-blocks.mjs`, which takes its target from there) and its Java
     helpers (compiled against that server's classes: its full-depth test, then the land's two versions compared as in
@@ -10230,7 +10246,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   server with `public`, the address a player types in the game itself (Java Edition), the player's name and the client's
   version for the servers (`clientVersions`, the first by default; remembered by the browser). Play takes the name, then
   opens the client's own page in a frame (`app/<release>/index.html?username=<name>&mcVersion=<version>&b=<build>`: its
-  files under the release's id, cached for good — a new release, new addresses; `app/…` without it, revalidated) on its
+  files under the release's id, cached for good — a new release, new addresses; `app/…` without it, revalidated; only the
+  manifest's current release is served, so when `engine` changes, forward or back, a page still open on the other one gets a
+  404 for every file it has not loaded yet and must be reloaded: look first at who plays, FC2M2's `players` in that status
+  and the private worlds' connections) on its
   main menu: Singleplayer (private worlds, or worlds in IndexedDB of this origin: create, load, export) and "Connect to
   server" (shown as the game's Multiplayer), whose list shows the version's servers with their state ready to join
   ("The multiplayer screen"). The header follows its
@@ -10368,7 +10387,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   by entry). 26.4 needs no table of its own for the block uses (its transformers come from the server), the pistons'
   reactions (pinned for 26.4 already; 26.3's plus the three new blocks), the mobs' models, poses, sizes and riders (the
   same, but the Frostbite's, already there), the game rules, the statistics, the fuels, the colours, the locator bar.
-  What it did need, each from 26.4 on only — a 26.3 world is drawn and played as before:
+  What it did need, each from 26.4 on only — a 26.3 world is drawn and played as before. Three things reach the versions
+  before too: a resource pack made for 26.4 counts as compatible, Programmer Art is 26.4's file, and in 26.3 the items of
+  the recipe displays take their default components from 26.3's own table, not 26.1's (`src/core/displayDemos.ts`). From
+  26.4 on:
   - *rules*: the game paused drops the item in use (`CANCEL_USE_ITEM`: no arrow shot by opening the menu; before, the
     button's release); a dye on a sheep or one's own wolf is the client's to play (`item.dye.use`), a flint and steel's
     sound the server's (heard twice), an animal is not used with an item on cooldown; a honey block above a wall makes

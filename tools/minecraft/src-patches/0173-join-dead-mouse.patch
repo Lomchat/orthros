@@ -1,0 +1,14 @@
+diff --git a/src/utils.ts b/src/utils.ts
+index ce4edca..fad5602 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -53,6 +53,9 @@ export const pointerLock = {
+     })
+     promise?.catch(error => {
+       if (error.name === 'NotSupportedError') {
++        // (Orthros: not once a screen has opened since — the death screen of a player who joins dead —: it has freed the
++        // mouse already, nothing would free it again, and no button of it would get a click)
++        if (!isGameActive(true)) return
+         // Some platforms may not support unadjusted movement, request again a regular pointer lock.
+         (document.documentElement.requestPointerLock() as any)?.catch?.(displayMouseCaptureFailure)
+       } else if (error.name === 'SecurityError' || error.name === 'NotAllowedError') {
