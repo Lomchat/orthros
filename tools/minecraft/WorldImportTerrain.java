@@ -54,8 +54,8 @@ final class WorldImportTerrain extends MinecraftServer {
    * chunk otherwise than 26.3's, and the ores elsewhere everywhere): cells of 4 × 4 × 4 blocks whose biome is another — none in 9
    * of 10 chunks of the game's, 90 of 1,536 once; 16 at least in Terralith's, 1,206 in half of them — ... */
   static final int OTHER_BIOMES = 8;
-  /** ... or the land's shape, its ores and stones aside (land()): 0 to 152 blocks in half of the chunks, 1,032 at most, of the
-   * game's two versions; 10,402 in half of Terralith's (its oceans: 5 to 2,400). Where most chunks of a batch are so, those are
+  /** ... or the land's shape, its ores and stones aside (land()): 1 to 163 blocks in half of the chunks, 1,041 at most, of the
+   * game's; 2,304 to 10,421 in half of Terralith's (its oceans: from 5). Where most chunks of a batch are so, those are
    * the pack's; a chunk alone is from FOREIGN on: under it, it is what a player built or dug. */
   static final int FOREIGN_AROUND = 3000, FOREIGN = 16384;
   private final LocalSampleLogger samples = new LocalSampleLogger(4);
@@ -103,8 +103,8 @@ final class WorldImportTerrain extends MinecraftServer {
   }
 
   private final Map<String, String> shown = new HashMap<>();
-  /** The biomes newer than 1.21.4: the browser showed another in their place. */
-  private final Set<String> newerBiomes = new HashSet<>();
+  /** The biomes newer than 1.21.4, which the browser named as another; those its generator did not make (of a later version than its data). */
+  private final Set<String> newerBiomes = new HashSet<>(), laterBiomes = new HashSet<>();
   private long blocks, stored;
 
   /** Whether the browser showed the game's own block `made` as `saved`: a block newer than 1.21.4, another in its place. */
@@ -192,7 +192,7 @@ final class WorldImportTerrain extends MinecraftServer {
     var made = source.createUncachedResolver(level.getChunkSource().randomState()); int others = 0, x0 = saved.chunk.getPos().x() * 4, z0 = saved.chunk.getPos().z() * 4;
     for (int index = 0; index < saved.sections.length; index++) if (saved.sections[index] != null) for (int i = 0; i < 64; i++) {
       int x = x0 + (i & 3), y = saved.chunk.getSectionYFromSectionIndex(index) * 4 + (i >> 4), z = z0 + (i >> 2 & 3); var there = saved.biomes.getNoiseBiome(x, y, z);
-      if (!there.is(Biomes.BADLANDS) && !there.equals(made.getNoiseBiome(x, y, z)) && !newerBiomes.contains(made.getNoiseBiome(x, y, z).unwrapKey().orElseThrow().identifier().getPath())) others++;
+      if (!there.is(Biomes.BADLANDS) && !there.equals(made.getNoiseBiome(x, y, z)) && !in(newerBiomes, made.getNoiseBiome(x, y, z))) others++;
     }
     return others;
   }
@@ -268,24 +268,28 @@ final class WorldImportTerrain extends MinecraftServer {
       WorldImportItems.need(entity != null, "source-block-entity", tag.getStringOr("id", ""));
       chunk.addAndRegisterBlockEntity(entity);
     }
-    if (foreign) {
-      chunk.setAllStarts(Map.of()); chunk.setAllReferences(Map.of());
-      // (its biomes too, those the dimension has: the plain Nether's says nothing)
-      var known = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes();
-      if (saved.biomes != null) {
-        BiomeResolver was = biomes(level, saved, around);
-        for (int index = 0; index < sections.length; index++) if (sections[index] != null) {
-          LevelChunkSection to = chunk.getSection(index); var own = to.getBiomes();
-          to.fillBiome((x, y, z) -> { var biome = was.getBiome(x, y, z); return known.contains(biome) ? biome : own.get(x & 15, y & 15, z & 15); },
-            chunk.getPos().getMinBlockX(), chunk.getSectionYFromSectionIndex(index) * 16, chunk.getPos().getMinBlockZ());
-        }
-      }
-    }
+    if (foreign) { chunk.setAllStarts(Map.of()); chunk.setAllReferences(Map.of()); }
+    if (saved.biomes != null) keepBiomes(level, saved, foreign, biomes(level, saved, around));
     // (a mob the game put where a block of the browser world is now)
     var box = new AABB(chunk.getPos().getMinBlockX(), level.getMinY(), chunk.getPos().getMinBlockZ(), chunk.getPos().getMaxBlockX() + 1, level.getMaxY() + 1, chunk.getPos().getMaxBlockZ() + 1);
     for (Entity entity : level.getEntitiesOfClass(Entity.class, box)) if (foreign || (entity instanceof Mob && !level.noCollision(entity))) entity.setRemoved(Entity.RemovalReason.DISCARDED); // (not discard(): a chest minecart would drop what it holds)
     chunk.markUnsaved();
   }
+
+  /** The browser's biomes: a foreign chunk's, those the dimension has (the plain Nether's says nothing); another's, only where
+   * the game has one its generator did not know yet (26.4's ice caves), whose blocks are not there either. */
+  private void keepBiomes(ServerLevel level, Saved saved, boolean foreign, BiomeResolver was) {
+    var known = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes(); ChunkPos pos = saved.chunk.getPos();
+    for (int index = 0; index < saved.sections.length; index++) {
+      LevelChunkSection to = saved.chunk.getSection(index); var own = to.getBiomes();
+      if (saved.sections[index] == null || (!foreign && !own.maybeHas(biome -> in(laterBiomes, biome)))) continue;
+      to.fillBiome((x, y, z) -> {
+        var made = own.get(x & 15, y & 15, z & 15); if (!foreign && !in(laterBiomes, made)) return made;
+        var biome = was.getBiome(x, y, z); return known.contains(biome) && (foreign || !biome.is(Biomes.BADLANDS)) ? biome : made;
+      }, pos.getMinBlockX(), saved.chunk.getSectionYFromSectionIndex(index) * 16, pos.getMinBlockZ());
+    }
+  }
+  private static boolean in(Set<String> names, Holder<Biome> biome) { return names.contains(biome.unwrapKey().orElseThrow().identifier().getPath()); }
 
   /** The End of a world whose dragon is dead, as the kill leaves it: no crystal on the pillars, the first gateway open. */
   private void dragonKilled(ServerLevel level) throws Exception {
@@ -304,6 +308,7 @@ final class WorldImportTerrain extends MinecraftServer {
     try {
       for (var entry : config.getAsJsonObject("shown").entrySet()) server.shown.put(entry.getKey(), entry.getValue().getAsString());
       for (JsonElement biome : config.getAsJsonArray("newerBiomes")) server.newerBiomes.add(biome.getAsString());
+      for (JsonElement biome : config.getAsJsonArray("laterBiomes")) server.laterBiomes.add(biome.getAsString());
       for (ServerLevel level : server.getAllLevels()) {
         Path saved = regions.resolve(level.dimension().identifier().getPath());
         if (Files.isDirectory(saved)) server.merge(level, saved);

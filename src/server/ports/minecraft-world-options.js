@@ -12,7 +12,7 @@ const isObject = (value) => !!value && typeof value === 'object' && !Array.isArr
 /** An identifier of the game (its namespace optional: `minecraft:`). */
 const ID = /^(?:[a-z0-9_.-]{1,64}:)?[a-z0-9_./-]{1,128}$/;
 const fullId = (id) => (id.includes(':') ? id : `minecraft:${id}`);
-/** The experiments of the game's server (26.3: its built-in feature packs, data/minecraft/datapacks/), in the game's order. */
+/** The experiments of the game's server (its built-in feature packs, data/minecraft/datapacks/: the same in 26.3 and 26.4), in the game's order. */
 export const EXPERIMENTS = ['minecart_improvements', 'redstone_experiments', 'trade_rebalance'];
 /** The highest a superflat world's layers may be together (the game's DimensionType.Y_SIZE), and the most layers kept: more than a
  * preset's code has room for (its field: 1230 characters). */

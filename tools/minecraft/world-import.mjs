@@ -14,7 +14,7 @@ import { WORLD_IMPORT_ZIP_MAX } from '../../src/server/ports/minecraft-world-upl
 export const IMPORT_LIMITS = Object.freeze({ zipBytes: WORLD_IMPORT_ZIP_MAX, expandedBytes: 192 * 1024 * 1024,
   fileBytes: 32 * 1024 * 1024, entries: 4096, nbtBytes: 2 * 1024 * 1024, totalNbtBytes: 2048 * 1024 * 1024, chunks: 10_240 });
 const SOURCE_VERSION = '1.21.4', SOURCE_DATA_VERSION = 4189;
-/** What world-import-blocks.mjs says of the server the copies are made for (`target`) and of the blocks a browser world showed as another (`shown`). */
+/** What world-import-blocks.mjs says: the server the copies are made for (`target`), the blocks and the biomes a browser world showed as another (`shown`, `newerBiomes`) or had not (`laterBiomes`). */
 export const BLOCKS = JSON.parse(readFileSync(new URL('./world-import-blocks.json', import.meta.url), 'utf8'));
 /** Whether `release` (a server's release.json) is the one these tools copy browser worlds for. */
 export const importsInto = (release) => release?.version === BLOCKS.target.version && release.dataVersion === BLOCKS.target.dataVersion;

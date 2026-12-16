@@ -175,7 +175,7 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(javaNbt(plan.checked.playerNbt)), { mode: 0o600 });
     for (const id of plan.others) await fs.writeFile(path.join(work, `${id}.dat`), forJava(plan.checked.files.get(`playerdata/${id}.dat`)), { mode: 0o600 });
     const { settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others } = plan;
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, shown: BLOCKS.shown, newerBiomes: BLOCKS.biomes }), { mode: 0o600 });
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, ...BLOCKS }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       ...['WorldImportItems', 'WorldImportPlayerFix', 'WorldImportTerrain', 'WorldImportMaterialize'].map((name) => path.join(here, `${name}.java`))], options);

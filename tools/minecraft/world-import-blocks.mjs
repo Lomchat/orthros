@@ -32,6 +32,7 @@ for (const { name } of data(TARGET).blocksArray) {
 }
 // (iron_chain: the stone of the worlds made before r18; since then 1.21.4's chain, the same block once upgraded)
 shown.iron_chain = 'stone';
-// (the biomes too, which its chunks name as another: the copy does not take its land for a data pack's there)
-const biomes = data(TARGET).biomesArray.map((b) => b.name).filter((name) => !data(SOURCE).biomesByName[name]);
-console.log(JSON.stringify({ target: { version: TARGET, dataVersion }, generator: GENERATOR, biomes, shown }));
+// (the biomes too: those its chunks name as another — the copy does not take its land for a data pack's there —, and the
+// later ones, whose land is not in it: its own biome kept there)
+const missing = (version) => data(TARGET).biomesArray.map((b) => b.name).filter((name) => !data(version).biomesByName[name]);
+console.log(JSON.stringify({ target: { version: TARGET, dataVersion }, generator: GENERATOR, newerBiomes: missing(SOURCE), laterBiomes: missing(GENERATOR), shown }));
