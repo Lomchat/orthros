@@ -2,10 +2,11 @@
 // customisations, chosen on its own screens (French), reach the world — a private one on Mojang's server for a signed-in
 // account (--account <name>, its password in ORTHROS_CHECK_PASSWORD; no private world yet), then one of this browser's
 // for a visitor (without --account, that one alone). Superflat: Customize, its layers, Presets, "Désert"; Game Rules:
-// keep_inventory on; Experiments (a private world only): the villagers' trades; Bonus Chest. In the world: the preset's
-// layers from the world's bottom (y -64) up, the rule and the experiment as the server has them, its simulation distance
-// the option's and changed with it, the world's icon taken. Back in the list: the icon and "Expérimental", Re-Create with
-// all of it — a private world's experiments asked about once more —, Single Biome's list searched. Evidence (screenshots) under /tmp/orthros-scratch/minecraft-check-create-<manifest>/.
+// keep_inventory on, by the keyboard; Experiments (a private world only): the villagers' trades; Bonus Chest. In the
+// world: the preset's layers from the world's bottom (y -64) up, the rule and the experiment as the server has them, its
+// simulation distance the option's and changed with it, the world's icon taken. Back in the list: the icon and
+// "Expérimental", Re-Create with all of it — a private world's experiments asked about once more —, Single Biome's list
+// searched. Evidence (screenshots) under /tmp/orthros-scratch/minecraft-check-create-<manifest>/.
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-create-world.mjs <manifest>
 //     [--account <name>] [--url http://127.0.0.1:8080] [--deadline 300]
 import fs from 'node:fs';
@@ -68,9 +69,20 @@ async function customize(page, frame, kind, title) {
   await frame.getByRole('tab', { name: 'Plus' }).click();
   await shot('more-tab');
   await button(frame, 'Règles de jeu').click();
-  await frame.locator('input.mcop-edit').first().fill('conservation');
+  const search = frame.locator('input.mcop-edit').first(), rule = frame.locator('.mcop-list').getByRole('button').first();
+  await search.fill('conservation');
   await frame.getByText('Conservation de l\'inventaire', { exact: false }).first().waitFor({ timeout: 10000 });
-  await frame.locator('.mcop-list').getByRole('button').first().click();
+  // (by the keyboard: Enter on the rule's button changes it, the screen's own Enter — Done — leaves it alone; on Cancel,
+  // reached by Shift+Tab from the search box, it drops the change)
+  const press = async (...keys) => { for (const key of keys) { await page.keyboard.press(key); await page.waitForTimeout(150); } };
+  await press('Tab', 'Enter');
+  const changed = await search.isVisible() && await rule.innerText();
+  await press('Shift+Tab', 'Shift+Tab', 'Enter');
+  const left = !await search.isVisible();
+  if (left) await button(frame, 'Règles de jeu').click();
+  await search.fill('conservation');
+  check(`${kind}: Game Rules by the keyboard: Enter changes a rule, Enter on Cancel drops it`, changed === 'Oui' && left && await rule.innerText() === 'Non', { changed, left, then: await rule.innerText() });
+  await press('Tab', 'Enter');
   await shot('rules');
   await button(frame, 'Terminé').click();
   if (kind === 'private') {
@@ -102,7 +114,8 @@ async function saveAndQuit(page, frame) {
     await frame.evaluate(() => { if (window.activeModalStack.at(-1)?.reactType !== 'pause-screen') window.showModal({ reactType: 'pause-screen' }); });
     await quit.waitFor({ timeout: 3000 }).catch(() => {});
   }
-  await quit.click({ timeout: 10000 });
+  // (a page at 1 frame a second, its world full of animals under SwiftShader: the click waits for its frames, a minute or more)
+  await quit.click({ timeout: 120000 });
   await frame.locator('[data-test-id="singleplayer-button"]').waitFor({ timeout: 60000 });
 }
 /** Re-Create of the world listed: the screens with what it was made with. */

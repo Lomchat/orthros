@@ -160,7 +160,8 @@ try {
       await frame.evaluate(() => { if (window.activeModalStack.at(-1)?.reactType !== 'pause-screen') window.showModal({ reactType: 'pause-screen' }); });
       await quit.waitFor({ timeout: 3000 }).catch(() => {});
     }
-    await quit.click({ timeout: 10000 });
+    // (a page at 1 frame a second, its world full of animals under SwiftShader: the click waits for its frames, a minute or more)
+    await quit.click({ timeout: 120000 });
     await page.waitForTimeout(3000);
     frame = await client();
   };

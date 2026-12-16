@@ -441,7 +441,7 @@ index 35cc3d1..cd65dae 100644
        {reason && <div className='deathScreen-line deathScreen-reason'><MessageFormatted parts={reason} /></div>}
        <div className='deathScreen-line deathScreen-score'><MessageFormatted parts={scoreLine} /></div>
 diff --git a/src/react/GameRulesScreen.tsx b/src/react/GameRulesScreen.tsx
-index f060ec1..247fb42 100644
+index f060ec1..9257e02 100644
 --- a/src/react/GameRulesScreen.tsx
 +++ b/src/react/GameRulesScreen.tsx
 @@ -75,7 +75,7 @@ export const PopupView = ({ title, message, buttons }: { title: string, message:
@@ -453,11 +453,38 @@ index f060ec1..247fb42 100644
      <NineSlice url={popupBackgroundPng} x={left - 18} y={top - 18} width={contentWidth + 36} height={contentHeight + 36} border={[6, 6, 6, 6]} />
      <Label x={Math.floor(width / 2)} y={top} value={[{ text: title, bold: true }]} color='#FFFFFF' align='center' />
      {lines.map((line, i) => <Label key={i} x={left} y={top + 21 + 9 * i} value={line} color='#FFFFFF' />)}
+@@ -367,7 +367,7 @@ export const GameRules = ({ creation }: { creation?: CreationRules }) => {
+               ? <Label x={0} y={7} value={labelLines[0]} color='#FFFFFF' />
+               : labelLines.slice(0, 2).map((line, n) => <Label key={n} x={0} y={2 + 10 * n} value={line} color='#FFFFFF' />)}
+             {rule.type === 'boolean'
+-              ? <CycleButton x={220 - 45} y={2} width={44} values={['true', 'false']} value={value} display={v => onOff(v === 'true')} onChange={v => setValues({ ...values, [rule.id]: v })} />
++              ? <CycleButton x={220 - 45} y={2} width={44} values={['true', 'false']} value={value} display={v => onOff(v === 'true')} narration={ruleName(rule)} onChange={v => setValues({ ...values, [rule.id]: v })} />
+               : <EditBox
+                 x={220 - 45} y={2} width={44} value={value} maxLength={32} label={ruleName(rule)}
+                 textColor={parseGameRuleValue(rule, value) === undefined ? '#FF0000' : '#E0E0E0'}
 diff --git a/src/react/LanguageScreen.tsx b/src/react/LanguageScreen.tsx
-index db9a66a..1de9cda 100644
+index db9a66a..eeef98e 100644
 --- a/src/react/LanguageScreen.tsx
 +++ b/src/react/LanguageScreen.tsx
-@@ -77,7 +77,7 @@ export default () => {
+@@ -21,6 +21,7 @@ import { gameLocale, shippedLanguages } from '../gameLanguage'
+ import { gameFontState } from '../gameFont'
+ import { uiText, useUiLanguage } from '../uiLanguage'
+ import { useAppScale } from '../scaleInterface'
++import { isButtonEnter } from '../screenKeyboard'
+ import Button from './Button'
+ import { GuiLine, fill, tiled, useScreenSize } from './guiDraw'
+ import { textWidth } from './guiText'
+@@ -62,7 +63,8 @@ export default () => {
+   }, [])
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
+-      if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return
++      // (not on a button: Font Settings' Enter is its own)
++      if ((e.code !== 'Enter' && e.code !== 'NumpadEnter') || isButtonEnter(e)) return
+       e.preventDefault()
+       done()
+     }
+@@ -77,7 +79,7 @@ export default () => {
  
    return <>
      <div className='backdrop' />
@@ -746,6 +773,121 @@ index 86f036d..dc86868 100644
        {poem
          ? <>
            <canvas ref={canvas} className='winScreen-background' />
+diff --git a/src/react/WorldCustomizeScreens.tsx b/src/react/WorldCustomizeScreens.tsx
+index 5d24774..ab2bd09 100644
+--- a/src/react/WorldCustomizeScreens.tsx
++++ b/src/react/WorldCustomizeScreens.tsx
+@@ -17,6 +17,8 @@ import { GAME_RULES, parseGameRuleValue, serializeGameRuleValue } from '../opToo
+ import { BIOMES, DEFAULT_BIOME, defaultFlat, englishName, FLAT_PRESETS, flatCode, type FlatSettings, parseFlatCode } from '../worldCustomization'
+ import gameRuleTexts from '../gameRuleTexts'
+ import { drawItemIcon, knownBlock } from '../menuItemIcons'
++import { narrateFocusedWidget } from '../narrator'
++import { rowNarration } from '../screenKeyboard'
+ import { creatingWorldState, CREATION_MODALS } from './CreateWorld'
+ import { englishRuleTexts, GameRules, ScrollBarDrag } from './GameRulesScreen'
+ import { NineSlice, sprite, tiled } from './guiDraw'
+@@ -48,11 +50,14 @@ const Item = ({ name, x, y }: { name: string, x: number, y: number }) => {
+   return src ? <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, imageRendering: 'pixelated' }} /> : null
+ }
+ 
+-type Row = { key: string, height: number, selectable: boolean, content: React.ReactNode }
++/** `narration`: what the narrator says of it, its name then what else the game tells of it (Entry.getNarration) */
++type Row = { key: string, height: number, selectable: boolean, content: React.ReactNode, narration?: [name: string, ...details: string[]] }
+ 
+ /**
+  * ObjectSelectionList: rows of 220, scrolled, the selected one framed in white on black (its arrows move the
+- * selection); between the menus' separators, over their list background
++ * selection); between the menus' separators, over their list background. Narrated as the game's
++ * (updateWidgetNarration): the row selected and its place among them all, the header's too; with the keyboard's focus, the
++ * list's usage
+  */
+ const SelectionList = ({ top, bottom, rows, selected, onSelect, onEnter }: {
+   top: number, bottom: number, rows: Row[], selected: string | undefined, onSelect: (key: string) => void, onEnter?: () => void
+@@ -77,6 +82,11 @@ const SelectionList = ({ top, bottom, rows, selected, onSelect, onEnter }: {
+     if (below < 0) list.current.scrollTop -= below
+   }, [selected, rows.length, height])
+ 
++  const narrate = (row: Row | undefined, usage = '') => {
++    const said = row?.narration ? rowNarration(row.narration[0], rows.indexOf(row), rows.length, ...row.narration.slice(1)) : ''
++    narrateFocusedWidget([said, usage].filter(Boolean).join('. '))
++  }
++
+   return <>
+     {tiled(menuListBackgroundPng, 0, top, width, height, 32, 32)}
+     <div ref={list} className='mcop-list' style={{ left: 0, top, width, height }} onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
+@@ -84,12 +94,18 @@ const SelectionList = ({ top, bottom, rows, selected, onSelect, onEnter }: {
+         role='listbox'
+         tabIndex={0}
+         style={{ position: 'relative', height: contentHeight, outline: 'none' }}
++        onFocus={e => {
++          if (e.currentTarget.matches(':focus-visible')) narrate(rows[at], text('narration.selection.usage', 'Press the up and down buttons to move to another entry'))
++        }}
+         onKeyDown={e => {
+           const step = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0
+           if (step) {
+             e.preventDefault()
+             const next = rows[(step > 0 ? rows.findIndex((row, i) => i > at && row.selectable) : rows.findLastIndex((row, i) => i < at && row.selectable))]
+-            if (next) onSelect(next.key)
++            if (next) {
++              onSelect(next.key)
++              narrate(next)
++            }
+           } else if ((e.code === 'Enter' || e.code === 'Space') && at >= 0) {
+             e.preventDefault()
+             onEnter?.()
+@@ -105,7 +121,9 @@ const SelectionList = ({ top, bottom, rows, selected, onSelect, onEnter }: {
+             ...(row.key === selected ? { border: '1px solid white', background: 'black' } : { border: '1px solid transparent' })
+           }}
+           onClick={() => {
+-            if (row.selectable) onSelect(row.key)
++            if (!row.selectable) return
++            onSelect(row.key)
++            narrate(row)
+           }}
+         >
+           {/* (AbstractSelectionList.Entry: its content 2 pixels in) */}
+@@ -175,7 +193,8 @@ const FlatWorldScreen = () => {
+         content: <>
+           <Slot item={layerItem(name)} name={layerName(name)} />
+           <Label x={216} y={6} align='right' value={text(`createWorld.customize.flat.layer${of[0]}`, of[1], thickness)} color='#FFFFFF' />
+-        </>
++        </>,
++        narration: [layerName(name), text('createWorld.customize.flat.height', 'Height'), String(thickness)] satisfies Row['narration'],
+       }
+     }),
+   ]
+@@ -222,9 +241,10 @@ export const FlatPresetsScreen = () => {
+     flatState.flat = copyOf(parseFlatCode(code, from, id => knownBlock(pathOf(id)), id => BIOMES.includes(pathOf(id))))
+     close(CREATION_MODALS.flatPresets)
+   }
+-  const rows = Object.entries(FLAT_PRESETS).map(([key, { display }]): Row => ({
+-    key, height: 24, selectable: true, content: <Slot item={display} name={text(`flat_world_preset.minecraft.${key}`, englishName(key))} />
+-  }))
++  const rows = Object.entries(FLAT_PRESETS).map(([key, { display }]): Row => {
++    const name = text(`flat_world_preset.minecraft.${key}`, englishName(key))
++    return { key, height: 24, selectable: true, content: <Slot item={display} name={name} />, narration: [name] }
++  })
+   const center = Math.floor(width / 2)
+   return <OperatorScreen behind={menuBackground}>
+     <Label x={center} y={8} align='center' value={text('createWorld.customize.presets.title', 'Select a Preset')} color='#FFFFFF' />
+@@ -252,7 +272,7 @@ const SingleBiomeScreen = () => {
+     return BIOMES.map(id => ({ id, name: biomeName(id) })).sort((a, b) => collator.compare(a.name, b.name))
+   }, [locale, revision])
+   const rows = biomes.filter(({ name }) => name.toLowerCase().includes(search.toLowerCase())).map(({ id, name }): Row => ({
+-    key: id, height: 15, selectable: true, content: <Label x={5} y={2} value={name} color='#FFFFFF' />
++    key: id, height: 15, selectable: true, content: <Label x={5} y={2} value={name} color='#FFFFFF' />, narration: [name]
+   }))
+   // (filterEntries replaces the list's rows: a selected one out of the search is selected no more, Done inactive)
+   const chosen = rows.some(row => row.key === selected) ? selected : undefined
+@@ -333,7 +353,7 @@ export const ExperimentsScreen = () => {
+       return <div key={id}>
+         <Label x={left} y={y + 6} value={name} color='#FFFFFF' />
+         <CycleButton
+-          x={left + 299 - 44} y={y} width={44} values={[true, false]} value={enabled.includes(id)} display={onOff}
++          x={left + 299 - 44} y={y} width={44} values={[true, false]} value={enabled.includes(id)} display={onOff} narration={name}
+           onChange={on => setEnabled(on ? [...enabled, id] : enabled.filter(e => e !== id))}
+         />
+         {description.map((line, n) => <Label key={n} x={left} y={y + 20 + 9 * n} value={line} color='#AAAAAA' />)}
 diff --git a/src/react/focusNavigation.ts b/src/react/focusNavigation.ts
 index b7b3f06..1cc617b 100644
 --- a/src/react/focusNavigation.ts
@@ -803,10 +945,65 @@ index 88317a9..a8f4b61 100644
          scrolling.current = true
          scrollTo(e.clientY)
 diff --git a/src/react/operatorWidgets.tsx b/src/react/operatorWidgets.tsx
-index 3652279..2d5ba49 100644
+index 3652279..5f84d91 100644
 --- a/src/react/operatorWidgets.tsx
 +++ b/src/react/operatorWidgets.tsx
-@@ -279,7 +279,7 @@ export const OperatorScreen = ({ children, onKeyDown, behind }: { children: Reac
+@@ -19,6 +19,7 @@ import { formatMessage, MessageFormatPart } from '../chatUtils'
+ import { uiText } from '../uiLanguage'
+ import { useAppScale } from '../scaleInterface'
+ import { miscUiState } from '../globalState'
++import { isButtonEnter } from '../screenKeyboard'
+ import Button from './Button'
+ import MessageFormatted from './MessageFormatted'
+ import { TextHoverTooltip } from './TextHoverTooltip'
+@@ -91,8 +92,10 @@ export const useTooltip = () => {
+ type Place = { x: number, y: number, width: number, height?: number }
+ 
+ /** Button: its message centred, inactive greyed (an inactive one keeps its tooltip) */
+-export const GameButton = ({ x, y, width, height = 20, disabled, onClick, children, tooltip, visible = true }: Place & {
+-  disabled?: boolean, onClick?: (e: React.MouseEvent) => void, children: ReactNode, tooltip?: TooltipProps | Record<string, never>, visible?: boolean
++export const GameButton = ({ x, y, width, height = 20, disabled, onClick, children, tooltip, visible = true, narration }: Place & {
++  disabled?: boolean, onClick?: (e: React.MouseEvent) => void, children: ReactNode, tooltip?: TooltipProps | Record<string, never>, visible?: boolean,
++  /** what the narrator says besides its message: what a value shown alone is of (withCustomNarration) */
++  narration?: string
+ }) => {
+   if (!visible) return null
+   return <div className='mcop-widget' style={{ left: x, top: y, width, height }} {...tooltip}>
+@@ -100,6 +103,7 @@ export const GameButton = ({ x, y, width, height = 20, disabled, onClick, childr
+       className='button'
+       noTranslate
+       disabled={disabled}
++      data-narration={narration}
+       style={{ width: `${width}px`, height, pointerEvents: disabled ? 'none' : undefined }}
+       onClick={onClick}
+     >
+@@ -117,7 +121,7 @@ export function CycleButton<T> ({ values, altValues, value, onChange, display, n
+   values: readonly T[], value: T, onChange: (value: T) => void, display: (value: T) => string, name?: string,
+   /** the values while Alt is held (ValueListSupplier.create(default, alt)) */
+   altValues?: readonly T[],
+-  disabled?: boolean, tooltip?: TooltipProps | Record<string, never>, visible?: boolean
++  disabled?: boolean, tooltip?: TooltipProps | Record<string, never>, visible?: boolean, narration?: string
+ }) {
+   const shown = display(value)
+   return <GameButton
+@@ -267,19 +271,22 @@ export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength,
+ 
+ /**
+  * the screen: what is behind blurred and darkened (the client's in-world menu background), its widgets over it; `behind`:
+- * what it is drawn over instead (a screen before any world: the menus' background)
++ * what it is drawn over instead (a screen before any world: the menus' background). `onKeyDown`: the screen's own keys, but
++ * Enter on a focused button
+  */
+ export const OperatorScreen = ({ children, onKeyDown, behind }: { children: ReactNode, onKeyDown?: (e: KeyboardEvent) => void, behind?: ReactNode }) => {
+   const handler = useRef(onKeyDown)
+   handler.current = onKeyDown
+   useEffect(() => {
+-    const listener = (e: KeyboardEvent) => handler.current?.(e)
++    const listener = (e: KeyboardEvent) => {
++      if (!isButtonEnter(e)) handler.current?.(e)
++    }
+     window.addEventListener('keydown', listener)
+     return () => window.removeEventListener('keydown', listener)
    }, [])
    return <>
      {behind ?? <div className='backdrop' />}
@@ -831,10 +1028,10 @@ index 76da5cc..104d05b 100644
 +}
 diff --git a/src/screenKeyboard.ts b/src/screenKeyboard.ts
 new file mode 100644
-index 0000000..5c56147
+index 0000000..b934ff2
 --- /dev/null
 +++ b/src/screenKeyboard.ts
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,334 @@
 +// Orthros: the game's keyboard navigation and narration in every screen of the page, in one place (the shared widget
 +// layer: the options pages, the title and pause screens, the world and pack lists, statistics, the dialogs). What the
 +// game does (ArrowNavigation, ScreenNarrationCollector):
@@ -869,14 +1066,32 @@ index 0000000..5c56147
 +  return root
 +}
 +
-+/** the screen's widgets, in reading order: rows from the top, each from the left (the game's Tab order), not the DOM's */
++/** the list of the screen a widget scrolls in, if any */
++const scrollingList = (el: HTMLElement, root: HTMLElement) => {
++  let list: HTMLElement | null = null
++  for (let parent = el.parentElement; parent && parent !== root; parent = parent.parentElement) {
++    if (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY)) list = parent
++  }
++  return list
++}
++
++/**
++ * the screen's widgets, in reading order: rows from the top, each from the left (the game's Tab order), not the DOM's; a
++ * list's all together at its place, the rows scrolled out of sight too (they are not "below" the buttons under the list)
++ */
 +export const screenControls = (root: HTMLElement) => {
 +  const boxes = new Map<HTMLElement, DOMRect>()
++  const lists = new Map<HTMLElement, HTMLElement | null>()
 +  const controls = Array.from(root.querySelectorAll<HTMLElement>(CONTROL))
 +    .filter(el => !el.closest('[aria-hidden="true"], [inert]') && visible(el))
-+  for (const el of controls) boxes.set(el, el.getBoundingClientRect())
++  for (const el of controls) {
++    const list = scrollingList(el, root)
++    lists.set(el, list)
++    for (const box of [el, list]) if (box && !boxes.has(box)) boxes.set(box, box.getBoundingClientRect())
++  }
 +  return controls.sort((a, b) => {
-+    const A = boxes.get(a)!, B = boxes.get(b)!
++    const listA = lists.get(a), listB = lists.get(b), together = listA === listB
++    const A = boxes.get(together ? a : listA ?? a)!, B = boxes.get(together ? b : listB ?? b)!
 +    // (the same row: their vertical middles closer than half the smaller one's height)
 +    if (Math.abs(A.top + A.height / 2 - B.top - B.height / 2) < Math.min(A.height, B.height) / 2) return A.left - B.left
 +    return A.top - B.top
@@ -887,7 +1102,8 @@ index 0000000..5c56147
 +export const tabInScreen = (event: KeyboardEvent) => {
 +  const target = event.target as HTMLElement | null
 +  if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented || !target || target instanceof HTMLTextAreaElement) return false
-+  const root = screenRoot(target)
++  // (a list box keeps its arrows, not Tab: the browser's own would leave the page before the screen's first widget)
++  const root = screenRoot(target.matches('[role="listbox"]') ? target.parentElement : target)
 +  if (!root) return false
 +  const controls = screenControls(root)
 +  const index = controls.indexOf(target)
@@ -968,6 +1184,8 @@ index 0000000..5c56147
 +    // (a cycle button: what Enter changes it to)
 +    usage = text('narration.cycle_button.usage.focused', 'Press Enter to switch to %s', el.dataset.nextValue)
 +  }
++  // (what its label leaves out: CycleButton.withCustomNarration, the name of a value shown alone)
++  if (el.dataset.narration) title = `${title}. ${el.dataset.narration}`
 +  return { name, title, position, usage }
 +}
 +
@@ -977,9 +1195,10 @@ index 0000000..5c56147
 +  return name ? [title, position, usage].filter(Boolean).join('. ') : ''
 +}
 +
-+/** a row of a list (a world, a server, the choice of a dialog): "Sélection : <name>", then its row among the list's */
-+export const rowNarration = (name: string, index: number, count: number) => [
++/** a row of a list (a world, a server, the choice of a dialog): "Sélection : <name>", what else it tells, then its row among the list's */
++export const rowNarration = (name: string, index: number, count: number, ...details: string[]) => [
 +  text('narrator.select', 'Selected: %s', name),
++  ...details,
 +  count > 1 ? text('narrator.position.list', 'Row %s out of %s', index + 1, count) : '',
 +].filter(Boolean).join('. ')
 +
@@ -1026,6 +1245,13 @@ index 0000000..5c56147
 +  controls[event.shiftKey ? controls.length - 1 : 0].focus()
 +  return true
 +}
++
++/**
++ * Enter pressed on a button is that button's: a screen whose own Enter is Done leaves it alone (Screen.keyPressed: the
++ * focused widget first, the screen's own keys when no widget took it)
++ */
++export const isButtonEnter = (event: KeyboardEvent) => (event.code === 'Enter' || event.code === 'NumpadEnter')
++  && !!(event.target as Element | null)?.closest?.('button:not([disabled])')
 +
 +const SCREEN_USAGE = ['narrator.screen.usage', 'Use mouse to select, or Tab to navigate'] as const
 +
@@ -1124,7 +1350,8 @@ index 0000000..5c56147
 +    if (!narratesScreens() || !isRange(el) || !screenRoot(el)) return
 +    setTimeout(() => { if (document.activeElement === el) narrateFocusedWidget(nameOf(el)) }, 120)
 +  })
-+  // (a button pressed that changed its own label — a cycle button's value —, or a check box: the new state, said)
++  // (a button pressed that changed its own label — a cycle button's value —, or a check box: the new state, said; its label
++  // read before the page's own handlers change it)
 +  document.addEventListener('click', (e) => {
 +    const el = (e.target as HTMLElement | null)?.closest?.('button, [role="checkbox"], [role="switch"], input[type="checkbox"]') as HTMLElement | null | undefined
 +    const root = el && screenRoot(el)
@@ -1136,7 +1363,7 @@ index 0000000..5c56147
 +      const box = el.getAttribute('role') === 'checkbox' || el.getAttribute('role') === 'switch' || (el instanceof HTMLInputElement && el.type === 'checkbox')
 +      if (name !== before || box) narrateFocusedWidget([title, usage].filter(Boolean).join('. '))
 +    }, 150)
-+  })
++  }, true)
 +  watchScreens()
 +}
 diff --git a/src/tutorial.ts b/src/tutorial.ts
