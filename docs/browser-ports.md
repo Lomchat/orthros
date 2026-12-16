@@ -4613,7 +4613,8 @@ is now made only while no screen is open. Checked on private 26.4 worlds left de
 click on Ressusciter does nothing, with r19 it respawns. With Raw Input off there is one request only, and r18 has no fault.
 
 The player in the inventory is black for a moment after it opens, in r18 as in r19: the canvas is shown once the skin is on
-it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background.
+it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background. (Not after r19: it
+has the skin of the third person model at once, below.)
 
 `check-create-world.mjs` takes a superflat layer's most common block around the player: this preset has the biome's features,
 and an ore under the player's feet failed it once.
@@ -4654,6 +4655,48 @@ section was being made again (three times, then opened: the land as it was first
 Going back to r18: a chunk with a section past 256 states then does not show (r18 sends it in a form its own client cannot
 read, "Bits per biome is too big"). Nothing of it is lost on disk and it shows again in r19, but r18's own defects are back in the
 meantime: saved blocks drift, and a section that goes past 256 states there is lost.
+
+### The inventory screens after an evening's play (after r19)
+
+The source patch `evening-interface` (2026-12-16): nine defects two testers met in an evening in a private 26.4 world
+(`data/proof/minecraft-2026-12-15/pw264/evening.json`), all in r18 already. Read in the 26.4 client jar.
+
+- **The player in the inventory wears and holds what he has.** It was a model apart, with the skin alone. It is now the third
+  person's own (the renderer's `Entities.previewPlayer`): made and dressed by the same code (`updateEntityEquipment`: armour,
+  trims, dye, glint, elytra, a head or a block on the head, both hands' items, skin parts, main hand, stuck arrows, an
+  invisible body), with that model's skin and cape, its pose of the moment (walk, swing, flight, the items' arms: the world's
+  model's state, read, never advanced here), dressed again when a stack or a setting changes. `PlayerModelViewer.tsx` draws it
+  each frame as `EntityPortraitWidget.extractEntityInInventoryFollowsMouse` does: 30 GUI pixels a block (20 in creative), its
+  middle 1/16 of a block over the box's, body and head turned by 20° × atan(dx / 40), the view by 20° × atan(dy / 40) about
+  the feet — measured from the eyes since 26.4, from the box's middle before —, under the lights of an entity in a screen. It
+  shares the mount preview's WebGL renderer, so opening the inventory makes no new one; 0.1 ms a frame on the page's thread.
+  Not done: the red of a hit and the flames on it.
+- **What the previews hold is lit as the game lights it** (`shadeEntityInUi`, the smithing table's stand too): flat items
+  lost their shine, and blocks, which took no light at all, have their faces' shades.
+- **Advancements** (26.3 and later): the packet has each advancement's place beside its value, not in its display any more;
+  every tab drew all of its advancements on one spot. `advancementsTree.test.ts` decodes a 26.4 server's own packet.
+- **Titles** centred over the window in the furnaces, the brewing stand, the dispenser, the dropper and the crafter
+  (`titleCentered`); in whole font pixels, cut as the game's integers (`centeredText`: CSS's `round()`, Chrome 125), the
+  merchant's and the beacon's labels too.
+- **A slot's tooltip** shows whenever the pointer is on it and nothing is carried, after a click as before one.
+- **Spaces kept** in tooltips (an attribute's line starts with one) and wherever a server writes: window titles, the title, its
+  subtitle, the action bar, boss bars, the held item's name, the death's cause (`white-space: pre`).
+- **The mouse after a container** left open over 5 seconds and closed with Esc. Chrome gives the mouse back without a click to
+  the first request after the page freed it; where raw input is not supported, that first one was refused and the second
+  wanted a click. The refusal is now remembered for the session (`rawInputRefused`): one request. Headless Chromium: 0 of
+  3 given back before, 8 of 8 after. A browser that accepts raw input makes the request it made.
+- **A villager's chosen offer** kept its items only until a key was pressed: the focused button, raised over them.
+- **The blur behind Statistics and Advancements** went away with a shimmering item in view: its glint was blended with the
+  whole screen. An item's icon is now a group of its own (`isolation`).
+- **Icons the store has at 16 pixels**, blurred: the plain shield and banners are drawn as the patterned ones (`plainItemLook`);
+  the heads and skulls, the conduit and the shulker boxes — a dyed one was a plain cube — from the renderer's 3D item in its gui
+  display under `Lighting.ITEMS_3D` (`specialItemIcon.ts`), once per look and size. A dyed shulker box takes the undyed
+  one's display transforms, in the hand too: its model in the store has none, and it was placed without any.
+
+Checked (SwiftShader, French, one browser): each defect seen on r19's build, then the same scene on the new one, on Mojang's
+26.4 server; the portrait, the icons and Advancements on its 26.3 server; the portrait and the icons in a browser world at
+1.21.4. Not checked: a browser with raw input, a real GPU, 1.12 to 1.20 servers, the portrait invisible, with arrows stuck in
+it or left-handed.
 
 ### What a first visit downloads
 
@@ -8890,7 +8933,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     item/shield), orthographic, at the slot's resolution as the game draws a 3D item there (16 pixels × the GUI scale ×
     the device's pixel ratio, at most 128; one icon per look and size), its faces
     shaded by the GUI's flat item lighting (gui_light front: `ITEMS_FLAT`, min(1, 0.6 × both lights + 0.4)); until it is
-    drawn (its textures loading) the plain icon shows and the slot asks again at the next tick.
+    drawn (its textures loading) the plain icon shows and the slot asks again at the next tick. (Plain ones too since
+    `evening-interface`, above.)
   - *Banners sway* (BannerRenderer: each flag turned about its top edge by (−0.0125 + 0.01 cos(2π t)) π, t =
     (floorMod(x·7 + y·9 + z·13 + gameTime, 100) + partial tick) / 100: between −0.45° and −4.05°, its bottom out from
     the pole or wall, neighbours out of phase): the cloth of the block's model is meshed with the animated parts
