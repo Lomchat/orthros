@@ -5521,7 +5521,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   on ice, a horse's walk and full jump, a pig with and without boost, a wild camel's dash and cooldown). Checked without
   a browser by `node tools/minecraft/vehicles-check.cjs --tree <client tree> --server-dir <scratch folder>` (the tree's
   patched mineflayer and physics-util as a 26.1 client of a scratch vanilla 26.1.2 server it starts and stops, 1.5 GB of
-  heap; 90 s; `--running <log> --rcon-password <p>` for a scratch server already running; it refuses the live servers'
+  heap; 90 s; `--running <log> --rcon-password <p>` for a scratch server already running, of another version with `--version
+  <v>`; it refuses the live servers'
   ports and a folder or log outside `/tmp/orthros-scratch/`), 15/15, every vehicle's server position equal to the
   client's after the drive and no "moved wrongly" or "moved too quickly": a horse (0.3 speed: 0.648 block a tick; a full
   charge 3.97 blocks up with 0.8 jump strength; taken back after a /tp of it), a boat on water (15.3 blocks in 55 ticks,
@@ -10310,7 +10311,41 @@ no account of the game's publisher — single player (an Orthros account's priva
   own (`src/olderBlockTextures.ts`, two files of the release's `vanilla-assets/`). Checked on scratch vanilla 26.4 and 26.3
   servers (a Frostbite, its baby and one in armour, zombie villagers with their clothes, an ice ball, a mob turned by
   `/rotate` alone, commands typed, the statistics, 1.6 blocks slid on brittle ice against 0.3 on stone) and with the 26.4
-  client on FC2M2 (ViaVersion sends the block sound sets). Not drawn: the jukebox screen's "playing next" line.
+  client on FC2M2 (ViaVersion sends the block sound sets).
+- **26.4 level with 26.3** (`client264-parity`, the private worlds' version): every table, list and test the client keeps by
+  version read again against both official client and server jars (decompiled, their data and their reports compared entry
+  by entry). 26.4 needs no table of its own for the block uses (its transformers come from the server), the pistons'
+  reactions (pinned for 26.4 already; 26.3's plus the three new blocks), the mobs' models, poses, sizes and riders (the
+  same, but the Frostbite's, already there), the game rules, the statistics, the fuels, the colours, the locator bar.
+  What it did need, each from 26.4 on only — a 26.3 world is drawn and played as before:
+  - *rules*: the game paused drops the item in use (`CANCEL_USE_ITEM`: no arrow shot by opening the menu; before, the
+    button's release); a dye on a sheep or one's own wolf is the client's to play (`item.dye.use`), a flint and steel's
+    sound the server's (heard twice), an animal is not used with an item on cooldown; a honey block above a wall makes
+    it tall; a swimmer hops onto a bank only while jumping or swimming, and a current's least push is 26.4's;
+  - *drawn*: the fog-coloured sky occluder in place of the dark disc (`visual/has_sky_occluder`); **Improved Fog** (a
+    Video Settings row, on by default there but on a GPU the client counts as weak, off in Fast): the terrain at the edge of the view fades into the sky's own
+    pixel (`IMPROVED_FOG_GLSL`: blended over the sky already in the frame, where the game samples a sky drawn apart), not
+    into the fog's colour — a hill against a sunset is no longer an orange shape —; ice, frosted and brittle ice hide each
+    other's faces, and packed ice brick slabs, stairs and walls no longer lose theirs (their name has "ice" in it: holes);
+    a zombie's, a piglin's and a Frostbite's arm swings; babies' worn heads at their size; white ash, drowning bubbles,
+    the splash of what falls into water, a decorated pot's wobble as 26.4's;
+  - *screens*: the jukebox's "Playing Next" on the disc the jukebox takes next; the recipe book's tabs say their category
+    under the pointer, a recipe lights up, and the key **Repeat Recipe/Trade** (R, Key Binds) puts the last recipe or the
+    chosen trade in again (`src/react/inventory/repeatKey.ts`; Enter and Space before 26.4); Single Biome offers the ice
+    caves when the private worlds' server is 26.4's (`biomesOf`); F3 names 26.4's fluids (one entry each, `source`) and
+    their tags; a resource pack made for 26.3 or for 26.4 is one made for this game; Programmer Art is 26.4's
+    (lock.json `builtInPacks`: 26.3's files and the jukebox's bottom).
+
+  Checked side by side on official 26.4 and 26.3 servers (scratch, the client's dev build under SwiftShader): the same
+  animals, biome tints, pistons, sounds by name (12 and 15 names), block breaks, 22 completed commands, 13 creative tabs
+  and their search, the statistics, the recipe book and a trade, no page error, no request outside; without a browser,
+  piston contraptions resolved as the server does (61 on 26.3, 147 on 26.4, none wrong), a hit's and an explosion's
+  knockback equal to the server's, riding 15/15 on both (`vehicles-check.cjs --version 26.4 --running <log>`).
+  Improved Fog costs about 3 % of a frame in SwiftShader; not measured on a real graphics card. Within its band a grass
+  block's side, two faces at one place, is a little less faded than the rest of it.
+  Left as 26.3's: the F3 screen in titled groups, the Other Players screen and the pause menu's new icons, the friends
+  list, the sign editor's four fields, the cursor hidden while the keyboard navigates, a chunk's fade-in from the fog's
+  colour (from the sky's with Improved Fog), the Improved Transparency option, the title screen's panorama.
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
