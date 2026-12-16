@@ -358,25 +358,44 @@
     }
   },
   "server": {
-    "id": "minecraft-server-26.3",
+    "id": "minecraft-server-26.4",
     "about": "Mojang's official dedicated server of Minecraft: Java Edition, closed source under the Minecraft EULA (https://aka.ms/MinecraftEULA; the owner's agreement to run it for Orthros' private single-player worlds: DECISIONS.md D175, D176): installed by tools/minecraft/install-server.mjs into data/engines/<id>/ (the bundle's libraries and server jar extracted, each checked by the SHA-256 the bundle lists), run by tools/minecraft/worlds.mjs, never served to browsers. `earlier`: the releases it replaced, still installable (install-server.mjs --version <v>): a world last played on one of them is upgraded by this one at its next start, after a copy (worlds.mjs)",
-    "version": "26.3",
-    "protocol": 777,
-    "dataVersion": 5023,
+    "version": "26.4",
+    "protocol": 778,
+    "dataVersion": 5136,
     "javaMajor": 25,
     "versionJson": {
-      "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
-      "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
-      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.3 (release, 2026-09-15)"
+      "url": "https://piston-meta.mojang.com/v1/packages/f28593f100192e4ff35c66734d29aad86fc7afd8/26.4.json",
+      "sha1": "f28593f100192e4ff35c66734d29aad86fc7afd8",
+      "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.4 (release, 2026-12-08; as client.languages.versions 26.4)"
     },
     "jar": {
-      "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
-      "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
-      "sha256": "d052f14d7a173734fba553711e5b570162e2f2a313267ee31a21b975a679be64",
-      "size": 62294556
+      "url": "https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar",
+      "sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+      "sha256": "1b7108022d738aa558ae4834cc361f9fc0082f63b9d4962f21b191866e62465d",
+      "size": 64185881
     },
-    "why": "the newest release, the one the web client speaks natively since src-patches/0065-native-26-3.patch and FC2M2 runs (26.3, protocol 777): the client joins it as 26.3 (minecraft.worlds.clientVersion), without a protocol translator — its blocks, items, mobs and world generation in the private worlds",
+    "why": "the newest release, which the web client speaks natively since r16 (src-patches 0150 to 0158, protocol 778): the client joins it as 26.4 (minecraft.worlds.clientVersion), without a protocol translator — its blocks, items, mobs and world generation in the private worlds. The owner's decision, 2026-12-16; FC2M2 stays on 26.3",
     "earlier": [
+      {
+        "id": "minecraft-server-26.3",
+        "version": "26.3",
+        "protocol": 777,
+        "dataVersion": 5023,
+        "javaMajor": 25,
+        "versionJson": {
+          "url": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json",
+          "sha1": "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+          "from": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json, its entry 26.3 (release, 2026-09-15)"
+        },
+        "jar": {
+          "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+          "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+          "sha256": "d052f14d7a173734fba553711e5b570162e2f2a313267ee31a21b975a679be64",
+          "size": 62294556
+        },
+        "why": "the private worlds' server from 2026-12-11 (src-patches/0080-private-worlds-26-3.patch) until 26.4; kept installable, and installed — the way back (docs/browser-ports.md, \"Private worlds\"), and the tables read in its classes name it (client.blockSounds 26.3, item-tooltip-data.mjs --version 26.3)"
+      },
       {
         "id": "minecraft-server-26.1.2",
         "version": "26.1.2",
@@ -394,7 +413,7 @@
           "sha256": "cd47e7c38328f64768fd17af8fcd8b22496b40b63d4ffee81e71ae059fedcb42",
           "size": 60417480
         },
-        "why": "the private worlds' server until 26.3 (the client spoke 26.1 at most: it joined it as 26.1, protocol 775 as 26.1 and 26.1.1); kept installable — the tables read in its classes name it (client.blockSounds, client.creativeTabs.versions 26.1, item-tooltip-data.mjs)"
+        "why": "the private worlds' server until 26.3 (the client spoke 26.1 at most: it joined it as 26.1, protocol 775 as 26.1 and 26.1.1); kept installable, and installed — the tables read in its classes name it (client.creativeTabs.versions 26.1, item-tooltip-data.mjs, StatsRegistry.java)"
       }
     ]
   }

@@ -1,7 +1,7 @@
 // The terrain of a browser world made by the game itself, with what the player changed in it. Space Squid saves every
 // chunk it made, without what only the game's generator gives: the structures' records (a fortress' mobs, /locate, the
 // eyes of ender), the villagers, animals, shulkers, elytras and crystals, the blocks newer than 1.21.4 — and a tree cut
-// at the edge of the explored land. So the copy's chunks are generated here by the pinned 26.3 server's own classes, in
+// at the edge of the explored land. So the copy's chunks are generated here by the pinned server's own classes, in
 // the staged world, from the same seed and settings; then every block that is not the one the browser showed of that
 // chunk — built, dug, grown, burnt — is put in it, with its block entity. No network, no tick: the world's own levels
 // only, saved as the server saves them.
@@ -24,6 +24,7 @@ import net.minecraft.server.notifications.*;
 import net.minecraft.server.packs.repository.*;
 import net.minecraft.server.permissions.*;
 import net.minecraft.server.players.*;
+import net.minecraft.tags.*;
 import net.minecraft.util.Util;
 import net.minecraft.util.datafix.*;
 import net.minecraft.util.debugchart.*;
@@ -32,7 +33,7 @@ import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.*;
-import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.*;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -48,15 +49,19 @@ final class WorldImportTerrain extends MinecraftServer {
   static final int QUIET = Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS | Block.UPDATE_SKIP_ON_PLACE;
   /** Chunks asked at a time: what a 1.5 GB heap holds with their unfinished neighbours. */
   static final int BATCH = 128;
-  /** Blocks of a chunk that differ from which it is not the game's land at all (a worldgen data pack's), whatever is around it. */
-  static final int FOREIGN = 16384;
-  /** The same where most chunks of the batch differ by as many: the two generators' differ by 400, 3,937 at most in 1,104 of
-   * them, Terralith's by 6,593 (its oceans) to 40,858. A chunk alone between the two is what a player built or dug. */
-  static final int FOREIGN_AROUND = 5000;
+  /** What tells a chunk that is not the game's land — a worldgen data pack's — from the game's own, which its player may have
+   * built and dug in and a later version of the game makes with other ores and caves (26.4's frozen land: 27,163 blocks of a
+   * chunk otherwise than 26.3's, and the ores elsewhere everywhere): cells of 4 × 4 × 4 blocks whose biome is another — none in 9
+   * of 10 chunks of the game's, 90 of 1,536 once; 16 at least in Terralith's, 1,206 in half of them — ... */
+  static final int OTHER_BIOMES = 8;
+  /** ... or the land's shape, its ores and stones aside (land()): 0 to 152 blocks in half of the chunks, 1,032 at most, of the
+   * game's two versions; 10,402 in half of Terralith's (its oceans: 5 to 2,400). Where most chunks of a batch are so, those are
+   * the pack's; a chunk alone is from FOREIGN on: under it, it is what a player built or dug. */
+  static final int FOREIGN_AROUND = 3000, FOREIGN = 16384;
   private final LocalSampleLogger samples = new LocalSampleLogger(4);
 
   private WorldImportTerrain(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packs, WorldStem stem, Services services) {
-    super(thread, access, packs, stem, Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(), services, LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager());
+    super(thread, access, packs, stem, Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(), services, LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager(), DEFAULT_MIN_REKEY_TIME_MS);
   }
   @Override protected boolean initServer() {
     setPlayerList(new PlayerList(this, registries(), playerDataStorage, new EmptyNotificationService()) {});
@@ -79,7 +84,7 @@ final class WorldImportTerrain extends MinecraftServer {
   @Override public int getMaxPlayers() { return 0; }
   @Override public boolean isSingleplayerOwner(NameAndId player) { return false; }
 
-  /** The staged world (already 26.3's layout) opened as the server's Main does, its levels made, nothing ticking. */
+  /** The staged world (already the server's layout) opened as the server's Main does, its levels made, nothing ticking. */
   static WorldImportTerrain open(Path world) throws Exception {
     Util.startTimerHackThread();
     var access = LevelStorageSource.createDefault(world.getParent()).createAccess(world.getFileName().toString());
@@ -98,6 +103,8 @@ final class WorldImportTerrain extends MinecraftServer {
   }
 
   private final Map<String, String> shown = new HashMap<>();
+  /** The biomes newer than 1.21.4: the browser showed another in their place. */
+  private final Set<String> newerBiomes = new HashSet<>();
   private long blocks, stored;
 
   /** Whether the browser showed the game's own block `made` as `saved`: a block newer than 1.21.4, another in its place. */
@@ -130,9 +137,10 @@ final class WorldImportTerrain extends MinecraftServer {
           read.add(saved(level, level.getChunk(pos.x(), pos.z()), SerializableChunkData.parse(level, level.palettedContainerFactory(), tag)));
           WorldImportItems.loose.clear();
         }
-        int differ = read.stream().mapToInt(Saved::differ).sorted().toArray()[read.size() / 2];
+        boolean pack = pack(level, read);
+        Map<ChunkPos, NoiseBiomeChunk> biomes = new HashMap<>(); for (Saved chunk : read) if (chunk.biomes != null) biomes.put(chunk.chunk.getPos(), chunk.biomes);
         for (Saved chunk : read) {
-          put(level, chunk, differ > FOREIGN_AROUND ? FOREIGN_AROUND : FOREIGN);
+          put(level, chunk, chunk.shape > FOREIGN || (pack && another(level, chunk)), biomes);
           // (after the game's own entities of a foreign chunk are gone)
           for (var stack : chunk.loose) {
             ItemEntity lying = new ItemEntity(level, stack.x(), stack.y(), stack.z(), WorldImportItems.read(stack.stack()).copyWithCount(stack.stack().getIntOr("count", 1)), 0, 0, 0);
@@ -158,16 +166,41 @@ final class WorldImportTerrain extends MinecraftServer {
     for (int i = 0; i < 3; i++) { level.getChunkSource().tick(() -> true, false); runAllTasks(); }
   }
 
-  /** A chunk the game made and what the browser world has of it: its sections (null: air), block entities, the stacks its
-   * containers cannot hold. `empty`, `plain`: of the End and of the Nether plain() says; `differ`: how many of its blocks the two make
-   * otherwise (the air of an empty End is none of the player's). */
-  private record Saved(LevelChunk chunk, LevelChunkSection[] sections, List<CompoundTag> blockEntities, List<WorldImportItems.Loose> loose, boolean empty, boolean plain, int differ) {}
+  /** A chunk the game made and what the browser world has of it: its sections (null: air), biomes (null: none), block
+   * entities, the stacks its containers cannot hold. `empty`, `plain`: of the End and of the Nether plain() says; `shape`: how many of its blocks are
+   * land in one and not in the other (the air of an empty End is none of the player's). */
+  private record Saved(LevelChunk chunk, LevelChunkSection[] sections, NoiseBiomeChunk biomes, List<CompoundTag> blockEntities, List<WorldImportItems.Loose> loose, boolean empty, boolean plain, int shape) {}
   private Saved saved(ServerLevel level, LevelChunk chunk, SerializableChunkData data) {
     LevelChunkSection[] sections = new LevelChunkSection[level.getSectionsCount()];
     for (var section : data.sectionData()) if (section.chunkSection() != null) sections[level.getSectionIndexFromSectionY(section.y())] = section.chunkSection();
     boolean plain = plain(level, data), empty = plain && level.dimension() == Level.END;
-    int[] differ = { 0 }; compare(chunk, sections, (pos, there, here) -> { if (!(empty && there.isAir()) && !shownAs(here, there)) differ[0]++; });
-    return new Saved(chunk, sections, data.blockEntities(), List.copyOf(WorldImportItems.loose), empty, plain && !empty, differ[0]);
+    int[] shape = { 0 }; compare(chunk, sections, (pos, there, here) -> { if (!(empty && there.isAir()) && land(there) != land(here)) shape[0]++; });
+    return new Saved(chunk, sections, data.noiseBiomeChunk(), data.blockEntities(), List.copyOf(WorldImportItems.loose), empty, plain && !empty, shape[0]);
+  }
+  /** What a block is of the land's shape: its ground (3), whatever stone, ore or soil it is, water (1), lava (2), or nothing — the air, the trees, the plants. */
+  private static int land(BlockState state) {
+    var fluid = state.getFluidState();
+    return fluid.is(FluidTags.WATER) ? 1 : fluid.is(FluidTags.LAVA) ? 2 : state.isSolid() && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS) ? 3 : 0;
+  }
+  /** Whether a chunk is another land than the one the game made there. */
+  private boolean another(ServerLevel level, Saved saved) { return saved.shape > FOREIGN_AROUND || otherBiomes(level, saved) >= OTHER_BIOMES; }
+  /** The cells of a chunk whose biome is not the game's there — not counted: one the browser could not name, and badlands,
+   * which Space Squid writes where it says nothing. A dimension of one biome tells nothing. */
+  private int otherBiomes(ServerLevel level, Saved saved) {
+    var source = level.getChunkSource().getGenerator().getBiomeSource();
+    if (saved.biomes == null || source.possibleBiomes().size() == 1) return 0;
+    var made = source.createUncachedResolver(level.getChunkSource().randomState()); int others = 0, x0 = saved.chunk.getPos().x() * 4, z0 = saved.chunk.getPos().z() * 4;
+    for (int index = 0; index < saved.sections.length; index++) if (saved.sections[index] != null) for (int i = 0; i < 64; i++) {
+      int x = x0 + (i & 3), y = saved.chunk.getSectionYFromSectionIndex(index) * 4 + (i >> 4), z = z0 + (i >> 2 & 3); var there = saved.biomes.getNoiseBiome(x, y, z);
+      if (!there.is(Biomes.BADLANDS) && !there.equals(made.getNoiseBiome(x, y, z)) && !newerBiomes.contains(made.getNoiseBiome(x, y, z).unwrapKey().orElseThrow().identifier().getPath())) others++;
+    }
+    return others;
+  }
+  /** Whether most chunks of a batch are another land (32 of them looked at). */
+  private boolean pack(ServerLevel level, List<Saved> batch) {
+    int seen = 0, others = 0;
+    for (int i = 0; i < batch.size(); i += Math.max(1, batch.size() / 32)) { seen++; if (another(level, batch.get(i))) others++; }
+    return others * 2 > seen;
   }
   private interface Difference { void at(BlockPos pos, BlockState there, BlockState here); }
   /** Each block the browser world has (`there`) otherwise than the game made it (`here`), from the bottom up. */
@@ -186,9 +219,18 @@ final class WorldImportTerrain extends MinecraftServer {
   /** Whether a chunk is of Space Squid's plain Nether or empty End, the ones it makes with a superflat Overworld: it says no
    * biome, so each is prismarine-chunk's first one, which neither dimension has. */
   private static boolean plain(ServerLevel level, SerializableChunkData saved) {
-    if (level.dimension() == Level.OVERWORLD) return false;
-    for (var data : saved.sectionData()) if (data.chunkSection() != null && data.chunkSection().getBiomes().maybeHas(biome -> !biome.is(Biomes.BADLANDS))) return false;
+    if (level.dimension() == Level.OVERWORLD || saved.noiseBiomeChunk() == null) return false;
+    for (var data : saved.sectionData()) if (data.chunkSection() != null && saved.noiseBiomeChunk().getSection(data.y()).maybeHas(biome -> !biome.is(Biomes.BADLANDS))) return false;
     return true;
+  }
+  /** The biomes a chunk was saved with — a cell of 4 × 4 × 4 blocks each, as the game's until 26.4 —, block by block as the
+   * game draws them from those cells, the ones around it among them (`around`; a chunk that is not there: its own nearest). */
+  private static BiomeResolver biomes(ServerLevel level, Saved saved, Map<ChunkPos, NoiseBiomeChunk> around) {
+    ChunkPos pos = saved.chunk.getPos(); int x0 = pos.x() * 4, z0 = pos.z() * 4;
+    return new CachedChunkBiomeResolver(saved.chunk, (x, y, z) -> {
+      NoiseBiomeChunk there = around.get(new ChunkPos(x >> 2, z >> 2));
+      return there != null ? there.getNoiseBiome(x, y, z) : saved.biomes.getNoiseBiome(Math.clamp(x, x0, x0 + 3), y, Math.clamp(z, z0, z0 + 3));
+    }, BiomeManager.obfuscateSeed(level.getSeed()));
   }
   /** Whether a block newer than 1.21.4 stays, `changed` put around it: one the browser showed as air, unless what bears it —
    * the block under it, behind it for a shelf mushroom — is the browser's (a litter over a hole, on a floor; another
@@ -206,12 +248,12 @@ final class WorldImportTerrain extends MinecraftServer {
    * the trees, ores and caves' plants where the two made them otherwise (the game itself never makes them twice the
    * same: it depends on the order of the chunks) —, then the block entities of those, and what a container of the land
    * holds once it has been opened. The rest stays the game's: its structures, mobs, loot not seen yet, newer blocks.
-   * A chunk that is not the game's land (the plain Nether, a data pack's: over `most` blocks that differ) is the browser's whole, without those.
+   * A chunk that is not the game's land (the plain Nether, a data pack's: `another`) is the browser's whole, without those.
    */
-  private void put(ServerLevel level, Saved saved, int most) {
+  private void put(ServerLevel level, Saved saved, boolean another, Map<ChunkPos, NoiseBiomeChunk> around) {
     LevelChunk chunk = saved.chunk; LevelChunkSection[] sections = saved.sections;
     for (BlockPos pos : chunk.getBlockEntitiesPos()) chunk.getBlockEntity(pos); // (out of their tags before one is replaced)
-    boolean foreign = saved.plain || saved.differ > most;
+    boolean foreign = saved.plain || another;
     Map<BlockPos, BlockState> changed = new LinkedHashMap<>(), newer = new LinkedHashMap<>();
     compare(chunk, sections, (pos, there, here) -> { if (!(saved.empty && there.isAir())) (shownAs(here, there) ? newer : changed).put(pos, there); });
     if (foreign) changed.putAll(newer);
@@ -230,9 +272,13 @@ final class WorldImportTerrain extends MinecraftServer {
       chunk.setAllStarts(Map.of()); chunk.setAllReferences(Map.of());
       // (its biomes too, those the dimension has: the plain Nether's says nothing)
       var known = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes();
-      for (int index = 0; index < sections.length; index++) if (sections[index] instanceof LevelChunkSection was) {
-        LevelChunkSection to = chunk.getSection(index); var own = to.getBiomes();
-        to.fillBiomesFromNoise((x, y, z) -> { var biome = was.getNoiseBiome(x & 3, y & 3, z & 3); return known.contains(biome) ? biome : own.get(x & 3, y & 3, z & 3); }, 0, 0, 0);
+      if (saved.biomes != null) {
+        BiomeResolver was = biomes(level, saved, around);
+        for (int index = 0; index < sections.length; index++) if (sections[index] != null) {
+          LevelChunkSection to = chunk.getSection(index); var own = to.getBiomes();
+          to.fillBiome((x, y, z) -> { var biome = was.getBiome(x, y, z); return known.contains(biome) ? biome : own.get(x & 15, y & 15, z & 15); },
+            chunk.getPos().getMinBlockX(), chunk.getSectionYFromSectionIndex(index) * 16, chunk.getPos().getMinBlockZ());
+        }
       }
     }
     // (a mob the game put where a block of the browser world is now)
@@ -257,6 +303,7 @@ final class WorldImportTerrain extends MinecraftServer {
     WorldImportTerrain server = open(world);
     try {
       for (var entry : config.getAsJsonObject("shown").entrySet()) server.shown.put(entry.getKey(), entry.getValue().getAsString());
+      for (JsonElement biome : config.getAsJsonArray("newerBiomes")) server.newerBiomes.add(biome.getAsString());
       for (ServerLevel level : server.getAllLevels()) {
         Path saved = regions.resolve(level.dimension().identifier().getPath());
         if (Files.isDirectory(saved)) server.merge(level, saved);

@@ -86,6 +86,16 @@ test('only the exact observed Squid light-tag defect is repaired, preserving blo
   assert.equal(again.report.regions[0].chunks[0].repairedLightTag, false);
 });
 
+test('a section whose palette grew past 32 blocks once reloaded — one long too many, which the game refuses the chunk for — is packed as the game reads it', () => {
+  const longs = Array.from({ length: 411 }, (_, i) => i === 410 ? 0n : BigInt(i) * 0x0123456789n + 1n), palette = Array.from({ length: 33 }, (_, i) => ({ Name: [8, `minecraft:b${i}🎮`] }));
+  const section = (data) => ({ sections: [9, [10, [{ Y: [1, 4], block_states: [10, { data: [12, data], palette: [9, [10, palette]] }], SkyLight: [8, 'after'] }]]] });
+  const read = (longs) => { const r = inspectBrowserWorldZip(zip(entries(region(section(longs))))).convertedRegions.get('region/r.0.0.mca'); return readNbt(inflateSync(r.subarray(8197, 8196 + r.readUInt32BE(8192)))); };
+  const [{ block_states: { data, palette: names }, SkyLight }] = read(longs).sections;
+  assert.deepEqual([data, names.length, names[32].Name, SkyLight], [longs.slice(0, 410), 33, 'minecraft:b32🎮', 'after']);
+  // (longs that say something are no defect of that writer: left for the game to judge)
+  assert.equal(read([...longs.slice(0, 410), 7n]).sections[0].block_states.data.length, 411);
+});
+
 test('an emoji world name reads the same in plain UTF-8 (worlds before r18) and in modified UTF-8 (the client since r18)', () => {
   const doc = (nameBytes) => Buffer.concat([Buffer.from([10, 0, 0, 8, 0, 1, 0x4e, nameBytes.length >> 8, nameBytes.length & 255]), nameBytes, Buffer.from([0])]);
   const name = 'Monde 🎮 é';

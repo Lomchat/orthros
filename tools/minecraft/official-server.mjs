@@ -1,8 +1,8 @@
 // The class path of an official Minecraft: Java Edition server, for the tools that read the game's own tables from its
 // classes (creative-tabs.mjs, use-tables.mjs): a version pinned `installed` from the installed release of its server
-// (lock.json `server` or `server.earlier`: data/engines/<id>/, release.json); another one's server jar downloaded from
-// its pinned address, checked by its SHA-1 and size, and its bundle's libraries and server extracted into the cache —
-// read, never served.
+// (lock.json `server` or `server.earlier`: data/engines/<id>/, release.json) — not installed here, from the jar that
+// entry pins, as another version's —; another one's server jar downloaded from its pinned address, checked by its SHA-1
+// and size, and its bundle's libraries and server extracted into the cache — read, never served.
 // Cache: /tmp/orthros-scratch/mcbuild/cache/official-servers/<version>/ (kept for the next run).
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,8 +27,11 @@ export const officialServer = (version, pin, { serverDir } = {}) => {
     if (!installed && !serverDir) throw new Error(`lock.json server: no release of ${version} (server, server.earlier)`)
     const dataDir = fs.existsSync(path.join(root, 'data/engines')) ? path.join(root, 'data') : '/srv/orthros/data'
     const dir = serverDir ?? path.join(dataDir, 'engines', installed.id)
-    const release = JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8'))
-    return { classpath: release.classpath.map(c => path.join(dir, c)), javaMajor: release.javaMajor }
+    if (serverDir || fs.existsSync(path.join(dir, 'release.json'))) {
+      const release = JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8'))
+      return { classpath: release.classpath.map(c => path.join(dir, c)), javaMajor: release.javaMajor }
+    }
+    pin = { server: installed.jar, javaMajor: installed.javaMajor }
   }
   const dir = path.join(SERVERS_CACHE, version)
   const jar = path.join(dir, 'server.jar')
