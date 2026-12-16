@@ -13,7 +13,7 @@
 //   tests: horse boat ice pig camel ghast strider nautilus (all by default). Exit 0 when all pass.
 //   --running <its log> --rcon-password <p>: a scratch server already running, its folder under /tmp/orthros-scratch/
 //   (a copy of FC2M2's Paper with its ViaVersion and ViaBackwards, say: its world flat, offline, RCON on), not started
-//   nor stopped here.
+//   nor stopped here; with it, --version <v> the client's version in place of 26.1 (26.4 on an official 26.4 server).
 // The physics-util of the tree is compiled into <tree>/.orthros-deps/pu-dist (its package has no build: the client bundles
 // its sources); the server (heap 1.5 GB) is started for the check and stopped after it.
 const Module = require('module')
@@ -29,10 +29,11 @@ const SERVER_DIR = arg('--server-dir')
 const PORT = Number(arg('--port', 25920))
 const RCON_PORT = Number(arg('--rcon', 25921))
 const RUNNING_LOG = arg('--running')
-const optionNames = new Set(['--tree', '--server-dir', '--port', '--rcon', '--running', '--rcon-password'])
+const VERSION = arg('--version', '26.1')
+const optionNames = new Set(['--version', '--tree', '--server-dir', '--port', '--rcon', '--running', '--rcon-password'])
 const only = args.filter((a, i) => !a.startsWith('--') && !optionNames.has(args[i - 1]))
-if (!TREE || (!SERVER_DIR && !RUNNING_LOG)) {
-  console.error('usage: vehicles-check.cjs --tree <dev tree> --server-dir <scratch dir> [--port 25920] [--rcon 25921] [test…]')
+if (!TREE || (!SERVER_DIR && !RUNNING_LOG) || (VERSION !== '26.1' && !RUNNING_LOG)) {
+  console.error('usage: vehicles-check.cjs --tree <dev tree> --server-dir <scratch dir> [--port 25920] [--rcon 25921] [test…]; another --version: --running <log>')
   process.exit(2)
 }
 // (never a live server: FC2M2 25565 and its RCON 25575, the private worlds' manager 25580-25588 and 25681-25688)
@@ -64,8 +65,8 @@ Module._resolveFilename = function (request, ...rest) {
   if (request === '@nxg-org/mineflayer-physics-util') return path.join(PU_DIST, 'index.js')
   return resolveFilename.call(this, request, ...rest)
 }
-// (the client's build rebuilds minecraft-data's attribute id mapper of 26.1: scripts/makeOptimizedMcData.mjs; the same)
-const mcData = require('minecraft-data')('26.1')
+// (the client's build rebuilds minecraft-data's attribute id mapper: scripts/makeOptimizedMcData.mjs; the same)
+const mcData = require('minecraft-data')(VERSION)
 ;(() => {
   let mappings
   const find = (node) => {
@@ -154,7 +155,7 @@ async function main () {
   try {
     // (inside the try: the scratch server is stopped whatever fails)
     rcon = await rconConnect(RCON_PORT, RCON_PASSWORD)
-    bot = mineflayer.createBot({ host: '127.0.0.1', port: PORT, username: 'CheckVehicles', version: '26.1', auth: 'offline' })
+    bot = mineflayer.createBot({ host: '127.0.0.1', port: PORT, username: 'CheckVehicles', version: VERSION, auth: 'offline' })
     bot.on('error', (err) => console.error('bot error', err))
     bot.on('kicked', (reason) => console.error('kicked', JSON.stringify(reason)))
     // (refused — a whitelist — or no spawn within a minute: the check stops)

@@ -332,12 +332,12 @@
       }
     },
     "builtInPacks": {
-      "about": "the game's built-in resource packs, offered beside its own as its client offers them (ClientPackSource: Programmer Art, programmer_art; High Contrast, high_contrast — the Accessibility screen's High Contrast selects it): objects of the version's asset index (resources.download.minecraft.net, each checked by its SHA-1), put as they are in a release's app/vanilla-assets/resourcepacks/ with their pack.png and an index of their pack.mcmeta by tools/minecraft/builtin-packs.mjs (install-engine.mjs; dev.sh serve); a player's browser fetches a zip from this site when the player selects the pack (src-patches: src/resourcePack.ts), never from Mojang. 26.3's (26.1's index has other bytes): Programmer Art for pack formats 97 to 98, High Contrast for 29 to 98",
+      "about": "the game's built-in resource packs, offered beside its own as its client offers them (ClientPackSource: Programmer Art, programmer_art; High Contrast, high_contrast — the Accessibility screen's High Contrast selects it): objects of the version's asset index (resources.download.minecraft.net, each checked by its SHA-1), put as they are in a release's app/vanilla-assets/resourcepacks/ with their pack.png and an index of their pack.mcmeta by tools/minecraft/builtin-packs.mjs (install-engine.mjs; dev.sh serve); a player's browser fetches a zip from this site when the player selects the pack (src-patches: src/resourcePack.ts), never from Mojang. High Contrast is 26.3's (pack formats 29 to 98: 26.4's, 100 to 104, has no longer the icons of the menus this client draws, 26.3's); Programmer Art is 26.4's (its asset index, id 36, sha1 cfd8fc68af4ec633025523be2214337b2c1aa96f; formats 97 to 104): 26.3's files, the same bytes, and the bottom of 26.4's jukebox and the spectator menu's icons as 26.3 has them",
       "version": "26.3",
       "assetIndex": { "id": "34", "sha1": "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1", "from": "https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json" },
       "objects": {
         "minecraft/resourcepacks/high_contrast.zip": "3d50584e5111fa2a9d28ab07a5383f9e577ab63e",
-        "minecraft/resourcepacks/programmer_art.zip": "13ab19f0b4dfe3571f8247561f08ea5d98b0dcfa"
+        "minecraft/resourcepacks/programmer_art.zip": "c3a549799670b640fa0e4195255f5f2f7c629100"
       }
     },
     "patches": "tools/minecraft/patches.json",
