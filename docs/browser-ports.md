@@ -4613,7 +4613,8 @@ is now made only while no screen is open. Checked on private 26.4 worlds left de
 click on Ressusciter does nothing, with r19 it respawns. With Raw Input off there is one request only, and r18 has no fault.
 
 The player in the inventory is black for a moment after it opens, in r18 as in r19: the canvas is shown once the skin is on
-it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background.
+it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the window's own background. (Since r20 it
+has the skin of the third person model at once, below.)
 
 `check-create-world.mjs` takes a superflat layer's most common block around the player: this preset has the biome's features,
 and an ore under the player's feet failed it once.
@@ -4654,6 +4655,124 @@ section was being made again (three times, then opened: the land as it was first
 Going back to r18: a chunk with a section past 256 states then does not show (r18 sends it in a form its own client cannot
 read, "Bits per biome is too big"). Nothing of it is lost on disk and it shows again in r19, but r18's own defects are back in the
 meantime: saved blocks drift, and a section that goes past 256 states there is lost.
+
+### Minecraft client r20
+
+Source patches `0175` and `0176` (2026-12-16): the 17 defects two testers met in an evening in a private 26.4 world, all in r18
+already. No change on the servers' side.
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0175-evening-interface` | the player in the inventory dressed and armed; advancements in their places on 26.3 and 26.4; titles, tooltips, icons, the mouse after a container | just below |
+| `0176-evening-world` | a player stands on an idle boat; two riders at their ends; the bed's view; one's own model lies down; chests, large stacks, rockets | below, "An evening in a private world" |
+
+Both change `patches/minecraft-renderer.patch`, merged as sources: `src/three/entities.ts` is the one file they share, without a
+conflict. They meet in the shulker boxes (the inside `0176` gives their model is in the icon, the hand and the portrait
+`0175` draws) and in one's own model (both pose the group named `mesh`). `0176`'s patches of `mineflayer` and of
+`@zardoy/flying-squid` go together: the same encoding of relative moves on both sides.
+
+Seen on the merged build (one browser, two players, a scratch 26.4 server): each of the 17 defects' scenes again, and the
+shulker boxes as icons, in the hands, in the portrait and open in the world. An icon drawn in 3D (a head, a shulker box, a
+shield, a banner) is read back from the GPU, once per look and size: about 140 ms each under SwiftShader, so an inventory
+with 16 such looks fills 2 to 3 s later than r19's the first time it opens there; not measured on a real GPU. In the world r19
+and r20 draw at the same speed (104 ms a frame, one page, the same place).
+
+### The inventory screens after an evening's play
+
+The source patch `0175-evening-interface.patch` (2026-12-16): nine defects two testers met in an evening in a private 26.4 world
+(`data/proof/minecraft-2026-12-15/pw264/evening.json`), all in r18 already. Read in the 26.4 client jar.
+
+- **The player in the inventory wears and holds what he has.** It was a model apart, with the skin alone. It is now the third
+  person's own (the renderer's `Entities.previewPlayer`): made and dressed by the same code (`updateEntityEquipment`: armour,
+  trims, dye, glint, elytra, a head or a block on the head, both hands' items, skin parts, main hand, stuck arrows, an
+  invisible body), with that model's skin and cape, its pose of the moment (walk, swing, flight, the items' arms: the world's
+  model's state, read, never advanced here), dressed again when a stack or a setting changes. `PlayerModelViewer.tsx` draws it
+  each frame as `EntityPortraitWidget.extractEntityInInventoryFollowsMouse` does: 30 GUI pixels a block (20 in creative), its
+  middle 1/16 of a block over the box's, body and head turned by 20° × atan(dx / 40), the view by 20° × atan(dy / 40) about
+  the feet — measured from the eyes since 26.4, from the box's middle before —, under the lights of an entity in a screen. The
+  box is his pose's at a scale of 1 whatever his `scale` attribute, as the game divides his by it; the pose is the client's
+  own (`getBotPose`), which Space Squid and the versions before 1.14 never send him. It
+  shares the mount preview's WebGL renderer, so opening the inventory makes no new one; 0.1 ms a frame on the page's thread.
+  Not done: the red of a hit and the flames on it.
+- **A block held, worn or dropped gives its geometry back** (`getItemMesh`'s `cleanup`, `blockItemCleanup`): one is
+  made for each, and only flat items' were. Third person, a block changed in the player's hand, in an armour stand's and on
+  its head, 16 times: 185 WebGL buffers more in r19, none now; nothing more in the inventory's context after 35 openings.
+- **What the previews hold is lit as the game lights it** (`shadeEntityInUi`, the smithing table's stand too): flat items
+  lost their shine, and blocks, which took no light at all, have their faces' shades.
+- **Advancements** (26.3 and later): the packet has each advancement's place beside its value, not in its display any more;
+  every tab drew all of its advancements on one spot. `advancementsTree.test.ts` decodes a 26.4 server's own packet.
+- **Titles** centred over the window in the furnaces, the brewing stand, the dispenser, the dropper and the crafter
+  (`titleCentered`); in whole font pixels, cut as the game's integers (`centeredText`: CSS's `round()`, Chrome 125), the
+  merchant's and the beacon's labels too.
+- **A slot's tooltip** shows whenever the pointer is on it and nothing is carried, after a click as before one.
+- **Spaces kept** in tooltips (an attribute's line starts with one) and wherever a server writes: window titles, the title, its
+  subtitle, the action bar, boss bars, the held item's name, the death's cause (`white-space: pre`).
+- **The mouse after a container** left open over 5 seconds and closed with Esc. Chrome gives the mouse back without a click to
+  the first request after the page freed it; where raw input is not supported, that first one was refused and the second
+  wanted a click. The refusal is now remembered for the session (`rawInputRefused`): one request. Headless Chromium: 0 of
+  3 given back before, 8 of 8 after. A browser that accepts raw input makes the request it made.
+- **A villager's chosen offer** kept its items only until a key was pressed: the focused button, raised over them.
+- **The blur behind Statistics and Advancements** went away with a shimmering item in view: its glint was blended with the
+  whole screen. An item's icon is now a group of its own (`isolation`).
+- **Icons the store has at 16 pixels**, blurred: the plain shield and banners are drawn as the patterned ones (`plainItemLook`);
+  the heads and skulls, the conduit and the shulker boxes — a dyed one was a plain cube — from the renderer's 3D item in its gui
+  display under `Lighting.ITEMS_3D` (`specialItemIcon.ts`), once per look and size. A dyed shulker box takes the undyed
+  one's display transforms, in the hand too: its model in the store has none, and it was placed without any.
+
+Checked (SwiftShader, French, one browser): each defect seen on r19's build, then the same scene on the new one, on Mojang's
+26.4 server; the portrait, the icons and Advancements on its 26.3 server; the portrait and the icons in a browser world at
+1.21.4. The portrait at scales 0.5 to 3, crouched under a ceiling at 0.5, 1 and 2, crawling, gliding, in a minecart, in the
+creative tab. Not checked: a browser with raw input, a real GPU, 1.12 to 1.20 servers, arrows stuck in the portrait.
+
+Seen on the way, in r19 already, not fixed: what an armour stand wears on its head other than a helmet (a skull, a pumpkin, a
+block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot from the waist (`[0, 12, 0]`), where
+`headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'.
+
+### An evening in a private world: boats, beds, chests, thrown items
+
+Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
+the world itself, all of it in r18 too, is mended by `0176-evening-world.patch` (2026-12-16). Its renderer
+part is in `patches/minecraft-renderer.patch`.
+
+- **Getting off a boat on water.** The player stood on it, fell through, was pulled back, without end. Two causes. mineflayer
+  predicted the idle boat (it sank to the bottom until the server's next word): `src/mineflayer/entityPrediction.ts` now keeps
+  the prediction for what the game's own client moves — dropped items, experience orbs, lit TNT, falling blocks — and drops it
+  for everything else (a list of what not to predict forgot something each time: boats, minecarts, every mob on the ground).
+  And the server puts the player on the boat's top as *it* has it, while the client knows the boat to 1/4096 of a block at
+  best, 0.003 at worst (`ServerEntity.sendChanges`): a hair higher, the feet are in the boat and it holds him no more.
+  `entityCollisions.ts` takes a boat's top within 0.003 of the feet for where he stands. Vanilla's own client has no such
+  tolerance in its code (`javap`; not played here).
+- **Relative moves** are decoded as `VecDeltaCodec` does (mineflayer's `moveFromServerPosition`), and Space Squid encodes them
+  so (`updatePositions.js`): a dropped item at rest was known a hair under its floor, and its prediction fell through it — in
+  a browser world an item lying at y 101 was at y 69 for the client, where it was drawn at the next change of its stack.
+- **Two in a boat**: the rider's seat is ahead of the boat's middle in the direction it faces (`getBoatPassengerWorldPosition`
+  had z the wrong way round: right to the east and west, reversed to the north and south); a chest boat's rider sits 0.15 ahead. The
+  passenger sees the floor dry and the driver's paddles turn (`boatRenderHints.ts`: the local boat physics are the driver's).
+- **The player's own model in third person** swims, glides, spins, sleeps and dies lying down: its group had no name, and
+  `applyRootPose` looks for `mesh`.
+- **Asleep**, the first-person camera is turned from the bed's head to its foot, level, 0.15 over the eyes, and no hand is drawn
+  (`Camera.alignWithEntity`; `src/bedView.ts`, the player state's `bedCameraYaw`, `cameraShake.ts`); `gameCamera.ts` says the same.
+- **Chests, shulker boxes, decorated pots and a bell's body** are lit as their block entity renderers light them: the block's
+  own light on the whole model (a double chest's brighter half), an entity's shading by face (`vertexShading.ts`
+  `getEntityShading`), no ambient occlusion (`blockEntityParts.ts` `blockEntityLight`, both meshers). A chest's lid and base share
+  a row of pixels, of the same colours in the game's textures; smooth lighting gave them two shades, which fought for the same
+  depth: the flickering line. The single, trapped and ender chests have `ChestModel`'s whole boxes (open, they had no inside),
+  the shulker boxes their rims and their inside, and the blocks against them are no longer culled (`blockEntityTextures.ts`,
+  `faceOcclusion.ts`): an open one showed the sky. Not done: a lid turned open keeps the shading it has closed.
+- **Large stacks in the dark**: every mesh of an entity that uses the world's shared material gets the entity's own copy of it
+  (`entityLightController.ts`); the third copy of a stack and the next ones stayed white.
+- **Rockets, a ghast's and a blaze's fireballs, eyes of ender** are drawn from their item, as the other thrown items
+  (`entity/thrownItems.ts`: the fireballs' scales, a rocket shot at an angle lying along its flight, none drawn for the rocket that pulls a
+  glider). Their old models asked for textures the release never had: nothing was drawn, and the failed load was an uncaught
+  page error. A texture that does not load is now said once in the console.
+
+Looked at before (r19) and after on a scratch 26.4 server (SwiftShader, one browser): the stacks at night, the chests, the bed
+in first and third person, the idle boat, two players in a boat facing south and north, swimming, the rockets, fireballs and eye
+of ender. After only: gliding, death, the open chests and shulker boxes, the passenger's paddles, a chest boat, a glider's
+rocket. Standing on the idle boat for 5 s after seven landings: 0 corrections in six, 4 in one (off a boat still gliding); W walks off
+it. Also after only: the items, the chests, the bed and the boat on a 26.3 server; in browser worlds the items, the chest,
+the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
+sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
 
 ### What a first visit downloads
 
@@ -4721,7 +4840,8 @@ the world shown at 50.6 and 49.8 s with 3,541 and 3,530 KB over HTTP — by r16'
 where r16 took 68.9 s and 4,697 KB the same day. With the eight of r18 (2026-12-16): 1,780 KB before the title screen, 1,103 more for a
 join, the world shown at 50.1 s with 3,533 KB over HTTP (other checks running on the machine). With r19's two
 (2026-12-16): 1,782 KB and 1,103, the world shown at 51.0 s with 3,540 KB; by `check-worlds.mjs --net 85` a new private world
-on the 26.4 server drawn 22.4 s after Create with 3,882 KB.
+on the 26.4 server drawn 22.4 s after Create with 3,882 KB. With r20's two (2026-12-16): 1,785 KB and 1,103, the world shown
+at 50.8 s with 3,539 KB.
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -6159,7 +6279,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   scratch Paper 26.3 server (ViaVersion, ViaBackwards, the client on 26.1): by day "Respawn point set" and the refusal
   in the action bar, a bow in the hand not drawn; at night the in-bed screen, a chat line sent with it staying open, the
   fade, the morning closing it; Leave Bed with a line typed (the chat left open with it); Esc. The sleeper lies on the
-  bed ("Animations and poses"). Not done: the first-person camera at the bed.
+  bed ("Animations and poses"), the player himself too in third person; in first person his view is the bed's ("An
+  evening in a private world").
 - **Death and game events** as the game shows them (`src-patches/0032-death-and-game-events.patch`: the client's
   `src/react/DeathScreen*.tsx`, `src/gameEvents.ts`, `src/react/WinScreen.tsx`, `src/react/GameEventOverlays.tsx`, a
   mineflayer `game.js` change; 2026-12-11, read in the 26.3 client's `DeathScreen`, `ConfirmScreen`, `WinScreen`,
@@ -8890,7 +9011,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     item/shield), orthographic, at the slot's resolution as the game draws a 3D item there (16 pixels × the GUI scale ×
     the device's pixel ratio, at most 128; one icon per look and size), its faces
     shaded by the GUI's flat item lighting (gui_light front: `ITEMS_FLAT`, min(1, 0.6 × both lights + 0.4)); until it is
-    drawn (its textures loading) the plain icon shows and the slot asks again at the next tick.
+    drawn (its textures loading) the plain icon shows and the slot asks again at the next tick. (Plain ones too since
+    `0175-evening-interface.patch`, above.)
   - *Banners sway* (BannerRenderer: each flag turned about its top edge by (−0.0125 + 0.01 cos(2π t)) π, t =
     (floorMod(x·7 + y·9 + z·13 + gameTime, 100) + partial tick) / 100: between −0.45° and −4.05°, its bottom out from
     the pole or wall, neighbours out of phase): the cloth of the block's model is meshed with the animated parts
@@ -8968,7 +9090,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   1.2 above it, coloured by its note / 24, none for a mob head's or custom head's sound). Their moving parts — a chest's
   lid and latch, a shulker box's lid, a bell's body, the whole pot, found in the block's own model (mc-assets') — leave
   the section's static mesh for its "animated parts", one small mesh per section drawn with the terrain's shader (the
-  same light, ambient occlusion and fog as the rest of the block: a closed chest looks as before), its vertices turned
+  same light and fog as the rest of the block: "An evening in a private world"), its vertices turned
   about the part's pivot only while it moves; a section meshed again keeps an open lid open. With sun shadows on, the
   parts cast as the rest of the block (a depth caster per parts mesh in the shadow pass, `modules/sunShadows.ts`; the
   map is drawn again, at most twice a second, while a part moves). The ender chest no longer faces backwards (mc-assets'
