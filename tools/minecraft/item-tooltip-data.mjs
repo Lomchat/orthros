@@ -29,8 +29,8 @@
 // the block entity types' order, the mobs not allowed in peaceful, each item's default components) is in a file of its
 // own per later version, loaded by the client on such a server (itemTooltipTables.ts): the same command with --newer
 //   node tools/minecraft/item-tooltip-data.mjs --newer --out <client tree>/src/react/inventory/itemTooltipData-26.3.json --version 26.3
-//   … itemTooltipData-26.4.json --version 26.4   (a version whose server is not installed: from its pinned jar,
-//     lock.json blockSounds.versions)
+//   … itemTooltipData-26.4.json --version 26.4   (a version whose server is not installed: from its pinned jar —
+//     official-server.mjs —, of lock.json server, server.earlier or blockSounds.versions)
 // Its scratch (the reports) goes to /tmp/orthros-scratch/mcbuild/cache/item-tooltip-data/, removed at the end.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -39,25 +39,22 @@ import { fileURLToPath } from 'node:url'
 import { officialServer } from './official-server.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const root = path.resolve(here, '../..')
 const args = process.argv.slice(2)
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def }
 const lock = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8'))
-const dataDir = fs.existsSync(path.join(root, 'data/engines')) ? path.join(root, 'data') : '/srv/orthros/data'
 const newer = args.includes('--newer')
 const version = opt('--version', '26.1.2')
 const pin = [lock.server, ...(lock.server.earlier ?? [])].find(s => s.version === version)
-// (not installed: its pinned jar's class path, as release.json gives an installed one's)
-const pinned = !pin && lock.client.blockSounds.versions[version]
-if (!pin && !pinned && !args.includes('--server-dir')) { console.error(`lock.json server: no release of ${version} (server, server.earlier)`); process.exit(2) }
-const serverDir = opt('--server-dir', path.join(dataDir, 'engines', pin?.id ?? ''))
+const pinned = pin ? { server: 'installed' } : lock.client.blockSounds.versions[version]
+const serverDir = opt('--server-dir')
+if (!pinned && !serverDir) { console.error(`lock.json server: no release of ${version} (server, server.earlier)`); process.exit(2) }
 const out = opt('--out')
 if (!out) { console.error('usage: item-tooltip-data.mjs --out <file> [--version <v>] [--server-dir <dir>] [--java <java>] [--protocol <protocol.json>]'); process.exit(2) }
-const release = pinned && !args.includes('--server-dir')
-  ? { version, ...officialServer(version, pinned) }
-  : JSON.parse(fs.readFileSync(path.join(serverDir, 'release.json'), 'utf8'))
+const release = serverDir
+  ? JSON.parse(fs.readFileSync(path.join(serverDir, 'release.json'), 'utf8'))
+  : { version, ...officialServer(version, pinned) }
 const java = opt('--java', process.env.ORTHROS_JAVA ?? [`/usr/lib/jvm/java-${release.javaMajor}-openjdk-amd64/bin/java`].find(j => fs.existsSync(j)) ?? 'java')
-const jars = release.classpath.map(c => path.resolve(serverDir, c))
+const jars = release.classpath.map(c => path.resolve(serverDir ?? '/', c))
 const classpath = jars.join(':')
 const serverJar = jars.find(c => /\/versions\/[^/]+\/server-[^/]+\.jar$/.test(c))
 const scratch = '/tmp/orthros-scratch/mcbuild/cache/item-tooltip-data'

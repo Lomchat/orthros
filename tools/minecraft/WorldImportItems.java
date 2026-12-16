@@ -1,6 +1,6 @@
 // The stacks, block states and block entities of a Space Squid 1.21.4 save, for the copy of a browser world
 // (world-import.md): what its writers do differently from 1.21.4 brought to that version's format (4189), then each one
-// taken through Mojang's own DataFixer and read by the pinned 26.3 server's own codecs and block entities. Nothing is
+// taken through Mojang's own DataFixer and read by the pinned server's own codecs and block entities. Nothing is
 // refused for its kind: only what the game itself would drop or change on reading it, with its name in the refusal.
 import java.nio.file.*;
 import java.util.*;
@@ -26,9 +26,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 
 class WorldImportItems {
-  /** 1.21.4, the version of Space Squid's chunks and names; 26.3; 1.20.4, the last version whose stacks had a `tag`;
-   * the last one whose furnaces counted in BurnTime and CookTime (BlockEntityFurnaceBurnTimeFix is 4181's). */
-  static final int SOURCE = 4189, TARGET = 5023, TAGGED = 3700, BURN_TIME = 4180;
+  /** 1.21.4, the version of Space Squid's chunks and names; 1.20.4, the last version whose stacks had a `tag`; the last one
+   * whose furnaces counted in BurnTime and CookTime (BlockEntityFurnaceBurnTimeFix is 4181's). */
+  static final int SOURCE = 4189, TAGGED = 3700, BURN_TIME = 4180;
+  /** The server's own version, which the copy is brought to. */
+  static final int TARGET;
+  static { SharedConstants.tryDetectVersion(); TARGET = SharedConstants.getCurrentVersion().dataVersion().version(); }
 
   /** The copy refused: `code` says what (world-import.mjs refusalReason), `detail` names it. */
   static final class Refused extends IllegalArgumentException {
@@ -40,8 +43,7 @@ class WorldImportItems {
   private static HolderLookup.Provider lookup;
   static void initialize() {
     if (lookup != null) return;
-    SharedConstants.tryDetectVersion(); net.minecraft.server.Bootstrap.bootStrap();
-    need(SharedConstants.getCurrentVersion().dataVersion().version() == TARGET, "source-target-version", "");
+    net.minecraft.server.Bootstrap.bootStrap();
     lookup = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
     if (!BuiltInRegistries.ITEM.getOptional(Identifier.parse("minecraft:stone")).orElseThrow().builtInRegistryHolder().areComponentsBound())
       BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup).forEach(pending -> pending.apply());
@@ -81,7 +83,7 @@ class WorldImportItems {
     if (saved.contains("Slot")) { need(saved.get("Slot") instanceof NumericTag, "source-item", id); out.putByte("Slot", saved.getByteOr("Slot", (byte)0)); }
     return out;
   }
-  /** A 1.21.4 stack as 26.3 reads it once upgraded, or the copy refused: its id kept (a renamed item is the same one). */
+  /** A 1.21.4 stack as the server reads it once upgraded, or the copy refused: its id kept (a renamed item is the same one). */
   static ItemStack read(CompoundTag stack) {
     CompoundTag alone = stack.copy(); alone.remove("Slot"); alone.putInt("count", 1);
     String id = stack.getStringOr("id", "");
@@ -151,7 +153,7 @@ class WorldImportItems {
   }
 
   private static final Map<CompoundTag, BlockState> states = new HashMap<>();
-  /** A 1.21.4 block state in 26.3 (a renamed block is the same one): every property it was saved with kept, or refused. */
+  /** A 1.21.4 block state in the server's version (a renamed block is the same one): every property it was saved with kept, or refused. */
   static BlockState state(CompoundTag saved) {
     BlockState known = states.get(saved);
     if (known == null) states.put(saved.copy(), known = fixedState(saved));
@@ -169,7 +171,7 @@ class WorldImportItems {
     return state;
   }
 
-  /** A block entity of `state` at `pos` in 1.21.4's format, read without a loss by 26.3 — or null: the one left by a
+  /** A block entity of `state` at `pos` in 1.21.4's format, read without a loss by the server — or null: the one left by a
    * block that is gone (the browser world never shows it, the game drops it). */
   static CompoundTag blockEntity(CompoundTag saved, BlockState state, BlockPos pos) {
     if (!(state.getBlock() instanceof EntityBlock block)) return null;
@@ -195,7 +197,7 @@ class WorldImportItems {
     var problems = new ProblemReporter.Collector();
     CompoundTag fixed = fix(References.BLOCK_ENTITY, out, SOURCE, TARGET);
     entity.loadWithComponents(TagValueInput.create(problems, lookup, fixed));
-    need(problems.isEmpty(), "source-block-entity", type);
+    need(!problems.hasAnyProblems(), "source-block-entity", type);
     if (entity instanceof Container container && out.contains("Items") && !out.contains("LootTable")) {
       int there = 0; for (ItemStack stack : container) if (!stack.isEmpty()) there++;
       need(there == out.getListOrEmpty("Items").size(), "source-block-entity", type);

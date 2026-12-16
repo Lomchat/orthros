@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { gunzipSync, gzipSync, deflateSync, inflateSync } from 'node:zlib';
 import { browserWorldMaterializationPlan, materializeBrowserWorld, WorldImportTimeout } from '../tools/minecraft/world-import-materialize.mjs';
-import { refusalReason } from '../tools/minecraft/world-import.mjs';
+import { BLOCKS, refusalReason } from '../tools/minecraft/world-import.mjs';
 import { offlineUuid, readNbt } from '../src/server/ports/minecraft-worlds.js';
 import { readWorldOptions } from '../src/server/ports/minecraft-world-options.js';
 import { FULL } from './depth.js';
@@ -82,12 +82,12 @@ test('materialization keeps played columns, derives settings from source and bin
   ]) assert.throws(() => browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'), (error) => error.code === code && refusalReason(error.code) === reason);
 });
 
-// The whole conversion by the installed 26.3 server's own code: everything an ordinary survival player has, as the game
+// The whole conversion by the code of the server it is made for (world-import-blocks.json `target`): everything an ordinary survival player has, as the game
 // reads it, then a world the game makes again around what was built there. JVM runs of 5-15 s: at full depth only
 // (make test-full), where the server (or $ORTHROS_MC_SERVER_DIR) and its Java are installed.
-const serverDir = process.env.ORTHROS_MC_SERVER_DIR ?? new URL('../data/engines/minecraft-server-26.3', import.meta.url).pathname, java = '/usr/lib/jvm/java-25-openjdk-amd64/bin/java';
+const serverDir = process.env.ORTHROS_MC_SERVER_DIR ?? new URL(`../data/engines/minecraft-server-${BLOCKS.target.version}`, import.meta.url).pathname, java = '/usr/lib/jvm/java-25-openjdk-amd64/bin/java';
 const installed = existsSync(`${serverDir}/release.json`) && existsSync(java);
-test('the 26.3 server reads all a survival player had in the browser world, and a refusal names what stands in the way', { skip: !FULL || !installed }, async () => {
+test('the server reads all a survival player had in the browser world, and a refusal names what stands in the way', { skip: !FULL || !installed }, async () => {
   const base = '/tmp/orthros-scratch/world-import-materialize-unit'; await fs.mkdir(base, { recursive: true });
   const dir = await fs.mkdtemp(base + '/jvm-'), read = async (file) => readNbt(gunzipSync(await fs.readFile(`${dir}/world/${file}`)));
   const options = { player: 'ImportDest', java, serverDir, release: JSON.parse(readFileSync(`${serverDir}/release.json`)) };
@@ -135,7 +135,7 @@ test('the 26.3 server reads all a survival player had in the browser world, and 
     assert.ok((await chunksOf('the_end/entities')).some((c) => c.Entities.some((e) => e.id === 'minecraft:end_crystal')));
     // the Nether: the chunk as it was left with the dimension's biomes, the game's own land started around it; the chest full of whole stacks, the rest lying by it
     const land = await chunksOf('the_nether/region'), made = land.find((c) => c.xPos === 0 && c.zPos === 0), names = (c, y, what = 'block_states') => c.sections.find((s) => s.Y === y)[what].palette.map((p) => p.id ?? p[''] ?? p);
-    assert.deepEqual([names(made, 0), names(made, 4).toSorted(), made.Status, made.isLightOn, names(made, 4, 'biomes').includes('minecraft:badlands')], [['minecraft:air'], ['minecraft:air', 'minecraft:chest'], 'minecraft:full', 1, false]);
+    assert.deepEqual([names(made, 0), names(made, 4).toSorted(), made.status, made.isLightOn, names(made, 4, 'biomes').includes('minecraft:badlands')], [['minecraft:air'], ['minecraft:air', 'minecraft:chest'], 'minecraft:full', 1, false]);
     assert.ok(names(land.find((c) => c.xPos === 1 && c.zPos === 0), 0).includes('minecraft:bedrock'));
     const lying = (await chunksOf('the_nether/entities')).flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:item')), chest = made.block_entities.find((e) => e.id === 'minecraft:chest');
     assert.deepEqual([chest.Items.length, chest.Items[0].count, chest.Items[1].count, lying.length, lying.reduce((n, e) => n + (e.Item.count ?? 1), 0), lying[0].Age], [27, 16, 16, 27, 27, -32768]);
@@ -157,7 +157,9 @@ test('abort, an existing destination and a machine too slow cannot destroy pre-e
     await fs.mkdir(world); await fs.writeFile(world + '/precious', 'preserve');
     // No real JVM is needed to exercise the ownership boundary after successful helper compilation.
     await fs.writeFile(fakeJava, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-    const options = { player: 'ImportDest', java: fakeJava, serverDir: dir, release: { version: '26.3', dataVersion: 5023, classpath: [] } };
+    const options = { player: 'ImportDest', java: fakeJava, serverDir: dir, release: { ...BLOCKS.target, classpath: [] } };
+    // (nor one for a server these tools are not made for: its classes are others)
+    await assert.rejects(materializeBrowserWorld(source(), world, { ...options, release: { ...options.release, dataVersion: BLOCKS.target.dataVersion - 1 } }), { code: 'source-target-version' });
     await assert.rejects(materializeBrowserWorld(source(), world, options), { code: 'EEXIST' });
     assert.equal(await fs.readFile(world + '/precious', 'utf8'), 'preserve');
     const controller = new AbortController(); controller.abort();

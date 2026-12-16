@@ -22,10 +22,11 @@
 // to the client (its default then 2, a computer's 10): what a slow link carries depends on it. --terrain: the default
 // world type instead of superflat — real terrain, whose chunks weigh several times a flat one's (a superflat area at
 // distance 8 came whole before the player spawned, ~0.7 KB a column: nothing for a slow link to carry after).
+// --requests <file>: the requests until the new world was drawn, as check.mjs writes them (first-download.mjs --requests).
 // Start it through the browser slot guard:
 //   ORTHROS_CHECK_PASSWORD=… tools/with-browser-slot.sh node tools/minecraft/check-worlds.mjs <manifest> --account <name>
 //     | --guest <code> [--account <name>]
-//     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>] [--distance <n>] [--terrain]
+//     [--url http://127.0.0.1:8080] [--restart] [--deadline 400] [--net <KB/s>] [--distance <n>] [--terrain] [--requests <file>]
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 
@@ -62,7 +63,11 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   // (the bytes it took over HTTP — compressed, headers included — until the new world was drawn)
   let bytes = 0, counting = true;
-  page.on('requestfinished', async (r) => { try { const z = await r.sizes(); if (counting) bytes += z.responseBodySize + z.responseHeadersSize; } catch { /* gone */ } });
+  const requests = [];
+  page.on('requestfinished', async (r) => { try {
+    const z = await r.sizes(), n = z.responseBodySize + z.responseHeadersSize, t = r.timing(); if (!counting) return;
+    bytes += n; requests.push({ url: r.url().replace(base, ''), start: Math.round(t.startTime - t0) / 1000, end: Math.round(t.startTime + t.responseEnd - t0) / 1000, KB: Math.round(n / 102.4) / 10 });
+  } catch { /* gone */ } });
   page.on('console', (m) => { if (m.type() === 'error' && consoleErrors.length < 10) consoleErrors.push(m.text().slice(0, 300)); });
   await page.goto(`${base}${listed.launchUrl}`);
   await page.waitForSelector('#mcName');
@@ -110,6 +115,7 @@ try {
   const first = await spawned('created and joined', created);
   counting = false;
   log(`BYTES ${Math.round(bytes / 1024)} KB over HTTP before the world was drawn`);
+  if (arg('--requests')) fs.writeFileSync(arg('--requests'), JSON.stringify({ manifest: name, engine: listed.version, net: arg('--net') ?? null, join: (created - t0) / 1000, shown: +at(), requests }, null, 1));
   worldId = (await (await api(`/api/minecraft/${encodeURIComponent(name)}/worlds`)).json()).worlds?.find((w) => w.name === `Vérification ${player}`)?.id;
   // (--net: the slow link watched 30 s in the world — keep-alives answered, chunk batches received, still connected)
   let thin = null;

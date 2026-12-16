@@ -1,6 +1,7 @@
 // Validate the current Space Squid 1.21.4 export: its Overworld, Nether and End. Offline inspection and staging keep the
 // original archive and all source files. The private-world manager uses the same validation before materializing a copy.
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { crc32, gunzipSync, inflateSync, inflateRawSync, gzipSync, deflateSync } from 'node:zlib';
@@ -13,6 +14,10 @@ import { WORLD_IMPORT_ZIP_MAX } from '../../src/server/ports/minecraft-world-upl
 export const IMPORT_LIMITS = Object.freeze({ zipBytes: WORLD_IMPORT_ZIP_MAX, expandedBytes: 192 * 1024 * 1024,
   fileBytes: 32 * 1024 * 1024, entries: 4096, nbtBytes: 2 * 1024 * 1024, totalNbtBytes: 2048 * 1024 * 1024, chunks: 10_240 });
 const SOURCE_VERSION = '1.21.4', SOURCE_DATA_VERSION = 4189;
+/** What world-import-blocks.mjs says: the server the copies are made for (`target`), the blocks and the biomes a browser world showed as another (`shown`, `newerBiomes`) or had not (`laterBiomes`). */
+export const BLOCKS = JSON.parse(readFileSync(new URL('./world-import-blocks.json', import.meta.url), 'utf8'));
+/** Whether `release` (a server's release.json) is the one these tools copy browser worlds for. */
+export const importsInto = (release) => release?.version === BLOCKS.target.version && release.dataVersion === BLOCKS.target.dataVersion;
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 export class WorldImportError extends Error {
   constructor(code, detail = '') { super(`world import: ${code}${detail ? ` (${detail})` : ''}`); this.code = code; this.detail = String(detail); }
@@ -98,11 +103,13 @@ export function readBrowserWorldZip(input) {
 
 /** Validate NBT before the existing shared value reader sees it: bounded nodes/depth/counts, unique names, exact end.
  * Retain the embedded player's raw compound, so extracting it changes neither inventory tag types nor stack data.
- * `foreign`: the strings Java cannot read as they are written (javaNbt). */
+ * `foreign`: the strings Java cannot read as they are written; `surplus`: a chunk's sections whose blocks are packed in
+ * more longs than the game reads, the last ones empty (javaNbt). */
 function nbtDocument(buf) {
   need(buf.length > 3 && buf.length <= IMPORT_LIMITS.nbtBytes, 'nbt-size');
   let at = 0, nodes = 0, playerPayload;
-  const foreign = [];
+  const foreign = [], surplus = [];
+  let blocks = {}; // (of the section being read: its palette's size, its packed array)
   const take = (n) => { need(Number.isSafeInteger(n) && n >= 0 && at + n <= buf.length, 'nbt-truncated'); const from = at; at += n; return from; };
   const byte = () => buf.readUInt8(take(1));
   const count = () => { const n = buf.readInt32BE(take(4)); need(n >= 0 && n <= IMPORT_LIMITS.nbtBytes, 'nbt-count'); return n; };
@@ -114,41 +121,60 @@ function nbtDocument(buf) {
   const payload = (type, depth, where) => {
     need(depth <= 64 && ++nodes <= 200_000, 'nbt-complexity');
     if (type >= 1 && type <= 6) { take([0, 1, 2, 4, 8, 4, 8][type]); return; }
-    if (type === 7 || type === 11 || type === 12) { take(count() * (type === 7 ? 1 : type === 11 ? 4 : 8)); return; }
+    if (type === 7 || type === 11 || type === 12) {
+      const n = count();
+      if (where === 'sections[].block_states.data' && type === 12) blocks.data = [at, n];
+      take(n * (type === 7 ? 1 : type === 11 ? 4 : 8)); return;
+    }
     if (type === 8) { text(); return; }
     if (type === 9) {
       const child = byte(), n = count();
       need(child <= 12 && n <= 200_000 && (child !== 0 || n === 0), 'nbt-list');
-      for (let i = 0; i < n; i++) payload(child, depth + 1, '');
+      if (where === 'sections[].block_states.palette') blocks.palette = n;
+      for (let i = 0; i < n; i++) payload(child, depth + 1, where && `${where}[]`);
       return;
     }
     need(type === 10, 'nbt-type');
     const start = at, names = new Set();
+    if (where === 'sections[].block_states') blocks = {};
     for (let child = byte(); child !== 0; child = byte()) {
       const name = text();
       need(!names.has(name) && !['__proto__', 'constructor', 'prototype'].includes(name), 'nbt-duplicate-or-unsafe-name');
       names.add(name); payload(child, depth + 1, where ? `${where}.${name}` : name);
     }
     if (where === 'Data.Player') playerPayload = buf.subarray(start, at);
+    if (where === 'sections[].block_states' && blocks.data && blocks.palette > 1) {
+      const [from, n] = blocks.data, kept = Math.ceil(4096 / Math.floor(64 / Math.max(4, Math.ceil(Math.log2(blocks.palette)))));
+      if (n > kept && buf.subarray(from + kept * 8, from + n * 8).every((b) => b === 0)) surplus.push([from, kept, n]);
+    }
   };
   need(byte() === 10, 'nbt-root'); text(); payload(10, 0, '');
   need(at === buf.length, 'nbt-trailing', `${at}/${buf.length}`);
-  return { value: readNbt(buf), playerPayload, foreign };
+  return { value: readNbt(buf), playerPayload, foreign, surplus };
 }
-/** The same document with the strings as Java writes them: prismarine-nbt writes UTF-8, the game reads its "modified
- * UTF-8" (DataInput.readUTF: a character above U+FFFF as its two surrogates, U+0000 in two bytes) — one emoji in a name
- * and it reads nothing of the document. Untouched, the same buffer, without one. */
-export function javaNbt(buf, foreign = nbtDocument(buf).foreign) {
-  if (!foreign.length) return buf;
-  const parts = []; let from = 0;
+/** The same document as the game reads it (untouched, the same buffer, when it is already):
+ * - its strings as Java writes them: prismarine-nbt writes UTF-8, the game reads its "modified UTF-8" (DataInput.readUTF: a
+ *   character above U+FFFF as its two surrogates, U+0000 in two bytes) — one emoji in a name and it reads nothing of the document;
+ * - a section's blocks in as many longs as their palette asks: prismarine-chunk writes one too many (or a few) once the
+ *   palette of a section read from a file has grown past 32 blocks (4096 values of 5 bits fill 341 longs and a third, it
+ *   counted the whole last one's), and the game refuses the chunk for it. */
+export function javaNbt(buf, { foreign, surplus } = nbtDocument(buf)) {
+  if (!foreign.length && !surplus.length) return buf;
+  const edits = []; // ([from, to, the bytes in their place])
   for (const [start, end] of foreign) {
     const units = [...decodeModifiedUtf8(buf, start, end)].flatMap((c) => c === '\0' ? [Buffer.from([0xc0, 0x80])] : c.length === 1 ? [Buffer.from(c)]
       : [0, 1].map((i) => { const u = c.charCodeAt(i); return Buffer.from([0xe0 | u >> 12, 0x80 | u >> 6 & 63, 0x80 | u & 63]); }));
     const bytes = Buffer.concat(units), length = Buffer.alloc(2);
     need(bytes.length <= 65535, 'nbt-size');
     length.writeUInt16BE(bytes.length);
-    parts.push(buf.subarray(from, start - 2), length, bytes); from = end;
+    edits.push([start - 2, end, Buffer.concat([length, bytes])]);
   }
+  for (const [from, kept, n] of surplus) {
+    const count = Buffer.alloc(4); count.writeInt32BE(kept);
+    edits.push([from - 4, from, count], [from + kept * 8, from + n * 8, Buffer.alloc(0)]);
+  }
+  const parts = []; let from = 0;
+  for (const [start, end, bytes] of edits.sort((a, b) => a[0] - b[0])) { parts.push(buf.subarray(from, start), bytes); from = end; }
   return Buffer.concat([...parts, buf.subarray(from)]);
 }
 const decompress = (compressed, kind) => {
@@ -197,7 +223,7 @@ export function inspectBrowserRegion(buf, regionX, regionZ, budget = { chunks: 0
     const raw = decompress(buf.subarray(start + 5, start + 4 + length), 'zlib');
     need((budget.nbtBytes += raw.length) <= IMPORT_LIMITS.totalNbtBytes, 'region-nbt-limit');
     const normalized = kind === 'region' ? repairBrowserChunkNbt(raw) : { data: raw, repaired: false };
-    const { value: chunk, foreign } = nbtDocument(normalized.data), data = javaNbt(normalized.data, foreign);
+    const read = nbtDocument(normalized.data), { value: chunk } = read, data = javaNbt(normalized.data, read);
     const x = regionX * 32 + slot % 32, z = regionZ * 32 + Math.floor(slot / 32);
     need(chunk.DataVersion === SOURCE_DATA_VERSION, 'source-version', chunk.DataVersion);
     if (kind === 'region') {
@@ -302,7 +328,7 @@ export function inspectBrowserWorldZip(input, playerId) {
     zipSha256: sha256(zip), bytes: zip.length, expandedBytes: [...files.values()].reduce((n, b) => n + b.length, 0),
     files: [...files].map(([name, b]) => ({ name, bytes: b.length, sha256: sha256(b) })), regions,
     player: { position: data.Player.Pos, inventoryEntries: data.Player.Inventory?.length ?? 0 },
-    requiredBeforeActivation: ['materialize it with the 26.3 server: file and player fixers, terrain generated with the changed blocks',
+    requiredBeforeActivation: [`materialize it with the ${BLOCKS.target.version} server: file and player fixers, terrain generated with the changed blocks`,
       'publish the complete copy through the private-world manager under its owner and quota'],
   } };
 }

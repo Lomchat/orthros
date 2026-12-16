@@ -17,7 +17,7 @@
 // stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
 // in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
 // none); each dig and use acknowledged after its block changes (a creative dig, a door, a bucket) and a bucket's sound
-// not sent back to its user. It fails on a tree without Orthros' patch of
+// not sent back to its user; a section of more than 32 blocks saved as the game reads it. It fails on a tree without Orthros' patch of
 // Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
@@ -382,6 +382,31 @@ async function main() {
   await worldSettings();
   await acknowledgements();
   await protocolFixes();
+  await packedSections();
+}
+
+/** A section loaded again and built in, its palette grown past 32 blocks: saved in as many longs as the game reads (one more, and it refuses the chunk: an exported world loses it). */
+async function packedSections() {
+  const world = path.join(scratch, 'packed'), { inflateSync } = await import('node:zlib'), nbt = req('prismarine-nbt'), { Vec3 } = req('vec3');
+  for (const [turn, names] of [/_planks$|_log$/, /_wool$|_terracotta$/].entries()) {
+    const { serv, player, stop } = await start(world), chunk = player.position.floored().scaled(1 / 16).floored();
+    const blocks = serv.mcData.blocksArray.filter((b) => names.test(b.name)).slice(0, 24);
+    for (const [i, block] of blocks.entries()) await serv.setBlock(serv.overworld, new Vec3(chunk.x * 16 + i % 16, 14, chunk.z * 16 + turn * 4 + (i >> 4)), block.defaultState);
+    await serv.saveEverything();
+    await stop();
+    await sleep(300);
+  }
+  const sizes = [];
+  for (const file of fs.readdirSync(path.join(world, 'region'))) {
+    const region = fs.readFileSync(path.join(world, 'region', file));
+    for (let i = 0; i < 1024 && region.length; i++) {
+      const at = (region.readUInt32BE(i * 4) >>> 8) * 4096; if (!at) continue;
+      for (const { block_states: { palette, data } } of nbt.simplify(nbt.parseUncompressed(inflateSync(region.subarray(at + 5, at + 4 + region.readUInt32BE(at))))).sections)
+        if (palette.length > 1) sizes.push([palette.length, data.length, Math.ceil(4096 / Math.floor(64 / Math.max(4, Math.ceil(Math.log2(palette.length)))))]);
+    }
+  }
+  assert.ok(sizes.some(([blocks]) => blocks > 32), 'a section of more than 32 blocks');
+  assert.deepEqual(sizes.filter(([, longs, read]) => longs !== read), [], 'each section saved in the longs the game reads');
 }
 
 /** Survival in a Normal world: hunger, food, potions, an explosion, death, rules, weather, time. */
