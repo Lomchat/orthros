@@ -4655,6 +4655,52 @@ Going back to r18: a chunk with a section past 256 states then does not show (r1
 read, "Bits per biome is too big"). Nothing of it is lost on disk and it shows again in r19, but r18's own defects are back in the
 meantime: saved blocks drift, and a section that goes past 256 states there is lost.
 
+### An evening in a private world: boats, beds, chests, thrown items
+
+Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
+the world itself, all of it in r18 too, is mended by the client patch of package `evening-world` (2026-12-16). Its renderer
+part is in `patches/minecraft-renderer.patch`.
+
+- **Getting off a boat on water.** The player stood on it, fell through, was pulled back, without end. Two causes. mineflayer
+  predicted the idle boat (it sank to the bottom until the server's next word): `src/mineflayer/entityPrediction.ts` now keeps
+  the prediction for what the game's own client moves — dropped items, experience orbs, lit TNT, falling blocks — and drops it
+  for everything else (a list of what not to predict forgot something each time: boats, minecarts, every mob on the ground).
+  And the server puts the player on the boat's top as *it* has it, while the client knows the boat to 1/4096 of a block at
+  best, 0.003 at worst (`ServerEntity.sendChanges`): a hair higher, the feet are in the boat and it holds him no more.
+  `entityCollisions.ts` takes a boat's top within 0.003 of the feet for where he stands. Vanilla's own client has no such
+  tolerance in its code (`javap`; not played here).
+- **Relative moves** are decoded as `VecDeltaCodec` does (mineflayer's `moveFromServerPosition`), and Space Squid encodes them
+  so (`updatePositions.js`): a dropped item at rest was known a hair under its floor, and its prediction fell through it — in
+  a browser world an item lying at y 101 was at y 69 for the client, where it was drawn at the next change of its stack.
+- **Two in a boat**: the rider's seat is ahead of the boat's middle in the direction it faces (`getBoatPassengerWorldPosition`
+  had z the wrong way round: right to the east and west, reversed to the north and south); a chest boat's rider sits 0.15 ahead. The
+  passenger sees the floor dry and the driver's paddles turn (`boatRenderHints.ts`: the local boat physics are the driver's).
+- **The player's own model in third person** swims, glides, spins, sleeps and dies lying down: its group had no name, and
+  `applyRootPose` looks for `mesh`.
+- **Asleep**, the first-person camera is turned from the bed's head to its foot, level, 0.15 over the eyes, and no hand is drawn
+  (`Camera.alignWithEntity`; `src/bedView.ts`, the player state's `bedCameraYaw`, `cameraShake.ts`); `gameCamera.ts` says the same.
+- **Chests, shulker boxes, decorated pots and a bell's body** are lit as their block entity renderers light them: the block's
+  own light on the whole model (a double chest's brighter half), an entity's shading by face (`vertexShading.ts`
+  `getEntityShading`), no ambient occlusion (`blockEntityParts.ts` `blockEntityLight`, both meshers). A chest's lid and base share
+  a row of pixels, of the same colours in the game's textures; smooth lighting gave them two shades, which fought for the same
+  depth: the flickering line. The single, trapped and ender chests have `ChestModel`'s whole boxes (open, they had no inside),
+  the shulker boxes their rims and their inside, and the blocks against them are no longer culled (`blockEntityTextures.ts`,
+  `faceOcclusion.ts`): an open one showed the sky. Not done: a lid turned open keeps the shading it has closed.
+- **Large stacks in the dark**: every mesh of an entity that uses the world's shared material gets the entity's own copy of it
+  (`entityLightController.ts`); the third copy of a stack and the next ones stayed white.
+- **Rockets, a ghast's and a blaze's fireballs, eyes of ender** are drawn from their item, as the other thrown items
+  (`entity/thrownItems.ts`: the fireballs' scales, a rocket shot at an angle lying along its flight, none drawn for the rocket that pulls a
+  glider). Their old models asked for textures the release never had: nothing was drawn, and the failed load was an uncaught
+  page error. A texture that does not load is now said once in the console.
+
+Looked at before (r19) and after on a scratch 26.4 server (SwiftShader, one browser): the stacks at night, the chests, the bed
+in first and third person, the idle boat, two players in a boat facing south and north, swimming, the rockets, fireballs and eye
+of ender. After only: gliding, death, the open chests and shulker boxes, the passenger's paddles, a chest boat, a glider's
+rocket. Standing on the idle boat for 5 s after seven landings: 0 corrections in six, 4 in one (off a boat still gliding); W walks off
+it. Also after only: the items, the chests, the bed and the boat on a 26.3 server; in browser worlds the items, the chest,
+the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
+sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
+
 ### What a first visit downloads
 
 Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
@@ -6159,7 +6205,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   scratch Paper 26.3 server (ViaVersion, ViaBackwards, the client on 26.1): by day "Respawn point set" and the refusal
   in the action bar, a bow in the hand not drawn; at night the in-bed screen, a chat line sent with it staying open, the
   fade, the morning closing it; Leave Bed with a line typed (the chat left open with it); Esc. The sleeper lies on the
-  bed ("Animations and poses"). Not done: the first-person camera at the bed.
+  bed ("Animations and poses"), the player himself too in third person; in first person his view is the bed's ("An
+  evening in a private world").
 - **Death and game events** as the game shows them (`src-patches/0032-death-and-game-events.patch`: the client's
   `src/react/DeathScreen*.tsx`, `src/gameEvents.ts`, `src/react/WinScreen.tsx`, `src/react/GameEventOverlays.tsx`, a
   mineflayer `game.js` change; 2026-12-11, read in the 26.3 client's `DeathScreen`, `ConfirmScreen`, `WinScreen`,
@@ -8968,7 +9015,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   1.2 above it, coloured by its note / 24, none for a mob head's or custom head's sound). Their moving parts — a chest's
   lid and latch, a shulker box's lid, a bell's body, the whole pot, found in the block's own model (mc-assets') — leave
   the section's static mesh for its "animated parts", one small mesh per section drawn with the terrain's shader (the
-  same light, ambient occlusion and fog as the rest of the block: a closed chest looks as before), its vertices turned
+  same light and fog as the rest of the block: "An evening in a private world"), its vertices turned
   about the part's pivot only while it moves; a section meshed again keeps an open lid open. With sun shadows on, the
   parts cast as the rest of the block (a depth caster per parts mesh in the shadow pass, `modules/sunShadows.ts`; the
   map is drawn again, at most twice a second, while a part moves). The ender chest no longer faces backwards (mc-assets'
