@@ -75,7 +75,7 @@ land around it is the game's, with a hard border:
 The End of a world whose dragon is dead (`flyingsquid-end.json`) has no crystal left and its first
 gateway open, as the kill leaves it. The spawn, when the world never set one, is found by the game.
 
-2,126 chunks take 91 s (9 s of validation, 5 s of the server's data, 36 ms a chunk with three
+2,126 chunks take 90 s (9 s of validation, 5 s of the server's data, 36 ms a chunk with three
 workers: the unit's four processors are shared with the worlds being played; 88 s with 26.3's server
 the same day), 2.2 GB of memory at most.
 

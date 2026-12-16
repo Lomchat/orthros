@@ -269,7 +269,7 @@ final class WorldImportTerrain extends MinecraftServer {
       chunk.addAndRegisterBlockEntity(entity);
     }
     if (foreign) { chunk.setAllStarts(Map.of()); chunk.setAllReferences(Map.of()); }
-    if (saved.biomes != null) keepBiomes(level, saved, foreign, biomes(level, saved, around));
+    if (saved.biomes != null) keepBiomes(level, saved, foreign, around);
     // (a mob the game put where a block of the browser world is now)
     var box = new AABB(chunk.getPos().getMinBlockX(), level.getMinY(), chunk.getPos().getMinBlockZ(), chunk.getPos().getMaxBlockX() + 1, level.getMaxY() + 1, chunk.getPos().getMaxBlockZ() + 1);
     for (Entity entity : level.getEntitiesOfClass(Entity.class, box)) if (foreign || (entity instanceof Mob && !level.noCollision(entity))) entity.setRemoved(Entity.RemovalReason.DISCARDED); // (not discard(): a chest minecart would drop what it holds)
@@ -278,11 +278,13 @@ final class WorldImportTerrain extends MinecraftServer {
 
   /** The browser's biomes: a foreign chunk's, those the dimension has (the plain Nether's says nothing); another's, only where
    * the game has one its generator did not know yet (26.4's ice caves), whose blocks are not there either. */
-  private void keepBiomes(ServerLevel level, Saved saved, boolean foreign, BiomeResolver was) {
-    var known = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes(); ChunkPos pos = saved.chunk.getPos();
+  private void keepBiomes(ServerLevel level, Saved saved, boolean foreign, Map<ChunkPos, NoiseBiomeChunk> around) {
+    var known = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes(); ChunkPos pos = saved.chunk.getPos(); BiomeResolver drawn = null;
     for (int index = 0; index < saved.sections.length; index++) {
       LevelChunkSection to = saved.chunk.getSection(index); var own = to.getBiomes();
       if (saved.sections[index] == null || (!foreign && !own.maybeHas(biome -> in(laterBiomes, biome)))) continue;
+      if (drawn == null) drawn = biomes(level, saved, around);
+      BiomeResolver was = drawn;
       to.fillBiome((x, y, z) -> {
         var made = own.get(x & 15, y & 15, z & 15); if (!foreign && !in(laterBiomes, made)) return made;
         var biome = was.getBiome(x, y, z); return known.contains(biome) && (foreign || !biome.is(Biomes.BADLANDS)) ? biome : made;
