@@ -102,6 +102,9 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
     const asItIs = dimension === '' && squidFlat;
     for (const chunk of chunksOf(checked, dimension, 'region')) {
       const sections = new Map(chunk.sections.map(s => [s.Y, s]));
+      // (a section past 256 blocks, or 8 biomes, saved by the client before r19 as one without a name: the world played once there has its land again)
+      const lost = chunk.sections.find((s) => s.block_states?.palette?.some((state) => state?.Name === 'minecraft:') || s.biomes?.palette?.includes('minecraft:undefined'));
+      need(!lost, 'source-lost-section', lost && [chunk.xPos, lost.Y, chunk.zPos].map((at) => at * 16 + 8).join(' ') + (dimension && ` (${DIMENSIONS[dimension]})`));
       for (const section of chunk.sections) for (const state of section.block_states?.palette ?? []) {
         need(typeof state.Name === 'string' && Object.keys(state).every(k => ['Name', 'Properties'].includes(k)) &&
           (!state.Properties || (typeof state.Properties === 'object' && Object.values(state.Properties).every(v => typeof v === 'string'))), 'source-block-state', state?.Name);

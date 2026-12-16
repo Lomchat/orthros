@@ -79,6 +79,7 @@ test('materialization keeps played columns, derives settings from source and bin
     [{ generatorName: S('all_the_blocks') }, {}, 'source-generator', 'terrain'], [{ GameType: I(7) }, {}, 'source-game-mode', 'settings'], [{ SpawnY: I(999) }, {}, 'source-spawn', 'settings'],
     [{}, { files: [['dimensions/flyingsquid/mine/region/r.0.0.mca', Buffer.alloc(8192)]] }, 'source-dimensions', 'dimensions'],
     [{}, { files: [['DIM-1/entities/r.0.0.mca', creatures(0, [entity('pig', [4, 5])])]] }, 'source-entities', 'entities'], [{}, { files: [['other.txt', Buffer.from('x')]] }, 'zip-path', 'archive'],
+    [{}, { blocks: [[3, '']] }, 'source-lost-section', 'lost'],
   ]) assert.throws(() => browserWorldMaterializationPlan(source(overrides, options), 'ImportDest'), (error) => error.code === code && refusalReason(error.code) === reason);
 });
 

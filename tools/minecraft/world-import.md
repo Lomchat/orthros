@@ -155,6 +155,11 @@ A section loaded from its file whose palette then grows past 32 blocks was saved
 drops the empty longs past those the palette asks; the client writes them right since its prismarine-chunk
 patch of 2026-12-16 (`squid-check.mjs` checks it).
 
+A section that had held more than 256 block states was saved, before client r19, as one block without a name
+(`minecraft:`): its blocks are lost (more than 8 biomes: `minecraft:undefined`, its biomes are). Such a world is refused, `source-lost-section` (reason `lost`), with the section's centre
+(`8 72 24`, and the dimension when it is not the Overworld). Played in r19 and visited there once, the world
+has its land again and can be copied (docs/browser-ports.md, "Minecraft client r19").
+
 ## Strings
 
 Since client r18 prismarine-nbt writes Java's modified UTF-8 itself, so new worlds need no

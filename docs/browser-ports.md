@@ -4588,15 +4588,16 @@ UTF-8, which Orthros' own reader takes too); a button's or slider's label longer
 
 ### Minecraft client r19
 
-Source patches `0171` to `0173` (2026-12-16), the release of the private worlds on Mojang's 26.4 server:
+Source patches `0171` to `0174` (2026-12-16), the release of the private worlds on Mojang's 26.4 server:
 
 | patch | what it does | where |
 | --- | --- | --- |
 | `0171-client-26-4-parity` | the client's 26.4 level with its 26.3: rules, drawing (Improved Fog), screens, the ice caves in Single Biome | below, "26.4 level with 26.3" |
 | `0172-private-worlds-26-4` | a saved section grown past 32 blocks written as the game reads it (`patches/prismarine-chunk@1.41.0.patch`) | `tools/minecraft/world-import.md`, "Region repair" |
 | `0173-join-dead-mouse` | a player who joins dead can click Respawn (below) | `src/utils.ts` `pointerLock` |
+| `0174-r19-fixes` | a browser world's sections past 256 blocks saved and read; a world that lost one opens again; saved blocks no longer drift; a container clicked twice on a slow link | just below |
 
-They share no file. The worlds' side (the 26.4 server pinned, the importer made for it) is in Orthros' own code: "Private
+`0171` to `0173` share no file; `0174` adds to `prismarine-chunk`'s patch after `0172`. The worlds' side (the 26.4 server pinned, the importer made for it) is in Orthros' own code: "Private
 worlds", below. The client offers the ice caves only once the worlds' manager says it runs 26.4 (`clientVersion`).
 
 Checked together (2026-12-16, SwiftShader, French): `check.mjs` as two guests on FC2M2 in 26.3 and in 26.4; on a scratch worlds'
@@ -4616,6 +4617,43 @@ it (0.7 to 1.6 s at about 8 frames a second under SwiftShader); the black is the
 
 `check-create-world.mjs` takes a superflat layer's most common block around the player: this preset has the biome's features,
 and an ore under the player's feet failed it once.
+
+`0174-r19-fixes.patch`, defects that were live in r18:
+
+- **A section (16 × 16 × 16) that had held more than 256 different block states** was saved as one block without a name
+  (`minecraft:`), and the browser world could never be opened again ("No matching block id found for  with properties {}").
+  Every state a section has ever held counts, not only those there. Past 256 (8 biomes) a section has no palette in memory;
+  `prismarine-provider-anvil`'s writer wrote `[undefined]` for it. It now makes one of the values really there
+  (`src/packSection.js`; a section that still has its palette is saved exactly as before, at the same cost), and the loader
+  makes such a section one without a palette again (`prismarine-chunk`, `withinMaxBits`). A *loaded* section whose 257th state
+  came was worse: cut to 8 bits, its blocks turned at once into others. The same for worlds made in 1.13 to 1.17, where the
+  section came back as air: what r18 and before wrote for 1.14 to 1.17 still has every block, and is read.
+- **A world already damaged** opens. Its lost sections are made again by the world's own generator before anything sees the
+  chunk (Space Squid's `modules/world.js`, `restoreLostSections`), in the three dimensions; a chest,
+  barrel or furnace whose items the chunk still has is put back in its place; a player who was in there gets room to stand. The
+  chunk is saved again, so it happens once, and the chat says once where (`localWorldSession.ts`). What was built there is lost.
+  A generator that fails — closed while the world is left, above all — leaves air in memory only: the chunk is not saved for
+  that, and if it is saved for something else its lost cells are written as lost again, with what was built there since
+  (`prismarine-provider-anvil`, the column's `lostSections`). It is tried again the next time the chunk is read; the chat says so. "Copy
+  to Orthros" refuses a world that still has one, and says where to go to have it made again (`worldImportRefusal.ts`,
+  reason `lost`).
+- **Saved blocks drifted at every opening** (1.19 and later): `prismarine-block`'s `fromProperties` took a number property's
+  value for its index. Snow of 1 layer came back with 2, then 3; 8 layers as ice; a full water cauldron as lava; oak leaves at
+  distance 7 as spruce leaves; repeaters, candles, turtle eggs, sea pickles and pink petals the same. New land had 2 layers of snow
+  in place of 1. Blocks already changed that way stay as they are: nothing tells them from the player's.
+- **A container opened twice by a held right click on a slow link** stayed on screen and did nothing: the server replaces its
+  window, and the client answered the first one's closing with `close_window` 0, which closed the second on the server.
+  `minecraft-inventory`'s connector closes only the window its own screen shows, and sends 0 for the player's inventory only.
+
+Checked: `squid-check.mjs` (a section taken past 256 states over four visits; a damaged world opened three times, its generator failing at the first), every palette size
+from 1 to 2,000 in eleven versions from 1.8.8 to 1.21.4 (saved, loaded, sent, built in again), a section of 700 states
+copied by the 26.4 server's own classes without a difference, `inventoryClicks.test.ts`, a normal world left while a lost
+section was being made again (three times, then opened: the land as it was first); in a browser, a chest held 0.9 s at
+0.4 s from a 26.3 server (seven windows, the last one answers) and a world damaged by r18's own writer.
+
+Going back to r18: a chunk with a section past 256 states then does not show (r18 sends it in a form its own client cannot
+read, "Bits per biome is too big"). Nothing of it is lost on disk and it shows again in r19, but r18's own defects are back in the
+meantime: saved blocks drift, and a section that goes past 256 states there is lost.
 
 ### What a first visit downloads
 

@@ -25,7 +25,7 @@ export class WorldImportError extends Error {
 const REASONS = { size: ['zip-size', 'zip-expanded', 'region-nbt-limit', 'region-chunk-limit', 'region-output-size'],
   version: ['source-version', 'source-target-version'], terrain: ['source-generator', 'source-custom-generation', 'source-flat-layout'],
   dimensions: ['source-dimension', 'source-dimensions', 'source-extra-worlds'], entities: ['source-entities'],
-  item: ['source-item'], block: ['source-block-state', 'source-block-entity'], player: ['source-player', 'source-player-name', 'source-player-extraction'],
+  item: ['source-item'], block: ['source-block-state', 'source-block-entity'], lost: ['source-lost-section'], player: ['source-player', 'source-player-name', 'source-player-extraction'],
   settings: ['source-rules', 'source-settings', 'source-spawn', 'source-game-mode'] };
 /** What a refusal's code means for the player — the client has a text for each (worldImportRefusal.ts) —; anything else is
  * an archive that is damaged or not one of this client's (`archive`). */
