@@ -179,14 +179,17 @@ case $cmd in
     [ -e "$dir/engines/$pack" ] || echo "the sound pack $pack is not installed: no game sounds (node tools/minecraft/sounds.mjs install --engines-dir <dir>, then ORTHROS_MC_SOUNDS_ENGINES=<dir>)" >&2
     command cp -f "$data/games/minecraft/cover.jpg" "$dir/games/minecraft/"
     # (ORTHROS_MC_CLIENT_VERSIONS=26.3,26.1 — the versions the page offers, the first by default —, ORTHROS_MC_SERVER_PORT —
-    # the servers' first one on a scratch server of that port —: a check of a client version or of a server of its own)
+    # the servers' first one on a scratch server of that port, told no player's address: a vanilla server reads no PROXY
+    # header —: a check of a client version or of a server of its own)
     python3 - "$data/games/minecraft/manifest.json" "$dir/games/minecraft/manifest.json" <<'PY'
 import json, os, sys
 m = json.load(open(sys.argv[1], encoding='utf-8'))
 mc = m['versions'][0]['minecraft']
 mc['engine'] = 'minecraft-web-client-dev'
 if os.environ.get('ORTHROS_MC_CLIENT_VERSIONS'): mc['clientVersions'] = os.environ['ORTHROS_MC_CLIENT_VERSIONS'].split(',')
-if os.environ.get('ORTHROS_MC_SERVER_PORT'): mc['servers'][0]['port'] = int(os.environ['ORTHROS_MC_SERVER_PORT'])
+if os.environ.get('ORTHROS_MC_SERVER_PORT'):
+    mc['servers'][0]['port'] = int(os.environ['ORTHROS_MC_SERVER_PORT'])
+    mc['servers'][0].pop('proxyProtocol', None)
 if os.environ.get('ORTHROS_MC_SERVER_PACKS'): mc['servers'][0]['resourcePacks'] = json.loads(os.environ['ORTHROS_MC_SERVER_PACKS'])
 open(sys.argv[2], 'w', encoding='utf-8').write(json.dumps(m, indent=2, ensure_ascii=False))
 PY
