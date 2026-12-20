@@ -21,6 +21,8 @@
 // and what they are in short (REQUESTS) — tools/minecraft/first-download.mjs compares two such files. With --players 1
 // --seconds 1 --net 85 it is the measure of a first join on a slow link (docs/browser-ports.md, "What a first visit
 // downloads").
+// Each guest's in-game interface (its hotbar, or in spectator mode the interface mounted: HUD, part of RESULT), with the time it came after its world showed — the
+// game shows its world with it (0 s: the join loads it before the world shows).
 // Each guest's terrain screen ("Chargement du terrain...", the client's levelLoad.ts): the time from its world's start
 // (the player's first position: the client's "bot spawned" log) to that screen closing, and why it closed (TERRAIN) —
 // the renderer's part of a join (0082-first-terrain-meshing.patch: 12.9 s at 85 KB/s before, the WASM mesher fetched
@@ -162,6 +164,16 @@ try {
     // told the player joined up to 5 s after that)
     page.showing = page.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 180000, polling: 100 })
       .then(() => { page.shown = at(); return true; }, () => false);
+    // (its in-game interface — the hotbar —: the game shows its world with it; HUD, the time it came after the world. A
+    // spectator's hotbar shows only while its menu is open: the interface mounted then, InGameUi's data-in-game-ui)
+    page.hudShowing = page.waitForFunction(() => {
+      const game = document.getElementById('game')?.contentWindow;
+      const doc = game?.document;
+      if (!doc) return false;
+      if (doc.querySelector('.hotbar, .spectator-hotbar')) return true;
+      return game.bot?.game?.gameMode === 'spectator' && !!doc.querySelector('[data-in-game-ui]');
+    }, null, { timeout: 180000, polling: 100 })
+      .then(() => { page.hudAt = at(); return true; }, () => false);
   };
   // (a reserved name: refused on the page, nothing loaded)
   const reserved = manifest.minecraft.reserved?.[0];
@@ -187,6 +199,8 @@ try {
   const shown = await Promise.all(pages.map((p) => Promise.race([p.showing, new Promise((r) => setTimeout(() => r(false), 60000))])));
   console.log(`SHOWN ${shown.filter(Boolean).length} / ${players} at ${pages.map((p) => p.shown ?? '-').join(', ')} s`);
   for (const p of pages) console.log(`BYTES ${Math.round(p.bytes / 1024)} KB over HTTP before its world showed (${p.shown ?? 'not shown'} s)`);
+  const huds = await Promise.all(pages.map((p) => Promise.race([p.hudShowing, new Promise((r) => setTimeout(() => r(false), 30000))])));
+  console.log(`HUD ${huds.filter(Boolean).length} / ${players} at ${pages.map((p) => (p.hudAt === undefined ? '-' : `${p.hudAt} s (${p.shown === undefined ? '?' : `${Math.max(0, p.hudAt - p.shown).toFixed(1)} s after the world`})`)).join(', ')}`);
   for (const p of pages) {
     const { start, closed } = p.terrain;
     console.log(`TERRAIN ${start && closed ? `${closed[0] - start} ms from the world's start to the terrain screen closing (${closed[1]})` : 'not measured'}`);
@@ -266,7 +280,7 @@ try {
   }
   console.log(`EXTERNAL ${JSON.stringify([...external.values()])}`);
   if (errors.length) console.log(`PAGE ERRORS ${errors.length}: ${JSON.stringify([...new Set(errors)].slice(0, 10))}`);
-  console.log(`RESULT ${online >= players && spawned.every(Boolean) && frenchOk && hiddenOk && !errors.length ? 'ok' : 'fail'}`);
+  console.log(`RESULT ${online >= players && spawned.every(Boolean) && huds.every(Boolean) && frenchOk && hiddenOk && !errors.length ? 'ok' : 'fail'}`);
 } finally {
   clearTimeout(deadline);
   await browser.close().catch(() => {});
