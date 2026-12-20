@@ -4848,9 +4848,14 @@ download. A screen is imported with `laterScreen(async () => import('./X'))` whe
 or `laterModal('<modal>', …)` when it watches its own modal; a library with `later()` or a plain `import()` at its use; an
 image over 2 KB by a line in `LATE_IMAGES`; data for another version or a rare case as a file the code fetches. Code that
 must listen from the world's start (packet handlers, stores) stays, its screen apart. `mc_check_dist` weighs each build
-(`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: 1,800 KB before the
-title screen, 1,110 more before a world (the language, the block models' and the mob models' chunks apart). A ceiling is
-raised only for what every first visit must have.
+(`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: since r21 657 KB
+before the title screen, 1,807 more before a world (the language apart). The join is weighed whole: the game's data, the
+meshers, the atlases, and the numbered chunks of the code it imports — the game, the world's renderer, the interface the
+world shows with, the mobs' models, the inventory's icons —, which the client's build lists in `dist/join-files.json`
+from its own chunk graph (`scripts/orthrosJoinFiles.mjs`: the join's dynamic imports by importing module and request;
+one the build no longer has stops the build). A new import on the join's path goes in that list; `first-download.mjs
+--requests <recording> --app <dist>` names any chunk a real join loaded that the list lacks. A ceiling is raised only
+for what every first visit must have.
 
 To see what came in, then to measure:
 
@@ -4858,8 +4863,12 @@ To see what came in, then to measure:
 node tools/minecraft/first-download.mjs <tree>/dist --against data/engines/<last release>/app     # files and modules that grew
 tools/with-browser-slot.sh node tools/minecraft/check.mjs minecraft-survie --url http://127.0.0.1:<port> \
   --players 1 --seconds 1 --net 85 --requests /tmp/orthros-scratch/<task>/new.json                  # SHOWN, BYTES, each request
-node tools/minecraft/first-download.mjs --requests <before.json> <new.json>                         # what differs
+node tools/minecraft/first-download.mjs --requests <before.json> <new.json> [--app <tree>/dist]     # what differs
 ```
+
+Compare times from the page's first request (`--requests` prints them): the harness's own start before it varies by a
+second or more from run to run. `check.mjs --name-wait 20` measures a player who stays 20 s on the port's page before
+Play; `--client-settings '{"rendererMesher":"legacy-js"}'` a client on the JavaScript mesher.
 
 Still in it, by weight (after `opt-helium`, below): Three.js core for the title-screen panorama and React / UI chrome.
 
@@ -4871,7 +4880,9 @@ Still in it, by weight (after `opt-helium`, below): Three.js core for the title-
   - **Previously remaining heavy libraries**: **deepslate** (`guiRenderer.ts` imports `deepslate/render` only and loads lazily after `gameLoaded` in `appViewer.ts`; `NbtRegion.js` / `NbtChunk.js` aliased out), **BrowserFS** (`src/shims/fs.js` & `src/browserfs.ts` load and mount BrowserFS on first non-ZenFS access, with `resourcePack.ts` no longer stat'ing `undefined/assets/...` when no pack is active), **framer-motion** replaced by CSS transitions in `MainMenuRenderApp`, `DiveTransition`, `Notification` and `NotificationProvider`, **GLTFLoader / OBJLoader** moved off the main path (`EntityMesh.ts`, `legacyModelsData.ts`), **lil-gui** lazy-loaded (`DebugGui.ts`, `viewerConnector.ts`), **ua-parser-js** replaced by a lightweight helper (`src/react/utils.ts`), and `vr.ts` gated on `navigator.xr.isSessionSupported('immersive-vr')`.
   - **Screens, data & images**: `InGameUi` extracted (`src/react/InGameUi.tsx`, loaded on `gameLoaded`), `inventoryWindows` loaded right after `gameLoaded` (with early `windowOpen` buffering), `OptionsScreens`, `LanguageScreen`, `SignInMessage`, `OverlayModelViewer`, `MonacoEditor`, `PacketsReplayProvider`, `SingleplayerProvider`, `CreateWorldProvider`, `ServerDialogScreen`, `ResourcePacksScreen`, `CreditsScreen`, `ModsPage`, `ProxiesList`, `AllSettingsEditor`, `VoiceChat*`, `VisualEffectsPanel`, `SoundMuffler`, `DroppedWorldScreen` and `Inventory` (`InventoryMount.tsx`) all behind `laterScreen` / `laterModal`; `vanillaModels.json` moved into `legacyModelsData.ts` (awaited before `startWorld()`), `interactionShapesGenerated.json` and `itemsDescriptions.ts` lazy-loaded, `loading-bg.jpg` skipped inside the Orthros iframe (`index.html`), and `unknown_server` / glint / overlay PNGs moved to `scripts/lateImages.ts`.
   - **Static legacy & Bedrock data**: Bedrock chunk/protocol/feature tables dropped (`patches/prismarine-chunk@1.41.0.patch`, `src/shims/emptyArray.js`), `pc/common/legacy.json` and `preflatMap.json` served as external JSON fetched lazily on `< 1.13` (`src/shims/legacyBlocks.js`, `patches/prismarine-block@1.23.0.patch`, `preflatMapLoader.ts` / `mcDataWorkerShim.cjs`).
-- **Out of the join payload** (`1,103.4 → 876.9 KB` brotli, `−226.5 KB` / `−20.5 %`):
+- **Out of the files the join fetches by name** (`1,103.4 → 876.9 KB` brotli by `first-download.mjs`, which then counted
+  none of the numbered chunks the join imports: the code moved out of the title screen's scripts above came into the
+  join, whose bytes after the title screen grew from ~1,055 to ~1,725 KB — table below):
   - **`mc-data/0.json`** (`314.3 → 121.9 KB`, `−192.4 KB`): fixed dead `ignoreCollisionShapes` check in `scripts/makeOptimizedMcData.mjs` so `>= 1.13` omits unused `blockCollisionShapes` (`< 1.13` kept); split `language` (`en_us`) into `lang.*` (skipped on French / non-English joins, fetched on demand if switching to English) and `recipes` / `blockLoot` / `entityLoot` into `extra.*` (fetched on singleplayer, inventory open, or `laterCode`).
   - **`mesherWasm.js`** (`227.1 → 193.1 KB`, `−34.0 KB`): modern target (`chrome120`, `firefox121`, `safari17.2`) and `minifyIdentifiers: true` in `tools/minecraft/renderer-workers.mjs`, plus Bedrock/xxhash-wasm removal (`prismarine-chunk`) and lazy `< 1.13` legacy maps.
 - **Parallel server join** (`src/gameplay.ts`): for multiplayer joins, `mineflayer.createBot()` opens the WebSocket as soon as `mc-data` is processed, overlapping login and chunk reception with `mesherWasm`, `WorldRendererThree`, `legacyModelsData`, block models and texture atlases (awaited before `appViewer.startWorld()`).
@@ -4879,11 +4890,15 @@ Still in it, by weight (after `opt-helium`, below): Three.js core for the title-
 | 85 KB/s, 100 ms, cold cache, FC2M2 at 26.3 (`check.mjs --net 85`) | r20 (baseline, 2 runs) | `opt-helium` (2 runs) | delta |
 | --- | --- | --- | --- |
 | before the title screen, brotli (`first-download.mjs`) | 1,784.9 KB | 847.9 KB | −937.0 KB (−52.5 %) |
-| a join adds, brotli (`first-download.mjs`) | 1,103.4 KB | 876.9 KB | −226.5 KB (−20.5 %) |
+| started between the title screen and the world shown, over HTTP (`--requests`) | 1,069 KB, 1,041 KB | 1,736 KB, 1,714 KB | +670 KB |
 | title screen (`REQUESTS`) | 32.3 s, 32.1 s | 19.9 s, 19.9 s | −12.3 s (−38.2 %) |
 | Join click (`REQUESTS`) | 33.1 s, 32.8 s | 21.4 s, 21.5 s | −11.5 s |
 | world shown (`SHOWN`) | 51.8 s, 50.9 s | 47.5 s, 46.7 s | −4.3 s |
+| title screen, world shown, from the page's first request | 27.5 / 47.0 s, 27.4 / 46.2 s | 15.8 / 43.4 s, 15.8 / 42.6 s | −11.6 s, −3.6 s |
 | over HTTP before the world shows (`BYTES`) | 3,566 KB, 3,538 KB | 3,077 KB, 3,055 KB | −486 KB (−13.7 %) |
+
+(Corrected in r21: this table first had "a join adds, brotli, 1,103.4 → 876.9 KB (−20.5 %)", from `first-download.mjs`
+before it counted the join's chunks; the page's first request came 0.6 s earlier in these runs than in r20's.)
 
 Checked 2026-12-20 on dev server `127.0.0.1:8620` (`RESULT ok`, `FRENCH ok`, `EXTERNAL []`, 0 page errors on 26.3 at 85 KB/s ×2, 1.12.2 and 26.4; `squid-check.mjs` all passed; client `tsc --noEmit` + 402 Vitest tests and Orthros `make test` 1,911 tests passed).
 
@@ -4892,10 +4907,10 @@ Still in it, by weight (future opportunities): Three.js core (`~180 KB` brotli),
 **After `opt-helium` (`opt-neon`, 2026-12-20)** — further reduction of both the title-screen download and the join-to-world-shown critical path (`neon.patch`, Orthros shell/server/worker-bundler changes, plus fixes for 12 `opt-helium` lazy-loading regressions in a separate commit `6bcfc9b`):
 
 - **Out of the title-screen download** (`847.9 → 638.1 KB` brotli, `−209.8 KB` / `−24.7 %` vs `opt-helium`, `−1,146.8 KB` / `−64.3 %` vs r20):
-  - **Orthros frame & shell** (`src/ports/minecraft/play.html`, `src/ports/minecraft/play.js`, `src/web/shell.js`, `src/server/server.js`): removed eager `data-manager.js` / `data-manager.css` from the initial page load (lazy-loaded on Settings / Save / Account click, `~80 KB` saved); added cached brotli-11 compression for Minecraft `index.html` (`11.9 → 3.2 KB`) and exposed `man.minecraft.preload` in `/api/manifest/<id>` so `play.js` prefetches the entry scripts/CSS directly without double-fetching `index.html`.
-  - **Initial client bundle**: dropped `globalThis.THREE = THREE` in `minecraft-renderer` (`graphicsBackendBase.ts`) to unlock Three.js tree-shaking; set `output.polyfill: 'off'` (`rsbuildSharedConfig.ts`) with a 5-line `Promise.withResolvers` shim (`src/importsWorkaround.js`); replaced `@floating-ui/react` (`223 KB` raw) in `ButtonWithTooltip`, `DiscordButton` and `Slider` with a lightweight helper (`src/react/simpleFloating.tsx`); stopped downloading `mojangles.ttf` (`18.1 KB`) once `fonts/default.ttf` (`7.2 KB`) is available (`index.html`, `rsbuild.config.ts`, `src/connect.ts`, `src/slowLinkStartup.ts`); moved `blocksAtlases.json`, `itemsAtlases.json` and `itemDefinitions.json` behind dynamic imports in `ResourcesManager.loadSourceData()`; lazy-loaded `soundsMap` (`src/sounds/musicSystem.ts`), `./benchmark` (`src/index.ts`), `./screenshot` (`src/controls.ts`), `AutoFillLoginModal` (`src/react/autoFillLoginState.ts`, `src/reactUi.tsx`); decoupled `minecraft-protocol` from `src/mineflayer/playerState.ts`, `itemTooltipLines` from menu screens (`src/mineflayer/registryEntries.ts`, `TextHoverTooltipBox`), and `pako` from uncompressed aliases (`scripts/genLargeDataAliases.ts`).
-- **Out of the join-to-world-shown critical path** (`876.9 → 771.3 KB` static brotli in `first-download.mjs`, of which only `660.9 KB` downloads before `SHOWN`; total HTTP bytes `3,063 → 2,354 KB` average):
-  - **`mesherWasm.js`** (`193.6 → 87.4 KB` brotli, `−106.2 KB`): decoupled the WASM mesher worker from `three` (`mesher-shared/shaderCubeFormat.ts`, `mesher-shared/tintPaletteCore.ts`, `render-from-wasm.ts`) and from `blocksAtlases.json` (`mesher-shared/models.ts`); aliased mesher-only unused modules (`prismarine-chat`, `readable-stream`, `@zardoy/maxrects-packer`, `lodash.reduce`, `lodash.get`) in `tools/minecraft/renderer-workers.mjs`.
+  - **Orthros frame & shell** (`src/ports/minecraft/play.html`, `src/ports/minecraft/play.js`, `src/web/shell.js`, `src/server/server.js`): removed eager `data-manager.js` from the initial page load (lazy-loaded on Settings / Save / Account click, `~75 KB` saved; `data-manager.css` was removed too, which lost the frame's palette until the first click: back in r21, below); added cached brotli-11 compression for Minecraft `index.html` (`11.9 → 3.2 KB`) and exposed `man.minecraft.preload` in `/api/manifest/<id>` so `play.js` prefetches the entry scripts/CSS directly without double-fetching `index.html`.
+  - **Initial client bundle**: dropped `globalThis.THREE = THREE` in `minecraft-renderer` (`graphicsBackendBase.ts`) to unlock Three.js tree-shaking; set `output.polyfill: 'off'` (`rsbuildSharedConfig.ts`) with a 5-line `Promise.withResolvers` shim (`src/importsWorkaround.js`) — which makes the client's floor Chrome 122 / Firefox 131 / Safari 18.4, not 120: the Iterator helpers `src/mineflayer/teamOrder.ts` calls are no longer polyfilled; replaced `@floating-ui/react` (`223 KB` raw) in `ButtonWithTooltip`, `DiscordButton` and `Slider` with a lightweight helper (`src/react/simpleFloating.tsx`); stopped downloading `mojangles.ttf` (`18.1 KB`) once `fonts/default.ttf` (`7.2 KB`) is available (`index.html`, `rsbuild.config.ts`, `src/connect.ts`, `src/slowLinkStartup.ts`); moved `blocksAtlases.json`, `itemsAtlases.json` and `itemDefinitions.json` behind dynamic imports in `ResourcesManager.loadSourceData()`; lazy-loaded `soundsMap` (`src/sounds/musicSystem.ts`), `./benchmark` (`src/index.ts`), `./screenshot` (`src/controls.ts`), `AutoFillLoginModal` (`src/react/autoFillLoginState.ts`, `src/reactUi.tsx`); decoupled `minecraft-protocol` from `src/mineflayer/playerState.ts` and `itemTooltipLines` from menu screens (`src/mineflayer/registryEntries.ts`, `TextHoverTooltipBox`). (Its `scripts/genLargeDataAliases.ts` change, pako imported only by uncompressed aliases, saves nothing in Orthros' builds: they always compress them, and pako is bundled by other modules anyway.)
+- **Out of the join-to-world-shown critical path** (the bytes started between the title screen and the world shown, over HTTP, `~1,720 → ~1,320 KB`; total HTTP bytes `3,063 → 2,354 KB` average):
+  - **`mesherWasm.js`** (`193.6 → 87.4 KB` brotli, `−106.2 KB`): decoupled the WASM mesher worker from `three` (`mesher-shared/shaderCubeFormat.ts`, `mesher-shared/tintPaletteCore.ts`, `render-from-wasm.ts`) and from `blocksAtlases.json` (`mesher-shared/models.ts`); aliased modules the meshers never run (`prismarine-chat`, `readable-stream`, `@zardoy/maxrects-packer`; `lodash.reduce` and `lodash.get` to small versions) in `tools/minecraft/renderer-workers.mjs` — in the one esbuild call that makes all three mesher bundles, `mesherWasm.js`, `mesher.js` (the JavaScript mesher, `rendererMesher: legacy-js`: 445.7 → 299.9 KB not compressed) and `lightOwnerWorker.js`.
   - **Zero-flash deferred `blocksAnimationsAtlas.webp` (`110.4 KB`)**: embedded a 984-byte lossless 96×32 WebP in `minecraft-renderer` (`three/blockAnimationsAssets.ts`) containing frame 0 of the only >16×16 animated textures (`water_flow`, `lava_flow`, legacy `water_flow`) and deferred loading `blocksAnimations.json` + `blocksAnimationsAtlas.webp` until after `gameLoaded` (`ResourcesManager.loadDeferredBlockAnimations()`). (Measured lossless vs near-lossless / lossy WebP and AVIF in Docker: lossless WebP is already optimal for 16×16 pixel-art atlases; near-lossless increases size and corrupts alpha, lossy bleeds edges.)
   - **Leaner `gameplay.js` and join chunks**: cut all of `minecraft-inventory` (`~110 KB`), `BookScreen`, `particles`, `customChannels`, `microsoftAuthflow`, `replayPackets` and `websocket-core` out of `gameplay.ts` (`src/jeiState.ts`, `src/videoInteractionState.ts`, `src/particles/api.ts`, `src/inventoryWindows.ts`, `src/react/toastsCore.ts`), split `ITEM_COMPONENT_DEFAULTS` out of `itemTooltipData.ts` (`itemComponentDefaults.ts`), generated a slim `blockStatesModels-latest.json` (`161.5 → 109.9 KB` brotli), shimmed `lodash.reduce`, `lodash.get` and `lodash.merge`, and prioritized `InGameUi` ahead of deferred post-join assets right after `gameLoaded`.
   - **Leaner `minecraft-renderer` on join**: deferred `particles`, `blockBreakParticles`, `ThreeJsMedia`, `FireworksManager`, `FireworksRenderer`, `CinimaticScriptRunner` and `worldGeometryExport` via `WorldRendererThree.loadDeferredModules()`; trimmed 27 unused entries from `externalTextures.json`; switched `skinview3d` imports to direct subpaths (`skinview3d/libs/model`, `skinview3d/libs/animation`) to drop `OrbitControls.js` (`40 KB` raw); lazy-loaded `gltfAnimationUtils.ts` alongside `GLTFLoader` to drop the Three.js `AnimationMixer` subsystem (`~130 KB` raw); split legacy OBJ/Bedrock fallback models (`objModels`, `externalTextures`, `OBJLoader`, `entities.json`) into `legacyObjModelsData.ts` loaded only when a non-vanilla mob spawns (`1346` `43.7 KB → 9014` `13.2 KB`).
@@ -4903,15 +4918,54 @@ Still in it, by weight (future opportunities): Three.js core (`~180 KB` brotli),
 | 85 KB/s, 100 ms, cold cache, FC2M2 at 26.3 (`check.mjs --net 85`) | r20 (baseline, 2 runs) | `opt-helium` (2 runs, re-measured) | `opt-neon` (2 runs) | delta vs `opt-helium` | delta vs r20 |
 | --- | --- | --- | --- | --- | --- |
 | before the title screen, brotli (`first-download.mjs`) | 1,784.9 KB | 847.9 KB | 638.1 KB | −209.8 KB (−24.7 %) | −1,146.8 KB (−64.3 %) |
-| a join adds, brotli (`first-download.mjs`) | 1,103.4 KB | 876.9 KB | 771.3 KB *(660.9 KB before `SHOWN`)* | −105.6 KB *(−216.0 KB)* | −332.1 KB *(−442.5 KB)* |
-| title screen (`REQUESTS`) | 32.3 s, 32.1 s | 19.6 s, 20.0 s | 15.0 s, 14.9 s | −4.8 s (−24.5 %) | −17.2 s (−53.6 %) |
-| Join click (`REQUESTS`) | 33.1 s, 32.8 s | 21.1 s, 21.5 s | 16.4 s, 16.4 s | −4.9 s | −16.6 s |
-| world shown (`SHOWN`) | 51.8 s, 50.9 s | 47.3 s, 47.2 s | 38.0 s, 39.5 s | −8.5 s (−18.0 %) | −12.6 s (−24.5 %) |
+| started between the title screen and the world shown, over HTTP (`--requests`) | 1,069 KB, 1,041 KB | 1,728 KB, 1,716 KB | 1,298 KB, 1,345 KB | −401 KB | +267 KB |
+| title screen, from the page's first request | 27.5 s, 27.4 s | 15.8 s, 15.9 s | 12.2 s, 12.1 s | −3.7 s (−23.1 %) | −15.3 s (−55.7 %) |
+| Join click, from the page's first request | 28.3 s, 28.1 s | 17.3 s, 17.4 s | 13.6 s, 13.6 s | −3.7 s | −14.6 s |
+| world shown, from the page's first request | 47.0 s, 46.2 s | 43.5 s, 43.1 s | 35.2 s, 36.7 s | −7.3 s (−16.9 %) | −10.6 s (−22.8 %) |
+| (harness times: title screen, world shown) | 32.3 / 51.8 s, 32.1 / 50.9 s | 19.6 / 47.3 s, 20.0 / 47.2 s | 15.0 / 38.0 s, 14.9 / 39.5 s | | |
 | over HTTP before the world shows (`BYTES`) | 3,566 KB, 3,538 KB | 3,069 KB, 3,057 KB | 2,330 KB, 2,377 KB | −709 KB (−23.2 %) | −1,198 KB (−33.7 %) |
+
+(Corrected in r21: this table first gave the harness's times, whose page's first request came at 4.8 s in r20's runs, 3.8-4.1 s in `opt-helium`'s and 2.8 s in `opt-neon`'s, so −4.8 s and −8.5 s against `opt-helium`; and "a join adds 771.3 KB" from `first-download.mjs` before it counted the join's chunks.)
 
 Checked 2026-12-20 on dev server `127.0.0.1:8621` (`RESULT ok`, `FRENCH ok`, `EXTERNAL []`, 0 page errors on 26.3 at 85 KB/s ×2, 1.12.2 and 26.4; `squid-check.mjs` passed; client `tsc --noEmit` + 402 Vitest tests and Orthros `make test` 1,911 tests passed).
 
 Still in it, by weight (future opportunities): `blocksAtlasLatest.webp` (`267.2 KB`) and `itemsAtlasLatest.webp` (`131.4 KB`) lossless WebP atlases, Three.js WebGL core (`~170 KB` brotli) used by both the 3D panorama and world renderer, `mc-data/0.json` (`121.9 KB`), `blockStatesModels-latest.json` (`109.9 KB`), `lang/fr_fr.json` (`103.7 KB`), and `mineflayer` / `minecraft-protocol` (`~140 KB`).
+
+**r21, the Orthros side of the startup work (2026-12-20)** — what the reviews of `opt-helium` and `opt-neon` found on
+this side, fixed:
+
+- **The join weighed whole** (above, "The rule"): the client's build writes `dist/join-files.json`, the numbered chunks
+  of the join's dynamic imports (`scripts/orthrosJoinFiles.mjs`, from rspack's chunk graph: each import's whole chunk
+  group, the page's own files apart). `first-download.mjs` adds them to the join (r20's 1,103 KB counted none: r20 had only
+  two, the block models and the older mob models, 250 KB), its `--check` fails a build without the list, and names the largest modules of
+  the join's scripts as of the page's. On `opt-neon`'s client, with the imports decided for r21 (the interface, the mobs'
+  models, the inventory's icons and the animated blocks' atlas on the join): 638.2 KB before the title screen, 1,754.7
+  KB a join adds; the ceilings `lock.json` gives are these plus 3 %, 657 and 1,807 KB (r20's 1,800 and 1,110 had
+  ~1,150 KB of silent headroom on the page and none of the join's code). A real join at 85 KB/s loaded 41 chunks between
+  Join and the world shown, all of them in the list.
+- **The join's code brought ahead on the port's page** (`play.js`, `server.js`: `man.minecraft.joinPreload`): after the
+  page's first files, the join's chunks and the WebAssembly mesher, two at a time, none started once Play is pressed
+  (the frame's own files go first then). `opt-helium` had moved ~900 KB of the join's code out of `index.html`'s names,
+  so that a player who stayed on the page longer than ~16 s reached the world later than with r20. At 85 KB/s, 20 s on
+  the page before Play (`check.mjs --name-wait 20`, same build, one run each): the world shown 16.3 s after Play against
+  25.2 s with the page's files alone (−8.9 s), the title screen 3.0 and 2.6 s after Play; at once (no wait), as
+  `opt-neon`: title screen 12.25 s and world shown 35.25 s from the page's first request.
+- **The frame's palette** (`play.html`): `data-manager.css` is loaded with the page again — its "Shared palette" block
+  styles the header, the loading box, the toasts and the error screens of every page —; only the account and saves
+  window's code, `data-manager.js`, is loaded at its first opening (`shell.js` `openDataManager`), the button busy
+  meanwhile, "Opening the account and saves window…" after 0.4 s, and an error the player sees when it fails (the next
+  click tries again, under another address: the browser keeps a module's failed fetch). Signed out, the save pill opens
+  the Account window as in r20 (not the loading screen's inline form).
+- **The client's entry page** (`server.js`): made by `pageBody` and sent by `sendPageBody` as the other pages (ETag,
+  Last-Modified, brotli), its preload lists beside it — not a second brotli cache.
+- **The mesher bundles** (`renderer-workers.mjs`): the aliases are named for all three bundles; `lodash.reduce` and
+  `lodash.get` are the client's own `src/shims/` files (one copy); mc-assets' `blocksAtlases.json` is emptied only when the
+  installed renderer's `mesher-shared/models.ts` takes the page's atlas (`globalThis.blocksAtlasJson`) — with r20's
+  renderer sources it is kept, else every shader cube would fall back to the vertex path. Checked on the JavaScript
+  mesher (`--client-settings '{"rendererMesher":"legacy-js"}'`: `mesher.js` loaded, terrain drawn, `RESULT ok`).
+- **The client's browser floor**: Chrome 122 / Firefox 131 / Safari 18.4 (`rsbuildSharedConfig.ts`'s comment): the
+  syntax is made for Chrome 120, but the Iterator helpers are called unpolyfilled; ZenFS's chunk brings its own
+  fallbacks and reads `Error.isError` (Chrome 134) only to word an unexpected rejection.
 
 The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. The players' own copy is below, "Copy a browser world to Orthros".
 

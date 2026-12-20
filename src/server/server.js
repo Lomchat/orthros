@@ -534,28 +534,39 @@ export function createServer(opts = {}) {
     res.writeHead(200, { ...hd, 'Content-Length': body.length });
     res.end(req.method === 'HEAD' ? undefined : body);
   };
-  // (Minecraft web client entry page: brotli-compressed once per release/build and its initial static asset list exposed
-  // in /api/manifest so play.js prefetches them without downloading index.html twice)
+  /**
+   * A Minecraft port's client entry page: its release's index.html with Orthros' patch in it (clientPage; pageInBuild for
+   * build `b`), made once per release file and build as the other pages (pageBody, sent by sendPageBody), and what the
+   * port's page (play.js) brings ahead while the player chooses a name: `preload`, the files that page loads (its scripts,
+   * style sheets and font), and `joinPreload`, the code a join loads before its world shows (the client build's
+   * join-files.json, then the WebAssembly mesher) — none for a release without that list.
+   */
   const mcIndexCache = new Map();
   const mcClientIndex = (f, b) => {
     let st; try { st = fs.statSync(f); } catch { return null; }
-    const k = `${f}|${st.size}:${st.mtimeMs}|${b?.id ?? ''}`;
+    const joinList = path.join(path.dirname(f), 'join-files.json');
+    let js = null; try { js = fs.statSync(joinList); } catch { /* a release before r21 */ }
+    const k = `${f}|${st.size}:${st.mtimeMs}|${js ? `${js.size}:${js.mtimeMs}` : '-'}|${b?.id ?? ''}`;
     let entry = mcIndexCache.get(k);
     if (!entry) {
       let page = clientPage(fs.readFileSync(f, 'utf8'));
       if (b) page = pageInBuild(page, b.id);
-      const preload = [...new Set([...page.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf))"/g)].map(([, file]) => file))];
-      const body = Buffer.from(page);
-      const br = zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT } });
-      entry = { body, br, preload };
+      const preload = [...new Set([...page.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf|woff2))"/g)].map(([, file]) => file))];
+      let joinPreload = [];
+      try {
+        const listed = JSON.parse(fs.readFileSync(joinList, 'utf8'));
+        const files = [...(listed.imports ?? []).flatMap(([, , list]) => list), ...listed.files ?? [], 'mesherWasm.js', 'wasm_mesher_bg.wasm'];
+        joinPreload = [...new Set(files)].filter((x) => typeof x === 'string' && /^[\w./-]+$/.test(x) && !x.includes('..') && !preload.includes(x) && fs.existsSync(path.join(path.dirname(f), x)));
+      } catch { /* none */ }
+      entry = { ...pageBody(page, b ? Math.max(st.mtimeMs, Date.parse(b.at) || 0) : st.mtimeMs), preload, joinPreload };
       mcIndexCache.set(k, entry);
       if (mcIndexCache.size > 16) mcIndexCache.delete(mcIndexCache.keys().next().value);
     }
     return entry;
   };
   const mcClientPreload = (man) => {
-    const f = engineFile(enginesDir, man.minecraft?.engine, 'app/index.html');
-    return f ? mcClientIndex(f, null)?.preload : undefined;
+    const f = engineFile(enginesDir, man.minecraft?.engine, 'app/index.html'), entry = f ? mcClientIndex(f, null) : null;
+    return entry ? { preload: entry.preload, joinPreload: entry.joinPreload } : null;
   };
   /** A page of the tree (`rel`, 'src/...'): build `b`'s (null: the live tree's, as it is), `extra` headers. */
   const sendPage = (req, res, rel, b, extra = {}) => {
@@ -2257,8 +2268,8 @@ export function createServer(opts = {}) {
         // (a GoldSrc port: what its game server precaches at every map's load, its release says — announced with the map)
         const mapPrecache = runtimeOf(man) === 'goldsrc' ? { mapPrecache: goldsrcMapPrecache(man, enginesDir) } : {};
         // (a Minecraft port: the client's first-load static files from its index.html, so play.js prefetches without fetching index.html twice)
-        const mcPreload = runtimeOf(man) === 'minecraft' ? mcClientPreload(man) : undefined;
-        const minecraft = mcPreload ? { minecraft: { ...man.minecraft, preload: mcPreload } } : {};
+        const mcPreload = runtimeOf(man) === 'minecraft' ? mcClientPreload(man) : null;
+        const minecraft = mcPreload ? { minecraft: { ...man.minecraft, ...mcPreload } } : {};
         return send(res, 200, JSON.stringify({ ...man, ...minecraft, folder: undefined, baseFolder: undefined, underlays: undefined, underlayOwners: undefined, ...ownersOf(m[1], man), overlays: undefined, dataMounts: undefined, saveDir: undefined, coverPath: undefined, coverV: coverStamp(man), launchUrl, ...re3, ...engineUrls, ...mapPrecache, ...portLanguages(man, m[1]),
           // (its profile's key, and the versions whose copies of before it takes once: profile-share.js)
           profileKey: man.profileKey ?? m[1], profileSources: profileSourcesOf(m[1], man) }), { 'Content-Type': 'application/json' });
@@ -2626,8 +2637,7 @@ export function createServer(opts = {}) {
           const asked = builds?.get(url.searchParams.get('b')), b = builds ? (currentBuild(asked) ? asked : pageBuild(req, url)) : null;
           if (b) builds.touch(b);
           const entry = mcClientIndex(f, b); if (!entry) return send(res, 404, 'engine not installed');
-          const br = /\bbr\b/.test(String(req.headers['accept-encoding'] ?? '')), body = br ? entry.br : entry.body;
-          return send(res, 200, body, { 'Content-Type': MIME['.html'], 'Cache-Control': 'private, no-store', 'Vary': 'Accept-Encoding', 'Content-Length': body.length, ...(br ? { 'Content-Encoding': 'br' } : {}) });
+          return sendPageBody(req, res, entry, { 'Cache-Control': 'private, no-store' });
         }
         const f = engineFile(enginesDir, release, `app/${rel}`); if (!f) return send(res, 404, 'not found');
         return sendEngineFile(req, res, f, rel.endsWith('.html') ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'no-cache');

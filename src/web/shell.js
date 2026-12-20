@@ -52,6 +52,7 @@ const STRINGS = {
     report: 'Report a display problem', reportTitle: 'Report a display problem (Ctrl+Shift+F): records 2 seconds of what the game draws and of what the screen shows, and sends them to Orthros — press it while the problem is visible',
     reportRecording: 'Recording the display…', reportSending: 'Sending the display report…', reportSent: 'Thanks, sent', reportFailed: (m) => `Display report not sent (${m})`,
     reportWait: (s) => `A display report was just sent: the next one in ${s} s`, reportBusy: 'A display report is being made',
+    dataOpening: 'Opening the account and saves window…', dataFailed: (why) => `The account and saves window could not open (${why}): try again, or reload the page`,
   },
   fr: {
     games: '☰ Jeux', gamesTitle: 'quitter la partie et revenir à la liste des jeux', fullscreen: '⛶ Plein écran', fullscreenTitle: 'plein écran : le jeu seul, la souris capturée (maintiens Échap pour sortir)',
@@ -88,6 +89,7 @@ const STRINGS = {
     report: 'Signaler un problème d’affichage', reportTitle: 'Signaler un problème d’affichage (Ctrl+Maj+F) : enregistre 2 secondes de ce que le jeu dessine et de ce que l’écran montre, et les envoie à Orthros — à utiliser pendant que le problème se voit',
     reportRecording: 'Enregistrement de l’affichage…', reportSending: 'Envoi du rapport d’affichage…', reportSent: 'Merci, envoyé', reportFailed: (m) => `Rapport d’affichage non envoyé (${m})`,
     reportWait: (s) => `Un rapport d’affichage vient d’être envoyé : le prochain dans ${s} s`, reportBusy: 'Un rapport d’affichage est en cours',
+    dataOpening: 'Ouverture de la fenêtre du compte et des sauvegardes…', dataFailed: (why) => `La fenêtre du compte et des sauvegardes n’a pas pu s’ouvrir (${why}) : réessaie, ou recharge la page`,
   },
 };
 const ICON = {
@@ -113,17 +115,22 @@ export async function lockKeys() {
   try { await navigator.keyboard?.lock?.(codes); } catch { /* keyboard lock unavailable: Esc leaves the full screen */ }
 }
 const svg = (name) => { const s = h('span', { class: 'ic', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`; return s; };
-let dataManagerPromise = null;
-function openDataManager(tab) {
-  if (window.orthrosData?.open) { window.orthrosData.open(tab); return; }
-  if (!dataManagerPromise) {
-    if (!document.querySelector('link[href$="/data-manager.css"]')) {
-      document.head.append(h('link', { rel: 'stylesheet', href: new URL('./data-manager.css', import.meta.url).href }));
-    }
-    dataManagerPromise = import('./data-manager.js');
+/**
+ * The account and saves window's code (data-manager.js: window.orthrosData), for a page that does not load it with
+ * itself (the Minecraft port's: ~75 KB on a first visit's critical path) — loaded at its first opening; a failed load is
+ * tried again at the next, under another address (the browser keeps a module's failed fetch for its address). Its style
+ * sheet is the page's own: it holds the frame's palette as well.
+ */
+let dataManagerLoading = null, dataManagerTries = 0;
+const loadDataManager = () => {
+  if (window.orthrosData?.open) return Promise.resolve();
+  if (!document.querySelector('link[href$="/data-manager.css"]')) {
+    document.head.append(h('link', { rel: 'stylesheet', href: new URL('./data-manager.css', import.meta.url).href }));
   }
-  dataManagerPromise.then(() => window.orthrosData?.open?.(tab)).catch(() => { dataManagerPromise = null; });
-}
+  dataManagerLoading ??= (dataManagerTries++ ? import(`./data-manager.js?try=${dataManagerTries}`) : import('./data-manager.js'))
+    .catch((err) => { dataManagerLoading = null; throw err; });
+  return dataManagerLoading;
+};
 
 /**
  * The frame around a game.
@@ -153,7 +160,25 @@ export function createShell(o) {
   if (o.onPerf) perf.onclick = o.onPerf; else perf.classList.add('still');
   const mouseText = h('span'), mouse = h('button', { type: 'button', class: 'pill mouse', id: 'tbMouse' }, svg('mouse'), mouseText);
   const saveText = h('span'), save = h('button', { type: 'button', class: 'pill save', id: 'tbSave' }, svg('cloud'), saveText);
-  const settings = h('button', { type: 'button', class: 'icon', id: 'tbSettings', title: S.settings, 'aria-label': S.settings, onclick: () => openDataManager('cloud') }, svg('gear'));
+  /**
+   * The account and saves window at `tab`, its code loaded first where the page did not (loadDataManager): `button` busy
+   * meanwhile, a word when it takes a moment (a slow link), and one when it failed.
+   */
+  const openDataManager = async (tab, button) => {
+    if (window.orthrosData?.open) { window.orthrosData.open(tab); return; }
+    if (button?.getAttribute('aria-busy') === 'true') return;
+    button?.setAttribute('aria-busy', 'true'); button?.classList.add('busy'); if (button) button.style.cursor = 'progress';
+    const slow = setTimeout(() => shell.toast(S.dataOpening, 30000), 400);
+    try {
+      await loadDataManager();
+      clearTimeout(slow); if (toastEl.textContent === S.dataOpening) { toastEl.style.opacity = '0'; toastEl.classList.add('hidden'); }
+      if (!window.orthrosData?.open) throw new Error('data-manager.js');
+      window.orthrosData.open(tab);
+    } catch (e) {
+      clearTimeout(slow); shell.toast(S.dataFailed(e?.message ?? String(e)), 9000);
+    } finally { button?.removeAttribute('aria-busy'); button?.classList.remove('busy'); if (button) button.style.cursor = ''; }
+  };
+  const settings = h('button', { type: 'button', class: 'icon', id: 'tbSettings', title: S.settings, 'aria-label': S.settings, onclick: () => openDataManager('cloud', settings) }, svg('gear'));
   const reportBtn = o.onReport ? h('button', { type: 'button', class: 'icon', id: 'tbReport', title: S.reportTitle, 'aria-label': S.report, onclick: () => shell.report() }, svg('report')) : null;
   const full = h('button', { type: 'button', id: 'tbFull', title: S.fullscreenTitle }, S.fullscreen);
   const games = h('button', { type: 'button', id: 'tbGames', class: 'quiet', title: S.gamesTitle }, S.games);
@@ -349,10 +374,10 @@ export function createShell(o) {
     if (!shell.account && shell.accounts) { shell.showLoaderSignIn?.(); return; }
     if (saveState.state === 'conflict' && cloud) { await shell.resolveConflict(cloud); return; }
     if (saveState.state === 'error' && cloud) cloud.push();
-    else openDataManager('cloud');
+    else openDataManager('cloud', save);
   };
   /** Not signed in, from the header: the account window (the loading screen's form is gone with it). */
-  shell.showLoaderSignIn = () => { if (window.orthrosData?.open) window.orthrosData.open('account'); else if (!loader.classList.contains('hidden') && shell.openSignIn) shell.openSignIn('login'); else openDataManager('account'); };
+  shell.showLoaderSignIn = () => openDataManager('account', save);
   /** The player chooses between the account's save and this browser's: the CloudSave settles it. */
   shell.resolveConflict = async (cloud) => {
     const choice = await shell.ask({ title: S.conflictTitle, text: S.conflictText(o.title), buttons: [{ value: 'account', label: S.conflictAccount, primary: true }, { value: 'device', label: S.conflictDevice }] });
