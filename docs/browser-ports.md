@@ -4779,9 +4779,10 @@ sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
 The source patch `ui-26-4` (2026-12-20; numbered when a release takes it): the screens 26.4's client draws anew, drawn as it
 draws them when the game played is 26.4 (`src/screens264.ts`: the bot's version); 26.3 and older keep theirs. Read with
 `javap` in the 26.4 client jar (`DebugScreenOverlay`, `SocialInteractionsScreen`, `PlayerOptionsScreen`, `PauseScreen`,
-`AbstractSignEditScreen`, `MouseHandler`, `EditBox`…; their strings by a reader of the constant pool, javap trimming their
-trailing spaces), the texts from its language files (the player's language: the French of the release's `app/lang/` has
-them all), the sprites from mc-assets' `latest` (byte for byte the 26.4 jar's, 532 of 532).
+`TutorialToast`, `AbstractSignEditScreen`, `KeyboardHandler`, `MouseHandler`, `EditBox`, `MultiLineEditBox`…; their
+strings by a reader of the constant pool, javap trimming their trailing spaces), the texts from its language files (the
+player's language: the French of the release's `app/lang/` has them all), the sprites from mc-assets' `latest` (byte for
+byte the 26.4 jar's, 532 of 532).
 
 - **F3 in titled groups** (`DebugGroups`, `DebugGroupContents`, `DebugColumn`; `src/debugScreenGroups.ts`): each entry adds
   lines or facts to groups. A titled group is a grey box with a darker title band, its facts' names right-aligned before a
@@ -4805,24 +4806,32 @@ them all), the sprites from mc-assets' `latest` (byte for byte the 26.4 jar's, 5
   focused. It opens **Player Options**: the player's portrait turning after the mouse, the name (a click copies it), the
   status, Mute or Unmute and the chat's line, Send Friend Request and Report inactive with their tooltips — the servers
   play offline and the client has no Microsoft account: nobody is blocked, there are no friends and no reporting service,
-  as in the game then. P or a click outside the panel closes it. The key's 26.4 name (`key.otherPlayers`) in Key Binds,
-  its tutorial toast, its action bar line out of multiplayer.
+  as in the game then. P closes it — unless typed in the search field in its edit mode (`isInputCaptured`) —, as does a
+  click outside the panel. The key's 26.4 name (`key.otherPlayers`) in Key Binds, its tutorial toast (its icon the pause
+  menu's Other Players sprite, `TutorialToast$Icons.SOCIAL_INTERACTIONS`; every tutorial icon drawn 20 by 20, as the game
+  draws them in every version), its action bar line out of multiplayer.
 - **The pause menu's icon row**: the Other Players icon (`pause_menu/other_players`, 16 pixels) in Player Reporting's place,
   inactive with its tooltip where the world is not open to others (a private world not opened to LAN); Options…
   then fills its row, or sits beside World Options…. Friends, Report Bugs and Send Feedback are not drawn, as 26.3's
-  Friends, Report Bugs and Feedback were not (a Microsoft account, Mojang's sites).
+  Friends, Report Bugs and Feedback were not (a Microsoft account, Mojang's sites). The icon's code comes with Other
+  Players' (the row keeps its place meanwhile), its sprite a file of the release (`scripts/lateImages.ts`).
 - **The sign editor** (`AbstractSignEditScreen` with a `SignLineEditBox` a line): the title in the header, the sign in the
   screen's middle, Done 150 wide in the footer; four fields, each as wide as its line when the screen opens (the sign's
   width at least); Enter the next line round the four (its cursor at the end), Up and Down from line to line and on to
   Done, Tab through them; a § code taken out of what is typed or pasted, a line already too wide (written by a command)
   allowed to get narrower, 384 characters at most.
-- **The keyboard in a screen** (`MouseHandler#onInputTypeChanged`, `EditBox#isInEditMode`; `src/screenKeyboard.ts`): the
-  pointer hides while a screen is walked with Tab, or with an arrow, Enter or Space no text field takes, and shows again 7
-  interface pixels away, at a click or a scroll, or when the game takes the mouse. A text field reached with an arrow key
-  has no cursor and takes no typing until Enter or Space (or a click); the sign's fields always take it.
+- **The keyboard in a screen** (`KeyboardHandler#keyPress`, `MouseHandler#onInputTypeChanged`, `EditBox#isInEditMode`;
+  `src/screenKeyboard264.ts`, loaded when a world played in 26.4 shows): with a screen open, the pointer hides at Tab, and
+  at an arrow, Enter or Space unless the focused widget takes the keys (a text field in its edit mode, a text area); it
+  shows again 7 interface pixels away, at a click or a scroll, or when the game takes the mouse. A one-line text field
+  reached with an arrow key is out of its edit mode: no cursor, nothing typed, pasted, cut, deleted or undone in it, its
+  keys the screen's, the arrows on to the next widget — until Enter or Space, taken, or a click puts it in. A text area (a
+  book's page, a server dialog's multiline field: `MultiLineEditBox`) has no edit mode, nor have the sign's lines: they
+  take the keys at once, the arrows moving their cursor.
 
 The two screens loaded later weigh 19.0 KB (F3's groups, 6.7 KB in brotli) and 13.9 KB (Other Players and Player Options,
-4.8 KB); the page's first download grows by 1.3 KB (1,786.2 KB), a join's not at all (1,103.4 KB).
+4.8 KB), 26.4's keys 2.2 KB; the page's first download grows by 1.2 KB in brotli (1,786.2 KB; r20 built alike 1,785.0 KB),
+the hooks that bring the rest and the runtime's list of the new chunks, a join's not at all (1,103.4 KB).
 
 Checked (2026-12-20, one browser, SwiftShader, French, interface scale 2), guests on scratch Mojang 26.4 and 26.3 servers:
 on 26.4 F3 by default and with every entry (Light after F3+4, Debug Options listing the new entry), the pause menu,
@@ -4831,10 +4840,16 @@ Options and its portrait, Key Binds, the tutorial toast, a standing and a hangin
 Enter, Up, Down, Tab), the pointer hidden at Tab and shown 10 interface pixels away (not 2), a search field reached by an arrow
 then edited; the icon inactive and P's action bar line out of multiplayer, simulated on the 26.4 server (no private
 world opened); on 26.3 the old F3, the Player Reporting icon, Social Interactions on P, the old sign editor, the pointer
-never hidden. Not done: the friends list; 26.4's other new F3 entries (`chunk_load_status`, `chunk_section_status`,
-`environment_attribute`, `visualize_environment_attribute`) and its Environment Attribute Options screen, which need
-what the client does not model; the portrait's cape and what the player wears. The refresh rate is the browser's
-estimate; not checked on a real GPU.
+never hidden. Then, after review (same setup): on 26.4 the toast's Other Players icon (its 16-pixel file drawn 20 by
+20); the pause menu's icon, its tooltip; with no screen open Space, an arrow and Tab leaving the pointer; the search
+field reached by an arrow key taking no typing, no Ctrl+V, Backspace, Delete, Ctrl+Backspace, Ctrl+X (the clipboard
+unchanged), Ctrl+A or Ctrl+Z, an arrow there hiding the pointer, P closing the screen; Enter, Space or a click putting
+it in its edit mode (then P typed); a book's page reached by an arrow key taking typing, its arrows moving its cursor,
+its title field out of its edit mode until Enter (the book not signed); a sign's lines; on 26.3 the toast's own icon at
+20 by 20, no 26.4 keys. Not done: the friends list; 26.4's other new F3 entries (`chunk_load_status`,
+`chunk_section_status`, `environment_attribute`, `visualize_environment_attribute`) and its Environment Attribute
+Options screen, which need what the client does not model; the portrait's cape and what the player wears. The refresh
+rate is the browser's estimate; not checked on a real GPU.
 
 ### What a first visit downloads
 
