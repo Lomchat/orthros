@@ -169,7 +169,11 @@ about the game that let the client behave as it does, no file of the game:
   command argument types, read in the 26.4 client and server (`0158-data-26-4-and-sounds.patch`);
 - where riders sit: the entity types' and the babies' passenger and vehicle attachment points (`EntityType`,
   `EntityDimensions`), read by running the 26.3 and 26.4 servers' classes (`0159-entity-live-state.patch`:
-  `src/mineflayer/riders.ts`).
+  `src/mineflayer/riders.ts`);
+- 1.12.2's recipe book: its recipes (ids, names, groups, shapes, ingredients and results, the creative tab of each result)
+  as its `CraftingManager.REGISTRY` holds them, read by running the 1.12.2 client's classes on its official client and
+  server jars (`scripts/orthros/DumpRecipes12.java`), and the recipe advancements of the server jar that unlock them
+  (`scripts/orthros/legacyRecipes12.py`: `src/legacyRecipes12.ts`, the client patch of package `older-1-12-2`).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it

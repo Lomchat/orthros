@@ -4771,8 +4771,8 @@ in first and third person, the idle boat, two players in a boat facing south and
 of ender. After only: gliding, death, the open chests and shulker boxes, the passenger's paddles, a chest boat, a glider's
 rocket. Standing on the idle boat for 5 s after seven landings: 0 corrections in six, 4 in one (off a boat still gliding); W walks off
 it. Also after only: the items, the chests, the bed and the boat on a 26.3 server; in browser worlds the items, the chest,
-the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
-sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
+the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a server older than 26.3, riptide, the Nether's shading, a real GPU. (A
+sleeper before 1.14 — the use_bed packet, Space Squid in 1.12.2 tells the client of no sleep — is below, "1.12.2 as the game".)
 
 ### What a first visit downloads
 
@@ -4920,8 +4920,9 @@ or at the first piston; an event waits for it 100 ms at most).
   telling (its `setBlock` there lacks the clients' flag). The head stayed in the client's world, solid and drawn:
   `src/blockEntityEvents.ts` removes it when the base is back.
 
-Before 1.13 (the 1.12.2 client) the blocks go to their places without a slide. This browser's single player has no
-working piston: Space Squid does not run them.
+Before 1.13 (the 1.12.2 client) the blocks slide the same way since "1.12.2 as the game" (below): the moving piston is
+`piston_extension` there, a block an id and its metadata. This browser's single player has no working piston: Space Squid
+does not run them.
 
 Checked 2026-12-15 on a scratch vanilla 26.3 server. In a browser (SwiftShader, about 8 frames a second):
 
@@ -10718,7 +10719,10 @@ client jar (javap on the official jar and mappings), now done:
   `StatsCounter.apply` maps a name to its place in that list and the General tab shows them with the modern client's own
   French texts (`stat.minecraft.walk_one_cm`…). Its Items and Mobs tabs stay empty: ViaBackwards (5.13.0) sends a 1.12.2 client
   the custom statistics only (a bot on a 1.12.2 connection received `stat.playOneMinute`, `stat.timeSinceDeath`, nothing for blocks or
-  mobs), as the server of a real 1.12.2 would send more. 1.13-1.15 and 1.17-1.19 are not offered: their General list stays empty.
+  mobs), as the server of a real 1.12.2 would send more. `PlayerPacketRewriter1_13$6` (javap) keeps category 8 alone, the custom
+  statistics, and drops the others: a real 1.12.2 client on FC2M2 has them empty too, its Blocks, Items and Mobs buttons disabled
+  (`GuiStats.initButtons`: a list of size 0), as the client's Items and Mobs tabs are. 1.13-1.15 and 1.17-1.19 are not offered:
+  their General list stays empty.
 - **Recipe book, 1.16.2 to 1.20.4** (`src/core/legacyRecipes.ts`, wired in `recipeBook.ts`; checked on 1.16.5 and 1.20.4).
   `declare_recipes` (each recipe by its string id, group, ingredients as item lists, result) makes the entries the 1.21.2 book's
   screen already reads; `unlock_recipes` (init with highlights, add with a toast, remove, and the four books' settings) fills
@@ -10734,9 +10738,7 @@ client jar (javap on the official jar and mappings), now done:
   versions is offered. **On FC2M2 (ViaBackwards 5.13.0) a 1.20.4 client's crafting categories are wrong**: `RecipeStorage$Recipe.writeCategory`
   writes them as cooking ones (measured: 756 recipes in equipment, 493 in redstone, none in building blocks or misc). A whole
   declaration of at least 20 crafting recipes with neither building blocks nor misc is not believed: the result item's tab sorts them
-  as before 1.19.3. **1.12.2 has no recipe book**: its server sends no recipe list
-  (no `declare_recipes`) and ViaBackwards no `unlock_recipes` to it; the client would need its own recipe registry (not
-  done).
+  as before 1.19.3. 1.12.2's book, which ViaBackwards does not serve, is made by the client: "1.12.2 as the game", below.
 - **Loom before 1.19** (`legacyLoomPatterns`, `StationLayers.tsx`): two kinds of server. A real server before 1.19: `LoomMenu`'s button ids
   are `BannerPattern`'s ordinals (1 to 34 for a banner and a dye; with a pattern item the one pattern the server chose, 35 to 40,
   shown alone and not clickable, as `LoomScreen`'s displaySpecialPattern). A 1.19+ server behind ViaBackwards (FC2M2, the only one an
@@ -10759,3 +10761,91 @@ client jar (javap on the official jar and mappings), now done:
   channel (the slot as a varint) for the survival swap, 1.13 to 1.21.3 `pick_item`; the cocoa is the dye of damage 3 before 1.13.
   ViaBackwards 5.13.0 cancels the older pick packets towards a 1.21.4+ server, so on FC2M2 the survival swap has no effect in any
   case (the hotbar selection and creative still work). Not run in a browser.
+
+### 1.12.2 as the game
+
+Client patch of package `older-1-12-2` (wave 7, 2026-12-20; the integrator numbers it), with `patches/minecraft-renderer.patch`.
+Five things a 1.12.2 client on FC2M2 (Paper 26.3 + ViaVersion/ViaBackwards 5.13.0) showed otherwise than the game, each read in
+the official 1.12.2 client and server jars (javap; MCP's 1.12.2 names as a reading aid, not shipped) and in ViaBackwards' bytecode,
+seen before and after on a scratch copy of FC2M2's Paper and plugins (a flat world raised to y 100: ViaBackwards shows a client
+before 1.17 nothing under y 0).
+
+- **The recipe book** (`src/core/legacyBook12.ts`, `legacyItems12.ts`, `legacyRecipes12.ts`; `recipeBook.ts`, `RecipeBook.tsx`).
+  `Protocol1_13To1_12_2` cancels every recipe packet both ways (RECIPE, UPDATE_RECIPES, PLACE_GHOST_RECIPE, PLACE_RECIPE,
+  RECIPE_BOOK_UPDATE): a real 1.12.2 client on FC2M2 has an empty book whose clicks go nowhere. The client now has 1.12.2's book:
+  - its 432 recipes in `CraftingManager.REGISTRY`'s ids and order (`scripts/orthros/DumpRecipes12.java` runs the game's own
+    `Bootstrap.register` on the two jars, `legacyRecipes12.py` writes the table: the JSON recipes come in the order the jar's file
+    system walks them, reverse alphabetical, which only running it gives), each with its group, its result item's creative tab
+    (`RecipeBookClient.getItemStackTab`: building blocks, redstone, tools and combat as equipment, else misc), and the recipe
+    advancements of the server jar that unlock them;
+  - a 1.12 server's book followed as it sends it (unlock_recipes by registry id; a click sends `craft_recipe_request`, a highlight
+    seen and the settings `crafting_book_data`; its `craft_recipe_response` is the ghost); not run against one;
+  - else (no unlock_recipes: FC2M2) the 1.12 server's book made here: a recipe unlocks as its advancement does — an ingredient in the
+    inventory (`InventoryChangeTrigger`, as `EntityPlayerMP.sendSlotContents` fires it: a slot of the player's own window the server
+    sets, not its crafting result; nothing while another window is open, then at its closing; not at a join's whole window), water
+    for the boats (`EnterBlockTrigger`: still water in the player's box), ten slots taken for the chest — with the recipe toast and its
+    highlight, kept in the browser for that server and player (`orthros-mc-recipe-book-12`, as the server keeps a player's book),
+    the book's open and filter settings too;
+  - a click fills the grid as `ServerRecipeBookHelper` does: nothing if a grid stack has no room in the inventory; the grid's items
+    back first (to the held slot's stack, then the 36 slots in order, then the first empty one); the recipe from the grid's **top
+    left** (not centred as from 1.13), each cell with one item — the same recipe again: one more, Shift: as many as the items make,
+    capped by the stack sizes —, the items chosen as `RecipeItemHelper` matches them (the lowest id and metadata first: a Shift on
+    planks for a chest may give oak cells and birch cells), each taken from the first inventory slot that has it. It is done with
+    the window clicks a player would make (`planPlacement12`: pick up, right clicks, a left drag over cells that take the same
+    share, the rest put back), sent at once without waiting for the transactions FC2M2 never sends (ViaBackwards'
+    `handle-pings-as-inv-acknowledgements` is off); the server applies them and sends the slots back. A recipe the items do not
+    make empties the grid and shows its ghost, at the top left as `GuiRecipeBook.setupGhostRecipe` places it. 68 clicks for a
+    Shift on a chest from two stacks of oak and one of birch planks; Paper's limit is 500 packets in 7 s;
+  - the crafting book only (1.12 has no furnace book), on the inventory and the crafting table; the tabs' icons are 1.12's creative
+    tabs' (one each: iron axe, bricks, lava bucket, redstone); items with their metadata (`ShownStack.metadata`: birch planks are
+    planks of 2), and 1.12 items named in tooltips by today's item of their variant (`itemTooltipLines.ts` `typeName`:
+    "Planches de chêne", not minecraft-data's "Wooden Planks"; the inventory's tooltips with them). Not done: the recipe pop-up
+    keeps today's look (1.12's shows each recipe's result only).
+- **Pistons** (`blockEntityEvents.ts`, `movingPistons.ts`, `mineflayer/pistonPushes.ts`): the slide and the head a sticky
+  piston could not pull were the 1.13+ client's only. 1.12's names and states are read: the moving piston is `piston_extension`,
+  a state is an id << 4 | metadata found in minecraft-data's legacy table (`legacyStateOf`), the renderer is given each block's
+  flattened name (`currentBlockState`), a chunk's moving piston has `blockId`/`blockData` (ViaBackwards' `PistonHandler`), and 1.12
+  has no short head among its states. `BlockPistonBase.eventReceived` and `doMove` of the 1.12 client move the same blocks as
+  today's `triggerEvent`; on FC2M2 the server's `setBlock` without the clients' flag removes the head of a sticky piston whose pull
+  fails (slime with a block stuck to it facing obsidian), and the client removes it too.
+- **Falling blocks** (`appViewer.ts`): before 1.13 an object of type 70's data is its block's id + its metadata << 12
+  (`Block.getStateId`, read back with `getStateById`); the client took it for a state id (sand, 12, drew a flat placeholder). It
+  is turned into the client's state id, id << 4 | metadata: sand, red sand, gravel, a chipped anvil facing west, lime concrete
+  powder fall as themselves.
+- **Patterned banners as items** (renderer `three/bannerItems.ts`): before 1.13 every banner is the item `banner`, its colour its
+  BlockEntityTag's `Base`, else its damage (`ItemBanner.getBaseColor`, dye damages, black first); the patterned look took only
+  `<colour>_banner` names, so the hotbar, the inventory and the hand showed them plain (banners in the world, and shields, were
+  already right). It now names the 1.12 banner by its colour.
+- **Sleeping before 1.14** (`entityPoseEvents.ts` `legacySleep`, `bedView.ts`, `mineflayer/playerState.ts`, `gameCamera.ts`,
+  `water.ts`; renderer `entityPoses.ts`, `cameraShake.ts`): ViaBackwards turns a sleeping_pos into the use_bed packet
+  (`EntityPacketRewriter1_14`) and the wake-up into the animation; mineflayer told the client of the sleep, but put the player at the
+  bed block's corner with no pose, his eyes standing. As the 1.12 client (`EntityPlayer.trySleep`): the sleeper is put 0.6875 over
+  the bed's head block, 0.4 from its middle towards the head's end (another player at the middle, where today's renderer lays a
+  sleeper), his eyes at 0.2 (`getEyeHeight`), lying (`legacySleeping`, which the renderer's poses read as the sleeping pose) until
+  the wake-up, death or respawn. The camera is `EntityRenderer.orientCamera`'s: turned to the bed's foot, level, 0.7 over the eyes
+  (the eye height + 1, 0.3 down; today's is 0.15: the player state's `bedCameraLift`), in every perspective (the sleeper's branch
+  comes before the third person's: the renderer is given the first person while he sleeps, the player's own back at the wake-up), and
+  before 1.14 the camera's eye height follows the player's at once (no easing: it read `getEyeHeight` each frame). No block overlay
+  while asleep, in every version (`ScreenEffectRenderer.submit` skips a sleeping camera entity; 1.12's
+  `isEntityInsideOpaqueBlock` is false asleep): the 1.12 sleeper's eight points reach the block past the bed's head, and a wall
+  there filled the screen.
+
+Checked 2026-12-20 on the scratch server (1.12.2 client, SwiftShader, browser sessions before and after; screenshots kept by the
+package's report):
+
+- before (the r20 sources): sand, red sand, gravel, a chipped anvil and lime concrete powder fell as flat placeholders (data 12,
+  4108, 13, 20625, 20732 taken for states); patterned banner items plain in the hotbar, the inventory and the hand; a piston's
+  event gave the renderer no slide, and a sticky piston whose pull failed left its head in the client's world, air on the server;
+  asleep, the player at the bed block's corner with standing eyes; no recipe book button; the Items and Mobs tabs inactive;
+- after: the five falling blocks drawn as themselves (states 192, 193, 208, 2325, 4037); the banner items patterned; each piston
+  event a slide (the renderer's moving blocks for three or four frames), the failed pull's head gone; asleep, the player 0.4 from
+  the head block's middle, eyes at 0.2, the camera 0.7 over them looking to the bed's foot, in first person though the third was
+  chosen (back at the wake-up), no wall overlay with a redstone block past the bed's head; another 1.12.2 player (a raw client)
+  lying in a bed facing east; the book's button on the inventory and the crafting table, none on the furnace; recipes unlocked by
+  logs, cobblestone, planks and sticks with their toast; a log placed at the top left of the 2x2 grid, all five with Shift; the
+  sticks' planks in its left column; the lever's ghost (stick and cobblestone at the top left), the grid's planks back in the
+  inventory; a crafting table at the top left of the 3x3 grid, Shift giving two cells of 32 oak and two of 32 birch planks; the
+  recipes named in French (Bâton, Établi, Plaque de pression en chêne…); after a reload the book as it was (32 recipes, open).
+
+Not checked: a real 1.12 server (the book's server path), the boats' water and the chest's ten slots in a browser (the unit test
+reads their advancements), a chunk bringing a piston in the middle of its move, the recipe pop-up's 1.12 look (not done).
