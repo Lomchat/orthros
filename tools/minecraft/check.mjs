@@ -14,6 +14,9 @@
 // Start it through the browser slot guard:
 //   tools/with-browser-slot.sh node tools/minecraft/check.mjs <manifest> [--url http://127.0.0.1:8080] [--players 2]
 //     [--version 26.1] [--seconds 20] [--deadline 240] [--net <KB/s>] [--requests <file>]
+// --name-wait <s>: each guest stays that long on the port's page before Play (a player reading it and choosing a name:
+// play.js brings the client's files ahead meanwhile). --client-settings <json>: the client's stored settings
+// (its changedSettings) before it starts, e.g. '{"rendererMesher":"legacy-js"}' for the JavaScript mesher.
 // --net: every page's link slowed to that rate (and 100 ms of latency) — a first visit on a slow connection. Each guest's
 // world shown (the loading screen closed: SHOWN) and the bytes its page took over HTTP until then (BYTES: the client's
 // files, its game data, textures…; the game's own WebSocket traffic apart) — what a first join costs a slow link.
@@ -84,7 +87,7 @@ const external = new Map(), errors = [];
 const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
 try {
   /** A guest on the page: its name chosen, Play — the page as it is then. */
-  const open = async (who, version = arg('--version')) => {
+  const open = async (who, version = arg('--version'), wait = 0) => {
     // (--hidden: the window's own tab, in the browser's own context; the page's audio contexts listed for the record)
     const context = hidden ? browser.contexts()[0] : await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'fr-FR' });
     if (hidden) {
@@ -93,6 +96,9 @@ try {
         const made = window.__checkAudioContexts = [];
         window.AudioContext = class extends Audio { constructor(...a) { super(...a); made.push(this); } };
       });
+    }
+    if (arg('--client-settings')) {
+      await context.addInitScript((json) => { if (/\/app\//.test(location.pathname)) localStorage.setItem('changedSettings', json); }, JSON.stringify(JSON.parse(arg('--client-settings'))));
     }
     const page = hidden ? (context.pages()[0] ?? await context.newPage()) : await context.newPage();
     if (arg('--net')) {
@@ -113,6 +119,7 @@ try {
     page.on('pageerror', (e) => errors.push(`${who}: ${e.message} (${/\n\s*at (?:async )?([^\s(]+)/.exec(e.stack ?? '')?.[1] ?? 'no stack'})`));
     await page.goto(`${base}${listed.launchUrl}`);
     await page.waitForSelector('#mcName');
+    if (wait) await page.waitForTimeout(wait * 1000);
     await page.fill('#mcName', who);
     if (version) await page.selectOption('#mcVersion', version);
     await page.click('#play');
@@ -186,7 +193,7 @@ try {
   // (names of this run's own: a name is its first chooser's for good, another run's are taken)
   const run = Math.random().toString(36).slice(2, 7), names = Array.from({ length: players }, (_, i) => `Check${run}${i + 1}`);
   const pages = [];
-  for (const n of names) pages.push(await open(n));
+  for (const n of names) pages.push(await open(n, undefined, Number(arg('--name-wait') ?? 0)));
   await Promise.all(pages.map((p, i) => join(p, i === 0)));
   // (each client joined: the server counts them; the client's player in its world — its own `bot`)
   // (the server's list of who is online: this run's names in it)
