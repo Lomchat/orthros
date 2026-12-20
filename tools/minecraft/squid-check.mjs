@@ -532,6 +532,16 @@ async function signsBooksBlockEntities() {
   assert.deepEqual([(await blockAt(lecternAgain)).getProperties().has_book, (await blockAt(jukeboxAgain)).getProperties().has_record], [true, true]);
   const fell = [...await blown(lecternAgain), ...await blown(jukeboxAgain)].map((i) => i.name).filter((n) => n !== 'lectern' && n !== 'jukebox');
   assert.deepEqual(fell, ['written_book', 'music_disc_cat'], 'a lectern\'s book and a jukebox\'s disc blown up fall out');
+  // ---- a furnace blown up: what it held thrown out, its block entity gone with it (AbstractFurnaceBlock.onRemove:
+  // Containers.dropContents) — a furnace placed there again is empty
+  const furnaceAgain = at(-10, -12, 1);
+  await serv.setBlock(player.world, furnaceAgain, mcData.blocksByName.furnace.defaultState);
+  serv.containers.writeSlots(await serv.containers.entityAt(player.world, furnaceAgain, 'furnace'),
+    [new Item(id('raw_iron'), 4), new Item(id('coal'), 3), new Item(id('iron_ingot'), 2)]);
+  const thrown = (await blown(furnaceAgain)).map((i) => `${i.name} x${i.count}`).filter((n) => !n.startsWith('furnace')).sort();
+  assert.deepEqual([thrown, (await entityAt(furnaceAgain)) ?? null], [['coal x3', 'iron_ingot x2', 'raw_iron x4'], null], 'a furnace blown up: its items thrown out, its block entity gone');
+  await serv.setBlock(player.world, furnaceAgain, mcData.blocksByName.furnace.defaultState);
+  assert.deepEqual(serv.containers.readSlots(await serv.containers.entityAt(player.world, furnaceAgain, 'furnace'), 3), [null, null, null], 'a furnace placed there again is empty');
   await stop();
 }
 

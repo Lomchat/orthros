@@ -4863,8 +4863,18 @@ That session found one fault of upstream's, mended: a block used (a sign) was se
 state (`placeBlock.js`: a sign clicked became a stripped oak log on the screen and its editor closed at once); and a block
 with a block entity but no collision (a sign, a banner) is no longer replaced by what is placed against it.
 
-Not done: book cloning; the click events of a sign's text (commands); a lectern's redstone pulse (`lecternPageChanged` is
-emitted for it); the jukebox's song ending (its disc plays until taken out); the `resin` trim material, which 1.21.4 has but
+On r21, under the redstone engine, as the game's (`squid-redstone-check.mjs`'s `jukeboxLectern`, tick by tick against
+the vanilla 1.21.4 server): a comparator reads a jukebox's disc — its song's `comparator_output` from the `jukebox_song`
+registry (13 gives 1, cat 2, pigstep 13, 5 15), playing or not — and a jukebox gives 15 on every side while its song plays
+(`JukeboxBlock.getSignal`); its song counted by its block entity's ticker (`ticks_since_song_started`, saved) and over at
+its length plus 20 ticks, the blocks around and the comparators told then (a disc taken out of a jukebox whose song
+ended tells nobody: the comparator keeps its signal, as the game's); a lectern's comparator gives its page within its
+book (`LecternBlockEntity.getRedstoneSignal`: 1, 4, 8, 11, 15 for a book of five pages), and a turned page pulses 15 for
+two ticks (`signalPageChange`, level event 1043), a book put on or taken resets it. A furnace, blast furnace or smoker
+blown up throws out what it held and its stored experience and loses its block entity (`AbstractFurnaceBlock.onRemove`:
+its entity stayed on the air block, full, and a furnace placed there found its items again); `squid-check.mjs` checks it.
+
+Not done: book cloning; the click events of a sign's text (commands); the `resin` trim material, which 1.21.4 has but
 the registries Space Squid sends (minecraft-data's 1.21.3 data) lack — no stack can carry it in a browser world.
 
 ### What a first visit downloads
@@ -8132,7 +8142,12 @@ no account of the game's publisher — single player (an Orthros account's priva
     that guest needs, are in the loader). It runs once BrowserFS is mounted (r21): Space Squid's modules take the fs
     shim's methods as they load (`promisify(fs.stat)`), which that shim has only then — evaluated beside the mount, on a
     fast link its first load threw, silently in the preload, and every later import got the half-made module (a world
-    of this browser would not open: "Cannot read properties of undefined (reading 'G')"). What tied it to the first download: `index.ts`'s imports (the server's start,
+    of this browser would not open: "Cannot read properties of undefined (reading 'G')"). Its chunk is fetched beside
+    BrowserFS all the same (`localServerChunk.ts`, which the loader imports, does nothing as it loads and requires
+    `localServerCode.ts` in its `run()`), but for the Solo and Create screens' preload, fetched once BrowserFS is there:
+    at 85 KB/s, fetched beside it, it only took its share of a busy link — the create screen 3.1 s later, the server
+    1.2 s later; opened from a link (`?singleplayer=1`), the server 1.5 s later and the world shown 1.4 s earlier on
+    average (99.2 s against 100.6 s, 3 runs each, the ranges overlapping): no gain shown on a slow link. What tied it to the first download: `index.ts`'s imports (the server's start,
     `flyingSquidEvents`, the world generator's benchmark `?worldgenPerf`), the pause screen's list of a world's folders
     (saving a world kept in memory: read from the chunk, there then) and the world creation screen's data pack row
     (its state now in `worldgen/datapackState.ts`; its code — adm-zip — with the chunk, whose IndexedDB read and HEAD
@@ -10389,9 +10404,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   higher than the game's; an item left in a moving block's way lifts itself out through its top, where the game's moves
   itself to the nearest free side, `moveTowardsClosestSpace`); a machine reaching the edge of the loaded chunks stops
   there for good (the game's goes on into its loaded border chunks and waits there until they tick again; Space Squid
-  loads no chunk on demand); a shulker box a piston breaks spills its items beside itself, as Space Squid's other
-  breaks do (the game's box holds them: Space Squid's items carry no `minecraft:container` — the package squid-texts-items
-  brings it for a player's and an explosion's breaks; this one is to follow them once both are in).
+  loads no chunk on demand).
+  On r21 (with squid-texts-items): a block entity's block a piston breaks loots with its block entity, as
+  `Block.dropResources` does — from 1.20.5 a full shulker box drops holding its items (its `container` component, an
+  unopened loot table as `container_loot`), a head keeps its profile, a pot its sherds and what it held falls out
+  (`blockEntities.js` `blockEntityDestroyedNow`, read before the moving block's entity takes the place; the engine's
+  `dropResources` pops that stack); before 1.20.5 a container still spills beside itself (`containerBrokenNow`'s
+  `spill`). `pistonExtras` checks the box holding them; squid-redstone-check passes whole on r21 (27 scenarios), and the
+  browser session again, on the r21 build (20 checks, 77 s): the box dropped with its 8 items in it on the server and in
+  the client's world, a line at the edge of the loaded chunks (the chunk two east of the player let go) staying in place.
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world

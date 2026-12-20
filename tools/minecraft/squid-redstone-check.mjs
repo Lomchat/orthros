@@ -541,6 +541,60 @@ const SCENARIOS = {
     await d.cmd(`setblock 9 ${Y + 3} 124 air`);
     await d.ticks(70);
   },
+  /** comparators reading a jukebox — the comparator_output of its disc's song: 13, cat, pigstep, 5, each taken out again
+   * — and a lectern given a book of five pages by the player: its page's signal (LecternBlockEntity.getRedstoneSignal),
+   * the pulse of two ticks when a page turns (to a lamp and a wire beside it), turned twice a tick apart, to the last page
+   * and back; the book taken */
+  async jukeboxLectern(d) {
+    await d.cmd(`setblock 22 ${Y} 4 jukebox`);
+    await d.cmd(`setblock 23 ${Y} 4 comparator[facing=west]`);
+    await d.cmd(`fill 24 ${Y} 4 26 ${Y} 4 redstone_wire`);
+    await d.cmd(`setblock 22 ${Y} 3 redstone_lamp`);
+    await d.cmd(`setblock 22 ${Y} 8 lectern[facing=north]`);
+    await d.cmd(`setblock 23 ${Y} 8 comparator[facing=west]`);
+    await d.cmd(`fill 24 ${Y} 8 26 ${Y} 8 redstone_wire`);
+    await d.cmd(`setblock 21 ${Y} 8 redstone_lamp`);
+    await d.cmd(`setblock 22 ${Y} 9 redstone_wire`);
+    await d.watch([at(22, Y, 4), at(23, Y, 4), at(24, Y, 4), at(22, Y, 3), at(22, Y, 8), at(23, Y, 8), at(24, Y, 8), at(21, Y, 8), at(22, Y, 9)]);
+    await d.ticks(2);
+    for (const disc of ['music_disc_13', 'music_disc_cat', 'music_disc_pigstep', 'music_disc_5']) {
+      await d.hold(disc);
+      await d.use(at(22, Y, 4));
+      await d.ticks(4);
+      // (a creative player keeps the disc: the jukebox used again gives it back)
+      await d.use(at(22, Y, 4));
+      await d.ticks(4);
+    }
+    // (a song near its end — 11: 71 s, over at 1440 ticks —: stopped, the lamp off, the comparator still reading the disc;
+    // taken out then, nothing told: the comparator keeps its signal — JukeboxSongPlayer.stop only notifies a playing song)
+    await d.hold('music_disc_11');
+    await d.use(at(22, Y, 4));
+    await d.ticks(2);
+    await d.songTicks(at(22, Y, 4), 1430);
+    await d.ticks(14);
+    await d.use(at(22, Y, 4));
+    await d.ticks(4);
+    await d.killItems();
+    await d.hold('writable_book');
+    await d.writeBook(['un', 'deux', 'trois', 'quatre', 'cinq']);
+    await d.use(at(22, Y, 8));
+    await d.ticks(4);
+    // (its screen; then its buttons: 2 the next page, 1 the one before, 100 + n page n, 3 the book taken)
+    await d.use(at(22, Y, 8));
+    await d.button(2);
+    await d.ticks(4);
+    await d.button(2);
+    await d.ticks(1);
+    await d.button(2);
+    await d.ticks(4);
+    await d.button(104);
+    await d.ticks(4);
+    await d.button(1);
+    await d.ticks(4);
+    await d.button(3);
+    await d.ticks(4);
+    await d.killItems();
+  },
   /** a stone button and an oak button pressed by the player; a powered rail line from a torch, 9 rails */
   async buttonsRails(d) {
     await d.cmd(`setblock 0 ${Y} 60 stone`);
@@ -595,6 +649,13 @@ const playerActions = (bot) => {
   };
 };
 
+/** the id of the last window the server opened for the player */
+const openedWindow = (bot) => {
+  let id = 0;
+  bot._client.on('open_window', (packet) => { id = packet.windowId; });
+  return () => id;
+};
+
 /** Space Squid in memory, stepped by hand (its tick interval stopped): its own blocks read */
 async function squidDriver(name, expectedPhase) {
   const world = path.join(scratch, name);
@@ -618,6 +679,7 @@ async function squidDriver(name, expectedPhase) {
   await cmd('fill 0 10 0 31 10 127 stone');
   await player.teleport(new Vec3(-2, Y, 0));
   const actions = playerActions(bot);
+  const windowId = openedWindow(bot);
   let watched = [], containers = [], trace = [];
   const state = (p) => { const s = L.getBlockState(new Vec3(...p)); return stateString(S.name(s), S.props(s)); };
   const count = (p) => (serv.containers.readSlots(L.getBlockEntity(new Vec3(...p)) ?? {}, 27) ?? []).reduce((a, i) => a + (i?.count ?? 0), 0);
@@ -660,6 +722,28 @@ async function squidDriver(name, expectedPhase) {
     async killItems() {
       for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
       await sleep(0);
+    },
+    /** the item the player holds (its hotbar's first slot) */
+    async hold(item) {
+      player.inventory.updateSlot(36, new serv.PrismarineItem(serv.mcData.itemsByName[item].id, 1));
+      player.heldItemSlot = 0;
+      await sleep(10);
+    },
+    /** its book and quill's pages written (edit_book) */
+    async writeBook(pages) {
+      bot._client.write('edit_book', { hand: 0, pages });
+      await sleep(50);
+    },
+    /** a jukebox's song played that far (its block entity's ticks_since_song_started) */
+    async songTicks(p, n) {
+      L.getBlockEntity(new Vec3(...p)).ticks_since_song_started = { type: 'long', value: [0, n] };
+      await sleep(0);
+    },
+    /** a button of the window the player has open (container_button_click: a lectern's) */
+    async button(n) {
+      bot._client.write('enchant_item', { windowId: windowId(), enchantment: n });
+      await sleep(50);
+      sample(`button ${n}`);
     },
     async closeWindow() {
       bot._client.write('close_window', { windowId: player.windowId ?? 1 });
@@ -769,6 +853,7 @@ async function vanillaDriver(server, name, registry) {
   const bot = mineflayer.createBot({ host: '127.0.0.1', port: server.port, username: 'Testeur', version: '1.21.4', auth: 'offline', plugins: { physics: false } });
   bot.lookAt = async () => {};
   const actions = playerActions(bot);
+  const windowId = openedWindow(bot);
   await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
   await run('tick freeze');
   for (const c of ['gamerule randomTickSpeed 0', 'gamerule doDaylightCycle false', 'gamerule doWeatherCycle false', 'weather clear',
@@ -804,7 +889,7 @@ async function vanillaDriver(server, name, registry) {
     return '?';
   };
   /** the blocks a scenario uses: tried first */
-  const likely = ['air', 'moving_piston', 'piston', 'sticky_piston', 'piston_head', 'slime_block', 'honey_block', 'polished_andesite', 'magenta_glazed_terracotta', 'obsidian', 'bedrock', 'torch', 'redstone_block', 'redstone_wire', 'redstone_lamp', 'lever', 'repeater', 'comparator', 'observer', 'redstone_torch', 'redstone_wall_torch', 'oak_door', 'iron_door', 'oak_trapdoor', 'oak_fence_gate', 'oak_pressure_plate', 'stone_pressure_plate', 'light_weighted_pressure_plate', 'stone', 'dirt', 'dropper', 'dispenser', 'note_block', 'hopper', 'copper_bulb', 'tnt', 'tripwire', 'tripwire_hook', 'stone_button', 'oak_button', 'powered_rail', 'chest'];
+  const likely = ['air', 'moving_piston', 'piston', 'sticky_piston', 'piston_head', 'slime_block', 'honey_block', 'polished_andesite', 'magenta_glazed_terracotta', 'obsidian', 'bedrock', 'torch', 'redstone_block', 'redstone_wire', 'redstone_lamp', 'lever', 'repeater', 'comparator', 'observer', 'redstone_torch', 'redstone_wall_torch', 'oak_door', 'iron_door', 'oak_trapdoor', 'oak_fence_gate', 'oak_pressure_plate', 'stone_pressure_plate', 'light_weighted_pressure_plate', 'stone', 'dirt', 'dropper', 'dispenser', 'note_block', 'hopper', 'copper_bulb', 'tnt', 'tripwire', 'tripwire_hook', 'stone_button', 'oak_button', 'powered_rail', 'chest', 'jukebox', 'lectern'];
   registry.blocksArray = [...likely.map(n => registry.blocksByName[n]), ...registry.blocksArray.filter(b => !likely.includes(b.name))];
   const count = async (p) => {
     const out = await run(`data get block ${p.join(' ')} Items`);
@@ -847,6 +932,19 @@ async function vanillaDriver(server, name, registry) {
       await run(`summon item ${p.join(' ')} {Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Motion:[0.0d,0.0d,0.0d]}`);
     },
     async killItems() { await run('kill @e[type=item]'); },
+    async hold(item) { await run(`item replace entity Testeur hotbar.0 with ${item}`); },
+    async songTicks(p, n) { await d.cmd(`data merge block ${p.join(' ')} {ticks_since_song_started:${n}L}`); },
+    async writeBook(pages) {
+      bot._client.write('edit_book', { hand: 0, pages });
+      await sleep(150);
+      await run('time query gametime');
+    },
+    async button(n) {
+      bot._client.write('enchant_item', { windowId: windowId(), enchantment: n });
+      await sleep(150);
+      await run('time query gametime');
+      await sample(`button ${n}`);
+    },
     async closeWindow() {
       bot._client.write('close_window', { windowId: bot.currentWindow?.id ?? 1 });
       await sleep(150);
@@ -1173,8 +1271,8 @@ async function pistonExtras() {
     Object.values(serv.entities).filter(e => e.name === 'item').length > before, 'it dropped the cobblestone it carried');
 
   // ---- full shulker boxes a piston breaks (PushReaction.DESTROY with a block entity), one at the end of a line, one in
-  // front of the head: their items come out with them (the moving block's entity took the place of the box's, its items
-  // were lost)
+  // front of the head: each drops with its items in it (Block.dropResources with its block entity: the loot table's
+  // copy_components, from 1.20.5 — the moving block's entity took the place of the box's, its items were lost)
   await cmd(`setblock 20 ${Y} 40 piston[facing=east]`);
   await cmd(`setblock 21 ${Y} 40 stone`);
   await cmd(`setblock 22 ${Y} 40 shulker_box`);
@@ -1189,11 +1287,13 @@ async function pistonExtras() {
   await cmd(`setblock 19 ${Y} 46 redstone_block`);
   await tick(6);
   await sleep(50);
+  const contents = (item) => (item?.componentMap?.get('container')?.data.contents ?? []).filter((c) => c.itemCount)
+    .map((c) => `${serv.mcData.items[c.itemId]?.name} x${c.itemCount}`).join(', ');
   const dropped = (x, z) => Object.values(serv.entities).filter(e => e.name === 'item' && e.position.distanceTo(new Vec3(x + 0.5, Y + 0.5, z + 0.5)) < 3)
-    .map(e => `${e.item?.name} x${e.item?.count}`).sort();
+    .map(e => `${e.item?.name} x${e.item?.count}${contents(e.item) ? ` [${contents(e.item)}]` : ''}`).sort();
   assert.equal(name(22, Y, 40), 'stone', 'the line took the box\'s place');
-  assert.deepEqual(dropped(22, 40), ['diamond x5', 'gold_ingot x3', 'shulker_box x1'], 'a shulker box at the end of a line: itself and its items');
-  assert.deepEqual(dropped(21, 46), ['emerald x7', 'red_shulker_box x1'], 'a shulker box the head breaks: itself and its items');
+  assert.deepEqual(dropped(22, 40), ['shulker_box x1 [diamond x5, gold_ingot x3]'], 'a shulker box at the end of a line: itself, its items in it');
+  assert.deepEqual(dropped(21, 46), ['red_shulker_box x1 [emerald x7]'], 'a shulker box the head breaks: itself, its items in it');
 
   // ---- a piston at the edge of the loaded chunks (Space Squid ticks them all up to the simulation distance, past the
   // view distance): nothing moves into a chunk that is not loaded — the engine reads it as air and writes nothing there,
