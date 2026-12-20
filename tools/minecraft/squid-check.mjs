@@ -20,7 +20,8 @@
 // not sent back to its user; a section of more than 32 blocks, then more than 256, saved as the game reads
 // it and read back block for block; a world with a section an earlier client saved without its blocks opened, its land
 // made again — at the next opening when the generator fails at this one; signs, books, a lectern and block entities, and a
-// stack of each data component, through a save (signsBooksBlockEntities). It fails on a tree without Orthros' patch of Space Squid.
+// stack of each data component, through a save, then blown up (signsBooksBlockEntities); a world of 1.16.5 and one of 1.20.4
+// (olderVersions). It fails on a tree without Orthros' patch of Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
@@ -84,11 +85,12 @@ const until = async (what, test, ms = 5000) => {
   throw new Error(`timed out: ${what}`);
 };
 
-/** The local server on `worldFolder` (superflat, survival; `options` over these; `before`: what is done to it first), and the bot joined. */
+/** The local server on `worldFolder` (superflat, survival; `options` over these — `version`, VERSION's by default —; `before`: what is done to it first), and the bot joined. */
 async function start(worldFolder, options = {}, before = () => {}) {
   window.serverDataChannel = {};
+  const version = options.version ?? VERSION;
   const serv = createMCServer({
-    'online-mode': false, version: VERSION, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
+    'online-mode': false, version, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
     'everybody-op': true, generation: { name: 'superflat', options: {} }, 'view-distance': 1, kickTimeout: 10000,
     plugins: {}, pluginsFolder: false, modpe: false, keepAlive: false, logging: false, savingInterval: false,
     startingPearls: false, Server: LocalServer, ...options,
@@ -100,7 +102,7 @@ async function start(worldFolder, options = {}, before = () => {}) {
   before(serv);
   // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
   // Squid answers since a LAN guest's request does too)
-  const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+  const bot = mineflayer.createBot({ username: 'Testeur', version, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
   // (the game event LEVEL_CHUNKS_LOAD_START, which the client's level loading screen waits for after the login and each
   // respawn — without it, "Chargement du terrain..." stays its 30 s)
   bot.levelChunksLoadStarts = 0;
@@ -114,7 +116,8 @@ async function start(worldFolder, options = {}, before = () => {}) {
   await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
   // (the client spawns before the server's login is over: its inventory comes after the first chunks)
   await until('the player in the world on the server', () => serv.players[0]?.inWorld);
-  assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
+  // (an event of 1.20.3)
+  if (serv.mcData.version['>=']('1.20.3')) assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
   // (the server quits — its player let go at once over the in-memory channel, the client's Save and Quit waits for it)
   const stop = async () => {
     bot.end();
@@ -391,6 +394,7 @@ async function main() {
   await protocolFixes();
   await packedSections();
   await signsBooksBlockEntities();
+  await olderVersions();
 }
 
 /**
@@ -400,8 +404,10 @@ async function main() {
  * for; a dye, glow ink and honeycomb on the side faced, no editor on a waxed sign; a book and quill written then signed,
  * opened; a lectern given the book, its screen, its pages turned; a banner's patterns and a shulker box's contents placed
  * from their stacks and kept when broken; a jukebox's disc played, a chiseled bookshelf's book in the slot clicked, a
- * decorated pot's sherds and items. Then a stack of each data component (the game's own components on other items, as
- * item-components.mjs has them) in barrels and the inventory: every one the same after the world is loaded again.
+ * decorated pot's sherds and items; a wall sign dug in survival drops its sign. Then a stack of each data component (the
+ * game's own components on other items, as item-components.mjs has them) in barrels and the inventory: every one the same
+ * after the world is loaded again. Then blown up: a full shulker box drops whole, what it holds in it, nothing spilt; a
+ * lectern's book and a jukebox's disc fall out.
  */
 async function signsBooksBlockEntities() {
   const world = path.join(scratch, 'signs');
@@ -481,6 +487,19 @@ async function signsBooksBlockEntities() {
   await click(ceiling, 4, { x: 0, y: 0.5, z: 0.5 });
   assert.deepEqual([(await blockAt(wall.offset(0, 0, 1))).name, (await blockAt(ceiling.offset(0, -1, 0))).name, (await blockAt(ceiling.offset(-1, 0, 0))).name],
     ['spruce_wall_sign', 'cherry_hanging_sign', 'bamboo_wall_hanging_sign']);
+  // (minecraft-data has no loot for a wall sign, torch, banner or head: the dig failed, the block left there)
+  const items = () => Object.values(serv.entities).filter((e) => e.name === 'item');
+  const dig = async (pos, face = 1) => {
+    bot._client.write('block_dig', { status: 0, location: pos, face, sequence: sequence++ });
+    await settle();
+    bot._client.write('block_dig', { status: 2, location: pos, face, sequence: sequence++ });
+    await settle(); await settle();
+  };
+  let before = new Set(items());
+  await dig(wall.offset(0, 0, 1), 3);
+  assert.deepEqual([(await blockAt(wall.offset(0, 0, 1))).name, (await entityAt(wall.offset(0, 0, 1))) ?? null, items().filter((e) => !before.has(e)).map((e) => e.item.name)],
+    ['air', null, ['spruce_sign']], 'a wall sign dug in survival: its sign dropped, its block entity gone');
+  for (const e of items()) e.destroy();
 
   // ---- a book and quill written, signed, opened
   await hold('writable_book');
@@ -515,12 +534,8 @@ async function signsBooksBlockEntities() {
   await hold('blue_shulker_box', 1, [{ type: 'container', data: { contents: [dirt, { itemCount: 0 }, { ...dirt, itemId: id('written_book'), itemCount: 1, components: book.components, addedComponentCount: 1 }] } }]);
   const box = at(-3, -1, 1);
   await click(at(-3, -1), 1, { x: 0.5, y: 1, z: 0.5 });
-  const items = () => Object.values(serv.entities).filter((e) => e.name === 'item');
-  const before = new Set(items());
-  bot._client.write('block_dig', { status: 0, location: box, face: 1, sequence: sequence++ });
-  await settle();
-  bot._client.write('block_dig', { status: 2, location: box, face: 1, sequence: sequence++ });
-  await settle(); await settle();
+  before = new Set(items());
+  await dig(box);
   const dropped = items().filter((e) => !before.has(e));
   assert.deepEqual(dropped.map((e) => [e.item.name, e.item.componentMap.get('container')?.data.contents.filter((x) => x.itemCount).length]), [['blue_shulker_box', 2]], 'the box drops alone, its contents in it');
   for (const e of dropped) e.destroy();
@@ -582,7 +597,86 @@ async function signsBooksBlockEntities() {
   };
   const changed = stacks.flatMap((stack, i) => (form(i < 81 ? held[i] : inv().slots[where(i)[1]]) === form(stack) ? [] : [form(stack).slice(0, 200)]));
   assert.deepEqual(changed, [], `every stack as it was after the world is loaded again (${changed.length} of ${stacks.length} changed)`);
+
+  // ---- blown up (ServerExplosion: the loot of each block with its block entity, then what it held thrown out), each far
+  // from the others (an explosion destroys the items around it): a full shulker box drops whole, its contents in it —
+  // its loot table has no explosion condition —, nothing spilt; a lectern's book and a jukebox's disc fall out
+  const blown = async (pos) => {
+    const was = new Set(items());
+    await serv.explode(player.world, pos.offset(0.5, 0.5, 0.5), 3);
+    await settle();
+    return items().filter((e) => !was.has(e) && !['dirt', 'grass_block'].includes(e.item.name)).map((e) => e.item);
+  };
+  const boxAgain = at(10, 10, 1), lecternAgain = at(-10, 10, 1), jukeboxAgain = at(10, -12, 1);
+  await hold('blue_shulker_box', 1, [{ type: 'container', data: { contents: [dirt, { ...dirt, itemId: id('diamond'), itemCount: 7 }] } }]);
+  await click(at(10, 10), 1, { x: 0.5, y: 1, z: 0.5 });
+  assert.deepEqual((await blown(boxAgain)).map((i) => [i.name, i.componentMap?.get('container')?.data.contents.filter((x) => x.itemCount).map((x) => x.itemCount)]),
+    [['blue_shulker_box', [5, 7]]], 'a full shulker box blown up: it alone, what it held in it');
+  await serv.setBlock(player.world, lecternAgain, state('lectern', { facing: 'south', has_book: false, powered: false }));
+  await hold('written_book', 1, book.components);
+  await click(lecternAgain, 1);
+  await serv.setBlock(player.world, jukeboxAgain, mcData.blocksByName.jukebox.defaultState);
+  await hold('music_disc_cat');
+  await click(jukeboxAgain, 1);
+  assert.deepEqual([(await blockAt(lecternAgain)).getProperties().has_book, (await blockAt(jukeboxAgain)).getProperties().has_record], [true, true]);
+  const fell = [...await blown(lecternAgain), ...await blown(jukeboxAgain)].map((i) => i.name).filter((n) => n !== 'lectern' && n !== 'jukebox');
+  assert.deepEqual(fell, ['written_book', 'music_disc_cat'], 'a lectern\'s book and a jukebox\'s disc blown up fall out');
   await stop();
+}
+
+/**
+ * Worlds of older versions (1.16.5: one-sided signs, a chunk's block entities in its TileEntities; 1.20.4: two sides, no
+ * item components): a full shulker box dug in survival spills what it held beside it (its item cannot keep it before
+ * 1.20.5); a sign placed opens its editor, its line kept; a block used on it is placed beside it before 1.20, reopens
+ * the editor from 1.20 — no error either way; the sign's line as it was after the world is loaded again.
+ */
+async function olderVersions() {
+  for (const version of ['1.16.5', '1.20.4']) {
+    const world = path.join(scratch, `older-${version}`);
+    let { serv, bot, player, stop } = await start(world, { version });
+    const Item = serv.PrismarineItem, mcData = serv.mcData, id = (name) => mcData.itemsByName[name].id;
+    const ground = player.position.floored().offset(0, -1, 0), at = (dx, dz, dy = 0) => ground.offset(dx, dy, dz);
+    const items = () => Object.values(serv.entities).filter((e) => e.name === 'item');
+    let sequence = 1;
+    const hold = async (name) => { player.inventory.updateSlot(36, new Item(id(name), 1)); player.heldItemSlot = 0; await settle(); };
+    const click = async (pos, direction, cursor) => {
+      bot._client.write('block_place', { hand: 0, location: pos, direction, cursorX: cursor.x, cursorY: cursor.y, cursorZ: cursor.z, insideBlock: false, sequence: sequence++ });
+      await settle(); await settle();
+    };
+    // ---- a full shulker box dug
+    const box = at(2, 2, 1);
+    await serv.setBlock(player.world, box, mcData.blocksByName.white_shulker_box.defaultState);
+    await serv.containers.setSlot(player.world, box, 'white_shulker_box', 27, 0, new Item(id('diamond'), 7));
+    const before = new Set(items());
+    bot._client.write('block_dig', { status: 0, location: box, face: 1, sequence: sequence++ });
+    await settle();
+    bot._client.write('block_dig', { status: 2, location: box, face: 1, sequence: sequence++ });
+    await settle(); await settle();
+    assert.deepEqual(items().filter((e) => !before.has(e)).map((e) => `${e.item.name} ${e.item.count}`).sort(), ['diamond 7', 'white_shulker_box 1'],
+      `${version}: a full shulker box dug, what it held beside it`);
+    // ---- a sign
+    const signAt = at(0, -2, 1), opened = [];
+    bot._client.on('open_sign_entity', (p) => opened.push(p));
+    player.yaw = 128; player.pitch = 0; // (looking north: the sign faces the player)
+    await hold('oak_sign');
+    await click(at(0, -2), 1, { x: 0.5, y: 1, z: 0.5 });
+    assert.equal(opened.length, 1, `${version}: the sign's editor`);
+    bot._client.write('update_sign', { location: signAt, isFrontText: true, text1: 'Bonjour', text2: '', text3: '', text4: '' });
+    await settle();
+    await hold('stone');
+    await click(signAt, 3, { x: 0.5, y: 0.5, z: 1 });
+    const twoSided = version === '1.20.4';
+    assert.deepEqual([opened.length, (await player.world.getBlock(signAt.offset(0, 0, 1))).name], twoSided ? [2, 'air'] : [1, 'stone'],
+      `${version}: a block used on the sign ${twoSided ? 'reopens its editor' : 'is placed beside it'}`);
+    await serv.saveEverything();
+    await stop();
+    await sleep(300);
+    ({ serv, bot, player, stop } = await start(world, { version }));
+    const sign = await serv.blockEntityAt(player.world, signAt);
+    assert.equal(twoSided ? sign?.front_text?.value.messages.value.value[0] : sign?.Text1?.value, twoSided ? '"Bonjour"' : '{"text":"Bonjour"}',
+      `${version}: the sign's line after the world is loaded again`);
+    await stop();
+  }
 }
 
 /** A section built in over four visits, its palette grown past 32 blocks then, loaded again, past 256 — it has none then —: each

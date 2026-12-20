@@ -4807,6 +4807,10 @@ a banner's patterns, a trim, a bundle or a filled shulker box came back plain wh
   honeycomb waxes it (level event 3003); a waxed sign opens nothing (its sound), nor one whose lines are not plain text. The
   lines typed keep each line's style, `§` codes stripped, and are taken from the player the editor was opened for only
   (`updateSignText`), saved with the chunk (`front_text`, `back_text`, `is_waxed`) and sent to every player who has it.
+  In a world of an older version, as that game had them: from 1.20 to 1.20.4 the same; from 1.14 to 1.19.4 one side, saved
+  as `Text1`-`Text4` (each line `{"text":…}`), `Color` and, from 1.17, `GlowingText`, its editor only when it is placed, a dye
+  (and from 1.17 glow ink or ink) taken on any sign, no wax, and a block used on it placed beside it. Before, in those
+  versions, a sign stood without its editor, and a right click on it raised an error and lost the click.
 - **Books**: a book and quill's pages are kept (`edit_book`, from the hotbar or the off hand), signed into a written book (its
   title, the player as author, generation 0, each page a plain text, resolved; the stack's other components kept); a
   written book used opens (`open_book`).
@@ -4820,19 +4824,36 @@ a banner's patterns, a trim, a bundle or a filled shulker box came back plain wh
   ominous banner's name and rarity). A block entity goes with its block, whatever replaces it.
 - **Broken**, the item keeps what the loot table copies: a banner's patterns, a shulker box's contents (they no longer spill),
   a named container's name, a pot's sherds, a hive's bees with silk touch, a head's profile; a creative player's filled
-  shulker box or hive drops too. A jukebox's disc, a chiseled bookshelf's books and a pot's item fall out; a pot broken with a
-  sword, axe, pickaxe, shovel, hoe, trident or mace (without silk touch) shatters into its sherds.
+  shulker box or hive drops too. A jukebox's disc, a chiseled bookshelf's books, a pot's item and a lectern's book fall out;
+  a pot broken with a sword, axe, pickaxe, shovel, hoe, trident or mace (without silk touch) shatters into its sherds. A
+  shulker box keeps what it holds only where its item can: in a world before 1.20.5 (no data components) it spills beside
+  the box as before. A wall sign, wall banner, wall head or wall torch dug in survival drops its standing block's item, and
+  a block newer than minecraft-data's loot (pale oak, resin, short grass) what minecraft-data says its block drops: the dig
+  used to fail on all of them (no loot of theirs in minecraft-data), the block left in place.
+- **Blown up** (`serv.explode`: a creeper's explosion, an end crystal's), a block entity's block goes as the game's
+  `onExplosionHit` takes it, its loot with its block entity and no tool: its item keeps what the loot table copies (a
+  shulker box what it holds, nothing spilt; a banner its patterns, a named container its name, a pot its sherds), always
+  dropped when that table has no explosion condition (a shulker box, a decorated pot, a head, a beehive, a beacon, a
+  conduit — the others by the explosion's decay), and what it held falls out (a lectern's book, a jukebox's disc, a
+  chiseled bookshelf's books, a pot's item), whatever `block_drops` says, as the game's `onRemove`. Before 1.20.5 a shulker
+  box spills what it holds there too.
 - **Jukebox, chiseled bookshelf, decorated pot**: a disc goes into a jukebox and plays (level event 1010 with the song's
   id; 1011 when it comes out); a book goes into the chiseled bookshelf's slot clicked (its face cut 3 by 2 as
   `getHitSlot`) and comes back to the hand; a pot takes one item at a time and wobbles, a wrong one makes it shake.
 - **The copy to Orthros** keeps all of it: the converter reads them with the 26.4 server's own classes (no refusal changed;
   the full-depth `tests/minecraft-world-import-materialize.test.js` now carries a sign written on both sides, dyed, glowing and
   waxed, a lectern with a signed book and a banner's patterns).
+- **Worlds of 1.13 to 1.17** keep their block entities through a save (the dependency patch of prismarine-provider-anvil:
+  its writers of those versions' chunks never wrote `TileEntities`, which it reads back): a chest's items, a sign's text
+  were lost each time such a world was saved. The writer of 1.8 to 1.12 still writes none.
 
 Checked in Node on the real path (`tools/minecraft/squid-check.mjs`, its `signsBooksBlockEntities`): the signs of each kind,
-both sides, dye, glow ink and wax, a line refused from another player, a book written then signed and opened, a lectern, a
-banner and a shulker box placed and broken, a jukebox, a chiseled bookshelf, a pot; then a stack of each of the 107 kinds of
-component patch in barrels and the inventory, the same after the world is loaded again. A browser world made so, copied with
+both sides, dye, glow ink and wax, a line refused from another player, a wall sign dug in survival, a book written then
+signed and opened, a lectern, a banner and a shulker box placed and broken, a jukebox, a chiseled bookshelf, a pot; then a
+stack of each of the 107 kinds of component patch in barrels and the inventory, the same after the world is loaded again;
+then a full shulker box, a lectern with its book and a jukebox with its disc blown up. Its `olderVersions`: in a world of
+1.16.5 and one of 1.20.4, a full shulker box dug (it and what it held on the ground), a sign placed, written, a block used
+on it, its line after the world is loaded again. A browser world made so, copied with
 `world-import-run.mjs` for the 26.4 server, kept every one of them. In a browser (one session, a creative superflat world of
 this browser, the client's own sign editor, book screens and right click): a standing sign written on its front, then its
 back from behind, dyed blue, glowing, waxed (no editor then), a cherry hanging sign written, a book and quill written and
