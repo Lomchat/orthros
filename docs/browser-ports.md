@@ -10779,23 +10779,36 @@ before 1.17 nothing under y 0).
     (`RecipeBookClient.getItemStackTab`: building blocks, redstone, tools and combat as equipment, else misc), and the recipe
     advancements of the server jar that unlock them;
   - a 1.12 server's book followed as it sends it (unlock_recipes by registry id; a click sends `craft_recipe_request`, a highlight
-    seen and the settings `crafting_book_data`; its `craft_recipe_response` is the ghost); not run against one;
+    seen and the settings `crafting_book_data`; its `craft_recipe_response`, a registry id, is the ghost — the 1.21.2 handler, which
+    reads a recipe display, lets a packet without one pass); not run against one (a 1.12 `craft_recipe_response` fed to the client
+    showed its ghost);
   - else (no unlock_recipes: FC2M2) the 1.12 server's book made here: a recipe unlocks as its advancement does — an ingredient in the
-    inventory (`InventoryChangeTrigger`, as `EntityPlayerMP.sendSlotContents` fires it: a slot of the player's own window the server
-    sets, not its crafting result; nothing while another window is open, then at its closing; not at a join's whole window), water
-    for the boats (`EnterBlockTrigger`: still water in the player's box), ten slots taken for the chest — with the recipe toast and its
-    highlight, kept in the browser for that server and player (`orthros-mc-recipe-book-12`, as the server keeps a player's book),
-    the book's open and filter settings too;
-  - a click fills the grid as `ServerRecipeBookHelper` does: nothing if a grid stack has no room in the inventory; the grid's items
-    back first (to the held slot's stack, then the 36 slots in order, then the first empty one); the recipe from the grid's **top
-    left** (not centred as from 1.13), each cell with one item — the same recipe again: one more, Shift: as many as the items make,
-    capped by the stack sizes —, the items chosen as `RecipeItemHelper` matches them (the lowest id and metadata first: a Shift on
-    planks for a chest may give oak cells and birch cells), each taken from the first inventory slot that has it. It is done with
-    the window clicks a player would make (`planPlacement12`: pick up, right clicks, a left drag over cells that take the same
-    share, the rest put back), sent at once without waiting for the transactions FC2M2 never sends (ViaBackwards'
+    inventory (`InventoryChangeTrigger`, as `EntityPlayerMP.sendSlotContents` fires it: any slot of the player's own window that
+    `Container.detectAndSendChanges` finds changed, not its crafting result; nothing while another window is open, then at its
+    closing; and the whole window at a join and at a respawn: `PlayerList.initializeConnectionToPlayer` and `recreatePlayerEntity`
+    call `addSelfToInternalCraftingInventory` at their end, whose `Container.addListener` finds each stack changed from the empty
+    ones it starts with, so a player who joins with logs has their recipes at once), water for the boats (`EnterBlockTrigger`:
+    still water in the player's box), ten slots taken for the chest — with the recipe toast (the result alone: 1.12's
+    `RecipeToast` draws no crafting table) and its highlight, kept in the browser for that server and player
+    (`orthros-mc-recipe-book-12`, as the server keeps a player's book; in single player per world, by its folder, as a world keeps
+    its advancements), the book's open and filter settings too;
+  - a click fills the grid as `ServerRecipeBookHelper` does: the grid's items back first, each to a stack of the same item,
+    metadata and tag with room (`InventoryPlayer.storeItemStack`: the held slot's, the off hand's — in the player's own window: a
+    crafting table's has no off-hand slot —, then the 36 slots in order), else to the first empty slot; nothing done unless all of
+    them have room (the 1.12 server checks each stack alone, then loses what finds no room left: never done here); the recipe from
+    the grid's **top left** (not centred as from 1.13), each cell with one item — the same recipe again: one more, Shift: as many
+    as the items make, capped by the stack sizes —, the items chosen as `RecipeItemHelper` matches them (the lowest id and metadata
+    first: a Shift on planks for a chest may give oak cells and birch cells), each taken from the first inventory slot that has it
+    with no tag of the game's (`findSlotMatchingUnusedItem`: a stack with a lore, say, is counted but not taken, as in 1.12;
+    ViaVersion's own keys, `VV|…` and `VB|…`, which FC2M2 puts on every item it sends, are no tag of the game's). It is done with the
+    window clicks a player would make (`planPlacement12`: pick up, right clicks, a left drag over cells that take the same share,
+    the rest put back; never a drop), sent at once without waiting for the transactions FC2M2 never sends (ViaBackwards'
     `handle-pings-as-inv-acknowledgements` is off); the server applies them and sends the slots back. A recipe the items do not
     make empties the grid and shows its ghost, at the top left as `GuiRecipeBook.setupGhostRecipe` places it. 68 clicks for a
-    Shift on a chest from two stacks of oak and one of birch planks; Paper's limit is 500 packets in 7 s;
+    Shift on a chest from two stacks of oak and one of birch planks, 4 for a Shift on sticks from two full stacks; at most 194 in
+    63,000 random placements replayed through prismarine-windows against a model of the 1.12.2 helper (each window ending as the
+    helper leaves it). Paper's `packet-limiter` kicks at 500 packets a second on average over 7 s (`IntervalledCounter.getRate`:
+    the packets of the interval over its seconds), FC2M2's setting;
   - the crafting book only (1.12 has no furnace book), on the inventory and the crafting table; the tabs' icons are 1.12's creative
     tabs' (one each: iron axe, bricks, lava bucket, redstone); items with their metadata (`ShownStack.metadata`: birch planks are
     planks of 2), and 1.12 items named in tooltips by today's item of their variant (`itemTooltipLines.ts` `typeName`:
@@ -10847,5 +10860,22 @@ package's report):
   inventory; a crafting table at the top left of the 3x3 grid, Shift giving two cells of 32 oak and two of 32 birch planks; the
   recipes named in French (Bâton, Établi, Plaque de pression en chêne…); after a reload the book as it was (32 recipes, open).
 
-Not checked: a real 1.12 server (the book's server path), the boats' water and the chest's ten slots in a browser (the unit test
-reads their advancements), a chunk bringing a piston in the middle of its move, the recipe pop-up's 1.12 look (not done).
+The review's fixes, checked the same day on a new scratch copy (browser session after only; the server's own count read by RCON):
+
+- the book's placement replayed against a model of the 1.12.2 helper on random inventories (both grids, the off hand, renamed and
+  lored stacks, ViaVersion's keys, presses repeated): before, 885 of 11,042 placements ended otherwise than the helper leaves them
+  (a stack the plan had emptied taken again until its guard ran out: half a grid; a renamed stack merged into a plain one, the
+  cursor left holding items; up to 1,269 clicks); after, none of 63,254;
+- a Shift on sticks with two stacks of 64 oak planks in the hotbar: 64 and 64 in the grid's left column, the server crafting 256
+  sticks from it; a stick with 5 planks and 3 renamed ones in the grid: the 5 on the off hand's 10, the renamed 3 in the first
+  empty slot, the stick's planks from the next plain stack (the server's off hand 15, slot 0 the renamed 3, slot 9 18); a Shift on
+  a chest at a crafting table from 20 and 64 oak and 64 birch planks: five cells of 16 oak and three of 16 birch, the server
+  crafting 16 chests;
+- the book emptied in the browser, a player with logs, cobblestone and birch planks joining again: their 22 recipes unlocked at
+  once with the toast, which shows the result alone; nine slots taken: no chest, the tenth: the chest; the player in still water:
+  the six boats; a 1.12 `craft_recipe_response` fed to the client: its ghost, no error; a 1.12.2 world of the browser's single
+  player: its own book (`world:/data/worlds/Livre A|…`), a log's planks placed at the grid's top left.
+
+Not checked: a real 1.12 server (the book's server path), a respawn's whole window in a browser (the unit test gives the join's), a
+chunk bringing a piston in the middle of its move, the recipe pop-up's 1.12 look (not done). A world opened from a file is at
+`/world` in the browser's single player: all such worlds share one book.
