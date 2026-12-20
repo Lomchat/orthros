@@ -9974,6 +9974,23 @@ no account of the game's publisher — single player (an Orthros account's priva
   their chunk as the game saves them (`block_ticks`: `i`, `x`, `y`, `z`, `t`, `p`) and read back with it: a clock goes on
   after the world is opened again. prismarine-provider-anvil wrote each chunk's `isLightOn` as a `bool` tag, which
   prismarine-nbt writes as the compound's end: every field after it was lost (a byte now, the game's own type).
+  Taking the block changes over touched survival play beyond redstone, which a review found and the package then fixed
+  (each reproduced first with the player's own packets): the block entity of a block the engine keeps goes with its block
+  (`BlockBehaviour.onRemove`) — but a container's (a hopper's) stays for `containers.js`, which reads it once the block is
+  gone and spills its items where a player or an explosion broke it (the engine removed it first: a full hopper broken by
+  hand lost its items); a block entity left where a block is placed by hand is not the new block's (a dropper put where
+  `/setblock` had taken a chest away started with the chest's items), nor one of another block's id
+  (`LevelChunk.setBlockState`: `isValidBlockState`), and `/setblock` and `/fill` take the replaced block's entity away
+  with its contents (`Clearable.tryClear`), `destroy` mode spilling them; what a block leaves is one rule for digging,
+  explosions, `destroy` mode and the blocks the engine pops (`dropsOf`, `dropsNothing`): minecraft-data's loot, the block's own drops where
+  it has no loot table (a redstone torch on a wall threw in the dig and could not be broken, and 170 blocks — the pale oak
+  and copper doors, buttons, plates and trapdoors among them — popped without dropping), nothing for a door's upper half
+  (the loot table's `half=lower`: a door broken by either half gave two), the lower half under an upper half broken in
+  creative going without a drop (`DoorBlock.playerWillDestroy`, `preventDropFromBottomPart`); an explosion reads each
+  block as it is when it gets to it (`ServerExplosion`: a door's other half, already popped, is not broken twice); a
+  hopper's cooldown is kept in its NBT without marking its chunk changed (`HopperBlockEntity.setCooldown`: an idle hopper
+  had its chunk written every second); a placement's `setPlacedBy` is handed to `placeBlock.js` with the block it places
+  (`placed`), no longer kept between the two in one shared variable that another player's placement could take.
   *The blocks* (`redstone/blocks.js`): redstone dust (`DefaultRedstoneWireEvaluator`, its neighbours updated in the order
   of a Java `HashSet` of the seven positions — the game's locational behaviour —, its shapes and climbing, a dot turned
   into a cross and back by a hand), torches on the floor and on walls with burnout (8 toggles within 60 ticks, lit again
@@ -9981,7 +9998,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   output kept in the block entity's `OutputSignal`, the containers' and other blocks' outputs through a solid block too:
   chests — double ones too —, barrels, shulker boxes, hoppers, dispensers, droppers, furnaces, brewing stands, decorated
   pots, crafters — their slots filled or disabled —, cakes, cauldrons, composters, respawn anchors, end portal frames,
-  beehives, copper bulbs, command blocks), levers, buttons
+  beehives, copper bulbs, command blocks; told when a container is taken away — `Containers.dropContentsOnDestroy`, a
+  barrel behind a wall in the traces —), levers, buttons
   (each material's time and sounds: `BlockSetType`; wooden ones pressed by an arrow where it stops), pressure plates (wooden
   for every entity, stone for mobs, weighted by count), tripwire hooks and tripwire (`calculateState`, up to 40 strings,
   an item on the string), observers, daylight detectors (the sun's angle, the sky's darkening by the time and the weather,
@@ -9995,10 +10013,14 @@ no account of the game's publisher — single player (an Orthros account's priva
   `HopperBlockEntity` does: one an 8-tick cooldown, from the container or the items above, into the one they face, a
   hopper fed by another hopper waiting one tick less), TNT (lit by power, flint and steel or a fire charge; a primed TNT,
   80 ticks, the explosion; one set off by another's explosion primed for 10 to 29 ticks), powered and activator rails (8
-  rails from their source), bells and copper bulbs on a rising edge, trapped chests by their viewers, impulse command
+  rails from their source; `BaseRailBlock.onRemove`'s updates when one is switched too, not only removed), bells and copper
+  bulbs on a rising edge, trapped chests by their viewers, impulse command
   blocks. Their placement is the game's (`getStateForPlacement`, by the player's look and the face clicked: a wall or
-  standing torch, a lever's or a button's face, a diode's or an observer's facing, a door's hinge and upper half, a
-  trapdoor's half; nothing placed where it cannot stand), and their uses (`useItemOn`, `useWithoutItem`) with the game's
+  standing torch — `StandingAndWallBlockItem`: the wall torch worked out once, on the first horizontal direction of the
+  look it holds on, and taken at the first horizontal direction met —, a lever's or a button's face, a diode's or an
+  observer's facing, a door's hinge and upper half, a
+  trapdoor's half; nothing placed where it cannot stand), and their uses (`useItemOn`, `useWithoutItem`; a hit's `attack`
+  in survival only, as `handleBlockBreakAction` refuses adventure) with the game's
   sounds — those a player's own client plays (a button's, a comparator's, a door's) not sent back to it, so the client
   now predicts them in Space Squid too. What the game knows of each block state — conducting redstone, the faces' support
   (full, centre, rigid), signal sources, comparator outputs, a collision shape that is a whole block, replaceable, sky
@@ -10012,12 +10034,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   by a piston), `removeBlock`, `destroyBlock`, `updateNeighborsAt`, `updateNeighborsAtExceptFromFacing`, `neighborChanged`,
   `neighborChangedState`, `updateNeighbourForOutputSignal`, `scheduleTick(pos, block, delay, priority)`,
   `hasScheduledTick`, `willTickThisTick`, `blockEvent(pos, block, a, b)`, `getSignal`, `getDirectSignal`,
-  `hasNeighborSignal`, `getBestNeighborSignal`, `getBlockEntity`, `playSound`, `levelEvent`; `register(blocks or
+  `hasNeighborSignal`, `getBestNeighborSignal`, `getBlockEntity`, `removeBlockEntity`, `setBlockEntityValue(pos, name,
+  type, value, changed)` (`changed` false: saved with the chunk's next save, no `setChanged`), `playSound`, `levelEvent`;
+  `register(blocks or
   { classes }, behaviour)` gives blocks the game's methods (`neighborChanged`, `updateShape`, `onPlace`, `onRemove`,
   `tick`, `triggerEvent`, `getSignal`, `getDirectSignal`, `isSignalSource`, `getAnalogOutputSignal`, `canSurvive`,
-  `getStateForPlacement`, `setPlacedBy`, `useWithoutItem`, `useItemOn`, `attack`, `entityInside`, `wasExploded`, a ticking
-  `blockEntity`); `states` reads and sets a state's properties by name and answers the tables. Directions are the game's
-  numbers (`dirs.DIR`: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east).
+  `getStateForPlacement`, `setPlacedBy`, `useWithoutItem`, `useItemOn`, `attack`, `playerWillDestroy`, `entityInside`,
+  `wasExploded`, a ticking `blockEntity` — `container: true` for one whose items `containers.js` spills); `dropsOf(state,
+  silkTouch)` and `dropsNothing(state)` are what a block leaves; `states` reads and sets a state's properties by name and
+  answers the tables. Directions are the game's numbers (`dirs.DIR`: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east).
   Checked without a browser by `node tools/minecraft/squid-redstone-check.mjs <client tree>` (~1 min): 19 circuits built
   by commands and driven by a player's packets (levers, buttons, a comparator's mode, a note block tuned, a trapped chest
   opened, blocks placed looking one way or another), items dropped on plates, strings and a hopper, containers filled —
@@ -10028,7 +10053,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   trapdoor and a gate by a lever, wooden, stone and weighted plates with a door and lamps, an observer chain, an observer
   clock, a repeater clock, a torch burning out and lit again, a comparator subtracting, a comparator reading a chest
   (1 item, 9 stacks, 27, a sword), a T flip-flop of two droppers, a locked repeater, a note block, a dispenser, a hopper,
-  TNT, a copper bulb, a tripwire, 30 placements, a trapped chest, climbing dust and a torch inverter, a daylight detector
+  TNT, a copper bulb, a tripwire, 31 placements (a torch against a slab's side among them: the game's wall torch on the
+  block beside, not a standing torch), a trapped chest, climbing dust and a torch inverter, a daylight detector
   by day, dusk and night and inverted, hoppers between chests locked by a lever, buttons and powered rails — the same
   states at every tick (some of them only after the check itself was fixed: a vanilla player's look turns its head at the
   next tick). Then what the client was sent is the server's state; a clock's pending ticks saved and run again once the
@@ -10036,7 +10062,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   wooden button; a note block's event reaching the client; a Nether portal going out when its frame is broken. A 16 × 16
   carpet of dust switched by a lever: 5 to 26 ms in Node.
   `squid-check.mjs` and this check share `tools/minecraft/squid-harness.mjs` (Space Squid and a bot joined in
-  memory). Checked 2026-12-20 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 34 s): a
+  memory; both take `--squid <copy>`, an editable copy of Space Squid run in place of the installed one); `squid-check.mjs`
+  breaks blocks by hand in survival with the player's own packets: a hopper holding 7 diamonds gives itself and the 7, a
+  door broken by its lower half and another by its upper half one door each, a redstone torch put on a stone's side
+  comes back. Checked 2026-12-20 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 34 s): a
   creative superflat world made from the main menu, a scene set by the server's commands (a lever, 15 dust and a lamp, an
   observer clock, a stone button on a block beside an oak door, a repeater fed by a redstone block), then the player's
   own right clicks (`use_item_on`, the mouse captured first): the lever lit the lamp at the end of the 15 dust (the

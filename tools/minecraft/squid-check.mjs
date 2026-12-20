@@ -14,21 +14,26 @@
 // and a poisonous one, a death (the death message, the inventory on the ground, nothing kept, the level event after the
 // respawn as after the login, a LAN guest's request by name) and keep_inventory, the
 // rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
-// stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
+// stands, a chest spills), blocks broken by hand (a hopper spills its items, a door's two halves give one door, a
+// redstone torch put on a block's side comes back), air under water; a world made as Create World makes it (its mode,
+// commands and difficulty
 // in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
 // none); each dig and use acknowledged after its block changes (a creative dig, a door, a bucket) and a bucket's sound
 // not sent back to its user; a section of more than 32 blocks, then more than 256, saved as the game reads
 // it and read back block for block; a world with a section an earlier client saved without its blocks opened, its land
 // made again — at the next opening when the generator fails at this one. It fails on a tree without Orthros' patch of Space Squid.
-//   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
+//   node tools/minecraft/squid-check.mjs <client tree> [--squid <copy>]   (e.g. /tmp/orthros-scratch/mcdev/<name>/tree;
+//     --squid: an editable copy of Space Squid — dev.sh dep-patch — run in place of the installed one)
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { VERSION, loadSquid, settle, sleep, until, within } from './squid-harness.mjs';
 
-const tree = path.resolve(process.argv[2] ?? '.');
+const args = process.argv.slice(2);
+const squid = args.includes('--squid') ? args[args.indexOf('--squid') + 1] : undefined;
+const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--squid') ?? '.');
 const scratch = `/tmp/orthros-scratch/squid-check/${process.pid}`;
-const { req, start } = loadSquid(tree);
+const { req, start } = loadSquid(tree, { squid });
 
 async function main() {
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -459,6 +464,44 @@ async function survival() {
   const thrown = (name) => Object.values(serv.entities).filter((e) => e.name === 'item' && e.item?.name === name);
   assert.equal(thrown('diamond').reduce((a, e) => a + e.item.count, 0), 3, 'and its items spill');
   for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+
+  // ---- broken by hand, with the player's own packets: a hopper spills its items, a door's two halves give one door, a
+  // redstone torch put on a block's side comes back (lost, doubled, or not broken at all once the redstone engine first
+  // took the block changes over)
+  const count = (name) => thrown(name).reduce((a, e) => a + e.item.count, 0) + inv().slots.reduce((a, s) => a + (s?.name === name ? s.count : 0), 0);
+  const dig = async (pos, sequence) => {
+    bot._client.write('block_dig', { status: 0, location: pos, face: 1, sequence });
+    bot._client.write('block_dig', { status: 2, location: pos, face: 1, sequence: sequence + 1 });
+    await until(`the block at ${pos} broken by hand`, async () => (await w.getBlock(pos)).type === 0);
+    await settle();
+  };
+  const hand = 36 + player.heldItemSlot;
+  inv().updateSlot(hand, new Item(id('iron_pickaxe'), 1));
+  const hopper = player.position.floored().offset(0, 0, 3);
+  await serv.setBlockType(w, hopper, serv.mcData.blocksByName.hopper.id);
+  await serv.containers.setSlot(w, hopper, 'hopper', 5, 0, new Item(id('diamond'), 7));
+  await dig(hopper, 40);
+  assert.deepEqual([count('hopper'), count('diamond')], [1, 7], 'a hopper broken: itself and its items');
+  const doorHalf = (half) => serv.PrismarineBlock.fromProperties('oak_door', { facing: 'west', half, hinge: 'left', open: false, powered: false }, 0).stateId;
+  for (const [dx, half, sequence] of [[2, 'lower', 42], [4, 'upper', 52]]) {
+    const door = hopper.offset(dx, 0, 0);
+    await serv.setBlock(w, door, doorHalf('lower'));
+    await serv.setBlock(w, door.offset(0, 1, 0), doorHalf('upper'));
+    await dig(half === 'lower' ? door : door.offset(0, 1, 0), sequence);
+    await until('the door\'s other half gone with it', async () => (await w.getBlock(door)).type === 0 && (await w.getBlock(door.offset(0, 1, 0))).type === 0);
+    assert.equal(count('oak_door'), dx / 2, `a door broken by its ${half} half: one door`);
+  }
+  const stone = hopper.offset(-3, 0, 0);
+  await serv.setBlockType(w, stone, serv.mcData.blocksByName.stone.id);
+  inv().updateSlot(hand, new Item(id('redstone_torch'), 1));
+  await settle();
+  bot._client.write('block_place', { hand: 0, location: stone, direction: 4, cursorX: 0, cursorY: 0.5, cursorZ: 0.5, insideBlock: false, worldBorderHit: false, sequence: 44 });
+  const torch = stone.offset(-1, 0, 0);
+  await until('a redstone torch put on the stone\'s side', async () => (await w.getBlock(torch)).name === 'redstone_wall_torch');
+  await dig(torch, 45);
+  assert.equal(count('redstone_torch'), 1, 'a redstone wall torch broken: the torch back');
+  for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+  for (let i = 0; i < inv().slots.length; i++) if (inv().slots[i]) inv().updateSlot(i, null);
 
   // ---- breath: eyes under water lose air (the client's bubbles), out of the water it comes back
   const head = player.position.floored().offset(0, 1, 0);

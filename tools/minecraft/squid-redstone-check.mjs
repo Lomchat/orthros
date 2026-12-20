@@ -270,14 +270,22 @@ const SCENARIOS = {
     const watch2 = wall.map((_, i) => at(i * 2, Y, 75));
     // (a lamp beside a redstone block: lit as it is placed; dust beside the floor's lever)
     await d.cmd(`setblock 22 ${Y} 70 redstone_block`);
-    await d.watch(watch.concat(watch2, [at(23, Y, 70), at(5, Y, 71)]));
+    // (a torch against a slab's side, a block north of where it goes: the wall torch the game works out along the whole
+    // look, on that block — not a standing torch on the floor, the next direction looked at)
+    await d.cmd(`setblock 2 ${Y} 73 stone_slab[type=bottom]`);
+    await d.cmd(`setblock 3 ${Y} 72 stone`);
+    await d.watch(watch.concat(watch2, [at(23, Y, 70), at(5, Y, 71), at(3, Y, 73)]));
     for (const [i, [item, options]] of floor.entries()) await d.place(item, at(i, Y - 1, 70), options);
     for (const [i, [item, options]] of wall.entries()) await d.place(item, at(i * 2, Y, 76), { dz: -1, ...options });
     await d.place('redstone_lamp', at(23, Y - 1, 70), { yaw: 0, pitch: 45 });
     await d.place('redstone', at(5, Y - 1, 71), { yaw: 0, pitch: 45, dz: 0.5 });
-    await d.ticks(4);
+    await d.place('redstone_torch', at(2, Y, 73), { face: 5, cursor: [1, 0.25, 0.5], yaw: 80, pitch: 30, dx: 2, dz: 2.5 });
+    // (a second's ticks: the daylight detector's update — every 20 game ticks, whatever the recording's phase —, the
+    // gate beside it opened by it)
+    await d.ticks(21);
   },
-  /** a trapped chest opened and closed by the player: its signal to a lamp; a comparator behind a wall reading a barrel */
+  /** a trapped chest opened and closed by the player: its signal to a lamp; a comparator behind a wall reading a barrel,
+   * then the barrel taken away */
   async trappedChest(d) {
     await d.cmd(`setblock 2 ${Y} 80 trapped_chest[facing=north]`);
     await d.cmd(`setblock 3 ${Y} 80 redstone_lamp`);
@@ -293,6 +301,9 @@ const SCENARIOS = {
     await d.closeWindow();
     await d.ticks(8);
     await d.fill(at(5, Y, 80), [['stone', 64], ['stone', 64], ['stone', 64]]);
+    await d.ticks(4);
+    // (the barrel taken away: the comparator behind the wall told — Containers.dropContentsOnDestroy)
+    await d.cmd(`setblock 5 ${Y} 80 air`);
     await d.ticks(4);
   },
   /** wire up and down blocks, a dot turned into a cross by the player and back, a torch inverter, a block powered by a repeater */
