@@ -88,11 +88,12 @@ export function loadSquid(tree, { squid, anvil } = {}) {
     close() { setTimeout(() => this.emit('close')); }
   }
 
-  /** The local server on `worldFolder` (superflat, survival; `options` over these; `before`: what is done to it first), and the bot joined. */
+  /** The local server on `worldFolder` (superflat, survival; `options` over these — `version`, VERSION's by default —; `before`: what is done to it first), and the bot joined. */
   async function start(worldFolder, options = {}, before = () => {}) {
     window.serverDataChannel = {};
+    const version = options.version ?? VERSION;
     const serv = createMCServer({
-      'online-mode': false, version: VERSION, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
+      'online-mode': false, version, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
       'everybody-op': true, generation: { name: 'superflat', options: {} }, 'view-distance': 1, kickTimeout: 10000,
       plugins: {}, pluginsFolder: false, modpe: false, keepAlive: false, logging: false, savingInterval: false,
       startingPearls: false, Server: LocalServer, ...options,
@@ -104,7 +105,7 @@ export function loadSquid(tree, { squid, anvil } = {}) {
     before(serv);
     // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
     // Squid answers since a LAN guest's request does too)
-    const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+    const bot = mineflayer.createBot({ username: 'Testeur', version, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
     // (the game event LEVEL_CHUNKS_LOAD_START, which the client's level loading screen waits for after the login and each
     // respawn — without it, "Chargement du terrain..." stays its 30 s)
     bot.levelChunksLoadStarts = 0;
@@ -118,7 +119,8 @@ export function loadSquid(tree, { squid, anvil } = {}) {
     await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
     // (the client spawns before the server's login is over: its inventory comes after the first chunks)
     await until('the player in the world on the server', () => serv.players[0]?.inWorld);
-    assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
+    // (an event of 1.20.3)
+    if (serv.mcData.version['>=']('1.20.3')) assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
     // (the server quits — its player let go at once over the in-memory channel, the client's Save and Quit waits for it)
     const stop = async () => {
       bot.end();

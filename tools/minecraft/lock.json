@@ -243,6 +243,24 @@
       "sha256": "c75b35521421333e33bf5bef23474d3d1ceed742c31823cafe69a5df70f48520",
       "about": "what the game's client runs when its player uses a block or an item on a block, as data: the block transformers (the minecraft:block_transformer registry in the game's own codec — axes, hoes, shovels — and the items naming one), honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a hand opens them, the buckets' fluids and sounds and the blocks they pick up, the blocks fire burns, the block and item tags those rules read; a 26.3 server sends its own transformers (registry_data), the table serves the others (26.1, single player, older versions through Via): the client predicts the use and plays its sound at once, as the game does, no player's browser fetches anything from Mojang"
     },
+    "itemComponents": {
+      "version": "1.21.4",
+      "generator": "tools/minecraft/item-components.mjs (with RemapServer.java, ItemComponentCases.java and BlockEntityCases.java), run on the official 1.21.4 server below, its names given back from Mojang's mappings below (official-server.mjs: downloaded once into the builds' cache, read, never served, never run as a server; the mappings for development use, never redistributed)",
+      "about": "the game's own save (ItemStack.CODEC) and network form (OPTIONAL_STREAM_CODEC) of item stacks for every data component 1.21.4 saves (each item's own components put on another item and taken away, the creative tabs' stacks, values for what no item has of itself), and the block entities it places from a stack and the items they drop: Space Squid's save of a stack and of a block entity (the client's single player, dist/lib/itemNbt.js and blockEntityItems.js of its dependency patch) checked against them; nothing of it ships",
+      "server": {
+        "url": "https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar",
+        "sha1": "4707d00eb834b446575d89a61a11b5d548d8c001",
+        "size": 56880250,
+        "from": "https://piston-meta.mojang.com/v1/packages/f667453e874c99bf190dc5c4233def1e66cc1aa0/1.21.4.json (downloads.server)"
+      },
+      "mappings": {
+        "url": "https://piston-data.mojang.com/v1/objects/0b1e60cc509cfb0172573ae56b436c29febbc187/server.txt",
+        "sha1": "0b1e60cc509cfb0172573ae56b436c29febbc187",
+        "size": 7753825,
+        "from": "the same version file (downloads.server_mappings)"
+      },
+      "javaMajor": 21
+    },
     "creativeTabs": {
       "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
       "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (src-patches/0067-creative-inventory.patch), one chunk each, loaded when the creative inventory first opens",
