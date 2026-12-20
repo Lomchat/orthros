@@ -6522,7 +6522,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`tools/minecraft/item-tooltip-data.mjs`, its data generator's item reports and `DumpItemTooltipData.java` reading its
   registries: defaults shown in tooltips, each item's default component count, the potions' effects, the effects'
   categories and attribute modifiers, the attributes' sentiments, the dyes' firework colours, the renamed language keys)
-  as `src/react/inventory/itemTooltipData.ts` in the patch, 26.1.2's — what 26.3 and 26.4 have otherwise in
+  as `src/react/inventory/itemTooltipData.ts` in the patch (with what a join reads apart: the combat components'
+  defaults in `itemComponentDefaults.ts` beside it, the renamed keys' line of `src/gameLanguageRenames.ts` — the script
+  writes all three), 26.1.2's — what 26.3 and 26.4 have otherwise in
   `itemTooltipData-<version>.json` (`--newer --version <v>`), loaded on such a server; run it for a newer one —, and
   the data-driven registries (trim materials and patterns, banner patterns, instruments, songs, paintings, enchantments'
   effects) from the server's `registry_data`, else the version's own. The game's renamed language keys
