@@ -124,8 +124,12 @@ async function bringAhead() {
   if (navigator.connection?.saveData) return;
   const base = new URL(`app/${encodeURIComponent(man.minecraft.engine)}/`, location.href);
   try {
-    const html = await (await fetch(new URL('index.html', base), { priority: 'low' })).text();
-    for (const [, file] of html.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf))"/g)) {
+    let files = Array.isArray(man.minecraft.preload) ? man.minecraft.preload : null;
+    if (!files) {
+      const html = await (await fetch(new URL('index.html', base), { priority: 'low' })).text();
+      files = [...html.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf))"/g)].map(([, file]) => file);
+    }
+    for (const file of files) {
       document.head.append(h('link', { rel: 'prefetch', href: new URL(file, base).href }));
     }
   } catch { /* the frame loads them */ }

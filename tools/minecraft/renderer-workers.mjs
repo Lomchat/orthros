@@ -77,6 +77,55 @@ const patchedShared = options
   .replace('    minifyIdentifiers: false,\n', '    minifyIdentifiers: !watch,\n')
   .replace("    target: watch ? undefined : ['ios14'],\n", "    target: watch ? undefined : ['chrome120', 'firefox121', 'safari17.2'],\n");
 fs.writeFileSync(shared, patchedShared);
+// (mesher workers also receive blocksAtlasesJson from the main thread via setBlockStatesData, whereas threeWorker keeps its own;
+// and they never pack atlases, parse sign ChatMessages, or use protodef Transform streams — cutting ~390 KB raw / ~75 KB br)
+const stubChat = path.join(stage, 'stub-prismarine-chat.cjs');
+fs.writeFileSync(stubChat, 'module.exports = () => class ChatMessage {};\n');
+const stubStream = path.join(stage, 'stub-readable-stream.cjs');
+fs.writeFileSync(stubStream, 'class S {} module.exports = { Transform: S, Readable: S, Writable: S, Duplex: S, PassThrough: S };\n');
+const stubMaxrects = path.join(stage, 'stub-maxrects-packer.cjs');
+fs.writeFileSync(stubMaxrects, 'exports.MaxRectsPacker = class {};\n');
+const shimReduce = path.join(stage, 'shim-lodash-reduce.cjs');
+fs.writeFileSync(shimReduce, `module.exports = function reduce(col, fn, acc) {
+  if (col == null) return acc;
+  const hasInit = arguments.length >= 3;
+  if (Array.isArray(col)) {
+    let i = 0;
+    if (!hasInit) { acc = col[0]; i = 1; }
+    for (; i < col.length; i++) acc = fn(acc, col[i], i, col);
+    return acc;
+  }
+  const keys = Object.keys(col);
+  let i = 0;
+  if (!hasInit) { acc = col[keys[0]]; i = 1; }
+  for (; i < keys.length; i++) acc = fn(acc, col[keys[i]], keys[i], col);
+  return acc;
+};\n`);
+const shimGet = path.join(stage, 'shim-lodash-get.cjs');
+fs.writeFileSync(shimGet, `module.exports = function get(obj, p, def) {
+  if (obj == null) return def;
+  const parts = Array.isArray(p) ? p : String(p).replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+  let cur = obj;
+  for (let i = 0; i < parts.length; i++) {
+    if (cur == null) return def;
+    cur = cur[parts[i]];
+  }
+  return cur === undefined ? def : cur;
+};\n`);
+const mesherScript = path.join(stage, 'scripts/buildMesherWorker.mjs');
+const mesherSrc = fs.readFileSync(mesherScript, 'utf8');
+const mesherAnchor = '    plugins: [wasmPlugin]\n';
+if (mesherSrc.split(mesherAnchor).length !== 2) fail(`${mesherScript}: no single plugins anchor`);
+const mesherAlias = {
+  ...alias,
+  'mc-assets/dist/blocksAtlases.json': empty,
+  'prismarine-chat': stubChat,
+  'readable-stream': stubStream,
+  '@zardoy/maxrects-packer': stubMaxrects,
+  'lodash.reduce': shimReduce,
+  'lodash.get': shimGet,
+};
+fs.writeFileSync(mesherScript, mesherSrc.replace(mesherAnchor, `    alias: ${JSON.stringify(mesherAlias)},\n${mesherAnchor}`));
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)
 fs.symlinkSync(path.dirname(installed), path.join(stage, 'node_modules'));

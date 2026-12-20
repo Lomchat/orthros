@@ -113,6 +113,17 @@ export async function lockKeys() {
   try { await navigator.keyboard?.lock?.(codes); } catch { /* keyboard lock unavailable: Esc leaves the full screen */ }
 }
 const svg = (name) => { const s = h('span', { class: 'ic', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`; return s; };
+let dataManagerPromise = null;
+function openDataManager(tab) {
+  if (window.orthrosData?.open) { window.orthrosData.open(tab); return; }
+  if (!dataManagerPromise) {
+    if (!document.querySelector('link[href$="/data-manager.css"]')) {
+      document.head.append(h('link', { rel: 'stylesheet', href: new URL('./data-manager.css', import.meta.url).href }));
+    }
+    dataManagerPromise = import('./data-manager.js');
+  }
+  dataManagerPromise.then(() => window.orthrosData?.open?.(tab)).catch(() => { dataManagerPromise = null; });
+}
 
 /**
  * The frame around a game.
@@ -142,7 +153,7 @@ export function createShell(o) {
   if (o.onPerf) perf.onclick = o.onPerf; else perf.classList.add('still');
   const mouseText = h('span'), mouse = h('button', { type: 'button', class: 'pill mouse', id: 'tbMouse' }, svg('mouse'), mouseText);
   const saveText = h('span'), save = h('button', { type: 'button', class: 'pill save', id: 'tbSave' }, svg('cloud'), saveText);
-  const settings = h('button', { type: 'button', class: 'icon', id: 'tbSettings', title: S.settings, 'aria-label': S.settings, onclick: () => window.orthrosData?.open?.('cloud') }, svg('gear'));
+  const settings = h('button', { type: 'button', class: 'icon', id: 'tbSettings', title: S.settings, 'aria-label': S.settings, onclick: () => openDataManager('cloud') }, svg('gear'));
   const reportBtn = o.onReport ? h('button', { type: 'button', class: 'icon', id: 'tbReport', title: S.reportTitle, 'aria-label': S.report, onclick: () => shell.report() }, svg('report')) : null;
   const full = h('button', { type: 'button', id: 'tbFull', title: S.fullscreenTitle }, S.fullscreen);
   const games = h('button', { type: 'button', id: 'tbGames', class: 'quiet', title: S.gamesTitle }, S.games);
@@ -338,10 +349,10 @@ export function createShell(o) {
     if (!shell.account && shell.accounts) { shell.showLoaderSignIn?.(); return; }
     if (saveState.state === 'conflict' && cloud) { await shell.resolveConflict(cloud); return; }
     if (saveState.state === 'error' && cloud) cloud.push();
-    else window.orthrosData?.open?.('cloud');
+    else openDataManager('cloud');
   };
   /** Not signed in, from the header: the account window (the loading screen's form is gone with it). */
-  shell.showLoaderSignIn = () => { if (window.orthrosData?.open) window.orthrosData.open('account'); else if (!loader.classList.contains('hidden')) shell.openSignIn?.('login'); };
+  shell.showLoaderSignIn = () => { if (window.orthrosData?.open) window.orthrosData.open('account'); else if (!loader.classList.contains('hidden') && shell.openSignIn) shell.openSignIn('login'); else openDataManager('account'); };
   /** The player chooses between the account's save and this browser's: the CloudSave settles it. */
   shell.resolveConflict = async (cloud) => {
     const choice = await shell.ask({ title: S.conflictTitle, text: S.conflictText(o.title), buttons: [{ value: 'account', label: S.conflictAccount, primary: true }, { value: 'device', label: S.conflictDevice }] });
