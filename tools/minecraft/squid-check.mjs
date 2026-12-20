@@ -14,113 +14,26 @@
 // and a poisonous one, a death (the death message, the inventory on the ground, nothing kept, the level event after the
 // respawn as after the login, a LAN guest's request by name) and keep_inventory, the
 // rain (/weather), the day count and the typed game rules after the world is loaded again, an explosion (obsidian
-// stands, a chest spills), air under water; a world made as Create World makes it (its mode, commands and difficulty
+// stands, a chest spills), blocks broken by hand (a hopper spills its items, a door's two halves give one door, a
+// redstone torch put on a block's side comes back), air under water; a world made as Create World makes it (its mode,
+// commands and difficulty
 // in level.dat, read back over the client's defaults; its bonus chest; a world saved before GameType was written keeps
 // none); each dig and use acknowledged after its block changes (a creative dig, a door, a bucket) and a bucket's sound
 // not sent back to its user; a section of more than 32 blocks, then more than 256, saved as the game reads
 // it and read back block for block; a world with a section an earlier client saved without its blocks opened, its land
 // made again — at the next opening when the generator fails at this one. It fails on a tree without Orthros' patch of Space Squid.
-//   node tools/minecraft/squid-check.mjs <client tree>    (e.g. /tmp/orthros-scratch/mcdev/<name>/tree)
+//   node tools/minecraft/squid-check.mjs <client tree> [--squid <copy>]   (e.g. /tmp/orthros-scratch/mcdev/<name>/tree;
+//     --squid: an editable copy of Space Squid — dev.sh dep-patch — run in place of the installed one)
 import assert from 'node:assert';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import Module, { createRequire } from 'node:module';
 import path from 'node:path';
+import { VERSION, loadSquid, settle, sleep, until, within } from './squid-harness.mjs';
 
-const tree = path.resolve(process.argv[2] ?? '.');
+const args = process.argv.slice(2);
+const squid = args.includes('--squid') ? args[args.indexOf('--squid') + 1] : undefined;
+const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--squid') ?? '.');
 const scratch = `/tmp/orthros-scratch/squid-check/${process.pid}`;
-const req = createRequire(path.join(tree, 'package.json'));
-// (the bot's physics is off: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the client
-// bundles from its TypeScript sources — a stub answers its require)
-const stub = new Proxy(function () {}, { get: (t, k) => (k === '__esModule' ? false : stub), apply: () => stub, construct: () => stub });
-const load = Module._load;
-Module._load = function (request, ...rest) { return request === '@nxg-org/mineflayer-physics-util' ? stub : load.call(this, request, ...rest); };
-// (as in a page: no console prompt nor exit hook of the server's own)
-globalThis.__hot_reload = true;
-globalThis.window = globalThis;
-const states = req('minecraft-protocol/src/states');
-const mineflayer = req('mineflayer');
-const { createMCServer } = req('flying-squid/dist');
-const VERSION = '1.21.4';
-
-// ---------------------------------------------------------------- the in-memory channel (the client's customClient.js)
-class Channel extends EventEmitter {
-  constructor(isServer, version) { super(); this.version = version; this.isServer = !!isServer; this.state = states.HANDSHAKING; }
-  get state() { return this.protocolState; }
-  set state(s) {
-    const old = this.protocolState;
-    this.protocolState = s;
-    window.serverDataChannel[this.isServer ? 'emitServer' : 'emitClient'] = (parsed) => {
-      this.emit(parsed.name, parsed.params, parsed);
-      this.emit('packet_name', parsed.name, parsed.params, parsed);
-    };
-    this.emit('state', s, old);
-  }
-  end(reason) { this._endReason = reason; this.emit('end', reason); }
-  write(name, params) {
-    this.emit('writePacket', name, params);
-    setTimeout(() => window.serverDataChannel[this.isServer ? 'emitClient' : 'emitServer']?.({ name, params, state: this.state }));
-  }
-  writeBundle() {}
-  writeRaw() {}
-}
-class LocalServer extends EventEmitter {
-  constructor(version) { super(); this.version = version; this.clients = {}; }
-  listen() { this.emit('connection', new Channel(true, this.version)); }
-  // (closed after the call, as the client's customServer.ts: Space Squid's quit waits for it)
-  close() { setTimeout(() => this.emit('close')); }
-}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** what was sent has been answered: 150 ms, in as many turns as a round trip takes even when the machine is busy */
-const settle = async () => { for (let i = 0; i < 15; i++) await sleep(10); };
-/** `promise`, or a failure after `ms` */
-const within = (promise, what, ms = 5000) => Promise.race([promise, sleep(ms).then(() => { throw new Error(`timed out: ${what}`); })]);
-const until = async (what, test, ms = 5000) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (await test()) return; await sleep(20); }
-  throw new Error(`timed out: ${what}`);
-};
-
-/** The local server on `worldFolder` (superflat, survival; `options` over these; `before`: what is done to it first), and the bot joined. */
-async function start(worldFolder, options = {}, before = () => {}) {
-  window.serverDataChannel = {};
-  const serv = createMCServer({
-    'online-mode': false, version: VERSION, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
-    'everybody-op': true, generation: { name: 'superflat', options: {} }, 'view-distance': 1, kickTimeout: 10000,
-    plugins: {}, pluginsFolder: false, modpe: false, keepAlive: false, logging: false, savingInterval: false,
-    startingPearls: false, Server: LocalServer, ...options,
-  });
-  serv.looseProtocolMode = true;
-  serv.restored = [];
-  serv.on('sectionsRestored', ({ chunkX, chunkZ, ys, made }) => serv.restored.push([chunkX, chunkZ, ys, made]));
-  if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));
-  before(serv);
-  // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
-  // Squid answers since a LAN guest's request does too)
-  const bot = mineflayer.createBot({ username: 'Testeur', version: VERSION, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
-  // (the game event LEVEL_CHUNKS_LOAD_START, which the client's level loading screen waits for after the login and each
-  // respawn — without it, "Chargement du terrain..." stays its 30 s)
-  bot.levelChunksLoadStarts = 0;
-  bot._client.on('game_state_change', (p) => { if ([13, 'level_chunks_load_start'].includes(p.reason)) bot.levelChunksLoadStarts++; });
-  // (the physics plugin's, which activateBlock calls: nothing to turn here)
-  bot.lookAt = bot.look = async () => {};
-  const supportFeature = bot.supportFeature;
-  bot.supportFeature = (f) => (f === 'transactionPacketExists' ? false : supportFeature(f));
-  bot.emit('inject_allowed');
-  bot._client.emit('connect');
-  await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
-  // (the client spawns before the server's login is over: its inventory comes after the first chunks)
-  await until('the player in the world on the server', () => serv.players[0]?.inWorld);
-  assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
-  // (the server quits — its player let go at once over the in-memory channel, the client's Save and Quit waits for it)
-  const stop = async () => {
-    bot.end();
-    const ended = await Promise.race([serv.quit().then(() => 'quit', (e) => `failed: ${e?.message}`), sleep(3000).then(() => 'still running after 3 s')]);
-    assert.equal(ended, 'quit', 'the server quits');
-  };
-  return { serv, bot, player: serv.players[0], stop };
-}
+const { req, start } = loadSquid(tree, { squid });
 
 async function main() {
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -552,6 +465,44 @@ async function survival() {
   assert.equal(thrown('diamond').reduce((a, e) => a + e.item.count, 0), 3, 'and its items spill');
   for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
 
+  // ---- broken by hand, with the player's own packets: a hopper spills its items, a door's two halves give one door, a
+  // redstone torch put on a block's side comes back (lost, doubled, or not broken at all once the redstone engine first
+  // took the block changes over)
+  const count = (name) => thrown(name).reduce((a, e) => a + e.item.count, 0) + inv().slots.reduce((a, s) => a + (s?.name === name ? s.count : 0), 0);
+  const dig = async (pos, sequence) => {
+    bot._client.write('block_dig', { status: 0, location: pos, face: 1, sequence });
+    bot._client.write('block_dig', { status: 2, location: pos, face: 1, sequence: sequence + 1 });
+    await until(`the block at ${pos} broken by hand`, async () => (await w.getBlock(pos)).type === 0);
+    await settle();
+  };
+  const hand = 36 + player.heldItemSlot;
+  inv().updateSlot(hand, new Item(id('iron_pickaxe'), 1));
+  const hopper = player.position.floored().offset(0, 0, 3);
+  await serv.setBlockType(w, hopper, serv.mcData.blocksByName.hopper.id);
+  await serv.containers.setSlot(w, hopper, 'hopper', 5, 0, new Item(id('diamond'), 7));
+  await dig(hopper, 40);
+  assert.deepEqual([count('hopper'), count('diamond')], [1, 7], 'a hopper broken: itself and its items');
+  const doorHalf = (half) => serv.PrismarineBlock.fromProperties('oak_door', { facing: 'west', half, hinge: 'left', open: false, powered: false }, 0).stateId;
+  for (const [dx, half, sequence] of [[2, 'lower', 42], [4, 'upper', 52]]) {
+    const door = hopper.offset(dx, 0, 0);
+    await serv.setBlock(w, door, doorHalf('lower'));
+    await serv.setBlock(w, door.offset(0, 1, 0), doorHalf('upper'));
+    await dig(half === 'lower' ? door : door.offset(0, 1, 0), sequence);
+    await until('the door\'s other half gone with it', async () => (await w.getBlock(door)).type === 0 && (await w.getBlock(door.offset(0, 1, 0))).type === 0);
+    assert.equal(count('oak_door'), dx / 2, `a door broken by its ${half} half: one door`);
+  }
+  const stone = hopper.offset(-3, 0, 0);
+  await serv.setBlockType(w, stone, serv.mcData.blocksByName.stone.id);
+  inv().updateSlot(hand, new Item(id('redstone_torch'), 1));
+  await settle();
+  bot._client.write('block_place', { hand: 0, location: stone, direction: 4, cursorX: 0, cursorY: 0.5, cursorZ: 0.5, insideBlock: false, worldBorderHit: false, sequence: 44 });
+  const torch = stone.offset(-1, 0, 0);
+  await until('a redstone torch put on the stone\'s side', async () => (await w.getBlock(torch)).name === 'redstone_wall_torch');
+  await dig(torch, 45);
+  assert.equal(count('redstone_torch'), 1, 'a redstone wall torch broken: the torch back');
+  for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+  for (let i = 0; i < inv().slots.length; i++) if (inv().slots[i]) inv().updateSlot(i, null);
+
   // ---- breath: eyes under water lose air (the client's bubbles), out of the water it comes back
   const head = player.position.floored().offset(0, 1, 0);
   await serv.setBlockType(w, head, serv.mcData.blocksByName.water.id);
@@ -694,6 +645,10 @@ async function acknowledgements() {
   const { serv, bot, player, stop } = await start(path.join(scratch, 'acks'), { gameMode: 1 });
   const events = [];
   bot._client.on('block_change', (p) => events.push(`block_change ${p.location.x},${p.location.y},${p.location.z}`));
+  // (two changes or more of one section come as one packet, as the game's server sends them: ChunkHolder.broadcastChanges)
+  bot._client.on('multi_block_change', ({ chunkCoordinates: c, records }) => {
+    for (const r of records) events.push(`block_change ${c.x * 16 + ((r >> 8) & 15)},${c.y * 16 + (r & 15)},${c.z * 16 + ((r >> 4) & 15)}`);
+  });
   bot._client.on('acknowledge_player_digging', (p) => events.push(`ack ${p.sequenceId}`));
   bot._client.on('sound_effect', (p) => events.push(`sound ${p.sound?.data?.soundName ?? ''}`));
   /** the action `sequence` acknowledged after a block change at each of `positions` */
