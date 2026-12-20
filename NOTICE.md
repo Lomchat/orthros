@@ -105,12 +105,14 @@ about the game that let the client behave as it does, no file of the game:
   `lock.json` `client.pushReactions` (`0168-pistons-push.patch`);
 - what single player's redstone needs of each block state of 1.21.4 (conducting, the faces' support, signal sources and
   comparator outputs, a whole-block collision shape, replaceable, sky light, the note block instrument it gives, each
-  block's class) and the materials' redstone values (`BlockSetType`, `WoodType`, buttons' times, weighted plates'
-  weights), read from the 1.21.4 server's classes by `tools/minecraft/redstone-tables.mjs` with
+  block's class), the materials' redstone values (`BlockSetType`, `WoodType`, buttons' times, weighted plates'
+  weights) and what a piston does to each block (its push reaction, unbreakable, with a block entity), read from the
+  1.21.4 server's classes by `tools/minecraft/redstone-tables.mjs` with
   `DumpRedstoneTables.java`, checked by `lock.json` `client.redstoneTables` (Space Squid's dependency patch,
   `patches/@zardoy__flying-squid@0.0.141.patch`: `dist/lib/redstone/blockTables.json`); its components' rules
-  (`RedStoneWireBlock` and the other blocks', `CollectingNeighborUpdater`, `LevelTicks`) are ported from that server's
-  classes read with `javap`;
+  (`RedStoneWireBlock` and the other blocks', `CollectingNeighborUpdater`, `LevelTicks`, the pistons' `PistonBaseBlock`,
+  `PistonStructureResolver`, `PistonMovingBlockEntity`, `MovingPistonBlock`, `PistonHeadBlock`) are ported from that
+  server's classes read with `javap`;
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a
   hand opens them, the buckets' fluids and sounds, the blocks fire burns, the tags those rules read), read from the 26.3

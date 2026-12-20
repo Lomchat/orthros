@@ -3,7 +3,8 @@
 // dependency patch of it) needs to know of each block of its game version to run redstone as the game does: which
 // states conduct redstone, what their faces hold up, which are signal sources or have a comparator output, a note
 // block's instrument under them, the materials of doors, trapdoors, buttons and plates (opened by hand or not, their
-// sounds, a button's time, a plate's sensitivity) and each block's class. Read from the vanilla server of lock.json
+// sounds, a button's time, a plate's sensitivity), each block's class and what a piston does to it (its push reaction,
+// unbreakable, with a block entity). Read from the vanilla server of lock.json
 // `client.redstoneTables` by DumpRedstoneTables.java (Mojang's own jar, its registries built by its own bootstrap; a
 // version before 26.1 is obfuscated: its names come from Mojang's mappings, pinned beside the jar), downloaded once into
 // the builds' cache (official-server.mjs) — read, never served. Generated once per game version and kept in the

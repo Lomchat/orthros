@@ -788,6 +788,31 @@ async function survival() {
   await until('a redstone torch put on the stone\'s side', async () => (await w.getBlock(torch)).name === 'redstone_wall_torch');
   await dig(torch, 45);
   assert.equal(count('redstone_torch'), 1, 'a redstone wall torch broken: the torch back');
+  // (a piston pushed out by a redstone block beside it, its head broken by hand: the piston goes with it, dropped once —
+  // PistonHeadBlock.onRemove —; in creative the piston goes without a drop — its playerWillDestroy)
+  inv().updateSlot(hand, new Item(id('iron_pickaxe'), 1));
+  const piston = hopper.offset(0, 0, 2);
+  const pistonUp = serv.PrismarineBlock.fromProperties('piston', { facing: 'up', extended: false }, 0).stateId;
+  await serv.setBlock(w, piston, pistonUp);
+  await serv.setBlockType(w, piston.offset(1, 0, 0), serv.mcData.blocksByName.redstone_block.id);
+  await until('the piston pushed out', async () => (await w.getBlock(piston.offset(0, 1, 0))).name === 'piston_head', 3000);
+  await dig(piston.offset(0, 1, 0), 46);
+  await until('the piston gone with its head', async () => (await w.getBlock(piston)).type === 0);
+  await settle();
+  assert.deepEqual([count('piston'), count('piston_head')], [1, 0], 'a piston\'s head broken: the piston, once');
+  for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+  for (let i = 0; i < inv().slots.length; i++) if (inv().slots[i] && inv().slots[i].name === 'piston') inv().updateSlot(i, null);
+  player.setGameMode(1);
+  await settle();
+  await serv.setBlock(w, piston, pistonUp);
+  await until('the piston pushed out again', async () => (await w.getBlock(piston.offset(0, 1, 0))).name === 'piston_head', 3000);
+  bot._client.write('block_dig', { status: 0, location: piston.offset(0, 1, 0), face: 1, sequence: 48 });
+  await until('the piston gone with its head in creative', async () => (await w.getBlock(piston)).type === 0 && (await w.getBlock(piston.offset(0, 1, 0))).type === 0);
+  await settle();
+  assert.equal(count('piston'), 0, 'in creative: no piston dropped');
+  player.setGameMode(0);
+  await serv.setBlockType(w, piston.offset(1, 0, 0), 0);
+  await settle();
   for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
   for (let i = 0; i < inv().slots.length; i++) if (inv().slots[i]) inv().updateSlot(i, null);
 

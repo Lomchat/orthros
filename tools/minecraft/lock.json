@@ -214,7 +214,7 @@
       "version": "1.21.4",
       "generator": "tools/minecraft/redstone-tables.mjs (with DumpRedstoneTables.java), run on the vanilla server of that version: its jar and its ProGuard mappings (the version is obfuscated) pinned here, downloaded once into the builds' cache (official-server.mjs) — read, never served",
       "output": "dist/lib/redstone/blockTables.json of the client's single player server (Space Squid: patches/@zardoy__flying-squid@0.0.141.patch), in single player's own chunk",
-      "about": "what Space Squid's redstone needs of each block state of the version it speaks (1.21.4): conducting redstone, the faces' support (full, centre, rigid), signal sources and comparator outputs, the collision shape being a whole block, replaceable, sky light, a note block's instrument under it, and each block's class (DoorBlock, ButtonBlock…) with the materials of doors, trapdoors, buttons and plates (BlockSetType: by hand, arrows, plate sensitivity, sounds), fence gates' woods, buttons' times and weighted plates' weights",
+      "about": "what Space Squid's redstone needs of each block state of the version it speaks (1.21.4): conducting redstone, the faces' support (full, centre, rigid), signal sources and comparator outputs, the collision shape being a whole block, replaceable, sky light, a note block's instrument under it, and each block's class (DoorBlock, ButtonBlock…) with the materials of doors, trapdoors, buttons and plates (BlockSetType: by hand, arrows, plate sensitivity, sounds), fence gates' woods, buttons' times and weighted plates' weights, and what a piston does to each block (its push reaction, unbreakable, with a block entity: PistonBaseBlock.isPushable)",
       "server": {
         "url": "https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar",
         "sha1": "4707d00eb834b446575d89a61a11b5d548d8c001",
@@ -227,7 +227,7 @@
       },
       "javaMajor": 21,
       "file": "blockTables.json",
-      "sha256": "3bbc86e465d359e3954366f41082502c04a922926415c779afa337a97ced8957"
+      "sha256": "2f4f18016febc015e52ccd02e815b95bee18078a879073970b65c8fccd8d0d2c"
     },
     "useTables": {
       "version": "26.3",
