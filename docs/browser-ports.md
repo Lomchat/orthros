@@ -4774,6 +4774,78 @@ it. Also after only: the items, the chests, the bed and the boat on a 26.3 serve
 the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
 sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
 
+### Signs, books and every item kept in this browser's worlds (single player)
+
+Space Squid (the client's single player, its dependency patch `patches/@zardoy__flying-squid@0.0.141.patch`) does with signs,
+books and the data of items and blocks what 1.21.4's server does. Before: the signs of six woods could not be placed at all
+(its module looked for a block named `sign`), those of the six others stood without text, no editor opened and nothing
+written was kept; a saved stack kept only its wear, names, lore, enchantments, potion, colour and fireworks, so a written book,
+a banner's patterns, a trim, a bundle or a filled shulker box came back plain when the world was loaded again.
+
+- **Every data component 1.21.4 saves** is written in the game's own form and read back (`dist/lib/itemNbt.js`): the stack's
+  patch over its item's own components — one the stack takes away saved as `"!minecraft:<type>": {}` —, from the network form
+  the client and Space Squid keep in memory (minecraft-protocol's 1.21.4 `SlotComponent`), the stacks inside a stack (bundles,
+  shulker boxes, crossbows, use remainders) too; in the inventory, the ender chest, containers, block entities and the items
+  on the ground. The protocol names the equipment slots in another order than the game's ids: the id is kept, the game's
+  name saved. Item names, lore and pages are saved as the game's sorted JSON, the descriptions of a registry entry given whole
+  (a trim's material, a goat horn) as NBT, as their codecs do. A loot table's enchantments, potion and name are kept on the
+  stacks it fills a container with (they were dropped).
+- **Checked against the game itself**: `tools/minecraft/item-components.mjs <client tree>` (about a minute the first time)
+  has Mojang's official 1.21.4 server (`lock.json` `client.itemComponents`: its jar and its mappings, downloaded into the
+  builds' cache, never served, never run as a server), its names given back by `RemapServer.java`, make 16,552 stacks —
+  every item's own components put on another item and taken away from it, the creative tabs' stacks, values for what no
+  item has (`ItemComponentCases.java`): the 65 components it saves — and 24 block entities placed from stacks with the items
+  they drop (`BlockEntityCases.java`). Each stack's network form saved by Space Squid must be the game's save, and the game's
+  save read back its network form; r20's Space Squid fails 14,871 of them, this one none. Two stacks are not read by the
+  protocol library itself (minecraft-data's 1.21.4 protocol reads a block predicate's `nbt` and a written book's filtered
+  pages wrongly: only a LAN guest's stack could carry them).
+- **Signs**: the standing, wall, hanging and wall hanging signs of the twelve woods placed as the game places them (the face
+  clicked, then where the player looks: `StandingAndWallBlockItem`, `HangingSignItem`; a standing one turned to the player's
+  yaw, a hanging one attached under a block without a full bottom face or when sneaking), their block entity made with them,
+  and the editor opened on the front. Used, a sign opens its editor on the side the player faces (`isFacingFrontText`), the
+  back from behind; a dye colours that side and a glow ink sac makes it glow when it has text, an ink sac stops the glow,
+  honeycomb waxes it (level event 3003); a waxed sign opens nothing (its sound), nor one whose lines are not plain text. The
+  lines typed keep each line's style, `§` codes stripped, and are taken from the player the editor was opened for only
+  (`updateSignText`), saved with the chunk (`front_text`, `back_text`, `is_waxed`) and sent to every player who has it.
+- **Books**: a book and quill's pages are kept (`edit_book`, from the hotbar or the off hand), signed into a written book (its
+  title, the player as author, generation 0, each page a plain text, resolved; the stack's other components kept); a
+  written book used opens (`open_book`).
+- **Lecterns**: a written book or a book and quill put on one (one taken from the hand, the book's sound), its screen (the
+  book, its page in the window's data), the page turned for every player reading it, the book taken by a player who may
+  build (the screens closed); broken, the book pops out.
+- **Block entities made from their stack** (`BlockItem.place`, `dist/lib/blockEntityItems.js`): a banner's patterns and
+  name, a shulker box's contents, name, lock and loot table, a named container, a pot's sherds and item, a hive's bees, a
+  head's profile and note block sound, a `block_state` component's properties, `block_entity_data` (for an operator only on the
+  game's operator types: signs, lecterns, command blocks, spawners); the stack's other components stay with the block (an
+  ominous banner's name and rarity). A block entity goes with its block, whatever replaces it.
+- **Broken**, the item keeps what the loot table copies: a banner's patterns, a shulker box's contents (they no longer spill),
+  a named container's name, a pot's sherds, a hive's bees with silk touch, a head's profile; a creative player's filled
+  shulker box or hive drops too. A jukebox's disc, a chiseled bookshelf's books and a pot's item fall out; a pot broken with a
+  sword, axe, pickaxe, shovel, hoe, trident or mace (without silk touch) shatters into its sherds.
+- **Jukebox, chiseled bookshelf, decorated pot**: a disc goes into a jukebox and plays (level event 1010 with the song's
+  id; 1011 when it comes out); a book goes into the chiseled bookshelf's slot clicked (its face cut 3 by 2 as
+  `getHitSlot`) and comes back to the hand; a pot takes one item at a time and wobbles, a wrong one makes it shake.
+- **The copy to Orthros** keeps all of it: the converter reads them with the 26.4 server's own classes (no refusal changed;
+  the full-depth `tests/minecraft-world-import-materialize.test.js` now carries a sign written on both sides, dyed, glowing and
+  waxed, a lectern with a signed book and a banner's patterns).
+
+Checked in Node on the real path (`tools/minecraft/squid-check.mjs`, its `signsBooksBlockEntities`): the signs of each kind,
+both sides, dye, glow ink and wax, a line refused from another player, a book written then signed and opened, a lectern, a
+banner and a shulker box placed and broken, a jukebox, a chiseled bookshelf, a pot; then a stack of each of the 107 kinds of
+component patch in barrels and the inventory, the same after the world is loaded again. A browser world made so, copied with
+`world-import-run.mjs` for the 26.4 server, kept every one of them. In a browser (one session, a creative superflat world of
+this browser, the client's own sign editor, book screens and right click): a standing sign written on its front, then its
+back from behind, dyed blue, glowing, waxed (no editor then), a cherry hanging sign written, a book and quill written and
+signed, read, put on a lectern and read there, a banner with three patterns placed; saved, left and played again: the sign's
+two sides, colour, glow and wax, the hanging sign, the lectern's book and the banner as they were, drawn so, no page error.
+That session found one fault of upstream's, mended: a block used (a sign) was sent back as the block of its id taken for a
+state (`placeBlock.js`: a sign clicked became a stripped oak log on the screen and its editor closed at once); and a block
+with a block entity but no collision (a sign, a banner) is no longer replaced by what is placed against it.
+
+Not done: book cloning; the click events of a sign's text (commands); a lectern's redstone pulse (`lecternPageChanged` is
+emitted for it); the jukebox's song ending (its disc plays until taken out); the `resin` trim material, which 1.21.4 has but
+the registries Space Squid sends (minecraft-data's 1.21.3 data) lack — no stack can carry it in a browser world.
+
 ### What a first visit downloads
 
 Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
