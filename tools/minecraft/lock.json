@@ -261,6 +261,25 @@
       },
       "javaMajor": 21
     },
+    "legacyRecipes12": {
+      "version": "1.12.2",
+      "generator": "scripts/orthros/legacyRecipes12.py with scripts/orthros/DumpRecipes12.java (the client's source patch src-patches/0183-older-1-12-2.patch): the game's own Bootstrap.register run on the official 1.12.2 client and server jars below, and the server jar's recipe advancements read; the jars downloaded by hand from these URLs and checked against these digests, read on the Orthros machine, never served",
+      "output": "src/legacyRecipes12.ts of the client's source patch 0183 (in 1.12.2 sessions' own chunk), its SHA-256 below",
+      "about": "1.12.2's recipe book: its recipes in CraftingManager.REGISTRY's order with their ids, groups, book tabs, shapes, ingredients and results, and the recipe advancements that unlock them (ViaBackwards sends a 1.12.2 client no recipe packet: the client keeps the book itself); no player's browser fetches anything from Mojang",
+      "client": {
+        "url": "https://piston-data.mojang.com/v1/objects/0f275bc1547d01fa5f56ba34bdc87d981ee12daf/client.jar",
+        "sha1": "0f275bc1547d01fa5f56ba34bdc87d981ee12daf",
+        "size": 10180113,
+        "from": "https://piston-meta.mojang.com/v1/packages/832d95b9f40699d4961394dcf6cf549e65f15dc5/1.12.2.json (downloads.client)"
+      },
+      "server": {
+        "url": "https://piston-data.mojang.com/v1/objects/886945bfb2b978778c3a0288fd7fab09d315b25f/server.jar",
+        "sha1": "886945bfb2b978778c3a0288fd7fab09d315b25f",
+        "size": 30222121,
+        "from": "the same version file (downloads.server)"
+      },
+      "sha256": "e87326864d374ef7a329d845cb1f2d5d8e96a0435818ccec5781a7498e1d3686"
+    },
     "creativeTabs": {
       "generator": "tools/minecraft/creative-tabs.mjs (with DumpCreativeTabs.java): the game's CreativeModeTabs built by its own classes over the vanilla data pack's registries and tags (WorldLoader), for a world with the default features and an operator",
       "output": "src/react/inventory/creativeTabs/tabs-<version>.json of the client's source patch (src-patches/0067-creative-inventory.patch), one chunk each, loaded when the creative inventory first opens",

@@ -4679,7 +4679,7 @@ and r20 draw at the same speed (104 ms a frame, one page, the same place).
 
 ### Minecraft client r21
 
-Source patches `0177` to `0189` (2026-12-20): the startup lightening of two AI sessions and the fixes of its reviews (phase
+Source patches `0177` to `0190` (2026-12-20): the startup lightening of two AI sessions and the fixes of its reviews (phase
 A), then wave 7's packages ported on it (phase B), each file one part so that who did what stays visible:
 
 | patch | what it does | where |
@@ -4697,13 +4697,15 @@ A), then wave 7's packages ported on it (phase B), each file one part so that wh
 | `0187-single-player-loading` | single player's code evaluated once BrowserFS is mounted (a world of this browser failed to open on a fast link) | below, "Single player's code, the title screen's music and the fonts on a slow link" |
 | `0188-single-player-pistons` | single player pistons as the game's, a full shulker box a piston breaks dropped whole; with the same step a furnace blown up drops what it held, comparators read a jukebox and a lectern, single player's chunk fetched beside BrowserFS | below, "Single player pistons"; "Signs, books…" |
 | `0189-r21-assembly` | 26.4's Other Players closes in a Nether portal as the social interactions do; the block sounds' unit test awaits the connection's listener (its fixed wait failed under load) | `src/portalScreens.ts` |
+| `0190-r21-fixes` | the assembled state's last defects: a world opened read-only (a dropped or linked zip, a folder played without saving) opens its region files again (`fs.promises.open` through the shim's path: normalised, redirected, `'r'` — r20's, lost with the lazy shim of `0177`); before 1.14 a player already asleep near the joining one lies in his bed (the use_bed listener from the bot's creation, rule D5) | below, "r21's last defects" |
 
 `0177` to `0180` change most of the client's start; `0181` to `0188` were each ported on them and reviewed apart, then put
 together in this order without a conflict. The dependency patches they share are one file each, carried at each patch's
-place in its merged state: `minecraft-renderer` and `mineflayer` change in `0177` to `0183`, `@zardoy/flying-squid` and
-`prismarine-provider-anvil` in `0180` and `0185` to `0188`; no dependency is changed on both sides of wave 7. Applied in
-order on the pinned sources, `0001` to `0189` give the assembled tree file for file (package.json and the lockfile apart,
-which the build derives).
+place in its merged state: `minecraft-renderer` changes in `0177` and `0179` to `0183`, `prismarine-block` in `0177` and
+`0180`, `prismarine-chunk` in `0177`, `mineflayer` in `0182`, `@zardoy/flying-squid` in `0185`, `0186` and `0188`,
+`prismarine-provider-anvil` in `0185` and `0186`; no dependency is changed on both sides of wave 7. Applied in
+order on the pinned sources, `0001` to `0190` give the assembled tree file for file (package.json and the lockfile apart,
+which the build derives); `0190` changes no dependency.
 
 Checked on the assembled client (2026-12-20): 648.1 KB before the title screen and 1,776.6 more for a join (the ceilings, 667
 and 1,825 KB, unchanged; "What a first visit downloads"); at 85 KB/s on FC2M2 (two runs) the world shown with its interface
@@ -4711,6 +4713,26 @@ and 1,825 KB, unchanged; "What a first visit downloads"); at 85 KB/s on FC2M2 (t
 tests, `squid-check.mjs`, `squid-redstone-check.mjs` (27 scenarios as vanilla, its extras and the pistons'), Orthros'
 `make test`. The release built from the source patches by `build.sh` gives the same files as the development build of
 that tree (build stamps apart).
+
+#### r21's last defects
+
+Two defects of the assembled state (`0190-r21-fixes.patch`), each seen in a browser before and after:
+
+- **A world opened read-only never showed.** `0177`'s lazy `fs.promises` (`browserfs.ts`) handed `open` out raw, past the
+  path every other call takes: no leading `/` added, no `forceRedirectPaths`, and above all not r20's `'r'` for a read-only
+  world. Space Squid's anvil opens each region file `'r+'` (then `'w+'`), which a zip (BrowserFS `ZipFS`), the HTTP backend
+  of `?mapDir=` and a folder without write permission refuse (`EPERM`): no saved column loaded, the player kicked at the login
+  ("Internal server error during login phase: Error: EPERM: /world/region/r.0.0.mca"). `open` goes through the shim's path
+  again, then to its handle wrapper. Seen with `?map=` on two zips of Space Squid worlds (1.21.4 and 1.12.2) holding a pillar
+  of diamond blocks: before, the kick; after, the pillar where it was saved. Not changed, as in r20: a region file a
+  read-only world does not have cannot be made (`ENOENT`, the page's error), so its columns are not generated (in one run of
+  four, a spawn by such a region also had a saved column of its own still missing after 60 s).
+- **Before 1.14, a player already asleep near the joining one stood at his bed's corner.** `legacySleep`
+  (`entityPoseEvents.ts`) listened to use_bed from the world view's start (`connectEntityPoses`, after the join's assets), and
+  the 1.12 server sends that packet with the sleeper's spawn, during the join: now from the bot's creation, beside the spawn
+  packets' object data (`appViewerWorld.ts`, `onBotCreated`), the version read at the packet (the registry is the server's only
+  once logged in). Seen with a use_bed given to the client right after its login in a 1.12.2 world: before, no
+  `legacySleeping`; after, the player lying in the bed (`legacySleeping`, `legacyBed`).
 
 ### The inventory screens after an evening's play
 
