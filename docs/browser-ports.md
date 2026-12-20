@@ -4819,8 +4819,17 @@ with the back 1, 0.7 and 0.3 blocks from a wall: the blue stays on 26.4 (r20: go
 or better: first person, the front view, spectator in the three views (inside a block too), a boat in the three views,
 teleports and render distance changes (3, 4, 6) in third person, `scale` 0.5 and `camera_distance` 8.
 `sectionOcclusionLifecycle.test.ts` (renderer): F5 standing still culls again and draws the section behind the eyes — it
-fails with the eyes' cull. First download: 0.6 to 0.8 KB more before the title screen (the renderer's part), nothing for a
-join. Not checked: a real GPU, a horse's or happy ghast's own distance, 1.12 to 1.21.4 servers.
+fails with the eyes' cull. First download on r20: 0.7 to 0.9 KB more before the title screen (the renderer's part), nothing for
+a join. Not checked: a real GPU, a horse's or happy ghast's own distance, 1.12 to 1.21.4 servers.
+
+On r21 (the client whose startup Helium and Neon lightened): the renderer loads its cinematic runner on demand, so
+`followThirdPersonCamera` reads it as optional (without that, every third-person frame threw: the regression test above caught
+it); `thirdPersonCamera.ts`'s later load is retried by `lazyRetry.ts`'s `retrying`, one load at a time (a link down no longer
+starts an `import()` every tick). Checked on r21's build (2026-12-20, scratch Mojang 26.4 server, SwiftShader): F5 standing
+still 0.05 past a section's edge on flat ground, 10 times, no section missing after the first third-person frame (the camera's
+section, x -16, the occlusion graph's start); under water with the back 1, 0.7 and 0.3 blocks from a stone wall, the camera at
+0.1 out of it and the water's fog kept; glass behind the player: 4 blocks; the wall put back then removed, the camera back to 4
+without the player moving.
 
 ### Small visual differences with the game
 
@@ -4849,7 +4858,7 @@ browser before (r20) and after. Its renderer part is in `patches/minecraft-rende
   turned as the player's, its tail by the player's walk, its wings folded —, its variant's texture, its feet 0.4 of a block to
   that side on top of the body (0.2 lower crouching), in the model's frame, not leaning with the body; on the players seen, on
   one's own model in third person and on the player in the inventory; without the hurt overlay, drawn on an invisible player
-  too (`entity/shoulderParrots.ts`, in the later models' chunk with the parrot's model). The player's data says which:
+  too (`entity/shoulderParrots.ts`, in the older models' chunk with the parrot's model). The player's data says which:
   `shoulder_parrot_left`/`right` from 1.21.9 (the variant + 1), the parrot's NBT before (`shoulder_left`/`right`; by index in
   1.12.2 and 1.16.5, whose data names no player field).
 - **A primed TNT minecart** swells in its last half second and is white every other quarter of a second
@@ -4880,8 +4889,18 @@ browser before (r20) and after. Its renderer part is in `patches/minecraft-rende
   not tick (`bot.isEntityFrozen`, `gameClock.ts` `isEntityFrozen`: `TickRateManager.isEntityFrozen`). The drawn snowball held
   already; its place in `bot.entities` — the crosshair's, the collisions' — fell on, over 60 blocks in 4 s.
 
-The first download: 1,786.4 KB before the title screen (r20: 1,784.9), 1,103.4 more before a world shows (the same); the shoulder
-parrots come with the later models' chunk.
+The first download on r20: 1,786.4 KB before the title screen (r20: 1,784.9), 1,103.4 more before a world shows (the same); the
+shoulder parrots come with the older models' chunk (`legacyModelsData.ts`), which r21 loads as a join begins.
+
+On r21: the hint of the player's seat is given where r21 keeps the world view's entity events (`appViewerWorld.ts`); the rest as
+above. Checked on r21's build (2026-12-20, scratch Mojang 26.4 server, two players in one browser): a boat's passenger, the camera
+0.600 from the drawn boat in all 91 frames over 81 blocks on ice at 6.5 frames a second (the drawn boat up to 17 blocks behind
+`bot.vehicle`, the gap the review noted); a TNT minecart on a powered activator rail primed at once, its block's scale 1.5 to 1.69
+in the frames before it blew; a snowball under `/tick freeze` held in `bot.entities` (y −53.26) for 3 s, flying on after
+`/tick unfreeze`; a villager's offer chosen: the hand empty at once, the five emeralds back at the window's close; the portrait
+hurt (its colours 82, 71, 77 then 107, 50, 54) and burning (its flames); on a 26.3 client, a skeleton skull, a stone block and a
+carved pumpkin on armour stands' heads, an allay holding a diamond and an apple in its two hands. Not seen again on r21: the
+shoulder parrots, the lids' shading, the 26.3 swings, the sulfur cube's head, the vex.
 
 Checked (2026-12-20, SwiftShader, French, one browser with two players on a scratch Mojang 26.4 server, 26.3 for the swings),
 before on r20's build and after: armour stands with a skeleton skull, a stone block, a carved pumpkin, a player head and an iron
@@ -11113,3 +11132,14 @@ The review's fixes, checked the same day on a new scratch copy (browser session 
 Not checked: a real 1.12 server (the book's server path), a respawn's whole window in a browser (the unit test gives the join's), a
 chunk bringing a piston in the middle of its move, the recipe pop-up's 1.12 look (not done). A world opened from a file is at
 `/world` in the browser's single player: all such worlds share one book.
+
+On r21: the book's wiring follows `recipeBook.ts`'s r21 form (`onBotCreated`; a 1.12 server's `unlock_recipes` kept by
+`earlyBotPackets.ts` before the module came are given to the book too; its chunk's load retried by `lazyRetry.ts`), and the
+falling block's data is converted where r21 keeps the spawn packets' object data from the bot's creation (`appViewerWorld.ts`,
+the version read at the packet). Checked on r21's build (2026-12-20, a scratch copy of FC2M2's Paper 26.3 with ViaVersion and
+ViaBackwards 5.13.0, a 1.12.2 client): logs and cobblestone given: 11 recipes and the toast (the result alone); the stored book
+emptied and the player joining again with planks too: 22 recipes at the join; Shift on sticks with two stacks of 64 planks:
+64 and 64 in the grid's left column; sand, red sand, gravel, a chipped anvil and lime concrete powder falling as states 192, 193,
+208, 2326 and 4037; two patterned banners drawn in the hotbar and the hand; a sticky piston's push and pull, each a slide in the
+renderer; asleep, the player 0.4 from the head block's middle, eyes 0.2, the camera 0.9 above his feet, first person in place of
+the third chosen, no wall overlay, the third person back at the wake-up.
