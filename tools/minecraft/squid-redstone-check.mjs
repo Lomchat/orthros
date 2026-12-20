@@ -1171,6 +1171,49 @@ async function pistonExtras() {
   assert.equal(name(12, Y, 30), 'air', 'the explosion broke the moving block');
   assert.ok(Object.values(serv.entities).some(e => e.name === 'item' && e.item?.name === 'cobblestone' && e.position.distanceTo(new Vec3(12.5, Y + 0.5, 30.5)) < 1.5) &&
     Object.values(serv.entities).filter(e => e.name === 'item').length > before, 'it dropped the cobblestone it carried');
+
+  // ---- full shulker boxes a piston breaks (PushReaction.DESTROY with a block entity), one at the end of a line, one in
+  // front of the head: their items come out with them (the moving block's entity took the place of the box's, its items
+  // were lost)
+  await cmd(`setblock 20 ${Y} 40 piston[facing=east]`);
+  await cmd(`setblock 21 ${Y} 40 stone`);
+  await cmd(`setblock 22 ${Y} 40 shulker_box`);
+  await cmd(`setblock 20 ${Y} 46 piston[facing=east]`);
+  await cmd(`setblock 21 ${Y} 46 red_shulker_box`);
+  await tick(2);
+  for (const [x, z, stacks] of [[22, 40, [['diamond', 5], ['gold_ingot', 3]]], [21, 46, [['emerald', 7]]]]) {
+    const box = await serv.containers.entityAt(player.world, new Vec3(x, Y, z), name(x, Y, z));
+    serv.containers.writeSlots(box, stacks.map(([kind, count]) => new serv.PrismarineItem(serv.mcData.itemsByName[kind].id, count)));
+  }
+  await cmd(`setblock 19 ${Y} 40 redstone_block`);
+  await cmd(`setblock 19 ${Y} 46 redstone_block`);
+  await tick(6);
+  await sleep(50);
+  const dropped = (x, z) => Object.values(serv.entities).filter(e => e.name === 'item' && e.position.distanceTo(new Vec3(x + 0.5, Y + 0.5, z + 0.5)) < 3)
+    .map(e => `${e.item?.name} x${e.item?.count}`).sort();
+  assert.equal(name(22, Y, 40), 'stone', 'the line took the box\'s place');
+  assert.deepEqual(dropped(22, 40), ['diamond x5', 'gold_ingot x3', 'shulker_box x1'], 'a shulker box at the end of a line: itself and its items');
+  assert.deepEqual(dropped(21, 46), ['emerald x7', 'red_shulker_box x1'], 'a shulker box the head breaks: itself and its items');
+
+  // ---- a piston at the edge of the loaded chunks (Space Squid ticks them all up to the simulation distance, past the
+  // view distance): nothing moves into a chunk that is not loaded — the engine reads it as air and writes nothing there,
+  // the block pushed into it was lost —, nor a head. The chunk east of the pistons' is let go as when the player walks
+  // away (player._unloadChunk: sendNearbyChunks)
+  const cx = Math.floor(player.position.x / 16) + 2, z = Math.floor(player.position.z / 16) * 16 + 8;
+  const edge = cx * 16;
+  player._unloadChunk(cx, Math.floor(z / 16));
+  await until('the chunk let go', () => !L.isLoaded(new Vec3(edge, Y, z)));
+  await cmd(`setblock ${edge - 3} ${Y} ${z} piston[facing=east]`);
+  await cmd(`setblock ${edge - 2} ${Y} ${z} gold_block`);
+  await cmd(`setblock ${edge - 1} ${Y} ${z} diamond_block`);
+  await cmd(`setblock ${edge - 1} ${Y} ${z + 2} piston[facing=east]`);
+  await tick(2);
+  assert.ok(L.isTicking(new Vec3(edge - 3, Y, z)) && !L.isLoaded(new Vec3(edge, Y, z)), 'the pistons tick, the chunk beside is not loaded');
+  await cmd(`setblock ${edge - 3} ${Y} ${z - 1} redstone_block`);
+  await cmd(`setblock ${edge - 1} ${Y} ${z + 3} redstone_block`);
+  await tick(6);
+  assert.deepEqual([edge - 3, edge - 2, edge - 1].map(x => name(x, Y, z)), ['piston', 'gold_block', 'diamond_block'], 'a line at the edge stays where it is');
+  assert.equal(S.get(L.getBlockState(new Vec3(edge - 1, Y, z + 2)), 'extended'), false, 'a piston whose head would go there stays in');
   await stop();
 }
 
@@ -1204,7 +1247,7 @@ async function main() {
   }
   if (!only || only.split(',').includes('pistonExtras')) {
     await pistonExtras();
-    process.stderr.write('pistonExtras: the event before its changes, the moving blocks of a chunk sent meanwhile, a world saved while they move, items lifted, pushed, launched, carried, a moving block blown up\n');
+    process.stderr.write('pistonExtras: the event before its changes, the moving blocks of a chunk sent meanwhile, a world saved while they move, items lifted, pushed, launched, carried, a moving block blown up, full shulker boxes broken, nothing pushed out of the loaded chunks\n');
   }
   for (const name of names) {
     const { d, trace, errors, stop } = await squidDriver(name, recorded[name]?.find(e => e.t === 'phase')?.phase);

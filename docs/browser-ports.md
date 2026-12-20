@@ -10036,7 +10036,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   `neighborChanged`, `neighborChangedState`, `blockUpdated`, `updateNeighbourForOutputSignal`, `updateNeighbourShapes`,
   `updateIndirectNeighbourShapes`, `updateFromNeighbourShapes(state, pos)` (`Block.updateFromNeighbourShapes`),
   `updateOrDestroy`, `scheduleTick(pos, block, delay, priority)`, `hasScheduledTick`, `willTickThisTick`, `handlingTick`
-  (while the scheduled ticks run), `blockEvent(pos, block, a, b)`, `getSignal`, `getDirectSignal`, `hasSignal`,
+  (`ServerLevel.handlingTick`: from the start of the level's tick to the end of its block events — its scheduled ticks and
+  its block events, not its block entities nor a player's actions), `blockEvent(pos, block, a, b)`, `getSignal`, `getDirectSignal`, `hasSignal`,
   `hasNeighborSignal`, `getBestNeighborSignal`, `getBlockEntity`, `setBlockEntity(pos, id, fields)` (a block entity its
   block's own code makes: `Level.setBlockEntity`), `removeBlockEntity`, `setBlockEntityValue(pos, name, type, value,
   changed)` (`changed` false: saved with the chunk's next save, no `setChanged`), `minY`, `maxY`, `playSound`, `levelEvent`,
@@ -10096,7 +10097,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   them now as the game's server does. `PistonBaseBlock`: placed facing away from where the player looks, its signal on
   its sides but the front and around the block above it (quasi-connectivity: a piston sees that one only when something
   updates it), its block events — 0 out, 1 back, 2 back leaving the block it was pushing (a pulse too short: its block
-  still under way, or the piston told while the scheduled ticks run) —, `moveBlocks` (the blocks broken in front drop
+  still under way, or the piston told within the level's tick, by a scheduled tick or another block event:
+  `handlingTick`) —, `moveBlocks` (the blocks broken in front drop
   their loot, the others become `moving_piston` with their block entity, the places left emptied in a Java `HashMap`'s
   order, then every block and its neighbours updated in the game's order, the sounds). `PistonStructureResolver`: a line
   of 12 blocks at most, what slime and honey hold to their sides and behind them, not each other, what a piston does to
@@ -10122,6 +10124,27 @@ no account of the game's publisher — single player (an Orthros account's priva
   tick's start and set after the tick, now keeps a push made meanwhile on top of it (it undid it); and an entity resting on
   a block lower than a whole one (a slab, honey, soul sand) was lifted onto it each tick and never on the ground (every
   box of the blocks its box spans was taken for one it was in): it stands there now.
+  A review then found what lost a player's things or differed from the game's classes, and the package fixed each
+  (reproduced first, Node): a full shulker box a piston broke — at the end of a line, or in front of its head — lost its
+  items, the moving block's entity taking the place of the box's (`containers.js` `containerBrokenNow` now takes the
+  box's entity out at once, closes the windows showing it and spills its items, as a player's or an explosion's break
+  does; the game drops the box holding them, below); a block pushed into a chunk that is not loaded was lost (the engine
+  reads one as air and writes nothing there; Space Squid ticks every loaded chunk up to the simulation distance, past the
+  view distance — 10 on a computer, 2 or 3 on low-end and touch devices —, where the game's ticking chunks always have
+  their neighbours loaded): no block moves into or out of one now (`isPushable`, and the air a line goes into), nor a
+  head — a piston at the edge of the loaded chunks stays in —, and a piston whose head, or the block it pulls, is in one
+  does not take it back, staying out until something updates it with that chunk back (its base gone back without its
+  head, the head left there stopped the piston for good); `handlingTick` is the game's (`ServerLevel.tick`, read with
+  javap: set at its start, cleared after `runBlockEvents`; it covered the scheduled ticks only — a sticky piston told
+  during another's block event, its block two ahead half way, was sent event 1 where the game sends 2: a client whose
+  block had already landed pulled it back, where the server leaves it); an entity put out of a retracting piston's base is moved with the piston's own direction as
+  `NOCLIP` (`fixEntityWithinPistonBase`: the head going back does not stop it; it had the opposite one); a push along x
+  or z keeps an entity on the ground (`Entity.move` works `onGround` out again only for a move along y: told and kept off
+  it, a pushed item slid a tick without friction); the moving blocks' collisions are read only near the entity asking
+  (the box of all their places first, then each place's distance, before its block and entity are read: 300 items on the
+  floor while 8 lines of 12 blocks move, 3.8 ms a tick on average instead of 6.9 — idle 2.2 —, the first push's ticks
+  15 ms at most instead of 54), and the engine's `entitiesIn`, which each moving block asks each tick, walks the players
+  and entities without copying them.
   Checked without a browser by `squid-redstone-check.mjs` (its seven piston scenarios against the vanilla 1.21.4 server's
   traces, tick by tick — the vanilla recording now waits for its forced chunks to tick: a tick scheduled in a chunk still
   loading was dropped, an observer set by a command did not see itself set): 12 blocks pushed by a lever (a redstone block
@@ -10139,7 +10162,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   a chunk sent meanwhile bringing the moving blocks' block entities as the game writes them; a world saved while blocks
   move, their move ended once it is opened again; an item lifted with the block under it, one pushed along the floor
   (to 5.135, the game's 0.135 then 0.5), one launched by slime, one carried a block by honey, staying on it; a moving
-  block blown up dropping what it carried. `squid-check.mjs`: a piston's head broken by hand drops the piston once in
+  block blown up dropping what it carried; a full shulker box at the end of a line and another in front of a head, each
+  giving itself and its items; a line and a head beside a chunk let go as when the player walks away
+  (`player._unloadChunk`) staying where they are (both fail on the first version). `squid-check.mjs`: a piston's head broken by hand drops the piston once in
   survival, none in creative. Checked 2026-12-20 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one
   session of 65 s, SwiftShader at 9 to 17 frames a second): a creative superflat world made from the main menu, scenes
   set by the server's commands, then the player's own right clicks on levers: the 2 × 2 door closed and opened — four
@@ -10148,12 +10173,19 @@ no account of the game's publisher — single player (an Orthros account's priva
   a command, flying east until a wall of obsidian stopped it (28 events slid, the client's world the server's); the
   player standing on a block a piston pushed up lifted a block by its own client, the server taking that position; an
   item pushed along the floor to the game's place, the client showing it there; no page error, no request outside the
-  site. Not done: a moving block broken by a player (`MovingPistonBlock.destroy`, the base behind it with it; it has no
+  site. After the review, the same session again (73 s, all 19 checks): a full shulker box at the end of a line, its
+  piston set off by the player's lever, gave the box and its 8 items, on the server and in the client's world (seen on
+  the screenshot by the piston). Not done: a moving block broken by a player (`MovingPistonBlock.destroy`, the base behind it with it; it has no
   outline to aim at); `useWithoutItem` on a moving piston without its entity; beds and tall plants popped by a piston
   (their other half's own `updateShape` is not Space Squid's: it stays); the players moved by the server too (the game
   moves its copy, then checks the client's move against it; Space Squid checks none); sculk sensors' game events
   (`BLOCK_ACTIVATE`, `BLOCK_DEACTIVATE`); Space Squid's own entity physics (no air drag: an item launched by slime flies
-  higher than the game's).
+  higher than the game's; an item left in a moving block's way lifts itself out through its top, where the game's moves
+  itself to the nearest free side, `moveTowardsClosestSpace`); a machine reaching the edge of the loaded chunks stops
+  there for good (the game's goes on into its loaded border chunks and waits there until they tick again; Space Squid
+  loads no chunk on demand); a shulker box a piston breaks spills its items beside itself, as Space Squid's other
+  breaks do (the game's box holds them: Space Squid's items carry no `minecraft:container` — the package squid-texts-items
+  brings it for a player's and an explosion's breaks; this one is to follow them once both are in).
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
