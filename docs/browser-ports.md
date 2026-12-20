@@ -4830,8 +4830,10 @@ byte the 26.4 jar's, 532 of 532).
   take the keys at once, the arrows moving their cursor.
 
 The two screens loaded later weigh 19.0 KB (F3's groups, 6.7 KB in brotli) and 13.9 KB (Other Players and Player Options,
-4.8 KB), 26.4's keys 2.2 KB; the page's first download grows by 1.2 KB in brotli (1,786.2 KB; r20 built alike 1,785.0 KB),
-the hooks that bring the rest and the runtime's list of the new chunks, a join's not at all (1,103.4 KB).
+4.8 KB), 26.4's keys 2.2 KB, none of them in the page or the join. On r21 (its startup lightened) the page's first download
+grows by 0.3 KB (647.6 → 647.9 KB: the version test, the renamed key, the F3 + 4 switch and the entries' exports), a join's
+by 1.2 KB (1,771.7 → 1,772.9 KB: the pause menu's, the in-game interface's and the debug overlay's hooks, in the join's
+code since r21); 26.4's keys are brought from the join's code (`src/gameplay.ts`), not the page's.
 
 Checked (2026-12-20, one browser, SwiftShader, French, interface scale 2), guests on scratch Mojang 26.4 and 26.3 servers:
 on 26.4 F3 by default and with every entry (Light after F3+4, Debug Options listing the new entry), the pause menu,
