@@ -22,6 +22,12 @@ import { fileURLToPath } from 'node:url';
 import { loadSquid, sleep, until } from './squid-harness.mjs';
 import { javaFor, officialServer } from './official-server.mjs';
 
+/** A command as the player types it; one the game refuses in its own words (a /fill with nothing to fill: an error, as the
+ * vanilla server's FillCommand) is an answer, as RCON gives the vanilla server's — not a failure of the check */
+const useCommand = (serv, player, c) => serv.commands.use(c, { player }, true).catch((err) => {
+  if (!err?.userError) throw err;
+  return { error: err.message };
+});
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -669,7 +675,7 @@ async function squidDriver(name, expectedPhase) {
   const errors = [];
   serv.warn = (m) => errors.push(String(m));
   const cmd = async (c) => {
-    const r = await serv.commands.use(c, { player }, true);
+    const r = await useCommand(serv, player, c);
     return r;
   };
   // (as the vanilla server's: the day and the weather held, no random ticks)
@@ -1034,7 +1040,7 @@ async function extras() {
     for (const [rule, value] of [['advance_time', false], ['advance_weather', false], ['random_tick_speed', 0], ['spawn_mobs', false]]) serv.setGameRule?.(rule, value);
   };
   await setup();
-  const cmd = (c) => serv.commands.use(c, { player }, true);
+  const cmd = (c) => useCommand(serv, player, c);
   let L = serv.redstone.level(player.world);
   const S = serv.redstone.states;
   const state = (x, y, z) => S.props(L.getBlockState(new Vec3(x, y, z)));
@@ -1144,7 +1150,7 @@ async function pistonExtras() {
     for (const [rule, value] of [['advance_time', false], ['advance_weather', false], ['random_tick_speed', 0], ['spawn_mobs', false]]) serv.setGameRule?.(rule, value);
   };
   setup();
-  const cmd = (c) => serv.commands.use(c, { player }, true);
+  const cmd = (c) => useCommand(serv, player, c);
   let L = serv.redstone.level(player.world);
   const S = serv.redstone.states;
   const name = (x, y, z) => S.name(L.getBlockState(new Vec3(x, y, z)));

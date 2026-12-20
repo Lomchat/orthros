@@ -4679,7 +4679,7 @@ and r20 draw at the same speed (104 ms a frame, one page, the same place).
 
 ### Minecraft client r21
 
-Source patches `0177` to `0190` (2026-12-20): the startup lightening of two AI sessions and the fixes of its reviews (phase
+Source patches `0177` to `0191` (2026-12-20): the startup lightening of two AI sessions and the fixes of its reviews (phase
 A), then wave 7's packages ported on it (phase B), each file one part so that who did what stays visible:
 
 | patch | what it does | where |
@@ -4698,14 +4698,15 @@ A), then wave 7's packages ported on it (phase B), each file one part so that wh
 | `0188-single-player-pistons` | single player pistons as the game's, a full shulker box a piston breaks dropped whole; with the same step a furnace blown up drops what it held, comparators read a jukebox and a lectern, single player's chunk fetched beside BrowserFS | below, "Single player pistons"; "Signs, books…" |
 | `0189-r21-assembly` | 26.4's Other Players closes in a Nether portal as the social interactions do; the block sounds' unit test awaits the connection's listener (its fixed wait failed under load) | `src/portalScreens.ts` |
 | `0190-r21-fixes` | the assembled state's last defects: a world opened read-only (a dropped or linked zip, a folder played without saving) opens its region files again (`fs.promises.open` through the shim's path: normalised, redirected, `'r'` — r20's, lost with the lazy shim of `0177`); before 1.14 a player already asleep near the joining one lies in his bed (the use_bed listener from the bot's creation, rule D5) | below, "r21's last defects" |
+| `0191-r21-evening` | the defects of two replays of an evening on the assembled state: the first E of a session opens the inventory alone (no pause menu under it), a lectern's screen goes when the death screen opens, a furnace's shift-click puts a fuel in the fuel slot, `/fill`, `/setblock` and `/enchant` answer in the game's words | below, "r21's evening" |
 
 `0177` to `0180` change most of the client's start; `0181` to `0188` were each ported on them and reviewed apart, then put
 together in this order without a conflict. The dependency patches they share are one file each, carried at each patch's
 place in its merged state: `minecraft-renderer` changes in `0177` and `0179` to `0183`, `prismarine-block` in `0177` and
 `0180`, `prismarine-chunk` in `0177`, `mineflayer` in `0182`, `@zardoy/flying-squid` in `0185`, `0186` and `0188`,
 `prismarine-provider-anvil` in `0185` and `0186`; no dependency is changed on both sides of wave 7. Applied in
-order on the pinned sources, `0001` to `0190` give the assembled tree file for file (package.json and the lockfile apart,
-which the build derives); `0190` changes no dependency.
+order on the pinned sources, `0001` to `0191` give the assembled tree file for file (package.json and the lockfile apart,
+which the build derives); `0190` changes no dependency, `0191` changes `prismarine-windows` and `@zardoy/flying-squid`.
 
 Checked on the assembled client (2026-12-20): 648.1 KB before the title screen and 1,776.6 more for a join (the ceilings, 667
 and 1,825 KB, unchanged; "What a first visit downloads"); at 85 KB/s on FC2M2 (two runs) the world shown with its interface
@@ -4733,6 +4734,53 @@ Two defects of the assembled state (`0190-r21-fixes.patch`), each seen in a brow
   packets' object data (`appViewerWorld.ts`, `onBotCreated`), the version read at the packet (the registry is the server's only
   once logged in). Seen with a use_bed given to the client right after its login in a 1.12.2 world: before, no
   `legacySleeping`; after, the player lying in the bed (`legacySleeping`, `legacyBed`).
+
+#### r21's evening
+
+Two testers replayed an evening on the assembled state (multiplayer on 26.3 at 85 KB/s, 26.4 and 1.12.2; single player in a
+survival and a creative world). Fixed in `0191-r21-evening.patch`, each seen in a browser before and after (single player,
+the page's code chunks held 5 s after the bot's creation to stand for the slow link):
+
+- **The first E of a session opened the pause menu under the inventory** (major, r21 only). `0177` made the inventory's
+  code a chunk loaded after the world shows; E released the pointer, then imported it, and the lock's loss
+  (`pointerlockchange`) found no screen yet: the pause menu opened, the inventory came over it, and Esc closed only the
+  inventory. E now releases the pointer once that code is here, in the same task as the screen's push
+  (`controls.ts`, `openInventoryByKey`); a screen opened meanwhile (Esc's pause menu, the chat) keeps its place. Before:
+  `['pause-screen']`, then `['pause-screen', 'player_win:player']`, Esc leaving `['pause-screen']`; after: nothing until
+  the code came (5.5 s with the held chunks), then `['player_win:player']` with the pointer free, Esc giving `[]`.
+- **Dying with a lectern's book open left the player stuck** (major, the r20 design). The stack became
+  `['lectern', 'death-screen']`: the lectern's screen, drawn from anywhere in the stack, covered the death screen, and its
+  Done and Esc reached the death screen, which does not close. As the game's `setScreen(DeathScreen)` replaces the screen
+  shown, the death screen now drops the screens of windows under it (an inventory, a chest, a lectern: their windows
+  closed with them, `DeathScreenProvider.tsx`), and the lectern's screen is drawn only on top (`LecternProvider.tsx`, as
+  the inventories). After: `['death-screen']`, Respawn works, the lectern opens again.
+- **Shift-clicking coal into an empty furnace put it in the input slot** (minor, the same on r20). The furnaces' quick move
+  is now `AbstractFurnaceMenu.quickMoveStack`'s: a stack the furnace cooks into the input, else a fuel into the fuel slot,
+  else between the inventory and the hotbar (`prismarine-windows`' `Window.canSmelt`, which Space Squid gives its furnace
+  windows with the fuel slot's rule, `smelting.js`; the client predicts it from a server's `furnace_input` set, else waits
+  for the server's answer). After: coal into the fuel slot, raw iron into the input (smelting), a diamond of the hotbar into
+  the inventory.
+- **`/fill`, `/setblock` and `/enchant` answered in English, or not at all** (minor, the same on r20). They give the game's
+  translatable texts (`commands.fill.success`, `commands.setblock.failed`, `commands.enchant.success.single`,
+  `.failed.itemless`, `.failed.incompatible`, `.failed.level`…), their failures as errors (red), as the vanilla commands.
+  `squid-redstone-check.mjs` takes a command the game refuses in its words as an answer (a `/fill` with nothing to fill),
+  as RCON gives the vanilla server's.
+
+Not changed, and why:
+
+- **TNT minecart's body unseen between flashes** (26.4 multiplayer): the same on r20, where there is no flash at all — the
+  body shows in some frames only, the TNT block lower in the others; not reproduced here, left to look at with the game's
+  `MinecartRenderer` (its place on the rail).
+- **Blue quads one frame after a TNT minecart's explosion**: seen once in three runs on r21, none on r20 (one run); not
+  reproduced.
+- **A black title screen for the first seconds at 85 KB/s**: the panorama's six images come after the title screen, as the
+  lazy loading intends (D8's page ceiling); not changed.
+- **A librarian's first offer without its book and result icons for 2-3 s** at 4-7 fps: not compared with r20, probably the
+  item icons' drawing under SwiftShader.
+- **A 26.4 client at 2 fps timed out after a 40,000-block `/fill` around it**: a test artifact (the meshing kept the main
+  thread past the keep-alive); not changed.
+- **Minecarts do not ride rails in single player**, and **`/give` takes no item components**: limits of Space Squid, the
+  same on r20.
 
 ### The inventory screens after an evening's play
 

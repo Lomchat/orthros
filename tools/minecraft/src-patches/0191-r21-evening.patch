@@ -1,0 +1,435 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index a5e8c6d..455cecf 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -2612,10 +2612,18 @@ index 0000000000000000000000000000000000000000..056950bb8047165ca93451b93f4034e9
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/blocks.js b/dist/lib/modules/blocks.js
+-index 4aa7366e8e963d660a68af98f45ff033fb7eecef..621c0308c80497f97b8520752298476f1c3ea9b5 100644
++index 4aa7366e8e963d660a68af98f45ff033fb7eecef..8f765d70b8adcc958afe6a11eb78ca65ab169a26 100644
+ --- a/dist/lib/modules/blocks.js
+ +++ b/dist/lib/modules/blocks.js
+-@@ -24,6 +24,8 @@ const player = function (player, serv) {
++@@ -8,6 +8,7 @@ const user_error_1 = __importDefault(require("../user_error"));
++ const blockArgument_1 = require("../blockArgument");
++ const commandArgs_1 = require("../commandArgs");
++ const vec3_1 = require("vec3");
+++const vanillaText_1 = require("../vanillaText");
++ const player = function (player, serv) {
++     player.changeBlock = async (position, stateId, blockData, notify = true) => {
++         if (serv.blacklistedBlocks && serv.blacklistedBlocks.has(serv.mcData.blocks[stateId]?.name)) {
++@@ -24,6 +25,8 @@ const player = function (player, serv) {
+                  .forEach(p => p.sendBlock(position, stateId /* , blockData */)); // todo
+          }
+          await player.world.setBlockStateId(position, stateId);
+@@ -2624,7 +2632,7 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..621c0308c80497f97b8520752298476f
+          if (blockData) {
+              await player.world.setBlockData(position, blockData);
+          }
+-@@ -108,9 +110,25 @@ const server = function (serv, { version }) {
++@@ -108,9 +111,25 @@ const server = function (serv, { version }) {
+              return false;
+          if (mode === 'destroy' && old !== 0) {
+              const oldBlock = postFlatenning ? mcData.blocksArray.find(b => old >= b.minStateId && old <= b.maxStateId) : blocks[old >> 4];
+@@ -2651,24 +2659,32 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..621c0308c80497f97b8520752298476f
+          await serv.setBlock(world, position, stateId);
+          return true;
+      };
+-@@ -140,6 +158,8 @@ const server = function (serv, { version }) {
++@@ -140,7 +159,12 @@ const server = function (serv, { version }) {
+                  throw new user_error_1.default(`Unknown mode "${mode}" (replace, keep, destroy)`);
+              const { stateId } = parseBlock(args[3], data);
+              const changed = await placeBlock(world, position, stateId, mode);
++-            return changed ? `Changed the block at ${position.x}, ${position.y}, ${position.z}` : 'Could not set the block';
+ +            if (changed)
+ +                serv.redstone?.commandUpdated?.(world, [position]);
+-             return changed ? `Changed the block at ${position.x}, ${position.y}, ${position.z}` : 'Could not set the block';
+++            // (Orthros) the game's words (SetBlockCommand: commands.setblock.success, its failure an error)
+++            if (!changed)
+++                throw (0, vanillaText_1.userError)('commands.setblock.failed', [], 'Could not set the block');
+++            return (0, vanillaText_1.tr)('commands.setblock.success', [position.x, position.y, position.z]);
+          }
+      });
+-@@ -190,6 +210,7 @@ const server = function (serv, { version }) {
++     serv.commands.add({
++@@ -188,8 +212,9 @@ const server = function (serv, { version }) {
++             const max = new vec3_1.Vec3(Math.max(from.x, to.x), Math.max(from.y, to.y), Math.max(from.z, to.z));
++             const volume = (max.x - min.x + 1) * (max.y - min.y + 1) * (max.z - min.z + 1);
+              if (volume > FILL_LIMIT)
+-                 throw new user_error_1.default(`Too many blocks in the specified area (maximum ${FILL_LIMIT}, specified ${volume})`);
++-                throw new user_error_1.default(`Too many blocks in the specified area (maximum ${FILL_LIMIT}, specified ${volume})`);
+++                throw (0, vanillaText_1.userError)('commands.fill.toobig', [FILL_LIMIT, volume], `Too many blocks in the specified area (maximum ${FILL_LIMIT}, specified ${volume})`);
+              let changes = 0;
+ +            const placed = [];
+              for (let x = min.x; x <= max.x; x++) {
+                  for (let y = min.y; y <= max.y; y++) {
+                      for (let z = min.z; z <= max.z; z++) {
+-@@ -202,11 +223,14 @@ const server = function (serv, { version }) {
++@@ -202,12 +227,18 @@ const server = function (serv, { version }) {
+                              continue;
+                          if (filter && !(0, blockArgument_1.blockMatchesArgument)(mcData, filter, await world.getBlockStateId(position)))
+                              continue;
+@@ -2680,10 +2696,37 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..621c0308c80497f97b8520752298476f
+                      }
+                  }
+              }
++-            return changes ? `Successfully filled ${changes} block(s)` : 'No blocks were filled';
+ +            serv.redstone?.commandUpdated?.(world, placed);
+-             return changes ? `Successfully filled ${changes} block(s)` : 'No blocks were filled';
+++            // (Orthros) the game's words (FillCommand: commands.fill.success, its failure an error)
+++            if (!changes)
+++                throw (0, vanillaText_1.userError)('commands.fill.failed', [], 'No blocks were filled');
+++            return (0, vanillaText_1.tr)('commands.fill.success', [changes]);
+          }
+      });
++     // serv.commands.add({
++diff --git a/dist/lib/modules/blocks.test.js b/dist/lib/modules/blocks.test.js
++index 1209e3471852c76cc4bcaf88f76b55eb2f57d0e2..dc22740937b8d5e916646f8412bba83e7f0f32a3 100644
++--- a/dist/lib/modules/blocks.test.js
+++++ b/dist/lib/modules/blocks.test.js
++@@ -57,7 +57,7 @@ function setup() {
++ (0, vitest_1.test)('/setblock keep, destroy, and errors that say what is wrong', async () => {
++     const { run, at, state, drops } = setup();
++     await run('setblock 1 2 3 stone');
++-    (0, vitest_1.expect)(await run('setblock 1 2 3 dirt keep')).toEqual({ success: 'Could not set the block' });
+++    await (0, vitest_1.expect)(run('setblock 1 2 3 dirt keep')).rejects.toThrow(/Could not set the block/);
++     (0, vitest_1.expect)(at(1, 2, 3)).toBe(state('stone'));
++     await run('setblock 1 2 3 dirt destroy');
++     (0, vitest_1.expect)(at(1, 2, 3)).toBe(state('dirt'));
++@@ -69,7 +69,7 @@ function setup() {
++ });
++ (0, vitest_1.test)('/fill places the block (not air), hollow / outline / replace filter, volume limit', async () => {
++     const { run, at, state } = setup();
++-    (0, vitest_1.expect)(await run('fill 0 0 0 2 2 2 glass')).toEqual({ success: 'Successfully filled 27 block(s)' });
+++    (0, vitest_1.expect)(await run('fill 0 0 0 2 2 2 glass')).toEqual({ success: { translate: 'commands.fill.success', with: [{ text: '27' }] } });
++     (0, vitest_1.expect)(at(1, 1, 1)).toBe(state('glass'));
++     await run('fill 0 0 0 2 2 2 stone hollow');
++     (0, vitest_1.expect)(at(0, 0, 0)).toBe(state('stone'));
+ diff --git a/dist/lib/modules/books.js b/dist/lib/modules/books.js
+ index 7c0a74386980867fd474161a3ce443fd3a828793..f7391506ef21b1edcc41ffc7a3d8bf1358b82323 100644
+ --- a/dist/lib/modules/books.js
+@@ -7562,7 +7605,7 @@ index ea8296e321214717226e9649dad33841ddd1de14..707295e4dfddf206e19b6d5293ac90ce
+              const distance = settings['view-distance'];
+              player.setLoadingStatus(`Getting initial chunks (distance = ${distance})`);
+ diff --git a/dist/lib/modules/players.js b/dist/lib/modules/players.js
+-index c07b4595169713320d96972da5fe6fbce1f91dba..0e3cf9df2663cef7c6caf959071eb64cf7c5a09f 100644
++index c07b4595169713320d96972da5fe6fbce1f91dba..563c7c8d1c266ccb0e5bc407c2770c796a9a6b2d 100644
+ --- a/dist/lib/modules/players.js
+ +++ b/dist/lib/modules/players.js
+ @@ -7,6 +7,7 @@ exports.server = exports.parseTitleTimes = exports.parseTitleMessage = void 0;
+@@ -7642,6 +7685,58 @@ index c07b4595169713320d96972da5fe6fbce1f91dba..0e3cf9df2663cef7c6caf959071eb64c
+          }
+      });
+      serv.commands.add({
++@@ -195,10 +211,10 @@ const server = function (serv, { version }) {
++             if (!enchantment)
++                 throw new user_error_1.default('No such enchantment');
++             if (args[2] && (parseInt(args[2]) > enchantment.maxLevel || parseInt(args[2]) < 1))
++-                throw new user_error_1.default(`Level ${args[2]} is not supported by that enchantment`);
+++                throw (0, vanillaText_1.userError)('commands.enchant.failed.level', [parseInt(args[2]), enchantment.maxLevel], `Level ${args[2]} is not supported by that enchantment`);
++             const players = serv.getPlayers(args[0], ctx.player);
++             if (!players.length)
++-                throw new user_error_1.default('No players found');
+++                throw (0, vanillaText_1.userError)('argument.entity.notfound.player', [], 'No player was found');
++             return {
++                 players,
++                 enchantment,
++@@ -206,15 +222,36 @@ const server = function (serv, { version }) {
++             };
++         },
++         action({ players, enchantment, level }) {
+++            // (Orthros) EnchantCommand.enchant's answers in the game's words: with one target, why nothing happened (no
+++            // item held, an enchantment it already has or one that excludes it), else how many were enchanted
+++            const one = players.length === 1;
+++            const itemName = (item) => (0, vanillaText_1.tr)(`${mcData.blocksByName[item.name] ? 'block' : 'item'}.minecraft.${item.name}`);
+++            let count = 0;
++             players.forEach(player => {
++                 const heldItem = player.inventory.slots[36 + player.heldItemSlot];
++-                if (!heldItem)
+++                if (!heldItem) {
+++                    if (one)
+++                        throw (0, vanillaText_1.userError)('commands.enchant.failed.itemless', [(0, vanillaText_1.nameOf)(player)], `${player.username} is not holding any item`);
++                     return;
++-                if (heldItem.enchants?.some(e => e.name === enchantment.name || enchantment.exclude.includes(e.name)))
+++                }
+++                if (heldItem.enchants?.some(e => e.name === enchantment.name || enchantment.exclude.includes(e.name))) {
+++                    if (one)
+++                        throw (0, vanillaText_1.userError)('commands.enchant.failed.incompatible', [itemName(heldItem)], `${heldItem.name} cannot support that enchantment`);
++                     return;
+++                }
++                 heldItem.enchants = [...heldItem.enchants ?? [], { name: enchantment.name, lvl: level }];
++                 player.inventory.updateSlot(heldItem.slot, heldItem);
+++                count++;
++             });
+++            if (!count)
+++                throw (0, vanillaText_1.userError)('commands.enchant.failed', [], 'Nothing changed');
+++            // (Enchantment.getFullname: its name, and its level in roman numerals unless it has only one; grey, a curse red)
+++            const fullName = { translate: `enchantment.minecraft.${enchantment.name}`, color: enchantment.curse ? 'red' : 'gray' };
+++            if (enchantment.maxLevel !== 1)
+++                fullName.extra = [{ text: ' ' }, { translate: `enchantment.level.${level}` }];
+++            return one
+++                ? (0, vanillaText_1.tr)('commands.enchant.success.single', [fullName, (0, vanillaText_1.nameOf)(players[0])])
+++                : (0, vanillaText_1.tr)('commands.enchant.success.multiple', [fullName, count]);
++         }
++     });
++     const resolveItem = (item) => {
+ diff --git a/dist/lib/modules/portal.js b/dist/lib/modules/portal.js
+ index 75350ffb8ac75524acd46e418d41d7da670f5e41..27b7aa4015d11335ef76d1b6797ca6aad75439e0 100644
+ --- a/dist/lib/modules/portal.js
+@@ -10078,7 +10173,7 @@ index 484cf97477cfe2861e80a0b3b38764a466f703c2..bd4a5ce13aa8dd51e7ac9ab61f9f6d8a
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/smelting.js b/dist/lib/modules/smelting.js
+-index 6d1f3f864161be64875040754abdf2df91920508..59ceeb7e9430f7cbebede08404c4d71c80cf339d 100644
++index 6d1f3f864161be64875040754abdf2df91920508..b276ef56da889dc142cb03b66ea067e94b07c276 100644
+ --- a/dist/lib/modules/smelting.js
+ +++ b/dist/lib/modules/smelting.js
+ @@ -99,6 +99,8 @@ const server = (serv, options) => {
+@@ -10090,7 +10185,26 @@ index 6d1f3f864161be64875040754abdf2df91920508..59ceeb7e9430f7cbebede08404c4d71c
+      }
+      async function setLit(st, lit) {
+          st.lit = lit;
+-@@ -292,6 +294,9 @@ const server = (serv, options) => {
++@@ -277,6 +279,18 @@ const server = (serv, options) => {
++                 void flush(st);
++             }
++         });
+++        // (Orthros) the game's slots (FurnaceFuelSlot: fuels and an empty bucket, one bucket at a time; FurnaceResultSlot:
+++        // nothing put in) and its recipes, for a shift-click's quick move (AbstractFurnaceMenu.quickMoveStack:
+++        // prismarine-windows) — coal into the fuel slot, not the input
+++        window.slotRule = (slot, item) => {
+++            if (slot === 2)
+++                return { mayPlace: false };
+++            if (slot !== 1 || !item)
+++                return undefined;
+++            const bucket = item.name === 'bucket';
+++            return { mayPlace: bucket || fuelOf(item) > 0, maxStackSize: bucket ? 1 : undefined };
+++        };
+++        window.canSmelt = (item) => !!recipeOf(st, item);
++         st.viewers.add(player);
++         st.windows.set(player, window);
++         player.once('disconnected', () => { st.viewers.delete(player); st.windows.delete(player); });
++@@ -292,6 +306,9 @@ const server = (serv, options) => {
+              serv.onBlockInteraction('lit_furnace', ({ block, player }) => open(player, player.world, block.position, 'furnace'));
+      });
+      // a furnace that is broken drops its contents
+@@ -10100,7 +10214,7 @@ index 6d1f3f864161be64875040754abdf2df91920508..59ceeb7e9430f7cbebede08404c4d71c
+      serv.furnaceBroken = async (world, pos, blockName, drop) => {
+          const key = stateKey(world, pos);
+          const st = active.get(key);
+-@@ -308,6 +313,11 @@ const server = (serv, options) => {
++@@ -308,6 +325,11 @@ const server = (serv, options) => {
+          if (drop) {
+              const items = serv.containers.readSlots(entity, 3);
+              serv.containers.dropStacks?.(world, pos, items);
+diff --git a/patches/prismarine-windows.patch b/patches/prismarine-windows.patch
+index a5c1921..61b7463 100644
+--- a/patches/prismarine-windows.patch
++++ b/patches/prismarine-windows.patch
+@@ -37,7 +37,7 @@ index ff509874f2bed313f139c537d72f7d01a52b4647..1285b93f02ff766d3863239c8967a96d
+      windows['minecraft:smoker'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:cartography'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+ diff --git a/lib/Window.js b/lib/Window.js
+-index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58e2df2655 100644
++index 1733ff194b38736a1695f657c1c8425bca3dc3e3..465b8ed174464124ad04307c8c8fe1a7aeb6fc53 100644
+ --- a/lib/Window.js
+ +++ b/lib/Window.js
+ @@ -2,6 +2,70 @@ const assert = require('assert')
+@@ -111,7 +111,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+    return class Window extends EventEmitter {
+      constructor (id, type, title, slotCount,
+        inventorySlotsRange = { start: 27, end: 62 },
+-@@ -20,13 +84,25 @@ module.exports = (Item, registry) => {
++@@ -20,13 +84,30 @@ module.exports = (Item, registry) => {
+        // in vanilla client, this is the item you are holding with the
+        // mouse cursor
+        this.selectedItem = null
+@@ -126,6 +126,11 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+ +      // (Orthros) set by a client on its own windows, whose clicks are predictions the server's answer corrects: a click
+ +      // this window cannot compute (a bundle's own) then changes nothing here; a server's windows leave it false
+ +      this.clientPrediction = false
+++      // (Orthros) a furnace's, blast furnace's or smoker's recipes, given by the application on such a window only (its
+++      // type can be the protocol's number on a server's side): (item) => true when that furnace cooks it, false when it
+++      // does not, undefined when the application cannot tell. With it, and the fuel slot's rule (slotRule: slot 1's
+++      // mayPlace), a shift-click from the inventory is the game's (furnace quick move)
+++      this.canSmelt = null
+      }
+  
+      acceptClick (click, gamemode = 0) {
+@@ -138,7 +143,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+          ((slot >= 0 && slot < this.inventoryEnd) || slot === -999 ||
+           (this.type === 'minecraft:inventory' && slot === 45)),
+          'invalid operation')
+-@@ -41,7 +117,7 @@ module.exports = (Item, registry) => {
++@@ -41,7 +122,7 @@ module.exports = (Item, registry) => {
+            return this.shiftClick(click)
+  
+          case 2:
+@@ -147,7 +152,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+            return this.numberClick(click)
+  
+          case 3:
+-@@ -53,117 +129,232 @@ module.exports = (Item, registry) => {
++@@ -53,117 +134,240 @@ module.exports = (Item, registry) => {
+            return this.dropClick(click)
+  
+          case 5:
+@@ -326,6 +331,14 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+          }
+ +      } else if (slot < s) {
+ +        move(s, e, true)
+++      } else if (typeof this.canSmelt?.(item) === 'boolean') {
+++        // (AbstractFurnaceMenu.quickMoveStack: a stack of the inventory goes into the input when this furnace cooks it,
+++        // else into the fuel slot when it burns — coal into the fuel, raw iron into the input —, else between the
+++        // inventory and the hotbar; a slot that cannot take it moves nothing)
+++        if (this.canSmelt(item)) move(0, 1)
+++        else if (this.mayPlace(1, item)) move(1, 2)
+++        else if (slot < hotbar) move(hotbar, e)
+++        else move(s, hotbar)
+        } else {
+ -        if (click.slot < this.inventoryStart) {
+ -          this.fillAndDump(item, this.inventoryStart, this.inventoryEnd, this.craftingResultSlot === -1 || click.slot === this.craftingResultSlot)
+@@ -459,7 +472,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+            }
+          } else {
+            this.updateSlot(item.slot, null)
+-@@ -179,31 +370,150 @@ module.exports = (Item, registry) => {
++@@ -179,31 +383,150 @@ module.exports = (Item, registry) => {
+        if (this.selectedItem) return []
+        const { item } = click
+        if (gamemode === 1 && item) {
+@@ -622,7 +635,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+      }
+  
+      acceptOutsideWindowClick = this.acceptClick
+-@@ -240,18 +550,19 @@ module.exports = (Item, registry) => {
++@@ -240,18 +563,19 @@ module.exports = (Item, registry) => {
+      }
+  
+      fillSlotWithSelectedItem (item, untilFull) {
+@@ -645,7 +658,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..f925599fd3a4de76e64431abc5df2c58
+            item.count++
+            if (--this.selectedItem.count === 0) this.selectedItem = null
+          }
+-@@ -269,9 +580,9 @@ module.exports = (Item, registry) => {
++@@ -269,9 +593,9 @@ module.exports = (Item, registry) => {
+  
+      splitSlot (item) {
+        if (!item) return
+diff --git a/src/controls.ts b/src/controls.ts
+index 4db8812..e11e4aa 100644
+--- a/src/controls.ts
++++ b/src/controls.ts
+@@ -356,6 +356,29 @@ customEvents.on('gameLoaded', () => {
+   setTimeout(setupMovementUseGuards, 0)
+ })
+ 
++/**
++ * The inventory key over the game. The inventory's code comes after the world shows (gameplay.ts): the pointer is
++ * released only once it is here, in the same task as its screen's push — released first, its loss (pointerlockchange)
++ * found no screen yet and opened the pause menu under the inventory (r21's first E of a session). A screen opened
++ * meanwhile (Esc's pause menu, the chat) keeps its place: that press's inventory is dropped.
++ */
++const openInventoryByKey = async () => {
++  let windows: [typeof import('./windowTypes'), typeof import('./inventoryWindows')]
++  try {
++    windows = await Promise.all([import('./windowTypes'), import('./inventoryWindows')])
++  } catch (err) {
++    // (gameplay.ts loads it too, tries again and tells the player when it fails)
++    console.warn('the inventory\'s code could not be loaded', err)
++    return
++  }
++  const [{ openVehicleInventory }, { openPlayerInventory }] = windows
++  if (!miscUiState.gameLoaded || activeModalStack.length || !bot?.entity) return
++  // (riding a mount or a chest boat: the server opens its screen — or nothing, the pointer kept)
++  if (openVehicleInventory()) return
++  document.exitPointerLock?.()
++  openPlayerInventory()
++}
++
+ const isSpectatingEntity = () => {
+   return getPlayerStateUtils(playerState.reactive).isSpectatingEntity()
+ }
+@@ -912,17 +935,7 @@ contro.on('trigger', ({ command }) => {
+         break
+       case 'general.inventory':
+         if (isSpectatingEntity()) break
+-        // (riding a mount or a chest boat: the server opens its screen — or nothing, the pointer kept)
+-        if (bot?.vehicle) {
+-          void import('./windowTypes').then(({ openVehicleInventory }) => {
+-            if (openVehicleInventory()) return
+-            document.exitPointerLock?.()
+-            void import('./inventoryWindows').then(m => m.openPlayerInventory())
+-          })
+-          break
+-        }
+-        document.exitPointerLock?.()
+-        void import('./inventoryWindows').then(m => m.openPlayerInventory())
++        void openInventoryByKey()
+         break
+       case 'general.drop':
+         dropSelected(isDropStackModifierHeld())
+diff --git a/src/react/DeathScreenProvider.tsx b/src/react/DeathScreenProvider.tsx
+index 08a58b7..92d9d00 100644
+--- a/src/react/DeathScreenProvider.tsx
++++ b/src/react/DeathScreenProvider.tsx
+@@ -43,6 +43,13 @@ const currentScore = () => {
+ const openDeathScreen = (reason: MessageFormatPart[] | null) => {
+   if (!showsDeathScreen() || options.autoRespawn || options.disabledUiParts.includes('death-screen')) return
+   Object.assign(deathScreenState, { open: true, reason, score: currentScore(), hardcore: !!bot.game?.hardcore, openedAt: performance.now(), confirmAt: 0, respawnSent: false })
++  // (the game's setScreen(DeathScreen) replaces the screen shown: a window's screen — an inventory, a chest, a lectern's
++  // book — goes, its window closed with it (InventoryMount's connector, LecternProvider), else a lectern's stayed under the
++  // death screen with nothing left to close it: its Done and Esc reached the death screen, the windowClose and respawn
++  // handlers only the top screen (inventoryWindows.ts))
++  for (const modal of [...activeModalStack]) {
++    if (modal.reactType.startsWith('player_win:') || modal.reactType === 'lectern') hideModal(modal, undefined, { force: true, restorePrevious: false })
++  }
+   if (activeModalStack.at(-1)?.reactType !== MODAL) showModal({ reactType: MODAL })
+ }
+ 
+diff --git a/src/react/LecternProvider.tsx b/src/react/LecternProvider.tsx
+index 2adaec6..b394498 100644
+--- a/src/react/LecternProvider.tsx
++++ b/src/react/LecternProvider.tsx
+@@ -3,6 +3,7 @@
+ // (3) only for a player who may build, Done or Esc close the window; the server's close hides it (windowTypes.ts,
+ // inventoryWindows.ts).
+ import { useEffect, useMemo, useReducer } from 'react'
++import { useSnapshot } from 'valtio'
+ import { readBook } from '../bookContent'
+ import { activeModalStack, hideCurrentModal, miscUiState, showModal } from '../globalState'
+ import { translateText } from '../chatUtils'
+@@ -59,6 +60,9 @@ const LecternScreen = ({ win }: { win: any }) => {
+ 
+ export default () => {
+   const modalActive = useIsModalActive('lectern', true)
++  // (drawn only as the top screen, as the inventories (Inventory.tsx): under another one — the death screen —, it covered
++  // the page and took its clicks; its window stays open while it is in the stack)
++  const onTop = useSnapshot(activeModalStack).at(-1)?.reactType === 'lectern'
+   const win = modalActive && isLecternWindow(bot.currentWindow) ? bot.currentWindow : null
+ 
+   // (the screen closed here — Done, Esc —: the window too, as the game's closeContainer)
+@@ -69,6 +73,6 @@ export default () => {
+     }
+   }, [win])
+ 
+-  if (!win) return null
++  if (!win || !onTop) return null
+   return <LecternScreen win={win} />
+ }
+diff --git a/src/react/inventory/slotRules.ts b/src/react/inventory/slotRules.ts
+index 6fd296d..a6b688a 100644
+--- a/src/react/inventory/slotRules.ts
++++ b/src/react/inventory/slotRules.ts
+@@ -193,6 +193,10 @@ export const installSlotRules = (win: any) => {
+   const ctx = sessionContext(win)
+   win.slotRule = (slot: number, item: RuleItem | null) => slotRuleOf(String(win.type ?? ''), slot, item, ctx)
+   win.offhandWindow = bot.inventory
++  // (a furnace's quick move — prismarine-windows: a stack it cooks into the input, a fuel into the fuel slot — by the
++  // server's furnace_input, blast_furnace_input or smoker_input set; without one, unknown: the server's answer decides)
++  const furnace = /^(?:minecraft:)?(furnace|blast_furnace|smoker)$/.exec(String(win.type ?? ''))?.[1]
++  if (furnace) win.canSmelt = (item: RuleItem) => propertySets.get(`${furnace}_input`)?.has(item.type)
+ }
+ 
+ /**
