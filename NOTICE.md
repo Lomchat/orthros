@@ -76,6 +76,7 @@ against the digests of `tools/minecraft/lock.json`, and keep it on the machine t
 | The dedicated servers `server.jar` 26.3 and 26.1.2 and the libraries they bundle (closed source) | piston-data (`server.earlier`), `tools/minecraft/install-server.mjs --version <v>` | `data/engines/minecraft-server-26.3/`, `data/engines/minecraft-server-26.1.2/` | the private worlds' servers before it (26.1.2 until 2026-12-11), 26.3's kept as the way back; their own classes run on the Orthros machine to read the tables below; never served |
 | The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`client.creativeTabs.versions`, `client.useTables`), `tools/minecraft/official-server.mjs` (for `creative-tabs.mjs` and `use-tables.mjs`) | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | its own classes run on the Orthros machine to read the creative inventory's tabs and the use tables (below); never served |
 | The dedicated server `server.jar` 26.4 and its libraries | piston-data (`client.creativeTabs.versions` and the pin in `tools/minecraft/experiments/login-26.4/`), `tools/minecraft/official-server.mjs` | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | run in isolated tests and used to read the native 26.4 registry, collision, item and creative inventory tables |
+| The dedicated server `server.jar` 1.21.4, its libraries and its ProGuard mappings (`server.txt`: the version is obfuscated) | piston-data (`client.redstoneTables`), `tools/minecraft/redstone-tables.mjs` with `official-server.mjs` | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | its own classes run on the Orthros machine to read the redstone tables (below), and the server run in isolated tests to record the redstone traces single player is compared with (`tools/minecraft/squid-redstone-check.mjs --vanilla`); never served |
 
 The client's own build also reads a client jar for its worldgen data (its upstream's build step, kept in the build's
 cache). The textures, default player skins, map decoration sprites and the Mojangles font that the client bundles come
@@ -102,6 +103,16 @@ about the game that let the client behave as it does, no file of the game:
 - what a piston does to each block (moved, broken, only pushed, left where it is: the names of the blocks that are not
   simply moved), from the 26.4 server jar by `tools/minecraft/push-reactions.mjs` with `DumpPushReactions.java`, checked by
   `lock.json` `client.pushReactions` (`0168-pistons-push.patch`);
+- what single player's redstone needs of each block state of 1.21.4 (conducting, the faces' support, signal sources and
+  comparator outputs, a whole-block collision shape, replaceable, sky light, the note block instrument it gives, each
+  block's class), the materials' redstone values (`BlockSetType`, `WoodType`, buttons' times, weighted plates'
+  weights) and what a piston does to each block (its push reaction, unbreakable, with a block entity), read from the
+  1.21.4 server's classes by `tools/minecraft/redstone-tables.mjs` with
+  `DumpRedstoneTables.java`, checked by `lock.json` `client.redstoneTables` (Space Squid's dependency patch,
+  `patches/@zardoy__flying-squid@0.0.141.patch`: `dist/lib/redstone/blockTables.json`); its components' rules
+  (`RedStoneWireBlock` and the other blocks', `CollectingNeighborUpdater`, `LevelTicks`, the pistons' `PistonBaseBlock`,
+  `PistonStructureResolver`, `PistonMovingBlockEntity`, `MovingPistonBlock`, `PistonHeadBlock`) are ported from that
+  server's classes read with `javap`;
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a
   hand opens them, the buckets' fluids and sounds, the blocks fire burns, the tags those rules read), read from the 26.3

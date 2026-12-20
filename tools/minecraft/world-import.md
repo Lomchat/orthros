@@ -225,15 +225,22 @@ nice -n 15 timeout 70 $java -Xmx1500m -cp "$scratch_dir:$classpath" WorldImportP
 
 Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the real server's
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
-shulker box, a cow; then a forest dug and floored, a chest of the plain Nether with too large
-stacks — runs at full depth only (25-50 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
+shulker box, a sign written on both sides, dyed, glowing and waxed, a lectern with a signed book,
+a banner's patterns, a cow; then a forest dug and floored, a chest of the plain Nether with too large
+stacks — runs at full depth only (25-55 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js
 ```
 
 What Space Squid writes is checked by `squid-check.mjs` (a stack's components and the level
-kept by a save, in the inventory and in a chest; the creatures; `LastUpdate`).
+kept by a save, in the inventory and in a chest; the creatures; `LastUpdate`; since r21 signs,
+books, a lectern and block entities, and a stack of each kind of component patch) and by
+`item-components.mjs`: every data component 1.21.4 saves, and the block entities placed from a
+stack, against Mojang's 1.21.4 server's own codecs. Since r21 Space Squid saves every component
+in the game's form, so nothing of a stack is refused for that; a browser world with signs of
+every kind, books, a lectern, banners, a jukebox's disc, a chiseled bookshelf, a decorated pot
+and a stack of each kind of component patch was copied for the 26.4 server whole.
 
 The real export fixture used
 `squid-check.mjs` and the client's `addFolderToZip`/JSZip exporter. It contained four
