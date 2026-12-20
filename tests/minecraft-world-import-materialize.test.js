@@ -93,6 +93,7 @@ test('the server reads all a survival player had in the browser world, and a ref
   const dir = await fs.mkdtemp(base + '/jvm-'), read = async (file) => readNbt(gunzipSync(await fs.readFile(`${dir}/world/${file}`)));
   const options = { player: 'ImportDest', java, serverDir, release: JSON.parse(readFileSync(`${serverDir}/release.json`)) };
   const worn = (slot, id, damage) => ({ Slot: B(slot), id: S('minecraft:' + id), Count: B(1), tag: C({ Damage: I(damage) }) }); // (as Space Squid saved a player's stacks until r16)
+  const side = (line, color, glow) => C({ messages: list(8, [JSON.stringify(line), '""', '""', '""']), color: S(color), has_glowing_text: B(glow) });
   // (a chunk of Space Squid's plain Nether — no biome of its own —, emptied, a chest in it, its stacks above their limits)
   const nether = region([{ DataVersion: I(4189), xPos: I(0), zPos: I(0), yPos: I(0), Status: S('full'),
     sections: list(10, [{ Y: B(4), biomes: C({ palette: list(8, ['minecraft:badlands']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:air') }, { Name: S('minecraft:chest'), Properties: C({ facing: S('north'), type: S('single'), waterlogged: S('false') }) }]), data: [12, [1n, ...Array(255).fill(0n)]] }) }]),
@@ -108,9 +109,13 @@ test('the server reads all a survival player had in the browser world, and a ref
         EnderItems: list(10, [stack(4, 'diamond', 12)]),
         Inventory: list(10, [worn(0, 'stone_pickaxe', 1), worn(103, 'iron_helmet', 12), stack(-106, 'shield'), stack(1, 'chain', 5),
           stack(2, 'diamond_sword', 1, { 'minecraft:enchantments': C({ levels: C({ 'minecraft:sharpness': I(5) }) }), 'minecraft:custom_name': S('{"text":"Épée 🎮"}') })]) },
-      blocks: [[3, 'chain', { axis: 'y', waterlogged: 'false' }], [5, 'oak_sign', { rotation: '0', waterlogged: 'false' }],
+      blocks: [[3, 'chain', { axis: 'y', waterlogged: 'false' }],
+        // (a sign written on both sides, dyed, glowing, waxed; a lectern with a signed book; a banner's patterns and name: as Space Squid saves them since r21)
+        [5, 'oak_sign', { rotation: '0', waterlogged: 'false' }, { front_text: side('Bonjour', 'red', 1), back_text: side('Au dos', 'black', 0), is_waxed: B(1) }],
         [7, 'furnace', { facing: 'north', lit: 'true' }, { Items: list(10, [stack(0, 'raw_iron', 3), stack(2, 'iron_ingot', 10)]), BurnTime: SH(1234), CookTime: SH(50), CookTimeTotal: SH(200), flyingsquidXp: F(7) }],
-        [9, 'white_shulker_box', { facing: 'up' }, { Items: list(10, [stack(26, 'stone_pickaxe', 1, { 'minecraft:damage': I(9) })]) }]],
+        [9, 'white_shulker_box', { facing: 'up' }, { Items: list(10, [stack(26, 'stone_pickaxe', 1, { 'minecraft:damage': I(9) })]) }],
+        [11, 'lectern', { facing: 'north', has_book: 'true', powered: 'false' }, { Book: C({ id: S('minecraft:written_book'), count: I(1), components: C({ 'minecraft:written_book_content': C({ title: C({ raw: S('Livre') }), author: S('Testeur'), pages: list(10, [{ raw: S('"Page"') }]), resolved: B(1) }) }) }), Page: I(0) }],
+        [13, 'red_banner', { rotation: '0' }, { patterns: list(10, [{ pattern: S('minecraft:creeper'), color: S('black') }]), CustomName: S('"Drapeau"') }]],
     }), dir + '/world', options);
     const p = await read(`players/data/${offlineUuid('ImportDest')}.dat`);
     assert.deepEqual([p.equipment.head.components, p.equipment.offhand.id, p.Inventory.map((s) => [s.Slot, s.id, s.count])],
@@ -120,8 +125,11 @@ test('the server reads all a survival player had in the browser world, and a ref
     assert.deepEqual([p.respawn.pos, p.active_effects[0].id, p.EnderItems[0].count, p.Dimension], [[3, 5, 3], 'minecraft:speed', 12, 'minecraft:overworld']);
     assert.match(JSON.stringify(await read('data/minecraft/world_gen_settings.dat'), (k, v) => typeof v === 'bigint' ? String(v) : v), /"biome":"minecraft:plains"/);
     const region = await fs.readFile(`${dir}/world/dimensions/minecraft/overworld/region/r.0.0.mca`), at = (region.readUInt32BE(0) >>> 8) * 4096;
-    const [furnace, box] = readNbt(inflateSync(region.subarray(at + 5, at + 4 + region.readUInt32BE(at)))).block_entities;
+    const copied = readNbt(inflateSync(region.subarray(at + 5, at + 4 + region.readUInt32BE(at)))).block_entities;
+    const [furnace, box, sign, lectern, banner] = ['furnace', 'shulker_box', 'sign', 'lectern', 'banner'].map((id) => copied.find((e) => e.id === 'minecraft:' + id));
     assert.deepEqual([furnace.lit_time_remaining, furnace.cooking_time_spent, Object.values(furnace.RecipesUsed), box.id, box.Items[0].components], [1234, 50, [10], 'minecraft:shulker_box', { 'minecraft:damage': 9 }]);
+    assert.deepEqual([sign.front_text.messages[0], sign.front_text.color, sign.front_text.has_glowing_text, sign.back_text.messages[0], sign.is_waxed, lectern.Book.components['minecraft:written_book_content'].title.raw, banner.patterns[0].pattern, banner.CustomName],
+      ['"Bonjour"', 'red', 1, '"Au dos"', 1, 'Livre', 'minecraft:creeper', '"Drapeau"'], 'a sign\'s two sides, a lectern\'s book, a banner\'s patterns');
     const chunksOf = async (file) => { const data = await fs.readFile(`${dir}/world/dimensions/minecraft/${file}/r.0.0.mca`); return Array.from({ length: 1024 }, (_, i) => data.readUInt32BE(i * 4)).filter(Boolean).map((loc) => { const start = (loc >>> 8) * 4096; return readNbt(inflateSync(data.subarray(start + 5, start + 4 + data.readUInt32BE(start)))); }); };
     assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.map((e) => [e.id, e.Health])), [['minecraft:cow', 7]]);
     await fs.rm(dir + '/world', { recursive: true });

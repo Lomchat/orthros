@@ -1,0 +1,2222 @@
+diff --git a/scripts/lateImages.ts b/scripts/lateImages.ts
+index 91b446f..969216e 100644
+--- a/scripts/lateImages.ts
++++ b/scripts/lateImages.ts
+@@ -1,8 +1,9 @@
+ // Orthros: the images of a first join. The bundler inlines an image under 50 KB in the scripts that use it — its base64
+ // weighs on the wire what its file does —, so every screen's textures came before the title screen.
+ //
+-// LATE_IMAGES (more than ~2 KB each) are files instead, fetched when they are drawn, or ahead once a world has shown
+-// (src/lateImages.ts): what neither the title screen, nor the server list, nor a world's first frames draw.
++// LATE_IMAGES (more than ~2 KB each, or drawn in one version only) are files instead, fetched when they are drawn, or ahead
++// once a world has shown (src/lateImages.ts): what neither the title screen, nor the server list, nor a world's first
++// frames draw.
+ 
+ /** by the path of the image in node_modules */
+ export const LATE_IMAGES: RegExp[] = [
+@@ -18,7 +19,9 @@ export const LATE_IMAGES: RegExp[] = [
+   // (worn armour before the equipment models)
+   /mc-assets\/dist\/other-textures\/latest\/models\/armor\/\w+\.png$/,
+   // (the atlases of the textures only older versions have: webpAtlases.mjs, under the 50 KB)
+-  /(?:generated\/atlases|mc-assets\/dist)\/(?:blocks|items)AtlasLegacy\.(?:[\da-f]{12}\.webp|png)$/
++  /(?:generated\/atlases|mc-assets\/dist)\/(?:blocks|items)AtlasLegacy\.(?:[\da-f]{12}\.webp|png)$/,
++  // (26.4's Other Players icon: its Game Menu's and its tutorial toast's)
++  /mc-assets\/dist\/other-textures\/latest\/gui\/sprites\/pause_menu\/other_players\.png$/
+ ]
+ 
+ /** the folder of the files of the game's textures a resource pack may replace, their path in their address: src/packTextures.ts */
+diff --git a/src/debugCharts.ts b/src/debugCharts.ts
+index d1c9452..07c5cb1 100644
+--- a/src/debugCharts.ts
++++ b/src/debugCharts.ts
+@@ -13,6 +13,8 @@ import { miscUiState } from './globalState'
+ import { beforeRenderFrame } from './beforeRenderFrame'
+ import { DEBUG_ENTRY_DISPLAYS } from './debugScreenEntries'
+ import { onBotCreated } from './earlyBotPackets'
++import { isDebugEntryShown, setDebugEntryStatus } from './debugScreen'
++import { screens264 } from './screens264'
+ 
+ /** LocalSampleLogger's capacity (SampleStorage): the last 240 samples */
+ export const SAMPLE_CAPACITY = 240
+@@ -148,6 +150,14 @@ export const toggleNetworkCharts = () => {
+ }
+ 
+ export const toggleLightmapTexture = () => {
++  if (screens264()) {
++    // (26.4: the lightmap is a debug entry, lightmap_texture, drawn in the screen's Light group: In Overlay or OFF, the
++    // overlay opened with it; the charts stay)
++    const shown = !isDebugEntryShown('lightmap_texture')
++    setDebugEntryStatus('lightmap_texture', shown ? 'inOverlay' : 'never')
++    if (shown) showOverlay()
++    return
++  }
+   debugChartsState.lightmap = !miscUiState.showDebugHud || !debugChartsState.lightmap
+   if (debugChartsState.lightmap) {
+     showOverlay()
+diff --git a/src/debugExtraEntries.ts b/src/debugExtraEntries.ts
+index 6de26c6..71fc5b5 100644
+--- a/src/debugExtraEntries.ts
++++ b/src/debugExtraEntries.ts
+@@ -40,16 +40,16 @@ export const chunkRenderStats = () => {
+ }
+ 
+ /** Heightmap.Types in their order, DebugEntryHeightmap's short names, and what each counts */
+-const HEIGHTMAPS = [
++export const HEIGHTMAPS = [
+   ['WORLD_SURFACE_WG', 'SW'], ['WORLD_SURFACE', 'S'], ['OCEAN_FLOOR_WG', 'OW'], ['OCEAN_FLOOR', 'O'], ['MOTION_BLOCKING', 'M'], ['MOTION_BLOCKING_NO_LEAVES', 'ML'],
+ ] as const
+ /** the types a server keeps after generation (Usage other than WORLDGEN) */
+-const SERVER_HEIGHTMAPS = new Set(['WORLD_SURFACE', 'OCEAN_FLOOR', 'MOTION_BLOCKING', 'MOTION_BLOCKING_NO_LEAVES'])
++export const SERVER_HEIGHTMAPS = new Set(['WORLD_SURFACE', 'OCEAN_FLOOR', 'MOTION_BLOCKING', 'MOTION_BLOCKING_NO_LEAVES'])
+ /**
+  * a column's heights by type (Heightmap.Types' predicates on the client's blocks), as LevelChunk.getHeight gives them: the
+  * top block counted (the heightmap's first free block less one), the bottom less one where none is
+  */
+-const columnHeights = (x: number, z: number, types: ReadonlySet<string>) => {
++export const columnHeights = (x: number, z: number, types: ReadonlySet<string>) => {
+   const { minY = 0, height = 256 } = bot.game as { minY?: number, height?: number }
+   const top = minY + height
+   const heights: Record<string, number> = {}
+@@ -112,11 +112,11 @@ const localDifficulty = (difficulty: Difficulty, dayTime: number, inhabitedTime:
+ }
+ 
+ /** the game's sound channels: the usual pools of its sound engine (static, streaming), the browser's having none */
+-const STATIC_CHANNELS = 247
+-const STREAMING_CHANNELS = 8
++export const STATIC_CHANNELS = 247
++export const STREAMING_CHANNELS = 8
+ 
+ /** what plays now: the world's sounds and the client's own (static), music (streaming) */
+-const soundCounts = () => {
++export const soundCounts = () => {
+   const { appViewer } = globalThis as any
+   let playing = appViewer?.backend?.soundSystem?.activeSounds?.size ?? 0
+   let streaming = 0
+@@ -129,7 +129,7 @@ const soundCounts = () => {
+ }
+ 
+ /** the particle groups ParticleEngine has made in this world (they stay once made, empty or not) */
+-const particleGroups = { singleQuads: false }
++export const particleGroups = { singleQuads: false }
+ onBotCreated(() => {
+   particleGroups.singleQuads = false
+ })
+diff --git a/src/debugProfiler.ts b/src/debugProfiler.ts
+index dcd1b02..064a333 100644
+--- a/src/debugProfiler.ts
++++ b/src/debugProfiler.ts
+@@ -18,7 +18,7 @@ import { lastConnectOptions } from './appStatus'
+ import { fsState } from './loadSave'
+ import { beforeRenderFrame } from './beforeRenderFrame'
+ import { debugFeedback, debugNetStats, isDebugEntryShown } from './debugScreen'
+-import { DEBUG_ENTRY_DISPLAYS } from './debugScreenEntries'
++import { DEBUG_ENTRY_DISPLAYS, debugEntryValues } from './debugScreenEntries'
+ import { chunkRenderStats } from './debugExtraEntries'
+ import { serverTickProfile } from './debugCharts'
+ import { PATH_SEPARATOR, ProfileResults, profilerComment, type ProfileEntry } from './debugChartsFormat'
+@@ -217,6 +217,7 @@ const gpuTimer = {
+ 
+ // (the gpu_utilization entry: measured while it shows or a recording runs; nothing shown where the browser cannot tell)
+ gpuTimer.wanted = () => isDebugEntryShown('gpu_utilization') || !!recording.current
++debugEntryValues.gpuUtilization = () => gpuTimer.utilization
+ DEBUG_ENTRY_DISPLAYS.gpu_utilization = () => {
+   const gpu = gpuTimer.utilization
+   if (gpu === undefined) return undefined
+diff --git a/src/debugScreenEntries.ts b/src/debugScreenEntries.ts
+index fe922b1..83e04cd 100644
+--- a/src/debugScreenEntries.ts
++++ b/src/debugScreenEntries.ts
+@@ -19,8 +19,8 @@ import {
+ } from './debugScreenFormat'
+ 
+ /** The fluid registry (the game's registration order: its ids), for the fluid tags; 26.4 has no flowing fluids apart */
+-const FLUIDS = ['minecraft:empty', 'minecraft:flowing_water', 'minecraft:water', 'minecraft:flowing_lava', 'minecraft:lava']
+-const FLUIDS_26_4 = ['minecraft:empty', 'minecraft:water', 'minecraft:lava']
++export const FLUIDS = ['minecraft:empty', 'minecraft:flowing_water', 'minecraft:water', 'minecraft:flowing_lava', 'minecraft:lava']
++export const FLUIDS_26_4 = ['minecraft:empty', 'minecraft:water', 'minecraft:lava']
+ const since26_4 = () => versionToNumber(bot.version) >= versionToNumber('26.4')
+ 
+ /** Entity.pick's range for the targeted block and fluid (20 blocks, not the reach) */
+@@ -64,7 +64,7 @@ function *voxelsAlong (origin: Vec3, dir: Vec3, range: number) {
+  * The game's two picks of the debug screen (Entity.pick, 20 blocks): the block (outline shapes, fluids passed through)
+  * and the fluid (the first block holding one, or the block hit: minecraft:empty when dry).
+  */
+-const pickTargets = () => {
++export const pickTargets = () => {
+   const eye = getBotEyePosition(bot as any)
+   const dir = getViewDirection(bot.entity).normalize()
+   const block = bot.world.raycast(eye, dir, PICK_RANGE) as any
+@@ -81,11 +81,11 @@ const pickTargets = () => {
+   return { block, fluid }
+ }
+ 
+-const memoryInfo = () => (performance as any).memory as undefined | { usedJSHeapSize: number, totalJSHeapSize: number, jsHeapSizeLimit: number }
++export const memoryInfo = () => (performance as any).memory as undefined | { usedJSHeapSize: number, totalJSHeapSize: number, jsHeapSizeLimit: number }
+ 
+ /** DebugEntryMemory.AllocationRateCalculator: every 500 ms, the heap's growth per second, kept while a collection ran */
+ const allocation = { time: 0, used: -1, rate: 0 }
+-const allocationRate = (used: number) => {
++export const allocationRate = (used: number) => {
+   const now = performance.now()
+   if (now - allocation.time < 500) return allocation.rate
+   if (allocation.time && used >= allocation.used) allocation.rate = Math.round((used - allocation.used) * 1000 / (now - allocation.time))
+@@ -94,12 +94,12 @@ const allocationRate = (used: number) => {
+   return allocation.rate
+ }
+ 
+-const mib = (bytes: number) => Math.floor(bytes / 1024 / 1024)
++export const mib = (bytes: number) => Math.floor(bytes / 1024 / 1024)
+ const pad = (n: number, width: number, char = ' ') => String(n).padStart(width, char)
+ 
+ /** The GPU as WebGL tells it (DebugEntrySystemSpecs' vendor, renderer and backend version), once per context */
+ let gpuInfo: { gl: WebGL2RenderingContext, vendor: string, renderer: string, version: string } | undefined
+-const getGpuInfo = () => {
++export const getGpuInfo = () => {
+   const gl = (globalThis as any).renderer?.getContext?.() as WebGL2RenderingContext | undefined
+   if (!gl) return undefined
+   if (gpuInfo?.gl !== gl) {
+@@ -132,6 +132,9 @@ onBotCreated(() => {
+   })
+ })
+ 
++/** values a module loaded later hands over to the entries of 26.4 (debugScreenEntries264.ts): the profiler's GPU share */
++export const debugEntryValues: { gpuUtilization?: () => number | undefined } = {}
++
+ type EntryDisplay = (pick: () => ReturnType<typeof pickTargets>) => DebugEntryOutput | undefined
+ 
+ /** Each entry's display (by the game's id), as DebugScreenEntry.display */
+diff --git a/src/debugScreenEntries264.ts b/src/debugScreenEntries264.ts
+new file mode 100644
+index 0000000..eb651f9
+--- /dev/null
++++ b/src/debugScreenEntries264.ts
+@@ -0,0 +1,342 @@
++// (Orthros) What each debug entry of Minecraft: Java Edition 26.4 shows (its DebugEntry* classes, read in the 26.4 client
++// jar): facts (a name and a value, DebugFact) and lines in the groups of debugScreenGroups.ts, from the same game state as
++// the entries of 26.3 (debugScreenEntries.ts, debugExtraEntries.ts). Loaded the first time the debug screen shows on 26.4
++// (react/DebugGroupsOverlay.tsx). An entry the client cannot know shows what it can, as on 26.3: no Java line, no CPU name,
++// no integrated server here (26.4 has no single player in the browser: its server's facts are a dedicated one's).
++
++import { blockBiomeId } from 'minecraft-renderer/src/lib/blockBiome'
++import { options } from './optionsStorage'
++import { gameText } from './gameLanguage'
++import { getCursorEntity } from './mineflayer/cursorEntity'
++import { biomesByChunkId } from './mineflayer/blockTints'
++import { debugNetStats, tagsOf } from './debugScreen'
++import { fixed, fluidStateOf, namespaced, sortedProperties, toGameRotation, wrapDegrees } from './debugScreenFormat'
++import {
++  allocationRate, clientHeightmaps, DEBUG_ENTRY_DISPLAYS, debugEntryValues, FLUIDS_26_4, getGpuInfo, memoryInfo, mib, pickTargets
++} from './debugScreenEntries'
++import {
++  chunkRenderStats, columnHeights, HEIGHTMAPS, particleGroups, soundCounts, STATIC_CHANNELS, STREAMING_CHANNELS
++} from './debugExtraEntries'
++import { type DebugEntryOutput264, type DebugRun, plain, value } from './debugScreenGroups'
++
++type Pick = () => ReturnType<typeof pickTargets>
++type Facts = Array<[string, DebugRun[]]>
++
++const pad = (n: number, width: number, char = ' ') => String(n).padStart(width, char)
++
++/** Entity.getDirection's name (Direction.toString) and what DebugEntryPosition says of it */
++const FACING = [
++  ['south', 'Towards positive Z'],
++  ['west', 'Towards negative X'],
++  ['north', 'Towards negative Z'],
++  ['east', 'Towards positive X'],
++] as const
++
++/** DebugEntryHeightmap.HEIGHTMAP_NAMES */
++const HEIGHTMAP_NAMES: Record<string, string> = {
++  WORLD_SURFACE_WG: '(WG) Surface',
++  WORLD_SURFACE: 'Surface',
++  OCEAN_FLOOR_WG: '(WG) Ocean Floor',
++  OCEAN_FLOOR: 'Ocean Floor',
++  MOTION_BLOCKING: 'Motion',
++  MOTION_BLOCKING_NO_LEAVES: 'Motion (w/o Leaves)',
++}
++
++/** the displays' usual refresh rates */
++const DISPLAY_RATES = [24, 25, 30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 170, 175, 180, 200, 240, 280, 360, 480, 500]
++/**
++ * The display's refresh rate (DebugEntryFps' "@60Hz", VideoMode.refreshRateLabel of the window's display): the browser
++ * tells none, so 120 animation frames are timed once, the shortest tenth of their intervals taken for one refresh (a frame
++ * longer than one skips refreshes), the usual rate within 5 % of it shown; "0" — what the game says without a display
++ * mode — until then, and when no usual rate is near (frames slower than any display: software rendering).
++ */
++const refresh = { label: '0', measuring: false }
++const measureRefresh = () => {
++  if (refresh.measuring || typeof requestAnimationFrame !== 'function') return
++  refresh.measuring = true
++  const times: number[] = []
++  const frame = (t: number) => {
++    times.push(t)
++    if (times.length < 121) {
++      requestAnimationFrame(frame)
++      return
++    }
++    const intervals = times.slice(1).map((time, i) => time - times[i]).sort((a, b) => a - b)
++    const hz = 1000 / intervals[Math.floor(intervals.length / 10)]
++    refresh.label = String(DISPLAY_RATES.find(rate => Math.abs(hz - rate) <= rate * 0.05) ?? 0)
++  }
++  requestAnimationFrame(frame)
++}
++
++/** a list's parts at its top level ("a, b (c, d), e": three) */
++const topLevelParts = (text: string) => {
++  const parts: string[] = []
++  let depth = 0
++  let start = 0
++  for (let i = 0; i < text.length; i++) {
++    if (text[i] === '(') {
++      depth++
++    } else if (text[i] === ')') {
++      depth--
++    } else if (text[i] === ',' && depth === 0) {
++      parts.push(text.slice(start, i).trim())
++      start = i + 1
++    }
++  }
++  parts.push(text.slice(start).trim())
++  return parts
++}
++
++/**
++ * DebugEntrySystemSpecs' GPU line, "<device name><type>": WebGL's renderer as the browser gives it — ANGLE's "ANGLE
++ * (vendor, device, backend)" its device part, without its PCI id or Direct3D's shader models —, " (software)" for a
++ * renderer drawing on the processor (SwiftShader, llvmpipe), as DeviceType.SOFTWARE
++ */
++export const gpuDeviceLine = (renderer: string) => {
++  const angle = /^ANGLE \((.+)\)$/.exec(renderer)
++  const parts = angle ? topLevelParts(angle[1]) : []
++  const name = (parts.length >= 2 ? parts[1] : renderer).replaceAll(/\s*\(0x[\da-f]+\)/gi, '').replace(/\s+direct3d\d*\b.*$/i, '')
++  return `${name}${/swiftshader|llvmpipe|softpipe|lavapipe/i.test(renderer) ? ' (software)' : ''}`
++}
++
++/** a property's value as DebugEntryLookingAtState adds it: true green, false red, any other the value's name */
++const propertyValue = (v: unknown): DebugRun[] => (v === true || v === 'true'
++  ? [plain('true', 0x00_FF_00)]
++  : v === false || v === 'false' ? [plain('false', 0xFF_00_00)] : [value(String(v))])
++
++const coordinates = (x: number | string, y: number | string, z: number | string): DebugRun[] => [value(x), plain(', '), value(y), plain(', '), value(z)]
++
++const stateFacts = (position: { x: number, y: number, z: number }, name: string, properties: Record<string, unknown>): Facts => [
++  ['Coordinates', coordinates(position.x, position.y, position.z)],
++  ['Type', [value(namespaced(name))]],
++  ...sortedProperties(properties).map(([property, v]): [string, DebugRun[]] => [property, propertyValue(v)]),
++]
++
++const blockPosition = () => bot.entity.position.floored()
++
++/** Each entry's display on 26.4 (by the game's id), as its DebugScreenEntry.display */
++export const DEBUG_ENTRY_DISPLAYS_264: Record<string, (pick: Pick) => DebugEntryOutput264 | undefined> = {
++  fps () {
++    measureRefresh()
++    const fps = (globalThis as any).world?.lastFps ?? 0
++    // (the frame limit, "inf" when there is none; the browser's frames wait for the display: the fifo present mode)
++    const limit = options.frameLimit ? String(options.frameLimit) : 'inf'
++    return { priority: [`${fps} fps T: ${limit} (fifo) @${refresh.label}Hz`] }
++  },
++  game_version: () => ({ priority: [`Minecraft ${bot.version} (${bot.version}/vanilla)`] }),
++  tps () {
++    const suffix = debugNetStats.stepping ? 'frozen - stepping' : debugNetStats.frozen ? 'frozen' : ''
++    const server: DebugRun[] = [plain('"'), value(bot.game.serverBrand ?? 'vanilla'), plain('"')]
++    if (suffix) server.push(plain(' ('), value(suffix), plain(')'))
++    return {
++      groups: [['misc', {
++        facts: [
++          ['Server', server],
++          ['Packets', [value(fixed(debugNetStats.averageSent, 0)), plain(' tx, '), value(fixed(debugNetStats.averageReceived, 0)), plain(' rx')]],
++        ],
++      }]],
++    }
++  },
++  memory () {
++    const memory = memoryInfo()
++    if (!memory) return undefined
++    const { usedJSHeapSize: used, totalJSHeapSize: total, jsHeapSizeLimit: max } = memory
++    // (the game's own: no space between its percentage and its MiB, "50%0262/4096MiB")
++    return {
++      groups: [['memory', {
++        facts: [
++          ['Used', [value(pad(Math.floor(used * 100 / max), 2)), plain('%'), value(pad(mib(used), 3, '0')), plain('/'), value(pad(mib(max), 3, '0')), plain('MiB')]],
++          ['Alloc rate', [value(pad(mib(allocationRate(used)), 3, '0')), plain('MiB/s')]],
++          ['Allocated', [value(pad(Math.floor(total * 100 / max), 2)), plain('%'), value(pad(mib(total), 3, '0')), plain('MiB')]],
++        ],
++      }]],
++    }
++  },
++  system_specs () {
++    // (no Java fact: the game runs in the browser's JavaScript engine here; the browser tells the CPU's threads, not its name)
++    const facts: Facts = [['CPU', [value(`${navigator.hardwareConcurrency ?? '?'}x`)]]]
++    const gpu = getGpuInfo()
++    const lines: string[] = []
++    if (gpu) {
++      facts.push(['Display', [value(gpu.gl.drawingBufferWidth), plain('x'), value(gpu.gl.drawingBufferHeight), plain(' ('), value(gpu.vendor), plain(')')]])
++      lines.push(gpuDeviceLine(gpu.renderer), gpu.version)
++    }
++    facts.push(['Window', [value(window.innerWidth), plain('x'), value(window.innerHeight), plain(' ('), value(fixed(window.devicePixelRatio || 1, 2)), plain('x pixel density)')]])
++    return { groups: [['system_specs', { facts, lines }]] }
++  },
++  player_position () {
++    const { x, y, z } = bot.entity.position
++    const bx = Math.floor(x)
++    const by = Math.floor(y)
++    const bz = Math.floor(z)
++    const cx = bx >> 4
++    const cz = bz >> 4
++    const { yRot, xRot } = toGameRotation(bot.entity.yaw, bot.entity.pitch)
++    const [facing, towards] = FACING[Math.floor(yRot / 90 + 0.5) & 3]
++    return {
++      groups: [['position', {
++        facts: [
++          ['XYZ', [value(fixed(x, 3)), plain(' / '), value(fixed(y, 5)), plain(' / '), value(fixed(z, 3))]],
++          ['Block', [value(bx), plain(' '), value(by), plain(' '), value(bz)]],
++          ['Chunk', [value(cx), plain(' '), value(by >> 4), plain(' '), value(cz), plain(' ['), value(cx & 31), plain(' '), value(cz & 31), plain(' in '), value(`r.${cx >> 5}.${cz >> 5}.mca`), plain(']')]],
++          ['Facing', [value(facing), plain(' ('), value(towards), plain(') ('), value(fixed(wrapDegrees(yRot), 1)), plain(' / '), value(fixed(wrapDegrees(xRot), 1)), plain(')')]],
++          ['Dimension', [value(namespaced(bot.game.dimension ?? 'overworld'))]],
++        ],
++      }]],
++    }
++  },
++  player_section_position () {
++    const { x, y, z } = blockPosition()
++    return { groups: [['position', { facts: [['Section-Relative', [value(`${pad(x & 15, 2, '0')} ${pad(y & 15, 2, '0')} ${pad(z & 15, 2, '0')}`)]]] }]] }
++  },
++  biome () {
++    const { x, y, z } = blockPosition()
++    const { minY = 0, height = 256 } = bot.game as { minY?: number, height?: number }
++    if (y < minY || y >= minY + height) return undefined
++    const id = blockBiomeId(bot.world as any, x, y, z) ?? 0
++    const name = biomesByChunkId()[id]?.name
++    return { groups: [['position', { facts: [['Biome', [value(name ? namespaced(name) : `[unregistered ${id}]`)]]] }]] }
++  },
++  light_levels () {
++    const pos = blockPosition()
++    const sky = bot.world.getSkyLight(pos) ?? 0
++    const block = bot.world.getBlockLight(pos) ?? 0
++    return { groups: [['misc', { facts: [['Light', [value(Math.max(sky, block)), plain(' ('), value(sky), plain(' sky, '), value(block), plain(' block)')]]] }]] }
++  },
++  lightmap_texture: () => ((globalThis as any).world?.lightmap?.data ? { groups: [['light', { custom: [{ kind: 'lightmap', width: 64, height: 64 }] }]] } : undefined),
++  day_count: () => ({ groups: [['misc', { facts: [['Day', [value(bot.time?.day ?? 0)]]] }]] }),
++  entity_render_stats () {
++    const visible = (globalThis as any).world?.entities?.entitiesRenderingCount ?? 0
++    return {
++      groups: [['misc', {
++        facts: [
++          ['Entities', [value(visible), plain(' / '), value(Object.keys(bot.entities).length)]],
++          ['Simulation Distance', [value(debugNetStats.simulationDistance)]],
++        ],
++      }]],
++    }
++  },
++  sound_mood () {
++    const { playing, streaming } = soundCounts()
++    const mood = Number((globalThis as any).soundscape?.ambient?.()?.moodiness ?? 0)
++    return {
++      groups: [['misc', {
++        facts: [
++          ['Sounds', [value(playing), plain('/'), value(STATIC_CHANNELS), plain(' static + '), value(streaming), plain('/'), value(STREAMING_CHANNELS), plain(' streaming')]],
++          ['Mood', [value(fixed(mood * 100, 2)), plain('%')]],
++        ],
++      }]],
++    }
++  },
++  gpu_utilization (pick) {
++    // (26.3's display loads the profiler, whose timer runs while the entry shows; its value comes through debugEntryValues)
++    DEBUG_ENTRY_DISPLAYS.gpu_utilization?.(pick)
++    const gpu = debugEntryValues.gpuUtilization?.()
++    if (gpu === undefined) return undefined
++    return { groups: [['misc', { facts: [['GPU Utilization', gpu > 100 ? [plain('100%', 0xFF_00_00)] : [value(Math.round(gpu)), plain('%')]]] }]] }
++  },
++  simple_performance_impactors () {
++    const filtering = {
++      none: () => [value(gameText('options.textureFiltering.none', 'None'))],
++      rgss: () => [value(gameText('options.textureFiltering.rgss', 'RGSS'))],
++      anisotropic: () => [value(gameText('options.textureFiltering.anisotropic', 'Anisotropic')), plain(' '), value(1 << options.maxAnisotropyBit), plain('x')],
++    }[options.textureFiltering] ?? (() => [value('None')])
++    return {
++      groups: [['performance_impactors', {
++        facts: [
++          // (Improved Transparency and multi-draw: neither in this client's renderer)
++          ['OIT', [value('Off')]],
++          ['Clouds', [value(options.cloudsRendering ? options.cloudsFast ? 'Fast' : 'Fancy' : 'Off')]],
++          ['Biome Blend', [value(options.biomeBlendRadius)]],
++          ['Filtering', filtering()],
++          ['Multi-draw', [value('Off')]],
++        ],
++      }]],
++    }
++  },
++  particle_render_stats () {
++    const particles = (globalThis as any).world?.getModule?.('particles')?.particles
++    if (!Array.isArray(particles)) return undefined
++    // (ParticleEngine.countParticles: "<shorthand> <count> " for each group the world has had, then "T <total>"; the
++    // client's particles are all single quads)
++    if (particles.length) particleGroups.singleQuads = true
++    return { groups: [['performance_impactors', { facts: [['Particles', [value(`${particleGroups.singleQuads ? `SQ ${particles.length} ` : ''}T ${particles.length}`)]]] }]] }
++  },
++  chunk_render_stats () {
++    const stats = chunkRenderStats()
++    if (!stats) return undefined
++    const facts: Facts = [['Chunk Sections', [value(stats.rendered), plain(' / '), value(stats.total)]]]
++    if (!stats.smartCull) facts.push(['Culling', [value('off')]])
++    facts.push(['View Distance', [value(stats.viewDistance)]], ['Queued', [value(stats.toBatch)]], ['Avail Buffers', [value(stats.freeBuffers)]])
++    return { groups: [['chunk_rendering', { facts }]] }
++  },
++  heightmap () {
++    const pos = blockPosition()
++    if (!bot.world.getColumnAt(pos)) return undefined
++    // (the client's chunk has the types the server sends; the server's chunk is a dedicated server's here: unknown)
++    const sent = clientHeightmaps
++    const heights = columnHeights(pos.x, pos.z, sent)
++    return { groups: [['heightmap', { facts: HEIGHTMAPS.map(([type]): [string, DebugRun[]] => [HEIGHTMAP_NAMES[type], sent.has(type) ? [value(heights[type])] : []]) }]] }
++  },
++  looking_at_block_state (pick) {
++    const { block } = pick()
++    if (!block) return undefined
++    return { groups: [['looking_at_block', { facts: stateFacts(block.position, block.name, block.getProperties()) }]] }
++  },
++  looking_at_block_tags (pick) {
++    const { block } = pick()
++    if (!block) return undefined
++    const tags = tagsOf('minecraft:block', block.type).map(tag => `#${tag}`)
++    return tags.length ? { groups: [['looking_at_block', { lines: tags }]] } : undefined
++  },
++  looking_at_fluid_state (pick) {
++    const { fluid } = pick()
++    if (!fluid) return undefined
++    const state = fluidStateOf(fluid.block, true)
++    return { groups: [['looking_at_fluid', { facts: stateFacts(fluid.position, state.name, state.properties) }]] }
++  },
++  looking_at_fluid_tags (pick) {
++    const { fluid } = pick()
++    if (!fluid) return undefined
++    const tags = tagsOf('minecraft:fluid', FLUIDS_26_4.indexOf(fluidStateOf(fluid.block, true).name)).map(tag => `#${tag}`)
++    return tags.length ? { groups: [['looking_at_fluid', { lines: tags }]] } : undefined
++  },
++  looking_at_entity () {
++    const entity = getCursorEntity()
++    if (!entity) return undefined
++    const { x, y, z } = entity.position
++    return {
++      groups: [['looking_at_entity', {
++        facts: [
++          ['Coordinates', coordinates(fixed(x, 2), fixed(y, 2), fixed(z, 2))],
++          ['Type', [value(namespaced(entity.name ?? 'unknown'))]],
++        ],
++      }]],
++    }
++  },
++  looking_at_entity_tags () {
++    const entity = getCursorEntity()
++    if (!entity) return undefined
++    const tags = tagsOf('minecraft:entity_type', (entity as any).entityType).map(tag => `#${tag}`)
++    return tags.length ? { groups: [['looking_at_entity', { lines: tags }]] } : undefined
++  },
++}
++
++/** The outputs of the given entries on 26.4, in the game's order (their ids sorted), the picks made once */
++export const debugEntryOutputs264 = (ids: string[]): DebugEntryOutput264[] => {
++  let picked: ReturnType<typeof pickTargets> | undefined
++  const pick = () => {
++    picked ??= pickTargets()
++    return picked
++  }
++  const outputs: DebugEntryOutput264[] = []
++  for (const id of [...ids].sort()) {
++    try {
++      const output = DEBUG_ENTRY_DISPLAYS_264[id]?.(pick)
++      if (output) outputs.push(output)
++    } catch (err) {
++      console.warn(`debug entry ${id}:`, err)
++    }
++  }
++  return outputs
++}
+diff --git a/src/debugScreenFormat.ts b/src/debugScreenFormat.ts
+index ed6f92d..5bfba74 100644
+--- a/src/debugScreenFormat.ts
++++ b/src/debugScreenFormat.ts
+@@ -8,8 +8,8 @@ export type DebugEntryStatus = 'alwaysOn' | 'inOverlay' | 'never'
+ export type DebugProfile = 'default' | 'performance'
+ 
+ /** The entries this client has (the game's ids), their category in the Debug Options screen, whether they show with
+- * reduced debug info (isAllowed) */
+-export const DEBUG_ENTRIES: Record<string, { category: 'text' | 'renderer', allowedInReducedInfo?: boolean }> = {
++ * reduced debug info (isAllowed), the first version that has them (lightmap_texture: 26.4's F3 + 4, before it a chart) */
++export const DEBUG_ENTRIES: Record<string, { category: 'text' | 'renderer', allowedInReducedInfo?: boolean, since?: string }> = {
+   '3d_crosshair': { category: 'renderer' },
+   biome: { category: 'text' },
+   chunk_borders: { category: 'renderer' },
+@@ -22,6 +22,7 @@ export const DEBUG_ENTRIES: Record<string, { category: 'text' | 'renderer', allo
+   gpu_utilization: { category: 'text', allowedInReducedInfo: true },
+   heightmap: { category: 'text' },
+   light_levels: { category: 'text' },
++  lightmap_texture: { category: 'text', allowedInReducedInfo: true, since: '26.4' },
+   local_difficulty: { category: 'text' },
+   looking_at_block_state: { category: 'text' },
+   looking_at_block_tags: { category: 'text' },
+diff --git a/src/debugScreenGroups.ts b/src/debugScreenGroups.ts
+new file mode 100644
+index 0000000..f3b5c12
+--- /dev/null
++++ b/src/debugScreenGroups.ts
+@@ -0,0 +1,178 @@
++// (Orthros) The debug screen (F3) as Minecraft: Java Edition 26.4 lays it out, its pure part: the entries' lines and facts
++// in titled groups (DebugGroups, DebugGroupContents), placed in two columns as DebugScreenOverlay#extractRenderState places
++// them (DebugColumn: a group stays in the column it had the frame before), each group's box as DebugGroupContents#extract
++// sizes it. 26.3 and older keep their lines (debugScreenFormat.ts layoutDebugLines). The entries' facts:
++// debugScreenEntries264.ts; the drawing: react/DebugGroupsOverlay.tsx.
++
++export type DebugSide = 'left' | 'right'
++
++export type DebugGroupId = 'help' | 'misc' | 'priority' | 'light' | 'looking_at_block' | 'looking_at_fluid' | 'looking_at_entity' |
++  'memory' | 'position' | 'chunk_rendering' | 'performance_impactors' | 'system_specs' | 'heightmap' | 'chunk_generation' | 'spawn_counts'
++
++/** DebugGroups: each group's title (none: titleless), its accent colour (the bar at the screen's edge) and its column */
++export const DEBUG_GROUPS: Record<DebugGroupId, { title?: string, accent?: number, column?: DebugSide }> = {
++  help: { title: 'Help' },
++  misc: {},
++  priority: {},
++  light: { title: 'Light', accent: 0xFF_FF_00 },
++  looking_at_block: { title: 'Looking At Block', accent: 0xCC_00_FF },
++  looking_at_fluid: { title: 'Looking At Fluid', accent: 0xFF_CC_00 },
++  looking_at_entity: { title: 'Looking At Entity', accent: 0x00_FF_CC },
++  memory: { title: 'Memory', accent: 0xFF_9C_00, column: 'right' },
++  position: { title: 'Position', accent: 0xFF_FF_FF, column: 'left' },
++  chunk_rendering: { title: 'Chunk Rendering', accent: 0xF0_B0_A0 },
++  performance_impactors: { title: 'Performance Impactors', accent: 0x00_FF_00, column: 'right' },
++  system_specs: { title: 'System Specs', accent: 0xFF_00_00, column: 'right' },
++  heightmap: { title: 'Heightmap', accent: 0x00_AA_FF },
++  chunk_generation: { title: 'Chunk Generation', accent: 0x99_FF_AA },
++  spawn_counts: { title: 'Entity Spawn Counts', accent: 0xFF_44_44 },
++}
++
++/** the colours DebugGroupContents draws with: lines and facts' names, facts' values (their plain parts), titles */
++export const DEBUG_LINE_COLOR = 0xE0_E0_E0
++export const DEBUG_VALUE_TEXT_COLOR = 0xD0_D0_D0
++/** DebugFact.value / DebugFacts.value: white */
++export const DEBUG_VALUE_COLOR = 0xFF_FF_FF
++
++/** A part of a fact's value: DebugFact.text (no colour: the drawing's 0xD0D0D0; a coloured component: its own) or .value (white) */
++export type DebugRun = { text: string, color?: number }
++
++/** DebugFact.value */
++export const value = (text: string | number): DebugRun => ({ text: String(text), color: DEBUG_VALUE_COLOR })
++/** DebugFact.text */
++export const plain = (text: string, color?: number): DebugRun => (color === undefined ? { text } : { text, color })
++
++/** what a custom renderer of a group draws (DebugCustomRenderer): the lightmap, 64 × 64 */
++export type DebugCustom = { kind: 'lightmap', width: number, height: number }
++
++/** DebugGroupContents: a group's lines, facts (name and value) and custom renderers, as the entries add them */
++export type DebugGroupContent = { lines: string[], facts: Array<[name: string, value: DebugRun[]]>, custom: DebugCustom[] }
++
++/** One entry's output (DebugScreenDisplayer of 26.4): priority lines, and what it adds to groups */
++export type DebugEntryOutput264 = {
++  priority?: string[]
++  groups?: Array<[DebugGroupId, { lines?: string[], facts?: Array<[string, DebugRun[]]>, custom?: DebugCustom[] }]>
++}
++
++export const emptyContent = (): DebugGroupContent => ({ lines: [], facts: [], custom: [] })
++
++/**
++ * The entries' outputs gathered as DebugScreenOverlay's displayer gathers them (in the entries' order: their ids sorted):
++ * priority lines alternate between the left and right priority groups; each group's contents in the order the groups
++ * first came; MISC moved last. `help`: the Help group's lines (the overlay open), added after MISC.
++ */
++export const gatherDebugGroups = (outputs: DebugEntryOutput264[], help: string[] | null) => {
++  const left: string[] = []
++  const right: string[] = []
++  const groups = new Map<DebugGroupId, DebugGroupContent>()
++  const contents = (id: DebugGroupId) => {
++    let content = groups.get(id)
++    if (!content) groups.set(id, content = emptyContent())
++    return content
++  }
++  for (const output of outputs) {
++    for (const line of output.priority ?? []) (left.length > right.length ? right : left).push(line)
++    for (const [id, add] of output.groups ?? []) {
++      const content = contents(id)
++      content.lines.push(...add.lines ?? [])
++      content.facts.push(...add.facts ?? [])
++      content.custom.push(...add.custom ?? [])
++    }
++  }
++  const misc = groups.get('misc')
++  if (misc) {
++    groups.delete('misc')
++    groups.set('misc', misc)
++  }
++  if (help) contents('help').lines.push(...help)
++  return { left, right, groups }
++}
++
++export type TextWidth = (text: string) => number
++
++const runsWidth = (runs: readonly DebugRun[], width: TextWidth) => width(runs.map(run => run.text).join(''))
++
++/** DebugGroupContents#extract's box: its width and height (the title's row, the facts and lines, the custom renderers) */
++export const groupBox = (id: DebugGroupId, content: DebugGroupContent, width: TextWidth) => {
++  const title = DEBUG_GROUPS[id].title ?? ''
++  const titleWidth = title ? width(title) : 0
++  let w = Math.max(0, ...content.lines.map(width))
++  if (titleWidth + 3 > w) w = titleWidth + 3
++  let h = (content.lines.length + content.facts.length) * 9
++  if (titleWidth > 0) h += 9
++  const nameWidth = Math.max(0, ...content.facts.map(([name]) => width(name)))
++  for (const [, runs] of content.facts) w = Math.max(w, nameWidth + 5 + runsWidth(runs, width))
++  for (const custom of content.custom) {
++    w = Math.max(w, custom.width)
++    h += custom.height
++  }
++  return { width: w, height: h, nameWidth, titled: titleWidth > 0 }
++}
++
++export type PlacedDebugGroup = {
++  id: DebugGroupId
++  side: DebugSide
++  /** the box's left (from the screen's left) and top, its size: DebugGroupContents#extract's Rect2i */
++  x: number
++  y: number
++  width: number
++  height: number
++  nameWidth: number
++  titled: boolean
++  content: DebugGroupContent
++}
++
++/** the groups each column had the frame before (DebugColumn.previousGroups), the priority group's id included */
++export type DebugColumnsMemory = { left: DebugGroupId[], right: DebugGroupId[] }
++
++/**
++ * DebugScreenOverlay#extractRenderState's placement, for a screen of `screenWidth` × `screenHeight` GUI pixels: the
++ * priority groups first; then each group in the column it had the frame before (`previous`), while that column is not
++ * full; then the groups that prefer a column; then each other one in the shorter column. A column starts 2 pixels down and
++ * leaves 9 after each group; a full column (its height past the screen's) takes no more: what is left is not drawn.
++ */
++export const placeDebugGroups = (
++  priorityLeft: string[], priorityRight: string[], groups: Map<DebugGroupId, DebugGroupContent>,
++  screenWidth: number, screenHeight: number, previous: DebugColumnsMemory, width: TextWidth,
++) => {
++  const columns = {
++    left: { height: 2, ids: [] as DebugGroupId[] },
++    right: { height: 2, ids: [] as DebugGroupId[] },
++  }
++  const placed: PlacedDebugGroup[] = []
++  const isFull = (side: DebugSide) => columns[side].height >= screenHeight
++  const add = (side: DebugSide, id: DebugGroupId, content: DebugGroupContent) => {
++    const column = columns[side]
++    const box = groupBox(id, content, width)
++    const x = side === 'left' ? 3 : screenWidth - 3 - box.width
++    placed.push({ id, side, x, y: column.height, ...box, content })
++    column.height += box.height + 9
++    column.ids.push(id)
++  }
++  const remaining = new Map(groups)
++  if (priorityLeft.length) add('left', 'priority', { ...emptyContent(), lines: priorityLeft })
++  if (priorityRight.length) add('right', 'priority', { ...emptyContent(), lines: priorityRight })
++  for (const [id, content] of remaining) {
++    if (!content.lines.length && !content.facts.length && !content.custom.length) remaining.delete(id)
++  }
++  for (const side of ['left', 'right'] as const) {
++    for (const id of previous[side]) {
++      if (isFull(side)) continue
++      const content = remaining.get(id)
++      if (!content) continue
++      remaining.delete(id)
++      add(side, id, content)
++    }
++  }
++  for (const [id, content] of remaining) {
++    const preferred = DEBUG_GROUPS[id].column
++    if (!preferred || isFull(preferred)) continue
++    add(preferred, id, content)
++    remaining.delete(id)
++  }
++  for (const [id, content] of remaining) {
++    if (columns.left.height < columns.right.height && !isFull('left')) add('left', id, content)
++    else if (!isFull('right')) add('right', id, content)
++  }
++  return { placed, memory: { left: columns.left.ids, right: columns.right.ids } as DebugColumnsMemory }
++}
+diff --git a/src/gameplay.ts b/src/gameplay.ts
+index b2edaf0..1f744de 100644
+--- a/src/gameplay.ts
++++ b/src/gameplay.ts
+@@ -1,6 +1,6 @@
+ /* eslint-disable import/order */
+ import * as nbt from 'prismarine-nbt'
+-import './earlyBotPackets'
++import { onGameLoaded } from './earlyBotPackets'
+ // (its connection timings start as the bot is created)
+ import './core/perfStats'
+ import './react/hudBarsState'
+@@ -92,9 +92,20 @@ import { gameText } from './gameLanguage'
+ import { guessProblem, proxyRefusal } from './errorLoadingScreenHelpers'
+ import { currentServerWorld } from './orthrosWorlds'
+ import { trackLevelLoad, type LevelLoad } from './levelLoad'
++import { later } from './laterCode'
++import { screens264 } from './screens264'
+ 
+ window.nbt = nbt
+ initCollisionShapes()
++
++// (26.4's own keys in the screens, screenKeyboard264.ts — the mouse pointer hidden while a screen is walked with the keys, a
++// text field's edit mode —: brought when a world played in 26.4 shows, tried again when it fails; the join's code, not the
++// page's first download)
++const keyboard264 = later(async () => import('./screenKeyboard264'), { onlyWhenUsed: true })
++onGameLoaded(() => {
++  if (screens264()) retrying(keyboard264).then(({ startScreenKeyboard264 }) => startScreenKeyboard264(), err => console.warn('26.4\'s screen keys could not be loaded:', err))
++})
++
+ const ensurePacketsReplay = () => {
+   if (packetsRecordingState.active) {
+     void import('./packetsReplay/packetsReplayLegacy').then(m => m.default())
+diff --git a/src/keyMappings.ts b/src/keyMappings.ts
+index 4262255..c7a8cfd 100644
+--- a/src/keyMappings.ts
++++ b/src/keyMappings.ts
+@@ -35,6 +35,8 @@ export type VanillaKeyMapping = {
+   since?: string
+   /** KeyMapping.order (the debug overlay and modifier first, the charts last), 0 for the others */
+   order?: number
++  /** its name from a later version on (26.4's key.otherPlayers for key.socialInteractions: the same key, P) */
++  renamed?: { since: string, id: string, english: string }
+ }
+ 
+ const hotbar = Array.from({ length: 9 }, (_, i): VanillaKeyMapping => ({
+@@ -62,7 +64,7 @@ export const VANILLA_KEY_MAPPINGS: readonly VanillaKeyMapping[] = [
+   { id: 'key.playerlist', english: 'List Players', category: 'multiplayer', command: 'general.playersList', key: 'Tab' },
+   { id: 'key.pickItem', english: 'Pick Block', category: 'gameplay', command: 'general.selectItem', key: 'Mouse1' },
+   { id: 'key.command', english: 'Open Command', category: 'multiplayer', command: 'general.command', key: 'Slash' },
+-  { id: 'key.socialInteractions', english: 'Social Interactions Screen', category: 'multiplayer', command: 'general.socialInteractions', key: 'KeyP' },
++  { id: 'key.socialInteractions', english: 'Social Interactions Screen', category: 'multiplayer', command: 'general.socialInteractions', key: 'KeyP', renamed: { since: '26.4', id: 'key.otherPlayers', english: 'Other Players' } },
+   { id: 'key.toggleGui', english: 'Toggle GUI', category: 'misc', command: 'general.toggleGui', key: 'F1' },
+   { id: 'key.toggleSpectatorShaderEffects', english: 'Toggle Spectator Shader Effects', category: 'misc', command: 'general.toggleSpectatorShaderEffects', key: 'F4' },
+   { id: 'key.screenshot', english: 'Take Screenshot', category: 'misc', command: 'general.takeScreenshot', key: 'F2' },
+@@ -103,7 +105,10 @@ export const VANILLA_KEY_MAPPINGS: readonly VanillaKeyMapping[] = [
+ ]
+ 
+ export const mappingOfCommand = new Map(VANILLA_KEY_MAPPINGS.map(mapping => [mapping.command, mapping]))
+-export const mappingById = new Map(VANILLA_KEY_MAPPINGS.map(mapping => [mapping.id, mapping]))
++/** each mapping by its id, and by its later name (keybind components name either) */
++export const mappingById = new Map<string, VanillaKeyMapping>(VANILLA_KEY_MAPPINGS.flatMap((mapping): Array<[string, VanillaKeyMapping]> => [
++  [mapping.id, mapping], ...(mapping.renamed ? [[mapping.renamed.id, mapping] as [string, VanillaKeyMapping]] : []),
++]))
+ 
+ /** Java's String.compareTo: UTF-16 code units, not the locale's collation (É after Z, as the game sorts) */
+ const javaCompare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+diff --git a/src/react/DebugCharts.tsx b/src/react/DebugCharts.tsx
+index fccad24..e2609f4 100644
+--- a/src/react/DebugCharts.tsx
++++ b/src/react/DebugCharts.tsx
+@@ -10,6 +10,8 @@ import {
+   bandwidthChart, bandwidthLabel, chartWidth, chartWindow, demanglePath, fpsChart, msLabel, multiplyArgb, percentText, pieBottomOffset,
+   pingChart, resultColor, splitNodeName, tpsChart
+ } from '../debugChartsFormat'
++import { screens264 } from '../screens264'
++import { lightmapImage } from './lightmapImage'
+ 
+ /** a text the charts show: where (GUI pixels), its colour, how it is anchored; `box`: drawStringWithShade (on the dark
+  *  box, no shadow), else drawString (with its shadow) */
+@@ -209,28 +211,10 @@ const drawPieChart = (p: ChartPainter, guiWidth: number, bottomOffset: number) =
+ /** the lightmap's size on the screen (DebugScreenOverlay: 64 pixels, 2 from the bottom right corner, in a black frame) */
+ const LIGHTMAP_SIZE = 64
+ 
+-/**
+- * The lightmap the world is lit by (F3 + 4): the renderer's 16 × 16 table (lib/lightmap.ts: a row by sky light), block
+- * light across, sky light up (the game's blit: v from 1 to 0)
+- */
+-const lightmapCanvas = { canvas: undefined as HTMLCanvasElement | undefined, revision: -1, data: undefined as Uint8Array | undefined }
++/** The lightmap the world is lit by (F3 + 4), at the bottom right: block light across, sky light up (the game's blit: v from 1 to 0) */
+ const drawLightmap = (p: ChartPainter, guiWidth: number) => {
+-  const lightmap = (globalThis as any).world?.lightmap
+-  if (!lightmap?.data) return
+-  const cache = lightmapCanvas
+-  if (!cache.canvas) {
+-    cache.canvas = document.createElement('canvas')
+-    cache.canvas.width = 16
+-    cache.canvas.height = 16
+-  }
+-  if (cache.revision !== lightmap.revision || cache.data !== lightmap.data) {
+-    cache.revision = lightmap.revision
+-    cache.data = lightmap.data
+-    const image = new ImageData(16, 16)
+-    image.data.set(lightmap.data)
+-    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255
+-    cache.canvas.getContext('2d')!.putImageData(image, 0, 0)
+-  }
++  const image = lightmapImage()
++  if (!image) return
+   const x = guiWidth - LIGHTMAP_SIZE - 2
+   const y = p.height - LIGHTMAP_SIZE - 2
+   p.fill(x - 1, y - 1, x + LIGHTMAP_SIZE + 1, y + LIGHTMAP_SIZE + 1, 0xFF_00_00_00)
+@@ -239,7 +223,7 @@ const drawLightmap = (p: ChartPainter, guiWidth: number) => {
+   ctx.imageSmoothingEnabled = false
+   ctx.translate(x, y + LIGHTMAP_SIZE)
+   ctx.scale(1, -1)
+-  ctx.drawImage(cache.canvas, 0, 0, LIGHTMAP_SIZE, LIGHTMAP_SIZE)
++  ctx.drawImage(image, 0, 0, LIGHTMAP_SIZE, LIGHTMAP_SIZE)
+   ctx.restore()
+ }
+ 
+@@ -312,7 +296,7 @@ export default () => {
+         if (!integrated) drawBandwidth(painter, 0, chartWidth(half))
+         drawPing(painter, width - chartWidth(half), chartWidth(half))
+       }
+-      if (debugChartsState.lightmap) drawLightmap(painter, width)
++      if (debugChartsState.lightmap && !screens264()) drawLightmap(painter, width)
+       if (debugChartsState.profiler) drawPieChart(painter, width, pieBottomOffset(bottomCharts))
+       const now = performance.now()
+       if (labelsRef.current && now - labelsAt >= 100) {
+diff --git a/src/react/DebugGroupsOverlay.tsx b/src/react/DebugGroupsOverlay.tsx
+new file mode 100644
+index 0000000..78d77c8
+--- /dev/null
++++ b/src/react/DebugGroupsOverlay.tsx
+@@ -0,0 +1,107 @@
++// (Orthros) The debug screen (F3) as Minecraft: Java Edition 26.4 draws it (DebugScreenOverlay#extractRenderState,
++// DebugGroupContents#extract): the shown entries' lines and facts in titled groups, in two columns; each group one box
++// (0x90505050, its title on a darker band, 0x90303030), its accent colour a bar at the screen's edge, facts' names
++// right-aligned with their colon, values after them (white, their plain parts 0xD0D0D0), lines 0xE0E0E0, no shadow; the
++// Light group's lightmap 64 pixels square. Loaded the first time the screen shows on 26.4 (react/DebugOverlay.tsx).
++import { useLayoutEffect, useRef, useState } from 'react'
++import { debugEntryOutputs264 } from '../debugScreenEntries264'
++import {
++  DEBUG_GROUPS, DEBUG_LINE_COLOR, DEBUG_VALUE_TEXT_COLOR, type DebugColumnsMemory, type DebugRun, gatherDebugGroups, placeDebugGroups, type PlacedDebugGroup
++} from '../debugScreenGroups'
++import { textWidth } from './guiText'
++import { lightmapImage } from './lightmapImage'
++
++const css = (rgb: number) => `#${(rgb & 0xFF_FF_FF).toString(16).padStart(6, '0')}`
++const width = (text: string) => textWidth([{ text }])
++
++const Lightmap = ({ left, top }: { left: number, top: number }) => {
++  const canvas = useRef<HTMLCanvasElement>(null)
++  useLayoutEffect(() => {
++    const image = lightmapImage()
++    const ctx = canvas.current?.getContext('2d')
++    if (!image || !ctx) return
++    ctx.imageSmoothingEnabled = false
++    ctx.setTransform(1, 0, 0, -1, 0, 64)
++    ctx.clearRect(0, 0, 64, 64)
++    ctx.drawImage(image, 0, 0, 64, 64)
++  })
++  return <canvas ref={canvas} width={64} height={64} style={{ position: 'absolute', left, top, width: 64, height: 64, imageRendering: 'pixelated' }} />
++}
++
++/** a row of text at (x, y): its top is the glyphs' top, a 9-pixel box from y - 1 as the debug lines of 26.3 are drawn */
++const Row = ({ x, y, children, color = DEBUG_LINE_COLOR }: { x: number, y: number, children: React.ReactNode, color?: number }) => (
++  <div style={{ position: 'absolute', left: x, top: y - 1, height: 9, lineHeight: '9px', fontSize: 10, whiteSpace: 'pre', color: css(color) }}>{children}</div>
++)
++
++const Runs = ({ runs }: { runs: DebugRun[] }) => <>{runs.map((run, i) => <span key={i} style={{ color: css(run.color ?? DEBUG_VALUE_TEXT_COLOR) }}>{run.text}</span>)}</>
++
++const Group = ({ group, screenWidth }: { group: PlacedDebugGroup, screenWidth: number }) => {
++  const { id, side, x, y, width: w, height: h, nameWidth, titled, content } = group
++  const { title, accent } = DEBUG_GROUPS[id]
++  const rows: React.ReactNode[] = []
++  let rowY = y
++  if (titled) {
++    rows.push(
++      <div key='band' style={{ position: 'absolute', left: x - 1, top: y - 1, width: w + 2, height: 9, background: 'rgba(48, 48, 48, 0.565)' }} />,
++      <Row key='title' x={x + 3} y={y} color={0xFF_FF_FF}>{title}</Row>
++    )
++    rowY += 9
++  }
++  rows.unshift(<div key='body' style={{ position: 'absolute', left: x - 1, top: rowY - 1, width: w + 2, height: y + h + 1 - (rowY - 1), background: 'rgba(80, 80, 80, 0.565)' }} />)
++  for (const [i, [name, runs]] of content.facts.entries()) {
++    rows.push(
++      <Row key={`n${i}`} x={x + nameWidth - width(name)} y={rowY}>{`${name}:`}</Row>,
++      <Row key={`v${i}`} x={x + nameWidth + 5} y={rowY}><Runs runs={runs} /></Row>
++    )
++    rowY += 9
++  }
++  // (2 pixels between facts and lines, which the box does not count: as the game draws them)
++  if (content.facts.length && content.lines.length) rowY += 2
++  for (const [i, line] of content.lines.entries()) {
++    if (line) rows.push(<Row key={`l${i}`} x={x} y={rowY}>{line}</Row>)
++    rowY += 9
++  }
++  for (const [i, custom] of content.custom.entries()) {
++    if (custom.kind === 'lightmap') rows.push(<Lightmap key={`c${i}`} left={x} top={rowY} />)
++    rowY += custom.height
++  }
++  if (accent !== undefined) {
++    rows.push(<div key='accent' style={{ position: 'absolute', left: side === 'left' ? 0 : screenWidth - 1, top: y - 1, width: 1, height: h + 2, background: css(accent) }} />)
++  }
++  return <>{rows}</>
++}
++
++/**
++ * The shown entries (`shown`, their ids) as groups; `help`: the Help group's lines, while the overlay is open; `top`: what
++ * the touch screen's buttons take at the top.
++ */
++export default ({ shown, help, top }: { shown: string[], help: string[] | null, top: number }) => {
++  const root = useRef<HTMLDivElement>(null)
++  const [size, setSize] = useState<[number, number]>([0, 0])
++  // (DebugColumn.previousGroups: a group stays in its column from one drawing to the next; forgotten when the entries change)
++  const memory = useRef<{ key: string, columns: DebugColumnsMemory }>({ key: '', columns: { left: [], right: [] } })
++  useLayoutEffect(() => {
++    const element = root.current
++    if (!element) return
++    const measure = () => setSize([element.clientWidth, element.clientHeight])
++    measure()
++    const observer = new ResizeObserver(measure)
++    observer.observe(element)
++    return () => observer.disconnect()
++  }, [])
++  const [screenWidth, screenHeight] = size
++  let placed: PlacedDebugGroup[] = []
++  if (screenWidth > 0) {
++    const key = [...shown].sort().join(',')
++    if (memory.current.key !== key) memory.current = { key, columns: { left: [], right: [] } }
++    const { left, right, groups } = gatherDebugGroups(debugEntryOutputs264(shown), help)
++    const layout = placeDebugGroups(left, right, groups, screenWidth, screenHeight - top, memory.current.columns, width)
++    memory.current.columns = layout.memory
++    placed = layout.placed
++  }
++  return <div ref={root} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' }}>
++    <div style={{ position: 'absolute', left: 0, top, right: 0, bottom: 0 }}>
++      {placed.map(group => <Group key={`${group.side}:${group.id}`} group={group} screenWidth={screenWidth} />)}
++    </div>
++  </div>
++}
+diff --git a/src/react/DebugOptionsScreen.tsx b/src/react/DebugOptionsScreen.tsx
+index be13627..78d4191 100644
+--- a/src/react/DebugOptionsScreen.tsx
++++ b/src/react/DebugOptionsScreen.tsx
+@@ -4,6 +4,7 @@ import { options } from '../optionsStorage'
+ import { gameText } from '../gameLanguage'
+ import { DEBUG_ENTRIES, type DebugEntryStatus, type DebugProfile } from '../debugScreenFormat'
+ import { debugEntryStatuses, isDebugEntryAllowed, loadDebugProfile, setDebugEntryStatus, useDebugEntriesState } from '../debugScreen'
++import { screens264 } from '../screens264'
+ import Screen from './Screen'
+ import Button from './Button'
+ import Input from './Input'
+@@ -50,7 +51,7 @@ export default () => {
+     />
+     <div style={{ maxHeight: 'calc(100vh / var(--guiScale) - 175px)', overflowY: 'auto', width: 330, display: 'flex', flexDirection: 'column', gap: 2 }}>
+       {CATEGORIES.map(([category, key, fallback]) => {
+-        const ids = Object.keys(DEBUG_ENTRIES).filter(id => DEBUG_ENTRIES[id].category === category && id.includes(query)).sort()
++        const ids = Object.keys(DEBUG_ENTRIES).filter(id => DEBUG_ENTRIES[id].category === category && id.includes(query) && (!DEBUG_ENTRIES[id].since || screens264())).sort()
+         if (!ids.length) return null
+         return <div key={category} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+           <div style={{ color: 'white', fontSize: 10, textAlign: 'center', margin: '4px 0 2px' }}>{gameText(key, fallback)}</div>
+diff --git a/src/react/DebugOverlay.tsx b/src/react/DebugOverlay.tsx
+index c049fbd..ab18c6d 100644
+--- a/src/react/DebugOverlay.tsx
++++ b/src/react/DebugOverlay.tsx
+@@ -9,12 +9,17 @@ import { DEBUG_ENTRY_DISPLAYS, debugEntryOutputs } from '../debugScreenEntries'
+ import { currentServerWorld, pauseServerWorld } from '../orthrosWorlds'
+ import { debugChartsState } from '../debugCharts'
+ import { boundKeyName, isKeyBound } from '../vanillaKeys'
++import { screens264 } from '../screens264'
+ import styles from './DebugOverlay.module.css'
+ import { withInjectableUi } from './extendableSystem'
+ import GameModeSwitcher from './GameModeSwitcher'
+ import DebugOptionsScreen from './DebugOptionsScreen'
+ import DebugChartsMount from './DebugChartsMount'
+ import { useIsModalActive } from './utilsApp'
++import { laterScreen } from './laterScreen'
++
++/** 26.4's debug screen, its titled groups: loaded the first time it shows there */
++const DebugGroupsOverlay = laterScreen(async () => import('./DebugGroupsOverlay'), { onlyWhenUsed: true })
+ 
+ /** The § formatting the debug lines use (underline, green and red values): a line as styled runs */
+ const FORMATS: Record<string, React.CSSProperties> = {
+@@ -89,9 +94,11 @@ const DebugOverlayBase = () => {
+     }
+   }, [])
+ 
+-  const shown = Object.keys(DEBUG_ENTRIES).filter(id => isDebugEntryShown(id, showDebugHud))
++  const groups264 = screens264()
++  const shown = Object.keys(DEBUG_ENTRIES).filter(id => isDebugEntryShown(id, showDebugHud) && (groups264 || !DEBUG_ENTRIES[id].since))
+   let left: string[] = []
+   let right: string[] = []
++  let help: string[] | null = null
+   if (shown.length) {
+     const integrated = miscUiState.singleplayer && !!(globalThis as any).localServer
+     // (DebugScreenOverlay: the charts' keys — the player's bindings — and states, the Debug Options key)
+@@ -101,17 +108,20 @@ const DebugOverlayBase = () => {
+     const modifier = contro && isKeyBound(contro, 'debug.modifier') ? `${key('debug.modifier')}+` : ''
+     const combo = (command: string) => `[${modifier}${key(command)}]`
+     const state = (shown: boolean) => (shown ? 'visible' : 'hidden')
+-    const footer = showDebugHud ? [
++    // (26.4: the lightmap is its entry's, shown in the Light group — the Help group's lines, the same words)
++    const lightmap = groups264 ? isDebugEntryShown('lightmap_texture', showDebugHud) : charts.lightmap
++    help = showDebugHud ? [
+       `Debug charts: ${combo('debug.profilingChart')} Profiler ${state(charts.profiler)}; ${combo('debug.fpsCharts')} ${integrated ? 'fps + tps' : 'fps'} ${state(charts.fps)};`,
+-      `${combo('debug.networkCharts')} ${integrated ? 'Ping' : 'Bandwidth + Ping'} ${state(charts.network)}; ${combo('debug.lightmapTexture')} Lightmap ${state(charts.lightmap)}`,
++      `${combo('debug.networkCharts')} ${integrated ? 'Ping' : 'Bandwidth + Ping'} ${state(charts.network)}; ${combo('debug.lightmapTexture')} Lightmap ${state(lightmap)}`,
+       `To edit: press ${combo('debug.debugOptions')}`,
+     ] : null
+-    ;({ left, right } = layoutDebugLines(debugEntryOutputs(shown.filter(id => DEBUG_ENTRY_DISPLAYS[id])), footer))
++    if (!groups264) ({ left, right } = layoutDebugLines(debugEntryOutputs(shown.filter(id => DEBUG_ENTRY_DISPLAYS[id])), help))
+   }
+   // (the touch screen's top buttons are over the top left corner)
+   const top = currentTouch ? 25 : 1
+ 
+   return <>
++    {groups264 && shown.length > 0 && <DebugGroupsOverlay shown={shown} help={help} top={currentTouch ? 24 : 0} />}
+     {left.length > 0 && <div className={`debug-left-side ${styles['debug-left-side']}`} style={{ top }}>
+       {left.map((line, i) => (line ? <p key={i}><FormattedLine text={line} /></p> : <div key={i} className={styles.empty} />))}
+     </div>}
+diff --git a/src/react/InGameUi.tsx b/src/react/InGameUi.tsx
+index aa2400b..b1ef8f2 100644
+--- a/src/react/InGameUi.tsx
++++ b/src/react/InGameUi.tsx
+@@ -44,6 +44,9 @@ import { CreativeInventoryMount } from './inventory/CreativeInventoryMount'
+ 
+ // (Orthros: screens opened on demand stay out of the world's first frames)
+ const SocialInteractionsScreen = laterModal('social-interactions', async () => import('./SocialInteractionsScreen'))
++// (26.4's Other Players and its Player Options: react/OtherPlayersScreen.tsx)
++const OtherPlayersScreen = laterModal('other-players', async () => import('./OtherPlayersScreen'))
++const PlayerOptionsScreen = laterModal('player-options', async () => ({ default: (await import('./OtherPlayersScreen')).PlayerOptionsScreen }))
+ const OpenToLanScreen = laterModal('open-to-lan', async () => import('./OpenToLanScreen'))
+ const ChunksDebugScreen = laterModal('chunks-debug', async () => import('./ChunksDebugScreen'), { onlyWhenUsed: true })
+ const RecipeEditorScreen = laterModal('recipe-editor', async () => import('./RecipeEditorScreen'), { onlyWhenUsed: true })
+@@ -165,6 +168,8 @@ export default function InGameUi () {
+         <PauseScreen />
+         <AdvancementsStatsUi />
+         <SocialInteractionsScreen />
++        <OtherPlayersScreen />
++        <PlayerOptionsScreen />
+         <OpenToLanScreen />
+         <OperatorScreens />
+         <FullscreenTime />
+diff --git a/src/react/KeybindingsScreen.tsx b/src/react/KeybindingsScreen.tsx
+index ea8b0c7..a27c7f7 100644
+--- a/src/react/KeybindingsScreen.tsx
++++ b/src/react/KeybindingsScreen.tsx
+@@ -78,6 +78,9 @@ const actionWords = (action: string) => {
+ /** an action's name: the game's (its language file), else the client's */
+ export const actionLabel = (command: string) => {
+   const mapping = mappingOfCommand.get(command)
++  // (a mapping renamed by the version played: 26.4's Other Players)
++  const renamed = mapping?.renamed && miscUiState.gameLoaded && versionToNumber(bot.version) >= versionToNumber(mapping.renamed.since) ? mapping.renamed : undefined
++  if (renamed) return gameText(renamed.id, renamed.english)
+   if (mapping) return gameText(mapping.id, mapping.english)
+   const label = CLIENT_LABELS[command]
+   return label ? say(...label) : translate(actionWords(command.split('.')[1] ?? command))
+diff --git a/src/react/OtherPlayersScreen.tsx b/src/react/OtherPlayersScreen.tsx
+new file mode 100644
+index 0000000..5f3a6b9
+--- /dev/null
++++ b/src/react/OtherPlayersScreen.tsx
+@@ -0,0 +1,547 @@
++// Orthros: 26.4's Other Players screen and its Player Options (read in the 26.4 client jar: SocialInteractionsScreen,
++// SocialInteractionsPlayerList, PlayerInteractionsTab, PlayerEntry, FriendEntry, AbstractFriendsEntryContainerWidget,
++// AbstractFriendsTab, FriendsOverlayTabButton, FriendsListOrder, FriendsListFilter, PresenceStatusWidget, PlayerOptionsScreen,
++// PlayerProfileWidget, EntityPortraitWidget), which replace 26.3's Social Interactions (SocialInteractionsScreen.tsx) there:
++// opened by its key (P) or the Game Menu's Other Players icon. Its places and sizes are the game's, in the interface's
++// pixels; its sprites 26.4's (mc-assets' latest gui sprites: the same files as the 26.4 client jar's); its texts the
++// game's, in the player's language. The servers play in offline mode and the client has no Microsoft account: nobody is
++// blocked, the reporting service is unavailable, there is no friends list — as in the game then. The Game Menu's icon is
++// here too, out of the page's first download (PauseScreen.tsx).
++import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
++import { proxy, useSnapshot } from 'valtio'
++import * as THREE from 'three'
++import { PlayerObject } from 'skinview3d'
++import { loadSkinImage, skinModelType } from 'minecraft-renderer/src/lib/utils/skins'
++import backgroundPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/background.png'
++import backgroundLightPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/background_light.png'
++import separatorPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/list_separator_top.png'
++import tabPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/tab.png'
++import tabSelectedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/tab_selected.png'
++import tabFocusedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/tab_focused.png'
++import tabHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/tab_highlighted.png'
++import sortPresencePng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/sort_presence.png'
++import sortAlphabeticalPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/sort_alphabetical.png'
++import profilePng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/profile.png'
++import profileHighlightedPng from 'mc-assets/dist/other-textures/latest/gui/sprites/friends/profile_highlighted.png'
++import inworldListBackgroundPng from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import otherPlayersPng from 'mc-assets/dist/other-textures/latest/gui/sprites/pause_menu/other_players.png'
++import { hideCurrentModal, showModal } from '../globalState'
++import { contro } from '../controls'
++import { isMultiplayerServer, isPlayerHidden, normalizeUuid, openSocialInteractions, setPlayerHidden, socialState, type SocialPlayer } from '../socialInteractions'
++import { useAppScale } from '../scaleInterface'
++import { GuiLine, NineSlice, fill, sprite } from './guiDraw'
++import { splitLines, textWidth } from './guiText'
++import { EditBox, GameButton, OperatorScreen, text, useGuiSize, useTooltip } from './operatorWidgets'
++import { separators } from './GameRulesScreen'
++import { addEntityInUiLights, getPreviewRenderer, shadeEntityInUi } from './inventory/MountModelViewer'
++import { isSelf, onlinePlayers, ScrollBar, serverName } from './SocialInteractionsScreen'
++import { useIsModalActive } from './utilsApp'
++import { playButtonClick } from './clickSound'
++import { isTextEditingTarget } from './focusNavigation'
++import Button from './Button'
++
++export const OTHER_PLAYERS_MODAL = 'other-players'
++export const PLAYER_OPTIONS_MODAL = 'player-options'
++
++type Page = 'all' | 'muted' | 'blocked'
++type SortBy = 'presence' | 'alphabetical'
++/** a row (PlayerEntry): the player, offline once gone (setRemoved) */
++type Entry = SocialPlayer & { removed: boolean }
++
++/** the player whose options are open (PlayerOptionsScreen) */
++const optionsState = proxy({ player: null as Entry | null })
++/** the screen's tab, search and order, kept while a player's options are over it (the game's screen comes back as it was) */
++const viewState = proxy({ opened: -1, page: 'all' as Page, query: '', sort: 'presence' as SortBy })
++
++const color = (rgb: number) => `#${(rgb & 0xFF_FF_FF).toString(16).padStart(6, '0')}`
++const GRAY = '#AAAAAA'
++
++/** PresenceStatusWidget#statusComponent: Online (green) or Offline (grey), "Muted - …" for a muted player */
++const statusText = (online: boolean, muted: boolean) => {
++  const presence = online ? text('gui.friends.presence.status.online', 'Online') : text('gui.friends.presence.status.offline', 'Offline')
++  return {
++    text: muted ? text('gui.player_options.status.muted', 'Muted - %s', presence) : presence,
++    color: online ? '#00FF00' : '#A0A0A0',
++  }
++}
++
++/** SocialInteractionsPlayerList's order: by priority (a server's NPC — a version-2 UUID — last), the valid names first, then
++ * by who is online and then by name (FriendsListOrder PRESENCE), or by name alone (ALPHABETICAL); names ignoring case */
++const PRIORITY = (entry: Entry) => (entry.uuid[14] === '2' ? 2 : 1)
++const validName = (name: string) => !!name.trim() && /^\w/.test(name)
++const caseInsensitive = (a: string, b: string) => {
++  const x = a.toUpperCase().toLowerCase()
++  const y = b.toUpperCase().toLowerCase()
++  return x < y ? -1 : x > y ? 1 : 0
++}
++const compare = (sort: SortBy) => (a: Entry, b: Entry) => PRIORITY(a) - PRIORITY(b) ||
++  Number(!validName(a.name)) - Number(!validName(b.name)) ||
++  (sort === 'presence' ? Number(a.removed) - Number(b.removed) : 0) ||
++  caseInsensitive(a.name, b.name)
++
++/** SocialInteractionsScreen#showPage: a page's players (All: the player list and the players seen gone since, the player
++ * left out; Muted: the muted players online; Blocked: none), before the search's filter */
++const pagePlayers = (page: Page): Entry[] => {
++  const online = onlinePlayers()
++  if (page === 'blocked') return []
++  const entries = new Map<string, Entry>()
++  const ids = page === 'all' ? [...online.keys()] : socialState.hidden
++  for (const id of ids) {
++    const player = online.get(id)
++    if (player && !isSelf(player)) entries.set(id, { ...player, removed: false })
++  }
++  if (page === 'all') {
++    for (const [id, player] of Object.entries(socialState.seen)) {
++      if (!entries.has(id) && !isSelf(player)) entries.set(id, { ...player, removed: true })
++    }
++  }
++  return [...entries.values()]
++}
++
++/** SocialInteractionsPlayerList#countAllPlayersExceptMe: "All (n)" */
++const countOthers = () => {
++  const ids = new Set([...onlinePlayers().values()].filter(player => !isSelf(player)).map(player => player.uuid))
++  for (const player of Object.values(socialState.seen)) if (!isSelf(player)) ids.add(player.uuid)
++  return ids.size
++}
++
++/** PlayerFaceWidget: a black square, the skin's face (and its hat layer) in it, `size` pixels */
++const Face = ({ x, y, skinUrl, size = 24, shade }: { x: number, y: number, skinUrl: string, size?: number, shade?: boolean }) => {
++  const scale = size / 8
++  const face = (u: number) => ({ position: 'absolute' as const, inset: 0, backgroundImage: `url(${skinUrl})`, backgroundSize: `${64 * scale}px auto`, backgroundPosition: `-${u * scale}px -${8 * scale}px`, backgroundRepeat: 'no-repeat', imageRendering: 'pixelated' as const })
++  return <div style={{ position: 'absolute', left: x, top: y, width: size + 2, height: size + 2, background: '#000000' }}>
++    <div style={{ position: 'absolute', left: 1, top: 1, width: size, height: size }}>
++      <div style={face(8)} />
++      <div style={face(40)} />
++      {/* (PlayerEntry: a gone player's face shaded, 0xBE000000) */}
++      {shade && <div style={{ position: 'absolute', inset: 0, background: 'rgba(0, 0, 0, 0.745)' }} />}
++    </div>
++  </div>
++}
++
++/** a widget's tooltip handlers, its hovered state set with them */
++const hoverWith = (handlers: ReturnType<ReturnType<typeof useTooltip>['props']>, setHovered: (hovered: boolean) => void) => ({
++  onPointerEnter (e: React.PointerEvent) {
++    setHovered(true)
++    handlers.onPointerEnter?.(e)
++  },
++  onPointerMove: (e: React.PointerEvent) => handlers.onPointerMove?.(e),
++  onPointerLeave () {
++    setHovered(false)
++    handlers.onPointerLeave?.()
++  },
++})
++
++/** a rectangle's outline (GuiGraphics#outline), 1 pixel */
++const outline = (x: number, y: number, width: number, height: number, rgb: string) => (
++  <div style={{ position: 'absolute', left: x, top: y, width, height, boxSizing: 'border-box', border: `1px solid ${rgb}`, pointerEvents: 'none' }} />
++)
++
++/** PlayerEntry (FriendEntry): 208 × 29, the face, the name, the status under it; hovered or focused, the profile button over
++ * the face (gui.friends.player_options) and an outline — white when focused, grey when hovered. A click on the face opens
++ * the player's options; elsewhere it focuses the row (Enter then opens them). */
++const PlayerRow = ({ entry, x, y, muted, tooltip }: { entry: Entry, x: number, y: number, muted: boolean, tooltip: ReturnType<typeof useTooltip> }) => {
++  const [hovered, setHovered] = useState(false)
++  const [focused, setFocused] = useState(false)
++  const [faceHovered, setFaceHovered] = useState(false)
++  const status = statusText(!entry.removed, muted)
++  const open = () => {
++    playButtonClick()
++    tooltip.clear()
++    optionsState.player = entry
++    showModal({ reactType: PLAYER_OPTIONS_MODAL })
++  }
++  const highlighted = hovered || focused
++  return <div
++    tabIndex={0}
++    role='button'
++    aria-label={text('gui.player_interactions.narration.entry', 'Player %s', entry.name)}
++    style={{ position: 'absolute', left: x, top: y, width: 208, height: 29, outline: 'none' }}
++    onPointerEnter={() => setHovered(true)}
++    onPointerLeave={() => setHovered(false)}
++    onFocus={() => setFocused(true)}
++    onBlur={() => setFocused(false)}
++    onKeyDown={(e) => {
++      if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
++        e.preventDefault()
++        open()
++      }
++    }}
++    onClick={(e) => (e.currentTarget as HTMLElement).focus()}
++  >
++    <Face x={0} y={1} skinUrl={entry.skinUrl} shade={entry.removed} />
++    <GuiLine parts={[{ text: entry.name }]} x={31} y={5} />
++    <GuiLine parts={[{ text: status.text }]} x={31} y={16} color={status.color} />
++    {highlighted && <div
++      style={{ position: 'absolute', left: 1, top: 2, width: 24, height: 24, cursor: 'pointer' }}
++      {...hoverWith(tooltip.props(text('gui.friends.player_options', 'Player Options')), setFaceHovered)}
++      onClick={(e) => {
++        e.stopPropagation()
++        open()
++      }}
++    >
++      {fill(0, 0, 24, 24, 'rgba(144, 144, 144, 0.627)')}
++      {sprite(faceHovered ? profileHighlightedPng : profilePng, 0, 0, 24, 24)}
++    </div>}
++    {focused ? outline(-1, 0, 209, 28, '#FFFFFF') : hovered ? outline(-1, 0, 209, 28, '#808080') : null}
++  </div>
++}
++
++const TAB_SPRITES = { selected: [tabSelectedPng, 1], focused: [tabFocusedPng, 1], plain: [tabPng, 3], highlighted: [tabHighlightedPng, 3] } as const
++
++/** FriendsOverlayTabButton: its sprite, its label centred (a pixel lower when not selected), underlined when selected */
++const Tab = ({ x, y, width, label, selected, onSelect }: { x: number, y: number, width: number, label: string, selected: boolean, onSelect: () => void }) => {
++  const [hovered, setHovered] = useState(false)
++  const [url, border] = TAB_SPRITES[selected ? (hovered ? 'focused' : 'selected') : (hovered ? 'highlighted' : 'plain')]
++  const labelWidth = textWidth([{ text: label }])
++  const underline = Math.min(labelWidth, width - 4)
++  return <button
++    type='button'
++    role='tab'
++    aria-selected={selected}
++    aria-label={label}
++    style={{ position: 'absolute', left: x, top: y, width, height: 20, padding: 0, border: 'none', background: 'none', outline: 'none' }}
++    onPointerEnter={() => setHovered(true)}
++    onPointerLeave={() => setHovered(false)}
++    onFocus={() => setHovered(true)}
++    onBlur={() => setHovered(false)}
++    onClick={() => {
++      if (selected) return
++      playButtonClick()
++      onSelect()
++    }}
++  >
++    <NineSlice url={url} x={0} y={0} width={width} height={20} border={[border, border, border, border]} />
++    <GuiLine parts={[{ text: label }]} x={Math.floor((width - labelWidth) / 2)} y={selected ? 6 : 7} />
++    {selected && fill(Math.floor((width - underline) / 2), 18, Math.floor((width - underline) / 2) + underline, 19, '#FFFFFF')}
++  </button>
++}
++
++const SORT = { presence: ['gui.friends.sort.presence', 'Sort by who\'s online', sortPresencePng], alphabetical: ['gui.friends.sort.alphabetical', 'Sort by alphabetical order', sortAlphabeticalPng] } as const
++
++/**
++ * SocialInteractionsScreen (26.4): the title (with the server's name) in a 21-pixel header; the tab bar (All with the count,
++ * Muted, Blocked: 74, 73, 73 pixels) at the top of a 236-pixel panel (friends/background) whose header has the sort button
++ * and the search box (on friends/background_light, the list's separator under them); the list of 29-pixel rows, or the
++ * page's message. A click outside the panel, Escape or the key (P) closes it.
++ */
++const OtherPlayers = () => {
++  const [width, height] = useGuiSize()
++  // (opened anew: the All tab, no search, by who is online)
++  if (viewState.opened !== socialState.opened) Object.assign(viewState, { opened: socialState.opened, page: 'all', query: '', sort: 'presence' })
++  const { page, query, sort } = useSnapshot(viewState)
++  const setPage = (value: Page) => {
++    viewState.page = value
++  }
++  const setQuery = (value: string) => {
++    viewState.query = value
++  }
++  const setSort = (value: SortBy) => {
++    viewState.sort = value
++  }
++  const [entries, setEntries] = useState<Entry[]>(() => pagePlayers(viewState.page).filter(entry => !viewState.query.trim() || entry.name.toLowerCase().includes(viewState.query.trim().toLowerCase())).sort(compare(viewState.sort)))
++  const [scrollTop, setScrollTop] = useState(0)
++  const list = useRef<HTMLDivElement>(null)
++  const search = useRef<HTMLInputElement | null>(null)
++  const { hidden, playersChanged } = useSnapshot(socialState)
++  const tooltip = useTooltip()
++  const filter = query.trim().toLowerCase()
++  const pageEmpty = useMemo(() => pagePlayers(page).length === 0, [page, playersChanged, hidden])
++
++  // (showPage: the page's players, filtered and sorted)
++  useEffect(() => {
++    setEntries(pagePlayers(page).filter(entry => !filter || entry.name.toLowerCase().includes(filter)).sort(compare(sort)))
++  }, [page, filter, sort])
++  // (onAddPlayer / onRemovePlayer while it is open: a row back online or offline, a new one at the end)
++  useEffect(() => {
++    setEntries(current => {
++      const online = onlinePlayers()
++      const next = current.map(entry => (entry.removed === !online.has(entry.uuid) ? entry : { ...entry, removed: !online.has(entry.uuid) }))
++      for (const [id, player] of online) {
++        if (next.some(entry => entry.uuid === id) || isSelf(player)) continue
++        if ((page === 'all' || (page === 'muted' && isPlayerHidden(id))) && (!filter || player.name.toLowerCase().includes(filter))) next.push({ ...player, removed: false })
++      }
++      return next
++    })
++  }, [playersChanged])
++  // (added(): back from a player's options, the lists made again — a player muted or unmuted there)
++  useEffect(() => {
++    setEntries(pagePlayers(page).filter(entry => !filter || entry.name.toLowerCase().includes(filter)).sort(compare(sort)))
++  }, [hidden])
++
++  // the screen's key closes it unless typed in the search box in its edit mode (isInputCaptured: not reached by an arrow key
++  // yet — screenKeyboard264.ts); Ctrl+Tab and Ctrl+1-3 the tabs (TabNavigationBar)
++  useEffect(() => {
++    const openedAt = performance.now()
++    const onKey = (e: KeyboardEvent) => {
++      if (e.repeat || e.timeStamp <= openedAt) return
++      if (e.ctrlKey && (e.code === 'Tab' || /^Digit[1-3]$/.test(e.code))) {
++        e.preventDefault()
++        const pages: Page[] = ['all', 'muted', 'blocked']
++        const index = e.code === 'Tab' ? (pages.indexOf(page) + (e.shiftKey ? 2 : 1)) % 3 : Number(e.code.slice(5)) - 1
++        setPage(pages[index])
++        return
++      }
++      if (isTextEditingTarget(document.activeElement)) return
++      const keys: Array<string | null> = (contro.userConfig as any)?.general?.socialInteractions?.keys ?? (contro.inputSchema.commands as any).general?.socialInteractions?.keys ?? []
++      if (keys.includes(e.code)) {
++        e.preventDefault()
++        hideCurrentModal()
++      }
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  }, [page])
++
++  if (width <= 0) return null
++  const left = Math.floor((width - 220) / 2)
++  const tabContentHeight = height - 65
++  const contentTop = 47
++  const listTop = contentTop + 32
++  const listHeight = Math.max(0, tabContentHeight - 32)
++  const contentHeight = 3 + entries.length * 29
++  const server = serverName()
++  const title = server ? text('gui.player_interactions.title.full', 'Other Players - %s', server) : text('gui.player_interactions.title', 'Other Players')
++  const [sortKey, sortEnglish, sortPng] = SORT[sort]
++  // (SocialInteractionsPlayerList#updateFiltersAndScroll: the page's own message when it has nobody, else the search's)
++  const pageMessage = page === 'all' ? [{ text: text('gui.player_interactions.empty', 'This world is open to multiplayer, but no one else is here yet!'), color: GRAY }]
++    : page === 'muted' ? [{ text: text('gui.player_interactions.empty_muted', 'No muted players in chat'), color: GRAY }]
++      : (() => {
++        const link = text('gui.player_interactions.empty_blocked.link', 'Microsoft account')
++        const [before, after = ''] = text('gui.player_interactions.empty_blocked', 'No blocked players in chat\n\nManage blocked players with your %s.', '\u0000').split('\u0000')
++        return [{ text: before, color: GRAY }, { text: link, color: GRAY, underlined: true }, { text: after, color: GRAY }]
++      })()
++  const searchMessage = [{ text: text('gui.player_interactions.search.no_results', 'Couldn\'t find any players with that name'), color: GRAY }]
++  const empty = entries.length ? null : pageEmpty ? pageMessage : searchMessage
++  const emptyLines = empty ? splitLines(empty as any, 208) : []
++
++  return <OperatorScreen>
++    <div
++      style={{ position: 'absolute', inset: 0 }}
++      data-narration-title={title}
++      onPointerDown={(e) => {
++        // (a click outside the panel closes the screen)
++        if (e.target !== e.currentTarget) return
++        const inside = e.nativeEvent.offsetX >= left - 8 && e.nativeEvent.offsetX < left + 228 && e.nativeEvent.offsetY >= contentTop - 8 && e.nativeEvent.offsetY < contentTop + tabContentHeight + 8
++        if (!inside) hideCurrentModal()
++      }}
++    />
++    <GuiLine parts={[{ text: title }]} x={Math.floor((width - textWidth([{ text: title }])) / 2)} y={6} />
++    <NineSlice url={backgroundPng} x={left - 8} y={contentTop - 8} width={236} height={tabContentHeight + 17} border={[8, 8, 8, 8]} />
++    <Tab x={left} y={19} width={74} label={text('gui.player_interactions.tab_all', 'All (%s)', countOthers())} selected={page === 'all'} onSelect={() => setPage('all')} />
++    <Tab x={left + 74} y={19} width={73} label={text('gui.player_interactions.tab_muted', 'Muted')} selected={page === 'muted'} onSelect={() => setPage('muted')} />
++    <Tab x={left + 147} y={19} width={73} label={text('gui.player_interactions.tab_blocked', 'Blocked')} selected={page === 'blocked'} onSelect={() => setPage('blocked')} />
++    {sprite(backgroundLightPng, left, contentTop, 220, 32)}
++    <GameButton
++      x={left + 6} y={contentTop + 5} width={20} narration={text('gui.friends.sort', 'Sort Players')} tooltip={tooltip.props(text(sortKey, sortEnglish))}
++      onClick={() => {
++        tooltip.clear()
++        setSort(sort === 'presence' ? 'alphabetical' : 'presence')
++      }}
++    >
++      <img src={sortPng} alt='' draggable={false} style={{ position: 'absolute', left: 2, top: 2, width: 16, height: 16, imageRendering: 'pixelated', pointerEvents: 'none' }} />
++    </GameButton>
++    <EditBox
++      x={left + 29} y={contentTop + 5} width={185} value={query} onChange={setQuery} maxLength={32} inputRef={search}
++      label={text('gui.player_interactions.search', 'Search...')} hint={text('gui.player_interactions.search', 'Search...')}
++      hintStyle={{ color: '#555555', fontStyle: 'normal', textShadow: '1px 1px 0 #151515' }}
++    />
++    {sprite(separatorPng, left, contentTop + 30, 220, 2)}
++    <div
++      ref={list}
++      className='mcsi-list'
++      style={{ left: left + 6, top: listTop, width: 208, height: listHeight }}
++      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
++    >
++      <div style={{ position: 'relative', height: contentHeight }}>
++        {entries.map((entry, i) => <PlayerRow key={entry.uuid} entry={entry} x={0} y={3 + i * 29} muted={hidden.includes(entry.uuid)} tooltip={tooltip} />)}
++      </div>
++    </div>
++    <ScrollBar
++      x={left + 214} y={listTop} height={listHeight} contentHeight={contentHeight} scrollTop={scrollTop}
++      onScroll={(top) => {
++        if (list.current) list.current.scrollTop = top
++      }} />
++    {emptyLines.map((line, i) => <GuiLine key={i} parts={line} x={left + 6 + Math.floor((208 - textWidth(line)) / 2)} y={listTop + Math.floor((listHeight - emptyLines.length * 9) / 2) + i * 9} />)}
++    {tooltip.element}
++  </OperatorScreen>
++}
++
++export default () => {
++  const isModalActive = useIsModalActive(OTHER_PLAYERS_MODAL)
++  if (!isModalActive) return null
++  return <OtherPlayers />
++}
++
++/**
++ * The Game Menu's Other Players icon (PauseScreen: pause_menu/other_players, 16 pixels, its tooltip "Other Players"), in
++ * its icon row under Advancements | Statistics — PauseScreen.tsx keeps the row's place —: this screen; inactive where the
++ * world is not open to others (not a multiplayer server), with the game's tooltip
++ */
++export const OtherPlayersIcon = () => {
++  const tooltip = useTooltip()
++  const label = text('menu.other_players', 'Other Players')
++  const alone = !isMultiplayerServer()
++  return <>
++    <span style={{ display: 'inline-flex' }} {...tooltip.props(alone ? text('menu.other_players.no_players', 'This world is not currently joinable by other players') : label)}>
++      <Button className='button' noTranslate aria-label={label} style={{ width: '20px', pointerEvents: alone ? 'none' : undefined }} disabled={alone} onClick={openSocialInteractions}>
++        <img src={otherPlayersPng} alt='' draggable={false} style={{ width: 16, height: 16, imageRendering: 'pixelated', pointerEvents: 'none' }} />
++      </Button>
++    </span>
++    {tooltip.element}
++  </>
++}
++
++// ---------------------------------------------------------------- Player Options
++
++/** the game's arms swaying while idle (AnimationUtils.bobArms), in skinview3d's model (the game's turned 180° about X) */
++const bobArms = (player: PlayerObject, ageTicks: number) => {
++  const z = Math.cos(ageTicks * 0.09) * 0.05 + 0.05
++  const x = Math.sin(ageTicks * 0.067) * 0.05
++  player.skin.rightArm.rotation.set(x, 0, -z)
++  player.skin.leftArm.rotation.set(-x, 0, z)
++}
++
++/**
++ * EntityPortraitWidget (110 × 160): the player's model in their skin, 72 pixels a block (0.45 of its height), its feet a
++ * block and 1/16 under the middle less half its height, turned towards the mouse (atan of 1/400 of the distance from its
++ * eyes, times 20°: the body, the head twice as much, the view), its arms swaying as it stands
++ */
++const Portrait = ({ x, y, skinUrl }: { x: number, y: number, skinUrl: string }) => {
++  const container = useRef<HTMLDivElement>(null)
++  const scale = useAppScale()
++  useEffect(() => {
++    const element = container.current
++    if (!element) return
++    const renderer = getPreviewRenderer()
++    renderer.setPixelRatio((window.devicePixelRatio || 1) * scale)
++    renderer.setSize(110, 160)
++    renderer.clear()
++    element.appendChild(renderer.domElement)
++    const camera = new THREE.OrthographicCamera(-55, 55, 80, -80, 0.1, 1000)
++    camera.position.set(0, 0, 200)
++    const scene = new THREE.Scene()
++    addEntityInUiLights(scene)
++    const size = 160 * 0.45
++    const pivot = new THREE.Group()
++    pivot.position.y = -(0.9 + 0.0625) * size
++    scene.add(pivot)
++    const player = new PlayerObject()
++    player.cape.visible = false
++    player.scale.setScalar(size / 16)
++    player.position.y = 16 * size / 16
++    pivot.add(player)
++    let disposed = false
++    let texture: THREE.Texture | undefined
++    loadSkinImage(skinUrl).then(({ canvas }) => {
++      if (disposed) return
++      texture = new THREE.CanvasTexture(canvas as any)
++      texture.magFilter = texture.minFilter = THREE.NearestFilter
++      player.skin.map = texture
++      player.skin.modelType = skinModelType(skinUrl, canvas)
++      shadeEntityInUi(player)
++    }, err => console.error('Error loading skin:', err))
++    const opened = performance.now()
++    let frame = 0
++    const mouse = { x: -1e9, y: -1e9 }
++    const onMove = (e: PointerEvent) => {
++      mouse.x = e.clientX
++      mouse.y = e.clientY
++    }
++    window.addEventListener('pointermove', onMove)
++    const draw = () => {
++      frame = requestAnimationFrame(draw)
++      if (renderer.domElement.parentElement !== element || !player.skin.map) return
++      const rect = element.getBoundingClientRect()
++      const centerX = rect.left + rect.width / 2
++      // (its eyes: the box's middle, then a block and 1/16 down less half its height, up 1.62 blocks)
++      const eyesY = rect.top + rect.height / 2 + ((0.9 + 0.0625) - 1.62) * size * scale
++      const mx = mouse.x < -1e8 ? centerX : mouse.x
++      const my = mouse.y < -1e8 ? eyesY : mouse.y
++      const turn = Math.atan(((centerX - mx) / scale) * 0.0025) * 20 * Math.PI / 180
++      const pitch = Math.atan(((eyesY - my) / scale) * 0.0025) * 20 * Math.PI / 180
++      pivot.rotation.x = -pitch
++      player.rotation.y = -turn
++      player.skin.head.rotation.set(-pitch, -turn, 0)
++      bobArms(player, (performance.now() - opened) / 50)
++      renderer.render(scene, camera)
++    }
++    draw()
++    return () => {
++      disposed = true
++      cancelAnimationFrame(frame)
++      window.removeEventListener('pointermove', onMove)
++      texture?.dispose()
++      if (renderer.domElement.parentElement === element) renderer.domElement.remove()
++    }
++  }, [skinUrl, scale])
++  return <div ref={container} style={{ position: 'absolute', left: x, top: y, width: 110, height: 160, overflow: 'hidden', pointerEvents: 'none' }} />
++}
++
++/**
++ * PlayerOptionsScreen: "Player Options" in a 21-pixel header, Done in a 33-pixel footer, the in-world list background between
++ * them with its separators; centred there the player's portrait and, 10 pixels right of it, their face, name (a click copies
++ * it: chat.copy) and status, then Send Friend Request (inactive: no friends list here), Mute or Unmute, and Report (the
++ * reporting service unavailable), 200 pixels wide, 6 apart.
++ */
++const PlayerOptions = ({ player }: { player: Entry }) => {
++  const [width, height] = useGuiSize()
++  const tooltip = useTooltip()
++  const { hidden } = useSnapshot(socialState)
++  const [nameHovered, setNameHovered] = useState(false)
++  const muted = hidden.includes(normalizeUuid(player.uuid))
++  const online = onlinePlayers().has(player.uuid)
++  const status = statusText(online, muted)
++  if (width <= 0) return null
++  const left = Math.floor((width - 320) / 2)
++  const top = 21 + Math.floor((height - 54 - 160) / 2)
++  const column = left + 120
++  const columnTop = top + 21
++  const nameWidth = textWidth([{ text: player.name }])
++  return <OperatorScreen>
++    {/* (Screen#extractMenuBackground: the in-world list background, its tiles from (width, height - 33)) */}
++    <div style={{ position: 'absolute', left: 0, top: 21, width, height: Math.max(0, height - 54), background: `url(${inworldListBackgroundPng}) ${-width}px ${-(height - 33)}px / 32px 32px repeat` }} />
++    {separators(width, 21, height - 33)}
++    <GuiLine parts={[{ text: text('gui.player_options.title', 'Player Options') }]} x={Math.floor((width - textWidth([{ text: text('gui.player_options.title', 'Player Options') }])) / 2)} y={6} />
++    <Portrait x={left} y={top} skinUrl={player.skinUrl} />
++    <Face x={column} y={columnTop} skinUrl={player.skinUrl} />
++    <div
++      role='button'
++      tabIndex={0}
++      aria-label={player.name}
++      style={{ position: 'absolute', left: column + 31, top: columnTop + 3, width: nameWidth, height: 9, cursor: 'pointer', outline: 'none' }}
++      {...hoverWith(tooltip.props(text('chat.copy', 'Copy to Clipboard')), setNameHovered)}
++      onFocus={() => setNameHovered(true)}
++      onBlur={() => setNameHovered(false)}
++      onClick={() => {
++        playButtonClick()
++        void navigator.clipboard?.writeText(player.name).catch(() => {})
++      }}
++    >
++      <GuiLine parts={[{ text: player.name, underlined: nameHovered }]} x={0} y={0} />
++    </div>
++    <GuiLine parts={[{ text: status.text }]} x={column + 31} y={columnTop + 14} color={status.color} />
++    <GameButton x={column} y={columnTop + 46} width={200} disabled>{text('gui.player_options.send_request', 'Send Friend Request')}</GameButton>
++    <GameButton
++      x={column} y={columnTop + 72} width={200}
++      tooltip={tooltip.props(muted ? text('gui.player_options.unmute.tooltip', 'Show chat messages from this player.') : text('gui.player_options.mute.tooltip', 'Hide chat messages from this player.'))}
++      onClick={() => {
++        tooltip.clear()
++        setPlayerHidden(player.uuid, player.name, !muted, ['gui.player_options.mute.feedback', 'gui.player_options.unmute.feedback'])
++      }}
++    >{muted ? text('gui.player_options.unmute', 'Unmute') : text('gui.player_options.mute', 'Mute')}
++    </GameButton>
++    <GameButton x={column} y={columnTop + 98} width={200} disabled tooltip={tooltip.props(text('gui.player_options.report.tooltip.disabled', 'The reporting service is unavailable.'))}>
++      {text('gui.player_options.report', 'Report')}
++    </GameButton>
++    <GameButton x={Math.floor(width / 2) - 100} y={height - 27} width={200} onClick={() => hideCurrentModal()}>{text('gui.done', 'Done')}</GameButton>
++    {tooltip.element}
++  </OperatorScreen>
++}
++
++export const PlayerOptionsScreen = () => {
++  const isModalActive = useIsModalActive(PLAYER_OPTIONS_MODAL)
++  const { player } = useSnapshot(optionsState)
++  if (!isModalActive || !player) return null
++  return <PlayerOptions key={player.uuid} player={player as Entry} />
++}
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 736eca2..4a16b81 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -27,6 +27,7 @@ import { joinVoiceChat, leaveVoiceChat } from '../voice/voiceChat'
+ import { openEmailBugReport, openGithubBugReport } from '../bugReport'
+ import { currentServerWorld, pauseServerWorld, tr } from '../orthrosWorlds'
+ import { isMultiplayerServer, openSocialInteractions } from '../socialInteractions'
++import { screens264 } from '../screens264'
+ import { useIsModalActive } from './utilsApp'
+ import { showOptionsModal } from './SelectOption'
+ import Button from './Button'
+@@ -41,6 +42,10 @@ import { pixelartIcons } from './PixelartIcon'
+ import { voiceChatStatus } from './VoiceMicrophone'
+ import { handlePointerLockLoss } from '../debugScreen'
+ import { integratedServer, openWorldOptions, pauseMenuHasWorldOptions, PlayerReportingIcon } from './OperatorScreens'
++import { laterScreen } from './laterScreen'
++
++/** 26.4's Other Players icon: with its screen's code (OtherPlayersScreen.tsx), out of the page's first download */
++const OtherPlayersIcon = laterScreen(async () => ({ default: (await import('./OtherPlayersScreen')).OtherPlayersIcon }))
+ 
+ /** A text of the game's own (its language table: the player's language when the client has it), else `fallback`: vanilla's English. */
+ const gameText = (key: string, fallback: string): string => (globalThis as any).loadedData?.language?.[key] ?? fallback
+@@ -186,6 +191,8 @@ export default () => {
+   const lanShareable = (singleplayer || serverWorld) && !wanOpened && !integratedServer()
+   // (26.3 on a server: World Options… beside Options…, Player Reporting an icon above — OperatorScreens.tsx)
+   const worldOptions = !lanShareable && pauseMenuHasWorldOptions()
++  // (26.4: the icon row is always there, its Other Players icon in Player Reporting's place — inactive out of multiplayer)
++  const otherPlayers = gameLoaded && screens264()
+   useEffect(() => {
+     if (serverWorld) pauseServerWorld(serverWorld, pauseMenuOpen && !wanOpened)
+   }, [pauseMenuOpen, serverWorld, wanOpened])
+@@ -275,17 +282,18 @@ export default () => {
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'advancements' })}>{gameText('gui.advancements', 'Advancements')}</Button>
+         <Button className="button" style={{ width: '98px' }} onClick={() => showModal({ reactType: 'statistics' })}>{gameText('gui.stats', 'Statistics')}</Button>
+       </div>
+-      {worldOptions && <PlayerReportingIcon />}
++      {/* (its row's place kept while the icon's code comes) */}
++      {otherPlayers ? <div className={styles.row} style={{ justifyContent: 'center', height: 20 }}><OtherPlayersIcon /></div> : worldOptions && <PlayerReportingIcon />}
+       <PauseLinkButtons />
+       {/* (the server's links or its pause_screen_additions dialog: "Server Links...") */}
+       <PauseScreenDialogButton />
+       {/* (the game's row: Options... beside Open to LAN — through Orthros, OpenToLanScreen — until the world is open, else
+           beside Player Reporting — its Social Interactions screen — in multiplayer) */}
+       <div className={styles.row}>
+-        <Button className="button" style={{ width: lanShareable || playerReporting ? '98px' : '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
++        <Button className="button" style={{ width: lanShareable || (playerReporting && !otherPlayers) || (otherPlayers && worldOptions) ? '98px' : '204px' }} onClick={() => openOptionsMenu('main')}>{gameText('menu.options', 'Options...')}</Button>
+         {lanShareable
+           ? <Button className="button" style={{ width: '98px' }} disabled={wanOpening} onClick={() => showModal({ reactType: 'open-to-lan' })}>{gameText('menu.shareToLan', 'Open to LAN')}</Button>
+-          : playerReporting && !worldOptions && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
++          : playerReporting && !worldOptions && !otherPlayers && <Button className="button" style={{ width: '98px' }} onClick={openSocialInteractions}>{gameText('menu.playerReporting', 'Player Reporting')}</Button>}
+         {worldOptions && <Button className="button" style={{ width: '98px' }} onClick={openWorldOptions}>{gameText('options.worldOptions.button', 'World Options...')}</Button>}
+       </div>
+       {serverSupportsVoice && (
+diff --git a/src/react/SignEditor.tsx b/src/react/SignEditor.tsx
+index 66d80fc..7cf0fb6 100644
+--- a/src/react/SignEditor.tsx
++++ b/src/react/SignEditor.tsx
+@@ -1,8 +1,12 @@
+-import { useEffect, useRef, useState } from 'react'
++import { useEffect, useMemo, useRef, useState } from 'react'
+ import { createPortal } from 'react-dom'
++import { textWidth } from 'minecraft-renderer/src/sign-renderer'
+ import markdownToFormattedText from '../markdownToFormattedText'
+ import { gameText } from '../gameLanguage'
+ import { signLineFits, signTypedText, type SignLook } from '../blockEntities'
++import { screens264 } from '../screens264'
++import { useAppScale } from '../scaleInterface'
++import { useScreenSize } from './guiDraw'
+ import type { ProseMirrorView } from './prosemirror-markdown'
+ import Button from './Button'
+ import 'prosemirror-view/style/prosemirror.css'
+@@ -32,6 +36,11 @@ const DEFAULT_LOOK: SignLook = { wood: 'oak', kind: 'standing', color: '#000000'
+ const TEXEL = { standing: 3.9, wall: 3.9, hanging: 4.5 }
+ /** the text's origin, from the screen's top (getSignYOffset: 90, a hanging sign's 125) */
+ const TEXT_ORIGIN_Y = { standing: 90, wall: 90, hanging: 125 }
++/** 26.4 (AbstractSignEditScreen with a line field each, SignLineEditBox): the lines' block from the screen's middle
++ * (getSignTextYOffset: -26, a hanging sign's -22) */
++const TEXT_OFFSET_Y_264 = { standing: -26, wall: -26, hanging: -22 }
++/** ChatFormatting.stripFormatting: what 26.4's line fields take out of what is put in them (a pasted §a) */
++const stripFormatting = (text: string) => text.replaceAll(/§[\da-fk-or]/gi, '')
+ 
+ /**
+  * The sign's picture as the screen draws it (extractSignBackground): textures/gui/signs/<wood>.png, 24 by 26 texels —
+@@ -63,10 +72,17 @@ export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOO
+   const prosemirrorContainer = useRef(null)
+   const editorView = useRef<ProseMirrorView | null>(null)
+   const inputs = useRef<Array<HTMLInputElement | null>>([])
++  const done = useRef<HTMLDivElement>(null)
+   const [lines, setLines] = useState(() => [0, 1, 2, 3].map(i => initialLines?.[i] ?? ''))
+   const isHanging = look.kind === 'hanging'
+   const lineHeight = isHanging ? 9 : 10
+   const maxWidth = isHanging ? 60 : 90
++  // (26.4's screen: the sign in the screen's middle, the title in a 33-pixel header, Done 150 wide in a 33-pixel footer, the
++  // lines four fields — each as wide as its text when it opened, the sign's width at least —, Up and Down from field to
++  // field and on to Done, Enter the next line round the four)
++  const v264 = useMemo(screens264, [])
++  const [screenWidth, screenHeight] = useScreenSize(useAppScale())
++  const fieldWidths = useMemo(() => lines.map(line => Math.min(Math.max(textWidth(line), maxWidth), screenWidth)), [screenWidth])
+ 
+   useEffect(() => {
+     if (isWysiwyg) {
+@@ -87,9 +103,10 @@ export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOO
+   }, [isWysiwyg])
+ 
+   const setLine = (line: number, value: string) => {
+-    const typed = signTypedText(value)
+-    // (vanilla's editor refuses an edit that makes the line wider than the sign)
+-    if (!signLineFits(typed, isHanging)) return
++    const typed = signTypedText(v264 ? stripFormatting(value) : value).slice(0, v264 ? 384 : undefined)
++    // (vanilla's editor refuses an edit that makes the line wider than the sign; 26.4's EditBox#canChangeValueTo one that
++    // makes a line already too wide no narrower)
++    if (!signLineFits(typed, isHanging) && !(v264 && textWidth(typed) <= textWidth(lines[line]))) return
+     const next = lines.map((old, i) => (i === line ? typed : old))
+     setLines(next)
+     onLinesChange?.(next)
+@@ -98,6 +115,9 @@ export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOO
+   const texture = isHanging ? `textures/gui/hanging_signs/${look.wood}.png` : `textures/gui/signs/${look.wood}.png`
+   const texel = TEXEL[look.kind]
+   const originY = TEXT_ORIGIN_Y[look.kind]
++  // (26.4: the lines' top — the screen's half less the block's half, the offset added —, the sign drawn from the screen's middle)
++  const linesTop264 = Math.floor(screenHeight / 2) - Math.floor(4 * lineHeight / 2) + TEXT_OFFSET_Y_264[look.kind]
++  const lineTop = (index: number) => (v264 ? linesTop264 + index * lineHeight : originY + (index - 2) * lineHeight)
+ 
+   const screen = <>
+     <div className='backdrop' />
+@@ -107,6 +127,22 @@ export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOO
+         if (isWysiwyg) return // todo
+         const line = inputs.current.indexOf(e.target as HTMLInputElement)
+         if (line === -1) return
++        if (v264) {
++          // (26.4: Enter the next field round the four, its cursor at its end; Up and Down the field above or below — under
++          // the last one, Done —, as the screen's arrow navigation moves between its widgets)
++          if (e.key === 'Enter') {
++            e.preventDefault()
++            focusLine(line + 1)
++          } else if (e.key === 'ArrowUp' && !e.shiftKey) {
++            e.preventDefault()
++            if (line > 0) inputs.current[line - 1]?.focus()
++          } else if (e.key === 'ArrowDown' && !e.shiftKey) {
++            e.preventDefault()
++            if (line < 3) inputs.current[line + 1]?.focus()
++            else done.current?.querySelector('button')?.focus()
++          }
++          return
++        }
+         // (vanilla: Up the line above, Down and Enter the line below, round the 4)
+         if (e.key === 'ArrowUp') {
+           e.preventDefault()
+@@ -117,12 +153,12 @@ export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOO
+         }
+       }}
+     >
+-      <div className='screen-title sign-edit-title'>
++      <div className='screen-title sign-edit-title' style={v264 ? { top: 12 } : undefined}>
+         {isHanging ? gameText('hanging_sign.edit', 'Edit Hanging Sign Message') : gameText('sign.edit', 'Edit Sign Message')}
+       </div>
+       {isHanging
+-        ? <div className='sign-edit-texture' style={signPicture(texture, 16, 16, 16, texel, -8, originY - 13 - 8 * texel)} />
+-        : <div className='sign-edit-texture' style={signPicture(texture, 24, look.kind === 'wall' ? 12 : 26, 26, texel, -12, originY + 27 - 13 * texel)} />}
++        ? <div className='sign-edit-texture' style={signPicture(texture, 16, 16, 16, texel, -8, v264 ? screenHeight / 2 - 16 * texel : originY - 13 - 8 * texel)} />
++        : <div className='sign-edit-texture' style={signPicture(texture, 24, look.kind === 'wall' ? 12 : 26, 26, texel, -12, v264 ? screenHeight / 2 - 13 * texel : originY + 27 - 13 * texel)} />}
+       {isWysiwyg ? (
+         <p
+           ref={prosemirrorContainer}
+@@ -139,24 +175,30 @@ export default ({ ProseMirrorView, handleClick, initialLines, look = DEFAULT_LOO
+           value={value}
+           spellCheck={false}
+           autoComplete='off'
++          maxLength={v264 ? 384 : undefined}
+           style={{
+             // (the line's top, the client font's baseline 1.5 pixels lower than the game's in a 10-pixel line)
+-            top: originY + (index - 2) * lineHeight - 1.5,
++            top: lineTop(index) - 1.5,
+             height: lineHeight,
+             lineHeight: `${lineHeight}px`,
+-            width: maxWidth + 8,
+-            marginLeft: -(maxWidth + 8) / 2,
++            width: v264 ? fieldWidths[index] : maxWidth + 8,
++            marginLeft: v264 ? -Math.floor(fieldWidths[index] / 2) : -(maxWidth + 8) / 2,
+             color: look.color,
+             caretColor: look.color
+           }}
+           onChange={(e) => {
+             setLine(index, e.currentTarget.value)
+           }}
++          onBlur={(e) => {
++            // (26.4's SignLineEditBox: a field left has its cursor at its end, nothing selected)
++            if (v264) e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)
++          }}
+         />
+       })}
+-      <div className='sign-edit-done'>
++      <div ref={done} className='sign-edit-done' style={v264 ? { top: screenHeight - 27, left: Math.floor((screenWidth - 150) / 2), width: 150 } : undefined}>
+         <Button
+           noTranslate
++          style={v264 ? { width: 150 } : undefined}
+           label={gameText('gui.done', 'Done')}
+           onClick={async () => {
+             if (!handleClick) return
+diff --git a/src/react/SocialInteractionsScreen.tsx b/src/react/SocialInteractionsScreen.tsx
+index 0ddadec..e5feaae 100644
+--- a/src/react/SocialInteractionsScreen.tsx
++++ b/src/react/SocialInteractionsScreen.tsx
+@@ -63,20 +63,20 @@ const T = {
+ const text = (entry: readonly [string, string]) => gameText(entry[0], entry[1])
+ 
+ /** Java's String.format as the game's texts use it: %s in turn, %n$s by position, %% */
+-const format = (template: string, ...args: Array<string | number>) => {
++export const format = (template: string, ...args: Array<string | number>) => {
+   let next = 0
+   return template.replaceAll(/%(?:(\d+)\$)?([%s])/g, (_, index: string | undefined, kind: string) => (kind === '%' ? '%' : String(args[index ? Number(index) - 1 : next++] ?? '')))
+ }
+ 
+ /** The server's name as the server list names it (ServerData#name), else its address. */
+-const serverName = () => {
++export const serverName = () => {
+   const ip = lastConnectOptions.value?.server ?? ''
+   const listed = appStorage.serversList?.find(s => s.ip === ip)?.name ?? miscUiState.appConfig?.promoteServers?.find(s => s.ip === ip)?.name
+   return listed || ip
+ }
+ 
+ /** the players of the player list (ClientPacketListener#getOnlinePlayers), by UUID */
+-const onlinePlayers = () => {
++export const onlinePlayers = () => {
+   const players = new Map<string, SocialPlayer>()
+   for (const player of Object.values(bot?.players ?? {})) {
+     if (!player?.uuid) continue
+@@ -87,7 +87,7 @@ const onlinePlayers = () => {
+ }
+ 
+ /** whether a row is the player's own (LocalPlayer#getUUID: its login's UUID; its name, as a last resort) */
+-const isSelf = (player: SocialPlayer) => {
++export const isSelf = (player: SocialPlayer) => {
+   const uuid = (bot?._client as any)?.uuid ?? bot?.player?.uuid
+   return (!!uuid && normalizeUuid(uuid) === player.uuid) || player.name === bot?.username
+ }
+@@ -206,7 +206,7 @@ const PlayerRow = ({ entry, top, hidden, tooltip }: { entry: Entry, top: number,
+ }
+ 
+ /** The list's scroll bar (AbstractScrollArea): beside the rows, its handle at least 32 pixels */
+-const ScrollBar = ({ x, y, height, contentHeight, scrollTop, onScroll }: { x: number, y: number, height: number, contentHeight: number, scrollTop: number, onScroll: (top: number) => void }) => {
++export const ScrollBar = ({ x, y, height, contentHeight, scrollTop, onScroll }: { x: number, y: number, height: number, contentHeight: number, scrollTop: number, onScroll: (top: number) => void }) => {
+   const maxScroll = Math.max(0, contentHeight - height)
+   const drag = useRef<{ startY: number, startScroll: number }>()
+   if (maxScroll <= 0) return null
+diff --git a/src/react/TutorialToast.tsx b/src/react/TutorialToast.tsx
+index 0f49824..77d7dca 100644
+--- a/src/react/TutorialToast.tsx
++++ b/src/react/TutorialToast.tsx
+@@ -7,19 +7,25 @@ import tree from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/tree.pn
+ import recipe from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/recipe_book.png'
+ import planks from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/wooden_planks.png'
+ import social from 'mc-assets/dist/other-textures/latest/gui/sprites/toast/social_interactions.png'
++// (26.4's SOCIAL_INTERACTIONS icon: the Game Menu's Other Players sprite, PauseScreen.OTHER_PLAYERS_SPRITE — a file, out of
++// the page's first download: scripts/lateImages.ts)
++import otherPlayers from 'mc-assets/dist/other-textures/latest/gui/sprites/pause_menu/other_players.png'
+ import { formatMessage } from '../chatUtils'
+ import { notificationDuration } from '../notificationTime'
+ import { tutorialDisplay } from '../tutorial'
++import { screens264 } from '../screens264'
+ import { addToast } from './toastsCore'
+ import { GuiLine, NineSlice } from './guiDraw'
+ import { splitLines } from './guiText'
+ 
+-const icons = { move: movement, look: mouse, find_tree: tree, punch_tree: tree, open_inventory: recipe, craft_planks: planks, socialInteractions: social }
++const icons = { move: movement, look: mouse, find_tree: tree, punch_tree: tree, open_inventory: recipe, craft_planks: planks, socialInteractions: social, other_players: otherPlayers }
+ const key = (name: string) => ({ keybind: `key.${name}`, bold: true })
+ const args = {
+   move: { title: ['forward', 'left', 'back', 'right'].map(key), description: [key('jump')] },
+   punch_tree: { description: [key('attack')] }, open_inventory: { description: [key('inventory')] },
+   socialInteractions: { description: [key('socialInteractions')] },
++  // (26.4's Gui#addSocialInteractionsToast: "Other Players", its key's 26.4 name)
++  other_players: { description: [key('otherPlayers')] },
+ }
+ const create = (id: string, initialProgress?: number, timed = false) => {
+   const keys = args[id] ?? {}
+@@ -41,7 +47,8 @@ const create = (id: string, initialProgress?: number, timed = false) => {
+       const top = 7 + (Math.max(2, lines.length) * 11 - lines.length * 11) / 2
+       return <div style={{ position: 'relative', width: 160, height }}>
+         <NineSlice url={background} x={0} y={0} width={160} height={height} border={[3, 3, 3, 3]} />
+-        <img src={icons[id]} alt='' draggable={false} style={{ position: 'absolute', left: 6, top: 6, width: 18, height: 18, imageRendering: 'pixelated' }} />
++        {/* (TutorialToast$Icons: its sprite drawn 20 by 20 — a 16-pixel one stretched to it) */}
++        <img src={icons[id]} alt='' draggable={false} style={{ position: 'absolute', left: 6, top: 6, width: 20, height: 20, imageRendering: 'pixelated' }} />
+         {lines.map((parts, i) => <GuiLine key={i} parts={parts} x={30} y={top + 11 * i} color='#000000' shadow={false} />)}
+         {target !== undefined && <div style={{ position: 'absolute', left: 3, bottom: 4, width: 154, height: 1, background: '#FFFFFF' }}>
+           <div style={{ width: Math.trunc(154 * smoothed), height: 1, background: increasing ? '#005500' : '#550000' }} />
+@@ -64,6 +71,6 @@ tutorialDisplay.update = hints => {
+ }
+ let socialToast: ReturnType<typeof create> | undefined
+ tutorialDisplay.social = show => {
+-  if (show) socialToast = create('socialInteractions', undefined, true)
++  if (show) socialToast = create(screens264() ? 'other_players' : 'socialInteractions', undefined, true)
+   else { if (socialToast) socialToast.hidden = true; socialToast = undefined }
+ }
+diff --git a/src/react/focusNavigation.ts b/src/react/focusNavigation.ts
+index 1cc617b..dc98c14 100644
+--- a/src/react/focusNavigation.ts
++++ b/src/react/focusNavigation.ts
+@@ -12,11 +12,12 @@ type KeyEvent = {
+   currentTarget: unknown
+ }
+ const unmodified = (event: KeyEvent) => !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey
+-type FocusTarget = { tagName?: string, type?: string, isContentEditable?: boolean, getAttribute?: (name: string) => string | null } | null
++type FocusTarget = { tagName?: string, type?: string, isContentEditable?: boolean, getAttribute?: (name: string) => string | null, classList?: DOMTokenList } | null
+ export const isTextEditingTarget = (value: unknown) => {
+   const target = value as FocusTarget
+-  // (a slider, a check box, a button of the input kind: no text to edit — the arrows may leave it)
+-  if (target?.tagName === 'INPUT' && ['range', 'checkbox', 'button', 'submit', 'reset', 'file', 'color'].includes(target.type ?? '')) return false
++  // (a slider, a check box, a button of the input kind: no text to edit — the arrows may leave it; so may 26.4's text field
++  // out of its edit mode, its keys the screen's: screenKeyboard264.ts)
++  if (target?.tagName === 'INPUT' && (['range', 'checkbox', 'button', 'submit', 'reset', 'file', 'color'].includes(target.type ?? '') || target.classList?.contains('field-not-editing'))) return false
+   return !!target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
+ }
+ const listTarget = (event: KeyEvent) => {
+diff --git a/src/react/lightmapImage.ts b/src/react/lightmapImage.ts
+new file mode 100644
+index 0000000..6dc4e7c
+--- /dev/null
++++ b/src/react/lightmapImage.ts
+@@ -0,0 +1,23 @@
++// (Orthros) The lightmap the world is lit by, as an image: the renderer's 16 × 16 table (lib/lightmap.ts: a row by sky
++// light), opaque, made again when it changes. The debug screen draws it (react/DebugCharts.tsx on 26.3 and older, F3 + 4;
++// react/DebugGroupsOverlay.tsx on 26.4, its lightmap_texture entry), the game's blit flipping it: sky light up.
++const cache = { canvas: undefined as HTMLCanvasElement | undefined, revision: -1, data: undefined as Uint8Array | undefined }
++
++export const lightmapImage = () => {
++  const lightmap = (globalThis as any).world?.lightmap
++  if (!lightmap?.data) return undefined
++  if (!cache.canvas) {
++    cache.canvas = document.createElement('canvas')
++    cache.canvas.width = 16
++    cache.canvas.height = 16
++  }
++  if (cache.revision !== lightmap.revision || cache.data !== lightmap.data) {
++    cache.revision = lightmap.revision
++    cache.data = lightmap.data
++    const image = new ImageData(16, 16)
++    image.data.set(lightmap.data)
++    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255
++    cache.canvas.getContext('2d')!.putImageData(image, 0, 0)
++  }
++  return cache.canvas
++}
+diff --git a/src/react/operatorWidgets.tsx b/src/react/operatorWidgets.tsx
+index 6679b9a..70c2d23 100644
+--- a/src/react/operatorWidgets.tsx
++++ b/src/react/operatorWidgets.tsx
+@@ -208,8 +208,10 @@ export const GuiSlider = ({ x, y, width, value, message, onChange }: Place & { v
+  * EditBox: bordered, its text from 4 pixels in; maxLength as the game's setMaxLength; `accepts` filters typed
+  * characters as an EditBox's charTyped does (a structure's name); not editable: greyed and read only
+  */
+-export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength, editable = true, textColor, hint, autoFocus, inputRef, accepts, tooltip, visible = true, label, onKeyDown, children }: Place & {
++export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength, editable = true, textColor, hint, hintStyle, autoFocus, inputRef, accepts, tooltip, visible = true, label, onKeyDown, children }: Place & {
+   value: string, onChange?: (value: string) => void, maxLength: number, editable?: boolean, textColor?: string, hint?: string,
++  /** the hint's own look where it is not the search hint's (EditBox.setHint of a plain text: DEFAULT_HINT_STYLE, dark grey) */
++  hintStyle?: CSSProperties,
+   autoFocus?: boolean, inputRef?: React.MutableRefObject<HTMLInputElement | null>, accepts?: (value: string, char: string, cursor: number) => boolean,
+   tooltip?: TooltipProps | Record<string, never>, visible?: boolean, label?: string,
+   /** its keys before the screen's (a command block's suggestions: CommandSuggestions.keyPressed) */
+@@ -264,7 +266,7 @@ export const EditBox = ({ x, y, width, height = 20, value, onChange, maxLength,
+       onChange={(e) => onChange?.(e.target.value)}
+       onKeyDown={onKeyDown}
+     />
+-    {!value && hint && !focused && <div className='mcop-hint' style={{ left: x + 4, top: y + Math.floor((height - 8) / 2) }}>{hint}</div>}
++    {!value && hint && !focused && <div className='mcop-hint' style={{ left: x + 4, top: y + Math.floor((height - 8) / 2), ...hintStyle }}>{hint}</div>}
+     {children}
+   </div>
+ }
+diff --git a/src/screenKeyboard.ts b/src/screenKeyboard.ts
+index b934ff2..d780bd2 100644
+--- a/src/screenKeyboard.ts
++++ b/src/screenKeyboard.ts
+@@ -11,6 +11,8 @@
+ //   content of a text field.
+ // Left to their own handling: the inventory windows and their recipe books, the creative inventory (InventoryKeyboard:
+ // slots, groups, Tab), the server and world lists (arrows between rows: `data-own-arrows`), any text field, a list box.
++// 26.4's own — the mouse pointer hidden while a screen is walked with the keyboard, a text field's edit mode —:
++// screenKeyboard264.ts, brought when a world played in 26.4 shows (gameplay.ts: the join's code, not the page's).
+ import { subscribe } from 'valtio'
+ import { gameText } from './gameLanguage'
+ import { options } from './optionsStorage'
+@@ -82,6 +84,8 @@ export const tabInScreen = (event: KeyboardEvent) => {
+ 
+ /** how the focus came to its widget (AbstractSliderButton: a slider reached by an arrow key is locked) */
+ let reach: 'tab' | 'arrow' | 'mouse' = 'tab'
++/** (26.4: a text field reached by an arrow key is out of its edit mode — screenKeyboard264.ts) */
++export const focusReach = () => reach
+ /** the slider whose value the keys change now */
+ let unlockedSlider: Element | null = null
+ const isRange = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'range'
+diff --git a/src/screenKeyboard264.ts b/src/screenKeyboard264.ts
+new file mode 100644
+index 0000000..9c459fe
+--- /dev/null
++++ b/src/screenKeyboard264.ts
+@@ -0,0 +1,93 @@
++// Orthros: 26.4's own keys in the screens, out of the page's first download (laterCode.ts): screenKeyboard.ts brings this
++// when a world played in 26.4 shows; each listener asks again (screens264.ts), the next world may be older. 26.3 and
++// older have neither.
++// - The mouse pointer hidden while a screen is walked with the keyboard (KeyboardHandler#keyPress, a screen open: Tab, and
++//   Enter, Space or an arrow key — not a held key's repeats — unless the focused widget takes the keys,
++//   Screen#isInputCaptured: a text field in its edit mode, a text area; MouseHandler#onInputTypeChanged), shown again once
++//   the mouse is 7 of the interface's pixels from where it was then, at a click or a scroll, or when the game takes the
++//   mouse.
++// - A text field (EditBox) reached by an arrow key out of its edit mode (EditBox#nextFocusPath, isInEditMode): no text
++//   cursor, nothing typed, pasted, cut or deleted in it, its keys the screen's (Other Players' own key closes it) and the
++//   arrows on to the next widget (react/focusNavigation.ts), until Enter or Space — taken — or a click puts it in
++//   (keyPressed: isSelection, onClick). A text area (MultiLineEditBox) has no edit mode; nor have the sign editor's lines
++//   (SignLineEditBox): they always take the keys.
++import { activeModalStack } from './globalState'
++import { screens264 } from './screens264'
++import { focusReach, screenRoot } from './screenKeyboard'
++
++/** a text field out of its edit mode (react/focusNavigation.ts, react/OtherPlayersScreen.tsx) */
++const NOT_EDITING = 'field-not-editing'
++const pointer = { hidden: false, x: 0, y: 0, anchorX: 0, anchorY: 0 }
++let lockedField: HTMLInputElement | null = null
++
++const lockField = (field: HTMLInputElement | null) => {
++  lockedField?.classList.remove(NOT_EDITING)
++  lockedField = field
++  field?.classList.add(NOT_EDITING)
++}
++/** an EditBox: a one-line text field (not an input of another kind) */
++const isEditBox = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement &&
++  !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'file', 'color', 'image', 'hidden'].includes(el.type)
++/** Screen#isInputCaptured: the focused widget is a text field in its edit mode or a text area */
++const takesKeys = (el: unknown) => el instanceof HTMLTextAreaElement || (isEditBox(el) && el !== lockedField)
++
++const showPointer = () => {
++  if (!pointer.hidden) return
++  pointer.hidden = false
++  document.documentElement.classList.remove('keyboard-walk')
++}
++const hidePointer = () => {
++  if (pointer.hidden) return
++  pointer.hidden = true
++  pointer.anchorX = pointer.x
++  pointer.anchorY = pointer.y
++  document.documentElement.classList.add('keyboard-walk')
++}
++
++let started = false
++export const startScreenKeyboard264 = () => {
++  if (started) return
++  started = true
++  const style = document.createElement('style')
++  style.textContent = `html.keyboard-walk, html.keyboard-walk * { cursor: none !important; } .${NOT_EDITING} { caret-color: transparent !important; }`
++  document.head.append(style)
++  window.addEventListener('pointermove', (e) => {
++    pointer.x = e.clientX
++    pointer.y = e.clientY
++    if (!pointer.hidden) return
++    const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++    if (Math.hypot(e.clientX - pointer.anchorX, e.clientY - pointer.anchorY) / scale > 7) showPointer()
++  }, true)
++  window.addEventListener('pointerdown', (e) => {
++    showPointer()
++    if (e.target === lockedField) lockField(null)
++  }, true)
++  window.addEventListener('wheel', showPointer, { capture: true, passive: true })
++  document.addEventListener('pointerlockchange', () => {
++    if (document.pointerLockElement) showPointer()
++  })
++  // (before the screen and the field have the key)
++  window.addEventListener('keydown', (e) => {
++    if (!screens264()) return
++    const selection = e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space'
++    if (activeModalStack.length && (e.code === 'Tab' || (!e.repeat && !takesKeys(e.target) && (selection || e.code.startsWith('Arrow'))))) hidePointer()
++    if (!lockedField || e.target !== lockedField) return
++    if (selection) {
++      // (its edit mode, the key taken)
++      lockField(null)
++      e.preventDefault()
++      e.stopImmediatePropagation()
++    } else if (((e.ctrlKey || e.metaKey) && e.code === 'KeyA') || e.code === 'Home' || e.code === 'End') {
++      // (nor its text cursor moved or its text selected)
++      e.preventDefault()
++    }
++  }, true)
++  const keepText = (e: Event) => {
++    if (e.target === lockedField) e.preventDefault()
++  }
++  for (const type of ['beforeinput', 'cut', 'copy', 'paste', 'drop']) document.addEventListener(type, keepText, true)
++  document.addEventListener('focusin', (e) => {
++    const el = e.target
++    lockField(focusReach() === 'arrow' && isEditBox(el) && screens264() && screenRoot(el) && !el.classList.contains('sign-edit-line') ? el : null)
++  })
++}
+diff --git a/src/screens264.ts b/src/screens264.ts
+new file mode 100644
+index 0000000..225adeb
+--- /dev/null
++++ b/src/screens264.ts
+@@ -0,0 +1,9 @@
++// Orthros: whether the game played has 26.4's screens — the debug screen's titled groups, Other Players and its key, the
++// pause menu's icons, the sign editor's line fields, the mouse cursor hidden while a screen is walked with the keyboard —:
++// from 26.4 on; 26.3 and older keep theirs.
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++
++export const screens264 = () => {
++  const version = (globalThis as any).bot?.version as string | undefined
++  return !!version && versionToNumber(version) >= versionToNumber('26.4')
++}
+diff --git a/src/socialInteractions.ts b/src/socialInteractions.ts
+index 3b7c648..cf8723f 100644
+--- a/src/socialInteractions.ts
++++ b/src/socialInteractions.ts
+@@ -10,6 +10,7 @@ import { options } from './optionsStorage'
+ import { currentServerWorld } from './orthrosWorlds'
+ import { displayClientChat } from './botUtils'
+ import { hideSocialTutorial } from './tutorial'
++import { screens264 } from './screens264'
+ 
+ /** A UUID as one form: lower case, with its dashes (the protocol's strings may differ in case or lack the dashes). */
+ export const normalizeUuid = (uuid: unknown): string => {
+@@ -27,6 +28,8 @@ export const socialState = proxy({
+   seen: {} as Record<string, SocialPlayer>,
+   /** bumped when a player joins or leaves (the screen follows the list as the game's does: onAddPlayer, onRemovePlayer) */
+   playersChanged: 0,
++  /** bumped each time the screen is opened anew (26.4's keeps its tab and search while a player's options are over it) */
++  opened: 0,
+ })
+ 
+ /** name → UUID of every player the player list named this session (PlayerSocialManager#discoveredNamesToUUID) */
+@@ -34,13 +37,14 @@ const discoveredNames = new Map<string, string>()
+ 
+ export const isPlayerHidden = (uuid: unknown) => socialState.hidden.includes(normalizeUuid(uuid))
+ 
+-/** Hide or show a player's chat; the chat says so, as the game's buttons do (gui.socialInteractions.hidden_in_chat / shown_in_chat). */
+-export const setPlayerHidden = (uuid: string, name: string, hidden: boolean) => {
++/** Hide or show a player's chat; the chat says so, as the game's buttons do (gui.socialInteractions.hidden_in_chat / shown_in_chat;
++ * `keys`: 26.4's Mute and Unmute say it with theirs) */
++export const setPlayerHidden = (uuid: string, name: string, hidden: boolean, keys = ['gui.socialInteractions.hidden_in_chat', 'gui.socialInteractions.shown_in_chat']) => {
+   const id = normalizeUuid(uuid)
+   if (hidden === socialState.hidden.includes(id)) return
+   socialState.hidden = hidden ? [...socialState.hidden, id] : socialState.hidden.filter(h => h !== id)
+   displayClientChat({
+-    translate: hidden ? 'gui.socialInteractions.hidden_in_chat' : 'gui.socialInteractions.shown_in_chat',
++    translate: hidden ? keys[0] : keys[1],
+     fallback: `Chat messages from %s will be ${hidden ? 'hidden' : 'shown'}`,
+     with: [name],
+   })
+@@ -53,13 +57,19 @@ export const playerSkinUrl = (player: { uuid?: string, skinData?: { url?: string
+ /** Minecraft#isMultiplayerServer: a server, or this browser's world opened to others; not single player (this browser's world, or an Orthros private world). */
+ export const isMultiplayerServer = () => (!miscUiState.singleplayer && !currentServerWorld()) || miscUiState.wanOpened
+ 
+-export const openSocialInteractions = () => showModal({ reactType: 'social-interactions' })
++/** the screen: 26.3's Social Interactions, 26.4's Other Players (react/OtherPlayersScreen.tsx) */
++export const openSocialInteractions = () => {
++  socialState.opened++
++  showModal({ reactType: screens264() ? 'other-players' : 'social-interactions' })
++}
+ 
+-/** The key (P): the screen, or in single player the game's line in the action bar. */
++/** The key (P; 26.4's key.otherPlayers): the screen, or in single player the game's line in the action bar. */
+ export const socialInteractionsKey = () => {
+   hideSocialTutorial()
+   if (!isMultiplayerServer()) {
+-    bot.emit('actionBar' as any, { translate: 'multiplayer.socialInteractions.not_available', fallback: 'Social Interactions are only available in Multiplayer worlds' })
++    bot.emit('actionBar' as any, screens264()
++      ? { translate: 'multiplayer.other_players.not_available', fallback: 'The Other Players screen is only available in multiplayer worlds' }
++      : { translate: 'multiplayer.socialInteractions.not_available', fallback: 'Social Interactions are only available in Multiplayer worlds' })
+     return
+   }
+   openSocialInteractions()

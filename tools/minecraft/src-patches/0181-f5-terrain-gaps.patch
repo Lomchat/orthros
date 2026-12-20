@@ -1,0 +1,1104 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 86634cb..d1eacb5 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -14631,7 +14631,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..8b986ae9109fca33750fb942f22ac459
+      const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
+  
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+-index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d5fef8a98 100644
++index a660b3d0af893a2ac119c117db40f67efce68c6c..34b125e69fcd2e1ccd7a5789bf50f540a9535a95 100644
+ --- a/src/three/chunkMeshManager.ts
+ +++ b/src/three/chunkMeshManager.ts
+ @@ -1,25 +1,18 @@
+@@ -14882,7 +14882,28 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+  
+      this.renderOrigin = newOrigin
+      this.globalLegacyBuffer?.setRenderOrigin(newOrigin)
+-@@ -448,6 +514,25 @@ export class ChunkMeshManager {
++@@ -423,7 +489,8 @@ export class ChunkMeshManager {
++     cameraWorldY: number,
++     cameraWorldZ: number,
++     smartCull: boolean,
++-    occlusionVisible: ReadonlySet<string>
+++    occlusionVisible: ReadonlySet<string>,
+++    view?: { x: number; y: number; z: number }
++   ): void {
++     for (const poolEntry of this.activeSections.values()) {
++       const sectionKey = poolEntry.sectionKey
++@@ -444,10 +511,36 @@ export class ChunkMeshManager {
++         this._legacyCullBoxMin,
++         this._legacyCullBoxMax
++       )
+++      // (Orthros) back to front from the camera's own place (the frustum's boxes above are relative to the scene's origin)
+++      if (view) {
+++        const vx = (sectionObject.worldX ?? 0) - view.x
+++        const vy = (sectionObject.worldY ?? 0) - view.y
+++        const vz = (sectionObject.worldZ ?? 0) - view.z
+++        poolEntry.mesh.renderOrder = -(vx * vx + vy * vy + vz * vz)
+++      }
++       if (smartCull && !occlusionVisible.has(sectionKey)) {
+          poolEntry.mesh.visible = false
+        }
+      }
+@@ -14908,7 +14929,100 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+    }
+  
+    isSectionOcclusionVisible(sectionKey: string): boolean {
+-@@ -787,6 +872,7 @@ export class ChunkMeshManager {
++@@ -506,18 +599,32 @@ export class ChunkMeshManager {
++ 
++   /**
++    * Shared section visibility + span groups for global legacy and cube buffers.
+++   * cameraWorldX/Y/Z: the scene's origin (the eyes), which the camera's matrices and so the frustum's boxes are relative
+++   * to; view (Orthros): the camera's own place in the world (WorldRendererThree.viewWorldPosition — in third person pulled
+++   * back from the eyes), which the occlusion graph is walked from and the sections' distances are measured from, as the
+++   * game's from Camera.position() (the eyes without it).
++    */
++-  updateSectionCullAndSort(camera: THREE.Camera, cameraWorldX: number, cameraWorldY: number, cameraWorldZ: number, smartCull: boolean): void {
+++  updateSectionCullAndSort(
+++    camera: THREE.Camera,
+++    cameraWorldX: number,
+++    cameraWorldY: number,
+++    cameraWorldZ: number,
+++    smartCull: boolean,
+++    view?: { x: number; y: number; z: number }
+++  ): void {
++     this._legacyCullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
++     this._legacyCullFrustum.setFromProjectionMatrix(this._legacyCullProjScreen)
+++    const viewX = view?.x ?? cameraWorldX
+++    const viewY = view?.y ?? cameraWorldY
+++    const viewZ = view?.z ?? cameraWorldZ
++ 
++     const sectionHeight = this.worldRenderer.getSectionHeight?.() ?? 16
++     const worldSizeParams = this.worldRenderer.worldSizeParams ?? { minY: 0, worldHeight: 256 }
++     const occlusionVisible = this.sectionOcclusionCull.update({
++       smartCull,
++-      cameraWorldX,
++-      cameraWorldY,
++-      cameraWorldZ,
+++      cameraWorldX: viewX,
+++      cameraWorldY: viewY,
+++      cameraWorldZ: viewZ,
++       viewDistance: this.worldRenderer.viewDistance,
++       sectionHeight,
++       worldMinY: worldSizeParams.minY,
++@@ -535,7 +642,10 @@ export class ChunkMeshManager {
++       const dy = (sectionObject.worldY ?? 0) - cameraWorldY
++       const dz = (sectionObject.worldZ ?? 0) - cameraWorldZ
++       if (sectionBoxInFrustum(dx, dy, dz, this._legacyCullFrustum, this._legacyCullBox, this._legacyCullBoxMin, this._legacyCullBoxMax)) {
++-        visible.push({ key: sectionKey, distSq: dx * dx + dy * dy + dz * dz })
+++        const vx = sectionObject.worldX - viewX
+++        const vy = (sectionObject.worldY ?? 0) - viewY
+++        const vz = (sectionObject.worldZ ?? 0) - viewZ
+++        visible.push({ key: sectionKey, distSq: vx * vx + vy * vy + vz * vz })
++       }
++     }
++ 
++@@ -599,7 +709,10 @@ export class ChunkMeshManager {
++         if (!sectionBoxInFrustum(dx, dy, dz, this._legacyCullFrustum, this._legacyCullBox, this._legacyCullBoxMin, this._legacyCullBoxMax)) {
++           return
++         }
++-        const distSq = dx * dx + dy * dy + dz * dz
+++        const vx = entry.sectionCenterX - viewX
+++        const vy = entry.sectionCenterY - viewY
+++        const vz = entry.sectionCenterZ - viewZ
+++        const distSq = vx * vx + vy * vy + vz * vz
++         if (applyOcclusionFilter && !occlusionVisible.has(key)) {
++           return
++         }
++@@ -638,7 +751,7 @@ export class ChunkMeshManager {
++     for (let i = 0; fingerprintSame && i < fp.length; i++) fingerprintSame = last[i] === fp[i]
++ 
++     if (fingerprintSame && !this.hasPendingBufferWork()) {
++-      this.updatePooledLegacyCullState(cameraWorldX, cameraWorldY, cameraWorldZ, applyOcclusionFilter, occlusionVisible)
+++      this.updatePooledLegacyCullState(cameraWorldX, cameraWorldY, cameraWorldZ, applyOcclusionFilter, occlusionVisible, view)
++       return
++     }
++     this._lastCullFingerprintNumbers = fp.slice()
++@@ -688,7 +801,7 @@ export class ChunkMeshManager {
++     }
++ 
++     this.lastBufferStateKey = this.bufferStateKey()
++-    this.updatePooledLegacyCullState(cameraWorldX, cameraWorldY, cameraWorldZ, applyOcclusionFilter, occlusionVisible)
+++    this.updatePooledLegacyCullState(cameraWorldX, cameraWorldY, cameraWorldZ, applyOcclusionFilter, occlusionVisible, view)
++   }
++ 
++   private static readonly BLEND_RESORT_DISTANCE = 1.0
++@@ -754,7 +867,12 @@ export class ChunkMeshManager {
++     return buffers.some(b => b != null && (b.hasPendingUploads() || b.hasPendingReplace() || b.getPendingMove() != null))
++   }
++ 
++-  /** Compare camera pose; mark cull dirty when position or rotation changed. */
+++  /**
+++   * Compare camera pose; mark cull dirty when position or rotation changed. (Orthros) The position: the camera's own place
+++   * in the world (WorldRendererThree.viewWorldPosition), so that a change of perspective — the camera pulled back from the
+++   * eyes or brought back to them, the eyes and the turn unchanged — culls again: the first-person cull stayed, and the
+++   * sections only the pulled-back camera sees were left undrawn until something else changed.
+++   */
++   updateCullDirtyFromCamera(camera: THREE.Camera, cameraWorldX: number, cameraWorldY: number, cameraWorldZ: number): void {
++     camera.getWorldQuaternion(this._cullViewQuat)
++     if (!this._cullCamInitialized) {
++@@ -787,6 +905,7 @@ export class ChunkMeshManager {
+      setLegacyCameraOrigin(this.getLegacyShaderMaterial(), R, x, y, z)
+      setLegacyCameraOrigin(this.getGlobalLegacyShaderMaterial(), R, x, y, z)
+      setLegacyCameraOrigin(this.getGlobalLegacyBlendShaderMaterial(), R, x, y, z)
+@@ -14916,7 +15030,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+      this.globalLegacyBuffer?.setCameraOrigin(x, y, z)
+      this.globalLegacyBlendBuffer?.setCameraOrigin(x, y, z)
+  
+-@@ -872,6 +958,7 @@ export class ChunkMeshManager {
++@@ -872,6 +991,7 @@ export class ChunkMeshManager {
+      this.updateGeometryAttribute(mesh.geometry, 'color', geo.colors, 3)
+      this.updateGeometryAttribute(mesh.geometry, 'a_skyLight', geo.skyLights, 1)
+      this.updateGeometryAttribute(mesh.geometry, 'a_blockLight', geo.blockLights, 1)
+@@ -14924,7 +15038,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+      this.updateGeometryAttribute(mesh.geometry, 'uv', geo.uvs, 2)
+      mesh.geometry.index = new THREE.BufferAttribute(geo.indices as Uint32Array | Uint16Array, 1)
+      mesh.geometry.boundingBox = new THREE.Box3(new THREE.Vector3(-8, -8, -8), new THREE.Vector3(8, 8, 8))
+-@@ -934,16 +1021,71 @@ export class ChunkMeshManager {
++@@ -934,16 +1054,71 @@ export class ChunkMeshManager {
+  
+    private disposeBlockEntityObject(object: THREE.Object3D) {
+      const reuse = object.userData.blockEntityReuse as BlockEntityReuse | undefined
+@@ -14998,7 +15112,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+    private releaseBlockEntityTexture(release: (texture: THREE.Texture) => void, texture: THREE.Texture) {
+      if (this.deferredTextureReleases) this.deferredTextureReleases.push([release, texture])
+      else release(texture)
+-@@ -979,7 +1121,8 @@ export class ChunkMeshManager {
++@@ -979,7 +1154,8 @@ export class ChunkMeshManager {
+      const willAddBlendGlobal = hasBlend
+      const willAddCubeGlobal = hasShader && !!shaderData
+  
+@@ -15008,7 +15122,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+        this.releaseSection(sectionKey)
+        return null
+      }
+-@@ -1084,6 +1227,19 @@ export class ChunkMeshManager {
++@@ -1084,6 +1260,19 @@ export class ChunkMeshManager {
+      // unconditionally; the pooling port lost that and only the border-helper
+      // path used to restore it.
+      sectionObject.name = 'chunk'
+@@ -15028,7 +15142,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+  
+      try {
+        // Add signs container
+-@@ -1091,19 +1247,17 @@ export class ChunkMeshManager {
++@@ -1091,19 +1280,17 @@ export class ChunkMeshManager {
+          const signsContainer = new THREE.Group()
+          signsContainer.name = 'signs'
+          signsContainer.matrixAutoUpdate = false
+@@ -15051,7 +15165,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+            signsContainer.add(sign)
+          }
+          sectionObject.add(signsContainer)
+-@@ -1115,10 +1269,10 @@ export class ChunkMeshManager {
++@@ -1115,10 +1302,10 @@ export class ChunkMeshManager {
+          const headsContainer = new THREE.Group()
+          headsContainer.name = 'heads'
+          headsContainer.matrixAutoUpdate = false
+@@ -15064,7 +15178,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+            const reused = this.takeReusableBlockEntity('head', posKey, signature, headBlockEntity)
+            if (reused) {
+              headsContainer.add(reused)
+-@@ -1128,6 +1282,14 @@ export class ChunkMeshManager {
++@@ -1128,6 +1315,14 @@ export class ChunkMeshManager {
+            const head = this.signHeadsRenderer.renderHead(new Vec3(+x, +y, +z), rotation, isWall, nbt.simplify(headBlockEntity))
+            if (!head) continue
+            head.userData.blockEntityReuse = { kind: 'head', posKey, signature, entity: headBlockEntity } satisfies BlockEntityReuse
+@@ -15079,7 +15193,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+            headsContainer.add(head)
+          }
+          sectionObject.add(headsContainer)
+-@@ -1154,8 +1316,7 @@ export class ChunkMeshManager {
++@@ -1154,8 +1349,7 @@ export class ChunkMeshManager {
+            const [x, y, z] = posKey.split(',')
+            const bannerTexture = getBannerTexture(this.worldRenderer, blockName, nbt.simplify(bannerBlockEntity))
+            if (!bannerTexture) continue
+@@ -15089,7 +15203,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.register({
+                material: banner.bannerMaterial,
+-@@ -1173,6 +1334,8 @@ export class ChunkMeshManager {
++@@ -1173,6 +1367,8 @@ export class ChunkMeshManager {
+            banner.matrixAutoUpdate = false
+            this.worldRenderer.sceneOrigin.track(banner, { updateMatrix: true })
+            banner.position.set(bwx, bwy, bwz)
+@@ -15098,7 +15212,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+            bannersContainer.add(banner)
+          }
+        }
+-@@ -1183,6 +1346,7 @@ export class ChunkMeshManager {
++@@ -1183,6 +1379,7 @@ export class ChunkMeshManager {
+      // Store and add to scene
+      this.sectionObjects[sectionKey] = sectionObject
+      this.scene.add(sectionObject)
+@@ -15106,7 +15220,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+      sectionObject.matrixAutoUpdate = false
+  
+      // Create chunk border helper eagerly when the option is on so freshly
+-@@ -1319,6 +1483,12 @@ export class ChunkMeshManager {
++@@ -1319,6 +1516,12 @@ export class ChunkMeshManager {
+            if (list.length === 0) delete this.waitingChunksToDisplay[chunkKey]
+          }
+        }
+@@ -15119,7 +15233,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+        if (opts?.forRemesh) {
+          this.stashReusableBlockEntities(sectionObject.signsContainer)
+          this.stashReusableBlockEntities(sectionObject.headsContainer)
+-@@ -1328,6 +1498,7 @@ export class ChunkMeshManager {
++@@ -1328,6 +1531,7 @@ export class ChunkMeshManager {
+        if (sectionObject.bannersContainer) {
+          for (const child of sectionObject.bannersContainer.children) {
+            const banner = child as THREE.Group & { bannerMaterial?: THREE.MeshBasicMaterial; bannerTexture?: THREE.Texture }
+@@ -15127,7 +15241,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+            if (banner.bannerMaterial) {
+              this.blockEntityLightRegistry.unregister(banner.bannerMaterial)
+            }
+-@@ -1349,12 +1520,17 @@ export class ChunkMeshManager {
++@@ -1349,12 +1553,17 @@ export class ChunkMeshManager {
+        // Release shared sign textures (refcount) before disposing meshes
+        if (sectionObject.signsContainer) {
+          for (const child of sectionObject.signsContainer.children) {
+@@ -15147,7 +15261,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+          this.disposeContainer(sectionObject.headsContainer)
+        }
+        this.worldRenderer.sceneOrigin.removeAndUntrackAll(sectionObject)
+-@@ -1683,9 +1859,22 @@ export class ChunkMeshManager {
++@@ -1683,9 +1892,22 @@ export class ChunkMeshManager {
+      this.globalLegacyBuffer = null
+      this.globalLegacyBlendBuffer?.dispose()
+      this.globalLegacyBlendBuffer = null
+@@ -15171,7 +15285,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+      this.cubeShaderMaterial?.dispose()
+      this.cubeShaderMaterial = null
+      this.legacyShaderMaterial?.dispose()
+-@@ -1935,28 +2124,21 @@ export class ChunkMeshManager {
++@@ -1935,28 +2157,21 @@ export class ChunkMeshManager {
+  const SIGN_TEXT_DEPTH_GAP = 0.004
+  
+  class SignHeadsRenderer {
+@@ -15207,7 +15321,7 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..ea0a156efb89ab9474e5fcc1354b0d8d
+  
+        const mesh = getMesh(this.worldRendererThree, skinUrl, armorModel.head as any)
+        const group = new THREE.Group()
+-@@ -1976,39 +2158,64 @@ class SignHeadsRenderer {
++@@ -1976,39 +2191,64 @@ class SignHeadsRenderer {
+      }
+    }
+  
+@@ -32833,7 +32947,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
+      if (isClientLightTraceEnabled()) {
+        recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a76aa60f5 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780615afd98 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -13,8 +13,10 @@ import type { GraphicsBackend, GraphicsInitOptions, DisplayWorldOptions, UpdateC
+@@ -32901,7 +33015,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+      addSectionAnimation(id: string, animation: (typeof worldRenderer.sectionsOffsetsAnimations)[string]) {
+        worldRenderer.sectionsOffsetsAnimations[id] = animation
+      },
+-@@ -59,32 +73,98 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
++@@ -59,32 +73,102 @@ export const getBackendMethods = (worldRenderer: WorldRendererThree): any => {
+        delete worldRenderer.sectionsOffsetsAnimations[id]
+      },
+      shakeFromDamage: worldRenderer.cameraShake.shakeFromDamage.bind(worldRenderer.cameraShake),
+@@ -32940,6 +33054,10 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+ +    setWeatherColumnSource(source: WeatherColumnSource | undefined) {
+ +      worldRenderer.weatherColumnSource = source
+ +    },
+++    /** (Orthros) the game's third-person pull-back (WorldRendererThree.thirdPersonZoom), main-thread renderer only */
+++    setThirdPersonZoom(zoom: WorldRendererThree['thirdPersonZoom']) {
+++      worldRenderer.thirdPersonZoom = zoom
+++    },
+ +    spawnBlockBreakParticles(x: number, y: number, z: number, blockName: string, floorMap: number[], biomeName?: string, boxes?: number[]) {
+ +      // (the game's particle engine when it runs: lit by the world and colliding with its blocks; boxes: the broken
+ +      // block's shape, minX…maxZ local to the block for each box — a full cube without)
+@@ -33013,7 +33131,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+      },
+      async loadGeometryExport(exportData: any) {
+        // Import dynamically to avoid circular dependencies
+-@@ -192,6 +272,18 @@ export const createGraphicsBackendBase = () => {
++@@ -192,6 +276,18 @@ export const createGraphicsBackendBase = () => {
+    let documentRenderer: DocumentRenderer | null = null
+    let stopPacingStat: (() => void) | undefined
+    let menuBackgroundRenderer: MenuBackgroundRenderer | null = null
+@@ -33032,7 +33150,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+    let worldRenderer: WorldRendererThree | null = null
+    let frameTimingCollector: FrameTimingCollector | null = null
+  
+-@@ -229,6 +321,7 @@ export const createGraphicsBackendBase = () => {
++@@ -229,6 +325,7 @@ export const createGraphicsBackendBase = () => {
+        menuBackgroundRenderer.dispose()
+        menuBackgroundRenderer = null
+      }
+@@ -33040,7 +33158,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+  
+      const mergedOptions: MenuBackgroundOptions = {
+        ...initOptions.config.menuBackground,
+-@@ -243,10 +336,11 @@ export const createGraphicsBackendBase = () => {
++@@ -243,10 +340,11 @@ export const createGraphicsBackendBase = () => {
+    const startWorld = async (displayOptionsArg: DisplayWorldOptions) => {
+      if (!documentRenderer) throw new Error('Document renderer not initialized')
+  
+@@ -33056,7 +33174,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+  
+      if (worldRenderer) {
+        worldRenderer.destroy()
+-@@ -265,12 +359,15 @@ export const createGraphicsBackendBase = () => {
++@@ -265,12 +363,15 @@ export const createGraphicsBackendBase = () => {
+      // Set resourcesManager globally for world rendering
+      ;(globalThis as any).resourcesManager = displayOptions.resourcesManager
+  
+@@ -33074,7 +33192,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+      }
+  
+      await worldRenderer.worldReadyPromise
+-@@ -282,6 +379,8 @@ export const createGraphicsBackendBase = () => {
++@@ -282,6 +383,8 @@ export const createGraphicsBackendBase = () => {
+  
+      documentRenderer.render = function (sizeChanged: boolean) {
+        originalRender.call(this, sizeChanged)
+@@ -33083,7 +33201,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+        frameTimingCollector?.markFrameStart()
+  
+        if (!displayOptions.inWorldRenderingConfig.paused) {
+-@@ -302,8 +401,17 @@ export const createGraphicsBackendBase = () => {
++@@ -302,8 +405,17 @@ export const createGraphicsBackendBase = () => {
+        pacingDocument.pacing.reset(performance.now())
+        displayOptions.rendererState.world.viewDistanceLimit = 0
+      }
+@@ -33103,7 +33221,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+      pacingDocument.onPacingChange = change => {
+        displayOptions.rendererState.world.viewDistanceLimit = change.viewDistanceLimit ?? 0
+        console.log(`[adaptive pacing] ${change.reason}`)
+-@@ -328,6 +436,7 @@ export const createGraphicsBackendBase = () => {
++@@ -328,6 +440,7 @@ export const createGraphicsBackendBase = () => {
+        menuBackgroundRenderer.dispose()
+        menuBackgroundRenderer = null
+      }
+@@ -33111,7 +33229,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+  
+      if (documentRenderer) {
+        documentRenderer.dispose()
+-@@ -336,6 +445,10 @@ export const createGraphicsBackendBase = () => {
++@@ -336,6 +449,10 @@ export const createGraphicsBackendBase = () => {
+      if (worldRenderer) {
+        worldRenderer.destroy()
+        worldRenderer = null
+@@ -33122,7 +33240,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..7a634992884b0a1cbc1855029f97c67a
+      }
+    }
+  
+-@@ -347,7 +460,14 @@ export const createGraphicsBackendBase = () => {
++@@ -347,7 +464,14 @@ export const createGraphicsBackendBase = () => {
+      startWorld,
+      disconnect,
+      setRendering(rendering) {
+@@ -44365,6 +44483,54 @@ index 09bcf1338a32512cf0f77b2c83019f78b9a0be66..5418556a240fb9e5f5436848caa45965
+    })
+  
+    it('only marks sections while on; 0 s turns it off', () => {
++diff --git a/src/three/tests/sectionOcclusionLifecycle.test.ts b/src/three/tests/sectionOcclusionLifecycle.test.ts
++index 011577fb3a136288202bd4e146efb270472f2e0f..e4ffec2c1d21fdf30a76be9956b418f09d645aef 100644
++--- a/src/three/tests/sectionOcclusionLifecycle.test.ts
+++++ b/src/three/tests/sectionOcclusionLifecycle.test.ts
++@@ -601,3 +601,43 @@ describe('mesher unchanged replies', () => {
++     renderer.chunkMeshManager.dispose()
++   })
++ })
+++
+++describe('third person (Orthros)', () => {
+++  test('F5 standing still culls again from the pulled-back camera: the section just behind the eyes is drawn', () => {
+++    const renderer = createWorldRendererThree()
+++    const manager = renderer.chunkMeshManager
+++    // two columns one behind the other along z; the eyes 1.5 blocks into the second one, looking +z (south)
+++    loadColumn(renderer, 0, 0)
+++    loadColumn(renderer, 0, 16)
+++    renderer.handleWorkerMessage({ type: 'geometry', key: '0,64,0', geometry: makeSolidGeometry('0,64,0', ALL_OPEN) })
+++    renderer.handleWorkerMessage({ type: 'geometry', key: '0,64,16', geometry: makeSolidGeometry('0,64,16', ALL_OPEN) })
+++    flushPendingGeometry(renderer)
+++    revealColumn(renderer, 0, 0)
+++    revealColumn(renderer, 0, 16)
+++    // (resetScene's camera, mocked out here) at the scene's origin, which is the eyes (updateCamera), turned to +z
+++    renderer.camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 1000)
+++    renderer.cameraContainer = new THREE.Object3D()
+++    renderer.cameraContainer.add(renderer.camera)
+++    renderer.scene.add(renderer.cameraContainer)
+++    renderer.cameraContainer.rotation.set(0, Math.PI, 0)
+++    Object.assign(renderer.cameraWorldPos, { x: 8, y: 72, z: 17.5 })
+++    renderer.sceneOrigin.update(8, 72, 17.5)
+++    renderer.cameraShake = { getBaseRotation: () => ({ pitch: 0, yaw: Math.PI }) } as never
+++    // (the game's pull-back, nothing in the way)
+++    renderer.thirdPersonZoom = () => 4
+++
+++    renderer.playerStateReactive.perspective = 'first_person'
+++    renderer.cullSections()
+++    expect(lastLegacyDrawSectionKeys(manager)).toEqual(['0,64,16'])
+++
+++    // F5: the eyes and the turn stay, the camera is pulled back 4 blocks, into the first column
+++    renderer.playerStateReactive.perspective = 'third_person_back'
+++    const view = renderer.cullSections()
+++    expect(renderer.camera.position.z).toBeCloseTo(4)
+++    expect(view.z).toBeCloseTo(13.5)
+++    expect(lastLegacyDrawSectionKeys(manager).sort()).toEqual(['0,64,0', '0,64,16'])
+++    // the occlusion graph walked from the camera's section
+++    expect(manager['sectionOcclusionCull'].lastCameraKey).toBe('0,64,0')
+++    manager.dispose()
+++  })
+++})
+ diff --git a/src/three/tests/signTextureCache.test.ts b/src/three/tests/signTextureCache.test.ts
+ index d551cde3a2cf0122dd5b867f29c270cd137b5dc0..b64d76d7f9690f758819b2843872ea20322c31ce 100644
+ --- a/src/three/tests/signTextureCache.test.ts
+@@ -45431,7 +45597,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+  }
+  
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b35c62fc60 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..b93b50897598fa1db8b248dd8cd3c38f55cde618 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -45573,7 +45739,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    /**
+     * Three.js camera used for rendering.
+     *
+-@@ -190,10 +236,46 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -190,10 +236,52 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+    fountains: Fountain[] = []
+@@ -45619,10 +45785,26 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+ +  private deferredModulesRetryTimer: ReturnType<typeof setTimeout> | undefined
+ +  private destroyed = false
+ +  pendingParticleOptions?: { status?: 'all' | 'decreased' | 'minimal'; world?: any; sound?: any }
+++  /**
+++   * (Orthros) the game's third-person pull-back (Camera.getMaxZoom, the client's: the played version's rule, the blocks'
+++   * visual shapes, the camera_distance and scale attributes): how far from `eye` the camera sits along `back` (a unit
+++   * vector); main-thread renderer only. Without it, the renderer's own voxel test (getThirdPersonCamera).
+++   */
+++  thirdPersonZoom: ((eye: { x: number; y: number; z: number }, back: { x: number; y: number; z: number }) => number) | undefined
+    sceneOrigin = new SceneOrigin(this.scene)
+    /** Camera world position stored in float64 (JS number) for precision */
+    cameraWorldPos = { x: 0, y: 0, z: 0 }
+-@@ -244,8 +326,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -217,6 +305,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++   private readonly _tpAxisX = new THREE.Vector3(1, 0, 0)
++   private readonly _tpAxisY = new THREE.Vector3(0, 1, 0)
++   private readonly _tpChunkWorldPos = new THREE.Vector3()
+++  private readonly _tpEye = new THREE.Vector3()
+++  /** (Orthros) the camera's own place in the world (viewWorldPosition), kept for the frame */
+++  private readonly _viewWorldPos = new THREE.Vector3()
++ 
++   get tilesRendered() {
++     return this.chunkMeshManager.getTotalTiles()
++@@ -244,8 +335,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+      this.entityLightController = new EntityLightController({
+        getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
+@@ -45632,7 +45814,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+        getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
+        getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
+        lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
+-@@ -254,14 +335,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -254,14 +344,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.chunkMeshManager.updateViewDistance(viewDistance)
+      }
+  
+@@ -45652,7 +45834,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      this.cursorBlock = new CursorBlock(this)
+      this.holdingBlock = createHoldingBlock(this)
+-@@ -282,21 +360,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -282,21 +369,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+      this.soundSystem = new ThreeJsSound(this)
+      this.cameraShake = new CameraShake(this, this.onRender)
+@@ -45674,7 +45856,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      // this.fountain = new Fountain(this.scene, this.scene, {
+      //   position: new THREE.Vector3(0, 10, 0),
+-@@ -311,6 +375,111 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -311,6 +384,111 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.initializeModules()
+    }
+  
+@@ -45786,7 +45968,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    /**
+     * Register a renderer module
+     */
+-@@ -530,20 +699,22 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -530,20 +708,22 @@ export class WorldRendererThree extends WorldRendererCommon {
+        // Clear waypoints
+        this.waypoints.clear()
+        // Stop any running cinematic scripts
+@@ -45818,7 +46000,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    }
+  
+    updateEntity(e, isPosUpdate = false) {
+-@@ -597,6 +768,12 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -597,6 +777,12 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactivePlayerStateUpdated('waterBreathing', value => {
+        this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
+      })
+@@ -45831,7 +46013,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      this.onReactivePlayerStateUpdated('ambientLight', value => {
+        if (!value) return
+        this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
+-@@ -612,7 +789,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -612,7 +798,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
+          recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
+        }
+@@ -45840,7 +46022,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      })
+      this.onReactivePlayerStateUpdated('perspective', value => {
+        // Update camera perspective when it changes
+-@@ -627,9 +804,17 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -627,9 +813,17 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveConfigUpdated('showChunkBorders', value => {
+        this.updateShowChunksBorder(value)
+      })
+@@ -45858,7 +46040,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      this.onReactiveConfigUpdated('shaderCubeDebugMode', () => {
+        this.chunkMeshManager.syncCubeShaderUniforms()
+        this.chunkMeshManager.syncLegacyShaderUniforms()
+-@@ -657,6 +842,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -657,6 +851,9 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.onReactiveDebugUpdated('disableEntities', () => {
+        this.entities.syncSceneAttachment()
+      })
+@@ -45868,7 +46050,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
+      this.onReactiveConfigUpdated('handRenderer', value => {
+-@@ -734,10 +922,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -734,10 +931,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -45881,7 +46063,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      } else {
+        holdingBlock.stopSwing()
+      }
+-@@ -752,13 +940,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -752,13 +949,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const texture = loadThreeJsTextureFromBitmap(resources.blocksAtlasImage!)
+      texture.needsUpdate = true
+      texture.flipY = false
+@@ -45897,7 +46079,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      const itemsTexture = loadThreeJsTextureFromBitmap(resources.itemsAtlasImage!)
+      itemsTexture.needsUpdate = true
+-@@ -782,7 +968,79 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -782,7 +977,79 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -45978,7 +46160,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      this.blockAnimations?.dispose()
+      this.blockAnimations = undefined
+      if (!resources.blockAnimationAssets) return
+-@@ -790,7 +1048,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -790,7 +1057,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+        const { animations, framesImage } = resources.blockAnimationAssets
+        const replaced = new Set(resources.replacedBlockTextures)
+        this.blockAnimations = createAnimatedBlockTextures({
+@@ -45988,7 +46170,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+          atlasJson: resources.blocksAtlasJson,
+          version: resources.texturesVersion,
+          animations,
+-@@ -823,7 +1082,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +1091,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -45997,7 +46179,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +1091,73 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +1100,73 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -46082,7 +46264,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -893,7 +1201,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +1210,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+      if (this.debugOverlayAdded) return
+      this.debugOverlayAdded = true
+      const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
+@@ -46092,7 +46274,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+        pane.setVisibility(this.displayAdvancedStats)
+        if (this.displayAdvancedStats) {
+          const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
+-@@ -932,6 +1241,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -932,6 +1250,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          this.backendInfoReport = text
+        }
+      }, 200)
+@@ -46100,7 +46282,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    }
+  
+    /**
+-@@ -1053,6 +1363,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1053,6 +1372,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (!this.chunkMeshManager.sectionHasRenderableContent(update.geometry)) {
+          this.chunkMeshManager.releaseSection(update.key)
+          this.chunkMeshManager.registerSectionOcclusion(update.key, update.geometry)
+@@ -46108,7 +46290,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+          continue
+        }
+  
+-@@ -1102,6 +1413,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1102,6 +1422,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          // the mesher made the same mesh the section shows: keep it. If what is shown is not the mesh it compared with (replaced or dropped
+          // meanwhile, or a newer one is buffered), ask for the full mesh.
+          if (this.installedGeometryIds.get(data.key) !== data.sameAs || this.pendingSectionUpdates.has(data.key)) this.requestFullGeometry(data.key)
+@@ -46116,7 +46298,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+          return
+        }
+  
+-@@ -1126,6 +1438,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1126,6 +1447,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (!this.chunkMeshManager.sectionHasRenderableContent(data.geometry)) {
+          this.chunkMeshManager.releaseSection(data.key)
+          this.chunkMeshManager.registerSectionOcclusion(data.key, data.geometry)
+@@ -46124,7 +46306,83 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+          return
+        }
+        this.chunkMeshManager.updateSection(data.key, data.geometry)
+-@@ -1279,7 +1592,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1137,6 +1459,57 @@ export class WorldRendererThree extends WorldRendererCommon {
++     return (target ?? this._tmpCameraPos).set(this.cameraWorldPos.x, this.cameraWorldPos.y, this.cameraWorldPos.z)
++   }
++ 
+++  /**
+++   * (Orthros) where the camera that draws the world is, in world coordinates — the game's Camera.position(): the scene's
+++   * origin (the eyes, cameraWorldPos) plus the camera's own place in the scene (in third person pulled back from the eyes;
+++   * the view bobbing), its world matrix brought up to date first. What it sees is culled from there (render).
+++   */
+++  viewWorldPosition(cam: THREE.Camera = this.camera, target: THREE.Vector3 = this._viewWorldPos): THREE.Vector3 {
+++    cam.updateWorldMatrix(true, false)
+++    const p = target.setFromMatrixPosition(cam.matrixWorld)
+++    return p.set(this.sceneOrigin.toWorldX(p.x), this.sceneOrigin.toWorldY(p.y), this.sceneOrigin.toWorldZ(p.z))
+++  }
+++
+++  /**
+++   * (Orthros) the game's Camera.update, every frame: in third person the camera pulled back again from where the eyes are
+++   * now (Camera.getMaxZoom) — a block placed or broken behind the player, the eyes' position tween, a scale change move it
+++   * at once, not at the player's next move. As updateCamera's: not while spectating an entity nor in a cinematic.
+++   */
+++  private followThirdPersonCamera(): void {
+++    const { perspective } = this.playerStateReactive
+++    if (perspective !== 'third_person_back' && perspective !== 'third_person_front') return
+++    if (this.playerStateUtils.isSpectatingEntity() || this.cinimaticScript?.running) return
+++    const rotation = this.cameraShake.getBaseRotation()
+++    const eye = this._tpEye.set(this.cameraWorldPos.x, this.cameraWorldPos.y, this.cameraWorldPos.z)
+++    const at = this.getThirdPersonCamera(eye, rotation.yaw, rotation.pitch)
+++    const distance = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z)
+++    const z = perspective === 'third_person_back' ? distance : -distance
+++    if (this.camera.position.z !== z) this.camera.position.z = z
+++  }
+++
+++  /**
+++   * (Orthros) The frame's section culling (render), from the camera's own place, as the game's from Camera.position(): in
+++   * third person pulled back from the eyes (the scene's origin, which the frustum's boxes stay relative to) — its frustum,
+++   * the occlusion graph walked from its section (SectionOcclusionGraph), the sections' distances. A change of perspective
+++   * moves it while the eyes and the turn stay put, and culls again: the first-person cull stayed before, and what only the
+++   * pulled-back camera sees (the water or the ground just behind the player, at the edge of the view) was left undrawn
+++   * until something else changed. Returns that place.
+++   */
+++  cullSections(cam: THREE.Camera = this.camera): THREE.Vector3 {
+++    this.followThirdPersonCamera()
+++    const view = this.viewWorldPosition(cam)
+++    this.chunkMeshManager.updateCullDirtyFromCamera(cam, view.x, view.y, view.z)
+++    const smartCull = this.isSmartCullEnabled()
+++    this.chunkMeshManager.notifySmartCullChanged(smartCull)
+++    this.chunkMeshManager.markCullDirtyIfFadeEnded()
+++    if (this.chunkMeshManager.cullDirty) {
+++      this.chunkMeshManager.updateSectionCullAndSort(cam, this.cameraWorldPos.x, this.cameraWorldPos.y, this.cameraWorldPos.z, smartCull, view)
+++      this.chunkMeshManager.clearCullDirty()
+++    }
+++    this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+++    return view
+++  }
+++
++   getSectionCameraPosition() {
++     const pos = this.getCameraPosition()
++     return new Vec3(Math.floor(pos.x / 16), Math.floor(pos.y / 16), Math.floor(pos.z / 16))
++@@ -1191,6 +1564,17 @@ export class WorldRendererThree extends WorldRendererCommon {
++       this.debugRaycast(pos, direction, distance)
++     }
++ 
+++    // (Orthros) the game's own pull-back when the client gives it (thirdPersonZoom: Camera.getMaxZoom), its voxel test else
+++    let zoom: number | undefined
+++    try {
+++      zoom = this.thirdPersonZoom?.(pos, direction)
+++    } catch {
+++      zoom = undefined
+++    }
+++    if (zoom !== undefined && Number.isFinite(zoom) && zoom >= 0) {
+++      return new Vec3(pos.x + direction.x * zoom, pos.y + direction.y * zoom, pos.z + direction.z * zoom)
+++    }
+++
++     /** Swept-sphere radius for third-person camera collision (baked into voxel AABB expansion). */
++     const CAMERA_COLLISION_RADIUS = 0.25
++     /** Hard floor only guards zero/negative; never clamp up past a hit distance. */
++@@ -1279,7 +1663,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    private updateSmoothFov(): void {
+@@ -46133,7 +46391,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      const baseFov = this.displayOptions.inWorldRenderingConfig.fov
+      const mult = this.playerStateReactive.fovMultiplier
+-@@ -1303,15 +1616,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1303,15 +1687,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+      this.lastFovAnimTime = now
+  
+@@ -46154,7 +46412,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+        return
+      }
+  
+-@@ -1468,11 +1784,42 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1468,11 +1855,42 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const deltaTime = this.lastRenderTime > 0 ? Math.min(Math.max((start - this.lastRenderTime) / 1000, 0), 0.1) : 1 / 60
+      this.lastRenderTime = start
+      this.cursorBlock.render()
+@@ -46198,10 +46456,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1535,6 +1882,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+-       this.chunkMeshManager.clearCullDirty()
++@@ -1526,19 +1944,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+-     this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
++     this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
++     this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
++-    this.chunkMeshManager.updateCullDirtyFromCamera(cam, camX, camY, camZ)
++-    const smartCull = this.isSmartCullEnabled()
++-    this.chunkMeshManager.notifySmartCullChanged(smartCull)
++-    this.chunkMeshManager.markCullDirtyIfFadeEnded()
++-    if (this.chunkMeshManager.cullDirty) {
++-      this.chunkMeshManager.updateSectionCullAndSort(cam, this.cameraWorldPos.x, this.cameraWorldPos.y, this.cameraWorldPos.z, smartCull)
++-      this.chunkMeshManager.clearCullDirty()
+++    const view = this.cullSections(cam)
+ +    // (Orthros) the banners' sway, of the sections drawn now that the frame's culling is done (three/blockEntityAnimations.ts)
+ +    this.blockEntityAnimations.swayBanners()
+ +    this.lightmapController.frame(start)
+@@ -46213,11 +46479,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+ +      if (!this.movingBlocksFailed) console.error('[renderer] moving blocks', err)
+ +      this.movingBlocksFailed = true
+ +      this.movingBlocks?.clear()
+-+    }
++     }
++-    this.chunkMeshManager.updateCaveCullingDebug(this.reactiveDebugParams.caveCullingDebug, smartCull)
+      const entitiesStart = performance.now()
+      this.entities.render()
+      entitiesRenderMs = performance.now() - entitiesStart
+-@@ -1546,22 +1905,44 @@ export class WorldRendererThree extends WorldRendererCommon {
++-    this.chunkMeshManager.sortVisibleBlendSections(camX, camY, camZ)
+++    // (Orthros) back to front from the camera's own place (TranslucencyPointOfView: the camera's position, in third person too)
+++    this.chunkMeshManager.sortVisibleBlendSections(view.x, view.y, view.z)
++     if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
++       globalLegacyBlendBuffer.uploadDirtyIndexRange()
++     }
++@@ -1546,22 +1969,44 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const postEffects = this.syncPostEffectSettings()
+      this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+@@ -46262,7 +46535,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1575,7 +1956,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1575,7 +2020,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.waypoints.render()
+@@ -46271,7 +46544,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      this.postProcessing.end(this.renderer)
+  
+      for (const onRender of this.onRender) {
+-@@ -1606,9 +1987,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +2051,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -46295,7 +46568,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +2020,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +2084,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -46314,7 +46587,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      }
+      return info
+    }
+-@@ -1644,43 +2044,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +2108,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -46358,7 +46631,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +2065,70 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +2129,70 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -46429,7 +46702,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1753,6 +2174,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2238,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+    removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
+      super.removeColumn(x, z, opts)
+@@ -46437,7 +46710,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+  
+      this.clearPendingSectionUpdatesForChunk(x, z)
+      this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
+-@@ -1786,23 +2208,37 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1786,23 +2272,37 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    worldStop() {
+@@ -46478,7 +46751,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..1c7fa9402e1878ac07869cd930dde2b3
+    }
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+-@@ -1832,7 +2268,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1832,7 +2332,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    handleUserClick(button: 'left' | 'right') {
+diff --git a/src/gameCamera.ts b/src/gameCamera.ts
+index 8abfbf2..2ea3fca 100644
+--- a/src/gameCamera.ts
++++ b/src/gameCamera.ts
+@@ -9,8 +9,8 @@ import { attributeValue, findAttribute, type SyncedAttribute } from './mineflaye
+  * - Minecraft.getCameraEntity: the entity spectated (a spectator's camera packet), else the player;
+  * - Camera.alignWithEntity: at its eyes, turned as it looks; in third person pulled back by Camera.getMaxZoom — the
+  *   camera_distance attribute (4) times the scale attribute, the larger of the player's and a living vehicle's —, short of
+- *   a block in the way of any of 8 rays from 0.1 around the eyes (ClipContext.Block.VISUAL: collision shapes here);
+- *   in front view turned round (yaw + 180°, the pitch negated).
++ *   a block in the way (thirdPersonCamera.ts, which places the renderer's third-person camera too: out of the page's first
++ *   download, water.ts loads it — the eyes until it has come); in front view turned round (yaw + 180°, the pitch negated).
+  * While spectating an entity the camera stays at its eyes (the client shows no third person then). Asleep, in first person,
+  * it lies along the bed (bedView.ts).
+  */
+@@ -18,6 +18,9 @@ import { attributeValue, findAttribute, type SyncedAttribute } from './mineflaye
+ const RAD = 180 / Math.PI
+ const DEFAULT_CAMERA_DISTANCE = 4
+ 
++/** the third person's Camera.getMaxZoom, once its code has come (thirdPersonCamera.ts) */
++export const thirdPersonCode: { maxZoom?: (eye: Vec3, back: Vec3, distance: number) => number } = {}
++
+ type CameraEntityLike = {
+   id: number
+   position: Vec3
+@@ -69,32 +72,10 @@ const zoomOf = (entity: { attributes?: Record<string, SyncedAttribute> } | undef
+   return scale * attributeValue(findAttribute(entity.attributes, 'camera_distance'), DEFAULT_CAMERA_DISTANCE)
+ }
+ 
+-/**
+- * Camera.getMaxZoom: the distance the camera can be pulled back along `back` (a unit vector), short of the first block
+- * any of 8 rays starting 0.1 around `eye` meets, as far from `eye`
+- */
+-export const maxZoom = (eye: Vec3, back: Vec3, distance: number) => {
+-  let zoom = distance
+-  for (let i = 0; i < 8; i++) {
+-    const start = eye.offset(((i & 1) * 2 - 1) * 0.1, (((i >> 1) & 1) * 2 - 1) * 0.1, (((i >> 2) & 1) * 2 - 1) * 0.1)
+-    let hit: Vec3 | undefined
+-    try {
+-      // (the blocks' collision shapes, not their outlines: grass and flowers do not stop the camera)
+-      // (prismarine-world's matcher is given the ray's iterator too: its types say otherwise)
+-      ;(bot.world as unknown as { raycast: (...args: unknown[]) => unknown }).raycast(start, back, zoom, (block: any, iter: any) => {
+-        const intersect = block.shapes?.length ? iter.intersect(block.shapes, block.position) : null
+-        if (intersect) hit = intersect.pos
+-        return !!intersect
+-      })
+-    } catch {
+-      hit = undefined
+-    }
+-    if (hit) {
+-      const reached = hit.distanceTo(eye)
+-      if (reached < zoom) zoom = reached
+-    }
+-  }
+-  return zoom
++/** How far the camera is pulled back before the blocks are looked at: the camera entity's, a living vehicle's when larger */
++export const pullBack = (entity: CameraEntityLike) => {
++  const vehicle = entity === bot.entity ? bot.vehicle as { attributes?: Record<string, SyncedAttribute> } | null : undefined
++  return Math.max(zoomOf(entity) || DEFAULT_CAMERA_DISTANCE, zoomOf(vehicle ?? undefined))
+ }
+ 
+ /** Where the game's camera is now (undefined before the player exists) */
+@@ -114,9 +95,9 @@ export const gameCamera = (): GameCamera | undefined => {
+     yaw += 180
+     pitch = -pitch
+   }
+-  const vehicle = entity === bot.entity ? bot.vehicle as { attributes?: Record<string, SyncedAttribute> } | null : undefined
+-  const distance = Math.max(zoomOf(entity) || DEFAULT_CAMERA_DISTANCE, zoomOf(vehicle ?? undefined))
++  const zoom = thirdPersonCode.maxZoom
++  if (!zoom) return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch, detached, entity }
+   const back = lookVector(yaw, pitch).scaled(-1)
+-  const at = eye.plus(back.scaled(maxZoom(eye, back, distance)))
++  const at = eye.plus(back.scaled(zoom(eye, back, pullBack(entity))))
+   return { x: at.x, y: at.y, z: at.z, yaw, pitch, detached, entity }
+ }
+diff --git a/src/thirdPersonCamera.ts b/src/thirdPersonCamera.ts
+new file mode 100644
+index 0000000..bf12c57
+--- /dev/null
++++ b/src/thirdPersonCamera.ts
+@@ -0,0 +1,96 @@
++import { Vec3 } from 'vec3'
++import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { options } from './optionsStorage'
++import { beforeRenderFrame } from './beforeRenderFrame'
++import { cameraEntity, pullBack, thirdPersonCode } from './gameCamera'
++
++/**
++ * (Orthros) The third-person camera's place as the vanilla client puts it (Camera.getMaxZoom), for the game's camera
++ * (gameCamera.ts: the fog, the locator bar, the world border's warning) and the renderer's own third-person camera
++ * (minecraft-renderer's WorldRendererThree.thirdPersonZoom, every frame), so that what is drawn is seen from where the fog is
++ * taken. Out of the page's first download (laterCode.ts, through water.ts): it comes once a world has shown, or at the
++ * first third-person view; until then the game's camera is the eyes and the renderer's its own voxel test.
++ */
++
++/** Camera.PROJECTION_Z_NEAR */
++const Z_NEAR = 0.05
++
++type ShapedBlock = { name: string, shapes?: number[][], getProperties?: () => Record<string, unknown> }
++
++/**
++ * ClipContext.Block.VISUAL: a block's visual shape (BlockBehaviour.getVisualShape, the same in 1.21.4, 26.3 and 26.4) — its
++ * collision shape, but none for glass (TransparentBlock: plain, stained and tinted glass, copper grates), panes and bars
++ * (IronBarsBlock) and powder snow; a fence's outline (1 high where it collides 1.5 high); a full block for mud and soul
++ * sand; a snow layer's own height (it collides a layer lower)
++ */
++const visualShapes = (block: ShapedBlock) => {
++  const { name, shapes } = block
++  if (name === 'glass' || name === 'tinted_glass' || name.endsWith('_stained_glass') || name.endsWith('copper_grate')
++    || name === 'glass_pane' || name.endsWith('_stained_glass_pane') || name === 'iron_bars' || name.endsWith('copper_bars')
++    || name === 'powder_snow') return undefined
++  if (name === 'mud' || name === 'soul_sand') return [[0, 0, 0, 1, 1, 1]]
++  if (name === 'snow') return [[0, 0, 0, 1, (Number(block.getProperties?.().layers) || 1) / 8, 1]]
++  if (name.endsWith('_fence')) return shapes?.map(([x0, y0, z0, x1, y1, z1]) => [x0, y0, z0, x1, Math.min(y1, 1), z1])
++  return shapes
++}
++
++/**
++ * Camera.getMaxZoom: the distance the camera can be pulled back along `back` (a unit vector) from `eye`, short of the first
++ * block any of 8 rays from around the eyes meets. 26.4 starts them as far around the eyes as the near plane's corners at
++ * least (getNearPlane(max(fov, the FOV option)).getTopLeft().length(), 0.1 at the least) and measures each hit from its own
++ * ray's start: the camera stays out of the block it meets — under water, in the water before a wall. Before 26.4, 0.1
++ * around the eyes and each hit measured from the eyes: the camera could end a little inside a wall (its fog then none).
++ * Visual shapes from 1.21.4 on (visualShapes), collision shapes before (not compared there): grass and flowers have none.
++ * A ray starting inside a block's shape meets it where it starts (VoxelShape.clip).
++ */
++export const maxZoom = (eye: Vec3, back: Vec3, distance: number) => {
++  const newer = versionToNumber(bot.version) >= versionToNumber('26.4')
++  const visual = versionToNumber(bot.version) >= versionToNumber('1.21.4')
++  let offset = 0.1
++  if (newer) {
++    const half = Math.tan((options.fov || 70) * Math.max(1, appViewer.playerState.reactive.fovMultiplier || 1) * Math.PI / 360)
++    offset = Math.max(0.1, Z_NEAR * Math.hypot(1, half, half * window.innerWidth / Math.max(1, window.innerHeight)))
++  }
++  let zoom = distance
++  for (let i = 0; i < 8; i++) {
++    const start = eye.offset(((i & 1) * 2 - 1) * offset, (((i >> 1) & 1) * 2 - 1) * offset, (((i >> 2) & 1) * 2 - 1) * offset)
++    let hit: Vec3 | undefined
++    try {
++      // (prismarine-world's matcher is given the ray's iterator too: its types say otherwise)
++      ;(bot.world as unknown as { raycast: (...args: unknown[]) => unknown }).raycast(start, back, zoom, (block: any, iter: any) => {
++        const shapes = visual ? visualShapes(block) : block.shapes
++        const intersect = shapes?.length ? iter.intersect(shapes, block.position) : null
++        // (the iterator gives a box the ray starts in by its entry behind the start)
++        if (intersect) hit = intersect.pos.minus(start).dot(back) < 0 ? start : intersect.pos
++        return !!intersect
++      })
++    } catch {
++      hit = undefined
++    }
++    if (hit) {
++      const reached = hit.distanceTo(newer ? start : eye)
++      if (reached < zoom) zoom = reached
++    }
++  }
++  return zoom
++}
++
++/** The renderer's third-person camera: `eye` its eyes, `back` the way it is pulled; the game's pull-back (pullBack), shortened */
++const thirdPersonZoom = (eye: { x: number, y: number, z: number }, back: { x: number, y: number, z: number }) => {
++  const entity = cameraEntity()
++  if (!entity?.position || !bot?.world) return Number.NaN
++  return maxZoom(new Vec3(eye.x, eye.y, eye.z), new Vec3(back.x, back.y, back.z), pullBack(entity))
++}
++
++thirdPersonCode.maxZoom = maxZoom
++
++let zoomGivenTo: Promise<void> | undefined
++// (given to each new world renderer — appViewer.worldReady —, looked for before each frame)
++beforeRenderFrame.push(() => {
++  const worldReady = appViewer?.worldReady
++  if (worldReady === undefined || worldReady === zoomGivenTo) return
++  zoomGivenTo = worldReady
++  void worldReady.then(() => {
++    if (zoomGivenTo === worldReady) (appViewer.backend?.backendMethods as { setThirdPersonZoom?: (zoom: typeof thirdPersonZoom) => void } | undefined)?.setThirdPersonZoom?.(thirdPersonZoom)
++  })
++})
+diff --git a/src/water.ts b/src/water.ts
+index e7b945b..9fe610f 100644
+--- a/src/water.ts
++++ b/src/water.ts
+@@ -10,7 +10,9 @@ import { isScoping } from './spyglassScope'
+ import { playerEffects } from './mineflayer/playerEffects'
+ import { eyesInDryBoat } from './mineflayer/blockBreaking'
+ import type { SoundCategory } from './sounds/soundMixer'
+-import { gameCamera } from './gameCamera'
++import { gameCamera, thirdPersonCode } from './gameCamera'
++import { later } from './laterCode'
++import { retrying } from './lazyRetry'
+ import { equipmentOverlays } from './equipmentOverlays'
+ import { closeScreenInPortal } from './portalScreens'
+ 
+@@ -111,6 +113,14 @@ const lightBrightness = (level: number, ambient: number) => {
+ 
+ let rendererOptionsWatched = false
+ 
++/**
++ * the third-person camera's code (thirdPersonCamera.ts: Camera.getMaxZoom, for the game's camera and the renderer's): out
++ * of the page's first download, ahead once a world has shown, or at the first third-person view
++ */
++// (r21: each load tried again 1 s then 2 s after a failure — lazyRetry.ts —, one load at a time: the tick's call below waits
++// on it, rather than starting an import() every tick while the link is down)
++const thirdPersonCamera = later(async () => retrying(async () => import('./thirdPersonCamera')))
++
+ customEvents.on('gameLoaded', () => {
+   const { reactive } = appViewer.playerState
+   if (!rendererOptionsWatched) {
+@@ -267,6 +277,7 @@ customEvents.on('gameLoaded', () => {
+     set('waterVision', eyesInWater ? Math.round(getWaterVision(waterVisionTime) * 1e4) / 1e4 : 0)
+     const camera = gameCamera()
+     set('cameraFluid', camera ? cameraFluidAt(new Vec3(camera.x, camera.y, camera.z), camera.yaw, camera.pitch) : null)
++    if (camera?.detached && !thirdPersonCode.maxZoom) void thirdPersonCamera().catch(() => {})
+ 
+     // the effects
+     set('nauseaIntensity', Math.round(effects.blendFactor('nausea') * 1e4) / 1e4)

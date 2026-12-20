@@ -2,7 +2,8 @@
 // The tables the web client's item tooltips and names need from the game itself (docs/browser-ports.md, "Minecraft
 // ports", "Item tooltips"), read from the official server Orthros installs for the private worlds (lock.json server, or
 // one of server.earlier: data/engines/<id>/, its release.json class path), written as the client's src/react/inventory/itemTooltipData.ts
-// (part of src-patches/0033-item-tooltips-names.patch):
+// (part of src-patches/0033-item-tooltips-names.patch), with what of it a join needs apart: the combat components'
+// defaults in itemComponentDefaults.ts beside it, the renamed keys in src/gameLanguageRenames.ts (its line of them):
 // - each item's default components that its tooltip shows (the game never sends an item's defaults): attribute
 //   modifiers (a sword's attack damage and speed, armour points…), a music disc's song, a rocket's flight duration, a
 //   beehive's bees and honey, a potion's empty contents and duration scale, a goat horn's instrument…; and how many
@@ -49,7 +50,12 @@ const pinned = pin ? { server: 'installed' } : lock.client.blockSounds.versions[
 const serverDir = opt('--server-dir')
 if (!pinned && !serverDir) { console.error(`lock.json server: no release of ${version} (server, server.earlier)`); process.exit(2) }
 const out = opt('--out')
-if (!out) { console.error('usage: item-tooltip-data.mjs --out <file> [--version <v>] [--server-dir <dir>] [--java <java>] [--protocol <protocol.json>]'); process.exit(2) }
+if (!out) { console.error('usage: item-tooltip-data.mjs --out <file> [--version <v>] [--server-dir <dir>] [--java <java>] [--protocol <protocol.json>] [--components-out <file>] [--renames-out <file>]'); process.exit(2) }
+// (the client's table — not --newer — is three files: itemTooltipData.ts, itemComponentDefaults.ts beside it, and the
+// renamed keys' line of src/gameLanguageRenames.ts)
+const componentsOut = opt('--components-out', path.join(path.dirname(out), 'itemComponentDefaults.ts'))
+const renamesOut = opt('--renames-out', path.join(path.dirname(out), '../../gameLanguageRenames.ts'))
+if (!newer && !fs.existsSync(renamesOut)) { console.error(`${renamesOut}: not found (--renames-out)`); process.exit(2) }
 const release = serverDir
   ? JSON.parse(fs.readFileSync(path.join(serverDir, 'release.json'), 'utf8'))
   : { version, ...officialServer(version, pinned) }
@@ -248,8 +254,15 @@ try {
     ']',
     '',
     '/** The language keys the game renames as it loads a language (lang/deprecated.json renamed): from → to */',
-    `export const RENAMED_KEYS: Record<string, string> = ${json(deprecated.renamed)}`,
+    "export { RENAMED_KEYS } from '../../gameLanguageRenames'",
     '',
+    "export { ITEM_COMPONENT_DEFAULTS, ITEM_COMPONENT_BASE } from './itemComponentDefaults'",
+    '',
+  ]
+  // (the tables combat reads — itemDefaults.ts, the swing, reach and use of a weapon —, a module of their own: a join loads
+  // them without the tooltips' tables; and the renamed keys, which the language loads, in gameLanguageRenames.ts beside
+  // its own — its line of them written again, the rest of it kept)
+  const componentLines = [
     '/**',
     ' * Each item\'s default value of the components the client acts on, in the shape a stack carrying one has (the',
     ' * protocol\'s), where it is not the value the other items share (ITEM_COMPONENT_BASE; absent there: none; null: this',
@@ -262,6 +275,9 @@ try {
     `export const ITEM_COMPONENT_BASE: Record<string, any> = ${json(componentBase)}`,
     '',
   ]
+  const renamedLine = /^export const RENAMED_KEYS: Record<string, string> = .*$/m
+  const renames = newer ? '' : fs.readFileSync(renamesOut, 'utf8')
+  if (!newer && (renames.match(new RegExp(renamedLine.source, 'gm')) ?? []).length !== 1) throw new Error(`${renamesOut}: no line \`export const RENAMED_KEYS: Record<string, string> = …\` (or several)`)
   // (--newer: the tables the client takes by version, a line each)
   const tables = {
     version: release.version,
@@ -277,6 +293,11 @@ try {
   fs.writeFileSync(out, newer
     ? `{\n${Object.entries(tables).map(([key, value]) => `"${key}": ${json(value)}`).join(',\n')}\n}\n`
     : lines.join('\n'))
+  if (!newer) {
+    fs.writeFileSync(componentsOut, componentLines.join('\n'))
+    fs.writeFileSync(renamesOut, renames.replace(renamedLine, () => `export const RENAMED_KEYS: Record<string, string> = ${json(deprecated.renamed)}`))
+    console.log(`${componentsOut}, ${renamesOut}: written too`)
+  }
   console.log(`${out}: ${Object.keys(defaults).length} items with defaults, ${dump.potions.length} potions, ${dump.effects.length} effects, ${Object.keys(deprecated.renamed).length} renamed keys, ${Object.keys(componentDefaults).length} items with their own combat components`)
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true })

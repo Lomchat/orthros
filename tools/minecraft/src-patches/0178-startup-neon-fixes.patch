@@ -1,0 +1,908 @@
+diff --git a/src/bugReport.ts b/src/bugReport.ts
+index 97a2157..dac4d8d 100644
+--- a/src/bugReport.ts
++++ b/src/bugReport.ts
+@@ -1,3 +1,4 @@
++import { onBotCreated } from './earlyBotPackets'
+ /**
+  * In-game "Report Problem": collects what is needed to act on a report (build, device, GPU, frame rate while playing, settings,
+  * server / version / proxy, world rendering state for "nothing is visible", changed keybindings and controls, recent errors) and opens the GitHub bug form with it prefilled, see bugReportBody.ts.
+@@ -48,7 +49,8 @@ const onFrame = (time: number) => {
+   if (frameTimes.length > MAX_FRAMES) frameTimes.shift()
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++
++onBotCreated(() => {
+   frameTimes.length = 0
+   cancelAnimationFrame(rafId)
+   lastFrameAt = 0
+diff --git a/src/debugCharts.ts b/src/debugCharts.ts
+index 9931fb4..d1c9452 100644
+--- a/src/debugCharts.ts
++++ b/src/debugCharts.ts
+@@ -12,6 +12,7 @@ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { miscUiState } from './globalState'
+ import { beforeRenderFrame } from './beforeRenderFrame'
+ import { DEBUG_ENTRY_DISPLAYS } from './debugScreenEntries'
++import { onBotCreated } from './earlyBotPackets'
+ 
+ /** LocalSampleLogger's capacity (SampleStorage): the last 240 samples */
+ export const SAMPLE_CAPACITY = 240
+@@ -215,10 +216,11 @@ const timeLocalServerTicks = () => {
+ /** a packet the protocol of this version has (the server would not understand another) */
+ const canSend = (name: string) => !!(bot?.registry as any)?.protocol?.play?.toServer?.types?.[`packet_${name}`]
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   for (const log of Object.values(debugSamples)) log.reset()
+   const client = bot._client as any
+   client.on('login', () => timeLocalServerTicks())
++  timeLocalServerTicks()
+   // (BandwidthDebugMonitor: the bytes the connection received, a sample each client tick)
+   let received = 0
+   let counted: unknown
+diff --git a/src/debugScreenEntries.ts b/src/debugScreenEntries.ts
+index 5bde5e6..fe922b1 100644
+--- a/src/debugScreenEntries.ts
++++ b/src/debugScreenEntries.ts
+@@ -13,6 +13,7 @@ import { gameText } from './gameLanguage'
+ import { getCursorEntity } from './mineflayer/cursorEntity'
+ import { biomesByChunkId } from './mineflayer/blockTints'
+ import { debugNetStats, tagsOf } from './debugScreen'
++import { onBotCreated } from './earlyBotPackets'
+ import {
+   type DebugEntryOutput, fixed, fluidStateOf, namespaced, positionLines, sectionRelativeLine, sortedProperties
+ } from './debugScreenFormat'
+@@ -118,7 +119,7 @@ const blockPosition = () => position().floored()
+ 
+ /** the types the server sends with its chunks (sendToClient), as its last chunk had them */
+ export const clientHeightmaps = new Set<string>(['WORLD_SURFACE', 'MOTION_BLOCKING'])
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   clientHeightmaps.clear()
+   clientHeightmaps.add('WORLD_SURFACE').add('MOTION_BLOCKING')
+   // (1.21.5 on: a list of typed heightmaps; before, an NBT compound by type name)
+diff --git a/src/earlyBotPackets.ts b/src/earlyBotPackets.ts
+new file mode 100644
+index 0000000..4aa5068
+--- /dev/null
++++ b/src/earlyBotPackets.ts
+@@ -0,0 +1,155 @@
++// (Orthros) Captures packets and events that arrive during configuration/login/spawn before lazy-loaded
++// modules (InGameUi, Inventory, botSoundSystem, operator screens) have mounted, and provides `onBotCreated`
++// so late-loaded modules attach to an already-created live bot instead of missing `mineflayerBotCreated`.
++
++export interface EarlyBotPackets {
++  registryData: any[]
++  login: any | undefined
++  declareRecipes: any | undefined
++  tradeList: any | undefined
++  declareCommands: any | undefined
++  chatSuggestions: any[]
++  permissionStatus: { entityId: number, entityStatus: number } | undefined
++  difficulty: any | undefined
++  gameRuleValues: any | undefined
++  testInstanceBlockStatus: any | undefined
++  deathCombatEvent: { kind: 'death_combat_event' | 'combat_event', packet: any } | undefined
++  chatMessages: Array<[any, any, any, any]>
++  titles: Array<{ event: string, args: any[] }>
++}
++
++const emptyState = (): EarlyBotPackets => ({
++  registryData: [],
++  login: undefined,
++  declareRecipes: undefined,
++  tradeList: undefined,
++  declareCommands: undefined,
++  chatSuggestions: [],
++  permissionStatus: undefined,
++  difficulty: undefined,
++  gameRuleValues: undefined,
++  testInstanceBlockStatus: undefined,
++  deathCombatEvent: undefined,
++  chatMessages: [],
++  titles: [],
++})
++
++export const earlyBotPackets: EarlyBotPackets = emptyState()
++
++let chatBuffering = false
++let titleBuffering = false
++
++const REGISTRY_IDS = new Set(['jukebox_song', 'damage_type', 'block_sound_set', 'dimension_type'])
++
++const TITLE_CLIENT_EVENTS = ['set_title_text', 'set_title_subtitle', 'action_bar', 'set_title_time', 'clear_titles', 'title'] as const
++
++const attachEarlyListeners = () => {
++  Object.assign(earlyBotPackets, emptyState())
++  chatBuffering = true
++  titleBuffering = true
++  const b = (globalThis as any).bot
++  if (!b?._client) return
++  const client = b._client
++
++  client.on('registry_data', (packet: any) => {
++    const id = String(packet?.id ?? '').replace(/^minecraft:/, '')
++    if (packet?.codec || REGISTRY_IDS.has(id)) {
++      earlyBotPackets.registryData.push(packet)
++    }
++  })
++  client.on('login', (packet: any) => {
++    earlyBotPackets.login = packet
++  })
++  client.on('declare_recipes', (packet: any) => {
++    earlyBotPackets.declareRecipes = packet
++  })
++  for (const name of ['trade_list', 'MC|TrList', 'minecraft:trader_list']) {
++    client.on(name, (packet: any) => {
++      earlyBotPackets.tradeList = packet
++    })
++  }
++  client.on('declare_commands', (packet: any) => {
++    earlyBotPackets.declareCommands = packet
++  })
++  client.on('chat_suggestions', (packet: any) => {
++    earlyBotPackets.chatSuggestions.push(packet)
++  })
++  client.on('entity_status', (packet: any) => {
++    if (packet && packet.entityStatus >= 24 && packet.entityStatus <= 28) {
++      earlyBotPackets.permissionStatus = packet
++    }
++  })
++  client.on('difficulty', (packet: any) => {
++    earlyBotPackets.difficulty = packet
++  })
++  client.on('game_rule_values', (packet: any) => {
++    earlyBotPackets.gameRuleValues = packet
++  })
++  client.on('test_instance_block_status', (packet: any) => {
++    earlyBotPackets.testInstanceBlockStatus = packet
++  })
++  client.on('death_combat_event', (packet: any) => {
++    earlyBotPackets.deathCombatEvent = { kind: 'death_combat_event', packet }
++  })
++  client.on('combat_event', (packet: any) => {
++    if (packet?.event === 2 || packet?.event === 'entity_dead') {
++      earlyBotPackets.deathCombatEvent = { kind: 'combat_event', packet }
++    }
++  })
++  b.on('message', (jsonMsg: any, position: any, sender?: any, verified?: any) => {
++    if (!chatBuffering || position === 'game_info') return
++    earlyBotPackets.chatMessages.push([jsonMsg, position, sender, verified])
++    if (earlyBotPackets.chatMessages.length > 200) earlyBotPackets.chatMessages.shift()
++  })
++  for (const event of TITLE_CLIENT_EVENTS) {
++    client.on(event, (...args: any[]) => {
++      if (!titleBuffering) return
++      earlyBotPackets.titles.push({ event, args })
++      if (earlyBotPackets.titles.length > 50) earlyBotPackets.titles.shift()
++    })
++  }
++  b.on('actionBar', (...args: any[]) => {
++    if (!titleBuffering) return
++    earlyBotPackets.titles.push({ event: 'actionBar', args })
++    if (earlyBotPackets.titles.length > 50) earlyBotPackets.titles.shift()
++  })
++  b.on('respawn', () => {
++    earlyBotPackets.deathCombatEvent = undefined
++  })
++  b.on('windowClose', (win: any) => {
++    if (earlyBotPackets.tradeList && (!win || win.id === earlyBotPackets.tradeList.windowId)) {
++      earlyBotPackets.tradeList = undefined
++    }
++  })
++}
++
++if (typeof (globalThis as any).customEvents !== 'undefined') {
++  ;(globalThis as any).customEvents.on('mineflayerBotCreated', attachEarlyListeners)
++}
++
++export const drainEarlyChatMessages = () => {
++  chatBuffering = false
++  return earlyBotPackets.chatMessages.splice(0)
++}
++
++export const drainEarlyTitles = () => {
++  titleBuffering = false
++  return earlyBotPackets.titles.splice(0)
++}
++
++/**
++ * Runs `handler` on every future `mineflayerBotCreated`, and immediately once if a live `bot` already exists
++ * (when the module is loaded lazily after `mineflayerBotCreated` already fired).
++ */
++export const onBotCreated = (handler: () => void) => {
++  const ev = (globalThis as any).customEvents
++  ev?.on('mineflayerBotCreated', handler)
++  const b = (globalThis as any).bot
++  if (b?._client && !b._client.ended) {
++    try {
++      handler()
++    } catch (err) {
++      console.error('[onBotCreated]', err)
++    }
++  }
++}
+diff --git a/src/gameplay.ts b/src/gameplay.ts
+index d2941ff..ec16589 100644
+--- a/src/gameplay.ts
++++ b/src/gameplay.ts
+@@ -1,5 +1,8 @@
+ /* eslint-disable import/order */
+ import * as nbt from 'prismarine-nbt'
++import './earlyBotPackets'
++import './react/hudBarsState'
++import './locatorBar'
+ import './entities'
+ import './particles'
+ import './mineflayer/scoreboardCompat'
+@@ -1203,6 +1206,14 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+       miscUiState.loadedServerIndex = connectOptions.serverIndex ?? ''
+       customEvents.emit('gameLoaded')
+ 
++      // (Orthros) Start the world sound system and block break particles right after the world shows
++      void import('./sounds/botSoundSystem').catch(err => console.error('botSoundSystem load failed', err))
++      if (singleplayer && localServer?.options?.worldFolder) {
++        void import('./worldScreens').then(({ watchWorldIcons }) => {
++          watchWorldIcons(() => !fsState.isReadonly)
++        }).catch(() => {})
++      }
++
+       void import('./inventoryWindows').then(({ onGameLoad }) => {
+         if (ended) return
+         bot.off('windowOpen', onEarlyWindowOpen)
+diff --git a/src/opTools.ts b/src/opTools.ts
+index 3fb2ee5..c25635a 100644
+--- a/src/opTools.ts
++++ b/src/opTools.ts
+@@ -1,3 +1,4 @@
++import { earlyBotPackets, onBotCreated } from './earlyBotPackets'
+ // Orthros: the game's operator tools, as Minecraft: Java Edition 26.3 has them (docs/browser-ports.md, "Minecraft ports").
+ // - The game-master blocks' screens — command blocks (impulse, chain, repeating) and the command block minecart,
+ //   structure blocks, jigsaw blocks, test blocks and test instance blocks — open on the client as the game's do: where
+@@ -275,10 +276,11 @@ subscribeKey(debugScreenState, 'permissionLevel', () => {
+   if (!hasGameMasterPermission() && !miscUiState.singleplayer) closeWorldScreens()
+ })
+ 
++
+ const samePosition = (target: GameMasterTarget | null, position: { x: number, y: number, z: number } | undefined) => !!target && !!position && target.entityId === undefined
+   && position.x === target.x && position.y === target.y && position.z === target.z
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   opToolsState.target = null
+   opToolsState.dataReceived = 0
+   opToolsState.testStatus = null
+@@ -286,19 +288,25 @@ customEvents.on('mineflayerBotCreated', () => {
+   opToolsState.difficultyLocked = false
+   opToolsState.gameRules = null
+   const client = bot._client as any
+-  client.on('difficulty', (packet: any) => {
++  const onDifficulty = (packet: any) => {
+     opToolsState.difficulty = difficultyOf(packet.difficulty) ?? opToolsState.difficulty
+     opToolsState.difficultyLocked = !!packet.difficultyLocked
+-  })
+-  client.on('game_rule_values', (packet: any) => {
++  }
++  const onGameRuleValues = (packet: any) => {
+     const values: Record<string, string> = {}
+     for (const { name, value } of packet.values ?? []) values[String(name).replace(/^minecraft:/, '')] = String(value)
+     opToolsState.gameRules = values
+-  })
+-  client.on('test_instance_block_status', (packet: any) => {
++  }
++  const onTestStatus = (packet: any) => {
+     if (opToolsState.target?.kind !== 'test_instance_block') return
+     opToolsState.testStatus = { status: packet.status, size: packet.size ?? undefined }
+-  })
++  }
++  client.on('difficulty', onDifficulty)
++  client.on('game_rule_values', onGameRuleValues)
++  client.on('test_instance_block_status', onTestStatus)
++  if (earlyBotPackets.difficulty) onDifficulty(earlyBotPackets.difficulty)
++  if (earlyBotPackets.gameRuleValues) onGameRuleValues(earlyBotPackets.gameRuleValues)
++  if (earlyBotPackets.testInstanceBlockStatus) onTestStatus(earlyBotPackets.testInstanceBlockStatus)
+   // (the block's data, as the server sends it: a command block's screen takes it — ClientPacketListener.handleBlockEntityData)
+   bot.on('blockEntityData' as any, (block: Block | null) => {
+     if (samePosition(opToolsState.target, block?.position)) opToolsState.dataReceived++
+diff --git a/src/react/BedTime.tsx b/src/react/BedTime.tsx
+index a44fe70..a6d1cb3 100644
+--- a/src/react/BedTime.tsx
++++ b/src/react/BedTime.tsx
+@@ -3,6 +3,7 @@ import { proxy, subscribe, useSnapshot } from 'valtio'
+ import { activeModalStack, hideModal, miscUiState, showModal } from '../globalState'
+ import { updateBedView } from '../bedView'
+ import { chatShowsDraft } from '../chatDraft'
++import { onBotCreated } from '../earlyBotPackets'
+ import Button from './Button'
+ import { chatInputValueGlobal } from './chatState'
+ import { useIsModalActive } from './utilsApp'
+@@ -41,7 +42,7 @@ export const sleepOverlayAlpha = (sleepTimer: number) => {
+   return Math.max(0, Math.trunc(220 * g))
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   bedState.sleeping = false
+   bedState.sleepTimer = 0
+   let ticks = 0
+@@ -148,6 +149,7 @@ customEvents.on('mineflayerBotCreated', () => {
+     bedState.sleepTimer = 0
+     updateBedView(false)
+   })
++  if (bot.isSleeping) setSleeping(true)
+ })
+ 
+ export default () => {
+diff --git a/src/react/BossBarOverlayProvider.tsx b/src/react/BossBarOverlayProvider.tsx
+index f12fa70..5bb4a05 100644
+--- a/src/react/BossBarOverlayProvider.tsx
++++ b/src/react/BossBarOverlayProvider.tsx
+@@ -7,7 +7,17 @@ import BossBar, { BossBarType } from './BossBarOverlay'
+ 
+ export default () => {
+   const { currentTouch } = useSnapshot(miscUiState)
+-  const [bossBars, setBossBars] = useState(new Map<string, BossBarType>())
++  const [bossBars, setBossBars] = useState(() => {
++    const initial = new Map<string, BossBarType>()
++    const existing = (bot as any)?.bossBars
++    if (existing) {
++      const list = Array.isArray(existing) ? existing : Object.values(existing)
++      for (const bar of list as BossBarType[]) {
++        if (bar?.entityUUID) initial.set(bar.entityUUID, { ...bar, lastUpdated: Date.now() })
++      }
++    }
++    return initial
++  })
+   const addBossBar = (bossBar: BossBarType) => {
+     setBossBars(prevBossBars => new Map(prevBossBars.set(bossBar.entityUUID, {
+       ...bossBar,
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index e1958fe..f56bd80 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -25,6 +25,7 @@ import { useTypingIndicatorText } from './useTypingIndicatorText'
+ import MessageFormattedString from './MessageFormattedString'
+ import { subscribeKey } from 'valtio/utils'
+ import { debugScreenState } from '../debugScreen'
++import { drainEarlyChatMessages } from '../earlyBotPackets'
+ 
+ const TypingIndicatorOverlay = () => {
+   const typingIndicatorText = useTypingIndicatorText()
+@@ -110,7 +111,7 @@ const ChatProviderBase = () => {
+ 
+   useEffect(() => {
+     // (mineflayer's message event: a player's sender UUID and whether its signature checked out, after the position)
+-    bot.addListener('message', (jsonMsg, position, sender?: string | null, verified?: boolean) => {
++    const onMessage = (jsonMsg, position, sender?: string | null, verified?: boolean) => {
+       if (position === 'game_info') return // ignore action bar messages, they are handled by the TitleProvider
+       const kind = chatMessageKind(position, sender, verified, () => jsonMsg.toString())
+       const signature = kind.source === 'player' ? signaturesRef.current?.take() : undefined
+@@ -215,7 +216,12 @@ const ChatProviderBase = () => {
+       }
+       if (kind.source === 'player') chatQueue.handle(show, signature)
+       else show()
+-    })
++    }
++    bot.addListener('message', onMessage)
++    for (const args of drainEarlyChatMessages()) onMessage(...args)
++    return () => {
++      bot.removeListener('message', onMessage)
++    }
+   }, [])
+ 
+   const restricted = chatRestrictedNotice()
+diff --git a/src/react/DeathScreenProvider.tsx b/src/react/DeathScreenProvider.tsx
+index 253e7f7..08a58b7 100644
+--- a/src/react/DeathScreenProvider.tsx
++++ b/src/react/DeathScreenProvider.tsx
+@@ -10,6 +10,7 @@ import { MessageFormatPart, formatMessage, textComponentOf } from '../chatUtils'
+ import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from '../globalState'
+ import { performRespawn, showsDeathScreen } from '../gameEvents'
+ import { options } from '../optionsStorage'
++import { earlyBotPackets, onBotCreated } from '../earlyBotPackets'
+ import DeathScreen from './DeathScreen'
+ import { useIsModalActive } from './utilsApp'
+ 
+@@ -60,7 +61,7 @@ const respawn = () => {
+   performRespawn()
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   closeDeathScreen()
+   const onDeathMessage = (packet: { playerId?: number, message?: unknown }) => {
+     if (packet.playerId !== bot.entity?.id) return
+@@ -84,6 +85,11 @@ customEvents.on('mineflayerBotCreated', () => {
+   })
+   bot.on('respawn', closeDeathScreen)
+   bot.on('spawn', closeDeathScreen)
++  if (earlyBotPackets.deathCombatEvent) {
++    onDeathMessage(earlyBotPackets.deathCombatEvent.packet)
++  } else if (typeof bot.health === 'number' && bot.health <= 0 && !deathScreenState.open) {
++    openDeathScreen(null)
++  }
+ })
+ 
+ export default () => {
+diff --git a/src/react/TitleProvider.tsx b/src/react/TitleProvider.tsx
+index 4a6ff7e..ca7c9e0 100644
+--- a/src/react/TitleProvider.tsx
++++ b/src/react/TitleProvider.tsx
+@@ -3,6 +3,7 @@ import mojangson from 'mojangson'
+ import nbt from 'prismarine-nbt'
+ import type { ClientOnMap } from '../generatedServerPackets'
+ import { clientClock } from '../gameClock'
++import { drainEarlyTitles } from '../earlyBotPackets'
+ import Title from './Title'
+ import type { TitleTimes } from './Title'
+ 
+@@ -60,9 +61,11 @@ export default () => {
+     const setOverlayMessage = (text: Text, animate = false) => setOverlay({ text, animate, shownAt: clientClock.now() })
+     // (each listener taken off when the titles go: a game's interface may be mounted again)
+     const listeners: Array<[any, string, (...args: any[]) => void]> = []
++    const handlers = new Map<string, (...args: any[]) => void>()
+     const on = (emitter: any, event: string, listener: (...args: any[]) => void) => {
+       emitter.on(event, listener)
+       listeners.push([emitter, event, listener])
++      handlers.set(event, listener)
+     }
+ 
+     // todo move to mineflayer
+@@ -122,6 +125,9 @@ export default () => {
+           break
+       }
+     })
++    for (const item of drainEarlyTitles()) {
++      handlers.get(item.event)?.(...item.args)
++    }
+     return () => {
+       for (const [emitter, event, listener] of listeners) emitter.removeListener(event, listener)
+     }
+diff --git a/src/react/commandSuggestionsController.ts b/src/react/commandSuggestionsController.ts
+index 75fb218..ecaa712 100644
+--- a/src/react/commandSuggestionsController.ts
++++ b/src/react/commandSuggestionsController.ts
+@@ -1,3 +1,4 @@
++import { earlyBotPackets, onBotCreated } from '../earlyBotPackets'
+ // The chat screen's command line as vanilla's CommandSuggestions drives it, beside the input of Chat.tsx: what the
+ // client knows from the server (its command tree, its custom chat completions, the player's permission level, the
+ // online players), the suggestions list (Tab and Shift+Tab cycle and fill in, Up and Down move in it, Esc hides it),
+@@ -152,7 +153,8 @@ export const suggestionSource: SuggestionSource = {
+   },
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++
++onBotCreated(() => {
+   server.tree = undefined
+   server.customCompletions = new Set()
+   server.permissionLevel = 0
+@@ -160,7 +162,7 @@ customEvents.on('mineflayerBotCreated', () => {
+   server.pending = undefined
+   commandTreeState.version++
+   const client = bot._client as unknown as import('events').EventEmitter
+-  client.on('declare_commands', (packet: { nodes: PacketNode[], rootIndex: number }) => {
++  const onDeclareCommands = (packet: { nodes: PacketNode[], rootIndex: number }) => {
+     try {
+       server.tree = new CommandTree(packet)
+     } catch (err) {
+@@ -168,9 +170,8 @@ customEvents.on('mineflayerBotCreated', () => {
+       server.tree = undefined
+     }
+     commandTreeState.version++
+-  })
+-  // (vanilla's ClientSuggestionProvider.modifyCustomCompletions: add, remove, set)
+-  client.on('chat_suggestions', (packet: { action: number, entries: string[] }) => {
++  }
++  const onChatSuggestions = (packet: { action: number, entries: string[] }) => {
+     switch (packet.action) {
+       case 0: {
+         for (const entry of packet.entries) server.customCompletions.add(entry)
+@@ -185,7 +186,16 @@ customEvents.on('mineflayerBotCreated', () => {
+         break
+       }
+     }
+-  })
++  }
++  const onEntityStatus = (packet: { entityId: number, entityStatus: number }) => {
++    if (packet.entityStatus >= 24 && packet.entityStatus <= 28 && packet.entityId === bot.entity?.id) server.permissionLevel = packet.entityStatus - 24
++  }
++  const onLogin = (packet: { worldNames?: string[] }) => {
++    if (packet.worldNames?.length) server.levels = packet.worldNames.map(n => (n.includes(':') ? n : `minecraft:${n}`))
++  }
++  client.on('declare_commands', onDeclareCommands)
++  // (vanilla's ClientSuggestionProvider.modifyCustomCompletions: add, remove, set)
++  client.on('chat_suggestions', onChatSuggestions)
+   client.on('tab_complete', (packet: { transactionId?: number, start?: number, length?: number, matches?: Array<{ match: string, tooltip?: unknown } | string> }) => {
+     const { pending } = server
+     if (!pending || packet.transactionId !== pending.id) return
+@@ -196,12 +206,12 @@ customEvents.on('mineflayerBotCreated', () => {
+     pending.resolve(list.length ? { range, list } : emptySuggestions())
+   })
+   // (the player's permission level: entity events 24 to 28 for the player)
+-  client.on('entity_status', (packet: { entityId: number, entityStatus: number }) => {
+-    if (packet.entityStatus >= 24 && packet.entityStatus <= 28 && packet.entityId === bot.entity?.id) server.permissionLevel = packet.entityStatus - 24
+-  })
+-  client.on('login', (packet: { worldNames?: string[] }) => {
+-    if (packet.worldNames?.length) server.levels = packet.worldNames.map(n => (n.includes(':') ? n : `minecraft:${n}`))
+-  })
++  client.on('entity_status', onEntityStatus)
++  client.on('login', onLogin)
++  if (earlyBotPackets.declareCommands) onDeclareCommands(earlyBotPackets.declareCommands)
++  for (const pkt of earlyBotPackets.chatSuggestions) onChatSuggestions(pkt)
++  if (earlyBotPackets.permissionStatus) onEntityStatus(earlyBotPackets.permissionStatus)
++  if (earlyBotPackets.login) onLogin(earlyBotPackets.login)
+ })
+ 
+ export const hasCommandTree = () => !!server.tree
+diff --git a/src/react/inventory/StationLayers.tsx b/src/react/inventory/StationLayers.tsx
+index 8ae9600..b4f0b15 100644
+--- a/src/react/inventory/StationLayers.tsx
++++ b/src/react/inventory/StationLayers.tsx
+@@ -51,13 +51,14 @@ import {
+ } from './stationLists'
+ import { Sprite, useSprite } from './WindowLayers'
+ import { SmithingArmorStand } from './SmithingArmorStand'
++import { earlyBotPackets, onBotCreated } from '../../earlyBotPackets'
+ 
+ // ---------------------------------------------------------------- the bot's
+ /** The server's stonecutter recipes (declare_recipes, at the join and at each reload), and their revision */
+ let recipes: StonecutterRecipes = {}
+ let recipesRevision = 0
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   recipes = {}
+   recipesRevision++
+   let Item: ReturnType<typeof PItem> | undefined
+@@ -71,12 +72,14 @@ customEvents.on('mineflayerBotCreated', () => {
+       return null
+     }
+   }
+-  bot._client.on('declare_recipes' as any, (packet: any) => {
++  const onDeclareRecipes = (packet: any) => {
+     const read = readStonecutterRecipes(packet, fromNotch)
+     if (!read) return
+     recipes = read
+     recipesRevision++
+-  })
++  }
++  bot._client.on('declare_recipes' as any, onDeclareRecipes)
++  if (earlyBotPackets.declareRecipes) onDeclareRecipes(earlyBotPackets.declareRecipes)
+ })
+ 
+ /** The lists' lookups: the server's tags, the version's items */
+diff --git a/src/react/inventory/merchant.ts b/src/react/inventory/merchant.ts
+index e454c7b..a1ae92c 100644
+--- a/src/react/inventory/merchant.ts
++++ b/src/react/inventory/merchant.ts
+@@ -12,6 +12,7 @@ import type { InventoryAction, InventoryWindowState, ItemStack, TradeOffer, Vill
+ import { gameText } from '../../gameLanguage'
+ import { activeModalStack } from '../../globalState'
+ import { buildItemMapper } from './sharedConnectorSetup'
++import { earlyBotPackets, onBotCreated } from '../../earlyBotPackets'
+ import { isRepeatKey } from './repeatKey'
+ import { activeOffer, costACount, isOutOfStock, Merchant, merchantFromTradeList, MerchantOffer, ResultTake, takeResult, tryMoveItems } from './merchantOffers'
+ 
+@@ -28,7 +29,7 @@ const openMerchant = () => {
+   return merchant && win && win.id === merchant.windowId ? merchant : null
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   merchant = null
+   let Item: ReturnType<typeof PItem> | undefined
+   const onTradeList = (packet: any) => {
+@@ -45,6 +46,7 @@ customEvents.on('mineflayerBotCreated', () => {
+   bot.on('windowClose', (win: any) => {
+     if (merchant && (!win || win.id === merchant.windowId)) merchant = null
+   })
++  if (earlyBotPackets.tradeList) onTradeList(earlyBotPackets.tradeList)
+ })
+ 
+ /** A copy of a stack with `count` of it: its data components' list and map copied (the components themselves shared) */
+diff --git a/src/shims/minecraftData.ts b/src/shims/minecraftData.ts
+index acb04d8..e414714 100644
+--- a/src/shims/minecraftData.ts
++++ b/src/shims/minecraftData.ts
+@@ -187,7 +187,9 @@ window._LOAD_MC_DATA = async (version?: string) => {
+     const count = version ? partsFor(version) : Math.max(partsMerged, 1)
+     const needCore = partsMerged < count
+     await languageFirst()
+-    const needLang = !currentLang.texts && !!mcDataParts.langFiles?.length && langPartsMerged < count
++    // (1.12 and earlier use pre-flattening tile.*/item.* keys that modern fr_fr.json lacks: load English fallback)
++    const isPreFlattening = !!version && /^\d+(\.\d+)*$/.test(version) && versionToNumber(version) < versionToNumber('1.13')
++    const needLang = (!currentLang.texts || isPreFlattening) && !!mcDataParts.langFiles?.length && langPartsMerged < count
+     if (!needCore && !needLang) return
+     dataStatus = 'loading'
+     try {
+diff --git a/src/sounds/ambientSounds.ts b/src/sounds/ambientSounds.ts
+index 226f55f..1b726f5 100644
+--- a/src/sounds/ambientSounds.ts
++++ b/src/sounds/ambientSounds.ts
+@@ -3,6 +3,7 @@ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import type { SoundLoop, SoundLoops } from './soundLoops'
+ import { AMBIENT_SOUNDS_ATTRIBUTE, ambientSoundsOf, Moodiness, NO_AMBIENT_SOUNDS, parseAmbientSoundsAttribute, stripNamespace, type AmbientSoundSettings, type PlaySound } from './ambientSettings'
++import { earlyBotPackets, onBotCreated } from '../earlyBotPackets'
+ 
+ export type { PlaySound } from './ambientSettings'
+ 
+@@ -24,26 +25,29 @@ interface DimensionInfo { ambient?: AmbientSoundSettings, hasSkyLight?: boolean,
+ /** the dimension types the server described (26.x registry data, before the world: kept from the bot's creation) */
+ const dimensionTypes = new Map<string, DimensionInfo>()
+ 
+-customEvents.on('mineflayerBotCreated', () => {
+-  dimensionTypes.clear()
+-  ;(bot._client as any).on('registry_data', (packet: any) => {
+-    if (typeof packet?.id !== 'string' || stripNamespace(packet.id) !== 'dimension_type' || !Array.isArray(packet.entries)) return
+-    for (const entry of packet.entries) {
+-      if (!entry?.value || typeof entry.key !== 'string') continue
+-      try {
+-        const element = nbt.simplify(entry.value)
+-        const attributes = element?.attributes
+-        dimensionTypes.set(stripNamespace(entry.key), {
+-          // (a dimension type with attributes and none of these: no ambient sounds there)
+-          ambient: attributes ? (attributes[AMBIENT_SOUNDS_ATTRIBUTE] ? parseAmbientSoundsAttribute(attributes[AMBIENT_SOUNDS_ATTRIBUTE]) : NO_AMBIENT_SOUNDS) : undefined,
+-          hasSkyLight: typeof element?.has_skylight === 'number' || typeof element?.has_skylight === 'boolean' ? !!element.has_skylight : undefined,
+-          attributes
+-        })
+-      } catch (err) {
+-        console.warn('Dimension type not read for its ambient sounds:', entry.key, err)
+-      }
++const applyDimensionTypeRegistry = (packet: any) => {
++  if (typeof packet?.id !== 'string' || stripNamespace(packet.id) !== 'dimension_type' || !Array.isArray(packet.entries)) return
++  for (const entry of packet.entries) {
++    if (!entry?.value || typeof entry.key !== 'string') continue
++    try {
++      const element = nbt.simplify(entry.value)
++      const attributes = element?.attributes
++      dimensionTypes.set(stripNamespace(entry.key), {
++        // (a dimension type with attributes and none of these: no ambient sounds there)
++        ambient: attributes ? (attributes[AMBIENT_SOUNDS_ATTRIBUTE] ? parseAmbientSoundsAttribute(attributes[AMBIENT_SOUNDS_ATTRIBUTE]) : NO_AMBIENT_SOUNDS) : undefined,
++        hasSkyLight: typeof element?.has_skylight === 'number' || typeof element?.has_skylight === 'boolean' ? !!element.has_skylight : undefined,
++        attributes
++      })
++    } catch (err) {
++      console.warn('Dimension type not read for its ambient sounds:', entry.key, err)
+     }
+-  })
++  }
++}
++
++onBotCreated(() => {
++  dimensionTypes.clear()
++  for (const packet of earlyBotPackets.registryData) applyDimensionTypeRegistry(packet)
++  ;(bot._client as any).on('registry_data', applyDimensionTypeRegistry)
+ })
+ 
+ /** What the server said of the dimension type the player is in (26.x), if anything */
+diff --git a/src/sounds/blockSounds.ts b/src/sounds/blockSounds.ts
+index fa4a094..d8c5194 100644
+--- a/src/sounds/blockSounds.ts
++++ b/src/sounds/blockSounds.ts
+@@ -86,11 +86,11 @@ const sentSet = (set: any): BlockSoundType => ({
+ 
+ let watching: unknown
+ /** The block sounds of the server a connection joins: today's table until it sends its own sets (26.4 on) */
+-export const watchBlockSounds = (client: { on (event: 'registry_data', listener: (packet: any) => unknown): unknown }) => {
++export const watchBlockSounds = (client: { on (event: 'registry_data', listener: (packet: any) => unknown): unknown }, initialPackets?: any[]) => {
+   useTable(base)
+   const watched = {}
+   watching = watched
+-  client.on('registry_data', async ({ id, entries }: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
++  const handleRegistryData = async ({ id, entries }: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
+     if (String(id).replace(/^minecraft:/, '') !== 'block_sound_set' || !Array.isArray(entries)) return
+     try {
+       const sent = new Map<string, BlockSoundType>()
+@@ -103,7 +103,11 @@ export const watchBlockSounds = (client: { on (event: 'registry_data', listener:
+       // nothing handles ends a join — index.ts handleError)
+       console.warn('the block sounds of this version are missing', err)
+     }
+-  })
++  }
++  client.on('registry_data', handleRegistryData)
++  if (initialPackets) {
++    for (const pkt of initialPackets) void handleRegistryData(pkt)
++  }
+ }
+ 
+ export const isAirBlock = (name: string | undefined) => !name || name === 'air' || name === 'cave_air' || name === 'void_air'
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index fd65725..c7bd833 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -53,7 +53,7 @@ const OWN_AND_SERVER_SOUNDS = new Set(['entity.player.burp'])
+ 
+ /** (Orthros) each world shown, its number: one whose sound map came after the player left is not set up */
+ let worldsShown = 0
+-subscribeKey(miscUiState, 'gameLoaded', async () => {
++const onSoundSystemGameLoaded = async () => {
+   const shown = ++worldsShown
+   if (!miscUiState.gameLoaded) {
+     soundMap?.quit()
+@@ -300,10 +300,11 @@ subscribeKey(miscUiState, 'gameLoaded', async () => {
+       await soundFileUrl(url, 'low')
+     }
+   }, 10_000)
+-})
++}
++subscribeKey(miscUiState, 'gameLoaded', () => { void onSoundSystemGameLoaded() })
+ 
+ // Break particles: registered independently of sound system
+-subscribeKey(miscUiState, 'gameLoaded', () => {
++const onBreakParticlesGameLoaded = () => {
+   if (!miscUiState.gameLoaded) return
+ 
+   function buildFloorMap (x: number, y: number, z: number): number[] {
+@@ -369,7 +370,14 @@ subscribeKey(miscUiState, 'gameLoaded', () => {
+     const biomeName = terrainParticleTint(block.stateId, pos)
+     getThreeJsRendererMethods()?.spawnBlockCrackParticle(pos.x, pos.y, pos.z, face, block.name, floorMap, biomeName)
+   })
+-})
++}
++subscribeKey(miscUiState, 'gameLoaded', onBreakParticlesGameLoaded)
++
++// (Orthros) When loaded lazily right after gameLoaded became true, start immediately for the active world
++if (miscUiState.gameLoaded && (globalThis as any).bot) {
++  void onSoundSystemGameLoaded()
++  onBreakParticlesGameLoaded()
++}
+ 
+ // (the packs in use changed: their sounds.json read again)
+ subscribeKey(resourcePackState, 'revision', async () => {
+diff --git a/src/sounds/customSoundSystem.ts b/src/sounds/customSoundSystem.ts
+index 6c32049..f286f36 100644
+--- a/src/sounds/customSoundSystem.ts
++++ b/src/sounds/customSoundSystem.ts
+@@ -1,6 +1,7 @@
+ import { loadOrPlaySound, stopAllSounds, stopSounds } from '../basicSounds'
+ import { options } from '../optionsStorage'
+ import { soundCategoryOf, stopSoundMatch } from './soundMixer'
++import { onBotCreated } from '../earlyBotPackets'
+ 
+ const customSoundSystem = () => {
+   bot._client.on('named_sound_effect', packet => {
+@@ -39,6 +40,6 @@ const customSoundSystem = () => {
+   })
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   customSoundSystem()
+ })
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+index e2a66a1..0762d23 100644
+--- a/src/sounds/gameplaySounds.ts
++++ b/src/sounds/gameplaySounds.ts
+@@ -15,6 +15,7 @@ import { placedBlockName } from '../mineflayer/useItemHands'
+ import { solidBucketPlaceSound } from '../mineflayer/blockUsePrediction'
+ import type { SoundMap } from './soundsMap'
+ import { isAirBlock, watchBlockSounds, type BlockSoundCategory } from './blockSounds'
++import { earlyBotPackets, onBotCreated } from '../earlyBotPackets'
+ import { FallSoundTracker, StepSoundTracker, type BlockAt, type FallState, type MovementSound, type StepBlock } from './stepSounds'
+ import { entitySoundCategory, type SoundCategory } from './soundMixer'
+ import { currentBlockName } from './olderVersions'
+@@ -59,10 +60,10 @@ const GAME_EVENTS: Record<number, string> = { 6: 'play_arrow_hit_sound', 9: 'puf
+  * entry with its id
+  */
+ let damageTypes: Array<{ name: string, effects?: string }> = []
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   damageTypes = []
+   const client = bot._client as unknown as import('events').EventEmitter
+-  watchBlockSounds(client)
++  watchBlockSounds(client, earlyBotPackets.registryData)
+   const fromCodec = (codec: any) => {
+     // (ViaBackwards' codec names its registries without their namespace)
+     const registry = codec?.value?.['minecraft:damage_type'] ?? codec?.value?.damage_type
+@@ -73,8 +74,7 @@ customEvents.on('mineflayerBotCreated', () => {
+       if (Number.isInteger(id)) damageTypes[id] = { name: String(name).replace(/^minecraft:/, ''), effects: element?.effects }
+     }
+   }
+-  client.on('login', (packet: any) => fromCodec(packet?.dimensionCodec))
+-  client.on('registry_data', (packet: any) => {
++  const onRegistryData = (packet: any) => {
+     if (packet?.codec) return fromCodec(packet.codec)
+     if (String(packet?.id ?? '').replace(/^minecraft:/, '') !== 'damage_type' || !Array.isArray(packet.entries)) return
+     damageTypes = packet.entries.map((entry: any) => ({
+@@ -82,7 +82,11 @@ customEvents.on('mineflayerBotCreated', () => {
+       // (the entry's NBT, unless it is of a pack the client said it knows)
+       effects: entry.value?.value?.effects?.value
+     }))
+-  })
++  }
++  client.on('login', (packet: any) => fromCodec(packet?.dimensionCodec))
++  client.on('registry_data', onRegistryData)
++  if (earlyBotPackets.login) fromCodec(earlyBotPackets.login?.dimensionCodec)
++  for (const pkt of earlyBotPackets.registryData) onRegistryData(pkt)
+ })
+ 
+ /** An attribute's value with its modifiers (vanilla AttributeInstance), under any of the protocol's spellings of its name */
+diff --git a/src/sounds/jukebox.ts b/src/sounds/jukebox.ts
+index 82a3ab2..f8578ec 100644
+--- a/src/sounds/jukebox.ts
++++ b/src/sounds/jukebox.ts
+@@ -5,6 +5,7 @@ import { options } from '../optionsStorage'
+ import { watchUnloadForCleanup } from '../gameUnload'
+ import { soundKeyOf, type SoundMap } from './soundsMap'
+ import { categoryVolume } from './soundMixer'
++import { earlyBotPackets, onBotCreated } from '../earlyBotPackets'
+ 
+ // (Orthros) Jukeboxes, as the game's client plays them (LevelEventHandler.playJukeboxSong / stopJukeboxSong): level
+ // event 1010 starts a song at a jukebox — the one already playing there stopped —, shows "Now Playing: <song>" over the
+@@ -39,14 +40,16 @@ export const legacyJukeboxSong = (itemName: string | undefined): JukeboxSong | u
+ /** the server's jukebox_song registry (1.21+), in its order: the event's data is an index into it */
+ let registrySongs: JukeboxSong[] | undefined
+ 
+-customEvents.on('mineflayerBotCreated', () => {
++onBotCreated(() => {
+   registrySongs = undefined
+-  // (sent while the client configures, before the world: the client tells the server it knows no data pack, so each
+-  // entry comes with its data)
+-  bot._client.on('registry_data' as any, (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
++  const onRegistryData = (packet: { id?: string, entries?: Array<{ key: string, value?: any }> }) => {
+     if (String(packet.id).replace(/^minecraft:/, '') !== 'jukebox_song') return
+     registrySongs = (packet.entries ?? []).map(entry => jukeboxSongOf(String(entry.key), entry.value ? nbt.simplify(entry.value) : undefined))
+-  })
++  }
++  // (sent while the client configures, before the world: the client tells the server it knows no data pack, so each
++  // entry comes with its data)
++  bot._client.on('registry_data' as any, onRegistryData)
++  for (const pkt of earlyBotPackets.registryData) onRegistryData(pkt)
+ })
+ 
+ /** The jukeboxes of the world now loaded: playing (1010) and stopping (1011) their songs */
+diff --git a/src/structureBlockBoxes.ts b/src/structureBlockBoxes.ts
+index 26c5784..ecb229e 100644
+--- a/src/structureBlockBoxes.ts
++++ b/src/structureBlockBoxes.ts
+@@ -1,3 +1,4 @@
++import { onBotCreated } from './earlyBotPackets'
+ // Orthros: the boxes the game's client draws over structure blocks (26.3: BlockEntityWithBoundingBoxRenderer for
+ // StructureBlockEntity), worked out here — the app has the block entities and the world — and drawn by the renderer
+ // (WorldView 'boundingBoxes', its three/boundingBoxGizmos.ts):
+@@ -153,6 +154,8 @@ const connectStructureBlockBoxes = () => {
+   })
+ }
+ 
+-customEvents.on('mineflayerBotCreated', () => {
+-  bot.once('login', connectStructureBlockBoxes)
++
++onBotCreated(() => {
++  if (bot.entity) connectStructureBlockBoxes()
++  else bot.once('login', connectStructureBlockBoxes)
+ })
+diff --git a/src/worldScreens.ts b/src/worldScreens.ts
+index 3987cd4..82589fb 100644
+--- a/src/worldScreens.ts
++++ b/src/worldScreens.ts
+@@ -340,15 +340,21 @@ const takeIconIfNeeded = async (worldFolder: string, isWritable: () => boolean)
+   async png => fs.promises.writeFile(`${worldFolder}/icon.png`, Buffer.from(await png.arrayBuffer()))
+ )
+ 
++let worldIconsWatched = false
+ /** The world icon taken at each world load of this browser's single player (`isWritable`: its folder can be written). */
+ export const watchWorldIcons = (isWritable: () => boolean) => {
+-  const watch = () => (globalThis as any).customEvents.on('gameLoaded', () => {
++  const trigger = () => {
+     const local = (globalThis as any).localServer
+     const worldFolder: unknown = local?.options?.worldFolder
+     if (typeof worldFolder !== 'string' || !worldFolder.startsWith('/') || !isWritable()) return
+     void takeIconIfNeeded(worldFolder, isWritable)
+-  })
+-  // (the app's events exist once its globals have started)
+-  if ((globalThis as any).customEvents) watch()
+-  else setTimeout(watch)
++  }
++  if (!worldIconsWatched) {
++    worldIconsWatched = true
++    const watch = () => (globalThis as any).customEvents.on('gameLoaded', trigger)
++    // (the app's events exist once its globals have started)
++    if ((globalThis as any).customEvents) watch()
++    else setTimeout(watch)
++  }
++  if ((globalThis as any).miscUiState?.gameLoaded) trigger()
+ }

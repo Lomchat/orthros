@@ -117,17 +117,31 @@ function render(available) {
 }
 
 /**
- * The files the client's page loads first (its scripts, styles and font: 1.8 MB, 20 s at 85 KB/s), brought into the
- * browser's cache while the player reads this page and chooses a name: the frame asks for them by the same addresses.
+ * The files the client's page loads first (its scripts, styles and font: 640 KB, 8 s at 85 KB/s), brought into the
+ * browser's cache while the player reads this page and chooses a name, then the code a join loads before its world shows
+ * (the game, the world's renderer, the interface, the mesher: the client build's join-files.json, ~1.2 MB): the frame
+ * asks for them by the same addresses. The page's files all at once; the join's two at a time once those are in, and
+ * none started once Play is pressed — the frame's own files go first then (the client brings the rest ahead itself on an
+ * idle title screen: its slowLinkStartup.ts).
  */
 async function bringAhead() {
   if (navigator.connection?.saveData) return;
   const base = new URL(`app/${encodeURIComponent(man.minecraft.engine)}/`, location.href);
+  const fetchAhead = (file) => new Promise((resolve) => {
+    const link = h('link', { rel: 'prefetch', href: new URL(file, base).href });
+    link.onload = link.onerror = resolve;
+    document.head.append(link);
+  });
   try {
-    const html = await (await fetch(new URL('index.html', base), { priority: 'low' })).text();
-    for (const [, file] of html.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf))"/g)) {
-      document.head.append(h('link', { rel: 'prefetch', href: new URL(file, base).href }));
+    let files = Array.isArray(man.minecraft.preload) ? man.minecraft.preload : null;
+    if (!files) {
+      const html = await (await fetch(new URL('index.html', base), { priority: 'low' })).text();
+      files = [...html.matchAll(/(?:src|href)="(?:\.\/)?(static\/[^"]+\.(?:js|css|ttf|woff2))"/g)].map(([, file]) => file);
     }
+    await Promise.all(files.map(fetchAhead));
+    const join = Array.isArray(man.minecraft.joinPreload) ? [...man.minecraft.joinPreload] : [];
+    const next = async () => { while (join.length && session.state !== 'running') await fetchAhead(join.shift()); };
+    await Promise.all([next(), next()]);
   } catch { /* the frame loads them */ }
 }
 

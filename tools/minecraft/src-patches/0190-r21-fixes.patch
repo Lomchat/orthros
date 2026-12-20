@@ -1,0 +1,83 @@
+diff --git a/src/appViewerWorld.ts b/src/appViewerWorld.ts
+index 16912fc..454ee5e 100644
+--- a/src/appViewerWorld.ts
++++ b/src/appViewerWorld.ts
+@@ -7,7 +7,7 @@ import { mobLookOf } from './mobVariants'
+ import { localRiderSeat, riderSeats } from './mineflayer/riders'
+ import { fallingBlockTints } from './mineflayer/blockTints'
+ import { redrawBlockEntity } from './blockEntities'
+-import { DEATH_FALLBACK_MS, connectEntityPoses, dragonKillingBlow, poseHints, showsDeath, updateBedFacing } from './entityPoseEvents'
++import { DEATH_FALLBACK_MS, connectEntityPoses, dragonKillingBlow, legacySleep, poseHints, showsDeath, updateBedFacing } from './entityPoseEvents'
+ import { connectBlockEntityEvents } from './blockEntityEvents'
+ import { legacyPaintingDirection, legacyPaintingKey } from './legacyPaintings'
+ import { onBotCreated } from './earlyBotPackets'
+@@ -45,6 +45,8 @@ onBotCreated(() => {
+     const key = legacyPaintingKey(bot.version, data.title)
+     if (key) paintingKeys.set(data.entityId, key)
+   })
++  // (before 1.14 a sleeper is told by the use_bed packet: one already asleep nearby comes during the join, entityPoseEvents.ts)
++  legacySleep()
+ })
+ 
+ export const connectAppWorldViewToBot = () => {
+diff --git a/src/browserfs.ts b/src/browserfs.ts
+index ba108db..d5873e7 100644
+--- a/src/browserfs.ts
++++ b/src/browserfs.ts
+@@ -128,8 +128,9 @@ window.fs = fs
+ //@ts-expect-error
+ fs.promises = new Proxy({}, {
+   get (target, p: string, receiver) {
+-    if (p === 'open') return target[p]
+-    if (!PROMISE_METHODS.has(p)) throw new Error(`Not implemented fs.promises.${p}`)
++    // (open, defined below, takes the same path as the others: its path normalised and redirected, and a read-only
++    // world's file opened 'r' — a zip or read-only folder refuses 'r+', and a world's region files never loaded)
++    if (p !== 'open' && !PROMISE_METHODS.has(p)) throw new Error(`Not implemented fs.promises.${p}`)
+     return (...args) => {
+       // browser fs bug: if path doesn't start with / dirname will return . which would cause infinite loop, so we need to normalize paths
+       if (typeof args[0] === 'string' && !args[0].startsWith('/')) args[0] = '/' + args[0]
+@@ -167,7 +168,7 @@ fs.promises = new Proxy({}, {
+       const isZen = typeof args[0] === 'string' && newFsMounts.some(m => args[0] === m || args[0].startsWith(m + '/'))
+       const call = isZen
+         ? zenFsPromises[p](...args)
+-        : (browserfsMod && realFsPromises ? realFsPromises[p](...args) : ensureBrowserFs().then(async () => realFsPromises![p](...args)))
++        : p === 'open' ? target[p](...args) : (browserfsMod && realFsPromises ? realFsPromises[p](...args) : ensureBrowserFs().then(async () => realFsPromises![p](...args)))
+       return call.finally(() => {
+         if (p === 'readFile') {
+           fsState.openReadOperations--
+diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
+index 1f97145..c8788b4 100644
+--- a/src/entityPoseEvents.ts
++++ b/src/entityPoseEvents.ts
+@@ -60,11 +60,14 @@ const FACING_STEPS: Record<string, [number, number]> = { north: [0, -1], south:
+  * the sleeping pose; `legacyBed`, its bed) until he wakes (wakeUpPlayer), dies or respawns. Another player is put at the
+  * head block's middle, where the renderer lays a sleeper of today (its model then lies in the bed as the 1.12 one does).
+  * mineflayer's own handler, which runs first, puts him at the block's corner and tells he sleeps.
++ * Listened to from the bot's creation (appViewerWorld.ts, onBotCreated): a player already asleep near the joining one is
++ * told during the join, before the world view connects; emitEntity and updateBedFacing read these flags then. The version
++ * is read at the packet: the bot's registry is its server's once it has logged in, not yet at its creation.
+  */
+-function legacySleep () {
+-  if (!(bot.registry as any).version['<']('1.14')) return
++export function legacySleep () {
+   type Sleeper = Entity & { legacySleeping?: boolean, legacyBed?: { x: number, y: number, z: number } }
+   bot._client.on('bed', (packet: { entityId: number, location: { x: number, y: number, z: number } }) => {
++    if (!(bot.registry as any).version?.['<']?.('1.14')) return
+     const e = bot.entities[packet.entityId] as Sleeper | undefined
+     if (!e) return
+     const { x, y, z } = packet.location
+@@ -247,7 +250,7 @@ function forwardTransientBlocks () {
+   })
+ }
+ 
+-/** What the renderer's models need from the connection, set up once the world starts. */
++/** What the renderer's models need from the connection, set up once the world starts (legacySleep: from the bot's creation). */
+ export function connectEntityPoses () {
+   forwardModelEvents()
+   trackOnGround()
+@@ -255,5 +258,4 @@ export function connectEntityPoses () {
+   connectKeyframeAnimations()
+   connectParrots()
+   forwardTransientBlocks()
+-  legacySleep()
+ }

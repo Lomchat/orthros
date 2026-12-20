@@ -76,6 +76,8 @@ against the digests of `tools/minecraft/lock.json`, and keep it on the machine t
 | The dedicated servers `server.jar` 26.3 and 26.1.2 and the libraries they bundle (closed source) | piston-data (`server.earlier`), `tools/minecraft/install-server.mjs --version <v>` | `data/engines/minecraft-server-26.3/`, `data/engines/minecraft-server-26.1.2/` | the private worlds' servers before it (26.1.2 until 2026-12-11), 26.3's kept as the way back; their own classes run on the Orthros machine to read the tables below; never served |
 | The dedicated server `server.jar` 26.3 and the libraries it bundles (closed source) | piston-data (`client.creativeTabs.versions`, `client.useTables`), `tools/minecraft/official-server.mjs` (for `creative-tabs.mjs` and `use-tables.mjs`) | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | its own classes run on the Orthros machine to read the creative inventory's tabs and the use tables (below); never served |
 | The dedicated server `server.jar` 26.4 and its libraries | piston-data (`client.creativeTabs.versions` and the pin in `tools/minecraft/experiments/login-26.4/`), `tools/minecraft/official-server.mjs` | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`) | run in isolated tests and used to read the native 26.4 registry, collision, item and creative inventory tables |
+| The dedicated server `server.jar` 1.21.4, its libraries and its ProGuard mappings (`server.txt`: the version is obfuscated) | piston-data (`client.redstoneTables`, `client.itemComponents`), `tools/minecraft/redstone-tables.mjs` with `official-server.mjs`, `tools/minecraft/item-components.mjs` with `RemapServer.java`, `ItemComponentCases.java` and `BlockEntityCases.java` | the builds' cache (`/tmp/orthros-scratch/mcbuild/cache/official-servers/`), and a copy of the jar renamed with Mojang's mappings, its classes and the cases they make in `/tmp/orthros-scratch/mcbuild/cache/item-components/1.21.4/` (`server-named.jar`) | its own classes run on the Orthros machine to read the redstone tables (below) and to make the game's save of item stacks and block entities that single player's is checked against (below), and the server run in isolated tests to record the redstone traces single player is compared with (`tools/minecraft/squid-redstone-check.mjs --vanilla`); never served, the mappings never redistributed |
+| The client `client.jar` and the dedicated server `server.jar` 1.12.2 (closed source) | piston-data (`client.legacyRecipes12`), downloaded once by hand and checked against those digests; `scripts/orthros/legacyRecipes12.py` with `scripts/orthros/DumpRecipes12.java` (in `0183-older-1-12-2.patch`) | the Orthros machine, outside Git (`/tmp/orthros-scratch/`) | their own classes run on the Orthros machine to read 1.12.2's recipe book (below: `src/legacyRecipes12.ts`, its digest in the lock); never served |
 
 The client's own build also reads a client jar for its worldgen data (its upstream's build step, kept in the build's
 cache). The textures, default player skins, map decoration sprites and the Mojangles font that the client bundles come
@@ -102,6 +104,16 @@ about the game that let the client behave as it does, no file of the game:
 - what a piston does to each block (moved, broken, only pushed, left where it is: the names of the blocks that are not
   simply moved), from the 26.4 server jar by `tools/minecraft/push-reactions.mjs` with `DumpPushReactions.java`, checked by
   `lock.json` `client.pushReactions` (`0168-pistons-push.patch`);
+- what single player's redstone needs of each block state of 1.21.4 (conducting, the faces' support, signal sources and
+  comparator outputs, a whole-block collision shape, replaceable, sky light, the note block instrument it gives, each
+  block's class), the materials' redstone values (`BlockSetType`, `WoodType`, buttons' times, weighted plates'
+  weights) and what a piston does to each block (its push reaction, unbreakable, with a block entity), read from the
+  1.21.4 server's classes by `tools/minecraft/redstone-tables.mjs` with
+  `DumpRedstoneTables.java`, checked by `lock.json` `client.redstoneTables` (Space Squid's dependency patch,
+  `patches/@zardoy__flying-squid@0.0.141.patch`: `dist/lib/redstone/blockTables.json`); its components' rules
+  (`RedStoneWireBlock` and the other blocks', `CollectingNeighborUpdater`, `LevelTicks`, the pistons' `PistonBaseBlock`,
+  `PistonStructureResolver`, `PistonMovingBlockEntity`, `MovingPistonBlock`, `PistonHeadBlock`) are ported from that
+  server's classes read with `javap`;
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a
   hand opens them, the buckets' fluids and sounds, the blocks fire burns, the tags those rules read), read from the 26.3
@@ -169,10 +181,24 @@ about the game that let the client behave as it does, no file of the game:
   command argument types, read in the 26.4 client and server (`0158-data-26-4-and-sounds.patch`);
 - where riders sit: the entity types' and the babies' passenger and vehicle attachment points (`EntityType`,
   `EntityDimensions`), read by running the 26.3 and 26.4 servers' classes (`0159-entity-live-state.patch`:
-  `src/mineflayer/riders.ts`).
+  `src/mineflayer/riders.ts`);
+- 1.12.2's recipe book: its recipes (ids, names, groups, shapes, ingredients and results, the creative tab of each result)
+  as its `CraftingManager.REGISTRY` holds them, read by running the 1.12.2 client's classes on its official client and
+  server jars (`scripts/orthros/DumpRecipes12.java`), and the recipe advancements of the server jar that unlock them
+  (`scripts/orthros/legacyRecipes12.py`: `src/legacyRecipes12.ts`, `0183-older-1-12-2.patch`; the jars pinned in `lock.json`
+  `client.legacyRecipes12`);
+- 1.21.4's save of item stacks (`ItemStack.CODEC` and the data components' codecs, against their network form
+  `OPTIONAL_STREAM_CODEC`) and the block entities a stack places and the items they drop (`BlockItem.place`, the loot
+  tables' copy functions), read in the 1.21.4 server and checked by running its classes
+  (`tools/minecraft/item-components.mjs`, `lock.json` `client.itemComponents`): Space Squid's `dist/lib/itemNbt.js` and
+  `dist/lib/blockEntityItems.js` follow them (its dependency patch, `0186-single-player-texts-items.patch`);
+- 26.4's debug screen groups (their titles, accent colours and columns, the boxes' colours and the columns' placement:
+  `DebugGroups`, `DebugGroupContents`, `DebugColumn`, `DebugScreenOverlay`) and the facts its entries show, read in the
+  26.4 client (`0184-ui-26-4.patch`: `src/debugScreenGroups.ts`, `src/debugScreenEntries264.ts`).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
-behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
+behaviour of the game's classes, read in the 26.1, 26.3 and 26.4 client and server jars, the 1.21.4 server jar (single
+player's redstone, pistons and item and block entity codecs) and the 1.12.2 client jar (its bed, camera and recipe book) (each patch names the classes it
 follows: docs/browser-ports.md, "Minecraft ports") — for instance the chat screen's command line (CommandSuggestions,
 SuggestionsList, ChatScreen, ClientSuggestionProvider, EntitySelectorParser: `0055-chat-completion.patch`), the
 trading screen's prices (MerchantOffer: `0025-villager-trading.patch`), the survival rules of the single player

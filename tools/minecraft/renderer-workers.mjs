@@ -71,7 +71,42 @@ const validator = path.resolve('src/shims/protodefValidator.js');
 if (fs.existsSync(validator)) alias['protodef-validator'] = validator;
 const shared = path.join(stage, 'scripts/buildWorkerShared.mjs'), options = fs.readFileSync(shared, 'utf8'), anchor = '    bundle: true,\n';
 if (options.split(anchor).length !== 2) fail(`${shared}: no single "bundle: true," to add the aliases to`);
-fs.writeFileSync(shared, options.replace(anchor, `${anchor}    alias: ${JSON.stringify(alias)},\n`));
+// (Orthros: minify identifiers and target modern browsers as rsbuild.config.ts does, instead of ios14 + unminified names)
+const patchedShared = options
+  .replace(anchor, `${anchor}    alias: ${JSON.stringify(alias)},\n`)
+  .replace('    minifyIdentifiers: false,\n', '    minifyIdentifiers: !watch,\n')
+  .replace("    target: watch ? undefined : ['ios14'],\n", "    target: watch ? undefined : ['chrome120', 'firefox121', 'safari17.2'],\n");
+fs.writeFileSync(shared, patchedShared);
+// What the mesher bundles carried for nothing — one esbuild call builds all three, mesherWasm.js (the WebAssembly mesher,
+// the default: every first join downloads it before its world), mesher.js (the JavaScript mesher, the rendererMesher
+// option "legacy-js") and lightOwnerWorker.js; threeWorker.js keeps its own:
+// - prismarine-chat (only prismarine-block's getSignText, which no mesher calls), readable-stream (only protodef's
+//   stream classes), @zardoy/maxrects-packer (the page packs the atlases): stubs;
+// - lodash.reduce and lodash.get: the client's own small versions, as its page has them (src/shims/, rsbuildSharedConfig.ts);
+// - mc-assets' blocksAtlases.json, only when the installed renderer's meshers take the page's atlas instead
+//   (mesher-shared/models.ts sets globalThis.blocksAtlasJson from the data the page sends, which shaderCubeBridge.ts and
+//   render-from-wasm.ts read before the bundled one): with a renderer whose models.ts does not, the bundled atlas is all
+//   the shader cubes' texture mapping has — an empty one turns every cube block to the heavier vertex path, silently.
+// Together ~390 KB not compressed, ~75 KB on the wire in mesherWasm.js.
+const stubChat = path.join(stage, 'stub-prismarine-chat.cjs');
+fs.writeFileSync(stubChat, 'module.exports = () => class ChatMessage {};\n');
+const stubStream = path.join(stage, 'stub-readable-stream.cjs');
+fs.writeFileSync(stubStream, 'class S {} module.exports = { Transform: S, Readable: S, Writable: S, Duplex: S, PassThrough: S };\n');
+const stubMaxrects = path.join(stage, 'stub-maxrects-packer.cjs');
+fs.writeFileSync(stubMaxrects, 'exports.MaxRectsPacker = class {};\n');
+const mesherScript = path.join(stage, 'scripts/buildMesherWorker.mjs');
+const mesherSrc = fs.readFileSync(mesherScript, 'utf8');
+const mesherAnchor = '    plugins: [wasmPlugin]\n';
+if (mesherSrc.split(mesherAnchor).length !== 2) fail(`${mesherScript}: no single plugins anchor`);
+const mesherAlias = { ...alias, 'prismarine-chat': stubChat, 'readable-stream': stubStream, '@zardoy/maxrects-packer': stubMaxrects };
+for (const [request, shim] of [['lodash.reduce', 'src/shims/lodashReduce.js'], ['lodash.get', 'src/shims/lodashGet.js']]) {
+  if (fs.existsSync(shim)) mesherAlias[request] = path.resolve(shim);
+}
+const models = path.join(installed, 'src/mesher-shared/models.ts');
+const atlasFromPage = fs.existsSync(models) && /\(globalThis as any\)\.blocksAtlasJson\s*=/.test(fs.readFileSync(models, 'utf8'));
+if (atlasFromPage) mesherAlias['mc-assets/dist/blocksAtlases.json'] = empty;
+else console.log(`renderer workers: ${lock.package}'s meshers read their bundled blocksAtlases.json (mesher-shared/models.ts does not take the page's): kept`);
+fs.writeFileSync(mesherScript, mesherSrc.replace(mesherAnchor, `    alias: ${JSON.stringify(mesherAlias)},\n${mesherAnchor}`));
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)
 fs.symlinkSync(path.dirname(installed), path.join(stage, 'node_modules'));

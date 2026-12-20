@@ -1,0 +1,2799 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index fddefea..9827aff 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -126,7 +126,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
+    // Player models
+    fetchPlayerSkins: true,
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+-index 00d26a2574810dd39ee925570dbc790f4ec56491..ef98137fc97ec966e28f7b428ffcb233b47553e5 100644
++index 00d26a2574810dd39ee925570dbc790f4ec56491..4b5e6f5fad315d73e5d4f89a16ef1d2eb477e1b0 100644
+ --- a/src/graphicsBackend/playerState.ts
+ +++ b/src/graphicsBackend/playerState.ts
+ @@ -13,6 +13,8 @@ import type { UseItemSession } from '../playerState/types'
+@@ -138,7 +138,7 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..ef98137fc97ec966e28f7b428ffcb233
+      inWater: false,
+      waterBreathing: false,
+      backgroundColor: [0, 0, 0] as [number, number, number],
+-@@ -36,14 +38,51 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
++@@ -36,14 +38,52 @@ export const getInitialPlayerState = (): PlayerStateReactive =>
+      username: '',
+      onlineMode: false,
+      cardinalLight: 'default',
+@@ -177,6 +177,7 @@ index 00d26a2574810dd39ee925570dbc790f4ec56491..ef98137fc97ec966e28f7b428ffcb233
+ +    borderWarning: 0,
+      shouldHideHand: false,
+ +    bedCameraYaw: undefined,
+++    bedCameraLift: undefined,
+      heldItemMain: undefined,
+      heldItemOff: undefined,
+      perspective: 'first_person',
+@@ -9238,7 +9239,7 @@ index 0461c46afb3956a9ce2d04274db02d68d274b789..999e8fb9b8635efbef795b60e05a767c
+    })
+  })
+ diff --git a/src/playerState/playerState.ts b/src/playerState/playerState.ts
+-index 10604906d13c1c71536881c5052f2de09f7ff802..5e04daf3b3317713c221611bd3088f736b814409 100644
++index 10604906d13c1c71536881c5052f2de09f7ff802..7940a8ba0df28413e6b3c38d28c9d30b48d9a472 100644
+ --- a/src/playerState/playerState.ts
+ +++ b/src/playerState/playerState.ts
+ @@ -1,5 +1,6 @@
+@@ -9269,7 +9270,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..5e04daf3b3317713c221611bd3088f73
+          }
+        | undefined,
+      movementState: 'NOT_MOVING' as MovementState,
+-@@ -57,8 +64,57 @@ export const getInitialPlayerState = () =>
++@@ -57,8 +64,59 @@ export const getInitialPlayerState = () =>
+      onlineMode: false,
+      /** Dimension ambient lighting preset (e.g. nether) — from login/respawn dimension data when available */
+      cardinalLight: 'default' as string,
+@@ -9324,10 +9325,12 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..5e04daf3b3317713c221611bd3088f73
+ +     * the bed's head to its foot, level and a little higher, whatever way he looked, and no hand is drawn; undefined: awake
+ +     */
+ +    bedCameraYaw: undefined as number | undefined,
+++    /** (Orthros) how much higher than his eyes a sleeper's camera is, when not the game's of today (0.15, Camera.alignWithEntity) */
+++    bedCameraLift: undefined as number | undefined,
+      heldItemMain: undefined as HandItemBlock | undefined,
+      heldItemOff: undefined as HandItemBlock | undefined,
+      perspective: 'first_person' as CameraPerspective,
+-@@ -67,10 +123,29 @@ export const getInitialPlayerState = () =>
++@@ -67,10 +125,29 @@ export const getInitialPlayerState = () =>
+      fovMultiplier: 1,
+  
+      cameraSpectatingEntity: undefined as number | undefined,
+@@ -9357,7 +9360,7 @@ index 10604906d13c1c71536881c5052f2de09f7ff802..5e04daf3b3317713c221611bd3088f73
+  export const getPlayerStateUtils = (reactive: PlayerStateReactive) => ({
+    isSpectator() {
+      return reactive.gameMode === 'spectator'
+-@@ -96,8 +171,8 @@ export type PlayerStateRenderer = PlayerStateReactive
++@@ -96,8 +173,8 @@ export type PlayerStateRenderer = PlayerStateReactive
+  export const getItemSelector = (playerState: PlayerStateRenderer, specificProperties: ItemSpecificContextProperties, item?: import('prismarine-item').Item) => {
+    return {
+      ...specificProperties,
+@@ -10592,10 +10595,10 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
+  
+ diff --git a/src/three/bannerItems.ts b/src/three/bannerItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..0f04f396b65b02e685f29d5f8b4ca52e08d95c7a
++index 0000000000000000000000000000000000000000..3b645901839a41462e19d4311d6ddb4e2689ac52
+ --- /dev/null
+ +++ b/src/three/bannerItems.ts
+-@@ -0,0 +1,343 @@
++@@ -0,0 +1,349 @@
+ +//@ts-nocheck
+ +// (Orthros) Banners and shields as items, with their patterns, as the game's BannerSpecialRenderer and
+ +// ShieldSpecialRenderer draw them (BannerRenderer.submitPatterns): the banner's or shield's texture
+@@ -10656,7 +10659,13 @@ index 0000000000000000000000000000000000000000..0f04f396b65b02e685f29d5f8b4ca52e
+ + * its no-pattern texture).
+ + */
+ +export function patternedItemLook(name: string | undefined, item: LookItem | undefined, patternAsset?: (id: number) => string | undefined, version?: string): PatternedLook | undefined {
+-+  const itemName = bare(name)
+++  let itemName = bare(name)
+++  // (before 1.13 every banner is the item `banner`, its colour its BlockEntityTag's Base, else its damage value — dye
+++  // damages, black first: ItemBanner.getBaseColor —: today's banner of that colour)
+++  if (itemName === 'banner' && !!version && versionToNumber(version) < versionToNumber('1.13')) {
+++    const color = dyeName(Number(itemNbt(item)?.BlockEntityTag?.Base ?? item?.metadata ?? 0), true)
+++    if (color) itemName = `${color}_banner`
+++  }
+ +  const banner = /^(.+)_banner$/.exec(itemName)?.[1]
+ +  if (banner && !banner.endsWith('_wall')) {
+ +    if (!DYE_NAMES.includes(banner)) return undefined
+@@ -14490,7 +14499,7 @@ index 0000000000000000000000000000000000000000..787c7c5ab2be6798339f9a432a23f817
+ +  }
+ +}
+ diff --git a/src/three/cameraShake.ts b/src/three/cameraShake.ts
+-index b3c2e881242198368bea9cec9a4304b4df1b6663..8b986ae9109fca33750fb942f22ac45934729466 100644
++index b3c2e881242198368bea9cec9a4304b4df1b6663..8e20560e30c04ab635d5368f66342ce741d52af7 100644
+ --- a/src/three/cameraShake.ts
+ +++ b/src/three/cameraShake.ts
+ @@ -3,15 +3,19 @@ import * as THREE from 'three'
+@@ -14625,7 +14634,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..8b986ae9109fca33750fb942f22ac459
+ +      // rotation, his model's in third person)
+ +      const bedYaw =
+ +        perspective === 'first_person' && !this.worldRenderer.playerStateUtils.isSpectatingEntity() ? this.worldRenderer.playerStateReactive.bedCameraYaw : undefined
+-+      const lift = bedYaw === undefined ? 0 : BED_CAMERA_LIFT
+++      const lift = bedYaw === undefined ? 0 : this.worldRenderer.playerStateReactive.bedCameraLift ?? BED_CAMERA_LIFT
+ +      const pitchOffset = this.addAntiZfightingOffset(bedYaw === undefined ? this.basePitch : 0)
+ +      const yawOffset = this.addAntiZfightingOffset(bedYaw ?? this.baseYaw)
+  
+@@ -22600,10 +22609,10 @@ index 0000000000000000000000000000000000000000..bb733142a3a2b49db2392c500bd3f15e
+ +}
+ diff --git a/src/three/entity/entityPoses.ts b/src/three/entity/entityPoses.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e3f294ce917df087f7349dcb895b4b87512ec7ce
++index 0000000000000000000000000000000000000000..684b25a40a016eaee292e2df9871140d39356be5
+ --- /dev/null
+ +++ b/src/three/entity/entityPoses.ts
+-@@ -0,0 +1,301 @@
++@@ -0,0 +1,302 @@
+ +//@ts-nocheck
+ +// The poses of living entities as the game draws them, kept here for entities.ts: what their metadata says (Pose,
+ +// shared and living flags), their movement (speed for flight, swim strokes and capes), the ticked state the game's
+@@ -22658,7 +22667,8 @@ index 0000000000000000000000000000000000000000..e3f294ce917df087f7349dcb895b4b87
+ +    }
+ +  }
+ +  return {
+-+    pose: Number(meta.pose ?? 0) || 0,
+++    // (Orthros) before 1.14 no pose: a player in a bed since the use_bed packet, until he wakes (the client's legacySleeping)
+++    pose: Number(meta.pose ?? 0) || ((entity as { legacySleeping?: boolean }).legacySleeping ? POSE.SLEEPING : 0),
+ +    shared: Number(meta.shared_flags ?? entity.metadata?.[0] ?? 0) || 0,
+ +    living: Number(meta.living_entity_flags ?? 0) || 0,
+ +    meta
+diff --git a/scripts/orthros/DumpRecipes12.java b/scripts/orthros/DumpRecipes12.java
+new file mode 100644
+index 0000000..9b38127
+--- /dev/null
++++ b/scripts/orthros/DumpRecipes12.java
+@@ -0,0 +1,50 @@
++import java.io.PrintStream;
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * 1.12.2's recipe registry as its own code builds it (Bootstrap.register: CraftingManager.init, its special recipes, then
++ * the JSON ones in the order the jar's file system walks them — the registry's numeric ids, its iteration order, which
++ * RecipeBookClient keeps), one JSON object a line on stdout: each recipe's id and name, whether it is dynamic (no book
++ * shows it), its group, its result (item, metadata, count) and the result item's creative tab (RecipeBookClient's sort),
++ * its width and height when shaped, its ingredients (each a list of [item, metadata]: Ingredient.getMatchingStacks).
++ * The official client jar's obfuscated classes, used from the default package (MCP's names in the comments); its libraries
++ * from the official server jar, after it on the class path. scripts/orthros/legacyRecipes12.py runs it (Java 17+):
++ *   java -cp client.jar:server.jar DumpRecipes12.java
++ */
++public class DumpRecipes12 {
++  static String q(String s) { return '"' + s.replace("\\", "\\\\").replace("\"", "\\\"") + '"'; }
++
++  /** [item name, metadata] of a stack: ItemStack.getItem, Item.REGISTRY.getNameForObject, ItemStack.getMetadata */
++  static String stack(aip s) {
++    return "[" + q(String.valueOf(ain.g.b(s.c()))) + "," + s.j() + "]";
++  }
++
++  public static void main(String[] args) {
++    PrintStream out = System.out;
++    ni.c(); // Bootstrap.register()
++    for (akt recipe : aku.a) { // CraftingManager.REGISTRY, in id order
++      StringBuilder b = new StringBuilder();
++      b.append("{\"id\":").append(aku.a.a(recipe)); // getIDForObject
++      b.append(",\"name\":").append(q(String.valueOf(aku.a.b(recipe)))); // getNameForObject
++      b.append(",\"dynamic\":").append(recipe.c()); // isDynamic
++      b.append(",\"group\":").append(q(recipe.e())); // getGroup
++      b.append(",\"type\":").append(q(recipe instanceof akw ? "shaped" : recipe instanceof akx ? "shapeless" : recipe.getClass().getName()));
++      aip result = recipe.b(); // getRecipeOutput
++      if (!result.b()) { // isEmpty
++        ahp tab = result.c().b(); // Item.getCreativeTab
++        b.append(",\"result\":").append(stack(result)).append(",\"count\":").append(result.E()); // getCount
++        b.append(",\"tab\":").append(tab == null ? "null" : q(tab.b())); // CreativeTabs.getTabLabel
++      }
++      if (recipe instanceof akw shaped) b.append(",\"width\":").append(shaped.f()).append(",\"height\":").append(shaped.g());
++      List<String> ingredients = new ArrayList<>();
++      for (akq ingredient : recipe.d()) { // getIngredients
++        List<String> stacks = new ArrayList<>();
++        for (aip s : ingredient.a()) stacks.add(stack(s)); // getMatchingStacks
++        ingredients.add("[" + String.join(",", stacks) + "]");
++      }
++      b.append(",\"ingredients\":[").append(String.join(",", ingredients)).append("]}");
++      out.println(b);
++    }
++  }
++}
+diff --git a/scripts/orthros/legacyRecipes12.py b/scripts/orthros/legacyRecipes12.py
+new file mode 100644
+index 0000000..ec0c613
+--- /dev/null
++++ b/scripts/orthros/legacyRecipes12.py
+@@ -0,0 +1,76 @@
++#!/usr/bin/env python3
++"""1.12.2's recipe book data, read from its official client and server jars: the recipes in the order and with the ids of
++its CraftingManager.REGISTRY (DumpRecipes12.java, beside this script, runs the game's own Bootstrap.register on the jars:
++the JSON recipes' order is the jar's file system walk, which only running it gives), each with its group, the book tab of
++its result (RecipeBookClient.getItemStackTab: building blocks, redstone, tools and combat together, else misc), its shape and
++ingredients and result; and the recipe advancements of the server jar (advancements/recipes/**), which unlock them when an
++item is obtained (inventory_changed), the player is in water (enter_block: the boats) or ten slots are full (the chest).
++Usage: python3 scripts/orthros/legacyRecipes12.py CLIENT_JAR SERVER_JAR > src/legacyRecipes12.ts   (Java 17+ on PATH)"""
++import json, os, subprocess, sys, zipfile
++
++client_jar, server_jar = sys.argv[1:3] if len(sys.argv) == 3 else sys.exit(__doc__)
++here = os.path.dirname(os.path.abspath(__file__))
++dump = subprocess.run(['java', '-cp', f'{client_jar}{os.pathsep}{server_jar}', os.path.join(here, 'DumpRecipes12.java')],
++                      check=True, capture_output=True, text=True).stdout
++recipes = [json.loads(line) for line in dump.splitlines() if line.startswith('{')]
++if len(recipes) < 400: sys.exit(f'only {len(recipes)} recipes read')
++
++bare = lambda name: name.removeprefix('minecraft:')
++def item(name, meta):
++    """an item as the table writes it: its name, `:metadata` unless 0 (32767: any)"""
++    return bare(name) + (f':{meta}' if meta else '')
++TABS = {'buildingBlocks': 'b', 'redstone': 'r', 'tools': 'e', 'combat': 'e'}
++rows = []
++for r in recipes:
++    if r['dynamic']: continue
++    if r['type'] not in ('shaped', 'shapeless'): sys.exit(f'a book recipe of another type: {r}')
++    name, meta = r['result']
++    ingredients = [' '.join(item(*option) for option in ingredient) for ingredient in r['ingredients']]
++    rows.append([r['id'], bare(r['name']), r['group'], TABS.get(r['tab'], 'm'), r.get('width', 0), r.get('height', 0),
++                 ingredients, item(name, meta), r['count']])
++
++# the recipe advancements: their reward and what unlocks it (any one of the criteria but has_the_recipe)
++unlocks = []
++with zipfile.ZipFile(server_jar) as z:
++    for path in sorted(z.namelist()):
++        if not path.startswith('assets/minecraft/advancements/recipes/') or not path.endswith('.json'): continue
++        advancement = json.loads(z.read(path))
++        rewarded = [bare(name) for name in advancement.get('rewards', {}).get('recipes', [])]
++        if not rewarded: continue
++        if len(advancement['requirements']) != 1: sys.exit(f'{path}: requirements of another shape')
++        alternatives = []
++        for key in advancement['requirements'][0]:
++            criterion = advancement['criteria'][key]
++            trigger, conditions = criterion['trigger'], criterion.get('conditions', {})
++            if trigger == 'minecraft:recipe_unlocked': continue
++            if trigger == 'minecraft:enter_block' and conditions == {'block': 'minecraft:water'}:
++                alternatives.append('@water')
++            elif trigger == 'minecraft:inventory_changed' and set(conditions) <= {'items', 'slots'}:
++                parts = []
++                for predicate in conditions.get('items', []):
++                    if set(predicate) - {'item', 'data', 'count'}: sys.exit(f'{path}: {predicate}')
++                    count = predicate.get('count', {}).get('min', 1)
++                    parts.append(bare(predicate['item']) + (f":{predicate['data']}" if 'data' in predicate else '') + (f'*{count}' if count > 1 else ''))
++                occupied = conditions.get('slots', {}).get('occupied', {}).get('min')
++                if occupied: parts.append(f'#{occupied}')
++                alternatives.append(' '.join(parts))
++            else:
++                sys.exit(f'{path}: a criterion of another kind: {criterion}')
++        unlocks.append([' '.join(rewarded), alternatives])
++names = {row[1] for row in rows}
++for rewarded, _ in unlocks:
++    for name in rewarded.split(' '):
++        if name not in names: sys.exit(f'an advancement unlocks {name}, no book recipe')
++
++print('// Generated from the 1.12.2 client and server jars with scripts/orthros/legacyRecipes12.py; do not edit.')
++print('// The recipe book of 1.12.x (core/legacyBook12.ts): its recipes and the advancements that unlock them.')
++print('/** [registry id, name, group, tab (b building blocks, e equipment, r redstone, m misc), width, height (0: shapeless),')
++print(" *  ingredients (each its items, a space between; '' an empty cell), result, count]; an item: its name, :metadata unless 0 */")
++print('export const RECIPES_12: Array<[number, string, string, string, number, number, string[], string, number]> = [')
++for row in rows: print('  ' + json.dumps(row, separators=(',', ':')) + ',')
++print(']')
++print('/** [the recipes unlocked, the ways to unlock them: the items to have, a space between (:metadata, *at least that')
++print(" *  many in a slot; #n: n slots occupied), or @water: in water] */")
++print('export const UNLOCKS_12: Array<[string, string[]]> = [')
++for row in unlocks: print('  ' + json.dumps(row, separators=(',', ':')) + ',')
++print(']')
+diff --git a/src/appViewerWorld.ts b/src/appViewerWorld.ts
+index 0e813c7..16912fc 100644
+--- a/src/appViewerWorld.ts
++++ b/src/appViewerWorld.ts
+@@ -28,9 +28,14 @@ onBotCreated(() => {
+   const paintingKeys = new Map<number, string>()
+   entitiesObjectData = objectData
+   legacyPaintingKeys = paintingKeys
++  // (before 1.13 a falling block's data is its block's id + its metadata << 12 — Block.getStateId, which EntityFallingBlock
++  // reads back with Block.getStateById —, where the client's state ids are id << 4 | metadata; 70: its object type. Read at
++  // the packet: the bot's registry is its version's once it has logged in, not yet at its creation)
+   bot._client.prependListener('spawn_entity', (data) => {
+     if (data.objectData && data.entityId !== undefined) {
+-      objectData.set(data.entityId, data.objectData)
++      const fallingBlockBefore113 = data.type === 70 && !!(bot.registry as any)?.version?.['<']('1.13')
++      const state = fallingBlockBefore113 ? ((data.objectData & 0xf_ff) << 4) | ((data.objectData >> 12) & 15) : data.objectData
++      objectData.set(data.entityId, state)
+     }
+   })
+   // (before 1.19 a painting's packet of its own: its facing as the renderer reads it, its motive's key: legacyPaintings.ts)
+diff --git a/src/bedView.ts b/src/bedView.ts
+index 785836c..f60a7ae 100644
+--- a/src/bedView.ts
++++ b/src/bedView.ts
+@@ -1,10 +1,15 @@
+ // The first-person camera of a sleeping player, as the game's (Camera.alignWithEntity): turned from the bed's head to its
+ // foot whatever way he looked, level, 0.15 over his eyes (the renderer's, cameraShake.ts; gameCamera.ts for what reads the
+ // world from the camera), and no hand drawn. In third person the camera stays behind the player's own look.
++// Before 1.14 (EntityRenderer.orientCamera of the 1.12 client) the same turn and no hand, but 0.7 over his eyes (his eye
++// height + 1, then 0.3 down), and in every perspective: the sleeper's branch comes before the third person's, so the
++// renderer is given the first person while he sleeps (the player's own perspective back when he wakes).
+ import { updateBedFacing } from './entityPoseEvents'
+ 
+ /** Direction.toYRot */
+ const BED_Y_ROT: Record<string, number> = { south: 0, west: 90, north: 180, east: 270 }
++/** EntityRenderer.orientCamera before 1.14: the eye height + 1.0, the view moved 0.3 down */
++const LEGACY_BED_CAMERA_LIFT = 0.7
+ 
+ /** The bed camera's yaw as the renderer's (radians, 0 to the north) for the bed's facing; none known: the game's 0° */
+ export const bedCameraYaw = (facing: string | undefined) => {
+@@ -23,8 +28,21 @@ const ownBedFacing = () => {
+   return typeof facing === 'string' ? facing : undefined
+ }
+ 
++/** (before 1.14) the player's perspective while the renderer is given the first person for his sleep */
++let perspectiveAwake: typeof appViewer.playerState.reactive.perspective | undefined
++
+ export const updateBedView = (sleeping: boolean) => {
+   const { reactive } = appViewer.playerState
+   const yaw = sleeping && bot?.entity ? bedCameraYaw(ownBedFacing()) : undefined
+   if (reactive.bedCameraYaw !== yaw) reactive.bedCameraYaw = yaw
++  const legacy = !!(bot?.registry as any)?.version?.['<']?.('1.14')
++  const lift = legacy && yaw !== undefined ? LEGACY_BED_CAMERA_LIFT : undefined
++  if (reactive.bedCameraLift !== lift) reactive.bedCameraLift = lift
++  if (legacy && yaw !== undefined && reactive.perspective !== 'first_person') {
++    perspectiveAwake = reactive.perspective
++    reactive.perspective = 'first_person'
++  } else if (yaw === undefined && perspectiveAwake !== undefined) {
++    reactive.perspective = perspectiveAwake
++    perspectiveAwake = undefined
++  }
+ }
+diff --git a/src/blockEntityEvents.ts b/src/blockEntityEvents.ts
+index e0d01a5..92425fb 100644
+--- a/src/blockEntityEvents.ts
++++ b/src/blockEntityEvents.ts
+@@ -31,16 +31,15 @@ const movingPistons = later(async () => import('./movingPistons'))
+ const PISTON_MOVE_MS = 100
+ /** (not on the join's way: a little after the world shows, for the first piston there) */
+ const PISTONS_CODE_AFTER_MS = 3000
+-/** a moving piston's block entity, as a chunk gives it */
+-const isMovingPiston = (tag: any) => !!(tag?.value?.blockState ?? tag?.blockState)
++/** a moving piston's block entity, as a chunk gives it (before 1.13 its block's id and metadata: blockId, blockData) */
++const isMovingPiston = (tag: any) => !!(tag?.value?.blockState ?? tag?.blockState ?? tag?.value?.blockId ?? tag?.blockId)
+ 
+ /**
+- * A piston's event (PistonBaseBlock.triggerEvent) and the moving pistons a chunk brings with their block entity, given to
+- * movingPistons.ts, whose code comes a little after the world shows, or at the first of them. Before 1.13 the server's
+- * states alone are shown.
++ * A piston's event (PistonBaseBlock.triggerEvent; before 1.13 BlockPistonBase.eventReceived, the same) and the moving
++ * pistons a chunk brings with their block entity, given to movingPistons.ts, whose code comes a little after the world
++ * shows, or at the first of them.
+  */
+ const connectPistons = () => {
+-  if (!(bot.registry as any).version['>=']('1.13')) return
+   const ownBot = bot
+   let pistons: ReturnType<typeof import('./movingPistons')['createMovingPistons']> | undefined
+   const ready = (use: (loaded: NonNullable<typeof pistons>) => void) => {
+diff --git a/src/core/legacyBook12.test.ts b/src/core/legacyBook12.test.ts
+new file mode 100644
+index 0000000..7f44c9c
+--- /dev/null
++++ b/src/core/legacyBook12.test.ts
+@@ -0,0 +1,143 @@
++// 1.12's recipe book on a server that sends none (FC2M2 behind ViaBackwards): a click fills the grid by window clicks as the
++// 1.12 server's ServerRecipeBookHelper fills it — the clicks are replayed here with the windows' own rules (prismarine-
++// windows, the server's), and the window must end as the helper leaves it —, and the recipes unlock as their advancements
++// unlock them.
++import { EventEmitter } from 'events'
++import { describe, expect, test } from 'vitest'
++import MinecraftData from 'minecraft-data'
++import PItem from 'prismarine-item'
++import PWindows from 'prismarine-windows'
++import { buildTable12, createBook12, planPlacement12 } from './legacyBook12'
++import { KnownRecipes } from './recipeBookLogic'
++
++const mcData = MinecraftData('1.12.2')
++const Item: any = PItem('1.12.2')
++const windows: any = PWindows('1.12.2')
++const table = buildTable12(name => mcData.itemsByName[name]?.id)
++const item = (name: string, count: number, metadata = 0) => new Item(mcData.itemsByName[name].id, count, metadata)
++
++/** a crafting table's window (grid 1-9, inventory 10-36, hotbar 37-45) or the player's (grid 1-4, 9-35, 36-44) */
++const windowOf = (craftingTable: boolean) => (craftingTable ? windows.createWindow(1, 'minecraft:crafting_table', 'Crafting') : windows.createWindow(0, 'minecraft:inventory', 'Inventory'))
++/** the window slot of the player's inventory slot `i` (the hotbar 0-8 first) */
++const inventorySlot = (win: any, i: number) => (i < 9 ? win.inventoryEnd - 9 + i : win.inventoryStart + i - 9)
++
++const place = (win: any, recipeName: string, makeAll: boolean) => {
++  const craftingTable = win.type !== 'minecraft:inventory'
++  const plan = planPlacement12(table.byName.get(recipeName)!, makeAll, {
++    slots: win.slots,
++    grid: craftingTable ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 2, 3, 4],
++    gridWidth: craftingTable ? 3 : 2,
++    inventory: Array.from({ length: 36 }, (_, i) => inventorySlot(win, i)),
++    offHand: craftingTable ? undefined : 45,
++    hotbar: 0,
++  }, packed => mcData.items[Math.floor(packed / 65_536)]?.stackSize ?? 64)
++  for (const { slot, button, mode } of plan.clicks) win.acceptClick({ slot, mouseButton: button, mode, windowId: win.id, item: slot < 0 ? null : win.slots[slot] })
++  return plan
++}
++const grid = (win: any, n: number) => Array.from({ length: n }, (_, i) => win.slots[i + 1] && `${win.slots[i + 1].name}:${win.slots[i + 1].metadata}*${win.slots[i + 1].count}`)
++
++describe('1.12 recipe placement by window clicks', () => {
++  test('a chest, then all chests, from the first stacks of planks; a stick at the top left of the 2x2 grid', () => {
++    const win = windowOf(true)
++    win.updateSlot(inventorySlot(win, 0), item('planks', 20))
++    win.updateSlot(inventorySlot(win, 12), item('planks', 64))
++    win.updateSlot(inventorySlot(win, 20), item('planks', 64, 2))
++    place(win, 'chest', false)
++    const P = 'planks:0*1'
++    expect(grid(win, 9)).toEqual([P, P, P, P, null, P, P, P, P])
++    expect(win.slots[inventorySlot(win, 0)].count).toBe(12)
++    expect(win.selectedItem).toBe(null)
++    // (Shift: as many as the items make — 84 oak planks and 64 birch ones, any planks in each cell: 16 a cell, the first
++    // cells oak, the others birch, as RecipeItemHelper matches them —, each taken from the first slots first)
++    const plan = place(win, 'chest', true)
++    const O = 'planks:0*16'
++    const B = 'planks:2*16'
++    expect(grid(win, 9)).toEqual([O, O, O, O, null, O, B, B, B])
++    expect(win.slots[inventorySlot(win, 0)]).toBe(null)
++    expect(win.slots[inventorySlot(win, 12)].count).toBe(4)
++    expect(win.slots[inventorySlot(win, 20)].count).toBe(16)
++    expect(win.selectedItem).toBe(null)
++    expect(plan.clicks.length).toBeLessThan(80)
++
++    const own = windowOf(false)
++    own.updateSlot(inventorySlot(own, 3), item('planks', 3, 2))
++    own.updateSlot(inventorySlot(own, 5), item('planks', 5))
++    place(own, 'stick', false)
++    // (the lowest item and metadata first: oak planks; the 2x2 grid's left column)
++    expect(grid(own, 4)).toEqual(['planks:0*1', null, 'planks:0*1', null])
++    expect(own.slots[inventorySlot(own, 5)].count).toBe(3)
++  })
++
++  test('Shift with two full stacks: each fills its cell (a stack the plan empties is no stack)', () => {
++    const own = windowOf(false)
++    own.updateSlot(inventorySlot(own, 0), item('planks', 64))
++    own.updateSlot(inventorySlot(own, 1), item('planks', 64))
++    place(own, 'stick', true)
++    expect(grid(own, 4)).toEqual(['planks:0*64', null, 'planks:0*64', null])
++    expect(own.slots[inventorySlot(own, 0)]).toBe(null)
++    expect(own.slots[inventorySlot(own, 1)]).toBe(null)
++    expect(own.selectedItem).toBe(null)
++  })
++
++  test('the grid back where the 1.12 server puts it: the off hand first, a renamed stack apart; no renamed item taken', () => {
++    // (items as FC2M2 sends them: each with ViaVersion's keys, which are no tag of the game's)
++    const via = { 'VV|custom_data': { type: 'byte', value: 1 }, 'VB|Protocol1_20_5To1_20_3': { type: 'compound', value: {} } }
++    const planks = (count: number, more = {}) => new Item(mcData.itemsByName.planks.id, count, 0, { type: 'compound', name: '', value: { ...via, ...more } })
++    const own = windowOf(false)
++    own.updateSlot(1, planks(5))
++    own.updateSlot(2, planks(3, { display: { type: 'compound', value: { Name: { type: 'string', value: 'X' } } } }))
++    own.updateSlot(inventorySlot(own, 9), planks(20))
++    own.updateSlot(45, planks(10))
++    place(own, 'stick', false)
++    expect(own.slots[45].count).toBe(15)
++    expect(own.slots[inventorySlot(own, 0)].count).toBe(3)
++    expect(own.slots[inventorySlot(own, 0)].nbt).toBeTruthy()
++    expect(own.slots[inventorySlot(own, 9)].count).toBe(18)
++    expect(grid(own, 4)).toEqual(['planks:0*1', null, 'planks:0*1', null])
++    expect(own.selectedItem).toBe(null)
++  })
++
++  test('a recipe the items do not make: the grid emptied into the inventory, a ghost', () => {
++    const win = windowOf(true)
++    win.updateSlot(2, item('cobblestone', 3))
++    win.updateSlot(inventorySlot(win, 4), item('cobblestone', 1))
++    const plan = place(win, 'furnace', false)
++    expect(plan.ghost).toBe(true)
++    expect(grid(win, 9).every(cell => cell === null)).toBe(true)
++    expect(win.slots[inventorySlot(win, 4)].count).toBe(4)
++  })
++})
++
++describe('1.12 recipe unlocks (the recipe advancements)', () => {
++  test('at the join, from the whole window (a player who joins with logs); not while a chest is open, then at its closing', async () => {
++    ;(globalThis as any).loadedData = mcData
++    const bot: any = Object.assign(new EventEmitter(), { version: '1.12.2', _client: new EventEmitter(), inventory: windowOf(false), currentWindow: null })
++    const known = new KnownRecipes()
++    const host = { known, highlights: new Set<number>(), settings: { crafting: { open: false, filtering: false } } as any, changed () {}, toast () {}, ghost () {} }
++    const knows = (name: string) => known.entries.has(table.byName.get(name)!.id)
++    // (the join's window_items, as mineflayer applies it)
++    for (let slot = 0; slot < 46; slot++) bot.inventory.updateSlot(slot, slot === inventorySlot(bot.inventory, 0) ? item('log', 3) : null)
++    createBook12(bot, host, [])
++    await Promise.resolve()
++    expect(knows('oak_planks')).toBe(true)
++    expect(knows('birch_planks')).toBe(false)
++    bot.currentWindow = windowOf(true)
++    bot.inventory.updateSlot(inventorySlot(bot.inventory, 1), item('log', 1, 2))
++    await Promise.resolve()
++    expect(knows('birch_planks')).toBe(false)
++    bot.currentWindow = null
++    bot.emit('windowClose')
++    await Promise.resolve()
++    expect(knows('birch_planks')).toBe(true)
++  })
++
++
++  const ways = (recipe: string) => table.unlocks.find(entry => entry.recipes.some(r => r.name === recipe))!.ways
++  test('an ingredient of that metadata, water for a boat, ten slots for a chest', () => {
++    expect(ways('oak_planks')[0].items).toEqual([{ id: mcData.itemsByName.log.id, metadata: 0, min: 1 }])
++    expect(ways('birch_planks')[0].items).toEqual([{ id: mcData.itemsByName.log.id, metadata: 2, min: 1 }])
++    expect(ways('boat').some(way => way.water)).toBe(true)
++    expect(ways('chest').some(way => way.occupied === 10)).toBe(true)
++    expect(ways('lapis_block')[0].items[0]).toEqual({ id: mcData.itemsByName.dye.id, metadata: 4, min: 9 })
++  })
++})
+diff --git a/src/core/legacyBook12.ts b/src/core/legacyBook12.ts
+new file mode 100644
+index 0000000..5863ee4
+--- /dev/null
++++ b/src/core/legacyBook12.ts
+@@ -0,0 +1,644 @@
++// Orthros: the recipe book of 1.12 (the 1.12.2 client's GuiRecipeBook, RecipeBookClient and GhostRecipe; its server's
++// RecipeBookServer, recipe advancements and ServerRecipeBookHelper), a chunk of its own with its table
++// (legacyRecipes12.ts) that core/recipeBook.ts loads for a 1.12 session. docs/browser-ports.md, "Older client versions".
++//
++// A 1.12 server names a recipe by its registry id (unlock_recipes, craft_recipe_request, craft_recipe_response,
++// crafting_book_data): the book then follows it. A newer server behind ViaBackwards (FC2M2) tells a 1.12 client none of it
++// and drops what it sends (Protocol1_13To1_12_2 cancels RECIPE, UPDATE_RECIPES, PLACE_GHOST_RECIPE, PLACE_RECIPE and
++// RECIPE_BOOK_UPDATE): the book is then the 1.12 server's, here —
++// - a recipe is unlocked as its advancement unlocks it (an ingredient in the inventory, water for the boats, ten slots
++//   taken for the chest: InventoryChangeTrigger as EntityPlayerMP.sendSlotContents fires it, at a change of the player's own
++//   window — the join's and a respawn's whole window too; not while another window is open, then at its closing —,
++//   EnterBlockTrigger), with the recipe toast and its highlight, and kept for that server or world and that player in the
++//   browser (localStorage), as the server keeps a player's book; the book's settings too;
++// - a click fills the grid as ServerRecipeBookHelper does (the grid's items back in the inventory, then each cell of the
++//   recipe — from the grid's top left — with as many items as asked, each taken from the first inventory slot that has
++//   it), by the window clicks a player would make: the server applies them and sends the slots back; a recipe the player
++//   cannot make empties the grid and shows its ghost (the server's SPacketPlaceGhostRecipe).
++import PItem from 'prismarine-item'
++import { Vec3 } from 'vec3'
++import { ref } from 'valtio'
++import { RECIPES_12, UNLOCKS_12 } from '../legacyRecipes12'
++import { ordinary12, pack12, stackPack12, type Stack12 as Stack } from './legacyItems12'
++import { canCraft, type BookType, type HolderSet, type KnownRecipes, type RecipeDisplay, type RecipeEntry, type SlotDisplay } from './recipeBookLogic'
++
++const idOf = (packed: number) => Math.floor(packed / 65_536)
++const metaOf = (packed: number) => packed % 65_536
++
++const CATEGORIES: Record<string, string> = { b: 'crafting_building_blocks', e: 'crafting_equipment', r: 'crafting_redstone', m: 'crafting_misc' }
++
++export interface Recipe12 extends RecipeEntry {
++  name: string
++  /** its recipe's width and height (shapeless: the grid's) */
++  width: number
++  height: number
++  shaped: boolean
++  /** each ingredient's items (packed), in the recipe's order, [] an empty cell */
++  options: number[][]
++}
++
++export interface Table12 {
++  recipes: Recipe12[]
++  byId: Map<number, Recipe12>
++  byName: Map<string, Recipe12>
++  /** where each recipe's collection stands (RecipeBookClient: in registry order, a group's list where its first recipe is) */
++  position: Map<number, number>
++  unlocks: Array<{ recipes: Recipe12[], ways: Way[] }>
++}
++
++type Way = { items: Array<{ id: number, metadata?: number, min: number }>, occupied: number, water: boolean }
++
++/** The table with the session's item ids (1.12's own: `planks`, `dye`…) */
++export const buildTable12 = (itemId: (name: string) => number | undefined): Table12 => {
++  const parse = (text: string) => {
++    const [name, meta] = text.split(':')
++    const id = itemId(name)
++    return id === undefined ? undefined : pack12(id, meta === undefined ? 0 : Number(meta))
++  }
++  const display = (option: number[]): SlotDisplay => {
++    const one = (packed: number): SlotDisplay => ({ type: 'item', data: { itemId: idOf(packed), metadata: metaOf(packed) } })
++    if (!option.length) return { type: 'empty' }
++    return option.length === 1 ? one(option[0]) : { type: 'composite', data: option.map(one) }
++  }
++  // (no crafting station: 1.12's RecipeToast draws a recipe's result alone, not the crafting table at its corner)
++  const station: SlotDisplay = { type: 'empty' }
++  const groups = new Map<string, number>()
++  const recipes: Recipe12[] = []
++  for (const [id, name, group, tab, width, height, ingredients, result, count] of RECIPES_12) {
++    const options = ingredients.map(text => (text ? text.split(' ').map(parse).filter((p): p is number => p !== undefined) : []))
++    const out = parse(result)
++    if (out === undefined) continue
++    const category = CATEGORIES[tab]
++    const groupKey = group ? `${category}/${group}` : ''
++    if (groupKey && !groups.has(groupKey)) groups.set(groupKey, groups.size + 1)
++    const shaped = width > 0
++    const resultDisplay: SlotDisplay = { type: 'item_stack', data: { itemId: idOf(out), itemCount: count, metadata: metaOf(out), components: [] } }
++    const recipeDisplay: RecipeDisplay = shaped
++      ? { type: 'crafting_shaped', data: { width, height, ingredients: options.map(display), result: resultDisplay, craftingStation: station } }
++      : { type: 'crafting_shapeless', data: { ingredients: options.map(display), result: resultDisplay, craftingStation: station } }
++    recipes.push({
++      id, name, category, group: groupKey ? groups.get(groupKey)! : 0, display: ref(recipeDisplay) as RecipeDisplay,
++      requirements: options.filter(option => option.length).map((ids): HolderSet => ({ ids })),
++      width: shaped ? width : 0, height: shaped ? height : 0, shaped, options,
++    })
++  }
++  const position = new Map<number, number>()
++  const first = new Map<string, number>()
++  for (const recipe of recipes) {
++    const key = recipe.group ? `${recipe.category}/${recipe.group}` : undefined
++    if (key && !first.has(key)) first.set(key, recipe.id)
++    position.set(recipe.id, key ? first.get(key)! : recipe.id)
++  }
++  const byName = new Map(recipes.map(recipe => [recipe.name, recipe]))
++  const unlocks = UNLOCKS_12.map(([names, ways]) => ({
++    recipes: names.split(' ').map(name => byName.get(name)).filter((recipe): recipe is Recipe12 => !!recipe),
++    ways: ways.map((way): Way => {
++      const parts = way.split(' ').filter(Boolean)
++      const items: Way['items'] = []
++      for (const part of parts.filter(part => !part.startsWith('#') && part !== '@water')) {
++        const [itemPart, min = '1'] = part.split('*')
++        const [name, meta] = itemPart.split(':')
++        const id = itemId(name)
++        if (id !== undefined) items.push({ id, metadata: meta === undefined ? undefined : Number(meta), min: Number(min) })
++      }
++      const occupied = Number(parts.find(part => part.startsWith('#'))?.slice(1) ?? 0)
++      return { items, occupied, water: parts.includes('@water') }
++    }),
++  }))
++  return { recipes, byId: new Map(recipes.map(recipe => [recipe.id, recipe])), byName, position, unlocks }
++}
++
++// ---------------------------------------------------------------- the stacks as the 1.12 book sees them
++
++/** InventoryChangeTrigger.Instance.test over the player's 41 slots (36, the armour, the off hand) */
++const wayMet = (way: Way, slots: Stack[]) => {
++  let occupied = 0
++  const left = [...way.items]
++  for (const stack of slots) {
++    if (!stack || stack.count <= 0) continue
++    occupied++
++    for (let i = left.length - 1; i >= 0; i--) {
++      const want = left[i]
++      if (stack.type === want.id && (want.metadata === undefined || (stack.metadata ?? 0) === want.metadata) && stack.count >= want.min) left.splice(i, 1)
++    }
++  }
++  return left.length === 0 && occupied >= way.occupied
++}
++
++// ---------------------------------------------------------------- ServerRecipeBookHelper, as window clicks
++export type Click = { slot: number, button: number, mode: number }
++
++/** the stack's tag as ItemStack.areItemStackTagsEqual compares it — whole: a stack merges with another of the same tag only,
++ *  as the server's with the same components —, '' when it has none (an empty compound counted as none: prismarine-item
++ *  writes it so) */
++const tagKey12 = (stack: Stack) => {
++  const tag = stack?.nbt
++  if (!tag || (tag.type === 'compound' && !Object.keys(tag.value ?? {}).length)) return ''
++  return JSON.stringify(tag, (_, value) => (typeof value === 'bigint' ? value.toString() : value))
++}
++/** whether the stack has a tag of the game's: ViaVersion's own keys (`VV|…`, `VB|…`: what it keeps to give a newer server its
++ *  item back, on every item FC2M2 sends) are none */
++const gameTagged12 = (stack: Stack) => Object.keys(stack?.nbt?.value ?? {}).some(key => !/^V[VB]\|/.test(key))
++export interface Grid12 {
++  /** the window's slots (each stack or null) */
++  slots: Stack[]
++  /** its grid's slots in order, row after row, and its width */
++  grid: number[]
++  gridWidth: number
++  /** the window slot of each of the player's 36 inventory slots (InventoryPlayer.mainInventory: the hotbar first) */
++  inventory: number[]
++  /** the window slot of the off hand, when the window has it (the player's own: 45) */
++  offHand?: number
++  /** the selected hotbar slot (0 to 8) */
++  hotbar: number
++}
++
++/** a slot as the plan sees it: its item as the book counts it (`pack`) and as a recipe matches it (`exact`: its metadata
++ *  even when a damage), its tag (tagKey12) and whether it is one of the game's (gameTagged12), whether the book counts it
++ *  (ordinary12) */
++type Model = { pack: number, exact: number, count: number, max: number, tag: string, tagged: boolean, ordinary: boolean } | null
++
++/**
++ * The clicks that leave the window as ServerRecipeBookHelper.func_194327_a leaves it for `recipe` (makeAll: Shift), or
++ * `{ ghost: true }` when the items do not make it (the grid emptied then: its ghost recipe), or `{ clicks: [] }` when nothing is
++ * done (the grid's items have no room in the inventory, it already holds what was asked). The clicks are those a player could
++ * make with a mouse: they never drop nor destroy an item.
++ */
++export const planPlacement12 = (recipe: Recipe12, makeAll: boolean, window: Grid12, maxStackOf: (packed: number) => number): { clicks: Click[], ghost?: boolean } => {
++  const slots: Model[] = window.slots.map(stack => (stack && stack.count > 0
++    ? { pack: stackPack12(stack), exact: pack12(stack.type, stack.metadata ?? 0), count: stack.count, max: maxStackOf(stackPack12(stack)), tag: tagKey12(stack), tagged: gameTagged12(stack), ordinary: ordinary12(stack) }
++    : null))
++  const gridModels = () => window.grid.map(slot => slots[slot])
++  // (InventoryPlayer.storeItemStack: the held slot, the off hand, then the 36 in order, the first with a stack it merges with —
++  // canMergeStacks: the same item, metadata and tag, room left —; else getFirstEmptyStack: the first empty one of the 36. A
++  // crafting table's window has no off hand)
++  const destinations = (moved: NonNullable<Model>) => {
++    const order = [window.inventory[window.hotbar], ...window.offHand === undefined ? [] : [window.offHand], ...window.inventory]
++    const merge = order.filter((slot, i) => {
++      const here = slots[slot]
++      return order.indexOf(slot) === i && !!here && here.exact === moved.exact && here.tag === moved.tag && here.count < here.max
++    })
++    return [...merge, ...window.inventory.filter(slot => !slots[slot])]
++  }
++  const clicks: Click[] = []
++  let cursor = null as Model
++  const click = (slot: number, button: number, mode = 0) => clicks.push({ slot, button, mode })
++  const pickUp = (slot: number) => {
++    click(slot, 0)
++    cursor = slots[slot]
++    slots[slot] = null
++  }
++  /** the cursor's stack into `slot` (empty or the same item), `count` of it (left click: all it holds, right: one); none
++   *  put leaves the slot as it was */
++  const put = (slot: number, count: number) => {
++    if (!cursor) return 0
++    const here = slots[slot]
++    const n = Math.min(count, here ? here.max - here.count : cursor.max, cursor.count)
++    if (n <= 0) return 0
++    slots[slot] = { ...cursor, count: (here?.count ?? 0) + n }
++    cursor = cursor.count > n ? { ...cursor, count: cursor.count - n } : null
++    return n
++  }
++  // func_194335_b: the grid's stacks back in the inventory (one item at a time to storeItemStack's slot, else the first empty)
++  const returnGrid = () => {
++    for (const slot of window.grid) {
++      const model = slots[slot]
++      if (!model) continue
++      pickUp(slot)
++      for (const target of destinations(model)) {
++        if (!cursor) break
++        click(target, 0)
++        put(target, cursor.count)
++      }
++      // (no room left: it stays in the grid)
++      if (cursor) {
++        click(slot, 0)
++        put(slot, cursor.count)
++      }
++    }
++  }
++  // func_194328_c, for the whole grid at once: nothing is done unless all its stacks go back in the inventory (the 1.12 server
++  // checks each stack alone, then loses what finds no room left — even in creative, where it checks none —: never done here)
++  const saved = [...slots]
++  returnGrid()
++  const fits = window.grid.every(slot => !slots[slot])
++  slots.splice(0, slots.length, ...saved)
++  clicks.length = 0
++  cursor = null as Model
++  if (!fits) return { clicks: [] }
++  // the items the book counts: the inventory's ordinary stacks and the grid's (fillStackedContents)
++  const counts = () => {
++    const out = new Map<number, number>()
++    for (const slot of [...window.inventory, ...window.grid]) {
++      const model = slots[slot]
++      if (model?.ordinary) out.set(model.pack, (out.get(model.pack) ?? 0) + model.count)
++    }
++    return out
++  }
++  const ingredients = recipe.options.filter(option => option.length).map(option => new Set(option))
++  const have = counts()
++  if (!pick(ingredients, have, 1)) {
++    returnGrid()
++    return { clicks, ghost: true }
++  }
++  // func_194329_b
++  const matches = gridMatches(recipe, gridModels().map(model => model?.exact), window.gridWidth)
++  const biggest = biggestCraftable(ingredients, have)
++  if (matches && gridModels().every(model => !model || Math.min(biggest, model.max) <= model.count)) return { clicks: [] }
++  let amount = 1
++  if (makeAll) amount = biggest
++  else if (matches) amount = Math.min(64, Math.min(...gridModels().filter(Boolean).map(model => model!.count)) + 1)
++  let chosen = pick(ingredients, have, amount)
++  if (!chosen) return { clicks: [] }
++  amount = Math.min(amount, ...chosen.map(maxStackOf))
++  chosen = pick(ingredients, have, amount)
++  if (!chosen) return { clicks: [] }
++  returnGrid()
++  // func_194323_a: the recipe from the grid's top left, `amount` in each cell, each item from the first inventory slot
++  // that has it (findSlotMatchingUnusedItem)
++  const width = recipe.shaped ? recipe.width : window.gridWidth
++  const height = recipe.shaped ? recipe.height : window.grid.length / window.gridWidth
++  const wanted = new Map<number, Array<{ slot: number, left: number }>>()
++  let next = 0
++  for (let row = 0; row < height; row++) {
++    for (let column = 0; column < window.gridWidth; column++) {
++      if (column >= width || next >= recipe.options.length) break
++      const pack = recipe.options[next].length ? chosen[indexAmongFilled(recipe.options, next)] : undefined
++      next++
++      if (pack === undefined) continue
++      let cells = wanted.get(pack)
++      if (!cells) wanted.set(pack, cells = [])
++      cells.push({ slot: window.grid[row * window.gridWidth + column], left: amount })
++    }
++  }
++  const carried = () => cursor?.count ?? 0
++  for (const [pack, cells] of wanted) {
++    // (each time the cursor takes the first slot that has the item — InventoryPlayer.findSlotMatchingUnusedItem: a stack
++    // equal to the ingredient's, so with no tag, nor damaged —; what it does not give goes back there, taken first again)
++    const findable = (slot: number) => {
++      const model = slots[slot]
++      return !!model && model.pack === pack && model.ordinary && !model.tagged
++    }
++    for (let guard = 0; guard < 64 && cells.some(cell => cell.left > 0); guard++) {
++      const source = window.inventory.find(findable)
++      if (source === undefined) break
++      pickUp(source)
++      deliver(cells, source, click, put, carried)
++      if (cursor) {
++        click(source, 0)
++        put(source, carried())
++      }
++    }
++  }
++  return { clicks }
++}
++
++/** the place among the recipe's ingredients that are not empty cells of the one at `index` */
++const indexAmongFilled = (options: number[][], index: number) => options.slice(0, index).filter(option => option.length).length
++
++/**
++ * The cursor's items into the cells, in their order, each up to what it still needs, by the fewest clicks: a run of cells
++ * that need the same `q` takes q each by a left drag (QUICK_CRAFT: each its share of the cursor) once the cursor holds no
++ * more than they take — the rest given back to `source` one by one (right clicks) —, or by right clicks (one item each);
++ * a cell the cursor cannot fill takes all of it (left click).
++ */
++const deliver = (cells: Array<{ slot: number, left: number }>, source: number, click: (slot: number, button: number, mode?: number) => void,
++  put: (slot: number, count: number) => number, carried: () => number) => {
++  for (let guard = 0; guard < 16 && carried() > 0; guard++) {
++    const open = cells.filter(cell => cell.left > 0)
++    if (!open.length) return
++    const q = open[0].left
++    const run: typeof open = []
++    for (const cell of open) {
++      if (cell.left !== q) break
++      run.push(cell)
++    }
++    const k = Math.min(run.length, Math.floor(carried() / q))
++    if (k === 0) {
++      // (fewer than the cell needs: all of it there)
++      click(open[0].slot, 0)
++      open[0].left -= put(open[0].slot, carried())
++      return
++    }
++    const served = run.slice(0, k)
++    const extra = carried() - q * k
++    const byRightClicks = q * k
++    const byDrag = (k >= 2 && Math.floor(carried() / k) === q ? 0 : extra) + (k >= 2 ? k + 2 : 1)
++    if (byDrag < byRightClicks) {
++      if (!(k >= 2 && Math.floor(carried() / k) === q) && extra > 0) {
++        for (let i = 0; i < extra; i++) click(source, 1)
++        put(source, extra)
++      }
++      if (k === 1) {
++        click(served[0].slot, 0)
++      } else {
++        click(-999, 0, 5)
++        for (const cell of served) click(cell.slot, 1, 5)
++        click(-999, 2, 5)
++      }
++      for (const cell of served) cell.left -= put(cell.slot, q)
++    } else {
++      for (const cell of served) {
++        for (let i = 0; i < q; i++) click(cell.slot, 1)
++        cell.left -= put(cell.slot, q)
++      }
++    }
++  }
++}
++
++/** RecipeItemHelper.canCraft(recipe, list, amount): each ingredient one item of its own, `amount` of it (the items
++ *  chosen, in the ingredients' order, lowest id and metadata first), undefined when they do not make it */
++export const pick = (ingredients: Array<Set<number>>, counts: Map<number, number>, amount: number): number[] | undefined => {
++  if (amount <= 0) return []
++  const scaled = new Map<number, number>()
++  for (const [pack, count] of counts) if (Math.floor(count / amount) > 0) scaled.set(pack, Math.floor(count / amount))
++  // (the game's matching walks the items in their packed order)
++  const sorted = ingredients.map(set => new Set([...set].sort((a, b) => a - b)))
++  if (!canCraft(sorted, scaled)) return undefined
++  // the matching found: an item for each ingredient, as many uses of each as it has
++  const used = new Map<number, number>()
++  const out: number[] = []
++  const assign = (i: number): boolean => {
++    if (i === sorted.length) return true
++    for (const pack of sorted[i]) {
++      if ((used.get(pack) ?? 0) >= (scaled.get(pack) ?? 0)) continue
++      used.set(pack, (used.get(pack) ?? 0) + 1)
++      out.push(pack)
++      if (assign(i + 1)) return true
++      out.pop()
++      used.set(pack, used.get(pack)! - 1)
++    }
++    return false
++  }
++  return assign(0) ? out : undefined
++}
++
++/** RecipeItemHelper.getBiggestCraftableStack: the most crafts the items make (tryPickAll's search) */
++export const biggestCraftable = (ingredients: Array<Set<number>>, counts: Map<number, number>) => {
++  let low = 0
++  let high = Math.min(...ingredients.map(set => Math.max(0, ...[...set].map(pack => counts.get(pack) ?? 0)))) + 1
++  while (true) {
++    const mid = Math.floor((low + high) / 2)
++    if (pick(ingredients, counts, mid)) {
++      if (high - low <= 1) break
++      low = mid
++    } else {
++      high = mid
++    }
++  }
++  return low
++}
++
++/** IRecipe.matches: the grid holds the recipe (shaped: at some place, or mirrored; shapeless: its items, in any order) */
++export const gridMatches = (recipe: Recipe12, cells: Array<number | undefined>, gridWidth: number): boolean => {
++  const gridHeight = cells.length / gridWidth
++  const has = (pack: number | undefined, option: number[]) => (option.length ? pack !== undefined && option.includes(pack) : pack === undefined)
++  if (!recipe.shaped) {
++    const filled = cells.filter((pack): pack is number => pack !== undefined)
++    const options = recipe.options.filter(option => option.length)
++    if (filled.length !== options.length) return false
++    return !!pick(options.map(option => new Set(option)), filled.reduce((map, pack) => map.set(pack, (map.get(pack) ?? 0) + 1), new Map<number, number>()), 1)
++  }
++  for (let x = 0; x <= gridWidth - recipe.width; x++) {
++    for (let y = 0; y <= gridHeight - recipe.height; y++) {
++      for (const mirrored of [true, false]) {
++        let ok = true
++        for (let column = 0; column < gridWidth && ok; column++) {
++          for (let row = 0; row < gridHeight && ok; row++) {
++            const rx = column - x
++            const ry = row - y
++            let option: number[] = []
++            if (rx >= 0 && ry >= 0 && rx < recipe.width && ry < recipe.height) {
++              option = recipe.options[mirrored ? recipe.width - rx - 1 + ry * recipe.width : rx + ry * recipe.width]
++            }
++            ok = has(cells[column + row * gridWidth], option)
++          }
++        }
++        if (ok) return true
++      }
++    }
++  }
++  return false
++}
++
++// ---------------------------------------------------------------- the session's book
++export interface BookHost {
++  known: KnownRecipes
++  highlights: Set<number>
++  settings: Record<BookType, { open: boolean, filtering: boolean }>
++  /** the known recipes or the highlights changed */
++  changed (): void
++  toast (display: RecipeDisplay): void
++  ghost (windowId: number, display: RecipeDisplay): void
++}
++
++const STORAGE = 'orthros-mc-recipe-book-12'
++/** where a player's book is kept: the server as they joined it (appStatus.ts lastConnectOptions); in single player the
++ *  world's folder, each world its own book as it has its own advancements; a world joined from another browser, its host's */
++const bookKeyOf = (username: string) => {
++  const connected = (globalThis as any).lastConnectOptions?.value
++  const place = connected?.singleplayer ? `world:${connected.serverOverrides?.worldFolder ?? '/world'}`
++    : connected?.peerId ? `peer:${connected.peerId}` : connected?.server ?? ''
++  return `${place}|${username}`
++}
++type Kept = { recipes: string[], highlighted: string[], open: boolean, filtering: boolean }
++const keptBooks = (): Record<string, Kept> => {
++  try {
++    return JSON.parse(localStorage.getItem(STORAGE) ?? '{}') ?? {}
++  } catch {
++    return {}
++  }
++}
++
++/**
++ * The book of a 1.12 session: the server's when it sends one (`early`: its unlock_recipes that came before this code), else
++ * the 1.12 server's made here, kept for the server or world and the player (bookKeyOf).
++ */
++export const createBook12 = (bot: any, host: BookHost, early: any[]) => {
++  const bookKey = bookKeyOf(bot.username ?? '')
++  const loaded = (globalThis as any).loadedData
++  const table = buildTable12(name => loaded?.itemsByName?.[name]?.id)
++  const Item = PItem(bot.version) as any
++  host.known.position = table.position
++  /** the server sends the book (a 1.12 server): nothing is made here */
++  let fromServer = false
++
++  // ---------- the book kept for this server and player
++  const kept = keptBooks()[bookKey]
++  const save = () => {
++    if (fromServer || !bookKey) return
++    const all = keptBooks()
++    all[bookKey] = {
++      recipes: [...host.known.entries.keys()].map(id => table.byId.get(id)?.name).filter((name): name is string => !!name),
++      highlighted: [...host.highlights].map(id => table.byId.get(id)?.name).filter((name): name is string => !!name),
++      open: host.settings.crafting.open,
++      filtering: host.settings.crafting.filtering,
++    }
++    try {
++      localStorage.setItem(STORAGE, JSON.stringify(all))
++    } catch { }
++  }
++  const add = (recipe: Recipe12) => host.known.add(recipe)
++  if (kept) {
++    for (const name of kept.recipes) {
++      const recipe = table.byName.get(name)
++      if (recipe) add(recipe)
++    }
++    for (const name of kept.highlighted) {
++      const recipe = table.byName.get(name)
++      if (recipe) host.highlights.add(recipe.id)
++    }
++    host.settings.crafting = { open: kept.open, filtering: kept.filtering }
++  }
++  host.changed()
++
++  // ---------- a 1.12 server's book (NetHandlerPlayClient.handleRecipeBook)
++  const onUnlock = (packet: any) => {
++    if (!fromServer) {
++      fromServer = true
++      host.known.clear()
++      host.highlights.clear()
++      host.known.position = table.position
++    }
++    host.settings.crafting = { open: !!packet.craftingBookOpen, filtering: !!packet.filteringCraftable }
++    const recipes = (ids: unknown) => (Array.isArray(ids) ? ids : []).map(id => table.byId.get(Number(id))).filter((recipe): recipe is Recipe12 => !!recipe)
++    if (packet.action === 0) {
++      for (const recipe of recipes(packet.recipes1)) add(recipe)
++      for (const recipe of recipes(packet.recipes2)) host.highlights.add(recipe.id)
++    } else if (packet.action === 1) {
++      for (const recipe of recipes(packet.recipes1)) {
++        add(recipe)
++        host.highlights.add(recipe.id)
++        host.toast(recipe.display)
++      }
++    } else if (packet.action === 2) {
++      for (const recipe of recipes(packet.recipes1)) {
++        host.known.remove(recipe.id)
++        host.highlights.delete(recipe.id)
++      }
++    }
++    host.changed()
++  }
++  for (const packet of early) onUnlock(packet)
++  bot._client.on('unlock_recipes', onUnlock)
++  bot._client.on('craft_recipe_response', (packet: { windowId: number, recipe: number }) => {
++    const recipe = table.byId.get(Number(packet.recipe))
++    if (recipe && packet.windowId === (bot.currentWindow?.id ?? 0)) host.ghost(packet.windowId, recipe.display)
++  })
++
++  // ---------- the 1.12 server's book, made here
++  /** RecipeBookServer.add: the recipes not known yet unlocked, highlighted, announced */
++  const unlock = (recipes: Recipe12[]) => {
++    let any = false
++    for (const recipe of recipes) {
++      if (host.known.entries.has(recipe.id)) continue
++      add(recipe)
++      host.highlights.add(recipe.id)
++      host.toast(recipe.display)
++      any = true
++    }
++    if (any) {
++      host.changed()
++      save()
++    }
++  }
++  const playerSlots = (): Stack[] => {
++    const slots = bot.inventory?.slots ?? []
++    // (InventoryPlayer: the 36 slots, the armour, the off hand — window 0's 9 to 44, 5 to 8 and 45)
++    return [...slots.slice(9, 45), ...slots.slice(5, 9), slots[45]]
++  }
++  let checking = false
++  const check = () => {
++    checking = false
++    if (fromServer || bot.currentWindow) return
++    const slots = playerSlots()
++    for (const { recipes, ways } of table.unlocks) {
++      if (recipes.every(recipe => host.known.entries.has(recipe.id))) continue
++      if (ways.some(way => !way.water && wayMet(way, slots))) unlock(recipes)
++    }
++  }
++  // (the slots a packet or a click changes, checked together)
++  const inventoryChanged = () => {
++    if (checking) return
++    checking = true
++    queueMicrotask(check)
++  }
++  // EntityPlayerMP.sendSlotContents fires it for each slot of the player's own window that Container.detectAndSendChanges
++  // finds changed, not its crafting result: an item the server sets, moves, crafts or gives, and the whole window at a join
++  // and at a respawn (PlayerList.initializeConnectionToPlayer and recreatePlayerEntity call addSelfToInternalCraftingInventory
++  // at their end: Container.addListener sends the window, then finds each of its stacks changed from the empty ones it
++  // started with) — so a player who joins with logs has their recipes at once —; not while another window
++  // is open (its own container is the one checked), then at its closing
++  bot.inventory.on('updateSlot', (slot: number) => {
++    if (slot > 0) inventoryChanged()
++  })
++  bot.on('windowClose', inventoryChanged)
++  // (the join's window, come before this code)
++  inventoryChanged()
++  // EnterBlockTrigger (Entity.doBlockCollisions: a block the player's box, 0.001 in from its sides, takes in): still water
++  const water = table.unlocks.filter(({ ways }) => ways.some(way => way.water))
++  bot.on('physicsTick', () => {
++    if (fromServer || !bot.entity?.position) return
++    if (water.every(({ recipes }) => recipes.every(recipe => host.known.entries.has(recipe.id)))) return
++    const { x, y, z } = bot.entity.position
++    const half = (bot.entity.width ?? 0.6) / 2 - 0.001
++    for (let bx = Math.floor(x - half); bx <= Math.floor(x + half); bx++) {
++      for (let by = Math.floor(y + 0.001); by <= Math.floor(y + (bot.entity.height ?? 1.8) - 0.001); by++) {
++        for (let bz = Math.floor(z - half); bz <= Math.floor(z + half); bz++) {
++          if (bot.blockAt(new Vec3(bx, by, bz))?.name !== 'water') continue
++          for (const entry of water) unlock(entry.recipes)
++          return
++        }
++      }
++    }
++  })
++
++  // ---------- what the book sends
++  let action = 1000
++  const sendClicks = (clicks: Click[]) => {
++    const win = bot.currentWindow ?? bot.inventory
++    for (const { slot, button, mode } of clicks) {
++      const item = slot < 0 ? null : win.slots[slot] ?? null
++      try {
++        win.acceptClick({ slot, mouseButton: button, mode, windowId: win.id, item }, bot.game?.gameMode === 'creative' ? 1 : 0)
++      } catch {
++        // (not predicted here: the server's slots set it right)
++      }
++      action = action >= 32_767 ? 1 : action + 1
++      bot._client.write('window_click', { windowId: win.id, slot, mouseButton: button, action, mode, item: Item.toNotch(mode === 2 || mode === 4 ? null : item) })
++    }
++  }
++  const place = (windowId: number, id: number, makeAll: boolean) => {
++    const recipe = table.byId.get(id)
++    if (!recipe) return
++    if (fromServer) {
++      bot._client.write('craft_recipe_request', { windowId, recipe: id, makeAll })
++      return
++    }
++    const win = bot.currentWindow ?? bot.inventory
++    if (!host.known.entries.has(id) || win.id !== windowId || win.selectedItem) return
++    const table3 = win.type !== 'minecraft:inventory'
++    const grid = table3 ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 2, 3, 4]
++    const inventory = Array.from({ length: 36 }, (_, i) => (i < 9 ? win.inventoryEnd - 9 + i : win.inventoryStart + i - 9))
++    const plan = planPlacement12(recipe, makeAll, {
++      slots: win.slots, grid, gridWidth: table3 ? 3 : 2, inventory, offHand: table3 ? undefined : 45, hotbar: bot.quickBarSlot ?? 0,
++    }, packed => loaded?.items?.[idOf(packed)]?.stackSize ?? 64)
++    sendClicks(plan.clicks)
++    if (plan.ghost) host.ghost(windowId, recipe.display)
++  }
++  const shown = (id: number) => {
++    if (fromServer) {
++      bot._client.write('crafting_book_data', { type: 0, displayedRecipe: id })
++      return
++    }
++    save()
++  }
++  const settingsChanged = () => {
++    if (fromServer) {
++      bot._client.write('crafting_book_data', { type: 1, craftingBookOpen: host.settings.crafting.open, craftingFilter: host.settings.crafting.filtering })
++      return
++    }
++    save()
++  }
++  return { table, place, shown, settingsChanged }
++}
+diff --git a/src/core/legacyItems12.ts b/src/core/legacyItems12.ts
+new file mode 100644
+index 0000000..6eb8c4a
+--- /dev/null
++++ b/src/core/legacyItems12.ts
+@@ -0,0 +1,35 @@
++// Orthros: an item as 1.12's recipe book sees it (core/legacyBook12.ts, react/inventory/RecipeBook.tsx): an item and its
++// metadata — planks of 2 are birch planks — and whether it counts as an ingredient.
++
++/** a stack as mineflayer has it before 1.13 */
++export type Stack12 = { type: number, count: number, metadata?: number, nbt?: any, stackSize?: number, maxDurability?: number } | null | undefined
++
++/** An item as the 1.12 book counts it (RecipeItemHelper.pack): its id and its metadata */
++export const pack12 = (id: number, metadata: number) => id * 65_536 + metadata
++
++/** prismarine-nbt's simplify, enough for the keys read here */
++const simplify = (tag: any): any => {
++  if (tag?.type === 'compound') return Object.fromEntries(Object.entries(tag.value).map(([k, v]) => [k, simplify(v)]))
++  if (tag?.type === 'list') return (tag.value?.value ?? []).map((value: any) => simplify({ type: tag.value.type, value }))
++  return tag?.value
++}
++const tagOf = (stack: Stack12) => {
++  const tag = stack?.nbt
++  if (!tag) return undefined
++  try {
++    return tag.type === 'compound' ? simplify(tag) : tag
++  } catch {
++    return undefined
++  }
++}
++
++/** RecipeItemHelper.accountStack's stacks: not damaged (ItemStack.isItemDamaged), enchanted (`ench`) nor renamed */
++export const ordinary12 = (stack: Stack12) => {
++  if (!stack || stack.count <= 0) return false
++  if ((stack.maxDurability ?? 0) > 0 && (stack.metadata ?? 0) > 0) return false
++  const tag = tagOf(stack)
++  return !(tag?.ench?.length || tag?.display?.Name !== undefined)
++}
++
++/** the stack as the book counts it: a damageable item's metadata is its damage, not a variant (Item.getHasSubtypes) */
++export const stackPack12 = (stack: NonNullable<Stack12>) => pack12(stack.type, (stack.maxDurability ?? 0) > 0 ? 0 : stack.metadata ?? 0)
+diff --git a/src/core/recipeBook.ts b/src/core/recipeBook.ts
+index 5dbe423..3a8203b 100644
+--- a/src/core/recipeBook.ts
++++ b/src/core/recipeBook.ts
+@@ -10,6 +10,7 @@ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { itemTagIds } from '../mineflayer/blockPredicate'
+ import { LegacyTable, buildLegacyRecipes, legacyBookSettings, legacyRecipesSupported } from './legacyRecipes'
+ import { earlyBotPackets, onBotCreated } from '../earlyBotPackets'
++import { retrying } from '../lazyRetry'
+ import { dyeColor, itemDefaultComponent, potionCount, trimMaterialHolder } from './displayDemos'
+ import {
+   BOOK_TYPES, BookType, DisplayContext, HolderSet, KnownRecipes, RecipeDisplay, RecipeEntry, groupCollections, holderSetItems
+@@ -35,12 +36,19 @@ let ghostSerial = 0
+ /** what announces newly unlocked recipes (react/RecipeToast.tsx sets it: RecipeToast#addOrUpdate) */
+ export const recipeToast = { show (display: RecipeDisplay) {} }
+ 
+-/** Whether the session's protocol has a recipe book here: the 1.21.2 one (recipe displays), or from 1.16.2 the one of
+- *  declare_recipes and unlock_recipes (core/legacyRecipes.ts) */
+-export const recipeBookSupported = () => !!bot?.version && (versionToNumber(bot.version) >= versionToNumber('1.21.2') || legacyRecipesSupported(bot.version))
++/** 1.12's book (core/legacyBook12.ts): the crafting one alone, its recipes by registry id */
++const book12Supported = (version: string | undefined) => !!version && versionToNumber(version) >= versionToNumber('1.12') && versionToNumber(version) < versionToNumber('1.13')
++
++/** Whether the session's protocol has `book` here: the 1.21.2 one (recipe displays), from 1.16.2 the one of
++ *  declare_recipes and unlock_recipes (core/legacyRecipes.ts), in 1.12 the crafting book (core/legacyBook12.ts) */
++export const recipeBookSupported = (book: BookType = 'crafting') => !!bot?.version
++  && (versionToNumber(bot.version) >= versionToNumber('1.21.2') || legacyRecipesSupported(bot.version) || (book12Supported(bot.version) && book === 'crafting'))
+ 
+ /** The declared recipes of a session before 1.21.2 (a recipe's id here is its place in them; the wire names it by a string) */
+ let legacy: LegacyTable | undefined
++/** a 1.12 session's book, once its code has come — a chunk of its own, with its table, loaded by a 1.12 session only (as
++ *  laterCode.ts's onlyWhenUsed) —, a recipe's id its registry id */
++let book12: ReturnType<typeof import('./legacyBook12')['createBook12']> | undefined
+ 
+ // ---------------------------------------------------------------- what the screen reads
+ let collectionsCache: { revision: number, byCategory: Map<string, RecipeEntry[][]> } | undefined
+@@ -97,6 +105,10 @@ const write = (name: string, params: Record<string, unknown>) => {
+ 
+ /** RecipeBookComponent#sendUpdateSettings: a book's settings as the player left them */
+ const sendSettings = (book: BookType) => {
++  if (book12) {
++    book12.settingsChanged()
++    return
++  }
+   const { open, filtering } = recipeBookState.settings[book]
+   write('recipe_book', { bookId: BOOK_TYPES.indexOf(book), bookOpen: open, filterActive: filtering })
+ }
+@@ -113,6 +125,10 @@ export const toggleFiltering = (book: BookType) => {
+ 
+ /** MultiPlayerGameMode#handlePlaceRecipe: the server fills the grid, or answers with a ghost recipe */
+ export const requestPlaceRecipe = (windowId: number, id: number, makeAll: boolean) => {
++  if (book12) {
++    book12.place(windowId, id, makeAll)
++    return
++  }
+   if (legacy) {
+     const recipe = legacy.byId.get(id)
+     if (recipe) write('craft_recipe_request', { windowId, recipe: recipe.key, makeAll })
+@@ -124,6 +140,10 @@ export const requestPlaceRecipe = (windowId: number, id: number, makeAll: boolea
+ /** LocalPlayer#removeRecipeHighlight: a highlighted recipe shown on a page */
+ export const recipeShown = (id: number) => {
+   if (!highlights.delete(id)) return
++  if (book12) {
++    book12.shown(id)
++    return
++  }
+   write('displayed_recipe', { recipeId: legacy ? legacy.byId.get(id)?.key : id })
+ }
+ 
+@@ -144,7 +164,7 @@ type AddPacket = {
+  *  16 buckets (the buttons' order), the books closed */
+ const resetBook = () => {
+   known.reset()
+-  known.position = legacy?.position
++  known.position = legacy?.position ?? book12?.table.position
+   highlights.clear()
+   ingredientCache = new WeakMap()
+   for (const type of BOOK_TYPES) recipeBookState.settings[type] = { open: false, filtering: false }
+@@ -154,10 +174,12 @@ const resetBook = () => {
+ 
+ onBotCreated(() => {
+   legacy = undefined
++  book12 = undefined
+   resetBook()
+   bot._client.on('login', resetBook)
+ 
+   const legacyHandlers = legacyRecipesSupported(bot.version) ? installLegacyHandlers() : undefined
++  if (book12Supported(bot.version)) installBook12()
+   const onAdd = (packet: AddPacket) => {
+     if (packet.replace) {
+       known.clear()
+@@ -206,9 +228,10 @@ onBotCreated(() => {
+     else if (event === 'recipe_book_settings') onSettings(packet)
+     else if (event === 'unlock_recipes' && legacyHandlers) legacyHandlers.onUnlock(packet)
+   }
+-  bot._client.on('craft_recipe_response' as any, (packet: { windowId: number, recipeDisplay: RecipeDisplay }) => {
+-    // (ClientPacketListener#handlePlaceRecipe: for the menu open now only; before 1.21.2 the packet names a recipe: below)
+-    if (legacy || packet.windowId !== (bot.currentWindow?.id ?? 0)) return
++  bot._client.on('craft_recipe_response' as any, (packet: { windowId: number, recipeDisplay?: RecipeDisplay }) => {
++    // (ClientPacketListener#handlePlaceRecipe: for the menu open now only; before 1.21.2 the packet names a recipe: below, and
++    // in 1.12 core/legacyBook12.ts)
++    if (legacy || !packet.recipeDisplay || packet.windowId !== (bot.currentWindow?.id ?? 0)) return
+     recipeBookState.ghost = { windowId: packet.windowId, display: ref(packet.recipeDisplay) as RecipeDisplay, serial: ++ghostSerial }
+   })
+   // (the server's tags again — a reconfiguration —: the ingredients resolved again)
+@@ -218,6 +241,38 @@ onBotCreated(() => {
+   })
+ })
+ 
++// ---------------------------------------------------------------- 1.12: core/legacyBook12.ts
++/** The 1.12 book's code (a chunk of its own) loaded for this session; a 1.12 server's unlock_recipes that come before it
++ *  kept for it */
++const installBook12 = () => {
++  const ownBot = bot
++  // (r21: this module may come after the bot's creation — earlyBotPackets.ts —: a 1.12 server's unlock_recipes kept there
++  // before it, ours after)
++  const early: any[] = earlyBotPackets.recipeBookEvents.filter(({ event }) => event === 'unlock_recipes').map(({ packet }) => packet)
++  const keep = (packet: any) => early.push(packet)
++  bot._client.on('unlock_recipes', keep)
++  // (made once the player is in, after the login's new book: resetBook)
++  const loggedIn = new Promise<void>(resolve => {
++    if (ownBot._client.state === 'play' && ownBot.entity) resolve()
++    else ownBot._client.once('login', () => queueMicrotask(resolve))
++  })
++  // (a lazy load in the game's path: tried again after a failure, lazyRetry.ts)
++  void Promise.all([retrying(async () => import('./legacyBook12')), loggedIn]).then(([{ createBook12 }]) => {
++    ownBot._client.off('unlock_recipes', keep)
++    if (bot !== ownBot) return
++    book12 = createBook12(bot, {
++      known,
++      highlights,
++      settings: recipeBookState.settings,
++      changed: () => recipeBookState.revision++,
++      toast: display => recipeToast.show(display),
++      ghost: (windowId, display) => {
++        recipeBookState.ghost = { windowId, display: ref(display) as RecipeDisplay, serial: ++ghostSerial }
++      },
++    }, early)
++  }).catch(err => console.warn('The 1.12 recipe book did not load:', err))
++}
++
+ // ---------------------------------------------------------------- before 1.21.2: declare_recipes, unlock_recipes
+ /** ClientPacketListener#handleUpdateRecipes and #handleAddOrRemoveRecipes: the declared recipes, then the player's: init
+  *  (the known ones and the ones to highlight), add (known, highlighted, announced by a toast), remove; each with the books' settings */
+diff --git a/src/core/recipeBookLogic.ts b/src/core/recipeBookLogic.ts
+index d674fc1..c81a887 100644
+--- a/src/core/recipeBookLogic.ts
++++ b/src/core/recipeBookLogic.ts
+@@ -46,6 +46,8 @@ export interface ShownStack {
+   name: string
+   count: number
+   components?: any[]
++  /** before 1.13 its metadata (a variant: birch planks are planks of 2; core/legacyBook12.ts) */
++  metadata?: number
+ }
+ 
+ // ---------------------------------------------------------------- the books
+@@ -181,9 +183,10 @@ export interface DisplayContext {
+   dyeColor? (dye: string | number): number | undefined
+ }
+ 
+-const stackOf = (ctx: DisplayContext, id: number, count = 1, components?: any[]): ShownStack | undefined => {
++const stackOf = (ctx: DisplayContext, id: number, count = 1, components?: any[], metadata?: number): ShownStack | undefined => {
+   const name = ctx.itemName(id)
+-  return name === undefined ? undefined : { id, name, count, components: components?.length ? components : undefined }
++  if (name === undefined) return undefined
++  return { id, name, count, components: components?.length ? components : undefined, ...metadata ? { metadata } : {} }
+ }
+ 
+ /** The ids of a holder set's items */
+@@ -214,9 +217,13 @@ export const resolveSlotDisplay = (ctx: DisplayContext, display: SlotDisplay | u
+   switch (display.type) {
+     case 'empty': return []
+     case 'any_fuel': return stacks(ctx.fuels())
+-    case 'item': return stacks([typeof data === 'number' ? data : data?.id ?? data?.itemId])
++    case 'item': {
++      if (typeof data?.metadata !== 'number') return stacks([typeof data === 'number' ? data : data?.id ?? data?.itemId])
++      const stack = stackOf(ctx, data.itemId, 1, undefined, data.metadata)
++      return stack ? [stack] : []
++    }
+     case 'item_stack': {
+-      const stack = data && stackOf(ctx, data.itemId, data.itemCount ?? 1, data.components)
++      const stack = data && stackOf(ctx, data.itemId, data.itemCount ?? 1, data.components, data.metadata)
+       return stack ? [stack] : []
+     }
+     case 'tag': return stacks(holderSetItems(ctx, data))
+@@ -346,7 +353,7 @@ const smithingTrimDemo = (ctx: DisplayContext, display: SlotDisplay): ShownStack
+ }
+ 
+ /** Whether two stacks are the same item with the same components (ItemStack#isSameItemSameComponents) */
+-export const sameStack = (a: ShownStack, b: ShownStack) => a.id === b.id && JSON.stringify(a.components ?? []) === JSON.stringify(b.components ?? [])
++export const sameStack = (a: ShownStack, b: ShownStack) => a.id === b.id && (a.metadata ?? 0) === (b.metadata ?? 0) && JSON.stringify(a.components ?? []) === JSON.stringify(b.components ?? [])
+ 
+ // ---------------------------------------------------------------- which recipes a screen shows, which it can make
+ /** Whether a crafting grid shows the recipe (CraftingRecipeBookComponent#canDisplay); a furnace shows furnace recipes */
+diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
+index 7a53944..1f97145 100644
+--- a/src/entityPoseEvents.ts
++++ b/src/entityPoseEvents.ts
+@@ -32,16 +32,61 @@ export const showsDeath = (e: Entity) => {
+  * The facing of the bed a sleeping entity lies in (LivingEntity.getBedOrientation: the bed block at its sleeping_pos),
+  * kept on the entity as bedFacing for the renderer.
+  */
+-export function updateBedFacing (e: Entity & { bedFacing?: string }) {
++export function updateBedFacing (e: Entity & { bedFacing?: string, legacyBed?: { x: number, y: number, z: number } }) {
+   const index = bot.registry.entitiesByName[e.name ?? '']?.metadataKeys?.indexOf('sleeping_pos') ?? -1
+-  const pos = index >= 0 ? (e.metadata?.[index] as unknown as { x: number, y: number, z: number } | undefined) : undefined
++  // (before 1.14 no sleeping_pos: the bed of the use_bed packet, legacySleep below)
++  const pos = index >= 0 ? (e.metadata?.[index] as unknown as { x: number, y: number, z: number } | undefined) : e.legacyBed
+   if (!pos || typeof pos.x !== 'number') {
+     e.bedFacing = undefined
+     return
+   }
++  e.bedFacing = bedBlockFacing(pos)
++}
++
++/** The facing of a bed block (1.12's single `bed` too), undefined for another block */
++const bedBlockFacing = (pos: { x: number, y: number, z: number }) => {
+   const block = bot.blockAt(new Vec3(pos.x, pos.y, pos.z))
+-  const facing = block?.name.endsWith('_bed') ? block.getProperties().facing : undefined
+-  e.bedFacing = typeof facing === 'string' ? facing : undefined
++  const facing = block && (block.name === 'bed' || block.name.endsWith('_bed')) ? block.getProperties().facing : undefined
++  return typeof facing === 'string' ? facing : undefined
++}
++
++const FACING_STEPS: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] }
++
++/**
++ * Before 1.14 a player sleeps by the use_bed packet (ViaBackwards makes it of a 1.14+ server's sleeping_pos) and wakes by
++ * the wake-up animation: no pose, no sleeping_pos. As the 1.12 client (NetHandlerPlayClient.handleUseBed:
++ * EntityPlayer.trySleep), the sleeper is put in the bed — 0.6875 over the bed's head block, 0.4 from its middle towards
++ * the head's end (the camera's place: bedView.ts) — and lies there (`legacySleeping`, which the renderer's poses read as
++ * the sleeping pose; `legacyBed`, its bed) until he wakes (wakeUpPlayer), dies or respawns. Another player is put at the
++ * head block's middle, where the renderer lays a sleeper of today (its model then lies in the bed as the 1.12 one does).
++ * mineflayer's own handler, which runs first, puts him at the block's corner and tells he sleeps.
++ */
++function legacySleep () {
++  if (!(bot.registry as any).version['<']('1.14')) return
++  type Sleeper = Entity & { legacySleeping?: boolean, legacyBed?: { x: number, y: number, z: number } }
++  bot._client.on('bed', (packet: { entityId: number, location: { x: number, y: number, z: number } }) => {
++    const e = bot.entities[packet.entityId] as Sleeper | undefined
++    if (!e) return
++    const { x, y, z } = packet.location
++    const [sx, sz] = FACING_STEPS[bedBlockFacing(packet.location) ?? ''] ?? [0, 0]
++    const along = e === bot.entity ? 0.4 : 0
++    e.position.set(x + 0.5 + sx * along, y + 0.6875, z + 0.5 + sz * along)
++    if (e === bot.entity) e.velocity.set(0, 0, 0)
++    e.legacySleeping = true
++    e.legacyBed = { x, y, z }
++    // (its place, then all of it: the renderer's pose reads legacySleeping, the bed's facing comes with it)
++    bot.emit('entityMoved', e)
++    bot.emit('entityUpdate', e)
++  })
++  const wake = (e: Sleeper) => {
++    if (!e?.legacySleeping) return
++    e.legacySleeping = false
++    e.legacyBed = undefined
++    bot.emit('entityUpdate', e)
++  }
++  bot.on('entityWake', wake)
++  bot.on('entityDead', wake)
++  bot.on('respawn', () => wake(bot.entity as Sleeper))
+ }
+ 
+ /** The entity events models play, handed to the renderer (its playEntityAnimation, `event:<n>`). */
+@@ -210,4 +255,5 @@ export function connectEntityPoses () {
+   connectKeyframeAnimations()
+   connectParrots()
+   forwardTransientBlocks()
++  legacySleep()
+ }
+diff --git a/src/gameCamera.ts b/src/gameCamera.ts
+index 2ea3fca..ccf24fc 100644
+--- a/src/gameCamera.ts
++++ b/src/gameCamera.ts
+@@ -88,7 +88,8 @@ export const gameCamera = (): GameCamera | undefined => {
+   let pitch = -entity.pitch * RAD
+   const detached = getPlayerStateUtils(reactive).isThirdPerson()
+   if (!detached && reactive.bedCameraYaw !== undefined && entity === bot.entity) {
+-    return { x: eye.x, y: eye.y + 0.15, z: eye.z, yaw: 180 - reactive.bedCameraYaw * RAD, pitch: 0, detached, entity }
++    // (the bed camera's lift: the game's 0.15 of today, 0.7 before 1.14 — bedView.ts)
++    return { x: eye.x, y: eye.y + (reactive.bedCameraLift ?? 0.15), z: eye.z, yaw: 180 - reactive.bedCameraYaw * RAD, pitch: 0, detached, entity }
+   }
+   if (!detached) return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch, detached, entity }
+   if (reactive.perspective === 'third_person_front') {
+diff --git a/src/legacyRecipes12.ts b/src/legacyRecipes12.ts
+new file mode 100644
+index 0000000..aa53acb
+--- /dev/null
++++ b/src/legacyRecipes12.ts
+@@ -0,0 +1,874 @@
++// Generated from the 1.12.2 client and server jars with scripts/orthros/legacyRecipes12.py; do not edit.
++// The recipe book of 1.12.x (core/legacyBook12.ts): its recipes and the advancements that unlock them.
++/** [registry id, name, group, tab (b building blocks, e equipment, r redstone, m misc), width, height (0: shapeless),
++ *  ingredients (each its items, a space between; '' an empty cell), result, count]; an item: its name, :metadata unless 0 */
++export const RECIPES_12: Array<[number, string, string, string, number, number, string[], string, number]> = [
++  [11,"yellow_wool","wool","b",0,0,["dye:11","wool"],"wool:4",1],
++  [12,"yellow_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:11","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:4",8],
++  [13,"yellow_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:4","stained_glass:4","stained_glass:4","stained_glass:4","stained_glass:4","stained_glass:4"],"stained_glass_pane:4",16],
++  [14,"yellow_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:11","glass","glass","glass","glass"],"stained_glass:4",8],
++  [15,"yellow_dye_from_sunflower","yellow_dye","m",0,0,["double_plant"],"dye:11",2],
++  [16,"yellow_dye_from_dandelion","yellow_dye","m",0,0,["yellow_flower"],"dye:11",1],
++  [17,"yellow_concrete_powder","concrete_powder","b",0,0,["dye:11","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:4",8],
++  [18,"yellow_carpet","carpet","m",2,1,["wool:4","wool:4"],"carpet:4",3],
++  [19,"yellow_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:11"],"bed:4",1],
++  [20,"yellow_bed","bed","m",3,2,["wool:4","wool:4","wool:4","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:4",1],
++  [21,"yellow_banner","banner","m",3,3,["wool:4","wool:4","wool:4","wool:4","wool:4","wool:4","","stick",""],"banner:11",1],
++  [22,"writable_book","","m",0,0,["book","dye","feather"],"writable_book",1],
++  [23,"wooden_sword","","e",1,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","stick"],"wooden_sword",1],
++  [24,"wooden_shovel","","e",1,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","stick","stick"],"wooden_shovel",1],
++  [25,"wooden_pressure_plate","","r",2,1,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"wooden_pressure_plate",1],
++  [26,"wooden_pickaxe","","e",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","","stick","","","stick",""],"wooden_pickaxe",1],
++  [27,"wooden_hoe","","e",2,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","","stick","","stick"],"wooden_hoe",1],
++  [28,"wooden_door","wooden_door","r",2,3,["planks","planks","planks","planks","planks","planks"],"wooden_door",3],
++  [29,"wooden_button","","r",1,1,["planks planks:1 planks:2 planks:3 planks:4 planks:5"],"wooden_button",1],
++  [30,"wooden_axe","","e",2,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","stick","","stick"],"wooden_axe",1],
++  [31,"white_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:15","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay",8],
++  [32,"white_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass","stained_glass","stained_glass","stained_glass","stained_glass","stained_glass"],"stained_glass_pane",16],
++  [33,"white_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:15","glass","glass","glass","glass"],"stained_glass",8],
++  [34,"white_concrete_powder","concrete_powder","b",0,0,["dye:15","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder",8],
++  [35,"white_carpet","carpet","m",2,1,["wool","wool"],"carpet",3],
++  [36,"white_bed","bed","m",3,2,["wool","wool","wool","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed",1],
++  [37,"white_banner","banner","m",3,3,["wool","wool","wool","wool","wool","wool","","stick",""],"banner:15",1],
++  [38,"wheat","","m",1,1,["hay_block"],"wheat",9],
++  [39,"tripwire_hook","","r",1,3,["iron_ingot","stick","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"tripwire_hook",2],
++  [40,"trapped_chest","","r",0,0,["chest","tripwire_hook"],"trapped_chest",1],
++  [41,"trapdoor","","r",3,2,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"trapdoor",2],
++  [42,"torch","","m",1,2,["coal coal:1","stick"],"torch",4],
++  [43,"tnt_minecart","","m",1,2,["tnt","minecart"],"tnt_minecart",1],
++  [44,"tnt","","r",3,3,["gunpowder","sand sand:1","gunpowder","sand sand:1","gunpowder","sand sand:1","gunpowder","sand sand:1","gunpowder"],"tnt",1],
++  [45,"sugar","","m",1,1,["reeds"],"sugar",1],
++  [46,"string_to_wool","","b",2,2,["string","string","string","string"],"wool",1],
++  [47,"stonebrick","","b",2,2,["stone","stone","stone","stone"],"stonebrick",4],
++  [48,"stone_sword","","e",1,3,["cobblestone","cobblestone","stick"],"stone_sword",1],
++  [49,"stone_stairs","","b",3,3,["cobblestone","","","cobblestone","cobblestone","","cobblestone","cobblestone","cobblestone"],"stone_stairs",4],
++  [50,"stone_slab","","b",3,1,["stone","stone","stone"],"stone_slab",6],
++  [51,"stone_shovel","","e",1,3,["cobblestone","stick","stick"],"stone_shovel",1],
++  [52,"stone_pressure_plate","","r",2,1,["stone","stone"],"stone_pressure_plate",1],
++  [53,"stone_pickaxe","","e",3,3,["cobblestone","cobblestone","cobblestone","","stick","","","stick",""],"stone_pickaxe",1],
++  [54,"stone_hoe","","e",2,3,["cobblestone","cobblestone","","stick","","stick"],"stone_hoe",1],
++  [55,"stone_button","","r",1,1,["stone"],"stone_button",1],
++  [56,"stone_brick_stairs","","b",3,3,["stonebrick stonebrick:1 stonebrick:2 stonebrick:3","","","stonebrick stonebrick:1 stonebrick:2 stonebrick:3","stonebrick stonebrick:1 stonebrick:2 stonebrick:3","","stonebrick stonebrick:1 stonebrick:2 stonebrick:3","stonebrick stonebrick:1 stonebrick:2 stonebrick:3","stonebrick stonebrick:1 stonebrick:2 stonebrick:3"],"stone_brick_stairs",4],
++  [57,"stone_brick_slab","","b",3,1,["stonebrick stonebrick:1 stonebrick:2 stonebrick:3","stonebrick stonebrick:1 stonebrick:2 stonebrick:3","stonebrick stonebrick:1 stonebrick:2 stonebrick:3"],"stone_slab:5",6],
++  [58,"stone_axe","","e",2,3,["cobblestone","cobblestone","cobblestone","stick","","stick"],"stone_axe",1],
++  [59,"sticky_piston","","r",1,2,["slime_ball","piston"],"sticky_piston",1],
++  [60,"stick","","m",1,2,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"stick",4],
++  [61,"spruce_wooden_slab","wooden_slab","b",3,1,["planks:1","planks:1","planks:1"],"wooden_slab:1",6],
++  [62,"spruce_stairs","wooden_stairs","b",3,3,["planks:1","","","planks:1","planks:1","","planks:1","planks:1","planks:1"],"spruce_stairs",4],
++  [63,"spruce_planks","planks","b",1,1,["log:1"],"planks:1",4],
++  [64,"spruce_fence_gate","wooden_fence_gate","r",3,2,["stick","planks:1","stick","stick","planks:1","stick"],"spruce_fence_gate",1],
++  [65,"spruce_fence","wooden_fence","m",3,2,["planks:1","stick","planks:1","planks:1","stick","planks:1"],"spruce_fence",3],
++  [66,"spruce_door","wooden_door","r",2,3,["planks:1","planks:1","planks:1","planks:1","planks:1","planks:1"],"spruce_door",3],
++  [67,"spruce_boat","boat","m",3,2,["planks:1","","planks:1","planks:1","planks:1","planks:1"],"spruce_boat",1],
++  [68,"spectral_arrow","","e",3,3,["","glowstone_dust","","glowstone_dust","arrow","glowstone_dust","","glowstone_dust",""],"spectral_arrow",2],
++  [69,"speckled_melon","","m",3,3,["gold_nugget","gold_nugget","gold_nugget","gold_nugget","melon","gold_nugget","gold_nugget","gold_nugget","gold_nugget"],"speckled_melon",1],
++  [70,"snow_layer","","m",3,1,["snow","snow","snow"],"snow_layer",6],
++  [71,"snow","","b",2,2,["snowball","snowball","snowball","snowball"],"snow",1],
++  [72,"smooth_sandstone","","b",2,2,["sandstone","sandstone","sandstone","sandstone"],"sandstone:2",4],
++  [73,"smooth_red_sandstone","","b",2,2,["red_sandstone","red_sandstone","red_sandstone","red_sandstone"],"red_sandstone:2",4],
++  [74,"slime_ball","","m",1,1,["slime"],"slime_ball",9],
++  [75,"slime","","m",3,3,["slime_ball","slime_ball","slime_ball","slime_ball","slime_ball","slime_ball","slime_ball","slime_ball","slime_ball"],"slime",1],
++  [76,"sign","","m",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","","stick",""],"sign",3],
++  [77,"shield","","e",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","iron_ingot","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","","planks planks:1 planks:2 planks:3 planks:4 planks:5",""],"shield",1],
++  [78,"shears","","e",2,2,["","iron_ingot","iron_ingot",""],"shears",1],
++  [79,"sea_lantern","","b",3,3,["prismarine_shard","prismarine_crystals","prismarine_shard","prismarine_crystals","prismarine_crystals","prismarine_crystals","prismarine_shard","prismarine_crystals","prismarine_shard"],"sea_lantern",1],
++  [80,"sandstone_stairs","","b",3,3,["sandstone sandstone:1 sandstone:2","","","sandstone sandstone:1 sandstone:2","sandstone sandstone:1 sandstone:2","","sandstone sandstone:1 sandstone:2","sandstone sandstone:1 sandstone:2","sandstone sandstone:1 sandstone:2"],"sandstone_stairs",4],
++  [81,"sandstone_slab","","b",3,1,["sandstone sandstone:1 sandstone:2","sandstone sandstone:1 sandstone:2","sandstone sandstone:1 sandstone:2"],"stone_slab:1",6],
++  [82,"sandstone","","b",2,2,["sand","sand","sand","sand"],"sandstone",1],
++  [83,"repeater","","r",3,2,["redstone_torch","redstone","redstone_torch","stone","stone","stone"],"repeater",1],
++  [84,"redstone_torch","","r",1,2,["redstone","stick"],"redstone_torch",1],
++  [85,"redstone_lamp","","r",3,3,["","redstone","","redstone","glowstone","redstone","","redstone",""],"redstone_lamp",1],
++  [86,"redstone_block","","r",3,3,["redstone","redstone","redstone","redstone","redstone","redstone","redstone","redstone","redstone"],"redstone_block",1],
++  [87,"redstone","","r",1,1,["redstone_block"],"redstone",9],
++  [88,"red_wool","wool","b",0,0,["dye:1","wool"],"wool:14",1],
++  [89,"red_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:1","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:14",8],
++  [90,"red_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:14","stained_glass:14","stained_glass:14","stained_glass:14","stained_glass:14","stained_glass:14"],"stained_glass_pane:14",16],
++  [91,"red_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:1","glass","glass","glass","glass"],"stained_glass:14",8],
++  [92,"red_sandstone_stairs","","b",3,3,["red_sandstone red_sandstone:1 red_sandstone:2","","","red_sandstone red_sandstone:1 red_sandstone:2","red_sandstone red_sandstone:1 red_sandstone:2","","red_sandstone red_sandstone:1 red_sandstone:2","red_sandstone red_sandstone:1 red_sandstone:2","red_sandstone red_sandstone:1 red_sandstone:2"],"red_sandstone_stairs",4],
++  [93,"red_sandstone_slab","","b",3,1,["red_sandstone red_sandstone:1 red_sandstone:2","red_sandstone red_sandstone:1 red_sandstone:2","red_sandstone red_sandstone:1 red_sandstone:2"],"stone_slab2",6],
++  [94,"red_sandstone","","b",2,2,["sand:1","sand:1","sand:1","sand:1"],"red_sandstone",1],
++  [95,"red_nether_brick","","b",2,2,["netherbrick","nether_wart","nether_wart","netherbrick"],"red_nether_brick",1],
++  [96,"red_dye_from_tulip","red_dye","m",0,0,["red_flower:4"],"dye:1",1],
++  [97,"red_dye_from_rose_bush","red_dye","m",0,0,["double_plant:4"],"dye:1",2],
++  [98,"red_dye_from_poppy","red_dye","m",0,0,["red_flower"],"dye:1",1],
++  [99,"red_dye_from_beetroot","red_dye","m",0,0,["beetroot"],"dye:1",1],
++  [100,"red_concrete_powder","concrete_powder","b",0,0,["dye:1","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:14",8],
++  [101,"red_carpet","carpet","m",2,1,["wool:14","wool:14"],"carpet:14",3],
++  [102,"red_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:1"],"bed:14",1],
++  [103,"red_bed","bed","m",3,2,["wool:14","wool:14","wool:14","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:14",1],
++  [104,"red_banner","banner","m",3,3,["wool:14","wool:14","wool:14","wool:14","wool:14","wool:14","","stick",""],"banner:1",1],
++  [105,"rail","","m",3,3,["iron_ingot","","iron_ingot","iron_ingot","stick","iron_ingot","iron_ingot","","iron_ingot"],"rail",16],
++  [106,"rabbit_stew_from_red_mushroom","rabbit_stew","m",3,3,["","cooked_rabbit","","carrot","baked_potato","red_mushroom","","bowl",""],"rabbit_stew",1],
++  [107,"rabbit_stew_from_brown_mushroom","rabbit_stew","m",3,3,["","cooked_rabbit","","carrot","baked_potato","brown_mushroom","","bowl",""],"rabbit_stew",1],
++  [108,"quartz_stairs","","b",3,3,["quartz_block quartz_block:1 quartz_block:2","","","quartz_block quartz_block:1 quartz_block:2","quartz_block quartz_block:1 quartz_block:2","","quartz_block quartz_block:1 quartz_block:2","quartz_block quartz_block:1 quartz_block:2","quartz_block quartz_block:1 quartz_block:2"],"quartz_stairs",4],
++  [109,"quartz_slab","","b",3,1,["quartz_block quartz_block:1 quartz_block:2","quartz_block quartz_block:1 quartz_block:2","quartz_block quartz_block:1 quartz_block:2"],"stone_slab:7",6],
++  [110,"quartz_block","","b",2,2,["quartz","quartz","quartz","quartz"],"quartz_block",1],
++  [111,"purpur_stairs","","b",3,3,["purpur_block","","","purpur_block","purpur_block","","purpur_block","purpur_block","purpur_block"],"purpur_stairs",4],
++  [112,"purpur_slab","","b",3,1,["purpur_block","purpur_block","purpur_block"],"purpur_slab",6],
++  [113,"purpur_pillar","","b",1,2,["purpur_slab","purpur_slab"],"purpur_pillar",1],
++  [114,"purpur_block","","b",2,2,["chorus_fruit_popped","chorus_fruit_popped","chorus_fruit_popped","chorus_fruit_popped"],"purpur_block",4],
++  [115,"purple_wool","wool","b",0,0,["dye:5","wool"],"wool:10",1],
++  [116,"purple_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:5","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:10",8],
++  [117,"purple_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:10","stained_glass:10","stained_glass:10","stained_glass:10","stained_glass:10","stained_glass:10"],"stained_glass_pane:10",16],
++  [118,"purple_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:5","glass","glass","glass","glass"],"stained_glass:10",8],
++  [119,"purple_shulker_box","","m",1,3,["shulker_shell","chest","shulker_shell"],"purple_shulker_box",1],
++  [120,"purple_dye","","m",0,0,["dye:4","dye:1"],"dye:5",2],
++  [121,"purple_concrete_powder","concrete_powder","b",0,0,["dye:5","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:10",8],
++  [122,"purple_carpet","carpet","m",2,1,["wool:10","wool:10"],"carpet:10",3],
++  [123,"purple_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:5"],"bed:10",1],
++  [124,"purple_bed","bed","m",3,2,["wool:10","wool:10","wool:10","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:10",1],
++  [125,"purple_banner","banner","m",3,3,["wool:10","wool:10","wool:10","wool:10","wool:10","wool:10","","stick",""],"banner:5",1],
++  [126,"pumpkin_seeds","","m",1,1,["pumpkin"],"pumpkin_seeds",4],
++  [127,"pumpkin_pie","","m",0,0,["pumpkin","sugar","egg"],"pumpkin_pie",1],
++  [128,"prismarine_bricks","","b",3,3,["prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard"],"prismarine:1",1],
++  [129,"prismarine","","b",2,2,["prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard"],"prismarine",1],
++  [130,"polished_granite","","b",2,2,["stone:1","stone:1","stone:1","stone:1"],"stone:2",4],
++  [131,"polished_diorite","","b",2,2,["stone:3","stone:3","stone:3","stone:3"],"stone:4",4],
++  [132,"polished_andesite","","b",2,2,["stone:5","stone:5","stone:5","stone:5"],"stone:6",4],
++  [133,"piston","","r",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","cobblestone","iron_ingot","cobblestone","cobblestone","redstone","cobblestone"],"piston",1],
++  [134,"pink_wool","wool","b",0,0,["dye:9","wool"],"wool:6",1],
++  [135,"pink_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:9","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:6",8],
++  [136,"pink_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:6","stained_glass:6","stained_glass:6","stained_glass:6","stained_glass:6","stained_glass:6"],"stained_glass_pane:6",16],
++  [137,"pink_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:9","glass","glass","glass","glass"],"stained_glass:6",8],
++  [138,"pink_dye_from_red_bonemeal","pink_dye","m",0,0,["dye:1","dye:15"],"dye:9",2],
++  [139,"pink_dye_from_pink_tulip","pink_dye","m",0,0,["red_flower:7"],"dye:9",1],
++  [140,"pink_dye_from_peony","pink_dye","m",0,0,["double_plant:5"],"dye:9",2],
++  [141,"pink_concrete_powder","concrete_powder","b",0,0,["dye:9","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:6",8],
++  [142,"pink_carpet","carpet","m",2,1,["wool:6","wool:6"],"carpet:6",3],
++  [143,"pink_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:9"],"bed:6",1],
++  [144,"pink_bed","bed","m",3,2,["wool:6","wool:6","wool:6","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:6",1],
++  [145,"pink_banner","banner","m",3,3,["wool:6","wool:6","wool:6","wool:6","wool:6","wool:6","","stick",""],"banner:9",1],
++  [146,"pillar_quartz_block","","b",1,2,["quartz_block","quartz_block"],"quartz_block:2",2],
++  [147,"paper","","m",3,1,["reeds","reeds","reeds"],"paper",3],
++  [148,"painting","","m",3,3,["stick","stick","stick","stick","wool wool:1 wool:2 wool:3 wool:4 wool:5 wool:6 wool:7 wool:8 wool:9 wool:10 wool:11 wool:12 wool:13 wool:14 wool:15","stick","stick","stick","stick"],"painting",1],
++  [149,"orange_wool","wool","b",0,0,["dye:14","wool"],"wool:1",1],
++  [150,"orange_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:14","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:1",8],
++  [151,"orange_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:1","stained_glass:1","stained_glass:1","stained_glass:1","stained_glass:1","stained_glass:1"],"stained_glass_pane:1",16],
++  [152,"orange_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:14","glass","glass","glass","glass"],"stained_glass:1",8],
++  [153,"orange_dye_from_red_yellow","orange_dye","m",0,0,["dye:1","dye:11"],"dye:14",2],
++  [154,"orange_dye_from_orange_tulip","orange_dye","m",0,0,["red_flower:5"],"dye:14",1],
++  [155,"orange_concrete_powder","concrete_powder","b",0,0,["dye:14","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:1",8],
++  [156,"orange_carpet","carpet","m",2,1,["wool:1","wool:1"],"carpet:1",3],
++  [157,"orange_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:14"],"bed:1",1],
++  [158,"orange_bed","bed","m",3,2,["wool:1","wool:1","wool:1","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:1",1],
++  [159,"orange_banner","banner","m",3,3,["wool:1","wool:1","wool:1","wool:1","wool:1","wool:1","","stick",""],"banner:14",1],
++  [160,"observer","","r",3,3,["cobblestone","cobblestone","cobblestone","redstone","redstone","quartz","cobblestone","cobblestone","cobblestone"],"observer",1],
++  [161,"oak_wooden_slab","wooden_slab","b",3,1,["planks","planks","planks"],"wooden_slab",6],
++  [162,"oak_stairs","wooden_stairs","b",3,3,["planks","","","planks","planks","","planks","planks","planks"],"oak_stairs",4],
++  [163,"oak_planks","planks","b",1,1,["log"],"planks",4],
++  [164,"noteblock","","r",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","redstone","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"noteblock",1],
++  [165,"nether_wart_block","","b",3,3,["nether_wart","nether_wart","nether_wart","nether_wart","nether_wart","nether_wart","nether_wart","nether_wart","nether_wart"],"nether_wart_block",1],
++  [166,"nether_brick_stairs","","b",3,3,["nether_brick","","","nether_brick","nether_brick","","nether_brick","nether_brick","nether_brick"],"nether_brick_stairs",4],
++  [167,"nether_brick_slab","","b",3,1,["nether_brick","nether_brick","nether_brick"],"stone_slab:6",6],
++  [168,"nether_brick_fence","","m",3,2,["nether_brick","nether_brick","nether_brick","nether_brick","nether_brick","nether_brick"],"nether_brick_fence",6],
++  [169,"nether_brick","","b",2,2,["netherbrick","netherbrick","netherbrick","netherbrick"],"nether_brick",1],
++  [170,"mushroom_stew","","m",0,0,["brown_mushroom","red_mushroom","bowl"],"mushroom_stew",1],
++  [171,"mossy_stonebrick","","b",0,0,["stonebrick","vine"],"stonebrick:1",1],
++  [172,"mossy_cobblestone_wall","","m",3,2,["mossy_cobblestone","mossy_cobblestone","mossy_cobblestone","mossy_cobblestone","mossy_cobblestone","mossy_cobblestone"],"cobblestone_wall:1",6],
++  [173,"mossy_cobblestone","","b",0,0,["cobblestone","vine"],"mossy_cobblestone",1],
++  [174,"minecart","","m",3,2,["iron_ingot","","iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"minecart",1],
++  [175,"melon_seeds","","m",1,1,["melon"],"melon_seeds",1],
++  [176,"melon_block","","b",3,3,["melon","melon","melon","melon","melon","melon","melon","melon","melon"],"melon_block",1],
++  [177,"map","","m",3,3,["paper","paper","paper","paper","compass","paper","paper","paper","paper"],"map",1],
++  [178,"magma_cream","","m",0,0,["blaze_powder","slime_ball"],"magma_cream",1],
++  [179,"magma","","b",2,2,["magma_cream","magma_cream","magma_cream","magma_cream"],"magma",1],
++  [180,"magenta_wool","wool","b",0,0,["dye:13","wool"],"wool:2",1],
++  [181,"magenta_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:13","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:2",8],
++  [182,"magenta_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:2","stained_glass:2","stained_glass:2","stained_glass:2","stained_glass:2","stained_glass:2"],"stained_glass_pane:2",16],
++  [183,"magenta_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:13","glass","glass","glass","glass"],"stained_glass:2",8],
++  [184,"magenta_dye_from_purple_and_pink","magenta_dye","m",0,0,["dye:5","dye:9"],"dye:13",2],
++  [185,"magenta_dye_from_lilac","magenta_dye","m",0,0,["double_plant:1"],"dye:13",2],
++  [186,"magenta_dye_from_lapis_red_pink","magenta_dye","m",0,0,["dye:4","dye:1","dye:9"],"dye:13",3],
++  [187,"magenta_dye_from_lapis_ink_bonemeal","magenta_dye","m",0,0,["dye:4","dye:1","dye:1","dye:15"],"dye:13",4],
++  [188,"magenta_dye_from_allium","magenta_dye","m",0,0,["red_flower:2"],"dye:13",1],
++  [189,"magenta_concrete_powder","concrete_powder","b",0,0,["dye:13","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:2",8],
++  [190,"magenta_carpet","carpet","m",2,1,["wool:2","wool:2"],"carpet:2",3],
++  [191,"magenta_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:13"],"bed:2",1],
++  [192,"magenta_bed","bed","m",3,2,["wool:2","wool:2","wool:2","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:2",1],
++  [193,"magenta_banner","banner","m",3,3,["wool:2","wool:2","wool:2","wool:2","wool:2","wool:2","","stick",""],"banner:13",1],
++  [194,"lit_pumpkin","","b",1,2,["pumpkin","torch"],"lit_pumpkin",1],
++  [195,"lime_wool","wool","b",0,0,["dye:10","wool"],"wool:5",1],
++  [196,"lime_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:10","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:5",8],
++  [197,"lime_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:5","stained_glass:5","stained_glass:5","stained_glass:5","stained_glass:5","stained_glass:5"],"stained_glass_pane:5",16],
++  [198,"lime_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:10","glass","glass","glass","glass"],"stained_glass:5",8],
++  [199,"lime_dye","","m",0,0,["dye:2","dye:15"],"dye:10",2],
++  [200,"lime_concrete_powder","concrete_powder","b",0,0,["dye:10","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:5",8],
++  [201,"lime_carpet","carpet","m",2,1,["wool:5","wool:5"],"carpet:5",3],
++  [202,"lime_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:10"],"bed:5",1],
++  [203,"lime_bed","bed","m",3,2,["wool:5","wool:5","wool:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:5",1],
++  [204,"lime_banner","banner","m",3,3,["wool:5","wool:5","wool:5","wool:5","wool:5","wool:5","","stick",""],"banner:10",1],
++  [205,"light_weighted_pressure_plate","","r",2,1,["gold_ingot","gold_ingot"],"light_weighted_pressure_plate",1],
++  [206,"light_gray_wool","wool","b",0,0,["dye:7","wool"],"wool:8",1],
++  [207,"light_gray_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:7","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:8",8],
++  [208,"light_gray_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:8","stained_glass:8","stained_glass:8","stained_glass:8","stained_glass:8","stained_glass:8"],"stained_glass_pane:8",16],
++  [209,"light_gray_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:7","glass","glass","glass","glass"],"stained_glass:8",8],
++  [210,"light_gray_dye_from_white_tulip","light_gray_dye","m",0,0,["red_flower:6"],"dye:7",1],
++  [211,"light_gray_dye_from_oxeye_daisy","light_gray_dye","m",0,0,["red_flower:8"],"dye:7",1],
++  [212,"light_gray_dye_from_ink_bonemeal","light_gray_dye","m",0,0,["dye","dye:15","dye:15"],"dye:7",3],
++  [213,"light_gray_dye_from_gray_bonemeal","light_gray_dye","m",0,0,["dye:8","dye:15"],"dye:7",2],
++  [214,"light_gray_dye_from_azure_bluet","light_gray_dye","m",0,0,["red_flower:3"],"dye:7",1],
++  [215,"light_gray_concrete_powder","concrete_powder","b",0,0,["dye:7","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:8",8],
++  [216,"light_gray_carpet","carpet","m",2,1,["wool:8","wool:8"],"carpet:8",3],
++  [217,"light_gray_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:7"],"bed:8",1],
++  [218,"light_gray_bed","bed","m",3,2,["wool:8","wool:8","wool:8","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:8",1],
++  [219,"light_gray_banner","banner","m",3,3,["wool:8","wool:8","wool:8","wool:8","wool:8","wool:8","","stick",""],"banner:7",1],
++  [220,"light_blue_wool","wool","b",0,0,["dye:12","wool"],"wool:3",1],
++  [221,"light_blue_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:12","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:3",8],
++  [222,"light_blue_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:3","stained_glass:3","stained_glass:3","stained_glass:3","stained_glass:3","stained_glass:3"],"stained_glass_pane:3",16],
++  [223,"light_blue_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:12","glass","glass","glass","glass"],"stained_glass:3",8],
++  [224,"light_blue_dye_from_lapis_bonemeal","light_blue_dye","m",0,0,["dye:4","dye:15"],"dye:12",2],
++  [225,"light_blue_dye_from_blue_orchid","light_blue_dye","m",0,0,["red_flower:1"],"dye:12",1],
++  [226,"light_blue_concrete_powder","concrete_powder","b",0,0,["dye:12","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:3",8],
++  [227,"light_blue_carpet","carpet","m",2,1,["wool:3","wool:3"],"carpet:3",3],
++  [228,"light_blue_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:12"],"bed:3",1],
++  [229,"light_blue_bed","bed","m",3,2,["wool:3","wool:3","wool:3","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:3",1],
++  [230,"light_blue_banner","banner","m",3,3,["wool:3","wool:3","wool:3","wool:3","wool:3","wool:3","","stick",""],"banner:12",1],
++  [231,"lever","","r",1,2,["stick","cobblestone"],"lever",1],
++  [232,"leather_leggings","","e",3,3,["leather","leather","leather","leather","","leather","leather","","leather"],"leather_leggings",1],
++  [233,"leather_helmet","","e",3,2,["leather","leather","leather","leather","","leather"],"leather_helmet",1],
++  [234,"leather_chestplate","","e",3,3,["leather","","leather","leather","leather","leather","leather","leather","leather"],"leather_chestplate",1],
++  [235,"leather_boots","","e",3,2,["leather","","leather","leather","","leather"],"leather_boots",1],
++  [236,"leather","","m",2,2,["rabbit_hide","rabbit_hide","rabbit_hide","rabbit_hide"],"leather",1],
++  [237,"lead","","e",3,3,["string","string","","string","slime_ball","","","","string"],"lead",2],
++  [238,"lapis_lazuli","","m",1,1,["lapis_block"],"dye:4",9],
++  [239,"lapis_block","","b",3,3,["dye:4","dye:4","dye:4","dye:4","dye:4","dye:4","dye:4","dye:4","dye:4"],"lapis_block",1],
++  [240,"ladder","","m",3,3,["stick","","stick","stick","stick","stick","stick","","stick"],"ladder",3],
++  [241,"jungle_wooden_slab","wooden_slab","b",3,1,["planks:3","planks:3","planks:3"],"wooden_slab:3",6],
++  [242,"jungle_stairs","wooden_stairs","b",3,3,["planks:3","","","planks:3","planks:3","","planks:3","planks:3","planks:3"],"jungle_stairs",4],
++  [243,"jungle_planks","planks","b",1,1,["log:3"],"planks:3",4],
++  [244,"jungle_fence_gate","wooden_fence_gate","r",3,2,["stick","planks:3","stick","stick","planks:3","stick"],"jungle_fence_gate",1],
++  [245,"jungle_fence","wooden_fence","m",3,2,["planks:3","stick","planks:3","planks:3","stick","planks:3"],"jungle_fence",3],
++  [246,"jungle_door","wooden_door","r",2,3,["planks:3","planks:3","planks:3","planks:3","planks:3","planks:3"],"jungle_door",3],
++  [247,"jungle_boat","boat","m",3,2,["planks:3","","planks:3","planks:3","planks:3","planks:3"],"jungle_boat",1],
++  [248,"jukebox","","m",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","diamond","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"jukebox",1],
++  [249,"item_frame","","m",3,3,["stick","stick","stick","stick","leather","stick","stick","stick","stick"],"item_frame",1],
++  [250,"iron_trapdoor","","r",2,2,["iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"iron_trapdoor",1],
++  [251,"iron_sword","","e",1,3,["iron_ingot","iron_ingot","stick"],"iron_sword",1],
++  [252,"iron_shovel","","e",1,3,["iron_ingot","stick","stick"],"iron_shovel",1],
++  [253,"iron_pickaxe","","e",3,3,["iron_ingot","iron_ingot","iron_ingot","","stick","","","stick",""],"iron_pickaxe",1],
++  [254,"iron_nugget","","m",1,1,["iron_ingot"],"iron_nugget",9],
++  [255,"iron_leggings","","e",3,3,["iron_ingot","iron_ingot","iron_ingot","iron_ingot","","iron_ingot","iron_ingot","","iron_ingot"],"iron_leggings",1],
++  [256,"iron_ingot_from_nuggets","iron_ingot","m",3,3,["iron_nugget","iron_nugget","iron_nugget","iron_nugget","iron_nugget","iron_nugget","iron_nugget","iron_nugget","iron_nugget"],"iron_ingot",1],
++  [257,"iron_ingot_from_block","iron_ingot","m",1,1,["iron_block"],"iron_ingot",9],
++  [258,"iron_hoe","","e",2,3,["iron_ingot","iron_ingot","","stick","","stick"],"iron_hoe",1],
++  [259,"iron_helmet","","e",3,2,["iron_ingot","iron_ingot","iron_ingot","iron_ingot","","iron_ingot"],"iron_helmet",1],
++  [260,"iron_door","","r",2,3,["iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"iron_door",3],
++  [261,"iron_chestplate","","e",3,3,["iron_ingot","","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"iron_chestplate",1],
++  [262,"iron_boots","","e",3,2,["iron_ingot","","iron_ingot","iron_ingot","","iron_ingot"],"iron_boots",1],
++  [263,"iron_block","","b",3,3,["iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"iron_block",1],
++  [264,"iron_bars","","m",3,2,["iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"iron_bars",16],
++  [265,"iron_axe","","e",2,3,["iron_ingot","iron_ingot","iron_ingot","stick","","stick"],"iron_axe",1],
++  [266,"hopper_minecart","","m",1,2,["hopper","minecart"],"hopper_minecart",1],
++  [267,"hopper","","r",3,3,["iron_ingot","","iron_ingot","iron_ingot","chest","iron_ingot","","iron_ingot",""],"hopper",1],
++  [268,"heavy_weighted_pressure_plate","","r",2,1,["iron_ingot","iron_ingot"],"heavy_weighted_pressure_plate",1],
++  [269,"hay_block","","b",3,3,["wheat","wheat","wheat","wheat","wheat","wheat","wheat","wheat","wheat"],"hay_block",1],
++  [270,"green_wool","wool","b",0,0,["dye:2","wool"],"wool:13",1],
++  [271,"green_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:2","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:13",8],
++  [272,"green_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:13","stained_glass:13","stained_glass:13","stained_glass:13","stained_glass:13","stained_glass:13"],"stained_glass_pane:13",16],
++  [273,"green_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:2","glass","glass","glass","glass"],"stained_glass:13",8],
++  [274,"green_concrete_powder","concrete_powder","b",0,0,["dye:2","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:13",8],
++  [275,"green_carpet","carpet","m",2,1,["wool:13","wool:13"],"carpet:13",3],
++  [276,"green_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:2"],"bed:13",1],
++  [277,"green_bed","bed","m",3,2,["wool:13","wool:13","wool:13","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:13",1],
++  [278,"green_banner","banner","m",3,3,["wool:13","wool:13","wool:13","wool:13","wool:13","wool:13","","stick",""],"banner:2",1],
++  [279,"gray_wool","wool","b",0,0,["dye:8","wool"],"wool:7",1],
++  [280,"gray_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:8","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:7",8],
++  [281,"gray_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:7","stained_glass:7","stained_glass:7","stained_glass:7","stained_glass:7","stained_glass:7"],"stained_glass_pane:7",16],
++  [282,"gray_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:8","glass","glass","glass","glass"],"stained_glass:7",8],
++  [283,"gray_dye","","m",0,0,["dye","dye:15"],"dye:8",2],
++  [284,"gray_concrete_powder","concrete_powder","b",0,0,["dye:8","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:7",8],
++  [285,"gray_carpet","carpet","m",2,1,["wool:7","wool:7"],"carpet:7",3],
++  [286,"gray_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:8"],"bed:7",1],
++  [287,"gray_bed","bed","m",3,2,["wool:7","wool:7","wool:7","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:7",1],
++  [288,"gray_banner","banner","m",3,3,["wool:7","wool:7","wool:7","wool:7","wool:7","wool:7","","stick",""],"banner:8",1],
++  [289,"granite","","b",0,0,["stone:3","quartz"],"stone:1",1],
++  [290,"golden_sword","","e",1,3,["gold_ingot","gold_ingot","stick"],"golden_sword",1],
++  [291,"golden_shovel","","e",1,3,["gold_ingot","stick","stick"],"golden_shovel",1],
++  [292,"golden_rail","","m",3,3,["gold_ingot","","gold_ingot","gold_ingot","stick","gold_ingot","gold_ingot","redstone","gold_ingot"],"golden_rail",6],
++  [293,"golden_pickaxe","","e",3,3,["gold_ingot","gold_ingot","gold_ingot","","stick","","","stick",""],"golden_pickaxe",1],
++  [294,"golden_leggings","","e",3,3,["gold_ingot","gold_ingot","gold_ingot","gold_ingot","","gold_ingot","gold_ingot","","gold_ingot"],"golden_leggings",1],
++  [295,"golden_hoe","","e",2,3,["gold_ingot","gold_ingot","","stick","","stick"],"golden_hoe",1],
++  [296,"golden_helmet","","e",3,2,["gold_ingot","gold_ingot","gold_ingot","gold_ingot","","gold_ingot"],"golden_helmet",1],
++  [297,"golden_chestplate","","e",3,3,["gold_ingot","","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot"],"golden_chestplate",1],
++  [298,"golden_carrot","","m",3,3,["gold_nugget","gold_nugget","gold_nugget","gold_nugget","carrot","gold_nugget","gold_nugget","gold_nugget","gold_nugget"],"golden_carrot",1],
++  [299,"golden_boots","","e",3,2,["gold_ingot","","gold_ingot","gold_ingot","","gold_ingot"],"golden_boots",1],
++  [300,"golden_axe","","e",2,3,["gold_ingot","gold_ingot","gold_ingot","stick","","stick"],"golden_axe",1],
++  [301,"golden_apple","","m",3,3,["gold_ingot","gold_ingot","gold_ingot","gold_ingot","apple","gold_ingot","gold_ingot","gold_ingot","gold_ingot"],"golden_apple",1],
++  [302,"gold_nugget","","m",1,1,["gold_ingot"],"gold_nugget",9],
++  [303,"gold_ingot_from_nuggets","gold_ingot","m",3,3,["gold_nugget","gold_nugget","gold_nugget","gold_nugget","gold_nugget","gold_nugget","gold_nugget","gold_nugget","gold_nugget"],"gold_ingot",1],
++  [304,"gold_ingot_from_block","gold_ingot","m",1,1,["gold_block"],"gold_ingot",9],
++  [305,"gold_block","","b",3,3,["gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot","gold_ingot"],"gold_block",1],
++  [306,"glowstone","","b",2,2,["glowstone_dust","glowstone_dust","glowstone_dust","glowstone_dust"],"glowstone",1],
++  [307,"glass_pane","","m",3,2,["glass","glass","glass","glass","glass","glass"],"glass_pane",16],
++  [308,"glass_bottle","","m",3,2,["glass","","glass","","glass",""],"glass_bottle",3],
++  [309,"furnace_minecart","","m",1,2,["furnace","minecart"],"furnace_minecart",1],
++  [310,"furnace","","m",3,3,["cobblestone","cobblestone","cobblestone","cobblestone","","cobblestone","cobblestone","cobblestone","cobblestone"],"furnace",1],
++  [311,"flower_pot","","m",3,2,["brick","","brick","","brick",""],"flower_pot",1],
++  [312,"flint_and_steel","","e",0,0,["iron_ingot","flint"],"flint_and_steel",1],
++  [313,"fishing_rod","","e",3,3,["","","stick","","stick","string","stick","","string"],"fishing_rod",1],
++  [314,"fire_charge","","m",0,0,["gunpowder","blaze_powder","coal coal:1"],"fire_charge",3],
++  [315,"fermented_spider_eye","","m",0,0,["spider_eye","brown_mushroom","sugar"],"fermented_spider_eye",1],
++  [316,"fence_gate","wooden_fence_gate","r",3,2,["stick","planks","stick","stick","planks","stick"],"fence_gate",1],
++  [317,"fence","wooden_fence","m",3,2,["planks","stick","planks","planks","stick","planks"],"fence",3],
++  [318,"ender_eye","","m",0,0,["ender_pearl","blaze_powder"],"ender_eye",1],
++  [319,"ender_chest","","m",3,3,["obsidian","obsidian","obsidian","obsidian","ender_eye","obsidian","obsidian","obsidian","obsidian"],"ender_chest",1],
++  [320,"end_rod","","m",1,2,["blaze_rod","chorus_fruit_popped"],"end_rod",4],
++  [321,"end_crystal","","m",3,3,["glass","glass","glass","glass","ender_eye","glass","glass","ghast_tear","glass"],"end_crystal",1],
++  [322,"end_bricks","","b",2,2,["end_stone","end_stone","end_stone","end_stone"],"end_bricks",4],
++  [323,"enchanting_table","","m",3,3,["","book","","diamond","obsidian","diamond","obsidian","obsidian","obsidian"],"enchanting_table",1],
++  [324,"emerald_block","","b",3,3,["emerald","emerald","emerald","emerald","emerald","emerald","emerald","emerald","emerald"],"emerald_block",1],
++  [325,"emerald","","m",1,1,["emerald_block"],"emerald",9],
++  [326,"dropper","","r",3,3,["cobblestone","cobblestone","cobblestone","cobblestone","","cobblestone","cobblestone","redstone","cobblestone"],"dropper",1],
++  [327,"dispenser","","r",3,3,["cobblestone","cobblestone","cobblestone","cobblestone","bow","cobblestone","cobblestone","redstone","cobblestone"],"dispenser",1],
++  [328,"diorite","","b",2,2,["cobblestone","quartz","quartz","cobblestone"],"stone:3",2],
++  [329,"diamond_sword","","e",1,3,["diamond","diamond","stick"],"diamond_sword",1],
++  [330,"diamond_shovel","","e",1,3,["diamond","stick","stick"],"diamond_shovel",1],
++  [331,"diamond_pickaxe","","e",3,3,["diamond","diamond","diamond","","stick","","","stick",""],"diamond_pickaxe",1],
++  [332,"diamond_leggings","","e",3,3,["diamond","diamond","diamond","diamond","","diamond","diamond","","diamond"],"diamond_leggings",1],
++  [333,"diamond_hoe","","e",2,3,["diamond","diamond","","stick","","stick"],"diamond_hoe",1],
++  [334,"diamond_helmet","","e",3,2,["diamond","diamond","diamond","diamond","","diamond"],"diamond_helmet",1],
++  [335,"diamond_chestplate","","e",3,3,["diamond","","diamond","diamond","diamond","diamond","diamond","diamond","diamond"],"diamond_chestplate",1],
++  [336,"diamond_boots","","e",3,2,["diamond","","diamond","diamond","","diamond"],"diamond_boots",1],
++  [337,"diamond_block","","b",3,3,["diamond","diamond","diamond","diamond","diamond","diamond","diamond","diamond","diamond"],"diamond_block",1],
++  [338,"diamond_axe","","e",2,3,["diamond","diamond","diamond","stick","","stick"],"diamond_axe",1],
++  [339,"diamond","","m",1,1,["diamond_block"],"diamond",9],
++  [340,"detector_rail","","m",3,3,["iron_ingot","","iron_ingot","iron_ingot","stone_pressure_plate","iron_ingot","iron_ingot","redstone","iron_ingot"],"detector_rail",6],
++  [341,"daylight_detector","","r",3,3,["glass","glass","glass","quartz","quartz","quartz","wooden_slab wooden_slab:1 wooden_slab:2 wooden_slab:3 wooden_slab:4 wooden_slab:5","wooden_slab wooden_slab:1 wooden_slab:2 wooden_slab:3 wooden_slab:4 wooden_slab:5","wooden_slab wooden_slab:1 wooden_slab:2 wooden_slab:3 wooden_slab:4 wooden_slab:5"],"daylight_detector",1],
++  [342,"dark_prismarine","","b",3,3,["prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard","dye","prismarine_shard","prismarine_shard","prismarine_shard","prismarine_shard"],"prismarine:2",1],
++  [343,"dark_oak_wooden_slab","wooden_slab","b",3,1,["planks:5","planks:5","planks:5"],"wooden_slab:5",6],
++  [344,"dark_oak_stairs","wooden_stairs","b",3,3,["planks:5","","","planks:5","planks:5","","planks:5","planks:5","planks:5"],"dark_oak_stairs",4],
++  [345,"dark_oak_planks","planks","b",1,1,["log2:1"],"planks:5",4],
++  [346,"dark_oak_fence_gate","wooden_fence_gate","r",3,2,["stick","planks:5","stick","stick","planks:5","stick"],"dark_oak_fence_gate",1],
++  [347,"dark_oak_fence","wooden_fence","m",3,2,["planks:5","stick","planks:5","planks:5","stick","planks:5"],"dark_oak_fence",3],
++  [348,"dark_oak_door","wooden_door","r",2,3,["planks:5","planks:5","planks:5","planks:5","planks:5","planks:5"],"dark_oak_door",3],
++  [349,"dark_oak_boat","boat","m",3,2,["planks:5","","planks:5","planks:5","planks:5","planks:5"],"dark_oak_boat",1],
++  [350,"cyan_wool","wool","b",0,0,["dye:6","wool"],"wool:9",1],
++  [351,"cyan_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:6","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:9",8],
++  [352,"cyan_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:9","stained_glass:9","stained_glass:9","stained_glass:9","stained_glass:9","stained_glass:9"],"stained_glass_pane:9",16],
++  [353,"cyan_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:6","glass","glass","glass","glass"],"stained_glass:9",8],
++  [354,"cyan_dye","","m",0,0,["dye:4","dye:2"],"dye:6",2],
++  [355,"cyan_concrete_powder","concrete_powder","b",0,0,["dye:6","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:9",8],
++  [356,"cyan_carpet","carpet","m",2,1,["wool:9","wool:9"],"carpet:9",3],
++  [357,"cyan_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:6"],"bed:9",1],
++  [358,"cyan_bed","bed","m",3,2,["wool:9","wool:9","wool:9","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:9",1],
++  [359,"cyan_banner","banner","m",3,3,["wool:9","wool:9","wool:9","wool:9","wool:9","wool:9","","stick",""],"banner:6",1],
++  [360,"crafting_table","","m",2,2,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"crafting_table",1],
++  [361,"cookie","","m",3,1,["wheat","dye:3","wheat"],"cookie",8],
++  [362,"compass","","e",3,3,["","iron_ingot","","iron_ingot","redstone","iron_ingot","","iron_ingot",""],"compass",1],
++  [363,"comparator","","r",3,3,["","redstone_torch","","redstone_torch","quartz","redstone_torch","stone","stone","stone"],"comparator",1],
++  [364,"cobblestone_wall","","m",3,2,["cobblestone","cobblestone","cobblestone","cobblestone","cobblestone","cobblestone"],"cobblestone_wall",6],
++  [365,"cobblestone_slab","","b",3,1,["cobblestone","cobblestone","cobblestone"],"stone_slab:3",6],
++  [366,"coarse_dirt","","b",2,2,["dirt","gravel","gravel","dirt"],"dirt:1",4],
++  [367,"coal_block","","b",3,3,["coal","coal","coal","coal","coal","coal","coal","coal","coal"],"coal_block",1],
++  [368,"coal","","m",1,1,["coal_block"],"coal",9],
++  [369,"clock","","e",3,3,["","gold_ingot","","gold_ingot","redstone","gold_ingot","","gold_ingot",""],"clock",1],
++  [370,"clay","","b",2,2,["clay_ball","clay_ball","clay_ball","clay_ball"],"clay",1],
++  [371,"chiseled_stonebrick","","b",1,2,["stone_slab:5","stone_slab:5"],"stonebrick:3",1],
++  [372,"chiseled_sandstone","","b",1,2,["stone_slab:1","stone_slab:1"],"sandstone:1",1],
++  [373,"chiseled_red_sandstone","","b",1,2,["stone_slab2","stone_slab2"],"red_sandstone:1",1],
++  [374,"chiseled_quartz_block","","b",1,2,["stone_slab:7","stone_slab:7"],"quartz_block:1",1],
++  [375,"chest_minecart","","m",1,2,["chest","minecart"],"chest_minecart",1],
++  [376,"chest","","m",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"chest",1],
++  [377,"cauldron","","m",3,3,["iron_ingot","","iron_ingot","iron_ingot","","iron_ingot","iron_ingot","iron_ingot","iron_ingot"],"cauldron",1],
++  [378,"carrot_on_a_stick","","m",2,2,["fishing_rod","","","carrot"],"carrot_on_a_stick",1],
++  [379,"cake","","m",3,3,["milk_bucket","milk_bucket","milk_bucket","sugar","egg","sugar","wheat","wheat","wheat"],"cake",1],
++  [380,"bucket","","m",3,2,["iron_ingot","","iron_ingot","","iron_ingot",""],"bucket",1],
++  [381,"brown_wool","wool","b",0,0,["dye:3","wool"],"wool:12",1],
++  [382,"brown_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:3","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:12",8],
++  [383,"brown_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:12","stained_glass:12","stained_glass:12","stained_glass:12","stained_glass:12","stained_glass:12"],"stained_glass_pane:12",16],
++  [384,"brown_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:3","glass","glass","glass","glass"],"stained_glass:12",8],
++  [385,"brown_concrete_powder","concrete_powder","b",0,0,["dye:3","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:12",8],
++  [386,"brown_carpet","carpet","m",2,1,["wool:12","wool:12"],"carpet:12",3],
++  [387,"brown_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:3"],"bed:12",1],
++  [388,"brown_bed","bed","m",3,2,["wool:12","wool:12","wool:12","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:12",1],
++  [389,"brown_banner","banner","m",3,3,["wool:12","wool:12","wool:12","wool:12","wool:12","wool:12","","stick",""],"banner:3",1],
++  [390,"brick_stairs","","b",3,3,["brick_block","","","brick_block","brick_block","","brick_block","brick_block","brick_block"],"brick_stairs",4],
++  [391,"brick_slab","","b",3,1,["brick_block","brick_block","brick_block"],"stone_slab:4",6],
++  [392,"brick_block","","b",2,2,["brick","brick","brick","brick"],"brick_block",1],
++  [393,"brewing_stand","","m",3,2,["","blaze_rod","","cobblestone","cobblestone","cobblestone"],"brewing_stand",1],
++  [394,"bread","","m",3,1,["wheat","wheat","wheat"],"bread",1],
++  [395,"bowl","","m",3,2,["planks planks:1 planks:2 planks:3 planks:4 planks:5","","planks planks:1 planks:2 planks:3 planks:4 planks:5","","planks planks:1 planks:2 planks:3 planks:4 planks:5",""],"bowl",4],
++  [396,"bow","","e",3,3,["","stick","string","stick","","string","","stick","string"],"bow",1],
++  [397,"bookshelf","","b",3,3,["planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","book","book","book","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bookshelf",1],
++  [398,"book","","m",0,0,["paper","paper","paper","leather"],"book",1],
++  [399,"bone_meal_from_bone","bonemeal","m",0,0,["bone"],"dye:15",3],
++  [400,"bone_meal_from_block","bonemeal","m",0,0,["bone_block"],"dye:15",9],
++  [401,"bone_block","","b",3,3,["dye:15","dye:15","dye:15","dye:15","dye:15","dye:15","dye:15","dye:15","dye:15"],"bone_block",1],
++  [402,"boat","boat","m",3,2,["planks","","planks","planks","planks","planks"],"boat",1],
++  [403,"blue_wool","wool","b",0,0,["dye:4","wool"],"wool:11",1],
++  [404,"blue_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye:4","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:11",8],
++  [405,"blue_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:11","stained_glass:11","stained_glass:11","stained_glass:11","stained_glass:11","stained_glass:11"],"stained_glass_pane:11",16],
++  [406,"blue_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye:4","glass","glass","glass","glass"],"stained_glass:11",8],
++  [407,"blue_concrete_powder","concrete_powder","b",0,0,["dye:4","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:11",8],
++  [408,"blue_carpet","carpet","m",2,1,["wool:11","wool:11"],"carpet:11",3],
++  [409,"blue_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye:4"],"bed:11",1],
++  [410,"blue_bed","bed","m",3,2,["wool:11","wool:11","wool:11","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:11",1],
++  [411,"blue_banner","banner","m",3,3,["wool:11","wool:11","wool:11","wool:11","wool:11","wool:11","","stick",""],"banner:4",1],
++  [412,"blaze_powder","","m",0,0,["blaze_rod"],"blaze_powder",2],
++  [413,"black_wool","wool","b",0,0,["dye","wool"],"wool:15",1],
++  [414,"black_stained_hardened_clay","stained_hardened_clay","b",3,3,["hardened_clay","hardened_clay","hardened_clay","hardened_clay","dye","hardened_clay","hardened_clay","hardened_clay","hardened_clay"],"stained_hardened_clay:15",8],
++  [415,"black_stained_glass_pane","stained_glass_pane","m",3,2,["stained_glass:15","stained_glass:15","stained_glass:15","stained_glass:15","stained_glass:15","stained_glass:15"],"stained_glass_pane:15",16],
++  [416,"black_stained_glass","stained_glass","b",3,3,["glass","glass","glass","glass","dye","glass","glass","glass","glass"],"stained_glass:15",8],
++  [417,"black_concrete_powder","concrete_powder","b",0,0,["dye","sand","sand","sand","sand","gravel","gravel","gravel","gravel"],"concrete_powder:15",8],
++  [418,"black_carpet","carpet","m",2,1,["wool:15","wool:15"],"carpet:15",3],
++  [419,"black_bed_from_white_bed","dyed_bed","m",0,0,["bed","dye"],"bed:15",1],
++  [420,"black_bed","bed","m",3,2,["wool:15","wool:15","wool:15","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5","planks planks:1 planks:2 planks:3 planks:4 planks:5"],"bed:15",1],
++  [421,"black_banner","banner","m",3,3,["wool:15","wool:15","wool:15","wool:15","wool:15","wool:15","","stick",""],"banner",1],
++  [422,"birch_wooden_slab","wooden_slab","b",3,1,["planks:2","planks:2","planks:2"],"wooden_slab:2",6],
++  [423,"birch_stairs","wooden_stairs","b",3,3,["planks:2","","","planks:2","planks:2","","planks:2","planks:2","planks:2"],"birch_stairs",4],
++  [424,"birch_planks","planks","b",1,1,["log:2"],"planks:2",4],
++  [425,"birch_fence_gate","wooden_fence_gate","r",3,2,["stick","planks:2","stick","stick","planks:2","stick"],"birch_fence_gate",1],
++  [426,"birch_fence","wooden_fence","m",3,2,["planks:2","stick","planks:2","planks:2","stick","planks:2"],"birch_fence",3],
++  [427,"birch_door","wooden_door","r",2,3,["planks:2","planks:2","planks:2","planks:2","planks:2","planks:2"],"birch_door",3],
++  [428,"birch_boat","boat","m",3,2,["planks:2","","planks:2","planks:2","planks:2","planks:2"],"birch_boat",1],
++  [429,"beetroot_soup","","m",3,3,["beetroot","beetroot","beetroot","beetroot","beetroot","beetroot","","bowl",""],"beetroot_soup",1],
++  [430,"beacon","","m",3,3,["glass","glass","glass","glass","nether_star","glass","obsidian","obsidian","obsidian"],"beacon",1],
++  [431,"arrow","","e",1,3,["flint","stick","feather"],"arrow",4],
++  [432,"armor_stand","","m",3,3,["stick","stick","stick","","stick","","stick","stone_slab","stick"],"armor_stand",1],
++  [433,"anvil","","m",3,3,["iron_block","iron_block","iron_block","","iron_ingot","","iron_ingot","iron_ingot","iron_ingot"],"anvil",1],
++  [434,"andesite","","b",0,0,["stone:3","cobblestone"],"stone:5",2],
++  [435,"activator_rail","","m",3,3,["iron_ingot","stick","iron_ingot","iron_ingot","redstone_torch","iron_ingot","iron_ingot","stick","iron_ingot"],"activator_rail",6],
++  [436,"acacia_wooden_slab","wooden_slab","b",3,1,["planks:4","planks:4","planks:4"],"wooden_slab:4",6],
++  [437,"acacia_stairs","wooden_stairs","b",3,3,["planks:4","","","planks:4","planks:4","","planks:4","planks:4","planks:4"],"acacia_stairs",4],
++  [438,"acacia_planks","planks","b",1,1,["log2"],"planks:4",4],
++  [439,"acacia_fence_gate","wooden_fence_gate","r",3,2,["stick","planks:4","stick","stick","planks:4","stick"],"acacia_fence_gate",1],
++  [440,"acacia_fence","wooden_fence","m",3,2,["planks:4","stick","planks:4","planks:4","stick","planks:4"],"acacia_fence",3],
++  [441,"acacia_door","wooden_door","r",2,3,["planks:4","planks:4","planks:4","planks:4","planks:4","planks:4"],"acacia_door",3],
++  [442,"acacia_boat","boat","m",3,2,["planks:4","","planks:4","planks:4","planks:4","planks:4"],"acacia_boat",1],
++]
++/** [the recipes unlocked, the ways to unlock them: the items to have, a space between (:metadata, *at least that
++ *  many in a slot; #n: n slots occupied), or @water: in water] */
++export const UNLOCKS_12: Array<[string, string[]]> = [
++  ["blaze_powder",["blaze_rod"]],
++  ["brewing_stand",["blaze_rod"]],
++  ["cauldron",["water_bucket"]],
++  ["fermented_spider_eye",["spider_eye"]],
++  ["glass_bottle",["glass"]],
++  ["golden_carrot",["gold_nugget"]],
++  ["magma_cream",["blaze_powder"]],
++  ["speckled_melon",["melon"]],
++  ["acacia_planks",["log2:0"]],
++  ["acacia_stairs",["planks:4"]],
++  ["acacia_wooden_slab",["planks:4"]],
++  ["andesite",["stone:3"]],
++  ["birch_planks",["log:2"]],
++  ["birch_stairs",["planks:2"]],
++  ["birch_wooden_slab",["planks:2"]],
++  ["black_concrete_powder",["sand","gravel"]],
++  ["black_stained_glass",["glass"]],
++  ["black_stained_hardened_clay",["hardened_clay"]],
++  ["black_wool",["wool:0"]],
++  ["blue_concrete_powder",["sand","gravel"]],
++  ["blue_stained_glass",["glass"]],
++  ["blue_stained_hardened_clay",["hardened_clay"]],
++  ["blue_wool",["wool:0"]],
++  ["bone_meal_from_block bone_block",["dye:15*9"]],
++  ["bookshelf",["book"]],
++  ["brick_block",["brick"]],
++  ["brick_slab",["brick_block"]],
++  ["brick_stairs",["brick_block"]],
++  ["brown_concrete_powder",["sand","gravel"]],
++  ["brown_stained_glass",["glass"]],
++  ["brown_stained_hardened_clay",["hardened_clay"]],
++  ["brown_wool",["wool:0"]],
++  ["chiseled_quartz_block",["quartz_block"]],
++  ["chiseled_red_sandstone",["red_sandstone"]],
++  ["chiseled_sandstone",["stone_slab:1"]],
++  ["chiseled_stonebrick",["stonebrick"]],
++  ["clay",["clay_ball"]],
++  ["coal_block coal",["coal:0*9"]],
++  ["coarse_dirt",["gravel"]],
++  ["cobblestone_slab",["cobblestone"]],
++  ["cyan_concrete_powder",["sand","gravel"]],
++  ["cyan_stained_glass",["glass"]],
++  ["cyan_stained_hardened_clay",["hardened_clay"]],
++  ["cyan_wool",["wool:0"]],
++  ["dark_oak_planks",["log2:1"]],
++  ["dark_oak_stairs",["planks:5"]],
++  ["dark_oak_wooden_slab",["planks:5"]],
++  ["dark_prismarine",["prismarine_shard"]],
++  ["diamond_block diamond",["diamond*9"]],
++  ["diorite",["quartz"]],
++  ["emerald emerald_block",["emerald*9"]],
++  ["end_bricks",["end_stone"]],
++  ["glowstone",["glowstone_dust"]],
++  ["gold_ingot_from_block gold_block",["gold_ingot*9"]],
++  ["granite",["quartz"]],
++  ["gray_concrete_powder",["sand","gravel"]],
++  ["gray_stained_glass",["glass"]],
++  ["gray_stained_hardened_clay",["hardened_clay"]],
++  ["gray_wool",["wool:0"]],
++  ["green_concrete_powder",["sand","gravel"]],
++  ["green_stained_glass",["glass"]],
++  ["green_stained_hardened_clay",["hardened_clay"]],
++  ["green_wool",["wool:0"]],
++  ["hay_block wheat",["wheat*9"]],
++  ["iron_block iron_ingot_from_block",["iron_ingot*9"]],
++  ["jungle_planks",["log:3"]],
++  ["jungle_stairs",["planks:3"]],
++  ["jungle_wooden_slab",["planks:3"]],
++  ["lapis_block lapis_lazuli",["dye:4*9"]],
++  ["light_blue_concrete_powder",["sand","gravel"]],
++  ["light_blue_stained_glass",["glass"]],
++  ["light_blue_stained_hardened_clay",["hardened_clay"]],
++  ["light_blue_wool",["wool:0"]],
++  ["light_gray_concrete_powder",["sand","gravel"]],
++  ["light_gray_stained_glass",["glass"]],
++  ["light_gray_stained_hardened_clay",["hardened_clay"]],
++  ["light_gray_wool",["wool:0"]],
++  ["lime_concrete_powder",["sand","gravel"]],
++  ["lime_stained_glass",["glass"]],
++  ["lime_stained_hardened_clay",["hardened_clay"]],
++  ["lime_wool",["wool:0"]],
++  ["lit_pumpkin",["pumpkin"]],
++  ["magenta_concrete_powder",["sand","gravel"]],
++  ["magenta_stained_glass",["glass"]],
++  ["magenta_stained_hardened_clay",["hardened_clay"]],
++  ["magenta_wool",["wool:0"]],
++  ["magma",["magma_cream"]],
++  ["melon_block",["melon"]],
++  ["mossy_cobblestone",["vine"]],
++  ["mossy_stonebrick",["mossy_cobblestone"]],
++  ["nether_brick",["netherbrick"]],
++  ["nether_brick_slab",["nether_brick"]],
++  ["nether_brick_stairs",["nether_brick"]],
++  ["nether_wart_block",["nether_wart"]],
++  ["oak_planks",["log:0"]],
++  ["oak_stairs",["planks:0"]],
++  ["oak_wooden_slab",["planks:0"]],
++  ["orange_concrete_powder",["sand","gravel"]],
++  ["orange_stained_glass",["glass"]],
++  ["orange_stained_hardened_clay",["hardened_clay"]],
++  ["orange_wool",["wool:0"]],
++  ["pillar_quartz_block",["quartz_block"]],
++  ["pink_concrete_powder",["sand","gravel"]],
++  ["pink_stained_glass",["glass"]],
++  ["pink_stained_hardened_clay",["hardened_clay"]],
++  ["pink_wool",["wool:0"]],
++  ["polished_andesite",["stone:5"]],
++  ["polished_diorite",["stone:3"]],
++  ["polished_granite",["stone:1"]],
++  ["prismarine",["prismarine_shard"]],
++  ["prismarine_bricks",["prismarine_shard"]],
++  ["purple_concrete_powder",["sand","gravel"]],
++  ["purple_stained_glass",["glass"]],
++  ["purple_stained_hardened_clay",["hardened_clay"]],
++  ["purple_wool",["wool:0"]],
++  ["purpur_block",["chorus_fruit_popped"]],
++  ["purpur_pillar",["purpur_block"]],
++  ["purpur_slab",["purpur_block"]],
++  ["purpur_stairs",["purpur_block"]],
++  ["quartz_block",["quartz"]],
++  ["quartz_slab",["quartz_block"]],
++  ["quartz_stairs",["quartz_block"]],
++  ["red_concrete_powder",["sand","gravel"]],
++  ["red_nether_brick",["nether_wart"]],
++  ["red_sandstone",["sand:1"]],
++  ["red_sandstone_slab",["red_sandstone"]],
++  ["red_sandstone_stairs",["red_sandstone"]],
++  ["red_stained_glass",["glass"]],
++  ["red_stained_hardened_clay",["hardened_clay"]],
++  ["red_wool",["wool:0"]],
++  ["sandstone",["sand:0"]],
++  ["sandstone_slab",["sandstone"]],
++  ["sandstone_stairs",["sandstone"]],
++  ["sea_lantern",["prismarine_crystals"]],
++  ["smooth_red_sandstone",["red_sandstone:0"]],
++  ["smooth_sandstone",["sandstone:0"]],
++  ["snow",["snowball"]],
++  ["spruce_planks",["log:1"]],
++  ["spruce_stairs",["planks:1"]],
++  ["spruce_wooden_slab",["planks:1"]],
++  ["stone_brick_slab",["stonebrick"]],
++  ["stone_brick_stairs",["stonebrick"]],
++  ["stone_slab",["stone:0"]],
++  ["stone_stairs",["cobblestone"]],
++  ["stonebrick",["stone:0"]],
++  ["string_to_wool",["string"]],
++  ["white_concrete_powder",["sand","gravel"]],
++  ["white_stained_glass",["glass"]],
++  ["white_stained_hardened_clay",["hardened_clay"]],
++  ["yellow_concrete_powder",["sand","gravel"]],
++  ["yellow_stained_glass",["glass"]],
++  ["yellow_stained_hardened_clay",["hardened_clay"]],
++  ["yellow_wool",["wool:0"]],
++  ["arrow",["feather","flint"]],
++  ["bow",["string"]],
++  ["diamond_boots",["diamond"]],
++  ["diamond_chestplate",["diamond"]],
++  ["diamond_helmet",["diamond"]],
++  ["diamond_leggings",["diamond"]],
++  ["diamond_sword",["diamond"]],
++  ["golden_boots",["gold_ingot"]],
++  ["golden_chestplate",["gold_ingot"]],
++  ["golden_helmet",["gold_ingot"]],
++  ["golden_leggings",["gold_ingot"]],
++  ["golden_sword",["gold_ingot"]],
++  ["iron_boots",["iron_ingot"]],
++  ["iron_chestplate",["iron_ingot"]],
++  ["iron_helmet",["iron_ingot"]],
++  ["iron_leggings",["iron_ingot"]],
++  ["iron_sword",["iron_ingot"]],
++  ["leather_boots",["leather"]],
++  ["leather_chestplate",["leather"]],
++  ["leather_helmet",["leather"]],
++  ["leather_leggings",["leather"]],
++  ["shield",["iron_ingot"]],
++  ["spectral_arrow",["glowstone_dust"]],
++  ["stone_sword",["cobblestone"]],
++  ["wooden_sword",["stick"]],
++  ["acacia_fence",["planks:4"]],
++  ["anvil",["iron_block"]],
++  ["armor_stand",["stone_slab:0"]],
++  ["birch_fence",["planks:2"]],
++  ["black_banner",["wool:15"]],
++  ["black_bed",["wool:15"]],
++  ["black_bed_from_white_bed",["bed:0"]],
++  ["black_carpet",["wool:15"]],
++  ["black_stained_glass_pane",["glass"]],
++  ["blue_banner",["wool:11"]],
++  ["blue_bed",["wool:11"]],
++  ["blue_bed_from_white_bed",["bed:0"]],
++  ["blue_carpet",["wool:11"]],
++  ["blue_stained_glass_pane",["glass"]],
++  ["brown_banner",["wool:12"]],
++  ["brown_bed",["wool:12"]],
++  ["brown_bed_from_white_bed",["bed:0"]],
++  ["brown_carpet",["wool:12"]],
++  ["brown_stained_glass_pane",["glass"]],
++  ["chest",["#10"]],
++  ["cobblestone_wall",["cobblestone"]],
++  ["crafting_table",["planks"]],
++  ["cyan_banner",["wool:9"]],
++  ["cyan_bed",["wool:9"]],
++  ["cyan_bed_from_white_bed",["bed:0"]],
++  ["cyan_carpet",["wool:9"]],
++  ["cyan_stained_glass_pane",["glass"]],
++  ["dark_oak_fence",["planks:5"]],
++  ["enchanting_table",["obsidian"]],
++  ["end_crystal",["ender_eye"]],
++  ["end_rod",["chorus_fruit_popped"]],
++  ["ender_chest",["ender_eye"]],
++  ["fence",["planks:0"]],
++  ["flower_pot",["brick"]],
++  ["furnace",["cobblestone"]],
++  ["glass_pane",["glass"]],
++  ["gray_banner",["wool:7"]],
++  ["gray_bed",["wool:7"]],
++  ["gray_bed_from_white_bed",["bed:0"]],
++  ["gray_carpet",["wool:7"]],
++  ["gray_stained_glass_pane",["glass"]],
++  ["green_banner",["wool:13"]],
++  ["green_bed",["wool:13"]],
++  ["green_bed_from_white_bed",["bed:0"]],
++  ["green_carpet",["wool:13"]],
++  ["green_stained_glass_pane",["glass"]],
++  ["iron_bars",["iron_ingot"]],
++  ["item_frame",["leather"]],
++  ["jukebox",["diamond"]],
++  ["jungle_fence",["planks:3"]],
++  ["ladder",["stick"]],
++  ["light_blue_banner",["wool:3"]],
++  ["light_blue_bed",["wool:3"]],
++  ["light_blue_bed_from_white_bed",["bed:0"]],
++  ["light_blue_carpet",["wool:3"]],
++  ["light_blue_stained_glass_pane",["glass"]],
++  ["light_gray_banner",["wool:8"]],
++  ["light_gray_bed",["wool:8"]],
++  ["light_gray_bed_from_white_bed",["bed:0"]],
++  ["light_gray_carpet",["wool:8"]],
++  ["light_gray_stained_glass_pane",["glass"]],
++  ["lime_banner",["wool:5"]],
++  ["lime_bed",["wool:5"]],
++  ["lime_bed_from_white_bed",["bed:0"]],
++  ["lime_carpet",["wool:5"]],
++  ["lime_stained_glass_pane",["glass"]],
++  ["magenta_banner",["wool:2"]],
++  ["magenta_bed",["wool:2"]],
++  ["magenta_bed_from_white_bed",["bed:0"]],
++  ["magenta_carpet",["wool:2"]],
++  ["magenta_stained_glass_pane",["glass"]],
++  ["mossy_cobblestone_wall",["mossy_cobblestone"]],
++  ["nether_brick_fence",["nether_brick"]],
++  ["orange_banner",["wool:1"]],
++  ["orange_bed",["wool:1"]],
++  ["orange_bed_from_white_bed",["bed:0"]],
++  ["orange_carpet",["wool:1"]],
++  ["orange_stained_glass_pane",["glass"]],
++  ["painting",["wool"]],
++  ["pink_banner",["wool:6"]],
++  ["pink_bed",["wool:6"]],
++  ["pink_bed_from_white_bed",["bed:0"]],
++  ["pink_carpet",["wool:6"]],
++  ["pink_stained_glass_pane",["glass"]],
++  ["purple_banner",["wool:10"]],
++  ["purple_bed",["wool:10"]],
++  ["purple_bed_from_white_bed",["bed:0"]],
++  ["purple_carpet",["wool:10"]],
++  ["purple_shulker_box",["shulker_shell"]],
++  ["purple_stained_glass_pane",["glass"]],
++  ["red_banner",["wool:14"]],
++  ["red_bed",["wool:14"]],
++  ["red_bed_from_white_bed",["bed:0"]],
++  ["red_carpet",["wool:14"]],
++  ["red_stained_glass_pane",["glass"]],
++  ["sign",["planks"]],
++  ["slime_ball slime",["slime_ball*9"]],
++  ["snow_layer",["snowball"]],
++  ["spruce_fence",["planks:1"]],
++  ["torch",["stone_pickaxe"]],
++  ["white_banner",["wool:0"]],
++  ["white_bed",["wool:0"]],
++  ["white_carpet",["wool:0"]],
++  ["white_stained_glass_pane",["glass"]],
++  ["yellow_banner",["wool:4"]],
++  ["yellow_bed",["wool:4"]],
++  ["yellow_bed_from_white_bed",["bed:0"]],
++  ["yellow_carpet",["wool:4"]],
++  ["yellow_stained_glass_pane",["glass"]],
++  ["beetroot_soup",["beetroot"]],
++  ["bread",["wheat"]],
++  ["cake",["egg"]],
++  ["cookie",["dye:3"]],
++  ["golden_apple",["gold_ingot"]],
++  ["mushroom_stew",["bowl"]],
++  ["pumpkin_pie",["pumpkin"]],
++  ["rabbit_stew_from_brown_mushroom",["cooked_rabbit"]],
++  ["rabbit_stew_from_red_mushroom",["cooked_rabbit"]],
++  ["beacon",["nether_star"]],
++  ["bone_meal_from_block",["bone_block"]],
++  ["bone_meal_from_bone",["bone"]],
++  ["book",["paper"]],
++  ["bowl",["brown_mushroom","red_mushroom"]],
++  ["bucket",["iron_ingot"]],
++  ["coal",["coal_block"]],
++  ["cyan_dye",["dye:2","dye:4"]],
++  ["diamond",["diamond_block"]],
++  ["emerald",["emerald_block"]],
++  ["ender_eye",["blaze_powder"]],
++  ["fire_charge",["blaze_powder"]],
++  ["gold_ingot_from_block",["gold_block"]],
++  ["gold_nugget gold_ingot_from_nuggets",["gold_nugget*9"]],
++  ["gold_nugget",["gold_ingot"]],
++  ["gray_dye",["dye:15","dye:0"]],
++  ["iron_ingot_from_block",["iron_block"]],
++  ["iron_nugget iron_ingot_from_nuggets",["iron_nugget*9"]],
++  ["iron_nugget",["iron_ingot"]],
++  ["lapis_lazuli",["lapis_block"]],
++  ["leather",["rabbit_hide"]],
++  ["light_blue_dye_from_blue_orchid",["red_flower:1"]],
++  ["light_blue_dye_from_lapis_bonemeal",["dye:4","dye:15"]],
++  ["light_gray_dye_from_azure_bluet",["red_flower:3"]],
++  ["light_gray_dye_from_gray_bonemeal",["dye:8","dye:15"]],
++  ["light_gray_dye_from_ink_bonemeal",["dye:15","dye:0"]],
++  ["light_gray_dye_from_oxeye_daisy",["red_flower:8"]],
++  ["light_gray_dye_from_white_tulip",["red_flower:6"]],
++  ["lime_dye",["dye:2","dye:15"]],
++  ["magenta_dye_from_allium",["red_flower:2"]],
++  ["magenta_dye_from_lapis_ink_bonemeal",["dye:4","dye:15","dye:0"]],
++  ["magenta_dye_from_lapis_red_pink",["dye:9","dye:4","dye:1"]],
++  ["magenta_dye_from_lilac",["double_plant:1"]],
++  ["magenta_dye_from_purple_and_pink",["dye:9","dye:5"]],
++  ["map",["compass"]],
++  ["melon_seeds",["melon"]],
++  ["orange_dye_from_orange_tulip",["red_flower:5"]],
++  ["orange_dye_from_red_yellow",["dye:1","dye:11"]],
++  ["paper",["reeds"]],
++  ["pink_dye_from_peony",["double_plant:5"]],
++  ["pink_dye_from_pink_tulip",["red_flower:7"]],
++  ["pink_dye_from_red_bonemeal",["dye:15","dye:1"]],
++  ["pumpkin_seeds",["pumpkin"]],
++  ["purple_dye",["dye:4","dye:1"]],
++  ["red_dye_from_beetroot",["beetroot:0"]],
++  ["red_dye_from_poppy",["red_flower:0"]],
++  ["red_dye_from_rose_bush",["double_plant:4"]],
++  ["red_dye_from_tulip",["red_flower:4"]],
++  ["slime_ball",["slime"]],
++  ["stick",["planks"]],
++  ["sugar",["reeds"]],
++  ["wheat",["hay_block"]],
++  ["writable_book",["book"]],
++  ["yellow_dye_from_dandelion",["yellow_flower:0"]],
++  ["yellow_dye_from_sunflower",["double_plant:0"]],
++  ["acacia_door",["planks:4"]],
++  ["acacia_fence_gate",["planks:4"]],
++  ["birch_door",["planks:2"]],
++  ["birch_fence_gate",["planks:2"]],
++  ["comparator",["quartz"]],
++  ["dark_oak_door",["planks:5"]],
++  ["dark_oak_fence_gate",["planks:5"]],
++  ["daylight_detector",["quartz"]],
++  ["dispenser",["bow"]],
++  ["dropper",["redstone"]],
++  ["fence_gate",["planks:0"]],
++  ["heavy_weighted_pressure_plate",["iron_ingot"]],
++  ["hopper",["iron_ingot"]],
++  ["iron_door",["iron_ingot"]],
++  ["iron_trapdoor",["iron_ingot"]],
++  ["jungle_door",["planks:3"]],
++  ["jungle_fence_gate",["planks:3"]],
++  ["lever",["cobblestone"]],
++  ["light_weighted_pressure_plate",["gold_ingot"]],
++  ["noteblock",["redstone"]],
++  ["observer",["quartz"]],
++  ["piston",["redstone"]],
++  ["redstone",["redstone_block"]],
++  ["redstone_block redstone",["redstone*9"]],
++  ["redstone_lamp",["glowstone"]],
++  ["redstone_torch",["redstone"]],
++  ["repeater",["redstone_torch"]],
++  ["spruce_door",["planks:1"]],
++  ["spruce_fence_gate",["planks:1"]],
++  ["sticky_piston",["slime_ball"]],
++  ["stone_button",["stone:0"]],
++  ["stone_pressure_plate",["stone:0"]],
++  ["tnt",["gunpowder"]],
++  ["trapdoor",["planks"]],
++  ["trapped_chest",["tripwire_hook"]],
++  ["tripwire_hook",["string"]],
++  ["wooden_button",["planks"]],
++  ["wooden_door",["planks:0"]],
++  ["wooden_pressure_plate",["planks"]],
++  ["clock",["redstone"]],
++  ["compass",["redstone"]],
++  ["diamond_axe",["diamond"]],
++  ["diamond_hoe",["diamond"]],
++  ["diamond_pickaxe",["diamond"]],
++  ["diamond_shovel",["diamond"]],
++  ["fishing_rod",["string"]],
++  ["flint_and_steel",["flint","obsidian"]],
++  ["golden_axe",["gold_ingot"]],
++  ["golden_hoe",["gold_ingot"]],
++  ["golden_pickaxe",["gold_ingot"]],
++  ["golden_shovel",["gold_ingot"]],
++  ["iron_axe",["iron_ingot"]],
++  ["iron_hoe",["iron_ingot"]],
++  ["iron_pickaxe",["iron_ingot"]],
++  ["iron_shovel",["iron_ingot"]],
++  ["lead",["slime_ball"]],
++  ["shears",["iron_ingot"]],
++  ["stone_axe",["cobblestone"]],
++  ["stone_hoe",["cobblestone"]],
++  ["stone_pickaxe",["cobblestone"]],
++  ["stone_shovel",["cobblestone"]],
++  ["wooden_axe",["stick"]],
++  ["wooden_hoe",["stick"]],
++  ["wooden_pickaxe",["stick"]],
++  ["wooden_shovel",["stick"]],
++  ["acacia_boat",["@water"]],
++  ["activator_rail",["rail"]],
++  ["birch_boat",["@water"]],
++  ["boat",["@water"]],
++  ["carrot_on_a_stick",["carrot"]],
++  ["chest_minecart",["minecart"]],
++  ["dark_oak_boat",["@water"]],
++  ["detector_rail",["rail"]],
++  ["furnace_minecart",["minecart"]],
++  ["golden_rail",["rail"]],
++  ["hopper_minecart",["minecart"]],
++  ["jungle_boat",["@water"]],
++  ["minecart",["iron_ingot"]],
++  ["rail",["minecart"]],
++  ["spruce_boat",["@water"]],
++  ["tnt_minecart",["minecart"]],
++]
+diff --git a/src/mineflayer/pistonPushes.ts b/src/mineflayer/pistonPushes.ts
+index 7fba98d..f5a5415 100644
+--- a/src/mineflayer/pistonPushes.ts
++++ b/src/mineflayer/pistonPushes.ts
+@@ -63,7 +63,15 @@ export const createPistonPushes = (
+   }
+   const headShapes = (entity: Moving, short: boolean) => {
+     const type = entity.block.name === 'sticky_piston' || entity.block.properties.type === 'sticky' ? 'sticky' : 'normal'
+-    return shapesOf(Block.fromProperties('piston_head', { facing: PISTON_FACINGS[entity.facing], type, short: String(short) }, 0).stateId)
++    const head = (props: Record<string, string>) => Block.fromProperties('piston_head', { facing: PISTON_FACINGS[entity.facing], type, ...props }, 0).stateId
++    let stateId: number
++    try {
++      stateId = head({ short: String(short) })
++    } catch {
++      // (before 1.13 no short head among the states: BlockPistonExtension's short arm is drawn, not stored)
++      stateId = head({})
++    }
++    return shapesOf(stateId)
+   }
+   /** where the entity's block is on its way: PistonMovingBlockEntity.moveByPositionAndProgress */
+   const offsetOf = ({ pos, facing, extending, progress }: Moving) => {
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index 066254e..f8f26d8 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -302,10 +302,14 @@ export class PlayerStateControllerMain {
+     // the camera's eye height (vanilla Camera.tick): halfway to the player's own each tick — its pose's (standing, crouching,
+     // swimming or crawling, gliding, sleeping), scaled, as targeting uses it at once (mineflayer-mouse's getBotEyeHeight); the
+     // camera's short move between two values stands for the partial tick. A new player entity starts at it.
++    // Before 1.14 the camera is at the eye height of the moment (EntityRenderer.orientCamera: Entity.getEyeHeight), and a
++    // sleeper's is 0.2 without any pose — EntityPlayer.getEyeHeight —, from the use_bed packet until he wakes
++    // (entityPoseEvents.ts legacySleep).
+     const updateCameraEyeHeight = (ease: boolean) => {
+-      const target = getBotEyeHeight(bot as unknown as import('mineflayer').Bot)
++      const before114 = !!(bot.registry as any)?.version?.['<']?.('1.14')
++      const target = before114 && bot.isSleeping ? 0.2 : getBotEyeHeight(bot as unknown as import('mineflayer').Bot)
+       const current = this.reactive.eyeHeight
+-      let next = ease && current > 0 ? current + (target - current) * 0.5 : target
++      let next = ease && !before114 && current > 0 ? current + (target - current) * 0.5 : target
+       if (Math.abs(target - next) < 1e-3) next = target
+       if (next !== current) this.reactive.eyeHeight = next
+     }
+diff --git a/src/movingPistons.ts b/src/movingPistons.ts
+index d3f40e0..aefcf94 100644
+--- a/src/movingPistons.ts
++++ b/src/movingPistons.ts
+@@ -9,10 +9,16 @@
+ // until the server's own state for that place comes, which always wins. A block the server says nothing about is set down
+ // after the game's eight ticks, and forgotten for the server's state five seconds later.
+ // A moving piston the server sends with a chunk brings its block entity: it moves from the progress it has.
++// Before 1.13 (the 1.12.2 client) a block is an id and its metadata, the moving piston `piston_extension`: the logic reads
++// today's names (currentBlockName), the renderer is given the flattening's block of each state (currentBlockState), and the
++// states this module makes are found in minecraft-data's legacy table (legacyStateOf) — BlockPistonBase.eventReceived and
++// doMove of the 1.12 client move the same blocks the same way.
+ // This module and its table are a chunk of their own (blockEntityEvents.ts loads it).
+ import { Vec3 } from 'vec3'
+ import PrismarineBlock from 'prismarine-block'
++import MinecraftData from 'minecraft-data'
+ import { movingPistonOrigin, readMovingPiston, PISTON_FACINGS, type MovingPistonData } from 'minecraft-renderer/src/lib/movingPiston'
++import { currentBlockState } from 'minecraft-renderer/src/lib/currentNames'
+ import { currentBlockName } from './sounds/olderVersions'
+ import { gameTicks } from './gameClock'
+ import { isAir, isPushable, keyOf, relative, resolvePistonStructure, type Cell, type PistonLevel } from './pistonStructure'
+@@ -28,6 +34,26 @@ const TICKS_UNTIL_FORGOTTEN = 100
+ 
+ const sectionOf = (p: Cell) => `${p.x >> 4},${p.y >> 4},${p.z >> 4}`
+ 
++/** Before 1.13: the state (id << 4 | metadata) of the block the flattening named `name` with those properties (the ones
++ *  given; minecraft-data's legacy table of each id:metadata); undefined: none */
++const legacyStates = new Map<string, number | undefined>()
++export const legacyStateOf = (name: string, properties: Record<string, string>): number | undefined => {
++  const key = `${name}[${Object.entries(properties).map(([k, v]) => `${k}=${v}`).sort().join(',')}]`
++  if (legacyStates.has(key)) return legacyStates.get(key)
++  let found: number | undefined
++  for (const [idMeta, state] of Object.entries<string>(MinecraftData.legacy.pc.blocks)) {
++    const [stateName, props = ''] = state.replace(/^minecraft:/, '').replace(']', '').split('[')
++    if (stateName !== name) continue
++    const own = new Set(props.split(','))
++    if (!Object.entries(properties).every(([k, v]) => own.has(`${k}=${v}`))) continue
++    const [id, meta] = idMeta.split(':').map(Number)
++    found = (id << 4) | meta
++    break
++  }
++  legacyStates.set(key, found)
++  return found
++}
++
+ export const createMovingPistons = (bot: typeof __type_bot) => {
+   const registry = bot.registry as any
+   const Block = PrismarineBlock(bot.version) as any
+@@ -36,9 +62,21 @@ export const createMovingPistons = (bot: typeof __type_bot) => {
+   const air: number = registry.blocksByName.air.defaultState ?? 0
+   const view = () => appViewer.worldView
+   const pushes = createPistonPushes(bot, Block, moving, shown)
+-  const stateOf = (name: string, properties: Record<string, string>): number => Block.fromProperties(name, properties, 0).stateId
++  const before113 = !!registry.version['<']('1.13')
++  const stateOf = (name: string, properties: Record<string, string>): number => {
++    if (!before113) return Block.fromProperties(name, properties, 0).stateId
++    const state = legacyStateOf(name, properties)
++    if (state === undefined) throw new Error(`no 1.12 state of ${name} ${JSON.stringify(properties)}`)
++    return state
++  }
+   const propertiesOf = (stateId: number): Record<string, any> => Block.fromStateId(stateId, 0).getProperties()
+   const nameOf = (stateId: number) => currentBlockName(registry.blocksByStateId[stateId]?.name ?? 'air', bot.version)
++  /** a state as the renderer draws it: its block's name and properties (before 1.13 the flattening's, as its meshers) */
++  const blockOf = (stateId: number): Moving['block'] => {
++    if (!before113) return { name: registry.blocksByStateId[stateId].name, properties: propertiesOf(stateId) }
++    const { name, properties } = currentBlockState(stateId, bot.version, registry)
++    return { name, properties: Object.fromEntries(Object.entries(properties).map(([k, v]) => [k, String(v)])) }
++  }
+ 
+   /** The colour of each tint index of a moving block: its biome's where it comes from, not blended (MovingBlockRenderState). */
+   const tintsOf = ({ name, properties }: Moving['block'], from: Cell) => movingBlockTints(name, properties, from)
+@@ -68,7 +106,7 @@ export const createMovingPistons = (bot: typeof __type_bot) => {
+   }
+   const setMoving = (cell: Cell, entity: Omit<Moving, 'pos' | 'progress' | 'ticks' | 'block' | 'tints'>) => {
+     const key = keyOf(cell)
+-    const block = { name: registry.blocksByStateId[entity.stateId].name, properties: propertiesOf(entity.stateId) }
++    const block = blockOf(entity.stateId)
+     shown.delete(key)
+     moving.set(key, { ...entity, pos: cell, block, tints: tintsOf(block, movingPistonOrigin({ ...entity, pos: cell })), progress: 0, ticks: 0 })
+     changed.set(key, cell)
+@@ -209,21 +247,40 @@ export const createMovingPistons = (bot: typeof __type_bot) => {
+ 
+   // ---------- the moving pistons of a chunk: their block entity ----------
+ 
++  /** a moving piston's block entity before 1.13 (TileEntityPiston: its block's id and metadata) as one of today's */
++  const legacyEntity = (pos: Cell, tag: any): { data: MovingPistonData, stateId: number } | undefined => {
++    if (!Number.isInteger(tag?.blockId) || !Number.isInteger(tag?.blockData) || tag.blockId <= 0) return undefined
++    if (!Number.isInteger(tag.facing) || tag.facing < 0 || tag.facing > 5 || !Number.isFinite(tag.progress)) return undefined
++    const stateId = (tag.blockId << 4) | (tag.blockData & 15)
++    if (!registry.blocksByStateId[stateId]) return undefined
++    return {
++      stateId,
++      data: { pos: { ...pos }, block: blockOf(stateId), facing: tag.facing, progress: Math.max(0, Math.min(1, tag.progress)), extending: !!tag.extending, source: !!tag.source },
++    }
++  }
+   const readEntity = (block: any) => {
+-    if (block?.name !== 'moving_piston') return
+-    const data = readMovingPiston(block.position, block.blockEntity)
++    if (!block || nameOf(block.stateId) !== 'moving_piston') return
+     const key = block.position && keyOf(block.position)
+-    if (!data || moving.has(key)) return
+-    const pos = { x: data.pos.x, y: data.pos.y, z: data.pos.z }
+-    const { name } = data.block
++    if (!key || moving.has(key)) return
++    let data: MovingPistonData | undefined
+     let stateId: number
+-    try {
+-      // (no property given: the block's default state)
+-      stateId = Object.keys(data.block.properties).length > 0 ? stateOf(name, data.block.properties) : registry.blocksByName[name].defaultState
+-    } catch {
+-      return
++    if (before113) {
++      const legacy = legacyEntity(block.position, block.blockEntity)
++      if (!legacy) return
++      ;({ data, stateId } = legacy)
++    } else {
++      data = readMovingPiston(block.position, block.blockEntity)
++      if (!data) return
++      const { name } = data.block
++      try {
++        // (no property given: the block's default state)
++        stateId = Object.keys(data.block.properties).length > 0 ? stateOf(name, data.block.properties) : registry.blocksByName[name].defaultState
++      } catch {
++        return
++      }
+     }
+-    const moved = { name, properties: propertiesOf(stateId) }
++    const pos = { x: data.pos.x, y: data.pos.y, z: data.pos.z }
++    const moved = blockOf(stateId)
+     // (progress: .5 a tick from the one it has)
+     const entity: Moving = { ...data, pos, block: moved, stateId, marker: block.stateId, ticks: Math.round(data.progress * 2), tints: tintsOf(moved, movingPistonOrigin(data)) }
+     moving.set(key, entity)
+@@ -233,7 +290,7 @@ export const createMovingPistons = (bot: typeof __type_bot) => {
+   const scanColumn = (chunkX: number, chunkZ: number) => {
+     const column = (bot.world as any).getColumn?.(chunkX, chunkZ)
+     for (const [key, tag] of Object.entries<any>(column?.blockEntities ?? {})) {
+-      if (!(tag?.value?.blockState ?? tag?.blockState)) continue
++      if (!(tag?.value?.blockState ?? tag?.blockState ?? tag?.value?.blockId ?? tag?.blockId)) continue
+       const [x, y, z] = key.split(',').map(Number)
+       readEntity(bot.blockAt(new Vec3(chunkX * 16 + (x & 15), y, chunkZ * 16 + (z & 15))))
+     }
+@@ -267,7 +324,7 @@ export const createMovingPistons = (bot: typeof __type_bot) => {
+     if (!pos) return
+     const key = keyOf(pos)
+     shown.delete(key)
+-    if (newBlock?.name !== 'moving_piston') moving.delete(key)
++    if (!newBlock || nameOf(newBlock.stateId) !== 'moving_piston') moving.delete(key)
+   }
+   const clear = () => {
+     moving.clear()
+diff --git a/src/react/GuiItem.tsx b/src/react/GuiItem.tsx
+index 4fcb4e6..c478742 100644
+--- a/src/react/GuiItem.tsx
++++ b/src/react/GuiItem.tsx
+@@ -12,11 +12,12 @@ const icons = new Map<string, Promise<string | null>>()
+  *  palettes still load): made again this often, not kept */
+ const LIVE_MS = 250
+ 
+-const iconOf = async (name: string, components?: unknown[], onLive?: () => void): Promise<string | null> => {
+-  const key = components?.length ? `${name}:${JSON.stringify(components)}` : name
++const iconOf = async (name: string, components?: unknown[], onLive?: () => void, metadata?: number): Promise<string | null> => {
++  // (before 1.13 a variant is the stack's metadata: birch planks, red wool)
++  const key = `${name}${metadata ? `@${metadata}` : ''}${components?.length ? `:${JSON.stringify(components)}` : ''}`
+   let icon = icons.get(key)
+   if (!icon) {
+-    const { texture, blockTexture, live } = resolveItemTextures({ name, components: components as any[] | undefined })
++    const { texture, blockTexture, live } = resolveItemTextures({ name, components: components as any[] | undefined, metadata })
+     if (typeof texture === 'string') {
+       icon = Promise.resolve(texture)
+     } else if (blockTexture) {
+@@ -32,7 +33,7 @@ const iconOf = async (name: string, components?: unknown[], onLive?: () => void)
+   return icon
+ }
+ 
+-export const GuiItem = ({ item, x, y }: { item: { name: string, components?: unknown[] }, x: number, y: number }) => {
++export const GuiItem = ({ item, x, y }: { item: { name: string, components?: unknown[], metadata?: number }, x: number, y: number }) => {
+   const [src, setSrc] = useState<string | null>(null)
+   const [redraw, setRedraw] = useState(0)
+   useEffect(() => {
+@@ -40,14 +41,14 @@ export const GuiItem = ({ item, x, y }: { item: { name: string, components?: unk
+     let timer: ReturnType<typeof setTimeout> | undefined
+     void iconOf(item.name, item.components, () => {
+       timer = setTimeout(() => setRedraw(n => n + 1), LIVE_MS)
+-    }).then(url => {
++    }, item.metadata).then(url => {
+       if (!cancelled) setSrc(url)
+     })
+     return () => {
+       cancelled = true
+       clearTimeout(timer)
+     }
+-  }, [item.name, item.components, redraw])
++  }, [item.name, item.components, item.metadata, redraw])
+   if (!src) return null
+   const glint = itemGlintTexture(item as any)
+   if (!glint) return <img src={src} alt='' draggable={false} style={{ position: 'absolute', left: x, top: y, width: 16, height: 16, imageRendering: 'pixelated', pointerEvents: 'none' }} />
+diff --git a/src/react/inventory/RecipeBook.tsx b/src/react/inventory/RecipeBook.tsx
+index e5a9d61..7229e21 100644
+--- a/src/react/inventory/RecipeBook.tsx
++++ b/src/react/inventory/RecipeBook.tsx
+@@ -64,6 +64,7 @@ import {
+   BOOK_TABS, BookType, RecipeDisplay, RecipeEntry, ShownStack, SlotDisplay, TabInfo, canCraft, canDisplay, placeRecipe, resolveSlotDisplay,
+   sameStack, searchMatches
+ } from '../../core/recipeBookLogic'
++import { ordinary12, stackPack12 } from '../../core/legacyItems12'
+ import { GuiLine, NineSlice, fill, sprite } from '../guiDraw'
+ import { GuiItem } from '../GuiItem'
+ import { textWidth } from '../guiText'
+@@ -211,18 +212,25 @@ const useSession = (session: BookSession) => {
+   useEffect(() => session.subscribe(update), [session])
+ }
+ 
++/** 1.12's book (core/legacyBook12.ts): items with their metadata, a recipe from the grid's top left */
++const isLegacy12 = () => !!(bot?.registry as any)?.version?.['<']?.('1.13')
++
+ /** the player's items as the book counts them (Inventory#fillStackedContents: the 36 slots' ordinary stacks — not
+- *  damaged, enchanted or renamed —, and the menu's: a grid's ordinary stacks, all of a furnace's) */
++ *  damaged, enchanted or renamed —, and the menu's: a grid's ordinary stacks, all of a furnace's); before 1.13 an item with
++ *  its metadata (core/legacyItems12.ts: planks of 2 are birch planks) */
+ const stackedCounts = (kind: BookScreenKind) => {
+   const counts = new Map<number, number>()
++  const legacy12 = isLegacy12()
+   const usable = (item: any) => {
++    if (legacy12) return ordinary12(item)
+     const map = item?.componentMap as Map<string, any> | undefined
+     if (!map) return true
+     return !((map.get('damage')?.data ?? 0) > 0 || map.get('enchantments')?.data?.enchantments?.length || map.has('custom_name'))
+   }
+   const account = (item: any, simple: boolean) => {
+     if (!item || item.count <= 0 || (simple && !usable(item))) return
+-    counts.set(item.type, (counts.get(item.type) ?? 0) + item.count)
++    const key = legacy12 ? stackPack12(item) : item.type
++    counts.set(key, (counts.get(key) ?? 0) + item.count)
+   }
+   const win = bot.currentWindow as any
+   const { slots } = (win ?? bot.inventory) as { slots: any[] }
+@@ -266,7 +274,7 @@ const collectionSearch = (view: CollectionView) => {
+     const items = (globalThis as any).loadedData?.items ?? {}
+     found = {
+       // (a stack with components by its own name: a tipped arrow by its potion's)
+-      texts: stacks.map(stack => String((stack.components && tooltipItem(stack).displayName) || (items[stack.id]?.displayName ?? stack.name)).toLowerCase()),
++      texts: stacks.map(stack => String(((stack.components || stack.metadata) && tooltipItem(stack).displayName) || (items[stack.id]?.displayName ?? stack.name)).toLowerCase()),
+       ids: stacks.map(stack => `minecraft:${stack.name}`),
+     }
+     searchTexts.set(view.entries, found)
+@@ -278,7 +286,7 @@ let itemMapper: { version: string, map: ReturnType<typeof buildItemMapper> } | u
+ /** an item's tooltip as the inventory shows it, with a line more */
+ const tooltipItem = (stack: ShownStack, extraLine?: string): ItemStack => {
+   if (itemMapper?.version !== bot.version) itemMapper = { version: bot.version, map: buildItemMapper(bot.version) }
+-  const mapped = itemMapper.map({ type: stack.id, count: stack.count, components: stack.components }, { type: stack.id, count: stack.count })
++  const mapped = itemMapper.map({ type: stack.id, count: stack.count, components: stack.components, metadata: stack.metadata }, { type: stack.id, count: stack.count })
+   if (!extraLine) return mapped
+   return { ...mapped, tooltipLines: [...mapped.tooltipLines ?? [mapped.displayName ?? stack.name], extraLine] }
+ }
+@@ -286,7 +294,8 @@ const since26_4 = () => !!bot.registry.version['>=']('26.4')
+ /** a tab's name: from 26.4 its category's (RecipeBookComponent.TabInfo: also its tooltip), before that its icons' */
+ const tabName = (tab: TabInfo) => (tab.search ? gameText('gui.recipebook.tab.all', 'All Recipes')
+   : since26_4() ? gameText(`recipe_book_category.minecraft.${tab.categories[0]}`, TAB_NAMES[tab.categories[0].replace(/^(?:crafting|blast_furnace|furnace|smoker)_/, '')])
+-    : tab.icons.map(icon => gameText(`item.minecraft.${icon}`, gameText(`block.minecraft.${icon}`, icon.replaceAll('_', ' ')))).join(', '))
++    // (1.12: its single icon, named as today's — the first of today's icons, bricks for its brick_block)
++    : (isLegacy12() ? tab.icons.slice(0, 1) : tab.icons).map(icon => gameText(`item.minecraft.${icon}`, gameText(`block.minecraft.${icon}`, icon.replaceAll('_', ' ')))).join(', '))
+ const TAB_NAMES: Record<string, string> = { building_blocks: 'Building Blocks', equipment: 'Equipment', misc: 'Miscellaneous', redstone: 'Redstone', blocks: 'Blocks', food: 'Food' }
+ const textTooltip = (text: string): ItemStack => ({ type: 0, count: 1, name: '', tooltipLines: [text] })
+ let cachedLabelLocale: string
+@@ -368,6 +377,10 @@ const ItemCount = ({ count, x, y }: { count: number, x: number, y: number }) =>
+   return <GuiLine parts={parts} x={x + 17 - textWidth(parts)} y={y + 9} />
+ }
+ 
++/** a tab's icons: 1.12's are its creative tabs' (GuiButtonRecipeTab: CreativeTabs.getIconItemStack), one each */
++const LEGACY12_TAB_ICONS: Record<string, string> = { crafting_equipment: 'iron_axe', crafting_building_blocks: 'brick_block', crafting_misc: 'lava_bucket', crafting_redstone: 'redstone' }
++const tabIcons = (tab: TabInfo) => (isLegacy12() && !tab.search ? [LEGACY12_TAB_ICONS[tab.categories[0]] ?? tab.icons[0]] : tab.icons)
++
+ const TabIcon = ({ name, x, y }: { name: string, x: number, y: number }) => {
+   if ((globalThis as any).loadedData?.itemsByName?.[name] === undefined) return null
+   return <GuiItem item={{ name }} x={x} y={y} />
+@@ -661,12 +674,12 @@ const BookPanel = ({ session, x, y, onPlaced }: { session: BookSession, x: numbe
+         style={scale === 1 ? undefined : { transform: `scale(1, ${scale})`, transformOrigin: '8px 12px' }}
+       >
+         {sprite(selected ? tabSelected : tabSprite, off, 0, 35, 27)}
+-        {tab.icons.length > 1
++        {tabIcons(tab).length > 1
+           ? <>
+-            <TabIcon name={tab.icons[0]} x={3 + off} y={5} />
+-            <TabIcon name={tab.icons[1]} x={14 + off} y={5} />
++            <TabIcon name={tabIcons(tab)[0]} x={3 + off} y={5} />
++            <TabIcon name={tabIcons(tab)[1]} x={14 + off} y={5} />
+           </>
+-          : <TabIcon name={tab.icons[0]} x={9 + off} y={5} />}
++          : <TabIcon name={tabIcons(tab)[0]} x={9 + off} y={5} />}
+       </BookButton>
+     })}
+ 
+@@ -794,7 +807,13 @@ const ghostSlots = (kind: BookScreenKind, display: RecipeDisplay): GhostSlot[] =
+   }
+   set(kind.resultSlot, resolveSlotDisplay(displayContext, display.data.result), true)
+   if (kind.book === 'crafting') {
+-    if (display.type === 'crafting_shaped') {
++    if (display.type === 'crafting_shaped' && isLegacy12()) {
++      // (1.12: GuiRecipeBook.setupGhostRecipe puts the recipe at the grid's top left, as its server places it)
++      const width = display.data.width ?? 0
++      for (const [i, ingredient] of (display.data.ingredients ?? []).entries()) {
++        set(kind.inputSlots[Math.floor(i / width) * kind.gridWidth + (i % width)], resolveSlotDisplay(displayContext, ingredient))
++      }
++    } else if (display.type === 'crafting_shaped') {
+       const place = (ingredient: SlotDisplay, slot: number) => set(kind.inputSlots[slot], resolveSlotDisplay(displayContext, ingredient))
+       placeRecipe(kind.gridWidth, kind.gridHeight, display.data.width ?? 0, display.data.height ?? 0, display.data.ingredients ?? [], place)
+     } else if (display.type === 'crafting_shapeless') {
+@@ -909,7 +928,7 @@ export const useRecipeBookScreen = (inventoryType: string | null, scale: number,
+   const session = useMemo(() => {
+     const name = inventoryType ? getInventoryType(inventoryType)?.name ?? inventoryType : undefined
+     const kind = name ? SCREENS[name] : undefined
+-    return kind && recipeBookSupported() ? new BookSession(kind) : null
++    return kind && recipeBookSupported(kind.book) ? new BookSession(kind) : null
+   }, [inventoryType])
+   const sessionRef = useRef(session)
+   sessionRef.current = session
+diff --git a/src/react/inventory/itemTooltipLines.ts b/src/react/inventory/itemTooltipLines.ts
+index 108bfcf..9af8ef8 100644
+--- a/src/react/inventory/itemTooltipLines.ts
++++ b/src/react/inventory/itemTooltipLines.ts
+@@ -18,6 +18,7 @@
+ // server's registry_data, else the version's own (minecraft-data's).
+ // Before 1.20.5 (items with NBT): the name (custom name, potion), the enchantments, the lore, Unbreakable, the advanced lines.
+ import type { ItemStack } from 'minecraft-inventory/src/types'
++import { currentItemName } from 'minecraft-renderer/src/lib/currentNames'
+ import { formatMessage } from '../../chatUtils'
+ import { blockTagIds } from '../../mineflayer/blockPredicate'
+ import { eitherHolder, holderEntry, mapState, NBT_TYPES, plainRegistryValue, registryEntries } from '../../mineflayer/registryEntries'
+@@ -49,12 +50,15 @@ export interface TooltipStack {
+   components?: Map<string, any>
+   removed: Set<string>
+   nbt?: any
++  /** before 1.13 its metadata: its variant (planks of 2: birch planks), or its damage */
++  metadata?: number
+ }
+ 
+ /** A slot's item (prismarine-item) as the tooltip reads it */
+-export const stackOfSlot = (raw: { name?: string, count?: number, components?: Array<{ type: string, data?: any }>, removedComponents?: any[], nbt?: any }, name: string): TooltipStack => ({
++export const stackOfSlot = (raw: { name?: string, count?: number, components?: Array<{ type: string, data?: any }>, removedComponents?: any[], nbt?: any, metadata?: number }, name: string): TooltipStack => ({
+   name,
+   count: raw.count ?? 1,
++  metadata: raw.metadata,
+   components: Array.isArray(raw.components) ? new Map(raw.components.filter(c => c && typeof c.type === 'string').map(c => [strip(c.type), c.data])) : undefined,
+   removed: new Set((raw.removedComponents ?? []).map(c => strip(typeof c === 'string' ? c : c?.type))),
+   nbt: raw.nbt,
+@@ -133,9 +137,14 @@ const nbtData = (stack: TooltipStack) => (stack.nbt ? plain(stack.nbt) : undefin
+ 
+ // ---------------------------------------------------------------- names
+ /** An item type's own name (its item_name default): item.minecraft.<name>, a block's block.minecraft.<name> */
+-const typeName = (registry: any, name: string): Text => {
++const typeName = (registry: any, name: string, metadata?: number): Text => {
+   const lang = language()
+-  const key = lang[`item.minecraft.${name}`] === undefined && lang[`block.minecraft.${name}`] !== undefined ? `block.minecraft.${name}` : `item.minecraft.${name}`
++  // (before 1.13 a block and its variants are one item: today's item of that variant, as the textures — currentNames.ts)
++  const version: string | undefined = registry?.version?.minecraftVersion
++  const today = version && registry.version['<']?.('1.13')
++    ? currentItemName(name, metadata, version, registry, n => lang[`item.minecraft.${n}`] !== undefined || lang[`block.minecraft.${n}`] !== undefined)
++    : name
++  const key = lang[`item.minecraft.${today}`] === undefined && lang[`block.minecraft.${today}`] !== undefined ? `block.minecraft.${today}` : `item.minecraft.${today}`
+   return { translate: key, fallback: registry?.itemsByName?.[name]?.displayName ?? name }
+ }
+ 
+@@ -199,7 +208,7 @@ const itemName = (registry: any, stack: TooltipStack): Text => {
+     const ownerName = typeof owner === 'string' ? owner : owner?.Name
+     if (typeof ownerName === 'string') return { translate: 'block.minecraft.player_head.named', with: [ownerName] }
+   }
+-  return typeName(registry, name)
++  return typeName(registry, name, stack.metadata)
+ }
+ 
+ /** The item's name (ItemStack.getHoverName): its custom name, else what its type calls it */
+diff --git a/src/water.ts b/src/water.ts
+index 9fe610f..813880b 100644
+--- a/src/water.ts
++++ b/src/water.ts
+@@ -301,7 +301,10 @@ customEvents.on('gameLoaded', () => {
+     // the overlays
+     const index = frozenIndex()
+     setOverlay('ticksFrozen', index >= 0 ? Number(bot.entity.metadata?.[index] ?? 0) || 0 : 0)
+-    const wall = viewBlockingBlock(eye)
++    // (none while he sleeps: ScreenEffectRenderer draws no overlay for a sleeping camera entity — before 1.14
++    // EntityPlayer.isEntityInsideOpaqueBlock is false asleep —; a 1.12 sleeper lies 0.4 from the bed's middle, the block
++    // past its head end within reach of the eight points)
++    const wall = bot.isSleeping ? null : viewBlockingBlock(eye)
+     const current = cameraOverlays.wallBlock
+     if ((wall?.name ?? null) !== (current?.name ?? null)) {
+       cameraOverlays.wallBlock = wall ? { name: wall.name, properties: wall.getProperties?.() ?? {} } : null

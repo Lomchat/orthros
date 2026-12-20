@@ -189,4 +189,6 @@ mc_check_dist() { # <dist>
       { echo "$1/$_mc_f, loaded with the page, holds single player's server: it belongs in its chunk (localServerLoader.ts)" >&2; return 1; }
   done
   node "$root/tools/minecraft/first-download.mjs" "$1" --check --cache "$base/cache/first-download"
+  # (single player's redstone tables, read from the game's own classes: those lock.json client.redstoneTables pins)
+  node "$root/tools/minecraft/redstone-tables.mjs" --check "$1/../node_modules/flying-squid/dist/lib/redstone" > /dev/null
 }

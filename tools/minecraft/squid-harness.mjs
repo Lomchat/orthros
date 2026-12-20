@@ -1,0 +1,133 @@
+// The web client's single player (Space Squid: @zardoy/flying-squid, Orthros' patch of it) and a mineflayer bot, both
+// from a built client tree (dev.sh's or build.sh's), joined in memory as the client joins them (its customServer.ts and
+// customClient.js): what squid-check.mjs and squid-redstone-check.mjs run their checks on, without a browser.
+//   const h = loadSquid(tree, { squid, anvil })   squid / anvil: an editable copy of the dependency (dev.sh dep-patch) run
+//                                                 in place of the installed one — its own requires answered from the
+//                                                 installed package's place —, to check a change before it is committed
+//   const { serv, bot, player, stop } = await h.start(worldFolder, options, before)
+import assert from 'node:assert';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import Module, { createRequire } from 'node:module';
+import path from 'node:path';
+
+export const VERSION = '1.21.4';
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** what was sent has been answered: 150 ms, in as many turns as a round trip takes even when the machine is busy */
+export const settle = async () => { for (let i = 0; i < 15; i++) await sleep(10); };
+/** `promise`, or a failure after `ms` */
+export const within = (promise, what, ms = 5000) => Promise.race([promise, sleep(ms).then(() => { throw new Error(`timed out: ${what}`); })]);
+export const until = async (what, test, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await test()) return; await sleep(20); }
+  throw new Error(`timed out: ${what}`);
+};
+
+/** a package's editable copy loaded in place of its install: the copy's files, its dependencies from the install's place */
+const redirect = (installed, copy) => {
+  installed = fs.realpathSync(installed);
+  copy = fs.realpathSync(copy);
+  const resolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, ...rest) {
+    const from = parent?.filename;
+    if (from?.startsWith(copy + path.sep) && !request.startsWith('.') && !path.isAbsolute(request)) {
+      const twin = path.join(installed, path.relative(copy, from));
+      const fake = Object.assign(Object.create(Object.getPrototypeOf(parent)), parent, { filename: twin, paths: Module._nodeModulePaths(path.dirname(twin)) });
+      const found = resolve.call(this, request, fake, ...rest);
+      return found.startsWith(installed + path.sep) ? path.join(copy, path.relative(installed, found)) : found;
+    }
+    const found = resolve.call(this, request, parent, ...rest);
+    return found.startsWith(installed + path.sep) ? path.join(copy, path.relative(installed, found)) : found;
+  };
+};
+
+export function loadSquid(tree, { squid, anvil } = {}) {
+  const req = createRequire(path.join(tree, 'package.json'));
+  if (squid) redirect(path.dirname(req.resolve('flying-squid/package.json')), squid);
+  if (anvil) {
+    const squidReq = createRequire(req.resolve('flying-squid/package.json'));
+    redirect(path.dirname(squidReq.resolve('prismarine-provider-anvil/package.json')), anvil);
+  }
+  // (the bot's physics is off: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the client
+  // bundles from its TypeScript sources — a stub answers its require)
+  const stub = new Proxy(function () {}, { get: (t, k) => (k === '__esModule' ? false : stub), apply: () => stub, construct: () => stub });
+  const load = Module._load;
+  Module._load = function (request, ...rest) { return request === '@nxg-org/mineflayer-physics-util' ? stub : load.call(this, request, ...rest); };
+  // (as in a page: no console prompt nor exit hook of the server's own)
+  globalThis.__hot_reload = true;
+  globalThis.window = globalThis;
+  const states = req('minecraft-protocol/src/states');
+  const mineflayer = req('mineflayer');
+  const { createMCServer } = req('flying-squid/dist');
+
+  // -------------------------------------------------------------- the in-memory channel (the client's customClient.js)
+  class Channel extends EventEmitter {
+    constructor(isServer, version) { super(); this.version = version; this.isServer = !!isServer; this.state = states.HANDSHAKING; }
+    get state() { return this.protocolState; }
+    set state(s) {
+      const old = this.protocolState;
+      this.protocolState = s;
+      window.serverDataChannel[this.isServer ? 'emitServer' : 'emitClient'] = (parsed) => {
+        this.emit(parsed.name, parsed.params, parsed);
+        this.emit('packet_name', parsed.name, parsed.params, parsed);
+      };
+      this.emit('state', s, old);
+    }
+    end(reason) { this._endReason = reason; this.emit('end', reason); }
+    write(name, params) {
+      this.emit('writePacket', name, params);
+      setTimeout(() => window.serverDataChannel[this.isServer ? 'emitClient' : 'emitServer']?.({ name, params, state: this.state }));
+    }
+    writeBundle() {}
+    writeRaw() {}
+  }
+  class LocalServer extends EventEmitter {
+    constructor(version) { super(); this.version = version; this.clients = {}; }
+    listen() { this.emit('connection', new Channel(true, this.version)); }
+    // (closed after the call, as the client's customServer.ts: Space Squid's quit waits for it)
+    close() { setTimeout(() => this.emit('close')); }
+  }
+
+  /** The local server on `worldFolder` (superflat, survival; `options` over these — `version`, VERSION's by default —; `before`: what is done to it first), and the bot joined. */
+  async function start(worldFolder, options = {}, before = () => {}) {
+    window.serverDataChannel = {};
+    const version = options.version ?? VERSION;
+    const serv = createMCServer({
+      'online-mode': false, version, worldFolder, gameMode: 0, difficulty: 0, 'max-players': 1, 'max-entities': 100,
+      'everybody-op': true, generation: { name: 'superflat', options: {} }, 'view-distance': 1, kickTimeout: 10000,
+      plugins: {}, pluginsFolder: false, modpe: false, keepAlive: false, logging: false, savingInterval: false,
+      startingPearls: false, Server: LocalServer, ...options,
+    });
+    serv.looseProtocolMode = true;
+    serv.restored = [];
+    serv.on('sectionsRestored', ({ chunkX, chunkZ, ys, made }) => serv.restored.push([chunkX, chunkZ, ys, made]));
+    if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));
+    before(serv);
+    // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
+    // Squid answers since a LAN guest's request does too)
+    const bot = mineflayer.createBot({ username: 'Testeur', version, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+    // (the game event LEVEL_CHUNKS_LOAD_START, which the client's level loading screen waits for after the login and each
+    // respawn — without it, "Chargement du terrain..." stays its 30 s)
+    bot.levelChunksLoadStarts = 0;
+    bot._client.on('game_state_change', (p) => { if ([13, 'level_chunks_load_start'].includes(p.reason)) bot.levelChunksLoadStarts++; });
+    // (the physics plugin's, which activateBlock calls: nothing to turn here)
+    bot.lookAt = bot.look = async () => {};
+    const supportFeature = bot.supportFeature;
+    bot.supportFeature = (f) => (f === 'transactionPacketExists' ? false : supportFeature(f));
+    bot.emit('inject_allowed');
+    bot._client.emit('connect');
+    await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
+    // (the client spawns before the server's login is over: its inventory comes after the first chunks)
+    await until('the player in the world on the server', () => serv.players[0]?.inWorld);
+    // (an event of 1.20.3)
+    if (serv.mcData.version['>=']('1.20.3')) assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
+    // (the server quits — its player let go at once over the in-memory channel, the client's Save and Quit waits for it)
+    const stop = async () => {
+      bot.end();
+      const ended = await Promise.race([serv.quit().then(() => 'quit', (e) => `failed: ${e?.message}`), sleep(3000).then(() => 'still running after 3 s')]);
+      assert.equal(ended, 'quit', 'the server quits');
+    };
+    return { serv, bot, player: serv.players[0], stop };
+  }
+  return { req, states, mineflayer, createMCServer, start };
+}

@@ -1,0 +1,38 @@
+diff --git a/src/portalScreens.ts b/src/portalScreens.ts
+index 982afba..e4b50ee 100644
+--- a/src/portalScreens.ts
++++ b/src/portalScreens.ts
+@@ -6,14 +6,14 @@ import { closeServerScreen, currentServerScreen, SERVER_DIALOG_MODAL } from './s
+  * screen is put away unless Screen.isAllowedInPortal — a screen that pauses the game (the Game Menu, the options and
+  * every menu opened from it: Screen.isPauseScreen), the chat, the death screen, the win screen. What does not pause is
+  * closed: a container's screen first closing its menu (LocalPlayer.closeContainer: the inventory, a chest, the creative
+- * inventory…), a lectern, a sign being edited (its lines sent, AbstractSignEditScreen.removed), the social interactions,
++ * inventory…), a lectern, a sign being edited (its lines sent, AbstractSignEditScreen.removed), the social interactions (26.4's Other Players),
+  * a server's dialog that does not pause (DialogScreen.isPauseScreen: its `pause`) or the wait for its answer
+  * (WaitingForResponseScreen). Gui.setScreen(null) then: no screen left (here, the screens stacked under it that may stay
+  * are left: the game has one screen at a time).
+  */
+ 
+ /** the client's screens that do not pause the game (Screen.isPauseScreen false) and are not allowed in a portal */
+-const NOT_ALLOWED = new Set(['lectern', 'signs-editor-screen', 'social-interactions'])
++const NOT_ALLOWED = new Set(['lectern', 'signs-editor-screen', 'social-interactions', 'other-players'])
+ 
+ const isAllowedInPortal = (reactType: string) => {
+   if (reactType.startsWith('player_win:') || NOT_ALLOWED.has(reactType)) return false
+diff --git a/src/sounds/blockSounds.test.ts b/src/sounds/blockSounds.test.ts
+index ae2827b..bc80155 100644
+--- a/src/sounds/blockSounds.test.ts
++++ b/src/sounds/blockSounds.test.ts
+@@ -22,8 +22,10 @@ test('26.3 blocks have their own sounds; a 26.4 server\'s sets replace the game\
+   const options = { state: 'configuration', version: '26.4', customPackets: undefined } as any
+   const entries = [set('ice'), set('wood', { volume: { type: 'float', value: 0.5 }, step_sound: { type: 'compound', value: { sound_id: text('pack:creak') } } })]
+   const bytes = (createSerializer({ ...options, isServer: true }) as any).createPacketBuffer({ name: 'registry_data', params: { id: 'minecraft:block_sound_set', entries } })
+-  client.emit('registry_data', (createDeserializer({ ...options, isServer: false }) as any).parsePacketBuffer(bytes).data.params)
+-  await vi.waitFor(() => expect(blockSoundType('ice')?.step).toBe('block.ice.step'))
++  // (the connection's own listener awaited: its table is a lazy import, slower than any fixed wait on a loaded machine)
++  const [listener] = client.listeners('registry_data')
++  await listener((createDeserializer({ ...options, isServer: false }) as any).parsePacketBuffer(bytes).data.params)
++  expect(blockSoundType('ice')?.step).toBe('block.ice.step')
+   // (a set's own volume and custom event; a category it leaves out is silent)
+   expect(blockSoundType('poplar_planks')).toMatchObject({ step: 'pack:creak', break: 'block.wood.break', fall: 'intentionally_empty', volume: 0.5 })
+   // (a set the server did not send: the game's)
