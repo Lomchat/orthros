@@ -24,7 +24,10 @@ import java.util.*;
  *       <its superclass> } up to Block,
  *     "setTypes": { <BlockSetType name>: { "byHand", "byWindCharge", "arrows", "plate": "everything"|"mobs", sounds } },
  *     "woodTypes": { <WoodType name>: { "gateOpen", "gateClose" } },
- *     "blockTypes": { <block>: { "setType" | "woodType", "ticks" (a button's), "maxWeight" (a weighted plate's) } } }
+ *     "blockTypes": { <block>: { "setType" | "woodType", "ticks" (a button's), "maxWeight" (a weighted plate's) } },
+ *     "pistons": what PistonBaseBlock.isPushable reads of each block (the same for all its states, checked):
+ *       { "destroy" | "block" | "pushOnly" | "ignore": the blocks of that getPistonPushReaction (the others NORMAL),
+ *         "unbreakable": those of getDestroySpeed -1, "blockEntity": those of hasBlockEntity — their names joined by " " } }
  * Run (Java 21+, the vanilla server's class path; the game's log goes to the console, the table to the file named):
  *   java -cp <server jar>:<its libraries> tools/minecraft/DumpRedstoneTables.java <server.txt> <out.json>
  */
@@ -152,6 +155,15 @@ public class DumpRedstoneTables {
     Object[] directions = (Object[]) cls(DIRECTION).getMethod("values").invoke(null);
     Object full = get(SUPPORT, "FULL", null), center = get(SUPPORT, "CENTER", null), rigid = get(SUPPORT, "RIGID", null);
     Object up = get(DIRECTION, "UP", null), down = get(DIRECTION, "DOWN", null);
+    // (what a piston does to a block: its push reaction, a block that cannot be broken, one with a block entity)
+    Method pushReaction = method(STATE, "getPistonPushReaction");
+    Method destroySpeed = method(STATE, "getDestroySpeed", GETTER, POS);
+    Method hasBlockEntity = method(STATE, "hasBlockEntity");
+    String reactionClass = "net.minecraft.world.level.material.PushReaction";
+    Map<Object, String> reactions = new IdentityHashMap<>();
+    for (String[] r : new String[][] { { "NORMAL", "normal" }, { "DESTROY", "destroy" }, { "BLOCK", "block" }, { "IGNORE", "ignore" }, { "PUSH_ONLY", "pushOnly" } })
+      reactions.put(get(reactionClass, r[0], null), r[1]);
+    Map<String, List<String>> pistons = new TreeMap<>();
 
     Class<?> blockClass = cls("net.minecraft.world.level.block.Block");
     Map<Integer, int[]> byId = new TreeMap<>();
@@ -204,7 +216,19 @@ public class DumpRedstoneTables {
         extra.add("\"maxWeight\": " + get("net.minecraft.world.level.block.WeightedPressurePlateBlock", "maxWeight", block));
       if (!extra.isEmpty()) blockTypes.put(name, "{ " + String.join(", ", extra) + " }");
 
+      String pistonInfo = null;
       for (Object state : (List<?>) possibleStates.invoke(stateDefinition.invoke(block))) {
+        String reaction = reactions.get(pushReaction.invoke(state));
+        if (reaction == null) throw new IllegalStateException(name + ": an unknown push reaction");
+        boolean unbreakable = (Float) destroySpeed.invoke(state, empty, zero) == -1.0f, entity = (Boolean) hasBlockEntity.invoke(state);
+        String info = reaction + " " + unbreakable + " " + entity;
+        if (pistonInfo == null) {
+          pistonInfo = info;
+          if (!reaction.equals("normal")) pistons.computeIfAbsent(reaction, k -> new ArrayList<>()).add(name);
+          if (unbreakable) pistons.computeIfAbsent("unbreakable", k -> new ArrayList<>()).add(name);
+          if (entity) pistons.computeIfAbsent("blockEntity", k -> new ArrayList<>()).add(name);
+        } else if (!pistonInfo.equals(info)) throw new IllegalStateException(name + ": its states differ for pistons (" + pistonInfo + ", " + info + ")");
+
         int id = (Integer) getId.invoke(null, state);
         int bits = 0;
         if ((Boolean) conductor.invoke(state, empty, zero)) bits |= 1;
@@ -255,7 +279,9 @@ public class DumpRedstoneTables {
     for (Map.Entry<String, String> e : blockClasses.entrySet())
       if (!e.getValue().equals("Block")) byClass.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
     sb.append(",\n  \"blockClasses\": {\n");
-    sb.append(String.join(",\n", byClass.entrySet().stream().map(e -> "    " + quote(e.getKey()) + ": " + quote(String.join(" ", e.getValue()))).toList())).append("\n  }\n}\n");
+    sb.append(String.join(",\n", byClass.entrySet().stream().map(e -> "    " + quote(e.getKey()) + ": " + quote(String.join(" ", e.getValue()))).toList())).append("\n  }");
+    sb.append(",\n  \"pistons\": {\n");
+    sb.append(String.join(",\n", pistons.entrySet().stream().map(e -> "    " + quote(e.getKey()) + ": " + quote(String.join(" ", e.getValue()))).toList())).append("\n  }\n}\n");
     Files.writeString(Path.of(args[1]), sb.toString(), StandardCharsets.UTF_8);
     // (the bootstrap leaves worker threads behind)
     System.exit(0);

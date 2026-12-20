@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone knows of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `squid-redstone-check.mjs` (single player's redstone against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.4` (Mojang's server of private worlds; `minecraft-server-26.3` and `-26.1.2` before it: the way back, the tables read in their classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4920,8 +4920,9 @@ or at the first piston; an event waits for it 100 ms at most).
   telling (its `setBlock` there lacks the clients' flag). The head stayed in the client's world, solid and drawn:
   `src/blockEntityEvents.ts` removes it when the base is back.
 
-Before 1.13 (the 1.12.2 client) the blocks go to their places without a slide. This browser's single player has no
-working piston: Space Squid does not run them.
+Before 1.13 (the 1.12.2 client) the blocks go to their places without a slide. This browser's single player runs its
+pistons as the game's server since wave 7 (Space Squid, "Single player pistons" below): it tells its client the same
+events and states, which this code slides alike.
 
 Checked 2026-12-15 on a scratch vanilla 26.3 server. In a browser (SwiftShader, about 8 frames a second):
 
@@ -10029,21 +10030,30 @@ no account of the game's publisher — single player (an Orthros account's priva
   `node tools/minecraft/redstone-tables.mjs --out <Space Squid's dist/lib/redstone>` (`DumpRedstoneTables.java`; the
   obfuscated jar's names from its mappings, both pinned in `lock.json` `client.redstoneTables`; `--check`, which a build
   runs).
-  *For what comes next* (pistons, the next package), `serv.redstone` is the engine: `level(world)` gives a world's Level —
-  `getBlockState`, `setBlock(pos, state, flags)` (`FLAGS`: 1 neighbours, 2 clients, 16 known shape, 32 no drops, 64 moved
-  by a piston), `removeBlock`, `destroyBlock`, `updateNeighborsAt`, `updateNeighborsAtExceptFromFacing`, `neighborChanged`,
-  `neighborChangedState`, `updateNeighbourForOutputSignal`, `scheduleTick(pos, block, delay, priority)`,
-  `hasScheduledTick`, `willTickThisTick`, `blockEvent(pos, block, a, b)`, `getSignal`, `getDirectSignal`,
-  `hasNeighborSignal`, `getBestNeighborSignal`, `getBlockEntity`, `removeBlockEntity`, `setBlockEntityValue(pos, name,
-  type, value, changed)` (`changed` false: saved with the chunk's next save, no `setChanged`), `playSound`, `levelEvent`;
-  `register(blocks or
+  `serv.redstone` is the engine (pistons build on it, "Single player pistons" below): `level(world)` gives a world's Level —
+  `getBlockState`, `setBlock(pos, state, flags)` (`FLAGS`: 1 neighbours, 2 clients, 4 invisible, 16 known shape, 32 no
+  drops, 64 moved by a piston), `removeBlock`, `destroyBlock`, `updateNeighborsAt`, `updateNeighborsAtExceptFromFacing`,
+  `neighborChanged`, `neighborChangedState`, `blockUpdated`, `updateNeighbourForOutputSignal`, `updateNeighbourShapes`,
+  `updateIndirectNeighbourShapes`, `updateFromNeighbourShapes(state, pos)` (`Block.updateFromNeighbourShapes`),
+  `updateOrDestroy`, `scheduleTick(pos, block, delay, priority)`, `hasScheduledTick`, `willTickThisTick`, `handlingTick`
+  (while the scheduled ticks run), `blockEvent(pos, block, a, b)`, `getSignal`, `getDirectSignal`, `hasSignal`,
+  `hasNeighborSignal`, `getBestNeighborSignal`, `getBlockEntity`, `setBlockEntity(pos, id, fields)` (a block entity its
+  block's own code makes: `Level.setBlockEntity`), `removeBlockEntity`, `setBlockEntityValue(pos, name, type, value,
+  changed)` (`changed` false: saved with the chunk's next save, no `setChanged`), `minY`, `maxY`, `playSound`, `levelEvent`,
+  `entitiesIn`; `register(blocks or
   { classes }, behaviour)` gives blocks the game's methods (`neighborChanged`, `updateShape`, `onPlace`, `onRemove`,
   `tick`, `triggerEvent`, `getSignal`, `getDirectSignal`, `isSignalSource`, `getAnalogOutputSignal`, `canSurvive`,
   `getStateForPlacement`, `setPlacedBy`, `useWithoutItem`, `useItemOn`, `attack`, `playerWillDestroy`, `entityInside`,
-  `wasExploded`, a ticking `blockEntity` — `container: true` for one whose items `containers.js` spills); `dropsOf(state,
-  silkTouch)` and `dropsNothing(state)` are what a block leaves; `states` reads and sets a state's properties by name and
-  answers the tables. Directions are the game's numbers (`dirs.DIR`: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east).
-  Checked without a browser by `node tools/minecraft/squid-redstone-check.mjs <client tree>` (~1 min): 19 circuits built
+  `wasExploded`, a ticking `blockEntity` — `container: true` for one whose items `containers.js` spills, `manual: true` for
+  one its block's code sets, none made by the block's placement); `dropsOf(state, silkTouch)` and `dropsNothing(state)`
+  are what a block leaves; `states` reads and sets a state's properties by name and answers the tables (`pushReaction`,
+  `isUnbreakable`, `hasBlockEntity` for pistons). Directions are the game's numbers (`dirs.DIR`: 0 down, 1 up, 2 north,
+  3 south, 4 west, 5 east). A block entity's ticker is the game's (`LevelChunk.updateBlockEntityTicker`): the one there kept
+  while its entity is, one removed and made again running from the next tick; the block events' packets go at once and the
+  changes they make after them (`ServerLevel.runBlockEvents`, ChunkMap broadcasting later): a piston's client gets its
+  event while the blocks are still where they were for it.
+  Checked without a browser by `node tools/minecraft/squid-redstone-check.mjs <client tree>` (~1.5 min with the pistons'
+  below): 19 circuits built
   by commands and driven by a player's packets (levers, buttons, a comparator's mode, a note block tuned, a trapped chest
   opened, blocks placed looking one way or another), items dropped on plates, strings and a hopper, containers filled —
   every watched block read back from Space Squid tick by tick and compared with what a vanilla 1.21.4 server did with the
@@ -10071,13 +10081,79 @@ no account of the game's publisher — single player (an Orthros account's priva
   own right clicks (`use_item_on`, the mouse captured first): the lever lit the lamp at the end of the 15 dust (the
   15th at 1) and the client drew the server's states (the lamp lit, the dust at 15 to 1); the button opened the door,
   both back a second later; the lever pulled back put it all out; the clock ran; no page error, no request outside the
-  site. Not done: pistons (the next package); rails' shapes joining each other (`RailState`: a rail is placed straight,
+  site. Not done: rails' shapes joining each other (`RailState`: a rail is placed straight,
   along the player's look); detector rails and activator rails' effect (no minecarts in Space Squid); comparators reading
   item frames (Space Squid's are inert), jukeboxes, lecterns, chiseled bookshelves, sculk sensors (nothing fills a crafter
   either: hoppers pass it by); sculk sensors, lightning rods, lecterns' and crafters' redstone; dispensing armour,
   minecarts, boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces, brewing stands and minecarts; a furnace's comparator signal follows
   Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow);
   chain and repeating command blocks.
+- **Single player pistons** (2026-12-20, wave 7, on the redstone engine above: the dependency patch of
+  `@zardoy/flying-squid` — its new `dist/lib/redstone/pistons.js`, the engine's block entities and block events,
+  `modules/entities.js`, `entityPhysics.js`, `mobs.js` —; read in the 1.21.4 server's classes with javap, Mojang's names
+  from its mappings): Space Squid had no piston logic at all — a lever beside a piston, nothing moved (reproduced on the
+  redstone package's build: every piston scenario below differs from the game's at the first tick of its event). It runs
+  them now as the game's server does. `PistonBaseBlock`: placed facing away from where the player looks, its signal on
+  its sides but the front and around the block above it (quasi-connectivity: a piston sees that one only when something
+  updates it), its block events — 0 out, 1 back, 2 back leaving the block it was pushing (a pulse too short: its block
+  still under way, or the piston told while the scheduled ticks run) —, `moveBlocks` (the blocks broken in front drop
+  their loot, the others become `moving_piston` with their block entity, the places left emptied in a Java `HashMap`'s
+  order, then every block and its neighbours updated in the game's order, the sounds). `PistonStructureResolver`: a line
+  of 12 blocks at most, what slime and honey hold to their sides and behind them, not each other, what a piston does to
+  each block (`isPushable`: obsidian, crying obsidian, respawn anchors and reinforced deepslate never move, an extended
+  piston neither, nor a block nothing breaks; each block's push reaction — broken, stopping, pushed only —; a block entity
+  stops it) from `blockTables.json` `pistons`, read from the 1.21.4 jar by `DumpRedstoneTables.java` (the client's own
+  table, 26.4's, gives the same for every 1.21.4 block). `PistonMovingBlockEntity`: two ticks on its way, then its block
+  set down fitted to its neighbours (`updateFromNeighbourShapes`: an observer moved sees itself moved), cut short by a
+  piston's next event (`finalTick`), saved with its chunk as the game saves it (`blockState`, `facing`, `progress`,
+  `extending`, `source`) and read back; `MovingPistonBlock` (blown up, it drops what it carries: Space Squid's explosions
+  had moving pistons among the blocks they never break, whose resistance is 0); `PistonHeadBlock` (it holds to its base, a
+  neighbour's change reaches the base, broken it takes the base with it — dropped in survival, not in creative). The
+  clients are told as the game tells them: the block event first, then the blocks' states — never a moving piston's,
+  whose `setBlock` leaves them out —, so the client's own code (r18, "Pistons" above) works out the move and slides it,
+  and moves its player; a chunk sent while blocks move brings their block entity as the game writes it, which the client
+  reads as it reads the game's (checked in Node: what the client is sent and holds; not seen drawn in a browser).
+  *The entities* the blocks meet (the server's: items, mobs, primed TNT; a player is moved by its own client, Space Squid
+  taking its position from it): moved out of the block's way along it (`moveCollidedEntities`, ±0.51 a tick on each axis at
+  most: `Entity.limitPistonMovement`, stopped by the blocks), slime launching them (a block a tick along the push), honey
+  taking along those standing on it sideways (`moveStuckEntities`), one caught in a piston taking its head back put out
+  of it; the moving blocks are solid to them where they are on their way (`getCollisionShape`, but for the entity a piston
+  moves along its way: `NOCLIP`). Space Squid's entity loop is asynchronous: its own move of an entity, worked out at the
+  tick's start and set after the tick, now keeps a push made meanwhile on top of it (it undid it); and an entity resting on
+  a block lower than a whole one (a slab, honey, soul sand) was lifted onto it each tick and never on the ground (every
+  box of the blocks its box spans was taken for one it was in): it stands there now.
+  Checked without a browser by `squid-redstone-check.mjs` (its seven piston scenarios against the vanilla 1.21.4 server's
+  traces, tick by tick — the vanilla recording now waits for its forced chunks to tick: a tick scheduled in a chunk still
+  loading was dropped, an observer set by a command did not see itself set): 12 blocks pushed by a lever (a redstone block
+  at their end lighting a lamp where it arrives), 13 not, a torch broken in front, obsidian, a chest and bedrock stopping
+  a line; a sticky piston pushing and pulling, glazed terracotta pushed and not pulled, a one-tick pulse leaving its block,
+  slime and honey each taking their blocks and not each other; a 2 × 2 door of four sticky pistons closed and opened by
+  two levers on blocks above them (quasi-connectivity for the lower ones); a redstone block diagonally above a piston that
+  moves it only once a block beside it changes, taken away it pulls the piston back through its head, an observer seeing
+  a head come out; a cross of slime with a stone, wire on it and a torch on its front (the places left emptied in the
+  game's order, the wire and the torch losing their support and broken, observers seeing the slime come and go, one
+  carried along by it), pulled back; five pistons placed by the player looking down, up, north, east and south, the last beside a
+  redstone block pushing at once; a slime flying machine (two observers, two sticky pistons, two slime blocks) flying 7
+  blocks east in 70 ticks — the same states at every tick. Then (`pistonExtras`) what the client is told: the event before
+  its changes, no moving piston's state nor block entity sent while the blocks move, its world the server's at the end;
+  a chunk sent meanwhile bringing the moving blocks' block entities as the game writes them; a world saved while blocks
+  move, their move ended once it is opened again; an item lifted with the block under it, one pushed along the floor
+  (to 5.135, the game's 0.135 then 0.5), one launched by slime, one carried a block by honey, staying on it; a moving
+  block blown up dropping what it carried. `squid-check.mjs`: a piston's head broken by hand drops the piston once in
+  survival, none in creative. Checked 2026-12-20 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one
+  session of 65 s, SwiftShader at 9 to 17 frames a second): a creative superflat world made from the main menu, scenes
+  set by the server's commands, then the player's own right clicks on levers: the 2 × 2 door closed and opened — four
+  events each, each a head and a block slid by the renderer (WorldView `pistonMove`; 11 frames drawn with blocks on their
+  way), the client's world the server's —; a sticky piston pushing and pulling a gold block; the flying machine set off by
+  a command, flying east until a wall of obsidian stopped it (28 events slid, the client's world the server's); the
+  player standing on a block a piston pushed up lifted a block by its own client, the server taking that position; an
+  item pushed along the floor to the game's place, the client showing it there; no page error, no request outside the
+  site. Not done: a moving block broken by a player (`MovingPistonBlock.destroy`, the base behind it with it; it has no
+  outline to aim at); `useWithoutItem` on a moving piston without its entity; beds and tall plants popped by a piston
+  (their other half's own `updateShape` is not Space Squid's: it stays); the players moved by the server too (the game
+  moves its copy, then checks the client's move against it; Space Squid checks none); sculk sensors' game events
+  (`BLOCK_ACTIVATE`, `BLOCK_DEACTIVATE`); Space Squid's own entity physics (no air drag: an item launched by slime flies
+  higher than the game's).
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
