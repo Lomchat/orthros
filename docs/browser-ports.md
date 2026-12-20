@@ -4861,8 +4861,33 @@ tools/with-browser-slot.sh node tools/minecraft/check.mjs minecraft-survie --url
 node tools/minecraft/first-download.mjs --requests <before.json> <new.json>                         # what differs
 ```
 
-Still in it, by weight: deepslate (62 KB, the inventory's block icons: wanted as the world shows), BrowserFS (50 KB),
-framer-motion's part the main menu uses (38 KB), GLTFLoader (11 KB: custom models, VR controllers).
+Still in it, by weight (after `opt-helium`, below): Three.js core for the title-screen panorama and React / UI chrome.
+
+**After r20 (`opt-helium`, 2026-12-20)** — further reduction of the first download and join payload (`helium.patch` + `tools/minecraft/renderer-workers.mjs`):
+
+- **Out of the title-screen scripts** (`1,784.9 → 847.9 KB` brotli, `−937.0 KB` / `−52.5 %`):
+  - **Gameplay & networking stack** split out of `src/index.ts` into `src/gameplay.ts` + `src/appViewerWorld.ts` (`src/gameplayLoader.ts`), prefetched on an idle title screen (`slowLinkStartup.ts`) or fetched immediately on Join while the connecting screen shows: keeps `mineflayer`, `minecraft-protocol`, `@nxg-org/mineflayer-*`, `mineflayer-mouse`, `prismarine-*`, `readable-stream`, and `src/mineflayer/*` out of the initial page load.
+  - **World renderer & non-classic menu backgrounds** (`patches/minecraft-renderer.patch`): `graphicsBackendBase.ts` dynamically imports `WorldRendererThree` in `startWorld()`, and `menuBackground/renderer.ts` dynamically imports `V2MenuBackground` and `WorldBlocksMenuBackground` only when selected; `devtools.ts` drops its value import of `WorldRendererThree`.
+  - **Previously remaining heavy libraries**: **deepslate** (`guiRenderer.ts` imports `deepslate/render` only and loads lazily after `gameLoaded` in `appViewer.ts`; `NbtRegion.js` / `NbtChunk.js` aliased out), **BrowserFS** (`src/shims/fs.js` & `src/browserfs.ts` load and mount BrowserFS on first non-ZenFS access, with `resourcePack.ts` no longer stat'ing `undefined/assets/...` when no pack is active), **framer-motion** replaced by CSS transitions in `MainMenuRenderApp`, `DiveTransition`, `Notification` and `NotificationProvider`, **GLTFLoader / OBJLoader** moved off the main path (`EntityMesh.ts`, `legacyModelsData.ts`), **lil-gui** lazy-loaded (`DebugGui.ts`, `viewerConnector.ts`), **ua-parser-js** replaced by a lightweight helper (`src/react/utils.ts`), and `vr.ts` gated on `navigator.xr.isSessionSupported('immersive-vr')`.
+  - **Screens, data & images**: `InGameUi` extracted (`src/react/InGameUi.tsx`, loaded on `gameLoaded`), `inventoryWindows` loaded right after `gameLoaded` (with early `windowOpen` buffering), `OptionsScreens`, `LanguageScreen`, `SignInMessage`, `OverlayModelViewer`, `MonacoEditor`, `PacketsReplayProvider`, `SingleplayerProvider`, `CreateWorldProvider`, `ServerDialogScreen`, `ResourcePacksScreen`, `CreditsScreen`, `ModsPage`, `ProxiesList`, `AllSettingsEditor`, `VoiceChat*`, `VisualEffectsPanel`, `SoundMuffler`, `DroppedWorldScreen` and `Inventory` (`InventoryMount.tsx`) all behind `laterScreen` / `laterModal`; `vanillaModels.json` moved into `legacyModelsData.ts` (awaited before `startWorld()`), `interactionShapesGenerated.json` and `itemsDescriptions.ts` lazy-loaded, `loading-bg.jpg` skipped inside the Orthros iframe (`index.html`), and `unknown_server` / glint / overlay PNGs moved to `scripts/lateImages.ts`.
+  - **Static legacy & Bedrock data**: Bedrock chunk/protocol/feature tables dropped (`patches/prismarine-chunk@1.41.0.patch`, `src/shims/emptyArray.js`), `pc/common/legacy.json` and `preflatMap.json` served as external JSON fetched lazily on `< 1.13` (`src/shims/legacyBlocks.js`, `patches/prismarine-block@1.23.0.patch`, `preflatMapLoader.ts` / `mcDataWorkerShim.cjs`).
+- **Out of the join payload** (`1,103.4 → 876.9 KB` brotli, `−226.5 KB` / `−20.5 %`):
+  - **`mc-data/0.json`** (`314.3 → 121.9 KB`, `−192.4 KB`): fixed dead `ignoreCollisionShapes` check in `scripts/makeOptimizedMcData.mjs` so `>= 1.13` omits unused `blockCollisionShapes` (`< 1.13` kept); split `language` (`en_us`) into `lang.*` (skipped on French / non-English joins, fetched on demand if switching to English) and `recipes` / `blockLoot` / `entityLoot` into `extra.*` (fetched on singleplayer, inventory open, or `laterCode`).
+  - **`mesherWasm.js`** (`227.1 → 193.1 KB`, `−34.0 KB`): modern target (`chrome120`, `firefox121`, `safari17.2`) and `minifyIdentifiers: true` in `tools/minecraft/renderer-workers.mjs`, plus Bedrock/xxhash-wasm removal (`prismarine-chunk`) and lazy `< 1.13` legacy maps.
+- **Parallel server join** (`src/gameplay.ts`): for multiplayer joins, `mineflayer.createBot()` opens the WebSocket as soon as `mc-data` is processed, overlapping login and chunk reception with `mesherWasm`, `WorldRendererThree`, `legacyModelsData`, block models and texture atlases (awaited before `appViewer.startWorld()`).
+
+| 85 KB/s, 100 ms, cold cache, FC2M2 at 26.3 (`check.mjs --net 85`) | r20 (baseline, 2 runs) | `opt-helium` (2 runs) | delta |
+| --- | --- | --- | --- |
+| before the title screen, brotli (`first-download.mjs`) | 1,784.9 KB | 847.9 KB | −937.0 KB (−52.5 %) |
+| a join adds, brotli (`first-download.mjs`) | 1,103.4 KB | 876.9 KB | −226.5 KB (−20.5 %) |
+| title screen (`REQUESTS`) | 32.3 s, 32.1 s | 19.9 s, 19.9 s | −12.3 s (−38.2 %) |
+| Join click (`REQUESTS`) | 33.1 s, 32.8 s | 21.4 s, 21.5 s | −11.5 s |
+| world shown (`SHOWN`) | 51.8 s, 50.9 s | 47.5 s, 46.7 s | −4.3 s |
+| over HTTP before the world shows (`BYTES`) | 3,566 KB, 3,538 KB | 3,077 KB, 3,055 KB | −486 KB (−13.7 %) |
+
+Checked 2026-12-20 on dev server `127.0.0.1:8620` (`RESULT ok`, `FRENCH ok`, `EXTERNAL []`, 0 page errors on 26.3 at 85 KB/s ×2, 1.12.2 and 26.4; `squid-check.mjs` all passed; client `tsc --noEmit` + 402 Vitest tests and Orthros `make test` 1,911 tests passed).
+
+Still in it, by weight (future opportunities): Three.js core (`~180 KB` brotli), `blocksAtlasLatest` / `itemsAtlasLatest` / `blocksAnimationsAtlas` (`509 KB` WebP), `gameplay.js` still pulling `minecraft-inventory` / `BookScreen` (`~87 KB` before `SHOWN`), and `play.js` double-fetching `index.html` (`11.9 KB`) on the framed page.
 
 The [offline browser-world preparation tool](../tools/minecraft/world-import.md) validates and repairs a supported 1.21.4 export in a new staging directory. In a separate 26.3 test world it preserved a chest after restart and restored the player's position and seven item stacks. The players' own copy is below, "Copy a browser world to Orthros".
 

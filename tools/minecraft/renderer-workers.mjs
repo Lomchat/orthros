@@ -71,7 +71,12 @@ const validator = path.resolve('src/shims/protodefValidator.js');
 if (fs.existsSync(validator)) alias['protodef-validator'] = validator;
 const shared = path.join(stage, 'scripts/buildWorkerShared.mjs'), options = fs.readFileSync(shared, 'utf8'), anchor = '    bundle: true,\n';
 if (options.split(anchor).length !== 2) fail(`${shared}: no single "bundle: true," to add the aliases to`);
-fs.writeFileSync(shared, options.replace(anchor, `${anchor}    alias: ${JSON.stringify(alias)},\n`));
+// (Orthros: minify identifiers and target modern browsers as rsbuild.config.ts does, instead of ios14 + unminified names)
+const patchedShared = options
+  .replace(anchor, `${anchor}    alias: ${JSON.stringify(alias)},\n`)
+  .replace('    minifyIdentifiers: false,\n', '    minifyIdentifiers: !watch,\n')
+  .replace("    target: watch ? undefined : ['ios14'],\n", "    target: watch ? undefined : ['chrome120', 'firefox121', 'safari17.2'],\n");
+fs.writeFileSync(shared, patchedShared);
 fs.copyFileSync(path.join(installed, 'package.json'), path.join(stage, 'package.json'));
 // (the folder pnpm made for the package: its dependencies beside it)
 fs.symlinkSync(path.dirname(installed), path.join(stage, 'node_modules'));
