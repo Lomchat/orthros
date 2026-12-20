@@ -21,7 +21,7 @@
 // and what they are in short (REQUESTS) — tools/minecraft/first-download.mjs compares two such files. With --players 1
 // --seconds 1 --net 85 it is the measure of a first join on a slow link (docs/browser-ports.md, "What a first visit
 // downloads").
-// Each guest's in-game interface (its hotbar: HUD, part of RESULT), with the time it came after its world showed — the
+// Each guest's in-game interface (its hotbar, or in spectator mode the interface mounted: HUD, part of RESULT), with the time it came after its world showed — the
 // game shows its world with it (0 s: the join loads it before the world shows).
 // Each guest's terrain screen ("Chargement du terrain...", the client's levelLoad.ts): the time from its world's start
 // (the player's first position: the client's "bot spawned" log) to that screen closing, and why it closed (TERRAIN) —
@@ -164,8 +164,15 @@ try {
     // told the player joined up to 5 s after that)
     page.showing = page.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.miscUiState?.gameLoaded, null, { timeout: 180000, polling: 100 })
       .then(() => { page.shown = at(); return true; }, () => false);
-    // (its in-game interface — the hotbar —: the game shows its world with it; HUD, the time it came after the world)
-    page.hudShowing = page.waitForFunction(() => !!document.getElementById('game')?.contentWindow?.document.querySelector('.hotbar'), null, { timeout: 180000, polling: 100 })
+    // (its in-game interface — the hotbar —: the game shows its world with it; HUD, the time it came after the world. A
+    // spectator's hotbar shows only while its menu is open: the interface mounted then, InGameUi's data-in-game-ui)
+    page.hudShowing = page.waitForFunction(() => {
+      const game = document.getElementById('game')?.contentWindow;
+      const doc = game?.document;
+      if (!doc) return false;
+      if (doc.querySelector('.hotbar, .spectator-hotbar')) return true;
+      return game.bot?.game?.gameMode === 'spectator' && !!doc.querySelector('[data-in-game-ui]');
+    }, null, { timeout: 180000, polling: 100 })
       .then(() => { page.hudAt = at(); return true; }, () => false);
   };
   // (a reserved name: refused on the page, nothing loaded)
