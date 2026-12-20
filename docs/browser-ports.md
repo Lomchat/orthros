@@ -4693,7 +4693,7 @@ The source patch `0175-evening-interface.patch` (2026-12-16): nine defects two t
   box is his pose's at a scale of 1 whatever his `scale` attribute, as the game divides his by it; the pose is the client's
   own (`getBotPose`), which Space Squid and the versions before 1.14 never send him. It
   shares the mount preview's WebGL renderer, so opening the inventory makes no new one; 0.1 ms a frame on the page's thread.
-  Not done: the red of a hit and the flames on it.
+  Not done then: the red of a hit and the flames on it (since: "Small visual differences with the game").
 - **A block held, worn or dropped gives its geometry back** (`getItemMesh`'s `cleanup`, `blockItemCleanup`): one is
   made for each, and only flat items' were. Third person, a block changed in the player's hand, in an armour stand's and on
   its head, 16 times: 185 WebGL buffers more in r19, none now; nothing more in the inventory's context after 35 openings.
@@ -4726,7 +4726,8 @@ creative tab. Not checked: a browser with raw input, a real GPU, 1.12 to 1.20 se
 
 Seen on the way, in r19 already, not fixed: what an armour stand wears on its head other than a helmet (a skull, a pumpkin, a
 block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot from the waist (`[0, 12, 0]`), where
-`headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'.
+`headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'. (Mended since: "Small visual
+differences with the game".)
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
@@ -4758,7 +4759,8 @@ part is in `patches/minecraft-renderer.patch`.
   a row of pixels, of the same colours in the game's textures; smooth lighting gave them two shades, which fought for the same
   depth: the flickering line. The single, trapped and ender chests have `ChestModel`'s whole boxes (open, they had no inside),
   the shulker boxes their rims and their inside, and the blocks against them are no longer culled (`blockEntityTextures.ts`,
-  `faceOcclusion.ts`): an open one showed the sky. Not done: a lid turned open keeps the shading it has closed.
+  `faceOcclusion.ts`): an open one showed the sky. Not done then: a lid turned open kept the shading it has closed (since:
+  "Small visual differences with the game").
 - **Large stacks in the dark**: every mesh of an entity that uses the world's shared material gets the entity's own copy of it
   (`entityLightController.ts`); the third copy of a stack and the next ones stayed white.
 - **Rockets, a ghast's and a blaze's fireballs, eyes of ender** are drawn from their item, as the other thrown items
@@ -4771,8 +4773,151 @@ in first and third person, the idle boat, two players in a boat facing south and
 of ender. After only: gliding, death, the open chests and shulker boxes, the passenger's paddles, a chest boat, a glider's
 rocket. Standing on the idle boat for 5 s after seven landings: 0 corrections in six, 4 in one (off a boat still gliding); W walks off
 it. Also after only: the items, the chests, the bed and the boat on a 26.3 server; in browser worlds the items, the chest,
-the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
-sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
+the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a server older than 26.3, riptide, the Nether's shading, a real GPU. (A
+sleeper before 1.14 — the use_bed packet, Space Squid in 1.12.2 tells the client of no sleep — is below, "1.12.2 as the game".)
+
+### Third person without holes in the terrain
+
+The source patch of the package `f5-terrain-gaps` (2026-12-20). Switching to third person (F5) standing still could leave
+nearby sections undrawn — the water or the ground at the edge of the view, just behind the player — until something else made
+the renderer cull again: 3 times out of 5 on r19 and 5 out of 5 on r20 at one spot of the replay of 2026-12-16. Read in the
+26.4 client jar (`javap`: `LevelExtractor.extract`, `SectionOcclusionGraph`, `Frustum`, `Camera`).
+
+- **Why.** The renderer culls its sections again only when its camera moves or turns, and it took the camera's place from
+  the eyes (`cameraWorldPos`, the scene's origin). The third-person camera is the same camera pulled back along its view
+  (`camera.position.z`): F5 standing still moved neither the eyes nor the turn, so the first-person cull stayed, and what only
+  the pulled-back camera sees — a column whose sections all lie behind the eyes — was not drawn. The occlusion graph was
+  walked from the eyes' section too, where the game walks it from the camera's.
+- **Now** (renderer, `WorldRendererThree.cullSections`): the frame's culling takes the camera's own place in the world
+  (`viewWorldPosition`, as the game's `Camera.position()`): a change of it culls again; the occlusion graph is walked from its
+  section, the sections' distances and the translucent faces' order (`sortVisibleBlendSections`) are measured from it; the
+  frustum's boxes stay relative to the scene's origin. The game culls less often (when the camera crosses an 8-block cell or
+  turns 2°, with a frustum pushed back to cover that whole cell: `Frustum.offsetToFullyIncludeCameraCube`); this renderer
+  culls at every move with the exact frustum, so what is drawn is never older than the frame.
+- **The third-person camera where the game puts it.** The renderer placed it by a voxel test of its own (a sphere of 0.25, 0.4
+  from the eyes at least, 4 blocks at most), while `gameCamera.ts` took the fog from `Camera.getMaxZoom`'s place: under water
+  against a wall the fog was read inside the wall (none) and the view was 0.25 off it — the blue went. The renderer now asks
+  the client (`thirdPersonZoom`, given by the backend's `setThirdPersonZoom`), every frame as `Camera.update` does: a block
+  placed behind the player, the eyes' tween, a change of scale move it at once. `src/thirdPersonCamera.ts` casts the played
+  version's 8 rays: 26.4 starts them as far around the eyes as the near plane's corners (`getNearPlane(max(fov, the FOV
+  option)).getTopLeft().length()`, 0.1 at least) and measures each hit from its ray's start, so the camera stays 0.1 out of a
+  wall, in the water, and the blue stays; 26.3 and before start them 0.1 around the eyes and measure from the eyes, so the
+  camera ends a hair inside a wall, without fog, as in the 26.3 game. The blocks' visual shapes from 1.21.4 on
+  (`getVisualShape`, the same in 1.21.4, 26.3 and 26.4: none for glass, copper grates, panes, bars and powder snow, a fence 1
+  high, mud and soul sand full, snow its layers' height), collision shapes before; the distance `camera_distance` × `scale`,
+  a living vehicle's when larger (the renderer had 4 always). The module is out of the page's first download (`water.ts`
+  loads it through `laterCode.ts`: ahead once a world has shown, or at the first third-person view; until then the eyes for
+  the fog, the renderer's own test for the view). 0.02 to 0.08 ms a frame.
+- **`tools/minecraft/dev.sh`**: a scratch server (`ORTHROS_MC_SERVER_PORT`) is sent no PROXY header — FC2M2's entry has
+  `proxyProtocol`, which a vanilla server cannot read.
+
+Measured with SwiftShader, one browser, scratch Mojang servers, about 2 frames a second on the shared machine: a stone block in
+the ocean, the player on it 0.05 past a section's edge, looking east; F5 standing still, 10 times on each build, each frame's
+culling read in the page. r20 drew third-person frames without the water behind him in 8 out of 10, still 6 s later (the 2
+others measured nothing in time); the new build in none, from its first third-person frame; 5 more on 26.3: none. Under water
+with the back 1, 0.7 and 0.3 blocks from a wall: the blue stays on 26.4 (r20: gone), none on 26.3 as in the game. Unchanged
+or better: first person, the front view, spectator in the three views (inside a block too), a boat in the three views,
+teleports and render distance changes (3, 4, 6) in third person, `scale` 0.5 and `camera_distance` 8.
+`sectionOcclusionLifecycle.test.ts` (renderer): F5 standing still culls again and draws the section behind the eyes — it
+fails with the eyes' cull. First download on r20: 0.7 to 0.9 KB more before the title screen (the renderer's part), nothing for
+a join. Not checked: a real GPU, a horse's or happy ghast's own distance, 1.12 to 1.21.4 servers.
+
+On r21 (the client whose startup Helium and Neon lightened): the renderer loads its cinematic runner on demand, so
+`followThirdPersonCamera` reads it as optional (without that, every third-person frame threw: the regression test above caught
+it); `thirdPersonCamera.ts`'s later load is retried by `lazyRetry.ts`'s `retrying`, one load at a time (a link down no longer
+starts an `import()` every tick). Checked on r21's build (2026-12-20, scratch Mojang 26.4 server, SwiftShader): F5 standing
+still 0.05 past a section's edge on flat ground, 10 times, no section missing after the first third-person frame (the camera's
+section, x -16, the occlusion graph's start); under water with the back 1, 0.7 and 0.3 blocks from a stone wall, the camera at
+0.1 out of it and the water's fog kept; glass behind the player: 4 blocks; the wall put back then removed, the camera back to 4
+without the player moving.
+
+### Small visual differences with the game
+
+The source patch `visual-details` (2026-12-20, wave 7): nine differences found by the evening's testers and by the 26.4
+parity work, each read in the 26.4 and 26.3 client jars (`javap`) — the same code in both unless said — and seen in a
+browser before (r20) and after. Its renderer part is in `patches/minecraft-renderer.patch`, its mineflayer part in
+`patches/mineflayer@8.0.0.patch`.
+
+- **A boat's passenger** keeps its camera on its seat. The client took any boat the player rides for one it drives: drawn
+  under the camera, at the camera less the seat it measured — for a passenger, between the player's position, set on the boat
+  at each physics tick only, and the boat's newest position from the server: the boat was drawn ahead —, and the camera eased
+  over 50 ms towards the player's position. At 3 frames a second it trailed by up to 9 blocks. A boat is now the player's own to
+  move only when it drives it, its first rider (`AbstractBoat.getControllingPassenger`; `boatRenderHints.ts`); a passenger's boat
+  is drawn as any other entity, and the camera is held on the player's seat on it as drawn, each frame before anything reads the
+  camera (`renderHints.localRiderSeat`, `riders.ts` `localRiderSeat`, `Entities.localRiderEyes`,
+  `WorldRendererThree.followRiddenVehicle`): the game moves a rider with its vehicle at every tick (`Entity.rideTick`,
+  `positionRider`) and draws both at the frame's partial tick. The same holds for any vehicle ridden and not driven that the
+  client does not draw under the camera (a camel's second seat, a pig not steered, a mob put there by `/ride`); a minecart and
+  a horse stay drawn under the camera (a minecart's passenger's place is set at each of its moves).
+- **What an armour stand wears on its head** — a skull, a pumpkin, a block — sits on its head, not 12 pixels lower on its
+  chest. The renderer's armour stand model gives each bone's pivot from its parent's, the other models from the model's:
+  `relative_pivots` says so and `EntityMesh` adds them up for `headAnchor`. Its parts also turn about the game's pivots now
+  (`ArmorStandModel`): the head about 23 pixels up, its pole 23 to 30 (it was one pixel higher), the body about 24, the legs
+  about 12; a head pose turns what is worn with it.
+- **Parrots on a player's shoulders** (`ParrotOnShoulderLayer`): the game's parrot model in its `ON_SHOULDER` pose — its head
+  turned as the player's, its tail by the player's walk, its wings folded —, its variant's texture, its feet 0.4 of a block to
+  that side on top of the body (0.2 lower crouching), in the model's frame, not leaning with the body; on the players seen, on
+  one's own model in third person and on the player in the inventory; without the hurt overlay, drawn on an invisible player
+  too (`entity/shoulderParrots.ts`, in the older models' chunk with the parrot's model). The player's data says which:
+  `shoulder_parrot_left`/`right` from 1.21.9 (the variant + 1), the parrot's NBT before (`shoulder_left`/`right`; by index in
+  1.12.2 and 1.16.5, whose data names no player field).
+- **A primed TNT minecart** swells in its last half second and is white every other quarter of a second
+  (`TntMinecartRenderer`: `TntRenderer.getSwellAmount`, `isLit`), its block growing from its bottom; primed by its entity event
+  70 (10 before 1.21.2), which `entityPoseEvents.ts` now hands to the renderer (`modelItems.ts` `primeMinecartTnt`,
+  `animateMinecartTnt`, on the entity's clock: held while frozen).
+- **A chest's or shulker box's lid** is shaded as it turns, and a decorated pot's or a bell's body as it wobbles or swings: the
+  game draws them as entities, lit by their normals (`light.glsl`); their colours are now recomputed from the turned normals
+  with the meshers' entity shading (`blockEntityAnimations.ts` `shade`; `getEntityShading`, the Nether's lights too). A lid
+  open has the shade of the base's faces turned the same way.
+- **The player in the inventory** turns red when hurt or dying and burns when on fire, as `EntityPortraitWidget` keeps
+  `hasRedOverlay` and `displayFireAnimation` in its state: the third person model's hurt time and flames, its skin tinted as the
+  world's model is (not its armour, held items or cape: `overlayLayers.ts`), its flames turned to the screen and unlit
+  (`shadeEntityInUi` leaves them).
+- **An allay's or a vex's off-hand item** is drawn, in its other arm (`ItemInHandLayer` draws both hands: `GameModel.bothHands`,
+  `HELD_OFF_ITEM`). Their models' part named `root` is theirs again (`partsOf`; the lookup by name keeps the model's own root,
+  as the game's keyframe animations want): an allay's held item was 23.5 pixels (1.5 blocks) above its hands and its dance
+  swayed about the wrong point, a vex's held item 2.5 pixels low.
+- **A player's head worn by a sulfur cube** is drawn (`SulfurCubeRenderer`: any skull block in its body slot, a player's head
+  with its profile's skin), as the skulls are; a baby on the game's model wearing one too (`addHeadItem`).
+- **A villager's chosen offer** takes the stack out of the hand at once: the player's inventory while a container is open is
+  the container's player slots, both ways (`src/mineflayer/windowInventory.ts`); mineflayer kept them apart until the client
+  closed the window, so the hand, the item's use and its name showed the stack from before (and a window the server closed
+  left them so).
+- **On 26.3, babies, the bogged and the parched swing their arm** as on 26.4: `HumanoidModel.setupAttackAnimation` and
+  `ZombieModel`'s are the same in both jars; `0171` had kept them still on 26.3. **A thrown snowball under `/tick freeze`**
+  stays where it is in the client's world too: mineflayer's own moves of what flies, drops or falls skip an entity the level does
+  not tick (`bot.isEntityFrozen`, `gameClock.ts` `isEntityFrozen`: `TickRateManager.isEntityFrozen`). The drawn snowball held
+  already; its place in `bot.entities` — the crosshair's, the collisions' — fell on, over 60 blocks in 4 s.
+
+The first download on r20: 1,786.4 KB before the title screen (r20: 1,784.9), 1,103.4 more before a world shows (the same); the
+shoulder parrots come with the older models' chunk (`legacyModelsData.ts`), which r21 loads as a join begins.
+
+On r21: the hint of the player's seat is given where r21 keeps the world view's entity events (`appViewerWorld.ts`); the rest as
+above. Checked on r21's build (2026-12-20, scratch Mojang 26.4 server, two players in one browser): a boat's passenger, the camera
+0.600 from the drawn boat in all 91 frames over 81 blocks on ice at 6.5 frames a second (the drawn boat up to 17 blocks behind
+`bot.vehicle`, the gap the review noted); a TNT minecart on a powered activator rail primed at once, its block's scale 1.5 to 1.69
+in the frames before it blew; a snowball under `/tick freeze` held in `bot.entities` (y −53.26) for 3 s, flying on after
+`/tick unfreeze`; a villager's offer chosen: the hand empty at once, the five emeralds back at the window's close; the portrait
+hurt (its colours 82, 71, 77 then 107, 50, 54) and burning (its flames); on a 26.3 client, a skeleton skull, a stone block and a
+carved pumpkin on armour stands' heads, an allay holding a diamond and an apple in its two hands. Not seen again on r21: the
+shoulder parrots, the lids' shading, the 26.3 swings, the sulfur cube's head, the vex.
+
+Checked (2026-12-20, SwiftShader, French, one browser with two players on a scratch Mojang 26.4 server, 26.3 for the swings),
+before on r20's build and after: armour stands with a skeleton skull, a stone block, a carved pumpkin, a player head and an iron
+helmet, and one with a skull and a head pose; an allay holding a diamond and an apple, another with an apple in its off hand only,
+a vex with a sword and a shield; sulfur cubes with a player head and a skeleton skull; two parrots landed on a player's
+shoulders, seen by the other player, in its own third person and in its inventory, facing as its body and looking as its head
+(read in the scene); a TNT minecart primed on a powered activator rail: white every other quarter of a second, its block's scale
+1.5 then 1.74 in the last half second, its bottom kept; a chest and a shulker box opened by the other player: the inside of the
+lid 1.8 times brighter open (the shade of a face down, 0.4, turned to the north's, 0.74), the shulker box's lid face as bright as
+the base's face of the same direction (91 against 89, 68 before); the portrait hit (its colours times 1.3, 0.7, 0.7 during the hurt
+time, read from its canvas) and in fire (its flames); a villager's offer chosen (the hand empty at once, the emeralds back in it as
+the window closed); a snowball thrown, then `/tick freeze` (its place in the client kept for 4 s, its flight going on after
+`/tick unfreeze`); two players in a boat, the passenger's camera 0.60 behind the boat's middle in every frame over 40 blocks at 2.7
+frames a second; on 26.3, a baby zombie, a bogged and two parched attacking: their arm swung after each attack (its progress 0.5
+to 1, 0 before). Not checked: a real GPU; versions before 26.3 (the parrots' NBT of 1.20.4 to 1.21.8 and the indexes of 1.12.2
+and 1.16.5 come from the protocol's data, not played); a camel's second seat, a minecart's rider; the Nether's lights on a
+lid; an allay dancing.
 
 ### What a first visit downloads
 
@@ -5025,8 +5170,9 @@ or at the first piston; an event waits for it 100 ms at most).
   telling (its `setBlock` there lacks the clients' flag). The head stayed in the client's world, solid and drawn:
   `src/blockEntityEvents.ts` removes it when the base is back.
 
-Before 1.13 (the 1.12.2 client) the blocks go to their places without a slide. This browser's single player has no
-working piston: Space Squid does not run them.
+Before 1.13 (the 1.12.2 client) the blocks slide the same way since "1.12.2 as the game" (below): the moving piston is
+`piston_extension` there, a block an id and its metadata. This browser's single player has no working piston: Space Squid
+does not run them.
 
 Checked 2026-12-15 on a scratch vanilla 26.3 server. In a browser (SwiftShader, about 8 frames a second):
 
@@ -5186,7 +5332,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   `minecraft-web-client-dev` (with the game's languages, its vanilla assets — from the builds' cached client jar, else
   the live release's — and title-screen panorama, the installed sound pack and the install's brotli copies;
   `ORTHROS_MC_CLIENT_VERSIONS`, `ORTHROS_MC_SERVER_PORT` and `ORTHROS_MC_SERVER_PACKS` choose the versions offered, a
-  scratch server in place of the first one and its resource packs); `patch` prints the tree's changes as the next
+  scratch server in place of the first one — sent no PROXY header, which a vanilla server cannot read — and its resource
+  packs); `patch` prints the tree's changes as the next
   `src-patches/` file. The client's own unit tests (vitest: `entityInteract.test.ts`, `itemComponents.test.ts`,
   `targeting.test.ts`, `movementPhysics.test.ts`, `attackStrength.test.ts`, `combat.test.ts`, `vanillaInput.test.ts`,
   `chatUtils.test.ts`, `soundsMap.test.ts`, and r5's and r6's beside the modules they test — `merchantOffers.test.ts`,
@@ -10825,7 +10972,10 @@ client jar (javap on the official jar and mappings), now done:
   `StatsCounter.apply` maps a name to its place in that list and the General tab shows them with the modern client's own
   French texts (`stat.minecraft.walk_one_cm`…). Its Items and Mobs tabs stay empty: ViaBackwards (5.13.0) sends a 1.12.2 client
   the custom statistics only (a bot on a 1.12.2 connection received `stat.playOneMinute`, `stat.timeSinceDeath`, nothing for blocks or
-  mobs), as the server of a real 1.12.2 would send more. 1.13-1.15 and 1.17-1.19 are not offered: their General list stays empty.
+  mobs), as the server of a real 1.12.2 would send more. `PlayerPacketRewriter1_13$6` (javap) keeps category 8 alone, the custom
+  statistics, and drops the others: a real 1.12.2 client on FC2M2 has them empty too, its Blocks, Items and Mobs buttons disabled
+  (`GuiStats.initButtons`: a list of size 0), as the client's Items and Mobs tabs are. 1.13-1.15 and 1.17-1.19 are not offered:
+  their General list stays empty.
 - **Recipe book, 1.16.2 to 1.20.4** (`src/core/legacyRecipes.ts`, wired in `recipeBook.ts`; checked on 1.16.5 and 1.20.4).
   `declare_recipes` (each recipe by its string id, group, ingredients as item lists, result) makes the entries the 1.21.2 book's
   screen already reads; `unlock_recipes` (init with highlights, add with a toast, remove, and the four books' settings) fills
@@ -10841,9 +10991,7 @@ client jar (javap on the official jar and mappings), now done:
   versions is offered. **On FC2M2 (ViaBackwards 5.13.0) a 1.20.4 client's crafting categories are wrong**: `RecipeStorage$Recipe.writeCategory`
   writes them as cooking ones (measured: 756 recipes in equipment, 493 in redstone, none in building blocks or misc). A whole
   declaration of at least 20 crafting recipes with neither building blocks nor misc is not believed: the result item's tab sorts them
-  as before 1.19.3. **1.12.2 has no recipe book**: its server sends no recipe list
-  (no `declare_recipes`) and ViaBackwards no `unlock_recipes` to it; the client would need its own recipe registry (not
-  done).
+  as before 1.19.3. 1.12.2's book, which ViaBackwards does not serve, is made by the client: "1.12.2 as the game", below.
 - **Loom before 1.19** (`legacyLoomPatterns`, `StationLayers.tsx`): two kinds of server. A real server before 1.19: `LoomMenu`'s button ids
   are `BannerPattern`'s ordinals (1 to 34 for a banner and a dye; with a pattern item the one pattern the server chose, 35 to 40,
   shown alone and not clickable, as `LoomScreen`'s displaySpecialPattern). A 1.19+ server behind ViaBackwards (FC2M2, the only one an
@@ -10866,3 +11014,132 @@ client jar (javap on the official jar and mappings), now done:
   channel (the slot as a varint) for the survival swap, 1.13 to 1.21.3 `pick_item`; the cocoa is the dye of damage 3 before 1.13.
   ViaBackwards 5.13.0 cancels the older pick packets towards a 1.21.4+ server, so on FC2M2 the survival swap has no effect in any
   case (the hotbar selection and creative still work). Not run in a browser.
+
+### 1.12.2 as the game
+
+Client patch of package `older-1-12-2` (wave 7, 2026-12-20; the integrator numbers it), with `patches/minecraft-renderer.patch`.
+Five things a 1.12.2 client on FC2M2 (Paper 26.3 + ViaVersion/ViaBackwards 5.13.0) showed otherwise than the game, each read in
+the official 1.12.2 client and server jars (javap; MCP's 1.12.2 names as a reading aid, not shipped) and in ViaBackwards' bytecode,
+seen before and after on a scratch copy of FC2M2's Paper and plugins (a flat world raised to y 100: ViaBackwards shows a client
+before 1.17 nothing under y 0).
+
+- **The recipe book** (`src/core/legacyBook12.ts`, `legacyItems12.ts`, `legacyRecipes12.ts`; `recipeBook.ts`, `RecipeBook.tsx`).
+  `Protocol1_13To1_12_2` cancels every recipe packet both ways (RECIPE, UPDATE_RECIPES, PLACE_GHOST_RECIPE, PLACE_RECIPE,
+  RECIPE_BOOK_UPDATE): a real 1.12.2 client on FC2M2 has an empty book whose clicks go nowhere. The client now has 1.12.2's book:
+  - its 432 recipes in `CraftingManager.REGISTRY`'s ids and order (`scripts/orthros/DumpRecipes12.java` runs the game's own
+    `Bootstrap.register` on the two jars, `legacyRecipes12.py` writes the table: the JSON recipes come in the order the jar's file
+    system walks them, reverse alphabetical, which only running it gives), each with its group, its result item's creative tab
+    (`RecipeBookClient.getItemStackTab`: building blocks, redstone, tools and combat as equipment, else misc), and the recipe
+    advancements of the server jar that unlock them;
+  - a 1.12 server's book followed as it sends it (unlock_recipes by registry id; a click sends `craft_recipe_request`, a highlight
+    seen and the settings `crafting_book_data`; its `craft_recipe_response`, a registry id, is the ghost — the 1.21.2 handler, which
+    reads a recipe display, lets a packet without one pass); not run against one (a 1.12 `craft_recipe_response` fed to the client
+    showed its ghost);
+  - else (no unlock_recipes: FC2M2) the 1.12 server's book made here: a recipe unlocks as its advancement does — an ingredient in the
+    inventory (`InventoryChangeTrigger`, as `EntityPlayerMP.sendSlotContents` fires it: any slot of the player's own window that
+    `Container.detectAndSendChanges` finds changed, not its crafting result; nothing while another window is open, then at its
+    closing; and the whole window at a join and at a respawn: `PlayerList.initializeConnectionToPlayer` and `recreatePlayerEntity`
+    call `addSelfToInternalCraftingInventory` at their end, whose `Container.addListener` finds each stack changed from the empty
+    ones it starts with, so a player who joins with logs has their recipes at once), water for the boats (`EnterBlockTrigger`:
+    still water in the player's box), ten slots taken for the chest — with the recipe toast (the result alone: 1.12's
+    `RecipeToast` draws no crafting table) and its highlight, kept in the browser for that server and player
+    (`orthros-mc-recipe-book-12`, as the server keeps a player's book; in single player per world, by its folder, as a world keeps
+    its advancements), the book's open and filter settings too;
+  - a click fills the grid as `ServerRecipeBookHelper` does: the grid's items back first, each to a stack of the same item,
+    metadata and tag with room (`InventoryPlayer.storeItemStack`: the held slot's, the off hand's — in the player's own window: a
+    crafting table's has no off-hand slot —, then the 36 slots in order), else to the first empty slot; nothing done unless all of
+    them have room (the 1.12 server checks each stack alone, then loses what finds no room left: never done here); the recipe from
+    the grid's **top left** (not centred as from 1.13), each cell with one item — the same recipe again: one more, Shift: as many
+    as the items make, capped by the stack sizes —, the items chosen as `RecipeItemHelper` matches them (the lowest id and metadata
+    first: a Shift on planks for a chest may give oak cells and birch cells), each taken from the first inventory slot that has it
+    with no tag of the game's (`findSlotMatchingUnusedItem`: a stack with a lore, say, is counted but not taken, as in 1.12;
+    ViaVersion's own keys, `VV|…` and `VB|…`, which FC2M2 puts on every item it sends, are no tag of the game's). It is done with the
+    window clicks a player would make (`planPlacement12`: pick up, right clicks, a left drag over cells that take the same share,
+    the rest put back; never a drop), sent at once without waiting for the transactions FC2M2 never sends (ViaBackwards'
+    `handle-pings-as-inv-acknowledgements` is off); the server applies them and sends the slots back. A recipe the items do not
+    make empties the grid and shows its ghost, at the top left as `GuiRecipeBook.setupGhostRecipe` places it. 68 clicks for a
+    Shift on a chest from two stacks of oak and one of birch planks, 4 for a Shift on sticks from two full stacks; at most 194 in
+    63,000 random placements replayed through prismarine-windows against a model of the 1.12.2 helper (each window ending as the
+    helper leaves it). Paper's `packet-limiter` kicks at 500 packets a second on average over 7 s (`IntervalledCounter.getRate`:
+    the packets of the interval over its seconds), FC2M2's setting;
+  - the crafting book only (1.12 has no furnace book), on the inventory and the crafting table; the tabs' icons are 1.12's creative
+    tabs' (one each: iron axe, bricks, lava bucket, redstone); items with their metadata (`ShownStack.metadata`: birch planks are
+    planks of 2), and 1.12 items named in tooltips by today's item of their variant (`itemTooltipLines.ts` `typeName`:
+    "Planches de chêne", not minecraft-data's "Wooden Planks"; the inventory's tooltips with them). Not done: the recipe pop-up
+    keeps today's look (1.12's shows each recipe's result only).
+- **Pistons** (`blockEntityEvents.ts`, `movingPistons.ts`, `mineflayer/pistonPushes.ts`): the slide and the head a sticky
+  piston could not pull were the 1.13+ client's only. 1.12's names and states are read: the moving piston is `piston_extension`,
+  a state is an id << 4 | metadata found in minecraft-data's legacy table (`legacyStateOf`), the renderer is given each block's
+  flattened name (`currentBlockState`), a chunk's moving piston has `blockId`/`blockData` (ViaBackwards' `PistonHandler`), and 1.12
+  has no short head among its states. `BlockPistonBase.eventReceived` and `doMove` of the 1.12 client move the same blocks as
+  today's `triggerEvent`; on FC2M2 the server's `setBlock` without the clients' flag removes the head of a sticky piston whose pull
+  fails (slime with a block stuck to it facing obsidian), and the client removes it too.
+- **Falling blocks** (`appViewer.ts`): before 1.13 an object of type 70's data is its block's id + its metadata << 12
+  (`Block.getStateId`, read back with `getStateById`); the client took it for a state id (sand, 12, drew a flat placeholder). It
+  is turned into the client's state id, id << 4 | metadata: sand, red sand, gravel, a chipped anvil facing west, lime concrete
+  powder fall as themselves.
+- **Patterned banners as items** (renderer `three/bannerItems.ts`): before 1.13 every banner is the item `banner`, its colour its
+  BlockEntityTag's `Base`, else its damage (`ItemBanner.getBaseColor`, dye damages, black first); the patterned look took only
+  `<colour>_banner` names, so the hotbar, the inventory and the hand showed them plain (banners in the world, and shields, were
+  already right). It now names the 1.12 banner by its colour.
+- **Sleeping before 1.14** (`entityPoseEvents.ts` `legacySleep`, `bedView.ts`, `mineflayer/playerState.ts`, `gameCamera.ts`,
+  `water.ts`; renderer `entityPoses.ts`, `cameraShake.ts`): ViaBackwards turns a sleeping_pos into the use_bed packet
+  (`EntityPacketRewriter1_14`) and the wake-up into the animation; mineflayer told the client of the sleep, but put the player at the
+  bed block's corner with no pose, his eyes standing. As the 1.12 client (`EntityPlayer.trySleep`): the sleeper is put 0.6875 over
+  the bed's head block, 0.4 from its middle towards the head's end (another player at the middle, where today's renderer lays a
+  sleeper), his eyes at 0.2 (`getEyeHeight`), lying (`legacySleeping`, which the renderer's poses read as the sleeping pose) until
+  the wake-up, death or respawn. The camera is `EntityRenderer.orientCamera`'s: turned to the bed's foot, level, 0.7 over the eyes
+  (the eye height + 1, 0.3 down; today's is 0.15: the player state's `bedCameraLift`), in every perspective (the sleeper's branch
+  comes before the third person's: the renderer is given the first person while he sleeps, the player's own back at the wake-up), and
+  before 1.14 the camera's eye height follows the player's at once (no easing: it read `getEyeHeight` each frame). No block overlay
+  while asleep, in every version (`ScreenEffectRenderer.submit` skips a sleeping camera entity; 1.12's
+  `isEntityInsideOpaqueBlock` is false asleep): the 1.12 sleeper's eight points reach the block past the bed's head, and a wall
+  there filled the screen.
+
+Checked 2026-12-20 on the scratch server (1.12.2 client, SwiftShader, browser sessions before and after; screenshots kept by the
+package's report):
+
+- before (the r20 sources): sand, red sand, gravel, a chipped anvil and lime concrete powder fell as flat placeholders (data 12,
+  4108, 13, 20625, 20732 taken for states); patterned banner items plain in the hotbar, the inventory and the hand; a piston's
+  event gave the renderer no slide, and a sticky piston whose pull failed left its head in the client's world, air on the server;
+  asleep, the player at the bed block's corner with standing eyes; no recipe book button; the Items and Mobs tabs inactive;
+- after: the five falling blocks drawn as themselves (states 192, 193, 208, 2325, 4037); the banner items patterned; each piston
+  event a slide (the renderer's moving blocks for three or four frames), the failed pull's head gone; asleep, the player 0.4 from
+  the head block's middle, eyes at 0.2, the camera 0.7 over them looking to the bed's foot, in first person though the third was
+  chosen (back at the wake-up), no wall overlay with a redstone block past the bed's head; another 1.12.2 player (a raw client)
+  lying in a bed facing east; the book's button on the inventory and the crafting table, none on the furnace; recipes unlocked by
+  logs, cobblestone, planks and sticks with their toast; a log placed at the top left of the 2x2 grid, all five with Shift; the
+  sticks' planks in its left column; the lever's ghost (stick and cobblestone at the top left), the grid's planks back in the
+  inventory; a crafting table at the top left of the 3x3 grid, Shift giving two cells of 32 oak and two of 32 birch planks; the
+  recipes named in French (Bâton, Établi, Plaque de pression en chêne…); after a reload the book as it was (32 recipes, open).
+
+The review's fixes, checked the same day on a new scratch copy (browser session after only; the server's own count read by RCON):
+
+- the book's placement replayed against a model of the 1.12.2 helper on random inventories (both grids, the off hand, renamed and
+  lored stacks, ViaVersion's keys, presses repeated): before, 885 of 11,042 placements ended otherwise than the helper leaves them
+  (a stack the plan had emptied taken again until its guard ran out: half a grid; a renamed stack merged into a plain one, the
+  cursor left holding items; up to 1,269 clicks); after, none of 63,254;
+- a Shift on sticks with two stacks of 64 oak planks in the hotbar: 64 and 64 in the grid's left column, the server crafting 256
+  sticks from it; a stick with 5 planks and 3 renamed ones in the grid: the 5 on the off hand's 10, the renamed 3 in the first
+  empty slot, the stick's planks from the next plain stack (the server's off hand 15, slot 0 the renamed 3, slot 9 18); a Shift on
+  a chest at a crafting table from 20 and 64 oak and 64 birch planks: five cells of 16 oak and three of 16 birch, the server
+  crafting 16 chests;
+- the book emptied in the browser, a player with logs, cobblestone and birch planks joining again: their 22 recipes unlocked at
+  once with the toast, which shows the result alone; nine slots taken: no chest, the tenth: the chest; the player in still water:
+  the six boats; a 1.12 `craft_recipe_response` fed to the client: its ghost, no error; a 1.12.2 world of the browser's single
+  player: its own book (`world:/data/worlds/Livre A|…`), a log's planks placed at the grid's top left.
+
+Not checked: a real 1.12 server (the book's server path), a respawn's whole window in a browser (the unit test gives the join's), a
+chunk bringing a piston in the middle of its move, the recipe pop-up's 1.12 look (not done). A world opened from a file is at
+`/world` in the browser's single player: all such worlds share one book.
+
+On r21: the book's wiring follows `recipeBook.ts`'s r21 form (`onBotCreated`; a 1.12 server's `unlock_recipes` kept by
+`earlyBotPackets.ts` before the module came are given to the book too; its chunk's load retried by `lazyRetry.ts`), and the
+falling block's data is converted where r21 keeps the spawn packets' object data from the bot's creation (`appViewerWorld.ts`,
+the version read at the packet). Checked on r21's build (2026-12-20, a scratch copy of FC2M2's Paper 26.3 with ViaVersion and
+ViaBackwards 5.13.0, a 1.12.2 client): logs and cobblestone given: 11 recipes and the toast (the result alone); the stored book
+emptied and the player joining again with planks too: 22 recipes at the join; Shift on sticks with two stacks of 64 planks:
+64 and 64 in the grid's left column; sand, red sand, gravel, a chipped anvil and lime concrete powder falling as states 192, 193,
+208, 2326 and 4037; two patterned banners drawn in the hotbar and the hand; a sticky piston's push and pull, each a slide in the
+renderer; asleep, the player 0.4 from the head block's middle, eyes 0.2, the camera 0.9 above his feet, first person in place of
+the third chosen, no wall overlay, the third person back at the wake-up.
