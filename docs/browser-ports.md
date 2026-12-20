@@ -4693,7 +4693,7 @@ The source patch `0175-evening-interface.patch` (2026-12-16): nine defects two t
   box is his pose's at a scale of 1 whatever his `scale` attribute, as the game divides his by it; the pose is the client's
   own (`getBotPose`), which Space Squid and the versions before 1.14 never send him. It
   shares the mount preview's WebGL renderer, so opening the inventory makes no new one; 0.1 ms a frame on the page's thread.
-  Not done: the red of a hit and the flames on it.
+  Not done then: the red of a hit and the flames on it (since: "Small visual differences with the game").
 - **A block held, worn or dropped gives its geometry back** (`getItemMesh`'s `cleanup`, `blockItemCleanup`): one is
   made for each, and only flat items' were. Third person, a block changed in the player's hand, in an armour stand's and on
   its head, 16 times: 185 WebGL buffers more in r19, none now; nothing more in the inventory's context after 35 openings.
@@ -4726,7 +4726,8 @@ creative tab. Not checked: a browser with raw input, a real GPU, 1.12 to 1.20 se
 
 Seen on the way, in r19 already, not fixed: what an armour stand wears on its head other than a helmet (a skull, a pumpkin, a
 block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot from the waist (`[0, 12, 0]`), where
-`headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'.
+`headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'. (Mended since: "Small visual
+differences with the game".)
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
@@ -4758,7 +4759,8 @@ part is in `patches/minecraft-renderer.patch`.
   a row of pixels, of the same colours in the game's textures; smooth lighting gave them two shades, which fought for the same
   depth: the flickering line. The single, trapped and ender chests have `ChestModel`'s whole boxes (open, they had no inside),
   the shulker boxes their rims and their inside, and the blocks against them are no longer culled (`blockEntityTextures.ts`,
-  `faceOcclusion.ts`): an open one showed the sky. Not done: a lid turned open keeps the shading it has closed.
+  `faceOcclusion.ts`): an open one showed the sky. Not done then: a lid turned open kept the shading it has closed (since:
+  "Small visual differences with the game").
 - **Large stacks in the dark**: every mesh of an entity that uses the world's shared material gets the entity's own copy of it
   (`entityLightController.ts`); the third copy of a stack and the next ones stayed white.
 - **Rockets, a ghast's and a blaze's fireballs, eyes of ender** are drawn from their item, as the other thrown items
@@ -4773,6 +4775,84 @@ rocket. Standing on the idle boat for 5 s after seven landings: 0 corrections in
 it. Also after only: the items, the chests, the bed and the boat on a 26.3 server; in browser worlds the items, the chest,
 the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
 sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
+
+### Small visual differences with the game
+
+The source patch `visual-details` (2026-12-20, wave 7): nine differences found by the evening's testers and by the 26.4
+parity work, each read in the 26.4 and 26.3 client jars (`javap`) — the same code in both unless said — and seen in a
+browser before (r20) and after. Its renderer part is in `patches/minecraft-renderer.patch`, its mineflayer part in
+`patches/mineflayer@8.0.0.patch`.
+
+- **A boat's passenger** keeps its camera on its seat. The client took any boat the player rides for one it drives: drawn
+  under the camera, at the camera less the seat it measured — for a passenger, between the player's position, set on the boat
+  at each physics tick only, and the boat's newest position from the server: the boat was drawn ahead —, and the camera eased
+  over 50 ms towards the player's position. At 3 frames a second it trailed by up to 9 blocks. A boat is now the player's own to
+  move only when it drives it, its first rider (`AbstractBoat.getControllingPassenger`; `boatRenderHints.ts`); a passenger's boat
+  is drawn as any other entity, and the camera is held on the player's seat on it as drawn, each frame before anything reads the
+  camera (`renderHints.localRiderSeat`, `riders.ts` `localRiderSeat`, `Entities.localRiderEyes`,
+  `WorldRendererThree.followRiddenVehicle`): the game moves a rider with its vehicle at every tick (`Entity.rideTick`,
+  `positionRider`) and draws both at the frame's partial tick. The same holds for any vehicle ridden and not driven that the
+  client does not draw under the camera (a camel's second seat, a pig not steered, a mob put there by `/ride`); a minecart and
+  a horse stay drawn under the camera (a minecart's passenger's place is set at each of its moves).
+- **What an armour stand wears on its head** — a skull, a pumpkin, a block — sits on its head, not 12 pixels lower on its
+  chest. The renderer's armour stand model gives each bone's pivot from its parent's, the other models from the model's:
+  `relative_pivots` says so and `EntityMesh` adds them up for `headAnchor`. Its parts also turn about the game's pivots now
+  (`ArmorStandModel`): the head about 23 pixels up, its pole 23 to 30 (it was one pixel higher), the body about 24, the legs
+  about 12; a head pose turns what is worn with it.
+- **Parrots on a player's shoulders** (`ParrotOnShoulderLayer`): the game's parrot model in its `ON_SHOULDER` pose — its head
+  turned as the player's, its tail by the player's walk, its wings folded —, its variant's texture, its feet 0.4 of a block to
+  that side on top of the body (0.2 lower crouching), in the model's frame, not leaning with the body; on the players seen, on
+  one's own model in third person and on the player in the inventory; without the hurt overlay, drawn on an invisible player
+  too (`entity/shoulderParrots.ts`, in the later models' chunk with the parrot's model). The player's data says which:
+  `shoulder_parrot_left`/`right` from 1.21.9 (the variant + 1), the parrot's NBT before (`shoulder_left`/`right`; by index in
+  1.12.2 and 1.16.5, whose data names no player field).
+- **A primed TNT minecart** swells in its last half second and is white every other quarter of a second
+  (`TntMinecartRenderer`: `TntRenderer.getSwellAmount`, `isLit`), its block growing from its bottom; primed by its entity event
+  70 (10 before 1.21.2), which `entityPoseEvents.ts` now hands to the renderer (`modelItems.ts` `primeMinecartTnt`,
+  `animateMinecartTnt`, on the entity's clock: held while frozen).
+- **A chest's or shulker box's lid** is shaded as it turns, and a decorated pot's or a bell's body as it wobbles or swings: the
+  game draws them as entities, lit by their normals (`light.glsl`); their colours are now recomputed from the turned normals
+  with the meshers' entity shading (`blockEntityAnimations.ts` `shade`; `getEntityShading`, the Nether's lights too). A lid
+  open has the shade of the base's faces turned the same way.
+- **The player in the inventory** turns red when hurt or dying and burns when on fire, as `EntityPortraitWidget` keeps
+  `hasRedOverlay` and `displayFireAnimation` in its state: the third person model's hurt time and flames, its skin tinted as the
+  world's model is (not its armour, held items or cape: `overlayLayers.ts`), its flames turned to the screen and unlit
+  (`shadeEntityInUi` leaves them).
+- **An allay's or a vex's off-hand item** is drawn, in its other arm (`ItemInHandLayer` draws both hands: `GameModel.bothHands`,
+  `HELD_OFF_ITEM`). Their models' part named `root` is theirs again (`partsOf`; the lookup by name keeps the model's own root,
+  as the game's keyframe animations want): an allay's held item was 23.5 pixels (1.5 blocks) above its hands and its dance
+  swayed about the wrong point, a vex's held item 2.5 pixels low.
+- **A player's head worn by a sulfur cube** is drawn (`SulfurCubeRenderer`: any skull block in its body slot, a player's head
+  with its profile's skin), as the skulls are; a baby on the game's model wearing one too (`addHeadItem`).
+- **A villager's chosen offer** takes the stack out of the hand at once: the player's inventory while a container is open is
+  the container's player slots, both ways (`src/mineflayer/windowInventory.ts`); mineflayer kept them apart until the client
+  closed the window, so the hand, the item's use and its name showed the stack from before (and a window the server closed
+  left them so).
+- **On 26.3, babies, the bogged and the parched swing their arm** as on 26.4: `HumanoidModel.setupAttackAnimation` and
+  `ZombieModel`'s are the same in both jars; `0171` had kept them still on 26.3. **A thrown snowball under `/tick freeze`**
+  stays where it is in the client's world too: mineflayer's own moves of what flies, drops or falls skip an entity the level does
+  not tick (`bot.isEntityFrozen`, `gameClock.ts` `isEntityFrozen`: `TickRateManager.isEntityFrozen`). The drawn snowball held
+  already; its place in `bot.entities` — the crosshair's, the collisions' — fell on, over 60 blocks in 4 s.
+
+The first download: 1,786.4 KB before the title screen (r20: 1,784.9), 1,103.4 more before a world shows (the same); the shoulder
+parrots come with the later models' chunk.
+
+Checked (2026-12-20, SwiftShader, French, one browser with two players on a scratch Mojang 26.4 server, 26.3 for the swings),
+before on r20's build and after: armour stands with a skeleton skull, a stone block, a carved pumpkin, a player head and an iron
+helmet, and one with a skull and a head pose; an allay holding a diamond and an apple, another with an apple in its off hand only,
+a vex with a sword and a shield; sulfur cubes with a player head and a skeleton skull; two parrots landed on a player's
+shoulders, seen by the other player, in its own third person and in its inventory, facing as its body and looking as its head
+(read in the scene); a TNT minecart primed on a powered activator rail: white every other quarter of a second, its block's scale
+1.5 then 1.74 in the last half second, its bottom kept; a chest and a shulker box opened by the other player: the inside of the
+lid 1.8 times brighter open (the shade of a face down, 0.4, turned to the north's, 0.74), the shulker box's lid face as bright as
+the base's face of the same direction (91 against 89, 68 before); the portrait hit (its colours times 1.3, 0.7, 0.7 during the hurt
+time, read from its canvas) and in fire (its flames); a villager's offer chosen (the hand empty at once, the emeralds back in it as
+the window closed); a snowball thrown, then `/tick freeze` (its place in the client kept for 4 s, its flight going on after
+`/tick unfreeze`); two players in a boat, the passenger's camera 0.60 behind the boat's middle in every frame over 40 blocks at 2.7
+frames a second; on 26.3, a baby zombie, a bogged and two parched attacking: their arm swung after each attack (its progress 0.5
+to 1, 0 before). Not checked: a real GPU; versions before 26.3 (the parrots' NBT of 1.20.4 to 1.21.8 and the indexes of 1.12.2
+and 1.16.5 come from the protocol's data, not played); a camel's second seat, a minecart's rider; the Nether's lights on a
+lid; an allay dancing.
 
 ### What a first visit downloads
 
