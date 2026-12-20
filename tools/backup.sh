@@ -7,7 +7,7 @@
 #
 # Usage (as root): tools/backup.sh <command> [...]
 #   setup                      once: the password, the repository, the nightly timer (run again: nothing redone)
-#   snapshot [-m <note>]       a snapshot now (tag manual: never forgotten); the note is a tag too
+#   snapshot [-m <note>]       a snapshot now (tag manual: kept 14 days, then like the others); the note is a tag too
 #   daily                      the timer's run: a snapshot (tag daily), then the retention policy
 #   list                       the snapshots
 #   diff <a> <b>               what changed between two snapshots (ids, or latest)
@@ -52,9 +52,10 @@ EXCLUDES=("$ROOT/build" "$ROOT/node_modules" "$ROOT/tests/generated" "$ROOT/.cla
   /var/lib/private/orthros/brcache /var/lib/private/orthros/covers /var/lib/private/orthros/builds
   "$FC2M2/cache" "$FC2M2/*.jar.bak"
   '/var/lib/private/orthros-goldsrc/*/game' '/var/lib/orthros-openmw/*/gamedata')
-# Retention: every snapshot of the last 14 days, then one a week for 8 weeks, one a month for 2 years; the manual ones
-# and those taken before a restore, always.
-KEEP=(--keep-daily 14 --keep-weekly 8 --keep-monthly 24 --keep-tag manual --keep-tag pre-restore)
+# Retention (owner, 2026-12-20, D199): every snapshot of the last 14 days (manual ones included), then one a day for 7
+# days, one a week for 4 weeks, one a month for 6 months; those taken before a restore, always. Manual snapshots used to
+# be kept forever: 136 of 148 on 2026-12-20, ~20 GB of the repository.
+KEEP=(--keep-within 14d --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --keep-tag pre-restore)
 
 die() { echo "backup: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run as root (the services' state is readable by root only)"; }

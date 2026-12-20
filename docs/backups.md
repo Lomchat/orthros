@@ -34,8 +34,10 @@ was held still that long. A nightly run with a parent takes about 2 minutes.
 
 `orthros-backup.timer` runs `tools/backup.sh daily` every night at 04:40 (up to 15 min later; `Persistent=true`: a run
 missed while the machine was off happens at boot): a snapshot tagged `daily`, then the retention policy and a prune.
-Kept: every snapshot of the last 14 days, one per week for 8 weeks, one per month for 24 months, and always those
-tagged `manual` (taken by hand) or `pre-restore` (taken automatically before an in-place restore). The service runs
+Kept (since 2026-12-20, D199): every snapshot of the last 14 days, those `manual` (taken by hand) included, then one per
+day for 7 days, one per week for 4 weeks, one per month for 6 months, and always those tagged `pre-restore` (taken
+automatically before an in-place restore). A manual snapshot older than 14 days goes like the others: it was kept
+forever until then (136 of 148 snapshots, about 20 GB of the repository on that day). The service runs
 niced (`Nice=19`, idle I/O, batch CPU) on 4 cores at most (`GOMAXPROCS=4`): this machine is shared.
 
 `systemctl list-timers orthros-backup.timer` shows the next run; `journalctl -u orthros-backup` the last ones. A run
