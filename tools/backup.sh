@@ -24,6 +24,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+FC2M2=${ORTHROS_FC2M2_DIR:-/srv/minecraft_servers/server_pc}
 export RESTIC_REPOSITORY=${ORTHROS_RESTIC_REPOSITORY:-$ROOT/backups/restic}
 export RESTIC_PASSWORD_FILE=${ORTHROS_RESTIC_PASSWORD_FILE:-$ROOT/backups/restic-password}
 export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$ROOT/backups/cache}
@@ -36,15 +37,20 @@ HOST=orthros                       # (one name whatever the machine's: the reten
 # the server's start — a restored stable pin goes back to auto) and the linked game trees their runners rebuild at each
 # start. A Minecraft private world (orthros-minecraft@) being played is read while its server may write it (it saves
 # every 5 minutes and when it stops): a chunk written during the read may be torn in that snapshot; a stopped world —
-# most of the time — is read whole.
+# most of the time — is read whole. FC2M2, the shared Minecraft server (/srv/minecraft_servers/server_pc, minecraft-pc
+# .service; its settings also in /srv/minecraft_servers' Git repository): its world, settings and plugins, read while the server is told to write nothing
+# (save-off, then save-all flush, through its RCON; save-on again whatever happens — fc2m2_hold below): a whole world in
+# every snapshot, its players never stopped.
 SOURCES=("$ROOT" /var/lib/private/orthros /var/lib/private/orthros-goldsrc /var/lib/orthros-openmw /etc/orthros-openmw.env
   /var/lib/private/orthros-minecraft
+  "$FC2M2" /etc/systemd/system/minecraft-pc.service
   /etc/systemd/system/orthros.service /etc/systemd/system/orthros-snapshot-jobs.service
   /etc/systemd/system/orthros-goldsrc@.service /etc/systemd/system/orthros-openmw@.service /etc/systemd/system/orthros-minecraft@.service
   /etc/systemd/system/orthros-backup.service /etc/systemd/system/orthros-backup.timer)
 EXCLUDES=("$ROOT/build" "$ROOT/node_modules" "$ROOT/tests/generated" "$ROOT/.claude/worktrees"
   "$ROOT/backups/restic" "$ROOT/backups/cache" "$ROOT/backups/mnt" "$ROOT/backups/restore-*" "$ROOT/backups/restic-password"
   /var/lib/private/orthros/brcache /var/lib/private/orthros/covers /var/lib/private/orthros/builds
+  "$FC2M2/cache" "$FC2M2/*.jar.bak"
   '/var/lib/private/orthros-goldsrc/*/game' '/var/lib/orthros-openmw/*/gamedata')
 # Retention: every snapshot of the last 14 days, then one a week for 8 weeks, one a month for 2 years; the manual ones
 # and those taken before a restore, always.
@@ -54,6 +60,27 @@ die() { echo "backup: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run as root (the services' state is readable by root only)"; }
 need_repo() { [ -f "$RESTIC_REPOSITORY/config" ] || die "no repository in $RESTIC_REPOSITORY: tools/backup.sh setup"; }
 
+# FC2M2's world held still while it is read: the server keeps playing, writes nothing to disk until save-on (what its
+# players do meanwhile is saved then). Skipped when the server is not running (its files are then whole) or its RCON does
+# not answer (the snapshot reads the files as they are, as before). save-on is sent on every way out of the script.
+FC2M2_HELD=0 STAGE=''
+# (every way out of the script — an error, Ctrl-C, systemd's stop — gives FC2M2 its saves back and removes a restore's stage)
+on_exit() { [ "$FC2M2_HELD" = 1 ] && fc2m2_release; [ -n "$STAGE" ] && rm -rf "$STAGE"; return 0; }
+trap on_exit EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+fc2m2_hold() {
+  [ -x "$FC2M2/rcon.py" ] && systemctl is-active --quiet minecraft-pc || return 0
+  local out
+  out=$(cd "$FC2M2" && timeout 20 ./rcon.py save-off 2>&1) || { echo "backup: FC2M2's RCON did not answer ($out): its world read as it is" >&2; return 0; }
+  FC2M2_HELD=1
+  out=$(cd "$FC2M2" && timeout 120 ./rcon.py 'save-all flush' 2>&1) || true
+  case $out in *'Saved the game'*) echo "backup: FC2M2 saved, holding its world still" >&2 ;;
+    *) echo "backup: FC2M2's save-all flush answered: $out" >&2 ;; esac
+}
+fc2m2_release() {
+  FC2M2_HELD=0
+  (cd "$FC2M2" && timeout 20 ./rcon.py save-on >/dev/null 2>&1) || echo "backup: FC2M2's save-on failed: send it by hand (./rcon.py save-on)" >&2
+}
+
 snapshot() { # <tag> [note]
   local tag=$1 note=${2:-} src args=()
   for src in "${SOURCES[@]}"; do [ -e "$src" ] && args+=("$src"); done
@@ -61,7 +88,12 @@ snapshot() { # <tag> [note]
   args+=(--host "$HOST" --tag "$tag")
   [ -n "$note" ] && args+=(--tag "note:${note//,/;}")
   # (exit 3: some files unreadable — gone while read, say — and the snapshot saved without them)
-  nice -n 10 ionice -c 3 restic backup "${args[@]}" || { local rc=$?; [ $rc = 3 ] || return $rc; echo "backup: snapshot saved, some files unreadable (above)" >&2; }
+  fc2m2_hold
+  local rc=0
+  nice -n 10 ionice -c 3 restic backup "${args[@]}" || rc=$?
+  [ "$FC2M2_HELD" = 1 ] && fc2m2_release
+  [ $rc = 0 ] && return 0
+  [ $rc = 3 ] || return $rc; echo "backup: snapshot saved, some files unreadable (above)" >&2
 }
 
 # (restic 0.16's diff takes ids only: latest made the newest snapshot's)
@@ -87,8 +119,7 @@ restore() { # <snapshot> <path> [--to <dir>] [--yes]
     echo "restored to $to$target"; return
   fi
   # (staged beside the data, the same disk: a whole game restored without crossing disks, then synchronized)
-  STAGE="$ROOT/backups/restore-$(date +%Y%m%d-%H%M%S)"
-  trap 'rm -rf "$STAGE"' EXIT
+  STAGE="$ROOT/backups/restore-$(date +%Y%m%d-%H%M%S)" # (removed on the way out: on_exit)
   restic restore "$snap" --target "$STAGE" --include "$target"
   src="$STAGE$target"
   [ -e "$src" ] || [ -L "$src" ] || die "$target: not in snapshot $snap"

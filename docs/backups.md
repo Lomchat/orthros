@@ -14,7 +14,8 @@ header lists the commands); the README's « Sauvegardes » section is the short 
 | `/var/lib/private/orthros-goldsrc` | the GoldSrc dedicated servers' state | `*/game`: the linked game trees, rebuilt at each start |
 | `/var/lib/orthros-openmw` | the OpenMW gateways' worlds, accounts, operator credentials, configuration | `*/gamedata`: the linked game trees, rebuilt at each start |
 | `/var/lib/private/orthros-minecraft` | the Minecraft private worlds (each account's world folders: `orthros-world.json` and the game server's files; a deleted world, renamed `*.deleted-<time>`, until the manager's next start removes it). A world being played may be read while its server writes it (a torn chunk in that snapshot); a stopped one is read whole | |
-| `/etc` | `orthros-openmw.env` and the `orthros*` systemd units | |
+| `/srv/minecraft_servers/server_pc` | FC2M2, the shared Minecraft server (Paper, `minecraft-pc.service`): its world, settings (`server.properties` with its RCON password: the repository is encrypted), plugins and their data, logs, `paper.jar` and its libraries. Read while the server writes nothing: `save-off`, then `save-all flush`, through its RCON, and `save-on` again on every way out of the script, a failure or Ctrl-C included — its players keep playing, what they do meanwhile is saved at `save-on`. A whole world in every snapshot; when the server is stopped its files are whole anyway, and when its RCON does not answer the files are read as they are (said in the log) | `cache/` (Paper's patched server jar, remade at start), `*.jar.bak` (the 1.21.11 jar, also in `../backups/server_pc-1.21.11-2026-12-10.tar.gz`) |
+| `/etc` | `orthros-openmw.env`, the `orthros*` systemd units and `minecraft-pc.service` | |
 
 Repository: `backups/restic/` (same NVMe disk as `data/`), password `backups/restic-password` (root, 0600), cache
 `backups/cache/`. `backups/` is mode 0700 and ignored by Git (`/backups`, no trailing slash: a link of that name is
@@ -25,7 +26,9 @@ and a snapshot costs only the chunks that changed since the previous one. Game d
 WAD archives), so the repository is about the size of what it holds. Measured on 2026-10-26 (restic 0.16.4, 4 cores):
 the first snapshot read 114,691 files, 72.9 GiB (the hard-link copy of four games and duplicated installers counted
 again), of which 29.9 GiB of distinct content, stored as 22.3 GiB, in 3 min 43 s; the next one, nothing changed but a
-few state files, 5.6 s and 87 KiB.
+few state files, 5.6 s and 87 KiB. On 2026-12-20, the first snapshot with FC2M2 (a new set of paths: no parent snapshot,
+every file read again) read 259,653 files, 121.4 GiB, in 3 min 16 s, and added 1.21 GiB (869 MiB stored); FC2M2's world
+was held still that long. A nightly run with a parent takes about 2 minutes.
 
 ## Schedule and retention
 
@@ -61,6 +64,11 @@ Restoring:
 - **A service's state** (e.g. an OpenMW world, a Minecraft private world): stop its unit first (`systemctl stop
   orthros-openmw@<manifest>`, `systemctl stop orthros-minecraft@<manifest>` — its worlds saved as it stops —), restore,
   start it again — a running service would overwrite or not see the restored files.
+- **FC2M2's world** (`/srv/minecraft_servers/server_pc/world`): see who plays first (`./rcon.py list` in its folder),
+  `systemctl stop minecraft-pc`, `tools/backup.sh restore <id> /srv/minecraft_servers/server_pc/world`, then
+  `systemctl start minecraft-pc` (owners and modes come back as they were: `minecraft`). Checked on 2026-12-20: the
+  whole folder restored with `--to` booted on a scratch port (Java 25, `server-port` changed, RCON off) and loaded its
+  world and plugins without an error.
 - **Everything after a disaster** (the folder deleted, the disk replaced): the repository lives on the same disk, so
   first recover `backups/` itself (see Limits); then
   `restic -r <repository> --password-file <file> restore latest --target /` puts every path back where it was.
@@ -89,3 +97,7 @@ the OpenMW state under `build/openmw` (erased by `make clean`), and as the only 
 games' folders (`data_installers/game-library-backup`, made after the 2026-10-02 incident: it survived a deletion of
 `data_games` but shared every file with it — a file changed in place was changed in the "backup" too). It was removed
 once the first snapshot was checked. DECISIONS.md D105.
+
+FC2M2 joined the snapshots on 2026-12-20 (owner, D198): until then its world's only copies were the manual archive
+`/srv/minecraft_servers/backups/server_pc-1.21.11-2026-12-10.tar.gz`, made before its move to 26.3, and the plugins-only
+copies beside it. Nothing leaves this server yet (owner, 2026-12-20): see Limits.
