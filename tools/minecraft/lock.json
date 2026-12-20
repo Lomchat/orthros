@@ -210,6 +210,25 @@
       "file": "pistonPushReactions.json",
       "sha256": "9be38425ce9ba84a5ec6ad83fec78b7316236337da1f6e3b19baa39f3cc20f27"
     },
+    "redstoneTables": {
+      "version": "1.21.4",
+      "generator": "tools/minecraft/redstone-tables.mjs (with DumpRedstoneTables.java), run on the vanilla server of that version: its jar and its ProGuard mappings (the version is obfuscated) pinned here, downloaded once into the builds' cache (official-server.mjs) — read, never served",
+      "output": "dist/lib/redstone/blockTables.json of the client's single player server (Space Squid: patches/@zardoy__flying-squid@0.0.141.patch), in single player's own chunk",
+      "about": "what Space Squid's redstone needs of each block state of the version it speaks (1.21.4): conducting redstone, the faces' support (full, centre, rigid), signal sources and comparator outputs, the collision shape being a whole block, replaceable, sky light, a note block's instrument under it, and each block's class (DoorBlock, ButtonBlock…) with the materials of doors, trapdoors, buttons and plates (BlockSetType: by hand, arrows, plate sensitivity, sounds), fence gates' woods, buttons' times and weighted plates' weights",
+      "server": {
+        "url": "https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar",
+        "sha1": "4707d00eb834b446575d89a61a11b5d548d8c001",
+        "size": 56880250
+      },
+      "mappings": {
+        "url": "https://piston-data.mojang.com/v1/objects/0b1e60cc509cfb0172573ae56b436c29febbc187/server.txt",
+        "sha1": "0b1e60cc509cfb0172573ae56b436c29febbc187",
+        "size": 7753825
+      },
+      "javaMajor": 21,
+      "file": "blockTables.json",
+      "sha256": "3bbc86e465d359e3954366f41082502c04a922926415c779afa337a97ced8957"
+    },
     "useTables": {
       "version": "26.3",
       "generator": "tools/minecraft/use-tables.mjs (with DumpUseTables.java), run on the official 26.3 server below (official-server.mjs: downloaded once into the builds' cache, read, never served)",

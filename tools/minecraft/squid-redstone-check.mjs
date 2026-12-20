@@ -1,0 +1,901 @@
+#!/usr/bin/env node
+// The browser's single player redstone (Space Squid: @zardoy/flying-squid, Orthros' patch of it: dist/lib/redstone/)
+// against the game's own: circuits built by commands and driven by a player (levers pulled, buttons pressed, a
+// comparator's mode, items dropped on plates and strings, containers filled), every block of each read back from the
+// server tick by tick, compared with what a vanilla 1.21.4 server did with the same circuit, the same commands, the same
+// uses at the same ticks (tools/minecraft/squid-redstone-traces.json, recorded with --vanilla). Then what a trace does
+// not show: a world's pending ticks saved and loaded (a clock goes on after the world is opened again), the blocks a
+// player places (their states as the game's getStateForPlacement), comparators reading containers.
+//   node tools/minecraft/squid-redstone-check.mjs <client tree> [--squid <copy>] [--anvil <copy>] [--only <scenario>]
+//   node tools/minecraft/squid-redstone-check.mjs <client tree> --vanilla [--port 26004]   records the traces: a scratch
+//     vanilla 1.21.4 server (lock.json client.redstoneTables.server: official-server.mjs) on 127.0.0.1:<port>, RCON on
+//     <port>+1, its game frozen and stepped a tick at a time (/tick), a mineflayer bot as its player; ~1 GB of heap
+// --squid, --anvil: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
+import assert from 'node:assert';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadSquid, sleep, until } from './squid-harness.mjs';
+import { javaFor, officialServer } from './official-server.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !['--vanilla'].includes(args[i - 1]))) ?? '.');
+const TRACES = path.join(here, 'squid-redstone-traces.json');
+const scratch = `/tmp/orthros-scratch/squid-redstone-check/${process.pid}`;
+const h = loadSquid(tree, { squid: arg('--squid'), anvil: arg('--anvil') });
+const { Vec3 } = h.req('vec3');
+
+// ================================================================================================ the scenarios
+// (each in its own place on a stone floor at y 10 — the same coordinates on both servers: a wire's update order depends
+// on where it is —, a scenario's place cleared before the next one)
+const Y = 11;
+const at = (x, y, z) => [x, y, z];
+const SCENARIOS = {
+  /** a lever, 15 wires, a lamp: the wire's power down the line, the lamp lit at once and put out 4 ticks after */
+  async lampWire(d) {
+    await d.cmd(`setblock 0 ${Y} 0 lever[face=floor,facing=east]`);
+    await d.cmd(`fill 1 ${Y} 0 15 ${Y} 0 redstone_wire`);
+    await d.cmd(`setblock 16 ${Y} 0 redstone_lamp`);
+    await d.watch([at(0, Y, 0), at(1, Y, 0), at(8, Y, 0), at(15, Y, 0), at(16, Y, 0)]);
+    await d.ticks(2);
+    await d.use(at(0, Y, 0));
+    await d.ticks(4);
+    await d.use(at(0, Y, 0));
+    await d.ticks(8);
+  },
+  /** a lever between an oak door and an iron door, a lamp: both doors open and shut with it */
+  async doorsLever(d) {
+    await d.cmd(`setblock 1 ${Y} 4 lever[face=floor,facing=north]`);
+    await d.cmd(`setblock 2 ${Y} 4 oak_door[facing=west,half=lower]`);
+    await d.cmd(`setblock 2 ${Y + 1} 4 oak_door[facing=west,half=upper]`);
+    await d.cmd(`setblock 0 ${Y} 4 iron_door[facing=east,half=lower]`);
+    await d.cmd(`setblock 0 ${Y + 1} 4 iron_door[facing=east,half=upper]`);
+    await d.cmd(`setblock 1 ${Y} 5 redstone_lamp`);
+    await d.cmd(`setblock 1 ${Y} 3 oak_trapdoor[facing=north]`);
+    await d.cmd(`setblock 1 ${Y + 1} 4 oak_fence_gate[facing=north]`);
+    await d.watch([at(1, Y, 4), at(2, Y, 4), at(2, Y + 1, 4), at(0, Y, 4), at(0, Y + 1, 4), at(1, Y, 5), at(1, Y, 3), at(1, Y + 1, 4)]);
+    await d.ticks(2);
+    await d.use(at(1, Y, 4));
+    await d.ticks(4);
+    // (an iron door does not open by hand; an oak door does)
+    await d.use(at(0, Y, 4));
+    await d.use(at(2, Y, 4));
+    await d.ticks(2);
+    await d.use(at(1, Y, 4));
+    await d.ticks(6);
+  },
+  /** a wooden pressure plate with an item on it: a door and a lamp beside it; the item taken, the plate up 20 ticks later at most */
+  async plate(d) {
+    await d.cmd(`setblock 1 ${Y} 8 oak_pressure_plate`);
+    await d.cmd(`setblock 2 ${Y} 8 oak_door[facing=west,half=lower]`);
+    await d.cmd(`setblock 2 ${Y + 1} 8 oak_door[facing=west,half=upper]`);
+    await d.cmd(`setblock 1 ${Y} 9 redstone_lamp`);
+    await d.cmd(`setblock 0 ${Y} 8 stone_pressure_plate`);
+    await d.cmd(`setblock 0 ${Y} 9 redstone_lamp`);
+    await d.cmd(`setblock 1 ${Y} 7 light_weighted_pressure_plate`);
+    await d.watch([at(1, Y, 8), at(2, Y, 8), at(2, Y + 1, 8), at(1, Y, 9), at(0, Y, 8), at(0, Y, 9), at(1, Y, 7)]);
+    await d.ticks(2);
+    await d.drop([1.5, Y, 8.5]);
+    await d.drop([0.5, Y, 8.5]);
+    await d.drop([1.5, Y, 7.5]);
+    await d.drop([1.5, Y, 7.5]);
+    await d.drop([1.5, Y, 7.5]);
+    await d.ticks(25);
+    await d.killItems();
+    await d.ticks(25);
+  },
+  /** five observers in a line, each watching the one before: a block changed at the end, the pulse along the line */
+  async observerChain(d) {
+    await d.cmd(`setblock 0 ${Y} 12 stone`);
+    for (let x = 1; x <= 5; x++) await d.cmd(`setblock ${x} ${Y} 12 observer[facing=west]`);
+    await d.cmd(`setblock 6 ${Y} 12 redstone_lamp`);
+    await d.watch([1, 2, 3, 4, 5].map(x => at(x, Y, 12)).concat([at(6, Y, 12)]));
+    await d.ticks(4);
+    await d.cmd(`setblock 0 ${Y} 12 dirt`);
+    await d.ticks(16);
+  },
+  /** two observers facing each other: a clock */
+  async observerClock(d) {
+    await d.cmd(`setblock 0 ${Y} 16 observer[facing=east]`);
+    await d.cmd(`setblock 2 ${Y} 16 redstone_lamp`);
+    await d.watch([at(0, Y, 16), at(1, Y, 16), at(2, Y, 16)]);
+    await d.cmd(`setblock 1 ${Y} 16 observer[facing=west]`);
+    await d.ticks(30);
+  },
+  /** a loop of two repeaters and wire, a pulse put in: a clock */
+  async repeaterClock(d) {
+    await d.cmd(`setblock 1 ${Y} 20 repeater[facing=west,delay=2]`);
+    await d.cmd(`setblock 1 ${Y} 21 repeater[facing=east,delay=1]`);
+    await d.cmd(`setblock 2 ${Y} 20 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 21 redstone_wire`);
+    await d.cmd(`setblock 0 ${Y} 21 redstone_wire`);
+    await d.cmd(`setblock 0 ${Y} 20 redstone_wire`);
+    await d.watch([at(1, Y, 20), at(2, Y, 20), at(2, Y, 21), at(1, Y, 21), at(0, Y, 21), at(0, Y, 20)]);
+    await d.cmd(`setblock 0 ${Y} 19 redstone_block`);
+    await d.ticks(3);
+    await d.cmd(`setblock 0 ${Y} 19 air`);
+    await d.ticks(40);
+  },
+  /** a torch whose own signal comes back to its block through a repeater: it flickers, burns out, lights again 160 ticks after */
+  async torchBurnout(d) {
+    await d.cmd(`setblock 0 ${Y} 24 stone`);
+    await d.cmd(`setblock 0 ${Y} 26 repeater[facing=south,delay=1]`);
+    await d.cmd(`setblock 1 ${Y} 26 redstone_wire`);
+    await d.cmd(`setblock 1 ${Y} 27 redstone_wire`);
+    await d.cmd(`setblock 0 ${Y} 27 redstone_wire`);
+    await d.watch([at(0, Y, 25), at(0, Y, 26), at(1, Y, 26), at(0, Y, 27)]);
+    await d.cmd(`setblock 0 ${Y} 25 redstone_wall_torch[facing=south]`);
+    await d.ticks(240);
+  },
+  /** a comparator: 15 at its back, a side input of 12 from a lever's wire; compare, then subtract (used by the player) */
+  async comparatorSubtract(d) {
+    await d.cmd(`setblock 0 ${Y} 30 redstone_block`);
+    await d.cmd(`setblock 1 ${Y} 30 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 30 comparator[facing=west]`);
+    await d.cmd(`fill 3 ${Y} 30 7 ${Y} 30 redstone_wire`);
+    await d.cmd(`fill 2 ${Y} 31 2 ${Y} 34 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 35 lever[face=floor,facing=south]`);
+    await d.watch([at(2, Y, 30), at(3, Y, 30), at(4, Y, 30), at(6, Y, 30), at(7, Y, 30), at(2, Y, 31), at(2, Y, 35)]);
+    await d.ticks(4);
+    await d.use(at(2, Y, 35));
+    await d.ticks(4);
+    await d.use(at(2, Y, 30));
+    await d.ticks(4);
+    await d.use(at(2, Y, 35));
+    await d.ticks(4);
+    await d.use(at(2, Y, 30));
+    await d.ticks(4);
+  },
+  /** a chest read by a comparator: one item, nine stacks, all 27, one sword */
+  async comparatorChest(d) {
+    await d.cmd(`setblock 0 ${Y} 38 chest[facing=north]`);
+    await d.cmd(`setblock 1 ${Y} 38 comparator[facing=west]`);
+    await d.cmd(`fill 2 ${Y} 38 4 ${Y} 38 redstone_wire`);
+    await d.watch([at(1, Y, 38), at(2, Y, 38), at(3, Y, 38)]);
+    await d.ticks(4);
+    await d.fill(at(0, Y, 38), [['stone', 1]]);
+    await d.ticks(4);
+    await d.fill(at(0, Y, 38), Array.from({ length: 9 }, () => ['stone', 64]));
+    await d.ticks(4);
+    await d.fill(at(0, Y, 38), Array.from({ length: 27 }, () => ['stone', 64]));
+    await d.ticks(4);
+    await d.fill(at(0, Y, 38), [['diamond_sword', 1]]);
+    await d.ticks(4);
+    await d.fill(at(0, Y, 38), []);
+    await d.ticks(4);
+  },
+  /** a T flip-flop: two droppers facing each other with one item between them, both powered from a lever; a comparator reads one */
+  async dropperFlipFlop(d) {
+    await d.cmd(`setblock 1 ${Y} 42 dropper[facing=east]`);
+    await d.cmd(`setblock 2 ${Y} 42 dropper[facing=west]`);
+    await d.cmd(`setblock 0 ${Y} 42 stone`);
+    await d.cmd(`setblock 0 ${Y + 1} 42 lever[face=floor,facing=east]`);
+    await d.cmd(`setblock 1 ${Y + 1} 42 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y + 1} 42 redstone_wire`);
+    await d.cmd(`setblock 3 ${Y} 42 comparator[facing=west]`);
+    await d.cmd(`setblock 4 ${Y} 42 redstone_wire`);
+    await d.fill(at(1, Y, 42), [['stone', 1]]);
+    await d.watch([at(1, Y, 42), at(2, Y, 42), at(3, Y, 42), at(4, Y, 42)]);
+    await d.watchContainers([at(1, Y, 42), at(2, Y, 42)]);
+    await d.ticks(2);
+    for (let i = 0; i < 4; i++) {
+      await d.use(at(0, Y + 1, 42));
+      await d.ticks(7);
+    }
+  },
+  /** a repeater locked by another one at its side */
+  async repeaterLock(d) {
+    await d.cmd(`setblock 0 ${Y} 46 lever[face=floor,facing=east]`);
+    await d.cmd(`setblock 1 ${Y} 46 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 46 repeater[facing=west]`);
+    await d.cmd(`setblock 3 ${Y} 46 redstone_lamp`);
+    await d.cmd(`setblock 2 ${Y} 47 repeater[facing=south]`);
+    await d.cmd(`setblock 2 ${Y} 48 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 49 lever[face=floor,facing=north]`);
+    await d.watch([at(2, Y, 46), at(3, Y, 46), at(2, Y, 47)]);
+    await d.ticks(2);
+    await d.use(at(2, Y, 49));
+    await d.ticks(4);
+    await d.use(at(0, Y, 46));
+    await d.ticks(4);
+    await d.use(at(2, Y, 49));
+    await d.ticks(6);
+    await d.use(at(0, Y, 46));
+    await d.ticks(4);
+  },
+  /** a note block, a dispenser, a dropper, a hopper, TNT, a copper bulb and a bell on one lever; the note block tuned */
+  async devices(d) {
+    await d.cmd(`setblock 4 ${Y} 52 lever[face=floor,facing=east]`);
+    await d.cmd(`setblock 3 ${Y} 52 note_block`);
+    await d.cmd(`setblock 5 ${Y} 52 dispenser[facing=east]`);
+    await d.cmd(`setblock 4 ${Y} 53 hopper[facing=down]`);
+    await d.cmd(`setblock 4 ${Y} 51 copper_bulb`);
+    await d.cmd(`setblock 4 ${Y + 1} 52 tnt`);
+    await d.fill(at(5, Y, 52), [['stone', 3]]);
+    await d.watch([at(3, Y, 52), at(5, Y, 52), at(4, Y, 53), at(4, Y, 51), at(4, Y + 1, 52)]);
+    await d.watchContainers([at(5, Y, 52)]);
+    await d.ticks(2);
+    await d.use(at(3, Y, 52));
+    await d.ticks(2);
+    await d.use(at(4, Y, 52));
+    await d.ticks(8);
+    await d.killItems();
+    await d.use(at(4, Y, 52));
+    await d.ticks(6);
+    await d.use(at(4, Y, 52));
+    await d.ticks(8);
+    await d.killItems();
+  },
+  /** a tripwire between two hooks; an item on the string */
+  async tripwire(d) {
+    await d.cmd(`setblock 0 ${Y} 56 stone`);
+    await d.cmd(`setblock 6 ${Y} 56 stone`);
+    await d.cmd(`setblock 1 ${Y} 56 tripwire_hook[facing=east]`);
+    await d.cmd(`setblock 5 ${Y} 56 tripwire_hook[facing=west]`);
+    await d.cmd(`setblock 1 ${Y} 57 redstone_lamp`);
+    await d.watch([at(1, Y, 56), at(2, Y, 56), at(3, Y, 56), at(4, Y, 56), at(5, Y, 56), at(1, Y, 57)]);
+    for (let x = 2; x <= 4; x++) {
+      await d.cmd(`setblock ${x} ${Y} 56 tripwire`);
+      await d.ticks(1);
+    }
+    await d.ticks(2);
+    await d.drop([3.5, Y, 56.5]);
+    await d.ticks(14);
+    await d.killItems();
+    await d.ticks(14);
+  },
+  /** blocks placed by the player, looking one way or another, against a floor, a wall, a ceiling: their states */
+  async placements(d) {
+    const floor = [
+      ['repeater', { yaw: 180, pitch: 45 }], ['repeater', { yaw: -90, pitch: 45 }], ['comparator', { yaw: 0, pitch: 45 }],
+      ['observer', { yaw: 0, pitch: 90 }], ['observer', { yaw: 90, pitch: 0 }], ['lever', { yaw: 0, pitch: 45 }],
+      ['redstone_torch', { yaw: 0, pitch: 45 }], ['oak_door', { yaw: 90, pitch: 30, cursor: [0.5, 1, 0.2] }],
+      ['dispenser', { yaw: 0, pitch: -60 }], ['dropper', { yaw: 45, pitch: 10 }], ['hopper', { yaw: 0, pitch: 45 }],
+      ['oak_trapdoor', { yaw: 160, pitch: 45 }], ['powered_rail', { yaw: -90, pitch: 45 }], ['note_block', { yaw: 0, pitch: 45 }],
+      ['stone_button', { yaw: 0, pitch: 45 }], ['daylight_detector', { yaw: 0, pitch: 45 }], ['oak_fence_gate', { yaw: 90, pitch: 45 }],
+      ['iron_trapdoor', { yaw: 0, pitch: 45 }], ['tripwire_hook', { yaw: 0, pitch: 45 }], ['target', { yaw: 0, pitch: 45 }]
+    ];
+    const watch = floor.map((_, i) => at(i, Y, 70)).concat([at(7, Y + 1, 70)]);
+    // (a wall to the south of a second row: its north face clicked)
+    await d.cmd(`fill 0 ${Y} 76 20 ${Y + 1} 76 stone`);
+    const wall = [
+      ['lever', { face: 2, yaw: 0, pitch: 0 }], ['redstone_torch', { face: 2, yaw: 0, pitch: 0 }], ['tripwire_hook', { face: 2, yaw: 0, pitch: 0 }],
+      ['stone_button', { face: 2, yaw: 0, pitch: 0 }], ['oak_trapdoor', { face: 2, yaw: 0, pitch: 0, cursor: [0.5, 0.8, 0] }],
+      ['hopper', { face: 2, yaw: 0, pitch: 0 }], ['oak_button', { face: 2, yaw: 20, pitch: 0 }], ['repeater', { face: 2, yaw: 0, pitch: 0 }]
+    ];
+    const watch2 = wall.map((_, i) => at(i * 2, Y, 75));
+    // (a lamp beside a redstone block: lit as it is placed; dust beside the floor's lever)
+    await d.cmd(`setblock 22 ${Y} 70 redstone_block`);
+    await d.watch(watch.concat(watch2, [at(23, Y, 70), at(5, Y, 71)]));
+    for (const [i, [item, options]] of floor.entries()) await d.place(item, at(i, Y - 1, 70), options);
+    for (const [i, [item, options]] of wall.entries()) await d.place(item, at(i * 2, Y, 76), { dz: -1, ...options });
+    await d.place('redstone_lamp', at(23, Y - 1, 70), { yaw: 0, pitch: 45 });
+    await d.place('redstone', at(5, Y - 1, 71), { yaw: 0, pitch: 45, dz: 0.5 });
+    await d.ticks(4);
+  },
+  /** a trapped chest opened and closed by the player: its signal to a lamp; a comparator behind a wall reading a barrel */
+  async trappedChest(d) {
+    await d.cmd(`setblock 2 ${Y} 80 trapped_chest[facing=north]`);
+    await d.cmd(`setblock 3 ${Y} 80 redstone_lamp`);
+    await d.cmd(`setblock 2 ${Y - 1} 80 redstone_lamp`);
+    await d.cmd(`setblock 5 ${Y} 80 barrel[facing=up]`);
+    await d.cmd(`setblock 6 ${Y} 80 stone`);
+    await d.cmd(`setblock 7 ${Y} 80 comparator[facing=west]`);
+    await d.cmd(`setblock 8 ${Y} 80 redstone_wire`);
+    await d.watch([at(2, Y, 80), at(3, Y, 80), at(2, Y - 1, 80), at(7, Y, 80), at(8, Y, 80)]);
+    await d.ticks(2);
+    await d.use(at(2, Y, 80));
+    await d.ticks(6);
+    await d.closeWindow();
+    await d.ticks(8);
+    await d.fill(at(5, Y, 80), [['stone', 64], ['stone', 64], ['stone', 64]]);
+    await d.ticks(4);
+  },
+  /** wire up and down blocks, a dot turned into a cross by the player and back, a torch inverter, a block powered by a repeater */
+  async wireShapes(d) {
+    await d.cmd(`setblock 0 ${Y} 84 redstone_block`);
+    await d.cmd(`setblock 1 ${Y} 84 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 84 stone`);
+    await d.cmd(`setblock 2 ${Y + 1} 84 redstone_wire`);
+    await d.cmd(`setblock 3 ${Y} 84 redstone_wire`);
+    await d.cmd(`setblock 4 ${Y} 84 stone`);
+    await d.cmd(`setblock 5 ${Y} 84 redstone_wall_torch[facing=east]`);
+    await d.cmd(`setblock 6 ${Y} 84 redstone_wire`);
+    await d.cmd(`setblock 7 ${Y} 84 repeater[facing=west]`);
+    await d.cmd(`setblock 8 ${Y} 84 stone`);
+    await d.cmd(`setblock 8 ${Y + 1} 84 redstone_lamp`);
+    await d.cmd(`setblock 9 ${Y} 84 redstone_lamp`);
+    await d.cmd(`setblock 12 ${Y} 86 redstone_wire`);
+    await d.cmd(`setblock 12 ${Y} 87 redstone_wall_torch[facing=south]`);
+    await d.watch([at(1, Y, 84), at(2, Y + 1, 84), at(3, Y, 84), at(5, Y, 84), at(6, Y, 84), at(7, Y, 84), at(8, Y + 1, 84), at(9, Y, 84), at(12, Y, 86)]);
+    await d.ticks(8);
+    await d.cmd(`setblock 0 ${Y} 84 air`);
+    await d.ticks(8);
+    await d.use(at(12, Y, 86));
+    await d.ticks(2);
+    await d.use(at(12, Y, 86));
+    await d.ticks(2);
+  },
+  /** a daylight detector by day, by night, inverted by the player */
+  async daylight(d) {
+    await d.cmd(`setblock 0 ${Y} 90 daylight_detector`);
+    await d.cmd(`setblock 1 ${Y} 90 redstone_wire`);
+    await d.cmd(`setblock 2 ${Y} 90 redstone_wire`);
+    await d.cmd('time set 6000');
+    await d.watch([at(0, Y, 90), at(1, Y, 90), at(2, Y, 90)]);
+    await d.ticks(22);
+    await d.cmd('time set 13000');
+    await d.ticks(21);
+    await d.cmd('time set 18000');
+    await d.ticks(21);
+    await d.use(at(0, Y, 90));
+    await d.ticks(2);
+    await d.cmd('time set 6000');
+  },
+  /** a chest emptied through two hoppers into another chest (read by a comparator), the second hopper locked by a lever for
+   * a while; items dropped on a third hopper */
+  async hoppers(d) {
+    await d.cmd(`setblock 4 ${Y + 2} 92 chest[facing=north]`);
+    await d.cmd(`setblock 4 ${Y + 1} 92 hopper[facing=east]`);
+    await d.cmd(`setblock 5 ${Y + 1} 92 hopper[facing=down]`);
+    await d.cmd(`setblock 5 ${Y} 92 chest[facing=north]`);
+    await d.cmd(`setblock 6 ${Y} 92 comparator[facing=west]`);
+    await d.cmd(`setblock 7 ${Y} 92 redstone_wire`);
+    await d.cmd(`setblock 6 ${Y + 1} 92 stone`);
+    await d.cmd(`setblock 6 ${Y + 2} 92 lever[face=floor,facing=east]`);
+    await d.cmd(`setblock 10 ${Y} 92 hopper[facing=down]`);
+    await d.fill(at(4, Y + 2, 92), [['stone', 3], ['dirt', 2]]);
+    await d.watch([at(4, Y + 1, 92), at(5, Y + 1, 92), at(6, Y, 92), at(7, Y, 92)]);
+    await d.watchContainers([at(4, Y + 2, 92), at(4, Y + 1, 92), at(5, Y + 1, 92), at(5, Y, 92), at(10, Y, 92)]);
+    await d.ticks(20);
+    await d.use(at(6, Y + 2, 92));
+    await d.ticks(20);
+    await d.use(at(6, Y + 2, 92));
+    await d.ticks(40);
+    await d.drop([10.5, Y + 1, 92.5]);
+    await d.ticks(10);
+  },
+  /** a stone button and an oak button pressed by the player; a powered rail line from a torch, 9 rails */
+  async buttonsRails(d) {
+    await d.cmd(`setblock 0 ${Y} 60 stone`);
+    await d.cmd(`setblock 0 ${Y + 1} 60 stone_button[face=floor,facing=north]`);
+    await d.cmd(`setblock 1 ${Y} 60 redstone_lamp`);
+    await d.cmd(`setblock 3 ${Y} 60 stone`);
+    await d.cmd(`setblock 3 ${Y + 1} 60 oak_button[face=floor,facing=north]`);
+    await d.cmd(`setblock 4 ${Y} 60 redstone_lamp`);
+    await d.cmd(`fill 0 ${Y} 62 9 ${Y} 62 powered_rail[shape=east_west]`);
+    await d.watch([at(0, Y + 1, 60), at(1, Y, 60), at(3, Y + 1, 60), at(4, Y, 60), at(0, Y, 62), at(7, Y, 62), at(8, Y, 62), at(9, Y, 62)]);
+    await d.cmd(`setblock 0 ${Y} 63 redstone_torch`);
+    await d.ticks(2);
+    await d.use(at(0, Y + 1, 60));
+    await d.use(at(3, Y + 1, 60));
+    await d.ticks(40);
+  }
+};
+
+// ================================================================================================ the two servers
+/** A trace: for each sample (after each tick, and the first one), the watched blocks' states and containers' counts. */
+const stateString = (name, props) => `${name}${Object.keys(props).length ? `[${Object.entries(props).sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => `${k}=${v}`).join(',')}]` : ''}`;
+
+/** The player's actions as its client sends them, the same on both servers: its look, then use_item_on (a block used,
+ * or the held item placed against it); each done when the server acknowledges it (its sequence) */
+const playerActions = (bot) => {
+  let sequence = 0, last = 0;
+  // (the physics plugin's part kept: a teleport confirmed — until it is, a server ignores the player's moves and uses)
+  bot._client.on('position', (packet) => {
+    bot._client.write('teleport_confirm', { teleportId: packet.teleportId });
+    if (bot.entity) bot.entity.position = new Vec3(packet.x, packet.y, packet.z);
+  });
+  const look = (yaw, pitch) => bot._client.write('look', { yaw, pitch, flags: { onGround: false, hasHorizontalCollision: false } });
+  return {
+    async use(pos, { face = 1, cursor = [0.5, 0.5, 0.5], yaw = 0, pitch = 60 } = {}) {
+      // (Space Squid drops a use that follows another within 15 ms: the client sends one a tick at most)
+      await sleep(Math.max(0, 20 - (Date.now() - last)));
+      const id = ++sequence;
+      const acked = new Promise((resolve) => {
+        const on = (p) => { if (p.sequenceId >= id) { bot._client.off('acknowledge_player_digging', on); resolve(); } };
+        bot._client.on('acknowledge_player_digging', on);
+      });
+      // (the look first, a moment before: the game places by the player's head, which turns with the next server tick —
+      // a client sends its look every tick)
+      look(yaw, pitch);
+      await sleep(120);
+      bot._client.write('block_place', { hand: 0, location: { x: pos[0], y: pos[1], z: pos[2] }, direction: face, cursorX: cursor[0], cursorY: cursor[1], cursorZ: cursor[2], insideBlock: false, worldBorderHit: false, sequence: id });
+      await Promise.race([acked, sleep(5000).then(() => { throw new Error(`no acknowledgement of the use of ${pos}`); })]);
+      last = Date.now();
+      // (the changes the use made: sent before its acknowledgement, read on the server itself anyway)
+      await sleep(30);
+    }
+  };
+};
+
+/** Space Squid in memory, stepped by hand (its tick interval stopped): its own blocks read */
+async function squidDriver(name, expectedPhase) {
+  const world = path.join(scratch, name);
+  // (every scenario's place ticking, as the vanilla server's chunks are forced to: within the simulation distance)
+  const { serv, bot, player, stop } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12 });
+  serv.stopTickInterval();
+  const engine = serv.redstone;
+  assert.ok(engine, 'Space Squid runs redstone (serv.redstone)');
+  const S = engine.states;
+  const L = engine.level(player.world);
+  const errors = [];
+  serv.warn = (m) => errors.push(String(m));
+  const cmd = async (c) => {
+    const r = await serv.commands.use(c, { player }, true);
+    return r;
+  };
+  // (as the vanilla server's: the day and the weather held, no random ticks)
+  for (const [rule, value] of [['advance_time', false], ['advance_weather', false], ['random_tick_speed', 0], ['spawn_mobs', false]])
+    serv.setGameRule?.(rule, value);
+  serv.setTime?.(6000);
+  await cmd('fill 0 10 0 31 10 95 stone');
+  await player.teleport(new Vec3(-2, Y, 0));
+  const actions = playerActions(bot);
+  let watched = [], containers = [], trace = [];
+  const state = (p) => { const s = L.getBlockState(new Vec3(...p)); return stateString(S.name(s), S.props(s)); };
+  const count = (p) => (serv.containers.readSlots(L.getBlockEntity(new Vec3(...p)) ?? {}, 27) ?? []).reduce((a, i) => a + (i?.count ?? 0), 0);
+  const sample = (label) => trace.push({ t: label, s: watched.map(state), c: containers.map(count) });
+  // (the game time's phase — gameTime % 20: a daylight detector's update tick — as the vanilla server had it, set before
+  // anything is scheduled)
+  serv.gameTime += ((expectedPhase ?? 0) - serv.gameTime % 20 + 20) % 20;
+  const d = {
+    cmd: async (c) => { await cmd(c); await sleep(0); },
+    watch(list) { trace.push({ t: 'phase', s: [], c: [], phase: serv.gameTime % 20 }); watched = list; sample('start'); },
+    watchContainers(list) { containers = list; },
+    async ticks(n) {
+      for (let i = 0; i < n; i++) {
+        serv.tickCount++;
+        serv.emit('tick', 0.05, serv.tickCount);
+        await sleep(0);
+        sample(trace.length);
+      }
+    },
+    async use(p, options = {}) {
+      await player.teleport(new Vec3(p[0] + 0.5, p[1] + 1, p[2] - 1.5));
+      await sleep(10);
+      await actions.use(p, options);
+      sample(`use ${p}`);
+    },
+    /** the held item placed against a block's face, the player looking that way */
+    async place(item, against, options = {}) {
+      player.inventory.updateSlot(36, new serv.PrismarineItem(serv.mcData.itemsByName[item].id, 1));
+      player.heldItemSlot = 0;
+      await player.teleport(new Vec3(against[0] + 0.5 + (options.dx ?? 0), against[1] + 1 + (options.dy ?? 0), against[2] - 2.5 + (options.dz ?? 0)));
+      await sleep(10);
+      await actions.use(against, options);
+      sample(`place ${item} ${against}`);
+    },
+    async drop(p) {
+      const type = serv.entityTypeId(['item'], 'object');
+      serv.spawnObject(type, player.world, new Vec3(...p), { velocity: new Vec3(0, 0, 0), item: new serv.PrismarineItem(serv.mcData.itemsByName.stone.id, 1), pickupTime: 1e9, deathTime: 1e9 });
+      await sleep(0);
+    },
+    async killItems() {
+      for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+      await sleep(0);
+    },
+    async closeWindow() {
+      bot._client.write('close_window', { windowId: player.windowId ?? 1 });
+      await sleep(50);
+    },
+    async fill(p, stacks) {
+      const pos = new Vec3(...p);
+      const be = serv.containers.entityAt ? await serv.containers.entityAt(player.world, pos, S.name(L.getBlockState(pos))) : null;
+      const slots = new Array(27).fill(null);
+      stacks.forEach(([n, c], i) => { slots[i] = new serv.PrismarineItem(serv.mcData.itemsByName[n].id, c); });
+      serv.containers.writeSlots(be, slots.slice(0, S.name(L.getBlockState(pos)) === 'chest' ? 27 : 9));
+      engine.containerChanged(player.world, pos);
+      sample(`fill ${p}`);
+    }
+  };
+  /** what the player's client was sent (block_change, multi_block_change) is the server's own state */
+  const stopChecked = async () => {
+    await sleep(100);
+    for (const p of watched) {
+      const seen = bot.blockAt(new Vec3(...p));
+      const actual = L.getBlockState(new Vec3(...p));
+      if (seen && seen.stateId !== actual) errors.push(`the client shows ${seen.name} ${JSON.stringify(seen.getProperties())} at ${p}, the server has ${state(p)}`);
+    }
+    await stop();
+  };
+  return { d, trace: () => trace, errors, stop: stopChecked };
+}
+
+// ------------------------------------------------------------------------------------------------ a vanilla server
+/** RCON (the game's remote console): a command, its answer */
+const rconClient = async (port, password) => {
+  const socket = net.connect(port, '127.0.0.1');
+  await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject); });
+  let buffer = Buffer.alloc(0), id = 0;
+  const waiting = new Map();
+  socket.on('data', (data) => {
+    buffer = Buffer.concat([buffer, data]);
+    while (buffer.length >= 4) {
+      const len = buffer.readInt32LE(0);
+      if (buffer.length < len + 4) break;
+      const rid = buffer.readInt32LE(4);
+      const body = buffer.subarray(12, len + 2).toString('utf8');
+      buffer = buffer.subarray(len + 4);
+      waiting.get(rid)?.(body);
+      waiting.delete(rid);
+    }
+  });
+  const send = (type, body) => new Promise((resolve) => {
+    const rid = ++id;
+    const payload = Buffer.from(body, 'utf8');
+    const packet = Buffer.alloc(14 + payload.length);
+    packet.writeInt32LE(10 + payload.length, 0);
+    packet.writeInt32LE(rid, 4);
+    packet.writeInt32LE(type, 8);
+    payload.copy(packet, 12);
+    waiting.set(rid, resolve);
+    socket.write(packet);
+  });
+  await send(3, password);
+  return { run: (c) => send(2, c), close: () => socket.destroy() };
+};
+
+async function vanillaServer(port) {
+  const pin = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8')).client.redstoneTables;
+  const { classpath, javaMajor } = officialServer(pin.version, { server: pin.server, javaMajor: pin.javaMajor });
+  const dir = path.join(scratch, 'vanilla');
+  fs.mkdirSync(dir, { recursive: true });
+  const password = `check${process.pid}`;
+  fs.writeFileSync(path.join(dir, 'eula.txt'), 'eula=true\n');
+  fs.writeFileSync(path.join(dir, 'server.properties'), [
+    `server-ip=127.0.0.1`, `server-port=${port}`, 'online-mode=false', 'level-type=minecraft\\:flat', 'generate-structures=false',
+    'spawn-protection=0', 'enable-rcon=true', `rcon.port=${port + 1}`, `rcon.password=${password}`, 'max-players=2',
+    'view-distance=4', 'simulation-distance=4', 'difficulty=peaceful', 'gamemode=creative', 'spawn-monsters=false',
+    'spawn-animals=false', 'spawn-npcs=false', 'sync-chunk-writes=false', 'enable-command-block=true', 'level-name=world'
+  ].join('\n') + '\n');
+  const java = spawn(javaFor(javaMajor), ['-Xmx1024m', '-Xms256m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), 'net.minecraft.server.Main', '--nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+  let log = '', exited = false;
+  java.stdout.on('data', (b) => { log += b; });
+  java.stderr.on('data', (b) => { log += b; });
+  java.once('exit', () => { exited = true; });
+  // (whatever happens, this server is stopped with the check: its own process, by its PID)
+  process.once('exit', () => { if (!exited) java.kill('SIGKILL'); });
+  let rcon;
+  try {
+    await until('the vanilla server started, its remote console listening', () => {
+      if (exited) throw new Error(`the vanilla server stopped:\n${log.slice(-2000)}`);
+      return /Done \(/.test(log) && /RCON running/.test(log);
+    }, 180000);
+    rcon = await rconClient(port + 1, password);
+  } catch (e) {
+    java.kill('SIGKILL');
+    throw e;
+  }
+  const stopServer = async () => {
+    try { await rcon.run('stop'); } catch {}
+    rcon.close();
+    await Promise.race([new Promise((r) => (exited ? r() : java.once('exit', r))), sleep(20000).then(() => java.kill('SIGKILL'))]);
+  };
+  return { rcon, stopServer, log: () => log, pid: java.pid };
+}
+
+/** the vanilla server, frozen, stepped with /tick step 1: its blocks read back with `execute if block` */
+async function vanillaDriver(server, name, registry) {
+  const { rcon } = server;
+  const { mineflayer } = h;
+  const run = async (c) => rcon.run(c);
+  const bot = mineflayer.createBot({ host: '127.0.0.1', port: server.port, username: 'Testeur', version: '1.21.4', auth: 'offline', plugins: { physics: false } });
+  bot.lookAt = async () => {};
+  const actions = playerActions(bot);
+  await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
+  await run('tick freeze');
+  for (const c of ['gamerule randomTickSpeed 0', 'gamerule doDaylightCycle false', 'gamerule doWeatherCycle false', 'weather clear',
+    'gamerule doMobSpawning false', 'gamerule doTileDrops true', 'time set 6000', 'forceload add 0 0 31 95', 'fill 0 10 0 31 10 95 stone', 'gamemode creative Testeur'])
+    await run(c);
+  await run(`tp Testeur -2 ${Y} 0`);
+  await sleep(300);
+  const gameTime = async () => Number(/(-?\d+)/.exec(await run('time query gametime'))[1]);
+  let watched = [], containers = [], trace = [];
+  const last = new Map();
+  /** a block's state: the one it had if it still has it, else property by property */
+  const readState = async (p) => {
+    const key = p.join(',');
+    const prev = last.get(key);
+    if (prev && /passed/.test(await run(`execute if block ${p.join(' ')} ${prev}`))) return prev;
+    for (const block of registry.blocksArray) {
+      if (!/passed/.test(await run(`execute if block ${p.join(' ')} ${block.name}`))) continue;
+      const props = {};
+      for (const s of block.states ?? []) {
+        const values = s.type === 'bool' ? ['true', 'false'] : s.values;
+        for (const v of values) {
+          if (/passed/.test(await run(`execute if block ${p.join(' ')} ${block.name}[${s.name}=${v}]`))) { props[s.name] = v; break; }
+        }
+      }
+      const str = stateString(block.name, props);
+      last.set(key, str);
+      return str;
+    }
+    return '?';
+  };
+  /** the blocks a scenario uses: tried first */
+  const likely = ['air', 'redstone_wire', 'redstone_lamp', 'lever', 'repeater', 'comparator', 'observer', 'redstone_torch', 'redstone_wall_torch', 'oak_door', 'iron_door', 'oak_trapdoor', 'oak_fence_gate', 'oak_pressure_plate', 'stone_pressure_plate', 'light_weighted_pressure_plate', 'stone', 'dirt', 'dropper', 'dispenser', 'note_block', 'hopper', 'copper_bulb', 'tnt', 'tripwire', 'tripwire_hook', 'stone_button', 'oak_button', 'powered_rail', 'chest'];
+  registry.blocksArray = [...likely.map(n => registry.blocksByName[n]), ...registry.blocksArray.filter(b => !likely.includes(b.name))];
+  const count = async (p) => {
+    const out = await run(`data get block ${p.join(' ')} Items`);
+    return [...out.matchAll(/count: (\d+)/g)].reduce((a, m) => a + Number(m[1]), 0);
+  };
+  const sample = async (label) => {
+    if (label === 'start') trace.push({ t: 'phase', s: [], c: [], phase: (await gameTime()) % 20 });
+    const s = [];
+    for (const p of watched) s.push(await readState(p));
+    const c = [];
+    for (const p of containers) c.push(await count(p));
+    trace.push({ t: label, s, c });
+  };
+  const d = {
+    cmd: async (c) => { const r = await run(c); if (/Unknown|Incorrect|Expected|Invalid/.test(r)) throw new Error(`vanilla: ${c}: ${r}`); },
+    async watch(list) { watched = list; await sample('start'); },
+    watchContainers(list) { containers = list; },
+    async ticks(n) {
+      for (let i = 0; i < n; i++) {
+        const before = await gameTime();
+        await run('tick step 1');
+        await until('a tick stepped', async () => (await gameTime()) > before, 5000);
+        await sample(trace.length);
+      }
+    },
+    async use(p, options = {}) {
+      await run(`tp Testeur ${p[0] + 0.5} ${p[1] + 1} ${p[2] - 1.5}`);
+      await sleep(100);
+      await actions.use(p, options);
+      await sample(`use ${p}`);
+    },
+    async place(item, against, options = {}) {
+      await run(`item replace entity Testeur hotbar.0 with ${item}`);
+      await run(`tp Testeur ${against[0] + 0.5 + (options.dx ?? 0)} ${against[1] + 1 + (options.dy ?? 0)} ${against[2] - 2.5 + (options.dz ?? 0)}`);
+      await sleep(100);
+      await actions.use(against, options);
+      await sample(`place ${item} ${against}`);
+    },
+    async drop(p) {
+      await run(`summon item ${p.join(' ')} {Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Motion:[0.0d,0.0d,0.0d]}`);
+    },
+    async killItems() { await run('kill @e[type=item]'); },
+    async closeWindow() {
+      bot._client.write('close_window', { windowId: bot.currentWindow?.id ?? 1 });
+      await sleep(150);
+      await run('time query gametime');
+    },
+    async fill(p, stacks) {
+      const size = /dispenser|dropper/.test(await readState(p)) ? 9 : 27;
+      for (let i = 0; i < size; i++) {
+        const s = stacks[i];
+        await run(s ? `item replace block ${p.join(' ')} container.${i} with ${s[0]} ${s[1]}` : `item replace block ${p.join(' ')} container.${i} with air`);
+      }
+      await sample(`fill ${p}`);
+    }
+  };
+  const stop = async () => {
+    await run(`fill 0 ${Y} 0 31 ${Y + 3} 95 air`);
+    await run('kill @e[type=!player]');
+    bot.end();
+    await sleep(200);
+  };
+  return { d: Object.assign(d, { watch: async (list) => { watched = list; await sample('start'); } }), trace: () => trace, stop };
+}
+
+// ------------------------------------------------------------------------------------------------ the traces' file
+/** a trace kept small: its states named once (a palette), each sample only what changed since the one before:
+ * [label, [[block, palette index]…], [[container, count]…], phase?] */
+const packTrace = (trace) => {
+  const palette = [], index = new Map();
+  const at = (s) => { if (!index.has(s)) { index.set(s, palette.length); palette.push(s); } return index.get(s); };
+  let prevS = [], prevC = [];
+  const samples = trace.map((e) => {
+    const s = e.s.map(at), c = e.c ?? [];
+    const ds = s.flatMap((v, j) => (prevS[j] === v ? [] : [[j, v]]));
+    const dc = c.flatMap((v, j) => (prevC[j] === v ? [] : [[j, v]]));
+    if (e.t !== 'phase') { prevS = s; prevC = c; }
+    return e.t === 'phase' ? [e.t, [], [], e.phase] : [e.t, ds, dc];
+  });
+  return { palette, samples };
+};
+const unpackTrace = ({ palette, samples }) => {
+  let s = [], c = [];
+  return samples.map(([t, ds, dc, phase]) => {
+    if (t === 'phase') return { t, s: [], c: [], phase };
+    s = [...s];
+    c = [...c];
+    for (const [j, v] of ds) s[j] = palette[v];
+    for (const [j, v] of dc) c[j] = v;
+    return { t, s, c };
+  });
+};
+/** the recorded traces: { version, scenarios: { name: trace } } */
+const readTraces = () => {
+  if (!fs.existsSync(TRACES)) return { version: '1.21.4', scenarios: {} };
+  const file = JSON.parse(fs.readFileSync(TRACES, 'utf8'));
+  return { version: file.version, scenarios: Object.fromEntries(Object.entries(file.scenarios).map(([n, t]) => [n, Array.isArray(t) ? t : unpackTrace(t)])) };
+};
+const writeTraces = (traces) => {
+  const out = { version: traces.version, recorded: 'by squid-redstone-check.mjs --vanilla: a vanilla 1.21.4 server, stepped a tick at a time', scenarios: {} };
+  for (const [n, t] of Object.entries(traces.scenarios)) out.scenarios[n] = packTrace(t);
+  fs.writeFileSync(TRACES, JSON.stringify(out).replace(/\],\["/g, '],\n["').replace(/"palette":/g, '\n"palette":') + '\n');
+};
+
+// ================================================================================================ the checks
+/** the first difference of two traces, or '' */
+const traceDifference = (mine, theirs) => {
+  for (let i = 0; i < Math.max(mine.length, theirs.length); i++) {
+    const a = mine[i], b = theirs[i];
+    if (!a || !b) return `sample ${i}: ${a ? 'only Space Squid has it' : 'only vanilla has it'} (${(a ?? b).t})`;
+    if (String(a.t) !== String(b.t)) return `sample ${i}: ${a.t} here, ${b.t} in vanilla`;
+    for (let j = 0; j < b.s.length; j++)
+      if (a.s[j] !== b.s[j]) return `sample ${i} (${a.t}), block ${j}: ${a.s[j]}\n    vanilla: ${b.s[j]}`;
+    for (let j = 0; j < (b.c ?? []).length; j++)
+      if (a.c[j] !== b.c[j]) return `sample ${i} (${a.t}), container ${j}: ${a.c[j]} items, vanilla ${b.c[j]}`;
+  }
+  return '';
+};
+
+// ================================================================================================ what a trace does not show
+/** Space Squid alone: pending ticks kept by a save, TNT, a dispenser's arrow on a target, an arrow in a button, note events,
+ * a Nether portal going out */
+async function extras() {
+  const world = path.join(scratch, 'extras');
+  let { serv, bot, player, stop } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12 });
+  const tick = async (n = 1) => { for (let i = 0; i < n; i++) { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); } };
+  const setup = async () => {
+    serv.stopTickInterval();
+    for (const [rule, value] of [['advance_time', false], ['advance_weather', false], ['random_tick_speed', 0], ['spawn_mobs', false]]) serv.setGameRule?.(rule, value);
+  };
+  await setup();
+  const cmd = (c) => serv.commands.use(c, { player }, true);
+  let L = serv.redstone.level(player.world);
+  const S = serv.redstone.states;
+  const state = (x, y, z) => S.props(L.getBlockState(new Vec3(x, y, z)));
+  const name = (x, y, z) => S.name(L.getBlockState(new Vec3(x, y, z)));
+  await cmd('fill 0 10 0 31 10 31 stone');
+
+  // ---- a clock's pending ticks saved with its chunk (block_ticks) and run again once the world is opened again
+  await cmd(`setblock 1 ${Y} 2 repeater[facing=west,delay=4]`);
+  await cmd(`setblock 1 ${Y} 3 repeater[facing=east,delay=4]`);
+  for (const [x, z] of [[2, 2], [2, 3], [0, 3], [0, 2]]) await cmd(`setblock ${x} ${Y} ${z} redstone_wire`);
+  await cmd(`setblock 0 ${Y} 1 redstone_block`);
+  await tick(3);
+  await cmd(`setblock 0 ${Y} 1 air`);
+  await tick(5);
+  const pending = [...L.pendingTicks.values()].length;
+  assert.ok(pending > 0, 'the clock has ticks pending when the world is left');
+  // (the game's save — Save and Quit's —, then the server stopped)
+  await serv.saveEverything();
+  await stop();
+  ({ serv, bot, player, stop } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12 }));
+  await setup();
+  L = serv.redstone.level(player.world);
+  await until('the clock\'s chunk loaded', () => L.isLoaded(new Vec3(1, Y, 2)));
+  assert.ok([...L.pendingTicks.values()].some(t => t.pos.x === 1 && t.pos.y === Y && serv.mcData.blocks[t.block].name === 'repeater'), 'the pending ticks are read back with the chunk');
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) { await tick(); seen.add(`${state(1, Y, 2).powered}${state(1, Y, 3).powered}`); }
+  assert.ok(seen.size >= 2, `the clock goes on after the world is opened again (${[...seen]})`);
+  await cmd(`fill 0 ${Y} 0 3 ${Y} 4 air`);
+
+  // ---- TNT lit by a lever: primed (the block gone, a TNT entity, 80 ticks), the explosion breaks the stone, a TNT beside it is set off
+  await cmd(`setblock 10 ${Y} 10 tnt`);
+  await cmd(`setblock 10 ${Y} 13 tnt`);
+  await cmd(`setblock 11 ${Y} 10 lever[face=floor,facing=east]`);
+  player.lastUseItemOn = undefined;
+  const lever = new Vec3(11, Y, 10);
+  await serv.interactWithBlock({ block: Object.assign(await player.world.getBlock(lever), { position: lever }), player });
+  assert.equal(name(10, Y, 10), 'air', 'a powered TNT block is primed: its block removed');
+  const tnts = () => Object.values(serv.entities).filter(e => e.name === 'tnt');
+  assert.equal(tnts().length, 1, 'a primed TNT entity is spawned');
+  await tick(79);
+  assert.equal(tnts().length, 1, 'the TNT has not exploded before 80 ticks');
+  await tick(3);
+  await sleep(50);
+  assert.equal(name(10, 10, 10), 'air', 'the explosion broke the stone under it');
+  assert.equal(name(10, Y, 13), 'air', 'the TNT beside it was set off by the explosion (TntBlock.wasExploded)');
+  assert.equal(tnts().length, 1, 'that TNT is primed, its fuse short');
+  await tick(31);
+  await sleep(50);
+  assert.equal(tnts().length, 0, 'it exploded within 30 ticks');
+  await cmd('fill 0 10 0 31 10 31 stone');
+  await cmd(`fill 0 ${Y} 0 31 ${Y + 2} 31 air`);
+
+  // ---- a dispenser shooting an arrow at a target 2 blocks away (the arrow's spread: 0.0075 × 6 a block): the target's signal; an arrow in an oak button
+  await cmd(`setblock 2 ${Y} 20 dispenser[facing=east]`);
+  await cmd(`setblock 5 ${Y} 20 target`);
+  await cmd(`setblock 5 ${Y} 21 redstone_lamp`);
+  const be = await serv.containers.entityAt(player.world, new Vec3(2, Y, 20), 'dispenser');
+  serv.containers.writeSlots(be, [new serv.PrismarineItem(serv.mcData.itemsByName.arrow.id, 2)]);
+  await cmd(`setblock 1 ${Y} 20 redstone_block`);
+  await tick(5);
+  assert.ok(Object.values(serv.entities).some(e => e.name === 'arrow'), 'the dispenser shot an arrow');
+  for (let i = 0; i < 20 && !state(5, Y, 20).power; i++) await tick();
+  assert.ok(state(5, Y, 20).power > 0, `the arrow hit the target: its signal ${state(5, Y, 20).power}`);
+  assert.equal(state(5, Y, 21).lit, true, 'the lamp beside the target lit');
+  await tick(25);
+  assert.equal(state(5, Y, 20).power, 0, 'the target goes back to 0 (20 ticks for an arrow)');
+  await cmd(`setblock 5 ${Y} 20 stone`);
+  await cmd(`setblock 5 ${Y} 21 air`);
+  await cmd(`setblock 4 ${Y} 20 oak_button[face=wall,facing=west]`);
+  await cmd(`setblock 4 ${Y} 21 redstone_lamp`);
+  await cmd(`setblock 1 ${Y} 20 air`);
+  await tick(2);
+  await cmd(`setblock 1 ${Y} 20 redstone_block`);
+  for (let i = 0; i < 30 && !state(4, Y, 20).powered; i++) await tick();
+  assert.equal(state(4, Y, 20).powered, true, 'an arrow pressed the oak button');
+  await tick(35);
+  assert.equal(state(4, Y, 20).powered, true, 'the button stays pressed while the arrow is in it');
+
+  // ---- a note block played by a lever: the block event its client gets (a note's particle)
+  const events = [];
+  bot._client.on('block_action', (p) => events.push(p));
+  await cmd(`setblock 20 ${Y} 20 note_block[note=5]`);
+  await cmd(`setblock 21 ${Y} 20 lever[face=floor,facing=east]`);
+  const lever2 = new Vec3(21, Y, 20);
+  await serv.interactWithBlock({ block: Object.assign(await player.world.getBlock(lever2), { position: lever2 }), player });
+  await tick(1);
+  await sleep(50);
+  assert.ok(events.some(e => e.location.x === 20 && e.location.z === 20 && serv.mcData.blocks[e.blockId]?.name === 'note_block'), 'the note block\'s event reaches the client');
+
+  // ---- a Nether portal whose frame is broken goes out (Space Squid's rule, on the engine's shape updates: the old
+  // update queue it relied on no longer runs)
+  await cmd(`fill 24 ${Y} 2 27 ${Y + 4} 2 obsidian`);
+  await cmd(`fill 25 ${Y + 1} 2 26 ${Y + 3} 2 nether_portal[axis=x]`);
+  await cmd(`setblock 27 ${Y + 2} 2 air`);
+  assert.equal(name(25, Y + 1, 2), 'air', 'a Nether portal whose frame is broken goes out');
+  await stop();
+}
+
+async function main() {
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.mkdirSync(scratch, { recursive: true });
+  const only = arg('--only');
+  const names = Object.keys(SCENARIOS).filter(n => !only || only.split(',').includes(n));
+  if (args.includes('--vanilla')) {
+    const port = Number(arg('--port') ?? 26004);
+    const server = await vanillaServer(port);
+    server.port = port;
+    const registry = h.req('prismarine-registry')('1.21.4');
+    const recorded = readTraces();
+    try {
+      for (const name of names) {
+        const { d, trace, stop } = await vanillaDriver(server, name, registry);
+        try { await SCENARIOS[name](d); } finally { await stop(); }
+        recorded.scenarios[name] = trace();
+        process.stderr.write(`vanilla ${name}: ${trace().length} samples\n`);
+      }
+    } finally { await server.stopServer(); }
+    writeTraces(recorded);
+    return;
+  }
+  const recorded = readTraces().scenarios;
+  const failures = [];
+  if (!only || only.split(',').includes('extras')) {
+    await extras();
+    process.stderr.write('extras: pending ticks saved and read back, TNT, a dispenser\'s arrow on a target and a button, note events, a portal going out\n');
+  }
+  for (const name of names) {
+    const { d, trace, errors, stop } = await squidDriver(name, recorded[name]?.find(e => e.t === 'phase')?.phase);
+    try { await SCENARIOS[name](d); } finally { await stop(); }
+    const diff = recorded[name] ? traceDifference(trace(), recorded[name]) : 'no vanilla trace recorded';
+    if (errors.length) failures.push(`${name}: ${errors[0]}`);
+    if (diff) failures.push(`${name}: ${diff}`);
+    process.stderr.write(`${name}: ${diff ? 'DIFFERS' : 'as vanilla'} (${trace().length} samples)\n`);
+    if (args.includes('--print')) for (const s of trace()) process.stderr.write(`  ${s.t}\t${s.s.join(' | ')}${s.c?.length ? ` | ${s.c}` : ''}\n`);
+  }
+  assert.deepEqual(failures, [], `Space Squid's redstone is not the game's:\n${failures.join('\n')}`);
+}
+
+const keepAlive = setInterval(() => {}, 1000);
+main().then(() => {
+  fs.rmSync(scratch, { recursive: true, force: true });
+  process.stderr.write('squid-redstone-check: all passed\n');
+  clearInterval(keepAlive);
+  process.exit(0);
+}, (err) => {
+  process.stderr.write(`squid-redstone-check FAILED: ${err?.stack ?? err}\n(kept in ${scratch})\n`);
+  process.exit(1);
+});
