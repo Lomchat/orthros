@@ -4774,6 +4774,52 @@ it. Also after only: the items, the chests, the bed and the boat on a 26.3 serve
 the shulker box and the bed on 1.21.4 and 1.20.4. Not checked: a sleeper's camera before 1.14 (Space Squid in 1.12.2 tells the client of no
 sleep), a server older than 26.3, riptide, the Nether's shading, a real GPU.
 
+### Third person without holes in the terrain
+
+The source patch of the package `f5-terrain-gaps` (2026-12-20). Switching to third person (F5) standing still could leave
+nearby sections undrawn — the water or the ground at the edge of the view, just behind the player — until something else made
+the renderer cull again: 3 times out of 5 on r19 and 5 out of 5 on r20 at one spot of the replay of 2026-12-16. Read in the
+26.4 client jar (`javap`: `LevelExtractor.extract`, `SectionOcclusionGraph`, `Frustum`, `Camera`).
+
+- **Why.** The renderer culls its sections again only when its camera moves or turns, and it took the camera's place from
+  the eyes (`cameraWorldPos`, the scene's origin). The third-person camera is the same camera pulled back along its view
+  (`camera.position.z`): F5 standing still moved neither the eyes nor the turn, so the first-person cull stayed, and what only
+  the pulled-back camera sees — a column whose sections all lie behind the eyes — was not drawn. The occlusion graph was
+  walked from the eyes' section too, where the game walks it from the camera's.
+- **Now** (renderer, `WorldRendererThree.cullSections`): the frame's culling takes the camera's own place in the world
+  (`viewWorldPosition`, as the game's `Camera.position()`): a change of it culls again; the occlusion graph is walked from its
+  section, the sections' distances and the translucent faces' order (`sortVisibleBlendSections`) are measured from it; the
+  frustum's boxes stay relative to the scene's origin. The game culls less often (when the camera crosses an 8-block cell or
+  turns 2°, with a frustum pushed back to cover that whole cell: `Frustum.offsetToFullyIncludeCameraCube`); this renderer
+  culls at every move with the exact frustum, so what is drawn is never older than the frame.
+- **The third-person camera where the game puts it.** The renderer placed it by a voxel test of its own (a sphere of 0.25, 0.4
+  from the eyes at least, 4 blocks at most), while `gameCamera.ts` took the fog from `Camera.getMaxZoom`'s place: under water
+  against a wall the fog was read inside the wall (none) and the view was 0.25 off it — the blue went. The renderer now asks
+  the client (`thirdPersonZoom`, given by the backend's `setThirdPersonZoom`), every frame as `Camera.update` does: a block
+  placed behind the player, the eyes' tween, a change of scale move it at once. `src/thirdPersonCamera.ts` casts the played
+  version's 8 rays: 26.4 starts them as far around the eyes as the near plane's corners (`getNearPlane(max(fov, the FOV
+  option)).getTopLeft().length()`, 0.1 at least) and measures each hit from its ray's start, so the camera stays 0.1 out of a
+  wall, in the water, and the blue stays; 26.3 and before start them 0.1 around the eyes and measure from the eyes, so the
+  camera ends a hair inside a wall, without fog, as in the 26.3 game. The blocks' visual shapes from 1.21.4 on
+  (`getVisualShape`, the same in 1.21.4, 26.3 and 26.4: none for glass, copper grates, panes, bars and powder snow, a fence 1
+  high, mud and soul sand full, snow its layers' height), collision shapes before; the distance `camera_distance` × `scale`,
+  a living vehicle's when larger (the renderer had 4 always). The module is out of the page's first download (`water.ts`
+  loads it through `laterCode.ts`: ahead once a world has shown, or at the first third-person view; until then the eyes for
+  the fog, the renderer's own test for the view). 0.02 to 0.08 ms a frame.
+- **`tools/minecraft/dev.sh`**: a scratch server (`ORTHROS_MC_SERVER_PORT`) is sent no PROXY header — FC2M2's entry has
+  `proxyProtocol`, which a vanilla server cannot read.
+
+Measured with SwiftShader, one browser, scratch Mojang servers, about 2 frames a second on the shared machine: a stone block in
+the ocean, the player on it 0.05 past a section's edge, looking east; F5 standing still, 10 times on each build, each frame's
+culling read in the page. r20 drew third-person frames without the water behind him in 8 out of 10, still 6 s later (the 2
+others measured nothing in time); the new build in none, from its first third-person frame; 5 more on 26.3: none. Under water
+with the back 1, 0.7 and 0.3 blocks from a wall: the blue stays on 26.4 (r20: gone), none on 26.3 as in the game. Unchanged
+or better: first person, the front view, spectator in the three views (inside a block too), a boat in the three views,
+teleports and render distance changes (3, 4, 6) in third person, `scale` 0.5 and `camera_distance` 8.
+`sectionOcclusionLifecycle.test.ts` (renderer): F5 standing still culls again and draws the section behind the eyes — it
+fails with the eyes' cull. First download: 0.6 to 0.8 KB more before the title screen (the renderer's part), nothing for a
+join. Not checked: a real GPU, a horse's or happy ghast's own distance, 1.12 to 1.21.4 servers.
+
 ### What a first visit downloads
 
 Every player waits for the files `index.html` loads before the title screen, then for those a join loads before its
@@ -5186,7 +5232,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   `minecraft-web-client-dev` (with the game's languages, its vanilla assets — from the builds' cached client jar, else
   the live release's — and title-screen panorama, the installed sound pack and the install's brotli copies;
   `ORTHROS_MC_CLIENT_VERSIONS`, `ORTHROS_MC_SERVER_PORT` and `ORTHROS_MC_SERVER_PACKS` choose the versions offered, a
-  scratch server in place of the first one and its resource packs); `patch` prints the tree's changes as the next
+  scratch server in place of the first one — sent no PROXY header, which a vanilla server cannot read — and its resource
+  packs); `patch` prints the tree's changes as the next
   `src-patches/` file. The client's own unit tests (vitest: `entityInteract.test.ts`, `itemComponents.test.ts`,
   `targeting.test.ts`, `movementPhysics.test.ts`, `attackStrength.test.ts`, `combat.test.ts`, `vanillaInput.test.ts`,
   `chatUtils.test.ts`, `soundsMap.test.ts`, and r5's and r6's beside the modules they test — `merchantOffers.test.ts`,
