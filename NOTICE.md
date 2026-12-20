@@ -169,10 +169,13 @@ about the game that let the client behave as it does, no file of the game:
   command argument types, read in the 26.4 client and server (`0158-data-26-4-and-sounds.patch`);
 - where riders sit: the entity types' and the babies' passenger and vehicle attachment points (`EntityType`,
   `EntityDimensions`), read by running the 26.3 and 26.4 servers' classes (`0159-entity-live-state.patch`:
-  `src/mineflayer/riders.ts`).
+  `src/mineflayer/riders.ts`);
+- 26.4's debug screen groups (their titles, accent colours and columns, the boxes' colours and the columns' placement:
+  `DebugGroups`, `DebugGroupContents`, `DebugColumn`, `DebugScreenOverlay`) and the facts its entries show, read in the
+  26.4 client (source patch `ui-26-4`: `src/debugScreenGroups.ts`, `src/debugScreenEntries264.ts`).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
-behaviour of the game's classes, read in the 26.1 and 26.3 client and server jars (each patch names the classes it
+behaviour of the game's classes, read in the 26.1, 26.3 and 26.4 client and server jars (each patch names the classes it
 follows: docs/browser-ports.md, "Minecraft ports") — for instance the chat screen's command line (CommandSuggestions,
 SuggestionsList, ChatScreen, ClientSuggestionProvider, EntitySelectorParser: `0055-chat-completion.patch`), the
 trading screen's prices (MerchantOffer: `0025-villager-trading.patch`), the survival rules of the single player
