@@ -8128,7 +8128,10 @@ no account of the game's publisher — single player (an Orthros account's priva
     (a link, a dropped world: `connect` asks for it beside the game data and waits for it under "Démarrage du serveur
     local"), and on a fast link (from 1 MB/s, below) once the title screen's loading ahead is over, when the page is
     idle; never for a server's join nor for the guest of a world opened to LAN (the features Space Squid lacks, which
-    that guest needs, are in the loader). What tied it to the first download: `index.ts`'s imports (the server's start,
+    that guest needs, are in the loader). It runs once BrowserFS is mounted (r21): Space Squid's modules take the fs
+    shim's methods as they load (`promisify(fs.stat)`), which that shim has only then — evaluated beside the mount, on a
+    fast link its first load threw, silently in the preload, and every later import got the half-made module (a world
+    of this browser would not open: "Cannot read properties of undefined (reading 'G')"). What tied it to the first download: `index.ts`'s imports (the server's start,
     `flyingSquidEvents`, the world generator's benchmark `?worldgenPerf`), the pause screen's list of a world's folders
     (saving a world kept in memory: read from the chunk, there then) and the world creation screen's data pack row
     (its state now in `worldgen/datapackState.ts`; its code — adm-zip — with the chunk, whose IndexedDB read and HEAD
@@ -10178,7 +10181,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   (each reproduced first with the player's own packets): the block entity of a block the engine keeps goes with its block
   (`BlockBehaviour.onRemove`) — but a container's (a hopper's) stays for `containers.js`, which reads it once the block is
   gone and spills its items where a player or an explosion broke it (the engine removed it first: a full hopper broken by
-  hand lost its items); a block entity left where a block is placed by hand is not the new block's (a dropper put where
+  hand lost its items); the other blocks' block entities (a sign's, a banner's, a lectern's: below, "Signs, books and every
+  item kept") go with their block from the engine's `onRemove` too (`serv.blockEntityGone`, `LevelChunk.setBlockState`:
+  the engine has taken `serv.setBlock` and `player.changeBlock` over, where that package called it), `containers.js`'s
+  containers and `smelting.js`'s furnaces apart (`serv.containerKindOf`, `serv.furnaceKindOf`) for the same reason; a block entity left where a block is placed by hand is not the new block's (a dropper put where
   `/setblock` had taken a chest away started with the chest's items), nor one of another block's id
   (`LevelChunk.setBlockState`: `isValidBlockState`), and `/setblock` and `/fill` take the replaced block's entity away
   with its contents (`Clearable.tryClear`), `destroy` mode spilling them; what a block leaves is one rule for digging,
