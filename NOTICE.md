@@ -184,10 +184,10 @@ about the game that let the client behave as it does, no file of the game:
 - 1.12.2's recipe book: its recipes (ids, names, groups, shapes, ingredients and results, the creative tab of each result)
   as its `CraftingManager.REGISTRY` holds them, read by running the 1.12.2 client's classes on its official client and
   server jars (`scripts/orthros/DumpRecipes12.java`), and the recipe advancements of the server jar that unlock them
-  (`scripts/orthros/legacyRecipes12.py`: `src/legacyRecipes12.ts`, the client patch of package `older-1-12-2`);
+  (`scripts/orthros/legacyRecipes12.py`: `src/legacyRecipes12.ts`, `0183-older-1-12-2.patch`);
 - 26.4's debug screen groups (their titles, accent colours and columns, the boxes' colours and the columns' placement:
   `DebugGroups`, `DebugGroupContents`, `DebugColumn`, `DebugScreenOverlay`) and the facts its entries show, read in the
-  26.4 client (source patch `ui-26-4`: `src/debugScreenGroups.ts`, `src/debugScreenEntries264.ts`).
+  26.4 client (`0184-ui-26-4.patch`: `src/debugScreenGroups.ts`, `src/debugScreenEntries264.ts`).
 
 The patches also re-implement in the client's own TypeScript, and in its single player's JavaScript (Space Squid), the
 behaviour of the game's classes, read in the 26.1, 26.3 and 26.4 client and server jars (each patch names the classes it

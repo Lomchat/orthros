@@ -1,0 +1,18 @@
+diff --git a/src/localServerLoader.ts b/src/localServerLoader.ts
+index 10182a5..1112242 100644
+--- a/src/localServerLoader.ts
++++ b/src/localServerLoader.ts
+@@ -21,8 +21,11 @@ let loading: Promise<typeof import('./localServerCode')> | undefined
+ /** single player's code (localServerCode.ts), loaded once; a load that failed (the link went down) is tried again at the next call */
+ export const loadLocalServer = async () => {
+   loading ??= Promise.all([
+-    import('./localServerCode'),
+-    ensureBrowserFs(),
++    // (its code once BrowserFS is mounted: Space Squid's modules take fs's methods as they load — world.js's
++    // promisify(fs.stat) —, which the lazy fs shim has only then; evaluated before, the chunk's first load failed, and
++    // every later one got its half-made module: "Cannot read properties of undefined (reading 'G')", no world. On a
++    // slow link the bytes are the same, one after the other)
++    ensureBrowserFs().then(async () => import('./localServerCode')),
+     (window as any)._LOAD_MC_DATA_EXTRA?.().catch(() => {}),
+   ]).then(([mod]) => mod).catch(err => {
+     loading = undefined

@@ -4677,6 +4677,41 @@ shield, a banner) is read back from the GPU, once per look and size: about 140 m
 with 16 such looks fills 2 to 3 s later than r19's the first time it opens there; not measured on a real GPU. In the world r19
 and r20 draw at the same speed (104 ms a frame, one page, the same place).
 
+### Minecraft client r21
+
+Source patches `0177` to `0189` (2026-12-20): the startup lightening of two AI sessions and the fixes of its reviews (phase
+A), then wave 7's packages ported on it (phase B), each file one part so that who did what stays visible:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0177-startup-helium` | the first AI session's startup work (`opt-helium`): the game, the world's renderer and most screens out of the title screen's scripts, the join's data lighter | "What a first visit downloads", "After r20" |
+| `0178-startup-neon-fixes` | the second session's fixes of 12 regressions of the first one's lazy loads | same, "After `opt-helium`" |
+| `0179-startup-neon` | the second session's startup work (`opt-neon`): the title screen's download to 638 KB, the mesher and the join lighter | same |
+| `0180-startup-review-fixes` | the 45 defects the reviews of both found: the world shows with its interface, the inventory's icons, the mobs' models and the animated textures on the join; lazy loads retried; per-connection hooks before `createBot`; the game data's tables on demand; `join-files.json` | same, "r21, the Orthros side of the startup work"; "The rule" |
+| `0181-f5-terrain-gaps` | third person without holes in the terrain | "Third person without holes in the terrain" |
+| `0182-visual-details` | the game's small visual details: a boat passenger's camera, armour stands' heads, shoulder parrots… | "Small visual differences with the game" |
+| `0183-older-1-12-2` | 1.12.2 as the game: its recipe book, pistons' slide, falling blocks, banner items, the bed's camera | below, "1.12.2 as the game" |
+| `0184-ui-26-4` | 26.4's screens: F3's titled groups, Other Players, the pause menu's icon, the sign editor | "26.4's screens" |
+| `0185-single-player-redstone` | single player redstone as the game's (Space Squid, 1.21.4) | below, "Single player redstone" |
+| `0186-single-player-texts-items` | single player signs, books, lecterns, block entities and every 1.21.4 item component kept | "Signs, books and every item kept in this browser's worlds" |
+| `0187-single-player-loading` | single player's code evaluated once BrowserFS is mounted (a world of this browser failed to open on a fast link) | below, "Single player's code, the title screen's music and the fonts on a slow link" |
+| `0188-single-player-pistons` | single player pistons as the game's, a full shulker box a piston breaks dropped whole; with the same step a furnace blown up drops what it held, comparators read a jukebox and a lectern, single player's chunk fetched beside BrowserFS | below, "Single player pistons"; "Signs, books…" |
+| `0189-r21-assembly` | 26.4's Other Players closes in a Nether portal as the social interactions do; the block sounds' unit test awaits the connection's listener (its fixed wait failed under load) | `src/portalScreens.ts` |
+
+`0177` to `0180` change most of the client's start; `0181` to `0188` were each ported on them and reviewed apart, then put
+together in this order without a conflict. The dependency patches they share are one file each, carried at each patch's
+place in its merged state: `minecraft-renderer` and `mineflayer` change in `0177` to `0183`, `@zardoy/flying-squid` and
+`prismarine-provider-anvil` in `0180` and `0185` to `0188`; no dependency is changed on both sides of wave 7. Applied in
+order on the pinned sources, `0001` to `0189` give the assembled tree file for file (package.json and the lockfile apart,
+which the build derives).
+
+Checked on the assembled client (2026-12-20): 648.1 KB before the title screen and 1,776.6 more for a join (the ceilings, 667
+and 1,825 KB, unchanged; "What a first visit downloads"); at 85 KB/s on FC2M2 (two runs) the world shown with its interface
+36.9 s after the page's first request, `RESULT ok`, `FRENCH ok`, `EXTERNAL []`; the client's `tsc --noEmit` and 413 unit
+tests, `squid-check.mjs`, `squid-redstone-check.mjs` (27 scenarios as vanilla, its extras and the pistons'), Orthros'
+`make test`. The release built from the source patches by `build.sh` gives the same files as the development build of
+that tree (build stamps apart).
+
 ### The inventory screens after an evening's play
 
 The source patch `0175-evening-interface.patch` (2026-12-16): nine defects two testers met in an evening in a private 26.4 world
@@ -4778,7 +4813,7 @@ sleeper before 1.14 — the use_bed packet, Space Squid in 1.12.2 tells the clie
 
 ### Third person without holes in the terrain
 
-The source patch of the package `f5-terrain-gaps` (2026-12-20). Switching to third person (F5) standing still could leave
+The source patch `0181-f5-terrain-gaps.patch` (2026-12-20, wave 7, r21). Switching to third person (F5) standing still could leave
 nearby sections undrawn — the water or the ground at the edge of the view, just behind the player — until something else made
 the renderer cull again: 3 times out of 5 on r19 and 5 out of 5 on r20 at one spot of the replay of 2026-12-16. Read in the
 26.4 client jar (`javap`: `LevelExtractor.extract`, `SectionOcclusionGraph`, `Frustum`, `Camera`).
@@ -4833,7 +4868,7 @@ without the player moving.
 
 ### Small visual differences with the game
 
-The source patch `visual-details` (2026-12-20, wave 7): nine differences found by the evening's testers and by the 26.4
+The source patch `0182-visual-details.patch` (2026-12-20, wave 7, r21): nine differences found by the evening's testers and by the 26.4
 parity work, each read in the 26.4 and 26.3 client jars (`javap`) — the same code in both unless said — and seen in a
 browser before (r20) and after. Its renderer part is in `patches/minecraft-renderer.patch`, its mineflayer part in
 `patches/mineflayer@8.0.0.patch`.
@@ -4921,7 +4956,7 @@ lid; an allay dancing.
 
 ### 26.4's screens: F3, Other Players, the pause menu, the sign editor
 
-The source patch `ui-26-4` (2026-12-20; numbered when a release takes it): the screens 26.4's client draws anew, drawn as it
+The source patch `0184-ui-26-4.patch` (2026-12-20, wave 7, r21): the screens 26.4's client draws anew, drawn as it
 draws them when the game played is 26.4 (`src/screens264.ts`: the bot's version); 26.3 and older keep theirs. Read with
 `javap` in the 26.4 client jar (`DebugScreenOverlay`, `SocialInteractionsScreen`, `PlayerOptionsScreen`, `PauseScreen`,
 `TutorialToast`, `AbstractSignEditScreen`, `KeyboardHandler`, `MouseHandler`, `EditBox`, `MultiLineEditBox`…; their
@@ -5000,7 +5035,9 @@ rate is the browser's estimate; not checked on a real GPU.
 
 ### Signs, books and every item kept in this browser's worlds (single player)
 
-Space Squid (the client's single player, its dependency patch `patches/@zardoy__flying-squid@0.0.141.patch`) does with signs,
+Source patch `0186-single-player-texts-items.patch` (wave 7, 2026-12-20, r21; the jukebox's and the lectern's comparators
+in `0188-single-player-pistons.patch`). Space Squid (the client's single player, its dependency patch
+`patches/@zardoy__flying-squid@0.0.141.patch`) does with signs,
 books and the data of items and blocks what 1.21.4's server does. Before: the signs of six woods could not be placed at all
 (its module looked for a block named `sign`), those of the six others stood without text, no editor opened and nothing
 written was kept; a saved stack kept only its wear, names, lore, enchantments, potion, colour and fireworks, so a written book,
@@ -5168,7 +5205,12 @@ where r16 took 68.9 s and 4,697 KB the same day. With the eight of r18 (2026-12-
 join, the world shown at 50.1 s with 3,533 KB over HTTP (other checks running on the machine). With r19's two
 (2026-12-16): 1,782 KB and 1,103, the world shown at 51.0 s with 3,540 KB; by `check-worlds.mjs --net 85` a new private world
 on the 26.4 server drawn 22.4 s after Create with 3,882 KB. With r20's two (2026-12-16): 1,785 KB and 1,103, the world shown
-at 50.8 s with 3,539 KB.
+at 50.8 s with 3,539 KB. With r21's thirteen (2026-12-20: Helium's and Neon's startup work, its reviews' fixes and wave 7,
+below and "Minecraft client r21"): 648.1 KB before the title screen and 1,776.6 more for a join — now with the numbered
+chunks of its code, which r20's 1,103 left out —, the world shown with its interface at 39.7 and 39.8 s by `check.mjs`
+(36.9 s from the page's first request, the title screen at 12.3 s) with 2,671 and 2,679 KB over HTTP; phase A alone
+(647.7 and 1,771.7 KB) showed it at 40.2 and 39.9 s (37.3 and 37.0 s) with 2,670 and 2,673 KB: wave 7 added 0.4 and
+4.9 KB and no time.
 
 **The rule**: what the title screen, the server list and a world's first frames do not run or draw stays out of the first
 download. A screen is imported with `laterScreen(async () => import('./X'))` where its parent draws it only while open,
@@ -5199,7 +5241,7 @@ Play; `--client-settings '{"rendererMesher":"legacy-js"}'` a client on the JavaS
 
 Still in it, by weight (after `opt-helium`, below): Three.js core for the title-screen panorama and React / UI chrome.
 
-**After r20 (`opt-helium`, 2026-12-20)** — further reduction of the first download and join payload (`helium.patch` + `tools/minecraft/renderer-workers.mjs`):
+**After r20 (`opt-helium`, 2026-12-20)** — further reduction of the first download and join payload (`src-patches/0177-startup-helium.patch` + `tools/minecraft/renderer-workers.mjs`):
 
 - **Out of the title-screen scripts** (`1,784.9 → 847.9 KB` brotli, `−937.0 KB` / `−52.5 %`):
   - **Gameplay & networking stack** split out of `src/index.ts` into `src/gameplay.ts` + `src/appViewerWorld.ts` (`src/gameplayLoader.ts`), prefetched on an idle title screen (`slowLinkStartup.ts`) or fetched immediately on Join while the connecting screen shows: keeps `mineflayer`, `minecraft-protocol`, `@nxg-org/mineflayer-*`, `mineflayer-mouse`, `prismarine-*`, `readable-stream`, and `src/mineflayer/*` out of the initial page load.
@@ -5231,7 +5273,7 @@ Checked 2026-12-20 on dev server `127.0.0.1:8620` (`RESULT ok`, `FRENCH ok`, `EX
 
 Still in it, by weight (future opportunities): Three.js core (`~180 KB` brotli), `blocksAtlasLatest` / `itemsAtlasLatest` / `blocksAnimationsAtlas` (`509 KB` WebP), `gameplay.js` still pulling `minecraft-inventory` / `BookScreen` (`~87 KB` before `SHOWN`), and `play.js` double-fetching `index.html` (`11.9 KB`) on the framed page.
 
-**After `opt-helium` (`opt-neon`, 2026-12-20)** — further reduction of both the title-screen download and the join-to-world-shown critical path (`neon.patch`, Orthros shell/server/worker-bundler changes, plus fixes for 12 `opt-helium` lazy-loading regressions in a separate commit `6bcfc9b`):
+**After `opt-helium` (`opt-neon`, 2026-12-20)** — further reduction of both the title-screen download and the join-to-world-shown critical path (`src-patches/0179-startup-neon.patch`, Orthros shell/server/worker-bundler changes, plus fixes for 12 `opt-helium` lazy-loading regressions in a separate commit `6bcfc9b`, `src-patches/0178-startup-neon-fixes.patch`):
 
 - **Out of the title-screen download** (`847.9 → 638.1 KB` brotli, `−209.8 KB` / `−24.7 %` vs `opt-helium`, `−1,146.8 KB` / `−64.3 %` vs r20):
   - **Orthros frame & shell** (`src/ports/minecraft/play.html`, `src/ports/minecraft/play.js`, `src/web/shell.js`, `src/server/server.js`): removed eager `data-manager.js` from the initial page load (lazy-loaded on Settings / Save / Account click, `~75 KB` saved; `data-manager.css` was removed too, which lost the frame's palette until the first click: back in r21, below); added cached brotli-11 compression for Minecraft `index.html` (`11.9 → 3.2 KB`) and exposed `man.minecraft.preload` in `/api/manifest/<id>` so `play.js` prefetches the entry scripts/CSS directly without double-fetching `index.html`.
@@ -8365,11 +8407,11 @@ no account of the game's publisher — single player (an Orthros account's priva
     (a link, a dropped world: `connect` asks for it beside the game data and waits for it under "Démarrage du serveur
     local"), and on a fast link (from 1 MB/s, below) once the title screen's loading ahead is over, when the page is
     idle; never for a server's join nor for the guest of a world opened to LAN (the features Space Squid lacks, which
-    that guest needs, are in the loader). It runs once BrowserFS is mounted (r21): Space Squid's modules take the fs
+    that guest needs, are in the loader). It runs once BrowserFS is mounted (r21, `0187-single-player-loading.patch`): Space Squid's modules take the fs
     shim's methods as they load (`promisify(fs.stat)`), which that shim has only then — evaluated beside the mount, on a
     fast link its first load threw, silently in the preload, and every later import got the half-made module (a world
     of this browser would not open: "Cannot read properties of undefined (reading 'G')"). Its chunk is fetched beside
-    BrowserFS all the same (`localServerChunk.ts`, which the loader imports, does nothing as it loads and requires
+    BrowserFS all the same (`0188-single-player-pistons.patch`: `localServerChunk.ts`, which the loader imports, does nothing as it loads and requires
     `localServerCode.ts` in its `run()`), but for the Solo and Create screens' preload, fetched once BrowserFS is there:
     at 85 KB/s, fetched beside it, it only took its share of a busy link — the create screen 3.1 s later, the server
     1.2 s later; opened from a link (`?singleplayer=1`), the server 1.5 s later and the world shown 1.4 s earlier on
@@ -10391,7 +10433,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   screen shows its experience); the game's 26.1 world clocks (the client speaks 1.21.4 to Space Squid); the client's
   Create World screen offers no difficulty and starts in creative; the client shows no join message in single player (it
   arrives before the chat listens).
-- **Single player redstone** (2026-12-20, wave 7: the dependency patches of `@zardoy/flying-squid` — its new
+- **Single player redstone** (`src-patches/0185-single-player-redstone.patch`, 2026-12-20, wave 7: the dependency patches of `@zardoy/flying-squid` — its new
   `dist/lib/redstone/` and `modules/redstone.js`, hooks in `blocks.js`, `placeBlock.js`, `containers.js`, `mobs.js`,
   `projectiles.js`, `smelting.js` — and of prismarine-provider-anvil, and the client's `src/mineflayer/blockUsePrediction.ts`;
   read in the 1.21.4 server's classes — the version Space Squid speaks — with javap, its names from Mojang's mappings):
@@ -10536,7 +10578,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   minecarts, boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces, brewing stands and minecarts; a furnace's comparator signal follows
   Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow);
   chain and repeating command blocks.
-- **Single player pistons** (2026-12-20, wave 7, on the redstone engine above: the dependency patch of
+- **Single player pistons** (`src-patches/0188-single-player-pistons.patch`, 2026-12-20, wave 7, on the redstone engine above: the dependency patch of
   `@zardoy/flying-squid` — its new `dist/lib/redstone/pistons.js`, the engine's block entities and block events,
   `modules/entities.js`, `entityPhysics.js`, `mobs.js` —; read in the 1.21.4 server's classes with javap, Mojang's names
   from its mappings): Space Squid had no piston logic at all — a lever beside a piston, nothing moved (reproduced on the
@@ -11272,7 +11314,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   Left as 26.3's: the friends list, a chunk's fade-in from the fog's colour (from the sky's with Improved Fog), the
   Improved Transparency option, the title screen's panorama. The F3 screen in titled groups, the Other Players screen and
   the pause menu's icon, the sign editor's four fields and the cursor hidden while the keyboard navigates came with the
-  source patch `ui-26-4` (above, "26.4's screens").
+  source patch `0184-ui-26-4.patch` (above, "26.4's screens").
 - **Mojang's files** the port uses are not in Git (NOTICE.md): each is downloaded from Mojang's own servers
   (piston-meta, piston-data, resources.download.minecraft.net) by a build or an install, checked by the digests of
   `lock.json`, and kept on this machine — the game's sounds (the sound pack in `data/engines/`, served to the version's
@@ -11458,7 +11500,7 @@ client jar (javap on the official jar and mappings), now done:
 
 ### 1.12.2 as the game
 
-Client patch of package `older-1-12-2` (wave 7, 2026-12-20; the integrator numbers it), with `patches/minecraft-renderer.patch`.
+Source patch `0183-older-1-12-2.patch` (wave 7, 2026-12-20, r21), with `patches/minecraft-renderer.patch`.
 Five things a 1.12.2 client on FC2M2 (Paper 26.3 + ViaVersion/ViaBackwards 5.13.0) showed otherwise than the game, each read in
 the official 1.12.2 client and server jars (javap; MCP's 1.12.2 names as a reading aid, not shipped) and in ViaBackwards' bytecode,
 seen before and after on a scratch copy of FC2M2's Paper and plugins (a flat world raised to y 100: ViaBackwards shows a client

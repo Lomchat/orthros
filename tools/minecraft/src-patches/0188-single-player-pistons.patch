@@ -1,0 +1,2781 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 91b12b5..a5e8c6d 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -437,8 +437,24 @@ index 376eb698059ae4ea50c5c9ee26c6abb58228b656..13d03a1f051ec06014feb58e477f6d54
+              else
+                  throw new user_error_1.default('Command not found');
+          }
++diff --git a/dist/lib/containers/store.d.ts b/dist/lib/containers/store.d.ts
++index 4c1289092a8617bb1e90c1a21f029436b4e23cf3..1200cb4ffbc65582048f5d248746d5d4bf66ef4d 100644
++--- a/dist/lib/containers/store.d.ts
+++++ b/dist/lib/containers/store.d.ts
++@@ -19,8 +19,9 @@ export interface ContainerStore {
++     itemToNbt(item: Item, slot: number): any;
++     itemFromNbt(nbtItem: any): Item | null;
++     stackToItem(stack: LootStack): Item | undefined;
++-    /** replaces a `LootTable` of the block entity by the generated items; returns false when there is no table or it is unknown */
++-    unpackLoot(world: any, pos: Vec3, size: number): Promise<boolean>;
+++    /** replaces a `LootTable` of the block entity by the generated items; returns false when there is no table or it is
+++     * unknown (`taken`: the block entity, already out of its chunk) */
+++    unpackLoot(world: any, pos: Vec3, size: number, taken?: any): Promise<boolean>;
++     /** puts a loot table (and optionally its seed) into a container, the items are generated when it is opened or broken */
++     setLootTable(world: any, pos: Vec3, blockName: string, table: string, seed?: bigint): Promise<void>;
++     /** the slots of a container block entity as a list of items (unpacks loot first) */
+ diff --git a/dist/lib/containers/store.js b/dist/lib/containers/store.js
+-index c4665e95896ec68cb8b952cf932bc79cd82397b4..a6a6b6958b182c4fa8bd0a0bc2f241e27b4a6b88 100644
++index c4665e95896ec68cb8b952cf932bc79cd82397b4..4d4ee7a3475a4117c3a7ebcd5c3e18e135f4283c 100644
+ --- a/dist/lib/containers/store.js
+ +++ b/dist/lib/containers/store.js
+ @@ -5,6 +5,7 @@ exports.createContainerStore = createContainerStore;
+@@ -503,6 +519,18 @@ index c4665e95896ec68cb8b952cf932bc79cd82397b4..a6a6b6958b182c4fa8bd0a0bc2f241e2
+              const value = {};
+              if (s.damage !== undefined)
+                  value.Damage = int(s.damage);
++@@ -137,8 +157,9 @@ function createContainerStore(serv, options) {
++                 value.display = { type: 'compound', value: { Name: str(JSON.stringify({ translate: s.customName })) } };
++             return new ItemClass(def.id, s.count, 0, Object.keys(value).length ? { type: 'compound', name: '', value } : undefined);
++         },
++-        async unpackLoot(world, pos, size) {
++-            const entity = await store.entityAt(world, pos);
+++        async unpackLoot(world, pos, size, taken) {
+++            // (Orthros) `taken`: the block entity, already out of its chunk (containers.js containerBrokenNow)
+++            const entity = taken ?? await store.entityAt(world, pos);
++             const tableId = entity?.LootTable?.value;
++             if (!tableId)
++                 return false;
+ diff --git a/dist/lib/damageTypes.js b/dist/lib/damageTypes.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..b11a372547db6a88afb8ea5e33c613ca6616d069
+@@ -563,6 +591,39 @@ index 0000000000000000000000000000000000000000..b11a372547db6a88afb8ea5e33c613ca
+ +        intentionalDesign: flags.includes('design')
+ +    };
+ +}
++diff --git a/dist/lib/entityPhysics.js b/dist/lib/entityPhysics.js
++index a5e302247c750304e44927fceed7b6a1955d538f..7b730e2c1647472889bfce0b681faeefb8fb78cc 100644
++--- a/dist/lib/entityPhysics.js
+++++ b/dist/lib/entityPhysics.js
++@@ -33,6 +33,9 @@ function collisionBoxes(world, aabb, out = []) {
++             }
++         }
++     }
+++    // (Orthros) the blocks pistons are moving, where they are on their way (PistonMovingBlockEntity.getCollisionShape: a
+++    // shape that may reach into the next block — redstone/pistons.js keeps them)
+++    world.pistonBoxes?.(aabb, out);
++     return out;
++ }
++ const overlapsOn = (a, b, skip) => {
++@@ -77,12 +80,16 @@ function stepBody(world, body, dt) {
++     }
++     let aabb = [p.x - hw, p.y, p.z - hd, p.x + hw, p.y + h, p.z + hd];
++     // started inside blocks: lift out through the top (at most a few blocks, so a wall of rock does not launch the entity into the sky)
++-    const inside = collisionBoxes(world, [aabb[0] + 1e-3, aabb[1] + 1e-3, aabb[2] + 1e-3, aabb[3] - 1e-3, aabb[4] - 1e-3, aabb[5] - 1e-3]);
+++    // (Orthros) the boxes it is really in: collisionBoxes gives every box of the blocks its box spans — one resting on a
+++    // block lower than a whole one (a slab, honey, soul sand) was lifted onto it each tick, never on the ground
+++    const within = (box) => (b) => b[0] < box[3] && b[3] > box[0] && b[1] < box[4] && b[4] > box[1] && b[2] < box[5] && b[5] > box[2];
+++    const shrunk = [aabb[0] + 1e-3, aabb[1] + 1e-3, aabb[2] + 1e-3, aabb[3] - 1e-3, aabb[4] - 1e-3, aabb[5] - 1e-3];
+++    const inside = collisionBoxes(world, shrunk).filter(within(shrunk));
++     if (inside.length) {
++         let top = p.y;
++         for (let i = 0; i < 6; i++) {
++             const probe = [aabb[0] + 1e-3, top + 1e-3, aabb[2] + 1e-3, aabb[3] - 1e-3, top + h - 1e-3, aabb[5] - 1e-3];
++-            const hits = collisionBoxes(world, probe);
+++            const hits = collisionBoxes(world, probe).filter(within(probe));
++             if (!hits.length)
++                 break;
++             top = Math.max(...hits.map(b => b[4]));
+ diff --git a/dist/lib/itemNbt.js b/dist/lib/itemNbt.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..ef313215d98a6d02ceff4fb8a54fd6a1c5117d40
+@@ -2046,10 +2107,10 @@ index 6ba8236f66f2524f00dba02b3af3b37575591a71..f50c495b7eb6aa08fb96ad28284310e7
+          return player.spawnPoint;
+ diff --git a/dist/lib/modules/blockEntities.js b/dist/lib/modules/blockEntities.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..9dcce63f13f42ba7a6ac0a652293ef3f7fed5557
++index 0000000000000000000000000000000000000000..056950bb8047165ca93451b93f4034e98da55994
+ --- /dev/null
+ +++ b/dist/lib/modules/blockEntities.js
+-@@ -0,0 +1,455 @@
++@@ -0,0 +1,500 @@
+ +"use strict";
+ +// (Orthros) Block entities as the game keeps them (1.21.4):
+ +// - one made with its block when a player places it, from the stack (blockEntityItems.js: a banner's patterns, a named
+@@ -2076,6 +2137,7 @@ index 0000000000000000000000000000000000000000..9dcce63f13f42ba7a6ac0a652293ef3f
+ +const blockEntityItems_1 = require("../blockEntityItems");
+ +const itemNbt_1 = require("../itemNbt");
+ +const itemStacks_1 = require("../itemStacks");
+++const registryCodec_1 = require("../registryCodec");
+ +const prismarine_nbt_1 = __importDefault(require("prismarine-nbt"));
+ +const str = (value) => ({ type: 'string', value });
+ +const int = (value) => ({ type: 'int', value });
+@@ -2359,10 +2421,26 @@ index 0000000000000000000000000000000000000000..9dcce63f13f42ba7a6ac0a652293ef3f
+ +     * conduit's: no survives_explosion nor explosion_decay in 1.21.4), its item never lost to the explosion's decay.
+ +     */
+ +    serv.blockEntityExploded = async (world, position, block) => {
+-+        const type = (0, blockEntityTypes_1.blockEntityTypeOf)(block.name);
+-+        if (!type)
+++        if (!(0, blockEntityTypes_1.blockEntityTypeOf)(block.name))
+ +            return undefined;
+-+        const be = await serv.blockEntityAt(world, position);
+++        return blockEntityLooted(world, position, block, await serv.blockEntityAt(world, position));
+++    };
+++    /**
+++     * (Orthros) the same at once, for a block a piston breaks (PistonBaseBlock.moveBlocks: Block.dropResources with its
+++     * block entity, before a moving block takes its place within the same tick): its block entity read from its loaded
+++     * chunk; `stateId`'s block. The engine's dropResources pops `stack(count)` for its item; containers.js's
+++     * containerBrokenNow spills a container's items only where they do not go with it (`contentsInItem`).
+++     */
+++    serv.blockEntityDestroyedNow = (world, position, stateId) => {
+++        const block = PBlock.fromStateId(stateId, 0);
+++        if (!(0, blockEntityTypes_1.blockEntityTypeOf)(block.name))
+++            return undefined;
+++        const be = world.getLoadedColumn?.(Math.floor(position.x / 16), Math.floor(position.z / 16))?.blockEntities?.[keyOf(position)];
+++        return blockEntityLooted(world, position, block, be);
+++    };
+++    /** a block entity's block looted without a tool (an explosion, a piston): blockEntityExploded */
+++    const blockEntityLooted = (world, position, block, be) => {
+++        const type = (0, blockEntityTypes_1.blockEntityTypeOf)(block.name);
+ +        const itemDef = itemOfBlock(block);
+ +        // (a beehive keeps its bees only with silk touch: none here; a container's unopened loot table goes as container_loot)
+ +        const components = be && itemDef && type.name !== 'beehive' ? (0, blockEntityItems_1.dropComponents)(type.name, be, itemDef.name, mcData) : [];
+@@ -2390,6 +2468,31 @@ index 0000000000000000000000000000000000000000..9dcce63f13f42ba7a6ac0a652293ef3f
+ +        // (a music disc's own)
+ +        return item.name?.startsWith('music_disc_') ? songs.ids.get(`minecraft:${item.name.slice('music_disc_'.length)}`) : undefined;
+ +    };
+++    /** (Orthros) the song of a jukebox's disc (its block entity's RecordItem): its comparator_output and its length in
+++     * ticks (JukeboxSong.lengthInTicks: the seconds of the jukebox_song registry, rounded up), undefined without a disc
+++     * that plays one — for the redstone engine (modules/redstone.js: the comparators, the signal while it plays) */
+++    serv.jukeboxSong = (be) => {
+++        const record = be?.RecordItem ? stackOf(be.RecordItem.value) : null;
+++        const song = songOf(record);
+++        if (song === undefined)
+++            return undefined;
+++        const entry = (0, registryCodec_1.registryCodecOf)(mcData)?.['minecraft:jukebox_song']?.entries?.[song]?.value?.value;
+++        if (!entry)
+++            return undefined;
+++        return { comparatorOutput: entry.comparator_output?.value ?? 0, lengthInTicks: Math.ceil(Math.fround(Math.fround(entry.length_in_seconds?.value ?? 0) * 20)) };
+++    };
+++    /** (Orthros) has_record set without the blocks around told (JukeboxBlockEntity.notifyItemChangedInJukebox: flags 2),
+++     * then — `notify`: a song started or stopped — onSongChanged (they are, and the comparators): the redstone engine's;
+++     * else the state alone */
+++    const recordChanged = async (world, pos, block, has, notify) => {
+++        if (!serv.redstone?.songChanged)
+++            return setProps(world, pos, block, { has_record: has });
+++        const next = PBlock.fromProperties(block.name, { ...block.getProperties(), has_record: has }, block.biome?.id ?? 0).stateId;
+++        if (next !== block.stateId)
+++            await serv.setBlock(world, pos, next, serv.redstone.FLAGS.CLIENTS);
+++        if (notify)
+++            serv.redstone.songChanged(world, pos);
+++    };
+ +    const jukebox = async ({ block, player }) => {
+ +        const world = player.world, pos = block.position;
+ +        // (a spectator uses no block: ServerPlayerGameMode.useItemOn)
+@@ -2401,7 +2504,8 @@ index 0000000000000000000000000000000000000000..9dcce63f13f42ba7a6ac0a652293ef3f
+ +            const record = be.RecordItem ? stackOf(be.RecordItem.value) : null;
+ +            const { RecordItem, ticks_since_song_started, ...rest } = be;
+ +            await serv.setBlockEntity(world, pos, rest);
+-+            await setProps(world, pos, block, { has_record: false });
+++            // (JukeboxSongPlayer.stop: told only when a song was playing — one that ended was already)
+++            await recordChanged(world, pos, block, false, ticks_since_song_started !== undefined);
+ +            levelEvent(world, pos, 1011);
+ +            if (record)
+ +                pop(world, pos.offset(0.5 + (Math.random() - 0.5) * 0.7, 1.01, 0.5 + (Math.random() - 0.5) * 0.7), record, new vec3_1.Vec3(0, 2, 0));
+@@ -2413,8 +2517,10 @@ index 0000000000000000000000000000000000000000..9dcce63f13f42ba7a6ac0a652293ef3f
+ +            return false;
+ +        // (JukeboxPlayable.tryInsertIntoJukebox)
+ +        const one = takeOne(player);
+-+        await serv.setBlockEntity(world, pos, { ...be, RecordItem: { type: 'compound', value: stackTag(one) } });
+-+        await setProps(world, pos, block, { has_record: true });
+++        // (JukeboxSongPlayer.play: its song from its first tick, which the redstone engine counts — modules/redstone.js)
+++        const { ticks_since_song_started, ...rest } = be;
+++        await serv.setBlockEntity(world, pos, { ...rest, RecordItem: { type: 'compound', value: stackTag(one) }, ...(serv.redstone ? { ticks_since_song_started: { type: 'long', value: [0, 0] } } : {}) });
+++        await recordChanged(world, pos, block, true, true);
+ +        levelEvent(world, pos, 1010, song);
+ +        return true;
+ +    };
+@@ -2579,10 +2685,10 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..621c0308c80497f97b8520752298476f
+          }
+      });
+ diff --git a/dist/lib/modules/books.js b/dist/lib/modules/books.js
+-index 7c0a74386980867fd474161a3ce443fd3a828793..4dfb5a7e4edc4c82c73c49a5e8be34a453e855e8 100644
++index 7c0a74386980867fd474161a3ce443fd3a828793..f7391506ef21b1edcc41ffc7a3d8bf1358b82323 100644
+ --- a/dist/lib/modules/books.js
+ +++ b/dist/lib/modules/books.js
+-@@ -1,12 +1,212 @@
++@@ -1,12 +1,238 @@
+  "use strict";
+ +// (Orthros) Books as 1.21.4 has them (from 1.20.5, their data components):
+ +// - a book and quill's pages written (edit_book, ServerGamePacketListenerImpl.updateBookContents: its
+@@ -2688,6 +2794,28 @@ index 7c0a74386980867fd474161a3ce443fd3a828793..4dfb5a7e4edc4c82c73c49a5e8be34a4
+ +            return;
+ +        await serv.setBlock(world, pos, PBlock.fromProperties('lectern', { ...block.getProperties(), has_book: has }, 0).stateId);
+ +    };
+++    /** (Orthros) LecternBlockEntity.getRedstoneSignal for its block entity: 1 to 15 by its page within its book (a book
+++     * of one page or none: 15), read by the comparators (redstone/blocks.js) */
+++    serv.lecternSignal = (be) => {
+++        const book = bookOf(be);
+++        if (!book)
+++            return 0;
+++        const count = pageCount(book);
+++        const page = Math.max(0, Math.min(be.Page?.value ?? 0, count - 1));
+++        const f = count > 1 ? Math.fround(page / Math.fround(count - 1)) : 1;
+++        return Math.floor(Math.fround(f * 14)) + 1;
+++    };
+++    /** (Orthros) has_book as LecternBlock.resetBookState sets it, the redstone engine told (its powered off, the blocks
+++     * below told, the comparators beside) — else the state alone */
+++    const bookChanged = async (world, pos, has) => {
+++        if (serv.redstone?.lecternBook) {
+++            const block = await world.getBlock(pos);
+++            if (block?.name === 'lectern')
+++                serv.redstone.lecternBook(world, pos, has);
+++            return;
+++        }
+++        await setHasBook(world, pos, has);
+++    };
+ +    const sendPage = (entry, page) => entry.player._client.write('craft_progress_bar', { windowId: entry.windowId, property: 0, value: page });
+ +    const closeAll = (key) => {
+ +        for (const entry of [...(viewers.get(key) ?? [])])
+@@ -2735,7 +2863,7 @@ index 7c0a74386980867fd474161a3ce443fd3a828793..4dfb5a7e4edc4c82c73c49a5e8be34a4
+ +            player.inventory.updateSlot(slot, held.count > 0 ? held : null);
+ +        }
+ +        await serv.setBlockEntity(world, pos, { ...be, Book: { type: 'compound', value: serv.blockEntityStack.tag(one) }, Page: int(0) });
+-+        await setHasBook(world, pos, true);
+++        await bookChanged(world, pos, true);
+ +        try {
+ +            serv.playSound('item.book.put', world, pos.offset(0.5, 0.5, 0.5), { soundCategory: 'block' });
+ +        }
+@@ -2760,7 +2888,7 @@ index 7c0a74386980867fd474161a3ce443fd3a828793..4dfb5a7e4edc4c82c73c49a5e8be34a4
+ +                return;
+ +            const { Book, Page, ...rest } = be;
+ +            await serv.setBlockEntity(world, pos, rest);
+-+            await setHasBook(world, pos, false);
+++            await bookChanged(world, pos, false);
+ +            closeAll(key);
+ +            serv.giveToPlayer?.(player, book);
+ +            return;
+@@ -2774,6 +2902,10 @@ index 7c0a74386980867fd474161a3ce443fd3a828793..4dfb5a7e4edc4c82c73c49a5e8be34a4
+ +        if (next === page)
+ +            return;
+ +        await serv.setBlockEntity(world, pos, { ...be, Page: int(next) }, false);
+++        // (Orthros) the comparators beside it told, its pulse of two ticks (LecternBlock.signalPageChange) and the page's
+++        // sound (level event 1043)
+++        serv.redstone?.lecternPageChanged?.(world, pos);
+++        serv.levelEvent?.(world, pos, 1043);
+ +        for (const viewer of viewers.get(key) ?? [])
+ +            sendPage(viewer, next);
+ +        serv.emit('lecternPageChanged', { world, position: pos, page: next });
+@@ -3189,8 +3321,22 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..9954e0ffdb765c33ff50da0161c27129
+          }
+          catch (err) {
+              if (err.userError)
++diff --git a/dist/lib/modules/containers.d.ts b/dist/lib/modules/containers.d.ts
++index b2f3e57a090559c34a0a5d559211089033413c70..846f66bfa77c40326533e3ce1a22a25666a3475f 100644
++--- a/dist/lib/modules/containers.d.ts
+++++ b/dist/lib/modules/containers.d.ts
++@@ -9,6 +9,9 @@ declare global {
++         containers: ContainerStore;
++         /** opens the container block at `pos` for the player (chest, barrel, shulker box, hopper, dispenser, dropper, ender chest); false when there is none */
++         openContainer: (player: Player, world: any, pos: Vec3) => Promise<boolean>;
+++        /** (Orthros) the container block at `pos` taken away by the redstone engine, at once (a shulker box a piston breaks):
+++         * its entity taken out of its chunk, its viewers' windows closed, its items spilled; false when it is not a container */
+++        containerBrokenNow?: (world: any, pos: Vec3, blockName: string, spill?: boolean) => boolean;
++     }
++     interface Player {
++         /** the ender chest of the player (27 slots), saved with the player */
+ diff --git a/dist/lib/modules/containers.js b/dist/lib/modules/containers.js
+-index e330ad75e6b01fc02c8562271142f272e4504097..58909134eedebdba9918a55b53d0b28131e9db98 100644
++index e330ad75e6b01fc02c8562271142f272e4504097..620803b33ffd2f4423093ad184ee6e8655a7217c 100644
+ --- a/dist/lib/modules/containers.js
+ +++ b/dist/lib/modules/containers.js
+ @@ -7,6 +7,8 @@ exports.player = exports.server = void 0;
+@@ -3246,13 +3392,40 @@ index e330ad75e6b01fc02c8562271142f272e4504097..58909134eedebdba9918a55b53d0b281
+      async function containerBroken(world, pos, blockName, props, drop) {
+          const kind = kindOf(blockName);
+          if (!kind || kind === 'ender_chest')
+-@@ -243,6 +252,25 @@ const server = (serv, options) => {
++@@ -243,6 +252,52 @@ const server = (serv, options) => {
+                  v.window.close?.();
+      }
+      serv.containerBroken = containerBroken;
+ +    // (Orthros) the blocks whose block entity this module keeps and removes (containerBroken): the redstone engine leaves
+ +    // theirs to it (redstone/engine.js onRemove)
+ +    serv.containerKindOf = kindOf;
+++    /**
+++     * (Orthros) the same at once, for a block the redstone engine takes away: a shulker box a piston breaks, whose place a
+++     * moving block's entity takes within the same tick (PistonBaseBlock.moveBlocks — its items were lost with the entity).
+++     * Its entity taken out of its chunk now, the windows showing it closed, its items spilled (its loot table rolled
+++     * first) unless `spill` is false — from 1.20.5 a shulker box's go with its item, its unopened loot table as
+++     * container_loot (blockEntities.js blockEntityDestroyedNow) —; false for a block that is not a container.
+++     */
+++    serv.containerBrokenNow = (world, pos, blockName, spill = true) => {
+++        const kind = kindOf(blockName);
+++        if (!kind || kind === 'ender_chest')
+++            return false;
+++        const column = world.getLoadedColumn?.(Math.floor(pos.x / 16), Math.floor(pos.z / 16));
+++        const key = store.keyOf(pos);
+++        const entity = column?.blockEntities?.[key];
+++        if (entity) {
+++            delete column.blockEntities[key];
+++            world.saveAt?.(pos);
+++        }
+++        if (entity && spill) {
+++            const size = SIZES[kind];
+++            void store.unpackLoot(world, pos, size, entity).then(() => dropStacks(world, pos, store.readSlots(entity, size)))
+++                .catch((e) => serv.warn(`container break: ${e.message}`));
+++        }
+++        for (const v of [...(viewers.get(viewKey(world, pos)) ?? [])])
+++            v.window.close?.();
+++        return true;
+++    };
+ +    // (Orthros) for redstone (redstone.js): the players whose window shows a container block, and their windows made
+ +    // again after something else changed it (a dispenser, a dropper)
+ +    store.viewersAt = (world, pos) => viewers.get(viewKey(world, pos))?.size ?? 0;
+@@ -3272,7 +3445,7 @@ index e330ad75e6b01fc02c8562271142f272e4504097..58909134eedebdba9918a55b53d0b281
+      // ----------------------------------------------------------------- registration
+      serv.once('asap', () => {
+          const names = mcData.blocksArray.map(b => b.name).filter(n => kindOf(n));
+-@@ -319,6 +347,8 @@ const player = (player, serv) => {
++@@ -319,6 +374,8 @@ const player = (player, serv) => {
+      const store = () => serv.containers;
+      /** the 27 slots of the ender chest of the player (saved in the player data as `EnderItems`) */
+      player.enderChest = new Array(27).fill(null);
+@@ -3281,7 +3454,7 @@ index e330ad75e6b01fc02c8562271142f272e4504097..58909134eedebdba9918a55b53d0b281
+      player.enderChestToNbt = () => player.enderChest.flatMap((item, slot) => item ? [store().itemToNbt(item, slot)] : []);
+      player.loadEnderChest = (nbtItems) => {
+          player.enderChest = new Array(27).fill(null);
+-@@ -328,12 +358,14 @@ const player = (player, serv) => {
++@@ -328,12 +385,14 @@ const player = (player, serv) => {
+                  player.enderChest[slot] = store().itemFromNbt(n);
+          }
+      };
+@@ -4503,7 +4676,7 @@ index 9482c1dded5f71a2d3242fb4edea203fac5dbaab..ce1b6ee126892b4d2a116ebd369f2cff
+          const dragon = fight.dragon;
+          if (!dragon || !serv.entities[dragon.id]) {
+ diff --git a/dist/lib/modules/entities.js b/dist/lib/modules/entities.js
+-index 667ff4fa6341aa39cb46ff5db3709a1aea664681..22f4912b0da6f45b9c5e053cf94d7a1bd2ac28ef 100644
++index 667ff4fa6341aa39cb46ff5db3709a1aea664681..75cda1166fb5dc5881d2f9cea01f71a60d4df46e 100644
+ --- a/dist/lib/modules/entities.js
+ +++ b/dist/lib/modules/entities.js
+ @@ -2,7 +2,32 @@
+@@ -4564,6 +4737,22 @@ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..22f4912b0da6f45b9c5e053cf94d7a1b
+                  if (players.length) {
+                      players[0].collect(entity);
+                  }
++@@ -38,7 +69,14 @@ const server = function (serv) {
++                 entity.sendAbsolute();
++             if (!entity.velocity || !entity.size || entity.customMotion)
++                 return;
++-            const { position, onGround } = await entity.calculatePhysics(delta);
+++            const before = entity.position;
+++            let { position, onGround } = await entity.calculatePhysics(delta);
+++            // (Orthros) moved meanwhile, before this move is set — a piston pushing it in the same tick, after the entities'
+++            // own moves in the game (PistonMovingBlockEntity), or a teleport —: that move kept on top of this one
+++            if (entity.position !== before && entity.position && before) {
+++                position = position.plus(entity.position.minus(before));
+++                onGround = entity.onGround;
+++            }
++             // sendPosition does nothing when neither the position nor onGround changed; an object that just landed has no velocity left but still has to be moved
++             if (entity.type === 'mob' || entity.type === 'player' || entity.type === 'object')
++                 await entity.sendPosition(position, onGround);
+ diff --git a/dist/lib/modules/entityStore.js b/dist/lib/modules/entityStore.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..e0980e7921ad6897e3515eb1edd0760a9032ec57
+@@ -6532,7 +6721,7 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..872ce893a8ee2020d0b99a82b02a6ff9
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6df2811b5 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..a91e769c8e69f6b74a45ec727d5285f44714dcfc 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -4,6 +4,7 @@ exports.entity = exports.server = exports.defOf = void 0;
+@@ -6577,7 +6766,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+  /** half hearts of damage a player deals with the item in hand */
+  function weaponDamage(name) {
+      if (!name)
+-@@ -114,62 +135,334 @@ const server = function (serv, options) {
++@@ -114,62 +135,343 @@ const server = function (serv, options) {
+          });
+      };
+      // ---------------------------------------------------------------- damage
+@@ -6701,8 +6890,9 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+      // ---------------------------------------------------------------- explosions
+ -    serv.explode = async (world, pos, power, { breakBlocks = true, source, maxDamage = Infinity, fire = false } = {}) => {
+ -        serv._writeNearby('explosion', { x: pos.x, y: pos.y, z: pos.z, radius: power, affectedBlockRecords: [], playerMotionX: 0, playerMotionY: 0, playerMotionZ: 0 }, { world, position: pos });
+-+    /** (Orthros) blocks an explosion never breaks, whatever its power (the game's resistance of 3600000 and more) */
+-+    const EXPLOSION_IMMUNE = new Set(['bedrock', 'end_portal', 'end_portal_frame', 'barrier', 'command_block', 'chain_command_block', 'repeating_command_block', 'end_gateway', 'reinforced_deepslate', 'structure_block', 'jigsaw', 'light', 'moving_piston']);
+++    /** (Orthros) blocks an explosion never breaks, whatever its power (the game's resistance of 3600000 and more; not a
+++     * moving piston's block, whose resistance is 0: blown up, it drops what it carries — MovingPistonBlock.getDrops) */
+++    const EXPLOSION_IMMUNE = new Set(['bedrock', 'end_portal', 'end_portal_frame', 'barrier', 'command_block', 'chain_command_block', 'repeating_command_block', 'end_gateway', 'reinforced_deepslate', 'structure_block', 'jigsaw', 'light']);
+ +    const FLUIDS = new Set(['water', 'lava', 'bubble_column']);
+ +    const blockAt = (world, x, y, z) => {
+ +        try {
+@@ -6917,16 +7107,24 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+ +            const kept = serv.blockEntityExploded ? await serv.blockEntityExploded(world, p, block).catch(() => undefined) : undefined;
+ +            if (serv.containerBroken)
+ +                await serv.containerBroken(world, p, block.name, block.getProperties?.() ?? {}, !kept?.contentsInItem).catch(() => { });
+++            // (Orthros) a furnace, blast furnace or smoker: what it held thrown out and its block entity gone with it
+++            // (AbstractFurnaceBlock.onRemove: Containers.dropContents, its stored experience popped) — the redstone engine
+++            // leaves its entity to smelting.js, which a placed furnace would otherwise find again, full
+++            if (serv.furnaceKindOf?.(block.name))
+++                await serv.furnaceBroken(world, p, block.name, true).catch((e) => serv.warn?.(`furnace explosion: ${e.message}`));
+ +            // (Orthros) a block the explosion sets off rather than drops: TNT primed (Block.wasExploded, its fuse short)
+ +            if (serv.redstone?.wasExploded && serv.redstone.behavior(block.stateId)?.wasExploded) {
+ +                await serv.setBlockType(world, p, 0);
+ +                serv.redstone.wasExploded(world, p, block.stateId);
+ +                continue;
+ +            }
+++            // (Orthros) a block a piston is moving: what it carries is what drops (MovingPistonBlock.getDrops)
+++            const carried = serv.redstone?.movedStateAt?.(world, p);
+ +            await serv.setBlockType(world, p, 0);
+ +            if (!drops)
+ +                continue;
+-+            for (const [item, rolled] of explosionLoot(block)) {
+++            const looted = carried === undefined ? block : { name: serv.redstone.states.name(carried), stateId: carried, drops: mcData.blocks[serv.redstone.states.block(carried)]?.drops ?? [] };
+++            for (const [item, rolled] of explosionLoot(looted)) {
+ +                // (the loot tables' explosion_decay: each item of the stack survives with chance 1/power)
+ +                let count = rolled;
+ +                if (decay && !kept?.survives)
+@@ -6943,7 +7141,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+              }
+          }
+      };
+-@@ -229,16 +522,20 @@ const server = function (serv, options) {
++@@ -229,16 +531,20 @@ const server = function (serv, options) {
+          mob._writeOthersNearby('entity_status', { entityId: mob.id, entityStatus: 3 });
+          const def = (0, exports.defOf)(mob.name);
+          const lootingless = killer?.type === 'player';
+@@ -6968,7 +7166,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+          }
+          serv.emit('mobDied', mob, killer);
+          mob.setTimeout(() => { if (serv.entities[mob.id])
+-@@ -339,7 +636,7 @@ const server = function (serv, options) {
++@@ -339,7 +645,7 @@ const server = function (serv, options) {
+                          mob.dead = true;
+                          mob.ai = undefined;
+                          mob.destroy();
+@@ -6977,7 +7175,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+                      }
+                  }
+                  else {
+-@@ -428,6 +725,9 @@ const server = function (serv, options) {
++@@ -428,6 +734,9 @@ const server = function (serv, options) {
+                  continue;
+              if (mob.stunUntil && now < mob.stunUntil)
+                  continue;
+@@ -6987,7 +7185,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..f3869bca5fd4c601a4be1a3ec6e2faa6
+              try {
+                  tickMob(mob, now);
+              }
+-@@ -435,10 +735,21 @@ const server = function (serv, options) {
++@@ -435,10 +744,21 @@ const server = function (serv, options) {
+                  serv.warn?.('mob ai: ' + e.stack);
+              }
+          }
+@@ -7993,13 +8191,14 @@ index bda5e489da9470b68281331686ac936614156c31..ae58f327a71c916842564ab7b63b9619
+      }
+  }
+ diff --git a/dist/lib/modules/redstone.js b/dist/lib/modules/redstone.js
+-index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbccf14838a1 100644
++index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..6d7f4e48d8bb5a8dfa4e8f5e4a39caa7b10d7d75 100644
+ --- a/dist/lib/modules/redstone.js
+ +++ b/dist/lib/modules/redstone.js
+-@@ -1,421 +1,847 @@
++@@ -1,421 +1,927 @@
+  "use strict";
+ +// (Orthros) Redstone as the game runs it (1.21.4, Space Squid's version): the engine (redstone/engine.js: Level.setBlock,
+-+// neighbour and shape updates, scheduled ticks, block events, signals) and the blocks' behaviours (redstone/blocks.js),
+++// neighbour and shape updates, scheduled ticks, block events, signals) and the blocks' behaviours (redstone/blocks.js;
+++// pistons, their moving blocks and the entities these move: redstone/pistons.js),
+ +// put under every block change of this server — placements, breaks, commands, explosions —, its ticks, its chunks'
+ +// saves (pending ticks kept as the game keeps them), the players' uses, attacks and placements, entities on plates and
+ +// tripwires, projectiles on targets and buttons, dispensers and droppers. serv.redstone is the engine: docs/browser-ports.md
+@@ -8012,6 +8211,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +const states_1 = require("../redstone/states");
+ +const engine_1 = require("../redstone/engine");
+ +const blocks_1 = require("../redstone/blocks");
+++const pistons_1 = require("../redstone/pistons");
+ +const itemStacks_1 = require("../itemStacks");
+ +const server = function (serv, options) {
+ +    if (!serv.supportFeature('theFlattening'))
+@@ -8043,8 +8243,23 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -            return 15;
+ -        if (serv.supportFeature('theFlattening')) {
+ -            // to do
++-        }
++-        else {
++-            // the if below is missing a check whether repeater is powered or not
++-            if (block.type === poweredRepeaterType) {
++-                const dataDir = block.metadata & 0x3;
++-                if (dataDir === 0 && dir.z === 1)
++-                    return 15;
++-                if (dataDir === 1 && dir.x === -1)
++-                    return 15;
++-                if (dataDir === 2 && dir.z === -1)
++-                    return 15;
++-                if (dataDir === 3 && dir.x === 1)
++-                    return 15;
++-            }
+ +    const engine = (0, engine_1.createEngine)(serv, { states });
+ +    (0, blocks_1.registerBlocks)(serv, engine);
+++    (0, pistons_1.registerPistons)(serv, engine, options);
+ +    serv.redstone = engine;
+ +    const S = states;
+ +    const { FLAGS } = engine;
+@@ -8068,8 +8283,25 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +                return make(y, x, z);
+ +            return p > m ? make(x, z, y) : make(x, y, z);
+          }
++-        return 0;
+++        if (m > p)
+++            return make(y, z, x);
+++        return o > m ? make(z, x, y) : make(z, y, x);
++     };
++-    // Return the power level from the block at pos to the solid block in dir
++-    const powerLevelDir = async (world, pos, dir) => {
++-        const block = await world.getBlock(pos);
++-        if (dir.y === -1 && block.type === redstoneTorchType)
++-            return 15;
++-        if (block.type === redstoneWireType) {
++-            if (dir.y === 1 || await isWireDirectedIn(world, pos, dir.scaled(-1))) {
++-                return block.metadata;
++-            }
++-        }
++-        if (serv.supportFeature('theFlattening')) {
++-            // to-do
++-        }
+ -        else {
+--            // the if below is missing a check whether repeater is powered or not
+ -            if (block.type === poweredRepeaterType) {
+ -                const dataDir = block.metadata & 0x3;
+ -                if (dataDir === 0 && dir.z === 1)
+@@ -8081,10 +8313,6 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                if (dataDir === 3 && dir.x === 1)
+ -                    return 15;
+ -            }
+-+        if (m > p)
+-+            return make(y, z, x);
+-+        return o > m ? make(z, x, y) : make(z, y, x);
+-+    };
+ +    // ------------------------------------------------------------------------------------------ every block change
+ +    /** a block written to the world as the game's Level.setBlock does (flags 3), its chunk loaded first if needed */
+ +    const setBlock = (world, position, stateId, flags = FLAGS.ALL) => {
+@@ -8110,7 +8338,8 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +        for (const dir of UPDATE_SHAPE_ORDER) {
+ +            const n = engine.rel(pos, dir);
+ +            state = L.updateShape(state, pos, dir, n, L.getBlockState(n));
+-+        }
++         }
++-        return 0;
+ +        if (S.isAir(state))
+ +            state = stateId;
+ +        // (the block entity of the block the command replaces goes, its contents cleared — Clearable.tryClear, then
+@@ -8118,13 +8347,22 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +        if (S.block(L.getBlockState(pos)) !== S.block(state) && L.getBlockEntity(pos))
+ +            L.removeBlockEntity(pos);
+ +        return L.setBlock(pos, state, FLAGS.CLIENTS);
+-+    };
++     };
++-    const isWireDirectedIn = async (world, pos, dir) => {
++-        const up = await world.getBlock(pos.offset(0, 1, 0));
++-        const upSolid = isSolid(up);
++-        const b1 = (await wireDirection(world, pos, new vec3_1.Vec3(-dir.x, 0, -dir.z), upSolid)).block !== null;
++-        const b2 = (await wireDirection(world, pos, new vec3_1.Vec3(dir.z, 0, dir.x), upSolid)).block !== null;
++-        const b3 = (await wireDirection(world, pos, new vec3_1.Vec3(-dir.z, 0, -dir.x), upSolid)).block !== null;
++-        return b1 && !(b2 || b3);
+ +    engine.commandUpdated = (world, positions) => {
+ +        const L = engine.level(world);
+ +        for (const p of positions)
+ +            L.updateNeighborsAt(V(p), S.block(L.getBlockState(V(p))));
+ +        L.flush();
+-+    };
++     };
++-    const isSolid = (block) => {
++-        return block.boundingBox === 'block';
+ +    // ------------------------------------------------------------------------------------------ ticks and chunks
+ +    serv.on('tick', () => {
+ +        if (!serv.paused)
+@@ -8159,18 +8397,10 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +                    column.blockTicks = L.savedTicksOf(chunkX, chunkZ);
+ +                return save(chunkX, chunkZ, column);
+ +            };
+-         }
+--        return 0;
+--    };
+--    // Return the power level from the block at pos to the solid block in dir
+--    const powerLevelDir = async (world, pos, dir) => {
+--        const block = await world.getBlock(pos);
+--        if (dir.y === -1 && block.type === redstoneTorchType)
+--            return 15;
+--        if (block.type === redstoneWireType) {
+--            if (dir.y === 1 || await isWireDirectedIn(world, pos, dir.scaled(-1))) {
+--                return block.metadata;
+-+    };
+++        }
++     };
++-    const isWire = (block) => {
++-        return block.type === redstoneWireType;
+ +    serv.once('pluginsReady', () => {
+ +        for (const w of Object.values(serv.worlds ?? {}))
+ +            watchWorld(w);
+@@ -8210,7 +8440,11 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +                return dirs;
+ +            }
+ +        };
+-+    };
++     };
++-    const isRedstone = (block) => {
++-        return block.type === redstoneWireType ||
++-            block.type === redstoneTorchType ||
++-            block.type === unlitRedstoneTorchType;
+ +    serv.once('pluginsReady', () => {
+ +        const placeItem = serv.placeItem;
+ +        serv.placeItem = (data) => {
+@@ -8295,35 +8529,48 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +                            behavior.entityInside(L, state, pos, e);
+ +                    }
+ +                }
+-             }
+-         }
+++            }
+++        }
++     };
++-    const isDirectedRepeater = (block, dir, powered = false) => {
+ -        if (serv.supportFeature('theFlattening')) {
+--            // to-do
+-+    };
++-            // TO-DO
+ +    // ------------------------------------------------------------------------------------------ projectiles on blocks
+ +    /** the buttons an arrow is in (until it would despawn: 1200 ticks; Space Squid's arrows go at once) */
+ +    const stuckArrows = new Map();
+ +    engine.arrowsIn = (L, pos) => {
+ +        const until = stuckArrows.get(engine.keyOf(pos));
+ +        if (until === undefined)
+-+            return false;
++             return false;
++-        }
++-        else {
++-            if (block.type !== poweredRepeaterType &&
++-                (block.type !== unpoweredRepeaterType || powered))
++-                return false;
++-            const dataDir = block.metadata & 0x3;
++-            if ((dataDir === 0 || dataDir === 2) && Math.abs(dir.z) === 1)
++-                return true;
++-            if ((dataDir === 1 || dataDir === 3) && Math.abs(dir.x) === 1)
++-                return true;
+ +        if (L.gameTime > until) {
+ +            stuckArrows.delete(engine.keyOf(pos));
+-+            return false;
++             return false;
+          }
+--        else {
+--            if (block.type === poweredRepeaterType) {
+--                const dataDir = block.metadata & 0x3;
+--                if (dataDir === 0 && dir.z === 1)
+--                    return 15;
+--                if (dataDir === 1 && dir.x === -1)
+--                    return 15;
+--                if (dataDir === 2 && dir.z === -1)
+--                    return 15;
+--                if (dataDir === 3 && dir.x === 1)
+--                    return 15;
+ +        return true;
+-+    };
++     };
++-    const wireDirection = async (world, pos, dir, upSolid) => {
++-        pos = pos.plus(dir);
++-        const blockA = await world.getBlock(pos);
++-        blockA.position = pos;
++-        const blockB = await world.getBlock(pos.offset(0, -1, 0));
++-        blockB.position = pos.offset(0, -1, 0);
++-        const blockC = await world.getBlock(pos.offset(0, 1, 0));
++-        blockC.position = pos.offset(0, 1, 0);
++-        if (isRedstone(blockA) || isDirectedRepeater(blockA, dir)) { // same y
++-            return { power: powerLevel(blockA, dir), block: blockA };
++-        }
++-        if (!isSolid(blockA) && isWire(blockB)) { // down
++-            return { power: powerLevel(blockB, dir), block: blockB };
+ +    /** a projectile met a block (projectiles.js): a target's signal, a wooden button pressed */
+ +    serv.on('projectileHitBlock', ({ entity, world, at, rest, blockPos, face }) => {
+ +        const L = engine.level(world);
+@@ -8340,33 +8587,10 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +            if (S.isA(s, 'ButtonBlock') && S.setType(S.name(s))?.arrows && !S.get(s, 'powered')) {
+ +                stuckArrows.set(engine.keyOf(where), L.gameTime + 1200);
+ +                engine.behavior(s).checkPressed(L, s, where);
+-             }
+++            }
+          }
+--        return 0;
+--    };
+--    const isWireDirectedIn = async (world, pos, dir) => {
+--        const up = await world.getBlock(pos.offset(0, 1, 0));
+--        const upSolid = isSolid(up);
+--        const b1 = (await wireDirection(world, pos, new vec3_1.Vec3(-dir.x, 0, -dir.z), upSolid)).block !== null;
+--        const b2 = (await wireDirection(world, pos, new vec3_1.Vec3(dir.z, 0, dir.x), upSolid)).block !== null;
+--        const b3 = (await wireDirection(world, pos, new vec3_1.Vec3(-dir.z, 0, -dir.x), upSolid)).block !== null;
+--        return b1 && !(b2 || b3);
+--    };
+--    const isSolid = (block) => {
+--        return block.boundingBox === 'block';
+--    };
+--    const isWire = (block) => {
+--        return block.type === redstoneWireType;
+--    };
+--    const isRedstone = (block) => {
+--        return block.type === redstoneWireType ||
+--            block.type === redstoneTorchType ||
+--            block.type === unlitRedstoneTorchType;
+--    };
+--    const isDirectedRepeater = (block, dir, powered = false) => {
+--        if (serv.supportFeature('theFlattening')) {
+--            // TO-DO
+--            return false;
++-        if (!upSolid && isWire(blockC)) { // up
++-            return { power: powerLevel(blockC, dir), block: blockC };
+ +        L.flush();
+ +    });
+ +    // ------------------------------------------------------------------------------------------ TNT
+@@ -8410,24 +8634,22 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +            if (serv.gameRule?.('tnt_explodes') !== false)
+ +                void serv.explode?.(e.world, at, 4, { source: e.primedBy?.type ? e.primedBy : undefined, decay: serv.gameRule?.('tnt_explosion_drop_decay') === true });
+          }
+--        else {
+--            if (block.type !== poweredRepeaterType &&
+--                (block.type !== unpoweredRepeaterType || powered))
+--                return false;
+--            const dataDir = block.metadata & 0x3;
+--            if ((dataDir === 0 || dataDir === 2) && Math.abs(dir.z) === 1)
+--                return true;
+--            if ((dataDir === 1 || dataDir === 3) && Math.abs(dir.x) === 1)
+--                return true;
++-        return { power: 0, block: null };
+ +    });
+ +    /** a block an explosion takes (mobs.js serv.explode): TNT primed rather than dropped (TntBlock.wasExploded) */
+ +    engine.wasExploded = (world, pos, state) => {
+ +        const behavior = engine.behavior(state);
+ +        if (!behavior?.wasExploded)
+-             return false;
+++            return false;
+ +        behavior.wasExploded(engine.level(world), V(pos));
+ +        return true;
+-+    };
++     };
++-    const notifyEndOfLine = async (world, pos, dir, tick) => {
++-        const blockPos = pos.plus(dir);
++-        const block = await world.getBlock(blockPos);
++-        if (isSolid(block) && await isWireDirectedIn(world, pos, dir)) {
++-            serv.updateBlock(world, blockPos, tick, tick);
++-            serv.notifyNeighborsOfStateChangeDirectional(world, pos, dir, tick, tick);
+ +    /** an item used up by a block's use: flint and steel worn, anything else one less (not in creative) */
+ +    engine.useUpItem = (player, item) => {
+ +        if (!player || player.gameMode === 1 || !item)
+@@ -8439,7 +8661,24 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +        const slot = 36 + player.heldItemSlot;
+ +        item.count--;
+ +        player.inventory.updateSlot(slot, item.count > 0 ? item : null);
+-+    };
++     };
++-    serv.on('asap', () => {
++-        serv.onItemPlace('redstone', () => {
++-            return { id: redstoneWireType, data: 0 };
++-        });
++-        serv.onItemPlace('redstone_torch', ({ direction }) => {
++-            const directionToData = [0, 5, 4, 3, 2, 1];
++-            // Placing an unlit torch allows to detect change on the first update
++-            // and reduce the block updates
++-            return { id: unlitRedstoneTorchType, data: directionToData[direction] };
++-        });
++-        serv.onItemPlace('repeater', ({ angle }) => {
++-            return { id: unpoweredRepeaterType, data: Math.floor(angle / 90 + 0.5) & 0x3 };
++-        });
++-        const repeaterInteraction = async ({ block, player }) => {
++-            const data = (block.metadata + 4) & 0xF;
++-            player.setBlock(block.position, block.type, data);
++-            return true;
+ +    // ------------------------------------------------------------------------------------------ dispensers, droppers
+ +    const containerSize = (name) => name === 'chest' || name === 'trapped_chest' || name === 'barrel' || name.endsWith('shulker_box') ? 27
+ +        : name === 'hopper' ? 5 : name === 'dispenser' || name === 'dropper' ? 9 : 0;
+@@ -8459,34 +8698,72 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +            id: { type: 'string', value: `minecraft:${kind}` },
+ +            x: { type: 'int', value: pos.x }, y: { type: 'int', value: pos.y }, z: { type: 'int', value: pos.z },
+ +            Items: { type: 'list', value: { type: 'end', value: [] } }
+-+        };
+-+    };
+-+    const readSlots = (L, pos, size) => {
+-+        const be = containerEntity(L, pos);
+-+        return be && serv.containers?.readSlots ? serv.containers.readSlots(be, size) : null;
+-     };
+--    const wireDirection = async (world, pos, dir, upSolid) => {
+--        pos = pos.plus(dir);
+--        const blockA = await world.getBlock(pos);
+--        blockA.position = pos;
+--        const blockB = await world.getBlock(pos.offset(0, -1, 0));
+--        blockB.position = pos.offset(0, -1, 0);
+--        const blockC = await world.getBlock(pos.offset(0, 1, 0));
+--        blockC.position = pos.offset(0, 1, 0);
+--        if (isRedstone(blockA) || isDirectedRepeater(blockA, dir)) { // same y
+--            return { power: powerLevel(blockA, dir), block: blockA };
+-+    /** a container's contents changed (Container.setChanged): the comparators beside told */
+-+    engine.containerChanged = (world, pos) => {
+-+        const L = engine.level(world);
+-+        const p = V(pos);
+-+        const state = L.getBlockState(p);
+-+        if (S.hasAnalogOutput(state)) {
+-+            L.updateNeighbourForOutputSignal(p, S.block(state));
+-+            L.flush();
+-         }
+--        if (!isSolid(blockA) && isWire(blockB)) { // down
+--            return { power: powerLevel(blockB, dir), block: blockB };
+-+    };
++         };
++-        if (!serv.supportFeature('theFlattening')) {
++-            serv.onBlockInteraction('powered_repeater', repeaterInteraction);
++-            serv.onBlockInteraction('unpowered_repeater', repeaterInteraction);
++-        }
++-        const torchDataToOffset = [null, new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(0, -1, 0)];
++-        const updateRedstoneTorch = async (world, block, fromTick, tick, data) => {
++-            const offset = torchDataToOffset[block.metadata];
++-            const pos = block.position;
++-            // Redstone torch should be attached to a solid block
++-            const support = await world.getBlock(pos.plus(offset));
++-            support.position = pos.plus(offset);
++-            if (support.boundingBox !== 'block') {
++-                await world.setBlockStateId(pos, 0);
++-                // TODO: drop torch
++-                serv.notifyNeighborsOfStateChange(world, pos, tick, tick, true);
++-                return true;
++-            }
++-            let p = await powerLevelDir(world, support.position.offset(0, -1, 0), new vec3_1.Vec3(0, -1, 0));
++-            if (block.metadata !== 1)
++-                p = Math.max(p, await powerLevelDir(world, support.position.offset(1, 0, 0), new vec3_1.Vec3(1, 0, 0)));
++-            if (block.metadata !== 2)
++-                p = Math.max(p, await powerLevelDir(world, support.position.offset(-1, 0, 0), new vec3_1.Vec3(-1, 0, 0)));
++-            if (block.metadata !== 3)
++-                p = Math.max(p, await powerLevelDir(world, support.position.offset(0, 0, 1), new vec3_1.Vec3(0, 0, 1)));
++-            if (block.metadata !== 4)
++-                p = Math.max(p, await powerLevelDir(world, support.position.offset(0, 0, -1), new vec3_1.Vec3(0, 0, -1)));
++-            if (block.metadata !== 5)
++-                p = Math.max(p, await powerLevelDir(world, support.position.offset(0, 1, 0), new vec3_1.Vec3(0, 1, 0)));
++-            let changed = false;
++-            if (block.type === redstoneTorchType && p !== 0) {
++-                await world.setBlockType(pos, unlitRedstoneTorchType);
++-                changed = true;
++-            }
++-            else if (block.type === unlitRedstoneTorchType && p === 0) {
++-                await world.setBlockType(pos, redstoneTorchType);
++-                changed = true;
++-            }
++-            if (changed) {
++-                if (block.metadata === 1)
++-                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(-1, 0, 0), new vec3_1.Vec3(1, 0, 0), tick, tick + 1);
++-                if (block.metadata === 2)
++-                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(1, 0, 0), new vec3_1.Vec3(-1, 0, 0), tick, tick + 1);
++-                if (block.metadata === 3)
++-                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(0, 0, -1), new vec3_1.Vec3(0, 0, 1), tick, tick + 1);
++-                if (block.metadata === 4)
++-                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(0, 0, 1), new vec3_1.Vec3(0, 0, -1), tick, tick + 1);
++-                if (block.metadata === 5)
++-                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(0, -1, 0), new vec3_1.Vec3(0, 1, 0), tick, tick + 1);
++-                if (isSolid(await world.getBlock(pos.offset(0, 1, 0)))) {
++-                    serv.notifyNeighborsOfStateChangeDirectional(world, pos, new vec3_1.Vec3(0, 1, 0), tick, tick + 1);
+++    };
+++    const readSlots = (L, pos, size) => {
+++        const be = containerEntity(L, pos);
+++        return be && serv.containers?.readSlots ? serv.containers.readSlots(be, size) : null;
+++    };
+++    /** a container's contents changed (Container.setChanged): the comparators beside told */
+++    engine.containerChanged = (world, pos) => {
+++        const L = engine.level(world);
+++        const p = V(pos);
+++        const state = L.getBlockState(p);
+++        if (S.hasAnalogOutput(state)) {
+++            L.updateNeighbourForOutputSignal(p, S.block(state));
+++            L.flush();
+++        }
+++    };
+ +    const writeSlots = (L, pos, slots) => {
+ +        const be = L.getBlockEntity(pos);
+ +        if (!be || !serv.containers?.writeSlots)
+@@ -8550,9 +8827,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +        if (slot < 0) {
+ +            L.levelEvent(1001, pos, 0);
+ +            return;
+-         }
+--        if (!upSolid && isWire(blockC)) { // up
+--            return { power: powerLevel(blockC, dir), block: blockC };
+++        }
+ +        const item = slots[slot];
+ +        const facing = BY_NAME[S.get(state, 'facing')];
+ +        const front = engine.rel(pos, facing);
+@@ -8562,21 +8837,14 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +                    item.count--;
+ +                    slots[slot] = item.count > 0 ? item : null;
+ +                    writeSlots(L, pos, slots);
+-+                }
++                 }
+ +                return;
+-+            }
++             }
++-            return changed;
+ +            dropOne(L, pos, facing, item, slots, slot);
+ +            writeSlots(L, pos, slots);
+ +            return;
+-         }
+--        return { power: 0, block: null };
+--    };
+--    const notifyEndOfLine = async (world, pos, dir, tick) => {
+--        const blockPos = pos.plus(dir);
+--        const block = await world.getBlock(blockPos);
+--        if (isSolid(block) && await isWireDirectedIn(world, pos, dir)) {
+--            serv.updateBlock(world, blockPos, tick, tick);
+--            serv.notifyNeighborsOfStateChangeDirectional(world, pos, dir, tick, tick);
+++        }
+ +        if (!dispenseSpecial(L, pos, facing, front, item, slots, slot))
+ +            dropOne(L, pos, facing, item, slots, slot);
+ +        writeSlots(L, pos, slots);
+@@ -8591,30 +8859,13 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +        if (item.count <= 0) {
+ +            slots[slot] = back;
+ +            return;
+-         }
+++        }
+ +        const free = slots.findIndex(s => !s);
+ +        if (free >= 0)
+ +            slots[free] = back;
+ +        else
+ +            dropOne(L, pos, facing, back, [back], 0);
+-     };
+--    serv.on('asap', () => {
+--        serv.onItemPlace('redstone', () => {
+--            return { id: redstoneWireType, data: 0 };
+--        });
+--        serv.onItemPlace('redstone_torch', ({ direction }) => {
+--            const directionToData = [0, 5, 4, 3, 2, 1];
+--            // Placing an unlit torch allows to detect change on the first update
+--            // and reduce the block updates
+--            return { id: unlitRedstoneTorchType, data: directionToData[direction] };
+--        });
+--        serv.onItemPlace('repeater', ({ angle }) => {
+--            return { id: unpoweredRepeaterType, data: Math.floor(angle / 90 + 0.5) & 0x3 };
+--        });
+--        const repeaterInteraction = async ({ block, player }) => {
+--            const data = (block.metadata + 4) & 0xF;
+--            player.setBlock(block.position, block.type, data);
+--            return true;
+++    };
+ +    /** the dispenser's behaviours (DispenseItemBehavior.bootStrap) for what Space Squid has: true when one acted */
+ +    const dispenseSpecial = (L, pos, facing, front, item, slots, slot) => {
+ +        const name = item.name;
+@@ -8629,98 +8880,8 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +            return serv.projectiles?.launchFrom?.({ kind, name, world: L.world, from, velocity: v });
+          };
+ -        if (!serv.supportFeature('theFlattening')) {
+--            serv.onBlockInteraction('powered_repeater', repeaterInteraction);
+--            serv.onBlockInteraction('unpowered_repeater', repeaterInteraction);
+-+        if (/^(arrow|tipped_arrow|spectral_arrow)$/.test(name)) {
+-+            if (!shoot('arrow', 1.1, 6))
+-+                return false;
+-+            takeOne(slots, slot, item);
+-+            L.levelEvent(1002, pos, 0);
+-+            L.levelEvent(2000, pos, facing);
+-+            return true;
+-         }
+--        const torchDataToOffset = [null, new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(0, -1, 0)];
+--        const updateRedstoneTorch = async (world, block, fromTick, tick, data) => {
+--            const offset = torchDataToOffset[block.metadata];
+--            const pos = block.position;
+--            // Redstone torch should be attached to a solid block
+--            const support = await world.getBlock(pos.plus(offset));
+--            support.position = pos.plus(offset);
+--            if (support.boundingBox !== 'block') {
+--                await world.setBlockStateId(pos, 0);
+--                // TODO: drop torch
+--                serv.notifyNeighborsOfStateChange(world, pos, tick, tick, true);
+--                return true;
+--            }
+--            let p = await powerLevelDir(world, support.position.offset(0, -1, 0), new vec3_1.Vec3(0, -1, 0));
+--            if (block.metadata !== 1)
+--                p = Math.max(p, await powerLevelDir(world, support.position.offset(1, 0, 0), new vec3_1.Vec3(1, 0, 0)));
+--            if (block.metadata !== 2)
+--                p = Math.max(p, await powerLevelDir(world, support.position.offset(-1, 0, 0), new vec3_1.Vec3(-1, 0, 0)));
+--            if (block.metadata !== 3)
+--                p = Math.max(p, await powerLevelDir(world, support.position.offset(0, 0, 1), new vec3_1.Vec3(0, 0, 1)));
+--            if (block.metadata !== 4)
+--                p = Math.max(p, await powerLevelDir(world, support.position.offset(0, 0, -1), new vec3_1.Vec3(0, 0, -1)));
+--            if (block.metadata !== 5)
+--                p = Math.max(p, await powerLevelDir(world, support.position.offset(0, 1, 0), new vec3_1.Vec3(0, 1, 0)));
+--            let changed = false;
+--            if (block.type === redstoneTorchType && p !== 0) {
+--                await world.setBlockType(pos, unlitRedstoneTorchType);
+--                changed = true;
+-+        if (name === 'fire_charge') {
+-+            if (!shoot('small_fireball', 1, 0))
+-+                return false;
+-+            takeOne(slots, slot, item);
+-+            L.levelEvent(1018, pos, 0);
+-+            L.levelEvent(2000, pos, facing);
+-+            return true;
+-+        }
+-+        if (name === 'tnt') {
+-+            engine.primeTnt(L, front, null);
+-+            takeOne(slots, slot, item);
+-+            return true;
+-+        }
+-+        if (name === 'flint_and_steel') {
+-+            let done = false;
+-+            if (S.name(frontState) === 'tnt') {
+-+                engine.primeTnt(L, front, null);
+-+                L.removeBlock(front, false);
+-+                done = true;
+-             }
+--            else if (block.type === unlitRedstoneTorchType && p === 0) {
+--                await world.setBlockType(pos, redstoneTorchType);
+--                changed = true;
+-+            else if (S.has(frontState, 'lit') && /campfire$|candle/.test(S.name(frontState)) && !S.get(frontState, 'lit') && !S.get(frontState, 'waterlogged')) {
+-+                L.setBlock(front, S.set(frontState, 'lit', true), FLAGS.ALL);
+-+                done = true;
+-             }
+--            if (changed) {
+--                if (block.metadata === 1)
+--                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(-1, 0, 0), new vec3_1.Vec3(1, 0, 0), tick, tick + 1);
+--                if (block.metadata === 2)
+--                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(1, 0, 0), new vec3_1.Vec3(-1, 0, 0), tick, tick + 1);
+--                if (block.metadata === 3)
+--                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(0, 0, -1), new vec3_1.Vec3(0, 0, 1), tick, tick + 1);
+--                if (block.metadata === 4)
+--                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(0, 0, 1), new vec3_1.Vec3(0, 0, -1), tick, tick + 1);
+--                if (block.metadata === 5)
+--                    serv.notifyNeighborsOfStateChangeDirectional(world, pos.offset(0, -1, 0), new vec3_1.Vec3(0, 1, 0), tick, tick + 1);
+--                if (isSolid(await world.getBlock(pos.offset(0, 1, 0)))) {
+--                    serv.notifyNeighborsOfStateChangeDirectional(world, pos, new vec3_1.Vec3(0, 1, 0), tick, tick + 1);
+--                }
+-+            else if (S.isAir(frontState) && S.faceSturdy(L.getBlockState(engine.rel(front, DIR.DOWN)), DIR.UP)) {
+-+                L.setBlock(front, S.defaultState('fire'), FLAGS.ALL);
+-+                done = true;
+-             }
+--            return changed;
+--        };
+--        if (!serv.supportFeature('theFlattening')) {
+ -            serv.onBlockUpdate('unlit_redstone_torch', updateRedstoneTorch);
+-+            L.levelEvent(done ? 1000 : 1001, pos, 0);
+-+            if (done)
+-+                L.levelEvent(2000, pos, facing);
+-+            return true;
+-         }
++-        }
+ -        serv.onBlockUpdate('redstone_torch', updateRedstoneTorch);
+ -        const repeaterDirection = [new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(1, 0, 0)];
+ -        const updateRepeater = async (world, block, fromTick, tick, data) => {
+@@ -8743,8 +8904,8 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                isDirectedRepeater(sideB, new vec3_1.Vec3(-dir.z, 0, -dir.x), true);
+ -            // Source power didn't change or locked, do nothing
+ -            if ((p === 0) === (curPower === 0) || isLocked)
+-+        if (/^(water|lava|powder_snow)_bucket$/.test(name)) {
+-+            if (!(S.isAir(frontState) || S.isReplaceable(frontState)))
+++        if (/^(arrow|tipped_arrow|spectral_arrow)$/.test(name)) {
+++            if (!shoot('arrow', 1.1, 6))
+                  return false;
+ -            if (data !== null)
+ -                p = data; // load old value of p
+@@ -8756,28 +8917,30 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                        serv.updateBlock(world, pos, fromTick, fromTick + delay + t, false, p);
+ -                    }
+ -                }
+-+            const fluid = name === 'lava_bucket' ? 'lava' : name === 'powder_snow_bucket' ? 'powder_snow' : 'water';
+-+            L.setBlock(front, S.defaultState(fluid), FLAGS.ALL);
+-+            giveBack(L, pos, facing, slots, slot, item, new serv.PrismarineItem(mcData.itemsByName.bucket.id, 1));
+-+            L.levelEvent(1000, pos, 0);
+++            takeOne(slots, slot, item);
+++            L.levelEvent(1002, pos, 0);
+ +            L.levelEvent(2000, pos, facing);
+ +            return true;
+ +        }
+-+        if (name === 'bucket') {
+-+            const fluid = S.name(frontState);
+-+            if ((fluid !== 'water' && fluid !== 'lava') || S.get(frontState, 'level') !== 0)
+++        if (name === 'fire_charge') {
+++            if (!shoot('small_fireball', 1, 0))
+                  return false;
+-+            L.setBlock(front, 0, FLAGS.ALL);
+-+            giveBack(L, pos, facing, slots, slot, item, new serv.PrismarineItem(mcData.itemsByName[`${fluid}_bucket`].id, 1));
+-+            L.levelEvent(1000, pos, 0);
+++            takeOne(slots, slot, item);
+++            L.levelEvent(1018, pos, 0);
+ +            L.levelEvent(2000, pos, facing);
+ +            return true;
+ +        }
+-+        if (/shulker_box$/.test(name) && mcData.blocksByName[name]) {
+-+            if (S.isReplaceable(frontState)) {
+-+                L.setBlock(front, S.trySet(S.defaultState(name), 'facing', NAMES[facing]), FLAGS.ALL);
+-+                takeOne(slots, slot, item);
+-+                L.levelEvent(1000, pos, 0);
+++        if (name === 'tnt') {
+++            engine.primeTnt(L, front, null);
+++            takeOne(slots, slot, item);
+++            return true;
+++        }
+++        if (name === 'flint_and_steel') {
+++            let done = false;
+++            if (S.name(frontState) === 'tnt') {
+++                engine.primeTnt(L, front, null);
+++                L.removeBlock(front, false);
+++                done = true;
+              }
+ -            let changed = false;
+ -            if ((block.type === poweredRepeaterType || block.type === repeaterType) && p === 0) {
+@@ -8788,7 +8951,10 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                    await world.setBlockType(pos, unpoweredRepeaterType);
+ -                }
+ -                changed = true;
+--            }
+++            else if (S.has(frontState, 'lit') && /campfire$|candle/.test(S.name(frontState)) && !S.get(frontState, 'lit') && !S.get(frontState, 'waterlogged')) {
+++                L.setBlock(front, S.set(frontState, 'lit', true), FLAGS.ALL);
+++                done = true;
++             }
+ -            else if ((block.type === unpoweredRepeaterType || block.type === repeaterType) && p !== 0) {
+ -                if (serv.supportFeature('theFlattening')) {
+ -                    block.metadata.powered = true;
+@@ -8797,14 +8963,47 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                    await world.setBlockType(pos, poweredRepeaterType);
+ -                }
+ -                changed = true;
+--            }
+++            else if (S.isAir(frontState) && S.faceSturdy(L.getBlockState(engine.rel(front, DIR.DOWN)), DIR.UP)) {
+++                L.setBlock(front, S.defaultState('fire'), FLAGS.ALL);
+++                done = true;
++             }
+ -            if (changed) {
+ -                serv.updateBlock(world, pos.plus(dir.scaled(-1)), tick, tick);
+ -                const sink = await world.getBlock(pos.plus(dir.scaled(-1)));
+ -                if (isSolid(sink)) {
+ -                    serv.notifyNeighborsOfStateChangeDirectional(world, pos, dir.scaled(-1), tick, tick);
+ -                }
+--            }
+++            L.levelEvent(done ? 1000 : 1001, pos, 0);
+++            if (done)
+++                L.levelEvent(2000, pos, facing);
+++            return true;
+++        }
+++        if (/^(water|lava|powder_snow)_bucket$/.test(name)) {
+++            if (!(S.isAir(frontState) || S.isReplaceable(frontState)))
+++                return false;
+++            const fluid = name === 'lava_bucket' ? 'lava' : name === 'powder_snow_bucket' ? 'powder_snow' : 'water';
+++            L.setBlock(front, S.defaultState(fluid), FLAGS.ALL);
+++            giveBack(L, pos, facing, slots, slot, item, new serv.PrismarineItem(mcData.itemsByName.bucket.id, 1));
+++            L.levelEvent(1000, pos, 0);
+++            L.levelEvent(2000, pos, facing);
+++            return true;
+++        }
+++        if (name === 'bucket') {
+++            const fluid = S.name(frontState);
+++            if ((fluid !== 'water' && fluid !== 'lava') || S.get(frontState, 'level') !== 0)
+++                return false;
+++            L.setBlock(front, 0, FLAGS.ALL);
+++            giveBack(L, pos, facing, slots, slot, item, new serv.PrismarineItem(mcData.itemsByName[`${fluid}_bucket`].id, 1));
+++            L.levelEvent(1000, pos, 0);
+++            L.levelEvent(2000, pos, facing);
+++            return true;
+++        }
+++        if (/shulker_box$/.test(name) && mcData.blocksByName[name]) {
+++            if (S.isReplaceable(frontState)) {
+++                L.setBlock(front, S.trySet(S.defaultState(name), 'facing', NAMES[facing]), FLAGS.ALL);
+++                takeOne(slots, slot, item);
+++                L.levelEvent(1000, pos, 0);
++             }
+ -            return changed;
+ +            else
+ +                L.levelEvent(1001, pos, 0);
+@@ -8844,6 +9043,15 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -        if (!serv.supportFeature('theFlattening')) {
+ -            serv.onBlockUpdate('powered_repeater', updateRepeater);
+ -            serv.onBlockUpdate('unpowered_repeater', updateRepeater);
++-        }
++-        serv.onBlockUpdate('redstone_wire', async (world, block, fromTick, tick, data) => {
++-            const pos = block.position;
++-            // Redstone wire should be on a solid block
++-            const support = await world.getBlock(pos.offset(0, -1, 0));
++-            if (support.boundingBox !== 'block') {
++-                await world.setBlockStateId(pos, 0);
++-                // TODO: drop redstone
++-                serv.notifyNeighborsOfStateChange(world, pos, tick, tick);
+ +    };
+ +    const maxStack = (item) => mcData.itemsByName[item.name]?.stackSize ?? 64;
+ +    /** each hopper's cooldown (TransferCooldown: in its NBT, saved with its chunk when that is saved — setCooldown marks
+@@ -8863,15 +9071,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +            dest.slots[slot] = stack;
+ +            stack = null;
+ +            moved = true;
+-         }
+--        serv.onBlockUpdate('redstone_wire', async (world, block, fromTick, tick, data) => {
+--            const pos = block.position;
+--            // Redstone wire should be on a solid block
+--            const support = await world.getBlock(pos.offset(0, -1, 0));
+--            if (support.boundingBox !== 'block') {
+--                await world.setBlockStateId(pos, 0);
+--                // TODO: drop redstone
+--                serv.notifyNeighborsOfStateChange(world, pos, tick, tick);
+++        }
+ +        else if (current.count <= maxStack(current) && (0, itemStacks_1.sameItem)(current, stack)) {
+ +            const k = Math.min(stack.count, maxStack(stack) - current.count);
+ +            stack.count -= k;
+@@ -8999,6 +9199,24 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                // todo output, save
+ -            };
+ +            return false;
+++        }
+++        const st = L.getBlockState(above);
+++        if (S.isFullBlock(st) && !/^(beehive|bee_nest)$/.test(S.name(st)))
+++            return false;
+++        const items = L.entitiesIn(pos.x, pos.y + 11 / 16, pos.z, pos.x + 1, pos.y + 2, pos.z + 1, (e) => e.name === 'item' && e.item?.count > 0);
+++        for (const e of items)
+++            if (absorb(L, hopper, e))
+++                return true;
+++        return false;
+++    };
+++    /** HopperBlockEntity.addItem(container, itemEntity): the stack taken in, whole or in part */
+++    const absorb = (L, hopper, entity) => {
+++        const rest = addItem(L, null, hopper, copyOf(entity.item, entity.item.count));
+++        hopper.save();
+++        if (!rest) {
+++            entity.item.count = 0;
+++            entity.destroy();
+++            return true;
+          }
+ -        const getButtonRedstoneDirection = (block) => {
+ -            const props = block.getProperties();
+@@ -9013,7 +9231,44 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                    return new vec3_1.Vec3(1, 0, 0);
+ -                if (props.facing === 'west')
+ -                    return new vec3_1.Vec3(-1, 0, 0);
+--            }
+++        entity.item.count = rest.count;
+++        entity.itemCount = rest.count;
+++        entity.updateItemMetadata?.();
+++        return false;
+++    };
+++    /** HopperBlockEntity.tryMoveItems */
+++    const tryMoveItems = (L, pos, state, take) => {
+++        if (hopperCooldown(L, pos) > 0 || !S.get(state, 'enabled'))
+++            return false;
+++        const hopper = containerAt(L, pos);
+++        if (!hopper)
+++            return false;
+++        let moved = false;
+++        if (hopper.slots.some(s => s))
+++            moved = ejectItems(L, pos, state, hopper);
+++        if (!isFull(hopper))
+++            moved = take(hopper) || moved;
+++        if (moved) {
+++            setHopperCooldown(L, pos, 8);
+++            engine.containerChanged(L.world, pos);
+++        }
+++        return moved;
+++    };
+++    engine.register('hopper', {
+++        blockEntity: {
+++            id: 'minecraft:hopper',
+++            // (its items spilled by containers.js where the hopper is broken: HopperBlock.onRemove's dropContentsOnDestroy)
+++            container: true,
+++            create: () => ({ Items: { type: 'list', value: { type: 'end', value: [] } }, TransferCooldown: { type: 'int', value: -1 } }),
+++            /** HopperBlockEntity.pushItemsTick */
+++            ticks(L, pos, state) {
+++                setHopperCooldown(L, pos, hopperCooldown(L, pos) - 1);
+++                tickedAt.set(`${L.world.worldName}:${engine.keyOf(pos)}`, L.gameTime);
+++                if (hopperCooldown(L, pos) <= 0) {
+++                    setHopperCooldown(L, pos, 0);
+++                    tryMoveItems(L, pos, state, (hopper) => suckInItems(L, pos, hopper));
+++                }
++             }
+ -            return null;
+ -        };
+ -        const getButtonNearby = (block) => {
+@@ -9059,64 +9314,6 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ -                        world,
+ -                        source: block
+ -                    });
+--                }
+-+        const st = L.getBlockState(above);
+-+        if (S.isFullBlock(st) && !/^(beehive|bee_nest)$/.test(S.name(st)))
+-+            return false;
+-+        const items = L.entitiesIn(pos.x, pos.y + 11 / 16, pos.z, pos.x + 1, pos.y + 2, pos.z + 1, (e) => e.name === 'item' && e.item?.count > 0);
+-+        for (const e of items)
+-+            if (absorb(L, hopper, e))
+-                 return true;
+--            });
+-+        return false;
+-+    };
+-+    /** HopperBlockEntity.addItem(container, itemEntity): the stack taken in, whole or in part */
+-+    const absorb = (L, hopper, entity) => {
+-+        const rest = addItem(L, null, hopper, copyOf(entity.item, entity.item.count));
+-+        hopper.save();
+-+        if (!rest) {
+-+            entity.item.count = 0;
+-+            entity.destroy();
+-+            return true;
+-+        }
+-+        entity.item.count = rest.count;
+-+        entity.itemCount = rest.count;
+-+        entity.updateItemMetadata?.();
+-+        return false;
+-+    };
+-+    /** HopperBlockEntity.tryMoveItems */
+-+    const tryMoveItems = (L, pos, state, take) => {
+-+        if (hopperCooldown(L, pos) > 0 || !S.get(state, 'enabled'))
+-+            return false;
+-+        const hopper = containerAt(L, pos);
+-+        if (!hopper)
+-+            return false;
+-+        let moved = false;
+-+        if (hopper.slots.some(s => s))
+-+            moved = ejectItems(L, pos, state, hopper);
+-+        if (!isFull(hopper))
+-+            moved = take(hopper) || moved;
+-+        if (moved) {
+-+            setHopperCooldown(L, pos, 8);
+-+            engine.containerChanged(L.world, pos);
+-+        }
+-+        return moved;
+-+    };
+-+    engine.register('hopper', {
+-+        blockEntity: {
+-+            id: 'minecraft:hopper',
+-+            // (its items spilled by containers.js where the hopper is broken: HopperBlock.onRemove's dropContentsOnDestroy)
+-+            container: true,
+-+            create: () => ({ Items: { type: 'list', value: { type: 'end', value: [] } }, TransferCooldown: { type: 'int', value: -1 } }),
+-+            /** HopperBlockEntity.pushItemsTick */
+-+            ticks(L, pos, state) {
+-+                setHopperCooldown(L, pos, hopperCooldown(L, pos) - 1);
+-+                tickedAt.set(`${L.world.worldName}:${engine.keyOf(pos)}`, L.gameTime);
+-+                if (hopperCooldown(L, pos) <= 0) {
+-+                    setHopperCooldown(L, pos, 0);
+-+                    tryMoveItems(L, pos, state, (hopper) => suckInItems(L, pos, hopper));
+-+                }
+-+            }
+ +        },
+ +        /** HopperBlockEntity.entityInside: an item falling into it taken at once */
+ +        entityInside(L, state, pos, entity) {
+@@ -9125,8 +9322,8 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +            const b = engine.entityBox(entity);
+ +            if (b[3] > pos.x && b[0] < pos.x + 1 && b[4] > pos.y + 11 / 16 && b[1] < pos.y + 2 && b[5] > pos.z && b[2] < pos.z + 1)
+ +                tryMoveItems(L, pos, state, (hopper) => absorb(L, hopper, entity));
+-         }
+-     });
+++        }
+++    });
+ +    // ------------------------------------------------------------------------------------------ the rest
+ +    /** ChestBlockEntity.getOpenCount: the players whose window shows this chest (containers.js) */
+ +    engine.chestOpenCount = (L, pos) => serv.containers?.viewersAt?.(L.world, pos) ?? 0;
+@@ -9141,6 +9338,85 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..37551002060dba007613424ea6e2dbcc
+ +        L.updateNeighborsAt(engine.rel(p, DIR.DOWN), S.block(state));
+ +        L.flush();
+ +    };
+++    // (comparators reading a jukebox and a lectern, blocks.js getAnalogOutputSignal: their block entities' data as
+++    // blockEntities.js and books.js keep it)
+++    /** JukeboxBlockEntity.getComparatorOutput: its disc's song's comparator_output, playing or not */
+++    engine.jukeboxOutput = (L, pos) => serv.jukeboxSong?.(L.getBlockEntity(pos))?.comparatorOutput ?? 0;
+++    /** the ticks a jukebox's song has played (its block entity's ticks_since_song_started, kept only while one plays:
+++     * JukeboxBlockEntity.saveAdditional), undefined when none does */
+++    const songTicks = (be) => {
+++        const v = be?.ticks_since_song_started?.value;
+++        if (v === undefined || v === null)
+++            return undefined;
+++        return Array.isArray(v) ? v[0] * 4294967296 + (v[1] >>> 0) : Number(v);
+++    };
+++    /** JukeboxSongPlayer.isPlaying: a song set (its disc's, as loadAdditional sets it again) */
+++    const songPlaying = (L, pos) => {
+++        const be = L.getBlockEntity(pos);
+++        return songTicks(be) !== undefined && !!serv.jukeboxSong?.(be);
+++    };
+++    engine.register('jukebox', {
+++        // (JukeboxBlock.getSignal: 15 on every side while its song plays — not a direct signal)
+++        isSignalSource: () => true,
+++        getSignal: (L, state, pos) => (songPlaying(L, pos) ? 15 : 0),
+++        blockEntity: {
+++            id: 'minecraft:jukebox',
+++            /** JukeboxSongPlayer.tick: its song counted, stopped once over (JukeboxSong.hasFinished: its length and 20 ticks) —
+++             * the blocks around and the comparators told (stop's onSongChanged) */
+++            ticks(L, pos, state, be) {
+++                const ticks = songTicks(be);
+++                const song = ticks === undefined ? undefined : serv.jukeboxSong?.(be);
+++                if (!song)
+++                    return;
+++                if (ticks >= song.lengthInTicks + 20) {
+++                    delete be.ticks_since_song_started;
+++                    L.world.saveAt?.(pos);
+++                    serv.levelEvent?.(L.world, pos, 1011);
+++                    engine.songChanged(L.world, pos);
+++                    return;
++                 }
++-                return true;
++-            });
+++                const next = ticks + 1;
+++                be.ticks_since_song_started = { type: 'long', value: [Math.floor(next / 4294967296), next | 0] };
+++            }
++         }
++     });
+++    /** LecternBlockEntity.getRedstoneSignal: its page within its book */
+++    engine.lecternOutput = (L, pos) => serv.lecternSignal?.(L.getBlockEntity(pos)) ?? 0;
+++    /** JukeboxBlockEntity.onSongChanged (a disc put in or taken out): the blocks around told, then setChanged — the
+++     * comparators beside it */
+++    engine.songChanged = (world, pos) => {
+++        const L = engine.level(world);
+++        const p = V(pos);
+++        const state = L.getBlockState(p);
+++        if (S.name(state) !== 'jukebox')
+++            return;
+++        L.updateNeighborsAt(p, S.block(state));
+++        L.updateNeighbourForOutputSignal(p, S.block(state));
+++        L.flush();
+++    };
+++    /** a lectern's book put on it (LecternBlock.placeBook: setBook's setChanged, then resetBookState) or taken
+++     * (LecternMenu: onBookItemRemove's resetBookState, then setChanged) — books.js */
+++    engine.lecternBook = (world, pos, hasBook) => {
+++        const L = engine.level(world);
+++        const p = V(pos);
+++        if (hasBook)
+++            engine.containerChanged(world, p);
+++        engine.lecternBookReset(L, p, hasBook);
+++        L.flush();
+++        if (!hasBook)
+++            engine.containerChanged(world, p);
+++    };
+++    /** a lectern's page turned (books.js, LecternBlockEntity.setPage): setChanged — the comparators beside it —, then its
+++     * pulse (signalPageChange) */
+++    engine.lecternPageChanged = (world, pos) => {
+++        const L = engine.level(world);
+++        const p = V(pos);
+++        engine.containerChanged(world, p);
+++        engine.lecternPageTurned(L, p);
+++        L.flush();
+++    };
+ +    /** BellBlock.attemptToRing: its swing (block event 1, toward its facing) and its sound */
+ +    engine.ringBell = (L, pos) => {
+ +        const state = L.getBlockState(pos);
+@@ -9802,7 +10078,7 @@ index 484cf97477cfe2861e80a0b3b38764a466f703c2..bd4a5ce13aa8dd51e7ac9ab61f9f6d8a
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/smelting.js b/dist/lib/modules/smelting.js
+-index 6d1f3f864161be64875040754abdf2df91920508..a2e4d827ea25eb4da5cdc24bc16dc01ed5a88709 100644
++index 6d1f3f864161be64875040754abdf2df91920508..59ceeb7e9430f7cbebede08404c4d71c80cf339d 100644
+ --- a/dist/lib/modules/smelting.js
+ +++ b/dist/lib/modules/smelting.js
+ @@ -99,6 +99,8 @@ const server = (serv, options) => {
+@@ -9824,6 +10100,18 @@ index 6d1f3f864161be64875040754abdf2df91920508..a2e4d827ea25eb4da5cdc24bc16dc01e
+      serv.furnaceBroken = async (world, pos, blockName, drop) => {
+          const key = stateKey(world, pos);
+          const st = active.get(key);
++@@ -308,6 +313,11 @@ const server = (serv, options) => {
++         if (drop) {
++             const items = serv.containers.readSlots(entity, 3);
++             serv.containers.dropStacks?.(world, pos, items);
+++            // (Orthros) its stored experience popped at its centre (AbstractFurnaceBlockEntity.getRecipesToAwardAndPopExperience)
+++            const stored = typeof entity.flyingsquidXp?.value === 'number' ? entity.flyingsquidXp.value : 0;
+++            const xp = Math.floor(stored) + (Math.random() < stored - Math.floor(stored) ? 1 : 0);
+++            if (xp > 0)
+++                serv.spawnExperience?.(world, pos.offset(0.5, 0.5, 0.5), xp);
++         }
++         await serv.containers.removeEntity(world, pos);
++     };
+ diff --git a/dist/lib/modules/sound.js b/dist/lib/modules/sound.js
+ index d2aeca9be37ed63846694298c1570d22d19cb66c..cd11bcac639091d2397b4f4f8be4dcb51ecc7e6b 100644
+ --- a/dist/lib/modules/sound.js
+@@ -11561,10 +11849,10 @@ index b43e252f05bc98aaadb2178da8fc8428461916e8..2f82b505f6edbfd165fedb38fad4ac64
+              foodTickTimer: {
+ diff --git a/dist/lib/redstone/blockTables.json b/dist/lib/redstone/blockTables.json
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..b8e6e62a32c02f202f2d768c198bb3d7893c124a
++index 0000000000000000000000000000000000000000..8e993f4c50e22a6e9bcb1054fe68a7e2d021529b
+ --- /dev/null
+ +++ b/dist/lib/redstone/blockTables.json
+-@@ -0,0 +1,668 @@
++@@ -0,0 +1,675 @@
+ +{
+ +  "version": "1.21.4",
+ +  "states": "fsw,xkv*s,cn4*1k,xkv,35s*w,xkv*19,8an*2,xkv*2f,1kw*8k,xkv*2,kxq,xkv*3,ydb*c,xkv*w1,cn4*7s,dts*o,j2o,j34,j2g,j40,iyq,cxw,xku*6,0,fsw*3,35s*3,j2o,j34,j2g,j40,iyq,cxw,xku*6,cnc*4,cow*4,cnk*4,co0*4,j9g*4,j2a*4,xkv*g,cn4*s,xkv*3,xku*2,xkv,ydb*74,xkv*2,cn4*5,fsw*e9,8an,ydb*c,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,jr4*o,d1c*100,xkv*4,cn4*8,iyq*8,ydb*8,cn4*8w,co0*2,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*2,cnk*2,cnc*2,cow*2,co0*2,cn4*k,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cn4*28,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*6,iyo*2,j28*2u,d1c*q,co0*2,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*2,d1c*k,xkv*4,d1c*y,m4i*7,z5q,8am,xkv,iyo*g,xkv,cn4*g,yrj*2,j28*w,xkv,vzz,xkv*7,cn4*5,xku,cn4*2,xkv*8,jr4*4,dfk*3,jcy*1s,kxq*g,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,xkv*5o,j28*w,cn4*2,j28*2,cn4*2,j28*w,xkv*2,cn4*o,fsw*7x,35s,fsw,35s,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,xkv*2,iyo,xkv*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,j28*6,cn4,j28*2,cn4,j28*8q,xkv*2,j28*w,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cn4*4,iyq,jr4*8,dmo*8,cn4,juq*4,jr6*4,xkv,j28,xkv*2,cn4*c,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,xkv*2,iyo*8,d1c*g,cn4*3k,xkv,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,ydb*c,8am,j28*6,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8q,iyo*t,cn4*g,d1c*6o,iyo*w,cn4*8,iyo*w,cn4*8,iyo*w,cn4*8,iyo*w,cn4*8,iyo*w,cn4*8,iyo*w,cn4*8,iyo*w,cn4*8,j28*c,k5c*o,d1c*w,jcy*1c,xz2,xkv,jy8,dmo*4,jy8,dmo*4,xkv*5,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cn4*o,ydb*c,xkv*g,j28*e8,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,8an,kxr*2,fsw*w,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,xkv*3,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,xku,xkv*3,iyq*g,xkv*3,cn4*8,fsw*4,cn4*8w,xkv*3,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*6,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,j28*80,co0*2,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*2,cn4*4,j28*2,6f4*2,6bk*2,6f4*2,6bk*2,6f4*2,6bk*2,6f4*2,6bk*2,6f4*2,6bk*2,6f4*2,6bk*2,6f4*2,6bk*2,6f4*2,6bk*2,3k*2,0*2,3k*2,0*2,3k*2,0*2,3k*2,0*2,3k*2,0*2,3k*2,0*2,3k*2,0*2,3k*2,0*2,7wg*6,xkv*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,xkv,cn4*2,iyo*2,cn4,iyo,cn4,iyo,cn4,iyo,cn4,iyo,cn4*6,iyq,0,ydb*o,8am*4,xkv*6,fsw,xz2*c,933*2u,xkv*2o,0*r,xkv,iyo*c,j28*3,xkv*a,cn4*3c,iyo*8,xkv,cn4*f,iyo,fsw*2,35s*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,j28*6,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8w,cn4,j28*2,cn4,j28*8q,cxw*w,xkv*4,ydb*s,xkv*2,cqo*4,cn4*4,iyo*4,k5e*g,xkv,iyq*4,j28*8,cqo*8,cn4*i,iyo*2,cn4*2,iyo*2,iyq*1s,cn4*4,xkv*d,cn4,xkv,fsw*2,xkv*d,cn4,xkv,cn4*1i,fsw,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,d1c*4,j28*1s,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cn4*2,cqo*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,d1c*1c,co0*2,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*2,cn4*28,xkv*g,k1m*9,xz3*g,ydb*1c,6bk,xkv*4,ydb*5,iyo*4,xkv*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,j28*6,cn4,j28*2,cn4,j28*8q,cxw*2,iyq*2,xkv*6,cxw*2,iyq*2,xkv*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,j28*6,cn4,j28*2,cn4,j28*8q,xkv,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,d1c*q,j28*6,cn4,j28*2,cn4,j28*8q,xkv*3,iyo*7k,jr4*y,xkv*2,cn4*8,iyo*2,cqo*2,cn4*8,iyo*2,cqo*2,cn4*8,iyo*2,cqo*2,cn4*8,iyo*2,cqo*2,xkv,cxw*2,iyq*2,xkv*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,j28*6,cn4,j28*2,cn4,j28*8q,xkv,cxw*2,iyq*2,xkv*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,j28*6,cn4,j28*2,cn4,j28*8q,xkv*2,cxw*2,iyq*2,xkv*2,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,j28*6,cn4,j28*2,cn4,j28*8q,xkv*2,xku,0,k5e*dc,xkv,cn4*3h,0,cn4,0,xkv*2,6bm*8,xkv*i,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*a,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,cxw*2,iyq*2,xkv*2,co0*2,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*4,cnk*2,cow*2,cnk*2,co0*2,cnk*2,cow*2,cnk*2,cow*2,cnc*2,co0*2,cnc*2,cow*2,cnc*2,co0*2,cnc*2,cnk*2,cow*2,cnc*2,cow*2,cnk*2,cow*2,cnc*2,cow*2,cnc*2,co0*2,cnk*2,co0*2,cnc*2,co0*2,cnk*2,co0*2,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,cnk*4,cxw*4,cnk*4,iyq*4,cnc*4,cxw*4,cnc*4,iyq*4,cow*4,cxw*4,cow*4,iyq*4,co0*4,cxw*4,co0*4,iyq*4,kxq*g,yda*w,d1c*g,jgg*8,j28*4,iyo*2,cqo*2,j28*c,xkv,cn4*1j,j9g*2,iyq,cn4*g,xkv,cn4*1k,fsw*2,xkv,vzz,xkv*4,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,j28*6,cn4,j28*2,cn4,j28*8q,xkv,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,j28*6,cn4,j28*2,cn4,j28*8q,xkv,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,j28*6,cn4,j28*2,cn4,j28*8q,xkv,cy4*2,cz0*2,czw*2,cxw*4,iyy*2,izu*2,j0q*2,iyq*4,cyc*2,d04*2,cz8*2,cxw*4,iz6*2,j0y*2,j02*2,iyq*4,cys*2,cz8*2,cz0*2,cxw*4,izm*2,j02*2,izu*2,iyq*4,czo*2,czw*2,d04*2,cxw*4,j0i*2,j0q*2,j0y*2,iyq*4,cxw*2,iyq*2,xkv*2,j28*6,cn4,j28*2,cn4,j28*8q,xkv*a,iyo*2,xkv*9,cn4,xkv,juo*g,ydb*1c,8an*18,iyo*2,xkv,iyq*29,cn4*2d,iyo*2",
+@@ -12231,14 +12519,21 @@ index 0000000000000000000000000000000000000000..b8e6e62a32c02f202f2d768c198bb3d7
+ +    "WitherSkullBlock": "wither_skeleton_skull",
+ +    "WitherWallSkullBlock": "wither_skeleton_wall_skull",
+ +    "WoolCarpetBlock": "black_carpet blue_carpet brown_carpet cyan_carpet gray_carpet green_carpet light_blue_carpet light_gray_carpet lime_carpet magenta_carpet orange_carpet pink_carpet purple_carpet red_carpet white_carpet yellow_carpet"
+++  },
+++  "pistons": {
+++    "block": "sticky_piston piston piston_head moving_piston nether_portal end_portal anvil chipped_anvil damaged_anvil barrier end_gateway grindstone lodestone",
+++    "blockEntity": "suspicious_sand suspicious_gravel dispenser white_bed orange_bed magenta_bed light_blue_bed yellow_bed lime_bed pink_bed gray_bed light_gray_bed cyan_bed purple_bed blue_bed brown_bed green_bed red_bed black_bed moving_piston chiseled_bookshelf spawner creaking_heart chest furnace oak_sign spruce_sign birch_sign acacia_sign cherry_sign jungle_sign dark_oak_sign pale_oak_sign mangrove_sign bamboo_sign oak_wall_sign spruce_wall_sign birch_wall_sign acacia_wall_sign cherry_wall_sign jungle_wall_sign dark_oak_wall_sign pale_oak_wall_sign mangrove_wall_sign bamboo_wall_sign oak_hanging_sign spruce_hanging_sign birch_hanging_sign acacia_hanging_sign cherry_hanging_sign jungle_hanging_sign dark_oak_hanging_sign pale_oak_hanging_sign crimson_hanging_sign warped_hanging_sign mangrove_hanging_sign bamboo_hanging_sign oak_wall_hanging_sign spruce_wall_hanging_sign birch_wall_hanging_sign acacia_wall_hanging_sign cherry_wall_hanging_sign jungle_wall_hanging_sign dark_oak_wall_hanging_sign pale_oak_wall_hanging_sign mangrove_wall_hanging_sign crimson_wall_hanging_sign warped_wall_hanging_sign bamboo_wall_hanging_sign jukebox enchanting_table brewing_stand end_portal ender_chest command_block beacon skeleton_skull skeleton_wall_skull wither_skeleton_skull wither_skeleton_wall_skull zombie_head zombie_wall_head player_head player_wall_head creeper_head creeper_wall_head dragon_head dragon_wall_head piglin_head piglin_wall_head trapped_chest comparator daylight_detector hopper dropper white_banner orange_banner magenta_banner light_blue_banner yellow_banner lime_banner pink_banner gray_banner light_gray_banner cyan_banner purple_banner blue_banner brown_banner green_banner red_banner black_banner white_wall_banner orange_wall_banner magenta_wall_banner light_blue_wall_banner yellow_wall_banner lime_wall_banner pink_wall_banner gray_wall_banner light_gray_wall_banner cyan_wall_banner purple_wall_banner blue_wall_banner brown_wall_banner green_wall_banner red_wall_banner black_wall_banner end_gateway repeating_command_block chain_command_block shulker_box white_shulker_box orange_shulker_box magenta_shulker_box light_blue_shulker_box yellow_shulker_box lime_shulker_box pink_shulker_box gray_shulker_box light_gray_shulker_box cyan_shulker_box purple_shulker_box blue_shulker_box brown_shulker_box green_shulker_box red_shulker_box black_shulker_box conduit barrel smoker blast_furnace lectern bell campfire soul_campfire crimson_sign warped_sign crimson_wall_sign warped_wall_sign structure_block jigsaw bee_nest beehive sculk_sensor calibrated_sculk_sensor sculk_catalyst sculk_shrieker decorated_pot crafter trial_spawner vault",
+++    "destroy": "oak_sapling spruce_sapling birch_sapling jungle_sapling acacia_sapling cherry_sapling dark_oak_sapling pale_oak_sapling mangrove_propagule water lava suspicious_sand suspicious_gravel oak_leaves spruce_leaves birch_leaves jungle_leaves acacia_leaves cherry_leaves dark_oak_leaves pale_oak_leaves mangrove_leaves azalea_leaves flowering_azalea_leaves white_bed orange_bed magenta_bed light_blue_bed yellow_bed lime_bed pink_bed gray_bed light_gray_bed cyan_bed purple_bed blue_bed brown_bed green_bed red_bed black_bed cobweb short_grass fern dead_bush seagrass tall_seagrass dandelion torchflower poppy blue_orchid allium azure_bluet red_tulip orange_tulip white_tulip pink_tulip oxeye_daisy cornflower wither_rose lily_of_the_valley brown_mushroom red_mushroom torch wall_torch fire soul_fire redstone_wire wheat oak_door ladder lever stone_pressure_plate iron_door oak_pressure_plate spruce_pressure_plate birch_pressure_plate jungle_pressure_plate acacia_pressure_plate cherry_pressure_plate dark_oak_pressure_plate pale_oak_pressure_plate mangrove_pressure_plate bamboo_pressure_plate redstone_torch redstone_wall_torch stone_button snow cactus sugar_cane soul_torch soul_wall_torch carved_pumpkin jack_o_lantern cake repeater pumpkin melon attached_pumpkin_stem attached_melon_stem pumpkin_stem melon_stem vine glow_lichen resin_clump lily_pad nether_wart dragon_egg cocoa tripwire_hook tripwire flower_pot potted_torchflower potted_oak_sapling potted_spruce_sapling potted_birch_sapling potted_jungle_sapling potted_acacia_sapling potted_cherry_sapling potted_dark_oak_sapling potted_pale_oak_sapling potted_mangrove_propagule potted_fern potted_dandelion potted_poppy potted_blue_orchid potted_allium potted_azure_bluet potted_red_tulip potted_orange_tulip potted_white_tulip potted_pink_tulip potted_oxeye_daisy potted_cornflower potted_lily_of_the_valley potted_wither_rose potted_red_mushroom potted_brown_mushroom potted_dead_bush potted_cactus carrots potatoes oak_button spruce_button birch_button jungle_button acacia_button cherry_button dark_oak_button pale_oak_button mangrove_button bamboo_button skeleton_skull skeleton_wall_skull wither_skeleton_skull wither_skeleton_wall_skull zombie_head zombie_wall_head player_head player_wall_head creeper_head creeper_wall_head dragon_head dragon_wall_head piglin_head piglin_wall_head light_weighted_pressure_plate heavy_weighted_pressure_plate comparator sunflower lilac rose_bush peony tall_grass large_fern spruce_door birch_door jungle_door acacia_door cherry_door dark_oak_door pale_oak_door mangrove_door bamboo_door chorus_plant chorus_flower torchflower_crop pitcher_crop pitcher_plant beetroots structure_void shulker_box white_shulker_box orange_shulker_box magenta_shulker_box light_blue_shulker_box yellow_shulker_box lime_shulker_box pink_shulker_box gray_shulker_box light_gray_shulker_box cyan_shulker_box purple_shulker_box blue_shulker_box brown_shulker_box green_shulker_box red_shulker_box black_shulker_box kelp kelp_plant turtle_egg tube_coral brain_coral bubble_coral fire_coral horn_coral tube_coral_fan brain_coral_fan bubble_coral_fan fire_coral_fan horn_coral_fan tube_coral_wall_fan brain_coral_wall_fan bubble_coral_wall_fan fire_coral_wall_fan horn_coral_wall_fan sea_pickle bamboo_sapling bamboo potted_bamboo bubble_column scaffolding bell lantern soul_lantern sweet_berry_bush warped_fungus warped_roots nether_sprouts crimson_fungus weeping_vines weeping_vines_plant twisting_vines twisting_vines_plant crimson_roots crimson_pressure_plate warped_pressure_plate crimson_button warped_button crimson_door warped_door potted_crimson_fungus potted_warped_fungus potted_crimson_roots potted_warped_roots polished_blackstone_pressure_plate polished_blackstone_button candle white_candle orange_candle magenta_candle light_blue_candle yellow_candle lime_candle pink_candle gray_candle light_gray_candle cyan_candle purple_candle blue_candle brown_candle green_candle red_candle black_candle candle_cake white_candle_cake orange_candle_cake magenta_candle_cake light_blue_candle_cake yellow_candle_cake lime_candle_cake pink_candle_cake gray_candle_cake light_gray_candle_cake cyan_candle_cake purple_candle_cake blue_candle_cake brown_candle_cake green_candle_cake red_candle_cake black_candle_cake budding_amethyst amethyst_cluster large_amethyst_bud medium_amethyst_bud small_amethyst_bud sculk_vein copper_door exposed_copper_door oxidized_copper_door weathered_copper_door waxed_copper_door waxed_exposed_copper_door waxed_oxidized_copper_door waxed_weathered_copper_door pointed_dripstone cave_vines cave_vines_plant spore_blossom azalea flowering_azalea moss_carpet pink_petals moss_block big_dripleaf big_dripleaf_stem small_dripleaf hanging_roots potted_azalea_bush potted_flowering_azalea_bush frogspawn decorated_pot pale_moss_block pale_moss_carpet pale_hanging_moss open_eyeblossom closed_eyeblossom potted_open_eyeblossom potted_closed_eyeblossom",
+++    "pushOnly": "white_glazed_terracotta orange_glazed_terracotta magenta_glazed_terracotta light_blue_glazed_terracotta yellow_glazed_terracotta lime_glazed_terracotta pink_glazed_terracotta gray_glazed_terracotta light_gray_glazed_terracotta cyan_glazed_terracotta purple_glazed_terracotta blue_glazed_terracotta brown_glazed_terracotta green_glazed_terracotta red_glazed_terracotta black_glazed_terracotta",
+++    "unbreakable": "bedrock moving_piston nether_portal end_portal end_portal_frame command_block barrier light end_gateway repeating_command_block chain_command_block structure_block jigsaw"
+ +  }
+ +}
+ diff --git a/dist/lib/redstone/blocks.js b/dist/lib/redstone/blocks.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..296331aa815eaf153a7e4f83f8e5d46822796649
++index 0000000000000000000000000000000000000000..613892851d2e3ea20fa29477136cd1b6fb255e6a
+ --- /dev/null
+ +++ b/dist/lib/redstone/blocks.js
+-@@ -0,0 +1,1645 @@
++@@ -0,0 +1,1678 @@
+ +"use strict";
+ +// (Orthros) The redstone of the game's blocks for Space Squid (redstone/engine.js runs them), each as the vanilla server
+ +// of 1.21.4 has it (its classes read with javap): RedStoneWireBlock (its default evaluator, the update order of a Java
+@@ -13865,6 +14160,39 @@ index 0000000000000000000000000000000000000000..296331aa815eaf153a7e4f83f8e5d468
+ +        getSignal: (L, state, pos) => Math.max(0, Math.min(15, engine.chestOpenCount?.(L, pos) ?? 0)),
+ +        getDirectSignal(L, state, pos, dir) { return dir === UP ? this.getSignal(L, state, pos, dir) : 0; }
+ +    });
+++    // ================================================================================== lectern
+++    /** LecternBlock.changePowered: its state set (flags 3), the blocks around the one below it told (updateBelow) */
+++    const lecternPowered = (L, state, pos, powered) => {
+++        L.setBlock(pos, S.set(state, 'powered', powered), FLAGS.ALL);
+++        L.updateNeighborsAt(below(pos), S.block(state));
+++    };
+++    engine.register('lectern', {
+++        isSignalSource: () => true,
+++        getSignal: (L, state) => (S.get(state, 'powered') ? 15 : 0),
+++        getDirectSignal: (L, state, pos, dir) => (dir === UP && S.get(state, 'powered') ? 15 : 0),
+++        tick(L, state, pos) { lecternPowered(L, state, pos, false); },
+++        onRemove(L, state, pos, newState) {
+++            if (S.block(newState) !== S.block(state) && S.get(state, 'powered'))
+++                L.updateNeighborsAt(below(pos), S.block(state));
+++        }
+++    });
+++    /** LecternBlock.signalPageChange: a pulse of 15 for two ticks (its page turned: LecternBlockEntity.setPage, after its
+++     * setChanged) */
+++    engine.lecternPageTurned = (L, pos) => {
+++        const state = L.getBlockState(pos);
+++        if (S.name(state) !== 'lectern')
+++            return;
+++        lecternPowered(L, state, pos, true);
+++        L.scheduleTick(pos, S.block(state), 2);
+++    };
+++    /** LecternBlock.resetBookState: has_book set, powered off (a book put on it, or taken) */
+++    engine.lecternBookReset = (L, pos, hasBook) => {
+++        const state = L.getBlockState(pos);
+++        if (S.name(state) !== 'lectern')
+++            return;
+++        L.setBlock(pos, S.set(S.set(state, 'powered', false), 'has_book', hasBook), FLAGS.ALL);
+++        L.updateNeighborsAt(below(pos), S.block(state));
+++    };
+ +    // ================================================================================== command blocks
+ +    engine.register(['command_block', 'chain_command_block', 'repeating_command_block'], {
+ +        neighborChanged(L, state, pos) {
+@@ -13886,10 +14214,10 @@ index 0000000000000000000000000000000000000000..296331aa815eaf153a7e4f83f8e5d468
+ +}
+ diff --git a/dist/lib/redstone/engine.js b/dist/lib/redstone/engine.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf225f0bd1c
++index 0000000000000000000000000000000000000000..f3bb9855622940c41d5b5e3971447f6775306fa6
+ --- /dev/null
+ +++ b/dist/lib/redstone/engine.js
+-@@ -0,0 +1,853 @@
++@@ -0,0 +1,933 @@
+ +"use strict";
+ +// (Orthros) The game's block update machinery for Space Squid, as the vanilla server of the version it speaks (1.21.4)
+ +// runs it — the base of its redstone (redstone/blocks.js) and of what moves blocks (pistons):
+@@ -13901,8 +14229,11 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +//   before the rest of its own layer, depth first), at most max_chained_neighbor_updates of them;
+ +// - scheduled ticks as LevelTicks (one per position and block, run by trigger tick, then priority, then the order they
+ +//   were scheduled in), saved with their chunk as the game does (block_ticks: prismarine-provider-anvil's patch);
+-+// - block events as ServerLevel.blockEvent (one of each, run after the ticks, told to the players within 64 blocks);
+++// - block events as ServerLevel.blockEvent (one of each, run after the ticks, told to the players within 64 blocks at
+++//   once, the changes they make after: ChunkMap broadcasts them later — a piston's clients move its blocks themselves);
+ +// - the signals as SignalGetter (getSignal, getDirectSignal, hasNeighborSignal, getBestNeighborSignal…);
+++// - block entities as LevelChunk keeps their tickers (one kept while its entity is, a new one from the next tick: a
+++//   moving piston's, set by its block's code, L.setBlockEntity);
+ +// - each server tick as ServerLevel.tick runs them: block ticks, block events, entities inside blocks, block entities.
+ +// Blocks are synchronous here: a chunk that is not loaded reads as air and is not written (the game would load it).
+ +// A block's behaviour (engine.register) has the game's methods, all optional:
+@@ -13915,8 +14246,9 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +//   useItemOn(L, item, state, pos, player, hand, hit) -> 'try_empty_hand'|'success'|'consume'|'pass', attack(L, state,
+ +//   pos, player), playerWillDestroy(L, state, pos, player), entityInside(L, state, pos, entity), onProjectileHit(L,
+ +//   state, hit, projectile), wasExploded(L, pos),
+-+//   blockEntity: { id, ticks?: (L, pos, state, entity) => void, container?: true } (the block's block entity, created on
+-+//   placement, kept in its chunk's block_entities as the game's NBT, removed with its block — but a container's:
+++//   blockEntity: { id, ticks?: (L, pos, state, entity) => void, container?: true, manual?: true } (the block's block
+++//   entity, created on placement — but a manual one, which its block's own code sets, L.setBlockEntity: a moving
+++//   piston's —, kept in its chunk's block_entities as the game's NBT, removed with its block — but a container's:
+ +//   containers.js spills its items where the block is broken, then removes it)
+ +// where L is the world's Level (engine.level(world)), pos a Vec3, dir a direction number (DIR), states numbers.
+ +Object.defineProperty(exports, "__esModule", { value: true });
+@@ -14136,7 +14468,13 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +            // (positions whose state the clients have not been sent: "cx,sy,cz" -> Map("x,y,z" -> pos))
+ +            this.changed = new Map();
+ +            this.flushQueued = false;
+-+            // (block entities that tick: "x,y,z" -> pos)
+++            // (while the block events run: their changes are sent after their events, as ChunkMap broadcasts them)
+++            this.flushHeld = 0;
+++            // (ServerLevel.handlingTick: from the start of the level's tick to the end of its block events — the scheduled
+++            // ticks and the block events run within it, not the block entities nor a player's actions: engine.tick)
+++            this.handlingTick = false;
+++            // (block entities that tick: "x,y,z" -> pos, the same object while its ticker is the same — a block entity
+++            // removed and made again there ticks from the next round, as a new ticker in the game's list)
+ +            this.tickingBlockEntities = new Map();
+ +            this.local = { x: 0, y: 0, z: 0 };
+ +        }
+@@ -14160,6 +14498,8 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +        columnsChanged() { this.lastColumn = null; }
+ +        isLoaded(pos) { return !!this.columnAt(pos); }
+ +        isOutsideBuildHeight(pos) { return pos.y < this.minY || pos.y >= this.minY + this.height; }
+++        /** LevelHeightAccessor.getMaxY: the highest block's y */
+++        get maxY() { return this.minY + this.height - 1; }
+ +        getBlockState(pos) {
+ +            if (this.isOutsideBuildHeight(pos))
+ +                return 0;
+@@ -14233,8 +14573,9 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +                this.dropResources(state, pos);
+ +            return this.setBlock(pos, this.fluidLegacyBlock(state), FLAGS.ALL, recursionLeft);
+ +        }
+-+        /** Block.dropResources: the block's loot (the block_drops game rule) */
+-+        dropResources(state, pos) {
+++        /** Block.dropResources: the block's loot (the block_drops game rule); `looted`: its block entity's part
+++         * (blockEntities.js blockEntityDestroyedNow) — its own item as `looted.stack(count)`, with what the table copies */
+++        dropResources(state, pos, looted) {
+ +            if (serv.gameRule?.('block_drops') === false)
+ +                return;
+ +            for (const [item, count] of engine.dropsOf(state)) {
+@@ -14242,7 +14583,11 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +                    continue;
+ +                // (Block.popResource: at the block's centre, a little apart)
+ +                const at = new vec3_1.Vec3(pos.x + 0.5 + (Math.random() - 0.5) * 0.5, pos.y + 0.5 + (Math.random() - 0.5) * 0.5 - 0.125, pos.z + 0.5 + (Math.random() - 0.5) * 0.5);
+-+                serv.dropItem?.(this.world, at, item, count, new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 20, 0.2 * 20, (Math.random() * 0.2 - 0.1) * 20));
+++                const velocity = new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 20, 0.2 * 20, (Math.random() * 0.2 - 0.1) * 20);
+++                if (looted?.stack && item === looted.item && serv.popItemFromBlock)
+++                    serv.popItemFromBlock(this.world, at, looted.stack(count), velocity);
+++                else
+++                    serv.dropItem?.(this.world, at, item, count, velocity);
+ +            }
+ +        }
+ +        onRemove(state, pos, newState, moved) {
+@@ -14320,6 +14665,16 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +            else
+ +                this.setBlock(pos, state, flags & ~FLAGS.SUPPRESS_DROPS, recursion);
+ +        }
+++        /** Block.updateFromNeighbourShapes: a state fitted to the blocks around (each direction of UPDATE_SHAPE_ORDER) */
+++        updateFromNeighbourShapes(state, pos) {
+++            for (const dir of UPDATE_SHAPE_ORDER) {
+++                const n = rel(pos, dir);
+++                state = this.updateShape(state, pos, dir, n, this.getBlockState(n));
+++            }
+++            return state;
+++        }
+++        /** Level.blockUpdated: the neighbours updated */
+++        blockUpdated(pos, block) { this.updateNeighborsAt(pos, block); }
+ +        /** BlockState.updateNeighbourShapes */
+ +        updateNeighbourShapes(state, pos, flags, recursion = 512) {
+ +            for (const dir of UPDATE_SHAPE_ORDER)
+@@ -14518,30 +14873,39 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +                this.blockEvents.set(key, { pos: pos.clone(), block, a, b });
+ +        }
+ +        runBlockEvents() {
+++            // (ServerLevel.tick: ChunkMap broadcasts the changes made before — the block ticks' — then the block events
+++            // run, each one's packet sent at once, the changes they make with the next broadcast: the clients get a
+++            // piston's event while its blocks are still where they were for them, their own code moving them as the
+++            // game's client does, then the server's states)
+++            this.flush();
+++            this.flushHeld++;
+ +            const reschedule = [];
+-+            while (this.blockEvents.size) {
+-+                const [key, e] = this.blockEvents.entries().next().value;
+-+                this.blockEvents.delete(key);
+-+                if (!this.isTicking(e.pos)) {
+-+                    reschedule.push([key, e]);
+-+                    continue;
+-+                }
+-+                const state = this.getBlockState(e.pos);
+-+                let done = false;
+-+                if (states.block(state) === e.block) {
+-+                    try {
+-+                        done = !!behaviors[e.block]?.triggerEvent?.(this, state, e.pos, e.a, e.b);
+++            try {
+++                while (this.blockEvents.size) {
+++                    const [key, e] = this.blockEvents.entries().next().value;
+++                    this.blockEvents.delete(key);
+++                    if (!this.isTicking(e.pos)) {
+++                        reschedule.push([key, e]);
+++                        continue;
+++                    }
+++                    const state = this.getBlockState(e.pos);
+++                    let done = false;
+++                    if (states.block(state) === e.block) {
+++                        try {
+++                            done = !!behaviors[e.block]?.triggerEvent?.(this, state, e.pos, e.a, e.b);
+++                        }
+++                        catch (err) {
+++                            serv.warn?.(`Exception in the block event of ${states.name(state)} at ${keyOf(e.pos)}: ${err?.stack ?? err}`);
+++                        }
+ +                    }
+-+                    catch (err) {
+-+                        serv.warn?.(`Exception in the block event of ${states.name(state)} at ${keyOf(e.pos)}: ${err?.stack ?? err}`);
+++                    if (done) {
+++                        for (const player of this.playersNear(e.pos, 64))
+++                            player._client.write('block_action', { location: e.pos, byte1: e.a, byte2: e.b, blockId: e.block });
+ +                    }
+ +                }
+-+                if (done) {
+-+                    // (the changes it made first, then the event: the clients see it on the state it set)
+-+                    this.flush();
+-+                    for (const player of this.playersNear(e.pos, 64))
+-+                        player._client.write('block_action', { location: e.pos, byte1: e.a, byte2: e.b, blockId: e.block });
+-+                }
+++            }
+++            finally {
+++                this.flushHeld--;
+ +            }
+ +            for (const [key, e] of reschedule)
+ +                this.blockEvents.set(key, e);
+@@ -14560,17 +14924,43 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +            column.blockEntities ??= {};
+ +            const key = keyOf(pos);
+ +            // (LevelChunk.setBlockState: an entity left there by another block is not this one's — isValidBlockState —:
+-+            // removed, and the block's own made)
+++            // removed, and the block's own made; none for a block whose own code sets it — MovingPistonBlock's
+++            // newBlockEntity is null)
+ +            const old = column.blockEntities[key];
+ +            if (!old || String(old.id?.value ?? '').replace(/^(minecraft:)?/, 'minecraft:') !== be.id) {
+++                if (be.manual) {
+++                    if (old)
+++                        this.removeBlockEntity(pos);
+++                    return;
+++                }
+ +                column.blockEntities[key] = {
+ +                    id: { type: 'string', value: be.id },
+ +                    x: { type: 'int', value: pos.x }, y: { type: 'int', value: pos.y }, z: { type: 'int', value: pos.z },
+ +                    ...(be.create?.(state) ?? {})
+ +                };
+ +            }
+-+            if (be.ticks)
+++            // (LevelChunk.updateBlockEntityTicker: the ticker there kept, else a new one after the others)
+++            if (be.ticks && !this.tickingBlockEntities.has(key))
+++                this.tickingBlockEntities.set(key, pos.clone());
+++        }
+++        /** Level.setBlockEntity: a block entity its block's code makes (a moving piston's: `fields`, the game's NBT but its
+++         * id and place), in place of the one there, ticking if its block's ticks */
+++        setBlockEntity(pos, id, fields) {
+++            const column = this.columnAt(pos);
+++            if (!column)
+++                return undefined;
+++            column.blockEntities ??= {};
+++            const key = keyOf(pos);
+++            const entity = column.blockEntities[key] = {
+++                id: { type: 'string', value: id },
+++                x: { type: 'int', value: pos.x }, y: { type: 'int', value: pos.y }, z: { type: 'int', value: pos.z },
+++                ...fields
+++            };
+++            const be = behaviors[states.block(this.getBlockState(pos))]?.blockEntity;
+++            if (be?.ticks && be.id === id && !this.tickingBlockEntities.has(key))
+ +                this.tickingBlockEntities.set(key, pos.clone());
+++            this.world.saveAt?.(pos);
+++            return entity;
+ +        }
+ +        removeBlockEntity(pos) {
+ +            const column = this.columnAt(pos);
+@@ -14607,7 +14997,8 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +        }
+ +        tickBlockEntities() {
+ +            for (const [key, pos] of [...this.tickingBlockEntities]) {
+-+                if (!this.isTicking(pos))
+++                // (Level.tickBlockEntities: a ticker removed meanwhile is not run, one added meanwhile runs from the next tick)
+++                if (this.tickingBlockEntities.get(key) !== pos || !this.isTicking(pos))
+ +                    continue;
+ +                const state = this.getBlockState(pos);
+ +                const b = behaviors[states.block(state)];
+@@ -14641,6 +15032,8 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +        }
+ +        /** ChunkHolder.broadcastChanges: a section's one change as block_change, more as multi_block_change */
+ +        flush() {
+++            if (this.flushHeld)
+++                return;
+ +            this.flushQueued = false;
+ +            if (!this.changed.size)
+ +                return;
+@@ -14688,17 +15081,25 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +                    p._client.write('world_event', { effectId: id, location: pos, data, global: false });
+ +        }
+ +        // ---------------------------------------------------------------- entities
+-+        /** the entities of this world whose box meets [x1,y1,z1]-[x2,y2,z2] */
+++        /** the entities of this world whose box meets [x1,y1,z1]-[x2,y2,z2]: the players, then the other entities (each
+++         * once, the lists walked without a copy — a piston's moving blocks ask for each of them each tick) */
+ +        entitiesIn(x1, y1, z1, x2, y2, z2, filter) {
+ +            const out = [];
+-+            const seen = new Set();
+-+            for (const e of [...serv.players, ...Object.values(serv.entities ?? {})]) {
+-+                if (seen.has(e) || e.world !== this.world || !e.position || e.dead || (e.type !== 'player' && !e.ready))
+-+                    continue;
+-+                seen.add(e);
+++            const test = (e) => {
+++                if (e.world !== this.world || !e.position || e.dead || (e.type !== 'player' && !e.ready))
+++                    return;
+ +                const box = entityBox(e);
+ +                if (box[3] > x1 && box[0] < x2 && box[4] > y1 && box[1] < y2 && box[5] > z1 && box[2] < z2 && (!filter || filter(e)))
+ +                    out.push(e);
+++            };
+++            const players = serv.players;
+++            for (const p of players)
+++                test(p);
+++            const entities = serv.entities ?? {};
+++            for (const id in entities) {
+++                const e = entities[id];
+++                if (e && !(e.type === 'player' && players.includes(e)))
+++                    test(e);
+ +            }
+ +            return out;
+ +        }
+@@ -14731,11 +15132,18 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +            .filter(item => item && item !== 'air').map(item => [item, 1]);
+ +    };
+ +    // ------------------------------------------------------------------------------------------ a server tick
+-+    /** ServerLevel.tick's block part, for every world: block ticks, block events, entities inside blocks, block entities */
+++    /** ServerLevel.tick's block part, for every world: block ticks, block events, entities inside blocks, block entities;
+++     * handlingTick from its start to the end of the block events (set at the tick's start, cleared after runBlockEvents) */
+ +    engine.tick = () => {
+ +        for (const level of levels.values()) {
+-+            level.runBlockTicks();
+-+            level.runBlockEvents();
+++            level.handlingTick = true;
+++            try {
+++                level.runBlockTicks();
+++                level.runBlockEvents();
+++            }
+++            finally {
+++                level.handlingTick = false;
+++            }
+ +            engine.entitiesInsideBlocks?.(level);
+ +            level.tickBlockEntities();
+ +            level.flush();
+@@ -14743,17 +15151,835 @@ index 0000000000000000000000000000000000000000..c1bbfe9d90656afe8f43f048929dadf2
+ +    };
+ +    return engine;
+ +}
++diff --git a/dist/lib/redstone/pistons.js b/dist/lib/redstone/pistons.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..8aeb0e46267ab680ba55a0a411da89f5506a2a21
++--- /dev/null
+++++ b/dist/lib/redstone/pistons.js
++@@ -0,0 +1,812 @@
+++"use strict";
+++// (Orthros) Pistons for Space Squid, as the vanilla server of 1.21.4 runs them (its classes read with javap, Mojang's
+++// names from the version's mappings), on the redstone engine (redstone/engine.js):
+++// - PistonBaseBlock: its placement (facing the player), its signal (PistonBaseBlock.getNeighborSignal: the six sides but
+++//   the front, and the six around the block above it — quasi-connectivity: a piston sees a signal there only when
+++//   something updates it), its block events (0 extends, 1 retracts, 2 retracts leaving the block it was pushing: a pulse
+++//   too short), moveBlocks (the blocks broken drop their loot — a shulker box its items too: containers.js —, the others
+++//   become moving_piston with their block entity, the places left are emptied, in a Java HashMap's order, and every block
+++//   updated as the game's order has it);
+++// - PistonStructureResolver: a line of 12 blocks at most, what slime and honey blocks hold to their sides and behind them
+++//   (not each other), the blocks broken in front; PistonBaseBlock.isPushable with the game's push reactions
+++//   (blockTables.json "pistons": DumpRedstoneTables.java). Nothing moves into or out of a chunk that is not loaded, nor
+++//   does a head go back from one (the game loads it; Space Squid's chunks load asynchronously, and it ticks the last
+++//   loaded ones, whose neighbours are not);
+++// - PistonMovingBlockEntity: two ticks of motion (the entities in the way moved along, slime launching them, honey taking
+++//   along those that stand on it; ±0.51 of a block a tick at most each), then the block set down, fitted to its
+++//   neighbours (an observer moved sees it); finalTick when a piston cuts it short; MovingPistonBlock; PistonHeadBlock
+++//   (it holds to its base, a hit on it reaches the base, broken it takes the base with it).
+++// The clients are told as the game tells them: the block event (block_action, before the changes it makes: engine.js
+++// runBlockEvents), with which their own code moves and slides the blocks, the entities and themselves — a player is
+++// moved by its own client, Space Squid taking its position from it —, then the blocks' states; a chunk sent meanwhile
+++// brings its moving pistons with their block entity (the game's NBT: blockState, facing, progress, extending, source).
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.registerPistons = registerPistons;
+++const vec3_1 = require("vec3");
+++const entityPhysics_1 = require("../entityPhysics");
+++function registerPistons(serv, engine, options = {}) {
+++    const S = engine.states;
+++    const { DIR, DX, DY, DZ, OPPOSITE, NAMES, BY_NAME, AXIS } = engine.dirs;
+++    const { FLAGS, rel, keyOf } = engine;
+++    const { DOWN, UP } = DIR;
+++    const ALL_DIRS = [0, 1, 2, 3, 4, 5];
+++    const AIR = 0;
+++    const id = (name) => S.id(name);
+++    const PISTON = id('piston'), STICKY_PISTON = id('sticky_piston'), PISTON_HEAD = id('piston_head'), MOVING_PISTON = id('moving_piston');
+++    const SLIME = id('slime_block'), HONEY = id('honey_block');
+++    /** PistonBaseBlock.isPushable's own: never moved */
+++    const UNMOVABLE = new Set(['obsidian', 'crying_obsidian', 'respawn_anchor', 'reinforced_deepslate'].map(id));
+++    const MAX_PUSH_DEPTH = 12;
+++    const facingOf = (state) => BY_NAME[S.get(state, 'facing')];
+++    const isPistonBase = (state) => S.block(state) === PISTON || S.block(state) === STICKY_PISTON;
+++    // ================================================================================== what a piston moves
+++    /** WorldBorder.isWithinBounds (Space Squid's border: options.worldBorder, its radius around 0, 0) */
+++    const radius = Number(options.worldBorder?.radius) || 29999984;
+++    const withinBorder = (pos) => pos.x + 1 > -radius && pos.x < radius && pos.z + 1 > -radius && pos.z < radius;
+++    /** PistonBaseBlock.isPushable: whether `state` at `pos` moves `motion`; `allowDestroy`: one the piston breaks counts;
+++     * `pistonFacing`: the way the line pushes (a block pushed only moves that way). A place whose chunk is not loaded is
+++     * not (the game's getBlockState loads it, and its ticking chunks always have their neighbours loaded; Space Squid's
+++     * chunks load asynchronously and the engine reads one not loaded as air and writes nothing there: what a piston moved
+++     * into it was lost) */
+++    const isPushable = (L, state, pos, motion, allowDestroy, pistonFacing) => {
+++        if (pos.y < L.minY || pos.y > L.maxY || !withinBorder(pos) || !L.isLoaded(pos))
+++            return false;
+++        if (S.isAir(state))
+++            return true;
+++        if (UNMOVABLE.has(S.block(state)))
+++            return false;
+++        if (motion === DOWN && pos.y === L.minY)
+++            return false;
+++        if (motion === UP && pos.y === L.maxY)
+++            return false;
+++        if (isPistonBase(state)) {
+++            if (S.get(state, 'extended'))
+++                return false;
+++        }
+++        else {
+++            if (S.isUnbreakable(state))
+++                return false;
+++            switch (S.pushReaction(state)) {
+++                case 'block': return false;
+++                case 'destroy': return allowDestroy;
+++                case 'pushOnly': return motion === pistonFacing;
+++            }
+++        }
+++        return !S.hasBlockEntity(state);
+++    };
+++    const isSticky = (state) => S.block(state) === SLIME || S.block(state) === HONEY;
+++    /** PistonStructureResolver.canStickToEachOther: slime and honey hold any block but each other */
+++    const canStickToEachOther = (a, b) => {
+++        if (S.block(a) === HONEY && S.block(b) === SLIME)
+++            return false;
+++        if (S.block(a) === SLIME && S.block(b) === HONEY)
+++            return false;
+++        return isSticky(a) || isSticky(b);
+++    };
+++    /** PistonStructureResolver.resolve for the piston at `pistonPos` facing `facing`: { toPush, toDestroy, push } (the
+++     * blocks moved, in the game's order, and the ones broken), null when nothing can move */
+++    const resolve = (L, pistonPos, facing, extending) => {
+++        const push = extending ? facing : OPPOSITE[facing];
+++        const back = OPPOSITE[push];
+++        const start = extending ? rel(pistonPos, facing) : rel(pistonPos, facing, 2);
+++        const pistonKey = keyOf(pistonPos);
+++        const toPush = [], toDestroy = [];
+++        const indexOf = (p) => {
+++            const key = keyOf(p);
+++            return toPush.findIndex(q => keyOf(q) === key);
+++        };
+++        const reorderListAtCollision = (offsets, index) => {
+++            const a = toPush.slice(0, index), b = toPush.slice(toPush.length - offsets), c = toPush.slice(index, toPush.length - offsets);
+++            toPush.length = 0;
+++            toPush.push(...a, ...b, ...c);
+++        };
+++        const addBranchingBlocks = (from) => {
+++            const state = L.getBlockState(from);
+++            for (const dir of ALL_DIRS) {
+++                if (AXIS[dir] === AXIS[push])
+++                    continue;
+++                const p = rel(from, dir);
+++                if (canStickToEachOther(L.getBlockState(p), state) && !addBlockLine(p, dir))
+++                    return false;
+++            }
+++            return true;
+++        };
+++        const addBlockLine = (origin, direction) => {
+++            let state = L.getBlockState(origin);
+++            if (S.isAir(state) || !isPushable(L, state, origin, push, false, direction) || keyOf(origin) === pistonKey || indexOf(origin) >= 0)
+++                return true;
+++            // (the blocks a sticky one holds behind it)
+++            let i = 1;
+++            if (i + toPush.length > MAX_PUSH_DEPTH)
+++                return false;
+++            while (isSticky(state)) {
+++                const p = rel(origin, back, i);
+++                const old = state;
+++                state = L.getBlockState(p);
+++                if (S.isAir(state) || !canStickToEachOther(old, state) || !isPushable(L, state, p, push, false, back) || keyOf(p) === pistonKey)
+++                    break;
+++                if (++i + toPush.length > MAX_PUSH_DEPTH)
+++                    return false;
+++            }
+++            let added = 0;
+++            for (let k = i - 1; k >= 0; k--) {
+++                toPush.push(rel(origin, back, k));
+++                added++;
+++            }
+++            // (the blocks in front, up to air or one that breaks)
+++            for (let ahead = 1;; ahead++) {
+++                const p = rel(origin, push, ahead);
+++                const j = indexOf(p);
+++                if (j > -1) {
+++                    reorderListAtCollision(added, j);
+++                    for (let k = 0; k <= j + added; k++) {
+++                        const q = toPush[k];
+++                        if (isSticky(L.getBlockState(q)) && !addBranchingBlocks(q))
+++                            return false;
+++                    }
+++                    return true;
+++                }
+++                state = L.getBlockState(p);
+++                // (the air the line goes into: in a loaded chunk only — isPushable's rule)
+++                if (S.isAir(state))
+++                    return L.isLoaded(p);
+++                if (!isPushable(L, state, p, push, true, push) || keyOf(p) === pistonKey)
+++                    return false;
+++                if (S.pushReaction(state) === 'destroy') {
+++                    toDestroy.push(p);
+++                    return true;
+++                }
+++                if (toPush.length >= MAX_PUSH_DEPTH)
+++                    return false;
+++                toPush.push(p);
+++                added++;
+++            }
+++        };
+++        const state = L.getBlockState(start);
+++        if (!isPushable(L, state, start, push, false, facing)) {
+++            if (extending && S.pushReaction(state) === 'destroy') {
+++                toDestroy.push(start);
+++                return { toPush, toDestroy, push };
+++            }
+++            return null;
+++        }
+++        if (!addBlockLine(start, push))
+++            return null;
+++        // (the list grows as it is read)
+++        for (let i = 0; i < toPush.length; i++) {
+++            if (isSticky(L.getBlockState(toPush[i])) && !addBranchingBlocks(toPush[i]))
+++                return null;
+++        }
+++        return { toPush, toDestroy, push };
+++    };
+++    /** a Java HashMap<BlockPos, …>'s iteration order of keys put in this order (BlockPos.hashCode spread by HashMap.hash;
+++     * a table of 16, doubled at its threshold or by a bin of 9 while it is under 64; a bin keeps its entries' order) */
+++    const javaHashMapOrder = (positions) => {
+++        const hashOf = (p) => {
+++            const h = (Math.imul((p.y + Math.imul(p.z, 31)) | 0, 31) + p.x) | 0;
+++            return (h ^ (h >>> 16)) >>> 0;
+++        };
+++        const hashes = positions.map(hashOf);
+++        let capacity = 16;
+++        const bins = new Map();
+++        hashes.forEach((h, i) => {
+++            const bin = h & (capacity - 1);
+++            const n = (bins.get(bin) ?? 0) + 1;
+++            bins.set(bin, n);
+++            if ((n >= 9 && capacity < 64) || i + 1 > capacity * 0.75) {
+++                capacity *= 2;
+++                bins.clear();
+++                for (let k = 0; k <= i; k++)
+++                    bins.set(hashes[k] & (capacity - 1), (bins.get(hashes[k] & (capacity - 1)) ?? 0) + 1);
+++            }
+++        });
+++        return positions.map((p, i) => [hashes[i] & (capacity - 1), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(e => e[2]);
+++    };
+++    // ================================================================================== the moving blocks' block entity
+++    /** a state as the game's NBT has it (NbtUtils.writeBlockState: its name, all its properties as text) */
+++    const stateNbt = (state) => {
+++        const props = S.props(state);
+++        const value = { Name: { type: 'string', value: `minecraft:${S.name(state)}` } };
+++        if (Object.keys(props).length)
+++            value.Properties = { type: 'compound', value: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { type: 'string', value: String(v) }])) };
+++        return { type: 'compound', value };
+++    };
+++    /** NbtUtils.readBlockState: air for a block this version lacks, a property's default for a value it lacks */
+++    const stateOfNbt = (tag) => {
+++        const v = tag?.value ?? tag;
+++        const name = String(v?.Name?.value ?? v?.Name ?? '').replace(/^minecraft:/, '');
+++        const info = S.infoOf(name);
+++        if (!info)
+++            return AIR;
+++        let state = info.default;
+++        const props = v?.Properties?.value ?? v?.Properties ?? {};
+++        for (const [k, raw] of Object.entries(props)) {
+++            const p = info.props[k];
+++            const text = String(raw?.value ?? raw);
+++            const value = p?.type === 'bool' ? text === 'true' : p?.type === 'int' ? Number(text) : text;
+++            if (p?.values.includes(value))
+++                state = S.set(state, k, value);
+++        }
+++        return state;
+++    };
+++    /** a moving block's own fields (PistonMovingBlockEntity), kept beside its NBT: what is not saved — the progress the
+++     * game keeps besides the one it saves, the tick it last moved — and what is read from it once */
+++    const movingOf = new WeakMap();
+++    const moving = (entity) => {
+++        if (!entity || String(entity.id?.value ?? '').replace(/^(minecraft:)?/, 'minecraft:') !== 'minecraft:piston')
+++            return null;
+++        let m = movingOf.get(entity);
+++        if (!m) {
+++            // (PistonMovingBlockEntity.loadAdditional: the progress saved is both)
+++            const progress = Math.fround(Number(entity.progress?.value ?? 0)) || 0;
+++            m = {
+++                movedState: stateOfNbt(entity.blockState), direction: ((Number(entity.facing?.value) % 6) + 6) % 6,
+++                extending: !!entity.extending?.value, source: !!entity.source?.value,
+++                progress, progressO: progress, lastTicked: 0
+++            };
+++            movingOf.set(entity, m);
+++        }
+++        return m;
+++    };
+++    /** MovingPistonBlock.newMovingBlockEntity, set at `pos` (Level.setBlockEntity) */
+++    const setMovingEntity = (L, pos, movedState, direction, extending, source) => {
+++        const entity = L.setBlockEntity(pos, 'minecraft:piston', {
+++            blockState: stateNbt(movedState),
+++            facing: { type: 'int', value: direction },
+++            progress: { type: 'float', value: 0 },
+++            extending: { type: 'byte', value: extending ? 1 : 0 },
+++            source: { type: 'byte', value: source ? 1 : 0 }
+++        });
+++        if (entity) {
+++            movingOf.set(entity, { movedState, direction, extending, source, progress: 0, progressO: 0, lastTicked: 0 });
+++            addPlace(L, pos);
+++        }
+++        return entity;
+++    };
+++    /** each level's places where blocks move (those a chunk brings are found as their entity ticks) and the box around
+++     * them all (null: to be worked out again), the boxes they are to the entities on the way: entityPhysics.collisionBoxes
+++     * asks world.pistonBoxes, twice or more for each entity each tick */
+++    const places = new WeakMap();
+++    const placesOf = (L) => {
+++        let p = places.get(L);
+++        if (!p) {
+++            places.set(L, p = { map: new Map(), box: null });
+++            L.world.pistonBoxes = (aabb, out) => pistonBoxes(L, aabb, out);
+++        }
+++        return p;
+++    };
+++    const addPlace = (L, pos) => {
+++        const p = placesOf(L);
+++        const key = keyOf(pos);
+++        if (p.map.has(key))
+++            return;
+++        p.map.set(key, pos.clone());
+++        const b = p.box;
+++        if (b) {
+++            b[0] = Math.min(b[0], pos.x), b[1] = Math.min(b[1], pos.y), b[2] = Math.min(b[2], pos.z);
+++            b[3] = Math.max(b[3], pos.x + 1), b[4] = Math.max(b[4], pos.y + 1), b[5] = Math.max(b[5], pos.z + 1);
+++        }
+++    };
+++    const removePlace = (L, pos) => {
+++        const p = placesOf(L);
+++        if (p.map.delete(keyOf(pos)))
+++            p.box = null;
+++    };
+++    /** a moving block's shapes stay within 2 blocks of its place: drawn up to a block back on its way, a fence's 1.5 high,
+++     * a head's arm a quarter of a block out of it */
+++    const REACH = 2;
+++    /** PistonMovingBlockEntity.getCollisionShape: an extended base taking its head back, and the block — or the head — where
+++     * it is on its way, but for the entity a piston moves along that way (NOCLIP). The places far from `aabb` are left
+++     * before their block is read: an entity far from all of them costs a test */
+++    const pistonBoxes = (L, aabb, out) => {
+++        const p = places.get(L);
+++        if (!p?.map.size)
+++            return;
+++        if (!p.box) {
+++            // (its places read again: those no longer moving — taken away, their chunk let go — forgotten)
+++            const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+++            for (const [key, pos] of p.map) {
+++                if (S.block(L.getBlockState(pos)) !== MOVING_PISTON || !moving(L.getBlockEntity(pos))) {
+++                    p.map.delete(key);
+++                    continue;
+++                }
+++                box[0] = Math.min(box[0], pos.x), box[1] = Math.min(box[1], pos.y), box[2] = Math.min(box[2], pos.z);
+++                box[3] = Math.max(box[3], pos.x + 1), box[4] = Math.max(box[4], pos.y + 1), box[5] = Math.max(box[5], pos.z + 1);
+++            }
+++            p.box = box;
+++        }
+++        const b = p.box;
+++        if (b[0] > aabb[3] + REACH || b[3] < aabb[0] - REACH || b[1] > aabb[4] + REACH || b[4] < aabb[1] - REACH || b[2] > aabb[5] + REACH || b[5] < aabb[2] - REACH)
+++            return;
+++        for (const [key, pos] of p.map) {
+++            if (pos.x > aabb[3] + REACH || pos.x + 1 < aabb[0] - REACH || pos.y > aabb[4] + REACH || pos.y + 1 < aabb[1] - REACH || pos.z > aabb[5] + REACH || pos.z + 1 < aabb[2] - REACH)
+++                continue;
+++            const m = S.block(L.getBlockState(pos)) === MOVING_PISTON ? moving(L.getBlockEntity(pos)) : null;
+++            if (!m) {
+++                p.map.delete(key);
+++                p.box = null;
+++                continue;
+++            }
+++            const boxes = [];
+++            if (!m.extending && m.source && isPistonBase(m.movedState))
+++                boxes.push(...boxesOf(S.set(m.movedState, 'extended', true)));
+++            if (!(m.progress < 1 && L.world.pistonNoclip === movementDirection(m))) {
+++                const state = m.source ? S.make('piston_head', { facing: NAMES[m.direction], short: m.extending !== (1 - m.progress < 0.25) }) : m.movedState;
+++                const f = extendedProgress(m, m.progress);
+++                const dx = DX[m.direction] * f, dy = DY[m.direction] * f, dz = DZ[m.direction] * f;
+++                for (const b of boxesOf(state))
+++                    boxes.push([b[0] + dx, b[1] + dy, b[2] + dz, b[3] + dx, b[4] + dy, b[5] + dz]);
+++            }
+++            for (const b of boxes) {
+++                const w = [pos.x + b[0], pos.y + b[1], pos.z + b[2], pos.x + b[3], pos.y + b[4], pos.z + b[5]];
+++                if (w[0] <= aabb[3] && w[3] >= aabb[0] && w[1] <= aabb[4] && w[4] >= aabb[1] && w[2] <= aabb[5] && w[5] >= aabb[2])
+++                    out.push(w);
+++            }
+++        }
+++    };
+++    /** PistonMovingBlockEntity.getExtendedProgress */
+++    const extendedProgress = (m, progress) => m.extending ? progress - 1 : 1 - progress;
+++    const movementDirection = (m) => m.extending ? m.direction : OPPOSITE[m.direction];
+++    /** PistonMovingBlockEntity.finalTick: cut short (a piston's next event), the block set down at once */
+++    const finalTick = (L, pos, entity) => {
+++        const m = moving(entity);
+++        if (!m || m.progressO >= 1)
+++            return;
+++        m.progress = m.progressO = 1;
+++        entity.progress = { type: 'float', value: 1 };
+++        L.removeBlockEntity(pos);
+++        removePlace(L, pos);
+++        if (S.block(L.getBlockState(pos)) !== MOVING_PISTON)
+++            return;
+++        const state = m.source ? AIR : L.updateFromNeighbourShapes(m.movedState, pos);
+++        L.setBlock(pos, state, FLAGS.ALL);
+++        L.neighborChanged(pos, S.block(state));
+++    };
+++    /** PistonMovingBlockEntity.tick */
+++    const tickMoving = (L, pos, state, entity) => {
+++        const m = moving(entity);
+++        if (!m)
+++            return;
+++        m.lastTicked = L.gameTime;
+++        m.progressO = m.progress;
+++        entity.progress = { type: 'float', value: m.progressO };
+++        if (m.progressO >= 1) {
+++            L.removeBlockEntity(pos);
+++            removePlace(L, pos);
+++            if (S.block(L.getBlockState(pos)) !== MOVING_PISTON)
+++                return;
+++            let s = L.updateFromNeighbourShapes(m.movedState, pos);
+++            if (S.isAir(s)) {
+++                // (what cannot stand there is set down to be broken, its drops with it)
+++                L.setBlock(pos, m.movedState, FLAGS.INVISIBLE | FLAGS.KNOWN_SHAPE | FLAGS.MOVE_BY_PISTON);
+++                L.updateOrDestroy(m.movedState, s, pos, FLAGS.ALL);
+++            }
+++            else {
+++                if (S.get(s, 'waterlogged') === true)
+++                    s = S.set(s, 'waterlogged', false);
+++                L.setBlock(pos, s, FLAGS.ALL | FLAGS.MOVE_BY_PISTON);
+++                L.neighborChanged(pos, S.block(s));
+++            }
+++            return;
+++        }
+++        // (a move a chunk brought: its place known to the entities' collisions)
+++        addPlace(L, pos);
+++        const f = Math.fround(m.progress + 0.5);
+++        moveCollidedEntities(L, pos, f, m);
+++        moveStuckEntities(L, pos, f, m);
+++        m.progress = f >= 1 ? 1 : f;
+++    };
+++    /** the moving block an explosion breaks drops what it carries (MovingPistonBlock.getDrops) */
+++    engine.movedStateAt = (world, pos) => {
+++        const L = engine.level(world);
+++        const p = new vec3_1.Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
+++        return S.block(L.getBlockState(p)) === MOVING_PISTON ? moving(L.getBlockEntity(p))?.movedState : undefined;
+++    };
+++    // ================================================================================== the entities in the way
+++    /** a state's collision boxes (minecraft-data's, as prismarine-block reads them), in the block's space */
+++    const collisionShapes = serv.mcData.blockCollisionShapes;
+++    const boxesOf = (state) => {
+++        const info = S.info(state);
+++        const ref = collisionShapes?.blocks?.[info.name];
+++        const shape = Array.isArray(ref) ? ref[state - info.min] : ref;
+++        return collisionShapes?.shapes?.[shape] ?? [];
+++    };
+++    /** PistonMovingBlockEntity.getCollisionRelatedBlockState: a piston taking its head back is its head */
+++    const collisionRelatedState = (m) => {
+++        if (!m.extending && m.source && isPistonBase(m.movedState)) {
+++            return S.make('piston_head', {
+++                short: m.progress > 0.25, type: S.block(m.movedState) === STICKY_PISTON ? 'sticky' : 'normal', facing: S.get(m.movedState, 'facing')
+++            });
+++        }
+++        return m.movedState;
+++    };
+++    /** moveByPositionAndProgress: a box of the block, where it is drawn at its progress */
+++    const moveByProgress = (pos, box, m) => {
+++        const d = extendedProgress(m, m.progress);
+++        const x = pos.x + d * DX[m.direction], y = pos.y + d * DY[m.direction], z = pos.z + d * DZ[m.direction];
+++        return [box[0] + x, box[1] + y, box[2] + z, box[3] + x, box[4] + y, box[5] + z];
+++    };
+++    /** PistonMath.getMovementArea: the slab a face of the box sweeps going `d` toward `dir` */
+++    const movementArea = (box, dir, d) => {
+++        const step = DX[dir] + DY[dir] + DZ[dir];
+++        const lo = Math.min(d * step, 0), hi = Math.max(d * step, 0);
+++        const a = AXIS[dir];
+++        const face = step < 0 ? box[a] : box[a + 3];
+++        const out = [...box];
+++        out[a] = face + lo;
+++        out[a + 3] = face + hi;
+++        return out;
+++    };
+++    /** PistonMovingBlockEntity.getMovement: how far the entity's box must go to leave the swept slab */
+++    const movementOut = (area, dir, box) => {
+++        const a = AXIS[dir];
+++        return DX[dir] + DY[dir] + DZ[dir] > 0 ? area[a + 3] - box[a] : box[a + 3] - area[a];
+++    };
+++    const intersects = (a, b) => a[0] < b[3] && a[3] > b[0] && a[1] < b[4] && a[4] > b[1] && a[2] < b[5] && a[5] > b[2];
+++    /** Entity.getPistonPushReaction: IGNORE for these (AreaEffectCloud, Display, Interaction, Marker, OminousItemSpawner, a
+++     * marker armor stand) */
+++    const IGNORED = new Set(['area_effect_cloud', 'block_display', 'item_display', 'text_display', 'interaction', 'marker', 'ominous_item_spawner']);
+++    const ignoresPistons = (e) => IGNORED.has(e.name) || (e.name === 'armor_stand' && !!e.isMarker);
+++    /** the entities a piston moves on the server: the players' own clients move them (Space Squid takes their positions) */
+++    const movable = (e) => e.type !== 'player' && !ignoresPistons(e);
+++    /** PistonMovingBlockEntity.moveEntityByPiston: NOCLIP `noclip` (the blocks moving that way do not stop it), then
+++     * Entity.move(MoverType.PISTON) `amount` toward `dir` — limitPistonMovement (±0.51 a tick on each axis), then stopped by
+++     * the blocks */
+++    const moveEntityByPiston = (L, entity, noclip, dir, amount) => {
+++        const a = AXIS[dir];
+++        let d = amount * (DX[dir] + DY[dir] + DZ[dir]);
+++        if (d * d > 1e-7) {
+++            const deltas = entity.pistonDeltas ??= { time: -1, v: [0, 0, 0] };
+++            if (deltas.time !== L.gameTime) {
+++                deltas.time = L.gameTime;
+++                deltas.v = [0, 0, 0];
+++            }
+++            const clamped = Math.max(-0.51, Math.min(0.51, d + deltas.v[a]));
+++            d = clamped - deltas.v[a];
+++            deltas.v[a] = clamped;
+++            if (Math.abs(d) <= 1e-5)
+++                return;
+++        }
+++        // (Entity.collide along that axis: the blocks' boxes it would enter stop it)
+++        const box = engine.entityBox(entity);
+++        const sweep = [...box];
+++        if (d > 0)
+++            sweep[a + 3] += d;
+++        else
+++            sweep[a] += d;
+++        const down = d < 0;
+++        let hit = false;
+++        // (PistonMovingBlockEntity.NOCLIP: the blocks moving that way do not stop it)
+++        L.world.pistonNoclip = noclip;
+++        let boxes;
+++        try {
+++            boxes = (0, entityPhysics_1.collisionBoxes)(L.world, sweep);
+++        }
+++        finally {
+++            L.world.pistonNoclip = undefined;
+++        }
+++        for (const b of boxes) {
+++            if (![0, 1, 2].every(i => i === a || (box[i] < b[i + 3] - 1e-7 && box[i + 3] > b[i] + 1e-7)))
+++                continue;
+++            if (d > 0 && b[a] >= box[a + 3] - 1e-7 && b[a] - box[a + 3] < d) {
+++                d = Math.max(0, b[a] - box[a + 3]);
+++                hit = true;
+++            }
+++            else if (d < 0 && b[a + 3] <= box[a] + 1e-7 && b[a + 3] - box[a] > d) {
+++                d = Math.min(0, b[a + 3] - box[a]);
+++                hit = true;
+++            }
+++        }
+++        // (Entity.move: whether it is on the ground worked out again only for a move along y — on it when stopped going
+++        // down, verticalCollisionBelow —; a push along x or z leaves it as it was)
+++        const onGround = a === 1 ? down && hit : !!entity.onGround;
+++        if (d !== 0) {
+++            const to = entity.position.clone();
+++            to.x += a === 0 ? d : 0;
+++            to.y += a === 1 ? d : 0;
+++            to.z += a === 2 ? d : 0;
+++            void entity.sendPosition?.(to, onGround);
+++            entity.position = to;
+++        }
+++        entity.onGround = onGround;
+++    };
+++    /** PistonMovingBlockEntity.moveCollidedEntities: those the block meets on its way, moved out of it (slime launching
+++     * them along its way) */
+++    const moveCollidedEntities = (L, pos, f, m) => {
+++        const dir = movementDirection(m);
+++        const d0 = f - m.progress;
+++        const boxes = boxesOf(collisionRelatedState(m));
+++        if (!boxes.length)
+++            return;
+++        const bounds = moveByProgress(pos, [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.min(...boxes.map(b => b[2])),
+++            Math.max(...boxes.map(b => b[3])), Math.max(...boxes.map(b => b[4])), Math.max(...boxes.map(b => b[5]))], m);
+++        const area = movementArea(bounds, dir, d0);
+++        const whole = [0, 1, 2].map(i => Math.min(area[i], bounds[i])).concat([0, 1, 2].map(i => Math.max(area[i + 3], bounds[i + 3])));
+++        const entities = L.entitiesIn(...whole, movable);
+++        if (!entities.length)
+++            return;
+++        const slime = S.block(m.movedState) === SLIME;
+++        for (const entity of entities) {
+++            if (slime && entity.velocity) {
+++                // (the axis of the push: its step, a block a tick — Space Squid's velocities are a second's —, told to
+++                // the clients as sendVelocity tells them)
+++                const v = entity.velocity;
+++                if (AXIS[dir] === 0)
+++                    v.x = DX[dir] * 20;
+++                else if (AXIS[dir] === 1)
+++                    v.y = DY[dir] * 20;
+++                else
+++                    v.z = DZ[dir] * 20;
+++                const told = v.scaled(8000 / 20).floored();
+++                entity._writeNearby?.('entity_velocity', { entityId: entity.id, velocityX: told.x, velocityY: told.y, velocityZ: told.z });
+++            }
+++            let d1 = 0;
+++            const box = engine.entityBox(entity);
+++            for (const b of boxes) {
+++                const swept = movementArea(moveByProgress(pos, b, m), dir, d0);
+++                if (!intersects(swept, box))
+++                    continue;
+++                d1 = Math.max(d1, movementOut(swept, dir, box));
+++                if (d1 >= d0)
+++                    break;
+++            }
+++            if (d1 <= 0)
+++                continue;
+++            d1 = Math.min(d1, d0) + 0.01;
+++            moveEntityByPiston(L, entity, dir, dir, d1);
+++            if (!m.extending && m.source)
+++                fixEntityWithinPistonBase(L, pos, entity, dir, d0);
+++        }
+++    };
+++    /** PistonMovingBlockEntity.fixEntityWithinPistonBase: one caught in a piston taking its head back (`dir` its way),
+++     * put out of the base the other way — NOCLIP still `dir`: the blocks the piston pulls do not stop it */
+++    const fixEntityWithinPistonBase = (L, pos, entity, dir, d0) => {
+++        const box = engine.entityBox(entity);
+++        const block = [pos.x, pos.y, pos.z, pos.x + 1, pos.y + 1, pos.z + 1];
+++        if (!intersects(box, block))
+++            return;
+++        const opposite = OPPOSITE[dir];
+++        let d = movementOut(block, opposite, box) + 0.01;
+++        const inter = [0, 1, 2].map(i => Math.max(box[i], block[i])).concat([0, 1, 2].map(i => Math.min(box[i + 3], block[i + 3])));
+++        const e = movementOut(block, opposite, inter) + 0.01;
+++        if (Math.abs(d - e) < 0.01) {
+++            d = Math.min(d, d0) + 0.01;
+++            moveEntityByPiston(L, entity, dir, opposite, d);
+++        }
+++    };
+++    /** PistonMovingBlockEntity.moveStuckEntities: honey takes along those standing on it, sideways */
+++    const moveStuckEntities = (L, pos, f, m) => {
+++        if (S.block(m.movedState) !== HONEY)
+++            return;
+++        const dir = movementDirection(m);
+++        if (AXIS[dir] === 1)
+++            return;
+++        const top = Math.max(0, ...boxesOf(m.movedState).map(b => b[4]));
+++        const box = moveByProgress(pos, [0, top, 0, 1, 1.5000010000000001, 1], m);
+++        const d = f - m.progress;
+++        // (matchesStickyCritera: on the ground, its feet over the block — isSupportedBy, which Space Squid does not keep —;
+++        // or standing on it: Space Squid's entities learn they are on the ground a tick later, their moves applied after
+++        // the server's tick)
+++        const standing = (e) => e.onGround || Math.abs(e.position.y - box[1]) < 1e-4;
+++        const stuck = L.entitiesIn(...box, (e) => movable(e) && standing(e) && e.position.x >= box[0] && e.position.x <= box[3] && e.position.z >= box[2] && e.position.z <= box[5]);
+++        for (const entity of stuck)
+++            moveEntityByPiston(L, entity, dir, dir, d);
+++    };
+++    // ================================================================================== the piston's base
+++    /** PistonBaseBlock.getNeighborSignal: its sides but the front, then around the block above it (quasi-connectivity) */
+++    const getNeighborSignal = (L, pos, facing) => {
+++        for (const dir of ALL_DIRS)
+++            if (dir !== facing && L.hasSignal(rel(pos, dir), dir))
+++                return true;
+++        if (L.hasSignal(pos, DOWN))
+++            return true;
+++        const up = rel(pos, UP);
+++        for (const dir of ALL_DIRS)
+++            if (dir !== DOWN && L.hasSignal(rel(up, dir), dir))
+++                return true;
+++        return false;
+++    };
+++    /** PistonBaseBlock.checkIfExtend: its block event — 0 out, 1 back, 2 back leaving the block it was pushing */
+++    const checkIfExtend = (L, pos, state) => {
+++        const facing = facingOf(state);
+++        const signal = getNeighborSignal(L, pos, facing);
+++        if (signal && !S.get(state, 'extended')) {
+++            if (resolve(L, pos, facing, true))
+++                L.blockEvent(pos, S.block(state), 0, facing);
+++        }
+++        else if (!signal && S.get(state, 'extended')) {
+++            const p = rel(pos, facing, 2);
+++            const s = L.getBlockState(p);
+++            let type = 1;
+++            if (S.block(s) === MOVING_PISTON && facingOf(s) === facing) {
+++                const m = moving(L.getBlockEntity(p));
+++                if (m?.extending && (m.progressO < 0.5 || L.gameTime === m.lastTicked || L.handlingTick))
+++                    type = 2;
+++            }
+++            L.blockEvent(pos, S.block(state), type, facing);
+++        }
+++    };
+++    /** PistonBaseBlock.moveBlocks */
+++    const moveBlocks = (L, pos, facing, extending, sticky) => {
+++        const headPos = rel(pos, facing);
+++        if (!extending && S.block(L.getBlockState(headPos)) === PISTON_HEAD)
+++            L.setBlock(headPos, AIR, FLAGS.INVISIBLE | FLAGS.KNOWN_SHAPE);
+++        const structure = resolve(L, pos, facing, extending);
+++        if (!structure)
+++            return false;
+++        const { toPush, toDestroy } = structure;
+++        // (a HashMap<BlockPos, BlockState> of the blocks moved: what is left of it is emptied, in its order)
+++        const states = toPush.map(p => L.getBlockState(p));
+++        const left = new Map(toPush.map((p, i) => [keyOf(p), { pos: p, state: states[i] }]));
+++        const order = javaHashMapOrder(toPush).map(p => keyOf(p));
+++        const blockStates = [];
+++        const dir = extending ? facing : OPPOSITE[facing];
+++        for (let k = toDestroy.length - 1; k >= 0; k--) {
+++            const p = toDestroy[k];
+++            const s = L.getBlockState(p);
+++            // (Block.dropResources with its block entity, read before a moving block's takes its place: from 1.20.5 its
+++            // item with what its loot table copies — a shulker box's contents, a head's profile, a pot's sherds — and what
+++            // it held thrown out, blockEntities.js; a container's entity taken out now, its items spilled only where they
+++            // do not go with its item — before 1.20.5 —, as when a player or an explosion breaks it: containers.js)
+++            let looted;
+++            if (S.hasBlockEntity(s)) {
+++                looted = serv.blockEntityDestroyedNow?.(L.world, p, s);
+++                serv.containerBrokenNow?.(L.world, p, S.name(s), !looted?.contentsInItem);
+++            }
+++            L.dropResources(s, p, looted);
+++            L.setBlock(p, AIR, FLAGS.CLIENTS | FLAGS.KNOWN_SHAPE);
+++            blockStates.push(s);
+++        }
+++        for (let l = toPush.length - 1; l >= 0; l--) {
+++            const from = toPush[l];
+++            const s = L.getBlockState(from);
+++            const to = rel(from, dir);
+++            left.delete(keyOf(to));
+++            const movingState = S.set(S.defaultState('moving_piston'), 'facing', NAMES[facing]);
+++            L.setBlock(to, movingState, FLAGS.INVISIBLE | FLAGS.MOVE_BY_PISTON);
+++            setMovingEntity(L, to, states[l], facing, extending, false);
+++            blockStates.push(s);
+++        }
+++        if (extending) {
+++            const type = sticky ? 'sticky' : 'normal';
+++            const head = S.make('piston_head', { facing: NAMES[facing], type });
+++            const movingState = S.make('moving_piston', { facing: NAMES[facing], type });
+++            left.delete(keyOf(headPos));
+++            L.setBlock(headPos, movingState, FLAGS.INVISIBLE | FLAGS.MOVE_BY_PISTON);
+++            setMovingEntity(L, headPos, head, facing, true, true);
+++        }
+++        const vacated = order.filter(key => left.has(key)).map(key => left.get(key));
+++        for (const { pos: p } of vacated)
+++            L.setBlock(p, AIR, FLAGS.CLIENTS | FLAGS.KNOWN_SHAPE | FLAGS.MOVE_BY_PISTON);
+++        for (const { pos: p, state: old } of vacated) {
+++            L.updateIndirectNeighbourShapes(old, p, FLAGS.CLIENTS);
+++            L.updateNeighbourShapes(AIR, p, FLAGS.CLIENTS);
+++            L.updateIndirectNeighbourShapes(AIR, p, FLAGS.CLIENTS);
+++        }
+++        let j = 0;
+++        for (let k = toDestroy.length - 1; k >= 0; k--) {
+++            const s = blockStates[j++];
+++            L.updateIndirectNeighbourShapes(s, toDestroy[k], FLAGS.CLIENTS);
+++            L.updateNeighborsAt(toDestroy[k], S.block(s));
+++        }
+++        for (let k = toPush.length - 1; k >= 0; k--)
+++            L.updateNeighborsAt(toPush[k], S.block(blockStates[j++]));
+++        if (extending)
+++            L.updateNeighborsAt(headPos, PISTON_HEAD);
+++        return true;
+++    };
+++    const base = (sticky) => ({
+++        getStateForPlacement: (ctx) => S.set(S.set(S.defaultState(ctx.blockName), 'facing', NAMES[OPPOSITE[ctx.nearestLookingDirection]]), 'extended', false),
+++        setPlacedBy: (L, pos, state) => checkIfExtend(L, pos, state),
+++        neighborChanged: (L, state, pos) => checkIfExtend(L, pos, state),
+++        onPlace(L, state, pos, oldState) {
+++            if (S.block(oldState) !== S.block(state) && !L.getBlockEntity(pos))
+++                checkIfExtend(L, pos, state);
+++        },
+++        /** PistonBaseBlock.triggerEvent */
+++        triggerEvent(L, state, pos, type, data) {
+++            const facing = facingOf(state);
+++            const extended = S.set(state, 'extended', true);
+++            const signal = getNeighborSignal(L, pos, facing);
+++            if (signal && (type === 1 || type === 2)) {
+++                L.setBlock(pos, extended, FLAGS.CLIENTS);
+++                return false;
+++            }
+++            if (!signal && type === 0)
+++                return false;
+++            if (type === 0) {
+++                if (!moveBlocks(L, pos, facing, true, sticky))
+++                    return false;
+++                L.setBlock(pos, extended, FLAGS.ALL | FLAGS.MOVE_BY_PISTON);
+++                L.playSound(null, pos, 'block.piston.extend', 0.5, Math.random() * 0.25 + 0.6);
+++                return true;
+++            }
+++            if (type !== 1 && type !== 2)
+++                return true;
+++            const front = rel(pos, facing);
+++            // (its head, or the block a sticky piston pulls, in a chunk that is not loaded — the base at the edge of the
+++            // loaded ones —: nothing done, the piston left out until something updates it again; the game loads that chunk,
+++            // here the head would stay there without its base, in the way of the piston's next push)
+++            if (!L.isLoaded(front) || (sticky && !L.isLoaded(rel(pos, facing, 2))))
+++                return false;
+++            const inFront = L.getBlockEntity(front);
+++            if (moving(inFront))
+++                finalTick(L, front, inFront);
+++            const movingState = S.make('moving_piston', { facing: NAMES[facing], type: sticky ? 'sticky' : 'normal' });
+++            L.setBlock(pos, movingState, FLAGS.INVISIBLE | FLAGS.KNOWN_SHAPE);
+++            setMovingEntity(L, pos, S.set(S.defaultState(S.name(state)), 'facing', NAMES[((data & 7) % 6)]), facing, false, true);
+++            L.blockUpdated(pos, MOVING_PISTON);
+++            L.updateNeighbourShapes(movingState, pos, FLAGS.CLIENTS);
+++            if (sticky) {
+++                const p = rel(pos, facing, 2);
+++                const s = L.getBlockState(p);
+++                let done = false;
+++                if (S.block(s) === MOVING_PISTON) {
+++                    const entity = L.getBlockEntity(p);
+++                    const m = moving(entity);
+++                    if (m && m.direction === facing && m.extending) {
+++                        finalTick(L, p, entity);
+++                        done = true;
+++                    }
+++                }
+++                if (!done) {
+++                    if (type !== 1 || S.isAir(s) || !isPushable(L, s, p, OPPOSITE[facing], false, facing) || (S.pushReaction(s) !== 'normal' && !isPistonBase(s)))
+++                        L.removeBlock(front, false);
+++                    else
+++                        moveBlocks(L, pos, facing, false, sticky);
+++                }
+++            }
+++            else
+++                L.removeBlock(front, false);
+++            L.playSound(null, pos, 'block.piston.contract', 0.5, Math.random() * 0.15 + 0.6);
+++            return true;
+++        }
+++    });
+++    engine.register('piston', base(false));
+++    engine.register('sticky_piston', base(true));
+++    // ================================================================================== the head
+++    /** PistonHeadBlock.isFittingBase: an extended piston of its type, facing its way */
+++    const isFittingBase = (head, state) => S.block(state) === (S.get(head, 'type') === 'normal' ? PISTON : STICKY_PISTON) &&
+++        S.get(state, 'extended') === true && facingOf(state) === facingOf(head);
+++    const headCanSurvive = (L, state, pos) => {
+++        const s = L.getBlockState(rel(pos, OPPOSITE[facingOf(state)]));
+++        return isFittingBase(state, s) || (S.block(s) === MOVING_PISTON && facingOf(s) === facingOf(state));
+++    };
+++    engine.register('piston_head', {
+++        canSurvive: headCanSurvive,
+++        updateShape: (L, state, pos, dir) => OPPOSITE[dir] === facingOf(state) && !headCanSurvive(L, state, pos) ? AIR : state,
+++        /** a neighbour's change reaches its base */
+++        neighborChanged(L, state, pos, fromBlock) {
+++            if (headCanSurvive(L, state, pos))
+++                L.neighborChanged(rel(pos, OPPOSITE[facingOf(state)]), fromBlock);
+++        },
+++        onRemove(L, state, pos, newState) {
+++            if (S.block(newState) === S.block(state))
+++                return;
+++            const p = rel(pos, OPPOSITE[facingOf(state)]);
+++            if (isFittingBase(state, L.getBlockState(p)))
+++                L.destroyBlock(p, true);
+++        },
+++        /** broken in creative, its base goes without a drop */
+++        playerWillDestroy(L, state, pos, player) {
+++            if (player?.gameMode !== 1)
+++                return;
+++            const p = rel(pos, OPPOSITE[facingOf(state)]);
+++            if (isFittingBase(state, L.getBlockState(p)))
+++                L.destroyBlock(p, false);
+++        }
+++    });
+++    // ================================================================================== the moving piston
+++    engine.register('moving_piston', {
+++        blockEntity: { id: 'minecraft:piston', manual: true, ticks: tickMoving },
+++        onRemove(L, state, pos, newState) {
+++            if (S.block(newState) === MOVING_PISTON)
+++                return;
+++            const entity = L.getBlockEntity(pos);
+++            if (moving(entity))
+++                finalTick(L, pos, entity);
+++        }
+++    });
+++    engine.pistons = { isPushable, resolve, javaHashMapOrder, moving, stateNbt, stateOfNbt };
+++    return engine;
+++}
+ diff --git a/dist/lib/redstone/states.js b/dist/lib/redstone/states.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..2383bbb4b5d97627b3c3345874775dadc1a7a7a6
++index 0000000000000000000000000000000000000000..a515cd90bf57b0f639afabfe3bcff9161bf0ed34
+ --- /dev/null
+ +++ b/dist/lib/redstone/states.js
+-@@ -0,0 +1,169 @@
++@@ -0,0 +1,186 @@
+ +"use strict";
+ +// (Orthros) Block states as the game's BlockState: numbers (the protocol's global state ids), read and changed property by
+ +// property without building a prismarine-block, and what the game knows of each one (blockTables.json, read from the
+ +// vanilla server of this version by tools/minecraft/redstone-tables.mjs: conducting redstone, the faces' support, signal
+-+// sources, comparator outputs, a note block's instrument, each block's class).
+++// sources, comparator outputs, a note block's instrument, each block's class, what a piston does to it).
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.createStates = createStates;
+ +exports.BITS = void 0;
+@@ -14773,6 +15999,8 @@ index 0000000000000000000000000000000000000000..2383bbb4b5d97627b3c3345874775dad
+ +    OPAQUE: 32768
+ +};
+ +exports.BITS = BITS;
+++/** PushReaction, as blockTables.json "pistons" names them (NORMAL the others) */
+++const REACTIONS = ['normal', 'destroy', 'block', 'ignore', 'pushOnly'];
+ +/** runs "<value base 36>*<count base 36>,…" into an array of `size` */
+ +const expandRuns = (text, size, Type) => {
+ +    const out = new Type(size);
+@@ -14814,6 +16042,16 @@ index 0000000000000000000000000000000000000000..2383bbb4b5d97627b3c3345874775dad
+ +    for (const info of infos)
+ +        if (info)
+ +            byName[info.name] = info;
+++    // ------------------------------------------------------------------ what a piston does to each block (its "pistons")
+++    /** block id -> its PushReaction's index in REACTIONS, | 8 getDestroySpeed -1, | 16 hasBlockEntity */
+++    const pistonInfo = new Uint8Array(infos.length);
+++    for (const [key, names] of Object.entries(tables.pistons ?? {})) {
+++        const reaction = REACTIONS.indexOf(key);
+++        const bit = reaction >= 0 ? reaction : key === 'unbreakable' ? 8 : key === 'blockEntity' ? 16 : 0;
+++        for (const name of names.split(' '))
+++            if (byName[name])
+++                pistonInfo[byName[name].id] |= bit;
+++    }
+ +    // ------------------------------------------------------------------ the blocks' classes (Mojang's names)
+ +    const parents = tables.classes;
+ +    const classOf = {};
+@@ -14912,6 +16150,11 @@ index 0000000000000000000000000000000000000000..2383bbb4b5d97627b3c3345874775dad
+ +        isAir: (state) => state === 0 || infos[blockOfState[state]].name === 'cave_air' || infos[blockOfState[state]].name === 'void_air',
+ +        /** BlockState.instrument(): its entry of "instrumentList" ({ name, sound, tunable, aboveNoteBlock, custom }) */
+ +        instrument: (state) => tables.instrumentList[instruments[state]],
+++        /** BlockState.getPistonPushReaction: 'normal', 'destroy', 'block', 'ignore' or 'pushOnly' */
+++        pushReaction: (state) => REACTIONS[pistonInfo[blockOfState[state]] & 7],
+++        /** getDestroySpeed -1: a block nothing breaks (bedrock, barriers, command blocks…) */
+++        isUnbreakable: (state) => (pistonInfo[blockOfState[state]] & 8) !== 0,
+++        hasBlockEntity: (state) => (pistonInfo[blockOfState[state]] & 16) !== 0,
+ +        blockType: (name) => tables.blockTypes[name],
+ +        setType: (name) => tables.setTypes[tables.blockTypes[name]?.setType],
+ +        woodType: (name) => tables.woodTypes[tables.blockTypes[name]?.woodType]
+diff --git a/src/localServerChunk.ts b/src/localServerChunk.ts
+new file mode 100644
+index 0000000..1508233
+--- /dev/null
++++ b/src/localServerChunk.ts
+@@ -0,0 +1,5 @@
++// (Orthros) What loadLocalServer imports (localServerLoader.ts): single player's chunk brought over without being run.
++// This module does nothing as it loads; localServerCode.ts and all it imports come in its chunk, required — run — only
++// by run(), once BrowserFS is mounted: Space Squid's modules take fs's methods as they load (world.js's
++// promisify(fs.stat)), which the lazy fs shim (browserfs.ts) has only then.
++export const run = (): typeof import('./localServerCode') => require('./localServerCode')
+diff --git a/src/localServerLoader.ts b/src/localServerLoader.ts
+index 1112242..385b669 100644
+--- a/src/localServerLoader.ts
++++ b/src/localServerLoader.ts
+@@ -18,16 +18,20 @@ import { ensureBrowserFs } from './browserfs'
+ export const unsupportedLocalServerFeatures = ['transactionPacketExists']
+ 
+ let loading: Promise<typeof import('./localServerCode')> | undefined
+-/** single player's code (localServerCode.ts), loaded once; a load that failed (the link went down) is tried again at the next call */
+-export const loadLocalServer = async () => {
++/**
++ * single player's code (localServerCode.ts), loaded once; a load that failed (the link went down) is tried again at the
++ * next call. Its chunk is fetched beside BrowserFS and run only once BrowserFS is mounted (localServerChunk.ts: Space
++ * Squid's modules take fs's methods as they load, world.js's promisify(fs.stat), which the lazy fs shim has only then;
++ * run before, the chunk's first load failed, and every later one got its half-made module: "Cannot read properties of
++ * undefined (reading 'G')", no world). `behindBrowserFs`: fetched only once BrowserFS is there — the screens' preload
++ * below, whose own code would share a slow link with it (85 KB/s: the create screen 3 s later)
++ */
++export const loadLocalServer = async (behindBrowserFs = false) => {
+   loading ??= Promise.all([
+-    // (its code once BrowserFS is mounted: Space Squid's modules take fs's methods as they load — world.js's
+-    // promisify(fs.stat) —, which the lazy fs shim has only then; evaluated before, the chunk's first load failed, and
+-    // every later one got its half-made module: "Cannot read properties of undefined (reading 'G')", no world. On a
+-    // slow link the bytes are the same, one after the other)
+-    ensureBrowserFs().then(async () => import('./localServerCode')),
++    behindBrowserFs ? ensureBrowserFs().then(async () => import('./localServerChunk')) : import('./localServerChunk'),
++    ensureBrowserFs(),
+     (window as any)._LOAD_MC_DATA_EXTRA?.().catch(() => {}),
+-  ]).then(([mod]) => mod).catch(err => {
++  ]).then(([chunk]) => chunk.run()).catch(err => {
+     loading = undefined
+     throw err
+   })
+@@ -38,14 +42,14 @@ export const loadLocalServer = async () => {
+ export const localServerRequested = () => !!loading
+ 
+ /** the same ahead of its use: a failure stays silent here (the use tries again, and says it) */
+-export const preloadLocalServer = () => {
+-  if (!loading) void loadLocalServer().catch(() => {})
++export const preloadLocalServer = (behindBrowserFs = false) => {
++  if (!loading) void loadLocalServer(behindBrowserFs).catch(() => {})
+ }
+ 
+-// (the screens that lead to a world of this browser)
++// (the screens that lead to a world of this browser: their world list loads BrowserFS, their own code comes first)
+ const LOCAL_WORLD_SCREENS = new Set(['singleplayer', 'create-world'])
+ subscribe(activeModalStack, () => {
+-  if (!loading && activeModalStack.some(modal => LOCAL_WORLD_SCREENS.has(modal.reactType))) preloadLocalServer()
++  if (!loading && activeModalStack.some(modal => LOCAL_WORLD_SCREENS.has(modal.reactType))) preloadLocalServer(true)
+ })
+ 
+ /** `?worldgenPerf`: the world generator's benchmark (worldgen/perf.ts), part of single player's code */
