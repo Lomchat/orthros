@@ -4848,8 +4848,8 @@ download. A screen is imported with `laterScreen(async () => import('./X'))` whe
 or `laterModal('<modal>', …)` when it watches its own modal; a library with `later()` or a plain `import()` at its use; an
 image over 2 KB by a line in `LATE_IMAGES`; data for another version or a rare case as a file the code fetches. Code that
 must listen from the world's start (packet handlers, stores) stays, its screen apart. `mc_check_dist` weighs each build
-(`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: since r21 657 KB
-before the title screen, 1,807 more before a world (the language apart). The join is weighed whole: the game's data, the
+(`tools/minecraft/first-download.mjs --check`) and fails it over `lock.json` `client.firstDownload`: since r21 667 KB
+before the title screen, 1,825 more before a world (the language apart). The join is weighed whole: the game's data, the
 meshers, the atlases, and the numbered chunks of the code it imports — the game, the world's renderer, the interface the
 world shows with, the mobs' models, the inventory's icons —, which the client's build lists in `dist/join-files.json`
 from its own chunk graph (`scripts/orthrosJoinFiles.mjs`: the join's dynamic imports by importing module and request;
@@ -4940,9 +4940,11 @@ this side, fixed:
   two, the block models and the older mob models, 250 KB), its `--check` fails a build without the list, and names the largest modules of
   the join's scripts as of the page's. On `opt-neon`'s client, with the imports decided for r21 (the interface, the mobs'
   models, the inventory's icons and the animated blocks' atlas on the join): 638.2 KB before the title screen, 1,754.7
-  KB a join adds; the ceilings `lock.json` gives are these plus 3 %, 657 and 1,807 KB (r20's 1,800 and 1,110 had
-  ~1,150 KB of silent headroom on the page and none of the join's code). A real join at 85 KB/s loaded 41 chunks between
-  Join and the world shown, all of them in the list.
+  KB a join adds; on r21's assembled client (the four groups' fixes: the blocks' collision shapes imported by
+  `connect.ts` on the join, `unknown_server` and the vignette back in the bundle) 647.7 and 1,771.7 KB, and the ceilings
+  `lock.json` gives are these plus 3 %, 667 and 1,825 KB (r20's 1,800 and 1,110 had ~1,150 KB of silent headroom on the
+  page and none of the join's code). A real join at 85 KB/s loaded 63 chunks between Join and the world shown, all of them
+  in the list but the inventory's style sheets, prefetched as the world comes (not waited for).
 - **The join's code brought ahead on the port's page** (`play.js`, `server.js`: `man.minecraft.joinPreload`): after the
   page's first files, the join's chunks and the WebAssembly mesher, two at a time, none started once Play is pressed
   (the frame's own files go first then). `opt-helium` had moved ~900 KB of the join's code out of `index.html`'s names,

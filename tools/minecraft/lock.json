@@ -151,9 +151,9 @@
       "about": "The block textures the assets package's atlas has at 16 x 16 and the game larger (32 x 32; the straw bed 64 x 64), from entityModels.clientJar (the same bytes in 26.4's jar), taken at build time by block-textures.mjs: the release's textures/block/, fetched once a world has shown; no game assets in Git."
     },
     "firstDownload": {
-      "pageKB": 657,
-      "joinKB": 1807,
-      "about": "the ceilings of a first visit's download in KB on the wire (brotli), checked at each build (tools/minecraft/first-download.mjs --check, from lib.sh mc_check_dist): what index.html loads before the title screen, and what a join adds before its world shows (the language apart): the game's data, the meshers, the atlases and the numbered chunks of the join's code that the client build lists in join-files.json (its scripts/orthrosJoinFiles.mjs). 85 KB are a second of the owner's slow link, for every player's first visit and after every release: raised on purpose only — r16 had grown to 2,620 and 1,440 KB, its world 8 seconds after r7's, a screen at a time. r21: 638.2 and 1,754.7 KB measured (the join with its interface, mobs' models and inventory icons, as decided 2026-12-20), plus 3 %"
+      "pageKB": 667,
+      "joinKB": 1825,
+      "about": "the ceilings of a first visit's download in KB on the wire (brotli), checked at each build (tools/minecraft/first-download.mjs --check, from lib.sh mc_check_dist): what index.html loads before the title screen, and what a join adds before its world shows (the language apart): the game's data, the meshers, the atlases and the numbered chunks of the join's code that the client build lists in join-files.json (its scripts/orthrosJoinFiles.mjs). 85 KB are a second of the owner's slow link, for every player's first visit and after every release: raised on purpose only — r16 had grown to 2,620 and 1,440 KB, its world 8 seconds after r7's, a screen at a time. r21: 647.7 and 1,771.7 KB measured on the assembled client (phase A: the join with its interface, mobs' models and inventory icons, as decided 2026-12-20), plus 3 %"
     },
     "biomeColors": {
       "version": "26.1",

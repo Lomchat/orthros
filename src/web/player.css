@@ -82,7 +82,7 @@ html:fullscreen #topbar { display: none; }
 #topbar button.icon .ic { width: 17px; height: 17px; }
 #topbar button.icon:hover { background: rgba(255,255,255,.08); }
 /* the display report recording (shell.js report): the button says it — nothing over the game meanwhile */
-#topbar button.icon.busy { color: var(--gold); border-color: rgba(201,165,90,.6); animation: reportPulse 1s ease-in-out infinite; }
+#topbar button.icon.busy, #topbar button.icon.opening { color: var(--gold); border-color: rgba(201,165,90,.6); animation: reportPulse 1s ease-in-out infinite; }
 @keyframes reportPulse { 50% { background: rgba(201,165,90,.22); } }
 #topbar .perf.still { cursor: default; }
 #topbar .perf.still:hover { background: none; }

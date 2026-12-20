@@ -162,12 +162,13 @@ export function createShell(o) {
   const saveText = h('span'), save = h('button', { type: 'button', class: 'pill save', id: 'tbSave' }, svg('cloud'), saveText);
   /**
    * The account and saves window at `tab`, its code loaded first where the page did not (loadDataManager): `button` busy
-   * meanwhile, a word when it takes a moment (a slow link), and one when it failed.
+   * meanwhile (aria-busy, class `opening` — not `busy`, the save pill's own "saving" state —), a word when it takes a
+   * moment (a slow link), and one when it failed.
    */
   const openDataManager = async (tab, button) => {
     if (window.orthrosData?.open) { window.orthrosData.open(tab); return; }
     if (button?.getAttribute('aria-busy') === 'true') return;
-    button?.setAttribute('aria-busy', 'true'); button?.classList.add('busy'); if (button) button.style.cursor = 'progress';
+    button?.setAttribute('aria-busy', 'true'); button?.classList.add('opening'); if (button) button.style.cursor = 'progress';
     const slow = setTimeout(() => shell.toast(S.dataOpening, 30000), 400);
     try {
       await loadDataManager();
@@ -176,7 +177,7 @@ export function createShell(o) {
       window.orthrosData.open(tab);
     } catch (e) {
       clearTimeout(slow); shell.toast(S.dataFailed(e?.message ?? String(e)), 9000);
-    } finally { button?.removeAttribute('aria-busy'); button?.classList.remove('busy'); if (button) button.style.cursor = ''; }
+    } finally { button?.removeAttribute('aria-busy'); button?.classList.remove('opening'); if (button) button.style.cursor = ''; }
   };
   const settings = h('button', { type: 'button', class: 'icon', id: 'tbSettings', title: S.settings, 'aria-label': S.settings, onclick: () => openDataManager('cloud', settings) }, svg('gear'));
   const reportBtn = o.onReport ? h('button', { type: 'button', class: 'icon', id: 'tbReport', title: S.reportTitle, 'aria-label': S.report, onclick: () => shell.report() }, svg('report')) : null;
