@@ -382,7 +382,7 @@ const SINGLE_PLAYER = {
 /** what a trace does not show */
 async function extras() {
   if (!arg('--version')) await enchantments();
-  if (!arg('--version')) { await noCheats(); await ownCommands(); await savedXp(); }
+  if (!arg('--version')) { await noCheats(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); }
   for (const v of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.4', '1.20.6', '1.21.3', '1.21.6']) if (!arg('--version') || arg('--version') === v) await olderVersion(v);
 }
 /** what the player was told since: the components, plain */
@@ -489,6 +489,54 @@ async function ownCommands() {
   await stop();
   process.stderr.write('Space Squid\'s own commands: there, in English and French, out of the tree and of /help\n');
 }
+/** a command block's screen: its data sent to the operator who uses it, what the screen sends back run, its result shown */
+async function commandBlockScreen() {
+  const { serv, bot, player, stop } = await squid({ gameMode: 1, logging: false });
+  const said = hearing(bot);
+  const at = { x: 2, y: 100, z: 2 }, data = [];
+  bot._client.on('tile_entity_data', (p) => data.push([`${p.location.x},${p.location.y},${p.location.z}`, plainNbt(p.nbtData)]));
+  await serv.handleCommand('tp Testeur 2.5 100 0.5 0 40');
+  await serv.handleCommand('setblock 2 100 2 command_block');
+  await sleep(200);
+  data.length = 0;
+  bot._client.write('block_place', { hand: 0, location: at, direction: 2, cursorX: 0.5, cursorY: 0.5, cursorZ: 0, insideBlock: false, worldBorderHit: false, sequence: 1 });
+  await until('the block entity', () => data.length);
+  const { Command, TrackOutput, SuccessCount, auto, powered } = data[0][1];
+  assert.deepEqual([data[0][0], Command, TrackOutput, SuccessCount, auto, powered], ['2,100,2', '', '1b', 0, '0b', '0b'], 'the data of a new one');
+  said.length = 0;
+  bot._client.write('update_command_block', { location: at, command: 'time add 1', mode: 1, flags: 1 | 4 });
+  await until('the answer', () => said.some((c) => c.translate === 'advMode.setCommand.success'));
+  await until('a repeating one, always active, runs', () => said.filter((c) => JSON.stringify(c).includes('commands.time.set')).length > 3);
+  assert.equal((await player.world.getBlock(new Vec3(2, 100, 2))).name, 'repeating_command_block');
+  // (not an operator's: refused, nothing changed)
+  player.op = false;
+  said.length = 0;
+  bot._client.write('update_command_block', { location: at, command: 'stop', mode: 2, flags: 0 });
+  await until('refused', () => said.some((c) => c.translate === 'advMode.notAllowed'));
+  assert.equal((await player.world.getBlock(new Vec3(2, 100, 2))).name, 'repeating_command_block');
+  await stop();
+  process.stderr.write('a command block\'s screen: its data, its command run as set, refused to who is no operator\n');
+}
+
+/** /give to one whose inventory is full: thrown at their feet, theirs alone (ItemEntity.setTarget), once there is room */
+async function giveOverflow() {
+  const { serv, player, stop, join } = await squid({ logging: false });
+  const guest = await join('Autre');
+  await serv.handleCommand('tp @a 0.5 100 0.5 0 90');
+  await serv.handleCommand('setblock 0 99 0 stone');
+  await serv.handleCommand('give Testeur dirt 2304');
+  await serv.handleCommand('give Testeur diamond_sword 2');
+  const swords = (p) => p.inventory.slots.filter((s) => s?.name === 'diamond_sword').length;
+  await sleep(1200);
+  assert.deepEqual([swords(player), swords(guest.player)], [0, 0], 'nobody has them yet, the other player beside');
+  player.inventory.updateSlot(20, null);
+  player.inventory.updateSlot(21, null);
+  await until('theirs, once there is room', () => swords(player) === 2);
+  assert.equal(swords(guest.player), 0);
+  await stop();
+  process.stderr.write('/give over a full inventory: on the ground, for its player alone\n');
+}
+
 /** the experience of /xp, its bar and its total, as the world was left */
 async function savedXp() {
   const folder = path.join(scratch, 'xp');
