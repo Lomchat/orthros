@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Where the browser's single player (Space Squid, the client's dependency @zardoy/flying-squid, Orthros' patch of it: its
-// vehicles, dist/lib/vehicles/riding.js) seats a rider: each entity type's attachments, read from the vanilla server of
+// vehicles, dist/lib/vehicles/riding.js) seats a rider, and what a fall does to one (dist/lib/fallDamage.js): each entity
+// type's attachments, safe fall distance and share of the damage, read from the vanilla server of
 // lock.json `client.ridingTables` by DumpRidingTables.java (Mojang's own jar, its names given back from its mappings:
 // official-server.mjs namedServer) — read, never served. Generated once and kept in the dependency patch
 // (dist/lib/vehicles/entityTables.json), checked by the SHA-256 of the lock: a build needs no jar.

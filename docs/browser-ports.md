@@ -10764,25 +10764,34 @@ no account of the game's publisher — single player (an Orthros account's priva
   `minecart_improvements` experiment —, `VehicleEntity`; `vehicles/physics.js`: `Entity.move`, its collisions, the fluids
   and their current, the blocks it is inside of; `vehicles/mth.js`: `Mth`'s own sines and arc tangent): straight, curved and
   sloped rails, powered ones on (a push, a start away from a solid block) and off (the brake), falls, water, soul sand,
-  slime, cobwebs, the speed limits and the slowdown empty and ridden, the rotation, carts and entities pushing each other,
-  mobs picked up at speed, the rider's own keys, activator rails (the rider thrown out, the shake), pistons. Placed on a rail
+  slime, cobwebs, the speed limits and the slowdown empty and ridden, the rotation, carts and entities pushing each other
+  (in the game's order: by 16-block section, then as they entered it, `EntitySectionStorage`; a rider pushes from the place
+  it had before its cart's move, `Entity.rideTick`), mobs picked up at speed, the rider's own keys, activator rails (the rider thrown out, the shake), pistons. Placed on a rail
   by the item (half a block up on a slope, a named item's name kept, a creative player's stack kept), a dispenser or
   `/summon <entity> [<x> <y> <z>] [<nbt>]` — which puts any entity where it is asked, without the random throw it gave —;
   hit (ten times the blow's damage, by how long since the last one; broken past 40, at once in creative), blown up, shot,
   burnt by lava or fire, pricked by a cactus, taken by the void; its item left with its name, unless `entity_drops` is off;
   `/kill` leaves nothing.
   *Riding* (`vehicles/riding.js`), for any vehicle: the right button gets on (not while sneaking, a mob not within 60 ticks of
-  its last ride), the seat is the vehicle's passenger attachment less the rider's (`vehicles/entityTables.json`, 2 KB, each
+  its last ride), the seat is the vehicle's passenger attachment less the rider's (`vehicles/entityTables.json`, 3 KB, each
   entity type's from the 1.21.4 server by `node tools/minecraft/riding-tables.mjs --out <Space Squid's dist/lib/vehicles>`
   with `DumpRidingTables.java`, `lock.json` `client.ridingTables`; `--check`, which a build runs), a rider's own moves are
   ignored, sneaking gets off where `getDismountLocationForPassenger` finds room; off it too on a teleport, a change of world,
-  the spectator mode, 20 ticks after a death, when the cart is broken; a fall hurts the riders; `minecart_one_cm` counts.
+  the spectator mode, 20 ticks after a death or at the respawn if it comes before, when the cart is broken; a fall hurts the
+  riders by their type — the safe distance, the share of the damage and those no fall hurts are in the same table
+  (`lib/fallDamage.js`, the falls on foot too: a chicken or a cat took a player's) —; `minecart_one_cm` counts.
   *What the players are told* (`vehicles/tracker.js`: `ServerEntity`): the moves every 3 ticks in 1/4096 of a block, the
   rotation, the motion, the data (hurt time, way, damage) as they change, `set_passengers` (`attach_entity` before 1.9), the
-  player who got on or off placed with its look kept; packet for packet the vanilla server's in 1.21.4.
+  player who got on or off placed with its look kept; packet for packet the vanilla server's in 1.21.4. A player who joined
+  the world (Open to LAN) got no mob nor item in any version, no player from 1.20.2 and no whole place from 1.21.2, their
+  packets not being the version's (`spawn_entity`'s `velocity`, `named_entity_spawn`, `entity_teleport`): they are now
+  (`modules/spawn.js`, `placePacket` in `modules/updatePositions.js`).
   *Saved* (`vehicles/saved.js`) in the game's NBT: with its chunk's entities, its mobs in its `Passengers`; the one a player rides
-  alone in the player's `RootVehicle`, back under the player when the world opens. (Entities are saved from 1.17 on, as
-  Space Squid's others.)
+  alone in the player's `RootVehicle`, back under the player when the world opens. A `RootVehicle` that is not ridden here (a
+  world of the game's left on a horse, in a boat with a chest) is nowhere else in the world's data: as the world opens it is
+  put with its chunk's entities (`serv.keepEntity`: a horse stands there, a boat is kept as it was read), and leaves the
+  player's data once written there. (Entities are saved from 1.17 on, as Space Squid's others; before, that
+  `RootVehicle` stays in the player's data, untouched.)
   The versions: exact in 1.21.4. In the others single player offers, down to 1.8.8, the same carts, riding and rails; Space
   Squid's redstone is 1.21.4's alone, so there the engine runs with the rails only (`redstone/railsOnly.js`), powered by
   what stands still: a redstone torch, a redstone block, a lever, a button or a wire set powered. (1.8 to 1.12 worlds
@@ -10790,30 +10799,35 @@ no account of the game's publisher — single player (an Orthros account's priva
   teleport, a player teleported once could not move again.)
   `serv.vehicles` is what the other carts, boats and mounts plug into: `kinds[name] = { item, interact, activate, tick,
   maxSpeed, slowdown, alongTrack, hurt, broken, removed, analogOutput, displayBlock, save, load… }` (all described at the top of
-  `vehicles/minecart.js`; `container` or `commandBlock` true for a detector rail's comparator), `spawn(kind, world, position,
+  `vehicles/minecart.js`; `removed(cart, { destroyed })`: false when it is only put away with its chunk or its rider, what it
+  holds staying in it; `container` or `commandBlock` true for a detector rail's comparator), `spawn(kind, world, position,
   { nbt, customName })`, `remove(e)`, `startRiding(rider, vehicle, force)`, `stopRiding(rider)`, `riding` (`placeAround`,
   `positionRider`), `physics`, `tracker`, `all`; an entity's `vehicle` and `passengers`; a player's keys in
   `player.vehicleInput`; `serv.entityToNbt(e)`, `serv.entityFromNbt(world, nbt)`; `serv.itemUseOnHandlers` for an item used on a
   block that is not a block itself. A kind's item is placed, dispensed and dropped, its NBT saved, by being in `kinds`.
-  Cost: nothing without a cart, 0.013 ms a tick for one, 0.1 for ten, 1.2 for fifty (Node); single player's chunk 210.5 KB
-  in brotli, 194.2 before (r21).
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1.5 min): 21 scenarios whose
+  Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); single player's chunk
+  211.6 KB in brotli, 194.2 before (r21).
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1.5 min): 23 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
-  detector rail with lamps and a comparator, activator rails, carts colliding, mobs picked up and pushed, off the rails
-  (stone, soul sand, slime, a wall, a cobweb), riders' falls (hay, slime, water), water, pistons, a junction switched, 32
+  detector rail with lamps and a comparator, activator rails, carts colliding, three pressed together across a section's
+  border, carts with a mob or a cart on them chasing each other, mobs picked up and pushed, off the rails (stone, soul sand,
+  slime, a wall, a cobweb), riders' falls (hay, slime, water, eight types of mobs), water, pistons, a junction switched, 32
   placements among every set of neighbours and 8 up or down a block, carts placed by hand and by dispensers, broken, a cart
   ridden along a launcher, a slope and a curve with its rider's keys and the place it gets off at, and the packets of each
   tick. A player's cart is never frozen by `/tick freeze`: those two were read on the running game, 5 ticks a second. Then a
-  world left while riding and opened again, what breaks a cart and what it leaves, teleports, deaths; and the same loop in
+  world left while riding and opened again, what breaks a cart and what it leaves, teleports, deaths and respawns, a horse and
+  a chest boat the player was saved on; and the same loop in
   1.21.6, 1.20.4, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol (every version single player offers passed
   once). `squid-redstone-check.mjs` shares the vanilla server and the stage (`vanilla-harness.mjs`).
   Checked 2026-12-22 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 86 s, SwiftShader at 9
   to 13 frames a second): a creative superflat world made from the menu, a loop with two slopes set by commands; a cart put
   on it and got on with the right button, pushed with W onto the powered rail, 60 blocks around and over the slopes, the
   camera on the cart; Save and Quit while riding, opened again on the cart, going on; off with Shift; the cart broken with
-  the left button; no page error, no request outside the site.
+  the left button; no page error, no request outside the site. Again after the review's fixes, two pages, the world opened to
+  LAN: the guest sees its host, a pig, an item and the cart, the host on it; the host dies on the cart, its respawn asked for
+  at once: at the spawn point, off the cart, walking, where the guest sees it.
   With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
   server refused was counted as walked; a `piston` pushing a cart. Not done: the chest, hopper, furnace, TNT, command block
   and spawner carts (`kinds`); a cart through a Nether portal (a rider does not go through either); boats and mounts;

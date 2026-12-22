@@ -114,7 +114,8 @@ about the game that let the client behave as it does, no file of the game:
   (`RedStoneWireBlock` and the other blocks', `CollectingNeighborUpdater`, `LevelTicks`, the pistons' `PistonBaseBlock`,
   `PistonStructureResolver`, `PistonMovingBlockEntity`, `MovingPistonBlock`, `PistonHeadBlock`) are ported from that
   server's classes read with `javap`;
-- where a rider sits on each entity type (its attachment points), read from the 1.21.4 server's classes by
+- where a rider sits on each entity type (its attachment points) and what a fall does to it (its safe distance and share of
+  the damage, the vanilla data pack's tag `fall_damage_immune`), read from the 1.21.4 server's classes by
   `tools/minecraft/riding-tables.mjs` with `DumpRidingTables.java`, checked by `lock.json` `client.ridingTables` (the same
   dependency patch: `dist/lib/vehicles/entityTables.json`); the rules of its minecarts, rails and riding (`RailState`, the rail
   blocks, `AbstractMinecart`, `OldMinecartBehavior`, `VehicleEntity`, `Entity`'s move and riding, `DismountHelper`,

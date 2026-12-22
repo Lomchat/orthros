@@ -4,7 +4,8 @@
 // rails, pushed, ridden, broken — the same on both servers —, each cart's place, motion, rotation and ground, each rail's
 // state read after every tick and compared with what a vanilla 1.21.4 server did (tools/minecraft/squid-minecart-traces.json,
 // recorded with --vanilla). Then what a trace does not show (extras): what the players are told, a world saved and opened
-// again while riding, mobs saved as passengers, what breaks a cart and what it leaves, a rider's fall, the older versions.
+// again while riding, mobs saved as passengers, what breaks a cart and what it leaves, a rider's fall and its respawn, a
+// vehicle that is not played kept, the older versions.
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> --vanilla [--port 26101]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-harness.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
@@ -12,10 +13,12 @@
 // --squid: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
 import assert from 'node:assert';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { loadSquid, sleep, until, within } from './squid-harness.mjs';
-import { FLOOR_Y, squidStage, vanillaServer, vanillaStage } from './vanilla-harness.mjs';
+import { FLOOR_Y, playerActions, squidStage, vanillaServer, vanillaStage } from './vanilla-harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -166,8 +169,43 @@ const SCENARIOS = {
     await d.cart('i', 25.2, Y, 42.5);
     await d.ticks(40);
   },
-  /** a mob in the way of a fast cart picked up, one beside a slow cart pushing it; the seats of a pig, a zombie, a villager */
+  /** three carts pressed together on a line across a chunk's border, the last to come over it the first there was: pushed in
+   * the order they entered their 16-block section */
+  async pileUp(d) {
+    for (const [x, a, b, c] of [[2, 50.21, 46.27, 47.32], [10, 50.14, 46, 47.13]]) {
+      await d.cmd(`fill ${x} ${Y} 40 ${x} ${Y} 56 rail[shape=north_south]`);
+      await d.cart(`a${x}`, x + 0.5, ON, a, '{Motion:[0.0d,0.0d,-0.3d]}');
+      await d.cart(`b${x}`, x + 0.5, ON, b);
+      await d.cart(`c${x}`, x + 0.5, ON, c);
+    }
+    await d.ticks(40);
+  },
+  /** carts whose rider meets another cart: a mob pushes from the place it had before its cart's move (two carts running
+   * after each other around a small loop: near enough in its corners); a cart on a cart has its own tick */
+  async riderPushes(d) {
+    const riding = (motion, type, tag, more = '') => `{Motion:[${motion}d,0.0d,0.0d],Passengers:[{id:"minecraft:${type}",Tags:["${tag}"]${more}}]}`;
+    for (const [x, a, b] of [[2, '0.4', '0.42'], [10, '0.36', '0.38']]) {
+      for (let i = 0; i <= 3; i++) await d.cmd(`setblock ${x + i} ${Y} 66 rail`);
+      for (let i = 1; i <= 3; i++) await d.cmd(`setblock ${x + 3} ${Y} ${66 + i} rail`);
+      for (let i = 2; i >= 0; i--) await d.cmd(`setblock ${x + i} ${Y} 69 rail`);
+      for (let i = 2; i >= 1; i--) await d.cmd(`setblock ${x} ${Y} ${66 + i} rail`);
+      await d.cart(`a${x}`, x + 0.5, ON, 66.5, riding(a, 'chicken', `r${x}`, ',NoAI:1b'));
+      await d.track(`r${x}`);
+      await d.cart(`b${x}`, x + 2.5, ON, 69.5, riding(b, 'pig', `s${x}`, ',NoAI:1b'));
+      await d.track(`s${x}`);
+    }
+    await d.ticks(60);
+    await d.cmd(`fill 1 ${Y} 74 22 ${Y} 74 rail[shape=east_west]`);
+    await d.cart('f', 2.5, ON, 74.5, riding('0.4', 'minecart', 't'));
+    await d.track('t');
+    await d.cart('g', 7.5, ON, 74.5);
+    await d.ticks(40);
+  },
+  /** a mob in the way of a fast cart picked up, one beside a slow cart pushing it; the seats of a pig, a zombie, a villager
+   * (monsters: not in Peaceful, at night) */
   async mobs(d) {
+    await d.cmd('difficulty easy');
+    await d.cmd('time set 18000');
     await d.cmd(`fill 1 ${Y} 47 18 ${Y} 47 rail[shape=east_west]`);
     await d.mob('p', 'pig', 8.5, Y, 47.5);
     await d.cart('a', 2.5, ON, 47.5, '{Motion:[0.4d,0.0d,0.0d]}');
@@ -180,6 +218,8 @@ const SCENARIOS = {
     await d.cart('b', 24.5, Y, 47.5);
     await d.mob('z', 'zombie', 25.1, Y, 47.8);
     await d.ticks(30);
+    await d.cmd('time set 6000');
+    await d.cmd('difficulty peaceful');
   },
   /** off the rails: falling, sliding on stone, on soul sand, bouncing on slime, into a wall; in a cobweb */
   async offRails(d) {
@@ -194,14 +234,17 @@ const SCENARIOS = {
     await d.cart('f', 27.5, Y + 4, 55.5);
     await d.ticks(60);
   },
-  /** riders falling with their cart: hurt past 3 blocks, less on hay, not on slime nor into water */
+  /** riders falling with their cart: hurt past 3 blocks, less on hay, not on slime nor into water; then by their type (its
+   * safe distance, its share, those no fall hurts) */
   async riderFalls(d) {
     await d.cmd(`setblock 6 ${Y} 60 hay_block`);
     await d.cmd(`setblock 10 ${Y} 60 slime_block`);
     await d.cmd(`fill 13 ${Y} 59 15 ${Y} 61 glass`);
     await d.cmd(`setblock 14 ${Y} 60 water`);
-    for (const [i, [x, up]] of [[2.5, 12], [6.5, 13], [10.5, 9], [14.5, 14], [18.5, 5]].entries()) {
-      await d.cart(`c${i}`, x, Y + up, 60.5, `{Passengers:[{id:"minecraft:zombie",NoAI:1b,Tags:["r${i}"]}]}`);
+    const falls = [[2.5, 12, 'cow', 10], [6.5, 13, 'cow', 10], [10.5, 9, 'cow', 10], [14.5, 14, 'cow', 10], [18.5, 5, 'cow', 10],
+      [2.5, 9, 'chicken', 4], [6.5, 9, 'cat', 4], [10.5, 16, 'goat', 8], [14.5, 9, 'horse', 8], [18.5, 11, 'frog', 8], [22.5, 7, 'fox', 8], [26.5, 5, 'villager', 8]];
+    for (const [i, [x, up, type, health]] of falls.entries()) {
+      await d.cart(`c${i}`, x, Y + up, i < 5 ? 60.5 : 64.5, `{Passengers:[{id:"minecraft:${type}",Health:${health}.0f,NoAI:1b,Tags:["r${i}"]}]}`);
       await d.track(`r${i}`);
     }
     await d.ticks(50);
@@ -430,12 +473,21 @@ const entitySample = (nbt) => {
     ? [...ENTITY_KEYS.flatMap(numbers), Number(nbt.OnGround?.value ?? 0), nbt.Passengers?.value?.value?.length ?? 0] : [...numbers('Pos'), Number(nbt.Health?.value ?? 0)];
 };
 
+/** a scenario's entity gone at its first tick is not the scenario's: a monster in a Peaceful world is taken away, and what it
+ * was there to show compares nothing with nothing */
+const stillThere = (name) => {
+  let checked = 0;
+  return (tracked, { e }) => {
+    for (; checked < tracked.length; checked++) assert.ok(e[checked], `${name}: ${tracked[checked].tag ?? 'the player'} is gone after its first tick`);
+  };
+};
+
 async function squidDriver(name) {
   const stage = await squidStage(h, path.join(scratch, name));
   const { serv, bot, player, errors, cmd, actions, tick, state, stop } = stage;
   assert.ok(serv.vehicles, 'Space Squid has vehicles (serv.vehicles)');
   let watched = [];
-  const tracked = [], trace = [];
+  const tracked = [], trace = [], there = stillThere(name);
   let packets;
   const tagged = (tag) => Object.values(serv.entities).find((e) => (e.savedNbt?.Tags?.value?.value ?? []).includes(tag));
   const nbtOf = (e) => (e.type === 'player'
@@ -447,7 +499,7 @@ async function squidDriver(name) {
     async sample(label) { trace.push({ t: label, s: watched.map(state), e: tracked.map(({ e }) => (e.removed || !serv.entities[e.id] ? null : entitySample(nbtOf(e)))), ...(packets ? { p: packets() } : {}) }); },
     cmd: async (c) => { const r = await cmd(c); if (r?.error && !/^commands\.|No entity/.test(r.error)) errors.push(`${c}: ${r.error}`); await sleep(0); },
     async watch(list) { watched = list; await d.sample('start'); },
-    async ticks(n) { for (let i = 0; i < n; i++) { await tick(); if (packets) await sleep(10); await d.sample(trace.length); } },
+    async ticks(n) { for (let i = 0; i < n; i++) { await tick(); if (packets) await sleep(10); await d.sample(trace.length); there(tracked, trace.at(-1)); } },
     async track(tag) { const e = tagged(tag); assert.ok(e, `${name}: ${tag} is there`); tracked.push({ tag, e }); await d.sample(`track ${tag}`); },
     async cart(tag, x, y, z, nbt = '{}') { await d.cmd(`summon minecart ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag); },
     async mob(tag, type, x, y, z) { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]}`); await d.track(tag); },
@@ -512,7 +564,7 @@ async function vanillaDriver(server, name, registry) {
   let watched = [], live = false, now = 0, packets;
   const carts = new Set();
   bot._client.on('spawn_entity', (p) => { if (p.type === registry.entitiesByName.minecart.id) carts.add(p.entityId); });
-  const tracked = [], trace = [];
+  const tracked = [], trace = [], there = stillThere(name);
   const nbtOf = async (selector) => {
     const out = await run(`data get entity ${selector}`);
     const at = out.indexOf('{');
@@ -560,6 +612,7 @@ async function vanillaDriver(server, name, registry) {
         } else await step();
         const last = now;
         await d.sample(trace.length);
+        there(tracked, trace.at(-1));
         if (live) assert.equal(now, last + 1, 'every tick read');
       }
     },
@@ -681,7 +734,7 @@ const traceDifference = (mine, theirs) => {
 
 // ================================================================================================ what a trace does not show
 /** Space Squid alone: a world left while riding, a mob saved on its cart, the cart's name; what breaks a cart and what it
- * leaves; a rider's fall, death, teleport; the distance counted */
+ * leaves; a rider's fall, death, respawn, teleport; the distance counted; what the player was saved on and cannot ride here */
 async function extras() {
   const world = path.join(scratch, 'extras');
   let stage = await squidStage(h, world);
@@ -720,9 +773,14 @@ async function extras() {
   const root = dat.parsed.value.RootVehicle?.value;
   assert.equal(root?.Entity?.value.id.value, 'minecraft:minecart', 'the player\'s data has its vehicle (RootVehicle)');
   assert.ok(Math.abs(root.Entity.value.Motion.value.value[0] - left.motion.x) < 1e-9, 'with its motion, blocks a tick');
-  // (no tick before the check's own)
-  const again = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12 }, (serv) => serv.stopTickInterval());
-  stage = { ...stage, ...again, tick: async () => { again.serv.tickCount++; again.serv.emit('tick', 0.05, again.serv.tickCount); await sleep(0); }, cmd: (c) => again.serv.commands.use(c, { player: again.player }, true) };
+  /** the world opened again (no tick before the check's own) */
+  const reopen = async () => {
+    const again = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12 }, (serv) => serv.stopTickInterval());
+    // (its client answers the teleports)
+    playerActions(again.bot, Vec3);
+    stage = { ...stage, ...again, tick: async () => { again.serv.tickCount++; again.serv.emit('tick', 0.05, again.serv.tickCount); await sleep(0); }, cmd: (c) => again.serv.commands.use(c, { player: again.player }, true) };
+  };
+  await reopen();
   await until('the player back on its cart', () => stage.player.vehicle?.vehicleKind === 'minecart');
   assert.equal(stage.player.vehicle.uuid, left.uuid, 'the same one');
   assert.ok(stage.player.vehicle.position.distanceTo(left.position) < 1e-9, 'where it was');
@@ -823,7 +881,71 @@ async function extras() {
   assert.ok(player.dead, 'dead on its cart');
   await go(21);
   assert.ok(!player.vehicle && !falling.passengers.length, 'off it 20 ticks after its death');
-  await stage.stop();
+  // ---- its Respawn asked for before those 20 ticks (Auto Respawn, immediate_respawn, a server late): off its cart too
+  const respawn = async () => { stage.bot._client.write('client_command', { actionId: 0 }); await sleep(100); };
+  await respawn();
+  for (const ticks of [0, 2]) {
+    const last = await summon('{}', 12.5, Y, 26.5);
+    await remount(last);
+    await go(12);
+    await stage.serv.hurt(player, 100, { cause: 'generic_kill' });
+    assert.ok(player.dead && player.vehicle === last, 'dead on it');
+    await go(ticks);
+    await respawn();
+    await go(3);
+    assert.ok(!player.dead && !player.vehicle && !last.passengers.length && player.position.distanceTo(last.position) > 5, `a respawn ${ticks} ticks after a death on a cart: at the spawn point, on nothing (${player.position}, ${player.vehicle?.name})`);
+    await sleep(40);
+    const to = player.position.offset(0.2, 0, 0);
+    stage.bot._client.write('position', { x: to.x, y: to.y, z: to.z, flags: { onGround: true, hasHorizontalCollision: false } });
+    await sleep(40);
+    assert.ok(player.position.distanceTo(to) < 1e-6, `its moves taken again (${player.position}, asked ${to})`);
+    last.destroy();
+  }
+
+  // ---- a cart put away with its chunk is not destroyed (what a chest's holds would fall out at each time)
+  const { minecart } = stage.serv.vehicles.kinds;
+  const removals = [];
+  minecart.removed = (c, { destroyed }) => { removals.push(destroyed); };
+  const stays = await summon('{}', 24.5, Y, 40.5);
+  (await summon('{}', 24.5, Y, 44.5)).kill();
+  assert.deepEqual(removals, [true], 'a cart killed is destroyed');
+  await player.teleport(at(600.5, Y, 600.5));
+  await until('the cart put away with its chunk', () => stays.removed, 8000);
+  assert.ok(removals.length > 1 && !removals.slice(1).includes(true), `those put away are not (${removals})`);
+  delete minecart.removed;
+  await player.teleport(at(8.5, Y, 30.5));
+  await sleep(300);
+
+  // ---- saved on what is not ridden here (a world of the game's left on a horse, in a boat with a chest): nowhere else in the
+  // world's data than the player's, it is put with its chunk's entities, once, whole, and stays there
+  const nbt = req('prismarine-nbt');
+  const Anvil = createRequire(req.resolve('flying-squid/package.json'))('prismarine-provider-anvil').Anvil('1.21.4');
+  const file = path.join(world, 'playerdata', `${player.uuid}.dat`);
+  const readPlayer = async () => (await nbt.parse(fs.readFileSync(file))).parsed;
+  // (the player's own save as it leaves: written after the server has stopped)
+  const leave = async () => { await stage.serv.saveEverything(); await stage.stop(); await sleep(400); };
+  const string = (value) => ({ type: 'string', value }), compound = (value) => ({ type: 'compound', value });
+  const saddle = compound({ id: string('minecraft:saddle'), count: { type: 'int', value: 1 } });
+  await leave();
+  for (const [n, vehicle] of [[1, { id: string('minecraft:horse'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:oak_chest_boat'), Items: { type: 'list', value: { type: 'compound', value: [{ Slot: { type: 'byte', value: 3 }, ...saddle.value }] } } }]]) {
+    const data = await readPlayer();
+    const UUID = { type: 'intArray', value: [11, 22, 33, n] };
+    Object.assign(vehicle, { Pos: data.value.Pos, UUID });
+    data.value.RootVehicle = compound({ Attach: UUID, Entity: compound(vehicle) });
+    fs.writeFileSync(file, zlib.gzipSync(nbt.writeUncompressed(data)));
+    const [x, , z] = vehicle.Pos.value.value.map((v) => Math.floor(v / 16));
+    for (const time of ['first', 'second']) {
+      await reopen();
+      const { player: rider } = stage, dir = stage.serv.entitiesDirOf(rider.world);
+      await until('the vehicle out of the player\'s data', () => !rider.savedRootVehicle);
+      await go(5);
+      await leave();
+      assert.ok(!(await readPlayer()).value.RootVehicle, 'the player rides nothing');
+      const found = ((await new Anvil(dir).loadRaw(x, z))?.value?.Entities?.value?.value ?? []).filter((e) => e.id.value === vehicle.id.value);
+      assert.equal(found.length, 1, `${vehicle.id.value} in the world's entities once, the ${time} time`);
+      for (const [key, value] of Object.entries(vehicle)) if (key !== 'Pos') assert.deepEqual(found[0][key], value, `its ${key} as it was`);
+    }
+  }
 }
 
 /** The versions single player offers beside 1.21.4: the same track ridden the same way, and every packet of it written as
@@ -849,6 +971,15 @@ async function versions() {
         told.add(name);
         try { serializer.createPacketBuffer({ name, params }); } catch (e) { bad.push(`${name} ${JSON.stringify(params)}: ${e.message}`); }
       });
+    }
+    // (what a player who joins the world is told of the others, a place whole too: written as the version's)
+    const pig = Object.values(mcData.entitiesByName).find((e) => /^pig$/i.test(e.name));
+    const stack = new serv.PrismarineItem(mcData.itemsByName.stick.id, 1);
+    for (const e of [player, serv.spawnMob(pig.id, player.world, player.position), serv.spawnObject(serv.entityTypeId(['item'], 'object'), player.world, player.position, { item: stack })]) {
+      for (const [name, params] of [[e.spawnPacketName, e.getSpawnPacket()], h.req('flying-squid/dist/lib/modules/updatePositions').placePacket(serv, e)]) {
+        try { serializer.createPacketBuffer({ name, params }); } catch (err) { bad.push(`${name} of ${e.name ?? e.type}: ${err.message}`); }
+      }
+      if (e !== player) e.destroy();
     }
     // (a floor, a loop of rails set one by one, a powered one lit from under, a detector rail)
     const y0 = 60;
