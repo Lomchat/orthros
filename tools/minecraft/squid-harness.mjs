@@ -4,7 +4,7 @@
 //   const h = loadSquid(tree, { squid, anvil })   squid / anvil: an editable copy of the dependency (dev.sh dep-patch) run
 //                                                 in place of the installed one — its own requires answered from the
 //                                                 installed package's place —, to check a change before it is committed
-//   const { serv, bot, player, stop } = await h.start(worldFolder, options, before)
+//   const { serv, bot, player, stop, join } = await h.start(worldFolder, options, before)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -62,21 +62,30 @@ export function loadSquid(tree, { squid, anvil } = {}) {
 
   // -------------------------------------------------------------- the in-memory channel (the client's customClient.js)
   class Channel extends EventEmitter {
-    constructor(isServer, version) { super(); this.version = version; this.isServer = !!isServer; this.state = states.HANDSHAKING; }
+    /** (`bus`: the two ends' own; the page's window.serverDataChannel by default) */
+    constructor(isServer, version, bus = window.serverDataChannel) { super(); this.version = version; this.isServer = !!isServer; this.bus = bus; this.state = states.HANDSHAKING; }
     get state() { return this.protocolState; }
     set state(s) {
       const old = this.protocolState;
       this.protocolState = s;
-      window.serverDataChannel[this.isServer ? 'emitServer' : 'emitClient'] = (parsed) => {
+      if (!this.bus) return;
+      this.bus[this.isServer ? 'emitServer' : 'emitClient'] = (parsed) => {
         this.emit(parsed.name, parsed.params, parsed);
         this.emit('packet_name', parsed.name, parsed.params, parsed);
       };
       this.emit('state', s, old);
     }
-    end(reason) { this._endReason = reason; this.emit('end', reason); }
+    // (one sent away is told why, and hears nothing after: minecraft-protocol's server.js)
+    end(reason, full) {
+      if (this.isServer && this.state === states.PLAY && full) this.write('kick_disconnect', { reason: full });
+      this.ended = this.isServer;
+      this._endReason = reason;
+      this.emit('end', reason);
+    }
     write(name, params) {
+      if (this.ended) return;
       this.emit('writePacket', name, params);
-      setTimeout(() => window.serverDataChannel[this.isServer ? 'emitClient' : 'emitServer']?.({ name, params, state: this.state }));
+      setTimeout(() => this.bus[this.isServer ? 'emitClient' : 'emitServer']?.({ name, params, state: this.state }));
     }
     writeBundle() {}
     writeRaw() {}
@@ -127,7 +136,19 @@ export function loadSquid(tree, { squid, anvil } = {}) {
       const ended = await Promise.race([serv.quit().then(() => 'quit', (e) => `failed: ${e?.message}`), sleep(3000).then(() => 'still running after 3 s')]);
       assert.equal(ended, 'quit', 'the server quits');
     };
-    return { serv, bot, player: serv.players[0], stop };
+    /** a second player, as a guest of an open to LAN world (`max-players` 2 at least): { bot, player } */
+    const join = async (username) => {
+      const bus = {};
+      serv.customGetUsername = (packet) => packet.username;
+      serv._server.emit('connection', new Channel(true, version, bus));
+      const guest = mineflayer.createBot({ username, version, connect() {}, Client: class extends Channel { constructor() { super(false, version, bus); } }, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+      guest.lookAt = guest.look = async () => {};
+      guest.emit('inject_allowed');
+      guest._client.emit('connect');
+      await until(`${username} in the world on the server`, () => serv.players.some((p) => p.username === username && p.inWorld), 15000);
+      return { bot: guest, player: serv.players.find((p) => p.username === username) };
+    };
+    return { serv, bot, player: serv.players[0], stop, join };
   }
   return { req, states, mineflayer, createMCServer, start };
 }

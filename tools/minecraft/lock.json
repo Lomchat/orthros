@@ -229,6 +229,14 @@
       "file": "blockTables.json",
       "sha256": "2f4f18016febc015e52ccd02e815b95bee18078a879073970b65c8fccd8d0d2c"
     },
+    "commandTables": {
+      "version": "1.21.4",
+      "generator": "tools/minecraft/command-tables.mjs, run on the vanilla server of client.redstoneTables (its own data generator: net.minecraft.data.Main --reports --server) \u2014 read, never served",
+      "output": "dist/lib/commands/tables.json of the client's single player server (Space Squid: patches/@zardoy__flying-squid@0.0.141.patch), in single player's own chunk",
+      "about": "what Space Squid's commands need of the version they speak (1.21.4) and minecraft-data lacks: the tags of items, blocks, entity types and enchantments, the items each data component is of by default, the items' rarity, the names that are an item's and not its block's",
+      "file": "tables.json",
+      "sha256": "9040fcb1bed4b6e8008bee012f7ca922aac3e1a49f09a2f1a777ccbdb1bdf76e"
+    },
     "useTables": {
       "version": "26.3",
       "generator": "tools/minecraft/use-tables.mjs (with DumpUseTables.java), run on the official 26.3 server below (official-server.mjs: downloaded once into the builds' cache, read, never served)",

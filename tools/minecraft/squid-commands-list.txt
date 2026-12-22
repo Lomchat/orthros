@@ -1,0 +1,931 @@
+# The commands of squid-commands-check.mjs, typed one after the other by an operator (Testeur) on the vanilla 1.21.4
+# server and in Space Squid, each with what the player is told. A line is a command, but:
+#   # a comment    ? a line typed so far, Tab pressed (the server's own suggestions)    ! what the player has now (!inv,
+#   !state, !block x y z), an act (!slot n, !creative), !wait ms    @2 a command typed by the second player (no operator)
+# (a stone floor at y 99 around 0 0, made first; peaceful, nobody else in the world)
+
+# --------------------------------------------------------------- the line itself: Brigadier's errors and their context
+nosuchcommand
+nosuchcommand with arguments
+/help
+ seed
+seed extra
+seed 
+SEED
+gamemode
+gamemode creative extra
+gamemodecreative
+time set
+time
+experience
+kill @e[
+effect give @s speed 10 0 true more
+summon
+fill 0 100 0 1 100
+this is a command nobody knows and that is quite long
+give Testeur stone 1 and then something quite long after it
+say
+
+# --------------------------------------------------------------- help
+help nosuch
+help seed
+help gamemode
+help give
+help time
+help tp
+help effect
+help xp
+help weather
+help me
+help title Testeur
+help msg
+
+# --------------------------------------------------------------- gamemode
+gamemode survival
+gamemode creative
+gamemode creative
+gamemode 1
+gamemode Creative
+gamemode adventure Testeur
+gamemode spectator @a
+gamemode survival @s
+gamemode survival @p
+gamemode creative @e
+gamemode creative @e[type=player]
+gamemode creative @e[type=player,limit=1]
+gamemode creative Nobody
+gamemode creative NobodyWithAVeryLongName
+gamemode survival @a[name=Nobody]
+gamemode survival @a[gamemode=creative]
+gamemode creative @a[gamemode=survival]
+gamemode survival
+
+# --------------------------------------------------------------- difficulty
+difficulty
+difficulty peaceful
+difficulty hard
+difficulty hard
+difficulty
+difficulty 2
+difficulty nosuch
+difficulty peaceful
+
+# --------------------------------------------------------------- game rules
+gamerule
+gamerule keepInventory
+gamerule keepInventory true
+gamerule keepInventory false
+gamerule keepInventory maybe
+gamerule keepInventory 1
+gamerule keepinventory
+gamerule randomTickSpeed
+gamerule randomTickSpeed 5
+gamerule randomTickSpeed -5
+gamerule randomTickSpeed abc
+gamerule randomTickSpeed 3.5
+gamerule randomTickSpeed 99999999999
+gamerule randomTickSpeed 0
+gamerule nosuchRule
+gamerule doDaylightCycle
+gamerule doFireTick
+gamerule doFireTick false
+gamerule disableRaids
+gamerule spawnRadius
+gamerule maxCommandChainLength
+gamerule commandModificationBlockLimit
+gamerule sendCommandFeedback false
+gamerule keepInventory
+time query day
+gamemode survival
+give @s stone
+nosuchcommand
+gamerule sendCommandFeedback true
+
+# --------------------------------------------------------------- time
+time query day
+time set day
+time query daytime
+time set noon
+time set night
+time set midnight
+time set 1000
+time set 2d
+time query daytime
+time query day
+time set 5s
+time set 5t
+time set 1.5d
+time set 5x
+time set -5
+time set abc
+time add 100
+time add 1d
+time add 0
+time add -5
+time query daytime
+time query nosuch
+time query gametime
+time set 6000
+
+# --------------------------------------------------------------- weather
+weather
+weather clear
+weather rain
+weather thunder
+weather rain 10
+weather rain 5d
+weather rain 0
+weather rain -1
+weather rain 10x
+weather snow
+weather clear 1000000
+
+# --------------------------------------------------------------- give
+clear @s
+give
+give @s
+give @s stone
+!inv
+give @s minecraft:stone 100
+!inv
+give @s stone 0
+give @s stone -1
+give @s stone abc
+give @s stone 6400
+give @s stone 6401
+!wait 300
+kill @e[type=item]
+clear @s
+give @s diamond_sword 3
+!inv
+give @s ender_pearl 20
+!inv
+give @s diamond_sword 101
+give @s ender_pearl 1601
+!wait 300
+kill @e[type=item]
+give Testeur diamond
+give @a diamond 2
+give Nobody diamond
+give @e diamond
+give @a[distance=..0.1,x=1000] diamond
+give @s nosuchitem
+give @s minecraft:nosuchitem 5
+give @s other:stone
+give @s Stone
+give @s air
+give @s air 5
+give @s bed
+give @s 1
+!wait 300
+kill @e[type=item]
+clear @s
+give @s stone[custom_name='"Caillou"']
+!inv
+give @s diamond_sword[custom_name='{"text":"Lame","color":"gold","italic":false}',enchantments={sharpness:5,unbreaking:3}]
+!inv
+give @s diamond_sword[enchantments={levels:{"minecraft:sharpness":5},show_in_tooltip:false}]
+give @s diamond_pickaxe[damage=100]
+give @s diamond_pickaxe[minecraft:damage=100,unbreakable={}]
+give @s stone[max_stack_size=16] 40
+!inv
+give @s diamond_sword[max_stack_size=2]
+give @s diamond_sword[!max_damage,max_stack_size=4,!damage] 6
+give @s stone[lore=['"Une ligne"','{"text":"Deux","color":"red"}']]
+give @s stone[rarity=epic]
+give @s stone[rarity=nosuch]
+give @s potion[potion_contents={potion:"minecraft:swiftness"}]
+give @s potion[potion_contents="strong_swiftness"]
+give @s leather_chestplate[dyed_color=16711680]
+give @s stone[custom_data={a:1b,b:"x"}]
+give @s player_head[profile="Testeur"]
+give @s enchanted_book[stored_enchantments={mending:1}]
+!inv
+give @s stone[
+give @s stone[]
+give @s stone[ ]
+give @s stone[custom_name
+give @s stone[custom_name]
+give @s stone[custom_name=
+give @s stone[custom_name='"a"'
+give @s stone[custom_name='"a"',
+give @s stone[custom_name='"a"',]
+give @s stone[custom_name='"a"',custom_name='"b"']
+give @s stone[nosuch=1]
+give @s stone[max_stack_size=0]
+give @s stone[max_stack_size=100]
+give @s stone[max_stack_size=many]
+give @s stone[damage=-1]
+give @s stone[enchantments={nosuch:1}]
+give @s stone[enchantments={sharpness:300}]
+give @s stone[custom_name=5]
+give @s stone[custom_name='nojson']
+give @s stone[custom_data=5]
+give @s stone{a:1}
+give @s stone[custom_name='"a"']{a:1}
+give @s stone[!custom_name]
+give @s stone[!nosuch]
+!wait 300
+kill @e[type=item]
+clear @s
+
+# --------------------------------------------------------------- clear
+clear
+clear @s
+clear Nobody
+give @s stone 100
+give @s dirt 10
+give @s oak_planks 5
+give @s birch_planks 6
+clear @s stone 0
+clear @s stone 30
+!inv
+clear @s stone
+clear @s stone
+clear @s nosuchitem
+clear @s #planks 0
+clear @s #minecraft:planks 3
+!inv
+clear @s #nosuchtag
+clear @s #
+clear @s * 0
+clear @s *[count=10] 0
+clear @s dirt[count~{min:5}] 0
+clear @s dirt[count~{min:50}] 0
+clear @s dirt[custom_name] 0
+clear @s dirt[!custom_name] 0
+clear @s dirt[custom_name|count=10] 0
+clear @s dirt[nosuch] 0
+clear @s dirt[nosuch~{}] 0
+clear @s dirt[
+clear @s dirt[count=
+clear @s dirt -1
+clear @s dirt abc
+clear @s
+give @s diamond_sword[enchantments={sharpness:5}]
+give @s diamond_sword
+clear @s diamond_sword[enchantments={sharpness:5}] 0
+clear @s diamond_sword[enchantments~[{enchantments:"minecraft:sharpness",levels:{min:3}}]] 0
+clear @s diamond_sword[damage=0] 0
+clear @s *[damage~{durability:{min:100}}] 0
+clear @s diamond_sword
+!inv
+
+# --------------------------------------------------------------- enchant
+!slot 0
+enchant @s sharpness
+give @s diamond_sword
+enchant @s sharpness
+enchant @s sharpness
+enchant @s smite
+enchant @s efficiency
+enchant @s protection
+enchant @s unbreaking 4
+enchant @s unbreaking 3
+enchant @s mending 0
+enchant @s nosuch
+enchant @s minecraft:looting 3
+enchant @s fire_aspect -1
+enchant @s fire_aspect abc
+enchant @s vanishing_curse
+!inv
+enchant Nobody sharpness
+enchant
+enchant @s
+enchant @e[type=pig] sharpness
+clear @s
+give @s stick
+enchant @s sharpness
+enchant @s knockback
+clear @s
+give @s stick[custom_name='"Bâton"']
+enchant @s mending
+clear @s
+give @s book
+enchant @s mending
+clear @s
+
+# --------------------------------------------------------------- effects
+effect
+effect give
+effect give @s
+effect give @s speed
+effect give @s speed 20
+effect give @s speed 60 1
+effect give @s speed 10
+effect give @s speed infinite 2
+effect give @s minecraft:jump_boost infinite
+effect give @s night_vision infinite 0 true
+effect give @s haste 10 0 false
+effect give @s haste 10 0 maybe
+effect give @s instant_health
+effect give @s instant_health 5
+effect give @s saturation 2
+effect give @s nosuch
+effect give @s speed 0
+effect give @s speed 1000001
+effect give @s speed 10 256
+effect give @s speed 10 -1
+effect give @s speed abc
+effect give Nobody speed
+effect give @e[type=pig] speed
+!state
+effect clear @s speed
+effect clear @s speed
+effect clear @s nosuch
+effect clear
+effect clear
+effect clear @s
+effect clear Nobody
+effect @s speed
+
+# --------------------------------------------------------------- experience
+xp
+xp add
+xp add @s
+xp add @s 5
+xp add @s 5 points
+xp add @s 3 levels
+!state
+xp query @s points
+xp query @s levels
+xp set @s 5 levels
+xp set @s 10 points
+!state
+xp set @s 10
+xp set @s 1000 points
+xp set @s 17 points
+xp set @s 16 points
+xp set @s -1 points
+xp set @s 0 levels
+xp query @s levels
+xp query @s points
+xp query @a points
+xp query @s
+xp query @s nosuch
+xp add @s -3
+xp add @s -300 levels
+xp add @s 30 levels
+xp add @s 100
+!state
+xp add @s abc
+xp add Nobody 5
+experience add @s 1 levels
+experience set @s 0 levels
+experience set @s 0 points
+xp 5L
+xp 5
+
+# --------------------------------------------------------------- teleport
+tp 0 100 0
+!state
+tp 5 100 5
+tp 5.0 100 5.0
+!state
+tp ~ ~ ~
+tp ~1 ~ ~-1
+!state
+tp ~1.5 ~0.5 ~
+tp @s 0.5 100 0.5
+tp @s 0.5 100 0.5 90 0
+!state
+tp @s ~ ~ ~ ~ ~10
+!state
+tp @s ~ ~ ~ 0 0
+tp ^ ^ ^2
+!state
+tp ^1 ^1 ^
+!state
+tp ^1 ~ ^
+tp 0 100
+tp 0
+tp
+tp abc 100 0
+tp Nobody
+tp @s @s
+tp @s Nobody
+tp Testeur Testeur
+tp @a 1 100 1
+tp @e[type=pig] 0 100 0
+tp 40000000 100 0
+tp 0 30000000 0
+tp @s 0 100 0 facing 0 100 10
+!state
+tp @s 0 100 0 facing entity @s
+tp @s 0 100 0 facing entity @s eyes
+tp @s 0 100 0 facing entity @s nose
+tp @s 0 100 0 facing 10 101.62 0
+!state
+teleport @s 0.5 100 0.5 0 0
+teleport @s @e
+teleport @s 0 100 0 0
+tp @s 0.5 100 0.5 0 0
+
+# --------------------------------------------------------------- setblock
+setblock
+setblock 2 100 2
+setblock 2 100 2 stone
+!block 2 100 2
+setblock 2 100 2 stone
+setblock 2 100 2 dirt keep
+setblock 2 100 2 dirt replace
+setblock 2 100 2 stone destroy
+setblock 2 100 2 stone nosuch
+setblock 2 100 2 minecraft:oak_stairs[facing=west,half=top]
+!block 2 100 2
+setblock 2 100 2 oak_stairs[facing=up]
+setblock 2 100 2 oak_stairs[nosuch=up]
+setblock 2 100 2 oak_stairs[facing=west,facing=east]
+setblock 2 100 2 oak_stairs[facing
+setblock 2 100 2 oak_stairs[facing=
+setblock 2 100 2 oak_stairs[facing=west
+setblock 2 100 2 oak_stairs[facing=west half=top]
+setblock 2 100 2 oak_stairs[facing=west,]
+setblock 2 100 2 oak_stairs[]
+setblock 2 100 2 stone[facing=west]
+setblock 2 100 2 nosuchblock
+setblock 2 100 2 #planks
+setblock 2 100 2 oak_stairs[ facing = west , half = top ]
+setblock 2 100 2 redstone_wire[power=15]
+!block 2 100 2
+setblock 2 100 2 redstone_wire[power=16]
+setblock 2 100 2 air
+setblock 2 100 2 air
+setblock 2 100 2 air destroy
+setblock 2 100 2 stone keep
+setblock ~2 ~ ~2 dirt
+!block 2 100 2
+setblock ^ ^ ^3 dirt
+!block 0 100 3
+setblock 0 100 3 air
+setblock 2.5 100 2 dirt
+setblock 2 400 2 dirt
+setblock 2 -100 2 dirt
+setblock 100000 100 2 dirt
+setblock 2 100 2 chest{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+!block 2 100 2
+setblock 2 100 2 chest{
+setblock 2 100 2 chest{Items
+setblock 2 100 2 chest{Items:
+setblock 2 100 2 chest{Items:[1,"a"]}
+setblock 2 100 2 chest{Items:[1,2}
+setblock 2 100 2 chest{Items:[B;1b,2]}
+setblock 2 100 2 chest{Items:[X;1b,2]}
+setblock 2 100 2 chest{a:1b} keep
+setblock 2 100 2 stone{a:1b}
+setblock 2 100 2 air
+!wait 300
+kill @e[type=item]
+
+# --------------------------------------------------------------- fill
+fill
+fill 2 100 2 4 100 4 stone
+fill 2 100 2 4 100 4 stone
+fill 2 100 2 4 100 4 dirt keep
+fill 2 101 2 4 101 4 dirt keep
+fill 2 100 2 4 101 4 oak_planks replace dirt
+fill 2 100 2 4 101 4 birch_planks replace #planks
+!block 3 101 3
+fill 2 100 2 4 101 4 stone replace #nosuch
+fill 2 100 2 4 101 4 stone replace oak_stairs[facing=up]
+fill 2 100 2 4 101 4 oak_stairs[facing=west] replace stone
+fill 2 100 2 4 101 4 stone replace oak_stairs[facing=east]
+fill 2 100 2 4 101 4 stone replace oak_stairs[facing=west]
+fill 2 100 2 4 101 4 stone replace #slabs[type=top]
+fill 2 100 2 4 102 4 glass hollow
+!block 3 101 3
+fill 2 100 2 4 102 4 stone outline
+!block 3 101 3
+gamerule doTileDrops false
+fill 2 100 2 4 102 4 dirt destroy
+gamerule doTileDrops true
+fill 2 100 2 4 102 4 air replace
+fill 2 100 2 4 102 4 air
+fill 2 100 2 4 102 4 air nosuch
+fill 2 100 2 4 102 4
+fill 0 0 0 32 99 32 stone
+fill 2 100 2 100000 100 4 stone
+fill 2 100 2 4 400 4 stone
+fill 4 100 4 2 100 2 chest{Items:[]}
+fill 2 100 2 4 102 4 stone replace chest{Items:[]}
+fill 2 100 2 4 102 4 air
+!wait 300
+kill @e[type=item]
+
+# --------------------------------------------------------------- summon, selectors, kill, damage
+summon nosuch
+summon player
+summon fishing_bobber
+summon pig 3 100 3 {NoAI:1b,Tags:["un"],PersistenceRequired:1b}
+summon pig 3 100 5 {NoAI:1b,CustomName:'"Rose"',Tags:["un","deux"]}
+summon cow 5 100 3 {NoAI:1b,Tags:["un"]}
+summon minecraft:armor_stand 6 100 6
+summon item 7 100 7 {Item:{id:"minecraft:diamond",count:3},PickupDelay:32767}
+summon pig 40000000 100 0
+summon pig 3 100
+summon pig 3 100 3 {
+summon pig 3 100 3 nbt
+effect give @e[type=pig] speed 5
+effect give @e[type=pig,limit=1,sort=nearest] speed 100
+effect give @e[type=pig,name=Rose] speed 200
+effect give @e speed 1000
+effect clear @e[type=item]
+effect clear @e[type=pig]
+effect clear @e[type=cow] speed
+enchant @e[type=cow] sharpness
+enchant @e[type=item] sharpness
+enchant @e[type=pig] sharpness
+tp @e[type=cow] 5 100 4
+tp @e[tag=un] ~ ~ ~
+tp @e[type=cow] Testeur
+tp @e[type=cow] 5 100 3
+tp @s @e[type=cow]
+tp @s @e[type=pig]
+tp @s @e[name=Rose]
+tp @s @e[type=item]
+tp @s 0.5 100 0.5 0 0
+xp add @e 5
+xp add @e[type=pig] 5
+damage @e[type=cow] 1
+damage @e[type=cow,limit=1] 1
+damage @e[type=cow,limit=1] 0
+tp @s @e[type=cow,limit=1]
+tp @s @e[name=Rose,limit=1]
+tp @s 0.5 100 0.5 0 0
+damage @e[type=cow] 0
+damage @s 1
+damage @s 2.5 minecraft:magic
+damage @s 1 nosuch
+damage @s 1 fall at 0 100 0
+damage @s 1 mob_attack by @e[type=cow]
+damage @s 1 arrow by @e[type=cow] from @s
+damage @s 1 arrow by @e[type=pig]
+!wait 700
+damage @s 1 mob_attack by @e[type=cow,limit=1]
+!wait 700
+damage @s 2 arrow by @e[type=cow,limit=1] from @s
+!wait 700
+damage @s 1 player_attack by Testeur
+damage @s -1
+damage @s abc
+damage @s
+damage @e[type=item] 1
+damage @e 1
+damage Nobody 1
+!state
+kill @e[tag=nosuch]
+!wait 300
+kill @e[type=item]
+kill @e[tag=deux,tag=!un]
+kill @e[tag=un,type=!cow,name=!Rose]
+kill @e[type=pig,name=Rose]
+kill @e[type=pig]
+kill @e[type=nosuch]
+kill @e[type=#nosuch]
+kill @e[type=cow,type=pig]
+kill @e[type=!cow,type=pig]
+kill @e[nosuch=1]
+kill @e[tag
+kill @e[tag=
+kill @e[tag=a
+kill @e[tag=a;]
+kill @e[limit=0]
+kill @e[limit=a]
+kill @e[limit=1,limit=2]
+kill @s[limit=1]
+kill @e[sort=nosuch]
+kill @e[distance=-1]
+kill @e[distance=5..1]
+kill @e[distance=a]
+kill @e[distance=]
+kill @e[distance=..]
+kill @e[level=-1]
+kill @e[gamemode=nosuch]
+kill @e[name=a,name=b]
+kill @e[x=a]
+kill @e[x_rotation=1..]
+kill @e[nbt=1]
+kill @e[nbt={]
+kill @e[scores={a=1}]
+kill @e[scores=1]
+kill @e[team=nosuch]
+kill @e[advancements={a:b=true}]
+kill @e[predicate=nosuch]
+kill @x
+kill @
+kill @e[type=cow,distance=..3]
+kill @e[type=cow,distance=100..]
+kill @e[type=cow,x=5,y=100,z=3,distance=..1]
+summon cow 5 100 3 {NoAI:1b}
+kill @e[x=4,y=99,z=2,dx=3,dy=3,dz=3,type=!player]
+kill @e[type=!player,type=!item,limit=1,sort=nearest]
+kill @e[type=!player]
+kill @e[type=!player]
+kill Nobody
+kill 00000000-0000-0000-0000-000000000001
+kill @n[type=!player]
+effect give @a[scores={}] speed
+effect give @r[level=..1000] speed
+effect give @p[distance=..5] speed infinite 3
+effect give @s[type=player,gamemode=!creative,name=Testeur] speed infinite 4
+effect give @s[type=pig] speed
+effect clear
+
+# --------------------------------------------------------------- title
+title
+title @s
+title @s title
+title @s title "Bonjour"
+title @s title {"text":"Bonjour","color":"gold"}
+title @s subtitle ["a",{"text":"b"}]
+title @s actionbar {"translate":"block.minecraft.stone"}
+title @s title {"text":"a"
+title @s title nojson
+title @s title {"nosuch":"a"}
+title @s title 5
+title @s times 10 70 20
+title @s times 10 70
+title @s times 1s 70t 20
+title @s times 1x 70 20
+title @s times -1 70 20
+title @s clear
+title @s reset
+title @s clear extra
+title @s nosuch
+title Nobody clear
+title @e clear
+title @a[name=Nobody] clear
+
+# --------------------------------------------------------------- sounds, particles
+playsound
+playsound nosuch
+playsound entity.pig.ambient
+playsound minecraft:entity.pig.ambient master
+playsound entity.pig.ambient master @s
+playsound entity.pig.ambient block @a ~ ~ ~
+playsound entity.pig.ambient master @s ~ ~ ~ 1 1
+playsound entity.pig.ambient master @s 100 100 100
+playsound entity.pig.ambient master @s 100 100 100 1 1 0.5
+playsound entity.pig.ambient master @s 100 100 100 10
+playsound entity.pig.ambient nosuch @s
+playsound entity.pig.ambient master Nobody
+playsound entity.pig.ambient master @s ~ ~ ~ -1
+playsound entity.pig.ambient master @s ~ ~ ~ 1 3
+playsound entity.pig.ambient master @s ~ ~ ~ 1 1 2
+playsound Entity.Pig
+particle
+particle nosuch
+particle flame
+particle minecraft:flame ~ ~1 ~
+particle flame ~ ~1 ~ 0.5 0.5 0.5 0.1
+particle flame ~ ~1 ~ 0.5 0.5 0.5 0.1 10
+particle flame ~ ~1 ~ 0 0 0 0 10 force
+particle flame ~ ~1 ~ 0 0 0 0 10 normal @s
+particle flame ~ ~1 ~ 0 0 0 0 10 normal Nobody
+particle flame ~ ~1 ~ 0 0 0 0 -1
+particle flame ~ ~1 ~ 0 0 0 -1 1
+particle flame 1000 100 1000 0 0 0 0 10
+particle block
+particle block{block_state:"minecraft:stone"} ~ ~1 ~ 0 0 0 0 10
+particle block{block_state:"minecraft:nosuch"}
+particle dust{color:[1.0,0.0,0.0],scale:1.0} ~ ~1 ~ 0 0 0 0 5
+particle dust{color:[1.0,0.0,0.0]}
+particle dust{color:16711680,scale:1}
+particle item{item:"minecraft:stone"} ~ ~1 ~ 0 0 0 0 5
+particle flame{a:1}
+
+# --------------------------------------------------------------- seed, loot
+seed
+loot
+loot give @s
+loot give @s loot nosuch:table
+loot give @s mine 0 99 0 diamond_pickaxe
+loot give @s mine 0 99 0
+loot spawn 7 100 7 mine 0 99 0 diamond_pickaxe
+loot insert 2 100 2 mine 0 99 0 diamond_pickaxe
+setblock 2 100 2 chest
+loot insert 2 100 2 mine 0 99 0 diamond_pickaxe
+loot replace block 2 100 2 container.3 mine 0 99 0 diamond_pickaxe
+loot replace block 2 100 2 container.40 mine 0 99 0 diamond_pickaxe
+loot replace block 2 100 2 nosuch mine 0 99 0 diamond_pickaxe
+loot replace entity @s hotbar.4 mine 0 99 0 diamond_pickaxe
+loot replace entity @s hotbar.9 mine 0 99 0 diamond_pickaxe
+!inv
+setblock 2 100 2 air
+clear @s
+!wait 300
+kill @e[type=item]
+
+# --------------------------------------------------------------- messages
+say Bonjour
+say Bonjour @s !
+say Bonjour @e[type=pig]
+say Bonjour @nosuch @ @s[
+say Bonjour @a[name=Nobody] x
+me danse
+me salue @s
+me
+msg @s Bonjour
+tell Testeur Bonjour @s
+w @a Bonjour
+msg Nobody Bonjour
+msg @e Bonjour
+msg @s
+msg
+tell
+
+# --------------------------------------------------------------- operators, bans, kicks
+op Testeur
+op Nobody
+op
+op @e
+op @a
+deop
+deop Nobody
+kick
+kick Nobody
+ban
+banlist
+ban-ip 10.0.0.1
+ban-ip 10.0.0.1
+ban-ip 10.0.0.2 Trop de bruit
+ban-ip nosuch
+ban-ip 300.0.0.1
+banlist
+banlist ips
+banlist players
+banlist nosuch
+pardon-ip 10.0.0.1
+pardon-ip 10.0.0.1
+pardon-ip nosuch
+pardon-ip 10.0.0.2
+pardon
+pardon Nobody
+banlist
+
+# --------------------------------------------------------------- command blocks
+setblock 5 100 0 command_block{Command:"time query daytime"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+setblock 5 101 0 air
+setblock 5 100 0 air
+setblock 5 100 0 command_block{Command:"kill @e[type=pig]"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+setblock 5 101 0 air
+setblock 5 100 0 air
+setblock 5 100 0 command_block{Command:"setblock ~ ~ ~2 gold_block"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+!block 5 100 2
+setblock 5 101 0 air
+setblock 5 100 0 air
+setblock 5 100 0 command_block{Command:"nosuch"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+setblock 5 101 0 air
+setblock 5 100 0 air
+setblock 5 100 0 command_block{Command:"say Bonjour"}
+setblock 5 101 0 redstone_block
+!wait 300
+setblock 5 101 0 air
+setblock 5 100 0 air
+setblock 5 100 0 command_block{Command:"stop"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+gamerule commandBlockOutput false
+setblock 5 101 0 air
+setblock 5 100 0 air
+setblock 5 100 0 command_block{Command:"time set 6000"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+gamerule commandBlockOutput true
+fill 5 100 0 5 101 2 air
+
+# --------------------------------------------------------------- the server's suggestions
+? /
+? /gam
+? /gamemode 
+? /gamemode cr
+? /gamemode creative 
+? /gamemode creative T
+? /give @s dia
+? /give @s diamond_sword
+? /give @s diamond_sword[
+? /give @s diamond_sword[cust
+? /give @s diamond_sword[custom_name
+? /give @s diamond_sword[custom_name='"a"'
+? /give @s diamond_sword[custom_name='"a"',
+? /give @s diamond_sword[!
+? /setblock 
+? /setblock 1 
+? /setblock ~ ~ ~ oak_sta
+? /setblock ~ ~ ~ oak_stairs
+? /setblock ~ ~ ~ oak_stairs[
+? /setblock ~ ~ ~ oak_stairs[fa
+? /setblock ~ ~ ~ oak_stairs[facing
+? /setblock ~ ~ ~ oak_stairs[facing=
+? /setblock ~ ~ ~ oak_stairs[facing=we
+? /setblock ~ ~ ~ oak_stairs[facing=west
+? /setblock ~ ~ ~ oak_stairs[facing=west,
+? /setblock ~ ~ ~ oak_stairs[facing=west]
+? /setblock ~ ~ ~ chest[type=single]
+? /setblock ~ ~ ~ stone 
+? /fill ~ ~ ~ ~ ~ ~ stone replace #pl
+? /fill ~ ~ ~ ~ ~ ~ stone replace #planks
+? /fill ~ ~ ~ ~ ~ ~ stone replace #slabs[
+? /kill @
+? /kill @e
+? /kill @e[
+? /kill @e[ty
+? /kill @e[type=
+? /kill @e[type=pi
+? /kill @e[type=pig
+? /kill @e[type=pig,
+? /kill @e[type=pig,type
+? /kill @e[sort=
+? /kill @e[gamemode=
+? /kill @e[gamemode=!
+? /kill @e[type=pig]
+? /summon pi
+? /playsound entity.pig.
+? /playsound entity.pig.ambient 
+? /effect give @s sp
+? /effect give @s speed 
+? /enchant @s sha
+? /time set 
+? /time set 5
+? /time add 5
+? /clear @s #pl
+? /clear @s 
+? /clear @s dirt[
+? /clear @s dirt[count
+? /clear @s dirt[count~
+? /damage @s 1 fa
+? /particle fla
+? /tp @s 
+? /tp ^
+? /tp ^ 
+? /xp add @s 5 
+? /help g
+? /op 
+? /deop 
+? /pardon-ip 
+? /gamerule keep
+? /gamerule keepInventory 
+? /title @s 
+? /title @s times 5
+? /msg T
+? nosuch
+? 
+
+# --------------------------------------------------------------- without the operator's permission
+@2 help
+@2 gamemode creative
+@2 seed
+@2 me danse
+@2 msg Testeur Bonjour
+@2 msg @a Bonjour
+@2 msg @s Bonjour
+@2 say Bonjour
+@2 nosuch
+@2 me salue @a
+
+# --------------------------------------------------------------- the other operators told
+op Autre
+gamemode survival Autre
+gamemode creative Autre
+xp add Autre 5
+give @a stone
+clear @a
+effect give @a speed
+effect clear @a
+enchant @a sharpness
+kill @a[name=Autre]
+title @a title "Bonjour"
+title @a clear
+title @a times 1 2 3
+title @a reset
+playsound entity.pig.ambient master @a
+xp add @a 5 levels
+xp set @a 0 levels
+gamerule logAdminCommands false
+time set 6000
+gamerule logAdminCommands true
+gamerule sendCommandFeedback false
+time set 6000
+gamerule sendCommandFeedback true
+deop Autre
+time set 6000
+ban Autre Trop de bruit
+banlist
+ban Autre
+pardon Autre
+pardon Autre
+banlist
