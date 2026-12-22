@@ -732,6 +732,7 @@ async function extras() {
   const wagon = cartsNow().find((c) => c.passengers[0]?.name === 'pig');
   assert.equal(nbtOfCart(wagon).CustomName.value, '"Wagon"', 'its name kept');
   assert.equal(wagon.passengers[0].health, 7, 'the pig as it was');
+  assert.equal(stage.serv.entityFromNbt(stage.player.world, nbtOfCart(wagon)), wagon, 'one saved twice (a page closed between two saves) comes back once');
   await go(40);
   assert.ok(stage.player.vehicle.position.distanceTo(left.position) > 1, 'the ride goes on');
   await until('its client on it', () => stage.bot.vehicle?.id === stage.player.vehicle.id);
