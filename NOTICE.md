@@ -115,8 +115,8 @@ about the game that let the client behave as it does, no file of the game:
   `PistonStructureResolver`, `PistonMovingBlockEntity`, `MovingPistonBlock`, `PistonHeadBlock`) are ported from that
   server's classes read with `javap`;
 - single player's jukeboxes (Space Squid's dependency patch, `dist/lib/modules/jukebox.js`): the note particle and the
-  game events of a playing song and the allays that dance to them, ported from the 1.21.4 server's classes (and 1.19.3's
-  and 1.19.4's, to know from which version) read with `javap`, and the music discs' lengths before 1.21 (`RecordItem`),
+  game events of a playing song and the allays that dance to them, ported from the 1.21.4 server's classes (and 1.19.2's,
+  1.19.3's and 1.19.4's, to know from which version) read with `javap`, and the music discs' lengths before 1.21 (`RecordItem`),
   read from the 1.19.4 server's;
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and
   the items naming one, honeycomb's waxing, the doors', trapdoors', buttons' and fence gates' sound events and whether a

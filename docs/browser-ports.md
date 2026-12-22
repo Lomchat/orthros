@@ -5214,10 +5214,17 @@ entity keeps `IsPlaying`, `RecordStartTick`, `TickCount`; the notes are from 1.1
 before 1.19.4). Only the allays hear these events in the game (no vibration tag holds them): one within 10 blocks dances
 (entity data 16) until the song stops, the jukebox goes or it is 10 blocks away. The disc now plays from 1.19 (before:
 from 1.21 only); before 1.20.5, which keeps no other block entity's contents, the jukebox's own tick puts the disc out
-once its block is gone. Under 1.19 a disc still does not go in. Checked: `squid-check.mjs` (`squid-jukebox.mjs`) against
-what a vanilla 1.21.4 server, stepped a tick at a time, sent a bot for the same jukebox (`squid-check-jukebox.json`,
-recorded with `--vanilla`: the same notes and level events at the same ticks, the allay's dancing within one), then 1.18.2,
-1.19.3, 1.19.4 (saved, reopened, broken), 1.20.6 and 1.21.1.
+once its block is gone. Under 1.19 a disc still does not go in. What stops the song on the clients is the version's: level
+event 1011 from 1.19.4 (from 1.21, only when a song was playing); before, 1010 without a disc, sent when the disc is taken
+or the block broken, and nothing at the song's end — 1011 was an iron door closing to 1.19.2's client and nothing to
+1.19.3's, as the page's client now reads them (`levelEventSounds.ts`; the doors' events up to 1.19.2, 1003 up to 1.19.4).
+`/setblock` and `/fill` over a jukebox empty it first (`Clearable.tryClear`: `serv.clearJukebox`): no disc falls, the song
+is stopped — even where the command then says it could not set the block, a jukebox put over a jukebox —; with `destroy`
+the disc comes out. Checked: `squid-check.mjs` (`squid-jukebox.mjs`) against what a vanilla 1.21.4 server, stepped a tick
+at a time, sent a bot for the same jukebox (`squid-check-jukebox.json`, recorded with `--vanilla`: the same notes and level
+events at the same ticks, the same items out, the allay's dancing within one tick, the commands' five cases), then 1.18.2,
+1.19.2, 1.19.3, 1.19.4 (saved, reopened, broken), 1.20.6 and 1.21.1, each packet read back in the version's protocol,
+their stops those vanilla 1.19.2, 1.19.3, 1.19.4 and 1.20.4 servers sent a bot (2026-12-22, by hand).
 
 Not done: book cloning; the click events of a sign's text (commands); the `resin` trim material, which 1.21.4 has but
 the registries Space Squid sends (minecraft-data's 1.21.3 data) lack — no stack can carry it in a browser world.
@@ -10134,7 +10141,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   frame, bone meal, splash potions, dragon fireball, end gateway, dragon growl, wax, sculk, shrieker, brushing, trial
   spawners and vaults (heard distance / 40 s late past 10 blocks, `distanceDelay`) — at the block's centre; the global
   ones (a wither spawning, a dragon dying, an end portal opening) two blocks from the camera towards the event; the
-  doors' and gates' events of 1.19 and before for the older client versions. 2001 (a block broken) stays
+  doors' and gates' events of 1.19.2 and before for the older client versions (r22: up to 1.19.4 before). 2001 (a block broken) stays
   `botSoundSystem.ts`'s; the events' particles are the particles module's. Honeycomb: the server sends 3003 to everyone
   but the player who waxes, whose client plays it itself as it predicts the use ("Using a block"); from 26.3, 3003 is
   the wax's particles only and the honeycomb's sound comes apart (silent here). A jukebox's song (1010) is the server's
@@ -10145,7 +10152,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   (heard to 64 blocks), in the mixer as a record (the Jukebox/Note Blocks slider, `stop_sound`: the song's tag, from
   `src-patches/0043-music-mixer.patch`); "Lecture en cours : C418 - cat" (`record.nowPlaying` with the song's
   description, the game's French) over the hotbar in the game's cycling colours (`Gui`'s `hsvToArgb(t / 50, 0.7, 0.6)`,
-  3 s); 1011, the jukebox replaced, the world left or changed stop it. An explosion sounds its packet's sound (else
+  3 s); 1011 (from 1.19.4; before, 1010 without a disc), the jukebox replaced, the world left or changed stop it. An explosion sounds its packet's sound (else
   `entity.generic.explode`: before 1.20.3, Space Squid) at volume 4, pitch (1 + (r − r) × 0.2) × 0.7, at its centre
   (26.3: only when the packet's `playSound` says so). Not done: parrots dancing near a playing jukebox, jukeboxes in
   Space Squid (it has none). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's
