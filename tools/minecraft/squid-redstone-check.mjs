@@ -680,6 +680,8 @@ async function squidDriver(name, expectedPhase) {
   for (const [rule, value] of [['advance_time', false], ['advance_weather', false], ['random_tick_speed', 0], ['spawn_mobs', false]])
     serv.setGameRule?.(rule, value);
   serv.setTime?.(6000);
+  // (its places loaded, as the vanilla server's are forced to: /fill refuses one that is not — argument.pos.unloaded)
+  for (let x = 0; x < 2; x++) for (let z = 0; z < 8; z++) await serv.overworld.getColumn(x, z);
   await cmd('fill 0 10 0 31 10 127 stone');
   await player.teleport(new Vec3(-2, Y, 0));
   const actions = playerActions(bot);

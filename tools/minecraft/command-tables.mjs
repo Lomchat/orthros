@@ -12,12 +12,11 @@
 //   node tools/minecraft/command-tables.mjs --out <dir>     writes <dir>/tables.json, checks it against the lock
 //   node tools/minecraft/command-tables.mjs --check <dir>   only checks the table against the lock
 //   (dir: Space Squid's dist/lib/commands, e.g. an editable copy of dev.sh dep-patch)
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { javaFor, officialServer } from './official-server.mjs';
+import { serverData } from './official-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2), arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
@@ -30,11 +29,9 @@ const short = (id) => id.replace(/^(#?)minecraft:/, '$1');
 
 if (!args.includes('--check')) {
   const { server, javaMajor } = client.redstoneTables;
-  const { classpath } = officialServer(pin.version, { server, javaMajor });
   const work = fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : '/tmp', 'command-tables-'));
   try {
-    execFileSync(javaFor(javaMajor), ['-Xmx1500m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), 'net.minecraft.data.Main', '--reports', '--server', '--output', work],
-      { cwd: work, stdio: ['ignore', 'ignore', 'inherit'] });
+    serverData(pin.version, { server, javaMajor }, work);
     /** a registry's tags as the data has them, a tag among them as #its name: { name: 'a b #c' } */
     const tags = (registry) => {
       const root = path.join(work, 'data/minecraft/tags', registry);

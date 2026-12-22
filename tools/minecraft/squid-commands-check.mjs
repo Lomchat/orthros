@@ -9,7 +9,7 @@
 // /enchant over every enchantment and every item against the game's data files (lib/commands/tables.json, itself checked
 // by tools/minecraft/command-tables.mjs), the versions before 1.21.4, the commands the game does not have, a world
 // without cheats.
-//   node tools/minecraft/squid-commands-check.mjs <client tree> [--squid <copy>] [--only trace|tree|extras] [--print]
+//   node tools/minecraft/squid-commands-check.mjs <client tree> [--squid <copy>] [--only trace|extras] [--version <v>] [--print]
 //   node tools/minecraft/squid-commands-check.mjs <client tree> --vanilla [--port 26201]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, its remote console on <port>+1
 // --squid: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one; --print: every
@@ -20,11 +20,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSquid, sleep, until } from './squid-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
+import { serverData } from './official-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
-const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--squid', '--port', '--only'].includes(args[i - 1]))) ?? '.');
+const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--squid', '--port', '--only', '--version'].includes(args[i - 1]))) ?? '.');
 const TRACES = path.join(here, 'squid-commands-traces.json');
 const LIST = path.join(here, 'squid-commands-list.txt');
 const scratch = `/tmp/orthros-scratch/squid-commands-check/${process.pid}`;
@@ -267,10 +268,25 @@ async function vanilla() {
       },
     });
     const file = JSON.parse(fs.readFileSync(TRACES, 'utf8'));
-    fs.writeFileSync(TRACES, pack({ ...file, version: VERSION, recorded: 'by squid-commands-check.mjs --vanilla: a vanilla 1.21.4 server', tree: commandTree, trace }));
+    fs.writeFileSync(TRACES, pack({ ...file, ...enchantmentsOfTheGame(), version: VERSION, recorded: 'by squid-commands-check.mjs --vanilla: a vanilla 1.21.4 server', tree: commandTree, trace }));
     process.stderr.write(`recorded: ${trace.length} lines\n`);
     for (const b of bots) b.end();
   } finally { await server.stopServer(); }
+}
+/** the enchantments of the game's own data files: { name: [its levels, its supported_items, the ones it excludes] }, and the items of each supported_items */
+function enchantmentsOfTheGame() {
+  const { server, javaMajor } = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8')).client.redstoneTables;
+  const dir = path.join(serverData(VERSION, { server, javaMajor }, path.join(scratch, 'data')), 'data/minecraft');
+  const read = (file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  const short = (id) => id.replace('minecraft:', '');
+  const all = (set, kind) => [set ?? []].flat().flatMap((id) => (id[0] === '#' ? all(read(`tags/${kind}/${short(id.slice(1))}.json`).values, kind) : [short(id)]));
+  const enchantments = {}, supported = {};
+  for (const name of fs.readdirSync(path.join(dir, 'enchantment')).map((f) => f.slice(0, -5)).sort()) {
+    const { max_level: max, supported_items: items, exclusive_set: not } = read(`enchantment/${name}.json`);
+    enchantments[name] = [max, String(items), all(not, 'enchantment').join(' ')];
+    supported[String(items)] = [...new Set(all(items, 'item'))].sort().join(' ');
+  }
+  return { enchantments, supported };
 }
 const pack = ({ trace, tree: commands, ...rest }) => `{\n${Object.entries(rest).map(([k, v]) => `${JSON.stringify(k)}:${JSON.stringify(v)}`).join(',\n')},\n"tree":[\n${(commands ?? []).map((n) => JSON.stringify(n)).join(',\n')}\n],\n"trace":[\n${trace.map((t) => JSON.stringify(t)).join(',\n')}\n]}\n`;
 
@@ -363,12 +379,205 @@ const SINGLE_PLAYER = {
   '@2 help': (here) => ['/me <action>', '/seed', '/w -> msg'].every((l) => here.includes(l)) && !here.includes('/give'),
 };
 
+/** what a trace does not show */
+async function extras() {
+  if (!arg('--version')) await enchantments();
+  if (!arg('--version')) { await noCheats(); await ownCommands(); await savedXp(); }
+  for (const v of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.4', '1.20.6', '1.21.3', '1.21.6']) if (!arg('--version') || arg('--version') === v) await olderVersion(v);
+}
+/** what the player was told since: the components, plain */
+const hearing = (bot) => {
+  const said = [];
+  bot._client.on('system_chat', (p) => said.push(plain(typeof p.content === 'string' ? JSON.parse(p.content) : p.content)));
+  bot._client.on('chat', (p) => said.push(JSON.parse(p.message)));
+  return said;
+};
+
+/** /enchant, every enchantment on every item and beside every other one, every level: what the game's data files say */
+async function enchantments() {
+  const { enchantments: game, supported } = JSON.parse(fs.readFileSync(TRACES, 'utf8'));
+  const { serv, player, stop } = await squid({ logging: false });
+  const Item = serv.PrismarineItem, names = Object.keys(game), slot = 36 + player.heldItemSlot;
+  assert.deepEqual(serv.enchantmentRules.ids().map((id) => id.slice(10)).sort(), names, 'the enchantments');
+  const held = (name, enchants = []) => {
+    const item = new Item(serv.mcData.itemsByName[name].id, 1);
+    player.inventory.slots[slot] = item;
+    return Promise.all(enchants.map((e) => use(e)));
+  };
+  const use = (line) => serv.commands.use(`enchant Testeur ${line}`).then((answer) => ({ ok: 'success' in answer }));
+  const wrong = [];
+  let pairs = 0;
+  for (const name of names) {
+    const [max, items, not] = game[name], on = new Set(supported[items].split(' ')), excluded = new Set(not.split(' '));
+    for (const item of serv.mcData.itemsArray) {
+      if (item.name === 'air') continue;
+      await held(item.name);
+      const { ok } = await use(name);
+      pairs++;
+      if (ok !== on.has(item.name)) wrong.push(`${name} on ${item.name}: ${ok ? 'accepted' : 'refused'}`);
+    }
+    // (its levels: those of the game, no more; the one it is given kept on the stack)
+    const item = [...on][0];
+    for (let level = 1; level <= max + 1; level++) {
+      await held(item);
+      const { ok } = await use(`${name} ${level}`);
+      const has = player.inventory.slots[slot].componentMap.get('enchantments')?.data.enchantments ?? [];
+      if (ok !== (level <= max) || (ok && has[0]?.level !== level)) wrong.push(`${name} ${level} on ${item}: ${ok}, ${JSON.stringify(has)}`);
+    }
+    // (beside another: refused with itself, with those either of the two excludes)
+    for (const other of names) {
+      const both = [...on].find((i) => supported[game[other][1]].split(' ').includes(i));
+      if (!both) continue;
+      await held(both, [other]);
+      const { ok } = await use(name);
+      const alone = other !== name && !excluded.has(other) && !game[other][2].split(' ').includes(name);
+      if (ok !== alone) wrong.push(`${name} beside ${other} on ${both}: ${ok ? 'accepted' : 'refused'}`);
+    }
+  }
+  await stop();
+  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} answers of /enchant are not the game's`);
+  process.stderr.write(`enchant: ${names.length} enchantments on ${pairs / names.length} items, their levels, beside each other: as the game's data\n`);
+}
+
+/** a world without cheats: the commands of everybody only, in the tree, the suggestions, /help; the others unknown, as the game has them */
+async function noCheats() {
+  const { serv, bot, player, stop } = await squid({ 'everybody-op': false });
+  const said = hearing(bot);
+  const trees = [];
+  bot._client.on('declare_commands', (p) => trees.push(treeOf(p).map((n) => n.literal)));
+  const type = async (line) => { said.length = 0; bot._client.write('chat_command', { command: line }); await until(line, () => said.length); await sleep(20); return said.slice(); };
+  assert.equal(player.op, false);
+  assert.deepEqual(treeOf(serv.commandsPacket(0)).map((n) => n.literal), ['me', 'help', 'msg', 'tell', 'w', 'seed']);
+  assert.equal((await type('give @s stone'))[0].extra[0].translate, 'command.unknown.command');
+  assert.equal((await type('time set day'))[0].extra[0].translate, 'command.unknown.command');
+  assert.equal((await type('night'))[0].extra[0].translate, 'command.unknown.command');
+  assert.equal((await type('tell @a x'))[0].extra[0].translate, 'argument.entity.selector.not_allowed');
+  assert.deepEqual((await type('seed'))[0].translate, 'commands.seed.success');
+  const heard = [];
+  bot._client.on('tab_complete', (p) => heard.push(p.matches.map((m) => m.match)));
+  bot._client.write('tab_complete', { transactionId: 1, text: '/g' });
+  bot._client.write('tab_complete', { transactionId: 2, text: '/m' });
+  await until('two answers', () => heard.length === 2);
+  assert.deepEqual(heard, [[], ['me', 'msg']]);
+  // (made operator: told so by the tree sent again)
+  player.op = true;
+  await until('the tree of an operator', () => trees.at(-1)?.includes('give'));
+  await stop();
+  process.stderr.write('without cheats: the commands of everybody, the others unknown; the tree again when an operator\n');
+}
+
+/** the commands the game does not have: they work, in English or in French, and are neither in the tree nor in /help */
+async function ownCommands() {
+  const { serv, bot, player, stop } = await squid();
+  const said = hearing(bot);
+  const OWN = ['ping', 'modpe', 'version', 'bug', 'selector', 'night', 'day', 'velocity', 'portal', 'pile', 'attach', 'warp', 'home', 'sethome', 'changeworld', 'setdata', 'mv', 'enderfight', 'playsoundforall', 'testwindow', 'setblockaction', 'recipe', 'summonMany'];
+  const tree = treeOf(serv.commandsPacket(4)).map((n) => n.literal);
+  assert.deepEqual(OWN.filter((n) => tree.includes(n)), [], 'not in the tree');
+  for (const n of OWN) assert.ok(serv.commands.own(n), `/${n} is still there`);
+  const type = async (line) => { said.length = 0; bot._client.write('chat_command', { command: line }); await until(line, () => said.length, 3000); return JSON.stringify(said); };
+  player.locale = 'en_us';
+  assert.match(await type('version'), /This server is running/);
+  assert.match(await type('bug'), /Report/);
+  player.locale = 'fr_fr';
+  assert.match(await type('version'), /Ce serveur est/);
+  assert.match(await type('ping 4'), /Pong \[5\]/);
+  assert.match(await type('night'), /commands\.time\.set.*13000/);
+  assert.match(await type('sethome'), /[éèà]|maison|domicile/i);
+  await type('help');
+  await sleep(50);
+  assert.ok(!OWN.some((n) => said.some((l) => l.text?.startsWith(`/${n}`))), 'nor in /help');
+  await stop();
+  process.stderr.write('Space Squid\'s own commands: there, in English and French, out of the tree and of /help\n');
+}
+/** the experience of /xp, its bar and its total, as the world was left */
+async function savedXp() {
+  const folder = path.join(scratch, 'xp');
+  const start = () => h.start(folder, { generation: { name: 'superflat', options: { seed: SEED } }, logging: false });
+  let { serv, bot, player, stop } = await start();
+  await serv.handleCommand('xp add Testeur 1000');
+  await serv.handleCommand('xp add Testeur 3 levels');
+  const before = [player.level, player.displayXp, player.xp];
+  assert.deepEqual([before[0], before[2]], [29, 1000], '1000 points: 26 levels, and three more, which no point counts for');
+  await serv.saveEverything();
+  await stop();
+  ({ serv, bot, player, stop } = await start());
+  assert.deepEqual([player.level, Number(player.displayXp.toFixed(5)), player.xp], [before[0], Number(before[1].toFixed(5)), before[2]], 'the experience, saved');
+  await stop();
+  process.stderr.write('experience: saved as it was\n');
+}
+
+/** a world of an earlier version: its tree as its own clients read it, the items and blocks of its time, the answers through the network's serializer (a guest's) */
+async function olderVersion(version) {
+  const { serv, bot, player, stop, errors } = await squid({ version, logging: false });
+  const said = hearing(bot);
+  const from = (v) => serv.mcData.version['>='](v);
+  const protocol = h.req('minecraft-protocol');
+  const serializer = protocol.createSerializer({ state: 'play', isServer: true, version }), parser = protocol.createDeserializer({ state: 'play', isServer: false, version });
+  const network = [];
+  const through = (name, params) => {
+    try { return parser.parsePacketBuffer(serializer.createPacketBuffer({ name, params })).data.params; } catch (e) { network.push(`${name}: ${e.message}`); return undefined; }
+  };
+  player._client.on('writePacket', (name, params) => { if (/chat|declare_commands|tab_complete|title|experience|set_slot/.test(name)) through(name, params); });
+  let suggested;
+  bot._client.on('tab_complete', (p) => { suggested = p.matches.map((m) => (typeof m === 'string' ? m : m.match)); });
+  const type = async (line) => {
+    said.length = 0;
+    if (from('1.19')) bot._client.write('chat_command', { command: line, timestamp: 0n, salt: 0n, argumentSignatures: [], messageCount: 0, acknowledged: Buffer.alloc(3) });
+    else bot._client.write('chat', { message: `/${line}` });
+    await until(`${version}: ${line}`, () => said.length, 5000);
+    await sleep(10);
+    return JSON.stringify(said);
+  };
+  const complete = async (text) => {
+    suggested = undefined;
+    bot._client.write('tab_complete', from('1.13') ? { transactionId: 1, text } : { text, assumeCommand: false });
+    await until(`${version}: ? ${text}`, () => suggested, 5000);
+    return suggested;
+  };
+  const held = () => player.inventory.slots.find(Boolean);
+  if (from('1.13')) {
+    const tree = through('declare_commands', serv.commandsPacket(4));
+    if (tree) assert.deepEqual(treeOf(tree).map((n) => n.literal), treeOf(serv.commandsPacket(4)).map((n) => n.literal), `${version}: the tree`);
+    assert.ok((await complete('/give @s dia')).includes('minecraft:diamond'));
+    assert.deepEqual(await complete('/gamemode c'), ['creative']);
+  } else {
+    // (the completion of before: whole words, from the last space)
+    assert.deepEqual((await complete('/give @p dia')).slice(0, 2), ['diamond', 'diamond_axe']);
+    assert.deepEqual(await complete('/gamem'), ['/gamemode']);
+    assert.deepEqual(await complete('/gamemode c'), ['creative']);
+    assert.deepEqual(await complete('Tes'), ['Testeur']);
+  }
+  const sword = from('1.20.5') ? 'diamond_sword[enchantments={sharpness:5}]' : from('1.13') ? 'diamond_sword{Enchantments:[{id:"minecraft:sharpness",lvl:5s}]}' : 'diamond_sword 1 0 {ench:[{id:16,lvl:5}]}';
+  await type('clear @s').catch(() => {});
+  assert.match(await type(`give @s ${sword}`), /commands\.give\.success/, `${version}: /give`);
+  assert.deepEqual([held().name, held().enchants.map((e) => e.lvl)], ['diamond_sword', [5]], `${version}: the item given`);
+  assert.match(await type('enchant @s unbreaking 2'), /commands\.enchant\.success/, `${version}: /enchant`);
+  assert.equal(held().enchants.length, 2);
+  assert.match(await type('enchant @s smite'), /commands\.enchant\.failed\.incompatible/, `${version}: /enchant with one it excludes`);
+  assert.match(await type('enchant @s power'), /commands\.enchant\.failed\.incompatible/, `${version}: /enchant on another's item`);
+  assert.match(await type(`setblock ~ ~3 ~ ${from('1.13') ? 'red_wool' : 'wool 14'}`), /commands\.setblock\.success/, `${version}: /setblock`);
+  assert.match(await type('fill ~ ~3 ~ ~2 ~3 ~ stone'), /commands\.fill\.success/, `${version}: /fill`);
+  assert.match(await type('xp add @s 5 levels'), /commands\.experience\.add\.levels/, `${version}: /xp`);
+  assert.equal(player.level, 5);
+  assert.match(await type('kill @e[type=pig'), /argument\.entity\.options\.unterminated.*command\.context\.here/, `${version}: a refusal and its context`);
+  assert.match(await type('title @s title {"text":"Titre","color":"gold"}'), /commands\.title\.show\.title/, `${version}: /title`);
+  assert.match(await type('gamemode creative'), /commands\.gamemode\.success\.self/, `${version}: /gamemode`);
+  if (!from('1.13')) {
+    assert.match(await type('testforblock ~ ~3 ~ stone'), /found the block/);
+    assert.match(await type('gamemode 0 @p[r=10,m=1]'), /commands\.gamemode\.success/, `${version}: the options of its selectors`);
+  }
+  await stop();
+  assert.deepEqual([network, errors.map((e) => e?.message ?? String(e))], [[], []], `${version}: what a guest is sent, the server's errors`);
+  process.stderr.write(`${version}: its commands, its tree and its answers\n`);
+}
+
 async function main() {
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.mkdirSync(scratch, { recursive: true });
   if (args.includes('--vanilla')) return vanilla();
   const only = arg('--only');
   if (!only || only !== 'extras') await traceAndTree();
+  if (!only || only === 'extras') await extras();
 }
 
 const keepAlive = setInterval(() => {}, 1000);

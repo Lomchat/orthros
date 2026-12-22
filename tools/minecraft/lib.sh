@@ -191,4 +191,6 @@ mc_check_dist() { # <dist>
   node "$root/tools/minecraft/first-download.mjs" "$1" --check --cache "$base/cache/first-download"
   # (single player's redstone tables, read from the game's own classes: those lock.json client.redstoneTables pins)
   node "$root/tools/minecraft/redstone-tables.mjs" --check "$1/../node_modules/flying-squid/dist/lib/redstone" > /dev/null
+  # (what its commands know of the game — tags, components —, from the game's own data: lock.json client.commandTables)
+  node "$root/tools/minecraft/command-tables.mjs" --check "$1/../node_modules/flying-squid/dist/lib/commands" > /dev/null
 }

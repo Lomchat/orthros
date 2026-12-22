@@ -710,6 +710,7 @@ loot replace block 2 100 2 container.40 mine 0 99 0 diamond_pickaxe
 loot replace block 2 100 2 nosuch mine 0 99 0 diamond_pickaxe
 loot replace entity @s hotbar.4 mine 0 99 0 diamond_pickaxe
 loot replace entity @s hotbar.9 mine 0 99 0 diamond_pickaxe
+!wait 900
 !inv
 setblock 2 100 2 air
 clear @s
@@ -807,6 +808,29 @@ setblock 5 101 0 redstone_block
 !command 5 100 0
 gamerule commandBlockOutput true
 fill 5 100 0 5 101 2 air
+# (a chain of them: each one after the other, a conditional one only after a success; a repeating one, always active)
+setblock 6 100 4 chain_command_block[facing=east]{auto:1b,Command:"time add 5"}
+setblock 7 100 4 chain_command_block[facing=east,conditional=true]{auto:1b,Command:"kill @e[type=pig]"}
+setblock 8 100 4 chain_command_block[facing=east,conditional=true]{auto:1b,Command:"time add 1000"}
+setblock 9 100 4 chain_command_block[facing=east]{auto:1b,Command:"setblock ~ ~2 ~ gold_block"}
+setblock 10 100 4 chain_command_block[facing=east]{Command:"time add 1000"}
+setblock 5 100 4 command_block[facing=east]{Command:"time set 100"}
+setblock 5 101 4 redstone_block
+!wait 300
+time query daytime
+!command 5 100 4
+!command 6 100 4
+!command 7 100 4
+!command 8 100 4
+!command 9 100 4
+!command 10 100 4
+!block 9 102 4
+setblock 5 100 6 repeating_command_block{auto:1b,Command:"setblock ~ ~2 ~ gold_block"}
+!wait 300
+!command 5 100 6
+!block 5 102 6
+fill 5 100 4 10 102 6 air
+time set 6000
 
 # --------------------------------------------------------------- the server's suggestions
 ? /

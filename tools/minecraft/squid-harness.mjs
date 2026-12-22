@@ -108,6 +108,8 @@ export function loadSquid(tree, { squid, anvil } = {}) {
       startingPearls: false, Server: LocalServer, ...options,
     });
     serv.looseProtocolMode = true;
+    // (minecraft-data has no login packet before 1.16: an empty one in the page's data, scripts/makeOptimizedMcData.mjs)
+    serv.mcData.loginPacket ??= {};
     serv.restored = [];
     serv.on('sectionsRestored', ({ chunkX, chunkZ, ys, made }) => serv.restored.push([chunkX, chunkZ, ys, made]));
     if (!serv.pluginsReady) await new Promise((resolve) => serv.once('pluginsReady', resolve));

@@ -67,3 +67,12 @@ export const officialServer = (version, pin, { serverDir } = {}) => {
 /** The Java to run a server's classes with: `--java`, ORTHROS_JAVA, else the JDK of its major version, else java */
 export const javaFor = (javaMajor, given) => given ?? process.env.ORTHROS_JAVA
   ?? [`/usr/lib/jvm/java-${javaMajor}-openjdk-amd64/bin/java`].find(j => fs.existsSync(j)) ?? 'java'
+
+/** The reports and the data an official server's own generator (net.minecraft.data.Main) writes of itself, in `dir`: reports/items.json, data/minecraft/tags/... */
+export const serverData = (version, pin, dir) => {
+  const { classpath } = officialServer(version, pin)
+  fs.mkdirSync(dir, { recursive: true })
+  execFileSync(javaFor(pin.javaMajor), ['-Xmx1500m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), 'net.minecraft.data.Main', '--reports', '--server', '--output', dir],
+    { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] })
+  return dir
+}
