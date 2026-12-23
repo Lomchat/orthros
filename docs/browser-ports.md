@@ -4833,7 +4833,8 @@ chunk, loaded for a browser world alone, goes from 194.2 to 263.5 KB in brotli: 
 commands (14 of them their tables), 1 for the jukebox. Each part was seen in a browser on its own tree, and the
 assembled one in one French session (143 s, SwiftShader): carts made by `/summon`, a pig on one, `/kill` spilling a chest's, `/give` with
 components, a refused `/enchant`, an error's place, a jukebox's notes, the world opened again with its cart and rider; no page error,
-no request outside the site.
+no request outside the site. The release built from the source patches by `build.sh` gives the same files as the development
+build of that tree, build stamps apart (single player's chunk to the byte).
 
 ### The inventory screens after an evening's play
 
