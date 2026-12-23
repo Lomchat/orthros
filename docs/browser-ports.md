@@ -4922,7 +4922,7 @@ still is not moved, only the blocks that hold it are looked at: the floor dug un
 the players, nor builds a block object for each block it meets. In Node, 250 cows cost a tick 10.1 ms in r23, 0.35 now. A survival world in a savanna: 62 animals
 with a render distance of 8 chunks (289), 0.3 ms a tick for them all; 102 with 12 (625), 0.45. In the page (SwiftShader, 2 to 4 frames a second, so all of it cold):
 a tick of 1.5 ms with 150 to 250 of them about the player (0.2 without), and 250 in sight cost a frame 10 ms of script (5 to 8 without, 16 with), 60 of them the same within what
-such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 8 KB more in brotli (275), the title screen and a join as in r23 (648.6 and 1,780.1 KB).
+such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 8.2 KB more in brotli (275.9), the title screen and a join as in r23 (648.7 and 1,780.0 KB).
 
 `max-entities` (100, given by the client) stops nothing here: only Space Squid's own `/summonMany` and `/pile` read it.
 
@@ -4945,7 +4945,8 @@ made by the page's own generator (26.3's, whose trees and flowers are not all 1.
 game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves; an animal's days; the packets of ten versions; the cost.
 The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd).
 In a browser (SwiftShader, one page, fr-FR), a new world of the seed 12345: pigs among sunflowers, eight armadillos of a savanna, cows and pale wolves in a taiga, brown ones in a
-forest; no page error, no request outside the site. Not seen: a real GPU, a second browser.
+forest; 70 blocks gone by the keyboard, the client's animals the server's all along; the world left and opened again with the same ones, none twice; no page error, no request
+outside the site. Not seen: a real GPU, a second browser.
 
 ### Minecraft client r22
 
