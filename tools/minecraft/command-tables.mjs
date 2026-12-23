@@ -2,8 +2,8 @@
 // What the browser's single player (Space Squid, the client's dependency @zardoy/flying-squid: its commands, from
 // Orthros' dependency patch of it) needs to know of its game version to read and answer commands as the game does, and
 // minecraft-data lacks: the tags of items, blocks, entity types and enchantments (#planks in /clear and /fill,
-// @e[type=#skeletons], the items an enchantment supports and the enchantments it excludes), the items each data component
-// is of by default, their rarity, the names that are an item's and not its block's. Read from the reports and the data
+// @e[type=#skeletons], the items an enchantment supports and the enchantments it excludes), each item's data
+// components of its own and their values, their rarity, the names that are an item's and not its block's. Read from the reports and the data
 // the vanilla server of lock.json `client.redstoneTables` writes of itself (its own data generator, net.minecraft.data.Main
 // --reports --server; official-server.mjs: Mojang's pinned jar, downloaded once into the builds' cache) — read, never
 // served. Generated once per game version and kept in the dependency patch (dist/lib/commands/tables.json), checked by
@@ -40,18 +40,22 @@ if (!args.includes('--check')) {
     };
     const items = Object.entries(JSON.parse(fs.readFileSync(path.join(work, 'reports/items.json'), 'utf8')));
     const blocks = JSON.parse(fs.readFileSync(path.join(work, 'reports/blocks.json'), 'utf8'));
-    const components = {}, rarity = {};
-    for (const [id, item] of items) {
-      for (const c of Object.keys(item.components)) (components[short(c)] ??= []).push(short(id));
-      const r = item.components['minecraft:rarity'];
+    // each component's values as the report writes them (JSON), and the items each is of; `all`: those of every item
+    const values = {}, rarity = {};
+    for (const [id, { components }] of items) {
+      for (const [c, value] of Object.entries(components)) ((values[short(c)] ??= {})[JSON.stringify(value)] ??= []).push(short(id));
+      const r = components['minecraft:rarity'];
       if (r !== 'common') (rarity[r] ??= []).push(short(id));
     }
-    // (a component of every item is a word, its items a list)
-    const all = Object.keys(components).filter((c) => components[c].length === items.length);
+    const all = Object.keys(values).filter((c) => Object.values(values[c]).flat().length === items.length);
+    // (of every item, codecs.js knows the value: none but the attributes' own, as the others' `{ value: 'items' }`)
+    const NO_ATTRIBUTES = '{"modifiers":[]}';
+    const own = Object.entries(values).filter(([c]) => c === 'attribute_modifiers' || !all.includes(c))
+      .map(([c, of]) => [c, Object.fromEntries(Object.entries(of).filter(([v]) => v !== NO_ATTRIBUTES).map(([v, names]) => [v.replaceAll('minecraft:', ''), names.join(' ')]))]);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify({
       tags: Object.fromEntries(['item', 'block', 'entity_type', 'enchantment'].map((r) => [r, tags(r)])),
-      components: { '': all.join(' '), ...Object.fromEntries(Object.entries(components).filter(([c]) => !all.includes(c)).map(([c, names]) => [c, names.join(' ')])) },
+      components: { '': all.join(' '), ...Object.fromEntries(own) },
       rarity: Object.fromEntries(Object.entries(rarity).map(([r, names]) => [r, names.join(' ')])),
       // (an item and a block of one name, its name the item's: item.minecraft.wheat)
       itemNames: items.filter(([id, { components: c }]) => blocks[id] && !String(c['minecraft:item_name']).includes('"block.')).map(([id]) => short(id)).join(' ')

@@ -151,6 +151,13 @@ async function type({ bots, ears, blockAt, commandBlock, component, second, slow
       if (what === 'wait') { await sleep(Number(rest[0])); return []; }
       if (what === 'slot') { bot._client.write('held_item_slot', { slotId: Number(rest[0]) }); await sleep(100); return []; }
       if (what === 'block') return [await blockAt(rest.map(Number))];
+      // (a container used, its window as the player has it: vanilla closes one at its next tick)
+      if (what === 'open') { bot._client.write('block_place', { hand: 0, location: new Vec3(...rest.map(Number)), direction: 1, cursorX: 0.5, cursorY: 1, cursorZ: 0.5, insideBlock: false, worldBorderHit: false, sequence: 1 }); await until('a window', () => bot.currentWindow); return []; }
+      if (what === 'window') {
+        await sleep(200);
+        const w = bot.currentWindow;
+        return [w ? { window: w.type, holds: w.slots.slice(0, w.inventoryStart).flatMap((item, i) => (item ? [[i, item.name, item.count]] : [])) } : { window: null }];
+      }
       if (what === 'command') return [masked(await commandBlock(rest.map(Number)), new Map())];
       if (what === 'inv') {
         await sleep(150);
@@ -374,7 +381,8 @@ async function traceAndTree() {
       const { refused, stack, broken } = given(serv, `stone[${name}=${value}]`);
       if (refused !== undefined) return { refused };
       if (broken) return { broken };
-      return { saved: stack === undefined ? null : saved(stack.components?.value[`minecraft:${name}`] ?? { type: 'end' }) };
+      const kept = stack?.components?.value[`minecraft:${name}`];
+      return { saved: kept ? saved(kept) : null };
     },
   });
   // (what the dedicated server has and Space Squid has not: its other commands)
@@ -387,8 +395,8 @@ async function traceAndTree() {
   for (const [i, [line, there]] of recorded.trace.entries()) {
     const here = trace[i]?.[1];
     if (SINGLE_PLAYER[line]) { assert.ok(SINGLE_PLAYER[line](JSON.stringify(here)), `${line}: ${JSON.stringify(here)}`); continue; }
-    // (its default value, or taken as a syntax error by the game: nothing more is known of it)
-    if (there[0]?.saved === null || there[0]?.refused === null) { if (('saved' in here[0]) !== ('saved' in there[0])) failures.push(`${line}\n    ${JSON.stringify(here)}, in vanilla ${JSON.stringify(there)}`); continue; }
+    // (taken as a syntax error by the game: nothing more is known of it)
+    if (there[0]?.refused === null) { if (('saved' in here[0]) !== ('saved' in there[0])) failures.push(`${line}\n    ${JSON.stringify(here)}, in vanilla ${JSON.stringify(there)}`); continue; }
     const d = difference(same(VARIES(line, JSON.parse(JSON.stringify(here)))), same(VARIES(line, ours(there))), words);
     count++;
     if (d) failures.push(`${line}\n    ${d}`);
@@ -438,7 +446,7 @@ const SINGLE_PLAYER = {
 /** what a trace does not show */
 async function extras() {
   if (!arg('--version')) await enchantments();
-  if (!arg('--version')) { await noCheats(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); await savedStacks(); }
+  if (!arg('--version')) { await noCheats(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); await savedStacks(); await savedMobs(); }
   for (const v of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.6']) if (!arg('--version') || arg('--version') === v) await olderVersion(v);
 }
 /** what the player was told since: the components, plain */
@@ -630,6 +638,33 @@ async function savedStacks() {
   assert.deepEqual(player.inventory.slots.filter(Boolean).map((s) => [s.name, s.count, s.components?.length ?? 0]), [['white_banner', 1, 0], ['diamond', 5, 0]], 'the inventory, saved');
   await stop();
   process.stderr.write('a stack that cannot be written: its component alone is lost\n');
+}
+
+/** mobs given passengers, a UUID and gear by /summon: all of them back when the world is reopened, each once, as they were */
+async function savedMobs() {
+  const folder = path.join(scratch, 'mobs');
+  const start = () => h.start(folder, { generation: { name: 'superflat', options: { seed: SEED } }, logging: false });
+  let { serv, player, stop } = await start();
+  const { x, y, z } = player.position.floored();
+  const summon = (id, nbt) => serv.handleCommand(`summon ${id} ${x} ${y} ${z} ${nbt}`);
+  await summon('pig', '{NoAI:1b,CustomName:\'"Monture"\',Passengers:[{id:"chicken",NoAI:1b,CustomName:\'"Cavalier"\',Passengers:[{id:"rabbit",NoAI:1b}]}]}');
+  await summon('cow', '{NoAI:1b,UUID:[I;1,2,3,4],HandItems:[{id:"diamond_sword"},{id:"nosuch"}],ArmorItems:[{},{},{id:"iron_chestplate",components:{damage:5}},{}]}');
+  await serv.handleCommand('enchant @e[type=cow] sharpness 3');
+  const mobs = () => Object.values(serv.entities).filter((e) => e.type === 'mob').map((e) => [e.name, e.customName?.text ?? e.customName, e.equipment.map((i) => i && [i.name, i.enchants.map((n) => n.lvl).join(), i.componentMap.get('damage')?.data])]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const before = mobs();
+  assert.deepEqual(before.map(([name]) => name), ['chicken', 'cow', 'pig', 'rabbit']);
+  assert.deepEqual(before[1][2].filter(Boolean), [['diamond_sword', '3', undefined], ['iron_chestplate', '', 5]]);
+  // (twice: what is read is written again)
+  for (let i = 0; i < 2; i++) {
+    await serv.saveEverything();
+    await stop();
+    ({ serv, player, stop } = await start());
+    await until('the mobs, back', () => mobs().length === 4, 3000).catch(() => {});
+    assert.deepEqual(JSON.stringify(mobs()), JSON.stringify(before), 'the mobs of the world reopened');
+  }
+  assert.ok('success' in await serv.commands.use('kill 00000001-0000-0002-0000-000300000004'), 'by its UUID');
+  await stop();
+  process.stderr.write('mobs summoned with passengers, a UUID and gear: back with the world\n');
 }
 
 /** a world of an earlier version: its tree as its own clients read it, the items and blocks of its time, the answers through the network's serializer (a guest's) */

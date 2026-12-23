@@ -114,8 +114,8 @@ about the game that let the client behave as it does, no file of the game:
   (`RedStoneWireBlock` and the other blocks', `CollectingNeighborUpdater`, `LevelTicks`, the pistons' `PistonBaseBlock`,
   `PistonStructureResolver`, `PistonMovingBlockEntity`, `MovingPistonBlock`, `PistonHeadBlock`) are ported from that
   server's classes read with `javap`;
-- what single player's commands need of 1.21.4 (the tags of the items, blocks, entity types and enchantments, the data
-  components each item has by default, the items' rarities, the names that are an item's and not its block's), read from the
+- what single player's commands need of 1.21.4 (the tags of the items, blocks, entity types and enchantments, each
+  item's own data components and their values, the items' rarities, the names that are an item's and not its block's), read from the
   reports and the data pack the 1.21.4 server's own generator writes by `tools/minecraft/command-tables.mjs`, checked by
   `lock.json` `client.commandTables` (Space Squid's dependency patch: `dist/lib/commands/tables.json`); the commands' rules
   (`GiveCommand`, `EnchantCommand` and the others, `EntitySelectorParser`, `ItemParser`, `ComponentPredicateParser`,

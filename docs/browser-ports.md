@@ -10776,10 +10776,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   its codec, refused as the game refuses it (`No key pattern in MapLike[{color:"red"}]`); a stack in `/summon`'s or
   `/setblock`'s NBT, or in a save, loses what is wrong in it and nothing else (`ItemStack.parse`). A component that cannot
   be written all the same (a guest's game may send one) is left out of the save, with a line in the log (`itemNbt.js`
-  `isWritable`): until then one such stack stopped every later save of the world, in silence. 1.20.5 to 1.21.3 and 1.21.5 to
+  `isWritable`): until then one such stack stopped every later save of the world, in silence. A component given its item's own value
+  (`stone[max_stack_size=64]`) is no part of the stack, in a command as in a save (`PatchedDataComponentMap.set`): the stack is a
+  plain one and joins the others. 1.20.5 to 1.21.3 and 1.21.5 to
   1.21.6 have their own components and forms (`codecs.js` by version, `itemNbt.js` `componentsOf` for the network's). What the game knows and
-  minecraft-data lacks — the tags of items, blocks, entity types and enchantments, each item's default components, the
-  rarities — is `commands/tables.json` (67 KB, 11 KB on the wire, in single player's own chunk), read from the 1.21.4
+  minecraft-data lacks — the tags of items, blocks, entity types and enchantments, each item's own
+  components and their values, the rarities — is `commands/tables.json` (97 KB, 14 KB on the wire, in single player's own chunk), read from the 1.21.4
   server's own reports and data pack by `node tools/minecraft/command-tables.mjs --out <Space Squid's dist/lib/commands>`
   (`--check`, which a build runs: `lock.json` `client.commandTables`).
   The tree (`declare_commands`, from 1.13) holds the commands the player's level allows — a world without cheats: `/help`,
@@ -10794,15 +10796,24 @@ no account of the game's publisher — single player (an Orthros account's priva
   Space Squid's own commands (`/ping`, `/modpe`, `/version`, `/bug`, `/selector`, `/night`, `/day`, `/velocity`, `/portal`,
   `/pile`, `/attach`, `/warp`, `/home`, `/sethome`, `/changeworld`, `/setdata`, `/mv`, `/enderfight`, `/playsoundforall`,
   `/testwindow`, `/setblockaction`, `/recipe`, `/summonMany`, `/gm`, `/diff`, `/testforblock`) are `serv.commands.add`'s, as before: they run for who types them
-  — an operator, but for `/ping`, `/modpe`, `/version` and `/bug`, which change nothing (`/home` and `/sethome` too, which are `/warp`) —,
+  — an operator, `/home` and `/sethome` included, which move a player as `/warp` does; anybody for `/ping`, `/modpe`, `/version` and
+  `/bug` alone, which change nothing —,
   answer in English or in French, and are neither in the tree nor in `/help` (`/testforblock` is the game's own before 1.13).
   Before 1.13 a player types the 1.21.4 forms, and the old ones Space Squid knew: `/gamemode 1`, `/give @p wool 3 14 {…}`,
   `/setblock … chest 2 replace {…}`, `/fill … wool 3 replace stone 1`, `/clear @p wool 14 5`, `/effect @p speed 10 1`, `@p[r=10,m=1,c=1]`.
-  For other modules: `serv.summon(world, id, position, nbt)` and `serv.summoners[id]` (an entity a module makes its own way),
+  `/summon` plays of an entity's NBT its name, `Tags`, `Rotation`, `Motion`, `Health`, `NoAI`, `NoGravity`, `Invulnerable`, `UUID` (one
+  of each in the world), what a mob holds and wears (`HandItems`, `ArmorItems`; `equipment` from 1.21.5: shown, enchanted by
+  `/enchant`, saved), an item's stack, its delay and age, an orb's value, a TNT's `fuse` (none: off at once, as the game's), and its
+  `Passengers`, each an entity of its own put on top of it: mobs do not ride here, one with its AI comes down (`serv.summon` takes them out of the mob's own
+  NBT: an entity saved with any stays asleep in the world's file). A container that `/setblock` or `/fill` clears is emptied in the
+  windows that show it, and they close when its block is another; the two halves of a chest join and part by the redstone
+  engine's `ChestBlock.updateShape`, the right one first in the window.
+  For other modules: `serv.summon(world, id, position, nbt)` and `serv.summoners[id]` (an entity a module makes its own way:
+  `(world, position, nbt, { velocity, yaw, pitch })`),
   `serv.applyEntityNbt`, `serv.entityNbt`, `serv.selectorOf(text).find(source)`, `serv.enchantmentRules`, `player.sendCommands()`.
   A command costs 0.03 to 0.1 ms in Node, about 1 ms with components (6 ms the first time), nothing between two of them;
   a ring of chain command blocks, walked `max_command_sequence_length` (65,536) steps as the game does, 28 ms each time.
-  Checked without a browser by `node tools/minecraft/squid-commands-check.mjs <client tree>` (~1.5 min): the 1,700 lines of
+  Checked without a browser by `node tools/minecraft/squid-commands-check.mjs <client tree>` (~1.5 min): the 1,800 lines of
   `squid-commands-list.txt` typed by a player — each command's successes and refusals, syntax errors, selectors, arguments,
   suggestions, command blocks, 615 values of the item components (refused in the same words, or saved the same, written,
   read back and sent) — and everything the player and a second one are told, hold and see, equal to what a vanilla
@@ -10810,10 +10821,14 @@ no account of the game's publisher — single player (an Orthros account's priva
   commands' tree equal to its own; `/enchant` over the 42 enchantments and 1,384 items, their levels and each beside every
   other, against the game's data files; a world without cheats; Space Squid's own commands; a command block's screen;
   thirteen versions from 1.8.8 to 1.21.6, their packets through the network's serializer, and from 1.20.5 the same component
-  values, each one taken kept and sent; a world saved with a stack that cannot be written.
+  values, each one taken kept and sent; a world saved with a stack that cannot be written, another with mobs given passengers, a
+  UUID and gear, reopened twice.
   Not there: the game's other commands (`/execute`, `/data`, `/tag`, `/locate`…); `/loot` from the tables Space Squid has
   (chests, the smelted, what a block drops), its entities' and fishing's approximate; `scores`, `advancements` and `predicate` in a selector find nobody, a text's
-  `score` and command storage are empty (Space Squid has none of them).
+  `score` and command storage are empty (Space Squid has none of them). The rest of an entity's NBT is kept in the world's save and
+  matched by `nbt=`, but not played: a baby (`IsBaby`, `Age`), a falling block's `BlockState`, an armour stand's pose and arms, a villager's
+  trade, attributes, effects, drop chances…; what a mob wears does not protect it nor fall at its death, and one summoned
+  without NBT comes without the gear the game gives it (a skeleton's bow).
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
