@@ -256,6 +256,8 @@ const ACTS = {
         await d.hold('air');
         await d.cmd(`gamerule doMobLoot ${rule}`);
         await d.horse(kind, `${TAME},${nbt}`);
+        // (out of reach of what it leaves)
+        await d.stand([8, Y, 16]);
         await d.cmd('kill @e[tag=h]');
         await d.note(`a ${kind} (${nbt})${rule ? '' : ', doMobLoot off'}`, { lying: ['leather', 'bone'] });
         await d.step(22);
@@ -558,6 +560,7 @@ async function squidActor(name) {
   const tagged = (tag) => Object.values(serv.entities).filter((e) => (e.tags ?? new Set(e.savedNbt?.Tags?.value?.value)).has(tag)).at(-1);
   const step = async (n) => { for (let i = 0; i < n; i++) await tick(); await sleep(2); };
   const stackOf = (item, n) => new serv.PrismarineItem(serv.mcData.itemsByName[item].id, n);
+  await run('gamerule naturalRegeneration false');
   const d = actor(bot, rec, {
     step, tick: step, wait: () => sleep(12),
     async cmd(c, quiet) {
