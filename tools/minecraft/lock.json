@@ -237,6 +237,15 @@
       "file": "entityTables.json",
       "sha256": "eacf6dadf7c3b753c8bd1faf52ef111f0985cfb2c43ce26491ab3ed1990bb436"
     },
+    "creatureTables": {
+      "server": "redstoneTables",
+      "generator": "tools/minecraft/creature-tables.mjs, from the vanilla data pack inside the server client.redstoneTables pins, and of the one before its animals changed (1.20.5: the armadillo, more wolves) — read, never served",
+      "output": "dist/lib/creatures/tables.json of the client's single player server (Space Squid: patches/@zardoy__flying-squid@0.0.141.patch), in single player's own chunk",
+      "about": "the animals born with a chunk: each biome's (their weights and groups), how likely a chunk has some, the blocks they are born on, the biomes that give a rabbit, a fox, a frog or a wolf its coat",
+      "before": { "1.20.5": { "version": "1.20.4", "server": { "url": "https://piston-data.mojang.com/v1/objects/8dd1a28015f51b1803213892b50b7b4fc76e594d/server.jar", "sha1": "8dd1a28015f51b1803213892b50b7b4fc76e594d", "size": 49150256 }, "javaMajor": 17 } },
+      "file": "tables.json",
+      "sha256": "a2bf43be65c102609d36eb6ba35c4a3ace921f12b30791ff96c661717c529c2f"
+    },
     "lightTables": {
       "server": "redstoneTables",
       "generator": "tools/minecraft/light-tables.mjs (with DumpLightTables.java), run on the vanilla server client.redstoneTables pins, its names given back from its mappings \u2014 read, never served",

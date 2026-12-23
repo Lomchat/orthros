@@ -1,8 +1,9 @@
 // The web client's single player (Space Squid: @zardoy/flying-squid, Orthros' patch of it) and a mineflayer bot, both
 // from a built client tree (dev.sh's or build.sh's), joined in memory as the client joins them (its customServer.ts and
 // customClient.js): what squid-check.mjs and squid-redstone-check.mjs run their checks on, without a browser.
-//   const h = loadSquid(tree, { squid, anvil, windows, chunk })   an editable copy of the dependency (dev.sh dep-patch; anvil:
-//                                                 prismarine-provider-anvil, windows: prismarine-windows, chunk: prismarine-chunk) run in place of
+//   const h = loadSquid(tree, { squid, anvil, windows, chunk, worldgen })   an editable copy of the dependency (dev.sh dep-patch;
+//                                                 anvil: prismarine-provider-anvil, windows: prismarine-windows, chunk:
+//                                                 prismarine-chunk, worldgen: minecraft-worldgen) run in place of
 //                                                 the installed one — its own requires answered from the installed
 //                                                 package's place —, to check a change before it is committed
 //   const { serv, bot, player, stop, join } = await h.start(worldFolder, options, before)
@@ -52,10 +53,10 @@ const redirect = (installed, copy) => {
   };
 };
 
-export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
+export function loadSquid(tree, { squid, anvil, windows, chunk, worldgen } = {}) {
   const req = createRequire(path.join(tree, 'package.json'));
   if (squid) redirect(path.dirname(req.resolve('flying-squid/package.json')), squid);
-  for (const [name, copy] of Object.entries({ 'prismarine-provider-anvil': anvil, 'prismarine-windows': windows, 'prismarine-chunk': chunk })) {
+  for (const [name, copy] of Object.entries({ 'prismarine-provider-anvil': anvil, 'prismarine-windows': windows, 'prismarine-chunk': chunk, 'minecraft-worldgen': worldgen })) {
     if (copy) redirect(path.dirname(createRequire(req.resolve('flying-squid/package.json')).resolve(`${name}/package.json`)), copy);
   }
   // (the bot's physics is off: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the client
@@ -139,7 +140,8 @@ export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
     bot._client.emit('connect');
     await new Promise((resolve, reject) => { bot.once('spawn', resolve); bot.once('end', reject); bot.once('kicked', reject); });
     // (the client spawns before the server's login is over: its inventory comes after the first chunks)
-    await until('the player in the world on the server', () => serv.players[0]?.inWorld);
+    // (longer where the land is made first: the generator's workers, its data read)
+    await until('the player in the world on the server', () => serv.players[0]?.inWorld, options.generation?.name === 'noise' ? 60000 : 5000);
     // (an event of 1.20.3)
     if (serv.mcData.version['>=']('1.20.3')) assert.equal(bot.levelChunksLoadStarts, 1, 'the login says the level\'s chunks come (game event 13)');
     // (the server quits — its player let go at once over the in-memory channel, the client's Save and Quit waits for it)

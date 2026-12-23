@@ -41,6 +41,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.*;
 import net.minecraft.world.level.chunk.storage.*;
 import net.minecraft.world.level.dimension.end.EnderDragonFight;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.feature.EndSpikeFeature;
 import net.minecraft.world.level.storage.*;
 import net.minecraft.world.phys.AABB;
@@ -110,6 +111,8 @@ final class WorldImportTerrain extends MinecraftServer {
    * its records have of them is all there is; the carts those records have, by their UUID. */
   private final Map<String, List<ChunkPos>> generated = new HashMap<>();
   private final Set<UUID> carts = new HashSet<>();
+  /** Those of them whose animals are the browser world's too (since r24): what its records have of them is all there is. */
+  private final Map<String, Set<ChunkPos>> born = new HashMap<>();
   private long blocks, stored;
 
   /** Whether the browser showed the game's own block `made` as `saved`: a block newer than 1.21.4, another in its place. */
@@ -132,7 +135,7 @@ final class WorldImportTerrain extends MinecraftServer {
       saved.sort(Comparator.<ChunkPos>comparingInt(p -> p.x() >> 3).thenComparingInt(p -> p.z() >> 3).thenComparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
       for (int from = 0; from < saved.size(); from += BATCH) {
         List<ChunkPos> batch = saved.subList(from, Math.min(saved.size(), from + BATCH));
-        load(level, batch);
+        loadLand(level, batch);
         List<Saved> read = new ArrayList<>();
         for (ChunkPos pos : batch) {
           CompoundTag tag; RegionFile region = open.get(regions.resolve("r." + pos.getRegionX() + "." + pos.getRegionZ() + ".mca"));
@@ -158,7 +161,7 @@ final class WorldImportTerrain extends MinecraftServer {
       List<ChunkPos> left = new ArrayList<>(generated.getOrDefault(level.dimension().identifier().getPath(), List.of())); left.removeAll(new HashSet<>(saved));
       for (int from = 0; from < left.size(); from += BATCH) {
         List<ChunkPos> batch = left.subList(from, Math.min(left.size(), from + BATCH));
-        load(level, batch); for (ChunkPos pos : batch) withoutCarts(level, pos); settle(level, batch);
+        loadLand(level, batch); for (ChunkPos pos : batch) withoutCarts(level, pos); settle(level, batch);
       }
       stored += saved.size();
     } finally { for (RegionFile region : open.values()) region.close(); }
@@ -168,6 +171,16 @@ final class WorldImportTerrain extends MinecraftServer {
     for (ChunkPos pos : chunks) level.getChunkSource().addTicketWithRadius(TicketType.UNKNOWN, pos, 0);
     for (ChunkPos pos : chunks) level.getChunk(pos.x(), pos.z());
     while (level.getChunkSource().pollTask()) { } // (a chunk's entities are found once the task that follows it has run)
+  }
+  /** The same, none of the game's own animals in those where the browser world has had its own: a chunk is given its animals as it is
+   * finished, unless the rule says no (NaturalSpawner.spawnMobsForChunkGeneration) — not its structures' mobs. */
+  private void loadLand(ServerLevel level, List<ChunkPos> chunks) {
+    Set<ChunkPos> had = born.getOrDefault(level.dimension().identifier().getPath(), Set.of());
+    load(level, chunks.stream().filter(pos -> !had.contains(pos)).toList());
+    List<ChunkPos> without = chunks.stream().filter(had::contains).toList(); if (without.isEmpty()) return;
+    var rules = level.getGameRules(); Boolean was = rules.get(GameRules.SPAWN_MOBS);
+    rules.set(GameRules.SPAWN_MOBS, false, this);
+    try { load(level, without); } finally { rules.set(GameRules.SPAWN_MOBS, was, this); }
   }
   /** Their light up to date; then out of memory, written. */
   private void settle(ServerLevel level, List<ChunkPos> chunks) {
@@ -330,6 +343,8 @@ final class WorldImportTerrain extends MinecraftServer {
       for (JsonElement biome : config.getAsJsonArray("laterBiomes")) server.laterBiomes.add(biome.getAsString());
       for (var entry : config.getAsJsonObject("generated").entrySet()) for (JsonElement at : entry.getValue().getAsJsonArray())
         server.generated.computeIfAbsent(entry.getKey(), dimension -> new ArrayList<>()).add(new ChunkPos(at.getAsJsonArray().get(0).getAsInt(), at.getAsJsonArray().get(1).getAsInt()));
+      for (var entry : config.getAsJsonObject("born").entrySet()) for (JsonElement at : entry.getValue().getAsJsonArray())
+        server.born.computeIfAbsent(entry.getKey(), dimension -> new HashSet<>()).add(new ChunkPos(at.getAsJsonArray().get(0).getAsInt(), at.getAsJsonArray().get(1).getAsInt()));
       for (JsonElement uuid : config.getAsJsonArray("carts")) { int[] ints = new Gson().fromJson(uuid, int[].class); server.carts.add(UUIDUtil.uuidFromIntArray(ints)); }
       for (ServerLevel level : server.getAllLevels()) {
         Path saved = regions.resolve(level.dimension().identifier().getPath());
