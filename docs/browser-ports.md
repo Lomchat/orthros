@@ -4834,7 +4834,7 @@ nothing for the light, a pane of glass (prismarine-chunk made it with no sky lig
 beside a lamp. Checked by opening with r22's server and client worlds this one saved (rock over a cave, a torch on it; 1.21.4, 1.18.2, 1.16.5 and
 1.12.2): the light is right there (in 1.17.1 r22 draws its own worlds wrong already). 36 generated chunks: 5.7 KB each, 3.5 ms to save, as on r22.
 
-**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning, no crops, no random
+**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning (the animals born with the land since r24: below), no crops, no random
 ticks, no mob burning by day; its spawners still ignore light, as their own comment says: rules not written, not light's defect.
 
 **On the client**, the light of these worlds, 1.14 and later, is drawn as the server tells it: `ServerLightSession` (minecraft-renderer,
@@ -4879,6 +4879,61 @@ it in the drawing; a torch 0.5 and 0.6 to 4; a `/fill` of 32,768 blocks 7 to 22 
 and the meshes; 1.5 s and 0.42 on r22); TNT 14.6 and 8.2 over its whole explosion; a generated chunk 0.7 (median of 25; 13.8 at most, the first ones); a lamp blinking at
 the corner of four chunks 0.3 to 0.6 and 0.6 to 2.8 at each change, 1.8.8 to 1.20.4 alike. Reading a chunk's light in the client takes 2.8 ms less (a copy of its bytes, no longer each block set). Single player's
 chunk is 3.6 KB more in brotli (261.4), the title screen 648.5 and a join 1,780.0 KB (ceilings 667 and 1,825).
+
+### Single player: the animals born with the land
+
+Since r24 a browser world's new land has its animals, as the game's. There was no natural spawning at all: no animal but by an egg, a
+command or a spawner. Space Squid's dependency patch, `dist/lib/creatures/` and `modules/creatures.js`; `patches/minecraft-worldgen.patch`
+gives a chunk the biomes of the cells beside it (`biomesAround`).
+
+**Born as the game makes them** (`creatures/worldSpawn.js`: `NoiseBasedChunkGenerator.spawnOriginalMobs`, `NaturalSpawner.
+spawnMobsForChunkGeneration`, 1.21.4). One chunk in ten, as it is made, gets a herd of its biome's. All of it is drawn from the world's seed and the
+chunk's place, by two of the game's own random sources, so it is not only alike: **on the same land they are the same animals**, at the
+same places, turned the same way, with the same coats, the same young ones, the same fox with the same egg in its mouth and
+the same horse's health, speed and jump. On the land a vanilla server had made, @EXACT@.
+The biomes' lists, weights, groups, chances, the blocks each is born on and the biomes that give a coat are the vanilla data pack's
+(`creatures/tables.json`, `tools/minecraft/creature-tables.mjs`; a version before 1.20.5 has the lists of then), what a block is to an animal that looks for a place
+worked out from its shape (`creatures/placement.js`: the game's answer for the 27,866 states of 1.21.4). None in a flat world (`FlatLevelSource`), in the
+End, nor in a chunk a world already has: a world of r23 keeps its empty land, its new land has them. None either with the rule
+`spawn_mobs` off: 1.21.4 made them all the same, the game has listened to the rule since (26.4's `NaturalSpawner`).
+
+**Which ones**: sheep, pigs, chickens, cows, horses, rabbits, wolves, mooshrooms, and those Space Squid did not play: **llamas, goats, foxes, pandas,
+parrots, ocelots, turtles, polar bears, frogs and armadillos** (their life is a wandering animal's: health, drops, experience, voices, coats; no
+taming, no charge, no nest, no swimming home; a parrot walks). That is every creature a biome of 1.21.4 gives its new land but two: the donkey — made as soon
+as `MOB_DEFS` has it, its draws are there — and the Nether's strider, which walks on lava. Not born with the land in the game either, and not played: axolotls,
+squids and fish (they come with time), bees (their nests), camels and cats (villages), sniffers, allays.
+
+**Saved once.** A chunk's animals go to its record in `entities/` as it is made, whoever asked for it, before anybody has the chunk
+(`entityStore.js` `keepGenerated`; the mineshafts' chest minecarts with them: those of a chunk made and put away before a player had it were lost). A page closed
+before the land itself was written makes the land again and not them. The record says so (`flyingsquidGenerated` 2; 1: its carts alone, r22 and r23's), and
+the copy of the world to an account (`WorldImportTerrain.java`) makes those chunks with the game's own rule off: the browser's animals, not
+those and the game's beside them. A world saved by r24 opens in r23, which plays the kinds it knows and keeps the others in the file.
+
+**Their days** (`creatures/life.js`), after the game's goals, without its paths: mostly they stand; a stroll one tick in 120 to a place within ten blocks, on grass
+if there is some, never into water nor off a cliff; a look at a player or about; a run when hurt, from who did it (nothing ran before); a young one after its elders, grown up
+in 20 minutes; a wolf and those who saw it, a polar bear, a zombified piglin struck strike back (that had been lost). Their own voices, a hurt's and a death's in place of the player's.
+One an egg, a spawner or a bare `/summon` makes has a coat of its own; one of a saved world or of a `/summon`'s NBT the coat it says (`creatures/looks.js`, by
+each version's indexes). A sheep leaves its colour's wool, a shorn one none, a young one nothing.
+
+**What they cost.** Further than 32 blocks from every player an animal is asleep, as in the game (`Mob.checkDespawn`'s `noActionTime`); one that stands
+still is not moved, only the blocks that hold it are looked at: the floor dug under it, it falls at the next tick. A move no longer looks at every entity of the world to find
+the players, nor builds a block object for each block it meets. @COST@
+
+`max-entities` (100, given by the client) stops nothing here: since r20 only Space Squid's own `/summonMany` and `/pile` read it.
+
+**In the client** (real servers too): before 1.21.5 a frog and a cat were drawn by the later registries' order (a cold frog warm, a warm one temperate), and a wolf of 1.20.5
+to 1.21.4 always pale (`mobVariants.ts`).
+
+Not done: the climates' coats of 1.21.5's cows, pigs, chickens and sheep (their registries are not sent in single player). **The monsters and the later spawns**
+(`NaturalSpawner.spawnForChunk`, each tick), left to the owner: since r23 there is the light they need (`light/`: `getRawBrightness`), and
+`creatures/placement.js` answers for their places. They would still need: the mob caps by category and by player (`SpawnState`, `LocalMobCapCalculator`: 70 monsters over 289 chunks), the biomes'
+monster lists and their costs in the tables, each monster's own rule (`Monster.isDarkEnoughToSpawn`, a slime's chunk, a drowned's river), a search for paths — a zombie that
+walks straight into a wall is no danger —, burning by day, and the spawners' light rules; the despawn is there. Peaceful, the default difficulty and
+the night's bed already know monsters.
+
+Checked by `tools/minecraft/squid-creatures-check.mjs` (@CHECKTIME@) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
+made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's): @LAND@; saves; an animal's days; the packets of ten versions; the cost.
+@BROWSER@
 
 ### Minecraft client r22
 
