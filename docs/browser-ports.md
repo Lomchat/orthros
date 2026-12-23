@@ -10377,7 +10377,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     `pagehide`: best effort, a closing page does not wait) and at Save and Quit. The client's 2 s autosave option and
     Space Squid's own 60 s clock save are gone. Between saves the world's changed chunks are still written every second
     (prismarine-world), its players and its entities with them, all as they are at that moment (`serv.saveTogether`; until
-    r22 the players a second later, and a cart's contents not at all), and all of them a second after an inventory or what a
+    r22 the players a second later, and a cart's contents not at all: each player's data taken before its file is read, a
+    chunk encoded before its region file's turn), and all of them a second after an inventory or what a
     cart holds changed — the browser's stand-in for
     the save the game makes as its window closes: a page closed without leaving the world brings back a block mined and
     its item in the inventory together, a chest emptied and the cart its items went to (the player's file was written every
@@ -10805,8 +10806,11 @@ no account of the game's publisher — single player (an Orthros account's priva
   put in a cart had them nowhere, six hopper carts under full chests lost 1,900 emeralds of 10,000 in 20 s; copies of the
   world's files taken while they run now hold every one —. In the page, a file written goes to IndexedDB whole, and each
   chunk saved asked for it four times: under a slow page those copies queued for up to a minute in front of the players' file
-  and the entities'; a file now has one on its way and one after it at most (`src/browserfs.ts`, and browserfs' patch, whose
-  `sync` forgot what was written while it ran). A number read as `CompoundTag` reads it, whatever type it was
+  and the entities'; a file now has one on its way and one after it at most (`src/worldFileCopies.ts`, and browserfs' patch, whose
+  `sync` forgot what was written while it ran); whoever opens, reads, moves or removes that file waits for them, and so does
+  Save and Quit (10 s at most) — a world opened again before the second copy could be read without its last chunks, then
+  written back so. A click that comes after its cart has gone and before the tick that closes the window moves nothing
+  (`handleContainerClick`'s `stillValid`: the stack went into the dead cart). A number read as `CompoundTag` reads it, whatever type it was
   written with (`lib/nbtValues.js`: `{Fuel:100000}` is -31072), an entity that cannot be written left out with a word in the
   log, and a region file's writes going on after one that failed (prismarine-provider-anvil: one such `/summon` stopped every
   later save of its region). A right click on a stack of the player's own with a container open put the half that stays

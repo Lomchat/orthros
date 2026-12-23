@@ -8,8 +8,8 @@
 // and opened again while riding, mobs saved as passengers, what breaks a cart and what it leaves, the place its rider is told
 // when it goes, a rider's fall and its respawn, a vehicle that is not played kept; (kinds) each kind saved, a loot table, a
 // window, TNT set off, a command edited, a mineshaft's cart; (saves) what a cart holds never lost nor doubled: by a page
-// closed without leaving the world, by a value out of range, by a click, in the versions before 1.17; (versions) the older
-// ones.
+// closed without leaving the world, by a value out of range, by a click (in a cart that has just gone too), in the versions
+// before 1.17; (versions) the older ones.
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--anvil <copy>] [--windows <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> --vanilla [--port 26101]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-harness.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
@@ -1619,6 +1619,85 @@ async function saves() {
     await until(`${version}: the carts back`, () => again.carts().length === 4);
     assert.deepEqual(again.sums(), there, `${version}: what a page closed without leaving the world kept`);
     await again.stop();
+  });
+
+  // ---- the same while a player keeps moving stacks from its inventory to a cart and back, hoppers and hoppers' carts run and
+  // chunks are saved all along: what the players, the carts and the chests are saved as is of one moment, whenever it stops
+  await part('what the players, the carts and the chests hold saved at the same moment', async () => {
+    const folder = path.join(scratch, 'moment');
+    const w = await open(folder, '1.21.4');
+    const { serv, bot, player } = w;
+    await stand(w);
+    for (const x of [1, 3]) {
+      await w.set(x, y + 1, 2, 'chest');
+      await w.fill(x, y + 1, 2, 'chest', new Array(27).fill(null).map(() => w.item('emerald', 64)));
+      await w.summon('hopper', x + 0.5, y, 2.5);
+      await w.set(x + 8, y, 2, 'hopper');
+      const over = await w.summon('chest', x + 8.5, y + 1, 2.5, '{NoGravity:1b}');
+      for (let i = 0; i < 27; i++) over.slots[i] = w.item('emerald', 64);
+    }
+    const cart = await w.summon('chest', 4.5, y, 5.5);
+    for (let i = 9; i < 36; i++) player.inventory.updateSlot(i, w.item('diamond', 64));
+    await w.openCart(cart);
+    const there = w.sums();
+    await serv.saveEverything();
+    let on = true;
+    const busy = (async () => {
+      for (let i = 0; on; i++) {
+        await w.tick();
+        for (const x of [-14, 2, 18]) for (const z of [-14, 2, 18]) player.world.saveAt(at(x, y, z));
+        bot._client.write('window_click', { windowId: player.windowId, slot: i % 54 < 27 ? 27 + i % 27 : i % 27, mouseButton: 0, mode: 1, stateId: -1, changedSlots: [], cursorItem: undefined });
+        await sleep(5);
+      }
+    })();
+    const copies = [];
+    for (let i = 0; i < 6; i++) {
+      // (between two saves: what is read is all of the last one)
+      await new Promise((resolve) => player.world.once('doneSaving', resolve));
+      await sleep(350);
+      copies.push(`${folder}-${i}`);
+      fs.cpSync(folder, copies[i], { recursive: true });
+    }
+    on = false;
+    await busy;
+    assert.deepEqual(w.sums(), there, 'nothing lost while it was played');
+    await w.stop();
+    for (const copy of copies) {
+      const again = await open(copy, '1.21.4');
+      await until('the carts back', () => again.carts().length === 5);
+      assert.deepEqual(again.sums(), there, 'what a page closed without leaving the world kept');
+      await again.stop();
+    }
+  });
+
+  // ---- a cart gone as a click in its window comes, before the server's next tick closes it: a stack put in it was lost with it
+  // (ServerGamePacketListenerImpl.handleContainerClick: containerMenu.stillValid)
+  await part('a click in the window of a cart that has just gone moves nothing', async () => {
+    const w = await open(path.join(scratch, 'gone'), '1.21.4', { savingInterval: false });
+    const { serv, bot, player } = w;
+    await stand(w);
+    for (const [kind, size] of [['chest', 27], ['hopper', 5]]) for (const [how, slot, mode] of [['a shift-click', size, 1], ['the stack on the cursor', 2, 0]]) for (const goes of ['broken', 'removed']) {
+      const cart = await w.summon(kind, 4.5, y, 4.5);
+      cart.slots[1] = w.item('emerald', 5);
+      player.inventory.updateSlot(9, w.item('diamond', 64));
+      await w.openCart(cart);
+      const window = player.customWindow;
+      const click = (slot, mode) => bot._client.write('window_click', { windowId: player.windowId, slot, mouseButton: 0, mode, stateId: -1, changedSlots: [], cursorItem: undefined });
+      if (mode === 0) {
+        click(size, 0);
+        await until('the stack on the cursor', () => window.selectedItem);
+      }
+      if (goes === 'broken') cart.kill();
+      else serv.vehicles.remove(cart);
+      click(slot, mode);
+      await sleep(30);
+      await w.tick(2);
+      const { diamond, emerald } = w.sums();
+      assert.deepEqual([diamond, emerald, player.customWindow], [64, 5, undefined], `${how}, a ${kind}'s cart ${goes}: all there, its window closed`);
+      for (const e of Object.values(serv.entities)) if (e.name === 'item') e.destroy();
+      for (let i = 9; i < 45; i++) player.inventory.updateSlot(i, null);
+    }
+    await w.stop();
   });
 
   // ---- a value out of its type's range: read as the vanilla 1.21.4 server does (its /data get after the same /summon), and
