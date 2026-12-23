@@ -18,7 +18,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSquid, sleep, until } from './squid-harness.mjs';
-import { FLOOR_Y, squidStage, useCommand, vanillaServer, vanillaStage } from './vanilla-harness.mjs';
+import { FLOOR_Y, squidStage, useCommand, vanillaStage } from './vanilla-harness.mjs';
+import { vanillaServer } from './vanilla-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -1137,8 +1138,7 @@ async function main() {
   const names = Object.keys(SCENARIOS).filter(n => !only || only.split(',').includes(n));
   if (args.includes('--vanilla')) {
     const port = Number(arg('--port') ?? 26004);
-    const server = await vanillaServer(port, path.join(scratch, 'vanilla'));
-    server.port = port;
+    const server = await vanillaServer({ dir: path.join(scratch, 'vanilla'), port });
     const registry = h.req('prismarine-registry')('1.21.4');
     const recorded = readTraces();
     try {

@@ -12,7 +12,7 @@
 // before 1.17; (versions) the older ones.
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--anvil <copy>] [--windows <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> --vanilla [--port 26101]   records the traces: a scratch
-//     vanilla 1.21.4 server (vanilla-harness.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
+//     vanilla 1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
 //     at a time (/tick) — but a cart a player rides, which the game never freezes, and what the clients are told: read on the running game, slowed
 //     down
 // --squid, --anvil, --windows: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
@@ -23,7 +23,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { loadSquid, sleep, until, within } from './squid-harness.mjs';
-import { FLOOR_Y, playerActions, squidStage, useCommand, vanillaServer, vanillaStage } from './vanilla-harness.mjs';
+import { FLOOR_Y, playerActions, squidStage, useCommand, vanillaStage } from './vanilla-harness.mjs';
+import { vanillaServer } from './vanilla-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -2020,7 +2021,7 @@ async function main() {
   const names = Object.keys(SCENARIOS).filter((n) => !only || only.includes(n));
   if (args.includes('--vanilla')) {
     const port = Number(arg('--port') ?? 26101);
-    const server = await vanillaServer(port, path.join(scratch, 'vanilla'));
+    const server = await vanillaServer({ dir: path.join(scratch, 'vanilla'), port });
     server.port = port;
     const registry = h.req('prismarine-registry')('1.21.4');
     const recorded = readTraces();

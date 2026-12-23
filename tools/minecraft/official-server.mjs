@@ -102,3 +102,12 @@ export const namedServer = (version, pin, { java = javaFor(pin.javaMajor), cache
   })
   return { named, classpath: [named, ...classpath.filter((c) => c !== versionJar)].join(':') }
 }
+
+/** The reports and the data an official server's own generator (net.minecraft.data.Main) writes of itself, in `dir`: reports/items.json, data/minecraft/tags/... */
+export const serverData = (version, pin, dir) => {
+  const { classpath } = officialServer(version, pin)
+  fs.mkdirSync(dir, { recursive: true })
+  execFileSync(javaFor(pin.javaMajor), ['-Xmx1500m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), 'net.minecraft.data.Main', '--reports', '--server', '--output', dir],
+    { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] })
+  return dir
+}

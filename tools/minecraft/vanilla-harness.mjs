@@ -1,15 +1,8 @@
 // What the checks of the browser's single player against the game (squid-redstone-check.mjs, squid-minecart-check.mjs)
-// share of the game's side: a scratch vanilla 1.21.4 server with its remote console, and the player's packets as a client
-// sends them, the same to both servers.
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import net from 'node:net';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { javaFor, officialServer } from './official-server.mjs';
+// share: the same stage on Space Squid and on the scratch vanilla server (vanilla-server.mjs), and the player's packets as a
+// client sends them, the same to both.
 import { sleep, until } from './squid-harness.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 /** a scenario's floor: stone, 32 × 128 blocks from 0 0 */
 export const FLOOR_Y = 10;
 
@@ -67,79 +60,6 @@ export const openedWindow = (bot) => {
   return () => id;
 };
 
-/** RCON (the game's remote console): a command, its answer */
-export const rconClient = async (port, password) => {
-  const socket = net.connect(port, '127.0.0.1');
-  await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject); });
-  let buffer = Buffer.alloc(0), id = 0;
-  const waiting = new Map();
-  socket.on('data', (data) => {
-    buffer = Buffer.concat([buffer, data]);
-    while (buffer.length >= 4) {
-      const len = buffer.readInt32LE(0);
-      if (buffer.length < len + 4) break;
-      const rid = buffer.readInt32LE(4);
-      const body = buffer.subarray(12, len + 2).toString('utf8');
-      buffer = buffer.subarray(len + 4);
-      waiting.get(rid)?.(body);
-      waiting.delete(rid);
-    }
-  });
-  const send = (type, body) => new Promise((resolve) => {
-    const rid = ++id;
-    const payload = Buffer.from(body, 'utf8');
-    const packet = Buffer.alloc(14 + payload.length);
-    packet.writeInt32LE(10 + payload.length, 0);
-    packet.writeInt32LE(rid, 4);
-    packet.writeInt32LE(type, 8);
-    payload.copy(packet, 12);
-    waiting.set(rid, resolve);
-    socket.write(packet);
-  });
-  await send(3, password);
-  return { run: (c) => send(2, c), close: () => socket.destroy() };
-};
-
-/** A scratch vanilla 1.21.4 server (lock.json client.redstoneTables.server: official-server.mjs) in `dir` on 127.0.0.1:<port>,
- * RCON on <port>+1, 1 GB of heap at most: { rcon, stopServer, log, pid }; stopped with this process at the latest */
-export async function vanillaServer(port, dir) {
-  const pin = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8')).client.redstoneTables;
-  const { classpath, javaMajor } = officialServer(pin.version, { server: pin.server, javaMajor: pin.javaMajor });
-  fs.mkdirSync(dir, { recursive: true });
-  const password = `check${process.pid}`;
-  fs.writeFileSync(path.join(dir, 'eula.txt'), 'eula=true\n');
-  fs.writeFileSync(path.join(dir, 'server.properties'), [
-    `server-ip=127.0.0.1`, `server-port=${port}`, 'online-mode=false', 'level-type=minecraft\\:flat', 'generate-structures=false',
-    'spawn-protection=0', 'enable-rcon=true', `rcon.port=${port + 1}`, `rcon.password=${password}`, 'max-players=2',
-    'view-distance=4', 'simulation-distance=4', 'difficulty=peaceful', 'gamemode=creative', 'spawn-monsters=false',
-    'spawn-animals=false', 'spawn-npcs=false', 'sync-chunk-writes=false', 'enable-command-block=true', 'level-name=world'
-  ].join('\n') + '\n');
-  const java = spawn(javaFor(javaMajor), ['-Xmx1024m', '-Xms256m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), 'net.minecraft.server.Main', '--nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
-  let log = '', exited = false;
-  java.stdout.on('data', (b) => { log += b; });
-  java.stderr.on('data', (b) => { log += b; });
-  java.once('exit', () => { exited = true; });
-  // (whatever happens, this server is stopped with the check: its own process, by its PID)
-  process.once('exit', () => { if (!exited) java.kill('SIGKILL'); });
-  let rcon;
-  try {
-    await until('the vanilla server started, its remote console listening', () => {
-      if (exited) throw new Error(`the vanilla server stopped:\n${log.slice(-2000)}`);
-      return /Done \(/.test(log) && /RCON running/.test(log);
-    }, 180000);
-    rcon = await rconClient(port + 1, password);
-  } catch (e) {
-    java.kill('SIGKILL');
-    throw e;
-  }
-  const stopServer = async () => {
-    try { await rcon.run('stop'); } catch {}
-    rcon.close();
-    await Promise.race([new Promise((r) => (exited ? r() : java.once('exit', r))), sleep(20000).then(() => java.kill('SIGKILL'))]);
-  };
-  return { rcon, stopServer, log: () => log, pid: java.pid };
-}
-
 // ------------------------------------------------------------------------------------------------ the same stage on both
 /** Space Squid in memory (squid-harness.mjs), stepped by hand (its tick interval stopped), as the vanilla stage below: the
  * day, the weather and the random ticks held, a floor of stone, the player beside it */
@@ -158,6 +78,8 @@ export async function squidStage(h, world, options = {}) {
   for (const [rule, value] of [['advance_time', false], ['advance_weather', false], ['random_tick_speed', 0], ['spawn_mobs', false]])
     serv.setGameRule?.(rule, value);
   serv.setTime?.(6000);
+  // (its places loaded, as the vanilla server's are forced to: /fill refuses one that is not — argument.pos.unloaded)
+  for (let x = 0; x < 2; x++) for (let z = 0; z < 8; z++) await serv.overworld.getColumn(x, z);
   await cmd(`fill 0 ${FLOOR_Y} 0 31 ${FLOOR_Y} 127 stone`);
   await player.teleport(new Vec3(-2, FLOOR_Y + 1, 0));
   return {

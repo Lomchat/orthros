@@ -692,7 +692,8 @@ async function survival() {
   // (what the client was told, as the game's translation keys)
   const said = [];
   bot._client.on('system_chat', (p) => said.push(p.content?.type ? nbt.simplify(p.content) : p.content));
-  const lastSaid = (key) => said.findLast((c) => c?.translate === key);
+  // (a refusal in red, or as CommandSourceStack.sendFailure sends it: in the `extra` of an empty red text)
+  const lastSaid = (key) => said.findLast((c) => c?.translate === key || c?.extra?.[0]?.translate === key);
   const command = async (text) => { bot._client.write('chat_command', { command: text }); await settle(); };
   const respawn = () => bot._client.write('client_command', { actionId: 0, payload: 0 });
   const effect = (name) => player.effects[serv.mcData.effectsByName[name].id];

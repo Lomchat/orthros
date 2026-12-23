@@ -193,4 +193,6 @@ mc_check_dist() { # <dist>
   node "$root/tools/minecraft/redstone-tables.mjs" --check "$1/../node_modules/flying-squid/dist/lib/redstone" > /dev/null
   # (and where its vehicles seat their riders: client.ridingTables)
   node "$root/tools/minecraft/riding-tables.mjs" --check "$1/../node_modules/flying-squid/dist/lib/vehicles" > /dev/null
+  # (what its commands know of the game — tags, components —, from the game's own data: lock.json client.commandTables)
+  node "$root/tools/minecraft/command-tables.mjs" --check "$1/../node_modules/flying-squid/dist/lib/commands" > /dev/null
 }

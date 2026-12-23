@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` its server and stage), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.4` (Mojang's server of private worlds; `minecraft-server-26.3` and `-26.1.2` before it: the way back, the tables read in their classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4779,8 +4779,8 @@ Not changed, and why:
   item icons' drawing under SwiftShader.
 - **A 26.4 client at 2 fps timed out after a 40,000-block `/fill` around it**: a test artifact (the meshing kept the main
   thread past the keep-alive); not changed.
-- **Minecarts do not ride rails in single player** (since r22 they do: "Single player minecarts, rails and riding"), and
-  **`/give` takes no item components**: limits of Space Squid, the same on r20.
+- **Minecarts do not ride rails in single player**, and **`/give` takes no item components**: limits of Space Squid, the
+  same on r20 (on r22 they do and it does: "Single player minecarts, rails and riding" and "Single player commands" below).
 
 ### The inventory screens after an evening's play
 
@@ -7588,7 +7588,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   Filtering and order as the game's (`matchesSubStr`: the start of the text or of a part after `.` `_` `/`; ids by path
   in `minecraft:`; those starting with the typed word first). In plain chat, Tab completes the online players' names and
   the server's chat completions (`chat_suggestions`: add, remove, set); the `@` pings only behind their option. A server
-  without a command tree (Space Squid, before 1.13) keeps its own answers for the word at the cursor in the same list
+  without a command tree (before 1.13; Space Squid too until r22) keeps its own answers for the word at the cursor in the same list
   (asked on each edit, or by Tab when the Command Suggestions option is off). A node's suggestion provider is read where
   node-minecraft-protocol decodes it (`extraNodeData.suggestionType`): the plugins' commands (Bukkit's `args`) and the
   game's custom ones (`/function`, bossbar ids, `/tag … remove`) ask the server. Brigadier's parser code is ported under
@@ -10899,6 +10899,84 @@ no account of the game's publisher — single player (an Orthros account's priva
   (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
   cart through a Nether portal (a rider does not go through either); boats and mounts;
   the experiment's own behaviour; a cart does not burn in the client's eyes.
+- **Single player commands** (r22, Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
+  `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
+  `/help`, `/kick`, `/kill`, `/loot`, `/msg`, `/tell` and `/w`, `/particle`, `/playsound`, `/say`, `/seed`, `/setblock`, `/summon`,
+  `/teleport` and `/tp`, `/time`, `/title`, `/weather`, `/ban`, `/ban-ip`, `/banlist`, `/deop`, `/op`, `/pardon`, `/pardon-ip`, `/stop` —
+  read, refused and answered as the vanilla 1.21.4 server does, in the player's language. `commands/brigadier.js` is
+  Brigadier (`StringReader`, `CommandDispatcher.parse`, suggestions, `getSmartUsage`), a command written as its usage lines:
+
+      serv.commands.game.register('give', 2, ['<targets:players> <item:item_stack>* <count:integer(1)>*'], run, { aliases })
+
+  (`*`: what is typed so far runs; `(a|b)`: literals; the number: the permission level; `run(source, args, literals)` returns
+  the command's result, throws `error(key, ...args)` for a refusal, says its answer with `source.success(component)`).
+  `source.js` is `CommandSourceStack`: a player, a command block or the console, its position, rotation and level, its
+  feedback (`send_command_feedback`; the grey line to the other operators, `[Testeur : …]`, in a world open to LAN too — on
+  a vanilla server `log_admin_commands` only rules the server's own log) and a refusal's two lines, the second the place
+  of the error (`...nd @s nosuch<--[HERE]`, clicked to have the command back). `arguments.js`: the game's argument types —
+  positions (`~`, `^`), rotations, block states with properties and NBT, block predicates with tags, entity types, effects,
+  sounds, particles with their options, components, times, slots —, `selector.js` `EntitySelectorParser` with every option,
+  `items.js` the item argument (from 1.20.5 its components, `diamond_sword[enchantments={sharpness:5},!lore]`, NBT before)
+  and `/clear`'s predicate (`*[damage~{…}|custom_name]`, `ItemSubPredicates`: what a container, a bundle, a firework or a book
+  holds), `json.js` the text components' reader, `nbtPath.js` the path of a text's `nbt`. `codecs.js` holds the game's codecs
+  (DataFixerUpper's: a value's canonical form, what is wrong with it in the game's words, what is left of it without its wrong
+  parts): every item component's, a stack's, a text's, a particle's options'. A component's value a command gives goes through
+  its codec, refused as the game refuses it (`No key pattern in MapLike[{color:"red"}]`); a stack in `/summon`'s or
+  `/setblock`'s NBT, or in a save, loses what is wrong in it and nothing else (`ItemStack.parse`). A component that cannot
+  be written all the same (a guest's game may send one) is left out of the save, with a line in the log (`itemNbt.js`
+  `isWritable`): until then one such stack stopped every later save of the world, in silence. A component given its item's own value
+  (`stone[max_stack_size=64]`) is no part of the stack, in a command as in a save (`PatchedDataComponentMap.set`): the stack is a
+  plain one and joins the others. 1.20.5 to 1.21.3 and 1.21.5 to
+  1.21.6 have their own components and forms (`codecs.js` by version, `itemNbt.js` `componentsOf` for the network's). What the game knows and
+  minecraft-data lacks — the tags of items, blocks, entity types and enchantments, each item's own
+  components and their values, the rarities — is `commands/tables.json` (97 KB, 14 KB on the wire, in single player's own chunk), read from the 1.21.4
+  server's own reports and data pack by `node tools/minecraft/command-tables.mjs --out <Space Squid's dist/lib/commands>`
+  (`--check`, which a build runs: `lock.json` `client.commandTables`).
+  The tree (`declare_commands`, from 1.13) holds the commands the player's level allows — a world without cheats: `/help`,
+  `/me`, `/msg`, `/tell`, `/w`, and `/seed`, which `SeedCommand` gives everybody in single player —, sent after the login and
+  when the level changes; before 1.19.4 its arguments are named as those versions name them. From 1.17 the client also gets the
+  tags (`#minecraft:stairs` in the chat line). `/give` fills stacks of the item's own size, 100 stacks at most, what does not
+  fit at the player's feet for them alone; `/enchant` asks the registry (`supported_items`, `exclusive_set`, `max_level`;
+  minecraft-data's categories before 1.20.5). A player's level, bar and points are the game's three numbers (`level`, `displayXp`,
+  `xp`: levels given count no points), saved as such. Command blocks (`modules/commandBlocks.js`): impulse, chain and
+  repeating, conditional, always active, their success count and last output the game's, their data sent to the operator who
+  opens their screen (until r22 the screen's buttons stayed off in single player).
+  Space Squid's own commands (`/ping`, `/modpe`, `/version`, `/bug`, `/selector`, `/night`, `/day`, `/velocity`, `/portal`,
+  `/pile`, `/attach`, `/warp`, `/home`, `/sethome`, `/changeworld`, `/setdata`, `/mv`, `/enderfight`, `/playsoundforall`,
+  `/testwindow`, `/setblockaction`, `/recipe`, `/summonMany`, `/gm`, `/diff`, `/testforblock`) are `serv.commands.add`'s, as before: they run for who types them
+  — an operator, `/home` and `/sethome` included, which move a player as `/warp` does; anybody for `/ping`, `/modpe`, `/version` and
+  `/bug` alone, which change nothing —,
+  answer in English or in French, and are neither in the tree nor in `/help` (`/testforblock` is the game's own before 1.13).
+  Before 1.13 a player types the 1.21.4 forms, and the old ones Space Squid knew: `/gamemode 1`, `/give @p wool 3 14 {…}`,
+  `/setblock … chest 2 replace {…}`, `/fill … wool 3 replace stone 1`, `/clear @p wool 14 5`, `/effect @p speed 10 1`, `@p[r=10,m=1,c=1]`.
+  `/summon` plays of an entity's NBT its name, `Tags`, `Rotation`, `Motion`, `Health`, `NoAI`, `NoGravity`, `Invulnerable`, `UUID` (one
+  of each in the world), what a mob holds and wears (`HandItems`, `ArmorItems`; `equipment` from 1.21.5: shown, enchanted by
+  `/enchant`, saved), an item's stack, its delay and age, an orb's value, a TNT's `fuse` (none: off at once, as the game's), and its
+  `Passengers`, each an entity of its own put on top of it: mobs do not ride here, one with its AI comes down (`serv.summon` takes them out of the mob's own
+  NBT: an entity saved with any stays asleep in the world's file). A container that `/setblock` or `/fill` clears is emptied in the
+  windows that show it, and they close when its block is another; the two halves of a chest join and part by the redstone
+  engine's `ChestBlock.updateShape`, the right one first in the window.
+  For other modules: `serv.summon(world, id, position, nbt)` and `serv.summoners[id]` (an entity a module makes its own way:
+  `(world, position, nbt, { velocity, yaw, pitch })`),
+  `serv.applyEntityNbt`, `serv.entityNbt`, `serv.selectorOf(text).find(source)`, `serv.enchantmentRules`, `player.sendCommands()`.
+  A command costs 0.03 to 0.1 ms in Node, about 1 ms with components (6 ms the first time), nothing between two of them;
+  a ring of chain command blocks, walked `max_command_sequence_length` (65,536) steps as the game does, 28 ms each time.
+  Checked without a browser by `node tools/minecraft/squid-commands-check.mjs <client tree>` (~1.5 min): the 1,800 lines of
+  `squid-commands-list.txt` typed by a player — each command's successes and refusals, syntax errors, selectors, arguments,
+  suggestions, command blocks, 615 values of the item components (refused in the same words, or saved the same, written,
+  read back and sent) — and everything the player and a second one are told, hold and see, equal to what a vanilla
+  1.21.4 server answered the same player (`squid-commands-traces.json`, recorded by `--vanilla`: `vanilla-server.mjs`), the
+  commands' tree equal to its own; `/enchant` over the 42 enchantments and 1,384 items, their levels and each beside every
+  other, against the game's data files; a world without cheats; Space Squid's own commands; a command block's screen;
+  thirteen versions from 1.8.8 to 1.21.6, their packets through the network's serializer, and from 1.20.5 the same component
+  values, each one taken kept and sent; a world saved with a stack that cannot be written, another with mobs given passengers, a
+  UUID and gear, reopened twice.
+  Not there: the game's other commands (`/execute`, `/data`, `/tag`, `/locate`…); `/loot` from the tables Space Squid has
+  (chests, the smelted, what a block drops), its entities' and fishing's approximate; `scores`, `advancements` and `predicate` in a selector find nobody, a text's
+  `score` and command storage are empty (Space Squid has none of them). The rest of an entity's NBT is kept in the world's save and
+  matched by `nbt=`, but not played: a baby (`IsBaby`, `Age`), a falling block's `BlockState`, an armour stand's pose and arms, a villager's
+  trade, attributes, effects, drop chances…; what a mob wears does not protect it nor fall at its death, and one summoned
+  without NBT comes without the gear the game gives it (a skeleton's bow).
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
