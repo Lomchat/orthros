@@ -10644,7 +10644,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   site. Not done (the rails' shapes, detector and activator rails since r22, below): comparators reading
   item frames (Space Squid's are inert), jukeboxes, lecterns, chiseled bookshelves, sculk sensors (nothing fills a crafter
   either: hoppers pass it by); sculk sensors, lightning rods, lecterns' and crafters' redstone; dispensing armour,
-  boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces, brewing stands and minecarts; a furnace's comparator signal follows
+  boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces and brewing stands (minecarts since r22); a furnace's comparator signal follows
   Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow);
   chain and repeating command blocks.
 - **Single player pistons** (`src-patches/0188-single-player-pistons.patch`, 2026-12-20, wave 7, on the redstone engine above: the dependency patch of
@@ -10802,17 +10802,39 @@ no account of the game's publisher — single player (an Orthros account's priva
   what stands still: a redstone torch, a redstone block, a lever, a button or a wire set powered. (1.8 to 1.12 worlds
   did not open at all in Node: their registry has no login packet, which `playerLogin.js` read; and in 1.8, which confirms no
   teleport, a player teleported once could not move again.)
-  `serv.vehicles` is what the other carts, boats and mounts plug into: `kinds[name] = { item, interact, activate, tick,
-  maxSpeed, slowdown, alongTrack, hurt, broken, removed, analogOutput, displayBlock, save, load… }` (all described at the top of
+  *The carts that carry something* (`vehicles/variants.js`, `vehicles/commandCart.js`: `AbstractMinecartContainer`,
+  `ContainerEntity`, `MinecartChest`, `MinecartHopper`, `MinecartFurnace`, `MinecartTNT`, `MinecartCommandBlock`,
+  `MinecartSpawner`), each placed by its item, a dispenser or `/summon`, by its name of the version, saved in the game's NBT.
+  A chest's (27 slots) and a hopper's (5): opened with the right button, their window closed when they go or are too far;
+  their loot table rolled when something first looks into them; what they hold falls out whatever destroys them; the fuller,
+  the sooner they stop; read by a comparator through a detector rail. What goes from a container to another is one module
+  (`containers/transfer.js`, out of `modules/redstone.js`: `HopperBlockEntity`), blocks and carts alike: hoppers and droppers
+  take from and give to a cart, a hopper cart takes an item a tick of the container above it, or the stacks lying over or
+  around it, until a powered activator rail stops it. A furnace's burns coal or charcoal (3600 ticks each, 32,000 at most),
+  goes away from who lit it, at its own speed, pushing the others. TNT is primed by an activator rail (80 ticks), by fire,
+  explosions or an end at speed (less than 40 ticks), and goes off at once at a wall at speed, after a fall of 3 blocks or by
+  a burning projectile (a fireball, a Flame bow's arrow), stronger the faster it goes; primed, it leaves the rails and what
+  holds them. A command block's runs its command every 4 ticks on a powered activator rail, as itself (`@s`); an operator in
+  creative edits it in the game's screen. A spawner's is the block's spawner (`modules/spawners.js`: `BaseSpawner`, its own
+  ticks, `SpawnPotentials`, the entity's own NBT and place; creative players set it off as in the game; the light and each
+  mob's own rules still ignored). A mineshaft's chest minecarts are the game's, at its places with its loot's seed (they were
+  left out by minecraft-worldgen: its patch tells them with the chunk's block entities, `worldGenerations/noise.js` makes them
+  entities, `modules/entityStore.js` puts them in the world the first time the chunk is used).
+  With them: an explosion sees an entity as the game does (`getSeenPercent`: `Level.clip` over the blocks' boxes), what a
+  broken container holds falls out as `Containers.dropContents` (10 to 30 items at a time, anywhere in its block), a dropper
+  fills the first slot that takes its item, a hopper or a dispenser rolls the loot table of what nobody opened, a spectator
+  takes nothing out of a window, `/kill` takes items away, `@s` is whatever runs the command.
+  `serv.vehicles` is what boats and mounts plug into: `kinds[name] = { item, interact, activate, tick, maxSpeed, slowdown,
+  alongTrack, hurt, destroy, removed, analogOutput, data, save, load… }` (all described at the top of
   `vehicles/minecart.js`; `removed(cart, { destroyed })`: false when it is only put away with its chunk or its rider, what it
   holds staying in it; `container` or `commandBlock` true for a detector rail's comparator), `spawn(kind, world, position,
   { nbt, customName })`, `remove(e)`, `startRiding(rider, vehicle, force)`, `stopRiding(rider)`, `riding` (`placeAround`,
   `positionRider`), `physics`, `tracker`, `all`; an entity's `vehicle` and `passengers`; a player's keys in
   `player.vehicleInput`; `serv.entityToNbt(e)`, `serv.entityFromNbt(world, nbt)`; `serv.itemUseOnHandlers` for an item used on a
   block that is not a block itself. A kind's item is placed, dispensed and dropped, its NBT saved, by being in `kinds`.
-  Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); single player's chunk
-  211.8 KB in brotli, 194.2 before (r21).
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1.75 min): 26 scenarios whose
+  Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
+  other kind (a hopper's the most: 0.6 with 40 items about); single player's chunk 216.7 KB in brotli, 194.2 before (r21).
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~2 min): 35 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
@@ -10822,9 +10844,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   between two walls, blows that push, riders' falls (hay, slime, water, eight types of mobs), water, pistons, a junction switched, 32
   placements among every set of neighbours and 8 up or down a block, carts placed by hand and by dispensers, broken, a cart
   ridden along a launcher, a slope and a curve with its rider's keys and the place it gets off at, and the packets of each
-  tick. A player's cart is never frozen by `/tick freeze`: those two were read on the running game, 5 ticks a second. Then a
+  tick; the others: carts from empty to full slowing down, their comparators, hoppers and droppers both ways (every slot at
+  every tick), furnaces along a curve and a slope, pushing, lit and turned by hand, under water, TNT primed, falling, against a
+  wall, and the carts its blast pushes, half hidden or not, commands, spawners, what each leaves however it ends, what the
+  players are told of each (data, events, windows). A player's cart is never frozen by `/tick freeze`: `ridden` and the two
+  `network` ones were read on the running game, 2 or 5 ticks a second. Then a
   world left while riding and opened again, what breaks a cart and what it leaves, the place its rider is told, teleports, deaths and respawns, a horse and
-  a chest boat the player was saved on; and the same loop in
+  a chest boat the player was saved on; each kind saved and read again, a loot table, a window and what leaves it, TNT set
+  off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; and the
+  same loop, then each kind, in
   1.21.6, 1.20.4, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol (every version single player offers passed
   once). `squid-redstone-check.mjs` shares the vanilla server and the stage (`vanilla-harness.mjs`).
   Checked 2026-12-22 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 86 s, SwiftShader at 9
@@ -10835,10 +10863,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   LAN: the guest sees its host, a pig, an item and the cart, the host on it; the host dies on the cart, its respawn asked for
   at once: at the spawn point, off the cart, walking, where the guest sees it. And (2026-12-23, one page) the cart taken from
   under its rider by `/kill`, then by TNT: standing on the floor, walking off; an empty cart sent along its rail by a
-  sprinting blow.
+  sprinting blow. The six others (2026-12-23, one page of 98 s, SwiftShader at 8 to 13 frames a second), each drawn with its
+  block: a chest's opened with the right button ("Wagonnet de stockage"), emptied; coal in a furnace's: lit, smoking, on its
+  way; a command block's screen with its command, edited, run on an activator rail (its answer in grey in the chat); TNT
+  flashing on another, its crater, the rails left over it; the world left and opened again with them; no page error, no
+  request outside the site.
   With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
-  server refused was counted as walked; a `piston` pushing a cart. Not done: the chest, hopper, furnace, TNT, command block
-  and spawner carts (`kinds`); a cart through a Nether portal (a rider does not go through either); boats and mounts;
+  server refused was counted as walked; a `piston` pushing a cart. Not done: a hopper's cart under a furnace or a brewing stand
+  (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
+  cart through a Nether portal (a rider does not go through either); boats and mounts;
   the experiment's own behaviour; a cart does not burn in the client's eyes; entities saved before 1.17.
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of

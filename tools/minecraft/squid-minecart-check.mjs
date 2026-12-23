@@ -3,13 +3,16 @@
 // dist/lib/redstone/rails.js) against the game's own: tracks set by commands and by a player's hand, carts summoned, put on
 // rails, pushed, ridden, broken — the same on both servers —, each cart's place, motion, rotation and ground, each rail's
 // state read after every tick and compared with what a vanilla 1.21.4 server did (tools/minecraft/squid-minecart-traces.json,
-// recorded with --vanilla). Then what a trace does not show (extras): what the players are told, a world saved and opened
-// again while riding, mobs saved as passengers, what breaks a cart and what it leaves, the place its rider is told when it goes,
-// a rider's fall and its respawn, a vehicle that is not played kept, the older versions.
+// recorded with --vanilla); of the carts that carry something, what they hold — each slot, the fuel, the fuse, a command's
+// count, a spawner's delay — read with it. Then what a trace does not show: (extras) what the players are told, a world saved
+// and opened again while riding, mobs saved as passengers, what breaks a cart and what it leaves, the place its rider is told
+// when it goes, a rider's fall and its respawn, a vehicle that is not played kept; (kinds) each kind saved, a loot table, a
+// window, TNT set off, a command edited, a mineshaft's cart; (versions) the older ones.
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> --vanilla [--port 26101]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-harness.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
-//     at a time (/tick) — but a cart a player rides, which the game never freezes: read at 5 ticks a second
+//     at a time (/tick) — but a cart a player rides, which the game never freezes, and what the clients are told: read on the running game, slowed
+//     down
 // --squid: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -18,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { loadSquid, sleep, until, within } from './squid-harness.mjs';
-import { FLOOR_Y, playerActions, squidStage, vanillaServer, vanillaStage } from './vanilla-harness.mjs';
+import { FLOOR_Y, playerActions, squidStage, useCommand, vanillaServer, vanillaStage } from './vanilla-harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -494,26 +497,277 @@ const SCENARIOS = {
     await d.ticks(2);
     await d.frozen();
     await d.cmd('gamemode creative Testeur');
+  },
+  /** carts with a chest: the fuller, the sooner they stop; a detector rail's comparator reads each; a loaded one pushed by
+   * an empty one, one under water */
+  async chestCarts(d) {
+    const stacks = (n, count = 64) => `Items:[${Array.from({ length: n }, (_, i) => `{Slot:${i}b,id:"minecraft:stone",count:${count}}`).join(',')}]`;
+    for (const [i, items] of ['Items:[]', stacks(1, 1), stacks(13), stacks(27), 'Items:[{Slot:4b,id:"minecraft:ender_pearl",count:16},{Slot:9b,id:"minecraft:iron_sword",count:1}]'].entries()) {
+      const z = 2 + i * 3;
+      await d.cmd(`fill 1 ${Y} ${z} 28 ${Y} ${z} rail[shape=east_west]`);
+      await d.cmd(`setblock 12 ${Y} ${z} detector_rail[shape=east_west]`);
+      await d.cmd(`setblock 12 ${Y} ${z + 1} comparator[facing=north]`);
+      await d.cmd(`setblock 12 ${Y} ${z + 2} redstone_wire`);
+      await d.cart(`c${i}`, 2.5, ON, z + 0.5, `{Motion:[0.32d,0.0d,0.0d],${items}}`, 'chest_minecart');
+    }
+    await d.watch([0, 1, 2, 3, 4].map((i) => [12, Y, 4 + i * 3]));
+    await d.ticks(70);
+    await d.cmd(`fill 1 ${Y} 20 20 ${Y} 20 rail[shape=east_west]`);
+    await d.cart('a', 2.5, ON, 20.5, '{Motion:[0.4d,0.0d,0.0d]}');
+    await d.cart('b', 7.5, ON, 20.5, `{${stacks(20)}}`, 'chest_minecart');
+    await d.cmd(`fill 3 ${Y} 23 18 ${Y} 25 glass`);
+    await d.cmd(`fill 4 ${Y} 24 17 ${Y} 24 rail[shape=east_west,waterlogged=true]`);
+    await d.cart('w', 5.5, ON, 24.5, '{Motion:[0.3d,0.0d,0.0d]}', 'chest_minecart');
+    await d.ticks(60);
+  },
+  /** carts with a hopper: stacks lying along the rail taken in, a chest above emptied an item a tick, stopped by a powered
+   * activator rail until one that is off; hoppers taking from a cart above and giving to one below, a dropper into one */
+  async hopperCarts(d) {
+    await d.cmd(`fill 1 ${Y} 2 28 ${Y} 2 rail[shape=east_west]`);
+    for (const [x, id, count] of [[6, 'stone', 5], [9, 'diamond', 3], [12, 'stone', 64], [17, 'dirt', 7], [23, 'dirt', 9]])
+      await d.cmd(`summon item ${x}.5 ${Y} 2.5 {Item:{id:"minecraft:${id}",count:${count}},PickupDelay:32767s,Motion:[0.0d,0.0d,0.0d]}`);
+    await d.cmd(`setblock 15 ${Y} 2 activator_rail[shape=east_west]`);
+    await d.cmd(`setblock 15 ${Y - 1} 2 redstone_block`);
+    await d.cmd(`setblock 20 ${Y} 2 activator_rail[shape=east_west]`);
+    await d.cart('a', 2.5, ON, 2.5, '{Motion:[0.4d,0.0d,0.0d]}', 'hopper_minecart');
+    // (a chest above the rail; a double one, of two halves)
+    await d.cmd(`fill 1 ${Y} 6 5 ${Y} 6 rail[shape=east_west]`);
+    await d.cmd(`setblock 3 ${Y + 1} 6 chest[facing=north,type=left]`);
+    await d.cmd(`setblock 4 ${Y + 1} 6 chest[facing=north,type=right]`);
+    await d.fill([3, Y + 1, 6], 'cobblestone', 5);
+    await d.fill([4, Y + 1, 6], 'oak_planks', 3);
+    await d.cart('b', 3.5, ON, 6.5, '{}', 'hopper_minecart');
+    // (hoppers: under a cart with a chest, onto one, beside one; a dropper)
+    await d.cmd(`setblock 10 ${Y - 1} 6 hopper[facing=down]`);
+    await d.cmd(`setblock 10 ${Y} 6 rail`);
+    await d.cart('c', 10.5, ON, 6.5, '{Items:[{Slot:3b,id:"minecraft:apple",count:4},{Slot:8b,id:"minecraft:bread",count:2}]}', 'chest_minecart');
+    await d.cmd(`setblock 15 ${Y} 6 rail`);
+    await d.cmd(`setblock 15 ${Y + 1} 6 hopper[facing=down]`);
+    await d.fill([15, Y + 1, 6], 'carrot', 6);
+    await d.cart('e', 15.5, ON, 6.5, '{Items:[{Slot:0b,id:"minecraft:apple",count:4},{Slot:2b,id:"minecraft:carrot",count:63}]}', 'chest_minecart');
+    await d.cmd(`setblock 20 ${Y} 6 rail`);
+    await d.cmd(`setblock 21 ${Y} 6 dropper[facing=west]`);
+    await d.fill([21, Y, 6], 'potato', 9);
+    await d.cart('f', 20.5, ON, 6.5, '{}', 'hopper_minecart');
+    // (a cart with a hopper under one with a chest)
+    await d.cart('g', 25.5, Y, 6.5, '{NoGravity:1b,Enabled:1b}', 'hopper_minecart');
+    await d.cart('h', 25.5, Y + 1, 6.5, '{NoGravity:1b,Items:[{Slot:1b,id:"minecraft:apple",count:3}]}', 'chest_minecart');
+    await d.slots([[3, Y + 1, 6], [4, Y + 1, 6], [10, Y - 1, 6], [15, Y + 1, 6], [21, Y, 6]]);
+    await d.ticks(12);
+    await d.cmd(`setblock 22 ${Y} 6 redstone_block`);
+    await d.ticks(8);
+    await d.cmd(`setblock 22 ${Y} 6 air`);
+    await d.ticks(8);
+    await d.cmd(`setblock 22 ${Y} 6 redstone_block`);
+    await d.ticks(70);
+    await d.cmd('kill @e[type=item]');
+  },
+  /** carts with a furnace: burning, along a curve and a slope, until the fuel ends; pushing another cart; lit by hand, away
+   * from the player, turned back by hand; in water */
+  async furnaceCarts(d) {
+    for (let x = 2; x <= 10; x++) await d.cmd(`setblock ${x} ${Y} 2 rail`);
+    for (let z = 3; z <= 6; z++) await d.cmd(`setblock 10 ${Y} ${z} rail`);
+    await d.cmd(`setblock 10 ${Y} 7 stone`);
+    await d.cmd(`setblock 10 ${Y + 1} 7 rail`);
+    for (let z = 8; z <= 14; z++) await d.cmd(`setblock 10 ${Y} ${z} rail`);
+    await d.cart('a', 2.5, ON, 2.5, '{Fuel:60s,PushX:1.0d,PushZ:0.0d}', 'furnace_minecart');
+    await d.cmd(`fill 13 ${Y} 2 29 ${Y} 2 rail[shape=east_west]`);
+    await d.cmd(`setblock 30 ${Y} 2 stone`);
+    await d.cart('b', 14.5, ON, 2.5, '{Fuel:90s,PushX:0.5d,PushZ:0.25d}', 'furnace_minecart');
+    await d.cart('c', 17.5, ON, 2.5);
+    await d.cart('e', 28.5, ON, 2.5, '{Motion:[-0.2d,0.0d,0.0d]}', 'chest_minecart');
+    await d.cmd(`fill 13 ${Y} 6 24 ${Y} 6 rail[shape=east_west]`);
+    await d.cart('f', 18.5, ON, 6.5, '{}', 'furnace_minecart');
+    await d.cmd(`fill 13 ${Y} 9 26 ${Y} 11 glass`);
+    await d.cmd(`fill 14 ${Y} 10 25 ${Y} 10 rail[shape=east_west,waterlogged=true]`);
+    await d.cart('w', 15.5, ON, 10.5, '{Fuel:200s,PushX:1.0d,PushZ:0.0d}', 'furnace_minecart');
+    await d.ticks(20);
+    await d.interact('f', { item: 'coal', from: [17.5, Y, 8.5] });
+    await d.ticks(20);
+    await d.interact('f', { item: 'stick', from: [25.5, Y, 8.5] });
+    await d.ticks(30);
+    await d.interact('f', { item: 'charcoal', from: [25.5, Y, 4.5] });
+    await d.ticks(45);
+  },
+  /** TNT carts: primed by an activator rail, the rails and what holds them kept, carts around pushed by the blast (those that
+   * cannot be hurt: in the open, behind a wall, half hidden); by a fall from 3 blocks, on slime too, not from less; into a
+   * wall at speed; by its fuse */
+  async tntCarts(d) {
+    await d.cmd(`fill 0 ${Y - 1} 0 31 ${Y - 1} 40 obsidian`);
+    await d.cmd(`fill 1 ${Y} 6 12 ${Y} 6 rail[shape=east_west]`);
+    await d.cmd(`setblock 4 ${Y} 6 activator_rail[shape=east_west]`);
+    await d.cmd(`setblock 4 ${Y - 1} 6 redstone_block`);
+    await d.watch([[1, Y, 6], [3, Y, 6], [4, Y, 6], [4, Y - 1, 6], [5, Y, 6]]);
+    // (its power by its speed is drawn at random)
+    const steady = 'explosion_speed_factor:0.0f';
+    await d.cart('a', 2.5, ON, 6.5, `{Motion:[0.05d,0.0d,0.0d],${steady}}`, 'tnt_minecart');
+    const kept = '{Invulnerable:1b,NoGravity:1b}';
+    await d.cart('b', 6.3, Y + 2, 9.2, kept);
+    await d.cmd(`fill 2 ${Y} 3 6 ${Y} 3 obsidian`);
+    await d.cart('c', 4.4, Y, 1.7, kept);
+    await d.cmd(`fill 0 ${Y} 9 2 ${Y + 2} 9 obsidian`);
+    await d.cart('e', 2.4, Y + 0.4, 10.6, kept);
+    await d.cart('f', 4.5, Y + 3.2, 6.5, kept, 'chest_minecart');
+    await d.cart('g', 11.1, Y, 6.5);
+    await d.ticks(100);
+    // (falls: onto obsidian, slime, a bit less than 3 blocks)
+    await d.cmd(`setblock 14 ${Y - 1} 18 slime_block`);
+    await d.cart('h', 4.5, Y + 3.3, 18.5, `{${steady}}`, 'tnt_minecart');
+    await d.cart('i', 14.5, Y + 9, 18.5, `{${steady}}`, 'tnt_minecart');
+    await d.cart('j', 24.5, Y + 2.5, 18.5, `{${steady}}`, 'tnt_minecart');
+    await d.ticks(30);
+    // (a wall: slowly, at speed; a fuse)
+    await d.cmd(`fill 10 ${Y} 24 10 ${Y + 1} 38 obsidian`);
+    await d.cart('k', 8.5, Y, 25.5, `{Motion:[0.3d,0.0d,0.0d],${steady}}`, 'tnt_minecart');
+    await d.cart('l', 7.9, Y, 35.2, `{Motion:[0.4d,0.0d,0.25d],${steady}}`, 'tnt_minecart');
+    await d.cart('m', 25.5, Y, 25.5, `{fuse:12,explosion_power:1.0f,${steady}}`, 'tnt_minecart');
+    await d.cart('n', 25.5, Y + 0.2, 28.9, kept);
+    // (a stalagmite's tip: two blocks more)
+    await d.cmd(`setblock 17 ${Y} 45 pointed_dripstone`);
+    await d.cart('o', 17.5, Y + 2.2, 45.5, `{${steady}}`, 'tnt_minecart');
+    await d.ticks(30);
+    await d.cmd('kill @e[type=item]');
+  },
+  /** carts with a command block: run every 4 ticks on a powered activator rail, its success count read by a comparator
+   * through a detector rail; not on one that is off */
+  async commandCarts(d) {
+    await d.cmd(`fill 1 ${Y} 2 20 ${Y} 2 rail[shape=east_west]`);
+    await d.cmd(`fill 4 ${Y} 2 6 ${Y} 2 activator_rail[shape=east_west]`);
+    await d.cmd(`setblock 5 ${Y - 1} 2 redstone_block`);
+    await d.cmd(`setblock 10 ${Y} 2 detector_rail[shape=east_west]`);
+    await d.cmd(`setblock 10 ${Y} 3 comparator[facing=north]`);
+    await d.cmd(`setblock 10 ${Y} 4 redstone_wire`);
+    await d.watch([[10, Y, 4], [8, Y, 8], [12, Y, 8]]);
+    await d.cart('a', 1.5, ON, 2.5, `{Motion:[0.4d,0.0d,0.0d],Command:"setblock 8 ${Y} 8 stone"}`, 'command_block_minecart');
+    await d.cmd(`setblock 2 ${Y} 12 activator_rail`);
+    await d.cmd(`setblock 2 ${Y - 1} 12 redstone_block`);
+    await d.cart('b', 2.5, ON, 12.5, `{Command:"/setblock 12 ${Y} 8 stone"}`, 'command_block_minecart');
+    await d.cmd(`setblock 6 ${Y} 12 activator_rail`);
+    await d.cart('c', 6.5, ON, 12.5, `{Command:"setblock 12 ${Y} 9 stone"}`, 'command_block_minecart');
+    await d.ticks(6);
+    await d.cmd(`setblock 12 ${Y} 8 air`);
+    await d.ticks(40);
+  },
+  /** a cart with a spawner: each time its delay is over, the entity it holds where that says, until there are enough */
+  async spawnerCart(d) {
+    await d.stand([6.5, Y, 6.5]);
+    await d.cart('a', 4.5, Y, 4.5, `{Delay:5s,MinSpawnDelay:9s,MaxSpawnDelay:9s,SpawnCount:2s,MaxNearbyEntities:3s,RequiredPlayerRange:16s,SpawnRange:4s,SpawnData:{entity:{id:"minecraft:pig",NoAI:1b,Pos:[6.5d,${Y}.0d,2.5d]},custom_spawn_rules:{}}}`, 'spawner_minecart');
+    await d.cart('b', 25.5, Y, 25.5, `{Delay:3s,MinSpawnDelay:9s,MaxSpawnDelay:9s,SpawnCount:1s,RequiredPlayerRange:16s,SpawnData:{entity:{id:"minecraft:cow",NoAI:1b,Pos:[24.5d,${Y}.0d,22.5d]},custom_spawn_rules:{}}}`, 'spawner_minecart');
+    for (const [i, x] of [2.5, 7.5].entries()) await d.mob(`p${i}`, 'pig', x, Y, 6.5);
+    await d.count('pig', 'cow');
+    await d.ticks(45);
+  },
+  /** each put on rails by hand and by dispensers, its item's name kept */
+  async placingKinds(d) {
+    for (const [i, kind] of KIND_ITEMS.entries()) {
+      const z = 2 + i * 4;
+      await d.cmd(`fill 2 ${Y} ${z} 4 ${Y} ${z} rail[shape=east_west]`);
+      await d.place(kind, [3, Y, z], { yaw: 0, pitch: 60, face: 1, cursor: [0.5, 0.0625, 0.5] });
+      await d.trackNew(`h${i}`, kind, [3.5, Y, z + 0.5]);
+      await d.cmd(`setblock 12 ${Y} ${z} dispenser[facing=east]`);
+      await d.cmd(`setblock 13 ${Y} ${z} rail[shape=east_west]`);
+      await d.fill([12, Y, z], kind);
+      await d.cmd(`setblock 12 ${Y} ${z + 1} redstone_block`);
+    }
+    await d.ticks(5);
+    for (const [i, kind] of KIND_ITEMS.entries()) await d.trackNew(`d${i}`, kind, [13.6, Y, 2.5 + i * 4]);
+    await d.ticks(3);
+  },
+  /** what each leaves: broken by hand, at once in creative, by a cactus, without the entity_drops rule, by /kill */
+  async leaving(d) {
+    const holding = { chest_minecart: 'Items:[{Slot:3b,id:"minecraft:stone",count:64},{Slot:9b,id:"minecraft:apple",count:7}]', hopper_minecart: 'Items:[{Slot:1b,id:"minecraft:dirt",count:40}]', spawner_minecart: 'Delay:9999s' };
+    const kinds = [...KIND_ITEMS, 'spawner_minecart'];
+    const at = (i) => [3.5 + i * 4, Y, 4.5];
+    const put = async (more) => {
+      for (const [i, kind] of kinds.entries()) await d.cart(`${more}${i}`, ...at(i), `{CustomName:'"x"'${holding[kind] ? `,${holding[kind]}` : ''}}`, kind);
+      await d.ticks(1);
+    };
+    const gather = async (label) => { await d.items(label); await d.cmd('kill @e[type=item]'); };
+    /** (a sword's blow, once it is ready, breaks each: from where the player picks nothing up) */
+    const blows = async (more, label) => { for (const [i, kind] of kinds.entries()) { await d.ticks(14); await d.attack(`${more}${i}`, { from: 3 }); await gather(`${label}: ${kind}`); } };
+    await d.cmd('kill @e[type=item]');
+    await d.cmd('gamemode survival Testeur');
+    await d.hold('iron_sword');
+    await put('s');
+    await blows('s', 'broken by hand');
+    await d.cmd('gamerule doEntityDrops false');
+    await put('n');
+    await blows('n', 'without entity_drops');
+    await d.cmd('gamerule doEntityDrops true');
+    await d.cmd('gamemode creative Testeur');
+    await put('c');
+    for (const i of kinds.keys()) await d.attack(`c${i}`, { from: 3 });
+    await gather('in creative');
+    await put('k');
+    for (const kind of kinds) await d.cmd(`kill @e[type=${kind}]`);
+    await gather('killed');
+    await d.hold('air');
+  },
+  /** what a player nearby is told of each kind: its spawn, its data (a furnace lit, a command and its output), its events (TNT
+   * primed, a spawner's), the window of what it holds */
+  async networkKinds(d) {
+    for (const x of [7, 10]) {
+      await d.cmd(`setblock ${x} ${Y} 3 activator_rail`);
+      await d.cmd(`setblock ${x} ${Y - 1} 3 redstone_block`);
+    }
+    await d.stand([6.5, Y, 6.5]);
+    await d.live(2);
+    await d.packets();
+    await d.cart('f', 4.5, Y, 3.5, '{Fuel:4s}', 'furnace_minecart');
+    await d.ticks(6);
+    await d.cart('t', 7.5, ON, 3.5, '{}', 'tnt_minecart');
+    await d.ticks(4);
+    await d.cart('c', 10.5, ON, 3.5, `{Command:"setblock 10 ${Y} 8 stone"}`, 'command_block_minecart');
+    await d.ticks(10);
+    // (the time is in its output: told again each second)
+    await d.cmd('kill @e[type=command_block_minecart]');
+    await d.cart('s', 4.5, Y, 9.5, `{Delay:2s,MinSpawnDelay:20s,MaxSpawnDelay:20s,SpawnCount:1s,SpawnData:{entity:{id:"minecraft:pig",NoAI:1b,Pos:[3.5d,${Y}.0d,12.5d]},custom_spawn_rules:{}}}`, 'spawner_minecart');
+    await d.ticks(5);
+    await d.cart('o', 8.5, Y, 8.5, '{CustomDisplayTile:1b,DisplayState:{Name:"minecraft:stone"},DisplayOffset:3,Items:[{Slot:2b,id:"minecraft:apple",count:5}]}', 'chest_minecart');
+    await d.ticks(2);
+    await d.interact('o', { stay: true });
+    await d.ticks(1);
+    await d.cart('h', 5.5, Y, 8.0, '{CustomName:\'"Trémie"\'}', 'hopper_minecart');
+    await d.ticks(1);
+    await d.interact('h', { stay: true });
+    await d.ticks(1);
+    await d.cmd('kill @e[type=hopper_minecart]');
+    await d.ticks(2);
+    await d.frozen();
   }
 };
+/** the carts an item places */
+const KIND_ITEMS = ['chest_minecart', 'hopper_minecart', 'furnace_minecart', 'tnt_minecart', 'command_block_minecart'];
 
 // ================================================================================================ the two servers
 /** the packets a player gets of the carts, as text (`name {…}`), the entity ids and the UUIDs left out, the two forms of a
  * motion (the packet's, the in-memory client's) one */
-const CART_PACKETS = ['spawn_entity', 'rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position', 'entity_velocity', 'set_passengers', 'entity_metadata', 'entity_destroy'];
+const CART_PACKETS = ['spawn_entity', 'rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position', 'entity_velocity', 'set_passengers', 'entity_metadata', 'entity_destroy', 'entity_status'];
 const packetRecorder = (bot, isCart) => {
-  let got = [];
+  const got = [];
+  /** (each cart's together, as they first came: the server goes through its entities in no order of theirs; the windows last) */
+  const known = [];
+  const add = (id, text) => { if (id !== undefined && !known.includes(id)) known.push(id); got.push([id === undefined ? Infinity : known.indexOf(id), text]); };
+  /** (a text's fields in one order, the time in a command's output left out) */
+  const words = ({ value }) => (Array.isArray(value) ? value : value.value).map((w) => (typeof w === 'object' ? plain(w) : String(w)));
+  const plain = (v) => (Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, k === 'with' ? words(v[k]) : plain(v[k])])) : typeof v === 'string' ? v.replace(/^\[\d\d:\d\d:\d\d\]/, '[time]') : v);
+  // (nor what a name does under the mouse: its entity's UUID)
+  bot._client.on('open_window', ({ windowId, inventoryType, windowTitle }) => {
+    const { hoverEvent, insertion, ...title } = plain(windowTitle).value ?? {};
+    add(undefined, `open_window ${inventoryType} ${JSON.stringify(title)}`);
+  });
+  bot._client.on('close_window', () => add(undefined, 'close_window'));
   for (const name of CART_PACKETS) {
     bot._client.on(name, (p) => {
       if (!isCart(p)) return;
-      if (p.passengers) p = { passengers: p.passengers.length };
+      if (p.passengers) p = { entityId: p.entityId, passengers: p.passengers.length };
       const { entityId, entityIds, objectUUID, entityUUID, playerUUID, uuid, velocityX, velocityY, velocityZ, ...rest } = p;
       // (the metadata's order is not the game's: by index)
-      if (rest.metadata) rest.metadata = [...rest.metadata].sort((a, b) => a.key - b.key).map(({ key, type, value }) => [key, type, value]);
-      got.push(`${name} ${JSON.stringify(rest, Object.keys(rest).length ? undefined : null)}`);
+      if (rest.metadata) rest.metadata = [...rest.metadata].sort((a, b) => a.key - b.key).map(({ key, type, value }) => [key, type, plain(value)]);
+      add(entityId ?? entityIds[0], `${name} ${JSON.stringify(rest, Object.keys(rest).length ? undefined : null)}`);
     });
   }
-  return () => { const out = got; got = []; return out; };
+  return { count: () => got.length, /** the first `n` since the last time */ take: (n = got.length) => got.splice(0, n).sort(([a], [b]) => (a === b ? 0 : a - b)).map(([, text]) => text) };
 };
 const startSprinting = (bot, entityId) => bot._client.write('entity_action', { entityId, actionId: 'start_sprinting', jumpBoost: 0 });
 const ENTITY_KEYS = ['Pos', 'Motion', 'Rotation'];
@@ -526,6 +780,24 @@ const entitySample = (nbt) => {
     ? [...ENTITY_KEYS.flatMap(numbers), Number(nbt.OnGround?.value ?? 0), nbt.Passengers?.value?.value?.length ?? 0] : [...numbers('Pos'), Number(nbt.Health?.value ?? 0)];
 };
 
+/** what a cart (or a block: its slots) holds, from its NBT, as text; undefined for a plain cart */
+const HELD = ['LootTable', 'Enabled', 'Fuel', 'PushX', 'PushZ', 'fuse', 'SuccessCount', 'Delay'];
+const held = (nbt) => {
+  if (!nbt) return null;
+  const fields = HELD.filter((k) => nbt[k]).map((k) => `${k} ${typeof nbt[k].value === 'number' ? Number(nbt[k].value.toFixed(6)) + 0 : nbt[k].value}`);
+  if (nbt.Items) fields.push(`[${(nbt.Items.value.value ?? []).map(({ Slot, id, count }) => `${Slot.value} ${id.value.replace('minecraft:', '')} ${count.value}`).join(', ')}]`);
+  return fields.length ? fields.join(', ') : undefined;
+};
+/** the stacks on the ground, as text: how many of each item, its name */
+const lying = (items) => {
+  const all = new Map();
+  for (const { Item: { value: { id, count, components } } } of items) {
+    const name = components?.value?.['minecraft:custom_name']?.value;
+    const key = `${id.value.replace('minecraft:', '')}${name ? ` ${name}` : ''}`;
+    all.set(key, (all.get(key) ?? 0) + (count?.value ?? 1));
+  }
+  return [...all].map(([key, n]) => `${n} ${key}`).sort().join(', ');
+};
 /** a scenario's entity gone at its first tick is not the scenario's: a monster in a Peaceful world is taken away, and what it
  * was there to show compares nothing with nothing */
 const stillThere = (name) => {
@@ -547,14 +819,23 @@ async function squidDriver(name) {
     ? { Pos: { value: { value: [e.position.x, e.position.y, e.position.z] } } } : serv.entityToNbt(e));
   /** (every cart there was) */
   const carts = new Set();
-  serv.on('newEntity', (e) => { if (e.entityType === serv.entityTypeId(['minecart'], 'object') || e.entityType === serv.mcData.entitiesByName.minecart.id) carts.add(e.id); });
+  serv.on('newEntity', (e) => { if (/minecart$/.test(serv.mcData.entities[e.entityType]?.name)) carts.add(e.id); });
+  let slots = [], counted = [];
   const d = {
-    async sample(label) { trace.push({ t: label, s: watched.map(state), e: tracked.map(({ e }) => (e.removed || !serv.entities[e.id] ? null : entitySample(nbtOf(e)))), ...(packets ? { p: packets() } : {}) }); },
+    async sample(label, items) {
+      const nbts = tracked.map(({ e }) => (e.removed || !serv.entities[e.id] ? null : nbtOf(e)));
+      const k = [...nbts.map(held), ...slots.map((p) => held(stage.L.getBlockEntity(p))), ...counted.map((name) => `${Object.values(serv.entities).filter((e) => e.name === name).length} ${name}`), ...(items ? [items] : [])];
+      trace.push({ t: label, s: watched.map(state), e: nbts.map(entitySample), ...(packets ? { p: packets.take() } : {}), ...(k.some((v) => v) ? { k } : {}) });
+    },
     cmd: async (c) => { const r = await cmd(c); if (r?.error && !/^commands\.|No entity/.test(r.error)) errors.push(`${c}: ${r.error}`); await sleep(0); },
     async watch(list) { watched = list; await d.sample('start'); },
     async ticks(n) { for (let i = 0; i < n; i++) { await tick(); if (packets) await sleep(10); await d.sample(trace.length); there(tracked, trace.at(-1)); } },
     async track(tag) { const e = tagged(tag); assert.ok(e, `${name}: ${tag} is there`); tracked.push({ tag, e }); await d.sample(`track ${tag}`); },
-    async cart(tag, x, y, z, nbt = '{}') { await d.cmd(`summon minecart ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag); },
+    /** the slots of container blocks, from now on in each sample; how many entities of some types there are */
+    async slots(list) { slots = list.map((p) => new Vec3(...p)); },
+    async count(...names) { counted = names; },
+    items: (label) => d.sample(label, lying(Object.values(serv.entities).filter((e) => e.name === 'item').map(nbtOf))),
+    async cart(tag, x, y, z, nbt = '{}', kind = 'minecart') { await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag, kind); },
     async mob(tag, type, x, y, z) { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]}`); await d.track(tag); },
     async trackNew(tag, type, at) {
       const e = Object.values(serv.entities).filter((o) => o.name === type && !tracked.some((t) => t.e === o)).sort((a, b) => a.position.distanceTo(new Vec3(...at)) - b.position.distanceTo(new Vec3(...at)))[0];
@@ -576,10 +857,21 @@ async function squidDriver(name) {
       await sleep(10);
       await actions.use(against, options);
     },
-    async fill(p, item) {
+    async fill(p, item, count = 1) {
       const pos = new Vec3(...p);
       const be = await serv.containers.entityAt(player.world, pos, stage.S.name(stage.L.getBlockState(pos)));
-      serv.containers.writeSlots(be, [new serv.PrismarineItem(serv.mcData.itemsByName[item].id, 1)]);
+      serv.containers.writeSlots(be, [new serv.PrismarineItem(serv.mcData.itemsByName[item].id, count)]);
+    },
+    /** a right click on a cart, from a place, an item in hand */
+    async interact(tag, { item, from, stay }) {
+      const { e } = tracked.find((t) => t.tag === tag);
+      if (item) player.inventory.updateSlot(36, new serv.PrismarineItem(serv.mcData.itemsByName[item].id, 5));
+      player.heldItemSlot = 0;
+      if (!stay) await player.teleport(new Vec3(...from));
+      await sleep(20);
+      bot._client.write('use_entity', { target: e.id, mouse: 0, hand: 0, sneaking: false });
+      await sleep(30);
+      await d.sample(`interact ${tag}`);
     },
     async mount(tag, { stay } = {}) {
       const { e } = tracked.find((t) => t.tag === tag);
@@ -590,9 +882,9 @@ async function squidDriver(name) {
       assert.equal(player.vehicle, e, `${name}: the player got on (it is ${player.vehicle?.name}, at ${player.position})`);
       await d.sample('mount');
     },
-    async attack(tag, { stay, look, sprint } = {}) {
+    async attack(tag, { stay, look, sprint, from = 1.5 } = {}) {
       const { e } = tracked.find((t) => t.tag === tag);
-      if (!stay) await player.teleport(new Vec3(e.position.x, e.position.y, e.position.z - 1.5));
+      if (!stay) await player.teleport(new Vec3(e.position.x, e.position.y, e.position.z - from));
       await sleep(10);
       if (look) actions.look(...look);
       if (sprint) startSprinting(bot, player.id);
@@ -624,7 +916,9 @@ async function vanillaDriver(server, name, registry) {
   const { run, bot, actions, gameTime, step, readState, stop } = stage;
   let watched = [], live = false, now = 0, packets;
   const carts = new Set();
-  bot._client.on('spawn_entity', (p) => { if (p.type === registry.entitiesByName.minecart.id) carts.add(p.entityId); });
+  let kinds = new Map();
+  bot._client.on('spawn_entity', (p) => { const { name } = registry.entities[p.type]; if (/minecart$/.test(name)) { carts.add(p.entityId); kinds.set(name, p.entityId); } });
+  let slots = [], counted = [];
   const tracked = [], trace = [], there = stillThere(name);
   const nbtOf = async (selector) => {
     const out = await run(`data get entity ${selector}`);
@@ -633,30 +927,42 @@ async function vanillaDriver(server, name, registry) {
   };
   /** the cart the bot's client has at a place, once it has it (a look sent first, as a client's after a teleport: the
    * server sends the chunks and entities around a player when it moves) */
-  const cartSeen = async (x, y, z) => {
+  const cartSeen = async (x, y, z, kind = 'minecart') => {
     await sleep(100);
     actions.look(0, 0);
-    const find = () => Object.values(bot.entities).find((e) => e.name === 'minecart' && e.position.distanceTo(new Vec3(x, y, z)) < 0.5);
+    const find = () => Object.values(bot.entities).find((e) => e.name === kind && e.position.distanceTo(new Vec3(x, y, z)) < 0.5);
     await until(`the cart at ${x} ${y} ${z} seen`, find, 20000);
     return find();
   };
-  const sampleNow = async (label) => {
-    const s = [], e = [];
+  /** the game running: the start of a tick */
+  const nextTick = async () => { const before = await gameTime(); await until('a new tick', async () => (await gameTime()) > before); };
+  const sampleNow = async (label, items) => {
+    const s = [], e = [], k = [];
     for (const t of tracked) {
-      if (t.player) { const nbt = await nbtOf('Testeur'); e.push(nbt.Pos.value.value.map(Number)); } else e.push(entitySample(await nbtOf(t.selector)));
+      if (t.player) { const nbt = await nbtOf('Testeur'); e.push(nbt.Pos.value.value.map(Number)); k.push(undefined); continue; }
+      const nbt = await nbtOf(t.selector);
+      e.push(entitySample(nbt));
+      k.push(held(nbt));
     }
     for (const p of watched) s.push(await readState(p));
-    return { t: label, s, e };
+    for (const p of slots) { const out = await run(`data get block ${p.join(' ')}`); k.push(held(snbt.parse(out.slice(out.indexOf('{'))).value)); }
+    for (const name of counted) k.push(`${Number(/count: (\d+)/.exec(await run(`execute if entity @e[type=${name}]`))?.[1] ?? 0)} ${name}`);
+    if (items) k.push(items);
+    return { t: label, s, e, ...(k.some((v) => v) ? { k } : {}) };
   };
   const d = {
     /** (while the game runs: all of it read within one tick) */
-    async sample(label) {
+    async sample(label, items) {
       for (let tries = 0; ; tries++) {
-        const before = await gameTime(), sample = await sampleNow(label);
+        const before = await gameTime(), sample = await sampleNow(label, items);
+        // (the tick's packets arrive with it)
+        let sent = 0;
+        if (packets) { await sleep(20); sent = packets.count(); }
         if (!live || (await gameTime()) === before) {
+          // (what is done between two ticks is done within one)
+          if (live && typeof label !== 'number' && label !== 'live') assert.equal(before, now, `${name}: ${label} within its tick`);
           now = before;
-          // (the tick's packets arrive with it)
-          if (packets) { await sleep(20); sample.p = packets(); }
+          if (packets) sample.p = packets.take(sent);
           trace.push(sample);
           return;
         }
@@ -677,10 +983,24 @@ async function vanillaDriver(server, name, registry) {
         if (live) assert.equal(now, last + 1, 'every tick read');
       }
     },
-    async track(tag) { tracked.push({ tag, selector: `@e[tag=${tag},limit=1]` }); await d.sample(`track ${tag}`); },
-    async cart(tag, x, y, z, nbt = '{}') { await d.cmd(`summon minecart ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag); },
+    async track(tag, kind) { tracked.push({ tag, kind, selector: `@e[tag=${tag},limit=1]` }); await d.sample(`track ${tag}`); },
+    async slots(list) { slots = list; },
+    async count(...names) { counted = names; },
+    async items(label) {
+      const all = [];
+      for (;;) {
+        await run('tag @e[type=item,tag=!read,limit=1] add reading');
+        const nbt = await nbtOf('@e[tag=reading,limit=1]');
+        if (!nbt) break;
+        all.push(nbt);
+        await run('tag @e[tag=reading] add read');
+        await run('tag @e[tag=reading] remove reading');
+      }
+      await d.sample(label, lying(all));
+    },
+    async cart(tag, x, y, z, nbt = '{}', kind = 'minecart') { await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag, kind); },
     async mob(tag, type, x, y, z) { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]}`); await d.track(tag); },
-    async trackNew(tag, type, at) { await d.cmd(`tag @e[type=${type},x=${at[0]},y=${at[1]},z=${at[2]},limit=1,sort=nearest] add ${tag}`); await d.track(tag); },
+    async trackNew(tag, type, at) { await d.cmd(`tag @e[type=${type},x=${at[0]},y=${at[1]},z=${at[2]},limit=1,sort=nearest] add ${tag}`); await d.track(tag, type); },
     async trackPlayer() { tracked.push({ player: true }); await d.sample('player'); },
     async use(p, options = {}) {
       await run(`tp Testeur ${p[0] + 0.5} ${p[1] + 1} ${p[2] - 1.5}`);
@@ -694,7 +1014,20 @@ async function vanillaDriver(server, name, registry) {
       await sleep(100);
       await actions.use(against, options);
     },
-    async fill(p, item) { await d.cmd(`item replace block ${p.join(' ')} container.0 with ${item}`); },
+    async fill(p, item, count = 1) { await d.cmd(`item replace block ${p.join(' ')} container.0 with ${item} ${count}`); },
+    async interact(tag, { item, from, stay }) {
+      const { selector, kind } = tracked.find((t) => t.tag === tag);
+      let target = { id: kinds.get(kind) };
+      if (item) await d.cmd(`item replace entity Testeur hotbar.0 with ${item} 5`);
+      if (!stay) {
+        const { Pos } = await nbtOf(selector);
+        await run(`tp Testeur ${from.join(' ')}`);
+        target = await cartSeen(...Pos.value.value, kind);
+      }
+      bot._client.write('use_entity', { target: target.id, mouse: 0, hand: 0, sneaking: false });
+      await sleep(stay ? 30 : 150);
+      await d.sample(`interact ${tag}`);
+    },
     /** (`stay`: near it already, within the tick) */
     async mount(tag, { stay } = {}) {
       const { selector } = tracked.find((t) => t.tag === tag);
@@ -705,19 +1038,18 @@ async function vanillaDriver(server, name, registry) {
         await run(`tp Testeur ${x} ${y} ${z + 1.5}`);
         target = await cartSeen(x, y, z);
         // (sent just after a tick: got on, then read, before the next one)
-        const before = await gameTime();
-        await until('a new tick', async () => (await gameTime()) > before);
+        await nextTick();
       }
       bot._client.write('use_entity', { target: target.id, mouse: 0, hand: 0, sneaking: false });
       await until('the player got on', async () => (await nbtOf(selector)).Pos && /has the following/.test(await run('data get entity Testeur RootVehicle.Entity.id')), 3000);
       await d.sample('mount');
     },
-    async attack(tag, { stay, look, sprint } = {}) {
-      const { selector } = tracked.find((t) => t.tag === tag);
+    async attack(tag, { stay, look, sprint, from = 1.5 } = {}) {
+      const { selector, kind } = tracked.find((t) => t.tag === tag);
       const { Pos } = await nbtOf(selector);
       const [x, y, z] = Pos.value.value;
-      if (!stay) await run(`tp Testeur ${x} ${y} ${z - 1.5}`);
-      const target = stay ? { id: [...carts].at(-1) } : await cartSeen(x, y, z);
+      if (!stay) await run(`tp Testeur ${x} ${y} ${z - from}`);
+      const target = stay ? { id: [...carts].at(-1) } : await cartSeen(x, y, z, kind);
       if (look) actions.look(...look);
       if (sprint) startSprinting(bot, bot.entity.id);
       bot._client.write('use_entity', { target: target.id, mouse: 1, sneaking: false });
@@ -736,7 +1068,7 @@ async function vanillaDriver(server, name, registry) {
     async stand(p) { await run(`tp Testeur ${p.join(' ')}`); await sleep(200); actions.look(0, 0); await sleep(1500); },
     async packets() { packets = packetRecorder(bot, (p) => [p.entityId, ...(p.entityIds ?? [])].some((id) => carts.has(id))); },
     /** the game running, five ticks a second (a cart a player rides is never frozen) */
-    async live() { live = true; await run('tick rate 5'); await run('tick unfreeze'); await sleep(500); await d.sample('live'); },
+    async live(rate = 5) { live = true; await run(`tick rate ${rate}`); await run('tick unfreeze'); await sleep(500); await nextTick(); await d.sample('live'); },
     async frozen() { live = false; await run('tick freeze'); await run('tick rate 20'); }
   };
   return { d, trace: () => trace, stop };
@@ -747,24 +1079,29 @@ async function vanillaDriver(server, name, registry) {
 const packTrace = (trace) => {
   const palette = [], index = new Map();
   const named = (s) => { if (!index.has(s)) { index.set(s, palette.length); palette.push(s); } return index.get(s); };
-  let ps = [], pe = [];
-  const samples = trace.map(({ t, s, e, p }) => {
+  let ps = [], pe = [], pk = [];
+  const samples = trace.map(({ t, s, e, p, k = [] }) => {
     const ds = s.map(named).flatMap((v, i) => (ps[i] === v ? [] : [[i, v]]));
     const de = e.flatMap((v, i) => (JSON.stringify(pe[i]) === JSON.stringify(v) ? [] : [[i, v]]));
     ps = s.map(named);
     pe = e;
-    return p ? [t, ds, de, p] : [t, ds, de];
+    // (what is held, null for nothing)
+    const now = k.map((v) => v ?? null), dk = Array.from({ length: Math.max(now.length, pk.length) }, (_, i) => i).flatMap((i) => ((pk[i] ?? null) === (now[i] ?? null) ? [] : [[i, now[i] ?? null]]));
+    pk = now;
+    return [t, ds, de, ...(p || dk.length ? [p ?? 0] : []), ...(dk.length ? [dk] : [])];
   });
   return { palette, samples };
 };
 const unpackTrace = ({ palette, samples }) => {
-  let s = [], e = [];
-  return samples.map(([t, ds, de, p]) => {
+  let s = [], e = [], k = [];
+  return samples.map(([t, ds, de, p, dk = []]) => {
     s = [...s];
     e = [...e];
     for (const [i, v] of ds) s[i] = palette[v];
     for (const [i, v] of de) e[i] = v;
-    return { t, s, e, ...(p ? { p } : {}) };
+    k = [...k];
+    for (const [i, v] of dk) k[i] = v;
+    return { t, s, e, k, ...(p ? { p } : {}) };
   });
 };
 const readTraces = () => (fs.existsSync(TRACES) ? JSON.parse(fs.readFileSync(TRACES, 'utf8')).scenarios : {});
@@ -791,12 +1128,21 @@ const traceDifference = (mine, theirs) => {
       const far = entityDifference(a.e[j], b.e[j]);
       if (far) return `sample ${i} (${a.t}), entity ${j}: ${far}`;
     }
+    for (let j = 0; j < Math.max(b.k.length, a.k?.length ?? 0); j++) if ((a.k?.[j] ?? null) !== (b.k[j] ?? null)) return `sample ${i} (${a.t}), what ${j} holds: ${a.k?.[j]}\n    vanilla: ${b.k[j]}`;
     if (b.p && JSON.stringify(a.p) !== JSON.stringify(b.p)) return `sample ${i} (${a.t}), the packets of the tick: ${a.p.join(', ')}\n    vanilla: ${b.p.join(', ')}`;
   }
   return '';
 };
 
 // ================================================================================================ what a trace does not show
+/** a world opened again, no tick before the check's own */
+const openAgain = async (world, options = {}) => {
+  const again = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12, ...options }, (serv) => serv.stopTickInterval());
+  // (its client answers the teleports)
+  playerActions(again.bot, Vec3);
+  const { serv, player } = again;
+  return { ...again, tick: async () => { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); }, cmd: (c) => serv.commands.use(c, { player }, true) };
+};
 /** Space Squid alone: a world left while riding, a mob saved on its cart, the cart's name; what breaks a cart and what it
  * leaves; a rider's fall, death, respawn, teleport; the distance counted; what the player was saved on and cannot ride here */
 async function extras() {
@@ -838,12 +1184,7 @@ async function extras() {
   assert.equal(root?.Entity?.value.id.value, 'minecraft:minecart', 'the player\'s data has its vehicle (RootVehicle)');
   assert.ok(Math.abs(root.Entity.value.Motion.value.value[0] - left.motion.x) < 1e-9, 'with its motion, blocks a tick');
   /** the world opened again (no tick before the check's own) */
-  const reopen = async () => {
-    const again = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12 }, (serv) => serv.stopTickInterval());
-    // (its client answers the teleports)
-    playerActions(again.bot, Vec3);
-    stage = { ...stage, ...again, tick: async () => { again.serv.tickCount++; again.serv.emit('tick', 0.05, again.serv.tickCount); await sleep(0); }, cmd: (c) => again.serv.commands.use(c, { player: again.player }, true) };
-  };
+  const reopen = async () => { stage = { ...stage, ...await openAgain(world) }; };
   await reopen();
   await until('the player back on its cart', () => stage.player.vehicle?.vehicleKind === 'minecart');
   assert.equal(stage.player.vehicle.uuid, left.uuid, 'the same one');
@@ -1035,6 +1376,153 @@ async function extras() {
   }
 }
 
+/** The carts that hold something, Space Squid alone: each saved and read back as it was; the window of a chest's; its loot;
+ * what sets TNT off; a command edited; a mineshaft's */
+async function extrasKinds() {
+  const world = path.join(scratch, 'kinds');
+  const loot = { pools: [{ rolls: 3, entries: [{ type: 'minecraft:item', name: 'minecraft:emerald', functions: [{ function: 'minecraft:set_count', count: 5 }] }] }] };
+  const options = { lootTables: { 'test/cart': loot } };
+  let { serv, bot, player, cmd, tick, stop } = await squidStage(h, world, options);
+  const at = (x, y, z) => new Vec3(x, y, z);
+  const carts = () => [...serv.vehicles.all];
+  const summon = async (kind, nbt, x, y, z) => { const before = new Set(carts()); await cmd(`summon ${kind} ${x.toFixed(2)} ${y.toFixed(4)} ${z.toFixed(2)} ${nbt}`); return carts().find((c) => !before.has(c)); };
+  const go = async (n = 1) => { for (let i = 0; i < n; i++) await tick(); };
+  const use = async (c) => { bot._client.write('use_entity', { target: c.id, mouse: 0, hand: 0, sneaking: false }); await sleep(30); };
+  const heldBy = (c) => held(serv.entityToNbt(c));
+
+  // ---- each left with the world and read again (nobody near the spawner: it stays as it is)
+  const KEPT = {
+    chest_minecart: '{Items:[{Slot:4b,id:"minecraft:iron_sword",count:1,components:{"minecraft:custom_name":\'"Lame"\',"minecraft:damage":12}},{Slot:26b,id:"minecraft:stone",count:33}]}',
+    hopper_minecart: '{Enabled:0b,Items:[{Slot:4b,id:"minecraft:dirt",count:2}]}',
+    furnace_minecart: '{Fuel:7200s,PushX:0.5d,PushZ:-0.25d}',
+    tnt_minecart: '{fuse:900,explosion_power:2.5f,explosion_speed_factor:3.0f}',
+    command_block_minecart: '{Command:"say été",SuccessCount:3,TrackOutput:1b,LastOutput:\'{"text":"fait"}\'}',
+    spawner_minecart: '{Delay:77s,MinSpawnDelay:10s,MaxSpawnDelay:20s,RequiredPlayerRange:2s,SpawnPotentials:[{weight:2,data:{entity:{id:"minecraft:cave_spider"}}}],SpawnData:{entity:{id:"minecraft:pig",Health:3.0f}}}'
+  };
+  const read = (c) => { const { UUID, Pos, Motion, FallDistance, OnGround, HasTicked, ...rest } = serv.entityToNbt(c); return rest; };
+  const saved = {};
+  for (const [i, [kind, nbt]] of Object.entries(KEPT).entries()) {
+    const c = await summon(kind, nbt, 10.5 + i * 2, Y, 20.5);
+    for (const [name, tag] of Object.entries(snbt.parse(nbt).value)) if (name !== 'SpawnData') assert.deepEqual(read(c)[name], tag, `${kind}: ${name} as summoned`);
+    saved[kind] = read(c);
+  }
+  await cmd(`summon chest_minecart 10.5 ${Y}.0 24.5 {LootTable:"minecraft:test/cart",LootTableSeed:42L}`);
+  await player.teleport(at(10.5, Y, 22.5));
+  await sleep(50);
+  await serv.saveEverything();
+  await stop();
+  ({ serv, bot, player, cmd, tick, stop } = await openAgain(world, options));
+  await player.teleport(at(10.5, Y, 22.5));
+  await until('the carts back', () => carts().length === Object.keys(KEPT).length + 1);
+  for (const c of carts().filter((c) => c.position.z < 22)) assert.deepEqual(read(c), saved[c.vehicleKind], `${c.vehicleKind} read again as it was`);
+  process.stderr.write('kinds: each saved with the world and read again\n');
+
+  // ---- a loot table rolled as it is opened, whoever opens it; its window: what a player takes out, what comes in, the reach
+  const unopened = carts().find((c) => c.loot);
+  assert.match(heldBy(unopened), /LootTable minecraft:test\/cart/, 'its loot not rolled before');
+  await use(unopened);
+  await until('its window', () => bot.currentWindow);
+  const inside = (c) => c.slots.filter(Boolean).reduce((n, i) => n + i.count, 0);
+  assert.equal(inside(unopened), 15, `its loot (${heldBy(unopened)})`);
+  assert.ok(!serv.entityToNbt(unopened).LootTable, 'its loot table gone');
+  const slot = unopened.slots.findIndex(Boolean);
+  const { count } = unopened.slots[slot];
+  await bot.clickWindow(slot, 0, 0);
+  await until('taken', () => inside(unopened) === 15 - count);
+  await bot.clickWindow(27, 0, 0);
+  await until('in the inventory', () => player.inventory.slots[9]?.name === 'emerald' && player.inventory.slots[9].count === count);
+  await cmd(`setblock 10 ${Y + 1} 24 hopper[facing=down]`);
+  serv.containers.writeSlots(await serv.containers.entityAt(player.world, at(10, Y + 1, 24), 'hopper'), [new serv.PrismarineItem(serv.mcData.itemsByName.apple.id, 1)]);
+  await go(12);
+  await until('what a hopper put in it seen in the window', () => bot.currentWindow.slots.slice(0, 27).some((i) => i?.name === 'apple'));
+  await player.teleport(at(10.5, Y, 36.5));
+  await go(1);
+  await until('closed out of reach', () => !bot.currentWindow && !player.customWindow);
+  // (killed while it is open: what it held is on the ground, no longer in the window)
+  await player.teleport(at(10.5, Y, 22.5));
+  await sleep(50);
+  await use(unopened);
+  await until('its window again', () => bot.currentWindow);
+  const left = inside(unopened);
+  unopened.kill();
+  await bot.clickWindow(unopened.slots.length - 1, 0, 0).catch(() => {});
+  await sleep(30);
+  const around = () => Object.values(serv.entities).filter((e) => e.name === 'item' && e.position.distanceTo(at(10.5, Y, 24.5)) < 3).reduce((n, e) => n + e.item.count, 0);
+  assert.equal(around(), left, 'all of it falls out, once');
+  assert.ok(!player.customWindow.slots.slice(0, 27).some(Boolean), 'its window empty');
+  await go(1);
+  await until('closed', () => !player.customWindow);
+  // (a hopper takes from one nobody opened)
+  const other = await summon('chest_minecart', '{NoGravity:1b,LootTable:"minecraft:test/cart"}', 20.5, Y + 1, 30.5);
+  await cmd(`setblock 20 ${Y} 30 hopper`);
+  await go(9);
+  assert.equal(inside(other), 13, `a hopper under it: two of its 15 items (${heldBy(other)})`);
+  process.stderr.write('kinds: a loot table, a window, what falls out\n');
+
+  // ---- TNT: fire and explosions prime it for less than 2 s, a burning projectile sets it off
+  const lit = await summon('tnt_minecart', '{}', 5.5, Y, 60.5);
+  await serv.hurt(lit, 1, { cause: 'lava' });
+  assert.ok(!lit.removed && lit.fuse >= 0 && lit.fuse < 40, `lava primes it (${lit.fuse})`);
+  lit.kill();
+  const told = [];
+  bot._client.on('explosion', (p) => told.push(p));
+  await player.teleport(at(5.5, Y, 50.5));
+  const shot = await summon('tnt_minecart', '{}', 5.5, Y, 66.5);
+  await serv.hurt(shot, 1, { cause: 'arrow', projectile: { velocity: at(20, 0, 0), burning: false } });
+  assert.ok(!shot.removed && shot.fuse < 0, 'an arrow does nothing');
+  await serv.hurt(shot, 1, { cause: 'arrow', projectile: { velocity: at(20, 0, 0), burning: true } });
+  assert.ok(shot.removed, 'a burning one sets it off');
+  await until('its explosion told', () => told.length === 1);
+
+  // ---- a command edited by an operator in creative, by nobody else
+  const block = await summon('command_block_minecart', '{}', 8.5, Y, 50.5);
+  const edit = async (command) => { bot._client.write('update_command_block_minecart', { entityId: block.id, command, track_output: true }); await sleep(30); return block.command; };
+  assert.equal(await edit('say a'), 'say a', 'an operator edits it');
+  player.setGameMode(0);
+  assert.equal(await edit('say b'), 'say a', 'not in survival');
+  player.setGameMode(1);
+  player.op = false;
+  assert.equal(await edit('say b'), 'say a', 'nor another player');
+  player.op = true;
+  // (its command as itself: @s is the cart)
+  await edit('kill @s');
+  await cmd(`setblock 8 ${Y - 1} 50 redstone_block`);
+  await cmd(`setblock 8 ${Y} 50 activator_rail`);
+  await go(6);
+  assert.ok(block.removed, 'its command is run by the cart');
+  await stop();
+  process.stderr.write('kinds: TNT set off, a command edited and run\n');
+
+  // ---- a mineshaft's chest minecart where the vanilla 1.21.4 server has it for that seed, with its loot's seed; put in the
+  // world the first time its chunk is used, not again once it is taken away, though a chunk nobody touched is made again
+  const pack = { name: 'vanilla.zip', data: new Uint8Array(fs.readFileSync(path.join(tree, 'generated/mc-worldgen-data.zip'))) };
+  const generate = h.req('flying-squid/dist/lib/worldGenerations/noise')({ version: '1.21.4', seed: '12345', zipBuffers: [pack], workers: 0 });
+  const { generatedEntities } = await generate(-2, 5);
+  const [made] = generatedEntities;
+  assert.deepEqual([generatedEntities.length, made.id.value, made.Pos.value.value, made.LootTable.value, made.LootTableSeed.value], [1, 'minecraft:chest_minecart', [-28.5, 37.5, 84.5], 'minecraft:chests/abandoned_mineshaft', [-1097710159, 1433010549]], 'as the game puts it');
+  const shaft = path.join(scratch, 'mineshaft');
+  const open = async () => {
+    const s = await h.start(shaft, { gameMode: 3 }, (srv) => {
+      srv.stopTickInterval();
+      srv.on('chunkInUse', (w, x, z) => { if (x === 0 && z === 0) w.getLoadedColumn(x, z).generatedEntities = [{ ...made, Pos: { type: 'list', value: { type: 'double', value: [3.5, -59.5, 4.5] } } }]; });
+    });
+    await s.player.teleport(at(3.5, -58, 6.5));
+    await until('the chunk there', () => s.player.loadedChunks['0,0']);
+    await sleep(300);
+    return s;
+  };
+  let there = await open();
+  const again = async () => { await there.serv.saveEverything(); await there.stop(); there = await open(); return [...there.serv.vehicles.all]; };
+  const [first] = there.serv.vehicles.all;
+  assert.ok(first?.loot, 'its cart there, unopened');
+  const [cart, ...more] = await again();
+  assert.ok(cart?.uuid === first.uuid && cart.loot && !more.length, 'the same one, once');
+  cart.kill();
+  assert.deepEqual(await again(), [], 'taken away, it does not come back');
+  await there.stop();
+  process.stderr.write('kinds: a mineshaft\'s cart, once\n');
+}
+
 /** The versions single player offers beside 1.21.4: the same track ridden the same way, and every packet of it written as
  * the version's (a player of a world opened to LAN gets them serialized) */
 async function versions() {
@@ -1051,6 +1539,7 @@ async function versions() {
     const bad = [], told = new Set(), cartIds = new Set();
     serv.on('newEntity', (e) => { if (e.type === 'object') cartIds.add(e.id); });
     const TOLD = [...CART_PACKETS, 'entity_teleport', 'attach_entity'];
+    bot._client.on('open_window', (params) => { try { serializer.createPacketBuffer({ name: 'open_window', params }); } catch (e) { bad.push(`open_window: ${e.message}`); } });
     for (const name of TOLD) {
       bot._client.on(name, (params) => {
         const ids = [params.entityId, params.vehicleId, ...(params.entityIds ?? [])];
@@ -1128,6 +1617,50 @@ async function versions() {
       await sleep(20);
     }
     assert.ok(cart.removed && told.has('entity_metadata') && told.has('entity_destroy'), `${version}: broken (${[...told]})`);
+    // ---- the others, by their name of the version: their NBT, their data told, a hopper's cart under a chest, a chest's window,
+    // what they leave (before 1.19 a plain cart and its block)
+    player.gameMode = 1;
+    const legacy = mcData.version['<']('1.11') ? { chest: 'MinecartChest', hopper: 'MinecartHopper', furnace: 'MinecartFurnace', tnt: 'MinecartTNT', command_block: 'MinecartCommandBlock', spawner: 'MinecartSpawner' } : {};
+    const items = (n) => `Items:[{Slot:0b,id:"minecraft:stone",${mcData.version['>=']('1.20.5') ? 'count:' : 'Count:'}${n}${mcData.version['>=']('1.20.5') ? '' : 'b'}}]`;
+    const summon = async (kind, x, z, nbt = '{}') => {
+      const before = new Set(serv.vehicles.all);
+      const name = legacy[kind] ?? (kind === 'command_block' && mcData.version['<']('1.13') ? 'commandblock_minecart' : `${kind}_minecart`);
+      await useCommand(serv, player, `summon ${name} ${x}.5 ${y} ${z}.5 ${nbt}`);
+      const made = [...serv.vehicles.all].find((c) => !before.has(c));
+      assert.equal(made?.vehicleKind, `${kind}_minecart`, `${version}: ${name} summoned`);
+      const back = serv.entityToNbt(made);
+      assert.equal(back.id.value.replace('minecraft:', ''), name, `${version}: saved under its name`);
+      return made;
+    };
+    await tick();
+    const chest = await summon('chest', 3, 12, `{${items(7)}}`);
+    assert.equal(chest.slots[0]?.count, 7, `${version}: what it holds`);
+    await player.teleport(new Vec3(3.5, y, 10.5));
+    await sleep(40);
+    bot._client.write('use_entity', { target: chest.id, mouse: 0, hand: 0, sneaking: false, x: 0, y: 0, z: 0 });
+    await until(`${version}: its window`, () => bot.currentWindow?.slots[0]?.count === 7);
+    player.customWindow.close();
+    const burning = await summon('furnace', 6, 12, '{Fuel:3s}');
+    await summon('command_block', 9, 12, '{Command:"say x"}');
+    const tnt = await summon('tnt', 12, 12);
+    await serv.hurt(tnt, 1, { cause: 'lava' });
+    await summon('spawner', 14, 12);
+    const sucking = await summon('hopper', 12, 8);
+    await set(12, y + 1, 8, 'chest');
+    serv.containers.writeSlots(await serv.containers.entityAt(player.world, new Vec3(12, y + 1, 8), 'chest'), [null, new serv.PrismarineItem(mcData.itemsByName.stick.id, 2)]);
+    await tick(3);
+    assert.equal(sucking.slots[0]?.count, 2, `${version}: it empties the chest above it`);
+    assert.ok(!burning.lit && tnt.fuse >= 0 && told.has('entity_status'), `${version}: a furnace out, TNT lit`);
+    await tick(3);
+    await sleep(30);
+    serv.vehicles.all.forEach((c) => { if (c !== chest && c !== sucking) c.kill(); });
+    const fallen = () => Object.values(serv.entities).filter((e) => /^item$/i.test(e.name) && e.item).map((e) => [e.item.name, e.item.count]);
+    for (const [name, count] of fallen()) assert.fail(`${version}: ${count} ${name} on the ground too early`);
+    await serv.hurt(chest, 5, { cause: 'cactus' });
+    await serv.hurt(sucking, 5, { cause: 'cactus' });
+    const sum = {};
+    for (const [name, count] of fallen()) sum[name] = (sum[name] ?? 0) + count;
+    assert.deepEqual(sum, mcData.version['<']('1.19') ? { chest: 1, hopper: 1, minecart: 2, stick: 2, stone: 7 } : { chest_minecart: 1, hopper_minecart: 1, stick: 2, stone: 7 }, `${version}: what they leave`);
     assert.deepEqual(bad, [], `${version}: packets its protocol does not write`);
     await set(8, y0, 6, 'air');
     assert.equal(L.getBlockState({ x: 8, y, z: 6 }), 0, `${version}: a rail without its block goes`);
@@ -1164,6 +1697,7 @@ async function main() {
     await extras();
     process.stderr.write('extras: got off by sneaking, a teleport, a kill; what breaks a cart and what it leaves; a rider\'s fall and death\n');
   }
+  if (!only || only.includes('kinds')) await extrasKinds();
   if (!only || only.includes('versions')) await versions();
   for (const name of names) {
     const { d, trace, errors, stop } = await squidDriver(name);
