@@ -14,13 +14,12 @@
 //     --write-squid-check: squid-check.mjs's stacks (squid-check-components.json) written again from the cases, one of
 //     each kind (a component added, or taken away), as the client and Space Squid keep them
 // Cache: /tmp/orthros-scratch/mcbuild/cache/item-components/<version>/ (the named jar, the classes, the cases).
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { officialServer, javaFor, SERVERS_CACHE } from './official-server.mjs';
+import { javaFor, namedServer, once } from './official-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -29,42 +28,16 @@ const tree = args[0] && !args[0].startsWith('--') ? path.resolve(args[0]) : unde
 if (!tree) { console.error('usage: item-components.mjs <client tree> [--java <java 21>]'); process.exit(2); }
 const pin = JSON.parse(fs.readFileSync(path.join(here, 'lock.json'), 'utf8')).client.itemComponents;
 const version = pin.version;
-const digest = (algo, data) => crypto.createHash(algo).update(data).digest('hex');
 const cache = `/tmp/orthros-scratch/mcbuild/cache/item-components/${version}`;
 fs.mkdirSync(cache, { recursive: true });
 
 // ---------------------------------------------------------------- the game's cases
-const { classpath } = officialServer(version, { server: pin.server, javaMajor: pin.javaMajor });
 const java = javaFor(pin.javaMajor, opt('--java'));
+const { named, classpath: cp } = namedServer(version, pin, { java, cache });
 const javac = path.join(path.dirname(java), 'javac');
-const versionJar = classpath.find((c) => c.includes(`${path.sep}versions${path.sep}`));
-// (Mojang's mappings of that server: ProGuard's text)
-const mappings = path.join(SERVERS_CACHE, version, 'server.txt');
-if (!fs.existsSync(mappings) || digest('sha1', fs.readFileSync(mappings)) !== pin.mappings.sha1) {
-  execFileSync('curl', ['-sfL', '--max-time', '300', '-o', mappings, pin.mappings.url], { stdio: 'inherit' });
-}
-const mapped = fs.readFileSync(mappings);
-if (mapped.length !== pin.mappings.size || digest('sha1', mapped) !== pin.mappings.sha1) throw new Error(`${mappings}: not the mappings lock.json pins`);
 const source = (name) => fs.readFileSync(path.join(here, name));
-const ASM = ['--add-exports', 'java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.org.objectweb.asm.commons=ALL-UNNAMED'];
 // (in the cache: the game's classes write their logs/ where they run)
 const run = (cmd, argv) => execFileSync('nice', ['-n', '15', cmd, ...argv], { cwd: cache, stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
-/** `make()` run again only when `inputs` changed (their digest beside `file`) */
-const once = (file, inputs, make) => {
-  const stamp = `${file}.inputs`, sum = digest('sha256', Buffer.concat(inputs));
-  if (fs.existsSync(file) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === sum) return;
-  fs.rmSync(file, { recursive: true, force: true });
-  make();
-  fs.writeFileSync(stamp, sum);
-};
-const named = path.join(cache, 'server-named.jar');
-once(named, [fs.readFileSync(versionJar), mapped, source('RemapServer.java')], () => {
-  const classes = fs.mkdtempSync(path.join(cache, 'remap-'));
-  run(javac, [...ASM, '-d', classes, path.join(here, 'RemapServer.java')]);
-  run(java, [...ASM, '-cp', classes, 'RemapServer', mappings, versionJar, named]);
-  fs.rmSync(classes, { recursive: true, force: true });
-});
-const cp = [named, ...classpath.filter((c) => c !== versionJar)].join(':');
 const classes = path.join(cache, 'classes');
 once(classes, [fs.readFileSync(named), source('ItemComponentCases.java'), source('BlockEntityCases.java')], () => {
   fs.mkdirSync(classes);

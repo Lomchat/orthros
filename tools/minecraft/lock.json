@@ -229,6 +229,14 @@
       "file": "blockTables.json",
       "sha256": "2f4f18016febc015e52ccd02e815b95bee18078a879073970b65c8fccd8d0d2c"
     },
+    "ridingTables": {
+      "server": "redstoneTables",
+      "generator": "tools/minecraft/riding-tables.mjs (with DumpRidingTables.java), run on the vanilla server client.redstoneTables pins, its names given back from its mappings \u2014 read, never served",
+      "output": "dist/lib/vehicles/entityTables.json of the client's single player server (Space Squid: patches/@zardoy__flying-squid@0.0.141.patch), in single player's own chunk",
+      "about": "where a rider sits, of each entity type: the point it holds on to its vehicle by and the seats it offers (EntityAttachments), where they are not what its size gives; and what a fall does to it, where it is not a half heart a block past 3",
+      "file": "entityTables.json",
+      "sha256": "eacf6dadf7c3b753c8bd1faf52ef111f0985cfb2c43ce26491ab3ed1990bb436"
+    },
     "useTables": {
       "version": "26.3",
       "generator": "tools/minecraft/use-tables.mjs (with DumpUseTables.java), run on the official 26.3 server below (official-server.mjs: downloaded once into the builds' cache, read, never served)",
