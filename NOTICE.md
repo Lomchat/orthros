@@ -119,7 +119,9 @@ about the game that let the client behave as it does, no file of the game:
   reports and the data pack the 1.21.4 server's own generator writes by `tools/minecraft/command-tables.mjs`, checked by
   `lock.json` `client.commandTables` (Space Squid's dependency patch: `dist/lib/commands/tables.json`); the commands' rules
   (`GiveCommand`, `EnchantCommand` and the others, `EntitySelectorParser`, `ItemParser`, `ComponentPredicateParser`,
-  `BlockStateParser`, `CommandSourceStack`, `CommandBlockEntity`, `BaseCommandBlock`) are ported from that server's classes;
+  `BlockStateParser`, `CommandSourceStack`, `CommandBlockEntity`, `BaseCommandBlock`) and its codecs (`DataComponents`,
+  `ItemStack`, `ComponentSerialization`, `ItemSubPredicates`, `ParticleTypes`: `dist/lib/commands/codecs.js`, written after
+  what that server answers) are ported from that server's classes;
   `tools/minecraft/squid-commands-traces.json` holds what that server answered to `squid-commands-list.txt`, and its
   enchantments' items, levels and exclusions;
 - the uses of blocks and items on blocks (the block transformers of axes, hoes and shovels in the game's own codec and

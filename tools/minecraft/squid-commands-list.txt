@@ -2,6 +2,7 @@
 # server and in Space Squid, each with what the player is told. A line is a command, but:
 #   # a comment    ? a line typed so far, Tab pressed (the server's own suggestions)    ! what the player has now (!inv,
 #   !state, !block x y z), an act (!slot n, !creative), !wait ms    @2 a command typed by the second player (no operator)
+#   =name=value  an item's component given that value (stone[name=value]): what its codec says of it, or what is saved of it
 # (a stone floor at y 99 around 0 0, made first; peaceful, nobody else in the world)
 
 # --------------------------------------------------------------- the line itself: Brigadier's errors and their context
@@ -229,6 +230,48 @@ give @s stone[!nosuch]
 kill @e[type=item]
 clear @s
 
+# (what a component is refused for, the mistake where it is; what is given of the others, as the network has it)
+clear @s
+give @s white_banner[banner_patterns=[{color:"red"}]]
+give @s white_banner[banner_patterns=[{pattern:"creeper",color:"red"},{pattern:"cross",color:"nosuch"}]]
+give @s player_head[profile={name:"a",properties:[{}]}]
+give @s stone[food={}] 5
+give @s stone[lore=['"a"','{"a":1}']]
+give @s bundle[bundle_contents=[{id:"white_banner",components:{banner_patterns:[{color:"red"}]}}]]
+give @s white_banner[banner_patterns=[{pattern:"creeper",color:"red"},{pattern:{asset_id:"a:b",translation_key:"c"},color:"blue"}]]
+give @s player_head[profile={name:"a",id:[I;1,2,3,4],properties:{textures:["x"]}}]
+give @s chest[container=[{slot:2,item:{id:"diamond",count:3}},{slot:0,item:{id:"diamond_sword",components:{damage:5.5,"!enchantments":{}}}}]]
+give @s bundle[bundle_contents=[{id:"stone",count:3,components:{custom_name:'{"text":"a","bold":true}'}}]]
+give @s stone[consumable={sound:{sound_id:"a:b",range:5},animation:drink,on_consume_effects:[{type:"apply_effects",effects:[{id:"speed",duration:20.9,amplifier:300}]},{type:"remove_effects",effects:"poison"}]}]
+give @s stone[equippable={slot:"head",allowed_entities:["pig","cow"],asset_id:"a"},glider={},enchantable={value:5}]
+give @s stone[tool={rules:[{blocks:["stone","dirt"],speed:5}]},can_break={blocks:"stone",state:{a:"1"},show_in_tooltip:false}]
+give @s stone[attribute_modifiers=[{type:"attack_damage",id:"a",amount:5,operation:"add_value",slot:"offhand"}],unbreakable={show_in_tooltip:false}]
+give @s stone[custom_model_data={floats:[1],flags:[1,0],strings:["a"],colors:[[1.0,0.0,0.5]]},dyed_color={rgb:255,show_in_tooltip:false}]
+give @s firework_rocket[fireworks={flight_duration:3,explosions:[{shape:"star",colors:[1,2],has_trail:1}]}]
+give @s goat_horn[instrument={sound_event:"entity.cow.ambient",use_duration:5,range:10,description:{text:"x",color:"red"}}]
+give @s written_book[written_book_content={title:"T",author:"A",pages:['"a"',{raw:'{"text":"b","italic":true}'}],generation:1}]
+give @s iron_boots[trim={material:"iron",pattern:"coast",show_in_tooltip:false}]
+give @s compass[lodestone_tracker={target:{pos:[1.5,2,-3],dimension:"overworld"},tracked:false}]
+!inv
+clear @s
+give @s potion[potion_contents={potion:"swiftness",custom_color:255,custom_effects:[{id:"unluck",duration:-1,show_particles:0b}],custom_name:"x"}]
+give @s stone[jukebox_playable={song:"cat"},use_cooldown={seconds:1,cooldown_group:"a:b"},use_remainder={id:"stick",count:200},damage_resistant={types:"#is_fire"}]
+give @s decorated_pot[pot_decorations=["brick","angler_pottery_sherd"]]
+give @s beehive[bees=[{entity_data:{id:"bee"},ticks_in_hive:5,min_ticks_in_hive:10}],block_state={honey_level:"5"},lock={items:"stick",count:{min:1}}]
+give @s stone[item_name='[{"text":"a","color":"#ff00ff"},"b"]',lore=["a",'{"translate":"a.b","with":["x",5,1.5,{"text":"y"}]}'],repair_cost=5b,rarity=rare]
+give @s chest[container_loot={loot_table:"a",seed:5},debug_stick_state={"oak_fence":"east"},map_decorations={a:{type:"player",x:1,z:2,rotation:3}}]
+!inv
+clear @s
+# (creative: what does not fit is gone, even when some of it did)
+gamemode creative
+give @s dirt 2294
+give @s dirt 64
+give @s dirt 1
+!inv
+kill @e[type=item]
+gamemode survival
+clear @s
+
 # --------------------------------------------------------------- clear
 clear
 clear @s
@@ -270,6 +313,48 @@ clear @s diamond_sword[damage=0] 0
 clear @s *[damage~{durability:{min:100}}] 0
 clear @s diamond_sword
 !inv
+
+# (tests of what a stack holds: ItemSubPredicates)
+clear @s
+give @s chest[container=[{slot:2,item:{id:"diamond",count:3}},{slot:0,item:{id:"diamond_sword",components:{damage:5}}}]]
+give @s bundle[bundle_contents=[{id:"stone",count:3}]]
+give @s firework_rocket[fireworks={flight_duration:3,explosions:[{shape:"star",has_trail:1},{shape:"burst"}]}]
+give @s firework_star[firework_explosion={shape:"burst",has_twinkle:1}]
+give @s writable_book[writable_book_content={pages:["a","b"]}]
+give @s written_book[written_book_content={title:"T",author:"A",pages:['"a"'],generation:1}]
+give @s stone[attribute_modifiers=[{type:"attack_damage",id:"a",amount:5,operation:"add_value",slot:"offhand"}]]
+give @s stone[jukebox_playable={song:"cat"}]
+give @s stone[trim={material:"iron",pattern:"coast"}]
+clear @s *[container~{items:{contains:[{items:"diamond"}]}}] 0
+clear @s *[container~{items:{contains:[{items:"stone"}]}}] 0
+clear @s *[container~{items:{contains:[{items:"diamond",count:{min:2}},{components:{damage:5}}],size:2}}] 0
+clear @s *[container~{items:{count:[{test:{items:"diamond"},count:1}]}}] 0
+clear @s *[container~{items:{count:[{test:{items:"diamond"},count:{min:2}}]}}] 0
+clear @s *[container~{items:{contains:[{predicates:{damage:{damage:5}}}]}}] 0
+clear @s *[container~{}] 0
+clear @s *[container~5] 0
+clear @s *[bundle_contents~{items:{size:{min:1}}}] 0
+clear @s *[fireworks~{explosions:{contains:[{shape:"star",has_trail:true}]},flight_duration:3}] 0
+clear @s *[fireworks~{explosions:{contains:[{shape:"star",has_trail:false}]}}] 0
+clear @s *[fireworks~{flight_duration:{max:2}}] 0
+clear @s *[firework_explosion~{shape:"burst"}] 0
+clear @s *[firework_explosion~{shape:"nosuch"}] 0
+clear @s *[writable_book_content~{pages:{contains:["a"],size:2}}] 0
+clear @s *[writable_book_content~{pages:{contains:["c"]}}] 0
+clear @s *[written_book_content~{title:"T",author:"A",generation:1,resolved:false}] 0
+clear @s *[written_book_content~{title:"U"}] 0
+clear @s *[attribute_modifiers~{modifiers:{contains:[{attribute:"attack_damage",amount:{min:4},slot:"offhand"}]}}] 0
+clear @s *[attribute_modifiers~{modifiers:{contains:[{operation:"add_multiplied_base"}]}}] 0
+clear @s *[jukebox_playable~{song:"cat"}] 0
+clear @s *[jukebox_playable~{song:"far"}] 0
+clear @s *[jukebox_playable~{song:"nosuch"}] 0
+clear @s *[trim~{material:"iron"}] 0
+clear @s *[trim~{material:"gold"}] 0
+clear @s *[damage~{damage:"a"}] 0
+clear @s *[enchantments~{}] 0
+clear @s *[count={min:"a"}] 0
+clear @s *[container={}] 0
+clear @s
 
 # --------------------------------------------------------------- enchant
 !slot 0
@@ -421,6 +506,12 @@ teleport @s @e
 teleport @s 0 100 0 0
 tp @s 0.5 100 0.5 0 0
 
+tp @s ~ ~ ~ 400 200
+!state
+tp @s ~ ~ ~ -190 -95
+!state
+tp @s 0.5 100 0.5 0 0
+
 # --------------------------------------------------------------- setblock
 setblock
 setblock 2 100 2
@@ -475,6 +566,26 @@ setblock 2 100 2 chest{a:1b} keep
 setblock 2 100 2 stone{a:1b}
 setblock 2 100 2 air
 !wait 300
+kill @e[type=item]
+
+# (what a furnace held falls with it; a container's stacks, without what is wrong in them)
+kill @e[type=item]
+setblock 2 100 2 furnace{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+setblock 2 100 2 air destroy
+!wait 300
+kill @e[type=item,nbt={Item:{id:"minecraft:diamond",count:3}}]
+kill @e[type=item]
+setblock 2 100 2 furnace{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}
+setblock 2 100 2 stone
+setblock 2 100 2 furnace
+setblock 2 100 2 air destroy
+!wait 300
+kill @e[type=item]
+setblock 2 100 2 chest{Items:[{Slot:0b,id:"white_banner",components:{banner_patterns:[{color:"red"}],damage:5}},{Slot:1b,id:"nosuch"},{Slot:2b,id:"stone",count:200}]}
+setblock 2 100 2 air destroy
+!wait 300
+kill @e[type=item,nbt={Item:{id:"minecraft:white_banner",count:1,components:{"minecraft:damage":5}}}]
+kill @e[type=item,nbt={Item:{id:"minecraft:stone",count:1}}]
 kill @e[type=item]
 
 # --------------------------------------------------------------- fill
@@ -631,6 +742,39 @@ effect give @s[type=player,gamemode=!creative,name=Testeur] speed infinite 4
 effect give @s[type=pig] speed
 effect clear
 
+# (what an entity's NBT may be, and what is made of what is wrong in it)
+kill @e[type=!player]
+summon pig 3 100 3 {NoAI:1b,Motion:["a","b","c"],Rotation:["a"],CustomName:'{"a":1}',Tags:[1],Health:"a"}
+kill @e[type=pig,nbt={Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f]}]
+summon pig 3 100 3 {NoAI:1b,Motion:[1,2,3],Rotation:[400.0f,200.0f]}
+tp @s @e[type=pig,limit=1]
+!state
+tp @s 0.5 100 0.5 0 0
+kill @e[type=pig]
+summon pig 3 100 3 {NoAI:1b,CustomName:'[{"text":"Rose","color":"red"}]'}
+kill @e[type=pig]
+summon item 3 100 3
+summon item 3 100 3 {Item:{id:"nosuch",count:1}}
+summon item 3 100 3 {Item:5}
+kill @e[type=item]
+summon item 3 100 3 {Item:{id:"white_banner",count:1,components:{banner_patterns:[{color:"red"}],damage:5}}}
+kill @e[type=item,nbt={Item:{id:"minecraft:white_banner",count:1,components:{"minecraft:damage":5}}}]
+summon experience_orb 3 100 9 {Value:"a"}
+kill @e[type=experience_orb]
+# (a player's NBT)
+effect clear
+effect give @s haste 100 1
+xp add @a[nbt={Dimension:"minecraft:overworld"}] 0
+xp add @a[nbt={Dimension:"minecraft:the_nether"}] 0
+xp add @a[nbt={Rotation:[0.0f,0.0f]}] 0
+xp add @a[nbt={Air:300s,Fire:-20s,HurtTime:0s,DeathTime:0s}] 0
+xp add @a[nbt={abilities:{flying:0b,mayfly:0b,instabuild:0b,invulnerable:0b,mayBuild:1b,walkSpeed:0.1f}}] 0
+xp add @a[nbt={active_effects:[{id:"minecraft:haste",amplifier:1b}]}] 0
+xp add @a[nbt={active_effects:[{id:"minecraft:speed"}]}] 0
+xp add @a[nbt={foodLevel:20,AbsorptionAmount:0.0f,foodTickTimer:0}] 0
+xp add @a[nbt={playerGameType:0,SelectedItemSlot:0,EnderItems:[]}] 0
+effect clear
+
 # --------------------------------------------------------------- title
 title
 title @s
@@ -655,6 +799,39 @@ title @s nosuch
 title Nobody clear
 title @e clear
 title @a[name=Nobody] clear
+
+title @s title {"text":"a","color":"nosuch"}
+title @s title {"text":"a","bold":"yes"}
+title @s title {"text":"a","bold":1}
+title @s title {"text":"a","color":"#ff00f"}
+title @s title {"text":"a","nosuch":5,"extra":["b",{"text":"c","color":"red"}]}
+title @s title {"text":"a","extra":[]}
+title @s title {"text":"a","extra":5}
+title @s title {"text":"a","clickEvent":{"action":"nosuch","value":"b"}}
+title @s title {"text":"a","hoverEvent":{"action":"show_text","contents":5}}
+title @s title {"translate":"a.b","with":["x",5,true,{"text":"y","color":"red"}]}
+title @s title {"score":{"name":"@s","objective":"nosuch"},"color":"red"}
+title @s title {"score":{"name":"@s"}}
+title @s title [{"score":{"name":"@s","objective":"nosuch"}},"b"]
+title @s title {"selector":"@s"}
+title @s title {"selector":"@q"}
+title @s title {"nbt":"Health","entity":"@s"}
+title @s title {"nbt":"Pos[1]","entity":"@s","color":"red"}
+title @s title {"nbt":"Pos[]","entity":"@s","separator":" - "}
+title @s title {"nbt":"abilities.\"mayBuild\"","entity":"@s"}
+title @s title {"nbt":"nosuch","entity":"@s"}
+title @s title {"nbt":"Health","entity":"@e[type=pig]"}
+title @s title {"nbt":"a b","entity":"@s"}
+title @s title {"nbt":"a","storage":"a:b"}
+setblock 2 100 2 chest{Items:[{Slot:0b,id:"stone",count:3},{Slot:1b,id:"dirt",count:5}]}
+title @s title {"nbt":"Items[].id","block":"2 100 2"}
+title @s title {"nbt":"Items[{Slot:1b}].count","block":"2 100 2"}
+title @s title {"nbt":"Items[-1].id","block":"2 100 2","separator":"/"}
+title @s title {"nbt":"Items","block":"5 100 2"}
+setblock 2 100 2 command_block{Command:'{"text":"a","color":"red"}'}
+title @s title {"nbt":"Command","block":"2 100 2","interpret":true}
+title @s title {"nbt":"Command","block":"2 100 2"}
+setblock 2 100 2 air
 
 # --------------------------------------------------------------- sounds, particles
 playsound
@@ -693,6 +870,32 @@ particle dust{color:[1.0,0.0,0.0]}
 particle dust{color:16711680,scale:1}
 particle item{item:"minecraft:stone"} ~ ~1 ~ 0 0 0 0 5
 particle flame{a:1}
+
+particle dust{color:[1.0,0.0],scale:1}
+particle dust{color:255,scale:9}
+particle dust{color:255,scale:0}
+particle dust{color:"a",scale:"b"}
+particle dust
+particle dust_color_transition{from_color:[1.0,0.0,0.0],to_color:255,scale:1} ~ ~1 ~
+particle vibration
+particle vibration{destination:{type:"block",pos:[I;1,2,3]},arrival_in_ticks:5} ~ ~1 ~
+particle vibration{destination:{type:"block",pos:[1,2]},arrival_in_ticks:5}
+particle vibration{destination:{type:"entity",source_entity:[I;1,2,3,4]},arrival_in_ticks:5}
+particle vibration{destination:{type:"nosuch"},arrival_in_ticks:5}
+particle vibration{destination:{},arrival_in_ticks:5}
+particle trail{target:[1.0,2.0,3.0],color:255,duration:5} ~ ~1 ~
+particle trail{target:[1.0,2.0],color:255,duration:0}
+particle entity_effect{color:[1.0,0.0,0.0,0.5]} ~ ~1 ~
+particle entity_effect{color:[1.0,0.0,0.0]}
+particle sculk_charge{roll:"a"}
+particle shriek{delay:1.5} ~ ~1 ~
+particle item{item:"air"}
+particle item{item:{id:"stone",count:5}} ~ ~1 ~
+particle item{item:{id:"stone",components:{damage:"a"}}}
+particle block{block_state:{Name:"oak_stairs",Properties:{facing:"west",half:"nosuch",a:5}}} ~ ~1 ~
+particle block{block_state:{}}
+particle block{block_state:5}
+particle block{}
 
 # --------------------------------------------------------------- seed, loot
 seed
@@ -832,6 +1035,45 @@ setblock 5 100 6 repeating_command_block{auto:1b,Command:"setblock ~ ~2 ~ gold_b
 fill 5 100 4 10 102 6 air
 time set 6000
 
+# (what a command block says of a stack and of an entity)
+setblock 5 100 0 command_block{Command:"give Testeur diamond_sword[damage=5,custom_name='\"x\"']"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+setblock 5 101 0 air
+setblock 5 100 0 air
+clear @s
+setblock 5 100 0 command_block{Command:"damage Testeur 0.5"}
+setblock 5 101 0 redstone_block
+!wait 300
+!command 5 100 0
+setblock 5 101 0 air
+setblock 5 100 0 air
+# (chain blocks in a ring, none powered: the game goes round and stops)
+setblock 7 100 4 chain_command_block[facing=east]{Command:"time add 1"}
+setblock 8 100 4 chain_command_block[facing=south]{Command:"time add 1"}
+setblock 8 100 5 chain_command_block[facing=west]{Command:"time add 1"}
+setblock 7 100 5 chain_command_block[facing=north]{Command:"time add 1"}
+setblock 6 100 4 command_block[facing=east]{Command:"time set 100"}
+setblock 6 101 4 redstone_block
+!wait 500
+time query daytime
+!command 6 100 4
+!command 7 100 4
+# (the same always active: each once)
+fill 7 100 4 8 100 5 air
+setblock 6 101 4 air
+setblock 7 100 4 chain_command_block[facing=east]{Command:"time add 1",auto:1b}
+setblock 8 100 4 chain_command_block[facing=south]{Command:"time add 1",auto:1b}
+setblock 8 100 5 chain_command_block[facing=west]{Command:"time add 1",auto:1b}
+setblock 7 100 5 chain_command_block[facing=north]{Command:"time add 1",auto:1b}
+setblock 6 101 4 redstone_block
+!wait 500
+time query daytime
+!command 7 100 5
+fill 6 100 4 8 101 5 air
+time set 6000
+
 # --------------------------------------------------------------- the server's suggestions
 ? /
 ? /gam
@@ -953,3 +1195,620 @@ ban Autre
 pardon Autre
 pardon Autre
 banlist
+
+# --------------------------------------------------------------- the components of an item, their codecs
+=custom_data='{a:1b}'
+=custom_data='{a:1b'
+=custom_data='{a:1b} x'
+=unbreakable={show_in_tooltip:"a"}
+=unbreakable={show_in_tooltip:2}
+=custom_name='5'
+=custom_name='true'
+=custom_name='null'
+=custom_name='[]'
+=custom_name='["a","b"]'
+=custom_name='["a",{"text":"b","color":"red"}]'
+=custom_name='[{"text":"a","bold":true},"b"]'
+=custom_name='{}'
+=custom_name='{"a":1}'
+=custom_name='{"text":5}'
+=custom_name='{"text":true}'
+=custom_name='{"text":["a"]}'
+=custom_name='{"text":"a","with":5}'
+=custom_name='{"text":"a","extra":5}'
+=custom_name='{"text":"a","extra":[]}'
+=custom_name='{"text":"a","extra":[5]}'
+=custom_name='{"text":"a","extra":["b",{"text":"c"}]}'
+=custom_name='{"text":"a","extra":"b"}'
+=custom_name='{"text":"a","color":"nosuch"}'
+=custom_name='{"text":"a","color":"#ff00ff"}'
+=custom_name='{"text":"a","color":"#ff00fff"}'
+=custom_name='{"text":"a","color":"#zz"}'
+=custom_name='{"text":"a","color":5}'
+=custom_name='{"text":"a","bold":"yes"}'
+=custom_name='{"text":"a","bold":1}'
+=custom_name='{"text":"a","bold":true,"italic":false}'
+=custom_name='{"text":"a","bold":null}'
+=custom_name='{"text":"a","insertion":5}'
+=custom_name='{"text":"a","font":"A B"}'
+=custom_name='{"text":"a","font":"uniform"}'
+=custom_name='{"text":"a","shadow_color":5}'
+=custom_name='{"text":"a","shadow_color":[1.0,0.0,0.0,1.0]}'
+=custom_name='{"text":"a","shadow_color":[1,0,0]}'
+=custom_name='{"text":"a","shadow_color":"red"}'
+=custom_name='{"text":"a","type":"translatable"}'
+=custom_name='{"text":"a","type":"nosuch"}'
+=custom_name='{"text":"a","type":"text"}'
+=custom_name='{"translate":"a.b"}'
+=custom_name='{"translate":5}'
+=custom_name='{"translate":"a.b","with":["x",5,1.5,{"text":"y"}]}'
+=custom_name='{"translate":"a.b","with":5}'
+=custom_name='{"translate":"a.b","with":[["a"]]}'
+=custom_name='{"translate":"a.b","with":[{}]}'
+=custom_name='{"translate":"a.b","with":[]}'
+=custom_name='{"translate":"a.b","fallback":"c"}'
+=custom_name='{"translate":"a.b","fallback":5}'
+=custom_name='{"keybind":"key.jump"}'
+=custom_name='{"keybind":5}'
+=custom_name='{"score":{"name":"@s","objective":"o"}}'
+=custom_name='{"score":{"name":"@s"}}'
+=custom_name='{"score":5}'
+=custom_name='{"score":{"name":"@q","objective":"o"}}'
+=custom_name='{"selector":"@s"}'
+=custom_name='{"selector":"@q"}'
+=custom_name='{"selector":5}'
+=custom_name='{"selector":"@s","separator":"-"}'
+=custom_name='{"selector":"@s","separator":5}'
+=custom_name='{"nbt":"a","entity":"@s"}'
+=custom_name='{"nbt":"a","block":"0 0 0"}'
+=custom_name='{"nbt":"a","storage":"a:b"}'
+=custom_name='{"nbt":"a","storage":"A B"}'
+=custom_name='{"nbt":"a","storage":"a:b","interpret":true,"separator":"x"}'
+=custom_name='{"nbt":"a"}'
+=custom_name='{"nbt":"a","entity":"@q"}'
+=custom_name='{"nbt":"a","block":"q"}'
+=custom_name='{"nbt":5,"entity":"@s"}'
+=custom_name='{"text":"a","clickEvent":{"action":"open_url","value":"http://a"}}'
+=custom_name='{"text":"a","clickEvent":{"action":"open_file","value":"a"}}'
+=custom_name='{"text":"a","clickEvent":{"action":"nosuch","value":"a"}}'
+=custom_name='{"text":"a","clickEvent":{"action":"run_command"}}'
+=custom_name='{"text":"a","clickEvent":{"action":"run_command","value":5}}'
+=custom_name='{"text":"a","clickEvent":5}'
+=custom_name='{"text":"a","clickEvent":{}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_text","contents":"b"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_text","value":"b"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_text"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_text","contents":5}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"nosuch","contents":"b"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","contents":{"id":"stone"}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","contents":{"id":"stone","count":3}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","contents":"stone"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","contents":{"id":"nosuch"}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","value":"{id:\\"stone\\",count:1}"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_entity","contents":{"type":"pig","id":[1,2,3,4],"name":"b"}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_entity","contents":{"type":"pig","id":"01234567-89ab-cdef-0123-456789abcdef"}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_entity","contents":{"type":"nosuch","id":"01234567-89ab-cdef-0123-456789abcdef"}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_entity","contents":{"type":"pig","id":"zz"}}}'
+=custom_name='{"text":"a","hoverEvent":{}}'
+=custom_name='{"text":"a","hoverEvent":5}'
+=custom_name='{"text":"a"'
+=custom_name='{"text":"a"} x'
+=custom_name='{text:"a"}'
+=custom_name="{'text':'a'}"
+=custom_name='{"text":"a",}'
+=custom_name='["a",]'
+=custom_name='nojson'
+=custom_name='no json'
+=custom_name=' "a" '
+=custom_name='"a'
+=custom_name='{"text":"a","text":"b"}'
+=custom_name='{"text":"a","translate":"b"}'
+=custom_name='{"translate":"b","text":"a"}'
+=custom_name='{"text":"a","nosuch":5}'
+=custom_name='{"text":""}'
+=custom_name='{"text":"a\\nb"}'
+=custom_name='""'
+=lore=['"a"',5]
+=lore=["a",'5']
+=lore=['{"text":"a"}','{"a":1}']
+=lore=['{}','{"a":1}']
+=lore=[]
+=item_model="Minecraft:Diamond"
+=item_model="a:b:c"
+=item_model="minecraft:stone"
+=item_model="a b"
+=rarity=nosuch
+=rarity=EPIC
+=enchantments={levels:{sharpness:5}}
+=enchantments={levels:{sharpness:0}}
+=enchantments={levels:5}
+=enchantments={sharpness:5,nosuch:1,unbreaking:300}
+=enchantments={sharpness:5,show_in_tooltip:false}
+=enchantments={levels:{},show_in_tooltip:false}
+=enchantments={"A B":1}
+=enchantments={sharpness:5,"minecraft:sharpness":3}
+=enchantments={sharpness:"a"}
+=enchantments={sharpness:2.9}
+=can_break={blocks:"stone"}
+=can_break={blocks:"#logs"}
+=can_break={blocks:"#nosuch"}
+=can_break={blocks:["stone","dirt"]}
+=can_break={blocks:["stone","nosuch"]}
+=can_break={blocks:"nosuch"}
+=can_break={blocks:[]}
+=can_break={blocks:5}
+=can_break={blocks:["#logs","stone"]}
+=can_break={blocks:[5]}
+=can_break={predicates:[]}
+=can_break={predicates:[{blocks:"stone"}]}
+=can_break={predicates:[{blocks:"stone"},{blocks:"dirt"}],show_in_tooltip:false}
+=can_break={predicates:[{blocks:"nosuch"}]}
+=can_break={predicates:5}
+=can_break=[{blocks:"stone"}]
+=can_break={state:{facing:"up"}}
+=can_break={blocks:"chest",state:{facing:"north"}}
+=can_break={blocks:"chest",state:{nosuch:"north"}}
+=can_break={blocks:"wheat",state:{age:{min:1,max:"3"}}}
+=can_break={blocks:"wheat",state:{age:{min:"1",max:"3"}}}
+=can_break={blocks:"wheat",state:{age:{}}}
+=can_break={blocks:"wheat",state:{age:5}}
+=can_break={blocks:"wheat",state:5}
+=can_break={blocks:"chest",nbt:"{a:1}"}
+=can_break={blocks:"chest",nbt:{a:1}}
+=can_break={blocks:"chest",nbt:"a"}
+=can_break={blocks:"chest",nbt:5}
+=attribute_modifiers=[{type:"attack_damage",id:"a:b",amount:5,operation:"add_value"}]
+=attribute_modifiers=[{type:"attack_damage",id:"b",amount:5.5,operation:"add_multiplied_base",slot:"mainhand"}]
+=attribute_modifiers={modifiers:[{type:"attack_damage",id:"b",amount:5.5f,operation:"add_multiplied_total",slot:"armor"}],show_in_tooltip:false}
+=attribute_modifiers={modifiers:[]}
+=attribute_modifiers=[{type:"nosuch",id:"b",amount:5.5,operation:"add_value"}]
+=attribute_modifiers=[{type:"attack_damage",id:"B",amount:5.5,operation:"add_value"}]
+=attribute_modifiers=[{type:"attack_damage",id:"b",amount:"a",operation:"add_value"}]
+=attribute_modifiers=[{type:"attack_damage",id:"b",amount:5,operation:"add"}]
+=attribute_modifiers=[{type:"attack_damage",id:"b",amount:5,operation:"add_value",slot:"nosuch"}]
+=attribute_modifiers=[{type:"attack_damage",id:"b",amount:5,operation:"add_value",slot:"body"}]
+=attribute_modifiers=[{type:"attack_damage",amount:5}]
+=custom_model_data={floats:[1.5f,2.0f],flags:[1b,0b],strings:["a"],colors:[255,16711680]}
+=custom_model_data={floats:[1.5d]}
+=custom_model_data={floats:[I;1,2]}
+=custom_model_data={strings:[5]}
+=custom_model_data={strings:"a"}
+=custom_model_data={colors:[[1.0f,0.0f,0.5f]]}
+=custom_model_data={colors:[[1.0f,0.0f]]}
+=custom_model_data={colors:["a"]}
+=custom_model_data={flags:["a"]}
+=custom_model_data={floats:["a",5]}
+=hide_tooltip={a:1}
+=enchantment_glint_override=maybe
+=enchantment_glint_override=false
+=food={nutrition:4,saturation:1.5f}
+=food={nutrition:4,saturation:1.5,can_always_eat:true}
+=food={nutrition:-1,saturation:1.5}
+=food={nutrition:"a",saturation:"b",can_always_eat:"c"}
+=food={nutrition:4.9,saturation:2}
+=consumable={consume_seconds:2.5}
+=consumable={consume_seconds:-1}
+=consumable={consume_seconds:0}
+=consumable={animation:"drink"}
+=consumable={animation:"nosuch"}
+=consumable={animation:"bundle"}
+=consumable={sound:5}
+=consumable={sound:"entity.generic.drink"}
+=consumable={sound:"nosuch"}
+=consumable={sound:"A B"}
+=consumable={sound:{sound_id:"a:b"}}
+=consumable={sound:{sound_id:"a:b",range:5}}
+=consumable={sound:{sound_id:"a:b",range:"x"}}
+=consumable={sound:{}}
+=consumable={sound:{sound_id:5}}
+=consumable={has_consume_particles:false}
+=consumable={on_consume_effects:[{type:"clear_all_effects"}]}
+=consumable={on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"speed",duration:20,amplifier:1}],probability:0.5f}]}
+=consumable={on_consume_effects:[{type:"apply_effects",effects:[{id:"speed"}],probability:2}]}
+=consumable={on_consume_effects:[{type:"apply_effects",effects:[{id:"nosuch"}]}]}
+=consumable={on_consume_effects:[{type:"apply_effects",effects:{id:"speed"}}]}
+=consumable={on_consume_effects:[{type:"apply_effects"}]}
+=consumable={on_consume_effects:[{type:"apply_effects",effects:[]}]}
+=consumable={on_consume_effects:[{type:"remove_effects",effects:"speed"}]}
+=consumable={on_consume_effects:[{type:"remove_effects",effects:["speed","slowness"]}]}
+=consumable={on_consume_effects:[{type:"remove_effects",effects:"#a"}]}
+=consumable={on_consume_effects:[{type:"remove_effects"}]}
+=consumable={on_consume_effects:[{type:"teleport_randomly"}]}
+=consumable={on_consume_effects:[{type:"teleport_randomly",diameter:5}]}
+=consumable={on_consume_effects:[{type:"teleport_randomly",diameter:0}]}
+=consumable={on_consume_effects:[{type:"play_sound",sound:"entity.cow.ambient"}]}
+=consumable={on_consume_effects:[{type:"play_sound"}]}
+=consumable={on_consume_effects:[{type:"nosuch"}]}
+=consumable={on_consume_effects:[{}]}
+=consumable={on_consume_effects:[5]}
+=consumable={on_consume_effects:{}}
+=consumable={on_consume_effects:[{type:5}]}
+=use_remainder={id:"nosuch"}
+=use_remainder={id:"air"}
+=use_remainder={id:"stone",count:0}
+=use_remainder={id:"stone",count:100}
+=use_remainder={id:"stone",count:99}
+=use_remainder={id:"diamond_sword",count:2}
+=use_remainder={id:"stone",components:{damage:5}}
+=use_remainder={id:"stone",components:{"minecraft:damage":5}}
+=use_remainder={id:"stone",components:{"!minecraft:damage":{}}}
+=use_remainder={id:"diamond_sword",components:{"!minecraft:damage":{}}}
+=use_remainder={id:"stone",components:{"!minecraft:nosuch":{}}}
+=use_remainder={id:"stone",components:{nosuch:5}}
+=use_remainder={id:"stone",components:{damage:"a"}}
+=use_remainder={id:"stone",components:{damage:"a",rarity:"b"}}
+=use_remainder={id:"stone",components:{damage:5,max_damage:7}}
+=use_remainder={id:"stone",components:{creative_slot_lock:{}}}
+=use_remainder={id:"stone",components:{map_post_processing:1}}
+=use_remainder={id:"stone",components:5}
+=use_remainder={id:"stone",components:{banner_patterns:[{color:"red"}]}}
+=use_remainder={count:1}
+=use_remainder={id:5}
+=use_remainder={id:"A B"}
+=use_cooldown={seconds:0}
+=use_cooldown={seconds:1.5}
+=use_cooldown={seconds:"a"}
+=use_cooldown={seconds:1,cooldown_group:"a:b"}
+=use_cooldown={seconds:1,cooldown_group:"A"}
+=damage_resistant={types:"#is_fire"}
+=damage_resistant={types:"is_fire"}
+=damage_resistant={types:"#nosuch"}
+=damage_resistant={types:"#A B"}
+=damage_resistant={types:5}
+=tool={rules:[]}
+=tool={rules:[{blocks:"stone",speed:5,correct_for_drops:true}],default_mining_speed:2,damage_per_block:3}
+=tool={rules:[{blocks:"stone",speed:0}]}
+=tool={rules:[{blocks:"#mineable/pickaxe",speed:1.5f}]}
+=tool={rules:[{speed:5}]}
+=tool={rules:[{blocks:"nosuch"}]}
+=tool={rules:[],damage_per_block:-1}
+=tool={rules:[],default_mining_speed:"a"}
+=tool={rules:5}
+=enchantable={value:15}
+=enchantable={value:"a"}
+=equippable={slot:"head"}
+=equippable={slot:"nosuch"}
+=equippable={slot:"head",equip_sound:5}
+=equippable={slot:"mainhand",equip_sound:"item.armor.equip_gold",asset_id:"a:b",camera_overlay:"c",allowed_entities:"pig",dispensable:false,swappable:false,damage_on_hurt:false}
+=equippable={slot:"head",asset_id:"A"}
+=equippable={slot:"head",asset_id:5}
+=equippable={slot:"head",camera_overlay:"A"}
+=equippable={slot:"head",allowed_entities:["pig","cow"]}
+=equippable={slot:"head",allowed_entities:"#skeletons"}
+=equippable={slot:"head",allowed_entities:"nosuch"}
+=repairable={items:"diamond"}
+=repairable={items:"#planks"}
+=repairable={items:["diamond","nosuch"]}
+=repairable={items:[]}
+=repairable={items:"#nosuch"}
+=death_protection={death_effects:[{type:"clear_all_effects"}]}
+=death_protection={death_effects:5}
+=dyed_color=red
+=dyed_color={rgb:255}
+=dyed_color={rgb:255,show_in_tooltip:false}
+=dyed_color={rgb:"a"}
+=dyed_color=[1.0,0.5,0.0]
+=dyed_color={rgb:[1.0,0.5,0.0]}
+=map_decorations={a:{type:"player",x:1,z:2,rotation:3}}
+=map_decorations={a:{type:"nosuch",x:1,z:2,rotation:3}}
+=map_decorations={a:{}}
+=charged_projectiles=[{id:"arrow"},{id:"spectral_arrow",count:5}]
+=charged_projectiles=[{id:"nosuch"}]
+=charged_projectiles=[{id:"arrow",components:{banner_patterns:[{color:"red"}]}}]
+=bundle_contents=[{id:"stone",count:99}]
+=bundle_contents=[{id:"stone",count:64},{id:"diamond_sword"}]
+=bundle_contents=[{id:"stone",count:0}]
+=bundle_contents=[{id:"white_banner",components:{banner_patterns:[{color:"red"}]}}]
+=potion_contents={potion:"nosuch"}
+=potion_contents={custom_color:255}
+=potion_contents={custom_color:"a"}
+=potion_contents={custom_color:[1.0,0.0,0.0]}
+=potion_contents={custom_name:"x"}
+=potion_contents={custom_name:5}
+=potion_contents={custom_effects:[{id:"speed"}]}
+=potion_contents={custom_effects:[{id:"speed",amplifier:255,duration:-1,ambient:true,show_particles:false,show_icon:true}]}
+=potion_contents={custom_effects:[{id:"speed",amplifier:256}]}
+=potion_contents={custom_effects:[{id:"speed",amplifier:-1}]}
+=potion_contents={custom_effects:[{id:"speed",amplifier:200b}]}
+=potion_contents={custom_effects:[{id:"speed",hidden_effect:{amplifier:1,duration:5}}]}
+=potion_contents={custom_effects:[{id:"speed",hidden_effect:5}]}
+=potion_contents={custom_effects:[{}]}
+=potion_contents={custom_effects:[{id:"nosuch"}]}
+=potion_contents={custom_effects:[{id:1}]}
+=suspicious_stew_effects=[{id:"speed"}]
+=suspicious_stew_effects=[{id:"speed",duration:5}]
+=suspicious_stew_effects=[{id:"speed",duration:"a"}]
+=writable_book_content={pages:["a","b"]}
+=writable_book_content={pages:[{raw:"a",filtered:"b"}]}
+=writable_book_content={pages:[{raw:"a"}]}
+=writable_book_content={pages:[{}]}
+=writable_book_content={pages:[5]}
+=writable_book_content={pages:"a"}
+=written_book_content={title:"T"}
+=written_book_content={title:"T",author:"A"}
+=written_book_content={title:"T",author:"A",pages:['"a"','{"text":"b"}'],generation:1,resolved:true}
+=written_book_content={title:"T",author:"A",pages:['{"a":1}']}
+=written_book_content={title:"T",author:"A",pages:[5]}
+=written_book_content={title:"T",author:"A",pages:[{raw:'"a"',filtered:'"b"'}]}
+=written_book_content={title:"T",author:"A",generation:4}
+=written_book_content={title:"T",author:"A",generation:-1}
+=written_book_content={title:"012345678901234567890123456789012",author:"A"}
+=written_book_content={title:{raw:"T",filtered:"U"},author:"A"}
+=written_book_content={title:{raw:5},author:"A"}
+=written_book_content={title:"T",author:5}
+=trim={material:"iron",pattern:"coast"}
+=trim={material:"iron",pattern:"coast",show_in_tooltip:false}
+=trim={material:"nosuch",pattern:"coast"}
+=trim={material:"iron"}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:"x"},pattern:"coast"}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:{text:"x",color:"red"}},pattern:{asset_id:"a:b",template_item:"stick",description:"y",decal:true}}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",override_armor_assets:{"minecraft:iron":"b"},description:"x"},pattern:"coast"}
+=trim={material:{asset_name:"a",ingredient:"nosuch",description:"x"},pattern:"coast"}
+=trim={material:{asset_name:"A B",ingredient:"stone",description:"x"},pattern:"coast"}
+=trim={material:{},pattern:{}}
+=trim={material:5,pattern:5}
+=debug_stick_state={}
+=debug_stick_state={"minecraft:oak_fence":"east"}
+=debug_stick_state={"minecraft:oak_fence":"nosuch"}
+=debug_stick_state={"nosuch":"east"}
+=debug_stick_state={"oak_fence":5}
+=entity_data={}
+=entity_data={id:"pig"}
+=entity_data={id:5}
+=entity_data='{id:"pig"}'
+=bucket_entity_data={}
+=bucket_entity_data={Health:5f}
+=block_entity_data={}
+=block_entity_data={id:"minecraft:chest"}
+=instrument={}
+=instrument="ponder_goat_horn"
+=instrument="nosuch"
+=instrument={sound_event:"entity.cow.ambient",use_duration:5,range:10,description:"x"}
+=instrument={sound_event:"entity.cow.ambient",use_duration:0,range:0,description:5}
+=instrument={sound_event:{sound_id:"a:b"},use_duration:5,range:10,description:{text:"x"}}
+=instrument={sound_event:"nosuch",use_duration:5,range:10,description:"x"}
+=ominous_bottle_amplifier=5
+=ominous_bottle_amplifier=4
+=jukebox_playable={song:"cat"}
+=jukebox_playable={song:"nosuch"}
+=jukebox_playable={song:"A B"}
+=jukebox_playable={}
+=jukebox_playable={song:"cat",show_in_tooltip:false}
+=jukebox_playable="cat"
+=jukebox_playable={song:{sound_event:"music_disc.cat",description:"x",length_in_seconds:5,comparator_output:3}}
+=recipes=["a","b:c"]
+=recipes=[5]
+=recipes=["A B"]
+=recipes=[]
+=lodestone_tracker={}
+=lodestone_tracker={target:{}}
+=lodestone_tracker={target:{pos:[I;1,2,3],dimension:"overworld"},tracked:false}
+=lodestone_tracker={target:{pos:[1,2,3],dimension:"nosuch"}}
+=lodestone_tracker={target:{pos:[I;1,2],dimension:"overworld"}}
+=lodestone_tracker={target:{pos:"a",dimension:"overworld"}}
+=lodestone_tracker={target:{pos:[1.5,2.5,3.5],dimension:"overworld"}}
+=lodestone_tracker={target:{pos:[I;1,2,3],dimension:"A B"}}
+=lodestone_tracker={target:5}
+=firework_explosion={shape:"star"}
+=firework_explosion={shape:"nosuch"}
+=firework_explosion={}
+=firework_explosion={shape:"burst",colors:[I;1,2],fade_colors:[I;3],has_trail:true,has_twinkle:true}
+=firework_explosion={shape:"burst",colors:[1,2]}
+=firework_explosion={shape:"burst",colors:["a"]}
+=firework_explosion={shape:"burst",colors:5}
+=firework_explosion={shape:"burst",colors:[1.5,2.5]}
+=firework_explosion={shape:"burst",colors:[]}
+=fireworks={}
+=fireworks={flight_duration:3}
+=fireworks={flight_duration:300}
+=fireworks={flight_duration:-1}
+=fireworks={flight_duration:255}
+=fireworks={explosions:[{shape:"star"}]}
+=fireworks={explosions:[{}]}
+=fireworks={explosions:{shape:"star"}}
+=profile="Bob"
+=profile="A B"
+=profile="01234567890123456"
+=profile="é"
+=profile={}
+=profile={name:"a"}
+=profile={name:"A B"}
+=profile={name:5}
+=profile={id:[I;1,2,3,4]}
+=profile={id:[I;1,2,3]}
+=profile={id:"01234567-89ab-cdef-0123-456789abcdef"}
+=profile={id:5}
+=profile={name:"a",properties:[{}]}
+=profile={name:"a",properties:[{name:"textures",value:"x"}]}
+=profile={name:"a",properties:[{name:"textures",value:"x",signature:"y"}]}
+=profile={name:"a",properties:{textures:["x"]}}
+=profile={name:"a",properties:{textures:["x",5]}}
+=profile={name:"a",properties:{textures:"x"}}
+=profile={name:"a",properties:5}
+=note_block_sound="A"
+=banner_patterns=[{pattern:"creeper",color:"red"}]
+=banner_patterns=[{color:"red"}]
+=banner_patterns=[{pattern:"nosuch",color:"red"}]
+=banner_patterns=[{pattern:"creeper",color:"nosuch"}]
+=banner_patterns=[{pattern:"creeper"}]
+=banner_patterns=[{pattern:{asset_id:"a:b",translation_key:"c"},color:"blue"}]
+=banner_patterns=[{pattern:{},color:"blue"}]
+=banner_patterns=[{pattern:5,color:5}]
+=banner_patterns=[{pattern:"creeper",color:"red"},{pattern:"x",color:"y"}]
+=base_color="nosuch"
+=base_color=red
+=base_color=5
+=pot_decorations=["brick","stone"]
+=pot_decorations=["brick","brick","brick","brick","brick"]
+=pot_decorations=["nosuch"]
+=pot_decorations=["air"]
+=container=[{slot:0,item:{id:"stone"}}]
+=container=[{slot:5,item:{id:"stone",count:3}},{slot:2,item:{id:"diamond"}}]
+=container=[{slot:300,item:{id:"stone"}}]
+=container=[{slot:-1,item:{id:"stone"}}]
+=container=[{item:{id:"stone"}}]
+=container=[{slot:0}]
+=container=[{slot:0,item:{}}]
+=container=[{slot:0,item:{id:"nosuch"}}]
+=container=[{slot:0,item:{id:"stone"}},{slot:0,item:{id:"dirt"}}]
+=container=[{slot:255,item:{id:"stone"}}]
+=container=[{slot:0,item:{id:"white_banner",components:{banner_patterns:[{color:"red"}]}}}]
+=block_state={facing:"north"}
+=block_state={level:5}
+=block_state={facing:"north",lit:"true"}
+=bees=[]
+=bees=[{entity_data:{id:"bee"},ticks_in_hive:5,min_ticks_in_hive:10}]
+=bees=[{entity_data:{},ticks_in_hive:5,min_ticks_in_hive:10}]
+=bees=[{}]
+=bees=[{entity_data:{id:"bee"}}]
+=bees=[{entity_data:{id:"bee"},ticks_in_hive:"a",min_ticks_in_hive:10}]
+=lock="a"
+=lock={}
+=lock={items:"stick"}
+=lock={items:["stick","stone"],count:3}
+=lock={items:"#planks",count:{min:1,max:5}}
+=lock={items:"nosuch"}
+=lock={count:"a"}
+=lock={count:{min:5,max:1}}
+=lock={count:{}}
+=lock={components:{damage:5}}
+=lock={components:{damage:"a"}}
+=lock={components:{nosuch:5}}
+=lock={components:{"!damage":{}}}
+=lock={components:{custom_name:'"key"'}}
+=lock={predicates:{damage:{damage:5}}}
+=lock={predicates:{damage:{durability:{min:1}}}}
+=lock={predicates:{damage:5}}
+=lock={predicates:{nosuch:{}}}
+=lock={predicates:{enchantments:[{enchantments:"sharpness",levels:{min:3}}]}}
+=lock={predicates:{enchantments:[{enchantments:"nosuch"}]}}
+=lock={predicates:{custom_data:{a:1}}}
+=lock={predicates:{potion_contents:"swiftness"}}
+=lock={a:1}
+=container_loot={}
+=container_loot={loot_table:"chests/simple_dungeon"}
+=container_loot={loot_table:"chests/simple_dungeon",seed:5}
+=container_loot={loot_table:"chests/simple_dungeon",seed:5L}
+=container_loot={loot_table:"nosuch"}
+=container_loot={loot_table:"A B"}
+=container_loot={loot_table:"a",seed:"b"}
+=container_loot={loot_table:5}
+=potion_contents={custom_effects:[{id:"speed",duration:10,hidden_effect:{amplifier:1,duration:5}}]}
+=potion_contents={custom_effects:[{id:"speed",duration:10,amplifier:3,hidden_effect:{amplifier:1,duration:50,show_particles:false}}]}
+=potion_contents={custom_effects:[{id:"speed",duration:-1,amplifier:3,hidden_effect:{amplifier:1,duration:50,hidden_effect:{duration:5}}}]}
+=potion_contents={custom_effects:[{id:"unluck",duration:10},{id:"hero_of_the_village"},{id:"bad_omen"}]}
+=potion_contents={custom_effects:[{id:"speed",show_particles:false}]}
+=potion_contents={custom_effects:[{id:"speed",duration:-5}]}
+=lock={components:{}}
+=lock={predicates:{}}
+=lock={items:[]}
+=lock={predicates:{custom_data:"{a:1}"}}
+=lock={predicates:{trim:{material:"iron"}}}
+=lock={predicates:{container:{items:{contains:[{items:"stone"}]}}}}
+=lock={count:{min:"a"}}
+=custom_name='{"text":"a","clickEvent":null}'
+=custom_name='{"extra":["a"],"text":"b","bold":true,"color":"red"}'
+=custom_name='{"text":"a","color":"#1"}'
+=custom_name='{"text":"a","color":"#"}'
+=custom_name='{"text":"a","color":"#-1"}'
+=custom_name='{"text":"a","color":"RED"}'
+=custom_name='{"text":"a","color":"reset"}'
+=custom_name='{"translate":"a.b","with":[null]}'
+=custom_name='{"translate":"a.b","with":[[]]}'
+=custom_name='{"translate":"a.b","with":[{"text":"a","color":"red"},{"text":"a"}]}'
+=custom_name='{"translate":"%s %z"}'
+=custom_name='[[["a"],"b"],"c"]'
+=custom_name='[{"text":"a","extra":["b"]},"c"]'
+=custom_name="'a'"
+=custom_name='{"text"="a";"bold":true}'
+=custom_name='/* x */ "a"'
+=custom_name='"a" // x'
+=custom_name='[a,b;c]'
+=custom_name=':'
+=custom_name='{,}'
+=custom_name='{"text" "a"}'
+=custom_name='{"text":"a" "b"}'
+=custom_name='["a" "b"]'
+=custom_name='"\\u0041\\n\\x"'
+=custom_name='"a\\'
+=custom_name='TRUE'
+=custom_name='NaN'
+=custom_name='-'
+=custom_name='{"text":"é\\"q"}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_text","value":["a",{"text":"b"}]}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_entity","value":"{type:\\"minecraft:pig\\",id:\\"01234567-89ab-cdef-0123-456789abcdef\\",name:\'\\"b\\"\'}"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","value":"zz"}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","contents":{"id":"stone","components":{"minecraft:damage":5,"custom_name":"\\"x\\""}}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_item","contents":{"id":"stone","components":{"minecraft:damage":"a"}}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":"show_text","contents":{"text":"b","color":"nosuch"}}}'
+=custom_name='{"text":"a","hoverEvent":{"action":5,"contents":"b"}}'
+=custom_name='{"text":"a","bold":true,"color":"nosuch","italic":"x"}'
+=custom_name='{"text":"a","type":5}'
+=custom_name='{"nbt":"a","source":"entity","entity":"@s"}'
+=custom_name='{"nbt":"a","source":"nosuch","entity":"@s"}'
+=custom_name='{"selector":"@e[type=pig]"}'
+=custom_name='{"selector":"@e[nosuch=pig]"}'
+=custom_name='{"selector":"a b"}'
+=custom_name='{"score":{"name":"*","objective":5}}'
+=consumable={sound:{sound_id:"entity.cow.ambient"}}
+=consumable={on_consume_effects:[{type:"apply_effects",effects:[{id:"speed",hidden_effect:{}}]}],animation:"eat",consume_seconds:1.6f,has_consume_particles:true}
+=death_protection={death_effects:[]}
+=tool={rules:[{blocks:["stone"],correct_for_drops:false}],default_mining_speed:1.0,damage_per_block:1}
+=equippable={slot:"offhand",dispensable:true,equip_sound:"item.armor.equip_generic"}
+=equippable={slot:"saddle"}
+=profile={name:"a",id:[I;1,2,3,4],properties:{textures:["x","y"],b:["z"]}}
+=profile={id:[1.5d,2d,3d,4d]}
+=profile={id:["a"]}
+=profile={name:""}
+=profile=""
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:"x",override_armor_assets:{"A":"b"}},pattern:"coast"}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:{translate:"a",with:[1,true,"b",{text:"c",bold:true}]}},pattern:"coast"}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:["a","b"]},pattern:"coast"}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:{text:"a",hoverEvent:{action:"show_item",contents:{id:"stone"}},color:"#ff0000"}},pattern:"coast"}
+=trim={material:{asset_name:"a",ingredient:"iron_ingot",description:{selector:"@s"}},pattern:"coast"}
+=instrument={sound_event:"entity.cow.ambient",use_duration:5,range:10,description:{text:"x",bold:5}}
+=instrument={sound_event:"entity.cow.ambient",use_duration:5,range:10,description:{text:"x",bold:"y"}}
+=use_remainder={id:"stone",components:{custom_name:'"a"',use_remainder:{id:"dirt",components:{damage:"x"}}}}
+=use_remainder={id:"diamond_sword",components:{"!enchantments":5}}
+=use_remainder={id:"diamond_sword",components:{"!A B":5}}
+=use_remainder={id:"diamond_sword",components:{"minecraft:max_stack_size":64}}
+=use_remainder={id:"stone",components:{"!max_stack_size":{}}}
+=use_remainder={id:"stone",components:{"!max_stack_size":{},max_stack_size:5}}
+=container=[{slot:0,item:{id:"stone",count:0}},{slot:1,item:{id:"stone",count:5,components:{lore:['"a"']}}}]
+=container=[]
+=bundle_contents=[{id:"stone",count:64},{id:"dirt",count:64}]
+=map_decorations={b:{type:"red_x",x:1.5f,z:-2,rotation:3d},a:{type:"trial_chambers",x:1,z:2,rotation:3}}
+=written_book_content={title:"T",author:"A",pages:['nojson','{"text":"b","color":"nosuch"}']}
+=written_book_content={title:"T",author:"A",pages:[{raw:'{"text":"b","color":"red"}'}],resolved:false,generation:0}
+=written_book_content={title:"T",author:"A",pages:['"a"',{raw:'"b"'}]}
+=writable_book_content={pages:[]}
+=fireworks={flight_duration:0,explosions:[]}
+=firework_explosion={shape:"star",has_trail:false}
+=bees=[{entity_data:{id:"bee",Health:5f},ticks_in_hive:5,min_ticks_in_hive:10},{entity_data:{id:5},ticks_in_hive:5,min_ticks_in_hive:10}]
+=bees=[{entity_data:5,ticks_in_hive:5,min_ticks_in_hive:10}]
+=block_state={}
+=recipes={}
+=custom_data={a:[I;1,2],b:[1,2],c:[L;1L],d:3L,e:'x"y',"f g":1f}
+=custom_data={a:[{b:1},{c:2}],d:[[1],[2]]}
+=container_loot={loot_table:"a",seed:0}
+=container_loot={loot_table:"a",seed:3000000000}
+=lodestone_tracker={tracked:"a"}
+=lodestone_tracker={target:{pos:[I;1,2,3],dimension:"overworld"},tracked:true}
+=custom_model_data={floats:[],flags:[],strings:[],colors:[]}
+=custom_model_data={flags:[I;1,0,5]}
+=custom_model_data={colors:[[1,0,0]]}
+=custom_model_data={colors:[[2.0f,-1.0f,0.5f]]}
+=note_block_sound="entity.cow.ambient"
+=banner_patterns=[]
+=can_break={blocks:"stone",show_in_tooltip:false}
+=can_break={predicates:[{blocks:["stone"]},{state:{a:{max:"5"}}}]}
+=can_break={predicates:[{}]}
+=damage=2147483648
+=damage=5L
+=max_damage=5
+=intangible_projectile={}
+=enchantments={levels:{sharpness:5,nosuch:1}}
+=stored_enchantments={sharpness:255}
+=attribute_modifiers=[]
+=attribute_modifiers=[{type:"generic.attack_damage",id:"b",amount:5,operation:"add_value"}]
+=use_cooldown={seconds:1,cooldown_group:""}

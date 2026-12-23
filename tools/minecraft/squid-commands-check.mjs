@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // The browser's single player commands (Space Squid: @zardoy/flying-squid, Orthros' patch of it: dist/lib/commands/)
 // against the game's own: the lines of squid-commands-list.txt — each command's successes, refusals and syntax errors,
-// selectors, coordinates, block and item arguments, suggestions, command blocks — typed one after the other by a
+// selectors, coordinates, block and item arguments, the values of an item's components (what is refused of them, what is
+// saved; written, read back and sent), suggestions, command blocks — typed one after the other by a
 // player, and everything the player is told by each (the chat's components: keys, arguments, colours, hover and click
 // events; titles, sounds, particles, suggestions), what they hold and where they are, equal to what a vanilla 1.21.4
 // server answered the same player (squid-commands-traces.json, recorded with --vanilla). The command tree sent
 // (declare_commands) is that server's, reduced to the commands Space Squid has. Then what a trace does not show (extras):
 // /enchant over every enchantment and every item against the game's data files (lib/commands/tables.json, itself checked
-// by tools/minecraft/command-tables.mjs), the versions before 1.21.4, the commands the game does not have, a world
-// without cheats.
+// by tools/minecraft/command-tables.mjs), the other versions, the commands the game does not have, a world without cheats,
+// a stack that cannot be written.
 //   node tools/minecraft/squid-commands-check.mjs <client tree> [--squid <copy>] [--only trace|extras] [--version <v>] [--print]
 //   node tools/minecraft/squid-commands-check.mjs <client tree> --vanilla [--port 26201]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, its remote console on <port>+1
@@ -32,6 +33,7 @@ const scratch = `/tmp/orthros-scratch/squid-commands-check/${process.pid}`;
 const h = loadSquid(tree, { squid: arg('--squid') });
 const { Vec3 } = h.req('vec3');
 const nbt = h.req('prismarine-nbt');
+const snbt = h.lib('snbt.js');
 const VERSION = '1.21.4';
 const SEED = 20261222;
 
@@ -39,6 +41,7 @@ const SEED = 20261222;
 const lines = fs.readFileSync(LIST, 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((line) => {
   if (line.startsWith('? ')) return { line, kind: 'suggest', text: line.slice(2) };
   if (line.startsWith('!')) return { line, kind: 'do', text: line.slice(1) };
+  if (line.startsWith('=')) return { line, kind: 'component', text: line.slice(1) };
   if (line.startsWith('@2 ')) return { line, kind: 'command', text: line.slice(3), who: 1 };
   return { line, kind: 'command', text: line, who: 0 };
 });
@@ -131,7 +134,7 @@ const listen = (bot, players, chatTypes = []) => {
 
 const angle = (a) => Number((((a + 180) % 360 + 360) % 360 - 180).toFixed(2)) + 0;
 /** types the lines, one after the other: what each brings */
-async function type({ bots, ears, blockAt, commandBlock, second, slowly }) {
+async function type({ bots, ears, blockAt, commandBlock, component, second, slowly }) {
   const trace = [];
   const END = 'endofthisline';
   // (a line's answers have all come when an unknown word typed after it has its own: a refusal, whatever the game rules)
@@ -173,6 +176,7 @@ async function type({ bots, ears, blockAt, commandBlock, second, slowly }) {
       // (one who is no operator types slowly: ServerGamePacketListenerImpl.detectRateSpam, 20 a line, one less a tick, 200 kicks)
       if (slowly) await sleep(2100);
     }
+    if (kind === 'component') return [await component(text.slice(0, text.indexOf('=')), text.slice(text.indexOf('=') + 1))];
     const bot = bots[who], ear = ears[who];
     for (const e of ears) e.heard.length = 0;
     bot.commandTyped = text;
@@ -203,6 +207,9 @@ async function type({ bots, ears, blockAt, commandBlock, second, slowly }) {
   }
   return trace;
 }
+/** an NBT value as text, its keys sorted: a component's save, the game's or Space Squid's */
+const saved = (tag) => (tag.type === 'compound' ? `{${Object.keys(tag.value).sort().map((k) => `${k}:${saved(tag.value[k])}`).join(',')}}`
+  : tag.type === 'list' ? `[${tag.value.value.map((value) => saved({ type: tag.value.type, value })).join(',')}]` : snbt.stringify(tag));
 /** an item component's data as the protocol gives it, its NBT plain, its numbers short */
 const plainDeep = (v) => {
   if (v === null || typeof v !== 'object') return typeof v === 'number' && !Number.isInteger(v) ? Number(Math.fround(v).toPrecision(6)) : v;
@@ -254,6 +261,7 @@ async function vanilla() {
     for (const c of SETUP) await server.rcon.run(c);
     await sleep(1000);
     const bots = [bot], ears = [ear];
+    let chest;
     const names = (JSON.parse(fs.readFileSync(path.join(here, 'squid-commands-traces.json'), 'utf8')).tree ?? []).map((n) => n.literal);
     const treeNow = () => treeOf(bot.commandTree, arg('--names')?.split(',') ?? names);
     const commandTree = treeNow();
@@ -265,6 +273,19 @@ async function vanilla() {
         const out = await server.rcon.run(`data get block ${p.join(' ')}`);
         const last = /LastOutput: '(.*?)', (?:auto|powered|x)/.exec(out)?.[1] ?? /LastOutput: '((?:[^'\\]|\\.)*)'/.exec(out)?.[1];
         return { count: Number(/SuccessCount: (\d+)/.exec(out)[1]), last: last === undefined ? null : JSON.parse(last.replace(/\\(.)/g, '$1')) };
+      },
+      // (a stone given that component: refused, its codec's words; else put in a chest, what is saved of it)
+      component: async (name, value) => {
+        const item = `stone[${name}=${value}]`;
+        if (!chest) await server.rcon.run(chest = 'setblock 0 102 0 chest');
+        const answer = await server.rcon.run(`give Nobody ${item}`);
+        const words = answer.match(new RegExp(`^Malformed 'minecraft:${name}' component: '([^]*)'\\.\\.\\.`))?.[1];
+        const after = `give Nobody stone[${name}=`.slice(-10) + `${value}]<--[HERE]`;
+        if (words !== undefined && answer.endsWith(after)) return { refused: words };
+        if (!/^No player was found/.test(answer)) return { refused: null };
+        await server.rcon.run(`item replace block 0 102 0 container.0 with ${item}`);
+        const kept = /has the following block data: ([^]*)$/.exec(await server.rcon.run(`data get block 0 102 0 Items[0].components."minecraft:${name}"`))?.[1];
+        return { saved: kept === undefined ? null : saved(snbt.parse(kept)) };
       },
     });
     const file = JSON.parse(fs.readFileSync(TRACES, 'utf8'));
@@ -349,6 +370,12 @@ async function traceAndTree() {
       const be = serv.overworld.getLoadedColumn(Math.floor(p[0] / 16), Math.floor(p[2] / 16)).blockEntities[p.join()];
       return { count: be.SuccessCount?.value ?? 0, last: be.LastOutput ? JSON.parse(be.LastOutput.value) : null };
     },
+    component: async (name, value) => {
+      const { refused, stack, broken } = given(serv, `stone[${name}=${value}]`);
+      if (refused !== undefined) return { refused };
+      if (broken) return { broken };
+      return { saved: stack === undefined ? null : saved(stack.components?.value[`minecraft:${name}`] ?? { type: 'end' }) };
+    },
   });
   // (what the dedicated server has and Space Squid has not: its other commands)
   const ours = (entries) => entries.flatMap((e) => {
@@ -360,6 +387,8 @@ async function traceAndTree() {
   for (const [i, [line, there]] of recorded.trace.entries()) {
     const here = trace[i]?.[1];
     if (SINGLE_PLAYER[line]) { assert.ok(SINGLE_PLAYER[line](JSON.stringify(here)), `${line}: ${JSON.stringify(here)}`); continue; }
+    // (its default value, or taken as a syntax error by the game: nothing more is known of it)
+    if (there[0]?.saved === null || there[0]?.refused === null) { if (('saved' in here[0]) !== ('saved' in there[0])) failures.push(`${line}\n    ${JSON.stringify(here)}, in vanilla ${JSON.stringify(there)}`); continue; }
     const d = difference(same(VARIES(line, JSON.parse(JSON.stringify(here)))), same(VARIES(line, ours(there))), words);
     count++;
     if (d) failures.push(`${line}\n    ${d}`);
@@ -369,6 +398,33 @@ async function traceAndTree() {
   const shown = args.includes('--print') ? failures : failures.slice(0, 40);
   assert.equal(failures.length, 0, `${failures.length} of ${count} lines are not the game's:\n${shown.join('\n')}`);
   process.stderr.write(`trace: ${count} lines answered as vanilla 1.21.4; the tree of ${names.length} commands is its own\n`);
+}
+/**
+ * An item as /give reads it: refused, in its codec's words, or the stack made. `broken`: what of it cannot be kept or
+ * sent — the player's file (one stack that cannot be written lost all of it), read back the same, a guest's packet.
+ */
+const serializers = {};
+function given(serv, item) {
+  const version = serv.mcData.version.minecraftVersion;
+  let made;
+  try { made = serv.commands.game.types.make('item_stack').parse(new (h.lib('commands/brigadier.js').StringReader)(item)).stack(1); } catch (err) {
+    if (!err.key) return { broken: err.stack, refused: null };
+    return { refused: err.key === 'arguments.item.component.malformed' ? err.text.with[1] : null, key: err.key };
+  }
+  const { itemDataToNbt, itemFromNbt } = h.lib('itemNbt.js');
+  const Item = serv.PrismarineItem, slot = Item.toNotch(made);
+  const stack = itemDataToNbt(made, serv.mcData);
+  let broken;
+  try {
+    const kept = Object.keys(stack.components?.value ?? {}).length, wanted = made.components.length + made.removedComponents.length;
+    const read = Item.toNotch(itemFromNbt(Item, serv.mcData.itemsByName[made.name], nbt.parseUncompressed(nbt.writeUncompressed({ type: 'compound', name: '', value: stack })).value, serv.mcData));
+    // (a value that is its item's own is no part of the patch)
+    if (kept !== wanted && !(made.components.length === 1 && made.components[0].type === 'damage')) broken = `saved without ${wanted - kept} of its components`;
+    else if (JSON.stringify(plainDeep(read.components)) !== JSON.stringify(plainDeep(slot.components)) && kept === wanted) broken = `read back ${JSON.stringify(plainDeep(read.components))}, was ${JSON.stringify(plainDeep(slot.components))}`;
+    const wire = (serializers[version] ??= h.req('minecraft-protocol').createSerializer({ state: 'play', isServer: true, version }));
+    wire.createPacketBuffer({ name: 'set_slot', params: { windowId: 0, stateId: 1, slot: 36, item: slot } });
+  } catch (err) { broken = err.message; }
+  return { stack, broken };
 }
 /** what is another at each run (the game's age), or in no order (the bans: a hash map's) */
 const VARIES = (line, entries) => (line === 'time query gametime' ? entries.map((e) => JSON.parse(JSON.stringify(e).replace(/\d+/g, '0')))
@@ -382,8 +438,8 @@ const SINGLE_PLAYER = {
 /** what a trace does not show */
 async function extras() {
   if (!arg('--version')) await enchantments();
-  if (!arg('--version')) { await noCheats(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); }
-  for (const v of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.4', '1.20.6', '1.21.3', '1.21.6']) if (!arg('--version') || arg('--version') === v) await olderVersion(v);
+  if (!arg('--version')) { await noCheats(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); await savedStacks(); }
+  for (const v of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.6']) if (!arg('--version') || arg('--version') === v) await olderVersion(v);
 }
 /** what the player was told since: the components, plain */
 const hearing = (bot) => {
@@ -459,6 +515,10 @@ async function noCheats() {
   bot._client.write('tab_complete', { transactionId: 2, text: '/m' });
   await until('two answers', () => heard.length === 2);
   assert.deepEqual(heard, [[], ['me', 'msg']]);
+  // (Space Squid's own: only those that say something are anybody's — /home and /sethome moved who had no right to)
+  const own = Object.keys(serv.commands.hash).filter((n) => !serv.commands.own(n).params.op);
+  assert.equal(own.sort().join(' '), 'about bug info modpe ping version', 'what anybody may run of Space Squid\'s own');
+  for (const line of ['sethome', 'home', 'warp set a']) assert.equal((await type(line))[0].extra[0].translate, 'command.unknown.command', `/${line}`);
   // (made operator: told so by the tree sent again)
   player.op = true;
   await until('the tree of an operator', () => trees.at(-1)?.includes('give'));
@@ -554,6 +614,24 @@ async function savedXp() {
   process.stderr.write('experience: saved as it was\n');
 }
 
+/** a stack that cannot be written (a guest's game may send one): the player's others, saved all the same */
+async function savedStacks() {
+  const folder = path.join(scratch, 'stacks');
+  const start = () => h.start(folder, { generation: { name: 'superflat', options: { seed: SEED } }, logging: false });
+  let { serv, player, stop } = await start();
+  await serv.handleCommand('give Testeur white_banner');
+  await serv.handleCommand('give Testeur diamond 5');
+  const banner = player.inventory.slots.find((s) => s?.name === 'white_banner'), bad = { type: 'banner_patterns', data: { layers: [{ pattern: { data: { assetId: 'a:b', translationKey: undefined } }, colorId: 14 }] } };
+  banner.components = [bad];
+  banner.componentMap = new Map([[bad.type, bad]]);
+  await serv.saveEverything();
+  await stop();
+  ({ serv, player, stop } = await start());
+  assert.deepEqual(player.inventory.slots.filter(Boolean).map((s) => [s.name, s.count, s.components?.length ?? 0]), [['white_banner', 1, 0], ['diamond', 5, 0]], 'the inventory, saved');
+  await stop();
+  process.stderr.write('a stack that cannot be written: its component alone is lost\n');
+}
+
 /** a world of an earlier version: its tree as its own clients read it, the items and blocks of its time, the answers through the network's serializer (a guest's) */
 async function olderVersion(version) {
   const { serv, bot, player, stop, errors } = await squid({ version, logging: false });
@@ -610,13 +688,46 @@ async function olderVersion(version) {
   assert.match(await type('kill @e[type=pig'), /argument\.entity\.options\.unterminated.*command\.context\.here/, `${version}: a refusal and its context`);
   assert.match(await type('title @s title {"text":"Titre","color":"gold"}'), /commands\.title\.show\.title/, `${version}: /title`);
   assert.match(await type('gamemode creative'), /commands\.gamemode\.success\.self/, `${version}: /gamemode`);
+  if (from('1.20.5')) components(serv, version);
   if (!from('1.13')) {
     assert.match(await type('testforblock ~ ~3 ~ stone'), /found the block/);
+    // (the data value before the count, the NBT last)
+    const wool = () => player.inventory.slots.filter((s) => s?.name === 'wool').map((s) => [s.metadata, s.count]);
+    for (const data of [14, 3]) await type(`give @p wool 64 ${data}`);
+    assert.match(await type('clear @p wool 14'), /commands\.clear\.success/, `${version}: /clear`);
+    assert.deepEqual(wool(), [[3, 64]], `${version}: the red wool alone`);
+    await type('clear @p wool 3 10');
+    assert.deepEqual(wool(), [[3, 54]]);
+    assert.match(await type('clear @p wool -1 -1 {a:1}'), /clear\.failed/);
+    assert.match(await type('clear @p wool'), /commands\.clear\.success/);
+    const at = player.position.floored();
+    assert.match(await type(`setblock ${at.x + 2} ${at.y} ${at.z} chest 2 replace {Items:[{Slot:0b,id:"minecraft:diamond",Count:3b}]}`), /commands\.setblock\.success/, `${version}: /setblock's NBT`);
+    assert.equal(serv.overworld.getLoadedColumn(at.x + 2 >> 4, at.z >> 4).blockEntities[`${at.x + 2},${at.y},${at.z}`].Items.value.value[0].Count.value, 3);
+    await type(`fill ${at.x} ${at.y + 3} ${at.z} ${at.x + 1} ${at.y + 3} ${at.z} stone 1`);
+    assert.match(await type(`fill ${at.x} ${at.y + 3} ${at.z} ${at.x + 2} ${at.y + 3} ${at.z} wool 3 replace stone 1`), /commands\.fill\.success.*2/, `${version}: /fill's data value of what it replaces`);
     assert.match(await type('gamemode 0 @p[r=10,m=1]'), /commands\.gamemode\.success/, `${version}: the options of its selectors`);
   }
   await stop();
   assert.deepEqual([network, errors.map((e) => e?.message ?? String(e))], [[], []], `${version}: what a guest is sent, the server's errors`);
   process.stderr.write(`${version}: its commands, its tree and its answers\n`);
+}
+
+/** the components of 1.20.5 and its followers: each value this version takes kept, and sent, as its own */
+function components(serv, version) {
+  const from = (v) => serv.mcData.version['>='](v);
+  const values = lines.filter((l) => l.kind === 'component').map((l) => l.text);
+  const known = values.map((v) => [v, given(serv, `stone[${v}]`)]);
+  const none = (wrong, what) => { if (wrong.length) throw new Error(`${version}: ${what}\n    ${wrong.slice(0, 20).join('\n    ')}`); };
+  none(known.filter(([, r]) => r.broken).map(([v, r]) => `${v}: ${r.broken}`), 'what is given cannot be kept or sent');
+  const OWN = [
+    ['custom_model_data=5', !from('1.21.4')], ['fire_resistant={}', !from('1.21.2')], ['item_model="a"', from('1.21.2')], ['jukebox_playable={song:"cat"}', from('1.21') && !from('1.21.5')], ['lock="a"', !from('1.21.2')],
+    ['food={nutrition:1,saturation:1f,eat_seconds:2,effects:[{effect:{id:"speed",duration:5},probability:0.5}]}', true],
+    ['attribute_modifiers=[{type:"generic.attack_damage",uuid:[I;1,2,3,4],name:"a",amount:5,operation:"add_value"}]', !from('1.21')],
+    ['custom_name={text:"a",color:"red"}', from('1.21.5')], ['dyed_color=[1.0,0.0,0.0]', from('1.21.5')], ['enchantments={levels:{sharpness:1}}', !from('1.21.5')], ['can_break=[{blocks:"stone"}]', from('1.21.5')],
+    ['tooltip_display={hide_tooltip:true,hidden_components:["lore"]}', from('1.21.5')], ['jukebox_playable="cat"', from('1.21.5')], ['weapon={item_damage_per_attack:2}', from('1.21.5')], ['break_sound="entity.item.break"', from('1.21.5')], ['potion_duration_scale=0.5', from('1.21.5')],
+  ];
+  none(OWN.map(([v, taken]) => [given(serv, `stone[${v}]`), v, taken]).filter(([r, , taken]) => r.broken || (r.refused === undefined) !== taken).map(([r, v]) => `${v}: ${r.broken ?? r.refused ?? r.key ?? 'taken'}`), 'its own forms');
+  process.stderr.write(`${version}: ${known.filter(([, r]) => r.stack).length} components' values taken of ${values.length}\n`);
 }
 
 async function main() {

@@ -152,5 +152,7 @@ export function loadSquid(tree, { squid, anvil } = {}) {
     };
     return { serv, bot, player: serv.players[0], stop, join };
   }
-  return { req, states, mineflayer, createMCServer, start };
+  // (a file of the server's own: dist/lib/<file>)
+  const squidLib = createRequire(squid ? path.join(fs.realpathSync(squid), 'package.json') : req.resolve('flying-squid/package.json'));
+  return { req, lib: (file) => squidLib(`./dist/lib/${file}`), states, mineflayer, createMCServer, start };
 }
