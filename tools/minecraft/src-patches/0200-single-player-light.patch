@@ -1,21 +1,21 @@
 diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
-index d46f9fc..e21334f 100644
+index d46f9fc..e941d4d 100644
 --- a/patches/@zardoy__flying-squid@0.0.141.patch
 +++ b/patches/@zardoy__flying-squid@0.0.141.patch
-@@ -5829,6 +5829,1097 @@ index 0000000000000000000000000000000000000000..54fa1f39242d0f4246a264e6d5bf7401
+@@ -5829,6 +5829,1127 @@ index 0000000000000000000000000000000000000000..54fa1f39242d0f4246a264e6d5bf7401
  +/** a stack as a string: item, count and data ('' for none) */
  +const itemKey = (item) => (item ? `${item.type}:${item.count}:${item.metadata}:${dataKey(item.nbt)}:${componentsKey(item)}` : '');
  +exports.itemKey = itemKey;
 +diff --git a/dist/lib/light/blockLight.json b/dist/lib/light/blockLight.json
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..b74f6de3e286181456c4cc99315b8a0925a475f7
++index 0000000000000000000000000000000000000000..4b7187662f0dc620524a4a1e06baa63cf8ee9e8b
 +--- /dev/null
 ++++ b/dist/lib/light/blockLight.json
-+@@ -0,0 +1,55 @@
++@@ -0,0 +1,56 @@
 ++{"version":"1.21.4","occludes":["01000000000000000000000000000000000000000000000","11111111111111111111111111111111111111111111111","01001000100000000101101000010000000000000000000","01000100001000000000001100000100100000100000000","01100000000010000000000000000011110010000000000","01010000000001000000110000001000010001000000000","01000001000000010011010100000001000000000000000","01000010000000001000000000111100000010010111011","01100000000000000000000000000000000000000000000","01000000000000000000000000000000000000000000000","01010000000000000000000000000000000000000000000","01000000000000000000000000000000000000000000000","01001000000000000000000000000000000000000000000","01000100000000000000000000000000000000000000000","01000000000000000000000000000000000000000000000","01000010000000000000000000000000000000010001010","01000001000000000000000000000000000000000000000","01100000000000000000000000000011110010000000000","01000010000000000000000000111100000010010011011","01100010000000000000000000111111110010010011011","01100100000000000000001100000111111010100000000","01000110000000000000001100111100100010110011011","01110000000000000000110000001011110111000000000","01010010000000000000110000111100010011010011011","01000000000000000000000000000000100000000000000","01000000000000000000000000000000010000000000000","01000001000000000011010100000001000000000000000","01100001000000000011010100000011110010000000000","01000101000000000011011100000101100000100000000","01010001000000000011110100001001010001000000000","01001000000000000101101000010000000000000000000","01001010000000000101101000111100000010010011011","01011000000000000101111010011000010001000000000","01001100000000000101101101010100100000100000000","01000000000000000000100000000000000000000000000","01000000000000000000001000000000000000000000000","01001001000000000111111100010001000000000000000","01000100000000000000001100000100100000100000000","01010000000000000000110000001000010001000000000","01000001000000010011010100000001000000000000000","01000000000000000000000000000000000000000000000","01000001000000000000000000000000000000000000000","01000001000000000011010100000001000000000000000","01000001000000010011010100000001000000000000000","01000000000000000000000000000000000000000000000","01000001000000010011010100000001000000000000000","01000001000000000011010100000001000000000000000"],"shapes":[[0,0,0,0,0,0],[2,2,0,1,2,2],[3,3,3,3,1,0],[4,4,1,0,4,4],[5,5,5,5,0,1],[1,0,6,6,6,6],[0,1,7,7,7,7],[8,8,1,9,8,8],[10,10,10,10,11,1],[12,12,9,1,12,12],[13,13,13,13,1,11],[14,1,15,15,15,15],[1,14,16,16,16,16],[17,1,1,18,19,19],[20,1,1,21,1,19],[22,1,1,23,19,1],[24,1,21,18,19,18],[25,1,23,18,18,19],[1,17,1,26,27,27],[1,20,1,28,1,27],[1,22,1,29,27,1],[1,24,28,26,27,26],[1,25,29,26,26,27],[30,1,18,1,31,31],[32,1,23,1,31,1],[33,1,21,1,1,31],[34,1,18,23,18,31],[35,1,18,21,31,18],[1,30,26,1,36,36],[1,32,29,1,36,1],[1,33,28,1,1,36],[1,34,26,29,26,36],[1,35,26,28,36,26],[37,1,21,21,1,18],[1,37,28,28,1,26],[38,1,23,23,18,1],[1,38,29,29,26,1],[1,0,39,39,39,39],[1,0,40,40,40,40],[1,0,16,16,16,16],[1,0,41,41,41,41],[1,0,26,26,26,26],[1,0,42,42,42,42],[1,0,43,43,43,43],[1,1,1,1,1,1],[0,1,18,18,18,18],[1,44,45,45,45,45],[1,0,45,45,45,45],[1,0,46,46,46,46]],
 ++"kinds":["0 0 0","0 15 0","0 1 0","15 1 0","0 0 1","0 0 2","0 0 3","0 0 4","0 0 5","0 0 6","0 0 7","0 0 8","0 0 9","0 0 10","0 0 11","0 0 12","1 0 0","14 0 0","15 0 0","10 0 0","0 0 13","0 0 14","0 0 15","0 0 16","0 0 17","0 0 18","0 0 19","0 0 20","0 0 21","0 0 22","0 0 23","0 0 24","0 0 25","0 0 26","0 0 27","0 0 28","0 0 29","0 0 30","0 0 31","0 0 32","0 0 33","0 0 34","0 0 35","0 0 36","0 0 37","13 15 0","9 15 0","7 0 0","0 0 38","0 0 39","0 0 40","0 0 41","0 0 42","0 0 43","0 15 44","15 15 0","11 0 0","0 0 45","7 0 5","1 0 46","1 0 47","2 0 0","3 0 0","4 0 0","5 0 0","6 0 0","8 0 0","9 0 0","12 0 0","13 0 0","3 15 0","6 1 0","9 1 0","12 1 0","0 0 48","10 15 0","7 15 0","11 15 0","1 0 41","6 15 0","0 1 41","12 15 0","8 15 0","4 15 0","4 1 0","8 1 0"],
 ++"blocks":{
-++"0":"air oak_sapling spruce_sapling birch_sapling jungle_sapling acacia_sapling cherry_sapling dark_oak_sapling pale_oak_sapling mangrove_propagule glass white_bed orange_bed magenta_bed light_blue_bed yellow_bed lime_bed pink_bed gray_bed light_gray_bed cyan_bed purple_bed blue_bed brown_bed green_bed red_bed black_bed powered_rail detector_rail short_grass fern dead_bush moving_piston dandelion torchflower poppy blue_orchid allium azure_bluet red_tulip orange_tulip white_tulip pink_tulip oxeye_daisy cornflower wither_rose lily_of_the_valley red_mushroom chest redstone_wire wheat oak_sign spruce_sign birch_sign acacia_sign cherry_sign jungle_sign dark_oak_sign pale_oak_sign mangrove_sign bamboo_sign oak_door ladder rail oak_wall_sign spruce_wall_sign birch_wall_sign acacia_wall_sign cherry_wall_sign jungle_wall_sign dark_oak_wall_sign pale_oak_wall_sign mangrove_wall_sign bamboo_wall_sign oak_hanging_sign spruce_hanging_sign birch_hanging_sign acacia_hanging_sign cherry_hanging_sign jungle_hanging_sign dark_oak_hanging_sign pale_oak_hanging_sign crimson_hanging_sign warped_hanging_sign mangrove_hanging_sign bamboo_hanging_sign oak_wall_hanging_sign spruce_wall_hanging_sign birch_wall_hanging_sign acacia_wall_hanging_sign cherry_wall_hanging_sign jungle_wall_hanging_sign dark_oak_wall_hanging_sign pale_oak_wall_hanging_sign mangrove_wall_hanging_sign crimson_wall_hanging_sign warped_wall_hanging_sign bamboo_wall_hanging_sign lever stone_pressure_plate iron_door oak_pressure_plate spruce_pressure_plate birch_pressure_plate jungle_pressure_plate acacia_pressure_plate cherry_pressure_plate dark_oak_pressure_plate pale_oak_pressure_plate mangrove_pressure_plate bamboo_pressure_plate stone_button cactus sugar_cane oak_fence cake repeater white_stained_glass orange_stained_glass magenta_stained_glass light_blue_stained_glass yellow_stained_glass lime_stained_glass pink_stained_glass gray_stained_glass light_gray_stained_glass cyan_stained_glass purple_stained_glass blue_stained_glass brown_stained_glass green_stained_glass red_stained_glass black_stained_glass oak_trapdoor spruce_trapdoor birch_trapdoor jungle_trapdoor acacia_trapdoor cherry_trapdoor dark_oak_trapdoor pale_oak_trapdoor mangrove_trapdoor bamboo_trapdoor iron_bars chain glass_pane attached_pumpkin_stem attached_melon_stem pumpkin_stem melon_stem vine oak_fence_gate lily_pad resin_brick_wall nether_brick_fence nether_wart cauldron water_cauldron powder_snow_cauldron cocoa tripwire_hook tripwire cobblestone_wall mossy_cobblestone_wall flower_pot potted_torchflower potted_oak_sapling potted_spruce_sapling potted_birch_sapling potted_jungle_sapling potted_acacia_sapling potted_cherry_sapling potted_dark_oak_sapling potted_pale_oak_sapling potted_mangrove_propagule potted_fern potted_dandelion potted_poppy potted_blue_orchid potted_allium potted_azure_bluet potted_red_tulip potted_orange_tulip potted_white_tulip potted_pink_tulip potted_oxeye_daisy potted_cornflower potted_lily_of_the_valley potted_wither_rose potted_red_mushroom potted_brown_mushroom potted_dead_bush potted_cactus carrots potatoes oak_button spruce_button birch_button jungle_button acacia_button cherry_button dark_oak_button pale_oak_button mangrove_button bamboo_button skeleton_skull skeleton_wall_skull wither_skeleton_skull wither_skeleton_wall_skull zombie_head zombie_wall_head player_head player_wall_head creeper_head creeper_wall_head dragon_head dragon_wall_head piglin_head piglin_wall_head anvil chipped_anvil damaged_anvil trapped_chest light_weighted_pressure_plate heavy_weighted_pressure_plate comparator hopper activator_rail white_stained_glass_pane orange_stained_glass_pane magenta_stained_glass_pane light_blue_stained_glass_pane yellow_stained_glass_pane lime_stained_glass_pane pink_stained_glass_pane gray_stained_glass_pane light_gray_stained_glass_pane cyan_stained_glass_pane purple_stained_glass_pane blue_stained_glass_pane brown_stained_glass_pane green_stained_glass_pane red_stained_glass_pane black_stained_glass_pane barrier iron_trapdoor white_carpet orange_carpet magenta_carpet light_blue_carpet yellow_carpet lime_carpet pink_carpet gray_carpet light_gray_carpet cyan_carpet purple_carpet blue_carpet brown_carpet green_carpet red_carpet black_carpet sunflower lilac rose_bush peony tall_grass large_fern white_banner orange_banner magenta_banner light_blue_banner yellow_banner lime_banner pink_banner gray_banner light_gray_banner cyan_banner purple_banner blue_banner brown_banner green_banner red_banner black_banner white_wall_banner orange_wall_banner magenta_wall_banner light_blue_wall_banner yellow_wall_banner lime_wall_banner pink_wall_banner gray_wall_banner light_gray_wall_banner cyan_wall_banner purple_wall_banner blue_wall_banner brown_wall_banner green_wall_banner red_wall_banner black_wall_banner spruce_fence_gate birch_fence_gate jungle_fence_gate acacia_fence_gate cherry_fence_gate dark_oak_fence_gate pale_oak_fence_gate mangrove_fence_gate bamboo_fence_gate spruce_fence birch_fence jungle_fence acacia_fence cherry_fence dark_oak_fence pale_oak_fence mangrove_fence bamboo_fence spruce_door birch_door jungle_door acacia_door cherry_door dark_oak_door pale_oak_door mangrove_door bamboo_door torchflower_crop pitcher_crop pitcher_plant beetroots structure_void turtle_egg sniffer_egg dead_tube_coral dead_brain_coral dead_bubble_coral dead_fire_coral dead_horn_coral tube_coral brain_coral bubble_coral fire_coral horn_coral dead_tube_coral_fan dead_brain_coral_fan dead_bubble_coral_fan dead_fire_coral_fan dead_horn_coral_fan tube_coral_fan brain_coral_fan bubble_coral_fan fire_coral_fan horn_coral_fan dead_tube_coral_wall_fan dead_brain_coral_wall_fan dead_bubble_coral_wall_fan dead_fire_coral_wall_fan dead_horn_coral_wall_fan tube_coral_wall_fan brain_coral_wall_fan bubble_coral_wall_fan fire_coral_wall_fan horn_coral_wall_fan bamboo_sapling bamboo potted_bamboo void_air cave_air brick_wall prismarine_wall red_sandstone_wall mossy_stone_brick_wall granite_wall stone_brick_wall mud_brick_wall nether_brick_wall andesite_wall red_nether_brick_wall sandstone_wall end_stone_brick_wall diorite_wall scaffolding grindstone bell sweet_berry_bush warped_fungus warped_roots nether_sprouts crimson_fungus weeping_vines weeping_vines_plant twisting_vines twisting_vines_plant crimson_roots crimson_pressure_plate warped_pressure_plate crimson_fence warped_fence crimson_trapdoor warped_trapdoor crimson_fence_gate warped_fence_gate crimson_button warped_button crimson_door warped_door crimson_sign warped_sign crimson_wall_sign warped_wall_sign composter potted_crimson_fungus potted_warped_fungus potted_crimson_roots potted_warped_roots blackstone_wall polished_blackstone_brick_wall polished_blackstone_pressure_plate polished_blackstone_button polished_blackstone_wall tuff_wall polished_tuff_wall tuff_brick_wall copper_door exposed_copper_door oxidized_copper_door weathered_copper_door waxed_copper_door waxed_exposed_copper_door waxed_oxidized_copper_door waxed_weathered_copper_door copper_trapdoor exposed_copper_trapdoor oxidized_copper_trapdoor weathered_copper_trapdoor waxed_copper_trapdoor waxed_exposed_copper_trapdoor waxed_oxidized_copper_trapdoor waxed_weathered_copper_trapdoor copper_grate exposed_copper_grate weathered_copper_grate oxidized_copper_grate waxed_copper_grate waxed_exposed_copper_grate waxed_weathered_copper_grate waxed_oxidized_copper_grate lightning_rod pointed_dripstone spore_blossom azalea flowering_azalea moss_carpet pink_petals big_dripleaf big_dripleaf_stem small_dripleaf hanging_roots cobbled_deepslate_wall polished_deepslate_wall deepslate_tile_wall deepslate_brick_wall potted_azalea_bush potted_flowering_azalea_bush frogspawn decorated_pot heavy_core pale_moss_carpet pale_hanging_moss open_eyeblossom closed_eyeblossom potted_open_eyeblossom potted_closed_eyeblossom",
+++"0":"air oak_sapling spruce_sapling birch_sapling jungle_sapling acacia_sapling cherry_sapling dark_oak_sapling pale_oak_sapling mangrove_propagule glass white_bed orange_bed magenta_bed light_blue_bed yellow_bed lime_bed pink_bed gray_bed light_gray_bed cyan_bed purple_bed blue_bed brown_bed green_bed red_bed black_bed powered_rail detector_rail short_grass fern dead_bush moving_piston dandelion torchflower poppy blue_orchid allium azure_bluet red_tulip orange_tulip white_tulip pink_tulip oxeye_daisy cornflower wither_rose lily_of_the_valley red_mushroom chest redstone_wire wheat oak_sign spruce_sign birch_sign acacia_sign cherry_sign jungle_sign dark_oak_sign pale_oak_sign mangrove_sign bamboo_sign oak_door ladder rail oak_wall_sign spruce_wall_sign birch_wall_sign acacia_wall_sign cherry_wall_sign jungle_wall_sign dark_oak_wall_sign pale_oak_wall_sign mangrove_wall_sign bamboo_wall_sign oak_hanging_sign spruce_hanging_sign birch_hanging_sign acacia_hanging_sign cherry_hanging_sign jungle_hanging_sign dark_oak_hanging_sign pale_oak_hanging_sign crimson_hanging_sign warped_hanging_sign mangrove_hanging_sign bamboo_hanging_sign oak_wall_hanging_sign spruce_wall_hanging_sign birch_wall_hanging_sign acacia_wall_hanging_sign cherry_wall_hanging_sign jungle_wall_hanging_sign dark_oak_wall_hanging_sign pale_oak_wall_hanging_sign mangrove_wall_hanging_sign crimson_wall_hanging_sign warped_wall_hanging_sign bamboo_wall_hanging_sign lever stone_pressure_plate iron_door oak_pressure_plate spruce_pressure_plate birch_pressure_plate jungle_pressure_plate acacia_pressure_plate cherry_pressure_plate dark_oak_pressure_plate pale_oak_pressure_plate mangrove_pressure_plate bamboo_pressure_plate stone_button cactus sugar_cane oak_fence cake repeater white_stained_glass orange_stained_glass magenta_stained_glass light_blue_stained_glass yellow_stained_glass lime_stained_glass pink_stained_glass gray_stained_glass light_gray_stained_glass cyan_stained_glass purple_stained_glass blue_stained_glass brown_stained_glass green_stained_glass red_stained_glass black_stained_glass oak_trapdoor spruce_trapdoor birch_trapdoor jungle_trapdoor acacia_trapdoor cherry_trapdoor dark_oak_trapdoor pale_oak_trapdoor mangrove_trapdoor bamboo_trapdoor iron_bars chain glass_pane attached_pumpkin_stem attached_melon_stem pumpkin_stem melon_stem vine oak_fence_gate lily_pad resin_brick_wall nether_brick_fence nether_wart cauldron water_cauldron powder_snow_cauldron cocoa tripwire_hook tripwire cobblestone_wall mossy_cobblestone_wall flower_pot potted_torchflower potted_oak_sapling potted_spruce_sapling potted_birch_sapling potted_jungle_sapling potted_acacia_sapling potted_cherry_sapling potted_dark_oak_sapling potted_pale_oak_sapling potted_mangrove_propagule potted_fern potted_dandelion potted_poppy potted_blue_orchid potted_allium potted_azure_bluet potted_red_tulip potted_orange_tulip potted_white_tulip potted_pink_tulip potted_oxeye_daisy potted_cornflower potted_lily_of_the_valley potted_wither_rose potted_red_mushroom potted_brown_mushroom potted_dead_bush potted_cactus carrots potatoes oak_button spruce_button birch_button jungle_button acacia_button cherry_button dark_oak_button pale_oak_button mangrove_button bamboo_button skeleton_skull skeleton_wall_skull wither_skeleton_skull wither_skeleton_wall_skull zombie_head zombie_wall_head player_head player_wall_head creeper_head creeper_wall_head dragon_head dragon_wall_head piglin_head piglin_wall_head anvil chipped_anvil damaged_anvil trapped_chest light_weighted_pressure_plate heavy_weighted_pressure_plate comparator hopper activator_rail white_stained_glass_pane orange_stained_glass_pane magenta_stained_glass_pane light_blue_stained_glass_pane yellow_stained_glass_pane lime_stained_glass_pane pink_stained_glass_pane gray_stained_glass_pane light_gray_stained_glass_pane cyan_stained_glass_pane purple_stained_glass_pane blue_stained_glass_pane brown_stained_glass_pane green_stained_glass_pane red_stained_glass_pane black_stained_glass_pane barrier iron_trapdoor white_carpet orange_carpet magenta_carpet light_blue_carpet yellow_carpet lime_carpet pink_carpet gray_carpet light_gray_carpet cyan_carpet purple_carpet blue_carpet brown_carpet green_carpet red_carpet black_carpet sunflower lilac rose_bush peony tall_grass large_fern white_banner orange_banner magenta_banner light_blue_banner yellow_banner lime_banner pink_banner gray_banner light_gray_banner cyan_banner purple_banner blue_banner brown_banner green_banner red_banner black_banner white_wall_banner orange_wall_banner magenta_wall_banner light_blue_wall_banner yellow_wall_banner lime_wall_banner pink_wall_banner gray_wall_banner light_gray_wall_banner cyan_wall_banner purple_wall_banner blue_wall_banner brown_wall_banner green_wall_banner red_wall_banner black_wall_banner spruce_fence_gate birch_fence_gate jungle_fence_gate acacia_fence_gate cherry_fence_gate dark_oak_fence_gate pale_oak_fence_gate mangrove_fence_gate bamboo_fence_gate spruce_fence birch_fence jungle_fence acacia_fence cherry_fence dark_oak_fence pale_oak_fence mangrove_fence bamboo_fence spruce_door birch_door jungle_door acacia_door cherry_door dark_oak_door pale_oak_door mangrove_door bamboo_door torchflower_crop pitcher_crop pitcher_plant beetroots structure_void turtle_egg sniffer_egg dead_tube_coral dead_brain_coral dead_bubble_coral dead_fire_coral dead_horn_coral tube_coral brain_coral bubble_coral fire_coral horn_coral dead_tube_coral_fan dead_brain_coral_fan dead_bubble_coral_fan dead_fire_coral_fan dead_horn_coral_fan tube_coral_fan brain_coral_fan bubble_coral_fan fire_coral_fan horn_coral_fan dead_tube_coral_wall_fan dead_brain_coral_wall_fan dead_bubble_coral_wall_fan dead_fire_coral_wall_fan dead_horn_coral_wall_fan tube_coral_wall_fan brain_coral_wall_fan bubble_coral_wall_fan fire_coral_wall_fan horn_coral_wall_fan bamboo_sapling bamboo potted_bamboo void_air cave_air brick_wall prismarine_wall red_sandstone_wall mossy_stone_brick_wall granite_wall stone_brick_wall mud_brick_wall nether_brick_wall andesite_wall red_nether_brick_wall sandstone_wall end_stone_brick_wall diorite_wall scaffolding grindstone bell sweet_berry_bush warped_fungus warped_roots nether_sprouts crimson_fungus weeping_vines weeping_vines_plant twisting_vines twisting_vines_plant crimson_roots crimson_pressure_plate warped_pressure_plate crimson_fence warped_fence crimson_trapdoor warped_trapdoor crimson_fence_gate warped_fence_gate crimson_button warped_button crimson_door warped_door crimson_sign warped_sign crimson_wall_sign warped_wall_sign composter potted_crimson_fungus potted_warped_fungus potted_crimson_roots potted_warped_roots blackstone_wall polished_blackstone_brick_wall polished_blackstone_pressure_plate polished_blackstone_button polished_blackstone_wall tuff_wall polished_tuff_wall tuff_brick_wall copper_door exposed_copper_door oxidized_copper_door weathered_copper_door waxed_copper_door waxed_exposed_copper_door waxed_oxidized_copper_door waxed_weathered_copper_door copper_trapdoor exposed_copper_trapdoor oxidized_copper_trapdoor weathered_copper_trapdoor waxed_copper_trapdoor waxed_exposed_copper_trapdoor waxed_oxidized_copper_trapdoor waxed_weathered_copper_trapdoor lightning_rod pointed_dripstone spore_blossom azalea flowering_azalea moss_carpet pink_petals big_dripleaf big_dripleaf_stem small_dripleaf hanging_roots cobbled_deepslate_wall polished_deepslate_wall deepslate_tile_wall deepslate_brick_wall potted_azalea_bush potted_flowering_azalea_bush frogspawn decorated_pot heavy_core pale_moss_carpet pale_hanging_moss open_eyeblossom closed_eyeblossom potted_open_eyeblossom potted_closed_eyeblossom",
 ++"1":"stone granite polished_granite diorite polished_diorite andesite polished_andesite grass_block dirt coarse_dirt podzol cobblestone oak_planks spruce_planks birch_planks jungle_planks acacia_planks cherry_planks dark_oak_planks pale_oak_wood pale_oak_planks mangrove_planks bamboo_planks bamboo_mosaic bedrock sand suspicious_sand red_sand gravel suspicious_gravel gold_ore deepslate_gold_ore iron_ore deepslate_iron_ore coal_ore deepslate_coal_ore nether_gold_ore oak_log spruce_log birch_log jungle_log acacia_log cherry_log dark_oak_log pale_oak_log mangrove_log muddy_mangrove_roots bamboo_block stripped_spruce_log stripped_birch_log stripped_jungle_log stripped_acacia_log stripped_cherry_log stripped_dark_oak_log stripped_pale_oak_log stripped_oak_log stripped_mangrove_log stripped_bamboo_block oak_wood spruce_wood birch_wood jungle_wood acacia_wood cherry_wood dark_oak_wood mangrove_wood stripped_oak_wood stripped_spruce_wood stripped_birch_wood stripped_jungle_wood stripped_acacia_wood stripped_cherry_wood stripped_dark_oak_wood stripped_pale_oak_wood stripped_mangrove_wood sponge wet_sponge lapis_ore deepslate_lapis_ore lapis_block dispenser sandstone chiseled_sandstone cut_sandstone note_block white_wool orange_wool magenta_wool light_blue_wool yellow_wool lime_wool pink_wool gray_wool light_gray_wool cyan_wool purple_wool blue_wool brown_wool green_wool red_wool black_wool gold_block iron_block bricks tnt bookshelf chiseled_bookshelf mossy_cobblestone obsidian creaking_heart diamond_ore deepslate_diamond_ore diamond_block crafting_table snow_block clay jukebox netherrack soul_sand soul_soil basalt polished_basalt carved_pumpkin stone_bricks mossy_stone_bricks cracked_stone_bricks chiseled_stone_bricks packed_mud mud_bricks infested_stone infested_cobblestone infested_stone_bricks infested_mossy_stone_bricks infested_cracked_stone_bricks infested_chiseled_stone_bricks brown_mushroom_block red_mushroom_block mushroom_stem pumpkin melon mycelium resin_block resin_bricks chiseled_resin_bricks nether_bricks end_stone emerald_ore deepslate_emerald_ore emerald_block command_block redstone_block nether_quartz_ore quartz_block chiseled_quartz_block quartz_pillar dropper white_terracotta orange_terracotta magenta_terracotta light_blue_terracotta yellow_terracotta lime_terracotta pink_terracotta gray_terracotta light_gray_terracotta cyan_terracotta purple_terracotta blue_terracotta brown_terracotta green_terracotta red_terracotta black_terracotta prismarine prismarine_bricks dark_prismarine hay_block terracotta coal_block packed_ice red_sandstone chiseled_red_sandstone cut_red_sandstone smooth_stone smooth_sandstone smooth_quartz smooth_red_sandstone purpur_block purpur_pillar end_stone_bricks repeating_command_block chain_command_block nether_wart_block red_nether_bricks bone_block observer white_glazed_terracotta orange_glazed_terracotta magenta_glazed_terracotta light_blue_glazed_terracotta yellow_glazed_terracotta lime_glazed_terracotta pink_glazed_terracotta gray_glazed_terracotta light_gray_glazed_terracotta cyan_glazed_terracotta purple_glazed_terracotta blue_glazed_terracotta brown_glazed_terracotta green_glazed_terracotta red_glazed_terracotta black_glazed_terracotta white_concrete orange_concrete magenta_concrete light_blue_concrete yellow_concrete lime_concrete pink_concrete gray_concrete light_gray_concrete cyan_concrete purple_concrete blue_concrete brown_concrete green_concrete red_concrete black_concrete white_concrete_powder orange_concrete_powder magenta_concrete_powder light_blue_concrete_powder yellow_concrete_powder lime_concrete_powder pink_concrete_powder gray_concrete_powder light_gray_concrete_powder cyan_concrete_powder purple_concrete_powder blue_concrete_powder brown_concrete_powder green_concrete_powder red_concrete_powder black_concrete_powder dried_kelp_block dead_tube_coral_block dead_brain_coral_block dead_bubble_coral_block dead_fire_coral_block dead_horn_coral_block tube_coral_block brain_coral_block bubble_coral_block fire_coral_block horn_coral_block blue_ice loom barrel cartography_table fletching_table smithing_table warped_stem stripped_warped_stem warped_hyphae stripped_warped_hyphae warped_nylium warped_wart_block crimson_stem stripped_crimson_stem crimson_hyphae stripped_crimson_hyphae crimson_nylium crimson_planks warped_planks structure_block jigsaw target bee_nest beehive honeycomb_block netherite_block ancient_debris lodestone blackstone polished_blackstone polished_blackstone_bricks cracked_polished_blackstone_bricks chiseled_polished_blackstone gilded_blackstone chiseled_nether_bricks cracked_nether_bricks quartz_bricks amethyst_block budding_amethyst tuff polished_tuff chiseled_tuff tuff_bricks chiseled_tuff_bricks calcite tinted_glass sculk copper_block exposed_copper weathered_copper oxidized_copper copper_ore deepslate_copper_ore oxidized_cut_copper weathered_cut_copper exposed_cut_copper cut_copper oxidized_chiseled_copper weathered_chiseled_copper exposed_chiseled_copper chiseled_copper waxed_oxidized_chiseled_copper waxed_weathered_chiseled_copper waxed_exposed_chiseled_copper waxed_chiseled_copper waxed_copper_block waxed_weathered_copper waxed_exposed_copper waxed_oxidized_copper waxed_oxidized_cut_copper waxed_weathered_cut_copper waxed_exposed_cut_copper waxed_cut_copper dripstone_block moss_block rooted_dirt mud deepslate cobbled_deepslate polished_deepslate deepslate_tiles deepslate_bricks chiseled_deepslate cracked_deepslate_bricks cracked_deepslate_tiles infested_deepslate smooth_basalt raw_iron_block raw_copper_block raw_gold_block reinforced_deepslate crafter pale_moss_block",
 ++"2":"water mangrove_roots oak_leaves spruce_leaves birch_leaves jungle_leaves acacia_leaves cherry_leaves dark_oak_leaves pale_oak_leaves mangrove_leaves azalea_leaves flowering_azalea_leaves cobweb seagrass tall_seagrass spawner ice slime_block chorus_plant chorus_flower frosted_ice shulker_box white_shulker_box orange_shulker_box magenta_shulker_box light_blue_shulker_box yellow_shulker_box lime_shulker_box pink_shulker_box gray_shulker_box light_gray_shulker_box cyan_shulker_box purple_shulker_box blue_shulker_box brown_shulker_box green_shulker_box red_shulker_box black_shulker_box kelp kelp_plant bubble_column honey_block powder_snow",
 ++"3":"lava beacon end_gateway",
@@ -60,6 +60,7 @@ index d46f9fc..e21334f 100644
 ++{"of":"respawn_anchor","props":[["charges","0","1","2","3","4"]],"kinds":"1,70,76,77,55"},
 ++{"of":"candle white_candle orange_candle magenta_candle light_blue_candle yellow_candle lime_candle pink_candle gray_candle light_gray_candle cyan_candle purple_candle blue_candle brown_candle green_candle red_candle black_candle","props":[["candles","1","2","3","4"],["lit","true","false"]],"kinds":"62,0,65,0,67,0,68,0"},
 ++{"of":"candle_cake white_candle_cake orange_candle_cake magenta_candle_cake light_blue_candle_cake yellow_candle_cake lime_candle_cake pink_candle_cake gray_candle_cake light_gray_candle_cake cyan_candle_cake purple_candle_cake blue_candle_cake brown_candle_cake green_candle_cake red_candle_cake black_candle_cake","props":[["lit","true","false"]],"kinds":"62,0"},
+++{"of":"copper_grate exposed_copper_grate weathered_copper_grate oxidized_copper_grate waxed_copper_grate waxed_exposed_copper_grate waxed_weathered_copper_grate waxed_oxidized_copper_grate","props":[["waterlogged","true","false"]],"kinds":"0*2"},
 ++{"of":"exposed_copper_bulb waxed_exposed_copper_bulb","props":[["lit","true","false"]],"kinds":"81,1"},
 ++{"of":"weathered_copper_bulb waxed_weathered_copper_bulb","props":[["lit","true","false"]],"kinds":"82,1"},
 ++{"of":"oxidized_copper_bulb waxed_oxidized_copper_bulb","props":[["lit","true","false"]],"kinds":"83,1"},
@@ -69,10 +70,10 @@ index d46f9fc..e21334f 100644
 ++]}
 +diff --git a/dist/lib/light/engine.js b/dist/lib/light/engine.js
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..00ab910ae049c3a1143dea4a286be0315143c914
++index 0000000000000000000000000000000000000000..ab7e3d0609cc35a2405e03f1ee0a85c1ef31c16c
 +--- /dev/null
 ++++ b/dist/lib/light/engine.js
-+@@ -0,0 +1,596 @@
++@@ -0,0 +1,613 @@
 ++"use strict";
 ++// (Orthros) The light of a world's blocks, as the game's own engine leaves it (BlockLightEngine, SkyLightEngine of 1.20+):
 ++// a level of 0 to 15 for each block and each of two lights, the greatest its six neighbours or itself can give —
@@ -94,6 +95,12 @@ index d46f9fc..e21334f 100644
 ++exports.SKY = SKY;
 ++/** decoded sections kept from one update to the next (4 KB each) */
 ++const KEPT = 192;
+++/** each direction (down up north south west east): whether a cell's neighbour there is in its section, and how far it is, there or in the next */
+++const AROUND = [
+++    [(c) => c >= 256, -256, 3840], [(c) => c < 3840, 256, -3840],
+++    [(c) => (c & 240) !== 0, -16, 240], [(c) => (c & 240) !== 240, 16, -240],
+++    [(c) => (c & 15) !== 0, -1, 15], [(c) => (c & 15) !== 15, 1, -15]
+++];
 ++const keyOf = (cx, cz) => cx * 4194304 + cz;
 ++/** a growing list of numbers */
 ++class List {
@@ -136,9 +143,10 @@ index d46f9fc..e21334f 100644
 ++    removed = new List();
 ++    removedFrom = new List();
 ++    /**
-++     * `table`: tables.js; `store`: store.js; `sky`: whether the dimension has sky light
+++     * `table`: tables.js; `store`: store.js; `sky`: whether the dimension has sky light; `onChange()`: something waits for an update
 ++     */
-++    constructor({ table, store, sky }) {
+++    constructor({ table, store, sky, onChange = () => { } }) {
+++        this.onChange = onChange;
 ++        this.table = table;
 ++        this.store = store;
 ++        this.sky = sky;
@@ -228,11 +236,8 @@ index d46f9fc..e21334f 100644
 ++                    const level = down && taken === 0 ? 15 : v - (taken || 1);
 ++                    if (level <= now)
 ++                        continue;
-++                    if ((shape[kind] | shape[k]) !== 0 && this.closed(kind, d, k)) {
-++                        // (told all the same: a client that lights its blocks by itself, without the game's shapes, may let it through)
-++                        this.touch(t, channel);
+++                    if ((shape[kind] | shape[k]) !== 0 && this.closed(kind, d, k))
 ++                        continue;
-++                    }
 ++                    this.set(t, channel, e, level);
 ++                    if (level > 1)
 ++                        levels[level].push(t.id * 4096 + e);
@@ -337,8 +342,6 @@ index d46f9fc..e21334f 100644
 ++                }
 ++                if (now !== gives)
 ++                    this.set(s, channel, c, gives);
-++                else
-++                    this.touch(s, channel);
 ++                if (now) {
 ++                    removed.push(node);
 ++                    removedFrom.push(now);
@@ -389,6 +392,7 @@ index d46f9fc..e21334f 100644
 ++            this.pending[BLOCK].push(node);
 ++        if (way && this.sky)
 ++            this.pending[SKY].push(node);
+++        this.onChange();
 ++    }
 ++    /** a loaded column's writes noted, whoever makes them */
 ++    watch(lit) {
@@ -440,11 +444,12 @@ index d46f9fc..e21334f 100644
 ++                channel === SKY ? this.readSky(lit) : this.readBlocks(lit);
 ++                if (known === 'cubes')
 ++                    this.shaped(lit, (node) => this.pending[channel].push(node));
-++                this.checkEdges(lit, channel);
 ++            }
 ++            else {
 ++                channel === SKY ? this.lightSky(lit) : this.lightBlocks(lit);
+++                this.spread(channel);
 ++            }
+++            this.checkEdges(lit, channel);
 ++            this.join(lit, channel);
 ++            this.spread(channel);
 ++        }
@@ -610,30 +615,43 @@ index d46f9fc..e21334f 100644
 ++        });
 ++    }
 ++    /**
-++     * A column whose light is known, beside one that changed since: the light on its borders that nothing gives any more — a
-++     * roof built, a torch taken on the other side — taken away. Nothing is said of a block that has a border with a column
-++     * not loaded yet: it may give it.
+++     * The light on a column's borders that nothing gives any more, taken away: on its side what a neighbour gave it before it
+++     * changed while this one was not loaded — a roof built, a torch taken —, on theirs what this one gave them. Light that nothing
+++     * gives always has its brightest block there. Nothing is said of a block that has a border with a column not loaded
+++     * yet, which may give it: it is looked at again when that one comes.
 ++     */
 ++    checkEdges(lit, channel) {
-++        const { takes, emission } = this.table;
-++        this.borders(lit, channel, (s, c, t, e) => {
+++        const pending = this.pending[channel];
+++        const check = (s, c) => {
 ++            const level = this.levelOf(s, channel, c);
-++            if (!level || level === 15 || this.levelOf(t, channel, e) > level)
-++                return;
-++            const kinds = this.kindsOf(s);
-++            const k = typeof kinds === 'number' ? kinds : kinds[c];
-++            if (channel === BLOCK && emission[k] >= level)
-++                return;
-++            const x = c & 15, z = c & 240;
-++            if ((x === 0 && !s.near[4]) || (x === 15 && !s.near[5]) || (z === 0 && !s.near[2]) || (z === 240 && !s.near[3]))
-++                return;
-++            let given = channel === SKY && s.near[1] === null && c >= 3840;
-++            this.around(s, c, (n, i) => { given ||= this.levelOf(n, channel, i) - (takes[k] || 1) >= level; });
-++            if (!given)
-++                this.pending[channel].push(s.id * 4096 + c);
-++        });
-++        if (this.pending[channel].size)
+++            // (15 is the block's own or comes from above)
+++            if (level && level !== 15 && !this.given(s, c, channel, level))
+++                pending.push(s.id * 4096 + c);
+++        };
+++        this.borders(lit, channel, (s, c, t, e) => { check(s, c); check(t, e); });
+++        if (pending.size)
 ++            this.update();
+++    }
+++    /** whether something gives a block of a column's border its level: itself, a neighbour, or one that may be in a column not loaded */
+++    given(s, c, channel, level) {
+++        const { takes, emission, shape } = this.table;
+++        const x = c & 15, z = c & 240;
+++        if ((x === 0 && !s.near[4]) || (x === 15 && !s.near[5]) || (z === 0 && !s.near[2]) || (z === 240 && !s.near[3]))
+++            return true;
+++        const kinds = this.kindsOf(s), k = typeof kinds === 'number' ? kinds : kinds[c];
+++        if (channel === BLOCK ? emission[k] >= level : s.near[1] === null && c >= 3840)
+++            return true;
+++        const least = level + (takes[k] || 1);
+++        for (let d = 0; d < 6; d++) {
+++            const [inside, step, across] = AROUND[d];
+++            const own = inside(c), t = own ? s : s.near[d], e = c + (own ? step : across);
+++            if (t === null || this.levelOf(t, channel, e) < least)
+++                continue;
+++            const there = this.kindsOf(t), o = typeof there === 'number' ? there : there[e];
+++            if ((shape[k] | shape[o]) === 0 || !this.closed(k, d, o))
+++                return true;
+++        }
+++        return false;
 ++    }
 ++    // ------------------------------------------------------------------------------------------------ what it says
 ++    /** a block's level, now; past the loaded chunks 0, over the world the open sky */
@@ -854,10 +872,10 @@ index d46f9fc..e21334f 100644
 ++exports.lightOf = (atLeast) => (atLeast('1.14') ? 'apart' : atLeast('1.9') ? 'inside' : 'bytes');
 +diff --git a/dist/lib/light/tables.js b/dist/lib/light/tables.js
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..6102c9edfdcd9b1187e391b84718e81b334e8dea
++index 0000000000000000000000000000000000000000..c94b8fd851aecb116e188b5982a56f97f9f2e1e4
 +--- /dev/null
 ++++ b/dist/lib/light/tables.js
-+@@ -0,0 +1,128 @@
++@@ -0,0 +1,129 @@
 ++"use strict";
 ++// (Orthros) What light does in each block state of a version, for the light engine (engine.js): what it gives (0-15),
 ++// what it takes away (0-15), and the faces light does not cross between two blocks that are not whole cubes. The kinds of
@@ -927,7 +945,8 @@ index d46f9fc..e21334f 100644
 ++        for (const block of blocks) {
 ++            const entry = known.get(block.name) ?? known.get(RENAMED[block.name]);
 ++            const states = block.states ?? [];
-++            const water = propertyOf(states, 'waterlogged');
+++            // (a block the entry names the water of: as it says — a copper grate's takes nothing)
+++            const water = entry?.props.some(([name]) => name === 'waterlogged') ? undefined : propertyOf(states, 'waterlogged');
 ++            /** the kind of a state: the `at`th of its entry's, in water or not */
 ++            const kindIn = (at, wet) => {
 ++                let [gives, takes, shape] = entry ? data.kinds[entry.kinds[at]].split(' ').map(Number) : [block.emitLight ?? 0, Math.min(15, block.filterLight ?? 0), 0];
@@ -988,13 +1007,13 @@ index d46f9fc..e21334f 100644
 ++exports.createTable = createTable;
 +diff --git a/dist/lib/light/worldLight.js b/dist/lib/light/worldLight.js
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..771b9103c6fa94b444f0e333c46111271d340d43
++index 0000000000000000000000000000000000000000..af9358a8ce9bb339744c1ef1a39acdc9cba2fb3a
 +--- /dev/null
 ++++ b/dist/lib/light/worldLight.js
-+@@ -0,0 +1,105 @@
++@@ -0,0 +1,116 @@
 ++"use strict";
 ++// (Orthros) The light of the server's worlds: each has its engine (engine.js), a column lit as it is loaded or made —
-++// before anybody is sent it —, then what changes lit at the end of the tick, saved with its chunk and told to the players
+++// before anybody is sent it —, then what changes lit at the end of the tick or of what does it, saved with its chunk and told to the players
 ++// who have it. serv.light:
 ++//   attach(world)              a world made: its columns are lit from now on
 ++//   columnLoaded(world, x, z, column)  whether it had to be lit whole (saved again then: once)
@@ -1023,9 +1042,20 @@ index d46f9fc..e21334f 100644
 ++        if (!engine) {
 ++            const store = createStore({ form, BitArray, minY: world['min_y'] ?? 0, height: world['height'] ?? 256 });
 ++            table ??= createTable(serv.mcData);
-++            engines.set(world, engine = new LightEngine({ table, store, sky: (world.environment ?? 'normal') === 'normal' }));
+++            engines.set(world, engine = new LightEngine({ table, store, sky: (world.environment ?? 'normal') === 'normal', onChange }));
 ++        }
 ++        return engine;
+++    };
+++    /** what changes out of a tick — a player's block, dug or placed — lit and told as soon as what does it is done, not at the next one */
+++    let soon = false;
+++    const onChange = () => {
+++        if (soon)
+++            return;
+++        soon = true;
+++        setTimeout(() => {
+++            soon = false;
+++            light.update();
+++        });
 ++    };
 ++    const bytesOf = (bits) => new Uint8Array(bits.data.buffer, bits.data.byteOffset, bits.data.byteLength);
 ++    const light = {
@@ -1100,7 +1130,46 @@ index d46f9fc..e21334f 100644
  diff --git a/dist/lib/modules/animations.js b/dist/lib/modules/animations.js
  index 15224aba4900b418e92a8446a8493d309ffb9171..44cd7f8a9c65a0e1fc50be4782433f82036458c5 100644
  --- a/dist/lib/modules/animations.js
-@@ -9962,6 +11053,33 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..60558e4a1cef19041be230d70977eed8
+@@ -7663,6 +8784,38 @@ index 83232ce2c8b92b59cd7602ad01623839696eb950..99ea67cae8396e42e7904e15d2df1031
+                      for (const d of NEIGHBOURS) {
+                          const p = target.plus(d);
+                          const nb = getBlock(world, p);
++diff --git a/dist/lib/modules/channels.js b/dist/lib/modules/channels.js
++index 34145093399317eb0d6e543cabf689eae70dc710..1904c6c58ce3e0e373449299ccf336882eed9cd8 100644
++--- a/dist/lib/modules/channels.js
+++++ b/dist/lib/modules/channels.js
++@@ -2,19 +2,18 @@
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.player = void 0;
++ const PLAY = require('minecraft-protocol').states.PLAY;
++-const player = (player) => {
+++const player = (player, serv) => {
+++    // (Orthros: 'minecraft:brand' since 1.13 — 'brand' alone, which no client listens to, by a protocol number a client in the
+++    // page has not —, and as the game's right after the login: a LAN guest's client knows by it what draws its world — its light)
+++    const channel = serv.mcData.version['>=']('1.13') ? 'minecraft:brand' : 'MC|Brand';
++     player.sendBrand = async (brand = 'flying-squid') => {
++         if (player._client.state !== PLAY)
++             throw new Error(`The state of the player must be PLAY (actual state: ${player._client.state})`);
++-        player._client.writeChannel((player._client.protocolVersion >= 385 // (385 = 1.13-pre3) as of 1.13 (The Flattening), the name of the default channels has changed
++-            ? 'brand'
++-            : 'MC|Brand'), brand);
+++        player._client.writeChannel(channel, brand);
++     };
++-    player.on('spawned', () => {
++-        player._client.registerChannel((player._client.protocolVersion >= 385 // (385 = 1.13-pre3) as of 1.13 (The Flattening), the name of the default channels has changed
++-            ? 'brand'
++-            : 'MC|Brand'), ['string', []]);
++-        player.sendBrand();
+++    player.on('login', () => {
+++        player._client.registerChannel(channel, ['string', []]);
+++        void player.sendBrand();
++     });
++ };
++ exports.player = player;
+ diff --git a/dist/lib/modules/chat.js b/dist/lib/modules/chat.js
+ index 9ee243c3003e36f2a59690ca51eb7ffdba36fa41..f84b4313e452c59525420df79b34617a931cfdd3 100644
+ --- a/dist/lib/modules/chat.js
+@@ -9962,6 +11115,33 @@ index 41ae743c91cc7f8ea77f9fcaa89be47347394db8..60558e4a1cef19041be230d70977eed8
  +    return item.name !== 'debug_stick' && (typeof rule === 'boolean' ? rule : !CREATIVE_NO_DESTROY.test(item.name));
  +};
  +const directionToVector =[new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
@@ -1134,7 +1203,7 @@ index d46f9fc..e21334f 100644
  diff --git a/dist/lib/modules/durability.js b/dist/lib/modules/durability.js
  index 8027688e4e0614f91ea740f976dae45cee8e8d85..4d19fae28546879429cad6ac8b8d742d60b96f40 100644
  --- a/dist/lib/modules/durability.js
-@@ -14762,7 +15880,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
+@@ -14762,7 +15942,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
   exports.player = player;
   const directionToVector = [new vec3_1.Vec3(0, -1, 0), new vec3_1.Vec3(0, 1, 0), new vec3_1.Vec3(0, 0, -1), new vec3_1.Vec3(0, 0, 1), new vec3_1.Vec3(-1, 0, 0), new vec3_1.Vec3(1, 0, 0)];
  diff --git a/dist/lib/modules/playerLogin.js b/dist/lib/modules/playerLogin.js
@@ -1143,7 +1212,7 @@ index d46f9fc..e21334f 100644
  --- a/dist/lib/modules/playerLogin.js
  +++ b/dist/lib/modules/playerLogin.js
  @@ -37,14 +37,17 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
-@@ -14847,7 +15965,13 @@ index ea8296e321214717226e9649dad33841ddd1de14..e6ffe4c7243a494e04298b88e412b22d
+@@ -14847,7 +16027,13 @@ index ea8296e321214717226e9649dad33841ddd1de14..e6ffe4c7243a494e04298b88e412b22d
               gameMode: player.gameMode,
               previousGameMode: player.prevGameMode,
               worldNames: Object.values(serv.dimensionNames),
@@ -1158,7 +1227,7 @@ index d46f9fc..e21334f 100644
               hashedSeed: serv.hashedSeed,
               difficulty: serv.difficulty,
               viewDistance,
-@@ -21085,10 +22209,10 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..ae703124e68d988ea4d27a7ad19efebc
+@@ -21085,10 +22271,10 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..ae703124e68d988ea4d27a7ad19efebc
  +};
  +exports.player = player;
  diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
@@ -1171,7 +1240,7 @@ index d46f9fc..e21334f 100644
   const template_1 = require("../worldGenerations/template");
   const vec3_1 = require("vec3");
   const user_error_1 = __importDefault(require("../user_error"));
-@@ -21097,6 +22221,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21097,6 +22283,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
   const levelDat_1 = require("../../levelDat");
   const blockRenames_1 = require("../../blockRenames");
   const random_1 = require("minecraft-worldgen/dist/rng/random");
@@ -1179,7 +1248,7 @@ index d46f9fc..e21334f 100644
   const fsStat = (0, util_1.promisify)(fs_1.default.stat);
   const fsMkdir = (0, util_1.promisify)(fs_1.default.mkdir);
  +/**
-@@ -21118,7 +22243,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21118,7 +22305,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
   const server = async function (serv, options) {
       const { version, worldSaveVersion: _worldSaveVersion, worldFolder, noWorldRegion, generation: _generation } = options;
       let generation = _generation ?? { name: 'noise', options: {} };
@@ -1188,7 +1257,7 @@ index d46f9fc..e21334f 100644
           try {
               const levelData = await prismarine_provider_anvil_1.level.readLevel(worldFolder + '/level.dat');
               serv.levelData = levelData;
-@@ -21174,7 +22299,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21174,7 +22361,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
                   else if (generations_1.default[levelData.generatorName]) {
                       generation.name = levelData.generatorName;
                   }
@@ -1197,7 +1266,7 @@ index d46f9fc..e21334f 100644
               // If level.dat read fails, use default generation
           }
       }
-@@ -21192,7 +22317,14 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21192,7 +22379,14 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       const requestedGenerator = generation.name;
       generation.name = (0, generatorForWorldHeight_1.generatorForWorldHeight)(generation.name, generation.options.minY, generation.options.worldHeight);
       if (generation.name !== requestedGenerator) {
@@ -1213,7 +1282,7 @@ index d46f9fc..e21334f 100644
               }
               if (!serv.time && serv.levelData?.DayTime)
                   serv.time = (0, levelDat_1.longArrayToNumber)(serv.levelData?.DayTime);
-@@ -21223,7 +22355,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21223,7 +22417,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           }
           catch (err) {
               seed = newSeed;
@@ -1222,7 +1291,7 @@ index d46f9fc..e21334f 100644
           world['min_y'] = generation.options.minY;
           world['height'] = generation.options.worldHeight;
       };
-@@ -21280,20 +22412,27 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21280,20 +22474,27 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       /**
        * `World#getColumn` (prismarine-world) does `await Promise.resolve()` and only then checks
        * `this.columns[key]` before deciding to invoke the chunk generator. If two callers ask for the
@@ -1254,7 +1323,7 @@ index d46f9fc..e21334f 100644
  +            return originalSetColumn(chunkX, chunkZ, column, save);
  +        };
  +        const saveAt = world.saveAt.bind(world);
-@@ -21306,11 +22445,12 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21306,11 +22507,12 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           const pending = new Map();
           const original = world.getColumn.bind(world);
           world.getColumn = (chunkX, chunkZ) => {
@@ -1268,7 +1337,7 @@ index d46f9fc..e21334f 100644
  +    };
  +    /**
  +     * (Orthros) A world's changed chunks written one batch at a time, the batch taken out of the queue before it is
-@@ -21325,6 +22465,8 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21325,6 +22527,8 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
  +        let chain = Promise.resolve();
  +        world.saveNow = function (together = true) {
  +            const run = chain.then(async () => {
@@ -1277,7 +1346,7 @@ index d46f9fc..e21334f 100644
  +                if (this.savingQueue.size === 0)
  +                    return;
  +                // (the players and the entities with them: never awaited, a save of the whole game may be waiting for this one)
-@@ -21365,7 +22507,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21365,7 +22569,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       };
       const generationModule = generations_1.default[generation.name] ? generations_1.default[generation.name] : require(generation.name);
       const genOpts = generation.options;
@@ -1286,7 +1355,7 @@ index d46f9fc..e21334f 100644
       serv.overworld.generatorName = generation.name;
       serv.overworld.strongholds = originalGenerator.strongholds;
       serv.overworld.spawnPosition = originalGenerator.spawnPosition;
-@@ -21384,7 +22526,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21384,7 +22588,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       // ---- world registry (Multiverse-style): any number of worlds; each has an environment (= client dimension type) and a generator
       const ENV_DIMENSION = { normal: 0, nether: -1, end: 1 };
       const ENV_NOISE_DIM = { normal: 'overworld', nether: 'nether', end: 'end' };
@@ -1295,7 +1364,7 @@ index d46f9fc..e21334f 100644
           : name === 'nether' && environment === 'nether' ? `${worldFolder}/DIM-1/region`
               : name === 'end' && environment === 'end' ? `${worldFolder}/DIM1/region`
                   : `${worldFolder}/dimensions/flyingsquid/${name}/region`;
-@@ -21393,7 +22535,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21393,7 +22597,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       /** deletes the saved chunks of an extra world (used when a world is regenerated from another recipe) */
       serv.deleteWorldData = (name) => {
           const dir = regionDirOf(name, 'normal');
@@ -1304,7 +1373,7 @@ index d46f9fc..e21334f 100644
                   if (!c || sameSize || (c.minY === minY && c.worldHeight === height))
                       return c;
                   const out = (0, biomeFix_1.fixSetBiome)(new ChunkClass({ minY, worldHeight: height }));
-@@ -21405,7 +22547,32 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21405,7 +22609,32 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
                   const pos = new vec3_1.Vec3(0, 0, 0);
                   for (let y = Math.max(minY, c.minY); y < Math.min(minY + height, c.minY + c.worldHeight); y++) {
                       pos.y = y;
@@ -1338,7 +1407,7 @@ index d46f9fc..e21334f 100644
       };
       const createWorld = (spec) => {
           if (serv.worlds[spec.name])
-@@ -21418,7 +22585,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21418,7 +22647,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           // default generator: the server's generator for the overworld; the noise generator also builds nether / end, others fall back to the simple ones
           const genName = spec.generator ?? (environment === 'normal' || baseGeneratorName === 'noise' ? baseGeneratorName : environment === 'nether' ? 'nether' : 'empty');
           const module = generations_1.default[genName] ?? require(genName);
@@ -1347,7 +1416,7 @@ index d46f9fc..e21334f 100644
           world.disposeGenerator = generator?.dispose;
           world.strongholds = generator?.strongholds;
           world.spawnPosition = generator?.spawnPosition;
-@@ -21426,7 +22593,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21426,7 +22655,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           world['height'] = opts.worldHeight;
           dedupeGetColumn(world);
           world.seed = worldSeed;
@@ -1356,7 +1425,7 @@ index d46f9fc..e21334f 100644
       serv.removeWorld = async (name) => {
           const world = serv.worlds[name];
           if (!world)
-@@ -21438,7 +22605,24 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21438,7 +22667,24 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           for (const player of serv.players.filter(p => p.world === world)) {
               await player.changeWorld(serv.overworld, { dimension: 0 });
           }
@@ -1382,7 +1451,7 @@ index d46f9fc..e21334f 100644
               gamemode: { 0: 'survival', 1: 'creative', 2: 'adventure', 3: 'spectator' }[gameMode] ?? 'survival',
               previousGamemode: previousGameMode ?? 255,
               isDebug: false,
-@@ -21447,7 +22631,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21447,7 +22693,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
               death: undefined,
               portalCooldown: 0,
               seaLevel: dimension === -1 ? 32 : dimension === 1 ? 0 : 63
@@ -1391,7 +1460,7 @@ index d46f9fc..e21334f 100644
               .filter(p => p.world === world)
               .forEach(player => player.sendBlock(position, stateId));
           await world.setBlockStateId(position, stateId);
-@@ -21455,7 +22639,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21455,7 +22701,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           if (stateId === 0)
               serv.notifyNeighborsOfStateChange(world, position, serv.tickCount, serv.tickCount, true);
           else
@@ -1400,7 +1469,7 @@ index d46f9fc..e21334f 100644
           const key = usedKey(player.world, id);
           if (!serv.chunksUsed[key]) {
               serv.chunksUsed[key] = 0;
-@@ -21463,7 +22647,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21463,7 +22709,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           }
           serv.chunksUsed[key]++;
           player.loadedChunks[id] = true;
@@ -1409,7 +1478,7 @@ index d46f9fc..e21334f 100644
               serv.chunksUsed[key]--;
           }
           if (!serv.chunksUsed[key] && player.world.storageProvider) {
-@@ -21471,7 +22655,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21471,7 +22717,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
               // Never delete chunks when we do not have a storage provider! They will be lost
               player.world.unloadColumn(chunkX, chunkZ);
               return true;
@@ -1418,7 +1487,7 @@ index d46f9fc..e21334f 100644
       // serv.pregenWorld(serv.netherworld).then(() => serv.info('Pre-Generated Nether'));
       serv.commands.add({
           base: 'changeworld',
-@@ -21523,7 +22707,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21523,7 +22769,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           // if we ever support level.dat saving this function needs to be changed i guess
           const levelDatContent = await fs_1.default.promises.readFile(worldFolder + '/level.dat');
           const { parsed } = await prismarine_nbt_1.default.parse(levelDatContent);
@@ -1427,7 +1496,7 @@ index d46f9fc..e21334f 100644
           parsed.value.Data.value.Player = savedData;
           const newDataCompressed = await (0, node_gzip_1.gzip)(prismarine_nbt_1.default.writeUncompressed(parsed));
           await fs_1.default.promises.writeFile(worldFolder + '/level.dat', newDataCompressed);
-@@ -21553,7 +22737,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21553,7 +22799,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           usage: '/setdata',
           op: true,
           tab: [
@@ -1436,7 +1505,7 @@ index d46f9fc..e21334f 100644
           setTimeout(() => { serv.writeLevelDat().catch((e) => serv.warn(`Could not write level.dat: ${e.message}`)); });
       }
       console.log('worlds init done');
-@@ -21763,7 +22947,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21763,7 +23009,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
               if (original === 'customized')
                   return 'customized';
               return original;
@@ -1445,7 +1514,7 @@ index d46f9fc..e21334f 100644
               //   }
               // },
               LevelName: serv.levelData?.LevelName ?? options.levelName, // todo fix typing
-@@ -21792,7 +22976,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21792,7 +23038,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           };
           await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
           serv.levelData = {
@@ -1454,7 +1523,7 @@ index d46f9fc..e21334f 100644
           // todo check can fly!!
           player.flying = flags & 2;
       });
-@@ -21803,11 +22987,11 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21803,11 +23049,11 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
  +        const now = playerDat.asItIs(player, theFlattening);
  +        now.save = () => save(now);
  +        return now;
@@ -1468,7 +1537,7 @@ index d46f9fc..e21334f 100644
  +    // (Orthros) in the world once spawned: its inventory and the rest of its data are there, the game's saves write it;
  +    // a change of its inventory written a second later (serv.flushPlayersSoon)
  +    player.once('spawned', () => {
-@@ -21828,7 +23012,82 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21828,7 +23074,82 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       player._unloadChunk = (chunkX, chunkZ) => {
           serv._unloadPlayerChunk(chunkX, chunkZ, player);
           if (serv.supportFeature('unloadChunkByEmptyChunk')) {
@@ -1552,7 +1621,7 @@ index d46f9fc..e21334f 100644
       };
       const CHUNK_PREFETCH = 8;
       player.sendNearbyChunks = (viewDistance, group = false, abortSignal) => {
-@@ -21839,7 +23098,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21839,7 +23160,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           player.lastPositionChunkUpdated = player.position;
           const playerChunkX = Math.floor(player.position.x / 16);
           const playerChunkZ = Math.floor(player.position.z / 16);
@@ -1561,7 +1630,7 @@ index d46f9fc..e21334f 100644
           return todo.reduce((acc, { chunkX, chunkZ }, i) => {
               const p = acc
                   .then(() => {
-@@ -21848,7 +23107,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21848,7 +23169,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
                       return;
                   serv.abortSignal.throwIfAborted();
                   for (let k = 1; k <= CHUNK_PREFETCH; k++)
@@ -1570,7 +1639,7 @@ index d46f9fc..e21334f 100644
                   return col;
               })
                   .then((column) => {
-@@ -21857,7 +23116,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21857,7 +23178,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
                       return;
                   return player.sendChunk(chunkX, chunkZ, column);
               });
@@ -1579,7 +1648,7 @@ index d46f9fc..e21334f 100644
               angle: 0,
           });
       };
-@@ -21873,7 +23132,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21873,7 +23194,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
       player._unloadAllChunks = () => {
           Object.keys(player.loadedChunks)
               .map((key) => key.split(',').map(a => parseInt(a)))
@@ -1588,7 +1657,7 @@ index d46f9fc..e21334f 100644
                   gamemode: opt.gamemode || player.gameMode,
                   levelType: 'default',
                   isDebug: false,
-@@ -21896,7 +23155,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
+@@ -21896,7 +23217,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf63
           player.sendSelfPosition(false);
           player.emit('change_world');
           await player.waitPlayerLogin();
@@ -1597,7 +1666,7 @@ index d46f9fc..e21334f 100644
       'level.dat',
       'playerdata',
       'Warp files',
-@@ -22980,10 +24239,10 @@ index 0000000000000000000000000000000000000000..8e993f4c50e22a6e9bcb1054fe68a7e2
+@@ -22980,10 +24301,10 @@ index 0000000000000000000000000000000000000000..8e993f4c50e22a6e9bcb1054fe68a7e2
  +}
  diff --git a/dist/lib/redstone/blocks.js b/dist/lib/redstone/blocks.js
  new file mode 100644
@@ -1610,7 +1679,7 @@ index d46f9fc..e21334f 100644
  +"use strict";
  +// (Orthros) The redstone of the game's blocks for Space Squid (redstone/engine.js runs them), each as the vanilla server
  +// of 1.21.4 has it (its classes read with javap): RedStoneWireBlock (its default evaluator, the update order of a Java
-@@ -24005,47 +25264,8 @@ index 0000000000000000000000000000000000000000..aa84931f77b79e3e5b97999a1bf92a59
+@@ -24005,47 +25326,8 @@ index 0000000000000000000000000000000000000000..aa84931f77b79e3e5b97999a1bf92a59
  +        const f = 0.5 + 2 * Math.min(0.25, Math.max(-0.25, Math.cos(timeOfDay(L) * Math.PI * 2)));
  +        return Math.floor((1 - f * d * e) * 11);
  +    };
@@ -1660,7 +1729,7 @@ index d46f9fc..e21334f 100644
  +    const updateDaylight = (L, state, pos) => {
  +        let i = skyLightAt(L, pos) - skyDarken(L);
  +        let f = Math.PI * 2 * timeOfDay(L);
-@@ -29731,7 +30951,7 @@ index 5adf7d19de691d9f1e0abde98e8d9acca2a19b87..8406d5236b05792cb7d4c642448b0fc1
+@@ -29731,7 +31013,7 @@ index 5adf7d19de691d9f1e0abde98e8d9acca2a19b87..8406d5236b05792cb7d4c642448b0fc1
               for (let z = 0; z < 16; z++) {
                   const bedrockheighttop = 1 + seedRand(4);
  diff --git a/dist/lib/worldGenerations/noise.js b/dist/lib/worldGenerations/noise.js
@@ -1669,7 +1738,7 @@ index d46f9fc..e21334f 100644
  --- a/dist/lib/worldGenerations/noise.js
  +++ b/dist/lib/worldGenerations/noise.js
  @@ -14,6 +14,8 @@ const PRESET_SETTINGS = {
-@@ -29850,7 +31070,16 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..3d0059d59005366ce0c0c0f50d9468e5
+@@ -29850,7 +31132,16 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..3d0059d59005366ce0c0c0f50d9468e5
                   };
               }
           }
@@ -1687,7 +1756,7 @@ index d46f9fc..e21334f 100644
           const source = await getSource();
           return typeof source.spawnPosition === 'function' ? source.spawnPosition() : undefined;
       };
-@@ -29860,7 +31089,7 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..3d0059d59005366ce0c0c0f50d9468e5
+@@ -29860,7 +31151,7 @@ index 6c7d1355553ef500d6d5b157e7b1835a1ca4fabf..3d0059d59005366ce0c0c0f50d9468e5
       generateChunk.dispose = async () => { if (sourceP) {
           const p = sourceP;
           sourceP = undefined;
@@ -1697,7 +1766,7 @@ index d46f9fc..e21334f 100644
   }
   module.exports = generation;
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index 2c62ccd..47cd95e 100644
+index 2c62ccd..dc38972 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -1,3 +1,11 @@
@@ -1717,17 +1786,24 @@ index 2c62ccd..47cd95e 100644
         this.worldView = undefined
  diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
 -index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64a6e0f8f2 100644
-+index 71846023f6bde62ab1cb80c29f1a148b6088ff22..aab2da5660262a4fb6c9774891d00ee6456dacff 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..471aeb05a752a33f1927756af20b522f788c48b0 100644
  --- a/src/graphicsBackend/config.ts
  +++ b/src/graphicsBackend/config.ts
  @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
-@@ -49,7 +57,19 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
+@@ -49,7 +57,26 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
     /** Per-section meshing trace and remesh counters from the first mesh on (`getSectionsDebugState`); costs a checksum per mesh. */
     debugSectionTrace: false,
     enableDebugOverlay: false,
 -@@ -76,9 +78,43 @@ export const defaultWorldRendererConfig = {
-+@@ -60,9 +62,8 @@ export const defaultWorldRendererConfig = {
++@@ -58,11 +60,15 @@ export const defaultWorldRendererConfig = {
++    * server's light). Follows the `clientLighting` option, `?clientLight=0|1` in the page URL overrides it.
++    */
 +   enableClientLight: true,
+++  /**
+++   * (Orthros) The server works out all of the light and tells every change (the client's own server: single player, a LAN world): it is
+++   * drawn as told, whatever the version, and no engine runs beside it (`ServerLightSession`). Set for each world before it starts.
+++   */
+++  serverLightWhole: false,
 +   /**
 +    * Trust the light a column arrives with (server light) and give it to client light as-is, like the vanilla client: new columns are then
 +-   * not relit (no recompute, no publication waves, no remesh); client light only works on edits. 1.18+ only (older versions send light
@@ -1738,20 +1814,20 @@ index 2c62ccd..47cd95e 100644
 +    */
 +   trustColumnLight: true,
 +   /**
-+@@ -76,9 +77,43 @@ export const defaultWorldRendererConfig = {
++@@ -76,9 +82,43 @@ export const defaultWorldRendererConfig = {
     shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
     /** Synced from player reactive state (dimension / nether) — consumed by mesher */
     cardinalLight: 'default' as string,
-@@ -93,7 +113,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
+@@ -93,7 +120,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
     /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
     enableEntityLighting: true,
     starfield: true,
 -@@ -105,17 +141,30 @@ export const defaultWorldRendererConfig = {
-+@@ -105,17 +140,30 @@ export const defaultWorldRendererConfig = {
++@@ -105,17 +145,30 @@ export const defaultWorldRendererConfig = {
     /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
     cloudHeight: 192,
     renderEntities: true,
-@@ -5428,23 +5448,25 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+@@ -5428,23 +5455,25 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
  +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
  +}
  diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
@@ -1781,7 +1857,7 @@ index 2c62ccd..47cd95e 100644
  +import type { PistonStroke } from './movingPiston'
  +import type { BiomeZoomSeed } from '../mesher-shared/biomeZoom'
   import { versionToNumber } from './utils'
-@@ -5477,7 +5499,30 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5477,7 +5506,30 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
   
       this.watchReactivePlayerState()
       this.watchReactiveConfig()
@@ -1813,7 +1889,7 @@ index 2c62ccd..47cd95e 100644
       if (initial) {
         callback(this.playerStateReactive[key])
       }
-@@ -5503,7 +5548,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5503,7 +5555,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     }
   
     onReactiveConfigUpdated<T extends keyof typeof this.worldRendererConfig>(
@@ -1822,7 +1898,7 @@ index 2c62ccd..47cd95e 100644
         callback(this.worldRendererConfig[key])
       }
       if ((key as any) === '*') {
-@@ -5521,7 +5566,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5521,7 +5573,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     }
   
     watchReactivePlayerState() {
@@ -1831,7 +1907,7 @@ index 2c62ccd..47cd95e 100644
           setSkinsConfig({ apiEnabled: value })
         })
       )
-@@ -5533,7 +5578,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5533,7 +5585,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       this.valtioUnsubs.push(
         this.onReactiveConfigUpdated(
           'enableClientLight',
@@ -1840,7 +1916,7 @@ index 2c62ccd..47cd95e 100644
       this.updateChunksStats()
     }
   
-@@ -5542,7 +5587,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5542,7 +5594,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
   
     abstract handleWorkerMessage(data: WorkerReceive): void
   
@@ -1849,7 +1925,7 @@ index 2c62ccd..47cd95e 100644
   
     moonPhaseUpdated?(phase: number): void
   
-@@ -5552,7 +5597,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5552,7 +5604,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     biomeUpdated?(biome: any): void
   
     biomeReset?(): void
@@ -1858,7 +1934,7 @@ index 2c62ccd..47cd95e 100644
     }
   
     getMesherConfig(): MesherConfig {
-@@ -5563,7 +5608,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5563,7 +5615,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       return {
         version: this.version,
         enableLighting: this.worldRendererConfig.enableLighting,
@@ -1867,7 +1943,7 @@ index 2c62ccd..47cd95e 100644
         worldMinY: this.worldMinYRender,
         worldMaxY: this.worldMaxYRender,
         disableConversionCache: this.worldRendererConfig.disableMesherConversionCache,
-@@ -5588,7 +5633,21 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5588,7 +5640,21 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       this.logWorkerWork('# mcData sent')
     }
   
@@ -1890,7 +1966,7 @@ index 2c62ccd..47cd95e 100644
   
     lightUpdate(chunkX: number, chunkZ: number) {}
   
-@@ -5611,8 +5670,23 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5611,8 +5677,23 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     connect(worldView: WorldViewWorker) {
       const worldEmitter = worldView
       const signal = this.abortController.signal
@@ -1915,7 +1991,7 @@ index 2c62ccd..47cd95e 100644
           this.queuedChunks.add(`${x},${z}`)
           pendingColumns.push({ args: [x, z, chunk, isLightUpdate], incarnation: this.columnIncarnationFor(`${x},${z}`) })
  +        // (Orthros) the column holding the camera does not wait for the batch: it is added on the next turn, with those already
-@@ -5624,7 +5698,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5624,7 +5705,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
           addColumnsTimer ??= setTimeout(addPendingColumns, this.worldRendererConfig.addChunksBatchWaitTime)
         },
         signal
@@ -1924,7 +2000,7 @@ index 2c62ccd..47cd95e 100644
         'blockUpdate',
         ({ pos, stateId }) => {
           this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
-@@ -5677,7 +5751,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5677,7 +5758,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
         },
         signal
       )
@@ -1933,7 +2009,7 @@ index 2c62ccd..47cd95e 100644
           this.timeUpdated?.(timeOfDay)
   
           this.timeOfTheDay = timeOfDay
-@@ -5692,7 +5766,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5692,7 +5773,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
         },
         signal
       )
@@ -1942,7 +2018,7 @@ index 2c62ccd..47cd95e 100644
         },
         signal
       )
-@@ -5719,7 +5793,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5719,7 +5800,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     }
   
     setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
@@ -1951,7 +2027,7 @@ index 2c62ccd..47cd95e 100644
   
     /** Dispatch dirty message to worker without throttle (original logic) */
     private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
-@@ -5730,7 +5804,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5730,7 +5811,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       this.reactiveState.world.mesherWork = true
       const CHUNK_SIZE = 16
       const sectionHeight = this.getSectionHeight()
@@ -1960,7 +2036,7 @@ index 2c62ccd..47cd95e 100644
         for (const workerIndex in this.toWorkerMessagesQueue) {
           const worker = this.workers[Number(workerIndex)]
           const messages = this.toWorkerMessagesQueue[workerIndex]
-@@ -5739,7 +5813,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5739,7 +5820,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
           worker.postMessage(messages)
           if (!this.mesherLogger.active) continue
           for (const message of messages) {
@@ -1969,15 +2045,44 @@ index 2c62ccd..47cd95e 100644
       const blob = new Blob([workerCode], { type: 'text/javascript' })
       worker = new Worker(window.URL.createObjectURL(blob))
     } else {
-@@ -5829,6 +5903,60 @@ index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a
+@@ -5816,7 +5897,7 @@ index 8bb2b8f82a907a353cc833cf171e84e3e829e33e..9c640a878b0a0dff324b78a9bdaae27f
+  
+    it('stores published packed light, skips identical republishing and keeps sky on block-only publications', () => {
+ diff --git a/src/lighting/cache/rendererLightCache.ts b/src/lighting/cache/rendererLightCache.ts
+-index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a7c011136 100644
++index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..9fa4863ff45a1d9f4f026d1fe5919c1e816377d4 100644
+ --- a/src/lighting/cache/rendererLightCache.ts
+ +++ b/src/lighting/cache/rendererLightCache.ts
+ @@ -13,7 +13,8 @@ const alignSection = (coord: number) => Math.floor(coord / 16) * 16
+@@ -5829,6 +5910,109 @@ index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a
   
   const getLightSectionIndex = (y: number, minY = 0) => Math.floor((y - minY) / 16) + 1
   
++@@ -285,6 +286,11 @@ export class RendererLightCache {
++     return { changed: true, revision }
++   }
++ 
+++  /** (Orthros) A section's light as stored (block << 4 | sky, y then z then x), by its corner: not to be written; undefined while it has none. */
+++  packedSection(sx: number, sy: number, sz: number): Uint8Array | undefined {
+++    return this.sections.get(sectionKey(sx, sy, sz))
+++  }
+++
++   /** Raw 0..15 block and sky light, undefined while the section is not loaded (for F3, `getLight` is display normalised). */
++   getRawLight(x: number, y: number, z: number): RendererLightSample | undefined {
++     if (y < this.worldMinY || y >= this.worldMaxY) return undefined
 +diff --git a/src/lighting/coordinator/clientLightCoordinator.ts b/src/lighting/coordinator/clientLightCoordinator.ts
-+index f94063f60e8b829a5db6b1d3025f755827276289..4378f0d2d440c81e1c4642ab869dff31a743552f 100644
++index f94063f60e8b829a5db6b1d3025f755827276289..ad92996b2feb3892928317fa56f71e604fca50ae 100644
 +--- a/src/lighting/coordinator/clientLightCoordinator.ts
 ++++ b/src/lighting/coordinator/clientLightCoordinator.ts
-+@@ -36,6 +36,8 @@ import {
++@@ -25,6 +25,7 @@ import {
++   skyLightEnabledFromRendererState,
++   type OwnerPublicationApplyResult
++ } from '../owner/clientLightOwner'
+++import { ServerLightSession } from '../owner/serverLightSession'
++ import {
++   INITIAL_TOPOLOGY_REVISION,
++   isOwnerGeometryLightStale,
++@@ -36,6 +37,8 @@ import {
 +   type MeshSectionLightRequirement
 + } from '../versioning/clientLightVersions'
 + 
@@ -1986,7 +2091,7 @@ index 2c62ccd..47cd95e 100644
 + const CHUNK_SIZE = 16
 + 
 + export type DirtyLightMeta = { lightPublicationVersion?: number; worldGeneration?: number }
-+@@ -57,6 +59,8 @@ export type ClientLightHost = {
++@@ -57,6 +60,8 @@ export type ClientLightHost = {
 +   setSectionDirty(pos: Vec3, value?: boolean, useChangeWorker?: boolean): void
 +   dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean): void
 +   createLightOwnerWorker(onMessage: (data: any) => void): Worker
@@ -1995,7 +2100,36 @@ index 2c62ccd..47cd95e 100644
 + }
 + 
 + type OwnerGeometryEvent = {
-+@@ -174,6 +178,23 @@ export class ClientLightCoordinator {
++@@ -151,7 +156,8 @@ export class ClientLightCoordinator {
++   maybeSpawn() {
++     if (this.session) return
++     const { worldRendererConfig, version } = this.host
++-    if (!shouldSpawnClientLightOwner(worldRendererConfig, version)) {
+++    const serverLight = worldRendererConfig.enableClientLight === true && worldRendererConfig.serverLightWhole === true
+++    if (!serverLight && !shouldSpawnClientLightOwner(worldRendererConfig, version)) {
++       if (worldRendererConfig.enableClientLight === true) {
++         this.failureReason = clientLightOwnerVersionBlockReason(version)
++       }
++@@ -159,8 +165,7 @@ export class ClientLightCoordinator {
++     }
++     this.fence = { sessionEpoch: this.fence.sessionEpoch, rejectStaleOwnerMeshes: false }
++     this.failureReason = null
++-    this.session = new ClientLightOwnerSession(this.host.rendererLightCache, {
++-      createWorker: onMessage => this.host.createLightOwnerWorker(onMessage),
+++    const of = {
++       version,
++       worldMinY: this.host.worldSizeParams.minY,
++       worldHeight: this.host.worldSizeParams.worldHeight,
++@@ -169,11 +174,31 @@ export class ClientLightCoordinator {
++       onFailed: reason => this.onFailed(reason),
++       onOwnerIdle: settledEditGeneration => this.releaseInteractiveEditsWithoutCoveringPublication(settledEditGeneration),
++       keepRepublishedSection: key => this.sectionTouchesInteractiveWork(key)
++-    })
+++    }
+++    this.session = serverLight
+++      ? new ServerLightSession(this.host.rendererLightCache, of)
+++      : new ClientLightOwnerSession(this.host.rendererLightCache, { ...of, createWorker: onMessage => this.host.createLightOwnerWorker(onMessage) })
++     this.postAcceptFence()
 +     this.syncTraceConfig()
 +   }
 + 
@@ -2019,7 +2153,7 @@ index 2c62ccd..47cd95e 100644
 +   terminate() {
 +     if (this.session) {
 +       this.revertToIncoming('owner-disabled')
-+@@ -243,6 +264,7 @@ export class ClientLightCoordinator {
++@@ -243,6 +268,7 @@ export class ClientLightCoordinator {
 + 
 +   onPublication(result: OwnerPublicationApplyResult) {
 +     const { workers } = this.host
@@ -2030,15 +2164,15 @@ index 2c62ccd..47cd95e 100644
  diff --git a/src/lighting/entity/entityLightController.test.ts b/src/lighting/entity/entityLightController.test.ts
  index b456e6fe16951615b516ac48d1fa8690c46bee33..bd3d8a55a0a209581ed296a84c1e124067f2165c 100644
  --- a/src/lighting/entity/entityLightController.test.ts
-@@ -6423,6 +6551,132 @@ index 8d0cf34a4053a55a0324a39dbb357e1ea380db8f..6b6e393db610db35cfc993b55f0a27e8
+@@ -6423,6 +6607,182 @@ index 8d0cf34a4053a55a0324a39dbb357e1ea380db8f..6b6e393db610db35cfc993b55f0a27e8
       host.pushEvent(eventsFromColumnUnload(0, 0))
       await host.stepUntilIdle(16)
     })
 +diff --git a/src/lighting/owner/clientLightOwner.ts b/src/lighting/owner/clientLightOwner.ts
-+index 2c41a26b2c2fdd70d6d9574b3b9601376c12c9bc..63b11d32f3b17af710656d94945a0937b6055eb1 100644
++index 2c41a26b2c2fdd70d6d9574b3b9601376c12c9bc..15edb82211c0c7fd335fd2439df2f3103a075329 100644
 +--- a/src/lighting/owner/clientLightOwner.ts
 ++++ b/src/lighting/owner/clientLightOwner.ts
-+@@ -223,6 +223,10 @@ export function eventsFromColumnLoad(opts: {
++@@ -223,12 +223,18 @@ export function eventsFromColumnLoad(opts: {
 +   return events
 + }
 + 
@@ -2049,7 +2183,25 @@ index 2c62ccd..47cd95e 100644
 + export type OwnerWorkerLightMessage = {
 +   type: 'applyOwnerLightPublication'
 +   worldGeneration: number
-+@@ -318,7 +322,17 @@ export class ClientLightOwnerSession {
++   publicationVersion: number
++   sessionEpoch?: number
++   sections: Array<{ sx: number; sy: number; sz: number; blockLight: Uint8Array; skyLight?: Uint8Array }>
+++  /** (Orthros) the columns of these whose light is no longer the one they came with: their packet's bytes are not meshed any more */
+++  relitColumns?: string[]
++ }
++ 
++ export type OwnerPublicationApplyResult = {
++@@ -302,7 +308,8 @@ export function applyOwnerPublicationToRenderer(
++       type: 'applyOwnerLightPublication',
++       worldGeneration: publication.worldGeneration,
++       publicationVersion: publication.publicationVersion,
++-      sections: worldSections
+++      sections: worldSections,
+++      relitColumns: [...new Set((result.changedSections ?? []).map(section => `${section.sx},${section.sz}`))]
++     }
++   }
++ }
++@@ -318,14 +325,24 @@ export class ClientLightOwnerSession {
 +   /** Columns the engine relit itself because no trusted server light reached it before their blocks (reported with every step reply). */
 +   fallbackRelights = 0
 +   readonly requiredLightBySection = new Map<string, MeshSectionLightRequirement>()
@@ -2061,13 +2213,32 @@ index 2c62ccd..47cd95e 100644
 ++  /** whether it was given a column or a block yet */
 ++  private used = false
 +   private stepScheduled = false
++-  private latestEditGeneration = 0
++-  private lifecycle: ClientLightOwnerLifecycle = 'starting'
 ++  /** (Orthros) the last step asked for, and whether the engine is not done with it yet */
 ++  private lastStep = 0
 ++  private atWork = false
-+   private latestEditGeneration = 0
-+   private lifecycle: ClientLightOwnerLifecycle = 'starting'
+++  protected latestEditGeneration = 0
+++  protected lifecycle: ClientLightOwnerLifecycle = 'starting'
 +   private lastOwnerEnqueueAt = 0
-+@@ -344,6 +358,8 @@ export class ClientLightOwnerSession {
++   private failureReason: string | null = null
++ 
++   constructor(
++-    private readonly cache: RendererLightCache,
+++    protected readonly cache: RendererLightCache,
++     opts: {
++       createWorker: (onMessage: (data: any) => void) => Worker
++       /** Minecraft version of the session, selects the light tables */
++@@ -333,6 +350,8 @@ export class ClientLightOwnerSession {
++       worldMinY: number
++       worldHeight: number
++       skyLightEnabled: boolean
+++      /** (Orthros) false: no engine behind it (`ServerLightSession`) */
+++      engine?: boolean
++       onApplied: (result: OwnerPublicationApplyResult) => void
++       onFailed?: (reason: string) => void
++       onOwnerIdle?: (settledEditGeneration: number) => void
++@@ -344,10 +363,13 @@ export class ClientLightOwnerSession {
 +     this.onApplied = opts.onApplied
 +     this.onFailed = opts.onFailed
 +     this.onOwnerIdle = opts.onOwnerIdle
@@ -2076,10 +2247,18 @@ index 2c62ccd..47cd95e 100644
 +     this.worker = opts.createWorker(data => this.onMessage(data))
 +     this.worker.onerror = event => {
 +       this.fail(event?.message || 'light owner worker error')
-+@@ -372,6 +388,15 @@ export class ClientLightOwnerSession {
++     }
+++    if (opts.engine === false) return
++     this.worker.postMessage({ type: 'init', worldMinY: opts.worldMinY, worldHeight: opts.worldHeight })
++     // State ids of the session version. `shouldSpawnClientLightOwner` refuses unsupported versions before this runs.
++     const tables = loadOwnerLightTables(opts.version)
++@@ -370,7 +392,16 @@ export class ClientLightOwnerSession {
++   private readonly keepRepublishedSection?: (key: string) => boolean
++   private readonly onApplied: (result: OwnerPublicationApplyResult) => void
 +   private readonly onFailed?: (reason: string) => void
-+   private readonly onOwnerIdle?: (settledEditGeneration: number) => void
-+ 
++-  private readonly onOwnerIdle?: (settledEditGeneration: number) => void
+++  protected readonly onOwnerIdle?: (settledEditGeneration: number) => void
+++
 ++  /** (Orthros) The engine made again for a world of these bounds; false when it holds a world already: another session then. */
 ++  resize(worldMinY: number, worldHeight: number): boolean {
 ++    if (this.used) return false
@@ -2088,11 +2267,10 @@ index 2c62ccd..47cd95e 100644
 ++    this.worker.postMessage({ type: 'resize', worldMinY, worldHeight })
 ++    return true
 ++  }
-++
++ 
 +   notePlayerEdit(): number {
 +     this.latestEditGeneration += 1
-+     return this.latestEditGeneration
-+@@ -379,6 +404,7 @@ export class ClientLightOwnerSession {
++@@ -379,6 +410,7 @@ export class ClientLightOwnerSession {
 + 
 +   pushEvent(event: LightOwnerEvent) {
 +     if (this.lifecycle === 'failed') return
@@ -2100,7 +2278,7 @@ index 2c62ccd..47cd95e 100644
 +     this.worker.postMessage({ type: 'pushEvent', event })
 +     this.scheduleStep()
 +     this.lastOwnerEnqueueAt = comparableNow()
-+@@ -399,6 +425,7 @@ export class ClientLightOwnerSession {
++@@ -399,6 +431,7 @@ export class ClientLightOwnerSession {
 + 
 +   pushRawUpdateLight(kind: 'setUpdateLightV17' | 'setUpdateLightV16', payload: Record<string, unknown>) {
 +     if (this.lifecycle === 'failed') return
@@ -2108,7 +2286,7 @@ index 2c62ccd..47cd95e 100644
 +     this.worker.postMessage({ type: kind, ...payload })
 +     this.scheduleStep()
 +   }
-+@@ -417,6 +444,30 @@ export class ClientLightOwnerSession {
++@@ -417,6 +450,30 @@ export class ClientLightOwnerSession {
 +     this.pushEvent(blockChangeEvent(x, y, z, stateId))
 +   }
 + 
@@ -2139,7 +2317,7 @@ index 2c62ccd..47cd95e 100644
 +   requiredLightForSection(key: string): MeshSectionLightRequirement | undefined {
 +     return this.requiredLightBySection.get(key)
 +   }
-+@@ -454,7 +505,8 @@ export class ClientLightOwnerSession {
++@@ -454,7 +511,8 @@ export class ClientLightOwnerSession {
 +     setTimeout(() => {
 +       this.stepScheduled = false
 +       if (this.lifecycle === 'failed') return
@@ -2149,7 +2327,7 @@ index 2c62ccd..47cd95e 100644
 +     }, 0)
 +   }
 + 
-+@@ -476,6 +528,10 @@ export class ClientLightOwnerSession {
++@@ -476,11 +534,15 @@ export class ClientLightOwnerSession {
 +       if (typeof data.fallbackRelights === 'number') this.fallbackRelights = data.fallbackRelights
 +       if (data.publication) this.applyPublication(data.publication)
 +       if (data.remaining !== true && typeof data.stepGeneration === 'number') this.onOwnerIdle?.(data.stepGeneration)
@@ -2160,10 +2338,16 @@ index 2c62ccd..47cd95e 100644
 +     }
 +     if (data.type === 'publication' && data.publication) this.applyPublication(data.publication)
 +   }
++ 
++-  private applyPublication(publication: LightPublication) {
+++  protected applyPublication(publication: LightPublication) {
++     if (this.lifecycle !== 'ready') return
++     const result = applyOwnerPublicationToRenderer(this.cache, publication, this.gate, 'section-index', this.keepRepublishedSection)
++     if (!result.applied) return
  diff --git a/src/lighting/owner/lightOwnerHost.test.ts b/src/lighting/owner/lightOwnerHost.test.ts
  index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c5480c4d0 100644
  --- a/src/lighting/owner/lightOwnerHost.test.ts
-@@ -6455,6 +6709,98 @@ index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c
+@@ -6455,6 +6815,232 @@ index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c
  +    expect(cache.getLight(8, 249, 8).sky).toBeCloseTo(0, 5)
     })
   })
@@ -2259,10 +2443,144 @@ index 2c62ccd..47cd95e 100644
 +       if (localContinue) break
 +       runOwnerStepSlice(data.budgetMs ?? 5)
 +       break
++diff --git a/src/lighting/owner/serverLightSession.ts b/src/lighting/owner/serverLightSession.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..2fdee403ac9fb1b29bbb9ee2ecd2411652539402
++--- /dev/null
+++++ b/src/lighting/owner/serverLightSession.ts
++@@ -0,0 +1,128 @@
+++//@ts-nocheck
+++import type { RendererLightCache } from '../cache/rendererLightCache'
+++import { ClientLightOwnerSession, type ServerLightSection } from './clientLightOwner'
+++
+++/** how long after a block changed its light still counts as its own: the server's comes at the end of its tick */
+++const EDIT_LIGHT_MS = 200
+++
+++const CELLS = 4096
+++/** what the meshers take a section without light for: open sky, dark in a dimension without one */
+++const unlit = (skyLight: boolean) => (skyLight ? 15 : 0)
+++
+++/**
+++ * (Orthros) The light of a world whose server works out all of it and tells every change (single player and its LAN guests, 1.14 and
+++ * later: Space Squid, whose engine is the game's): it is drawn as it is told. No engine here, no worker, no tables: one of our own beside
+++ * the server's could only differ — the WebAssembly engine lets light out of a slab or a stair through its closed bottom, and what it
+++ * let into a section the server had no reason to tell again stayed for good.
+++ * The session's other work is the engine's: the versions of what is published, which the meshes answer to.
+++ */
+++export class ServerLightSession extends ClientLightOwnerSession {
+++  /** told by the server and not published yet, by section: the packets of one tick go together */
+++  private readonly told = new Map<string, { x: number; z: number; section: ServerLightSection }>()
+++  /** the columns something was published for: the meshers draw that over the light a column comes with */
+++  private readonly publishedColumns = new Set<string>()
+++  private publishTimer: ReturnType<typeof setTimeout> | undefined
+++  private editTimer: ReturnType<typeof setTimeout> | undefined
+++  private skyLight: boolean
+++
+++  constructor(cache: RendererLightCache, opts: Omit<ConstructorParameters<typeof ClientLightOwnerSession>[1], 'createWorker' | 'engine'>) {
+++    super(cache, { ...opts, engine: false, createWorker: () => ({ postMessage() {}, terminate() {} }) as unknown as Worker })
+++    this.skyLight = opts.skyLightEnabled
+++    this.lifecycle = 'ready'
+++  }
+++
+++  override pushEvent() {}
+++
+++  override pushRawUpdateLight() {}
+++
+++  override setSkyLightEnabled(enabled: boolean) {
+++    this.skyLight = enabled
+++  }
+++
+++  override resize(worldMinY: number, worldHeight: number): boolean {
+++    this.worldMinY = worldMinY
+++    this.worldHeight = worldHeight
+++    return true
+++  }
+++
+++  /** (its light comes from the server, or it changes none: the edit no longer waits for it then) */
+++  override onBlockChange() {
+++    clearTimeout(this.editTimer)
+++    this.editTimer = setTimeout(() => this.onOwnerIdle?.(this.latestEditGeneration), EDIT_LIGHT_MS)
+++  }
+++
+++  /** A column that comes (again) has its light, newer than anything told before it; the cache has it already. */
+++  override ingestColumn({ chunkX, chunkZ }: { chunkX: number; chunkZ: number }) {
+++    this.forgetTold(chunkX, chunkZ)
+++    if (!this.publishedColumns.has(`${chunkX},${chunkZ}`)) return
+++    this.publish(this.cache.columnLightForOwner(chunkX, chunkZ).map(({ sy, block, sky }) => ({ x: chunkX, z: chunkZ, section: { sy, block, sky } })))
+++  }
+++
+++  override onServerLight(x: number, z: number, sections: ServerLightSection[]) {
+++    for (const { sy, block, sky } of sections) {
+++      const key = `${x},${sy},${z}`
+++      const before = this.told.get(key)?.section
+++      this.told.set(key, { x, z, section: { sy, block: block ?? before?.block, sky: sky ?? before?.sky } })
+++    }
+++    this.publishTimer ??= setTimeout(() => {
+++      this.publishTimer = undefined
+++      const told = [...this.told.values()]
+++      this.told.clear()
+++      if (told.length > 0) this.publish(told)
+++    }, 0)
+++  }
+++
+++  override onUnload(chunkX: number, chunkZ: number) {
+++    super.onUnload(chunkX, chunkZ)
+++    this.forgetTold(chunkX, chunkZ)
+++    this.publishedColumns.delete(`${chunkX},${chunkZ}`)
+++  }
+++
+++  override terminate() {
+++    clearTimeout(this.publishTimer)
+++    clearTimeout(this.editTimer)
+++    super.terminate()
+++  }
+++
+++  private forgetTold(x: number, z: number) {
+++    for (const [key, of] of this.told) if (of.x === x && of.z === z) this.told.delete(key)
+++  }
+++
+++  private publish(told: Array<{ x: number; z: number; section: ServerLightSection }>) {
+++    const dirty = new Map<string, [number, number, number]>()
+++    const sections = told.map(({ x, z, section: { sy, block, sky } }) => {
+++      const y = sy * 16
+++      const before = this.cache.packedSection(x, y, z)
+++      const light = { block: block ?? new Uint8Array(CELLS / 2), sky: sky ?? new Uint8Array(CELLS / 2) }
+++      for (let i = 0; i < CELLS; i++) {
+++        const shift = (i & 1) << 2
+++        const old = before ? before[i]! : unlit(this.skyLight)
+++        const blockLevel = block ? (block[i >> 1]! >> shift) & 15 : old >> 4
+++        const skyLevel = sky ? (sky[i >> 1]! >> shift) & 15 : old & 15
+++        if (!block) light.block[i >> 1]! |= blockLevel << shift
+++        if (!sky) light.sky[i >> 1]! |= skyLevel << shift
+++        if (old === ((blockLevel << 4) | skyLevel)) continue
+++        // the sections whose meshes read this block: its own, and those it touches by a face, an edge or a corner
+++        const cx = i & 15
+++        const cz = (i >> 4) & 15
+++        const cy = i >> 8
+++        for (let sx = cx === 0 ? -1 : 0; sx <= (cx === 15 ? 1 : 0); sx++) {
+++          for (let dy = cy === 0 ? -1 : 0; dy <= (cy === 15 ? 1 : 0); dy++) {
+++            for (let sz = cz === 0 ? -1 : 0; sz <= (cz === 15 ? 1 : 0); sz++) {
+++              const at: [number, number, number] = [x + sx * 16, y + dy * 16, z + sz * 16]
+++              dirty.set(at.join(','), at)
+++            }
+++          }
+++        }
+++      }
+++      this.publishedColumns.add(`${x},${z}`)
+++      return { sx: x >> 4, sy, sz: z >> 4, blockLight: light.block, skyLight: light.sky }
+++    })
+++    this.applyPublication({
+++      worldGeneration: this.gate.acceptedGeneration,
+++      publicationVersion: this.gate.lastVersion + 1,
+++      sections,
+++      dirtyMeshSections: Int32Array.from([...dirty.values()].flat())
+++    })
+++  }
+++}
  diff --git a/src/lighting/owner/updateLight1171OwnerPath.test.ts b/src/lighting/owner/updateLight1171OwnerPath.test.ts
  index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd0f685940 100644
  --- a/src/lighting/owner/updateLight1171OwnerPath.test.ts
-@@ -6469,6 +6815,154 @@ index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd
+@@ -6469,6 +7055,154 @@ index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd
  +    expect(cache.getLight(112, 0, 0).block).toBeCloseTo(0, 5)
     })
   })
@@ -2326,7 +2644,7 @@ index 2c62ccd..47cd95e 100644
 +     expect(lookup('1.17.1', opacity, 'snow', { layers: 3 })).toBe(0)
 +     expect(lookup('1.17.1', opacity, 'piston', { extended: true })).toBe(0)
 +diff --git a/src/lighting/tables/lightTablesRuntime.ts b/src/lighting/tables/lightTablesRuntime.ts
-+index ec2ba96ba4792e7b1f00946681770b437b7398d4..dbee400f87946126df800554d2aa67674b3da381 100644
++index ec2ba96ba4792e7b1f00946681770b437b7398d4..424dcf0d31c09f75f94d90b56fcf084325f86424 100644
 +--- a/src/lighting/tables/lightTablesRuntime.ts
 ++++ b/src/lighting/tables/lightTablesRuntime.ts
 +@@ -5,8 +5,8 @@ import overridesJson from './lightDataOverrides.json'
@@ -2336,7 +2654,7 @@ index 2c62ccd..47cd95e 100644
 +- * wrong data). For 1.17.1 the result was verified equal to the tables generated from vanilla's Blocks.java (the checksum
 +- * is pinned in lightTablesRuntime.test.ts).
 ++ * wrong data). (Orthros: the result for 1.18.2 and 1.21.4 is what the servers' own classes answer, state by state — but for a
-++ * resin clump and a sculk vein, some of whose faces take 1.)
+++ * resin clump and a sculk vein of no face, which are never placed.)
 +  *
 +  * Tables are indexed by block state id and have the shape the light worker expects (`set_light_tables`):
 +  * - emission: block light emitted, 0..15
@@ -2409,15 +2727,138 @@ index 2c62ccd..47cd95e 100644
 +       let lightBlock = lightBlockFor(block, props)
 ++      // (Orthros) the water in a block takes 1, whatever the block (BlockBehaviour.propagatesSkylightDown); those that are most often in
 ++      // it, out of it nothing. Checked, state by state, against the 1.18.2 and 1.21.4 servers' own classes
-++      if (props.waterlogged === true) lightBlock = Math.max(1, lightBlock)
-++      else if (lightBlock === 1 && /coral|^(conduit|sea_pickle)$/.test(block.name)) lightBlock = 0
+++      if (props.waterlogged === true && !block.name.endsWith('copper_grate')) lightBlock = Math.max(1, lightBlock) // (a grate's water takes nothing)
+++      else if (lightBlock === 1 && /coral|^(conduit|sea_pickle|resin_clump|sculk_vein)$/.test(block.name)) lightBlock = 0
 +       for (const override of blockOverrides) {
 +         if (override.emission !== undefined) emitted = override.emission
 +         if (override.lightBlock !== undefined) lightBlock = override.lightBlock
  diff --git a/src/mesher-legacy/mesher.ts b/src/mesher-legacy/mesher.ts
  index 2a210e9512a36193182beacc55192b368dd338ee..ec20d3305ebb3042d3832a8643a69e95295ca803 100644
  --- a/src/mesher-legacy/mesher.ts
-@@ -48668,7 +49162,7 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
+@@ -48277,7 +49011,7 @@ index 1c600b352b40ca3ced8e0c58bbe3f45d44229688..6a6cf36d08261cbc20c7f6cf79640dbf
+  
+  function serverColumnJson() {
+ diff --git a/src/wasm-mesher/worker/mesherWasm.ts b/src/wasm-mesher/worker/mesherWasm.ts
+-index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848005a89c5 100644
++index d66762cdbefbebc48f68583f4389922027f0e3ac..3897c3baa8b8a706cc1c4d3961c2dc8380745a2a 100644
+ --- a/src/wasm-mesher/worker/mesherWasm.ts
+ +++ b/src/wasm-mesher/worker/mesherWasm.ts
+ @@ -9,9 +9,11 @@ import { defaultMesherConfig, type MesherGeometryOutput, SECTION_HEIGHT } from '
+@@ -48321,7 +49055,31 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+  globalThis.structuredClone ??= value => JSON.parse(JSON.stringify(value))
+  
+  if (globalThis.module && module.require) {
+-@@ -953,6 +966,14 @@ const handleMessage = async (data: any) => {
++@@ -396,6 +409,14 @@ function resolveUpdateLightV17Entry(
++   return { blockLight: result.blockLight, skyLight: result.skyLight }
++ }
++ 
+++/**
+++ * (Orthros) The same for a 1.16 column: its own packets' light, else what was published for it or what it came with — a server in the page
+++ * sends no raw packet to read it from (full daylight then, in its caves too).
+++ */
+++function resolveUpdateLightV16Entry(...column: Parameters<typeof resolveUpdateLightV17Entry>): ReturnType<typeof resolveUpdateLightV17Entry> {
+++  return displayCachedLight(updateLightV16Cache.get(rawCacheKey(column[0], column[1]))) ?? resolveUpdateLightV17Entry(...column)
+++}
+++
++ /** Write cached 1.17 `update_light` arrays into the worker prismarine column. */
++ function syncV17LightToColumn(x: number, z: number, onlySectionWorldYs?: number[]): boolean {
++   if (!world) return false
++@@ -902,7 +923,7 @@ const meshMultiColumnsFromParsedV16V17 = (
++       const bm = entry.bitMap >>> 0
++       bitMapLoHi[i * 2] = bm
++       bitMapLoHi[i * 2 + 1] = 0
++-      const light = displayCachedLight(updateLightV16Cache.get(key))
+++      const light = resolveUpdateLightV16Entry(chunksToUse[i].x, chunksToUse[i].z, chunksToUse[i].chunk, worldMinY, worldMaxY)
++       skyLightList.push(light?.skyLight ?? new Uint8Array(0))
++       blockLightList.push(light?.blockLight ?? new Uint8Array(0))
++     }
++@@ -953,6 +974,14 @@ const handleMessage = async (data: any) => {
+      globalVar.loadedData = data.mcData
+    }
+  
+@@ -48336,7 +49094,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+    if (data.config) {
+      config = { ...config, ...data.config }
+      version = config.version || version
+-@@ -994,6 +1015,9 @@ const handleMessage = async (data: any) => {
++@@ -994,6 +1023,9 @@ const handleMessage = async (data: any) => {
+            urgentSections.add(key)
+            meshTickScheduler.kick()
+          } else if (!data.value) urgentSections.delete(key)
+@@ -48346,7 +49104,25 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+          if (data.value) sentGeometry.noteRequest(key, data.installedGeometryId, data.forceGeometry)
+          else sentGeometry.forget(key)
+        }
+-@@ -1888,7 +1912,8 @@ async function processColumnTickInner() {
++@@ -1265,6 +1297,8 @@ const handleMessage = async (data: any) => {
++         }
++         ownerOwnedLightColumns.add(key)
++         appliedOwnerLightVersion.set(key, publicationVersion)
+++        // (Orthros) its raw packet is meshed with the light it carries: not once that has changed (a block changed past the last column)
+++        if (data.relitColumns?.includes(col) && rawMapChunkCache.delete(key)) invalidateConversion(cx, cz)
++         if (typeof data.sessionEpoch === 'number') ownerSessionEpoch = data.sessionEpoch
++       }
++       break
++@@ -1582,7 +1616,7 @@ async function processColumnTickInner() {
++             )
++             if (wasmResult) columnMeshPath = 'v17_fused'
++           } else if (v16Entry) {
++-            const v16Light = displayCachedLight(updateLightV16Cache.get(rawCacheKey(x, z)))
+++            const v16Light = resolveUpdateLightV16Entry(x, z, targetChunk, worldMinY, worldMaxY)
++             const bitMapLoHi = new Uint32Array([v16Entry.bitMap >>> 0, 0])
++             wasmResult = meshColumnFromParsedV16V17(
++               v16Entry.chunkData,
++@@ -1888,7 +1922,8 @@ async function processColumnTickInner() {
+            const signs: Record<string, SignMeta> = {}
+            const heads: Record<string, HeadMeta> = {}
+            const banners: Record<string, BannerMeta> = {}
+@@ -48356,7 +49132,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+            const beOpts = { disableBlockEntityTextures: world.config.disableBlockEntityTextures }
+            const { occludingLookup } = getBlockMeta(version)
+            const visGraph = new VisGraph()
+-@@ -1909,12 +1934,14 @@ async function processColumnTickInner() {
++@@ -1909,12 +1944,14 @@ async function processColumnTickInner() {
+              visibilitySet: packVisibilitySet(visGraph.resolve()),
+              signs,
+              heads,
+@@ -48372,7 +49148,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+          const sectionVisibilitySet = post.payload.visibilitySet as ReturnType<typeof packVisibilitySet>
+  
+          let geometry: MesherGeometryOutput
+-@@ -1958,7 +1985,10 @@ async function processColumnTickInner() {
++@@ -1958,7 +1995,10 @@ async function processColumnTickInner() {
+              // semantics: number of blocks that contributed faces to this
+              // section's geometry.
+              blocksCount: sectionBlocksCount,
+@@ -48384,7 +49160,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+            }
+            if (exported.shaderCubes) {
+              geometry.shaderCubes = {
+-@@ -1995,7 +2025,8 @@ async function processColumnTickInner() {
++@@ -1995,7 +2035,8 @@ async function processColumnTickInner() {
+              geometry.blend?.uvs?.buffer,
+              //@ts-ignore
+              geometry.blend?.indices?.buffer,
+@@ -48394,7 +49170,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+            ].filter(Boolean)
+          } else {
+            geometry = makeEmptyColumnGeometry(sx, sy, sz, sectionHeight, false)
+-@@ -2005,6 +2036,7 @@ async function processColumnTickInner() {
++@@ -2005,6 +2046,7 @@ async function processColumnTickInner() {
+            geometry.signs = signs
+            geometry.heads = heads
+            geometry.banners = banners
+@@ -48402,7 +49178,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..63bff6815e3fb232deb6150c7267e848
+          }
+          const versionMeta = takeGeometryVersionMeta(key, sx, sz, usedLightColumns)
+          const urgentFlag = selectedUrgent.has(key) ? { urgent: true as const } : {}
+-@@ -2013,7 +2045,7 @@ async function processColumnTickInner() {
++@@ -2013,7 +2055,7 @@ async function processColumnTickInner() {
+                key,
+                fingerprintGeometry({
+                  ...geometry,
+@@ -48668,7 +49444,7 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
       this.order = generateSpiralMatrix(viewDistance)
         .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
  diff --git a/src/worldView/types.ts b/src/worldView/types.ts
@@ -2426,7 +2867,7 @@ index 2c62ccd..47cd95e 100644
  --- a/src/worldView/types.ts
  +++ b/src/worldView/types.ts
  @@ -4,6 +4,8 @@
-@@ -48680,7 +49174,30 @@ index b861522b143268cce00ce7eb36437723bc7ffada..6955a0607d7aafada4f7ff94a39bd8c2
+@@ -48680,7 +49456,30 @@ index b861522b143268cce00ce7eb36437723bc7ffada..6955a0607d7aafada4f7ff94a39bd8c2
   
   /** Chunk position key format: "x,z" e.g. "16,16" */
   export type ChunkPosKey = string
@@ -2458,7 +2899,7 @@ index 2c62ccd..47cd95e 100644
     end: () => void
     biomeUpdate: (data: BiomeUpdateData) => void
     biomeReset: () => void
-@@ -48866,7 +49383,7 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
+@@ -48866,7 +49665,7 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
  +  })
  +})
  diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
@@ -2467,7 +2908,7 @@ index 2c62ccd..47cd95e 100644
  --- a/src/worldView/worldView.ts
  +++ b/src/worldView/worldView.ts
  @@ -9,9 +9,14 @@
-@@ -48875,7 +49392,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -48875,7 +49674,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
   import TypedEmitter from 'typed-emitter'
  -import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
  +import MinecraftData from 'minecraft-data'
@@ -2476,7 +2917,7 @@ index 2c62ccd..47cd95e 100644
   import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
   import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
  +import { isInViewDistance } from '../lib/spiral'
-@@ -48936,7 +49453,27 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -48936,7 +49735,27 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
         this.columnArrived(pos)
         return false
       }
@@ -2505,7 +2946,7 @@ index 2c62ccd..47cd95e 100644
     }
   
     lastBiomeId: number | null = null
-@@ -48959,10 +49496,10 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -48959,10 +49778,10 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
  +    colors => this.emit('biomeUpdate', { biome: colors })
  +  )
  +  private biomeTicker?: ReturnType<typeof setInterval>
@@ -2518,7 +2959,7 @@ index 2c62ccd..47cd95e 100644
  +  /** The camera (the player's feet at `pos`) moved: its biome colours are sampled there from now on, and at once. */
     updateBiome(pos: Vec3): void {
       try {
-@@ -49037,7 +49574,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -49037,7 +49856,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
     lastPosCheck: Vec3 | null = null
   
     /**
@@ -2527,7 +2968,7 @@ index 2c62ccd..47cd95e 100644
      */
     async updatePosition(pos: Vec3, force = false): Promise<void> {
       if (!this.allowPositionUpdate) return
-@@ -49046,7 +49583,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -49046,7 +49865,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
       const posFloored = pos.floored()
       if (!force && this.lastPosCheck && this.lastPosCheck.equals(posFloored)) return
       this.lastPosCheck = posFloored
@@ -2537,22 +2978,22 @@ index 2c62ccd..47cd95e 100644
           const p = new Vec3(x, 0, z)
           const [chunkX, chunkZ] = chunkPos(p)
 diff --git a/patches/prismarine-chunk@1.41.0.patch b/patches/prismarine-chunk@1.41.0.patch
-index 26ddda0..d6062c4 100644
+index 26ddda0..cfefee4 100644
 --- a/patches/prismarine-chunk@1.41.0.patch
 +++ b/patches/prismarine-chunk@1.41.0.patch
-@@ -33,11 +33,784 @@ index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..82273e5580959abf51ef676eb08d556d
+@@ -33,11 +33,795 @@ index 921d9d9d660c46252e9e65660d2b92ffc2d7d461..82273e5580959abf51ef676eb08d556d
   
   // Each implementation is required at most once and then reused, so repeated loader() calls (e.g. a proxy serving
   // several bots) stay a plain map lookup rather than re-entering require().
 +diff --git a/src/pc/1.13/ChunkColumn.js b/src/pc/1.13/ChunkColumn.js
-+index bcafac8c7f31e4fc3d768ec21321a2959953d3bf..6a9f1ddf3677f37eef5f941c4dedcf276ad61ba2 100644
++index bcafac8c7f31e4fc3d768ec21321a2959953d3bf..1e840dad52e696190143229c16d64b6350088b51 100644
 +--- a/src/pc/1.13/ChunkColumn.js
 ++++ b/src/pc/1.13/ChunkColumn.js
 +@@ -3,6 +3,7 @@ const ChunkSection = require('./ChunkSection')
 + const constants = require('../common/constants')
 + const BitArray = require('../common/BitArray')
 + const varInt = require('../common/varInt')
-++const { LIGHT_BYTES, lightFromBytes } = require('../common/lightBytes')
+++const { LIGHT_BYTES, lightFromBytes, openSky } = require('../common/lightBytes')
 + const CommonChunkColumn = require('../common/CommonChunkColumn')
 + const neededBits = require('../common/neededBits')
 + 
@@ -2574,7 +3015,18 @@ index 26ddda0..d6062c4 100644
 + 
 +       // Convert world position to section position
 +       const sectionPos = toSectionPos(pos);
-+@@ -234,7 +235,8 @@ module.exports = (Block, mcData) => {
++@@ -152,7 +153,9 @@ module.exports = (Block, mcData) => {
++           return
++         }
++         section = new ChunkSection({
++-          maxBitsPerBlock: this.maxBitsPerBlock
+++          maxBitsPerBlock: this.maxBitsPerBlock,
+++          // (Orthros: a section of air alone was under the open sky, as getSkyLight says of it; it turned dark with its first block)
+++          ...(this.skyLightSent ? { skyLight: openSky(BitArray) } : {})
++         })
++         this.sectionMask |= 1 << sectionIndex
++         this.sections[sectionIndex] = section
++@@ -234,7 +237,8 @@ module.exports = (Block, mcData) => {
 +     dump () {
 +       const smartBuffer = new SmartBuffer()
 +       this.sections.forEach((section, i) => {
@@ -2584,7 +3036,7 @@ index 26ddda0..d6062c4 100644
 +           section.write(smartBuffer)
 +         }
 +       })
-+@@ -293,92 +295,8 @@ module.exports = (Block, mcData) => {
++@@ -293,92 +297,8 @@ module.exports = (Block, mcData) => {
 +           capacity: 4096
 +         }).readBuffer(reader, varInt.read(reader) * 2)
 + 
@@ -3327,7 +3779,7 @@ index 26ddda0..d6062c4 100644
     // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
     const noSizePrefix = mcData.version['>=']('1.21.5')
     const hasFluidCount = mcData.version['>=']('26.1')
-@@ -51,7 +824,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -51,7 +835,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
     const ChunkSection = require('../common/PaletteChunkSection')(Block)
     return class ChunkColumn extends CommonChunkColumn {
       static get section () { return ChunkSection }
@@ -3336,7 +3788,7 @@ index 26ddda0..d6062c4 100644
         this.numSections = this.worldHeight >> 4
         this.maxBitsPerBlock = neededBits(Object.values(mcData.blocks).reduce((high, block) => Math.max(high, block.maxStateId), 0))
         this.maxBitsPerBiome = neededBits(Object.values(mcData.biomes).length)
-@@ -66,7 +839,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -66,7 +850,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
         )
   
         this.skyLightMask = options?.skyLightMask ?? new BitArray({
@@ -3345,7 +3797,7 @@ index 26ddda0..d6062c4 100644
           minY: parsed.minY,
   
           sections: parsed.sections.map(s => ChunkSection.fromJson(s)),
-@@ -75,7 +848,17 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -75,7 +859,17 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
           blockEntities: parsed.blockEntities,
   
           skyLightMask: BitArray.fromLongArray(parsed.skyLightMask, 1),
@@ -3364,7 +3816,7 @@ index 26ddda0..d6062c4 100644
   
       getBiome (pos) {
         const biome = this.biomes[(pos.y - this.minY) >> 4]
-@@ -84,7 +867,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -84,7 +878,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
       }
   
       setBlockType (pos, id) {
@@ -3373,7 +3825,7 @@ index 26ddda0..d6062c4 100644
   
       setBiome (pos, biomeId) {
         const biome = this.biomes[(pos.y - this.minY) >> 4]
-@@ -93,7 +876,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -93,7 +887,7 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
       }
   
       getMask () {
@@ -3382,7 +3834,7 @@ index 26ddda0..d6062c4 100644
       }
   
       loadBiomes (biomes) {
-@@ -128,7 +911,142 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -128,7 +922,142 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
   
           for (let y = 0; y < sections.length; y++) {
             const isEmpty = incomingEmptyMask.get(y);
@@ -3526,7 +3978,7 @@ index 26ddda0..d6062c4 100644
         this.sections[y + minCY] = ChunkSection.fromLocalPalette({
           noSizePrefix,
           hasFluidCount,
-@@ -148,7 +1066,26 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -148,7 +1077,26 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
           palette: biomes.palette
             .map(e => mcData.biomesByName[e.replace('minecraft:', '')] ?? raiseUnknownBiome(e))
             .map(e => e.id)
@@ -3554,19 +4006,19 @@ index 26ddda0..d6062c4 100644
         return {
           skyLight,
           blockLight,
-@@ -163,6 +1100,88 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
+@@ -163,6 +1111,99 @@ index a7672ea87982c9c2d918b5f75e118b377cbc0058..2d5984664f32db132f41b94e293fd047
         }
       }
   
 +diff --git a/src/pc/1.9/ChunkColumn.js b/src/pc/1.9/ChunkColumn.js
-+index de53a77d232d94bd4c29e5f9cb79ba6ca8ffdd34..401650dd48571b6112f11ac7f73a530231fa64f0 100644
++index de53a77d232d94bd4c29e5f9cb79ba6ca8ffdd34..50ed88fe992fb54e0a35dc27b1b7d4f939ec51de 100644
 +--- a/src/pc/1.9/ChunkColumn.js
 ++++ b/src/pc/1.9/ChunkColumn.js
 +@@ -3,6 +3,7 @@ const ChunkSection = require('./ChunkSection')
 + const constants = require('../common/constants')
 + const BitArray = require('../common/BitArray')
 + const varInt = require('../common/varInt')
-++const { LIGHT_BYTES, lightFromBytes } = require('../common/lightBytes')
+++const { LIGHT_BYTES, lightFromBytes, openSky } = require('../common/lightBytes')
 + const CommonChunkColumn = require('../common/CommonChunkColumn')
 + const neededBits = require('../common/neededBits')
 + 
@@ -3585,7 +4037,18 @@ index 26ddda0..d6062c4 100644
 +     }
 + 
 +     getBiome (pos) {
-+@@ -208,7 +209,8 @@ module.exports = (Block, mcData) => {
++@@ -126,7 +127,9 @@ module.exports = (Block, mcData) => {
++           return
++         }
++         section = new ChunkSection({
++-          maxBitsPerBlock: this.maxBitsPerBlock
+++          maxBitsPerBlock: this.maxBitsPerBlock,
+++          // (Orthros: a section of air alone was under the open sky, as getSkyLight says of it; it turned dark with its first block)
+++          ...(this.skyLightSent ? { skyLight: openSky(BitArray) } : {})
++         })
++         this.sectionMask |= 1 << sectionIndex
++         this.sections[sectionIndex] = section
++@@ -208,7 +211,8 @@ module.exports = (Block, mcData) => {
 +     dump () {
 +       const smartBuffer = new SmartBuffer()
 +       this.sections.forEach((section, i) => {
@@ -3595,7 +4058,7 @@ index 26ddda0..d6062c4 100644
 +           section.write(smartBuffer)
 +         }
 +       })
-+@@ -269,16 +271,10 @@ module.exports = (Block, mcData) => {
++@@ -269,16 +273,10 @@ module.exports = (Block, mcData) => {
 +           capacity: 4096
 +         }).readBuffer(reader, varInt.read(reader) * 2)
 + 
@@ -3643,16 +4106,16 @@ index 26ddda0..d6062c4 100644
  diff --git a/src/pc/common/BitArrayNoSpan.js b/src/pc/common/BitArrayNoSpan.js
  index 8d40c9d302db32fb4521e9d87b137825133b533a..af814f3ed3a86e5291fa203ab17f14415da61c32 100644
  --- a/src/pc/common/BitArrayNoSpan.js
-@@ -407,3 +1426,27 @@ index 131e08c2ec70075cd76489faf7d20d52da091c88..474c2a4b72630254b2038f588e5b07c5
+@@ -407,3 +1448,34 @@ index 131e08c2ec70075cd76489faf7d20d52da091c88..474c2a4b72630254b2038f588e5b07c5
     convertToDirect (bitsPerValue) {
       const direct = new DirectPaletteContainer({
         noSizePrefix: this.noSizePrefix,
 +diff --git a/src/pc/common/lightBytes.js b/src/pc/common/lightBytes.js
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..00a425cc940f4d042d9c9453a90fdb5cd04ed573
++index 0000000000000000000000000000000000000000..bc2464fc11efce0f38090b8d87343c76c7df9428
 +--- /dev/null
 ++++ b/src/pc/common/lightBytes.js
-+@@ -0,0 +1,18 @@
++@@ -0,0 +1,25 @@
 ++// (Orthros) A section's light, on the wire and in a save: 2048 bytes, half a byte a block, the lowest half first, y then z
 ++// then x. A BitArray of 4 bits holds the very same bytes on a little-endian machine — every one that runs this —: copied as
 ++// they are. (Read and written as longs, the BitArray's own way, each row of 16 blocks came out two by two in reverse:
@@ -3670,9 +4133,16 @@ index 26ddda0..d6062c4 100644
 ++  return bits
 ++}
 ++
-++module.exports = { LIGHT_BYTES, lightBytes, lightFromBytes }
+++/** the sky light of a section of air alone: 15 everywhere */
+++const openSky = (BitArray) => {
+++  const bits = new BitArray({ bitsPerValue: 4, capacity: 4096 })
+++  bits.data.fill(0xffffffff)
+++  return bits
+++}
+++
+++module.exports = { LIGHT_BYTES, lightBytes, lightFromBytes, openSky }
 diff --git a/patches/prismarine-provider-anvil@2.13.0.patch b/patches/prismarine-provider-anvil@2.13.0.patch
-index 0eed608..f7c83ee 100644
+index 0eed608..f72a0ff 100644
 --- a/patches/prismarine-provider-anvil@2.13.0.patch
 +++ b/patches/prismarine-provider-anvil@2.13.0.patch
 @@ -1,17 +1,30 @@
@@ -3815,7 +4285,7 @@ index 0eed608..f7c83ee 100644
 + }
  diff --git a/src/1.14/chunk.js b/src/1.14/chunk.js
 -index bcadc5488ef20f5c518a4e60dc887efa52a75efe..d05010ac1cde280dea1d2cfc6b72d4a9969e039b 100644
-+index bcadc5488ef20f5c518a4e60dc887efa52a75efe..3f0f85f32865c18366bb3d3eb77132afa9e736bc 100644
++index bcadc5488ef20f5c518a4e60dc887efa52a75efe..a61601203e5422d2b30488bdf73dad121e9e0bd7 100644
  --- a/src/1.14/chunk.js
  +++ b/src/1.14/chunk.js
 -@@ -1,5 +1,6 @@
@@ -3823,7 +4293,7 @@ index 0eed608..f7c83ee 100644
   const nbt = require('prismarine-nbt')
   const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
  +const packSection = require('../packSection')
-++const { lightTags, lightFrom, litTag, isLit } = require('../light')
+++const { lightTags, lightFrom, isDefaultLight, litTag, isLit } = require('../light')
   
   module.exports = (mcVersion, worldVersion, noSpan) => {
     const BitArray = require(`prismarine-chunk/src/pc/common/BitArray${noSpan ? 'NoSpan' : ''}`)
@@ -3879,13 +4349,13 @@ index 0eed608..f7c83ee 100644
 + 
 +     function writeSections (chunk) {
 +       const sections = []
-++      const light = lightTags(chunk, chunk.blockLightSections.slice(1, -1), chunk.skyLightSections.slice(1, -1))
+++      const light = lightTags(chunk)
 +       for (let sectionY = 0; sectionY < 16; sectionY++) {
 +         const section = chunk.sections[sectionY]
 +-        if (section) sections.push(writeSection(section, sectionY, chunk.blockLightSections[sectionY + 1], chunk.skyLightSections[sectionY + 1]))
 ++        if (section) sections.push(writeSection(section, sectionY, light[sectionY]))
-++        // (Orthros) one of air alone, for its light, as the game saves it
-++        else if (Object.keys(light[sectionY]).length) sections.push({ Y: { type: 'byte', value: sectionY }, ...light[sectionY] })
+++        // (Orthros) one of air alone, for its light when it has one of its own, as the game saves it
+++        else if (!isDefaultLight(chunk.blockLightSections[sectionY + 1], chunk.skyLightSections[sectionY + 1])) sections.push({ Y: { type: 'byte', value: sectionY }, ...light[sectionY] })
 +       }
 + 
 +       return {
@@ -4039,7 +4509,7 @@ index 0eed608..f7c83ee 100644
 + }
  diff --git a/src/1.18/chunk.js b/src/1.18/chunk.js
 -index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb9060e892 100644
-+index 0f0d41343baf48bc63441f87633ba258b999d732..7990b02588a08e56b29337b6b961d79a304b0d8b 100644
++index 0f0d41343baf48bc63441f87633ba258b999d732..06f6043a4eb8cd72917af1b3f69e332a01fc6ace 100644
  --- a/src/1.18/chunk.js
  +++ b/src/1.18/chunk.js
 -@@ -1,5 +1,28 @@
@@ -4063,7 +4533,7 @@ index 0eed608..f7c83ee 100644
 +     const sections = []
 +     const minY = column.minY >> 4
 +     const maxY = column.worldHeight >> 4
-++    const light = lightTags(column, column.blockLightSections.slice(1, -1), column.skyLightSections.slice(1, -1))
+++    const light = lightTags(column)
 +     for (let y = minY; y < maxY; y++) {
 +       const section = column.sections[y - minY]
 +       const biomeSection = column.biomes[y - minY]
@@ -4220,16 +4690,16 @@ index 0eed608..f7c83ee 100644
  diff --git a/src/anvil.js b/src/anvil.js
  index 7be5635e6d955431512e63c02d18f572a016dcc3..9945040ed7da6e590b3524cc51568e940c48ef95 100644
  --- a/src/anvil.js
-@@ -334,6 +645,59 @@ index 7be5635e6d955431512e63c02d18f572a016dcc3..9945040ed7da6e590b3524cc51568e94
+@@ -334,6 +645,46 @@ index 7be5635e6d955431512e63c02d18f572a016dcc3..9945040ed7da6e590b3524cc51568e94
       }
   
       async getAllChunksInRegion (x, z, errored = []) {
 +diff --git a/src/light.js b/src/light.js
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..e9082db5414ff2df395687a9e7b4cc2c5b2ee697
++index 0000000000000000000000000000000000000000..d80c730b69ad0a0ed4f254d3bb513ecb84409849
 +--- /dev/null
 ++++ b/src/light.js
-+@@ -0,0 +1,47 @@
++@@ -0,0 +1,34 @@
 ++// (Orthros) A chunk's light in a save: each section's BlockLight and SkyLight, the BitArrays' own bytes (prismarine-chunk's
 ++// common/lightBytes.js; written and read as longs until then by the 1.13 to 1.17 forms, the game's own worlds were read, and
 ++// ours by the game, mirrored along x), and whether it is right: `column.lit`, saved as `OrthrosLight` — a chunk without it
@@ -4242,33 +4712,20 @@ index 0eed608..f7c83ee 100644
 ++/** a section's BlockLight or SkyLight tag, undefined without that light (the Nether's sky) */
 ++const lightTag = (bits) => bits ? { type: 'byteArray', value: new Int8Array(lightBytes(bits)) } : undefined
 ++
+++/**
+++ * The light tags of a chunk's sections, from the lowest (1.14+). Both lights of every section that has them, whatever they are: a section
+++ * without one is not read alike by all — the releases before r23 take one without its light for open sky, or for dark beside a lamp's.
+++ */
+++const lightTags = (column) => column.blockLightSections.slice(1, -1).map((block, i) => {
+++  const sky = column.skyLightSections[i + 1]
+++  return { ...(block ? { BlockLight: lightTag(block) } : {}), ...(sky ? { SkyLight: lightTag(sky) } : {}) }
+++})
+++
 ++/** the tag's bytes as a BitArray; undefined: none */
 ++const lightFrom = (BitArray, bytes) => bytes?.length === 2048 ? lightFromBytes(BitArray, bytes) : undefined
 ++
 ++/** whether a section's light says nothing: open sky, dark */
 ++const isDefaultLight = (blockLight, skyLight) => (!blockLight || lightBytes(blockLight).every(b => b === 0)) && (!skyLight || lightBytes(skyLight).every(b => b === 255))
-++
-++/** 255, 0 when all of a section's light is open sky or dark; undefined: neither, or no light */
-++const uniform = (bits) => {
-++  if (!bits) return undefined
-++  const [first] = bits.data
-++  return (first === 0 || first === 0xffffffff) && bits.data.every(word => word === first) ? first & 255 : undefined
-++}
-++
-++/**
-++ * The light tags of a chunk's sections, from the lowest (1.14+; `blocks`, `skies`: their BitArrays), without what says nothing, as the game
-++ * leaves it out: a dark block light; the sky light of a section as the one above it, all open or all dark — read again as that one is, the
-++ * open sky over the highest (Space Squid's light/engine.js, readSky).
-++ */
-++const lightTags = (column, blocks, skies) => {
-++  const sky = skies.map(uniform)
-++  return blocks.map((block, i) => {
-++    const tags = {}
-++    if (block && !(column.lit && uniform(block) === 0)) tags.BlockLight = lightTag(block)
-++    if (skies[i] && !(column.lit && sky[i] !== undefined && sky[i] === (i + 1 < sky.length ? sky[i + 1] : 255))) tags.SkyLight = lightTag(skies[i])
-++    return tags
-++  })
-++}
 ++
 ++/** what says a chunk's light is right, added to its fields */
 ++const litTag = (column) => column.lit ? { [LIT]: { type: 'byte', value: 1 } } : {}
@@ -4316,7 +4773,7 @@ index bfbf554..42979a6 100644
        pendingUpdateLightRelight.add(key)
      }
 diff --git a/src/gameplay.ts b/src/gameplay.ts
-index 1f744de..23866b8 100644
+index 1f744de..e71e6cc 100644
 --- a/src/gameplay.ts
 +++ b/src/gameplay.ts
 @@ -527,6 +527,9 @@ export async function connectImpl (connectOptions: ConnectOptions) {
@@ -4353,7 +4810,16 @@ index 1f744de..23866b8 100644
        if (legacyModelsLoad) {
          // (a failure after its tries: the mobs drawn once a later try succeeds — the renderer asks again —, the world shown)
          await legacyModelsLoad.catch(err => console.error('The older entity models could not be loaded', err))
-@@ -1185,6 +1198,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -1181,10 +1194,16 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+ 
+ 
+       console.log('bot spawned - starting viewer')
++      // (Space Squid, here or at a LAN world's host — a server like another for its guest, by its brand —, works out all of the light and
++      // tells every change of it: drawn as told. Before 1.14 there is no packet for that: the client's own engine does it, as the game's
++      // clients did — lighting/olderLight.ts)
++      appViewer.inWorldRenderingConfig.serverLightWhole = (miscUiState.flyingSquid || bot.game.serverBrand === 'flying-squid')
++        && versionToNumber(bot.version) >= versionToNumber('1.14')
+       await appViewer.startWorld(bot.world, getEffectiveRenderDistance())
        if (appViewer.backend) {
          // (flying-squid, here or at a p2p host, generates its chunks with minecraft-data's biome ids, whatever registry it sends)
          appViewer.worldView!.biomesByServerRegistry = !miscUiState.flyingSquid
@@ -4545,3 +5011,61 @@ index 0000000..9800437
 +  }
 +  return { x: packet.chunkX * 16, z: packet.chunkZ * 16, sections }
 +}
+diff --git a/src/lighting/serverLightSession.test.ts b/src/lighting/serverLightSession.test.ts
+new file mode 100644
+index 0000000..d3585b4
+--- /dev/null
++++ b/src/lighting/serverLightSession.test.ts
+@@ -0,0 +1,52 @@
++import { afterEach, beforeEach, expect, test, vi } from 'vitest'
++import { RendererLightCache } from 'minecraft-renderer/src/lighting/cache/rendererLightCache'
++import { ServerLightSession } from 'minecraft-renderer/src/lighting/owner/serverLightSession'
++
++beforeEach(() => { vi.useFakeTimers() })
++afterEach(() => { vi.useRealTimers() })
++
++const setup = () => {
++  const cache = new RendererLightCache('1.16.5')
++  const applied: any[] = []
++  const idle: number[] = []
++  const session = new ServerLightSession(cache, {
++    version: '1.16.5', worldMinY: 0, worldHeight: 256, skyLightEnabled: true, onApplied: result => applied.push(result), onOwnerIdle: edits => idle.push(edits)
++  })
++  return { cache, applied, idle, session }
++}
++const all = (level: number) => new Uint8Array(2048).fill(level * 17)
++const at = (x: number, y: number, z: number, level: number) => { const bytes = all(0); const i = (y << 8) | (z << 4) | x; bytes[i >> 1] = level << ((i & 1) * 4); return bytes }
++
++test('the light told is the light drawn, in a version without tables; the packets of a tick are one publication, whose meshes are those that read it', () => {
++  const { cache, applied, idle, session } = setup()
++  expect(session.isReady).toBe(true)
++  session.onServerLight(0, 0, [{ sy: 4, block: at(15, 7, 7, 13) }])
++  session.onServerLight(16, 0, [{ sy: 4, block: at(0, 7, 7, 12), sky: all(15) }])
++  expect(applied).toHaveLength(0)
++  vi.runAllTimers()
++  expect(applied).toHaveLength(1)
++  // (what was not told stays: open sky, for a section without light)
++  expect([cache.getRawLight(15, 71, 7), cache.getRawLight(16, 71, 7), cache.getRawLight(14, 71, 7)]).toEqual([{ block: 13, sky: 15 }, { block: 12, sky: 15 }, { block: 0, sky: 15 }])
++  expect(applied[0].dirtyMeshSections.map((s: any) => [s.sx, s.sy, s.sz].join()).sort()).toEqual(['0,64,0', '16,64,0'])
++  expect(applied[0].workerMessage.relitColumns.sort()).toEqual(['0,0', '16,0'])
++  // an edit that changes no light does not wait for one
++  session.onBlockChange()
++  const edit = session.notePlayerEdit()
++  vi.runAllTimers()
++  expect(idle).toEqual([edit])
++  expect(applied).toHaveLength(1)
++})
++
++test('a column that comes again has newer light than what was told before it, and is published over it', () => {
++  const { cache, applied, session } = setup()
++  session.onServerLight(0, 0, [{ sy: 4, block: all(9) }])
++  vi.runAllTimers()
++  session.onServerLight(0, 0, [{ sy: 4, block: all(3) }])
++  cache.ingestPackedSections([{ sx: 0, sy: 64, sz: 0, blockLight: all(5), skyLight: all(2) }])
++  session.ingestColumn({ chunkX: 0, chunkZ: 0 })
++  vi.runAllTimers()
++  expect(cache.getRawLight(3, 70, 3)).toEqual({ block: 5, sky: 2 })
++  expect(applied).toHaveLength(2)
++  expect(applied[1].workerMessage.sections[0].blockLight[0]).toBe(0x55)
++  expect(applied[1].lastVersion).toBeGreaterThan(applied[0].lastVersion)
++})

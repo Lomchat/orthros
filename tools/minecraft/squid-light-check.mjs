@@ -3,16 +3,18 @@
 // against the game's own: the same blocks dug, placed, filled, pushed and lit by the same commands and the same player's
 // packets, then both lights of every block of the box around them, compared with what a vanilla 1.21.4 server saved
 // (tools/minecraft/squid-light-traces.json, recorded with --vanilla), the client told the same and drawing by the same (the
-// renderer's own light engine, run here). In a superflat world, a void one, the Nether and the
+// renderer's own code, run here). In a superflat world, a void one, the Nether and the
 // End. Then what a trace does not show: (repair) a world played before there was a light engine, dark where its player dug,
 // right once opened, and once only; (explosion) TNT's crater, a furnace that lights; (terrain) the generator's own light;
-// (versions) the older ones' chunks, packets and saves, with a guest; (blocks) what light does in the 1.21.4 states,
+// (1.8.8 to 1.21.4) each version's chunks, packets and saves, with a guest; (away) light that changes beside chunks not loaded;
+// (blocks) what light does in the 1.21.4 states,
 // and in the older versions'.
 //   node tools/minecraft/squid-light-check.mjs <client tree> [--squid <copy>] [--anvil <copy>] [--chunk <copy>] [--only <scenario>,…]
 //   node tools/minecraft/squid-light-check.mjs <client tree> --vanilla [--port 26201]   records the traces: a scratch vanilla
 //     1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1, its game frozen and stepped a tick at a time,
 //     its light read in what it saves
 import assert from 'node:assert';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -126,6 +128,37 @@ const SCENARIOS = {
     await d.cmd(`fill 10 ${TOP + 1} 16 21 ${TOP + 1} 21 smooth_stone_slab[type=bottom]`);
     await d.cmd(`fill 10 ${TOP} 16 21 ${TOP} 21 air`);
     await d.see('slabs at two heights');
+  },
+  /** under a roof of stairs and one of slabs — what light does not leave by, and the client was drawn it leaving —, a block at a time */
+  async roofs(d) {
+    await ground(d, 'dirt');
+    await d.cmd(`fill 12 ${TOP + 1} 12 20 ${TOP + 5} 20 oak_planks hollow`);
+    await d.cmd(`fill 12 ${TOP + 5} 12 20 ${TOP + 5} 20 oak_stairs[facing=east]`);
+    await d.see('a house under stairs');
+    await d.stand(25.5, TOP + 1, 25.5);
+    await d.cmd(`setblock 15 ${TOP + 1} 15 torch`);
+    await d.see('a torch in it');
+    await d.dig([22, TOP, 22]);
+    await d.see('a block dug outside');
+    await d.cmd(`setblock 16 ${TOP + 5} 16 stone`);
+    await d.see('one of its roof changed');
+    await d.cmd(`fill 12 ${TOP + 5} 12 20 ${TOP + 5} 20 oak_planks`);
+    await d.see('a roof of planks');
+    await d.cmd(`fill 4 ${TOP - 8} 4 27 ${TOP - 1} 27 air`);
+    await d.cmd(`fill 4 ${TOP} 4 27 ${TOP + 5} 27 air`);
+    await d.cmd(`fill 4 ${TOP} 4 27 ${TOP} 27 smooth_stone_slab[type=bottom]`);
+    await d.see('a hall under slabs');
+    await d.cmd(`setblock 14 ${TOP} 14 stone`);
+    await d.see('one of them stone');
+    await d.cmd(`setblock 14 ${TOP + 1} 14 torch`);
+    await d.see('a torch on it');
+    await d.cmd(`setblock 18 ${TOP - 8} 18 torch`);
+    await d.see('another in the hall');
+    await d.cmd(`setblock 18 ${TOP - 8} 18 air`);
+    await d.cmd(`setblock 14 ${TOP + 1} 14 air`);
+    await d.see('both gone');
+    await d.cmd(`fill 4 ${TOP} 4 27 ${TOP} 27 copper_grate[waterlogged=true]`);
+    await d.see('a roof of grates in water');
   },
   /** 32,768 blocks at once: the block of stone gone, back, and again with lights inside */
   async fills(d) {
@@ -296,9 +329,9 @@ const savedState = (() => {
 
 // ================================================================================================ what the client draws
 /**
- * The light the client draws by, without its page: the renderer's own code (its tables, its WebAssembly light engine — a worker
- * there —, the cache it draws from) and the client's (src/lighting/), given what the page gives them: each chunk as it comes, each
- * block the bot is told, each update_light.
+ * The light the client draws by, without its page: the renderer's own code (the light told by the server, from 1.14; before, its tables
+ * and its WebAssembly light engine — a worker there —; the cache it draws from) and the client's (src/lighting/), given what the page
+ * gives them: each chunk as it comes, each block the bot is told, each update_light.
  */
 const client = await (async () => {
   const renderer = path.dirname(h.req.resolve('minecraft-renderer/package.json'));
@@ -307,7 +340,7 @@ const client = await (async () => {
   fs.mkdirSync(scratch, { recursive: true });
   h.req('esbuild').buildSync({
     stdin: {
-      contents: ["minecraft-renderer/src/lighting/tables/lightTablesRuntime", "minecraft-renderer/src/lighting/cache/rendererLightCache", "minecraft-renderer/src/lighting/owner/lightOwnerHost", "minecraft-renderer/src/lighting/owner/clientLightOwner",
+      contents: ["minecraft-renderer/src/lighting/tables/lightTablesRuntime", "minecraft-renderer/src/lighting/cache/rendererLightCache", "minecraft-renderer/src/lighting/owner/lightOwnerHost", "minecraft-renderer/src/lighting/owner/clientLightOwner", "minecraft-renderer/src/lighting/owner/serverLightSession",
         "./src/lighting/serverLight", "./src/lighting/olderLight"].map((m) => `export * from '${m}'`).join('\n'),
       resolveDir: tree
     },
@@ -343,7 +376,8 @@ function drawnLight(bot, version, { sky }) {
     return { postMessage(m) { atWork++; setImmediate(() => { atWork--; if (!stopped) handle(m); }); }, terminate() {} };
   };
   let stopped = false;
-  const session = new client.ClientLightOwnerSession(cache, {
+  // (gameplay.ts's serverLightWhole)
+  const session = new (data.version['>=']('1.14') ? client.ServerLightSession : client.ClientLightOwnerSession)(cache, {
     createWorker, version, worldMinY: minY, worldHeight: height, skyLightEnabled: sky, onFailed: (reason) => { throw new Error(`the client's light engine: ${reason}`); },
     onApplied: ({ workerMessage }) => { if (workerMessage) publish?.(workerMessage.sections); }
   });
@@ -360,10 +394,10 @@ function drawnLight(bot, version, { sky }) {
   bot._client.on('update_light', told);
   return {
     /** its work done */
-    async settle() { for (let quiet = 0; quiet < 3;) { await sleep(2); quiet = atWork ? 0 : quiet + 1; } },
+    async settle() { for (let quiet = 0; quiet < 3;) { await sleep(2); quiet = atWork || session.told?.size ? 0 : quiet + 1; } },
     /** as it draws: a section it has no light for is open sky */
     at: (x, y, z) => cache.getRawLight(x, y, z) ?? { block: 0, sky: sky ? 15 : 0 },
-    stop() { stopped = true; bot.off('chunkColumnLoad', column); bot.off('blockUpdate', changed); bot._client.off('update_light', told); engine.free(); }
+    stop() { stopped = true; bot.off('chunkColumnLoad', column); bot.off('blockUpdate', changed); bot._client.off('update_light', told); session.terminate(); engine?.free(); }
   };
 }
 
@@ -491,7 +525,55 @@ function assertLit(serv, world, version, what, read) {
   assert.ok(compared > 100000, `${what}: ${compared} blocks compared`);
 }
 
+/** a version single player offers: a hole, a lamp, a roof of water; told, drawn, saved, read again, and a guest's */
+async function played(version) {
+  const data = h.req('minecraft-data')(version);
+  const state = (name) => (data.version['>=']('1.13') ? data.blocksByName[name].defaultState : data.blocksByName[name].id << 4);
+  const dir = path.join(scratch, `v${version}`), options = { version, gameMode: 1, 'view-distance': 2, 'max-players': 2, savingInterval: false };
+  let s = await h.start(dir, options);
+  // (before 1.14 the client's own engine lights what changes: its light is the bot's world's too)
+  const drawn = drawnLight(s.bot, version, { sky: true });
+  const y = s.player.position.floored().y - 1, set = (x, dy, z, name) => s.serv.setBlock(s.serv.overworld, new Vec3(x, y + dy, z), name ? state(name) : 0);
+  for (const [x, dy] of [[14, 0], [14, -1], [15, -1], [16, -1], [17, -1]]) await set(x, dy, 8);
+  await set(16, 1, 2, 'glowstone');
+  // (high in a section of air alone, and gone again: light where there is no block)
+  await set(15, 24, 15, 'glowstone');
+  await set(15, 40, 0, 'glowstone');
+  await set(15, 40, 0);
+  // (the first block of a section of air alone, and one that changes nothing for the light: it stays under the open sky)
+  await set(3, 56, 3, 'glass');
+  for (let x = 4; x < 10; x++) for (let z = 4; z < 10; z++) await set(x, 3, z, 'water');
+  s.serv.emit('tick', 0.05, ++s.serv.tickCount);
+  await sleep(150);
+  await drawn.settle();
+  assertLit(s.serv, s.serv.overworld, version, `${version}, played`, (x, z) => s.bot.world.getColumn(x, z));
+  for (let dy = -3; dy < 60; dy++) for (let x = 0; x < 32; x++) for (let z = 0; z < 16; z++) {
+    const p = new Vec3(x, y + dy, z), { block, sky } = drawn.at(x, y + dy, z);
+    assert.deepEqual([block, sky], [s.serv.light.blockLight(s.serv.overworld, p), s.serv.light.skyLight(s.serv.overworld, p)], `${version}: the light drawn at ${p}, block and sky`);
+  }
+  drawn.stop();
+  const lamp = new Vec3(18, y + 1, 2);
+  assert.equal(s.serv.light.blockLight(s.serv.overworld, lamp), 13);
+  // (a guest gets the chunks as they are: before 1.14 their light is in them)
+  const { bot: guest } = await s.join('Invite');
+  await until(`${version}: the guest's chunks`, () => guest.world?.getColumn(1, 0) && guest.world.getColumn(0, 0), 15000);
+  assertLit(s.serv, s.serv.overworld, version, `${version}, a guest`, (x, z) => (Math.abs(x) < 2 && Math.abs(z) < 2 ? guest.world.getColumn(x, z) : undefined));
+  guest.end();
+  // (a hole dug as the world is saved, before the tick that would light it)
+  await set(10, 0, 12);
+  await s.serv.saveEverything();
+  await s.stop();
+  s = await h.start(dir, options);
+  assert.equal(s.serv.overworld.getLoadedColumn(0, 0).lit, true);
+  assertLit(s.serv, s.serv.overworld, version, `${version}, opened again`, (x, z) => s.bot.world.getColumn(x, z));
+  assert.equal(s.bot.world.getBlockLight(lamp), 13, `${version}: the lamp's light for the player too`);
+  await s.stop();
+}
+const VERSIONS = ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.17.1', '1.20.4', '1.21.4'];
+
 const EXTRAS = {
+  // (each version by its name)
+  ...Object.fromEntries(VERSIONS.map((version) => [version, () => played(version)])),
   /** a world of before the light engine: its chunks without the mark of a right light, their sky and block light as its generator left them */
   async repair() {
     const dir = path.join(scratch, 'repair');
@@ -522,6 +604,11 @@ const EXTRAS = {
     assertLit(s.serv, s.serv.overworld, '1.21.4', 'a repaired world', (x, z) => s.bot.world.getColumn(x, z));
     await s.serv.saveEverything();
     await s.stop();
+    // (both lights of every section saved: the releases before r23 take one left out for the open sky's, or for none)
+    const anvil = new (squidReq('prismarine-provider-anvil').Anvil('1.21.4'))(path.join(dir, 'region'));
+    const { sections } = squidReq('prismarine-nbt').simplify(await anvil.loadRaw(0, 0));
+    await anvil.close();
+    assert.deepEqual([sections.length, sections.every((q) => q.BlockLight?.length === 2048 && q.SkyLight?.length === 2048)], [24, true], 'each section saved with its light');
     s = await open();
     assert.deepEqual(s.lit.filter(([x, z]) => Math.abs(x) < 2 && Math.abs(z) < 2), [], 'once only: the next time its light is taken as saved');
     assert.equal(s.serv.light.skyLight(s.serv.overworld, at), 15);
@@ -553,44 +640,28 @@ const EXTRAS = {
     for (const channel of [0, 1]) for (let y = -64; y < 160; y++) for (let x = 16; x < 48; x++) for (let z = 16; z < 48; z++)
       assert.equal(trusted.get(channel, x, y, z), fresh.get(channel, x, y, z), `${['block', 'sky'][channel]} light at ${x} ${y} ${z}`);
   },
-  /** the versions single player offers: a hole, a lamp, a roof of water; told, saved, read again, and a guest's */
-  async versions() {
-    for (const version of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.17.1', '1.20.4', '1.21.4']) {
-      const data = h.req('minecraft-data')(version), tellsLight = data.version['>=']('1.14');
-      const state = (name) => (data.version['>=']('1.13') ? data.blocksByName[name].defaultState : data.blocksByName[name].id << 4);
-      const dir = path.join(scratch, `v${version}`), options = { version, gameMode: 1, 'view-distance': 2, 'max-players': 2, savingInterval: false };
-      let s = await h.start(dir, options);
-      // (before 1.14 the client's own engine lights what changes: its light is the bot's world's too)
-      const drawn = tellsLight ? undefined : drawnLight(s.bot, version, { sky: true });
-      const y = s.player.position.floored().y - 1, set = (x, dy, z, name) => s.serv.setBlock(s.serv.overworld, new Vec3(x, y + dy, z), name ? state(name) : 0);
-      for (const [x, dy] of [[14, 0], [14, -1], [15, -1], [16, -1], [17, -1]]) await set(x, dy, 8);
-      await set(16, 1, 2, 'glowstone');
-      // (high in a section of air alone, and gone again: light where there is no block)
-      await set(15, 24, 15, 'glowstone');
-      await set(15, 40, 0, 'glowstone');
-      await set(15, 40, 0);
-      for (let x = 4; x < 10; x++) for (let z = 4; z < 10; z++) await set(x, 3, z, 'water');
-      s.serv.emit('tick', 0.05, ++s.serv.tickCount);
-      await sleep(150);
-      await drawn?.settle();
-      assertLit(s.serv, s.serv.overworld, version, `${version}, played`, (x, z) => s.bot.world.getColumn(x, z));
-      drawn?.stop();
-      const lamp = new Vec3(18, y + 1, 2);
-      assert.equal(s.serv.light.blockLight(s.serv.overworld, lamp), 13);
-      // (a guest gets the chunks as they are: before 1.14 their light is in them)
-      const { bot: guest } = await s.join('Invite');
-      await until(`${version}: the guest's chunks`, () => guest.world?.getColumn(1, 0) && guest.world.getColumn(0, 0), 15000);
-      assertLit(s.serv, s.serv.overworld, version, `${version}, a guest`, (x, z) => (Math.abs(x) < 2 && Math.abs(z) < 2 ? guest.world.getColumn(x, z) : undefined));
-      guest.end();
-      // (a hole dug as the world is saved, before the tick that would light it)
-      await set(10, 0, 12);
-      await s.serv.saveEverything();
-      await s.stop();
-      s = await h.start(dir, options);
-      assert.equal(s.serv.overworld.getLoadedColumn(0, 0).lit, true);
-      assertLit(s.serv, s.serv.overworld, version, `${version}, opened again`, (x, z) => s.bot.world.getColumn(x, z));
-      assert.equal(s.bot.world.getBlockLight(lamp), 13, `${version}: the lamp's light for the player too`);
-      await s.stop();
+  /** a lamp put out beside chunks that are not loaded, which its light was saved in: they come back dark, whichever comes first */
+  async away() {
+    const Chunk = squidReq('prismarine-chunk')('1.21.4'), { stone, redstone_lamp: lamp } = mcData.blocksByName;
+    for (const order of [[[2, 1], [2, 0], [3, 1]], [[3, 1], [2, 0], [2, 1]]]) {
+      const engine = engineFor('1.21.4', { minY: -64, height: 384, sky: true }), columns = new Map();
+      const load = (x, z, lit) => engine.add(x, z, columns.get(`${x},${z}`), { lit });
+      // (a floor of air a block high in the rock, the lamp at a corner of four chunks)
+      for (let x = 0; x < 5; x++) for (let z = 0; z < 3; z++) {
+        const column = new Chunk({ minY: -64, worldHeight: 384 });
+        for (let y = -64; y < -40; y++) for (let i = 0; i < 256; i++) if (y !== -58) column.setBlockStateId(new Vec3(i & 15, y, i >> 4), stone.defaultState);
+        columns.set(`${x},${z}`, column);
+        load(x, z, false);
+      }
+      const at = new Vec3(15, -58, 0);
+      columns.get('1,1').setBlockStateId(at, lamp.minStateId);
+      engine.update();
+      assert.deepEqual([engine.get(0, 32, -58, 16), engine.get(0, 40, -58, 14)], [14, 4]);
+      for (const [x, z] of order) { engine.remove(x, z); columns.set(`${x},${z}`, Chunk.fromJson(columns.get(`${x},${z}`).toJson())); }
+      columns.get('1,1').setBlockStateId(at, 0);
+      engine.update();
+      for (const [x, z] of order) load(x, z, true);
+      for (let x = 16; x < 64; x++) for (let z = 0; z < 48; z++) assert.equal(engine.get(0, x, -58, z), 0, `no light left at ${x} ${z}, loaded ${order.join(' ')}`);
     }
   },
   /** each version's states beside the 1.21.4 ones: a few whose light is known, the older ones' own */
@@ -602,8 +673,9 @@ const EXTRAS = {
       const k = table.kindOf[flat ? Block.fromProperties(name, { ...Block.fromStateId(data.blocksByName[name].defaultState, 0).getProperties(), ...props }, 0).stateId : data.blocksByName[name].id << 4];
       return [table.emission[k], table.takes[k], table.shape[k] > 0];
     };
-    assert.deepEqual([light('1.21.4', 'redstone_lamp', { lit: true }), light('1.21.4', 'oak_stairs'), light('1.21.4', 'candle', { candles: 3, lit: true }), light('1.21.4', 'enchanting_table')],
-      [[15, 15, false], [0, 0, true], [9, 0, false], [7, 0, true]]);
+    assert.deepEqual([light('1.21.4', 'redstone_lamp', { lit: true }), light('1.21.4', 'oak_stairs'), light('1.21.4', 'candle', { candles: 3, lit: true }), light('1.21.4', 'enchanting_table'),
+      light('1.21.4', 'copper_grate', { waterlogged: true }), light('1.21.4', 'iron_bars', { waterlogged: true })],
+    [[15, 15, false], [0, 0, true], [9, 0, false], [7, 0, true], [0, 0, false], [0, 1, false]]);
     assert.deepEqual([light('1.16.5', 'grass_path'), light('1.16.5', 'enchanting_table'), light('1.13.2', 'oak_stairs'), light('1.13.2', 'water'), light('1.12.2', 'water'), light('1.12.2', 'oak_stairs'), light('1.8.8', 'glowstone')],
       [[0, 0, true], [0, 0, true], [0, 15, false], [0, 1, false], [0, 3, false], [0, 15, false], [15, 1, false]]);
   }
@@ -646,8 +718,21 @@ async function record(names) {
   writeTraces(recorded);
 }
 
+/** the whole check, in four processes at once */
+const SHARES = [['digging', 'lights', 'fills', 'pistons', 'nether', 'end', 'voidWorld'], ['through', 'roofs', 'everything', '1.21.4', '1.20.4'], ['1.8.8', '1.12.2', '1.17.1'], ['1.13.2', '1.16.5', 'repair', 'explosion', 'terrain', 'away', 'blocks']];
+async function all() {
+  assert.deepEqual(SHARES.flat().sort(), [...Object.keys(SCENARIOS), ...Object.keys(EXTRAS)].sort(), 'each scenario in a share');
+  const t0 = Date.now();
+  const codes = await Promise.all(SHARES.map((share) => new Promise((done) => {
+    spawn(process.execPath, [fileURLToPath(import.meta.url), ...args, '--only', share.join()], { stdio: 'inherit' }).on('close', done);
+  })));
+  assert.deepEqual(codes.map((code, i) => code && SHARES[i].join()).filter(Boolean), [], 'the shares that failed (above)');
+  process.stderr.write(`${((Date.now() - t0) / 1000).toFixed(0)} s in all\n`);
+}
+
 async function main() {
   const only = arg('--only')?.split(',');
+  if (!only && !args.includes('--vanilla')) return all();
   const names = Object.keys(SCENARIOS).filter((n) => !only || only.includes(n));
   if (args.includes('--vanilla')) return record(names);
   const recorded = readTraces(), failures = [], t0 = Date.now();

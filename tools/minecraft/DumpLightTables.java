@@ -9,7 +9,7 @@
 //     "shapes": [[down, up, north, south, west, east], …] a block's face shapes (0: no occlusion of its own),
 //     "kinds": ["<light> <block> <shape>", …] what a state is, its shape's index in "shapes",
 //     "blocks": { "<kind>": "names…" } the blocks whose states are all of one kind — their water apart: waterlogged, a
-//       state takes at least 1 —,
+//       state takes at least 1; those it changes otherwise, or not at all (a copper grate), have "waterlogged" in "states" —,
 //     "states": [{ "of": "names…", "props": [["name", "value", …], …], "kinds": "runs" }] the others: a kind for each
 //       combination of these properties, the last one first to change, as runs "<kind>*<count>" joined by commas }
 //   java -cp <the named server and its libraries> DumpLightTables.java <out.json>
@@ -120,7 +120,7 @@ public class DumpLightTables {
           Integer before = without.put(key, e.getValue());
           needed |= before != null && !before.equals(e.getValue());
         }
-        if (needed) continue;
+        if (needed || p == water) continue;
         props.remove(p);
         Set<List<String>> seen = new HashSet<>();
         of.keySet().removeIf(s -> { List<String> key = new ArrayList<>(); for (Property<?> q : props) key.add(value(s, q)); return !seen.add(key); });
