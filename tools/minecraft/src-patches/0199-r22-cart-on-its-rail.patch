@@ -1,0 +1,1591 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 403d782..2c62ccd 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -14106,31 +14106,37 @@ index 0000000000000000000000000000000000000000..f8b06578afaca38cef262c5d9e06aa03
+ +  }
+ +}
+ diff --git a/src/three/cameraCollisionBlockCache.ts b/src/three/cameraCollisionBlockCache.ts
+-index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1a7f46234 100644
++index ca0c933b11c2a4f74fc7374bef23515cd262adc1..778b79f1f06ee0083dcd74ac3b26e401227e9f0f 100644
+ --- a/src/three/cameraCollisionBlockCache.ts
+ +++ b/src/three/cameraCollisionBlockCache.ts
+ @@ -1,6 +1,6 @@
+  //@ts-nocheck
+  import { fillSectionStates, parseColumn } from '../lib/columnSectionStates'
+ -import { getCameraCollisionSolidityTable, isStateIdSolidForCameraCollision } from './cameraCollisionSolidity'
+-+import { getCameraCollisionSolidityTable, getFullBlockTable, isStateIdSolidForCameraCollision } from './cameraCollisionSolidity'
+++import { getCameraCollisionSolidityTable, getFullBlockTable, getRailShapeTable, isStateIdSolidForCameraCollision } from './cameraCollisionSolidity'
+  
+  /** 16³ blocks per section; 1 bit per block. */
+  const WORDS_PER_SECTION = 128
+-@@ -38,24 +38,31 @@ const isBitsetEmpty = (bits: SectionBitset) => {
++@@ -38,24 +38,58 @@ const isBitsetEmpty = (bits: SectionBitset) => {
+  /**
+   * Sparse 1-bit-per-block solidity cache for third-person voxel DDA.
+   * Allocates a 512-byte section bitset only when it contains ≥1 solid block.
+ + * Also the full collision blocks the entity shadows lie on (isFullBlock): kept as the blocks where that differs from the
+ + * solid bit (leaves, glass, slabs, stairs…), a bitset only for the sections that have one.
+++ * And (Orthros) the rails, which a minecart is drawn on (railAt), listed for the sections that have some.
+   */
+  export class CameraCollisionBlockCache {
+    private readonly sections = new Map<string, SectionBitset>()
+ +  private readonly fullDiffSections = new Map<string, SectionBitset>()
+++  /** (Orthros) a section's rails: their shape (RAIL_SHAPES) by their block's index */
+++  private readonly railSections = new Map<string, Map<number, number>>()
+++  /** (Orthros) changes with any rail: a minecart placed before it is placed again */
+++  railsRevision = 0
+    private readonly scratchStates = new Uint16Array(4096)
+    private version: string
+    private solidityTable: Uint8Array
+ +  private fullTable: Uint8Array
+++  private railTable: Uint8Array
+    private worldMinY = 0
+    private worldMaxY = 256
+  
+@@ -14138,31 +14144,54 @@ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1
+      this.version = version
+      this.solidityTable = getCameraCollisionSolidityTable(version)
+ +    this.fullTable = getFullBlockTable(version)
+++    this.railTable = getRailShapeTable(version)
+++  }
+++
+++  private setRails(key: string, rails: Map<number, number> | undefined) {
+++    if (!rails && !this.railSections.has(key)) return
+++    this.railsRevision++
+++    if (rails) this.railSections.set(key, rails)
+++    else this.railSections.delete(key)
+++  }
+++
+++  /** (Orthros) The shape of the rail at a block (RAIL_SHAPES' index), -1: no rail there. */
+++  readonly railAt = (x: number, y: number, z: number): number => {
+++    if (this.railSections.size === 0) return -1
+++    return this.railSections.get(sectionKey(alignSection(x), alignSection(y), alignSection(z)))?.get(blockBitIndex(localCoord(x), localCoord(y), localCoord(z))) ?? -1
+++  }
+++
+++  private clearRails() {
+++    this.railSections.clear()
+++    this.railsRevision++
+    }
+  
+    setVersion(version: string) {
+      this.version = version
+      this.solidityTable = getCameraCollisionSolidityTable(version)
+ +    this.fullTable = getFullBlockTable(version)
+++    this.railTable = getRailShapeTable(version)
+      this.sections.clear()
+ +    this.fullDiffSections.clear()
+++    this.clearRails()
+    }
+  
+    setWorldBounds(minY: number, worldHeight: number) {
+-@@ -63,10 +70,12 @@ export class CameraCollisionBlockCache {
++@@ -63,10 +97,14 @@ export class CameraCollisionBlockCache {
+      this.worldMinY = minY
+      this.worldMaxY = worldHeight
+      this.sections.clear()
+ +    this.fullDiffSections.clear()
+++    this.clearRails()
+    }
+  
+    clear() {
+      this.sections.clear()
+ +    this.fullDiffSections.clear()
+++    this.clearRails()
+    }
+  
+    /** Allocated 16³ section bitsets (512 bytes each). */
+-@@ -75,13 +84,14 @@ export class CameraCollisionBlockCache {
++@@ -75,13 +113,15 @@ export class CameraCollisionBlockCache {
+    }
+  
+    getAllocatedBytes(): number {
+@@ -14175,20 +14204,23 @@ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1
+      for (let sy = syStart; sy < this.worldMaxY; sy += 16) {
+        this.sections.delete(sectionKey(chunkX, sy, chunkZ))
+ +      this.fullDiffSections.delete(sectionKey(chunkX, sy, chunkZ))
+++      this.setRails(sectionKey(chunkX, sy, chunkZ), undefined)
+      }
+    }
+  
+-@@ -91,15 +101,23 @@ export class CameraCollisionBlockCache {
++@@ -91,15 +131,29 @@ export class CameraCollisionBlockCache {
+      const sx = alignSection(chunkX)
+      const sz = alignSection(chunkZ)
+      const table = this.solidityTable
+ +    const fullTable = this.fullTable
+++    const railTable = this.railTable
+      const states = this.scratchStates
+      for (let sy = alignSection(this.worldMinY); sy < this.worldMaxY; sy += 16) {
+        const key = sectionKey(sx, sy, sz)
+        states.fill(0)
+        let bits: SectionBitset | undefined
+ +      let diff: SectionBitset | undefined
+++      let rails: Map<number, number> | undefined
+        if (fillSectionStates(column, sy, states)) {
+          for (let i = 0; i < 4096; i++) {
+            const stateId = states[i]!
+@@ -14199,24 +14231,39 @@ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1
+ +            diff ??= new Uint32Array(WORDS_PER_SECTION)
+ +            diff[i >>> 5]! |= 1 << (i & 31)
+ +          }
+-+          if (!solid) continue
+++          if (!solid) {
+++            const rail = railTable[stateId]
+++            if (rail) (rails ??= new Map()).set(i, rail - 1)
+++            continue
+++          }
+            bits ??= new Uint32Array(WORDS_PER_SECTION)
+            // the state index is x + z * 16 + y * 256, the same order as the bitset
+            bits[i >>> 5]! |= 1 << (i & 31)
+-@@ -107,6 +125,8 @@ export class CameraCollisionBlockCache {
++@@ -107,6 +161,9 @@ export class CameraCollisionBlockCache {
+        }
+        if (bits) this.sections.set(key, bits)
+        else this.sections.delete(key)
+ +      if (diff) this.fullDiffSections.set(key, diff)
+ +      else this.fullDiffSections.delete(key)
+++      this.setRails(key, rails)
+      }
+    }
+  
+-@@ -119,6 +139,18 @@ export class CameraCollisionBlockCache {
++@@ -119,6 +176,28 @@ export class CameraCollisionBlockCache {
+      const key = sectionKey(sx, sy, sz)
+      const idx = blockBitIndex(localCoord(x), y - sy, localCoord(z))
+      const solid = isStateIdSolidForCameraCollision(stateId, this.solidityTable)
+ +    const full = stateId > 0 && this.fullTable[stateId] === 1
+++    const rail = this.railTable[stateId]
+++    const rails = this.railSections.get(key)
+++    if (rail) {
+++      if (rails) rails.set(idx, rail - 1)
+++      else this.railSections.set(key, new Map([[idx, rail - 1]]))
+++      this.railsRevision++
+++    } else if (rails?.delete(idx)) {
+++      if (rails.size === 0) this.railSections.delete(key)
+++      this.railsRevision++
+++    }
+ +    let diff = this.fullDiffSections.get(key)
+ +    if (solid !== full) {
+ +      if (!diff) {
+@@ -14231,7 +14278,7 @@ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1
+  
+      if (solid) {
+        let bits = this.sections.get(key)
+-@@ -136,6 +168,17 @@ export class CameraCollisionBlockCache {
++@@ -136,6 +215,17 @@ export class CameraCollisionBlockCache {
+      if (isBitsetEmpty(bits)) this.sections.delete(key)
+    }
+  
+@@ -14250,10 +14297,18 @@ index ca0c933b11c2a4f74fc7374bef23515cd262adc1..0cc589785dd2a0dc4094528486fe31d1
+      if (y < this.worldMinY || y >= this.worldMaxY) return false
+  
+ diff --git a/src/three/cameraCollisionSolidity.ts b/src/three/cameraCollisionSolidity.ts
+-index 40ee525340612506eaf85016700f82878497f4f4..7455358fad959955c9b39849c19458833064d7b4 100644
++index 40ee525340612506eaf85016700f82878497f4f4..957dba211c271d7f2346a3669f18d1bd0c77c803 100644
+ --- a/src/three/cameraCollisionSolidity.ts
+ +++ b/src/three/cameraCollisionSolidity.ts
+-@@ -45,6 +45,37 @@ export function getCameraCollisionSolidityTable(version: string): Uint8Array {
++@@ -2,6 +2,7 @@
++ import MinecraftData from 'minecraft-data'
++ import PrismarineBlockLoader from 'prismarine-block'
++ import moreBlockDataGeneratedJson from '../lib/moreBlockDataGenerated.json'
+++import { RAIL_SHAPES } from './entity/minecartPlacement'
++ 
++ const solidityCache = new Map<string, Uint8Array>()
++ 
++@@ -45,6 +46,62 @@ export function getCameraCollisionSolidityTable(version: string): Uint8Array {
+    return table
+  }
+  
+@@ -14287,6 +14342,31 @@ index 40ee525340612506eaf85016700f82878497f4f4..7455358fad959955c9b39849c1945883
+ +  fullBlockCache.set(version, table)
+ +  return table
+ +}
+++
+++const railShapeCache = new Map<string, Uint8Array>()
+++
+++/** (Orthros) A rail's shape by its state, plus one (entity/minecartPlacement.ts RAIL_SHAPES); 0: not a rail. */
+++export function getRailShapeTable(version: string): Uint8Array {
+++  const cached = railShapeCache.get(version)
+++  if (cached) return cached
+++  const mcData = MinecraftData(version)
+++  const rails = mcData.blocksArray.filter(b => b.name === 'rail' || b.name.endsWith('_rail'))
+++  const table = new Uint8Array(Math.max(0, ...rails.map(b => b.maxStateId ?? 0)) + 1)
+++  for (const block of rails) {
+++    const states = block.states ?? []
+++    const at = states.findIndex(s => s.name === 'shape')
+++    // (the last property varies the fastest)
+++    const after = states.slice(at + 1).reduce((n, s) => n * s.num_values, 1)
+++    for (let id = block.minStateId!; id <= block.maxStateId!; id++) {
+++      const n = id - block.minStateId!
+++      // (before 1.13: the block's data, a powered rail's fourth bit whether it is powered)
+++      const shape = at < 0 ? (block.name === 'rail' ? n : n & 7) : RAIL_SHAPES.indexOf(String(states[at].values?.[Math.floor(n / after) % states[at].num_values]))
+++      if (shape >= 0 && shape < RAIL_SHAPES.length) table[id] = shape + 1
+++    }
+++  }
+++  railShapeCache.set(version, table)
+++  return table
+++}
+ +
+  export function isStateIdSolidForCameraCollision(stateId: number, solidityTable: Uint8Array): boolean {
+    return stateId > 0 && stateId < solidityTable.length && solidityTable[stateId] === 1
+@@ -15568,7 +15648,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f626876692 100644
++index b821d1897a4c4709676891643f85684014e4ff02..59d9a052f24971e35b8bff1302fcfa49c8f8dbb9 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
+@@ -15621,7 +15701,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  import { applyNetworkHeadPitch, storeNetworkHeadPitch, storeNetworkHeadYaw } from './entity/networkHeadPitchRendering'
+  import { processRemoteBoatPassengerRotations, type RemoteBoatPassengerEntity } from './entity/remoteBoatPassengerRotation'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+-@@ -60,13 +77,71 @@ import {
++@@ -60,13 +77,74 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -15640,6 +15720,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +  displayContextScale,
+ +  faceCamera,
+ +  minecartDisplayBlock,
+++  minecartKind,
+ +  paintingPlacement,
+ +  placeMinecartBlock,
+ +  resolvePaintingVariant,
+@@ -15648,6 +15729,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  import { LEG_ANIMATION_USER_DATA_KEY, LEG_RIG_USER_DATA_KEY, applyLegRig, createLegRig, type LegRig } from './entity/legWalkAnimation'
+ -import { disposeObject, loadNearestFilterTexture, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+ -import { armorModel, armorTextures, elytraTexture } from './entity/armorModels'
+++import { legacyMinecartData, minecartHitRoll, minecartJitter, minecartTransform, stateOfLegacyData } from './entity/minecartPlacement'
+ +import { MOB_RIG_USER_DATA_KEY, carriedBlockMatrix, createMobRig, type MobRig } from './entity/mobAnimation'
+ +import { HURT_OVERLAY_MS, POSE, RED_OVERLAY, applyMeshPose, creeperFrame, currentVelocity, preparePlayerPose, readLivingMeta, rootM, rootTransform, trackVelocity } from './entity/entityPoses'
+ +import { disposeObject, loadTexture, loadThreeJsTextureFromUrl } from './threeJsUtils'
+@@ -15660,6 +15742,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +import { isThrownItemEntity, THROWN_ITEM_PROPS, thrownItemData, thrownItemObject } from './entity/thrownItems'
+ +import { dyedColor, hasGlint, stackTintColor } from '../lib/itemLook'
+ +import { blockTintAnywhere } from '../mesher-shared/blockColors'
+++import { getSideShading } from '../mesher-shared/vertexShading'
+ +import { currentBlockState } from '../lib/currentNames'
+ +import { getItemDrawing, getItemModelLayers, hasTrimLayer } from '../lib/itemIcon'
+ +import { LiveItems } from './liveItems'
+@@ -15695,7 +15778,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +158,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +161,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -15705,7 +15788,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -140,6 +218,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
++@@ -140,6 +221,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
+    return defaultValue ?? new THREE.Euler()
+  }
+  
+@@ -15802,7 +15885,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  const TAU_YAW = Math.PI * 2
+  
+  /** Prismarine yaw in radians → shortest delta from→to in (-π, π]. */
+-@@ -151,6 +319,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++@@ -151,6 +322,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
+  /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
+  export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
+  
+@@ -15816,7 +15899,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  /**
+   * Draws a small speaker glyph centered at the origin of the current transform.
+   * `size` is the glyph's bounding box (both width and height).
+-@@ -202,6 +377,10 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +380,10 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -15827,7 +15910,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +388,7 @@ function getUsernameTexture(
++@@ -209,6 +391,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -15835,7 +15918,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +397,12 @@ function getUsernameTexture(
++@@ -217,10 +400,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -15851,7 +15934,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +418,7 @@ function getUsernameTexture(
++@@ -236,7 +421,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -15860,7 +15943,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +447,47 @@ function getUsernameTexture(
++@@ -265,17 +450,47 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -15911,7 +15994,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +531,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +534,54 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -15920,6 +16003,9 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +const NAME_TAG_MADE = new THREE.Matrix4()
+ +const NAME_TAG_POSED = new THREE.Matrix4()
+ +
+++const CART_M = new THREE.Matrix4()
+++const CART_TURN = new THREE.Matrix4()
+++
+ +/** minecraft-data's entity types of living entities (their model's root posed: applyRootPose) */
+ +const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'animal', 'water_creature', 'ambient', 'passive', 'living'])
+ +
+@@ -15965,7 +16051,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -340,7 +595,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
++@@ -340,7 +601,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
+    return undefined
+  }
+  
+@@ -15975,7 +16061,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    mcData: IndexedData | undefined,
+    entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
+    world: WorldRendererThree,
+-@@ -362,24 +618,13 @@ function getEntityMesh(
++@@ -362,24 +624,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -16007,7 +16093,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -389,9 +634,35 @@ export type SceneEntity = THREE.Object3D & {
++@@ -389,9 +640,35 @@ export type SceneEntity = THREE.Object3D & {
+    username?: string
+    uuid?: string
+    additionalCleanup?: () => void
+@@ -16043,7 +16129,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +673,77 @@ export class Entities {
++@@ -402,10 +679,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -16122,7 +16208,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -451,15 +789,33 @@ export class Entities {
++@@ -451,15 +795,33 @@ export class Entities {
+        const wrapper = new THREE.Group()
+        const playerObject = this.setupPlayerObject(playerData, wrapper, {})
+        group.playerObject = playerObject
+@@ -16157,7 +16243,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +829,63 @@ export class Entities {
++@@ -473,19 +835,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -16222,7 +16308,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,22 +905,62 @@ export class Entities {
++@@ -505,22 +911,62 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -16234,8 +16320,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsTexturesUpdated', () => this.reloadEntities(), signal)
+ +    bindAbortableEmitterListener(this.worldRenderer.resourcesManager, 'assetsInventoryReady', () => this.reloadEntities(), signal)
+ +    whenLegacyModels(() => this.drawAwaitingModels(), signal)
+-   }
+- 
+++  }
+++
+ +  /**
+ +   * (Orthros) The renderer's older models are here (entity/legacyModels.ts): the entities made without them made again, as
+ +   * they are now — those only: the others keep what came since their spawn
+@@ -16247,8 +16333,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +      this.update({ ...entity, delete: true } as SceneEntity['originalEntity'], {})
+ +      this.update(entity, {})
+ +    }
+-+  }
+-+
++   }
++ 
+ +  /** (Orthros) 'basic': the game's hitboxes (F3 + B, entityHitbox.ts) on every entity, the local player's model included */
+    setDebugMode(mode: string, entity: THREE.Object3D | null = null) {
+      this.debugMode = mode
+@@ -16293,7 +16379,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+      this.currentlyRendering = rendering && this.isRenderingAllowed()
+      this.setSceneAttached(this.currentlyRendering, entity)
+-@@ -561,17 +1001,31 @@ export class Entities {
++@@ -561,17 +1007,31 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -16328,7 +16414,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,9 +1039,18 @@ export class Entities {
++@@ -585,9 +1045,18 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -16347,7 +16433,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        }
+  
+        if (!isPlayerEntity) {
+-@@ -599,7 +1062,6 @@ export class Entities {
++@@ -599,7 +1068,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -16355,7 +16441,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +1082,14 @@ export class Entities {
++@@ -620,7 +1088,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -16371,7 +16457,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -646,7 +1115,11 @@ export class Entities {
++@@ -646,7 +1121,11 @@ export class Entities {
+  
+          const occlusionVisible = this.worldRenderer.isPositionOcclusionVisible(world.x, world.y, world.z)
+  
+@@ -16384,7 +16470,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+          this.maybeRenderPlayerSkin(entityIdRaw)
+        }
+-@@ -664,8 +1137,381 @@ export class Entities {
++@@ -655,6 +1134,7 @@ export class Entities {
++         const worldPos = this.resolveLocalVehicleRenderWorldPos(entity)
++         entity.position.set(worldPos.x, worldPos.y, worldPos.z)
++       }
+++      if (entity.userData._minecart && entity.visible) this.placeMinecart(entity)
++ 
++       if (entity.visible && !isPlayerEntity) {
++         this.syncArmorPositions(entity)
++@@ -664,8 +1144,415 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -16465,6 +16559,33 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +    })
+ +  }
+ +
+++  /**
+++   * (Orthros) A minecart's model — what it carries with it — placed and turned by the rail under it as it is drawn this frame,
+++   * tilted on a slope, rolled by a hit (entity/minecartPlacement.ts); its entity, which its riders sit on and its shadow, name and
+++   * hitbox follow, stays where it is, as the game's. Nothing to do while neither it nor a rail moved.
+++   */
+++  private placeMinecart(entity: SceneEntity) {
+++    const at = this.worldRenderer.sceneOrigin.getWorldPosition(entity)
+++    const mesh = entity.children.find(c => c.name === 'mesh')
+++    if (!at || !mesh) return
+++    const { hit, jitter } = entity.userData._minecart
+++    const blocks = this.worldRenderer.cameraCollisionBlockCache
+++    const ownTurn = (entity.userData.renderHints as EntityRenderHints | undefined)?.minecartOwnTurn
+++    const yaw = entity.rotation.y
+++    const pitch = Number.isFinite(entity.originalEntity.pitch) ? entity.originalEntity.pitch : 0
+++    const roll = hit ? minecartHitRoll(hit, (this.entityNow(entity.userData) - hit.at) / 50) : 0
+++    const last = mesh.userData._cartPlaced
+++    if (
+++      last && last.x === at.x && last.y === at.y && last.z === at.z && last.yaw === yaw && last.pitch === pitch &&
+++      last.roll === roll && last.ownTurn === ownTurn && last.rails === blocks.railsRevision
+++    ) return
+++    mesh.userData._cartPlaced = { x: at.x, y: at.y, z: at.z, yaw, pitch, roll, ownTurn, rails: blocks.railsRevision }
+++    const own = { yaw: ownTurn === 'spawn' ? Math.PI - yaw : yaw, pitch, improved: !!ownTurn }
+++    minecartTransform(CART_M, at, own, roll, jitter, blocks.railAt)
+++    // (its entity's own turn undone)
+++    applyMeshPose(mesh, CART_M.premultiply(CART_TURN.makeRotationY(-yaw)))
+++  }
+++
+ +  /** A frame of the entities drawn as the game draws them: its models' animations (setupAnim), an end crystal's beam,
+ +   * a display entity turned to the camera, an ominous item turning. */
+ +  private animateSpecialEntity(entity: SceneEntity, walk: { limbSwing: number; limbSwingAmount: number } | undefined, dt: number) {
+@@ -16741,7 +16862,14 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +    if (typeof dyingSince === 'number' && ud._dyingSince === undefined) ud._dyingSince = dyingSince
+ +    if (entity.name === 'enderman') {
+ +      // (CarriedBlockLayer: the block in its hands)
+-+      const state = ud._living.meta.carry_state
+++      let state = ud._living.meta.carry_state
+++      if (!this.mcData?.entitiesByName?.enderman?.metadataKeys) {
+++        // (before 1.19.4 minecraft-data names no field: the first of its own, after a living entity's and a mob's)
+++        const version = versionToNumber(this.worldRenderer.version)
+++        const at = [['1.17', 16], ['1.15', 15], ['1.14', 14], ['1.10', 12], ['1.9', 11]].find(([v]) => version >= versionToNumber(v as string))?.[1]
+++        state = at === undefined ? undefined : entity.metadata?.[at as number]
+++        if (state && version < versionToNumber('1.13')) state = stateOfLegacyData(Number(state))
+++      }
+ +      const stateId = typeof state === 'number' && state > 0 ? state : undefined
+ +      if (ud._carriedKey !== stateId) {
+ +        ud._carriedKey = stateId
+@@ -16767,7 +16895,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1547,41 @@ export class Entities {
++@@ -701,41 +1588,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -16837,7 +16965,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,10 +1599,32 @@ export class Entities {
++@@ -753,10 +1640,32 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -16871,7 +16999,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    updateVehiclePassengerPositions() {
+      applyVehiclePassengerPositions({
+        entities: this.entities,
+-@@ -771,72 +1639,12 @@ export class Entities {
++@@ -771,72 +1680,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -16949,7 +17077,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1671,8 @@ export class Entities {
++@@ -863,13 +1712,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -16965,7 +17093,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1692,8 @@ export class Entities {
++@@ -889,7 +1733,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -16975,7 +17103,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1737,7 @@ export class Entities {
++@@ -933,9 +1778,7 @@ export class Entities {
+        return
+      }
+  
+@@ -16986,7 +17114,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1755,12 @@ export class Entities {
++@@ -953,8 +1796,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -17001,7 +17129,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1797,23 @@ export class Entities {
++@@ -991,13 +1838,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -17027,7 +17155,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1856,24 @@ export class Entities {
++@@ -1040,14 +1897,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -17054,7 +17182,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1891,15 @@ export class Entities {
++@@ -1065,14 +1932,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -17073,7 +17201,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        return
+      }
+  
+-@@ -1091,12 +1918,39 @@ export class Entities {
++@@ -1091,12 +1959,39 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -17098,7 +17226,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +      const event = Number(animation.slice(6))
+ +      // (Orthros: a TNT minecart primed — 70, 10 before 1.21.2 —, its block swelling and flashing: modelItems.ts)
+ +      const target = this.entities[entityPlayerId]
+-+      if ((event === 70 || event === 10) && target?.originalEntity?.name === 'tnt_minecart') primeMinecartTnt(target, this.entityNow(target.userData))
+++      if ((event === 70 || event === 10) && minecartKind(target?.originalEntity ?? {}) === 'tnt_minecart') primeMinecartTnt(target, this.entityNow(target.userData))
+ +      ;(this.entities[entityPlayerId]?.userData[MOB_RIG_USER_DATA_KEY] as MobRig | undefined)?.event(Number(animation.slice(6)))
+ +      // (and the game's models: their keyframe animations, keyframeAnimations.ts)
+ +      ;(this.entities[entityPlayerId]?.userData.vanillaEntity as VanillaEntity | undefined)?.event(Number(animation.slice(6)))
+@@ -17119,7 +17247,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1117,10 +1971,52 @@ export class Entities {
++@@ -1117,10 +2012,62 @@ export class Entities {
+      return typeof component === 'string' ? component : (component.text ?? '')
+    }
+  
+@@ -17133,13 +17261,23 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +  /**
+ +   * (Orthros) A block an entity shows (BlockRenderDispatcher.renderSingleBlock), by its state's own model, turned as its
+ +   * properties say — a hopper's item is a flat icon, a lit furnace's item an unlit one —, centred, and turned by nothing
+-+   * more, unlike an item's block. Undefined: the state has no model (the caller asks for its item).
+++   * more, unlike an item's block. Undefined: the state has no model (the caller asks for its item). `worldShade`: its sides
+++   * darker as a block's of the world (a falling block and what it lands as: FallingBlockRenderer draws a moving block), which
+++   * it was and becomes.
+ +   */
+-+  private blockStateMesh(item: { blockState: number; blockTints?: number[] }, scale: number) {
+++  private blockStateMesh(item: { blockState: number; blockTints?: number[]; worldShade?: boolean }, scale: number) {
+ +    const { version, mcData, worldBlockProvider } = this.worldRenderer.resourcesManager.currentResources!
+ +    const models = worldBlockProvider?.getAllResolvedModels0_1(currentBlockState(item.blockState, version, mcData), false)
+ +    if (!models?.length) return undefined
+ +    const mesh = getThreeBlockModelGroup(this.worldRenderer.material, models, { orthrosTints: item.blockTints ?? this.carriedBlockTints(item.blockState) } as any, 'plains', mcData!)
+++    if (item.worldShade) {
+++      const { shadingTheme, cardinalLight } = this.worldRenderer.worldRendererConfig
+++      const { normal, color } = (mesh.children[0] as THREE.Mesh).geometry.attributes
+++      for (let i = 0; i < normal.count; i++) {
+++        const shade = getSideShading([normal.getX(i), normal.getY(i), normal.getZ(i)], shadingTheme, cardinalLight)
+++        color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade, color.getZ(i) * shade)
+++      }
+++    }
+ +    mesh.rotation.set(0, 0, 0)
+ +    mesh.scale.setScalar(scale)
+ +    const outerGroup = new THREE.Group()
+@@ -17173,7 +17311,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1128,7 +2024,11 @@ export class Entities {
++@@ -1128,7 +2075,11 @@ export class Entities {
+          textureUv.resolvedModel,
+          textureUv.modelName,
+          this.worldRenderer.resourcesManager.currentResources.worldBlockProvider!,
+@@ -17186,7 +17324,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        )
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1136,14 +2036,23 @@ export class Entities {
++@@ -1136,14 +2087,23 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -17212,7 +17350,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +2061,11 @@ export class Entities {
++@@ -1152,6 +2112,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -17224,7 +17362,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +2077,14 @@ export class Entities {
++@@ -1163,9 +2128,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -17240,7 +17378,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +2092,49 @@ export class Entities {
++@@ -1173,17 +2143,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -17294,7 +17432,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2146,8 @@ export class Entities {
++@@ -1195,7 +2197,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -17304,7 +17442,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2155,12 @@ export class Entities {
++@@ -1203,6 +2206,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -17317,7 +17455,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2196,17 @@ export class Entities {
++@@ -1238,8 +2247,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -17337,12 +17475,12 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1253,13 +2220,15 @@ export class Entities {
++@@ -1253,13 +2271,15 @@ export class Entities {
+            entity.name === 'tnt' || entity.type === 'projectile'
+              ? { name: entity.name }
+              : entity.name === 'falling_block'
+ -              ? { blockState: entity['objectData'] }
+-+              ? { blockState: entity['objectData'], blockTints: entity['blockTints'] }
+++              ? { blockState: entity['objectData'], blockTints: entity['blockTints'], worldShade: true }
+                : metadataAsArray(entity.metadata)?.find((m: any) => typeof m === 'object' && m?.itemCount)
+          if (item) {
+            const object = this.getItemMesh(
+@@ -17355,7 +17493,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1271,6 +2240,9 @@ export class Entities {
++@@ -1271,6 +2291,9 @@ export class Entities {
+              } else {
+                mesh.scale.set(2, 2, 2)
+                mesh.position.set(0, 0.5, 0)
+@@ -17365,7 +17503,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+              }
+              // set faces
+              // mesh.position.set(targetPos.x + 0.5 + 2, targetPos.y + 0.5, targetPos.z + 0.5)
+-@@ -1280,7 +2252,7 @@ export class Entities {
++@@ -1280,7 +2303,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -17374,7 +17512,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+                }
+              }
+  
+-@@ -1292,53 +2264,54 @@ export class Entities {
++@@ -1292,53 +2315,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -17451,7 +17589,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2322,34 @@ export class Entities {
++@@ -1349,16 +2373,34 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -17490,7 +17628,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,28 +2360,30 @@ export class Entities {
++@@ -1369,28 +2411,30 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -17534,7 +17672,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        let nameTagTextOpacity: any
+        if (textDisplayMeta?.text_opacity) {
+          const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
+-@@ -1403,6 +2396,7 @@ export class Entities {
++@@ -1403,6 +2447,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -17542,7 +17680,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2410,10 @@ export class Entities {
++@@ -1416,69 +2461,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -17613,7 +17751,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2426,9 @@ export class Entities {
++@@ -1491,7 +2477,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -17624,7 +17762,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2437,7 @@ export class Entities {
++@@ -1500,9 +2488,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -17635,7 +17773,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2451,45 @@ export class Entities {
++@@ -1516,35 +2502,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -17697,7 +17835,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2503,161 @@ export class Entities {
++@@ -1558,6 +2554,168 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -17835,7 +17973,14 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +    }
+ +
+ +    if (entity.name === 'minecart' || entity.name.endsWith('_minecart')) {
+-+      const block = minecartDisplayBlock(this.mcData, entity.name, meta)
+++      const at = (version: string) => versionToNumber(this.worldRenderer.version) >= versionToNumber(version)
+++      if (!keys?.includes('hurt')) Object.assign(meta, legacyMinecartData(entity.metadata, at))
+++      const cart = (e.userData._minecart ??= { jitter: minecartJitter(entity.id) })
+++      if (changed('_minecartHit', [meta.hurt, meta.hurtdir, meta.damage])) {
+++        const hit = { time: Number(meta.hurt) || 0, direction: Number(meta.hurtdir ?? 1), damage: Number(meta.damage) || 0 }
+++        cart.hit = hit.time > 0 ? { ...hit, at: this.entityNow(e.userData) } : undefined
+++      }
+++      const block = minecartDisplayBlock(this.mcData, minecartKind(entity)!, meta)
+ +      if (changed('_minecartBlockKey', block ?? null)) {
+ +        let object: THREE.Object3D | undefined
+ +        const made = block ? this.getItemMesh({ blockState: block.stateId }, { 'minecraft:display_context': 'ground' }) : undefined
+@@ -17859,7 +18004,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1576,6 +2676,9 @@ export class Entities {
++@@ -1576,6 +2734,9 @@ export class Entities {
+          }
+        }
+        e.userData.renderHints = entity.renderHints
+@@ -17869,7 +18014,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      }
+      if (!isBoatEntityName(entity.name)) return
+      const mesh = e.children.find(c => c.name === 'mesh')
+-@@ -1596,6 +2699,18 @@ export class Entities {
++@@ -1596,6 +2757,18 @@ export class Entities {
+      syncBoatPaddleAnimationTargets(animState, leftActive, rightActive)
+    }
+  
+@@ -17888,7 +18033,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    updateEntityPosition(
+      entity: SceneEntity['originalEntity'],
+      justAdded: boolean,
+-@@ -1604,13 +2719,47 @@ export class Entities {
++@@ -1604,13 +2777,47 @@ export class Entities {
+    ) {
+      const e = this.entities[entity.id]
+      if (!e) return
+@@ -17936,7 +18081,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2769,8 @@ export class Entities {
++@@ -1620,7 +2827,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -17946,7 +18091,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2785,14 @@ export class Entities {
++@@ -1635,13 +2843,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -17963,7 +18108,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1651,18 +2802,25 @@ export class Entities {
++@@ -1651,18 +2860,25 @@ export class Entities {
+          targetYaw = headYawWorld
+        }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+@@ -17994,7 +18139,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+        }
+      }
+  
+-@@ -1721,29 +2879,67 @@ export class Entities {
++@@ -1721,29 +2937,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -18073,7 +18218,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2947,473 @@ export class Entities {
++@@ -1751,12 +3005,473 @@ export class Entities {
+      })
+    }
+  
+@@ -18275,7 +18420,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +      since: previous?.since ?? this.entityNow(e.userData),
+ +      key,
+ +      cleanup: object.cleanup
+-     }
+++    }
+ +    this.invalidateEntityLight(e)
+ +    return true
+ +  }
+@@ -18442,7 +18587,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +        ageTicks: since === undefined ? undefined : (this.entityNow(e.userData) - since) / 50,
+ +        object: e
+ +      }
+-+    }
++     }
+ +    // (the entities a line or a beam starts from, then those they end at)
+ +    const wanted = new Set<number>()
+ +    const involved: SceneEntity[] = []
+@@ -18552,7 +18697,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3423,8 @@ export class Entities {
++@@ -1766,7 +3481,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -18562,7 +18707,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3434,11 @@ export class Entities {
++@@ -1776,10 +3492,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -18576,7 +18721,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3452,24 @@ export class Entities {
++@@ -1793,21 +3510,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -18609,7 +18754,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3484,58 @@ export class Entities {
++@@ -1822,11 +3542,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -18670,7 +18815,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3623,16 @@ export class Entities {
++@@ -1914,33 +3681,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -18713,7 +18858,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,30 +3680,319 @@ export class Entities {
++@@ -1988,30 +3738,319 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -19044,7 +19189,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+  const resourceIds = new WeakMap<object, number>()
+  let nextResourceId = 1
+  /** What decides the look of a held item: the item itself (with its components / NBT) and the loaded resources. */
+-@@ -2058,103 +4039,180 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +4097,180 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -19293,10 +19438,10 @@ index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f6
+ +const lookItem = (item: any) =>
+ +  !item || item.name || typeof item.itemId !== 'number' ? item : { ...item, name: (globalThis as any).loadedData?.items?.[item.itemId]?.name }
+ diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
+-index dcca6cc64e8c95d6734003570ae685234e103a86..d76c154bf0765c0bfc8141abbbc5db84acd74018 100644
++index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51ee0fa223 100644
+ --- a/src/three/entity/EntityMesh.ts
+ +++ b/src/three/entity/EntityMesh.ts
+-@@ -1,7 +1,5 @@
++@@ -1,23 +1,20 @@
+  //@ts-nocheck
+  import * as THREE from 'three'
+ -import { OBJLoader } from 'three-stdlib'
+@@ -19304,8 +19449,11 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..d76c154bf0765c0bfc8141abbbc5db84
+  import huskPng from 'mc-assets/dist/other-textures/latest/entity/zombie/husk.png'
+  import { Vec3 } from 'vec3'
+  import ocelotPng from 'mc-assets/dist/other-textures/latest/entity/cat/ocelot.png'
+-@@ -11,13 +9,12 @@ import tippedArrowTexture from 'mc-assets/dist/other-textures/1.21.2/entity/proj
+- import { loadNearestFilterTexture, loadTexture } from '../threeJsUtils'
++ import arrowTexture from 'mc-assets/dist/other-textures/1.21.2/entity/projectiles/arrow.png'
++ import spectralArrowTexture from 'mc-assets/dist/other-textures/1.21.2/entity/projectiles/spectral_arrow.png'
++ import tippedArrowTexture from 'mc-assets/dist/other-textures/1.21.2/entity/projectiles/tipped_arrow.png'
++-import { loadNearestFilterTexture, loadTexture } from '../threeJsUtils'
+++import { loadNearestFilterTexture, loadTexture, sharedNearestFilterTexture } from '../threeJsUtils'
+  import { createEntityMaterial } from './entityMaterials'
+  import { WorldRendererThree } from '../worldRendererThree'
+ -import entities from './entities.json'
+@@ -19567,15 +19715,27 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..d76c154bf0765c0bfc8141abbbc5db84
+          zombie_horse: `textures/${version}/entity/horse/horse_zombie.png`,
+          husk: huskPng,
+          skeleton_horse: `textures/${version}/entity/horse/horse_skeleton.png`,
+-@@ -649,6 +738,7 @@ export class EntityMesh {
++@@ -624,7 +713,7 @@ export class EntityMesh {
++         debugFlags.isHardcodedTexture = true
++       }
++       if (!texturePath) throw new Error(`No texture for ${type}`)
++-      const texture = loadNearestFilterTexture(texturePath)
+++      const texture = sharedNearestFilterTexture(texturePath)
++       const material = new THREE.MeshBasicMaterial({
++         map: texture,
++         transparent: true,
++@@ -649,6 +738,10 @@ export class EntityMesh {
+          }
+        })
+        if (type === 'horse') createHorseHeadRig(obj)
+++      // (Orthros) the game's cart is a pixel higher than this model (MinecartModel in AbstractMinecartRenderer: its bottom from 1/16
+++      // to 3/16 over its place, its sides up to 11/16)
+++      if (type === 'minecart') for (const part of obj.children) part.position.y += 1 / 16
+ +      if (boat?.chest) addBoatChest(obj, boat.chest)
+        this.mesh = obj
+        debugFlags.type = 'obj'
+        return
+-@@ -669,8 +759,15 @@ export class EntityMesh {
++@@ -669,8 +762,15 @@ export class EntityMesh {
+      }
+  
+      this.mesh = new THREE.Object3D()
+@@ -19592,7 +19752,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..d76c154bf0765c0bfc8141abbbc5db84
+        if (!texture) continue
+        // console.log(JSON.stringify(jsonModel, null, 2))
+        const mesh = getMesh(
+-@@ -681,7 +778,7 @@ export class EntityMesh {
++@@ -681,7 +781,7 @@ export class EntityMesh {
+          debugFlags
+        )
+        mesh.name = `geometry_${name}`
+@@ -19601,7 +19761,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..d76c154bf0765c0bfc8141abbbc5db84
+      }
+      debugFlags.type = 'bedrock'
+    }
+-@@ -707,7 +804,7 @@ export class EntityMesh {
++@@ -707,7 +807,7 @@ export class EntityMesh {
+  
+    static getStaticData(name: string): { boneNames: string[] } {
+      name = getEntityMapping(name) || name
+@@ -24595,7 +24755,7 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
+ +  return undefined
+ +}
+ diff --git a/src/three/entity/interpolationPolicy.ts b/src/three/entity/interpolationPolicy.ts
+-index b12976c11ed54c88dbc564a8843dd20b90fa1559..8635348bceeec39ac27e49ce5313be8e0bef1b5b 100644
++index b12976c11ed54c88dbc564a8843dd20b90fa1559..53ae87f1b0b77a142a9dc06c219f14dc3fead704 100644
+ --- a/src/three/entity/interpolationPolicy.ts
+ +++ b/src/three/entity/interpolationPolicy.ts
+ @@ -17,6 +17,11 @@ export type Vec3Like = { x: number; y: number; z: number }
+@@ -24610,7 +24770,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..8635348bceeec39ac27e49ce5313be8e
+    localVehicleVerticalCameraLock?: 'horse'
+    /** Render-only: lock locally controlled horse yaw to camera each frame. */
+    localVehicleYawLock?: 'horse'
+-@@ -25,6 +30,11 @@ export type EntityRenderHints = {
++@@ -25,6 +30,15 @@ export type EntityRenderHints = {
+    boatPaddleRight?: boolean
+    passengerIds?: number[]
+    passengerLayout?: 'boat' | 'minecart' | 'horse'
+@@ -24619,10 +24779,14 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..8635348bceeec39ac27e49ce5313be8e
+ +  /** (Orthros) the local player's seat (its feet, vehiclePassengerUpdate.ts RiderSeat's x, y, z) on a vehicle it rides without
+ +   * driving it: the camera is held there, on the vehicle as it is drawn (Entities.localRiderEyes) */
+ +  localRiderSeat?: { x: number; y: number; z: number }
+++  /** (Orthros) a minecart moved with the Minecart Improvements experiment, drawn by its own angles on the rails too
+++   * (minecartPlacement.ts): 'yRot' once a step of its movement has set them (its yaw is its yRot), 'spawn' as it was sent before
+++   * (180° - yRot, as any entity's) */
+++  minecartOwnTurn?: 'yRot' | 'spawn'
+    /** @deprecated Use passengerIds */
+    boatPassengerIds?: number[]
+  }
+-@@ -107,15 +117,21 @@ export function resolveLocalVehicleWorldPosition(args: {
++@@ -107,15 +121,21 @@ export function resolveLocalVehicleWorldPosition(args: {
+    vehicleName: string | undefined
+    vehicleHeight: number
+    verticalCameraLock?: 'horse'
+@@ -24648,7 +24812,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..8635348bceeec39ac27e49ce5313be8e
+  }
+  
+  const RIDEABLE_MINECART_ENTITY_NAMES = new Set([
+-@@ -140,8 +156,10 @@ export function isRideableMinecartEntityName(name?: string): boolean {
++@@ -140,8 +160,10 @@ export function isRideableMinecartEntityName(name?: string): boolean {
+    return RIDEABLE_MINECART_ENTITY_NAMES.has(name)
+  }
+  
+@@ -24661,7 +24825,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..8635348bceeec39ac27e49ce5313be8e
+    return passengerIndex === 0 ? 0.2 : -0.6
+  }
+  
+-@@ -200,11 +218,12 @@ export function getBoatPassengerWorldPosition(
++@@ -200,11 +222,12 @@ export function getBoatPassengerWorldPosition(
+    vehicleName: string | undefined,
+    vehicleHeight: number | undefined
+  ): Vec3Like {
+@@ -26292,6 +26456,171 @@ index 569f801353dca1fca2b072ba3aa2ba3527e3f403..f94d109431776b98bb2e22c4b4524d80
+    })
+  
+    const rotated = getBoatPassengerWorldPosition(boat, Math.PI / 2, 0, 2, TEST_VERSION, 'oak_boat', BOAT_HEIGHT)
++diff --git a/src/three/entity/minecartPlacement.ts b/src/three/entity/minecartPlacement.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..e33c92249cfec4a9e693dcf7d47a3f76e3957a2c
++--- /dev/null
+++++ b/src/three/entity/minecartPlacement.ts
++@@ -0,0 +1,159 @@
+++//@ts-nocheck
+++// Orthros: where a minecart is drawn, and how it is turned (AbstractMinecartRenderer, the same from 1.8 to 26.4): on its rail, along
+++// it, whatever its own place and yaw — the server's, which a cart at rest keeps from wherever it came —; off the rails, or with the
+++// Minecart Improvements experiment (NewMinecartBehavior), by its own angles. What it carries is a part of its model: turned with it.
+++import * as THREE from 'three'
+++
+++/** A rail's shape at a block (RailShape's order, the block's data before 1.13), -1: no rail there */
+++export type RailAt = (x: number, y: number, z: number) => number
+++type Vec = { x: number; y: number; z: number }
+++
+++export const RAIL_SHAPES = [
+++  'north_south',
+++  'east_west',
+++  'ascending_east',
+++  'ascending_west',
+++  'ascending_north',
+++  'ascending_south',
+++  'south_east',
+++  'south_west',
+++  'north_west',
+++  'north_east'
+++]
+++/** AbstractMinecart.EXITS: the two ends of each shape (x, y, z, then x, y, z), y -1 the lower end of a slope */
+++const EXITS = [
+++  [0, 0, -1, 0, 0, 1],
+++  [-1, 0, 0, 1, 0, 0],
+++  [-1, -1, 0, 1, 0, 0],
+++  [-1, 0, 0, 1, -1, 0],
+++  [0, 0, -1, 0, -1, 1],
+++  [0, -1, -1, 0, 0, 1],
+++  [0, 0, 1, 1, 0, 0],
+++  [0, 0, 1, -1, 0, 0],
+++  [0, 0, -1, -1, 0, 0],
+++  [0, 0, -1, 1, 0, 0]
+++]
+++
+++/** The height of the rail block a place is over (its own, or the one under it), undefined: none */
+++function railY(x: number, y: number, z: number, railAt: RailAt): number | undefined {
+++  const fx = Math.floor(x)
+++  const fy = Math.floor(y)
+++  const fz = Math.floor(z)
+++  if (railAt(fx, fy - 1, fz) >= 0) return fy - 1
+++  return railAt(fx, fy, fz) >= 0 ? fy : undefined
+++}
+++
+++/** OldMinecartBehavior.getPos: the place on the rail's line nearest to a place, undefined off the rails */
+++export function posOnRail(x: number, y: number, z: number, railAt: RailAt): Vec | undefined {
+++  const by = railY(x, y, z, railAt)
+++  if (by === undefined) return undefined
+++  const bx = Math.floor(x)
+++  const bz = Math.floor(z)
+++  const e = EXITS[railAt(bx, by, bz)]
+++  const x0 = bx + 0.5 + e[0] * 0.5
+++  const y0 = by + 0.0625 + e[1] * 0.5
+++  const z0 = bz + 0.5 + e[2] * 0.5
+++  const dx = (e[3] - e[0]) * 0.5
+++  const dy = e[4] - e[1]
+++  const dz = (e[5] - e[2]) * 0.5
+++  const t = dx === 0 ? z - bz : dz === 0 ? x - bx : ((x - x0) * dx + (z - z0) * dz) * 2
+++  return { x: x0 + dx * t, y: y0 + dy * t + (dy < 0 ? 1 : dy > 0 ? 0.5 : 0), z: z0 + dz * t }
+++}
+++
+++/** OldMinecartBehavior.getPosOffs: the place on the rails `by` blocks along the line from there, undefined where they stop */
+++export function posAlongRail(x: number, y: number, z: number, by: number, railAt: RailAt): Vec | undefined {
+++  const ry = railY(x, y, z, railAt)
+++  if (ry === undefined) return undefined
+++  const bx = Math.floor(x)
+++  const bz = Math.floor(z)
+++  const e = EXITS[railAt(bx, ry, bz)]
+++  const dx = e[3] - e[0]
+++  const dz = e[5] - e[2]
+++  const length = Math.hypot(dx, dz)
+++  x += (dx / length) * by
+++  z += (dz / length) * by
+++  const outX = Math.floor(x) - bx
+++  const outZ = Math.floor(z) - bz
+++  let to = ry + (e[1] !== e[4] ? 1 : 0)
+++  if (e[1] && outX === e[0] && outZ === e[2]) to += e[1]
+++  else if (e[4] && outX === e[3] && outZ === e[5]) to += e[4]
+++  return posOnRail(x, to, z, railAt)
+++}
+++
+++/** AbstractMinecartRenderer's tiny offset of each cart, by its id: two carts at one place do not flicker together */
+++export function minecartJitter(id: number): Vec {
+++  const n = BigInt.asIntN(64, BigInt(Math.trunc(id) || 0) * 493286711n)
+++  const seed = BigInt.asIntN(64, n * n * 4392167121n + n * 98761n)
+++  const axis = (shift: bigint) => ((Number((seed >> shift) & 7n) + 0.5) / 8 - 0.5) * 0.004
+++  return { x: axis(16n), y: axis(20n), z: axis(24n) }
+++}
+++
+++/** A cart's roll as it is hit, in degrees: `ticks` since the server gave these */
+++export function minecartHitRoll(hit: { time: number; direction: number; damage: number }, ticks: number): number {
+++  const time = hit.time - ticks
+++  return time > 0 ? (((Math.sin(time) * time * Math.max(hit.damage - ticks, 0)) / 10) * hit.direction) : 0
+++}
+++
+++/** Before 1.13 an entity's data gives a block as its id + its metadata << 12 (Block.getStateId), its state is id << 4 | metadata */
+++export const stateOfLegacyData = (value: number) => ((value & 0xf_ff) << 4) | ((value >> 12) & 15)
+++
+++/**
+++ * A cart's data where minecraft-data names none (before 1.19.4): by the place the game gave them, after the fields every entity
+++ * had by then (VehicleEntity's hurt time, direction and damage, AbstractMinecart's block, its height, whether it is shown; the
+++ * block an id and its data in 12 and 4 bits before 1.13), then a furnace's whether it burns.
+++ */
+++export function legacyMinecartData(metadata: any, isAtLeast: (version: string) => boolean): Record<string, any> {
+++  const at = isAtLeast('1.17') ? 8 : isAtLeast('1.14') ? 7 : isAtLeast('1.10') ? 6 : isAtLeast('1.9') ? 5 : 17
+++  const [hurt, hurtdir, damage, block, display_offset, shown, fuel] = [0, 1, 2, 3, 4, 5, 6].map(i => metadata?.[at + i])
+++  const display_block = isAtLeast('1.13') || !block ? block : stateOfLegacyData(Number(block))
+++  return { hurt, hurtdir, damage, display_block, display_offset, custom_display: shown === true || shown === 1, fuel }
+++}
+++
+++const m = new THREE.Matrix4()
+++/** (the cart's middle, which it tilts and rolls about) */
+++const MIDDLE = 0.375
+++
+++/**
+++ * The cart's transform from its entity's place (not turned), into `out`. `own`: its own angles, by which it is turned off the rails
+++ * — the renderer's yaw (the game's 180° - yRot) and pitch (the game's -xRot) —, or on them too with NewMinecartBehavior (`improved`:
+++ * the yaw is its yRot then). `roll`: a hit's, in degrees.
+++ */
+++export function minecartTransform(
+++  out: THREE.Matrix4,
+++  at: Vec,
+++  own: { yaw: number; pitch: number; improved: boolean },
+++  roll: number,
+++  jitter: Vec,
+++  railAt: RailAt
+++): THREE.Matrix4 {
+++  let { yaw, pitch } = own
+++  let dx = 0
+++  let dy = 0
+++  let dz = 0
+++  if (!own.improved) {
+++    let { y } = at
+++    let on = posOnRail(at.x, y, at.z, railAt)
+++    // (between two of the server's places, over the top of a slope: under the rail it leaves or comes to, never a cart's place)
+++    if (!on && (on = posOnRail(at.x, y + 1, at.z, railAt))) y++
+++    if (on) {
+++      const front = posAlongRail(at.x, y, at.z, 0.30000001192092896, railAt) ?? on
+++      const back = posAlongRail(at.x, y, at.z, -0.30000001192092896, railAt) ?? on
+++      dx = on.x - at.x
+++      dy = (front.y + back.y) / 2 - at.y
+++      dz = on.z - at.z
+++      const bx = back.x - front.x
+++      const by = back.y - front.y
+++      const bz = back.z - front.z
+++      const length = Math.hypot(bx, by, bz)
+++      if (length > 0) {
+++        yaw = Math.PI - Math.atan2(bz, bx)
+++        pitch = (-Math.atan(by / length) * 73 * Math.PI) / 180
+++      }
+++    }
+++  }
+++  out.makeTranslation(dx + jitter.x, dy + jitter.y + (own.improved ? 0 : MIDDLE), dz + jitter.z)
+++  out.multiply(m.makeRotationY(yaw)).multiply(m.makeRotationZ(pitch))
+++  if (own.improved) out.multiply(m.makeTranslation(0, MIDDLE, 0))
+++  if (roll) out.multiply(m.makeRotationX((roll * Math.PI) / 180))
+++  return out.multiply(m.makeTranslation(0, -MIDDLE, 0))
+++}
+ diff --git a/src/three/entity/mobAnimation.ts b/src/three/entity/mobAnimation.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..11e3b3bc4802615b3ff54330747132322b315c08
+@@ -30586,10 +30915,10 @@ index 0000000000000000000000000000000000000000..c1c46fed4cd451c68ce814a8144e19e3
+ +}
+ diff --git a/src/three/entity/specialEntities.ts b/src/three/entity/specialEntities.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..d2d839af8722b7866420496c1f5bed74f0d65120
++index 0000000000000000000000000000000000000000..bba4fc78fdbc5305b2ab97230a58efd2c7cdb818
+ --- /dev/null
+ +++ b/src/three/entity/specialEntities.ts
+-@@ -0,0 +1,487 @@
++@@ -0,0 +1,504 @@
+ +//@ts-nocheck
+ +// Entities the game draws without a model of parts: paintings, display entities, the block a minecart carries, the end
+ +// crystal's beam and lightning — each as the game's renderer draws it (PaintingRenderer, DisplayRenderer,
+@@ -30747,6 +31076,22 @@ index 0000000000000000000000000000000000000000..d2d839af8722b7866420496c1f5bed74
+ +  command_block_minecart: { block: 'command_block', props: { facing: 'north' } }
+ +}
+ +
+++/** Before 1.14 every cart is the entity `minecart`, its kind its spawn's object data (EntityMinecart.Type) */
+++const MINECART_KINDS = ['minecart', 'chest_minecart', 'furnace_minecart', 'tnt_minecart', 'spawner_minecart', 'hopper_minecart', 'command_block_minecart']
+++export function minecartKind(entity: { name?: string; objectData?: unknown }): string | undefined {
+++  if (entity.name === 'minecart') return MINECART_KINDS[Number(entity.objectData ?? 0)] ?? 'minecart'
+++  return entity.name === 'commandblock_minecart' ? 'command_block_minecart' : entity.name
+++}
+++
+++/** Before 1.13: those blocks' states facing north (their id in 12 bits, then their data), the names they had */
+++const LEGACY_MINECART_BLOCKS: Record<string, [name: string, data: number]> = {
+++  chest: ['chest', 2],
+++  furnace: ['furnace', 2],
+++  furnace_lit: ['lit_furnace', 2],
+++  spawner: ['mob_spawner', 0],
+++  command_block: ['command_block', 2]
+++}
+++
+ +/** A block's state id with some properties set (minecraft-data's states: the last property varies fastest; a boolean
+ + * is listed true first). */
+ +export function blockStateWith(mcData: any, blockName: string, props: Record<string, string> = {}): number | undefined {
+@@ -30789,7 +31134,8 @@ index 0000000000000000000000000000000000000000..d2d839af8722b7866420496c1f5bed74
+ +  if (!kind) return undefined
+ +  const props = { ...kind.props }
+ +  if (name === 'furnace_minecart') props.lit = meta.fuel ? 'true' : 'false'
+-+  const stateId = blockStateWith(mcData, kind.block, props)
+++  const legacy = mcData?.blocksByName?.mob_spawner && LEGACY_MINECART_BLOCKS[props.lit === 'true' ? 'furnace_lit' : kind.block]
+++  const stateId = legacy ? (mcData.blocksByName[legacy[0]]?.id << 4) | legacy[1] : blockStateWith(mcData, kind.block, props)
+ +  return stateId === undefined ? undefined : { stateId, offset: kind.offset ?? 6 }
+ +}
+ +
+@@ -45316,10 +45662,39 @@ index 3b46f674ef646ad7e455c0d4c957e32c64fc6500..564b806430280bba77b7b71a3d8da32c
+    }
+  
+ diff --git a/src/three/threeJsUtils.ts b/src/three/threeJsUtils.ts
+-index c637756e9713fddc69caaadaa65dba41791c7d87..957133c2f8649ef83eac35e0378c98da90835e29 100644
++index c637756e9713fddc69caaadaa65dba41791c7d87..702d209d6fe9275269daa04b9b95ee16afa4a02d 100644
+ --- a/src/three/threeJsUtils.ts
+ +++ b/src/three/threeJsUtils.ts
+-@@ -92,7 +92,8 @@ export async function loadTexture(texture: string, cb: (texture: THREE.Texture)
++@@ -86,13 +86,37 @@ export function loadNearestFilterTexture(imageUrl: string): THREE.Texture {
++   return texture
++ }
++ 
+++const sharedTextures = new Map<string, THREE.Texture>()
+++
+++/**
+++ * (Orthros) The same, one texture for every entity of a model: each decoded its own, and its model was not drawn meanwhile —
+++ * a TNT minecart, primed as it came, for half of its fuse at a few frames a second.
+++ */
+++export function sharedNearestFilterTexture(imageUrl: string): THREE.Texture {
+++  let texture = sharedTextures.get(imageUrl)
+++  if (!texture) {
+++    const { texture: made, promise } = loadThreeJsTextureFromUrlSync(imageUrl)
+++    texture = made
+++    texture.magFilter = THREE.NearestFilter
+++    texture.minFilter = THREE.NearestFilter
+++    sharedTextures.set(imageUrl, texture)
+++    void promise.catch(err => {
+++      // (asked again by the next one)
+++      sharedTextures.delete(imageUrl)
+++      console.error('[texture] failed to load', imageUrl, err)
+++    })
+++  }
+++  return texture
+++}
+++
++ export async function loadTexture(texture: string, cb: (texture: THREE.Texture) => void, onLoad?: () => void): Promise<void> {
++   const cached = textureCache[texture]
++   if (!cached) {
+      const { promise, resolve } = Promise.withResolvers<THREE.Texture>()
+      const t = loadThreeJsTextureFromUrlSync(texture)
+      textureCache[texture] = t.texture
+@@ -45331,7 +45706,7 @@ index c637756e9713fddc69caaadaa65dba41791c7d87..957133c2f8649ef83eac35e0378c98da
+  
+ diff --git a/src/three/transientBlocks.ts b/src/three/transientBlocks.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..457ef4a849b4fab0fd792b1298d693b746433940
++index 0000000000000000000000000000000000000000..8d35d957b612d8f9ddbaac9f5b5afd387cd535c1
+ --- /dev/null
+ +++ b/src/three/transientBlocks.ts
+ @@ -0,0 +1,75 @@
+@@ -45360,7 +45735,7 @@ index 0000000000000000000000000000000000000000..457ef4a849b4fab0fd792b1298d693b7
+ +  add(pos: { x: number; y: number; z: number }, stateId: number, tints?: number[], now = performance.now()) {
+ +    const key = `${pos.x},${pos.y},${pos.z}`
+ +    this.remove(key)
+-+    const made = this.world.entities.getItemMesh({ blockState: stateId, blockTints: tints }, { 'minecraft:display_context': 'ground' } as any) as { mesh: THREE.Object3D } | undefined
+++    const made = this.world.entities.getItemMesh({ blockState: stateId, blockTints: tints, worldShade: true }, { 'minecraft:display_context': 'ground' } as any) as { mesh: THREE.Object3D } | undefined
+ +    const inner = made?.mesh.children[0]
+ +    if (!made || !inner) return
+ +    if (this.blocks.size >= MAX) this.remove(this.blocks.keys().next().value!)
+diff --git a/src/appViewerWorld.ts b/src/appViewerWorld.ts
+index 454ee5e..bfbf554 100644
+--- a/src/appViewerWorld.ts
++++ b/src/appViewerWorld.ts
+@@ -2,7 +2,8 @@ import { Vec3 } from 'vec3'
+ import type { BotEvents, EntityMovedMetadata } from 'mineflayer'
+ import { appViewer, setWorldViewBotConnector } from './appViewer'
+ import { updateLightRemeshBlockKey } from './mineflayer/updateLightRemeshKey'
+-import { buildEntityRenderHints } from './boatRenderHints'
++import { buildEntityRenderHints, isRideableMinecartEntityName } from './boatRenderHints'
++import { cartOwnTurn } from './minecartImprovements'
+ import { mobLookOf } from './mobVariants'
+ import { localRiderSeat, riderSeats } from './mineflayer/riders'
+ import { fallingBlockTints } from './mineflayer/blockTints'
+@@ -86,6 +87,8 @@ export const connectAppWorldViewToBot = () => {
+       version: bot.version,
+       entityMetadataKeys: bot.registry.entitiesByName[e.name]?.metadataKeys,
+     })
++    // (with Minecart Improvements a cart is drawn by its own angles, else by its rail)
++    if (isRideableMinecartEntityName(e.name)) renderHints.minecartOwnTurn = cartOwnTurn(e)
+     // (its riders' seats, which the renderer keeps them on)
+     if (e.passengers?.length) renderHints.passengerSeats = riderSeats(bot, e)
+     // (the player's own on what it rides and does not drive: the camera there, on the vehicle drawn — the renderer's
+diff --git a/src/boatRenderHints.ts b/src/boatRenderHints.ts
+index a3f7b9e..469d220 100644
+--- a/src/boatRenderHints.ts
++++ b/src/boatRenderHints.ts
+@@ -37,6 +37,8 @@ export type VehicleRenderHints = {
+   passengerSeats?: Array<{ id: number, x: number, y: number, z: number }>
+   /** (Orthros) the local player's seat while it rides this without driving it (riders.ts localRiderSeat): the camera's */
+   localRiderSeat?: { x: number, y: number, z: number }
++  /** (Orthros) a minecart moved with the Minecart Improvements experiment: its own angles turn it (minecartImprovements.ts cartOwnTurn) */
++  minecartOwnTurn?: 'yRot' | 'spawn'
+   boatWaterPatchVisible?: boolean
+   boatPaddleLeft?: boolean
+   boatPaddleRight?: boolean
+@@ -302,6 +304,9 @@ export function buildEntityRenderHints (
+   if (isRideableMinecartEntityName(entity.name)) {
+     renderHints.passengerIds = passengerIds
+     renderHints.passengerLayout = 'minecart'
++    // (Orthros) the ridden cart's height by its seat too, as its place is: the server's latest one ran up a slope ahead of
++    // the rest of it, off its rail
++    if (renderHints.localVehicleSeatOffset) renderHints.localVehicleVerticalCameraLock = 'horse'
+   }
+ 
+   if (isRideableHorseEntityName(entity.name)) {
+diff --git a/src/minecartImprovements.ts b/src/minecartImprovements.ts
+index 22e15f5..cba17c5 100644
+--- a/src/minecartImprovements.ts
++++ b/src/minecartImprovements.ts
+@@ -110,6 +110,11 @@ class MinecartSteps {
+   clear () { this.carts.clear() }
+ }
+ 
++/** the carts a step has turned: their yaw is their yRot (below), not yet that of a cart only spawned */
++const turned = new WeakSet<object>()
++/** How a cart is drawn (the renderer's minecartOwnTurn): by its own angles with this experiment, else (undefined) by its rail */
++export const cartOwnTurn = (cart: object) => minecartImprovementsOn() ? turned.has(cart) ? 'yRot' : 'spawn' : undefined
++
+ /** Installed with each connection: the flags recorded, the carts' steps applied to their entities. */
+ export const connectMinecartImprovements = (bot: Bot) => {
+   flags.clear()
+@@ -131,6 +136,7 @@ export const connectMinecartImprovements = (bot: Bot) => {
+       // (the cart is drawn at +yRot and -xRot with this behaviour — AbstractMinecartRenderer.newRender — where the entity's
+       // yaw is, for the old one, 180 - yRot: so the yaw here is yRot itself; the pitch, mineflayer's own)
+       entity.yaw = euclideanMod(pose.yaw * Math.PI / 180, TWO_PI)
++      turned.add(entity)
+       entity.pitch = euclideanMod(-pose.pitch * Math.PI / 180 + Math.PI, TWO_PI) - Math.PI
+       bot.emit('entityMoved', entity)
+     }
+diff --git a/src/minecartPlacement.test.ts b/src/minecartPlacement.test.ts
+new file mode 100644
+index 0000000..3518685
+--- /dev/null
++++ b/src/minecartPlacement.test.ts
+@@ -0,0 +1,36 @@
++import * as THREE from 'three'
++import { expect, test } from 'vitest'
++import { getRailShapeTable } from 'minecraft-renderer/src/three/cameraCollisionSolidity'
++import { RAIL_SHAPES, minecartTransform } from 'minecraft-renderer/src/three/entity/minecartPlacement'
++
++const shapeOf = (version: string, state: number) => RAIL_SHAPES[getRailShapeTable(version)[state] - 1]
++
++test('a rail\'s shape by its state, before and after the flattening', () => {
++  // (1.12.2: id << 4 | data; a powered rail's fourth bit is its power)
++  expect([66 << 4 | 1, 66 << 4 | 9, 27 << 4 | 4, 27 << 4 | 12, 157 << 4 | 2, 1 << 4].map(s => shapeOf('1.12.2', s))).toEqual(['east_west', 'north_east', 'ascending_north', 'ascending_north', 'ascending_east', undefined])
++  // (1.21.4: shape then waterlogged; powered, shape, waterlogged)
++  expect([4749, 4750, 4768, 1987, 1999, 2010].map(s => shapeOf('1.21.4', s))).toEqual(['north_south', 'north_south', 'north_east', 'north_south', 'north_south', 'ascending_south'])
++})
++
++test('a cart is drawn on its rail whatever its yaw: along it, tilted on a slope, turned in a curve; off it, by its yaw', () => {
++  const place = (shape: string | undefined, at: { x: number, y: number, z: number }, improved = false) => {
++    const rail = RAIL_SHAPES.indexOf(shape!)
++    const m = minecartTransform(new THREE.Matrix4(), at, { yaw: 0.3, pitch: 0, improved }, 0, { x: 0, y: 0, z: 0 }, (x, y, z) => (x === 0 && y === 10 && z === 0 ? rail : -1))
++    const middle = new THREE.Vector3(0, 0.375, 0).applyMatrix4(m)
++    const ahead = new THREE.Vector3(1, 0.375, 0).applyMatrix4(m).sub(middle)
++    // (its long side has no sense: the same line either way)
++    if (ahead.x < -1e-6 || (Math.abs(ahead.x) < 1e-6 && ahead.z < 0)) ahead.negate()
++    return [middle.x + at.x, middle.y + at.y - 0.375, middle.z + at.z, ahead.x, ahead.y, ahead.z].map(v => Math.round(v * 100) / 100 + 0)
++  }
++  const up = 0.71
++  expect(place('north_south', { x: 0.4, y: 10, z: 0.5 })).toEqual([0.5, 10.06, 0.5, 0, 0, 1])
++  expect(place('east_west', { x: 0.5, y: 10, z: 0.6 })).toEqual([0.5, 10.06, 0.5, 1, 0, 0])
++  expect(place('ascending_east', { x: 0.5, y: 10.5, z: 0.5 })).toEqual([0.5, 10.56, 0.5, up, up, 0])
++  expect(place('ascending_west', { x: 0.5, y: 10.5, z: 0.5 })).toEqual([0.5, 10.56, 0.5, up, -up, 0])
++  expect(place('ascending_south', { x: 0.5, y: 10.5, z: 0.5 })).toEqual([0.5, 10.56, 0.5, 0, up, up])
++  expect(place('ascending_north', { x: 0.5, y: 10.5, z: 0.5 })).toEqual([0.5, 10.56, 0.5, 0, -up, up])
++  expect(place('south_east', { x: 0.75, y: 10, z: 0.75 })).toEqual([0.75, 10.06, 0.75, up, 0, -up])
++  const byYaw = [0.5, 10, 0.5, 0.96, 0, -0.3]
++  expect(place(undefined, { x: 0.5, y: 10, z: 0.5 })).toEqual(byYaw)
++  expect(place('north_south', { x: 0.5, y: 10, z: 0.5 }, true)).toEqual(byYaw)
++})
+diff --git a/src/mineflayer/entityPrediction.ts b/src/mineflayer/entityPrediction.ts
+index ff4c218..ad995d2 100644
+--- a/src/mineflayer/entityPrediction.ts
++++ b/src/mineflayer/entityPrediction.ts
+@@ -19,7 +19,8 @@ const SYNCED = ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate',
+ // entity there before (a hovering happy ghast, a text display, an end crystal by the spawn) had already fallen, for good
+ customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
+   const dropPrediction = (e: Entity) => {
+-    const noGravity = bot.registry.entitiesByName[e.name ?? '']?.metadataKeys?.indexOf('no_gravity') ?? -1
++    // (the sixth of every entity's fields since 1.10, where minecraft-data names none: before 1.19.4)
++    const noGravity = bot.registry.entitiesByName[e.name ?? '']?.metadataKeys?.indexOf('no_gravity') ?? (bot.registry.version['>=']('1.10') ? 5 : -1)
+     // (nor a rider: its vehicle carries it — riders.ts seats it —, nor one with NoGravity)
+     if (!movedByTheClient.test(e.name ?? '') || e.vehicle || (noGravity >= 0 && (e.metadata?.[noGravity] as unknown) === true)) bot.entityPhysics?.contexts.delete(e.id)
+   }

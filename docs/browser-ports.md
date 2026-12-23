@@ -4523,7 +4523,7 @@ Source patch `0136-recipe-book-keyboard.patch` moves focus to the recipe book on
 
 Source patch `0137-inventory-keyboard.patch` makes Tab move between inventory slot groups and the arrow keys move within each group. Enter and Space use the primary click. Control uses the secondary click and Shift moves the stack between the player inventory and the container or hotbar. Moving with the arrow keys while holding Enter or Space spreads the carried stack. The player's hotbar, off-hand and drop bindings act on the focused slot. The narrator reads the item and its position using a local voice. Creative tabs and their item grid support keyboard focus. [Minecraft Java Edition 26.4 accessibility changes](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)
 
-Source patch `0167-keyboard-and-menus.patch` (r18) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A list that scrolls has one place in that order: all its rows, those out of sight too, then what is under it. Enter on a focused button is the button's: the operator screens and Language, whose own Enter is Done, leave it alone (`isButtonEnter`, as `Screen.keyPressed` asks the focused widget first). A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world, a dialog's choice or a row of the customisation screens' lists, with a layer's height and, as the list takes the focus, `narration.selection.usage`; a value shown alone, a game rule's or an experiment's, with its name: `data-narration`, the game's `withCustomNarration`), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only.
+Source patch `0167-keyboard-and-menus.patch` (r18) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A list that scrolls has one place in that order: all its rows, those out of sight too, then what is under it. Enter on a focused button is the button's: the operator screens and Language, whose own Enter is Done, leave it alone (`isButtonEnter`, as `Screen.keyPressed` asks the focused widget first). A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world, a dialog's choice or a row of the customisation screens' lists, with a layer's height and, as the list takes the focus, `narration.selection.usage`; a value shown alone, a game rule's or an experiment's, with its name: `data-narration`, the game's `withCustomNarration`), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, since r22 with its pitch, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only (carts at rest seen on one in r22).
 
 Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock. The other animals': "Every animal's and monster's own poses".
 
@@ -4768,9 +4768,8 @@ the page's code chunks held 5 s after the bot's creation to stand for the slow l
 
 Not changed, and why:
 
-- **TNT minecart's body unseen between flashes** (26.4 multiplayer): the same on r20, where there is no flash at all — the
-  body shows in some frames only, the TNT block lower in the others; not reproduced here, left to look at with the game's
-  `MinecartRenderer` (its place on the rail).
+- **TNT minecart's body unseen between flashes** (26.4 multiplayer): the same on r20, where there is no flash at all; not
+  reproduced here. Found and fixed in r22 (`0199` below): the body was not drawn until its own copy of the texture was decoded.
 - **Blue quads one frame after a TNT minecart's explosion**: seen once in three runs on r21, none on r20 (one run); not
   reproduced.
 - **A black title screen for the first seconds at 85 KB/s**: the panorama's six images come after the title screen, as the
@@ -4784,7 +4783,7 @@ Not changed, and why:
 
 ### Minecraft client r22
 
-Source patches `0192` to `0198` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
+Source patches `0192` to `0199` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
 the game's commands, a jukebox's notes —, one file per part, all three on Space Squid:
 
 | patch | what it does | where |
@@ -4796,6 +4795,7 @@ the game's commands, a jukebox's notes —, one file per part, all three on Spac
 | `0196-r22-assembly` | what the reviews had left (below) | this section |
 | `0197-r22-fixes` | what the reviews of the assembled state found: rails on a piston, the entities' data of a LAN guest, a cart left behind, a cart sent to another world, the fire's rule (below) | this section |
 | `0198-r22-evening` | the defects of an evening's replay of the assembled state: the hopper in its cart, a dedicated server's commands in single player, the search box's focus (below) | this section |
+| `0199-r22-cart-on-its-rail` | every minecart drawn on its rail as the game draws it: along it, tilted on a slope, rolled by a hit (below) | this section |
 
 The three packages were made and reviewed apart, each on r21; their Space Squids were merged as sources, one after the other
 (minecarts, commands, jukebox), so `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that
@@ -4858,7 +4858,33 @@ place. `0193` also changes `browserfs`, `minecraft-worldgen`, `prismarine-provid
 - **The creative inventory's search box keeps the focus** when its tab is clicked again (the tab took it: the next letters closed the screen or opened the
   chat). The game's tabs are no widgets: a click on one takes no focus.
 
-Applied in order on the pinned sources, `0001` to `0198` give the assembled tree file for file (package.json and the lockfile apart,
+`0199`, a cart drawn by its rail (single player and real servers alike, r21 too: the client turned a cart by its entity's yaw alone —
+across a north-south rail at rest, flat on a slope). Read in the 1.12.2, 1.21.4 and 26.4 client jars, the same rule in the three:
+
+- **On its rail, whatever its place and yaw** (`AbstractMinecartRenderer`, `OldMinecartBehavior.getPos` and `getPosOffs`): moved to the rail's line, at
+  the mean height of the points 0.3 block ahead and behind, turned along them, tilted by atan(dy) × 73°, rolled by a hit (its time, damage and
+  direction), with the tiny offset of its id; off the rails by its own yaw. What it carries is part of it. Its entity stays where it is, as the game's: its
+  riders, shadow, name and hitbox do not tilt. The maths are the renderer's `three/entity/minecartPlacement.ts`; the rails come from the blocks the renderer
+  keeps already for the third-person camera (`cameraCollisionBlockCache.ts` `railAt`: only the sections with a rail, by each version's states, 1.12.2's
+  id and data too). A frame costs 0.1 µs for a cart when neither it nor a rail changed, 4 µs for one that moves, nothing for another entity.
+- **With Minecart Improvements** a cart keeps its own rule, its own angles on the rails too, its pitch now with its yaw (it was flat on a slope).
+- **The cart the player rides** is drawn at the height of his seat, as its place was: at the server's last height it ran up a slope ahead of the rest of it.
+- **The cart itself is a pixel higher** (`MinecartModel`: from 1/16 to 11/16 of a block over its place), what it carries unchanged.
+- **A new cart's body is there at once.** Each one decoded a texture of its own, and nothing was drawn of it but its block meanwhile: 1.7 of a primed TNT
+  minecart's 4 seconds at 5 frames a second (r21's "body unseen between flashes"). One texture serves them all now, and the other models of that kind (boats, arrows…).
+- **Older versions**: every kind of cart shows its block with a 1.12.2 client (all were empty: before 1.14 they are one entity, its kind in its spawn's data), a
+  custom block, a hit (not seen in a browser there) and an enderman's block before 1.19.4, whose data minecraft-data does not name.
+- **A falling block has the shade of the block it was**, on its sides, and so has the one it lands as (they were lit alike on every side).
+
+Seen in a browser before and after, in single player (1.21.4) and on scratch vanilla servers, 26.4 and 1.12.2, and on a 26.4 one with
+Minecart Improvements after only: each kind of cart at rest on a north-south and an east-west rail, on a slope each way, in the four curves,
+off the rails; hit; ridden on a slope in first person and with F5. Ridden over a hill of powered rails on 26.4, its drawn place read at each frame: on the rail in all of them.
+Blocks carried since `0198`, on the 26.4 server: ten kinds falling and as displays beside the same blocks placed, a grass block and a hopper held by endermen, both
+mooshrooms, a primed TNT, a snow golem's pumpkin. Not done: the sides of the other entities (a display's, a TNT's, a cart's block, every mob) are lit alike, where
+the game darkens them; with a 1.12.2 client a snow golem (`snowman` then) is the dim box of an entity without a model.
+Unit test: `src/minecartPlacement.test.ts` (the rails' states before and after 1.13, a cart on each kind of rail).
+
+Applied in order on the pinned sources, `0001` to `0199` give the assembled tree file for file (package.json and the lockfile apart,
 which the build derives). Checked on it (2026-12-23), without a browser: `squid-check.mjs`, `squid-redstone-check.mjs`,
 `squid-minecart-check.mjs` (37 scenarios as vanilla, the saves with 800 number keys of 1.8, the versions),
 `squid-commands-check.mjs` (1,884 lines as vanilla, 52 of them the commands on minecarts, recorded for this assembly on a vanilla
@@ -4875,6 +4901,7 @@ this Space Squid, its mineshafts' carts, one of them broken, its player on a car
 of the assembled server (Node): 0.06 ms with nothing about (r21: 0.06), 0.23 with ten carts, 0.69 with thirty items more. In a browser (SwiftShader, one page,
 fr-FR): a rail lifted by a piston, three stacks on the ground and a cart drawn, the world opened again; no page error, no request
 outside the site. A LAN guest's packets were read again in Node, 14 versions from 1.8.8 to 1.21.6; no second browser.
+With `0199`, `tsc`, the client's unit tests, `squid-check.mjs`, `squid-minecart-check.mjs` and `make test` again: 648.4 KB before the title screen, 1,778.9 more for a join.
 
 ### The inventory screens after an evening's play
 
