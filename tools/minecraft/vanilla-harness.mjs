@@ -66,7 +66,7 @@ export const openedWindow = (bot) => {
 export async function squidStage(h, world, options = {}) {
   const { Vec3 } = h.req('vec3');
   // (every scenario's place ticking, as the vanilla server's chunks are forced to: within the simulation distance)
-  const { serv, bot, player, stop } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12, ...options });
+  const { serv, bot, player, stop, join } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12, ...options });
   serv.stopTickInterval();
   const engine = serv.redstone;
   if (!engine) throw new Error('Space Squid runs no redstone (serv.redstone)');
@@ -83,7 +83,7 @@ export async function squidStage(h, world, options = {}) {
   await cmd(`fill 0 ${FLOOR_Y} 0 31 ${FLOOR_Y} 127 stone`);
   await player.teleport(new Vec3(-2, FLOOR_Y + 1, 0));
   return {
-    serv, bot, player, engine, S, L, errors, cmd, stop, actions: playerActions(bot, Vec3), windowId: openedWindow(bot),
+    serv, bot, player, engine, S, L, errors, cmd, stop, join, actions: playerActions(bot, Vec3), windowId: openedWindow(bot),
     state: (p) => { const s = L.getBlockState(new Vec3(...p)); return stateString(S.name(s), S.props(s)); },
     async tick() { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); }
   };

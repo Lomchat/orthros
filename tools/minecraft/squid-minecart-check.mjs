@@ -1394,7 +1394,7 @@ async function extras() {
   await player.teleport(at(8.5, Y, 30.5));
   await sleep(300);
 
-  // ---- saved on what is not ridden here (a world of the game's left on a horse, in a boat with a chest): nowhere else in the
+  // ---- saved on what is not ridden here (a world of the game's left on a camel, in a boat with a chest): nowhere else in the
   // world's data than the player's, it is put with its chunk's entities, once, whole, and stays there; so is a cart left far
   // behind (clients before r22 kept what a player was once saved on), the player where they were
   const nbt = req('prismarine-nbt');
@@ -1406,7 +1406,7 @@ async function extras() {
   const string = (value) => ({ type: 'string', value }), compound = (value) => ({ type: 'compound', value });
   const saddle = compound({ id: string('minecraft:saddle'), count: { type: 'int', value: 1 } });
   await leave();
-  for (const [n, vehicle] of [[1, { id: string('minecraft:horse'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:oak_chest_boat'), Items: { type: 'list', value: { type: 'compound', value: [{ Slot: { type: 'byte', value: 3 }, ...saddle.value }] } } }], [3, { id: string('minecraft:minecart') }]]) {
+  for (const [n, vehicle] of [[1, { id: string('minecraft:camel'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:oak_chest_boat'), Items: { type: 'list', value: { type: 'compound', value: [{ Slot: { type: 'byte', value: 3 }, ...saddle.value }] } } }], [3, { id: string('minecraft:minecart') }]]) {
     const data = await readPlayer();
     const UUID = { type: 'intArray', value: [11, 22, 33, n] };
     const here = data.value.Pos.value.value, far = n === 3 ? 90 : 0;
