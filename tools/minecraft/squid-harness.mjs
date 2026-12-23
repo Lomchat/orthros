@@ -1,9 +1,10 @@
 // The web client's single player (Space Squid: @zardoy/flying-squid, Orthros' patch of it) and a mineflayer bot, both
 // from a built client tree (dev.sh's or build.sh's), joined in memory as the client joins them (its customServer.ts and
 // customClient.js): what squid-check.mjs and squid-redstone-check.mjs run their checks on, without a browser.
-//   const h = loadSquid(tree, { squid, anvil })   squid / anvil: an editable copy of the dependency (dev.sh dep-patch) run
-//                                                 in place of the installed one — its own requires answered from the
-//                                                 installed package's place —, to check a change before it is committed
+//   const h = loadSquid(tree, { squid, anvil, windows })   an editable copy of the dependency (dev.sh dep-patch; anvil:
+//                                                 prismarine-provider-anvil, windows: prismarine-windows) run in place of
+//                                                 the installed one — its own requires answered from the installed
+//                                                 package's place —, to check a change before it is committed
 //   const { serv, bot, player, stop } = await h.start(worldFolder, options, before)
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
@@ -41,12 +42,11 @@ const redirect = (installed, copy) => {
   };
 };
 
-export function loadSquid(tree, { squid, anvil } = {}) {
+export function loadSquid(tree, { squid, anvil, windows } = {}) {
   const req = createRequire(path.join(tree, 'package.json'));
   if (squid) redirect(path.dirname(req.resolve('flying-squid/package.json')), squid);
-  if (anvil) {
-    const squidReq = createRequire(req.resolve('flying-squid/package.json'));
-    redirect(path.dirname(squidReq.resolve('prismarine-provider-anvil/package.json')), anvil);
+  for (const [name, copy] of Object.entries({ 'prismarine-provider-anvil': anvil, 'prismarine-windows': windows })) {
+    if (copy) redirect(path.dirname(createRequire(req.resolve('flying-squid/package.json')).resolve(`${name}/package.json`)), copy);
   }
   // (the bot's physics is off: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the client
   // bundles from its TypeScript sources — a stub answers its require)

@@ -5176,7 +5176,7 @@ a banner's patterns, a trim, a bundle or a filled shulker box came back plain wh
   waxed, a lectern with a signed book and a banner's patterns).
 - **Worlds of 1.13 to 1.17** keep their block entities through a save (the dependency patch of prismarine-provider-anvil:
   its writers of those versions' chunks never wrote `TileEntities`, which it reads back): a chest's items, a sign's text
-  were lost each time such a world was saved. The writer of 1.8 to 1.12 still writes none.
+  were lost each time such a world was saved. The writer of 1.8 to 1.12 does since r22.
 
 Checked in Node on the real path (`tools/minecraft/squid-check.mjs`, its `signsBooksBlockEntities`): the signs of each kind,
 both sides, dye, glow ink and wax, a line refused from another player, a wall sign dug in survival, a book written then
@@ -10376,14 +10376,17 @@ no account of the game's publisher — single player (an Orthros account's priva
     counts none), and saves at the pause (as before), on /save, as the page is hidden or closed (`visibilitychange`,
     `pagehide`: best effort, a closing page does not wait) and at Save and Quit. The client's 2 s autosave option and
     Space Squid's own 60 s clock save are gone. Between saves the world's changed chunks are still written every second
-    (prismarine-world) and now its players a second after them or after an inventory change — the browser's stand-in for
+    (prismarine-world), its players and its entities with them, all as they are at that moment (`serv.saveTogether`; until
+    r22 the players a second later, and a cart's contents not at all), and all of them a second after an inventory or what a
+    cart holds changed — the browser's stand-in for
     the save the game makes as its window closes: a page closed without leaving the world brings back a block mined and
-    its item in the inventory together (the player's file was written every 60 s, and a load took level.dat's older
-    copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
+    its item in the inventory together, a chest emptied and the cart its items went to (the player's file was written every
+    60 s, and a load took level.dat's older copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
     after its writes; each world's flushes now run one after the other). A player still logging in, or a LAN guest
     leaving during its join, is not saved (its inventory was written empty).
   - *The creatures, the stacks on the ground, the orbs* (r18, `modules/entityStore.js`): saved with the world as the game
-    keeps them (EntityStorage: an `entities/` folder beside each dimension's chunks, worlds of 1.17 and later), read when a
+    keeps them (EntityStorage: an `entities/` folder beside each dimension's chunks; before 1.17, since r22, in the chunk's
+    own `Level.Entities` as those versions have them — prismarine-provider-anvil's patch reads and writes it), read when a
     player gets their chunk, put away when nobody has it any more — they were in memory only: a world left lost its
     farms. A save takes them all as they are at one moment before it writes the first chunk (a cow walking on meanwhile
     would be in the chunk it left). What Space Squid does not play (an item frame of a world made by the game) is written
@@ -10795,8 +10798,21 @@ no account of the game's publisher — single player (an Orthros account's priva
   alone in the player's `RootVehicle`, back under the player when the world opens. A `RootVehicle` that is not ridden here (a
   world of the game's left on a horse, in a boat with a chest) is nowhere else in the world's data: as the world opens it is
   put with its chunk's entities (`serv.keepEntity`: a horse stands there, a boat is kept as it was read), and leaves the
-  player's data once written there. (Entities are saved from 1.17 on, as Space Squid's others; before, that
-  `RootVehicle` stays in the player's data, untouched.)
+  player's data once written there. In every version (`modules/entityStore.js`: before 1.17 the entities are in their chunk's
+  own data, with that version's ids, health and UUIDs).
+  *Nothing a cart holds lost nor doubled* (the review of 2026-12-23): a cart counts the changes of what it holds
+  (`revision`), which the save made as the game goes looks at, and which asks for one — a page killed after 64 diamonds were
+  put in a cart had them nowhere, six hopper carts under full chests lost 1,900 emeralds of 10,000 in 20 s; copies of the
+  world's files taken while they run now hold every one —. In the page, a file written goes to IndexedDB whole, and each
+  chunk saved asked for it four times: under a slow page those copies queued for up to a minute in front of the players' file
+  and the entities'; a file now has one on its way and one after it at most (`src/browserfs.ts`, and browserfs' patch, whose
+  `sync` forgot what was written while it ran). A number read as `CompoundTag` reads it, whatever type it was
+  written with (`lib/nbtValues.js`: `{Fuel:100000}` is -31072), an entity that cannot be written left out with a word in the
+  log, and a region file's writes going on after one that failed (prismarine-provider-anvil: one such `/summon` stopped every
+  later save of its region). A right click on a stack of the player's own with a container open put the half that stays
+  over another slot of that container (prismarine-windows' `splitSlot`: a server's window shares its stacks, and their slot
+  numbers, with the inventory; a chest's too, since single player has windows). An item this version does not know leaves its
+  slot to what a player puts there.
   The versions: exact in 1.21.4. In the others single player offers, down to 1.8.8, the same carts, riding and rails; Space
   Squid's redstone is 1.21.4's alone, so there the engine runs with the rails only (`redstone/railsOnly.js`), powered by
   what stands still: a redstone torch, a redstone block, a lever, a button or a wire set powered. (1.8 to 1.12 worlds
@@ -10833,8 +10849,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   `player.vehicleInput`; `serv.entityToNbt(e)`, `serv.entityFromNbt(world, nbt)`; `serv.itemUseOnHandlers` for an item used on a
   block that is not a block itself. A kind's item is placed, dispensed and dropped, its NBT saved, by being in `kinds`.
   Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
-  other kind (a hopper's the most: 0.6 with 40 items about); single player's chunk 216.7 KB in brotli, 194.2 before (r21).
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~2 min): 35 scenarios whose
+  other kind (a hopper's the most: 0.6 with 40 items about); single player's chunk 217.9 KB in brotli, 194.2 before (r21).
+  The save made as the game goes: once a second at most, 0.1 ms when nothing changed, 8 ms for twelve full carts that all did.
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~3 min): 35 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
@@ -10851,7 +10868,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   `network` ones were read on the running game, 2 or 5 ticks a second. Then a
   world left while riding and opened again, what breaks a cart and what it leaves, the place its rider is told, teleports, deaths and respawns, a horse and
   a chest boat the player was saved on; each kind saved and read again, a loot table, a window and what leaves it, TNT set
-  off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; and the
+  off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; what
+  carts hold after a page closed without leaving the world, after values out of range (as a vanilla server reads them), after
+  clicks in a window, and the entities of each version saved, read twice, taken away, put away with their chunk; and the
   same loop, then each kind, in
   1.21.6, 1.20.4, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol (every version single player offers passed
   once). `squid-redstone-check.mjs` shares the vanilla server and the stage (`vanilla-harness.mjs`).
@@ -10867,12 +10886,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   block: a chest's opened with the right button ("Wagonnet de stockage"), emptied; coal in a furnace's: lit, smoking, on its
   way; a command block's screen with its command, edited, run on an activator rail (its answer in grey in the chat); TNT
   flashing on another, its crater, the rails left over it; the world left and opened again with them; no page error, no
-  request outside the site.
+  request outside the site. And its process killed (`Page.crash`) 3.5 s after 64 diamonds and half a stack of iron went into a
+  chest's by its window, a hopper's emptying 20 stacks beside it: the world opened again with every item once (the drawing
+  held to one image a second meanwhile: at SwiftShader's 8 a second, the page's thread always busy, the storage is some 15 s
+  behind, and what those seconds changed is lost).
   With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
   server refused was counted as walked; a `piston` pushing a cart. Not done: a hopper's cart under a furnace or a brewing stand
   (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
   cart through a Nether portal (a rider does not go through either); boats and mounts;
-  the experiment's own behaviour; a cart does not burn in the client's eyes; entities saved before 1.17.
+  the experiment's own behaviour; a cart does not burn in the client's eyes.
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world

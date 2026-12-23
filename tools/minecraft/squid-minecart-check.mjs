@@ -7,13 +7,15 @@
 // count, a spawner's delay — read with it. Then what a trace does not show: (extras) what the players are told, a world saved
 // and opened again while riding, mobs saved as passengers, what breaks a cart and what it leaves, the place its rider is told
 // when it goes, a rider's fall and its respawn, a vehicle that is not played kept; (kinds) each kind saved, a loot table, a
-// window, TNT set off, a command edited, a mineshaft's cart; (versions) the older ones.
-//   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--only <scenario>,…] [--print]
+// window, TNT set off, a command edited, a mineshaft's cart; (saves) what a cart holds never lost nor doubled: by a page
+// closed without leaving the world, by a value out of range, by a click, in the versions before 1.17; (versions) the older
+// ones.
+//   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--anvil <copy>] [--windows <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> --vanilla [--port 26101]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-harness.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
 //     at a time (/tick) — but a cart a player rides, which the game never freezes, and what the clients are told: read on the running game, slowed
 //     down
-// --squid: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
+// --squid, --anvil, --windows: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -26,10 +28,10 @@ import { FLOOR_Y, playerActions, squidStage, useCommand, vanillaServer, vanillaS
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
-const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--squid', '--only', '--port', '--versions'].includes(args[i - 1]))) ?? '.');
+const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--squid', '--anvil', '--windows', '--only', '--port', '--versions'].includes(args[i - 1]))) ?? '.');
 const TRACES = path.join(here, 'squid-minecart-traces.json');
 const scratch = `/tmp/orthros-scratch/squid-minecart-check/${process.pid}`;
-const h = loadSquid(tree, { squid: arg('--squid') });
+const h = loadSquid(tree, { squid: arg('--squid'), anvil: arg('--anvil'), windows: arg('--windows') });
 const { Vec3 } = h.req('vec3');
 const snbt = h.req('flying-squid/dist/lib/snbt');
 
@@ -1397,7 +1399,7 @@ async function extrasKinds() {
     furnace_minecart: '{Fuel:7200s,PushX:0.5d,PushZ:-0.25d}',
     tnt_minecart: '{fuse:900,explosion_power:2.5f,explosion_speed_factor:3.0f}',
     command_block_minecart: '{Command:"say été",SuccessCount:3,TrackOutput:1b,LastOutput:\'{"text":"fait"}\'}',
-    spawner_minecart: '{Delay:77s,MinSpawnDelay:10s,MaxSpawnDelay:20s,RequiredPlayerRange:2s,SpawnPotentials:[{weight:2,data:{entity:{id:"minecraft:cave_spider"}}}],SpawnData:{entity:{id:"minecraft:pig",Health:3.0f}}}'
+    spawner_minecart: '{Delay:77s,MinSpawnDelay:10s,MaxSpawnDelay:20s,SpawnCount:4s,MaxNearbyEntities:6s,RequiredPlayerRange:2s,SpawnPotentials:[{weight:2,data:{entity:{id:"minecraft:cave_spider"}}}],SpawnData:{entity:{id:"minecraft:pig",Health:3.0f}}}'
   };
   const read = (c) => { const { UUID, Pos, Motion, FallDistance, OnGround, HasTicked, ...rest } = serv.entityToNbt(c); return rest; };
   const saved = {};
@@ -1523,6 +1525,267 @@ async function extrasKinds() {
   process.stderr.write('kinds: a mineshaft\'s cart, once\n');
 }
 
+/** the version's own names and forms of what the checks below summon */
+const idOf = (serv, kind) => {
+  const { version } = serv.mcData;
+  const old = { chest: 'MinecartChest', hopper: 'MinecartHopper', furnace: 'MinecartFurnace', tnt: 'MinecartTNT', command_block: 'MinecartCommandBlock', spawner: 'MinecartSpawner' };
+  return version['<']('1.11') ? old[kind] : kind === 'command_block' && version['<']('1.13') ? 'commandblock_minecart' : `${kind}_minecart`;
+};
+/** What a cart holds is never lost nor doubled (the review of 2026-12-23): the save made as the game goes (world.js
+ * saveTogether), what a page closed without leaving the world has then; a value out of its type's range in a /summon, which
+ * stopped every later save of its region; a click in a window; an item this version does not know; the worlds whose entities
+ * are in their chunks (before 1.17) */
+async function saves() {
+  let last;
+  const newItem = (serv, name, count) => new serv.PrismarineItem(serv.mcData.itemsByName[name].id, count);
+  const open = async (folder, version, options = {}) => {
+    const world = await h.start(folder, { gameMode: 0, version, 'view-distance': 2, 'simulation-distance': 12, savingInterval: undefined, ...options }, (serv) => serv.stopTickInterval());
+    last = world;
+    const { serv, bot, player } = world;
+    if (serv.mcData.version['>=']('1.21.2')) playerActions(bot, Vec3);
+    const warned = [];
+    serv.warn = (m) => warned.push(String(m));
+    const carts = () => [...serv.vehicles.all].sort((a, b) => a.position.x - b.position.x);
+    return {
+      ...world, warned, carts,
+      item: (name, count) => newItem(serv, name, count),
+      tick: async (n = 1) => { for (let i = 0; i < n; i++) { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); } },
+      set: (x, y, z, name) => { const b = serv.mcData.blocksByName[name]; return serv.setBlock(player.world, new Vec3(x, y, z), serv.supportFeature('theFlattening') ? b.defaultState : b.id << 4); },
+      async summon(kind, x, y, z, nbt = '{}') {
+        const before = new Set(serv.vehicles.all);
+        await useCommand(serv, player, `summon ${idOf(serv, kind)} ${x} ${y} ${z} ${nbt}`);
+        return [...serv.vehicles.all].find((c) => !before.has(c));
+      },
+      async fill(x, y, z, block, items) { serv.containers.writeSlots(await serv.containers.entityAt(player.world, new Vec3(x, y, z), block), items); player.world.saveAt(new Vec3(x, y, z)); },
+      async openCart(cart) {
+        bot._client.write('use_entity', { target: cart.id, mouse: 0, hand: 0, sneaking: false, x: 0, y: 0, z: 0 });
+        await until('the cart\'s window', () => player.customWindow && bot.currentWindow);
+      },
+      /** how many of each item there are: the player's, the carts', the containers', on the ground */
+      sums() {
+        const n = {};
+        const add = (item) => { if (item) n[item.name] = (n[item.name] ?? 0) + item.count; };
+        player.inventory.slots.forEach(add);
+        for (const c of serv.vehicles.all) c.slots?.forEach(add);
+        for (const { column } of player.world.getColumns()) for (const be of Object.values(column.blockEntities ?? {})) if (be?.Items) serv.containers.readSlots(be, 27).forEach(add);
+        for (const e of Object.values(serv.entities)) if (/^item$/i.test(e.name) && e.item) add(e.item);
+        return n;
+      }
+    };
+  };
+  const at = (x, y, z) => new Vec3(x, y, z);
+  /** a stone floor under y, the player on it beside the carts */
+  const y = Y;
+  const stand = async (w) => {
+    for (let x = 0; x <= 15; x++) for (let z = 0; z <= 15; z++) await w.set(x, y - 1, z, 'stone');
+    await w.player.teleport(at(4.5, y, 6.5));
+    await sleep(300);
+  };
+
+  const failures = [];
+  const part = async (name, run) => {
+    try { await run(); } catch (e) { failures.push(`${name}: ${e.message}`); await last?.stop().catch(() => {}); return; }
+    process.stderr.write(`saves: ${name}\n`);
+  };
+
+  // ---- a page closed as it is (its files as they are then), its world opened again: what went from the inventory to a cart, from a
+  // chest to a hopper's cart, from the ground to one, from a cart to a hopper, in one place each
+  for (const version of ['1.21.4', '1.16.5']) await part(`${version}, a page closed without leaving the world loses and doubles nothing`, async () => {
+    const folder = path.join(scratch, `crash-${version}`), left = `${folder}-left`;
+    const w = await open(folder, version);
+    const { serv, bot, player } = w;
+    await stand(w);
+    player.inventory.updateSlot(9, w.item('diamond', 64));
+    const chest = await w.summon('chest', 4.5, y, 4.5);
+    const fromChest = await w.summon('hopper', 7.5, y, 4.5);
+    await w.set(7, y + 1, 4, 'chest');
+    await w.fill(7, y + 1, 4, 'chest', [w.item('emerald', 64)]);
+    await w.summon('hopper', 1.5, y, 4.5);
+    await w.set(10, y, 4, 'hopper');
+    const over = await w.summon('chest', 10.5, y + 1, 4.5, '{NoGravity:1b}');
+    over.slots[3] = w.item('gold_ingot', 20);
+    await serv.saveEverything();
+    await w.openCart(chest);
+    await bot.clickWindow(27, 0, 1);
+    await until('the diamonds in the cart', () => chest.slots.some((i) => i?.name === 'diamond') && !player.inventory.slots[9]);
+    serv.vehicles.dropAt([...serv.vehicles.all].find((c) => c.position.x === 1.5), w.item('apple', 5));
+    await w.tick(40);
+    const there = w.sums();
+    assert.deepEqual({ ...there, 'in the hopper cart': fromChest.slots[0]?.count }, { diamond: 64, emerald: 64, gold_ingot: 20, apple: 5, 'in the hopper cart': 40 }); // what there is before
+    await sleep(3000);
+    fs.cpSync(folder, left, { recursive: true });
+    await w.stop();
+    const again = await open(left, version);
+    await until(`${version}: the carts back`, () => again.carts().length === 4);
+    assert.deepEqual(again.sums(), there, `${version}: what a page closed without leaving the world kept`);
+    await again.stop();
+  });
+
+  // ---- a value out of its type's range: read as the vanilla 1.21.4 server does (its /data get after the same /summon), and
+  // the others saved with it
+  const RANGES = [
+    ['furnace', '{Fuel:100000}', { Fuel: -31072 }], ['furnace', '{Fuel:3000000000d}', { Fuel: -1 }], ['furnace', '{Fuel:-1.5f}', { Fuel: -2 }], ['furnace', '{Fuel:100000L}', { Fuel: -31072 }], ['furnace', '{Fuel:"5"}', { Fuel: 0 }],
+    ['tnt', '{fuse:3000000000d}', { fuse: 2147483647 }], ['tnt', '{fuse:5000000000L}', { fuse: 705032704 }], ['tnt', '{fuse:-7.5d,explosion_power:300,Fire:70000.9d}', { fuse: -8, explosion_power: 128, Fire: 4464 }],
+    ['chest', '{Fire:100000,Invulnerable:256}', { Fire: -31072, Invulnerable: 0 }],
+    ['spawner', '{Delay:100000}', { Delay: -31072, MinSpawnDelay: 200, SpawnCount: 4 }], ['spawner', '{MinSpawnDelay:50000,MaxSpawnDelay:60000}', { MinSpawnDelay: -15536, MaxSpawnDelay: -5536, SpawnCount: 0 }],
+    ['spawner', '{MaxNearbyEntities:70000,RequiredPlayerRange:-1d,SpawnRange:3000000000d}', { MaxNearbyEntities: 4464, RequiredPlayerRange: -1, SpawnRange: -1 }], ['spawner', '{RequiredPlayerRange:2s,SpawnCount:5}', { RequiredPlayerRange: 16, SpawnCount: 4 }],
+    ['command_block', '{SuccessCount:3000000000d,TrackOutput:256,Command:3}', { SuccessCount: 2147483647, TrackOutput: 1, Command: '' }],
+    ['chest', '{LootTable:"minecraft:nope",LootTableSeed:3.7d}', { LootTableSeed: [0, 3] }],
+    // (written with a suffix that cannot hold it: a text for the game; whatever Space Squid keeps of it, the others are saved)
+    ['furnace', '{Fuel:12s,Other:100000s}', { Fuel: 12 }]
+  ];
+  await part('a value out of range read as the game does, the saves after it whole', async () => {
+    const folder = path.join(scratch, 'ranges');
+    let w = await open(folder, '1.21.4', { savingInterval: false });
+    await stand(w);
+    await w.summon('chest', 1.5, y, 9.5, '{Items:[{Slot:0b,id:"minecraft:diamond",count:64}]}');
+    await w.serv.saveEverything();
+    for (const [i, [kind, nbt]] of RANGES.entries()) await w.summon(kind, 2 + i * 0.5, y, 4.5, nbt);
+    const read = (c, names) => Object.fromEntries(names.map((n) => [n, w.serv.entityToNbt(c)[n]?.value]));
+    const check = (when) => {
+      const all = w.carts().filter((c) => c.position.z === 4.5);
+      for (const [i, [kind, nbt, wanted]] of RANGES.slice(0, when ? -1 : undefined).entries()) assert.deepEqual(read(all[i], Object.keys(wanted)), wanted, `${kind} ${nbt}${when}`);
+    };
+    check('');
+    await w.summon('chest', 1.5, y, 11.5, '{Items:[{Slot:0b,id:"minecraft:emerald",count:64}]}');
+    await w.serv.saveEverything();
+    await w.stop();
+    w = await open(folder, '1.21.4', { savingInterval: false });
+    await until('the carts back', () => w.carts().length >= RANGES.length + 1);
+    check(', read again');
+    assert.deepEqual(w.sums(), { diamond: 64, emerald: 64 }, 'the other carts saved');
+    await w.stop();
+    // (a region file goes on after a write that failed)
+    const anvil = new (h.req('prismarine-provider-anvil').Anvil('1.21.4'))(path.join(scratch, 'ranges'));
+    const nbt = (type, value) => ({ type: 'compound', name: '', value: { a: { type, value } } });
+    await assert.rejects(anvil.saveRaw(0, 0, nbt('short', 100000)));
+    await anvil.saveRaw(0, 0, nbt('short', 7));
+    assert.equal((await anvil.loadRaw(0, 0)).value.a.value, 7, 'written after a write that failed');
+    await anvil.close();
+  });
+
+  // ---- a stack of the inventory split (a right click) with a chest and with a cart open, moved with a number key before 1.9: nothing
+  // else of the window changes
+  for (const version of ['1.21.4', '1.8.8']) await part(`${version}, clicks in a window lose and double nothing`, async () => {
+    const w = await open(path.join(scratch, `clicks-${version}`), version, { savingInterval: false });
+    const { serv, bot, player } = w;
+    await stand(w);
+    const cart = await w.summon('chest', 4.5, y, 4.5);
+    cart.slots[17] = w.item('diamond', 6);
+    await w.set(6, y, 4, 'chest');
+    await w.fill(6, y, 4, 'chest', [...new Array(17).fill(null), w.item('emerald', 6)]);
+    player.inventory.updateSlot(17, w.item('iron_ingot', 10));
+    player.inventory.updateSlot(37, w.item('gold_ingot', 3));
+    const before = w.sums();
+    for (const what of ['cart', 'chest']) {
+      if (what === 'cart') await w.openCart(cart);
+      else {
+        void serv.containers.openAt?.(player, player.world, at(6, y, 4));
+        bot._client.write('block_place', { hand: 0, location: { x: 6, y, z: 4 }, direction: 1, cursorX: 8, cursorY: 8, cursorZ: 8, insideBlock: false, worldBorderHit: false, sequence: 1, heldItem: undefined });
+        await until('the chest\'s window', () => player.customWindow);
+      }
+      const window = player.customWindow;
+      // (the inventory's slot 17 is the window's 27 + 17 - 9)
+      const click = (slot, mouseButton, mode) => { bot._client.write('window_click', { windowId: player.windowId, slot, mouseButton, mode, action: 1, stateId: -1, changedSlots: [], cursorItem: undefined, item: { blockId: -1, present: false } }); return sleep(30); };
+      await click(35, 1, 0);
+      assert.deepEqual([window.slots[17]?.count, window.slots[35]?.count, window.selectedItem?.count], [6, 5, 5], `${version}, ${what}: half the stack on the cursor, the ${what}'s own left`);
+      await click(35, 0, 0);
+      if (version === '1.8.8') {
+        // (over the cart's stack: the hotbar's goes to a free place of the player's)
+        await click(17, 1, 2);
+        assert.ok(!window.slots[17] && /diamond|emerald/.test(window.slots[27 + 27 + 1]?.name), `${version}, ${what}: a number key takes it`);
+      }
+      const now = w.sums();
+      assert.deepEqual(now, before, `${version}, ${what}: nothing lost nor doubled`);
+      window.close();
+      await sleep(50);
+    }
+    await w.stop();
+  });
+
+  // ---- an item this version does not know: kept in its slot until something is put there, which is kept then
+  await part('what is put in the slot of an unknown item kept', async () => {
+    const folder = path.join(scratch, 'unknown');
+    let w = await open(folder, '1.21.4', { savingInterval: false });
+    await stand(w);
+    const cart = await w.summon('chest', 4.5, y, 4.5, '{Items:[{Slot:0b,id:"minecraft:nope",count:3},{Slot:5b,id:"minecraft:nope",count:4}]}');
+    w.player.inventory.updateSlot(9, w.item('diamond', 64));
+    await w.openCart(cart);
+    await w.bot.clickWindow(27, 0, 1);
+    await until('the diamonds in the cart', () => cart.slots[0]?.count === 64);
+    await w.serv.saveEverything();
+    await w.stop();
+    w = await open(folder, '1.21.4', { savingInterval: false });
+    await until('the cart back', () => w.carts().length === 1);
+    assert.deepEqual(w.serv.entityToNbt(w.carts()[0]).Items.value.value.map((i) => [i.Slot.value, i.id.value]), [[0, 'minecraft:diamond'], [5, 'minecraft:nope']], 'the player\'s stack kept, and the unknown one nobody replaced');
+    await w.stop();
+  });
+
+  // ---- the entities of every version saved and read: a chest's cart and what it holds, a mob on another, a stack on the ground,
+  // a mob; read twice, once each; what is not played as it was read; one taken away does not come back
+  for (const version of (arg('--versions') ?? '1.21.4,1.16.5,1.12.2,1.8.8').split(',')) await part(`${version}, the entities saved and read`, async () => {
+    const folder = path.join(scratch, `kept-${version}`);
+    let w = await open(folder, version, { savingInterval: false, 'view-distance': 3 });
+    const { mcData } = w.serv;
+    await stand(w);
+    const named = w.item('stone', 7);
+    const chest = await w.summon('chest', 4.5, y, 4.5);
+    chest.slots[0] = named;
+    chest.slots[26] = w.item('diamond', 64);
+    const ridden = w.serv.vehicles.spawn('minecart', w.player.world, at(6.5, y, 4.5));
+    const type = (n) => Object.values(mcData.entitiesByName).find((e) => e.name.toLowerCase() === n);
+    const pig = w.serv.spawnMob(type('pig').id, w.player.world, at(6.5, y, 4.5));
+    w.serv.vehicles.startRiding(pig, ridden, true);
+    const cow = w.serv.spawnMob(type('cow').id, w.player.world, at(8.5, y, 4.5));
+    Object.assign(cow, { health: 3, customMotion: true });
+    w.serv.vehicles.dropAt(chest, w.item('apple', 5));
+    await w.set(2, y, 4, 'chest');
+    await w.fill(2, y, 4, 'chest', [w.item('emerald', 9)]);
+    // (one Space Squid does not play)
+    const frame = { id: { type: 'string', value: mcData.version['<']('1.11') ? 'ItemFrame' : 'minecraft:item_frame' }, Pos: { type: 'list', value: { type: 'double', value: [9.5, y + 1, 9.5] } }, ItemRotation: { type: 'byte', value: 5 } };
+    assert.ok(await w.serv.keepEntity(w.player.world, frame), `${version}: kept`);
+    const what = (list) => list.map((e) => [String(e.name).toLowerCase(), e.vehicleKind, e.item?.name, e.item?.count, e.type === 'mob' ? e.health : undefined, e.vehicle?.vehicleKind].filter((v) => v !== undefined).join(' ')).sort();
+    const entities = () => what(Object.values(w.serv.entities).filter((e) => e.type !== 'player'));
+    const wanted = ['chest_minecart chest_minecart', 'cow 3', 'item apple 5', 'minecart minecart', 'pig 10 minecart'];
+    assert.deepEqual(entities(), wanted, `${version}: before (${entities()})`);
+    const uuid = chest.uuid;
+    for (let i = 0; i < 2; i++) {
+      await w.serv.saveEverything();
+      assert.deepEqual(w.warned.filter((m) => /save|Entit/.test(m)), [], `${version}: saved without a word`);
+      await w.stop();
+      w = await open(folder, version, { savingInterval: false, 'view-distance': 3 });
+      await until(`${version}: the entities back`, () => w.carts().length === 2);
+      await sleep(100);
+      assert.deepEqual(entities(), wanted, `${version}: read again (${i + 1}: ${entities()})`);
+      assert.deepEqual(w.sums(), { stone: 7, diamond: 64, apple: 5, emerald: 9 }, `${version}: what they hold`);
+      assert.equal(w.carts()[0].uuid, uuid, `${version}: the same one`);
+      const files = new (h.req('prismarine-provider-anvil').Anvil(version))(path.join(folder, mcData.version['>=']('1.17') ? 'entities' : 'region'));
+      const chunk = (await files.loadRaw(0, 0)).value;
+      await files.close();
+      const kept = (chunk.Entities ?? chunk.Level.value.Entities).value.value;
+      assert.deepEqual(kept.filter((e) => e.ItemRotation).map((e) => e.ItemRotation.value), [5], `${version}: a frame as it was read`);
+    }
+    w.carts()[0].kill();
+    for (const e of Object.values(w.serv.entities)) if (/^item$/i.test(e.name)) e.destroy();
+    await w.serv.saveEverything();
+    await w.stop();
+    w = await open(folder, version, { savingInterval: false, 'view-distance': 3 });
+    await until(`${version}: the other back`, () => w.carts().length === 1);
+    await sleep(100);
+    assert.deepEqual(entities(), wanted.slice(1).filter((e) => !/^item/.test(e)), `${version}: gone for good`);
+    // (put away with its chunk, and back with it)
+    await w.player.teleport(at(600.5, y, 6.5));
+    await until(`${version}: its chunk left (${w.player.position})`, () => w.carts().length === 0, 12000);
+    await w.serv.saveEverything();
+    await w.player.teleport(at(4.5, y, 6.5));
+    await until(`${version}: its chunk again`, () => w.carts().length === 1);
+    await sleep(100);
+    assert.deepEqual(entities(), wanted.slice(1).filter((e) => !/^item/.test(e)), `${version}: back with its chunk`);
+    await w.stop();
+  });
+  assert.deepEqual(failures, [], `what carts hold is lost or doubled:\n${failures.join('\n')}`);
+}
+
 /** The versions single player offers beside 1.21.4: the same track ridden the same way, and every packet of it written as
  * the version's (a player of a world opened to LAN gets them serialized) */
 async function versions() {
@@ -1620,11 +1883,10 @@ async function versions() {
     // ---- the others, by their name of the version: their NBT, their data told, a hopper's cart under a chest, a chest's window,
     // what they leave (before 1.19 a plain cart and its block)
     player.gameMode = 1;
-    const legacy = mcData.version['<']('1.11') ? { chest: 'MinecartChest', hopper: 'MinecartHopper', furnace: 'MinecartFurnace', tnt: 'MinecartTNT', command_block: 'MinecartCommandBlock', spawner: 'MinecartSpawner' } : {};
     const items = (n) => `Items:[{Slot:0b,id:"minecraft:stone",${mcData.version['>=']('1.20.5') ? 'count:' : 'Count:'}${n}${mcData.version['>=']('1.20.5') ? '' : 'b'}}]`;
     const summon = async (kind, x, z, nbt = '{}') => {
       const before = new Set(serv.vehicles.all);
-      const name = legacy[kind] ?? (kind === 'command_block' && mcData.version['<']('1.13') ? 'commandblock_minecart' : `${kind}_minecart`);
+      const name = idOf(serv, kind);
       await useCommand(serv, player, `summon ${name} ${x}.5 ${y} ${z}.5 ${nbt}`);
       const made = [...serv.vehicles.all].find((c) => !before.has(c));
       assert.equal(made?.vehicleKind, `${kind}_minecart`, `${version}: ${name} summoned`);
@@ -1644,6 +1906,9 @@ async function versions() {
     await summon('command_block', 9, 12, '{Command:"say x"}');
     const tnt = await summon('tnt', 12, 12);
     await serv.hurt(tnt, 1, { cause: 'lava' });
+    // (not before what follows: its time is random)
+    assert.ok(tnt.fuse >= 0, `${version}: lava lights it`);
+    tnt.fuse = 30;
     await summon('spawner', 14, 12);
     const sucking = await summon('hopper', 12, 8);
     await set(12, y + 1, 8, 'chest');
@@ -1698,6 +1963,7 @@ async function main() {
     process.stderr.write('extras: got off by sneaking, a teleport, a kill; what breaks a cart and what it leaves; a rider\'s fall and death\n');
   }
   if (!only || only.includes('kinds')) await extrasKinds();
+  if (!only || only.includes('saves')) await saves();
   if (!only || only.includes('versions')) await versions();
   for (const name of names) {
     const { d, trace, errors, stop } = await squidDriver(name);
