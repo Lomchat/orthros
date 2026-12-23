@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSquid, sleep, until } from './squid-harness.mjs';
 import { CART_PACKETS, compareTraces, recordTraces, vehicleDrivers } from './squid-vehicle-drivers.mjs';
-import { FLOOR_Y, squidStage } from './vanilla-harness.mjs';
+import { FLOOR_Y, playerActions, useCommand } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -187,6 +187,39 @@ const SCENARIOS = {
     await d.cmd(`setblock 27 ${Y} 22 cobweb`);
     await d.ticks(50);
     await d.cmd('kill @e[type=item]');
+  },
+  /** on plates and a tripwire, moved by pistons — aside, up, thrown by slime —, blown away (what cannot be hurt: in the open,
+   * behind a wall) */
+  async moved(d) {
+    for (const [i, plate] of ['oak_pressure_plate', 'stone_pressure_plate', 'light_weighted_pressure_plate'].entries()) await d.cmd(`setblock ${3 + i * 6} ${Y} 3 ${plate}`);
+    await d.cmd(`setblock 20 ${Y} 3 tripwire_hook[facing=east,attached=true]`);
+    await d.cmd(`fill 21 ${Y} 3 23 ${Y} 3 tripwire[attached=true,east=true,west=true]`);
+    await d.cmd(`setblock 24 ${Y} 3 tripwire_hook[facing=west,attached=true]`);
+    await d.cmd(`setblock 19 ${Y} 3 stone`);
+    await d.cmd(`setblock 25 ${Y} 3 stone`);
+    for (const [i, facing] of ['east', 'up'].entries()) await d.cmd(`setblock ${3 + i * 8} ${Y} 12 piston[facing=${facing}]`);
+    await d.cmd(`setblock 20 ${Y} 12 sticky_piston[facing=up]`);
+    await d.cmd(`setblock 20 ${Y + 1} 12 slime_block`);
+    await d.watch([[3, Y, 3], [9, Y, 3], [15, Y, 3], [22, Y, 3], [24, Y, 3]]);
+    for (let i = 0; i < 3; i++) await boat(d, `a${i}`, 3.9 + i * 6, Y + 0.3, 3.9);
+    await boat(d, 'b', 22.5, Y + 1, 3.6);
+    await boat(d, 'c', 4.8, Y, 12.6);
+    await boat(d, 'e', 11.6, Y + 1, 12.4);
+    await boat(d, 'f', 20.5, Y + 2, 12.5);
+    await d.ticks(8);
+    const power = [[3, Y, 13], [11, Y, 13], [20, Y, 13]];
+    for (const p of power) await d.cmd(`setblock ${p.join(' ')} redstone_block`);
+    await d.ticks(25);
+    for (const p of power) await d.cmd(`setblock ${p.join(' ')} air`);
+    await d.ticks(10);
+    await d.cmd(`fill 0 ${Y - 1} 24 31 ${Y - 1} 48 obsidian`);
+    const kept = '{Invulnerable:1b}';
+    await boat(d, 'g', 12.4, Y, 33.1, kept);
+    await d.cmd(`fill 6 ${Y} 35 7 ${Y} 38 obsidian`);
+    await boat(d, 'i', 5.2, Y, 36.6, kept, 'bamboo_chest_raft');
+    await boat(d, 'j', 9.6, Y + 2.2, 37.3, kept);
+    await d.cart('t', 10.5, Y, 36.5, '{fuse:3,explosion_speed_factor:0.0f}', 'tnt_minecart');
+    await d.ticks(25);
   },
   /** put down by hand: on the water, on the ground, on the ice, on grass, against a wall and under a block (no room), in the
    * water from under it, too far, over another one; its name kept, the way the player looks */
@@ -383,6 +416,312 @@ const SCENARIOS = {
   }
 };
 
+// ================================================================================================ what a trace does not show
+const steps = (serv) => async (n = 1) => { for (let i = 0; i < n; i++) { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); } };
+const at = (x, y, z) => new Vec3(x, y, z);
+/** a world of superflat's with a pool of still water, 3 to 13 on each side, `y` its surface */
+const POOL = 60;
+const open = async (folder, options = {}, y = POOL) => {
+  const w = await h.start(folder, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 8, 'max-players': 2, savingInterval: undefined, ...options }, (serv) => serv.stopTickInterval());
+  const { serv, bot, player } = w, { mcData } = serv;
+  if (mcData.version['>=']('1.21.2')) playerActions(bot, Vec3);
+  const warned = [];
+  serv.warn = (m) => warned.push(String(m));
+  const flat = serv.supportFeature('theFlattening');
+  const set = (x, by, z, name) => { const b = mcData.blocksByName[name]; return serv.setBlock(player.world, at(x, by, z), name === 'air' ? 0 : flat ? b.defaultState : b.id << 4); };
+  const item = (name, count = 1) => new serv.PrismarineItem(mcData.itemsByName[name].id, count);
+  const boats = () => [...serv.vehicles.all];
+  return {
+    ...w, warned, mcData, set, item, boats, tick: steps(serv),
+    async pool() {
+      for (let x = 2; x <= 14; x++)
+        for (let z = 2; z <= 14; z++) {
+          await set(x, y - 2, z, 'stone');
+          await set(x, y - 1, z, x === 2 || z === 2 || x === 14 || z === 14 ? 'stone' : 'water');
+        }
+    },
+    async use(e, { mouse = 0, sneaking = false, by = bot } = {}) { by._client.write('use_entity', { target: e.id, mouse, hand: 0, sneaking, x: 0, y: 0, z: 0 }); await sleep(30); },
+    async drive(x, by, z, yaw = 0, by_ = bot) { by_._client.write('vehicle_move', { x, y: by, z, yaw, pitch: 0, onGround: false }); await sleep(20); },
+    async sneak(who = player, by = bot) {
+      const { version } = mcData;
+      if (version['<']('1.21.2')) by._client.write('steer_vehicle', { sideways: 0, forward: 0, jump: 2 });
+      else if (version['>=']('1.21.6')) by._client.write('player_input', { inputs: { shift: true } });
+      else by._client.write('entity_action', { entityId: who.id, actionId: 'start_sneaking', jumpBoost: 0 });
+      await sleep(30);
+      await steps(serv)(1);
+      await sleep(30);
+      who.crouching = false;
+    },
+    /** how many of each item there are: in the player's inventory, on the ground, in the boats */
+    sums() {
+      const all = {};
+      for (const i of [...player.inventory.slots, ...Object.values(serv.entities).filter((e) => /^item$/i.test(e.name)).map((e) => e.item), ...boats().flatMap((b) => b.slots ?? [])]) if (i) all[i.name] = (all[i.name] ?? 0) + i.count;
+      return all;
+    }
+  };
+};
+/** A world left aboard and opened again, with a pig aboard; a chest boat's window by the inventory key and by sneaking, what
+ * it holds after a page closed without leaving the world; two players aboard, the driver leaving, the world closed on both */
+async function extras() {
+  const folder = path.join(scratch, 'extras');
+  let w = await open(folder);
+  await w.pool();
+  await w.player.teleport(at(8.5, POOL + 1, 8.5));
+  await sleep(300);
+  // ---- put down on the water by hand, its stack shrunk in survival; got on, a pig after; driven, the distance counted
+  w.player.gameMode = 0;
+  w.player.inventory.updateSlot(36, w.item('oak_boat'));
+  w.player.heldItemSlot = 0;
+  w.bot._client.write('use_item', { hand: 0, sequence: 1, rotation: { x: 0, y: 60 } });
+  await until('a boat on the water', () => w.boats().length === 1);
+  const [boat_] = w.boats();
+  assert.equal(w.player.inventory.slots[36], null, 'its item gone from the hand');
+  await w.tick(30);
+  await w.use(boat_);
+  assert.equal(w.player.vehicle, boat_, 'got on');
+  const pig = w.serv.spawnMob(w.mcData.entitiesByName.pig.id, w.player.world, boat_.position);
+  assert.ok(w.serv.vehicles.startRiding(pig, boat_), 'a pig after');
+  await w.tick();
+  const before = w.player.stats?.custom?.boat_one_cm ?? 0;
+  const { y } = boat_.position;
+  for (let i = 1; i <= 10; i++) { await w.drive(8.5 - i * 0.2, y, boat_.position.z, 90); await w.tick(); }
+  assert.ok(Math.abs(boat_.position.x - 6.5) < 1e-9 && Math.abs(w.player.position.x - (6.5 - 0.2)) < 1e-6, `driven (${boat_.position}, ${w.player.position})`);
+  await w.serv.saveEverything();
+  const place = boat_.position.clone(), { uuid } = boat_;
+  await w.stop();
+  w = await open(folder);
+  await until('aboard again', () => w.player.vehicle?.vehicleKind === 'oak_boat');
+  await sleep(200);
+  assert.deepEqual(w.boats().map((b) => [b.uuid, b.passengers.map((p) => p.name ?? p.type).length, b.passengers[0].type]), [[uuid, 2, 'player']], 'the same boat, once, its driver first');
+  assert.ok(w.player.vehicle.position.distanceTo(place) < 1e-9, 'where it was');
+  await w.tick(3);
+  await w.drive(6.6, y, place.z, 90);
+  assert.equal(w.player.vehicle.position.x, 6.6, 'driven at once');
+  // ---- off it by its shore, on the ground; its boat stays with its pig, saved in the world
+  await w.drive(4.2, y, place.z, 90);
+  await w.tick(2);
+  w.bot._client.write('look', { yaw: 90, pitch: 0, flags: { onGround: false, hasHorizontalCollision: false } });
+  await sleep(20);
+  await w.sneak();
+  assert.ok(!w.player.vehicle && Math.abs(w.player.position.y - POOL) < 1e-6 && w.player.position.x < 3, `on the shore (${w.player.position})`);
+  process.stderr.write('extras: put on the water, driven with a pig aboard, left and opened again aboard, off on the shore\n');
+
+  // ---- a chest boat: opened by sneaking, by the inventory key aboard; what is put in it in one place after a page closed
+  const cargo = w.serv.vehicles.spawn('birch_chest_boat', w.player.world, at(8.5, y, 8.5));
+  await w.player.teleport(at(8.5, POOL + 1, 9.5));
+  await sleep(100);
+  await w.tick(5);
+  w.player.inventory.updateSlot(9, w.item('diamond', 64));
+  await w.use(cargo, { sneaking: true });
+  await until('its window', () => w.bot.currentWindow);
+  assert.ok(!w.player.vehicle, 'not aboard by sneaking');
+  await w.bot.clickWindow(27, 0, 1);
+  await until('the diamonds in it', () => cargo.slots[0]?.count === 64);
+  w.player.customWindow.close();
+  w.player.crouching = false;
+  await sleep(50);
+  await w.use(cargo);
+  assert.equal(w.player.vehicle, cargo, 'aboard');
+  await w.tick(2);
+  w.bot._client.write('entity_action', { entityId: w.player.id, actionId: 'open_inventory', jumpBoost: 0 });
+  await until('its window by the inventory key', () => w.bot.currentWindow?.slots[0]?.count === 64);
+  w.player.customWindow.close();
+  await w.drive(9.5, y, 8.5, 0);
+  await w.tick(1);
+  await sleep(2500);
+  // (the world's files as they are: a page closed)
+  const crashed = `${folder}-crash`;
+  fs.cpSync(folder, crashed, { recursive: true });
+  await w.stop();
+  w = await open(crashed);
+  await until('aboard after the crash', () => w.player.vehicle?.vehicleKind === 'birch_chest_boat');
+  await sleep(200);
+  assert.equal(w.sums().diamond, 64, 'its diamonds once');
+  assert.equal(w.boats().length, 2, 'each boat once');
+  const aboard = w.player.vehicle;
+  await w.serv.hurt(aboard, 5, { cause: 'cactus' });
+  assert.ok(aboard.removed && !w.player.vehicle, 'broken under its rider');
+  assert.deepEqual([w.sums().diamond, w.sums().birch_chest_boat], [64, 1], 'what it held and its item on the ground, once');
+  for (const e of Object.values(w.serv.entities)) if (e.name === 'item') e.destroy();
+  process.stderr.write('extras: a chest boat opened sneaking and aboard, a page closed, broken: nothing lost nor doubled\n');
+
+  // ---- two players: the seats, whose moves count, the driver leaving; the world closed on both
+  const guest = await w.join('Invite');
+  playerActions(guest.bot, Vec3);
+  const two = w.serv.vehicles.spawn('cherry_boat', w.player.world, at(8.5, y, 8.5));
+  for (const p of [w.player, guest.player]) await p.teleport(at(8.5, POOL + 1, 9.5));
+  await sleep(300);
+  const seen = [];
+  guest.bot._client.on('set_passengers', (p) => { if (p.entityId === two.id) seen.push(p.passengers.length); });
+  await w.use(two);
+  await w.use(two, { by: guest.bot });
+  assert.deepEqual(two.passengers.map((p) => p.username), ['Testeur', 'Invite'], 'both aboard');
+  await w.tick(2);
+  await sleep(50);
+  assert.ok(seen.includes(2), 'told to the guest');
+  await w.drive(1, y, 1, 0, guest.bot);
+  assert.ok(two.position.x > 8, 'the second does not drive');
+  w.bot._client.write('steer_boat', { leftPaddle: true, rightPaddle: false });
+  await sleep(20);
+  assert.ok(two.paddleLeft && !two.paddleRight, 'the paddles are the driver\'s');
+  await w.sneak();
+  assert.deepEqual(two.passengers.map((p) => p.username), ['Invite'], 'the driver got off');
+  await w.tick(2);
+  await w.drive(two.position.x + 0.3, two.position.y, two.position.z, 0, guest.bot);
+  await w.tick(1);
+  assert.ok(two.position.x > 8.7, 'the other drives now');
+  await w.player.teleport(at(8.5, POOL + 1, 9.5));
+  await sleep(100);
+  await w.use(two);
+  assert.equal(two.passengers.length, 2);
+  await w.tick(2);
+  await w.serv.saveEverything();
+  const wanted = two.uuid;
+  await w.stop();
+  w = await open(crashed);
+  await sleep(500);
+  const back = await w.join('Invite');
+  await sleep(500);
+  assert.equal(w.boats().filter((b) => b.uuid === wanted).length, 1, `the boat both were on is there once (${w.boats().map((b) => [b.vehicleKind, b.uuid])})`);
+  assert.ok(back.player, 'the guest back');
+  // ---- the commands reach it: /tp with who is aboard, /kill
+  const left = w.boats().find((b) => b.uuid === wanted);
+  for (const rider of [...left.passengers]) w.serv.vehicles.stopRiding(rider);
+  await w.player.teleport(left.position.offset(0, 1, 1));
+  await sleep(100);
+  await w.use(left);
+  assert.equal(w.player.vehicle, left, 'aboard');
+  await useCommand(w.serv, w.player, 'tp @e[type=cherry_boat] 5.5 70 5.5');
+  assert.deepEqual([left.position.x, left.position.y, left.position.z], [5.5, 70, 5.5], 'a boat teleported');
+  await useCommand(w.serv, w.player, 'kill @e[type=cherry_boat]');
+  assert.ok(left.removed && !w.player.vehicle, 'and killed, its rider off it');
+  assert.deepEqual(w.warned.filter((m) => /xception|rror/.test(m)), [], 'no exception');
+  await w.stop();
+  process.stderr.write('extras: two players aboard, the driver leaving, the world closed on both; the commands\n');
+}
+
+/** The versions single player offers beside 1.21.4: a boat put down by hand, afloat, driven — before 1.9 by the keys —, hit,
+ * saved and read again, told as the version's packets; one with a chest from 1.19; the falls that break it before 1.21.2 */
+async function versions() {
+  for (const version of (arg('--versions') ?? '1.21.4,1.21.6,1.21.1,1.20.4,1.19.3,1.16.5,1.12.2,1.9.4,1.8.8').split(',')) {
+    const folder = path.join(scratch, `v${version}`);
+    let w = await open(folder, { version, 'view-distance': 2 });
+    const v = w.mcData.version, own = v['>=']('1.21.2'), old = v['<']('1.9');
+    const { createSerializer, createDeserializer } = h.req('minecraft-protocol');
+    const serializer = createSerializer({ state: 'play', isServer: true, version, customPackets: {} });
+    const deserializer = createDeserializer({ state: 'play', isServer: false, version, customPackets: {}, noErrorLogging: true });
+    const bad = [], told = new Set(), ids = new Set(), data = [];
+    w.serv.on('newEntity', (e) => { if (e.type === 'object') ids.add(e.id); });
+    for (const name of [...CART_PACKETS, 'entity_teleport', 'attach_entity'])
+      w.bot._client.on(name, (params) => {
+        if (![params.entityId, params.vehicleId, ...(params.entityIds ?? [])].some((id) => ids.has(id))) return;
+        told.add(name);
+        try {
+          const read = deserializer.parsePacketBuffer(serializer.createPacketBuffer({ name, params })).data.params;
+          if (name === 'entity_metadata') data.push(...read.metadata);
+        } catch (e) { bad.push(`${name} ${JSON.stringify(params)}: ${e.message}`); }
+      });
+    await w.pool();
+    await w.player.teleport(at(8.5, POOL + 1, 8.5));
+    await sleep(200);
+    await w.tick();
+    const wood = v['>=']('1.9') ? 'birch' : 'oak', itemName = old ? 'boat' : 'birch_boat';
+    w.player.inventory.updateSlot(36, w.item(itemName));
+    w.player.heldItemSlot = 0;
+    w.bot._client.write('look', { yaw: 0, pitch: 60, onGround: false, flags: { onGround: false } });
+    await sleep(20);
+    w.bot._client.write('use_item', { hand: 0, sequence: 1, rotation: { x: 0, y: 60 } });
+    await until(`${version}: a boat on the water`, () => w.boats().length === 1);
+    let [b] = w.boats();
+    assert.equal(b.vehicleKind, old ? 'boat' : `${wood}_boat`, version);
+    await w.tick(60);
+    const level = b.position.y;
+    assert.ok(level > POOL - 0.7 && level < POOL + 0.1 && Math.abs(b.motion.y) < 0.03, `${version}: afloat (${level}, ${b.motion.y})`);
+    await w.use(b);
+    assert.equal(w.player.vehicle, b, `${version}: got on`);
+    await w.tick(2);
+    const { x, z } = b.position;
+    if (old) {
+      w.bot._client.write('look', { yaw: -90, pitch: 0, onGround: false });
+      w.bot._client.write('steer_vehicle', { sideways: 0, forward: 0.98, jump: 0 });
+      await sleep(20);
+      await w.tick(40);
+      assert.ok(b.position.x > x + 0.8 && Math.abs(b.position.z - z) < 0.2, `${version}: moved by its rider's keys (${b.position}, from ${x} ${z})`);
+      w.bot._client.write('steer_vehicle', { sideways: 0, forward: 0, jump: 0 });
+      await sleep(20);
+    } else {
+      for (let i = 1; i <= 5; i++) { await w.drive(x + i * 0.2, level, z, -90); await w.tick(); }
+      assert.ok(Math.abs(b.position.x - x - 1) < 1e-9, `${version}: driven (${b.position})`);
+      w.bot._client.write('steer_boat', { leftPaddle: true, rightPaddle: true });
+      await sleep(20);
+      await w.tick(2);
+      assert.ok(b.paddleLeft && b.paddleRight, `${version}: its paddles`);
+    }
+    await sleep(30);
+    assert.ok(w.bot.vehicle?.id === b.id, `${version}: its client on it`);
+    // ---- left aboard, opened again
+    const { uuid } = b;
+    await w.serv.saveEverything();
+    await w.stop();
+    w = await open(folder, { version, 'view-distance': 2 });
+    await until(`${version}: aboard again`, () => w.player.vehicle?.uuid === uuid, 8000);
+    [b] = w.boats();
+    assert.equal(w.boats().length, 1, `${version}: once`);
+    assert.equal(b.vehicleKind, old ? 'boat' : `${wood}_boat`, `${version}: of the same wood`);
+    const nbt = w.serv.entityToNbt(b);
+    assert.deepEqual([nbt.id.value, nbt.Type?.value], [v['<']('1.11') ? 'Boat' : own ? 'minecraft:birch_boat' : 'minecraft:boat', own || old ? undefined : 'birch'], `${version}: saved as the version's`);
+    await w.tick(2);
+    await w.sneak();
+    assert.ok(!w.player.vehicle, `${version}: got off`);
+    // ---- hit: shaken, then broken, its item left
+    await w.player.teleport(b.position.offset(0, 1, 1.5));
+    await sleep(60);
+    w.player.gameMode = 0;
+    await w.use(b, { mouse: 1 });
+    await w.tick(2);
+    assert.ok(b.damage > 0 && !b.removed, `${version}: shaken`);
+    await w.serv.hurt(b, 5, { cause: 'cactus' });
+    assert.deepEqual(w.sums()[itemName] >= 1 && b.removed, true, `${version}: broken, its item left (${JSON.stringify(w.sums())})`);
+    // ---- with a chest, from 1.19; its loot of the version's count
+    if (v['>=']('1.19')) {
+      const chest = w.serv.vehicles.spawn('mangrove_chest_boat', w.player.world, at(6.5, POOL, 6.5));
+      chest.slots[4] = w.item('stick', 9);
+      await w.player.teleport(at(6.5, POOL + 1, 7.5));
+      await sleep(60);
+      await w.use(chest, { sneaking: true });
+      await until(`${version}: its window`, () => w.bot.currentWindow?.slots[4]?.count === 9);
+      w.player.customWindow.close();
+      w.player.crouching = false;
+      const back = w.serv.entityToNbt(chest);
+      assert.deepEqual([back.id.value, back.Type?.value], [own ? 'minecraft:mangrove_chest_boat' : 'minecraft:chest_boat', own ? undefined : 'mangrove'], `${version}: saved as the version's`);
+      const again = w.serv.vehicles.fromNbt(w.player.world, { ...back, UUID: undefined, Pos: { type: 'list', value: { type: 'double', value: [5.5, POOL, 10.5] } } });
+      assert.deepEqual([again.vehicleKind, again.slots[4]?.count], ['mangrove_chest_boat', 9], `${version}: and read`);
+      chest.kill();
+      again.kill();
+    }
+    // ---- a fall of twelve blocks on the ground (from 1.9 to 1.21.1 some heights alone break it, where a tick ends just over the ground: 12, 13, 49, 51…)
+    for (const e of Object.values(w.serv.entities)) if (/^item$/i.test(e.name)) e.destroy();
+    const fallen = w.serv.vehicles.spawn(old ? 'boat' : `${wood}_boat`, w.player.world, at(2.5, POOL + 12.0005, 2.5));
+    for (let i = 0; i < 60 && !fallen.onGround && !fallen.removed; i++) await w.tick();
+    await w.tick(2);
+    const sums = w.sums(), planks = v['<']('1.13') ? 'planks' : 'birch_planks';
+    assert.deepEqual([fallen.removed, sums[planks], sums.stick], own ? [false, undefined, undefined] : [true, 3, 2], `${version}: a fall (${JSON.stringify(sums)})`);
+    // ---- by /summon, its data read by a player of the version
+    const id = v['<']('1.11') ? 'boat' : own ? 'cherry_boat' : 'boat';
+    if (!old) {
+      const n = w.boats().length;
+      await useCommand(w.serv, w.player, `summon ${id} 9.5 ${POOL + 1} 9.5${own ? '' : ' {Type:"jungle"}'}`);
+      assert.equal(w.boats().length, n + 1, `${version}: summoned (${w.warned})`);
+      if (!own) assert.equal(w.boats().at(-1).vehicleKind, 'jungle_boat', `${version}: with its wood`);
+    }
+    assert.ok(told.has('spawn_entity') && (old || data.length), `${version}: told (${[...told]})`);
+    assert.deepEqual(bad, [], `${version}: packets its protocol does not write`);
+    assert.deepEqual(w.warned.filter((m) => /xception|rror/.test(m)), [], `${version}: no exception`);
+    await w.stop();
+    process.stderr.write(`versions: ${version} (${[...told].join(', ')})\n`);
+  }
+}
+
 // ================================================================================================
 async function main() {
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -396,6 +735,8 @@ async function main() {
     } finally { await server.stopServer(); }
     return;
   }
+  if (!only || only.includes('extras')) await extras();
+  if (!only || only.includes('versions')) await versions();
   const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print') });
   assert.deepEqual(failures, [], `Space Squid's boats are not the game's:\n${failures.join('\n')}`);
 }
