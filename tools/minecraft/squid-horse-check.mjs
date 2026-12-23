@@ -355,6 +355,26 @@ const ACTS = {
         await d.clearItems();
       }
     }
+  },
+  /** its egg on what is there: the floor, a slab, a carpet, a wall's side, grass; one that says more, named; a cow's */
+  async eggs(d) {
+    await d.stand([8, Y, 11]);
+    for (const [block, face = 1] of [['air'], ['stone_slab'], ['white_carpet'], ['short_grass'], ['stone', 3], ['stone']]) {
+      await d.cmd(`setblock 8 ${Y} 8 ${block}`);
+      await d.hold('horse_spawn_egg', 2);
+      await d.useOn([8, block === 'air' ? Y - 1 : Y, 8], { face });
+      await d.note(`on ${block}, face ${face}`, { births: true });
+      await d.cmd('kill @e[type=horse]', true);
+      await d.cmd(`setblock 8 ${Y} 8 air`);
+      await d.step(22);
+      await d.clearItems();
+    }
+    await d.hold('cow_spawn_egg', 1);
+    await d.useOn([8, Y - 1, 8]);
+    await d.note('a cow\'s', { births: true });
+    await d.hold('horse_spawn_egg[entity_data={id:"minecraft:mule",Tame:1b,NoAI:1b,Tags:["h"],Health:7f},custom_name=\'"Tornade"\']', 1);
+    await d.useOn([6, Y - 1, 8]);
+    await d.note('a mule\'s, its data and its name', { births: true });
   }
 };
 
@@ -445,14 +465,14 @@ async function vanillaDriver(server, registry) {
 /** what the packets say of the horse and of what came with it, as text, in no order: the ids named, what is random left out
  * (pitches, the sounds it makes by itself, a foal's health and coat) */
 const recorder = (bot, soundName) => {
-  const got = [], named = new Map(), registry = h.req('prismarine-registry')('1.21.4');
+  const got = [], births = [], named = new Map(), registry = h.req('prismarine-registry')('1.21.4');
   const who = (id) => (id === bot.entity?.id ? 'player' : named.get(id) ?? (id ? 'another' : 'nobody'));
   let data = new Map();
   const c = bot._client;
   const say = (text) => got.push(text);
   const items = (all) => all.map((i) => (i?.itemCount ? `${i.itemCount} ${registry.items[i.itemId].name}` : '-')).join(' ').replace(/( -)+$/, '');
   const win = { id: 0, stateId: 0, horse: undefined };
-  c.on('spawn_entity', (p) => { const { name } = registry.entities[p.type]; named.set(p.entityId, name); if (name !== 'experience_orb' && name !== 'item') say(`spawn ${name}`); });
+  c.on('spawn_entity', (p) => { const { name } = registry.entities[p.type]; named.set(p.entityId, name); if (/horse|mule|cow/.test(name)) births.push(`a ${name} at ${[p.x, p.y, p.z].map(round).join(' ')}`); if (name !== 'experience_orb' && name !== 'item') say(`spawn ${name}`); });
   c.on('entity_metadata', (p) => { if (/horse|donkey|mule/.test(named.get(p.entityId))) for (const { key, value } of p.metadata) if (key !== 6 && (p.entityId === win.horse || (key !== 9 && key !== 18))) data.set(`${named.get(p.entityId)} ${key}`, typeof value === 'object' && value ? JSON.stringify(value.value ?? value) : typeof value === 'number' ? Number(value.toFixed(3)) : value); });
   c.on('entity_status', (p) => { if (named.has(p.entityId)) say(`status ${p.entityStatus}`); });
   c.on('damage_event', (p) => { if (named.has(p.entityId)) say(`hurt: the ${who(p.entityId)}`); });
@@ -466,7 +486,7 @@ const recorder = (bot, soundName) => {
   c.on('window_items', (p) => { win.stateId = p.stateId; if (p.windowId === win.id) win.content = `${items(p.items.slice(0, -36))} | ${items(p.items.slice(-36))} | ${items([p.carriedItem])}`; });
   c.on('set_slot', (p) => { if (p.windowId === win.id) win.stateId = p.stateId; });
   return {
-    win, named,
+    win, named, births: () => births.splice(0),
     take() { const all = [...new Set(got.splice(0))].sort(); for (const [key, value] of data) all.push(`data ${key}: ${value}`); data = new Map(); return all; },
     clear() { got.length = 0; data = new Map(); }
   };
@@ -493,7 +513,7 @@ const actor = (bot, rec, on) => {
   const action = (actionId, jumpBoost = 0) => c.write('entity_action', { entityId: bot.entity.id, actionId, jumpBoost });
   const horse = async () => { const nbt = await on.horse(); return nbt; };
   const d = {
-    notes, cmd: on.cmd, step: on.step,
+    notes, cmd: on.cmd, step: on.step, stand: on.stand,
     async horse(kind, nbt, place = at) {
       await on.cmd('execute as @e[tag=h] run tp @s 1000 300 1000', true);
       await on.cmd(`summon ${kind} ${place.join(' ')} {Tags:["h"]${nbt ? `,${nbt}` : ''}}`);
@@ -506,11 +526,13 @@ const actor = (bot, rec, on) => {
     hold: on.hold, give: on.give, clearItems: () => on.cmd('kill @e[type=item]', true),
     async click(options) { click(d.id, options); await on.wait(); },
     async clickKnot() { click([...rec.named].filter(([, name]) => name === 'leash_knot').at(-1)[0]); await on.wait(); },
-    async useOn(pos) { await on.useOn(pos); await on.wait(); },
-    async note(label, { lying, inventory, player, window } = {}) {
+    async useOn(pos, options) { await on.useOn(pos, options); await on.wait(); },
+    async note(label, { lying, inventory, player, window, births } = {}) {
       await on.step(3);
       await on.wait();
-      const note = [label, wordsOf(await horse()), rec.take().join('; '), await on.hand()];
+      const said = rec.take().join('; '), born = rec.births();
+      // (what is born: where; the rest of it is drawn, checked with the births)
+      const note = [label, wordsOf(await horse()), births ? `born: ${born.join(', ')}` : said, await on.hand()];
       if (lying) note.push(`on the ground: ${(await on.lying()).map((w) => (lying.some((n) => w.endsWith(` ${n}`)) ? w.replace(/^\d+/, 'some') : w)).filter((w) => !w.startsWith('some')).join(', ')}`);
       if (window) note.push(`in it: ${rec.win.content}`);
       if (inventory) note.push(inventoryWords(await on.inventory()));
@@ -550,7 +572,7 @@ async function squidActor(name) {
     async stand(p) { await player.teleport(new Vec3(...p)); await sleep(12); },
     async hold(item, n = 1) { player.heldItemSlot = 0; player.inventory.updateSlot(36, null); await run('clear @s', true); if (item !== 'air') await run(`give @s ${item} ${n}`); },
     async give(slots) { player.inventory.slots.forEach((s, i) => { if (s) player.inventory.updateSlot(i, null); }); for (const [slot, [item, n]] of Object.entries(slots)) player.inventory.updateSlot(Number(slot) < 9 ? 36 + Number(slot) : Number(slot), stackOf(item, n)); },
-    useOn: (pos) => actions.use(pos),
+    useOn: (pos, options) => actions.use(pos, options),
     hand: async () => { const item = player.inventory.slots[36]; return item ? `${item.count} ${item.name}` : 'nothing'; },
     lying: async () => { const all = {}; for (const e of Object.values(serv.entities)) if (e.name === 'item') all[e.item.name] = (all[e.item.name] ?? 0) + e.item.count; return Object.entries(all).map(([n, c]) => `${c} ${n}`).sort(); },
     inventory: async () => serv.entityNbt(player).value.Inventory.value.value,
@@ -580,7 +602,7 @@ async function vanillaActor(server, registry, sounds) {
     async stand(p) { await run(`tp Testeur ${p.join(' ')}`); await sleep(100); actions.look(0, 0); await sleep(60); },
     async hold(item, n = 1) { await run('clear Testeur'); await run(`item replace entity Testeur hotbar.0 with ${item}${item === 'air' ? '' : ` ${n}`}`); },
     async give(slots) { await run('clear Testeur'); for (const [slot, [item, n]] of Object.entries(slots)) await run(`item replace entity Testeur ${Number(slot) < 9 ? `hotbar.${slot}` : `inventory.${Number(slot) - 9}`} with ${item} ${n}`); },
-    useOn: (pos) => actions.use(pos),
+    useOn: (pos, options) => actions.use(pos, options),
     async hand() { const all = await d.inventoryNow(), one = all.find((i) => num(i.Slot) === 0); return one ? `${num(one.count)} ${strip(one.id.value)}` : 'nothing'; },
     async lying() {
       const all = {};
