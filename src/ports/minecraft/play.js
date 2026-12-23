@@ -87,7 +87,7 @@ async function showStatus(box) {
   // (each server, and its address for the game itself when it has one: what a player with the real game types)
   box.replaceChildren(...servers.flatMap((s) => [h('div', { className: `server ${s.online ? 'on' : 'off'}` }, h('span', { className: 'dot' }),
     ...(s.online ? [...S.online(s.name, s.version || '?', s.players.online, s.players.max), s.players.names.length ? S.playing(s.players.names) : ''] : S.offline(s.name))),
-  s.public ? h('div', { className: 'public' }, S.public, h('code', { textContent: s.public })) : null]));
+  ...(s.public ? [h('div', { className: 'public' }, S.public, h('code', { textContent: s.public }))] : [])]));
 }
 
 /** The loading screen's choices: the name, the client's version for the servers, Play; the client's credit. */

@@ -1,8 +1,8 @@
 // The web client's single player (Space Squid: @zardoy/flying-squid, Orthros' patch of it) and a mineflayer bot, both
 // from a built client tree (dev.sh's or build.sh's), joined in memory as the client joins them (its customServer.ts and
 // customClient.js): what squid-check.mjs and squid-redstone-check.mjs run their checks on, without a browser.
-//   const h = loadSquid(tree, { squid, anvil, windows })   an editable copy of the dependency (dev.sh dep-patch; anvil:
-//                                                 prismarine-provider-anvil, windows: prismarine-windows) run in place of
+//   const h = loadSquid(tree, { squid, anvil, windows, chunk })   an editable copy of the dependency (dev.sh dep-patch; anvil:
+//                                                 prismarine-provider-anvil, windows: prismarine-windows, chunk: prismarine-chunk) run in place of
 //                                                 the installed one — its own requires answered from the installed
 //                                                 package's place —, to check a change before it is committed
 //   const { serv, bot, player, stop, join } = await h.start(worldFolder, options, before)
@@ -28,7 +28,17 @@ export const until = async (what, test, ms = 5000) => {
 const redirect = (installed, copy) => {
   installed = fs.realpathSync(installed);
   copy = fs.realpathSync(copy);
-  const resolve = Module._resolveFilename;
+  const { name } = JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8'));
+  const original = Module._resolveFilename;
+  // (a file the copy has and its install has not, asked by another package: <name>/<file>)
+  const resolve = function (request, ...rest) {
+    try {
+      return original.call(this, request, ...rest);
+    } catch (e) {
+      if (!request.startsWith(`${name}/`) || !original.call(this, `${name}/package.json`, ...rest).startsWith(installed + path.sep)) throw e;
+      return original.call(this, path.join(copy, request.slice(name.length + 1)), ...rest);
+    }
+  };
   Module._resolveFilename = function (request, parent, ...rest) {
     const from = parent?.filename;
     if (from?.startsWith(copy + path.sep) && !request.startsWith('.') && !path.isAbsolute(request)) {
@@ -42,10 +52,10 @@ const redirect = (installed, copy) => {
   };
 };
 
-export function loadSquid(tree, { squid, anvil, windows } = {}) {
+export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
   const req = createRequire(path.join(tree, 'package.json'));
   if (squid) redirect(path.dirname(req.resolve('flying-squid/package.json')), squid);
-  for (const [name, copy] of Object.entries({ 'prismarine-provider-anvil': anvil, 'prismarine-windows': windows })) {
+  for (const [name, copy] of Object.entries({ 'prismarine-provider-anvil': anvil, 'prismarine-windows': windows, 'prismarine-chunk': chunk })) {
     if (copy) redirect(path.dirname(createRequire(req.resolve('flying-squid/package.json')).resolve(`${name}/package.json`)), copy);
   }
   // (the bot's physics is off: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the client
