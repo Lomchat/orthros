@@ -353,7 +353,8 @@ const difference = (here, there, words, at = '') => {
 /** the trace, and the tree sent, against vanilla's */
 async function traceAndTree() {
   const recorded = JSON.parse(fs.readFileSync(TRACES, 'utf8'));
-  const { serv, bot, player, stop, join, errors } = await squid();
+  // (the traces are a dedicated server's: its commands, /op, /ban, /stop…, which the game's single player has not — singlePlayer)
+  const { serv, bot, player, stop, join, errors } = await squid({ dedicated: true });
   const names = recorded.tree.map((n) => n.literal);
   const words = serv.mcData.language;
   const players = new Map([[bot._client.uuid ?? player.uuid, 'Testeur'], [player.uuid, 'Testeur']]);
@@ -394,7 +395,6 @@ async function traceAndTree() {
   let count = 0;
   for (const [i, [line, there]] of recorded.trace.entries()) {
     const here = trace[i]?.[1];
-    if (SINGLE_PLAYER[line]) { assert.ok(SINGLE_PLAYER[line](JSON.stringify(here)), `${line}: ${JSON.stringify(here)}`); continue; }
     // (taken as a syntax error by the game: nothing more is known of it)
     if (there[0]?.refused === null) { if (('saved' in here[0]) !== ('saved' in there[0])) failures.push(`${line}\n    ${JSON.stringify(here)}, in vanilla ${JSON.stringify(there)}`); continue; }
     const d = difference(same(VARIES(line, JSON.parse(JSON.stringify(here)))), same(VARIES(line, ours(there))), words);
@@ -437,16 +437,11 @@ function given(serv, item) {
 /** what is another at each run (the game's age), or in no order (the bans: a hash map's) */
 const VARIES = (line, entries) => (line === 'time query gametime' ? entries.map((e) => JSON.parse(JSON.stringify(e).replace(/\d+/g, '0')))
   : line.startsWith('banlist') ? [entries[0], ...entries.slice(1).sort((a, b) => (JSON.stringify(a.chat?.with) < JSON.stringify(b.chat?.with) ? -1 : 1))].filter(Boolean) : entries);
-/** the lines the game's single player answers otherwise than its dedicated server: the seed is anybody's (SeedCommand) */
-const SINGLE_PLAYER = {
-  '@2 seed': (here) => here.includes('commands.seed.success'),
-  '@2 help': (here) => ['/me <action>', '/seed', '/w -> msg'].every((l) => here.includes(l)) && !here.includes('/give'),
-};
 
 /** what a trace does not show */
 async function extras() {
   if (!arg('--version')) await enchantments();
-  if (!arg('--version')) { await noCheats(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); await savedStacks(); await savedMobs(); }
+  if (!arg('--version')) { await noCheats(); await singlePlayer(); await ownCommands(); await commandBlockScreen(); await giveOverflow(); await savedXp(); await savedStacks(); await savedMobs(); }
   for (const v of ['1.8.8', '1.12.2', '1.13.2', '1.16.5', '1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.6']) if (!arg('--version') || arg('--version') === v) await olderVersion(v);
 }
 /** what the player was told since: the components, plain */
@@ -532,6 +527,22 @@ async function noCheats() {
   await until('the tree of an operator', () => trees.at(-1)?.includes('give'));
   await stop();
   process.stderr.write('without cheats: the commands of everybody, the others unknown; the tree again when an operator\n');
+}
+
+/** single player: a dedicated server's own commands (Commands' constructor, its CommandSelection) are unknown there, in the
+ * tree, /help and the suggestions too — /stop and /ban sent the world's owner out of it */
+async function singlePlayer() {
+  const { serv, bot, player, stop } = await squid();
+  const said = hearing(bot);
+  const type = async (line) => { said.length = 0; bot._client.write('chat_command', { command: line }); await until(line, () => said.length); await sleep(20); return said.slice(); };
+  const DEDICATED = ['ban', 'ban-ip', 'banlist', 'deop', 'op', 'pardon', 'pardon-ip', 'stop'];
+  assert.deepEqual(treeOf(serv.commandsPacket(4)).map((n) => n.literal).filter((n) => DEDICATED.includes(n)), [], 'not in the tree');
+  assert.ok(!(await type('help')).some((l) => DEDICATED.includes(/^\/([\w-]+)/.exec(l.text ?? l)?.[1])), 'nor in /help');
+  for (const line of ['stop', 'ban Testeur', 'ban-ip 127.0.0.1', 'banlist', 'op Testeur', 'deop Testeur', 'pardon Testeur', 'pardon-ip 127.0.0.1']) assert.equal((await type(line))[0].extra[0].translate, 'command.unknown.command', `/${line}`);
+  assert.ok(serv.players.includes(player) && player.op, 'the owner is still there');
+  assert.equal((await type('kick Testeur'))[0].extra[0].translate, 'commands.kick.singleplayer.failed');
+  await stop();
+  process.stderr.write('single player: none of a dedicated server\'s own commands\n');
 }
 
 /** the commands the game does not have: they work, in English or in French, and are neither in the tree nor in /help */

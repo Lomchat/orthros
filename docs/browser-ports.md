@@ -4784,17 +4784,18 @@ Not changed, and why:
 
 ### Minecraft client r22
 
-Source patches `0192` to `0197` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
+Source patches `0192` to `0198` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
 the game's commands, a jukebox's notes —, one file per part, all three on Space Squid:
 
 | patch | what it does | where |
 | --- | --- | --- |
 | `0192-single-player-minecarts` | rails that join, detector and activator rails, the minecart, its riders and what they are told and saved with, tick by tick the 1.21.4 server's | below, "Single player minecarts, rails and riding" |
 | `0193-single-player-minecart-variants` | the carts with a chest, a hopper, a furnace, TNT, a command block and a spawner; a mineshaft's chest minecarts; what goes from a container to another in one module; a world's files, its players, chunks and entities saved as one, a file still being copied to the browser's storage waited for | same |
-| `0194-single-player-commands` | the game's 38 commands read, refused, completed and answered as the vanilla server does; `/give` and `/clear` with item components, `/enchant` by the registry, command blocks in chains | below, "Single player commands" |
+| `0194-single-player-commands` | the game's 38 commands (30 in single player since `0198`) read, refused, completed and answered as the vanilla server does; `/give` and `/clear` with item components, `/enchant` by the registry, command blocks in chains | below, "Single player commands" |
 | `0195-single-player-jukebox-notes` | a playing jukebox's note each second and the allays that dance to it, from the versions that have them; what stops a song in each version | "Signs, books and every item kept in this browser's worlds", "A playing jukebox's notes" |
 | `0196-r22-assembly` | what the reviews had left (below) | this section |
 | `0197-r22-fixes` | what the reviews of the assembled state found: rails on a piston, the entities' data of a LAN guest, a cart left behind, a cart sent to another world, the fire's rule (below) | this section |
+| `0198-r22-evening` | the defects of an evening's replay of the assembled state: the hopper in its cart, a dedicated server's commands in single player, the search box's focus (below) | this section |
 
 The three packages were made and reviewed apart, each on r21; their Space Squids were merged as sources, one after the other
 (minecarts, commands, jukebox), so `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that
@@ -4842,7 +4843,22 @@ place. `0193` also changes `browserfs`, `minecraft-worldgen`, `prismarine-provid
   saved by r22 — the game makes one rule of those two —, doubled each explored mineshaft's chest minecart, and put
   quotes around the name of the cart its player was on.
 
-Applied in order on the pinned sources, `0001` to `0197` give the assembled tree file for file (package.json and the lockfile apart,
+`0198`, an evening replayed on the assembled state (each reproduced there, then gone in a browser, single player, fr-FR):
+
+- **A hopper cart shows its hopper** (it drew the hopper's flat item icon, on a real server too). A block an entity shows — a minecart's, a falling
+  block, a block display's, an enderman's, a mooshroom's mushrooms, the block a falling one becomes — was drawn by its item's model; it is now by its
+  state's own, turned as its properties say (`blockStateMesh` in the renderer's `three/entities.ts`; `BlockRenderDispatcher.renderSingleBlock`):
+  a fuelled furnace cart is lit, a falling stair keeps its facing. The quarter turn of an item's block is no longer on it: a cart's
+  block faces along the rail as `AbstractMinecartRenderer` turns it (the furnace's mouth was on the cart's side), a block display and an enderman's
+  block are no longer a quarter off (the displays and falling blocks compared with the same blocks placed beside them; the rest by the client jar).
+- **Single player has the integrated server's commands, no more**: `/op`, `/deop`, `/ban`, `/ban-ip`, `/banlist`, `/pardon`, `/pardon-ip` and `/stop` are unknown
+  there, out of `/help`, of the tree and of the completion (`Commands`' constructor, its `CommandSelection`), open to LAN or not: `/stop` and `/ban` with
+  one's own name put the owner out of the world on an error screen. They remain behind Space Squid's option `dedicated`, which the client never
+  gives and `squid-commands-check.mjs` does to be compared with the vanilla dedicated server, its `/seed` for operators included.
+- **The creative inventory's search box keeps the focus** when its tab is clicked again (the tab took it: the next letters closed the screen or opened the
+  chat). The game's tabs are no widgets: a click on one takes no focus.
+
+Applied in order on the pinned sources, `0001` to `0198` give the assembled tree file for file (package.json and the lockfile apart,
 which the build derives). Checked on it (2026-12-23), without a browser: `squid-check.mjs`, `squid-redstone-check.mjs`,
 `squid-minecart-check.mjs` (37 scenarios as vanilla, the saves with 800 number keys of 1.8, the versions),
 `squid-commands-check.mjs` (1,884 lines as vanilla, 52 of them the commands on minecarts, recorded for this assembly on a vanilla
@@ -11002,7 +11018,8 @@ no account of the game's publisher — single player (an Orthros account's priva
 - **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
   `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
   `/help`, `/kick`, `/kill`, `/loot`, `/msg`, `/tell` and `/w`, `/particle`, `/playsound`, `/say`, `/seed`, `/setblock`, `/summon`,
-  `/teleport` and `/tp`, `/time`, `/title`, `/weather`, `/ban`, `/ban-ip`, `/banlist`, `/deop`, `/op`, `/pardon`, `/pardon-ip`, `/stop` —
+  `/teleport` and `/tp`, `/time`, `/title`, `/weather` — and, behind its option `dedicated` alone (the game's single player has none of them),
+  `/ban`, `/ban-ip`, `/banlist`, `/deop`, `/op`, `/pardon`, `/pardon-ip`, `/stop` —
   read, refused and answered as the vanilla 1.21.4 server does, in the player's language. `commands/brigadier.js` is
   Brigadier (`StringReader`, `CommandDispatcher.parse`, suggestions, `getSmartUsage`), a command written as its usage lines:
 
@@ -11067,7 +11084,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   suggestions, command blocks, the minecarts under each command, 615 values of the item components (refused in the same words, or saved the same, written,
   read back and sent) — and everything the player and a second one are told, hold and see, equal to what a vanilla
   1.21.4 server answered the same player (`squid-commands-traces.json`, recorded by `--vanilla`: `vanilla-server.mjs`), the
-  commands' tree equal to its own; `/enchant` over the 42 enchantments and 1,384 items, their levels and each beside every
+  commands' tree equal to its own; none of a dedicated server's commands in single player; `/enchant` over the 42 enchantments and 1,384 items, their levels and each beside every
   other, against the game's data files; a world without cheats; Space Squid's own commands; a command block's screen;
   thirteen versions from 1.8.8 to 1.21.6, their packets through the network's serializer, and from 1.20.5 the same component
   values, each one taken kept and sent; a world saved with a stack that cannot be written, another with mobs given passengers, a
