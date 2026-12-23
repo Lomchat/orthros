@@ -11170,8 +11170,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   where a tick ends just over the ground: 12, 13, 49, 51, 111, 114 blocks, as in the game —; before 1.9 (`oldBoat.js`) another
   boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (1.8.8's own `EntityBoat` and
   `ItemBoat`, decompiled; no trace of a 1.8 server compared).
-  Cost: nothing without a boat, 0.04 ms a tick for one, 0.3 for ten, 2.2 for fifty (Node); 6.8 KB in brotli in single player's
-  chunk.
+  Cost: nothing without a boat, 0.04 ms a tick for one, 0.24 for ten, 1.7 for fifty (Node); 6.9 KB in brotli in single player's
+  chunk (267.7 KB in r23, 274.6).
   Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min): 18 scenarios whose every tick —
   each boat's place, motion, rotation, ground and riders, each rider's place, the packets of a player nearby — is what a
   vanilla 1.21.4 server did with the same commands, clicks and packets (`squid-boat-traces.json`, recorded by `--vanilla`), to
