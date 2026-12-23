@@ -237,6 +237,14 @@
       "file": "entityTables.json",
       "sha256": "eacf6dadf7c3b753c8bd1faf52ef111f0985cfb2c43ce26491ab3ed1990bb436"
     },
+    "lightTables": {
+      "server": "redstoneTables",
+      "generator": "tools/minecraft/light-tables.mjs (with DumpLightTables.java), run on the vanilla server client.redstoneTables pins, its names given back from its mappings \u2014 read, never served",
+      "output": "dist/lib/light/blockLight.json of the client's single player server (Space Squid: patches/@zardoy__flying-squid@0.0.141.patch), in single player's own chunk, and in the one the client loads for the versions before 1.14",
+      "about": "what light does in each block state: what it gives (getLightEmission), what it takes away (getLightBlock), and the faces light does not cross between two blocks that are not whole cubes (LightEngine.getOcclusionShape, Shapes.faceShapeOccludes)",
+      "file": "blockLight.json",
+      "sha256": "34a18d9c4ca21341d43ef1344e27dcc4cca4f38a4d7c68396b90bf041245e043"
+    },
     "commandTables": {
       "version": "1.21.4",
       "generator": "tools/minecraft/command-tables.mjs, run on the vanilla server of client.redstoneTables (its own data generator: net.minecraft.data.Main --reports --server) \u2014 read, never served",

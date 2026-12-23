@@ -122,6 +122,11 @@ about the game that let the client behave as it does, no file of the game:
   `ServerEntity`), and of the carts that carry something (`0193-single-player-minecart-variants.patch`:
   `AbstractMinecartContainer`, `MinecartFurnace`, `MinecartTNT`, `BaseCommandBlock`, `BaseSpawner`, `HopperBlockEntity`), are
   ported from that server's classes, decompiled;
+- what light does in each block state of 1.21.4 (what it gives, what it takes away, the faces light does not cross between two
+  blocks that are not whole cubes), read from the 1.21.4 server's classes by `tools/minecraft/light-tables.mjs` with
+  `DumpLightTables.java`, checked by `lock.json` `client.lightTables` (Space Squid's dependency patch in
+  `0200-single-player-light.patch`: `dist/lib/light/blockLight.json`); its light engine follows the rules of that server's
+  (`LightEngine`, `BlockLightEngine`, `SkyLightEngine`, `ChunkSkyLightSources`);
 - what single player's commands need of 1.21.4 (the tags of the items, blocks, entity types and enchantments, each
   item's own data components and their values, the items' rarities, the names that are an item's and not its block's), read from the
   reports and the data pack the 1.21.4 server's own generator writes by `tools/minecraft/command-tables.mjs`, checked by

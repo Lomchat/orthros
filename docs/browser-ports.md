@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-light-check.mjs` (single player's light against what a vanilla 1.21.4 server saved, `squid-light-traces.json`; the older versions, a repaired world), `light-tables.mjs` with `DumpLightTables.java` (what light does in each block state), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.4` (Mojang's server of private worlds; `minecraft-server-26.3` and `-26.1.2` before it: the way back, the tables read in their classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4780,6 +4780,72 @@ Not changed, and why:
   thread past the keep-alive); not changed.
 - **Minecarts do not ride rails in single player**, and **`/give` takes no item components**: limits of Space Squid, the
   same on r20 (on r22 they do and it does: "Single player minecarts, rails and riding" and "Single player commands" below).
+
+### Minecraft client r23: light in single player
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0200-single-player-light` | the light of this browser's worlds kept by an engine of their own, as the game's: what is dug, placed, filled, blown up, pushed or lit, at once, saved, told to a guest; the worlds played before repaired as they open; a 1.12 client's light read the right way round and followed; the client's own light engine made for the world's height | this section |
+
+Until r22 single player had no light: a chunk kept the one its generator gave it. Ground opened to the sky — a hole, a `/fill`, TNT's
+crater — stayed at 0 and was drawn black at noon, saved so, and still so once opened again. Four causes:
+- **Space Squid never lit anything again** (`modules/world.js`), nor told its clients of a change.
+- **The client's own light engine** (the renderer's worker, which lights what the player changes before the server's `update_light`) was
+  made before any chunk, for a world from 0 to 256: in every world of 1.18 and later it did nothing under y 0 or over 256, where a flat
+  world's ground is (y -61) — on real servers too, until their light came. It is made for the bounds the first column gives
+  (`ClientLightCoordinator.worldSized`), again for a dimension of others. Its tables were wrong for the water in a block (1 taken: a fence, a
+  ladder, a lantern…), copper bulbs, trial spawners, vaults and, in 1.18, enchanting tables.
+- **A chunk's light of 1.9 to 1.12 was read as longs** (prismarine-chunk): each row of 16 blocks came out two by two in reverse. That was the
+  1.12.2 client's black pits on FC2M2, not ViaBackwards' translation: on a scratch copy of that server (Paper 26.3, ViaVersion and
+  ViaBackwards 5.13.0), at x 13 z -58, r22's client reads 0 from y 63 to 65 and 15 above, this one 15 all along, and of 46,298 blocks of air
+  around, 5,343 had another sky light than a 26.3 client's, none now. (1,127 have no block light where 26.3 has some: a section of air
+  alone has no data in that format, the server cannot send it.) The same reversal was in what Space Squid sent (1.13 to 1.16) and in the
+  saves of 1.13 to 1.17 (prismarine-provider-anvil): the game's own worlds were read mirrored, and ours by the game.
+- **Before 1.14 a client lights its world itself**, its server saying nothing after a chunk: this one did not. The renderer's engine now runs
+  for 1.8 to 1.13 too, with their blocks' tables (`src/lighting/olderLight.ts`, 8 KB in brotli, loaded for those versions alone), its
+  light kept in the bot's world as well (ambience, F3, `canSeeSky`).
+
+**The engine** (Space Squid's dependency patch, `dist/lib/light/`): `engine.js` is the game's two (`BlockLightEngine`, `SkyLightEngine`): a
+block's level is the greatest its neighbours or itself can give — less what the block takes, 1 at least; the open sky 15 straight down
+through what takes nothing; nothing through two faces that close the way together (`Shapes.faceShapeOccludes`: slabs, stairs, a
+farmland, snow) —, which makes it a property of the blocks alone, whatever the order they came in. It works in the chunks' own arrays
+(`store.js`, each version's), two shared ones standing for the sections of open sky and of none; every write of a loaded column is noted
+where it is made (`setBlockStateId` watched), and `worldLight.js` lights what changed once at the end of the tick, saves it with its
+chunk and sends the sections written (`update_light`, 1.14 and later). `serv.light`: `blockLight(world, pos)`, `skyLight(world, pos)`,
+`rawBrightness(world, pos, skyDarken)`, `update()`, `packetOf(column, …)`. Blocks: `blockLight.json` (25 KB, from the 1.21.4 server's classes by
+`light-tables.mjs`, `lock.json` `client.lightTables`, checked by each build), given to the other versions by name and properties, which is
+exactly what the 1.20.4, 1.19.4, 1.18.2 and 1.16.5 servers' classes answer (but the enchanting table's light, 1.16.5's 0); before
+1.14, the opaque slabs and stairs, water's 3 (1.12) and the rest as measured around each block on 1.13.2, 1.12.2 and 1.8.8 servers.
+
+**Chunks.** A chunk is lit before anybody has it. One saved by this engine (`OrthrosLight` in its NBT) or lit by the game is taken as it
+is, but for what its neighbours changed since; the generator's (minecraft-worldgen: already right over nine chunks, checked on 36 in
+three dimensions) is mended where a block has a shape; any other is lit from its blocks: **a world played before is repaired as each of its
+chunks is loaded, once**, and saved. `isLightOn` stays 0: the game, given such a world, lights it itself. A Nether or End opened
+again was lit 15 everywhere (`world.js`'s reading of another height); its light is read now. Found on the way: a 1.17 world was sent to
+its client 64 blocks too low (its dimension said -64 to 320), and a section emptied by its players was left out of a chunk that named it (1.9 to
+1.17), which the client could not read.
+
+**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning, no crops, no random
+ticks, no mob burning by day; its spawners still ignore light, as their own comment says: rules not written, not light's defect.
+
+**On the client**, an `update_light` gives its sections to the engine (`WorldView.serverLight`, `src/lighting/serverLight.ts`), where the whole column
+was serialised, parsed and meshed again for each; as before when that engine does not run (1.14 to 1.16, or Client Lighting off). They wait
+until it is done with the blocks changed before them: it works its own light out over what it is given in the same step, by shapes cut in
+eighths of a block, not the game's.
+
+**Checked** without a browser by `node tools/minecraft/squid-light-check.mjs <client tree>`: nine scenarios — a hole dug by hand, a shaft, a tunnel, its
+mouth, a roof, a canopy; a torch, glowstone, lava, a furnace, a lamp by its lever; leaves, water, glass, slabs, stairs, trapdoors, snow, a door;
+`/fill` of 32,768 blocks; a piston's lid; four thousand blocks scattered, of every kind for the light; a void world, the Nether, the End —, 57 times
+the box around (294,912 blocks in the Overworld) equal block by block to what a vanilla 1.21.4 server saved (`squid-light-traces.json`, 46 KB,
+`--vanilla` records it again), in Space Squid, in the player's client, and in what that client draws by (the renderer's own engine, session and
+cache, run in Node). Then a repaired world, TNT, the generator's snowy forest, and 1.8.8, 1.12.2, 1.13.2, 1.16.5, 1.17.1, 1.20.4 and 1.21.4 played, joined by
+a guest, saved and opened again. Apart from it, once: worlds made by vanilla servers, their light worked out again from their blocks — 1.21.4 (436
+chunks inside three dimensions, lit again by the game) and 1.16.5's Overworld (612) and End, not a block different; 1.16.5's Nether 2,604 blocks,
+1.12.2 and 1.8.8 six each, dark beside a light: the game's own leftovers.
+
+**Cost** (Node, the machine loaded): a block dug 0.05 ms, a torch 0.4, a `/fill` of 32,768 blocks 11 to 31 (the command itself 440 to 720), a crater 0.3; a
+chunk loaded 0.7 to 0.9, against 2.8 saved on reading its light in the client (a copy of its bytes, no longer each block set); 24 ms once as a world
+opens for the blocks' table. Single player's chunk 3.6 KB more in brotli (261.4), the title screen 0.3 and a join 0.2 (648.4 and 1,779.1 KB).
 
 ### Minecraft client r22
 
@@ -10709,7 +10775,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   (each material's time and sounds: `BlockSetType`; wooden ones pressed by an arrow where it stops), pressure plates (wooden
   for every entity, stone for mobs, weighted by count), tripwire hooks and tripwire (`calculateState`, up to 40 strings,
   an item on the string), observers, daylight detectors (the sun's angle, the sky's darkening by the time and the weather,
-  inverted by a hand; the sky light reached through blocks light crosses, Space Squid having no light engine), targets (by
+  inverted by a hand; the sky light over it, since r23 the light engine's: "Light in single player"), targets (by
   the hit's distance to the face's centre, 20 ticks for an arrow, 8 for others), redstone blocks, lamps (off 4 ticks
   after), doors, trapdoors and fence gates (iron ones not by hand; a gate turned to face the player), note blocks (their
   instrument from the block below or a head above, tuned by a hand, played by a hit and by a rising edge: the sound to all,
