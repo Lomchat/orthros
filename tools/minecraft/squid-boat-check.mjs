@@ -625,7 +625,7 @@ async function versions() {
     await w.player.teleport(at(8.5, POOL + 1, 8.5));
     await sleep(200);
     await w.tick();
-    const wood = v['>=']('1.9') ? 'birch' : 'oak', itemName = old ? 'boat' : 'birch_boat';
+    const wood = v['>=']('1.13') ? 'birch' : 'oak', itemName = v['<']('1.13') ? 'boat' : 'birch_boat';
     w.player.inventory.updateSlot(36, w.item(itemName));
     w.player.heldItemSlot = 0;
     w.bot._client.write('look', { yaw: 0, pitch: 60, onGround: false, flags: { onGround: false } });
@@ -669,10 +669,21 @@ async function versions() {
     assert.equal(w.boats().length, 1, `${version}: once`);
     assert.equal(b.vehicleKind, old ? 'boat' : `${wood}_boat`, `${version}: of the same wood`);
     const nbt = w.serv.entityToNbt(b);
-    assert.deepEqual([nbt.id.value, nbt.Type?.value], [v['<']('1.11') ? 'Boat' : own ? 'minecraft:birch_boat' : 'minecraft:boat', own || old ? undefined : 'birch'], `${version}: saved as the version's`);
+    assert.deepEqual([nbt.id.value, nbt.Type?.value], [v['<']('1.11') ? 'Boat' : own ? 'minecraft:birch_boat' : 'minecraft:boat', own || old ? undefined : wood], `${version}: saved as the version's`);
     await w.tick(2);
     await w.sneak();
     assert.ok(!w.player.vehicle, `${version}: got off`);
+    // ---- left in the world, with a pig in it: read again with its chunk
+    const pig = Object.values(w.mcData.entitiesByName).find((e) => /^pig$/i.test(e.name));
+    w.serv.vehicles.startRiding(w.serv.spawnMob(pig.id, w.player.world, b.position), b);
+    await w.serv.saveEverything();
+    await w.stop();
+    w = await open(folder, { version, 'view-distance': 2 });
+    await until(`${version}: the boat back with its chunk`, () => w.boats().length === 1, 8000);
+    await sleep(200);
+    [b] = w.boats();
+    assert.deepEqual([w.boats().length, b.uuid, b.vehicleKind, b.passengers.map((p) => p.name.toLowerCase())], [1, uuid, old ? 'boat' : `${wood}_boat`, ['pig']], `${version}: the same, its rider in it`);
+    w.serv.vehicles.riding.ejectPassengers(b);
     // ---- hit: shaken, then broken, its item left
     await w.player.teleport(b.position.offset(0, 1, 1.5));
     await sleep(60);
@@ -700,7 +711,7 @@ async function versions() {
       again.kill();
     }
     // ---- a fall of twelve blocks on the ground (from 1.9 to 1.21.1 some heights alone break it, where a tick ends just over the ground: 12, 13, 49, 51…)
-    for (const e of Object.values(w.serv.entities)) if (/^item$/i.test(e.name)) e.destroy();
+    for (const e of Object.values(w.serv.entities)) if (/^(item|pig)$/i.test(e.name)) e.destroy();
     const fallen = w.serv.vehicles.spawn(old ? 'boat' : `${wood}_boat`, w.player.world, at(2.5, POOL + 12.0005, 2.5));
     for (let i = 0; i < 60 && !fallen.onGround && !fallen.removed; i++) await w.tick();
     await w.tick(2);
