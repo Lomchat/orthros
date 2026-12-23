@@ -10,6 +10,7 @@ import { googleClient, suggestUsername, resultPage, choosePage, pageText } from 
 import { forwardedOrigin, sameOrigin } from './request-origin.js';
 import { mergeProfiles, sameData } from '../vfs/profile-merge.js';
 import { createLibrary } from './library.js';
+import { createSignupNotice } from './signup-notice.js';
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = 'orthros_session';
@@ -95,9 +96,10 @@ const validBackup = (bytes, game) => readBackup(bytes)?.game === game;
  * `allowedGame(key)`: a key the account keeps saves under — a version's name, or a profile key of the catalog;
  * `profileKeyOf(name)`: the profile key of version `name` (null: none), for the copies kept per version before
  * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star; `catalog()`:
- * the catalog's games for the players' libraries (library.js), `admins`: the usernames of the administration.
+ * the catalog's games for the players' libraries (library.js), `admins`: the usernames of the administration;
+ * `notice`: the owner told of new accounts (signup-notice.js) — a guest account counts once it takes a name.
  */
-export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [], shareOrigin = null } = {}) {
+export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [], shareOrigin = null, notice = null } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
@@ -229,6 +231,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     return newSession(user, secure);
   }
   let onGone = () => {};
+  const signedUp = createSignupNotice({ ...notice, site: publicOrigin }, { count: () => db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest=0').get().n });
   /** Account `fromId` deleted, its things now account `intoId`'s or nobody's (null): inside the caller's transaction. */
   function removeAccount(fromId, intoId = null) {
     db.prepare('INSERT INTO gone_accounts(from_id,into_id,at) VALUES(?,?,?)').run(fromId, intoId, Date.now());
@@ -379,6 +382,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       signups.delete(key);
+      if (created || renamed) signedUp(username, 'google');
       return reply(res, 200, { user: publicUser(user), title: S.title, message: S.signedIn(user.username) },
         { 'Set-Cookie': [...sessionCookies(user, secure, req, renamed ? null : pending.guest), flowCookie(SIGNUP_COOKIE, '', secure, 'Strict', 0)] });
     }
@@ -438,6 +442,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
         if (guest) db.prepare('UPDATE users SET username=?, password_hash=?, guest=0 WHERE id=?').run(username, hash, me.id);
         else db.prepare('INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, username, hash, Date.now());
       } catch (e) { if (e.code === 'ERR_SQLITE_ERROR' || String(e).includes('UNIQUE')) return reply(res, 409, { error: 'Cet identifiant est déjà pris.' }); throw e; }
+      signedUp(username, 'password');
       return signIn(req, res, user, secure);
     }
     if (p === '/api/account/login' && req.method === 'POST') {
