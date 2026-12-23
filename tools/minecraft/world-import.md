@@ -211,6 +211,11 @@ game makes the same ones with the land: in a marked chunk they are taken out (`W
 broken there. The land left out of a large archive is made at once where such a record is. A chunk without
 the mark (explored before r22, when no such cart was there) gets the game's.
 
+Since r24 Space Squid gives its new land its **animals** too, the game's own (`docs/browser-ports.md`, "Single player: the animals born
+with the land"), and marks the record 2. Those chunks are asked of the game with its rule `spawn_mobs` off (`loadLand`; the
+rule is the world's own again after): each animal is there once, where it had walked to, or not at all when it was killed. A chunk
+marked 1, or not marked, gets the game's animals as before.
+
 What the player was on (`RootVehicle`, since r22) is 1.21.4's and checked as the other entities; they are on it when they join. One saved more than 8
 blocks from them was left long ago (the clients before r22 kept it at every save): it is put where it was, in the Overworld.
 
@@ -245,7 +250,7 @@ Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the r
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
 shulker box, a sign written on both sides, dyed, glowing and waxed, a lectern with a signed book,
 a banner's patterns, a cow; then a forest dug and floored, a chest of the plain Nether with too large
-stacks; every rule Space Squid saves, the cart a player is on and one left behind, a mineshaft's carts moved, broken, never seen and in land left out — runs at full depth only (25-55 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
+stacks; every rule Space Squid saves, the cart a player is on and one left behind, a mineshaft's carts moved, broken, never seen and in land left out, a herd had by the browser world and one it never had — runs at full depth only (25-70 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js

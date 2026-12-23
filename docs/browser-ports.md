@@ -4890,7 +4890,8 @@ gives a chunk the biomes of the cells beside it (`biomesAround`).
 spawnMobsForChunkGeneration`, 1.21.4). One chunk in ten, as it is made, gets a herd of its biome's. All of it is drawn from the world's seed and the
 chunk's place, by two of the game's own random sources, so it is not only alike: **on the same land they are the same animals**, at the
 same places, turned the same way, with the same coats, the same young ones, the same fox with the same egg in its mouth and
-the same horse's health, speed and jump. On the land a vanilla server had made, @EXACT@.
+the same horse's health, speed and jump. On the land a vanilla 1.21.4 server had made (2,832 chunks around its 38 biomes with
+creatures, 314 animals), ours are its own, to the last bit.
 The biomes' lists, weights, groups, chances, the blocks each is born on and the biomes that give a coat are the vanilla data pack's
 (`creatures/tables.json`, `tools/minecraft/creature-tables.mjs`; a version before 1.20.5 has the lists of then), what a block is to an animal that looks for a place
 worked out from its shape (`creatures/placement.js`: the game's answer for the 27,866 states of 1.21.4). None in a flat world (`FlatLevelSource`), in the
@@ -4907,19 +4908,27 @@ squids and fish (they come with time), bees (their nests), camels and cats (vill
 (`entityStore.js` `keepGenerated`; the mineshafts' chest minecarts with them: those of a chunk made and put away before a player had it were lost). A page closed
 before the land itself was written makes the land again and not them. The record says so (`flyingsquidGenerated` 2; 1: its carts alone, r22 and r23's), and
 the copy of the world to an account (`WorldImportTerrain.java`) makes those chunks with the game's own rule off: the browser's animals, not
-those and the game's beside them. A world saved by r24 opens in r23, which plays the kinds it knows and keeps the others in the file.
+those and the game's beside them (where our land gave a chunk none and the game's own gives it some — a tree elsewhere —, it has the game's). A world saved by r24 opens
+in r23, where the kinds r23 does not play stand still, and back.
 
 **Their days** (`creatures/life.js`), after the game's goals, without its paths: mostly they stand; a stroll one tick in 120 to a place within ten blocks, on grass
 if there is some, never into water nor off a cliff; a look at a player or about; a run when hurt, from who did it (nothing ran before); a young one after its elders, grown up
-in 20 minutes; a wolf and those who saw it, a polar bear, a zombified piglin struck strike back (that had been lost). Their own voices, a hurt's and a death's in place of the player's.
+in 20 minutes; a wolf and those who saw it, a polar bear, a zombified piglin struck strike back (no mob had answered a blow). Their own voices, a hurt's and a death's in place of the player's.
 One an egg, a spawner or a bare `/summon` makes has a coat of its own; one of a saved world or of a `/summon`'s NBT the coat it says (`creatures/looks.js`, by
 each version's indexes). A sheep leaves its colour's wool, a shorn one none, a young one nothing.
 
 **What they cost.** Further than 32 blocks from every player an animal is asleep, as in the game (`Mob.checkDespawn`'s `noActionTime`); one that stands
 still is not moved, only the blocks that hold it are looked at: the floor dug under it, it falls at the next tick. A move no longer looks at every entity of the world to find
-the players, nor builds a block object for each block it meets. @COST@
+the players, nor builds a block object for each block it meets. In Node, 250 cows cost a tick 10.1 ms in r23, 0.35 now. A survival world in a savanna: 62 animals
+with a render distance of 8 chunks (289), 0.3 ms a tick for them all; 102 with 12 (625), 0.45. In the page (SwiftShader, 2 to 4 frames a second, so all of it cold):
+a tick of 1.5 ms with 150 to 250 of them about the player (0.2 without), and 250 in sight cost a frame 10 ms of script (5 to 8 without, 16 with), 60 of them the same within what
+such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 8 KB more in brotli (275), the title screen and a join as in r23 (648.6 and 1,780.1 KB).
 
-`max-entities` (100, given by the client) stops nothing here: since r20 only Space Squid's own `/summonMany` and `/pile` read it.
+`max-entities` (100, given by the client) stops nothing here: only Space Squid's own `/summonMany` and `/pile` read it.
+
+**What a player's client has of them** is kept one entity at a time (`spawn.js` `updateAndSpawn`): each one that came near made his list anew, and those left behind
+since — put away with their chunk after he was sent far — were never told gone: on coming back he found them beside themselves, still. He is told of what is about him as soon as he
+is there, not at his next step.
 
 **In the client** (real servers too): before 1.21.5 a frog and a cat were drawn by the later registries' order (a cold frog warm, a warm one temperate), and a wolf of 1.20.5
 to 1.21.4 always pale (`mobVariants.ts`).
@@ -4931,9 +4940,12 @@ monster lists and their costs in the tables, each monster's own rule (`Monster.i
 walks straight into a wall is no danger —, burning by day, and the spawners' light rules; the despawn is there. Peaceful, the default difficulty and
 the night's bed already know monsters.
 
-Checked by `tools/minecraft/squid-creatures-check.mjs` (@CHECKTIME@) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
-made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's): @LAND@; saves; an animal's days; the packets of ten versions; the cost.
-@BROWSER@
+Checked by `tools/minecraft/squid-creatures-check.mjs` (67 s, three processes) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
+made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's: a try refused by a leaf, and the next draws are others): 52 animals in 293 chunks, the
+game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves; an animal's days; the packets of ten versions; the cost.
+The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd).
+In a browser (SwiftShader, one page, fr-FR), a new world of the seed 12345: pigs among sunflowers, eight armadillos of a savanna, cows and pale wolves in a taiga, brown ones in a
+forest; no page error, no request outside the site. Not seen: a real GPU, a second browser.
 
 ### Minecraft client r22
 

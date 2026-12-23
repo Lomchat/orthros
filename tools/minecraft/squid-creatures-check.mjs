@@ -214,9 +214,14 @@ const PARTS = {
     assert.deepEqual(w.animals(), first, 'the same animals once the world is opened again');
     await w.goTo(fx, fz);
     assert.ok(born.every((id) => w.animals()[id]), 'those of the chunk made before anybody had it');
+    // (what his client has: those there, none left of where he was)
+    const seen = () => Object.values(w.bot.entities).filter((e) => e !== w.bot.entity && e.type !== 'player').map((e) => e.id).sort().join();
+    const there = () => mobs(w.serv).map((e) => e.id).sort().join();
+    await until(`the client's animals: ${seen()}, the server's ${there()}`, () => seen() === there());
     // ---- away and back; one killed stays dead; a copy of the files as they are (a page closed, a machine that stops)
     await w.goTo(cx, cz);
     assert.deepEqual(w.animals(), first, 'the same after a walk away and back');
+    await until(`the client's animals once back: ${seen()}, the server's ${there()}`, () => seen() === there());
     const [gone] = mobs(w.serv);
     gone.kill();
     await until('one killed gone', () => !w.serv.entities[gone.id]);
