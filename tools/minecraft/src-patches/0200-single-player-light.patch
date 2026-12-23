@@ -1697,7 +1697,7 @@ index d46f9fc..e21334f 100644
   }
   module.exports = generation;
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index 2c62ccd..871f774 100644
+index 2c62ccd..47cd95e 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -1,3 +1,11 @@
@@ -1712,7 +1712,46 @@ index 2c62ccd..871f774 100644
  diff --git a/src/graphicsBackend/appViewer.ts b/src/graphicsBackend/appViewer.ts
  index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2504f671b 100644
  --- a/src/graphicsBackend/appViewer.ts
-@@ -5428,23 +5436,25 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
+@@ -37,7 +45,7 @@ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2
+        this.currentDisplay = null
+        this.worldView = undefined
+ diff --git a/src/graphicsBackend/config.ts b/src/graphicsBackend/config.ts
+-index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64a6e0f8f2 100644
++index 71846023f6bde62ab1cb80c29f1a148b6088ff22..aab2da5660262a4fb6c9774891d00ee6456dacff 100644
+ --- a/src/graphicsBackend/config.ts
+ +++ b/src/graphicsBackend/config.ts
+ @@ -16,6 +16,8 @@ export const defaultWorldRendererConfig = {
+@@ -49,7 +57,19 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
+    /** Per-section meshing trace and remesh counters from the first mesh on (`getSectionsDebugState`); costs a checksum per mesh. */
+    debugSectionTrace: false,
+    enableDebugOverlay: false,
+-@@ -76,9 +78,43 @@ export const defaultWorldRendererConfig = {
++@@ -60,9 +62,8 @@ export const defaultWorldRendererConfig = {
++   enableClientLight: true,
++   /**
++    * Trust the light a column arrives with (server light) and give it to client light as-is, like the vanilla client: new columns are then
++-   * not relit (no recompute, no publication waves, no remesh); client light only works on edits. 1.18+ only (older versions send light
++-   * in update_light packets). On by default for performance. Known gap: the singleplayer generator's light is fake (block light 15
++-   * everywhere), so singleplayer looks fullbright with this on until the generator computes real light.
+++   * not relit (no recompute, no publication waves, no remesh); client light only works on edits. 1.18+ and, Orthros, before 1.14 (the versions
+++   * between send light in update_light packets). On by default for performance.
++    */
++   trustColumnLight: true,
++   /**
++@@ -76,9 +77,43 @@ export const defaultWorldRendererConfig = {
+    shadingTheme: 'high-contrast' as 'vanilla' | 'high-contrast',
+    /** Synced from player reactive state (dimension / nether) — consumed by mesher */
+    cardinalLight: 'default' as string,
+@@ -93,7 +113,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..dd26aaef6674c5798349d653a5970f64
+    /** Entity shading is on unless the entity lighting option is turned off. Block lighting stays on enableLighting. */
+    enableEntityLighting: true,
+    starfield: true,
+-@@ -105,17 +141,30 @@ export const defaultWorldRendererConfig = {
++@@ -105,17 +140,30 @@ export const defaultWorldRendererConfig = {
+    /** World Y of the cloud layer (vanilla overworld: 192 since 1.18, 128 before). */
+    cloudHeight: 192,
+    renderEntities: true,
+@@ -5428,23 +5448,25 @@ index 0000000000000000000000000000000000000000..4c7308bf9f024e60ff36f1538f2cb469
  +  return Math.trunc(Math.trunc(0.225 * diameter * diameter * rainLevel * rainLevel) / (decreased ? 2 : 1))
  +}
  diff --git a/src/lib/worldrendererCommon.ts b/src/lib/worldrendererCommon.ts
@@ -1742,7 +1781,7 @@ index 2c62ccd..871f774 100644
  +import type { PistonStroke } from './movingPiston'
  +import type { BiomeZoomSeed } from '../mesher-shared/biomeZoom'
   import { versionToNumber } from './utils'
-@@ -5477,7 +5487,30 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5477,7 +5499,30 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
   
       this.watchReactivePlayerState()
       this.watchReactiveConfig()
@@ -1774,7 +1813,7 @@ index 2c62ccd..871f774 100644
       if (initial) {
         callback(this.playerStateReactive[key])
       }
-@@ -5503,7 +5536,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5503,7 +5548,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     }
   
     onReactiveConfigUpdated<T extends keyof typeof this.worldRendererConfig>(
@@ -1783,7 +1822,7 @@ index 2c62ccd..871f774 100644
         callback(this.worldRendererConfig[key])
       }
       if ((key as any) === '*') {
-@@ -5521,7 +5554,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5521,7 +5566,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     }
   
     watchReactivePlayerState() {
@@ -1792,7 +1831,7 @@ index 2c62ccd..871f774 100644
           setSkinsConfig({ apiEnabled: value })
         })
       )
-@@ -5533,7 +5566,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5533,7 +5578,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       this.valtioUnsubs.push(
         this.onReactiveConfigUpdated(
           'enableClientLight',
@@ -1801,7 +1840,7 @@ index 2c62ccd..871f774 100644
       this.updateChunksStats()
     }
   
-@@ -5542,7 +5575,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5542,7 +5587,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
   
     abstract handleWorkerMessage(data: WorkerReceive): void
   
@@ -1810,7 +1849,7 @@ index 2c62ccd..871f774 100644
   
     moonPhaseUpdated?(phase: number): void
   
-@@ -5552,7 +5585,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5552,7 +5597,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     biomeUpdated?(biome: any): void
   
     biomeReset?(): void
@@ -1819,7 +1858,7 @@ index 2c62ccd..871f774 100644
     }
   
     getMesherConfig(): MesherConfig {
-@@ -5563,7 +5596,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5563,7 +5608,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       return {
         version: this.version,
         enableLighting: this.worldRendererConfig.enableLighting,
@@ -1828,7 +1867,7 @@ index 2c62ccd..871f774 100644
         worldMinY: this.worldMinYRender,
         worldMaxY: this.worldMaxYRender,
         disableConversionCache: this.worldRendererConfig.disableMesherConversionCache,
-@@ -5588,7 +5621,21 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5588,7 +5633,21 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       this.logWorkerWork('# mcData sent')
     }
   
@@ -1851,7 +1890,7 @@ index 2c62ccd..871f774 100644
   
     lightUpdate(chunkX: number, chunkZ: number) {}
   
-@@ -5611,8 +5658,23 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5611,8 +5670,23 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     connect(worldView: WorldViewWorker) {
       const worldEmitter = worldView
       const signal = this.abortController.signal
@@ -1876,7 +1915,7 @@ index 2c62ccd..871f774 100644
           this.queuedChunks.add(`${x},${z}`)
           pendingColumns.push({ args: [x, z, chunk, isLightUpdate], incarnation: this.columnIncarnationFor(`${x},${z}`) })
  +        // (Orthros) the column holding the camera does not wait for the batch: it is added on the next turn, with those already
-@@ -5624,7 +5686,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5624,7 +5698,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
           addColumnsTimer ??= setTimeout(addPendingColumns, this.worldRendererConfig.addChunksBatchWaitTime)
         },
         signal
@@ -1885,7 +1924,7 @@ index 2c62ccd..871f774 100644
         'blockUpdate',
         ({ pos, stateId }) => {
           this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
-@@ -5677,7 +5739,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5677,7 +5751,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
         },
         signal
       )
@@ -1894,7 +1933,7 @@ index 2c62ccd..871f774 100644
           this.timeUpdated?.(timeOfDay)
   
           this.timeOfTheDay = timeOfDay
-@@ -5692,7 +5754,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5692,7 +5766,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
         },
         signal
       )
@@ -1903,7 +1942,7 @@ index 2c62ccd..871f774 100644
         },
         signal
       )
-@@ -5719,7 +5781,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5719,7 +5793,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
     }
   
     setBlockStateIdInner(pos: Vec3, stateId: number | undefined, needAoRecalculation = true) {
@@ -1912,7 +1951,7 @@ index 2c62ccd..871f774 100644
   
     /** Dispatch dirty message to worker without throttle (original logic) */
     private _dispatchDirtyImmediate(pos: Vec3, value: boolean, useChangeWorker: boolean) {
-@@ -5730,7 +5792,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5730,7 +5804,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
       this.reactiveState.world.mesherWork = true
       const CHUNK_SIZE = 16
       const sectionHeight = this.getSectionHeight()
@@ -1921,7 +1960,7 @@ index 2c62ccd..871f774 100644
         for (const workerIndex in this.toWorkerMessagesQueue) {
           const worker = this.workers[Number(workerIndex)]
           const messages = this.toWorkerMessagesQueue[workerIndex]
-@@ -5739,7 +5801,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
+@@ -5739,7 +5813,7 @@ index 6f5ed55187cd39efe2fc8e261a3c333503d3b9f5..23afeddd4a749fbb5bc4cb8762a0e59c
           worker.postMessage(messages)
           if (!this.mesherLogger.active) continue
           for (const message of messages) {
@@ -1930,7 +1969,7 @@ index 2c62ccd..871f774 100644
       const blob = new Blob([workerCode], { type: 'text/javascript' })
       worker = new Worker(window.URL.createObjectURL(blob))
     } else {
-@@ -5829,6 +5891,60 @@ index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a
+@@ -5829,6 +5903,60 @@ index 9b6e3e71fd057e0f45ba8ff894b1a0c3bf60097c..c83113083f0080725b25a96118ba1a2a
   
   const getLightSectionIndex = (y: number, minY = 0) => Math.floor((y - minY) / 16) + 1
   
@@ -1991,7 +2030,7 @@ index 2c62ccd..871f774 100644
  diff --git a/src/lighting/entity/entityLightController.test.ts b/src/lighting/entity/entityLightController.test.ts
  index b456e6fe16951615b516ac48d1fa8690c46bee33..bd3d8a55a0a209581ed296a84c1e124067f2165c 100644
  --- a/src/lighting/entity/entityLightController.test.ts
-@@ -6423,6 +6539,132 @@ index 8d0cf34a4053a55a0324a39dbb357e1ea380db8f..6b6e393db610db35cfc993b55f0a27e8
+@@ -6423,6 +6551,132 @@ index 8d0cf34a4053a55a0324a39dbb357e1ea380db8f..6b6e393db610db35cfc993b55f0a27e8
       host.pushEvent(eventsFromColumnUnload(0, 0))
       await host.stepUntilIdle(16)
     })
@@ -2124,7 +2163,7 @@ index 2c62ccd..871f774 100644
  diff --git a/src/lighting/owner/lightOwnerHost.test.ts b/src/lighting/owner/lightOwnerHost.test.ts
  index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c5480c4d0 100644
  --- a/src/lighting/owner/lightOwnerHost.test.ts
-@@ -6455,6 +6697,98 @@ index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c
+@@ -6455,6 +6709,98 @@ index ecbde730ee72b52d4e863760cb5e0a29f46b8743..5f760fc7a4d468bd59875d21e6ac159c
  +    expect(cache.getLight(8, 249, 8).sky).toBeCloseTo(0, 5)
     })
   })
@@ -2223,7 +2262,7 @@ index 2c62ccd..871f774 100644
  diff --git a/src/lighting/owner/updateLight1171OwnerPath.test.ts b/src/lighting/owner/updateLight1171OwnerPath.test.ts
  index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd0f685940 100644
  --- a/src/lighting/owner/updateLight1171OwnerPath.test.ts
-@@ -6469,6 +6803,154 @@ index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd
+@@ -6469,6 +6815,154 @@ index 025807feb332cf2b92a9ca7bcebb74c1ba755096..234a8e5aac345eb7eff00420a8ed8ddd
  +    expect(cache.getLight(112, 0, 0).block).toBeCloseTo(0, 5)
     })
   })
@@ -2378,7 +2417,7 @@ index 2c62ccd..871f774 100644
  diff --git a/src/mesher-legacy/mesher.ts b/src/mesher-legacy/mesher.ts
  index 2a210e9512a36193182beacc55192b368dd338ee..ec20d3305ebb3042d3832a8643a69e95295ca803 100644
  --- a/src/mesher-legacy/mesher.ts
-@@ -48668,7 +49150,7 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
+@@ -48668,7 +49162,7 @@ index 1cc19479dba1a494e739028c94b33da3e5e1316a..64ff40d5f1cd060eccde52b77f9b916e
       this.order = generateSpiralMatrix(viewDistance)
         .map(([dx, dz], spiralIndex) => ({ dx, dz, spiralIndex }))
  diff --git a/src/worldView/types.ts b/src/worldView/types.ts
@@ -2387,7 +2426,7 @@ index 2c62ccd..871f774 100644
  --- a/src/worldView/types.ts
  +++ b/src/worldView/types.ts
  @@ -4,6 +4,8 @@
-@@ -48680,7 +49162,30 @@ index b861522b143268cce00ce7eb36437723bc7ffada..6955a0607d7aafada4f7ff94a39bd8c2
+@@ -48680,7 +49174,30 @@ index b861522b143268cce00ce7eb36437723bc7ffada..6955a0607d7aafada4f7ff94a39bd8c2
   
   /** Chunk position key format: "x,z" e.g. "16,16" */
   export type ChunkPosKey = string
@@ -2419,7 +2458,7 @@ index 2c62ccd..871f774 100644
     end: () => void
     biomeUpdate: (data: BiomeUpdateData) => void
     biomeReset: () => void
-@@ -48866,7 +49371,7 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
+@@ -48866,7 +49383,7 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
  +  })
  +})
  diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
@@ -2428,7 +2467,7 @@ index 2c62ccd..871f774 100644
  --- a/src/worldView/worldView.ts
  +++ b/src/worldView/worldView.ts
  @@ -9,9 +9,14 @@
-@@ -48875,7 +49380,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -48875,7 +49392,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
   import TypedEmitter from 'typed-emitter'
  -import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
  +import MinecraftData from 'minecraft-data'
@@ -2437,7 +2476,7 @@ index 2c62ccd..871f774 100644
   import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
   import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
  +import { isInViewDistance } from '../lib/spiral'
-@@ -48936,7 +49441,27 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -48936,7 +49453,27 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
         this.columnArrived(pos)
         return false
       }
@@ -2466,7 +2505,7 @@ index 2c62ccd..871f774 100644
     }
   
     lastBiomeId: number | null = null
-@@ -48959,10 +49484,10 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -48959,10 +49496,10 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
  +    colors => this.emit('biomeUpdate', { biome: colors })
  +  )
  +  private biomeTicker?: ReturnType<typeof setInterval>
@@ -2479,7 +2518,7 @@ index 2c62ccd..871f774 100644
  +  /** The camera (the player's feet at `pos`) moved: its biome colours are sampled there from now on, and at once. */
     updateBiome(pos: Vec3): void {
       try {
-@@ -49037,7 +49562,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -49037,7 +49574,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
     lastPosCheck: Vec3 | null = null
   
     /**
@@ -2488,7 +2527,7 @@ index 2c62ccd..871f774 100644
      */
     async updatePosition(pos: Vec3, force = false): Promise<void> {
       if (!this.allowPositionUpdate) return
-@@ -49046,7 +49571,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
+@@ -49046,7 +49583,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..8b7d340644a59723784b8cf9e64d54f4
       const posFloored = pos.floored()
       if (!force && this.lastPosCheck && this.lastPosCheck.equals(posFloored)) return
       this.lastPosCheck = posFloored
@@ -3633,7 +3672,7 @@ index 26ddda0..d6062c4 100644
 ++
 ++module.exports = { LIGHT_BYTES, lightBytes, lightFromBytes }
 diff --git a/patches/prismarine-provider-anvil@2.13.0.patch b/patches/prismarine-provider-anvil@2.13.0.patch
-index 0eed608..1212845 100644
+index 0eed608..f7c83ee 100644
 --- a/patches/prismarine-provider-anvil@2.13.0.patch
 +++ b/patches/prismarine-provider-anvil@2.13.0.patch
 @@ -1,17 +1,30 @@
@@ -3745,11 +3784,11 @@ index 0eed608..1212845 100644
 -       SkyLight: writeByteArray(section.skyLight)
 ++      BlockLight: lightTag(section.blockLight),
 ++      ...(section.skyLight ? { SkyLight: lightTag(section.skyLight) } : {})
-+     }
+      }
 +   }
 + 
 +@@ -198,25 +202,5 @@ module.exports = (Chunk, mcData) => {
-      }
++     }
 +   }
 + 
 +-  function writeByteArray (bitArray) {
@@ -3776,7 +3815,7 @@ index 0eed608..1212845 100644
 + }
  diff --git a/src/1.14/chunk.js b/src/1.14/chunk.js
 -index bcadc5488ef20f5c518a4e60dc887efa52a75efe..d05010ac1cde280dea1d2cfc6b72d4a9969e039b 100644
-+index bcadc5488ef20f5c518a4e60dc887efa52a75efe..7fa160f6ea9326f4b025d9515ae9149be2b4f2c6 100644
++index bcadc5488ef20f5c518a4e60dc887efa52a75efe..3f0f85f32865c18366bb3d3eb77132afa9e736bc 100644
  --- a/src/1.14/chunk.js
  +++ b/src/1.14/chunk.js
 -@@ -1,5 +1,6 @@
@@ -3784,7 +3823,7 @@ index 0eed608..1212845 100644
   const nbt = require('prismarine-nbt')
   const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
  +const packSection = require('../packSection')
-++const { lightTag, lightFrom, isDefaultLight, litTag, isLit } = require('../light')
+++const { lightTags, lightFrom, litTag, isLit } = require('../light')
   
   module.exports = (mcVersion, worldVersion, noSpan) => {
     const BitArray = require(`prismarine-chunk/src/pc/common/BitArray${noSpan ? 'NoSpan' : ''}`)
@@ -3823,7 +3862,7 @@ index 0eed608..1212845 100644
             },
             DataVersion: { // Vanilla server will discard Level->Status field if this is missing
 -@@ -59,6 +63,18 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
-+@@ -59,6 +68,20 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++@@ -59,15 +68,32 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
         for (const section of sections) {
           if (section.Palette) {
             readSection(chunk, section)
@@ -3837,20 +3876,20 @@ index 0eed608..1212845 100644
         }
       }
 -@@ -83,7 +99,7 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
-+@@ -67,7 +90,11 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++ 
++     function writeSections (chunk) {
 +       const sections = []
+++      const light = lightTags(chunk, chunk.blockLightSections.slice(1, -1), chunk.skyLightSections.slice(1, -1))
 +       for (let sectionY = 0; sectionY < 16; sectionY++) {
 +         const section = chunk.sections[sectionY]
 +-        if (section) sections.push(writeSection(section, sectionY, chunk.blockLightSections[sectionY + 1], chunk.skyLightSections[sectionY + 1]))
-++        const blockLight = chunk.blockLightSections[sectionY + 1]
-++        const skyLight = chunk.skyLightSections[sectionY + 1]
-++        if (section) sections.push(writeSection(section, sectionY, blockLight, skyLight))
+++        if (section) sections.push(writeSection(section, sectionY, light[sectionY]))
 ++        // (Orthros) one of air alone, for its light, as the game saves it
-++        else if (!isDefaultLight(blockLight, skyLight)) sections.push(withLight({ Y: { type: 'byte', value: sectionY } }, blockLight, skyLight))
+++        else if (Object.keys(light[sectionY]).length) sections.push({ Y: { type: 'byte', value: sectionY }, ...light[sectionY] })
 +       }
 + 
 +       return {
-+@@ -83,7 +110,7 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++@@ -83,7 +109,7 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
         if (section.Y >= 0 && section.Y <= 16) {
           let chunkSection = chunk.sections[section.Y]
           if (!chunkSection) {
@@ -3859,7 +3898,7 @@ index 0eed608..1212845 100644
             chunk.sectionMask |= 1 << section.Y
           }
 -@@ -171,6 +187,14 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
-+@@ -94,37 +121,36 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++@@ -94,37 +120,36 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
 +         if (chunkSection.palette.length === 1 && chunkSection.palette[0] === 0) {
 +           chunk.sections[section.Y] = null
 +           chunk.sectionMask &= ~(1 << section.Y)
@@ -3919,19 +3958,20 @@ index 0eed608..1212845 100644
 +     }
 + 
 +     function parseValue (value, state) {
-+@@ -171,6 +197,14 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++@@ -171,6 +196,14 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
           section.data.data[i * 2 + 1] = blockStates[i][0] >>> 0
         }
   
-@@ -130,34 +308,84 @@ index bcadc5488ef20f5c518a4e60dc887efa52a75efe..d05010ac1cde280dea1d2cfc6b72d4a9
+@@ -130,34 +308,81 @@ index bcadc5488ef20f5c518a4e60dc887efa52a75efe..d05010ac1cde280dea1d2cfc6b72d4a9
         section.solidBlockCount = 0
         for (let i = 0; i < 4096; i++) {
           if (section.data.get(i) !== 0) {
 -@@ -192,14 +216,15 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
-+@@ -179,29 +213,21 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++@@ -179,30 +212,17 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
 +       }
       }
   
+-     function writeSection (section, sectionY, blockLight, skyLight) {
 +-    function makeUInt (a, b, c, d) {
 +-      return (((a & 0xFF) << 24) | ((b & 0xFF) << 16) | ((c & 0xFF) << 8) | (d & 0xFF)) >>> 0
 +-    }
@@ -3944,36 +3984,33 @@ index 0eed608..1212845 100644
 +-      }
 +-    }
 +-
-      function writeSection (section, sectionY, blockLight, skyLight) {
++-    function writeSection (section, sectionY, blockLight, skyLight) {
 +-      const nbtSection = {
+++    function writeSection (section, sectionY, light) {
  +      const { palette, data } = section.palette ? section : packSection(BitArray, 4096, 4, i => section.data.get(i))
 -       const nbtSection = {
-++      return withLight({
+++      return {
           Y: {
             type: 'byte',
             value: sectionY
           },
  -        BlockStates: writeBlocks(section.data)
-+-      }
-+-      if (section.palette !== null) nbtSection.Palette = writePalette(section.palette)
-+-      if (blockLight !== null) nbtSection.BlockLight = writeByteArray(blockLight)
-+-      if (skyLight !== null) nbtSection.SkyLight = writeByteArray(skyLight)
  +        Palette: writePalette(palette),
- +        BlockStates: writeBlocks(data)
--       }
---      if (section.palette !== null) nbtSection.Palette = writePalette(section.palette)
+-+        BlockStates: writeBlocks(data)
+++        BlockStates: writeBlocks(data),
+++        ...light
+        }
+ -      if (section.palette !== null) nbtSection.Palette = writePalette(section.palette)
 -       if (blockLight !== null) nbtSection.BlockLight = writeByteArray(blockLight)
 -       if (skyLight !== null) nbtSection.SkyLight = writeByteArray(skyLight)
-++      }, blockLight, skyLight)
-++    }
-++
-++    function withLight (nbtSection, blockLight, skyLight) {
-++      if (blockLight) nbtSection.BlockLight = lightTag(blockLight)
-++      if (skyLight) nbtSection.SkyLight = lightTag(skyLight)
-        return nbtSection
+-       return nbtSection
++-      if (blockLight !== null) nbtSection.BlockLight = writeByteArray(blockLight)
++-      if (skyLight !== null) nbtSection.SkyLight = writeByteArray(skyLight)
++-      return nbtSection
 +     }
 + 
-+@@ -242,26 +268,6 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
++     function writeValue (state, value) {
++@@ -242,26 +262,6 @@ module.exports = (mcVersion, worldVersion, noSpan) => {
 +       }
 +     }
 + 
@@ -4002,7 +4039,7 @@ index 0eed608..1212845 100644
 + }
  diff --git a/src/1.18/chunk.js b/src/1.18/chunk.js
 -index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb9060e892 100644
-+index 0f0d41343baf48bc63441f87633ba258b999d732..6115f0772aba77a879bdebfdf5a02a295b9c795d 100644
++index 0f0d41343baf48bc63441f87633ba258b999d732..7990b02588a08e56b29337b6b961d79a304b0d8b 100644
  --- a/src/1.18/chunk.js
  +++ b/src/1.18/chunk.js
 -@@ -1,5 +1,28 @@
@@ -4012,25 +4049,78 @@ index 0eed608..1212845 100644
  +const BitArray = require('prismarine-chunk/src/pc/common/BitArrayNoSpan')
  +const neededBits = require('prismarine-chunk/src/pc/common/neededBits')
  +const packSection = require('../packSection')
-++const { litTag, isLit } = require('../light')
+++const { lightTags, litTag, isLit } = require('../light')
  +
  +// (Orthros) What this writer put, until then, in place of a section with no palette — over 256 blocks, over 8 biomes —:
  +// one block, or one biome, without a name. What it held is lost; its chunk was never read again, nor the world around it.
-@@ -182,7 +410,7 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
+@@ -182,15 +407,24 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
   
   module.exports = (ChunkColumn, registry) => {
     const Block = require('prismarine-block')(registry)
 -@@ -18,40 +41,31 @@ module.exports = (ChunkColumn, registry) => {
-+@@ -18,40 +42,31 @@ module.exports = (ChunkColumn, registry) => {
-        const skyLightSection = column.skyLightSections[y - minY + 1]
+-       const skyLightSection = column.skyLightSections[y - minY + 1]
++@@ -11,74 +35,46 @@ module.exports = (ChunkColumn, registry) => {
++     const sections = []
++     const minY = column.minY >> 4
++     const maxY = column.worldHeight >> 4
+++    const light = lightTags(column, column.blockLightSections.slice(1, -1), column.skyLightSections.slice(1, -1))
++     for (let y = minY; y < maxY; y++) {
++       const section = column.sections[y - minY]
++       const biomeSection = column.biomes[y - minY]
++-      const blockLightSection = column.blockLightSections[y - minY + 1]
++-      const skyLightSection = column.skyLightSections[y - minY + 1]
   
         if (section) {
-@@ -237,14 +465,16 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
+ -        section.palette = section.palette === undefined ? [section.data.value] : section.palette
+-         let blockStates, biomes, blockLight, skyLight
++-        let blockStates, biomes, blockLight, skyLight
+ -        const blockPalette = section.palette.map(id => Block.fromStateId(id))
+ -          .map(block => ({
+ -            Name: nbt.string('minecraft:' + block.name),
+++        let blockStates, biomes
+ +        // (Orthros) a lost section whose land could not be made again stays one in the file, but for what was built there since
+ +        const lost = column.lostSections?.find(s => s.y === y)
+ +        const blocks = lost?.cells
+@@ -233,18 +467,49 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
+ -
+ -          const data = biomeSection.data.data.toLongArray()
+ -          biomes = nbt.comp({ palette: nbt.list(nbt.string(biomeNamesPalette)), data: nbt.longArray(data) })
++-        }
++-
++-        if (blockLightSection) {
++-          if (blockLightSection.bitsPerValue === 4) {
++-            blockLight = new Int8Array(blockLightSection.data.buffer)
++-          } else {
++-            blockLight = blockLightSection.resizeTo(4)
++-          }
++-        }
++-
++-        if (skyLightSection) {
++-          if (skyLightSection.bitsPerValue === 4) {
++-            skyLight = new Int8Array(skyLightSection.data.buffer)
++-          } else {
++-            skyLight = skyLightSection.resizeTo(4)
++-          }
+ +          biomes = nbt.comp({ palette: nbt.list(nbt.string(biomeNamesPalette)), data: nbt.longArray(cells.data.toLongArray()) })
           }
   
-          if (blockLightSection) {
+-         if (blockLightSection) {
 -@@ -102,9 +116,12 @@ module.exports = (ChunkColumn, registry) => {
-+@@ -102,9 +117,14 @@ module.exports = (ChunkColumn, registry) => {
++         const tag = {
++           Y: nbt.byte(y),
++           block_states: blockStates,
++-          biomes
+++          biomes,
+++          ...light[y - minY]
++         }
++ 
++-        if (blockLight) tag.BlockLight = nbt.byteArray(blockLight)
++-        if (skyLight) tag.SkyLight = nbt.byteArray(skyLight)
++-
++         sections.push(tag)
++       }
++     }
++@@ -102,9 +98,14 @@ module.exports = (ChunkColumn, registry) => {
         Heightmaps: nbt.comp({}),
         sections: nbt.list(nbt.comp(writeSections(column))),
   
@@ -4043,12 +4133,12 @@ index 0eed608..1212845 100644
   
  -      block_ticks: nbt.list(),
  +      // (Orthros) the chunk's pending block ticks, as the game saves them (SavedTick: i, x, y, z, t, p): column.blockTicks
-@@ -252,7 +482,15 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
+@@ -252,7 +517,15 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
         PostProcessing: nbt.list(),
         fluid_ticks: nbt.list()
       })
 -@@ -137,6 +154,16 @@ module.exports = (ChunkColumn, registry) => {
-+@@ -124,6 +144,7 @@ module.exports = (ChunkColumn, registry) => {
++@@ -124,6 +125,7 @@ module.exports = (ChunkColumn, registry) => {
 +     column.z = data.zPos
 +     column.lastUpdate = data.LastUpdate.valueOf()
 +     column.inhabitedTime = data.InhabitedTime.valueOf()
@@ -4056,20 +4146,20 @@ index 0eed608..1212845 100644
 + 
 +     for (const section of data.sections ?? data.Sections) {
 +       if ((isNewFormat ? !section.BlockStates : !section.block_states)) {
-+@@ -137,6 +158,16 @@ module.exports = (ChunkColumn, registry) => {
++@@ -137,6 +139,16 @@ module.exports = (ChunkColumn, registry) => {
           bitsPerBlock = 4
         }
   
-@@ -269,7 +507,7 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
+@@ -269,7 +542,7 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
         column.loadSection(section.Y, {
           ...section.block_states ?? {
             data: section.BlockStates,
 -@@ -156,9 +183,15 @@ module.exports = (ChunkColumn, registry) => {
-+@@ -156,9 +187,15 @@ module.exports = (ChunkColumn, registry) => {
++@@ -156,9 +168,15 @@ module.exports = (ChunkColumn, registry) => {
         column.loadBlockEntities((tag.value.block_entities ?? tag.value.Level.value.TileEntities).value.value)
       }
   
-@@ -287,20 +525,58 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
+@@ -287,20 +560,58 @@ index 0f0d41343baf48bc63441f87633ba258b999d732..47af05932a9052639156852e29b0b6fb
       return column
     }
  diff --git a/src/1.8/chunk.js b/src/1.8/chunk.js
@@ -4130,16 +4220,16 @@ index 0eed608..1212845 100644
  diff --git a/src/anvil.js b/src/anvil.js
  index 7be5635e6d955431512e63c02d18f572a016dcc3..9945040ed7da6e590b3524cc51568e940c48ef95 100644
  --- a/src/anvil.js
-@@ -334,6 +610,37 @@ index 7be5635e6d955431512e63c02d18f572a016dcc3..9945040ed7da6e590b3524cc51568e94
+@@ -334,6 +645,59 @@ index 7be5635e6d955431512e63c02d18f572a016dcc3..9945040ed7da6e590b3524cc51568e94
       }
   
       async getAllChunksInRegion (x, z, errored = []) {
 +diff --git a/src/light.js b/src/light.js
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..a6e7882df6a16ddf11626f11168ce79a3b826f42
++index 0000000000000000000000000000000000000000..e9082db5414ff2df395687a9e7b4cc2c5b2ee697
 +--- /dev/null
 ++++ b/src/light.js
-+@@ -0,0 +1,25 @@
++@@ -0,0 +1,47 @@
 ++// (Orthros) A chunk's light in a save: each section's BlockLight and SkyLight, the BitArrays' own bytes (prismarine-chunk's
 ++// common/lightBytes.js; written and read as longs until then by the 1.13 to 1.17 forms, the game's own worlds were read, and
 ++// ours by the game, mirrored along x), and whether it is right: `column.lit`, saved as `OrthrosLight` — a chunk without it
@@ -4158,13 +4248,35 @@ index 0eed608..1212845 100644
 ++/** whether a section's light says nothing: open sky, dark */
 ++const isDefaultLight = (blockLight, skyLight) => (!blockLight || lightBytes(blockLight).every(b => b === 0)) && (!skyLight || lightBytes(skyLight).every(b => b === 255))
 ++
+++/** 255, 0 when all of a section's light is open sky or dark; undefined: neither, or no light */
+++const uniform = (bits) => {
+++  if (!bits) return undefined
+++  const [first] = bits.data
+++  return (first === 0 || first === 0xffffffff) && bits.data.every(word => word === first) ? first & 255 : undefined
+++}
+++
+++/**
+++ * The light tags of a chunk's sections, from the lowest (1.14+; `blocks`, `skies`: their BitArrays), without what says nothing, as the game
+++ * leaves it out: a dark block light; the sky light of a section as the one above it, all open or all dark — read again as that one is, the
+++ * open sky over the highest (Space Squid's light/engine.js, readSky).
+++ */
+++const lightTags = (column, blocks, skies) => {
+++  const sky = skies.map(uniform)
+++  return blocks.map((block, i) => {
+++    const tags = {}
+++    if (block && !(column.lit && uniform(block) === 0)) tags.BlockLight = lightTag(block)
+++    if (skies[i] && !(column.lit && sky[i] !== undefined && sky[i] === (i + 1 < sky.length ? sky[i + 1] : 255))) tags.SkyLight = lightTag(skies[i])
+++    return tags
+++  })
+++}
+++
 ++/** what says a chunk's light is right, added to its fields */
 ++const litTag = (column) => column.lit ? { [LIT]: { type: 'byte', value: 1 } } : {}
 ++
 ++/** whether a chunk's light is right, from its simplified NBT (before 1.18 its Level) */
 ++const isLit = (data) => data[LIT] === 1 || !!(data.Heightmaps && data.isLightOn) || !!(data.HeightMap && data.LightPopulated)
 ++
-++module.exports = { lightTag, lightFrom, isDefaultLight, litTag, isLit }
+++module.exports = { lightTag, lightTags, lightFrom, isDefaultLight, litTag, isLit }
  diff --git a/src/packSection.js b/src/packSection.js
  new file mode 100644
  index 0000000000000000000000000000000000000000..805c7195f9df5b91f23f69d5cdbfc98ebe82d9d2

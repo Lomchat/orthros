@@ -4803,7 +4803,9 @@ crater — stayed at 0 and was drawn black at noon, saved so, and still so once 
   saves of 1.13 to 1.17 (prismarine-provider-anvil): the game's own worlds were read mirrored, and ours by the game.
 - **Before 1.14 a client lights its world itself**, its server saying nothing after a chunk: this one did not. The renderer's engine now runs
   for 1.8 to 1.13 too, with their blocks' tables (`src/lighting/olderLight.ts`, 8 KB in brotli, loaded for those versions alone), its
-  light kept in the bot's world as well (ambience, F3, `canSeeSky`).
+  light kept in the bot's world as well (ambience, F3, `canSeeSky`). On the same copy of FC2M2, before anything is touched it changes no
+  level the server sent; a pit and a tunnel opened and a glowstone put there then differ from a 26.3 client's sky light in 5 blocks of 47,670
+  — 1.12's own rule: some sky goes through a glowstone — where the chunk's light left alone was wrong in 277.
 
 **The engine** (Space Squid's dependency patch, `dist/lib/light/`): `engine.js` is the game's two (`BlockLightEngine`, `SkyLightEngine`): a
 block's level is the greatest its neighbours or itself can give — less what the block takes, 1 at least; the open sky 15 straight down
@@ -4843,9 +4845,13 @@ a guest, saved and opened again. Apart from it, once: worlds made by vanilla ser
 chunks inside three dimensions, lit again by the game) and 1.16.5's Overworld (612) and End, not a block different; 1.16.5's Nether 2,604 blocks,
 1.12.2 and 1.8.8 six each, dark beside a light: the game's own leftovers.
 
+Not done (2026-12-23, no browser slot for three hours: the machine's load stayed over 45): the light read in the page itself, the pictures before
+and after, the milliseconds of the page's own thread.
+
 **Cost** (Node, the machine loaded): a block dug 0.05 ms, a torch 0.4, a `/fill` of 32,768 blocks 11 to 31 (the command itself 440 to 720), a crater 0.3; a
 chunk loaded 0.7 to 0.9, against 2.8 saved on reading its light in the client (a copy of its bytes, no longer each block set); 24 ms once as a world
-opens for the blocks' table. Single player's chunk 3.6 KB more in brotli (261.4), the title screen 0.3 and a join 0.2 (648.4 and 1,779.1 KB).
+opens for the blocks' table. Saved, a chunk leaves out the light that says nothing: 5.2 ms and 10.7 KB, 6.5 and 11.2 on r22. Single player's chunk
+3.7 KB more in brotli (261.5), the title screen 0.4 and a join 0.3 (648.5 and 1,779.2 KB).
 
 ### Minecraft client r22
 
