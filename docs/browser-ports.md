@@ -11168,8 +11168,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   *The versions*: exact in 1.21.4; from 1.21.2 a type for each, before one `boat` (and `chest_boat` from 1.19) with its wood in
   its data and `Type`; before 1.21.2 a fall that breaks it into three planks and two sticks — from 1.9 only from the heights
   where a tick ends just over the ground: 12, 13, 49, 51, 111, 114 blocks, as in the game —; before 1.9 (`oldBoat.js`) another
-  boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (from memory of 1.8's `EntityBoat`: no
-  trace of a 1.8 server compared).
+  boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (1.8.8's own `EntityBoat` and
+  `ItemBoat`, decompiled; no trace of a 1.8 server compared).
   Cost: nothing without a boat, 0.04 ms a tick for one, 0.3 for ten, 2.2 for fifty (Node); 6.8 KB in brotli in single player's
   chunk.
   Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min): 18 scenarios whose every tick —
@@ -11183,7 +11183,17 @@ no account of the game's publisher — single player (an Orthros account's priva
   driven, saved aboard and in the world, hit, fallen, their packets written and read by each protocol. The two checks of vehicles
   share their drivers (`squid-vehicle-drivers.mjs`). A world of r24 with two chest boats opened and saved by r23 keeps them; copied to an account
   (`world-import-materialize.mjs`) it has them once, with what they hold, the player aboard.
-  @@BROWSER@@
+  Checked 2026-12-24 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, SwiftShader at 5 to 8 frames a second), one page
+  of 117 s in a creative superflat world with a lake dug by `/fill`: a boat put on the water with the right button and got on, across the
+  lake with W (0.396 blocks a tick, a lily pad broken on the way, picked up aboard), turned with A and D, backwards with S, off with Shift on
+  the far shore; a pig got in by itself and sailed behind the player, seen from outside; a chest boat opened with Shift and the right button and
+  with the inventory key aboard, 32 diamonds in it; Save and Quit aboard, opened again aboard, going on; the server's and the client's
+  places the same once at rest; 0.06 ms of the page's thread a tick for two boats. Then boats driven in 1.12.2, 1.16.5 (by the client, which stood still there before) and
+  1.8.8 (by the keys, broken by the shore at speed). Two pages, the world opened to LAN: the guest sees the host's boat sail, gets on behind them,
+  drives it once they are off. No request outside the site; no page error but one seen in new worlds of 1.12.2 and 1.16.5 (the player's
+  file written twice at once as the world is made, `EEXIST`: r23's Space Squid writes it at the same moments).
+  With it: before 1.9 an item used in the air (a bucket too) is a `block_place` on no face, which Space Squid ignored; a world or a server
+  of 1.8 threw at every tick in `src/animateTick.ts` (its chunks ask a `Vec3`).
   Not done: leads on boats; a boat through a portal; Space Squid's own mobs and stacks on the ground do not stand on a boat
   (its physics looks at blocks alone); the kick of who floats a boat in the air.
 - **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
