@@ -1,5 +1,5 @@
 // A scratch vanilla 1.21.4 server beside a check of the browser's single player (Space Squid): what the checks record
-// their traces on (squid-redstone-check.mjs, squid-commands-check.mjs --vanilla). Mojang's pinned jar (lock.json
+// their traces on (squid-redstone-check.mjs, squid-minecart-check.mjs, squid-commands-check.mjs and squid-check.mjs's jukebox, --vanilla). Mojang's pinned jar (lock.json
 // client.redstoneTables.server: official-server.mjs), offline, on 127.0.0.1, 1 GB of heap, its remote console on the next
 // port; stopped by its own process with the check, whatever happens.
 //   const server = await vanillaServer({ dir, port, properties: { 'level-seed': 1 }, files: { 'ops.json': '[]' } })
