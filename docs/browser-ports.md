@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.4` (Mojang's server of private worlds; `minecraft-server-26.3` and `-26.1.2` before it: the way back, the tables read in their classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4523,7 +4523,7 @@ Source patch `0136-recipe-book-keyboard.patch` moves focus to the recipe book on
 
 Source patch `0137-inventory-keyboard.patch` makes Tab move between inventory slot groups and the arrow keys move within each group. Enter and Space use the primary click. Control uses the secondary click and Shift moves the stack between the player inventory and the container or hotbar. Moving with the arrow keys while holding Enter or Space spreads the carried stack. The player's hotbar, off-hand and drop bindings act on the focused slot. The narrator reads the item and its position using a local voice. Creative tabs and their item grid support keyboard focus. [Minecraft Java Edition 26.4 accessibility changes](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)
 
-Source patch `0167-keyboard-and-menus.patch` (r18) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A list that scrolls has one place in that order: all its rows, those out of sight too, then what is under it. Enter on a focused button is the button's: the operator screens and Language, whose own Enter is Done, leave it alone (`isButtonEnter`, as `Screen.keyPressed` asks the focused widget first). A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world, a dialog's choice or a row of the customisation screens' lists, with a layer's height and, as the list takes the focus, `narration.selection.usage`; a value shown alone, a game rule's or an experiment's, with its name: `data-narration`, the game's `withCustomNarration`), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only.
+Source patch `0167-keyboard-and-menus.patch` (r18) extends this to the other screens. `src/screenKeyboard.ts` is the one place. A screen root is `.fullscreen`, `.mc-options-screen`, a dialog, `.screen-content`, or an element with `data-screen` (the title and pause menus, statistics, advancements, resource packs, social interactions, the operator screens, the death and win screens, the book); `data-narration-title` gives its title (else its dialog's `aria-labelledby`, its first heading). In a screen Tab and Shift+Tab walk the widgets in reading order, the arrow keys move to the nearest widget, and the first Tab after a screen opened enters it. A list that scrolls has one place in that order: all its rows, those out of sight too, then what is under it. Enter on a focused button is the button's: the operator screens and Language, whose own Enter is Done, leave it alone (`isButtonEnter`, as `Screen.keyPressed` asks the focused widget first). A slider reached by Tab or the mouse changes with Left and Right; one reached by an arrow key is locked until Enter or Space (`canChangeValue`); Up and Down never change a slider. The inventory windows, the creative inventory, and the server and world lists (`data-own-arrows`) keep their own keyboards; Ctrl+Tab between the statistics tabs is the browser's, so the tabs are reached by Tab and the arrow keys. In Narrates All and Narrates System (`saySystemNow`) a screen's title and usage are said when it appears (a mutation watcher on the page, so a screen whose code loads late, the title screen and the dialogs are said once their title is there), then a focused widget as the game's classes do (`gui.narrate.button`, `.slider`, `.tab`, `.editBox` without its content, `narration.checkbox` with check or uncheck, `narration.cycle_button.usage.focused` with the next value of an option, `narrator.position.screen`/`.tab`/`.list`, `narrator.select` for a world, a dialog's choice or a row of the customisation screens' lists, with a layer's height and, as the list takes the focus, `narration.selection.usage`; a value shown alone, a game rule's or an experiment's, with its name: `data-narration`, the game's `withCustomNarration`), and the new value after a press or a slider change; never the content of a text field. The creative search box takes the focus back when nothing took it (scroll bar, window background), as `setCanLoseFocus(false)`. The tutorial's log step tests the block that was dug, not the air left by the break. "Rotate with Minecarts" acts only when the server's `feature_flags` include `minecraft:minecart_improvements` and has its tooltip. With that flag `src/minecartImprovements.ts` plays `move_minecart` as the game does (`NewMinecartBehavior.lerpClientPositionAndRotation`): the packet's step is Vec3, Vec3 (doubles), two rotation bytes and a float — minecraft-data has three floats in every version, so the client corrects the definition on the version's protocol as it loads the data (`fixMoveMinecartPacket`) —, a batch of steps is played over three ticks along its weights, interpolated from the cart's last pose, the step's `movement` (1.21.3 to 1.21.8) or `velocity`; the cart's yaw is the yRot itself (drawn at +yRot, since r22 with its pitch, the rider's turn subtracted in the game, the same turn in mineflayer's yaw). Not done: the recipe book's "excitedze" (the game switches to `en_pt`, which the release does not ship: the lock's languages are en_us and fr_fr, and en_pt needs Mojang's hashes), and the carts' lerp against a flagged world, tried with the unit test only (carts at rest seen on one in r22).
 
 Source patch `0138-animal-poses.patch` grows the creeper while it charges, shows baby sheep grazing with their wool and shows baby hoglin and zoglin headbutts. These poses advance on the renderer's entity clock. The other animals': "Every animal's and monster's own poses".
 
@@ -4768,9 +4768,8 @@ the page's code chunks held 5 s after the bot's creation to stand for the slow l
 
 Not changed, and why:
 
-- **TNT minecart's body unseen between flashes** (26.4 multiplayer): the same on r20, where there is no flash at all — the
-  body shows in some frames only, the TNT block lower in the others; not reproduced here, left to look at with the game's
-  `MinecartRenderer` (its place on the rail).
+- **TNT minecart's body unseen between flashes** (26.4 multiplayer): the same on r20, where there is no flash at all; not
+  reproduced here. Found and fixed in r22 (`0199` below): the body was not drawn until its own copy of the texture was decoded.
 - **Blue quads one frame after a TNT minecart's explosion**: seen once in three runs on r21, none on r20 (one run); not
   reproduced.
 - **A black title screen for the first seconds at 85 KB/s**: the panorama's six images come after the title screen, as the
@@ -4780,7 +4779,129 @@ Not changed, and why:
 - **A 26.4 client at 2 fps timed out after a 40,000-block `/fill` around it**: a test artifact (the meshing kept the main
   thread past the keep-alive); not changed.
 - **Minecarts do not ride rails in single player**, and **`/give` takes no item components**: limits of Space Squid, the
-  same on r20.
+  same on r20 (on r22 they do and it does: "Single player minecarts, rails and riding" and "Single player commands" below).
+
+### Minecraft client r22
+
+Source patches `0192` to `0199` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
+the game's commands, a jukebox's notes —, one file per part, all three on Space Squid:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0192-single-player-minecarts` | rails that join, detector and activator rails, the minecart, its riders and what they are told and saved with, tick by tick the 1.21.4 server's | below, "Single player minecarts, rails and riding" |
+| `0193-single-player-minecart-variants` | the carts with a chest, a hopper, a furnace, TNT, a command block and a spawner; a mineshaft's chest minecarts; what goes from a container to another in one module; a world's files, its players, chunks and entities saved as one, a file still being copied to the browser's storage waited for | same |
+| `0194-single-player-commands` | the game's 38 commands (30 in single player since `0198`) read, refused, completed and answered as the vanilla server does; `/give` and `/clear` with item components, `/enchant` by the registry, command blocks in chains | below, "Single player commands" |
+| `0195-single-player-jukebox-notes` | a playing jukebox's note each second and the allays that dance to it, from the versions that have them; what stops a song in each version | "Signs, books and every item kept in this browser's worlds", "A playing jukebox's notes" |
+| `0196-r22-assembly` | what the reviews had left (below) | this section |
+| `0197-r22-fixes` | what the reviews of the assembled state found: rails on a piston, the entities' data of a LAN guest, a cart left behind, a cart sent to another world, the fire's rule (below) | this section |
+| `0198-r22-evening` | the defects of an evening's replay of the assembled state: the hopper in its cart, a dedicated server's commands in single player, the search box's focus (below) | this section |
+| `0199-r22-cart-on-its-rail` | every minecart drawn on its rail as the game draws it: along it, tilted on a slope, rolled by a hit (below) | this section |
+
+The three packages were made and reviewed apart, each on r21; their Space Squids were merged as sources, one after the other
+(minecarts, commands, jukebox), so `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that
+place. `0193` also changes `browserfs`, `minecraft-worldgen`, `prismarine-provider-anvil` and `prismarine-windows`, `0196`
+`prismarine-windows`. Where they met (`0194` and `0195` carry it):
+
+- **`/summon` makes the minecarts**, by each version's names (`MinecartRideable`, `MinecartChest`… before 1.11, `commandblock_minecart`
+  before 1.13; the chat line completes them), with their NBT, their `UUID` refused when it is taken, and their `Passengers` on
+  them (a mob with its gear and its name: `serv.summon` makes each and `serv.vehicles.startRiding` seats it; a mob's own still
+  stand on top of it).
+- **Every command reaches a cart**: `/kill` (a chest's spills what it holds, nothing else is left), `/damage` (`VehicleEntity.hurtServer`: 40
+  breaks it, its item left with its name; `Invulnerable` refused), `/tp` (a rider gets off, a cart takes its riders along, in its
+  world), a selector's `type`, `name`, `tag` and `nbt` (its `Items`, its `Passengers`).
+- **A command block's minecart runs the game's dispatcher** as a command block does (`commands/source.js` `commandBlockSource`): level 2, `@s` the cart,
+  its last output, the operators' grey line.
+- `/setblock` and `/fill` stop a jukebox's song through `serv.clearJukebox`, now at once as the commands are.
+- A player's level and bar are among what is copied as a save starts (`playerDat.js` `SAVED`): a field the save writes is added there.
+
+`0196`, what the reviews had left:
+
+- **A number key over a container's window froze a 1.8 world** (a blocker, in no release): the window's stacks are the player's own, and a
+  search for a place went by the slot number they carry, back and forth until the server's memory was full (12 s and 2.7 GB, then nothing
+  moved); r21 doubled or lost stacks there instead. `prismarine-windows`' pre-1.9 number key is written again as 1.8's
+  `Container.slotClick`, by the window's own numbers.
+- `/summon experience_orb` makes one orb of its whole `Value` (several, the NBT on the first alone); a saved orb comes back whole too.
+- A container `/setblock` puts again in another state shows its new `Items` in the window open on it.
+- A stack on the ground is named by its item in the commands' answers, not by the name given to it (`ItemEntity.getName`); a disc leaves its jukebox
+  from a height that varies too.
+
+`0197`, found on the assembled state (each reproduced, then gone):
+
+- **A rail moved by a piston with the block under it stays.** Set down before that block, it found a moving block under it, dropped and
+  lay as an item: a track lift destroyed itself (since r21). It asks what `PistonMovingBlockEntity.getCollisionShape` answers: a moving block that has
+  come to its place bears it (`engine.arrivedStateAt`), one still on its way does not. Two scenarios more as vanilla.
+- **A LAN guest reads the entities' data in every version.** Their types have names from 1.19.4 and numbers before, others in 1.19.3, 1.13 and
+  1.9; a wrong one is written and cannot be read: a guest saw no item on the ground from 1.19.3 on (at another index before 1.13), nor a cart's name, command
+  or fire in 1.19.3 to 1.20.4. Space Squid now writes the names everywhere, and one place gives each version its own
+  (`lib/entityData.js`, in `modules/communication.js`). An experience orb could not be told at all from 1.21.5 (no UUID); its value is in its data there.
+- **A cart left long ago no longer calls its rider back.** r21 keeps the `RootVehicle` it does not know at every save: opened in r22, the player
+  was put on that cart, however far. One saved more than 8 blocks from the player is put with the entities of its chunk instead
+  (in the Overworld: nothing says which world it was in), and leaves the player's data.
+- **A cart or a mob `/tp` sends to another world** is shown to a player who had it near before going there too (in a world open to LAN).
+- **`doFireTick` is saved for the real 1.21.4 only when the fire is off**, `fireSpreadRadiusAroundPlayer` saying it otherwise.
+- The copy to Orthros (`tools/minecraft/world-import.md`; the worlds' manager is restarted with this release, before or with the client): it refused every world
+  saved by r22 — the game makes one rule of those two —, doubled each explored mineshaft's chest minecart, and put
+  quotes around the name of the cart its player was on.
+
+`0198`, an evening replayed on the assembled state (each reproduced there, then gone in a browser, single player, fr-FR):
+
+- **A hopper cart shows its hopper** (it drew the hopper's flat item icon, on a real server too). A block an entity shows — a minecart's, a falling
+  block, a block display's, an enderman's, a mooshroom's mushrooms, the block a falling one becomes — was drawn by its item's model; it is now by its
+  state's own, turned as its properties say (`blockStateMesh` in the renderer's `three/entities.ts`; `BlockRenderDispatcher.renderSingleBlock`):
+  a fuelled furnace cart is lit, a falling stair keeps its facing. The quarter turn of an item's block is no longer on it: a cart's
+  block faces along the rail as `AbstractMinecartRenderer` turns it (the furnace's mouth was on the cart's side), a block display and an enderman's
+  block are no longer a quarter off (the displays and falling blocks compared with the same blocks placed beside them; the rest by the client jar).
+- **Single player has the integrated server's commands, no more**: `/op`, `/deop`, `/ban`, `/ban-ip`, `/banlist`, `/pardon`, `/pardon-ip` and `/stop` are unknown
+  there, out of `/help`, of the tree and of the completion (`Commands`' constructor, its `CommandSelection`), open to LAN or not: `/stop` and `/ban` with
+  one's own name put the owner out of the world on an error screen. They remain behind Space Squid's option `dedicated`, which the client never
+  gives and `squid-commands-check.mjs` does to be compared with the vanilla dedicated server, its `/seed` for operators included.
+- **The creative inventory's search box keeps the focus** when its tab is clicked again (the tab took it: the next letters closed the screen or opened the
+  chat). The game's tabs are no widgets: a click on one takes no focus.
+
+`0199`, a cart drawn by its rail (single player and real servers alike, r21 too: the client turned a cart by its entity's yaw alone —
+across a north-south rail at rest, flat on a slope). Read in the 1.12.2, 1.21.4 and 26.4 client jars, the same rule in the three:
+
+- **On its rail, whatever its place and yaw** (`AbstractMinecartRenderer`, `OldMinecartBehavior.getPos` and `getPosOffs`): moved to the rail's line, at
+  the mean height of the points 0.3 block ahead and behind, turned along them, tilted by atan(dy) × 73°, rolled by a hit (its time, damage and
+  direction), with the tiny offset of its id; off the rails by its own yaw. What it carries is part of it. Its entity stays where it is, as the game's: its
+  riders, shadow, name and hitbox do not tilt. The maths are the renderer's `three/entity/minecartPlacement.ts`; the rails come from the blocks the renderer
+  keeps already for the third-person camera (`cameraCollisionBlockCache.ts` `railAt`: only the sections with a rail, by each version's states, 1.12.2's
+  id and data too). A frame costs 0.1 µs for a cart when neither it nor a rail changed, 4 µs for one that moves, nothing for another entity.
+- **With Minecart Improvements** a cart keeps its own rule, its own angles on the rails too, its pitch now with its yaw (it was flat on a slope).
+- **The cart the player rides** is drawn at the height of his seat, as its place was: at the server's last height it ran up a slope ahead of the rest of it.
+- **The cart itself is a pixel higher** (`MinecartModel`: from 1/16 to 11/16 of a block over its place), what it carries unchanged.
+- **A new cart's body is there at once.** Each one decoded a texture of its own, and nothing was drawn of it but its block meanwhile: 1.7 of a primed TNT
+  minecart's 4 seconds at 5 frames a second (r21's "body unseen between flashes"). One texture serves them all now, and the other models of that kind (boats, arrows…).
+- **Older versions**: every kind of cart shows its block with a 1.12.2 client (all were empty: before 1.14 they are one entity, its kind in its spawn's data), a
+  custom block, a hit (not seen in a browser there) and an enderman's block before 1.19.4, whose data minecraft-data does not name.
+- **A falling block has the shade of the block it was**, on its sides, and so has the one it lands as (they were lit alike on every side).
+
+Seen in a browser before and after, in single player (1.21.4) and on scratch vanilla servers, 26.4 and 1.12.2, and on a 26.4 one with
+Minecart Improvements after only: each kind of cart at rest on a north-south and an east-west rail, on a slope each way, in the four curves,
+off the rails; hit; ridden on a slope in first person and with F5. Ridden over a hill of powered rails on 26.4, its drawn place read at each frame: on the rail in all of them.
+Blocks carried since `0198`, on the 26.4 server: ten kinds falling and as displays beside the same blocks placed, a grass block and a hopper held by endermen, both
+mooshrooms, a primed TNT, a snow golem's pumpkin. Not done: the sides of the other entities (a display's, a TNT's, a cart's block, every mob) are lit alike, where
+the game darkens them; with a 1.12.2 client a snow golem (`snowman` then) is the dim box of an entity without a model.
+Unit test: `src/minecartPlacement.test.ts` (the rails' states before and after 1.13, a cart on each kind of rail).
+
+Applied in order on the pinned sources, `0001` to `0199` give the assembled tree file for file (package.json and the lockfile apart,
+which the build derives). Checked on it (2026-12-23), without a browser: `squid-check.mjs`, `squid-redstone-check.mjs`,
+`squid-minecart-check.mjs` (37 scenarios as vanilla, the saves with 800 number keys of 1.8, the versions),
+`squid-commands-check.mjs` (1,884 lines as vanilla, 52 of them the commands on minecarts, recorded for this assembly on a vanilla
+1.21.4 server); the client's `tsc --noEmit` and unit tests; Orthros' `make test`. 648.3 KB before the title screen and
+1,776.7 more for a join (r21's sources built the same day: 648.0 and 1,776.6): the page and a join do not carry it. Single player's
+chunk, loaded for a browser world alone, goes from 194.2 to 263.5 KB in brotli: 24 for the minecarts, 45 for the
+commands (14 of them their tables), 1 for the jukebox. Each part was seen in a browser on its own tree, and the
+assembled one in one French session (143 s, SwiftShader): carts made by `/summon`, a pig on one, `/kill` spilling a chest's, `/give` with
+components, a refused `/enchant`, an error's place, a jukebox's notes, the world opened again with its cart and rider; no page error,
+no request outside the site. The release built from the source patches by `build.sh` gives the same files as the development
+build of that tree, build stamps apart (single player's chunk to the byte).
+With `0197` (2026-12-23), the same checks again (37 scenarios of minecarts), and the full-depth import test on the installed 26.4 server; a world of seed 12345 made by
+this Space Squid, its mineshafts' carts, one of them broken, its player on a cart, copied as it is. 648.3 and 1,776.7 KB, single player's chunk 263.9. A tick
+of the assembled server (Node): 0.06 ms with nothing about (r21: 0.06), 0.23 with ten carts, 0.69 with thirty items more. In a browser (SwiftShader, one page,
+fr-FR): a rail lifted by a piston, three stacks on the ground and a cart drawn, the world opened again; no page error, no request
+outside the site. A LAN guest's packets were read again in Node, 14 versions from 1.8.8 to 1.21.6; no second browser.
+With `0199`, `tsc`, the client's unit tests, `squid-check.mjs`, `squid-minecart-check.mjs` and `make test` again: 648.4 KB before the title screen, 1,778.9 more for a join.
 
 ### The inventory screens after an evening's play
 
@@ -5176,7 +5297,7 @@ a banner's patterns, a trim, a bundle or a filled shulker box came back plain wh
   waxed, a lectern with a signed book and a banner's patterns).
 - **Worlds of 1.13 to 1.17** keep their block entities through a save (the dependency patch of prismarine-provider-anvil:
   its writers of those versions' chunks never wrote `TileEntities`, which it reads back): a chest's items, a sign's text
-  were lost each time such a world was saved. The writer of 1.8 to 1.12 still writes none.
+  were lost each time such a world was saved. The writer of 1.8 to 1.12 does since r22.
 
 Checked in Node on the real path (`tools/minecraft/squid-check.mjs`, its `signsBooksBlockEntities`): the signs of each kind,
 both sides, dye, glow ink and wax, a line refused from another player, a wall sign dug in survival, a book written then
@@ -5204,6 +5325,27 @@ book (`LecternBlockEntity.getRedstoneSignal`: 1, 4, 8, 11, 15 for a book of five
 two ticks (`signalPageChange`, level event 1043), a book put on or taken resets it. A furnace, blast furnace or smoker
 blown up throws out what it held and its stored experience and loses its block entity (`AbstractFurnaceBlock.onRemove`:
 its entity stayed on the air block, full, and a furnace placed there found its items again); `squid-check.mjs` checks it.
+
+**A playing jukebox's notes** (r22, `0195-single-player-jukebox-notes.patch`; Space Squid, `modules/jukebox.js`, which now has the whole jukebox). From 1.21,
+`JukeboxSongPlayer.tick`: on the song's first tick and every 20 after, the game event `JUKEBOX_PLAY` and a note particle
+(`spawnMusicParticles`: the block's bottom centre 1.2 up, count 0, x offset `nextInt(4)/24` — the note's colour —, speed 1)
+to the players whose block is within 32, a LAN world's guests too; over at its length and 20 ticks, or its disc out, it
+sends `JUKEBOX_STOP_PLAY` and no more. Before 1.21 (`JukeboxBlockEntity.tick`) the first comes after 20 ticks and the block
+entity keeps `IsPlaying`, `RecordStartTick`, `TickCount`; the notes are from 1.19.4 (1.19.3 has the events only: no note
+before 1.19.4). Only the allays hear these events in the game (no vibration tag holds them): one within 10 blocks dances
+(entity data 16) until the song stops, the jukebox goes or it is 10 blocks away. The disc now plays from 1.19 (before:
+from 1.21 only); before 1.20.5, which keeps no other block entity's contents, the jukebox's own tick puts the disc out
+once its block is gone. Under 1.19 a disc still does not go in. What stops the song on the clients is the version's: level
+event 1011 from 1.19.4 (from 1.21, only when a song was playing); before, 1010 without a disc, sent when the disc is taken
+or the block broken, and nothing at the song's end — 1011 was an iron door closing to 1.19.2's client and nothing to
+1.19.3's, as the page's client now reads them (`levelEventSounds.ts`; the doors' events up to 1.19.2, 1003 up to 1.19.4).
+`/setblock` and `/fill` over a jukebox empty it first (`Clearable.tryClear`: `serv.clearJukebox`): no disc falls, the song
+is stopped — even where the command then says it could not set the block, a jukebox put over a jukebox —; with `destroy`
+the disc comes out. Checked: `squid-check.mjs` (`squid-jukebox.mjs`) against what a vanilla 1.21.4 server, stepped a tick
+at a time, sent a bot for the same jukebox (`squid-check-jukebox.json`, recorded with `--vanilla`: the same notes and level
+events at the same ticks, the same items out, the allay's dancing within one tick, the commands' five cases), then 1.18.2,
+1.19.2, 1.19.3, 1.19.4 (saved, reopened, broken), 1.20.6 and 1.21.1, each packet read back in the version's protocol,
+their stops those vanilla 1.19.2, 1.19.3, 1.19.4 and 1.20.4 servers sent a bot (2026-12-22, by hand).
 
 Not done: book cloning; the click events of a sign's text (commands); the `resin` trim material, which 1.21.4 has but
 the registries Space Squid sends (minecraft-data's 1.21.3 data) lack — no stack can carry it in a browser world.
@@ -6275,7 +6417,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   "moved wrongly", no page error; a wild camel (no Tame tag) walks with W (8.2 blocks) and dashes with a charged Space
   (14.7), its server position equal, the jump bar shown, no warning. The mount's hearts in the food bar's place are "The
   player's bars"', its inventory key "Screens the inventory library lacked"'. Boats' bubble columns: "Movement physics
-  leftovers". Not done: Space Squid single player (no riding at all).
+  leftovers". Not done: Space Squid single player (minecarts alone since r22).
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
   bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency patch),
   which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
@@ -7588,7 +7730,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   Filtering and order as the game's (`matchesSubStr`: the start of the text or of a part after `.` `_` `/`; ids by path
   in `minecraft:`; those starting with the typed word first). In plain chat, Tab completes the online players' names and
   the server's chat completions (`chat_suggestions`: add, remove, set); the `@` pings only behind their option. A server
-  without a command tree (Space Squid, before 1.13) keeps its own answers for the word at the cursor in the same list
+  without a command tree (before 1.13; Space Squid too until r22) keeps its own answers for the word at the cursor in the same list
   (asked on each edit, or by Tab when the Command Suggestions option is off). A node's suggestion provider is read where
   node-minecraft-protocol decodes it (`extraNodeData.suggestionType`): the plugins' commands (Bukkit's `args`) and the
   game's custom ones (`/function`, bossbar ids, `/tag … remove`) ask the server. Brigadier's parser code is ported under
@@ -10120,7 +10262,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   frame, bone meal, splash potions, dragon fireball, end gateway, dragon growl, wax, sculk, shrieker, brushing, trial
   spawners and vaults (heard distance / 40 s late past 10 blocks, `distanceDelay`) — at the block's centre; the global
   ones (a wither spawning, a dragon dying, an end portal opening) two blocks from the camera towards the event; the
-  doors' and gates' events of 1.19 and before for the older client versions. 2001 (a block broken) stays
+  doors' and gates' events of 1.19.2 and before for the older client versions (r22: up to 1.19.4 before). 2001 (a block broken) stays
   `botSoundSystem.ts`'s; the events' particles are the particles module's. Honeycomb: the server sends 3003 to everyone
   but the player who waxes, whose client plays it itself as it predicts the use ("Using a block"); from 26.3, 3003 is
   the wax's particles only and the honeycomb's sound comes apart (silent here). A jukebox's song (1010) is the server's
@@ -10131,10 +10273,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   (heard to 64 blocks), in the mixer as a record (the Jukebox/Note Blocks slider, `stop_sound`: the song's tag, from
   `src-patches/0043-music-mixer.patch`); "Lecture en cours : C418 - cat" (`record.nowPlaying` with the song's
   description, the game's French) over the hotbar in the game's cycling colours (`Gui`'s `hsvToArgb(t / 50, 0.7, 0.6)`,
-  3 s); 1011, the jukebox replaced, the world left or changed stop it. An explosion sounds its packet's sound (else
+  3 s); 1011 (from 1.19.4; before, 1010 without a disc), the jukebox replaced, the world left or changed stop it. An explosion sounds its packet's sound (else
   `entity.generic.explode`: before 1.20.3, Space Squid) at volume 4, pitch (1 + (r − r) × 0.2) × 0.7, at its centre
-  (26.3: only when the packet's `playSound` says so). Not done: parrots dancing near a playing jukebox, jukeboxes in
-  Space Squid (it has none). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's
+  (26.3: only when the packet's `playSound` says so). Not done then: parrots dancing near a playing jukebox (since: the mobs'
+  poses), jukeboxes in Space Squid (since r21; their notes since r22). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's
   fail and launch, a falling anvil, bone meal, a disc in and out of a jukebox (streamed with a range request, "Lecture
   en cours : C418 - cat" in changing colours, stopped on 1011), honeycomb on a copper block (heard once), TNT — each
   with the game's sound, volume and pitch, no outside request.
@@ -10376,14 +10518,18 @@ no account of the game's publisher — single player (an Orthros account's priva
     counts none), and saves at the pause (as before), on /save, as the page is hidden or closed (`visibilitychange`,
     `pagehide`: best effort, a closing page does not wait) and at Save and Quit. The client's 2 s autosave option and
     Space Squid's own 60 s clock save are gone. Between saves the world's changed chunks are still written every second
-    (prismarine-world) and now its players a second after them or after an inventory change — the browser's stand-in for
+    (prismarine-world), its players and its entities with them, all as they are at that moment (`serv.saveTogether`; until
+    r22 the players a second later, and a cart's contents not at all: each player's data taken before its file is read, a
+    chunk encoded before its region file's turn), and all of them a second after an inventory or what a
+    cart holds changed — the browser's stand-in for
     the save the game makes as its window closes: a page closed without leaving the world brings back a block mined and
-    its item in the inventory together (the player's file was written every 60 s, and a load took level.dat's older
-    copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
+    its item in the inventory together, a chest emptied and the cart its items went to (the player's file was written every
+    60 s, and a load took level.dat's older copy). A chunk changed while its world's flush was being written stays queued (prismarine-world emptied the queue
     after its writes; each world's flushes now run one after the other). A player still logging in, or a LAN guest
     leaving during its join, is not saved (its inventory was written empty).
   - *The creatures, the stacks on the ground, the orbs* (r18, `modules/entityStore.js`): saved with the world as the game
-    keeps them (EntityStorage: an `entities/` folder beside each dimension's chunks, worlds of 1.17 and later), read when a
+    keeps them (EntityStorage: an `entities/` folder beside each dimension's chunks; before 1.17, since r22, in the chunk's
+    own `Level.Entities` as those versions have them — prismarine-provider-anvil's patch reads and writes it), read when a
     player gets their chunk, put away when nobody has it any more — they were in memory only: a world left lost its
     farms. A save takes them all as they are at one moment before it writes the first chunk (a cow walking on meanwhile
     would be in the chunk it left). What Space Squid does not play (an item frame of a world made by the game) is written
@@ -10641,13 +10787,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   own right clicks (`use_item_on`, the mouse captured first): the lever lit the lamp at the end of the 15 dust (the
   15th at 1) and the client drew the server's states (the lamp lit, the dust at 15 to 1); the button opened the door,
   both back a second later; the lever pulled back put it all out; the clock ran; no page error, no request outside the
-  site. Not done: rails' shapes joining each other (`RailState`: a rail is placed straight,
-  along the player's look); detector rails and activator rails' effect (no minecarts in Space Squid); comparators reading
+  site. Not done (the rails' shapes, detector and activator rails since r22, below): comparators reading
   item frames (Space Squid's are inert), jukeboxes, lecterns, chiseled bookshelves, sculk sensors (nothing fills a crafter
   either: hoppers pass it by); sculk sensors, lightning rods, lecterns' and crafters' redstone; dispensing armour,
-  minecarts, boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces, brewing stands and minecarts; a furnace's comparator signal follows
-  Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow);
-  chain and repeating command blocks.
+  boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces and brewing stands (minecarts since r22); a furnace's comparator signal follows
+  Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow).
+  Chain and repeating command blocks: since r22, "Single player commands".
 - **Single player pistons** (`src-patches/0188-single-player-pistons.patch`, 2026-12-20, wave 7, on the redstone engine above: the dependency patch of
   `@zardoy/flying-squid` — its new `dist/lib/redstone/pistons.js`, the engine's block entities and block events,
   `modules/entities.js`, `entityPhysics.js`, `mobs.js` —; read in the 1.21.4 server's classes with javap, Mojang's names
@@ -10751,6 +10896,232 @@ no account of the game's publisher — single player (an Orthros account's priva
   `spill`). `pistonExtras` checks the box holding them; squid-redstone-check passes whole on r21 (27 scenarios), and the
   browser session again, on the r21 build (20 checks, 77 s): the box dropped with its 8 items in it on the server and in
   the client's world, a line at the edge of the loaded chunks (the chunk two east of the player let go) staying in place.
+- **Single player minecarts, rails and riding** (r22, `src-patches/0192-single-player-minecarts.patch` and
+  `0193-single-player-minecart-variants.patch`, 2026-12-22: the dependency patch of `@zardoy/flying-squid`: its new
+  `dist/lib/vehicles/`, `modules/vehicles.js`, `redstone/rails.js` and `redstone/railsOnly.js`; read in the 1.21.4
+  server's classes with their names given back — `official-server.mjs` `namedServer` —, decompiled): Space Squid had no
+  riding at all, no minecart (an entity thrown at random by `/summon`, an item that did nothing) and rails that did not
+  join. They are now the game's: on the same tracks, the same carts at the same places at every tick.
+  *The rails* (`redstone/rails.js`, on the redstone engine above): `RailState` — the shape a rail takes from those around
+  it, curves for the plain rail, slopes, its neighbours turned to join it, a junction of three switched by a lever —,
+  whoever sets it (a player, `/setblock`, `/fill`, a piston), gone without its support; detector rails (powered while a cart
+  is on them, checked every 20 ticks, the rails they join and the block under them told). A mineshaft's rails already had
+  the game's shapes (minecraft-worldgen turns them with their corridor); they join on their first update, as in the game.
+  *The carts* (`vehicles/minecart.js`: `AbstractMinecart`, `OldMinecartBehavior` — 1.21.4 without its
+  `minecart_improvements` experiment —, `VehicleEntity`; `vehicles/physics.js`: `Entity.move`, its collisions, the fluids
+  and their current, the blocks it is inside of; `vehicles/mth.js`: `Mth`'s own sines and arc tangent): straight, curved and
+  sloped rails, powered ones on (a push, a start away from a solid block) and off (the brake), falls, water, soul sand,
+  slime, cobwebs, the speed limits and the slowdown empty and ridden, the rotation, carts and entities pushing each other
+  (in the game's order: by 16-block section, then as they entered it, `EntitySectionStorage`; a rider pushes from the place
+  it had before its cart's move, `Entity.rideTick`), mobs picked up at speed, the rider's own keys, activator rails (the rider thrown out, the shake), pistons. Placed on a rail
+  by the item (half a block up on a slope, a named item's name kept, a creative player's stack kept), a dispenser or
+  `/summon <entity> [<x> <y> <z>] [<nbt>]` — which puts any entity where it is asked, without the random throw it gave —;
+  hit (ten times the blow's damage, by how long since the last one; broken past 40, at once in creative; pushed the way the
+  player looks by a sprinting blow or Knockback), blown up, shot,
+  burnt by lava or fire, pricked by a cactus, taken by the void; its item left with its name, unless `entity_drops` is off;
+  `/kill` leaves nothing.
+  *Riding* (`vehicles/riding.js`), for any vehicle: the right button gets on (not while sneaking, a mob not within 60 ticks of
+  its last ride), the seat is the vehicle's passenger attachment less the rider's (`vehicles/entityTables.json`, 3 KB, each
+  entity type's from the 1.21.4 server by `node tools/minecraft/riding-tables.mjs --out <Space Squid's dist/lib/vehicles>`
+  with `DumpRidingTables.java`, `lock.json` `client.ridingTables`; `--check`, which a build runs), a rider's own moves are
+  ignored, sneaking gets off where `getDismountLocationForPassenger` finds room; off it too on a teleport, a change of world,
+  the spectator mode, 20 ticks after a death or at the respawn if it comes before, when the cart is broken; a fall hurts the
+  riders by their type — the safe distance, the share of the damage and those no fall hurts are in the same table
+  (`lib/fallDamage.js`, the falls on foot too: a chicken or a cat took a player's) —; `minecart_one_cm` counts.
+  A cart gone under its rider (`/kill`, an explosion, another player's blow): the game sends nothing but the cart's end, its
+  client then sinks into the floor from the seat and `handleMovePlayer` refuses that move and sends it back; Space Squid
+  takes its players' moves, so it sends the place they got off at right after the cart's end (`riding.tellPlace`) — without
+  it a player stood stuck in the floor, or fell through one a block thick.
+  *What the players are told* (`vehicles/tracker.js`: `ServerEntity`): the moves every 3 ticks in 1/4096 of a block, the
+  rotation, the motion, the data (hurt time, way, damage) as they change, `set_passengers` (`attach_entity` before 1.9), the
+  player who got on or off placed with its look kept; packet for packet the vanilla server's in 1.21.4. A player who joined
+  the world (Open to LAN) got no mob nor item in any version, no player from 1.20.2 and no whole place from 1.21.2, their
+  packets not being the version's (`spawn_entity`'s `velocity`, `named_entity_spawn`, `entity_teleport`): they are now
+  (`modules/spawn.js`, `placePacket` in `modules/updatePositions.js`).
+  *Saved* (`vehicles/saved.js`) in the game's NBT: with its chunk's entities, its mobs in its `Passengers`; the one a player rides
+  alone in the player's `RootVehicle`, back under the player when the world opens. A `RootVehicle` that is not ridden here (a
+  world of the game's left on a horse, in a boat with a chest), or was left more than 8 blocks away, is nowhere else in the world's data: as the world opens it is
+  put with its chunk's entities (`serv.keepEntity`: a horse stands there, a boat is kept as it was read), and leaves the
+  player's data once written there. In every version (`modules/entityStore.js`: before 1.17 the entities are in their chunk's
+  own data, with that version's ids, health and UUIDs).
+  *Nothing a cart holds lost nor doubled* (the review of 2026-12-23): a cart counts the changes of what it holds
+  (`revision`), which the save made as the game goes looks at, and which asks for one — a page killed after 64 diamonds were
+  put in a cart had them nowhere, six hopper carts under full chests lost 1,900 emeralds of 10,000 in 20 s; copies of the
+  world's files taken while they run now hold every one —. In the page, a file written goes to IndexedDB whole, and each
+  chunk saved asked for it four times: under a slow page those copies queued for up to a minute in front of the players' file
+  and the entities'; a file now has one on its way and one after it at most (`src/worldFileCopies.ts`, and browserfs' patch, whose
+  `sync` forgot what was written while it ran); whoever opens, reads, moves or removes that file waits for them, and so does
+  Save and Quit (10 s at most) — a world opened again before the second copy could be read without its last chunks, then
+  written back so. A click that comes after its cart has gone and before the tick that closes the window moves nothing
+  (`handleContainerClick`'s `stillValid`: the stack went into the dead cart). A number read as `CompoundTag` reads it, whatever type it was
+  written with (`lib/nbtValues.js`: `{Fuel:100000}` is -31072), an entity that cannot be written left out with a word in the
+  log, and a region file's writes going on after one that failed (prismarine-provider-anvil: one such `/summon` stopped every
+  later save of its region). A right click on a stack of the player's own with a container open put the half that stays
+  over another slot of that container (prismarine-windows' `splitSlot`: a server's window shares its stacks, and their slot
+  numbers, with the inventory; a chest's too, since single player has windows). An item this version does not know leaves its
+  slot to what a player puts there.
+  The versions: exact in 1.21.4. In the others single player offers, down to 1.8.8, the same carts, riding and rails; Space
+  Squid's redstone is 1.21.4's alone, so there the engine runs with the rails only (`redstone/railsOnly.js`), powered by
+  what stands still: a redstone torch, a redstone block, a lever, a button or a wire set powered. (1.8 to 1.12 worlds
+  did not open at all in Node: their registry has no login packet, which `playerLogin.js` read; and in 1.8, which confirms no
+  teleport, a player teleported once could not move again.)
+  *The carts that carry something* (`vehicles/variants.js`, `vehicles/commandCart.js`: `AbstractMinecartContainer`,
+  `ContainerEntity`, `MinecartChest`, `MinecartHopper`, `MinecartFurnace`, `MinecartTNT`, `MinecartCommandBlock`,
+  `MinecartSpawner`), each placed by its item, a dispenser or `/summon`, by its name of the version, saved in the game's NBT.
+  A chest's (27 slots) and a hopper's (5): opened with the right button, their window closed when they go or are too far;
+  their loot table rolled when something first looks into them; what they hold falls out whatever destroys them; the fuller,
+  the sooner they stop; read by a comparator through a detector rail. What goes from a container to another is one module
+  (`containers/transfer.js`, out of `modules/redstone.js`: `HopperBlockEntity`), blocks and carts alike: hoppers and droppers
+  take from and give to a cart, a hopper cart takes an item a tick of the container above it, or the stacks lying over or
+  around it, until a powered activator rail stops it. A furnace's burns coal or charcoal (3600 ticks each, 32,000 at most),
+  goes away from who lit it, at its own speed, pushing the others. TNT is primed by an activator rail (80 ticks), by fire,
+  explosions or an end at speed (less than 40 ticks), and goes off at once at a wall at speed, after a fall of 3 blocks or by
+  a burning projectile (a fireball, a Flame bow's arrow), stronger the faster it goes; primed, it leaves the rails and what
+  holds them. A command block's runs its command every 4 ticks on a powered activator rail, as itself (`@s`); an operator in
+  creative edits it in the game's screen. A spawner's is the block's spawner (`modules/spawners.js`: `BaseSpawner`, its own
+  ticks, `SpawnPotentials`, the entity's own NBT and place; creative players set it off as in the game; the light and each
+  mob's own rules still ignored). A mineshaft's chest minecarts are the game's, at its places with its loot's seed (they were
+  left out by minecraft-worldgen: its patch tells them with the chunk's block entities, `worldGenerations/noise.js` makes them
+  entities, `modules/entityStore.js` puts them in the world the first time the chunk is used).
+  With them: an explosion sees an entity as the game does (`getSeenPercent`: `Level.clip` over the blocks' boxes), what a
+  broken container holds falls out as `Containers.dropContents` (10 to 30 items at a time, anywhere in its block), a dropper
+  fills the first slot that takes its item, a hopper or a dispenser rolls the loot table of what nobody opened, a spectator
+  takes nothing out of a window, `/kill` takes items away, `@s` is whatever runs the command.
+  `serv.vehicles` is what boats and mounts plug into: `kinds[name] = { item, interact, activate, tick, maxSpeed, slowdown,
+  alongTrack, hurt, destroy, removed, analogOutput, data, save, load… }` (all described at the top of
+  `vehicles/minecart.js`; `removed(cart, { destroyed })`: false when it is only put away with its chunk or its rider, what it
+  holds staying in it; `container` or `commandBlock` true for a detector rail's comparator), `spawn(kind, world, position,
+  { nbt, customName })`, `remove(e)`, `startRiding(rider, vehicle, force)`, `stopRiding(rider)`, `riding` (`placeAround`,
+  `positionRider`), `physics`, `tracker`, `all`; an entity's `vehicle` and `passengers`; a player's keys in
+  `player.vehicleInput`; `serv.entityToNbt(e)`, `serv.entityFromNbt(world, nbt)`; `serv.itemUseOnHandlers` for an item used on a
+  block that is not a block itself. A kind's item is placed, dispensed and dropped, its NBT saved, by being in `kinds`.
+  Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
+  other kind (a hopper's the most: 0.6 with 40 items about); 24 KB in brotli in single player's chunk.
+  The save made as the game goes: once a second at most, 0.1 ms when nothing changed, 8 ms for twelve full carts that all did.
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~4 min): 37 scenarios whose
+  every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
+  vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
+  `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
+  detector rail with lamps and a comparator, activator rails, carts colliding, three pressed together across a section's
+  border, carts with a mob or a cart on them chasing each other, mobs picked up and pushed, off the rails (stone, soul sand,
+  slime, a wall, a cobweb), landings at speed on slime and past the edge of a block, riders wider than a block thrown out
+  between two walls, blows that push, riders' falls (hay, slime, water, eight types of mobs), water, pistons, rails they move with what bears them or take it from, a junction switched, 32
+  placements among every set of neighbours and 8 up or down a block, carts placed by hand and by dispensers, broken, a cart
+  ridden along a launcher, a slope and a curve with its rider's keys and the place it gets off at, and the packets of each
+  tick; the others: carts from empty to full slowing down, their comparators, hoppers and droppers both ways (every slot at
+  every tick), furnaces along a curve and a slope, pushing, lit and turned by hand, under water, TNT primed, falling, against a
+  wall, and the carts its blast pushes, half hidden or not, commands, spawners, what each leaves however it ends, what the
+  players are told of each (data, events, windows). A player's cart is never frozen by `/tick freeze`: `ridden` and the two
+  `network` ones were read on the running game, 2 or 5 ticks a second. Then a
+  world left while riding and opened again, what breaks a cart and what it leaves, the place its rider is told, teleports, deaths and respawns, a horse and
+  a chest boat the player was saved on, a cart left far away; each kind saved and read again, a loot table, a window and what leaves it, TNT set
+  off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; a cart sent to another world; what
+  carts hold after a page closed without leaving the world, after values out of range (as a vanilla server reads them), after
+  clicks in a window (every number key of 1.8 among them), and the entities of each version saved, read twice, taken away, put away with their chunk; and the
+  same loop, then each kind, in
+  1.21.6, 1.20.4, 1.19.3, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol, the entities' data read again (every version single player offers passed
+  once). `squid-redstone-check.mjs` shares the stage (`vanilla-harness.mjs`), every check the vanilla server (`vanilla-server.mjs`).
+  Checked 2026-12-22 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 86 s, SwiftShader at 9
+  to 13 frames a second): a creative superflat world made from the menu, a loop with two slopes set by commands; a cart put
+  on it and got on with the right button, pushed with W onto the powered rail, 60 blocks around and over the slopes, the
+  camera on the cart; Save and Quit while riding, opened again on the cart, going on; off with Shift; the cart broken with
+  the left button; no page error, no request outside the site. Again after the review's fixes, two pages, the world opened to
+  LAN: the guest sees its host, a pig, an item and the cart, the host on it; the host dies on the cart, its respawn asked for
+  at once: at the spawn point, off the cart, walking, where the guest sees it. And (2026-12-23, one page) the cart taken from
+  under its rider by `/kill`, then by TNT: standing on the floor, walking off; an empty cart sent along its rail by a
+  sprinting blow. The six others (2026-12-23, one page of 98 s, SwiftShader at 8 to 13 frames a second), each drawn with its
+  block: a chest's opened with the right button ("Wagonnet de stockage"), emptied; coal in a furnace's: lit, smoking, on its
+  way; a command block's screen with its command, edited, run on an activator rail (its answer in grey in the chat); TNT
+  flashing on another, its crater, the rails left over it; the world left and opened again with them; no page error, no
+  request outside the site. And its process killed (`Page.crash`) 3.5 s after 64 diamonds and half a stack of iron went into a
+  chest's by its window, a hopper's emptying 20 stacks beside it: the world opened again with every item once (the drawing
+  held to one image a second meanwhile: at SwiftShader's 8 a second, the page's thread always busy, the storage is some 15 s
+  behind, and what those seconds changed is lost).
+  With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
+  server refused was counted as walked; a `piston` pushing a cart. Not done: a hopper's cart under a furnace or a brewing stand
+  (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
+  cart through a Nether portal (a rider does not go through either); boats and mounts;
+  the experiment's own behaviour; a cart does not burn in the client's eyes.
+- **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
+  `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
+  `/help`, `/kick`, `/kill`, `/loot`, `/msg`, `/tell` and `/w`, `/particle`, `/playsound`, `/say`, `/seed`, `/setblock`, `/summon`,
+  `/teleport` and `/tp`, `/time`, `/title`, `/weather` — and, behind its option `dedicated` alone (the game's single player has none of them),
+  `/ban`, `/ban-ip`, `/banlist`, `/deop`, `/op`, `/pardon`, `/pardon-ip`, `/stop` —
+  read, refused and answered as the vanilla 1.21.4 server does, in the player's language. `commands/brigadier.js` is
+  Brigadier (`StringReader`, `CommandDispatcher.parse`, suggestions, `getSmartUsage`), a command written as its usage lines:
+
+      serv.commands.game.register('give', 2, ['<targets:players> <item:item_stack>* <count:integer(1)>*'], run, { aliases })
+
+  (`*`: what is typed so far runs; `(a|b)`: literals; the number: the permission level; `run(source, args, literals)` returns
+  the command's result, throws `error(key, ...args)` for a refusal, says its answer with `source.success(component)`).
+  `source.js` is `CommandSourceStack`: a player, a command block or the console, its position, rotation and level, its
+  feedback (`send_command_feedback`; the grey line to the other operators, `[Testeur : …]`, in a world open to LAN too — on
+  a vanilla server `log_admin_commands` only rules the server's own log) and a refusal's two lines, the second the place
+  of the error (`...nd @s nosuch<--[HERE]`, clicked to have the command back). `arguments.js`: the game's argument types —
+  positions (`~`, `^`), rotations, block states with properties and NBT, block predicates with tags, entity types, effects,
+  sounds, particles with their options, components, times, slots —, `selector.js` `EntitySelectorParser` with every option,
+  `items.js` the item argument (from 1.20.5 its components, `diamond_sword[enchantments={sharpness:5},!lore]`, NBT before)
+  and `/clear`'s predicate (`*[damage~{…}|custom_name]`, `ItemSubPredicates`: what a container, a bundle, a firework or a book
+  holds), `json.js` the text components' reader, `nbtPath.js` the path of a text's `nbt`. `codecs.js` holds the game's codecs
+  (DataFixerUpper's: a value's canonical form, what is wrong with it in the game's words, what is left of it without its wrong
+  parts): every item component's, a stack's, a text's, a particle's options'. A component's value a command gives goes through
+  its codec, refused as the game refuses it (`No key pattern in MapLike[{color:"red"}]`); a stack in `/summon`'s or
+  `/setblock`'s NBT, or in a save, loses what is wrong in it and nothing else (`ItemStack.parse`). A component that cannot
+  be written all the same (a guest's game may send one) is left out of the save, with a line in the log (`itemNbt.js`
+  `isWritable`): until then one such stack stopped every later save of the world, in silence. A component given its item's own value
+  (`stone[max_stack_size=64]`) is no part of the stack, in a command as in a save (`PatchedDataComponentMap.set`): the stack is a
+  plain one and joins the others. 1.20.5 to 1.21.3 and 1.21.5 to
+  1.21.6 have their own components and forms (`codecs.js` by version, `itemNbt.js` `componentsOf` for the network's). What the game knows and
+  minecraft-data lacks — the tags of items, blocks, entity types and enchantments, each item's own
+  components and their values, the rarities — is `commands/tables.json` (97 KB, 14 KB on the wire, in single player's own chunk), read from the 1.21.4
+  server's own reports and data pack by `node tools/minecraft/command-tables.mjs --out <Space Squid's dist/lib/commands>`
+  (`--check`, which a build runs: `lock.json` `client.commandTables`).
+  The tree (`declare_commands`, from 1.13) holds the commands the player's level allows — a world without cheats: `/help`,
+  `/me`, `/msg`, `/tell`, `/w`, and `/seed`, which `SeedCommand` gives everybody in single player —, sent after the login and
+  when the level changes; before 1.19.4 its arguments are named as those versions name them. From 1.17 the client also gets the
+  tags (`#minecraft:stairs` in the chat line). `/give` fills stacks of the item's own size, 100 stacks at most, what does not
+  fit at the player's feet for them alone; `/enchant` asks the registry (`supported_items`, `exclusive_set`, `max_level`;
+  minecraft-data's categories before 1.20.5). A player's level, bar and points are the game's three numbers (`level`, `displayXp`,
+  `xp`: levels given count no points), saved as such. Command blocks (`modules/commandBlocks.js`): impulse, chain and
+  repeating, conditional, always active, their success count and last output the game's, their data sent to the operator who
+  opens their screen (until r22 the screen's buttons stayed off in single player).
+  Space Squid's own commands (`/ping`, `/modpe`, `/version`, `/bug`, `/selector`, `/night`, `/day`, `/velocity`, `/portal`,
+  `/pile`, `/attach`, `/warp`, `/home`, `/sethome`, `/changeworld`, `/setdata`, `/mv`, `/enderfight`, `/playsoundforall`,
+  `/testwindow`, `/setblockaction`, `/recipe`, `/summonMany`, `/gm`, `/diff`, `/testforblock`) are `serv.commands.add`'s, as before: they run for who types them
+  — an operator, `/home` and `/sethome` included, which move a player as `/warp` does; anybody for `/ping`, `/modpe`, `/version` and
+  `/bug` alone, which change nothing —,
+  answer in English or in French, and are neither in the tree nor in `/help` (`/testforblock` is the game's own before 1.13).
+  Before 1.13 a player types the 1.21.4 forms, and the old ones Space Squid knew: `/gamemode 1`, `/give @p wool 3 14 {…}`,
+  `/setblock … chest 2 replace {…}`, `/fill … wool 3 replace stone 1`, `/clear @p wool 14 5`, `/effect @p speed 10 1`, `@p[r=10,m=1,c=1]`.
+  `/summon` plays of an entity's NBT its name, `Tags`, `Rotation`, `Motion`, `Health`, `NoAI`, `NoGravity`, `Invulnerable`, `UUID` (one
+  of each in the world), what a mob holds and wears (`HandItems`, `ArmorItems`; `equipment` from 1.21.5: shown, enchanted by
+  `/enchant`, saved), an item's stack, its delay and age, an orb's value, a TNT's `fuse` (none: off at once, as the game's), and its
+  `Passengers`: on a minecart they ride ("Single player minecarts, rails and riding"), on a mob each is an entity of its own put on top
+  of it — mobs do not ride each other here, one with its AI comes down (`serv.summon` takes them out of the mob's own
+  NBT: an entity saved with any stays asleep in the world's file). A container that `/setblock` or `/fill` clears is emptied in the
+  windows that show it, and they close when its block is another; the two halves of a chest join and part by the redstone
+  engine's `ChestBlock.updateShape`, the right one first in the window.
+  For other modules: `serv.summon(world, id, position, nbt)` and `serv.summoners[id]` (an entity a module makes its own way:
+  `(world, position, nbt, { velocity, yaw, pitch })`),
+  `serv.applyEntityNbt`, `serv.entityNbt`, `serv.selectorOf(text).find(source)`, `serv.enchantmentRules`, `player.sendCommands()`.
+  A command costs 0.03 to 0.1 ms in Node, about 1 ms with components (6 ms the first time), nothing between two of them;
+  a ring of chain command blocks, walked `max_command_sequence_length` (65,536) steps as the game does, 28 ms each time.
+  Checked without a browser by `node tools/minecraft/squid-commands-check.mjs <client tree>` (~1.5 min): the 1,884 lines of
+  `squid-commands-list.txt` typed by a player — each command's successes and refusals, syntax errors, selectors, arguments,
+  suggestions, command blocks, the minecarts under each command, 615 values of the item components (refused in the same words, or saved the same, written,
+  read back and sent) — and everything the player and a second one are told, hold and see, equal to what a vanilla
+  1.21.4 server answered the same player (`squid-commands-traces.json`, recorded by `--vanilla`: `vanilla-server.mjs`), the
+  commands' tree equal to its own; none of a dedicated server's commands in single player; `/enchant` over the 42 enchantments and 1,384 items, their levels and each beside every
+  other, against the game's data files; a world without cheats; Space Squid's own commands; a command block's screen;
+  thirteen versions from 1.8.8 to 1.21.6, their packets through the network's serializer, and from 1.20.5 the same component
+  values, each one taken kept and sent; a world saved with a stack that cannot be written, another with mobs given passengers, a
+  UUID and gear, reopened twice.
+  Not there: the game's other commands (`/execute`, `/data`, `/tag`, `/locate`…); `/loot` from the tables Space Squid has
+  (chests, the smelted, what a block drops), its entities' and fishing's approximate; `scores`, `advancements` and `predicate` in a selector find nobody, a text's
+  `score` and command storage are empty (Space Squid has none of them). The rest of an entity's NBT is kept in the world's save and
+  matched by `nbt=`, but not played: a baby (`IsBaby`, `Age`), a falling block's `BlockState`, an armour stand's pose and arms, a villager's
+  trade, attributes, effects, drop chances…; what a mob wears does not protect it nor fall at its death, and one summoned
+  without NBT comes without the gear the game gives it (a skeleton's bow).
 - **Private worlds** (`minecraft.worlds`, optional): an Orthros account's single player runs on Mojang's own dedicated
   server of the game — vanilla: its world generation, mobs, redstone, loot, commands, advancements, saves — instead of
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world

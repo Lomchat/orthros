@@ -67,3 +67,47 @@ export const officialServer = (version, pin, { serverDir } = {}) => {
 /** The Java to run a server's classes with: `--java`, ORTHROS_JAVA, else the JDK of its major version, else java */
 export const javaFor = (javaMajor, given) => given ?? process.env.ORTHROS_JAVA
   ?? [`/usr/lib/jvm/java-${javaMajor}-openjdk-amd64/bin/java`].find(j => fs.existsSync(j)) ?? 'java'
+
+/** `make()` run again only when `inputs` changed (their digest beside `file`) */
+export const once = (file, inputs, make) => {
+  const stamp = `${file}.inputs`, sum = crypto.createHash('sha256').update(Buffer.concat(inputs)).digest('hex')
+  if (fs.existsSync(file) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === sum) return
+  fs.rmSync(file, { recursive: true, force: true })
+  make()
+  fs.writeFileSync(stamp, sum)
+}
+
+/**
+ * An obfuscated version's server with Mojang's own names given back (RemapServer.java, from the mappings `pin` has beside
+ * its server): { named: its jar, classpath: that jar and its libraries }, kept in `cache` (a folder of the builds' cache).
+ */
+export const namedServer = (version, pin, { java = javaFor(pin.javaMajor), cache = `/tmp/orthros-scratch/mcbuild/cache/item-components/${version}` } = {}) => {
+  fs.mkdirSync(cache, { recursive: true })
+  const { classpath } = officialServer(version, { server: pin.server, javaMajor: pin.javaMajor })
+  const versionJar = classpath.find((c) => c.includes(`${path.sep}versions${path.sep}`))
+  // (Mojang's mappings of that server: ProGuard's text)
+  const mappings = path.join(SERVERS_CACHE, version, 'server.txt')
+  if (!fs.existsSync(mappings) || digest('sha1', mappings) !== pin.mappings.sha1) {
+    execFileSync('curl', ['-sfL', '--max-time', '300', '-o', mappings, pin.mappings.url], { stdio: 'inherit' })
+  }
+  if (fs.statSync(mappings).size !== pin.mappings.size || digest('sha1', mappings) !== pin.mappings.sha1) throw new Error(`${mappings}: not the mappings lock.json pins`)
+  const ASM = ['--add-exports', 'java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.org.objectweb.asm.commons=ALL-UNNAMED']
+  const run = (cmd, argv) => execFileSync('nice', ['-n', '15', cmd, ...argv], { cwd: cache, stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 })
+  const named = path.join(cache, 'server-named.jar')
+  once(named, [fs.readFileSync(versionJar), fs.readFileSync(mappings), fs.readFileSync(path.join(here, 'RemapServer.java'))], () => {
+    const classes = fs.mkdtempSync(path.join(cache, 'remap-'))
+    run(path.join(path.dirname(java), 'javac'), [...ASM, '-d', classes, path.join(here, 'RemapServer.java')])
+    run(java, [...ASM, '-cp', classes, 'RemapServer', mappings, versionJar, named])
+    fs.rmSync(classes, { recursive: true, force: true })
+  })
+  return { named, classpath: [named, ...classpath.filter((c) => c !== versionJar)].join(':') }
+}
+
+/** The reports and the data an official server's own generator (net.minecraft.data.Main) writes of itself, in `dir`: reports/items.json, data/minecraft/tags/... */
+export const serverData = (version, pin, dir) => {
+  const { classpath } = officialServer(version, pin)
+  fs.mkdirSync(dir, { recursive: true })
+  execFileSync(javaFor(pin.javaMajor), ['-Xmx1500m', '-XX:ActiveProcessorCount=2', '-cp', classpath.join(':'), 'net.minecraft.data.Main', '--reports', '--server', '--output', dir],
+    { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] })
+  return dir
+}

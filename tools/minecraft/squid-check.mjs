@@ -23,20 +23,25 @@
 // it and read back block for block; a world with a section an earlier client saved without its blocks opened, its land
 // made again — at the next opening when the generator fails at this one; signs, books, a lectern and block entities, and a
 // stack of each data component, through a save, then blown up (signsBooksBlockEntities); a world of 1.16.5 and one of 1.20.4
-// (olderVersions). It fails on a tree without Orthros' patch of Space Squid.
+// (olderVersions); a playing jukebox's notes, its allay and its events as a vanilla server's (squid-jukebox.mjs). It
+// fails on a tree without Orthros' patch of Space Squid.
 //   node tools/minecraft/squid-check.mjs <client tree> [--squid <copy>]   (e.g. /tmp/orthros-scratch/mcdev/<name>/tree;
 //     --squid: an editable copy of Space Squid — dev.sh dep-patch — run in place of the installed one)
+//   node tools/minecraft/squid-check.mjs <client tree> --vanilla [--port 26301]   records the jukebox's trace
+//     (squid-check-jukebox.json) on a scratch vanilla server (vanilla-server.mjs), and checks nothing
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERSION, loadSquid, settle, sleep, until, within } from './squid-harness.mjs';
+import { jukeboxCheck, recordJukebox } from './squid-jukebox.mjs';
 
 const args = process.argv.slice(2);
 const squid = args.includes('--squid') ? args[args.indexOf('--squid') + 1] : undefined;
-const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--squid') ?? '.');
+const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !['--squid', '--port'].includes(args[i - 1])) ?? '.');
 const scratch = `/tmp/orthros-scratch/squid-check/${process.pid}`;
-const { req, start } = loadSquid(tree, { squid });
+const harness = loadSquid(tree, { squid });
+const { req, start } = harness;
 
 async function main() {
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -692,7 +697,8 @@ async function survival() {
   // (what the client was told, as the game's translation keys)
   const said = [];
   bot._client.on('system_chat', (p) => said.push(p.content?.type ? nbt.simplify(p.content) : p.content));
-  const lastSaid = (key) => said.findLast((c) => c?.translate === key);
+  // (a refusal in red, or as CommandSourceStack.sendFailure sends it: in the `extra` of an empty red text)
+  const lastSaid = (key) => said.findLast((c) => c?.translate === key || c?.extra?.[0]?.translate === key);
   const command = async (text) => { bot._client.write('chat_command', { command: text }); await settle(); };
   const respawn = () => bot._client.write('client_command', { actionId: 0, payload: 0 });
   const effect = (name) => player.effects[serv.mcData.effectsByName[name].id];
@@ -1108,9 +1114,12 @@ async function protocolFixes() {
 
 // (the process ends with the check: an unsettled wait would otherwise end it silently with status 0)
 const keepAlive = setInterval(() => {}, 1000);
-main().then(() => {
+const run = args.includes('--vanilla')
+  ? () => recordJukebox(harness, scratch, args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : 26301)
+  : () => main().then(() => jukeboxCheck(harness, scratch));
+run().then(() => {
   fs.rmSync(scratch, { recursive: true, force: true });
-  process.stderr.write('squid-check: all passed\n');
+  process.stderr.write(args.includes('--vanilla') ? 'squid-check: recorded\n' : 'squid-check: all passed\n');
   clearInterval(keepAlive);
   process.exit(0);
 }, (err) => {

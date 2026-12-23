@@ -1,0 +1,1007 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index b0b97ef..1351b4e 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -6413,10 +6413,10 @@ index 6ba8236f66f2524f00dba02b3af3b37575591a71..f50c495b7eb6aa08fb96ad28284310e7
+          return player.spawnPoint;
+ diff --git a/dist/lib/modules/blockEntities.js b/dist/lib/modules/blockEntities.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22accc0335201
++index 0000000000000000000000000000000000000000..8defab04c97d79f039f85e634ff1d0a325d45696
+ --- /dev/null
+ +++ b/dist/lib/modules/blockEntities.js
+-@@ -0,0 +1,500 @@
++@@ -0,0 +1,429 @@
+ +"use strict";
+ +// (Orthros) Block entities as the game keeps them (1.21.4):
+ +// - one made with its block when a player places it, from the stack (blockEntityItems.js: a banner's patterns, a named
+@@ -6431,9 +6431,9 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +// - blown up (mobs.js serv.explode, BlockBehaviour.onExplosionHit): the same, with no tool — what it holds falls out,
+ +//   its item keeps what the loot table copies, and survives whole when the table has no explosion condition (a shulker
+ +//   box's, a decorated pot's, a head's);
+-+// - used: a jukebox takes a disc and plays it (level event 1010; 1011 when it stops), gives it back; a chiseled
+++// - used (a jukebox's disc: jukebox.js); a chiseled
+ +//   bookshelf takes a book into the slot clicked and gives it back; a decorated pot takes one item at a time and wobbles.
+-+// Signs: signs.js; lecterns: books.js. Before 1.20.5 (no item components) only a position's block entity read, set and
+++// Signs: signs.js; lecterns: books.js; jukeboxes: jukebox.js. Before 1.20.5 (no item components) only a position's block entity read, set and
+ +// sent (signs.js) and whether a block has one (placeBlock.js).
+ +var __importDefault = (this && this.__importDefault) || function (mod) { return (mod && mod.__esModule) ? mod : { "default": mod }; };
+ +Object.defineProperty(exports, "__esModule", { value: true });
+@@ -6443,7 +6443,6 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +const blockEntityItems_1 = require("../blockEntityItems");
+ +const itemNbt_1 = require("../itemNbt");
+ +const itemStacks_1 = require("../itemStacks");
+-+const registryCodec_1 = require("../registryCodec");
+ +const prismarine_nbt_1 = __importDefault(require("prismarine-nbt"));
+ +const str = (value) => ({ type: 'string', value });
+ +const int = (value) => ({ type: 'int', value });
+@@ -6495,25 +6494,7 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +            world.saveAt?.(pos);
+ +        }
+ +    };
+-+    if (!serv.supportFeature('itemsWithComponents'))
+-+        return;
+-+    /** (LevelChunk.setBlockState) the block at `pos` is now `stateId`: a block entity of another block is gone */
+-+    serv.blockEntityGone = (world, pos, stateId) => {
+-+        const column = world.getLoadedColumn?.(Math.floor(pos.x / 16), Math.floor(pos.z / 16));
+-+        const entity = column?.blockEntities?.[keyOf(pos)];
+-+        if (!entity)
+-+            return;
+-+        const block = mcData.blocksByStateId[stateId];
+-+        const type = block && (0, blockEntityTypes_1.blockEntityTypeOf)(block.name);
+-+        // (Space Squid names some after their block: a white shulker box's is the game's minecraft:shulker_box)
+-+        const id = String(entity.id?.value ?? '').replace('minecraft:', '');
+-+        if (type && (id === type.name || (0, blockEntityTypes_1.blockEntityTypeOf)(id)?.name === type.name))
+-+            return;
+-+        delete column.blockEntities[keyOf(pos)];
+-+        world.saveAt?.(pos);
+-+    };
+-+    /** a block's item and its block entity type */
+-+    const itemOfBlock = (block) => mcData.items[block.drops?.[0]] ?? mcData.itemsByName[block.name];
+++    // ------------------------------------------------------------ shared with jukebox.js (from 1.19, before item components too)
+ +    /** an item thrown out of a block (ItemEntity with the default pick-up delay) */
+ +    const pop = (world, at, item, velocity) => {
+ +        const entityId = mcData.entitiesByName.item?.id;
+@@ -6527,13 +6508,6 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +        });
+ +    };
+ +    serv.popItemFromBlock = pop;
+-+    /** an item of `name` with these network components */
+-+    const itemWith = (name, components, count = 1) => {
+-+        const item = new Item(mcData.itemsByName[name].id, count);
+-+        item.components = components;
+-+        item.componentMap = new Map(components.map(c => [c.type, c]));
+-+        return item;
+-+    };
+ +    /** a stack of a block entity's NBT (Items, RecordItem, Book, item) as a prismarine-item */
+ +    const stackOf = (tag) => {
+ +        const name = String(tag?.id?.value ?? '').replace('minecraft:', '');
+@@ -6549,17 +6523,6 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +        }
+ +    };
+ +    serv.levelEvent ??= levelEvent;
+-+    const sound = (world, pos, name, { pitch = 1, volume = 1 } = {}) => {
+-+        try {
+-+            serv.playSound(name, world, pos.offset(0.5, 0.5, 0.5), { pitch, volume, soundCategory: 'block' });
+-+        }
+-+        catch { }
+-+    };
+-+    const setProps = async (world, pos, block, props) => {
+-+        const next = PBlock.fromProperties(block.name, { ...block.getProperties(), ...props }, block.biome?.id ?? 0).stateId;
+-+        if (next !== block.stateId)
+-+            await serv.setBlock(world, pos, next);
+-+    };
+ +    /** the main hand's stack, taken from by one (not in creative: ItemStack.consumeAndReturn) */
+ +    const takeOne = (player) => {
+ +        const slot = 36 + player.heldItemSlot;
+@@ -6571,6 +6534,44 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +        }
+ +        return one;
+ +    };
+++    serv.takeFromHand = takeOne;
+++    if (!serv.supportFeature('itemsWithComponents'))
+++        return;
+++    /** (LevelChunk.setBlockState) the block at `pos` is now `stateId`: a block entity of another block is gone */
+++    serv.blockEntityGone = (world, pos, stateId) => {
+++        const column = world.getLoadedColumn?.(Math.floor(pos.x / 16), Math.floor(pos.z / 16));
+++        const entity = column?.blockEntities?.[keyOf(pos)];
+++        if (!entity)
+++            return;
+++        const block = mcData.blocksByStateId[stateId];
+++        const type = block && (0, blockEntityTypes_1.blockEntityTypeOf)(block.name);
+++        // (Space Squid names some after their block: a white shulker box's is the game's minecraft:shulker_box)
+++        const id = String(entity.id?.value ?? '').replace('minecraft:', '');
+++        if (type && (id === type.name || (0, blockEntityTypes_1.blockEntityTypeOf)(id)?.name === type.name))
+++            return;
+++        delete column.blockEntities[keyOf(pos)];
+++        world.saveAt?.(pos);
+++    };
+++    /** a block's item and its block entity type */
+++    const itemOfBlock = (block) => mcData.items[block.drops?.[0]] ?? mcData.itemsByName[block.name];
+++    /** an item of `name` with these network components */
+++    const itemWith = (name, components, count = 1) => {
+++        const item = new Item(mcData.itemsByName[name].id, count);
+++        item.components = components;
+++        item.componentMap = new Map(components.map(c => [c.type, c]));
+++        return item;
+++    };
+++    const sound = (world, pos, name, { pitch = 1, volume = 1 } = {}) => {
+++        try {
+++            serv.playSound(name, world, pos.offset(0.5, 0.5, 0.5), { pitch, volume, soundCategory: 'block' });
+++        }
+++        catch { }
+++    };
+++    const setProps = async (world, pos, block, props) => {
+++        const next = PBlock.fromProperties(block.name, { ...block.getProperties(), ...props }, block.biome?.id ?? 0).stateId;
+++        if (next !== block.stateId)
+++            await serv.setBlock(world, pos, next);
+++    };
+ +    /** a stack given to a player: into the inventory, else thrown (Player.getInventory().add, else drop) */
+ +    const give = (player, item) => {
+ +        const rest = (0, itemStacks_1.copyItem)(Item, item);
+@@ -6651,10 +6652,8 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +        if (!type || !be)
+ +            return;
+ +        const center = position.offset(0.5, 0.5, 0.5);
+-+        if (type.name === 'jukebox' && be.RecordItem) {
+-+            pop(world, position.offset(0.5 + (Math.random() - 0.5) * 0.7, 1.01, 0.5 + (Math.random() - 0.5) * 0.7), stackOf(be.RecordItem.value));
+-+            levelEvent(world, position, 1011);
+-+        }
+++        if (type.name === 'jukebox' && be.RecordItem)
+++            serv.jukeboxEmptied(world, position, be, true);
+ +        if (type.name === 'chiseled_bookshelf')
+ +            for (const tag of be.Items?.value?.value ?? [])
+ +                pop(world, center, stackOf(tag));
+@@ -6761,75 +6760,6 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +            survives: SURVIVES_EXPLOSIONS.has(type.name)
+ +        };
+ +    };
+-+    // ------------------------------------------------------------ jukebox
+-+    const songOf = (item) => {
+-+        if (!item)
+-+            return undefined;
+-+        if ((item.removedComponents ?? []).some(c => (c.type ?? c) === 'jukebox_playable'))
+-+            return undefined;
+-+        const playable = (item.componentMap?.get('jukebox_playable') ?? item.components?.find(c => c.type === 'jukebox_playable'))?.data;
+-+        const songs = (0, itemNbt_1.registriesOf)(mcData).jukebox_song;
+-+        if (playable)
+-+            return playable.hasHolder ? (playable.song?.songId ?? undefined) : songs.ids.get(String(playable.song).includes(':') ? playable.song : `minecraft:${playable.song}`);
+-+        // (a music disc's own)
+-+        return item.name?.startsWith('music_disc_') ? songs.ids.get(`minecraft:${item.name.slice('music_disc_'.length)}`) : undefined;
+-+    };
+-+    /** (Orthros) the song of a jukebox's disc (its block entity's RecordItem): its comparator_output and its length in
+-+     * ticks (JukeboxSong.lengthInTicks: the seconds of the jukebox_song registry, rounded up), undefined without a disc
+-+     * that plays one — for the redstone engine (modules/redstone.js: the comparators, the signal while it plays) */
+-+    serv.jukeboxSong = (be) => {
+-+        const record = be?.RecordItem ? stackOf(be.RecordItem.value) : null;
+-+        const song = songOf(record);
+-+        if (song === undefined)
+-+            return undefined;
+-+        const entry = (0, registryCodec_1.registryCodecOf)(mcData)?.['minecraft:jukebox_song']?.entries?.[song]?.value?.value;
+-+        if (!entry)
+-+            return undefined;
+-+        return { comparatorOutput: entry.comparator_output?.value ?? 0, lengthInTicks: Math.ceil(Math.fround(Math.fround(entry.length_in_seconds?.value ?? 0) * 20)) };
+-+    };
+-+    /** (Orthros) has_record set without the blocks around told (JukeboxBlockEntity.notifyItemChangedInJukebox: flags 2),
+-+     * then — `notify`: a song started or stopped — onSongChanged (they are, and the comparators): the redstone engine's;
+-+     * else the state alone */
+-+    const recordChanged = async (world, pos, block, has, notify) => {
+-+        if (!serv.redstone?.songChanged)
+-+            return setProps(world, pos, block, { has_record: has });
+-+        const next = PBlock.fromProperties(block.name, { ...block.getProperties(), has_record: has }, block.biome?.id ?? 0).stateId;
+-+        if (next !== block.stateId)
+-+            await serv.setBlock(world, pos, next, serv.redstone.FLAGS.CLIENTS);
+-+        if (notify)
+-+            serv.redstone.songChanged(world, pos);
+-+    };
+-+    const jukebox = async ({ block, player }) => {
+-+        const world = player.world, pos = block.position;
+-+        // (a spectator uses no block: ServerPlayerGameMode.useItemOn)
+-+        if (player.gameMode === 3)
+-+            return false;
+-+        const be = (await serv.blockEntityAt(world, pos)) ?? { id: str('minecraft:jukebox') };
+-+        if (block.getProperties().has_record || be.RecordItem) {
+-+            // (popOutTheItem)
+-+            const record = be.RecordItem ? stackOf(be.RecordItem.value) : null;
+-+            const { RecordItem, ticks_since_song_started, ...rest } = be;
+-+            await serv.setBlockEntity(world, pos, rest);
+-+            // (JukeboxSongPlayer.stop: told only when a song was playing — one that ended was already)
+-+            await recordChanged(world, pos, block, false, ticks_since_song_started !== undefined);
+-+            levelEvent(world, pos, 1011);
+-+            if (record)
+-+                pop(world, pos.offset(0.5 + (Math.random() - 0.5) * 0.7, 1.01, 0.5 + (Math.random() - 0.5) * 0.7), record, new vec3_1.Vec3(0, 2, 0));
+-+            return true;
+-+        }
+-+        const held = player.inventory.slots[36 + player.heldItemSlot];
+-+        const song = songOf(held);
+-+        if (song === undefined)
+-+            return false;
+-+        // (JukeboxPlayable.tryInsertIntoJukebox)
+-+        const one = takeOne(player);
+-+        // (JukeboxSongPlayer.play: its song from its first tick, which the redstone engine counts — modules/redstone.js)
+-+        const { ticks_since_song_started, ...rest } = be;
+-+        await serv.setBlockEntity(world, pos, { ...rest, RecordItem: { type: 'compound', value: stackTag(one) }, ...(serv.redstone ? { ticks_since_song_started: { type: 'long', value: [0, 0] } } : {}) });
+-+        await recordChanged(world, pos, block, true, true);
+-+        levelEvent(world, pos, 1010, song);
+-+        return true;
+-+    };
+ +    // ------------------------------------------------------------ chiseled bookshelf
+ +    /** the slot a click hits on its front (ChiseledBookShelfBlock.getHitSlot): 3 across, 2 down */
+ +    const hitSlot = (facing, direction, cursor) => {
+@@ -6892,7 +6822,6 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +        return true;
+ +    };
+ +    serv.on('asap', () => {
+-+        serv.onBlockInteraction('jukebox', jukebox);
+ +        serv.onBlockInteraction('chiseled_bookshelf', bookshelf);
+ +        serv.onBlockInteraction('decorated_pot', pot);
+ +    });
+@@ -6918,7 +6847,7 @@ index 0000000000000000000000000000000000000000..7ba12c5d261996551e79adf1b0b22acc
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/blocks.js b/dist/lib/modules/blocks.js
+-index 4aa7366e8e963d660a68af98f45ff033fb7eecef..17a0211a90acdd9966fcd710a759f9668213e58e 100644
++index 4aa7366e8e963d660a68af98f45ff033fb7eecef..e8237f8b4e99da0d10e608d1a8101fe11a9c1eba 100644
+ --- a/dist/lib/modules/blocks.js
+ +++ b/dist/lib/modules/blocks.js
+ @@ -6,8 +6,14 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -6946,7 +6875,7 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..17a0211a90acdd9966fcd710a759f966
+          if (blockData) {
+              await player.world.setBlockData(position, blockData);
+          }
+-@@ -80,74 +88,161 @@ const server = function (serv, { version }) {
++@@ -80,74 +88,164 @@ const server = function (serv, { version }) {
+      const mcData = require('prismarine-registry')(version);
+      const blocks = mcData.blocks;
+      const postFlatenning = serv.supportFeature('theFlattening');
+@@ -6984,6 +6913,8 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..17a0211a90acdd9966fcd710a759f966
+ +    const entityAt = (world, at) => world.getLoadedColumn(Math.floor(at.x / 16), Math.floor(at.z / 16)).blockEntities?.[`${at.x},${at.y},${at.z}`];
+ +    /** what the block entity holds, gone without falling (Clearable.tryClear); its block destroyed, its loot dropped (Level.destroyBlock) */
+ +    const clearAt = (world, at) => {
+++        // (a jukebox's song stopped, even where the block is the one there already)
+++        serv.clearJukebox?.(world, at, false);
+ +        if (serv.furnaceKindOf?.(blockOf(stateAt(world, at))?.name ?? ''))
+ +            serv.furnaceBrokenNow(world, at, false);
+ +        const entity = entityAt(world, at);
+@@ -7011,6 +6942,7 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..17a0211a90acdd9966fcd710a759f966
+ +        const oldBlock = blockOf(old);
+ +        if (!oldBlock || old === 0)
+ +            return;
+++        serv.clearJukebox?.(world, at, true);
+ +        // (a container's items spilled — containers.js —, but a shulker box's: with its item; the block's loot, the engine's)
+ +        const looted = serv.blockEntityDestroyedNow?.(world, at, old);
+ +        if (serv.furnaceKindOf?.(oldBlock.name))
+@@ -7167,7 +7099,7 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..17a0211a90acdd9966fcd710a759f966
+          tab: ['blockX', 'blockY', 'blockZ', 'number', 'number'],
+          parse(str) {
+              const results = str.match(/^(-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)?/);
+-@@ -156,92 +251,34 @@ const server = function (serv, { version }) {
++@@ -156,92 +254,34 @@ const server = function (serv, { version }) {
+              return results;
+          },
+          action(params, ctx) {
+@@ -11992,7 +11924,7 @@ index d155e8c31c15be7c0cc2f75b1dd06b6278e4ddc7..13895087e27d5048c9ee7a07b47dea94
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/index.js b/dist/lib/modules/index.js
+-index 9d8d1e2560316899e431f716120e3890c7db9ea8..c5a77a3fbd7a3cf2bb14e229f191931a8fcffa25 100644
++index 9d8d1e2560316899e431f716120e3890c7db9ea8..e8bc680891e4b5d0befd76ae7518fdb80ec20648 100644
+ --- a/dist/lib/modules/index.js
+ +++ b/dist/lib/modules/index.js
+ @@ -2,15 +2,19 @@
+@@ -12015,7 +11947,7 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..c5a77a3fbd7a3cf2bb14e229f191931a
+  'commandBlocks': require('./commandBlocks'),
+  'commands': require('./commands'),
+  'communication': require('./communication'),
+-@@ -21,29 +25,35 @@ module.exports = {
++@@ -21,29 +25,36 @@ module.exports = {
+  'customWaypoints': require('./customWaypoints'),
+  'database': require('./database'),
+  'daycycle': require('./daycycle'),
+@@ -12040,6 +11972,7 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..c5a77a3fbd7a3cf2bb14e229f191931a
+  'http': require('./http'),
+  'index': require('./index'),
+  'inventory': require('./inventory'),
+++'jukebox': require('./jukebox'),
+ +'itemMerging': require('./itemMerging'),
+  'log': require('./log'),
+  'logout': require('./logout'),
+@@ -12051,7 +11984,7 @@ index 9d8d1e2560316899e431f716120e3890c7db9ea8..c5a77a3fbd7a3cf2bb14e229f191931a
+  'physics': require('./physics'),
+  'placeBlock': require('./placeBlock'),
+  'playerLogin': require('./playerLogin'),
+-@@ -72,6 +82,7 @@ module.exports = {
++@@ -72,6 +83,7 @@ module.exports = {
+  'updatePositions': require('./updatePositions'),
+  'useItem': require('./useItem'),
+  'utils': require('./utils'),
+@@ -12791,6 +12724,327 @@ index 0000000000000000000000000000000000000000..c2e260bc4c13cff6e4e62f24cd5cfb48
+ +    });
+ +};
+ +exports.server = server;
++diff --git a/dist/lib/modules/jukebox.js b/dist/lib/modules/jukebox.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..c296f272116df0139e9ce457f94bb037d56f1cf7
++--- /dev/null
+++++ b/dist/lib/modules/jukebox.js
++@@ -0,0 +1,315 @@
+++"use strict";
+++// (Orthros) Jukeboxes as the game's, from 1.19 (JukeboxBlock, JukeboxBlockEntity; JukeboxSongPlayer since 1.21): a disc
+++// put in and taken out, the song counted, and while it plays, each second, the game event the allays hear
+++// (JUKEBOX_PLAY, JUKEBOX_STOP_PLAY at its end: they dance) and, from 1.19.4, the note particle above it. Since 1.21 the
+++// first second is the song's first tick and the block entity keeps ticks_since_song_started; before, it comes after 20
+++// ticks and the block entity keeps IsPlaying, RecordStartTick and TickCount. In 1.21.4 the redstone engine ticks the
+++// block entity (redstone.js); in other versions this module does. Broken or blown up, its disc out: blockEntities.js —
+++// before 1.20.5, which keeps no other block entity's contents, the tick here (once the block is gone). Replaced by
+++// /setblock or /fill, its disc gone and its song stopped, nothing dropped (blocks.js).
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.server = void 0;
+++const vec3_1 = require("vec3");
+++const itemNbt_1 = require("../itemNbt");
+++const registryCodec_1 = require("../registryCodec");
+++/** before 1.21 a song's length is its record item's (RecordItem, in seconds), the same as 1.21's jukebox_song registry */
+++const RECORD_SECONDS = { 13: 178, cat: 185, blocks: 345, chirp: 185, far: 174, mall: 197, mellohi: 96, stal: 150, strad: 188, ward: 251, 11: 71, wait: 238, otherside: 195, 5: 178, pigstep: 149, relic: 218 };
+++/** GameEvent.JUKEBOX_PLAY's radius (an allay's listener's too) and an allay's eye height */
+++const RANGE = 10, ALLAY_EYE = 0.36;
+++const str = (value) => ({ type: 'string', value });
+++const long = (n) => ({ type: 'long', value: [Math.floor(n / 4294967296), n | 0] });
+++const numberOf = (tag) => (Array.isArray(tag?.value) ? tag.value[0] * 4294967296 + (tag.value[1] >>> 0) : Number(tag?.value ?? 0));
+++const keyOf = (pos) => `${pos.x},${pos.y},${pos.z}`;
+++const server = (serv) => {
+++    const mcData = serv.mcData;
+++    const atLeast = (version) => mcData.version['>='](version);
+++    if (!atLeast('1.19'))
+++        return;
+++    const PBlock = serv.PrismarineBlock;
+++    const songRegistry = atLeast('1.21');
+++    const components = serv.supportFeature('itemsWithComponents');
+++    // ------------------------------------------------------------ the song
+++    /** a disc's song as the level event 1010 names it — its registry id since 1.21, its item's id before —, undefined for
+++     * a stack that plays none (JukeboxPlayable; before 1.21 a RecordItem) */
+++    const songOf = (item) => {
+++        if (!item)
+++            return undefined;
+++        const disc = item.name?.startsWith('music_disc_') ? item.name.slice('music_disc_'.length) : undefined;
+++        if (!songRegistry)
+++            return RECORD_SECONDS[disc] ? item.type : undefined;
+++        if ((item.removedComponents ?? []).some(c => (c.type ?? c) === 'jukebox_playable'))
+++            return undefined;
+++        const playable = (item.componentMap?.get('jukebox_playable') ?? item.components?.find(c => c.type === 'jukebox_playable'))?.data;
+++        const songs = (0, itemNbt_1.registriesOf)(mcData).jukebox_song;
+++        if (playable)
+++            return playable.hasHolder ? (playable.song?.songId ?? undefined) : songs.ids.get(String(playable.song).includes(':') ? playable.song : `minecraft:${playable.song}`);
+++        // (a music disc's own)
+++        return disc ? songs.ids.get(`minecraft:${disc}`) : undefined;
+++    };
+++    /** the song of a jukebox's disc (its block entity's RecordItem): its length in ticks (JukeboxSong.lengthInTicks: the
+++     * seconds rounded up) and, since 1.21, its comparator_output (the redstone engine's); undefined without a disc that
+++     * plays one */
+++    serv.jukeboxSong = (be) => {
+++        const record = be?.RecordItem ? serv.blockEntityStack.of(be.RecordItem.value) : null;
+++        const song = songOf(record);
+++        if (song === undefined)
+++            return undefined;
+++        if (!songRegistry)
+++            return { lengthInTicks: RECORD_SECONDS[record.name.slice('music_disc_'.length)] * 20 };
+++        const entry = (0, registryCodec_1.registryCodecOf)(mcData)?.['minecraft:jukebox_song']?.entries?.[song]?.value?.value;
+++        if (!entry)
+++            return undefined;
+++        return { comparatorOutput: entry.comparator_output?.value ?? 0, lengthInTicks: Math.ceil(Math.fround(Math.fround(entry.length_in_seconds?.value ?? 0) * 20)) };
+++    };
+++    /** the ticks a jukebox's song has played, undefined when none does */
+++    serv.jukeboxPlayedTicks = (be) => {
+++        if (songRegistry)
+++            return be?.ticks_since_song_started === undefined ? undefined : numberOf(be.ticks_since_song_started);
+++        return be?.IsPlaying?.value ? numberOf(be.TickCount) - numberOf(be.RecordStartTick) : undefined;
+++    };
+++    const playingFields = (ticks) => (songRegistry
+++        ? { ticks_since_song_started: long(ticks) }
+++        : { IsPlaying: { type: 'byte', value: 1 }, RecordStartTick: long(0), TickCount: long(ticks) });
+++    const notPlaying = (be) => {
+++        const { ticks_since_song_started, IsPlaying, RecordStartTick, TickCount, ...rest } = be;
+++        return rest;
+++    };
+++    // ------------------------------------------------------------ its disc out
+++    /** the song stops with level event 1011 from 1.19.4; before — 1011 was an iron door closing —, 1010 without a disc
+++     * says so, sent only when the disc comes out (JukeboxBlock.dropRecording) */
+++    const stopEvent = atLeast('1.19.4');
+++    /**
+++     * The disc of the jukebox `be` out of it: thrown up when it is taken or its block goes (`drop`: popOutTheItem;
+++     * JukeboxBlock.dropRecording before 1.19.4), or gone with it (clearContent, a command over the block); the song
+++     * stopped, the allays told — before 1.19.4 only when a player takes it (`used`).
+++     */
+++    serv.jukeboxEmptied = (world, pos, be, drop, used = false) => {
+++        const record = be.RecordItem ? serv.blockEntityStack.of(be.RecordItem.value) : null;
+++        const playing = serv.jukeboxPlayedTicks(be) !== undefined;
+++        for (const field of ['RecordItem', 'ticks_since_song_started', 'IsPlaying', 'RecordStartTick', 'TickCount'])
+++            delete be[field];
+++        // (JukeboxSongPlayer.stop: told only when a song was playing — one that ended was already; before 1.21 the level
+++        // event said it again)
+++        if (playing && (stopEvent || used))
+++            serv.jukeboxEvent(world, pos, false);
+++        if (stopEvent && (playing || !songRegistry))
+++            serv.levelEvent(world, pos, 1011);
+++        else if (!stopEvent && drop && record)
+++            serv.levelEvent(world, pos, 1010, 0);
+++        // (an ItemEntity's own first speed, in blocks a second)
+++        if (drop && record)
+++            serv.popItemFromBlock(world, pos.offset(0.5 + (Math.random() - 0.5) * 0.7, 1.01, 0.5 + (Math.random() - 0.5) * 0.7), record, new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 20, 0.2 * 20, (Math.random() * 0.2 - 0.1) * 20));
+++        world.saveAt?.(pos);
+++        return playing;
+++    };
+++    /**
+++     * A command's block about to replace the one at `pos` (SetBlockCommand, FillCommand): a jukebox there emptied first —
+++     * its disc gone (Clearable.tryClear), or out of it when the block is destroyed (`drop`) —, its has_record false from
+++     * 1.19.4 even where the command then changes nothing. At once, in a chunk that is loaded: a command's.
+++     */
+++    serv.clearJukebox = (world, pos, drop) => {
+++        const column = world.getLoadedColumn(Math.floor(pos.x / 16), Math.floor(pos.z / 16));
+++        const be = column?.blockEntities?.[keyOf(pos)];
+++        const block = be?.RecordItem && world.sync.getBlock(pos);
+++        if (block?.name !== 'jukebox')
+++            return;
+++        const playing = serv.jukeboxEmptied(world, pos, be, drop);
+++        const next = withRecord(block, false);
+++        if (stopEvent && !drop && next !== block.stateId) {
+++            if (serv.redstone)
+++                serv.redstone.level(world).setBlock(pos, next, serv.redstone.FLAGS.CLIENTS);
+++            else {
+++                column.setBlockStateId(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15), next);
+++                world.saveAt?.(pos);
+++            }
+++        }
+++        if (playing)
+++            serv.redstone?.songChanged(world, pos);
+++    };
+++    const withRecord = (block, has) => PBlock.fromProperties(block.name, { ...block.getProperties(), has_record: has }, block.biome?.id ?? 0).stateId;
+++    /** has_record set without the blocks around told (JukeboxBlockEntity.notifyItemChangedInJukebox: flags 2) */
+++    const recordChanged = async (world, pos, block, has) => {
+++        const next = withRecord(block, has);
+++        if (next !== block.stateId)
+++            await serv.setBlock(world, pos, next, serv.redstone?.FLAGS.CLIENTS);
+++    };
+++    // ------------------------------------------------------------ the note
+++    const note = atLeast('1.19.4') ? mcData.particlesByName?.note : undefined;
+++    /** JukeboxSongPlayer.spawnMusicParticles: ServerLevel.sendParticles(NOTE, the block's bottom centre 1.2 up, count 0,
+++     * x offset nextInt(4)/24 — the note's colour —, speed 1) to the players whose block is within 32 */
+++    const spawnNote = (world, pos) => {
+++        const x = pos.x + 0.5, y = pos.y + Math.fround(1.2), z = pos.z + 0.5;
+++        const colour = Math.fround(Math.floor(Math.random() * 4) / 24);
+++        const packet = {
+++            longDistance: false, alwaysShow: false, x, y, z, offsetX: colour, offsetY: 0, offsetZ: 0,
+++            ...(atLeast('1.20.5') ? { velocityOffset: 1, amount: 0, particle: { type: 'note' } } : { particleId: note.id, particleData: 1, particles: 0 })
+++        };
+++        for (const p of serv.players) {
+++            if (p.world !== world || !p.position)
+++                continue;
+++            const at = p.position.floored();
+++            if ((at.x + 0.5 - x) ** 2 + (at.y + 0.5 - y) ** 2 + (at.z + 0.5 - z) ** 2 < 32 * 32)
+++                p._client.write('world_particles', packet);
+++        }
+++    };
+++    // ------------------------------------------------------------ the allays (Allay.JukeboxListener, Allay.aiStep)
+++    const dancers = new Set();
+++    /** the boolean type of an entity's data: named from 1.19.4, a number before (1.19.3 put the long before it) */
+++    const BOOLEAN = stopEvent ? 'boolean' : atLeast('1.19.3') ? 8 : 7;
+++    const dance = (allay, pos) => {
+++        allay.jukeboxPos = pos;
+++        if (pos)
+++            dancers.add(allay);
+++        else
+++            dancers.delete(allay);
+++        // (16 in every version with allays: minecraft-data names none before 1.19.4)
+++        const named = mcData.entitiesByName.allay.metadataKeys?.indexOf('dancing') ?? -1;
+++        const key = named < 0 ? 16 : named;
+++        const entry = { key, type: BOOLEAN, value: !!pos };
+++        allay.metadata = [...(allay.metadata ?? []).filter(m => m.key !== key), entry];
+++        allay.sendMetadata([entry]);
+++    };
+++    /** JUKEBOX_PLAY (`playing`) or JUKEBOX_STOP_PLAY at `pos`: heard by the allays whose eyes' block is within 10 */
+++    serv.jukeboxEvent = (world, pos, playing) => {
+++        for (const e of Object.values(serv.entities)) {
+++            if (e.name !== 'allay' || e.world !== world || e.dead)
+++                continue;
+++            const eyes = e.position.offset(0, ALLAY_EYE, 0).floored();
+++            if (eyes.distanceSquared(pos) > RANGE * RANGE)
+++                continue;
+++            if (playing && !e.jukeboxPos)
+++                dance(e, pos.clone());
+++            else if (!playing && e.jukeboxPos?.equals(pos))
+++                dance(e, undefined);
+++        }
+++    };
+++    const stateAt = (world, pos) => world.getLoadedColumn?.(Math.floor(pos.x / 16), Math.floor(pos.z / 16))
+++        ?.getBlockStateId(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15));
+++    const jukeboxAt = (state) => mcData.blocksByStateId[state]?.name === 'jukebox';
+++    // ------------------------------------------------------------ the song player
+++    /**
+++     * JukeboxSongPlayer.tick (before 1.21 JukeboxBlockEntity.tick) on the block entity's data: over at its length and 20
+++     * ticks (the game event, and from 1.19.4 level event 1011; returns true), else its note and game event each second, and counted.
+++     * `since` (before 1.21): the block entity's ticksSinceLastEvent, counted each tick, not saved.
+++     */
+++    serv.tickJukebox = (world, pos, be, since) => {
+++        if (since)
+++            since.ticks++;
+++        const ticks = serv.jukeboxPlayedTicks(be);
+++        const song = ticks === undefined ? undefined : serv.jukeboxSong(be);
+++        if (!song)
+++            return false;
+++        if (ticks >= song.lengthInTicks + 20) {
+++            delete be.ticks_since_song_started;
+++            delete be.IsPlaying;
+++            serv.jukeboxEvent(world, pos, false);
+++            if (stopEvent)
+++                serv.levelEvent(world, pos, 1011);
+++            return true;
+++        }
+++        if (since ? since.ticks >= 20 : ticks % 20 === 0) {
+++            if (since)
+++                since.ticks = 0;
+++            serv.jukeboxEvent(world, pos, true);
+++            if (note)
+++                spawnNote(world, pos);
+++        }
+++        Object.assign(be, playingFields(ticks + 1));
+++        return false;
+++    };
+++    // ------------------------------------------------------------ used
+++    const jukebox = async ({ block, player }) => {
+++        const world = player.world, pos = block.position;
+++        // (a spectator uses no block: ServerPlayerGameMode.useItemOn)
+++        if (player.gameMode === 3)
+++            return false;
+++        const be = (await serv.blockEntityAt(world, pos)) ?? { id: str('minecraft:jukebox') };
+++        // (its block entity is not sent to the clients before 1.20.5: its packet is another one there, and the game sends
+++        // none for a jukebox)
+++        const keep = (value) => serv.setBlockEntity(world, pos, value, components);
+++        if (block.getProperties().has_record || be.RecordItem) {
+++            const playing = serv.jukeboxEmptied(world, pos, be, true, true);
+++            await keep(be);
+++            await recordChanged(world, pos, block, false);
+++            if (playing)
+++                serv.redstone?.songChanged(world, pos);
+++            return true;
+++        }
+++        const song = songOf(player.inventory.slots[36 + player.heldItemSlot]);
+++        if (song === undefined)
+++            return false;
+++        // (JukeboxPlayable.tryInsertIntoJukebox, then JukeboxSongPlayer.play: its song from its first tick)
+++        const one = serv.takeFromHand(player);
+++        await keep({ ...notPlaying(be), RecordItem: { type: 'compound', value: serv.blockEntityStack.tag(one) }, ...playingFields(0) });
+++        await recordChanged(world, pos, block, true);
+++        serv.redstone?.songChanged(world, pos);
+++        serv.levelEvent(world, pos, 1010, song);
+++        track(world, pos);
+++        return true;
+++    };
+++    serv.on('asap', () => serv.onBlockInteraction('jukebox', jukebox));
+++    // ------------------------------------------------------------ ticked (versions without the redstone engine)
+++    /** the jukeboxes of the loaded chunks, per world: their place and ticksSinceLastEvent */
+++    const boxes = new Map();
+++    const track = (world, pos) => {
+++        if (!boxes.has(world))
+++            boxes.set(world, new Map());
+++        if (!boxes.get(world).has(keyOf(pos)))
+++            boxes.get(world).set(keyOf(pos), { pos: pos.clone(), since: songRegistry ? undefined : { ticks: 0 } });
+++    };
+++    serv.on('chunkInUse', async (world, chunkX, chunkZ) => {
+++        const column = await world.getColumn(chunkX, chunkZ);
+++        for (const [key, be] of Object.entries(column?.blockEntities ?? {})) {
+++            if (be.id?.value === 'minecraft:jukebox' && be.RecordItem)
+++                track(world, new vec3_1.Vec3(...key.split(',').map(Number)));
+++        }
+++    });
+++    serv.on('chunkLeft', (world, chunkX, chunkZ) => {
+++        for (const [key, { pos }] of boxes.get(world) ?? [])
+++            if (Math.floor(pos.x / 16) === chunkX && Math.floor(pos.z / 16) === chunkZ)
+++                boxes.get(world).delete(key);
+++    });
+++    /** whether blocks tick there: within the simulation distance of a player of that world */
+++    const isTicking = (world, pos) => serv.players.some(p => p.world === world && p.position &&
+++        Math.abs(Math.floor(p.position.x / 16) - Math.floor(pos.x / 16)) <= (serv.simulationDistance ?? 12) &&
+++        Math.abs(Math.floor(p.position.z / 16) - Math.floor(pos.z / 16)) <= (serv.simulationDistance ?? 12));
+++    const tickBox = (world, key, { pos, since }) => {
+++        const column = world.getLoadedColumn?.(Math.floor(pos.x / 16), Math.floor(pos.z / 16));
+++        if (!column || !isTicking(world, pos))
+++            return;
+++        const be = column.blockEntities?.[key];
+++        if (!jukeboxAt(stateAt(world, pos))) {
+++            boxes.get(world).delete(key);
+++            // (JukeboxBlock.onRemove before 1.20.5: its disc out; since, blockEntities.js does it)
+++            if (!components && be?.id?.value === 'minecraft:jukebox') {
+++                if (be.RecordItem)
+++                    serv.jukeboxEmptied(world, pos, be, true);
+++                delete column.blockEntities[key];
+++                world.saveAt?.(pos);
+++            }
+++        }
+++        // (JukeboxBlock.getTicker: only with a record)
+++        else if (be?.RecordItem && serv.tickJukebox(world, pos, be, since))
+++            world.saveAt?.(pos);
+++    };
+++    serv.on('tick', () => {
+++        if (serv.paused)
+++            return;
+++        for (const allay of dancers) {
+++            if (allay.dead || serv.entities[allay.id] !== allay) {
+++                dancers.delete(allay);
+++                continue;
+++            }
+++            // (Allay.shouldStopDancing, each second: 10 blocks or more from it, or no jukebox there)
+++            if ((serv.tickCount + allay.id) % 20 === 0
+++                && (allay.position.distanceTo(allay.jukeboxPos.offset(0.5, 0.5, 0.5)) >= RANGE || !jukeboxAt(stateAt(allay.world, allay.jukeboxPos))))
+++                dance(allay, undefined);
+++        }
+++        if (serv.redstone)
+++            return;
+++        for (const [world, map] of boxes)
+++            for (const [key, box] of map)
+++                tickBox(world, key, box);
+++    });
+++};
+++exports.server = server;
+ diff --git a/dist/lib/modules/log.js b/dist/lib/modules/log.js
+ index 2a6859b84d1ae04cff553f27af8013d790bdd670..5696c776422df2b768556cafda32eb151977d122 100644
+ --- a/dist/lib/modules/log.js
+@@ -16123,10 +16377,10 @@ index bda5e489da9470b68281331686ac936614156c31..ae58f327a71c916842564ab7b63b9619
+      }
+  }
+ diff --git a/dist/lib/modules/redstone.js b/dist/lib/modules/redstone.js
+-index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613fdac828f 100644
++index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..311537a1aa36ceb2af75b547cd5a3120e31752ff 100644
+ --- a/dist/lib/modules/redstone.js
+ +++ b/dist/lib/modules/redstone.js
+-@@ -1,421 +1,734 @@
++@@ -1,421 +1,717 @@
+  "use strict";
+ +// (Orthros) Redstone as the game runs it (1.21.4, Space Squid's version): the engine (redstone/engine.js: Level.setBlock,
+ +// neighbour and shape updates, scheduled ticks, block events, signals) and the blocks' behaviours (redstone/blocks.js;
+@@ -16260,6 +16514,12 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ +        if (S.block(L.getBlockState(pos)) !== S.block(state) && L.getBlockEntity(pos))
+ +            L.removeBlockEntity(pos);
+ +        return L.setBlock(pos, state, FLAGS.CLIENTS);
+++    };
+++    engine.commandUpdated = (world, positions) => {
+++        const L = engine.level(world);
+++        for (const p of positions)
+++            L.updateNeighborsAt(V(p), S.block(L.getBlockState(V(p))));
+++        L.flush();
+      };
+ -    // Return the power level from the block at pos to the solid block in dir
+ -    const powerLevelDir = async (world, pos, dir) => {
+@@ -16269,12 +16529,6 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ -        if (block.type === redstoneWireType) {
+ -            if (dir.y === 1 || await isWireDirectedIn(world, pos, dir.scaled(-1))) {
+ -                return block.metadata;
+-+    engine.commandUpdated = (world, positions) => {
+-+        const L = engine.level(world);
+-+        for (const p of positions)
+-+            L.updateNeighborsAt(V(p), S.block(L.getBlockState(V(p))));
+-+        L.flush();
+-+    };
+ +    // ------------------------------------------------------------------------------------------ ticks and chunks
+ +    serv.on('tick', () => {
+ +        if (!serv.paused)
+@@ -16418,7 +16672,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+              }
+          }
+ -        return 0;
+-     };
++-    };
+ -    const isWireDirectedIn = async (world, pos, dir) => {
+ -        const up = await world.getBlock(pos.offset(0, 1, 0));
+ -        const upSolid = isSolid(up);
+@@ -16426,7 +16680,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ -        const b2 = (await wireDirection(world, pos, new vec3_1.Vec3(dir.z, 0, dir.x), upSolid)).block !== null;
+ -        const b3 = (await wireDirection(world, pos, new vec3_1.Vec3(-dir.z, 0, -dir.x), upSolid)).block !== null;
+ -        return b1 && !(b2 || b3);
+--    };
++     };
+ -    const isSolid = (block) => {
+ -        return block.boundingBox === 'block';
+ +    // ------------------------------------------------------------------------------------------ projectiles on blocks
+@@ -16990,6 +17244,30 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ -                const key = `${pos.x},${pos.y},${pos.z}`;
+ -                const entity = serv.overworld.blockEntityData[key];
+ -                if (!entity)
++-                    return;
++-                const command = serv.getCommandBlockData(block)?.Command;
++-                if (!command)
++-                    return;
++-                await serv.handleCommand(command.replace(/^\//, ''), {
++-                    //@ts-ignore
++-                    player: {
++-                        world: world,
++-                        // todo fix essentials
++-                        chat(message) {
++-                            serv.broadcast(message);
++-                        },
++-                        setBlock(position, stateId) {
++-                            serv.setBlock(world, position, stateId);
++-                        },
++-                        position: block.position,
++-                        selectorString(str) {
++-                            return serv.selectorString(str, block.position, world);
++-                        },
++-                        gameMode: 1,
++-                    },
++-                });
++-                // todo output, save
++-            };
+ +        },
+ +        /** HopperBlockEntity.entityInside: an item falling into it taken at once */
+ +        entityInside(L, state, pos, entity) {
+@@ -16998,7 +17276,20 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ +            const b = engine.entityBox(entity);
+ +            if (b[3] > pos.x && b[0] < pos.x + 1 && b[4] > pos.y + 11 / 16 && b[1] < pos.y + 2 && b[5] > pos.z && b[2] < pos.z + 1)
+ +                tryMoveItems(L, pos, state, (hopper) => transfer.absorb(hopper, entity));
+-+        }
++         }
++-        const getButtonRedstoneDirection = (block) => {
++-            const props = block.getProperties();
++-            if (props.face === 'floor' || props.face === 'down')
++-                return new vec3_1.Vec3(0, -1, 0);
++-            if (props.face === 'wall') {
++-                if (props.facing === 'north')
++-                    return new vec3_1.Vec3(0, 0, 1);
++-                if (props.facing === 'south')
++-                    return new vec3_1.Vec3(0, 0, -1);
++-                if (props.facing === 'east')
++-                    return new vec3_1.Vec3(1, 0, 0);
++-                if (props.facing === 'west')
++-                    return new vec3_1.Vec3(-1, 0, 0);
+ +    });
+ +    // ------------------------------------------------------------------------------------------ the rest
+ +    /** ChestBlockEntity.getOpenCount: the players whose window shows this chest (containers.js) */
+@@ -17018,18 +17309,10 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ +    // blockEntities.js and books.js keep it)
+ +    /** JukeboxBlockEntity.getComparatorOutput: its disc's song's comparator_output, playing or not */
+ +    engine.jukeboxOutput = (L, pos) => serv.jukeboxSong?.(L.getBlockEntity(pos))?.comparatorOutput ?? 0;
+-+    /** the ticks a jukebox's song has played (its block entity's ticks_since_song_started, kept only while one plays:
+-+     * JukeboxBlockEntity.saveAdditional), undefined when none does */
+-+    const songTicks = (be) => {
+-+        const v = be?.ticks_since_song_started?.value;
+-+        if (v === undefined || v === null)
+-+            return undefined;
+-+        return Array.isArray(v) ? v[0] * 4294967296 + (v[1] >>> 0) : Number(v);
+-+    };
+ +    /** JukeboxSongPlayer.isPlaying: a song set (its disc's, as loadAdditional sets it again) */
+ +    const songPlaying = (L, pos) => {
+ +        const be = L.getBlockEntity(pos);
+-+        return songTicks(be) !== undefined && !!serv.jukeboxSong?.(be);
+++        return serv.jukeboxPlayedTicks?.(be) !== undefined && !!serv.jukeboxSong?.(be);
+ +    };
+ +    engine.register('jukebox', {
+ +        // (JukeboxBlock.getSignal: 15 on every side while its song plays — not a direct signal)
+@@ -17037,56 +17320,14 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ +        getSignal: (L, state, pos) => (songPlaying(L, pos) ? 15 : 0),
+ +        blockEntity: {
+ +            id: 'minecraft:jukebox',
+-+            /** JukeboxSongPlayer.tick: its song counted, stopped once over (JukeboxSong.hasFinished: its length and 20 ticks) —
+-+             * the blocks around and the comparators told (stop's onSongChanged) */
+++            /** JukeboxSongPlayer.tick (jukebox.js: its note and game event each second, its end, its song counted); once
+++             * over, the blocks around and the comparators told (stop's onSongChanged) */
+ +            ticks(L, pos, state, be) {
+-+                const ticks = songTicks(be);
+-+                const song = ticks === undefined ? undefined : serv.jukeboxSong?.(be);
+-+                if (!song)
+-                     return;
+--                const command = serv.getCommandBlockData(block)?.Command;
+--                if (!command)
+-+                if (ticks >= song.lengthInTicks + 20) {
+-+                    delete be.ticks_since_song_started;
+-+                    L.world.saveAt?.(pos);
+-+                    serv.levelEvent?.(L.world, pos, 1011);
+-+                    engine.songChanged(L.world, pos);
+-                     return;
+--                await serv.handleCommand(command.replace(/^\//, ''), {
+--                    //@ts-ignore
+--                    player: {
+--                        world: world,
+--                        // todo fix essentials
+--                        chat(message) {
+--                            serv.broadcast(message);
+--                        },
+--                        setBlock(position, stateId) {
+--                            serv.setBlock(world, position, stateId);
+--                        },
+--                        position: block.position,
+--                        selectorString(str) {
+--                            return serv.selectorString(str, block.position, world);
+--                        },
+--                        gameMode: 1,
+--                    },
+--                });
+--                // todo output, save
+--            };
+--        }
+--        const getButtonRedstoneDirection = (block) => {
+--            const props = block.getProperties();
+--            if (props.face === 'floor' || props.face === 'down')
+--                return new vec3_1.Vec3(0, -1, 0);
+--            if (props.face === 'wall') {
+--                if (props.facing === 'north')
+--                    return new vec3_1.Vec3(0, 0, 1);
+--                if (props.facing === 'south')
+--                    return new vec3_1.Vec3(0, 0, -1);
+--                if (props.facing === 'east')
+--                    return new vec3_1.Vec3(1, 0, 0);
+--                if (props.facing === 'west')
+--                    return new vec3_1.Vec3(-1, 0, 0);
+--            }
+++                if (!serv.tickJukebox?.(L.world, pos, be))
+++                    return;
+++                L.world.saveAt?.(pos);
+++                engine.songChanged(L.world, pos);
++             }
+ -            return null;
+ -        };
+ -        const getButtonNearby = (block) => {
+@@ -17132,12 +17373,9 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..264e0f2d57638c326cb360376f737613
+ -                        world,
+ -                        source: block
+ -                    });
+-                 }
++-                }
+ -                return true;
+ -            });
+-+                const next = ticks + 1;
+-+                be.ticks_since_song_started = { type: 'long', value: [Math.floor(next / 4294967296), next | 0] };
+-+            }
+          }
+      });
+ +    /** LecternBlockEntity.getRedstoneSignal: its page within its book */
+diff --git a/src/entityPoseEvents.ts b/src/entityPoseEvents.ts
+index c8788b4..5749ab7 100644
+--- a/src/entityPoseEvents.ts
++++ b/src/entityPoseEvents.ts
+@@ -170,11 +170,11 @@ const jukeboxes = new WeakMap<Entity, Vec3>()
+ 
+ /**
+  * The parrots dance by a jukebox that starts within 3 blocks of them until it stops (LevelEventHandler.notifyNearbyEntities,
+- * its level events 1010 and 1011 — 1010 without a disc before 1.19.4 —), they go away from it or it is gone.
++ * its level events 1010 and, from 1.19.4, 1011 — before, 1010 without a disc; 1011 was an iron door closing —), they go away from it or it is gone.
+  */
+ function connectParrots () {
+   bot._client.on('world_event', (packet: { effectId: number, location: { x: number, y: number, z: number }, data: number }) => {
+-    if (packet.effectId !== 1010 && packet.effectId !== 1011) return
++    if (packet.effectId !== 1010 && (packet.effectId !== 1011 || !bot.registry.version['>=']('1.19.4'))) return
+     const { x, y, z } = packet.location
+     const playing = packet.effectId === 1010 && (packet.data !== 0 || bot.supportFeature('itemsWithComponents'))
+     for (const e of Object.values(bot.entities)) {
+diff --git a/src/sounds/jukebox.ts b/src/sounds/jukebox.ts
+index f8578ec..029080d 100644
+--- a/src/sounds/jukebox.ts
++++ b/src/sounds/jukebox.ts
+@@ -108,7 +108,7 @@ export const createJukeboxes = (soundMap: SoundMap) => {
+         stop(pos)
+       }
+     },
+-    /** level event 1011 (1.21+) */
++    /** level event 1011 (1.19.4+; before, 1010 without a disc) */
+     onStop (pos: Vec3) {
+       stop(pos)
+     }
+diff --git a/src/sounds/levelEventSounds.test.ts b/src/sounds/levelEventSounds.test.ts
+index f5838b0..e728a9e 100644
+--- a/src/sounds/levelEventSounds.test.ts
++++ b/src/sounds/levelEventSounds.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
+ vi.hoisted(() => {
+   (globalThis as any).customEvents = { on () {} }
+ })
+-vi.mock('../optionsStorage', () => ({ options: {} }))
++vi.mock('../optionsStorage', () => ({ options: { volume: 100, mutedSounds: [] } }))
+ vi.mock('../gameUnload', () => ({ watchUnloadForCleanup () {} }))
+ vi.mock('../basicSounds', () => ({ stopAllSounds () {} }))
+ vi.mock('./musicSystem', () => ({ musicSystem: {} }))
+@@ -18,7 +18,7 @@ afterEach(() => { vi.unstubAllGlobals() })
+ describe('level event sounds (the game client\'s LevelEventHandler)', () => {
+   it('plays each event\'s sound, volume and pitch, and none for the events that have none', () => {
+     const random = () => 0
+-    const sound = (event: number, data = 0, legacy = false) => levelEventSound(event, data, { random, legacy, blockOfState: () => 'suspicious_gravel' })
++    const sound = (event: number, data = 0, doorEvents = false) => levelEventSound(event, data, { random, doorEvents, blockOfState: () => 'suspicious_gravel' })
+     expect(sound(1000)).toMatchObject({ sound: 'block.dispenser.dispense', volume: 1, pitch: 1 })
+     expect(sound(1001)).toMatchObject({ sound: 'block.dispenser.fail', pitch: 1.2 })
+     expect(sound(1004)).toMatchObject({ sound: 'entity.firework_rocket.shoot', pitch: 1.2 })
+@@ -35,11 +35,36 @@ describe('level event sounds (the game client\'s LevelEventHandler)', () => {
+     expect(sound(3012)).toMatchObject({ sound: 'block.trial_spawner.spawn_mob', distanceDelay: true })
+     // (none: the eye of ender's death, a block broken — botSoundSystem's —, the jukebox's)
+     for (const event of [2003, 2001, 1010, 1011, 1006, 1003]) expect(sound(event)).toBeUndefined()
+-    // (1.19 and before: doors were level events — 1011 an iron door closing, not a jukebox stopping)
++    // (1.19.2 and before: doors were level events — 1011 an iron door closing, not a jukebox stopping)
+     expect(sound(1011, 0, true)).toMatchObject({ sound: 'block.iron_door.close', pitch: 0.9 })
+     expect(sound(1006, 0, true)?.sound).toBe('block.wooden_door.open')
+   })
+ 
++  // (LevelRenderer.levelEvent's cases, read in each version's client: 1011 an iron door closing up to 1.19.2, nothing in
++  // 1.19.3, the jukebox's stop from 1.19.4; 1010 without a disc stops it before)
++  it('stops a jukebox\'s song by the version\'s own level event, 1011 a door\'s sound in 1.19.2 alone', async () => {
++    const door = 'block.iron_door.close'
++    // (the song stopped by 1010 without a disc, by 1011; the sounds played for 1011)
++    for (const [version, by1010, by1011, sounds] of [['1.19.2', 1, 0, [door]], ['1.19.3', 1, 0, []], ['1.19.4', 1, 1, []], ['1.20.4', 1, 1, []]] as const) {
++      const heard = async (effectId: number) => {
++        const _client = new EventEmitter()
++        const stop = vi.fn()
++        vi.stubGlobal('bot', Object.assign(new EventEmitter(), { version, _client, registry: { items: { 0: { name: 'air' }, 9: { name: 'music_disc_cat' } } } }))
++        const playStreamingSound = vi.fn(() => ({ stop }))
++        vi.stubGlobal('appViewer', { backend: { soundSystem: { playStreamingSound } } })
++        const play = vi.fn(async () => {})
++        registerLevelEventSounds(play, { getSoundUrl: async () => ({ url: 'cat', volume: 4 }) } as any, () => undefined)
++        const send = (effectId: number, data: number) => _client.emit('world_event', { effectId, location: { x: 1, y: 64, z: 1 }, data, global: false })
++        send(1010, 9)
++        await vi.waitFor(() => { expect(playStreamingSound).toHaveBeenCalled() })
++        send(effectId, 0)
++        return [stop.mock.calls.length, play.mock.calls.map(([name]: any[]) => name)]
++      }
++      expect(await heard(1010), version).toEqual([by1010, []])
++      expect(await heard(1011), version).toEqual([by1011, sounds])
++    }
++  })
++
+   // (a 26.3 server says a splash potion's particles, then its sound — events of their own —, and ViaBackwards passes both
+   // to an older version, which has the sound in the first and not the second)
+   it('plays a splash potion breaking on a 26.3 server once, whatever the version played', () => {
+diff --git a/src/sounds/levelEventSounds.ts b/src/sounds/levelEventSounds.ts
+index 9227e79..5d22dc6 100644
+--- a/src/sounds/levelEventSounds.ts
++++ b/src/sounds/levelEventSounds.ts
+@@ -23,8 +23,10 @@ export interface LevelEventSound {
+ export interface LevelEventContext {
+   /** the game's random float, [0, 1) */
+   random?: () => number
+-  /** the version's door, trapdoor and gate events (1005-1008, 1011-1014, 1036, 1037: sounds from 1.20 on) and 1003 */
++  /** before 1.20: 1003, an ender eye thrown */
+   legacy?: boolean
++  /** before 1.19.3: the doors', trapdoors' and gates' events (1005-1008, 1011-1014, 1036, 1037: sounds from it on) */
++  doorEvents?: boolean
+   /** 26.3 and later: 3003 (waxing) is its particles only, the honeycomb plays its sound apart (HoneycombItem.useOn) */
+   waxEventSilent?: boolean
+   /** 26.3 and later: 2002 and 2007 (a splash potion breaking) are their particles only, 1053 and 1054 their sound. An older
+@@ -46,9 +48,9 @@ export const levelEventSound = (event: number, data: number, context: LevelEvent
+   /** random × 0.1 + 0.9 */
+   const slight = () => random() * 0.1 + 0.9
+   const at = (sound: string, volume: number, pitch: number, distanceDelay = false): LevelEventSound => ({ sound, volume, pitch, distanceDelay })
+-  if (context.legacy) {
+-    // (LevelRenderer.levelEvent of 1.19 and before: doors, trapdoors and gates were level events)
+-    const legacy: Record<number, string> = {
++  if (context.doorEvents) {
++    // (LevelRenderer.levelEvent of 1.19.2 and before: doors, trapdoors and gates were level events)
++    const doors: Record<number, string> = {
+       1005: 'block.iron_door.open',
+       1006: 'block.wooden_door.open',
+       1007: 'block.wooden_trapdoor.open',
+@@ -60,9 +62,9 @@ export const levelEventSound = (event: number, data: number, context: LevelEvent
+       1036: 'block.iron_trapdoor.close',
+       1037: 'block.iron_trapdoor.open'
+     }
+-    if (legacy[event]) return at(legacy[event], 1, slight())
+-    if (event === 1003) return at('entity.ender_eye.launch', 1, 1.2)
++    if (doors[event]) return at(doors[event], 1, slight())
+   }
++  if (context.legacy && event === 1003) return at('entity.ender_eye.launch', 1, 1.2)
+   switch (event) {
+     case 1000: return at('block.dispenser.dispense', 1, 1)
+     case 1001: return at('block.dispenser.fail', 1, 1.2)
+@@ -193,6 +195,9 @@ const listenerPosition = (): Vec3 | undefined => {
+ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, soundOf: (packet: any) => { key: string } | undefined) => {
+   const jukeboxes = createJukeboxes(soundMap)
+   const legacy = versionToNumber(bot.version) < versionToNumber('1.20')
++  const doorEvents = versionToNumber(bot.version) < versionToNumber('1.19.3')
++  // (1011 is the jukebox's stop from 1.19.4; before, 1010 without a disc)
++  const jukeboxStopEvent = versionToNumber(bot.version) >= versionToNumber('1.19.4')
+   // (the player's own waxing: its client's event, mineflayer/blockUsePrediction.ts — the server sends 3003 to the others)
+   const waxEventSilent = versionToNumber(bot.version) >= versionToNumber('26.3')
+   const splashEventSilent = waxEventSilent
+@@ -212,9 +217,10 @@ export const registerLevelEventSounds = (play: PlaySound, soundMap: SoundMap, so
+       return
+     }
+     if (effectId === 1010) return jukeboxes.onPlay(data, block)
+-    if (effectId === 1011 && !legacy) return jukeboxes.onStop(block)
++    if (effectId === 1011 && jukeboxStopEvent) return jukeboxes.onStop(block)
+     const sound = levelEventSound(effectId, data, {
+       legacy,
++      doorEvents,
+       waxEventSilent,
+       splashEventSilent,
+       beforeFlattening: versionToNumber(bot.version) < versionToNumber('1.13'),

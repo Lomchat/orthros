@@ -40,16 +40,30 @@ function source(overrides = {}, { player: playerTags = {}, blocks = [], files = 
   }
   return zip([['level.dat', level], ['region/r.0.0.mca', region(records)], ...files]);
 }
-/** A region file of chunks' records, at x 0, 1... of z 0. */
-function region(chunks) {
+/** A region file of chunks' records, at x 0, 1... of z 0 (`slots`: x + z * 32 of each). */
+function region(chunks, slots = chunks.map((_, x) => x)) {
   const header = Buffer.alloc(8192);
-  return Buffer.concat([header, ...chunks.map((chunk, x) => {
+  return Buffer.concat([header, ...chunks.map((chunk, i) => {
     const packed = deflateSync(nbt(chunk)), record = Buffer.alloc(4096);
-    record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5); header.writeUInt32BE(((2 + x) << 8) | 1, x * 4); return record;
+    record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5); header.writeUInt32BE(((2 + i) << 8) | 1, slots[i] * 4); return record;
   })]);
 }
 const entity = (id, pos, more = {}) => ({ id: S('minecraft:' + id), Pos: list(6, pos), Motion: list(6, [0, 0, 0]), Rotation: list(5, [0, 0]), UUID: [11, [1, 2, 3, pos[0]]], ...more });
 const creatures = (x, entities) => region(Array.from({ length: x + 1 }, (_, i) => ({ DataVersion: I(4189), Position: [11, [i, 0]], Entities: list(10, i === x ? entities : []) })));
+
+// Every rule Space Squid saves (modules/gamerules.js, r22), under the names of level.dat: fire off, which it says for 1.21.4 and
+// for the later versions, and one 26.4 no longer has.
+const RULES = C(Object.fromEntries([['true', `doDaylightCycle doWeatherCycle allowEnteringNetherUsingPortals doTileDrops blockExplosionDropDecay commandBlocksEnabled
+  commandBlockOutput drowningDamage enderPearlsVanishOnDeath doEntityDrops fallDamage fireDamage forgiveDeadPlayers freezeDamage globalSoundEvents locatorBar
+  logAdminCommands doMobLoot mobExplosionDropDecay mobGriefing naturalRegeneration projectilesCanBreakBlocks pvp sendCommandFeedback announceAdvancements
+  showDeathMessages spawnerBlocksEnabled doMobSpawning spawnMonsters doPatrolSpawning doInsomnia doTraderSpawning doWardenSpawning spectatorsGenerateChunks
+  doVinesSpread tntExplodes waterSourceConversion`], ['false', `disableElytraMovementCheck doImmediateRespawn keepInventory lavaSourceConversion
+  doLimitedCrafting disablePlayerMovementCheck disableRaids reducedDebugInfo tntExplosionDropDecay universalAnger doFireTick`],
+  ['0', 'fireSpreadRadiusAroundPlayer playersNetherPortalCreativeDelay'], ['3', 'randomTickSpeed spawnChunkRadius'], ['32768', 'commandModificationBlockLimit'],
+  ['65536', 'maxCommandForkCount maxCommandChainLength'], ['24', 'maxEntityCramming'], ['8', 'minecartMaxSpeed'], ['1', 'snowAccumulationHeight'],
+  ['80', 'playersNetherPortalDefaultDelay'], ['100', 'playersSleepingPercentage'], ['10', 'spawnRadius']]
+  .flatMap(([value, names]) => names.split(/\s+/).map((name) => [name, S(value)]))));
+const riding = (more) => ({ RootVehicle: C({ Attach: [11, [5, 6, 7, 8]], Entity: C({ id: S('minecraft:minecart'), Motion: list(6, [0, 0, 0]), Rotation: list(5, [0, 0]), UUID: [11, [5, 6, 7, 8]], ...more }) }) });
 
 test('materialization keeps played columns, derives settings from source and binds only the authenticated destination name', () => {
   const old = '00000000-0000-3000-8000-000000000000', mine = offlineUuid('ImportDest'), stats = (n) => Buffer.from(`{"stats":${n}}`);
@@ -102,9 +116,9 @@ test('the server reads all a survival player had in the browser world, and a ref
   const end = region([0, 1, 2].map((x) => ({ DataVersion: I(4189), xPos: I(x), zPos: I(0), yPos: I(0), Status: S('full'), block_entities: list(10, []),
     sections: list(10, [{ Y: B(4), biomes: C({ palette: list(8, ['minecraft:badlands']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:air') }]) }) }]) })));
   try {
-    await materializeBrowserWorld(source({ LevelName: S('Monde 🎮') }, {
+    await materializeBrowserWorld(source({ LevelName: S('Monde 🎮'), GameRules: RULES }, {
       files: [['entities/r.0.0.mca', creatures(1, [entity('cow', [20, 5, 3], { Health: F(7) })])]],
-      player: { Dimension: I(0), XpTotal: I(1400), SpawnX: I(3), SpawnY: I(5), SpawnZ: I(3), SpawnDimension: S('minecraft:overworld'),
+      player: { ...riding({ Pos: list(6, [0, 5, 1]), CustomName: S('"Wagon"') }), Dimension: I(0), XpTotal: I(1400), SpawnX: I(3), SpawnY: I(5), SpawnZ: I(3), SpawnDimension: S('minecraft:overworld'),
         active_effects: list(10, [{ id: S('minecraft:speed'), amplifier: B(1), duration: I(900), ambient: B(0), show_particles: B(1), show_icon: B(1) }]),
         EnderItems: list(10, [stack(4, 'diamond', 12)]),
         Inventory: list(10, [worn(0, 'stone_pickaxe', 1), worn(103, 'iron_helmet', 12), stack(-106, 'shield'), stack(1, 'chain', 5),
@@ -123,23 +137,28 @@ test('the server reads all a survival player had in the browser world, and a ref
     assert.deepEqual([p.Inventory[0].components, p.Inventory[2].components['minecraft:enchantments']], [{ 'minecraft:damage': 1 }, { 'minecraft:sharpness': 5 }]);
     assert.deepEqual([p.XpLevel, Math.round(p.XpP * 112), p.XpTotal], [30, 5, 1400], 'the level and the bar of its points');
     assert.deepEqual([p.respawn.pos, p.active_effects[0].id, p.EnderItems[0].count, p.Dimension], [[3, 5, 3], 'minecraft:speed', 12, 'minecraft:overworld']);
+    assert.deepEqual([p.RootVehicle.Entity.id, p.RootVehicle.Entity.CustomName, p.RootVehicle.Attach], ['minecraft:minecart', 'Wagon', [5, 6, 7, 8]], 'the cart they were on, its name a text');
+    const rules = (await read('data/minecraft/game_rules.dat')).data;
+    assert.deepEqual([Object.keys(rules).length, rules['minecraft:fire_spread_radius_around_player'], rules['minecraft:max_minecart_speed'], rules['minecraft:raids']], [Object.keys(RULES[1]).length - 2, 0, 8, 1], 'each rule once');
     assert.match(JSON.stringify(await read('data/minecraft/world_gen_settings.dat'), (k, v) => typeof v === 'bigint' ? String(v) : v), /"biome":"minecraft:plains"/);
-    const region = await fs.readFile(`${dir}/world/dimensions/minecraft/overworld/region/r.0.0.mca`), at = (region.readUInt32BE(0) >>> 8) * 4096;
-    const copied = readNbt(inflateSync(region.subarray(at + 5, at + 4 + region.readUInt32BE(at)))).block_entities;
+    const played = await fs.readFile(`${dir}/world/dimensions/minecraft/overworld/region/r.0.0.mca`), at = (played.readUInt32BE(0) >>> 8) * 4096;
+    const copied = readNbt(inflateSync(played.subarray(at + 5, at + 4 + played.readUInt32BE(at)))).block_entities;
     const [furnace, box, sign, lectern, banner] = ['furnace', 'shulker_box', 'sign', 'lectern', 'banner'].map((id) => copied.find((e) => e.id === 'minecraft:' + id));
     assert.deepEqual([furnace.lit_time_remaining, furnace.cooking_time_spent, Object.values(furnace.RecipesUsed), box.id, box.Items[0].components], [1234, 50, [10], 'minecraft:shulker_box', { 'minecraft:damage': 9 }]);
     assert.deepEqual([sign.front_text.messages[0], sign.front_text.color, sign.front_text.has_glowing_text, sign.back_text.messages[0], sign.is_waxed, lectern.Book.components['minecraft:written_book_content'].title.raw, banner.patterns[0].pattern, banner.CustomName],
       ['"Bonjour"', 'red', 1, '"Au dos"', 1, 'Livre', 'minecraft:creeper', '"Drapeau"'], 'a sign\'s two sides, a lectern\'s book, a banner\'s patterns');
-    const chunksOf = async (file) => { const data = await fs.readFile(`${dir}/world/dimensions/minecraft/${file}/r.0.0.mca`); return Array.from({ length: 1024 }, (_, i) => data.readUInt32BE(i * 4)).filter(Boolean).map((loc) => { const start = (loc >>> 8) * 4096; return readNbt(inflateSync(data.subarray(start + 5, start + 4 + data.readUInt32BE(start)))); }); };
+    const chunksOf = async (file, rx = 0) => { const data = await fs.readFile(`${dir}/world/dimensions/minecraft/${file}/r.${rx}.0.mca`); return Array.from({ length: 1024 }, (_, i) => data.readUInt32BE(i * 4)).filter(Boolean).map((loc) => { const start = (loc >>> 8) * 4096; return readNbt(inflateSync(data.subarray(start + 5, start + 4 + data.readUInt32BE(start)))); }); };
     assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.map((e) => [e.id, e.Health])), [['minecraft:cow', 7]]);
     await fs.rm(dir + '/world', { recursive: true });
     // Land the game makes: a flat forest, its leaf litter — air in the browser — nowhere over what was dug or under a floor; a
-    // cow saved in the file of the chunk it just left, taken (the game puts it by its position).
+    // cow saved in the file of the chunk it just left, taken (the game puts it by its position); a cart the player left long
+    // ago, still in their data (a client before r22), stands where it was left.
     const forest = C({ layers: list(10, [['air', 64], ['bedrock', 1], ['dirt', 3], ['grass_block', 1]].map(([block, height]) => ({ block: S('minecraft:' + block), height: I(height) }))), biome: S('minecraft:forest'), features: B(1), structure_overrides: list(8, []) });
-    await materializeBrowserWorld(source({ generatorOptions: forest }, { worked: true, files: [['DIM-1/region/r.0.0.mca', nether], ['DIM1/region/r.0.0.mca', end], ['entities/r.0.0.mca', creatures(0, [entity('cow', [20, 5, 3], { Health: F(7) })])]] }), dir + '/world', options);
+    await materializeBrowserWorld(source({ generatorOptions: forest }, { worked: true, player: riding({ Pos: list(6, [24.5, 5, 4.5]) }), files: [['DIM-1/region/r.0.0.mca', nether], ['DIM1/region/r.0.0.mca', end], ['entities/r.0.0.mca', creatures(0, [entity('cow', [20, 5, 3], { Health: F(7) })])]] }), dir + '/world', options);
     const ground = await chunksOf('overworld/region'), litter = (x) => JSON.stringify(ground.find((c) => c.xPos === x && c.zPos === 0).sections.map((section) => section.block_states?.palette ?? []), (k, v) => typeof v === 'bigint' ? String(v) : v).includes('leaf_litter');
     assert.deepEqual([litter(1), litter(0)], [true, false]);
     assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:cow' && e.Health === 7).map((e) => e.Pos)), [[20, 5, 3]]);
+    assert.deepEqual([(await chunksOf('overworld/entities')).flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:minecart').map((e) => e.Pos)), (await read(`players/data/${offlineUuid('ImportDest')}.dat`)).RootVehicle], [[[24.5, 5, 4.5]], undefined]);
     // the End: the game's island and its crystals
     assert.ok((await chunksOf('the_end/entities')).some((c) => c.Entities.some((e) => e.id === 'minecraft:end_crystal')));
     // the Nether: the chunk as it was left with the dimension's biomes, the game's own land started around it; the chest full of whole stacks, the rest lying by it
@@ -152,10 +171,21 @@ test('the server reads all a survival player had in the browser world, and a ref
     await assert.rejects(materializeBrowserWorld(source({}, { blocks: [[2, 'barrel', { facing: 'up', open: 'false' }, { Items: list(10, [stack(0, 'moon_cheese')]) }]] }), dir + '/world', options), { code: 'source-item', detail: 'minecraft:moon_cheese' });
     await assert.rejects(fs.stat(dir + '/world'), { code: 'ENOENT' });
     // (a superflat world with its own settings — every one made since r18 —: its new land goes on as it was made)
-    const flat = { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:sandstone', height: 300 }], biome: 'minecraft:desert', features: true, lakes: false, structure_overrides: ['minecraft:villages'] };
-    await materializeBrowserWorld(source({ BonusChest: B(1), generatorOptions: C({ layers: list(10, flat.layers.map((l) => ({ block: S(l.block), height: I(l.height) }))), biome: S(flat.biome), features: B(1), lakes: B(0), structure_overrides: list(8, flat.structure_overrides) }) }), dir + '/world', options);
+    const flat = { layers: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:sandstone', height: 300 }], biome: 'minecraft:desert', features: true, lakes: false, structure_overrides: ['minecraft:villages', 'minecraft:mineshafts'] };
+    // (its mineshafts' chest minecarts, which this seed has in these four chunks: Space Squid has had the first, moved since, and the
+    // second, broken; the third is of a world explored before r22, a cow alone in its record; the fourth's land is not in the archive, its cart taken)
+    const CARTS = [[41, 0], [44, 2], [40, 4], [40, 5]], slot = ([x, z]) => x - 32 + z * 32;
+    const stone = CARTS.slice(0, 3).map(([x, z]) => ({ DataVersion: I(4189), xPos: I(x), zPos: I(z), yPos: I(-4), Status: S('full'), block_entities: list(10, []),
+      sections: list(10, Array.from({ length: 19 }, (_, i) => ({ Y: B(i - 4), biomes: C({ palette: list(8, ['minecraft:desert']) }), block_states: C({ palette: list(10, [{ Name: S('minecraft:sandstone') }]) }) }))) }));
+    const records = CARTS.map(([x, z], i) => ({ DataVersion: I(4189), Position: [11, [x, z]], ...(i === 2 ? {} : { flyingsquidGenerated: B(1) }),
+      Entities: list(10, i === 0 ? [entity('chest_minecart', [660.5, 20.5, 9.5], { LootTable: S('minecraft:chests/abandoned_mineshaft'), LootTableSeed: [4, 5] })] : i === 2 ? [entity('cow', [645, 240, 70])] : []) }));
+    await materializeBrowserWorld(source({ BonusChest: B(1), generatorOptions: C({ layers: list(10, flat.layers.map((l) => ({ block: S(l.block), height: I(l.height) }))), biome: S(flat.biome), features: B(1), lakes: B(0), structure_overrides: list(8, flat.structure_overrides) }) },
+      { files: [['region/r.1.0.mca', region(stone, CARTS.slice(0, 3).map(slot))], ['entities/r.1.0.mca', region(records, CARTS.map(slot))]] }), dir + '/world', options);
     const kept = readWorldOptions(dir + '/world');
     assert.deepEqual([kept.flat, kept.bonusChest, kept.gameRules.keep_inventory], [flat, true, 0]);
+    const inCarts = (await chunksOf('overworld/entities', 1)).filter((c) => CARTS.some(([x, z]) => c.Position[0] === x && c.Position[1] === z))
+      .flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:chest_minecart').map((e) => [Math.floor(e.Pos[0]), e.LootTable, e.LootTableSeed === 5n]));
+    assert.deepEqual(inCarts.sort(), [[649, 'minecraft:chests/abandoned_mineshaft', false], [660, 'minecraft:chests/abandoned_mineshaft', true]], 'each chest minecart once, as the browser world left it');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 

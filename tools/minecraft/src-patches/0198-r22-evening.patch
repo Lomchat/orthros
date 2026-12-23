@@ -1,0 +1,1133 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 928f087..d46f9fc 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -8231,10 +8231,10 @@ index c723118251b6af661d3b122b374358608b873354..e7c3138665ab4973b3ceae507c8f68d6
+           *
+           * Valid selector string values are names of online players and [valid target selector variables](https://minecraft.fandom.com/wiki/Target_selectors#Target_selector_variables).
+ diff --git a/dist/lib/modules/commands.js b/dist/lib/modules/commands.js
+-index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b82668c5cbaa2 100644
++index af5f5502940e4003aa7ab0d455b42a0c4c9694df..69a50f68cfe68d1379de12517631a3e5fb34f9d8 100644
+ --- a/dist/lib/modules/commands.js
+ +++ b/dist/lib/modules/commands.js
+-@@ -4,67 +4,135 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
++@@ -4,67 +4,138 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
+  };
+  Object.defineProperty(exports, "__esModule", { value: true });
+  exports.server = exports.entity = exports.player = void 0;
+@@ -8292,7 +8292,7 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+ +    entity.selectorString = (str) => serv.selectorString(str, entity.position, entity.world, true, entity.id);
+  };
+  exports.entity = entity;
+- const server = function (serv, { version }) {
++-const server = function (serv, { version }) {
+ -    serv.handleCommand = async (str, ctx, op) => {
+ -        try {
+ -            const res = await serv.commands.use(str, ctx ?? {}, op);
+@@ -8307,6 +8307,7 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+ -            else
+ -                setTimeout(() => { throw err; }, 0);
+ -        }
+++const server = function (serv, { version, dedicated = false }) {
+ +    const game = (0, game_1.gameOf)(serv);
+ +    const commands = serv.commands.game = new brigadier_1.Dispatcher((0, arguments_1.argumentTypes)(game));
+ +    commands.serv = serv;
+@@ -8372,14 +8373,17 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+ +            source.success({ text: start + usage }, false);
+ +        return usages.length;
+ +    });
+-+    commands.register('stop', 4, ['*'], (source) => {
+-+        source.success({ translate: 'commands.stop.stopping' });
+-+        void serv.quit('Server closed');
+-+        // (a page's process has no end of its own)
+-+        if (typeof process.exit === 'function')
+-+            process.exit();
+-+        return 1;
+-+    });
+++    // (a dedicated server's: Commands' constructor — the game's single player is left by its menu)
+++    if (dedicated) {
+++        commands.register('stop', 4, ['*'], (source) => {
+++            source.success({ translate: 'commands.stop.stopping' });
+++            void serv.quit('Server closed');
+++            // (a page's process has no end of its own)
+++            if (typeof process.exit === 'function')
+++                process.exit();
+++            return 1;
+++        });
+++    }
+ +    commands.register('say', 2, ['<message:message>*'], (source, { message }) => {
+ +        serv.sendChatAs('say_command', source, message.component(source), message.text);
+ +        return 1;
+@@ -8414,7 +8418,7 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+          usage: '/modpe <params>',
+          tab: ['text'],
+          onlyPlayer: true,
+-@@ -75,347 +143,101 @@ const server = function (serv, { version }) {
++@@ -75,347 +146,101 @@ const server = function (serv, { version }) {
+      });
+      serv.commands.add({
+          base: 'version',
+@@ -8456,8 +8460,10 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+ -                ctx.player.chat(JSON.stringify(arr.map(a => a.id)));
+ -            else
+ -                serv.info(JSON.stringify(arr.map(a => a.id)));
+--        }
+--    });
+++        action(sel, { source }) {
+++            return JSON.stringify(serv.selectorOf(sel).find(source).map(e => e.id));
++         }
++     });
+ -    serv.commands.add({
+ -        base: 'help',
+ -        aliases: ['/?'],
+@@ -8547,10 +8553,8 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+ -            const who = ctx.player ? ctx.player.username : 'Server';
+ -            serv.broadcast(`[${who}] ` + params);
+ -            serv.info(`[CHAT]: [${who}] ` + params);
+-+        action(sel, { source }) {
+-+            return JSON.stringify(serv.selectorOf(sel).find(source).map(e => e.id));
+-         }
+-     });
++-        }
++-    });
+ -    serv.commands.add({
+ -        base: 'me',
+ -        info: 'Displays a message about yourself',
+@@ -13777,10 +13781,10 @@ index 46c09820228c4dcb71636bdcf328c46dceefbeae..af1db04f6ff84b3ff1bd158132f68e24
+      }
+  }
+ diff --git a/dist/lib/modules/moderation.js b/dist/lib/modules/moderation.js
+-index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f422c1eac 100644
++index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..67cbec48115bb3522413351ff6abb0edd83acac8 100644
+ --- a/dist/lib/modules/moderation.js
+ +++ b/dist/lib/modules/moderation.js
+-@@ -1,470 +1,165 @@
++@@ -1,470 +1,170 @@
+  "use strict";
+ -var __importDefault = (this && this.__importDefault) || function (mod) {
+ -    return (mod && mod.__esModule) ? mod : { "default": mod };
+@@ -13817,9 +13821,10 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ +/**
+ + * (Orthros) The lists of a server's operators as the game keeps them (PlayerList, UserBanList, IpBanList): who is banned,
+ + * by whom and why, and the game's commands for them (OpCommand, DeOpCommands, KickCommand, BanPlayerCommands,
+-+ * BanIpCommands, BanListCommands, PardonCommand, PardonIpCommand).
+++ * BanIpCommands, BanListCommands, PardonCommand, PardonIpCommand). The option `dedicated`: the commands of the game's
+++ * dedicated server; without it, its integrated one's (single player's).
+ + */
+-+const server = function (serv) {
+++const server = function (serv, { dedicated = false }) {
+ +    const addressOf = (p) => p._client.socket?.remoteAddress;
+ +    /** bans the player of this UUID: false when already banned; `kick`: sent away */
+ +    serv.ban = (uuid, reason, kick = true, { name = serv.players.find(p => p.uuid === uuid)?.username ?? uuid, by = 'Server' } = {}) => {
+@@ -13940,8 +13945,31 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ -                    return `${player.username} is opped already`;
+ -                }
+ -            }
+--        }
+--    });
+++    /** the names a command suggests: to op, to deop, to pardon */
+++    serv.profileSuggestions = (what) => (what === 'pardon' ? Object.values(serv.bannedPlayers).map(b => b.name) : serv.players.filter(p => !!p.op === (what === 'deop')).map(p => p.username));
+++    // ------------------------------------------------------------ the commands
+++    const commands = serv.commands.game;
+++    const playerOf = ({ uuid }) => serv.players.find(p => p.uuid === uuid);
+++    commands.register('kick', 3, ['<targets:players>* <reason:message>*'], (source, { targets, reason }) => {
+++        const players = (0, arguments_1.playersOf)(targets, source);
+++        const why = reason ? reason.component(source) : tr('multiplayer.disconnect.kicked');
+++        // (a world not opened to others; its own player: IntegratedServer.isPublished, isSingleplayerOwner)
+++        const owner = serv.players[0];
+++        if (serv.players.length < 2)
+++            throw error('commands.kick.singleplayer.failed');
+++        let count = 0;
+++        for (const p of players) {
+++            if (p === owner)
+++                continue;
+++            p.kick(why);
+++            p.emit('kicked', source.player ?? { username: '[@]', getDisplayName: () => source.name }, textOf(why));
+++            source.success(tr('commands.kick.success', [commands.types.game.displayName(p), why]));
+++            count++;
++         }
+++        if (!count)
+++            throw error('commands.kick.owner.failed');
+++        return count;
++     });
+ -    serv.commands.add({
+ -        base: 'deop',
+ -        info: 'Deop a player',
+@@ -14004,11 +14032,10 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ -                kickPlayer.kick(reason);
+ -                kickPlayer.emit('kicked', ctx.player ? ctx.player : { username: '[@]' }, reason);
+ -            }
+-+    /** the names a command suggests: to op, to deop, to pardon */
+-+    serv.profileSuggestions = (what) => (what === 'pardon' ? Object.values(serv.bannedPlayers).map(b => b.name) : serv.players.filter(p => !!p.op === (what === 'deop')).map(p => p.username));
+-+    // ------------------------------------------------------------ the commands
+-+    const commands = serv.commands.game;
+-+    const playerOf = ({ uuid }) => serv.players.find(p => p.uuid === uuid);
+++    // (the others are a dedicated server's alone: Commands' constructor, its CommandSelection. The game's single player, open
+++    // to LAN or not, has none of them: its owner banned himself out of his own world)
+++    if (!dedicated)
+++        return;
+ +    // (an operator who is not here: not one of Space Squid's, whose operators are its players' — kept for when they come)
+ +    const operators = new Set();
+ +    serv.on('newPlayer', (p) => { if (operators.has(p.uuid))
+@@ -14033,24 +14060,19 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ +            return count;
+ +        });
+ +    }
+-+    commands.register('kick', 3, ['<targets:players>* <reason:message>*'], (source, { targets, reason }) => {
+-+        const players = (0, arguments_1.playersOf)(targets, source);
+-+        const why = reason ? reason.component(source) : tr('multiplayer.disconnect.kicked');
+-+        // (a world not opened to others; its own player: IntegratedServer.isPublished, isSingleplayerOwner)
+-+        const owner = serv.players[0];
+-+        if (serv.players.length < 2)
+-+            throw error('commands.kick.singleplayer.failed');
+++    commands.register('ban', 3, ['<targets:profile>* <reason:message>*'], (source, { targets, reason }) => {
+ +        let count = 0;
+-+        for (const p of players) {
+-+            if (p === owner)
+++        for (const { name, uuid } of targets(source)) {
+++            const why = reason && textOf(reason.component(source));
+++            if (!serv.ban(uuid, why, false, { name, by: source.name }))
+ +                continue;
+-+            p.kick(why);
+-+            p.emit('kicked', source.player ?? { username: '[@]', getDisplayName: () => source.name }, textOf(why));
+-+            source.success(tr('commands.kick.success', [commands.types.game.displayName(p), why]));
+ +            count++;
+++            source.success(tr('commands.ban.success', [name, serv.bannedPlayers[uuid].reason]));
+++            serv.emit('banned', source.player ?? { username: '[@]' }, name, why);
+++            playerOf({ uuid })?.kick(tr('multiplayer.disconnect.banned'));
+          }
+ +        if (!count)
+-+            throw error('commands.kick.owner.failed');
+++            throw error('commands.ban.failed');
+ +        return count;
+      });
+ -    serv.commands.add({
+@@ -14163,20 +14185,20 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ -                    });
+ -                }
+ -            }
+-+    commands.register('ban', 3, ['<targets:profile>* <reason:message>*'], (source, { targets, reason }) => {
+-+        let count = 0;
+-+        for (const { name, uuid } of targets(source)) {
+-+            const why = reason && textOf(reason.component(source));
+-+            if (!serv.ban(uuid, why, false, { name, by: source.name }))
+-+                continue;
+-+            count++;
+-+            source.success(tr('commands.ban.success', [name, serv.bannedPlayers[uuid].reason]));
+-+            serv.emit('banned', source.player ?? { username: '[@]' }, name, why);
+-+            playerOf({ uuid })?.kick(tr('multiplayer.disconnect.banned'));
+-         }
+-+        if (!count)
+-+            throw error('commands.ban.failed');
+-+        return count;
++-        }
+++    commands.register('ban-ip', 3, ['<target:word>* <reason:message>*'], (source, { target, reason }) => {
+++        const address = isAddress(target) ? target : addressOf(serv.players.find(p => p.username.toLowerCase() === target.toLowerCase()) ?? { _client: {} });
+++        if (!address)
+++            throw error('commands.banip.invalid');
+++        if (!serv.banIP(address, reason && textOf(reason.component(source)), false, { by: source.name }))
+++            throw error('commands.banip.failed');
+++        const players = serv.players.filter(p => addressOf(p) === address);
+++        source.success(tr('commands.banip.success', [address, serv.bannedIPs[address].reason]));
+++        if (players.length)
+++            source.success(tr('commands.banip.info', [players.length, (0, arguments_1.joinNames)(players, commands.types.game)]));
+++        for (const p of players)
+++            p.kick(tr('multiplayer.disconnect.ip_banned'));
+++        return players.length;
+      });
+ -    serv.commands.add({
+ -        base: 'ban-ip',
+@@ -14210,19 +14232,12 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ -                    serv.err(`IP ${IP} is banned!`);
+ -            }
+ -        }
+-+    commands.register('ban-ip', 3, ['<target:word>* <reason:message>*'], (source, { target, reason }) => {
+-+        const address = isAddress(target) ? target : addressOf(serv.players.find(p => p.username.toLowerCase() === target.toLowerCase()) ?? { _client: {} });
+-+        if (!address)
+-+            throw error('commands.banip.invalid');
+-+        if (!serv.banIP(address, reason && textOf(reason.component(source)), false, { by: source.name }))
+-+            throw error('commands.banip.failed');
+-+        const players = serv.players.filter(p => addressOf(p) === address);
+-+        source.success(tr('commands.banip.success', [address, serv.bannedIPs[address].reason]));
+-+        if (players.length)
+-+            source.success(tr('commands.banip.info', [players.length, (0, arguments_1.joinNames)(players, commands.types.game)]));
+-+        for (const p of players)
+-+            p.kick(tr('multiplayer.disconnect.ip_banned'));
+-+        return players.length;
+++    commands.register('banlist', 3, ['*', 'ips*', 'players*'], (source, _args, [which]) => {
+++        const bans = [...(which === 'ips' ? [] : Object.values(serv.bannedPlayers)), ...(which === 'players' ? [] : Object.values(serv.bannedIPs))];
+++        source.success(bans.length ? tr('commands.banlist.list', [bans.length]) : tr('commands.banlist.none'), false);
+++        for (const { name, by, reason } of bans)
+++            source.success(tr('commands.banlist.entry', [name, by, reason]), false);
+++        return bans.length;
+      });
+ -    serv.commands.add({
+ -        base: 'banlist',
+@@ -14261,13 +14276,17 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ -                    });
+ -                }
+ -            }
+--        }
+-+    commands.register('banlist', 3, ['*', 'ips*', 'players*'], (source, _args, [which]) => {
+-+        const bans = [...(which === 'ips' ? [] : Object.values(serv.bannedPlayers)), ...(which === 'players' ? [] : Object.values(serv.bannedIPs))];
+-+        source.success(bans.length ? tr('commands.banlist.list', [bans.length]) : tr('commands.banlist.none'), false);
+-+        for (const { name, by, reason } of bans)
+-+            source.success(tr('commands.banlist.entry', [name, by, reason]), false);
+-+        return bans.length;
+++    commands.register('pardon', 3, ['<targets:profile(pardon)>*'], (source, { targets }) => {
+++        let count = 0;
+++        for (const { name, uuid } of targets(source)) {
+++            if (!pardon(serv.bannedPlayers, uuid))
+++                continue;
+++            count++;
+++            source.success(tr('commands.pardon.success', [name]));
++         }
+++        if (!count)
+++            throw error('commands.pardon.failed');
+++        return count;
+      });
+ -    serv.commands.add({
+ -        base: 'pardon-ip',
+@@ -14291,18 +14310,8 @@ index cf64706283a0cb81a90ec76b6ae13c1a0ab77104..a0caa3ec8418d383d7f210122a357f5f
+ -                        serv.err(`IP ${IP} is not banned`);
+ -                }
+ -            });
+-+    commands.register('pardon', 3, ['<targets:profile(pardon)>*'], (source, { targets }) => {
+-+        let count = 0;
+-+        for (const { name, uuid } of targets(source)) {
+-+            if (!pardon(serv.bannedPlayers, uuid))
+-+                continue;
+-+            count++;
+-+            source.success(tr('commands.pardon.success', [name]));
+-         }
+-+        if (!count)
+-+            throw error('commands.pardon.failed');
+-+        return count;
+-     });
++-        }
++-    });
+ -    serv.commands.add({
+ -        base: 'pardon',
+ -        info: 'to pardon a player',
+@@ -21076,7 +21085,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..ae703124e68d988ea4d27a7ad19efebc
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..26b59b46e802f9f692412c51597a7eb4630c1e76 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..03cd0ac4b7af4945f48ac3d755a1cf6350b27784 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -53,12 +53,29 @@ const biomeFix_1 = require("../worldGenerations/biomeFix");
+@@ -21494,8 +21503,8 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..26b59b46e802f9f692412c51597a7eb4
+ -            const message = `Seed: ${world.seed}`;
+ -            return message;
+ -        },
+-+    // (Orthros) SeedCommand: for everybody in the game's single player (not on a dedicated server: Commands' selection)
+-+    serv.commands.game.register('seed', 0, ['*'], (source) => {
+++    // (Orthros) SeedCommand: for everybody in the game's single player, an operator's on a dedicated server (Commands' selection)
+++    serv.commands.game.register('seed', options.dedicated ? 2 : 0, ['*'], (source) => {
+ +        const seed = String(source.world.seed ?? serv.seed);
+ +        const text = { text: seed, color: 'green', clickEvent: { action: 'copy_to_clipboard', value: seed }, hoverEvent: { action: 'show_text', contents: { translate: 'chat.copy.click' } }, insertion: seed };
+ +        source.success((0, vanillaText_1.tr)('commands.seed.success', [(0, vanillaText_1.tr)('chat.square_brackets', [text])]), false);
+@@ -29909,3 +29918,16 @@ index ad13a1f646c5fa1167e795565acbd87f10001f46..571ad11ab2ab5f52068f87c97bd837e9
+      function generateChunk() {
+          const chunk = new Chunk({ minY, worldHeight });
+          const height = middleThickness + 1;
++diff --git a/dist/modules.d.ts b/dist/modules.d.ts
++index 1fb2339aaecf236f776b2780fbd7fa68f21dd538..b5b4fc1b9688c6baf0df5cdca0b324c5645e257f 100644
++--- a/dist/modules.d.ts
+++++ b/dist/modules.d.ts
++@@ -150,6 +150,8 @@ declare global {
++             };
++         };
++         "everybody-op"?: boolean;
+++        /** the commands of the game's dedicated server (/op, /ban, /stop…); without it, its single player's */
+++        dedicated?: boolean;
++         "max-entities": number;
++         noConsoleOutput?: boolean;
++         savingInterval?: number | false;
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 9827aff..403d782 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -15568,7 +15568,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6093ac85f 100644
++index b821d1897a4c4709676891643f85684014e4ff02..b593885cfbab9825cf1c44cda89688f626876692 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
+@@ -15579,7 +15579,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  import { PlayerAnimation, PlayerObject } from 'skinview3d'
+  import { inferModelType, loadCapeToCanvas, loadEarsToCanvasFromSkin } from 'skinview-utils'
+  // todo replace with url
+-@@ -12,13 +13,28 @@ import { snakeCase } from 'change-case'
++@@ -12,13 +13,29 @@ import { snakeCase } from 'change-case'
+  import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
+  import { Team } from 'mineflayer'
+  import PrismarineChatLoader from 'prismarine-chat'
+@@ -15604,6 +15604,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+ +import { bindAbortableEmitterListener } from '../lib/bindAbortableListener'
+  import { configurePlayerSkinMaterials, PlayerObjectType } from '../lib/createPlayerObject'
+  import { getBlockMeshFromModel } from './holdingBlock'
+++import { getThreeBlockModelGroup } from '../mesher-shared/standaloneRenderer'
+ +import { getItemMapId, MAP_IMAGE_EXTENT } from './heldMap'
+  import { createItemMesh } from './itemMesh'
+  import * as Entity from './entity/EntityMesh'
+@@ -15611,7 +15612,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
+  import { getBoatMeshYawOffset, isBoatEntityName } from './entity/boatModelRotation'
+  import { resolveBoatPassengerThirdPersonRotation, shouldApplyBoatPassengerThirdPersonRotation } from './entity/boatPassengerRotation'
+-@@ -30,7 +46,7 @@ import {
++@@ -30,7 +47,7 @@ import {
+    type BoatPaddleAnimationState
+  } from './entity/boatPaddleAnimation'
+  import { releaseVehiclePassengerPosition } from './entity/vehiclePassengerRendering'
+@@ -15620,7 +15621,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  import { applyNetworkHeadPitch, storeNetworkHeadPitch, storeNetworkHeadYaw } from './entity/networkHeadPitchRendering'
+  import { processRemoteBoatPassengerRotations, type RemoteBoatPassengerEntity } from './entity/remoteBoatPassengerRotation'
+  import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
+-@@ -60,13 +76,71 @@ import {
++@@ -60,13 +77,71 @@ import {
+    type HorseHeadRig
+  } from './entity/horseHeadAnimation'
+  import { WalkingGeneralSwing } from './entity/animations'
+@@ -15694,7 +15695,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+  export type EntityModelOverridePart = {
+    modelPath: string | ArrayBuffer
+-@@ -83,6 +157,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
++@@ -83,6 +158,9 @@ export const steveTexture = loadThreeJsTextureFromUrl(stevePngUrl)
+  
+  export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
+  
+@@ -15704,7 +15705,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
+  
+  function convert2sComplementToHex(complement: number) {
+-@@ -140,6 +217,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
++@@ -140,6 +218,96 @@ function poseToEuler(pose: any, defaultValue?: THREE.Euler) {
+    return defaultValue ?? new THREE.Euler()
+  }
+  
+@@ -15801,7 +15802,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  const TAU_YAW = Math.PI * 2
+  
+  /** Prismarine yaw in radians → shortest delta from→to in (-π, π]. */
+-@@ -151,6 +318,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
++@@ -151,6 +319,13 @@ function shortestYawRadians(fromYawRad: number, toYawRad: number): number {
+  /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
+  export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
+  
+@@ -15815,7 +15816,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  /**
+   * Draws a small speaker glyph centered at the origin of the current transform.
+   * `size` is the glyph's bounding box (both width and height).
+-@@ -202,6 +376,10 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
++@@ -202,6 +377,10 @@ function drawVoiceStateIcon(ctx: OffscreenCanvasRenderingContext2D, state: Playe
+    ctx.restore()
+  }
+  
+@@ -15826,7 +15827,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  function getUsernameTexture(
+    { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
+    { fontFamily = 'mojangles' }: any,
+-@@ -209,6 +387,7 @@ function getUsernameTexture(
++@@ -209,6 +388,7 @@ function getUsernameTexture(
+  ) {
+    const measureCanvas = createCanvas(64, 64)
+    const PrismarineChat = PrismarineChatLoader(version)
+@@ -15834,7 +15835,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+    const measureCtx = measureCanvas.getContext('2d')
+    if (!measureCtx) throw new Error('Could not get 2d context')
+-@@ -217,10 +396,12 @@ function getUsernameTexture(
++@@ -217,10 +397,12 @@ function getUsernameTexture(
+    const padding = 5
+    measureCtx.font = `${fontSize}px ${fontFamily}`
+  
+@@ -15850,7 +15851,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      if (width > textWidth) textWidth = width
+    }
+  
+-@@ -236,7 +417,7 @@ function getUsernameTexture(
++@@ -236,7 +418,7 @@ function getUsernameTexture(
+    if (!textCtx) throw new Error('Could not get 2d context')
+  
+    textCtx.globalAlpha = nameTagTextOpacity / 255
+@@ -15859,7 +15860,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    if (!textRendered) return undefined
+    textCtx.globalAlpha = 1
+  
+-@@ -265,17 +446,47 @@ function getUsernameTexture(
++@@ -265,17 +447,47 @@ function getUsernameTexture(
+  
+  globalThis.getUsernameTexture = getUsernameTexture
+  
+@@ -15910,7 +15911,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    const canvas = getUsernameTexture(entity, options, version)
+    if (!canvas) return
+    const tex = new THREE.Texture(canvas)
+-@@ -319,8 +530,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
++@@ -319,8 +531,51 @@ function applyPlayerNametagTransform(nametag: THREE.Object3D | undefined, player
+    nametag.scale.multiplyScalar(12)
+  }
+  
+@@ -15964,7 +15965,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+  const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
+  
+-@@ -340,7 +594,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
++@@ -340,7 +595,8 @@ function metadataAsArray(metadata: unknown): unknown[] | undefined {
+    return undefined
+  }
+  
+@@ -15974,7 +15975,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    mcData: IndexedData | undefined,
+    entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
+    world: WorldRendererThree,
+-@@ -362,24 +617,13 @@ function getEntityMesh(
++@@ -362,24 +618,13 @@ function getEntityMesh(
+      }
+    }
+  
+@@ -16006,7 +16007,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  }
+  
+  type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
+-@@ -389,9 +633,35 @@ export type SceneEntity = THREE.Object3D & {
++@@ -389,9 +634,35 @@ export type SceneEntity = THREE.Object3D & {
+    username?: string
+    uuid?: string
+    additionalCleanup?: () => void
+@@ -16042,7 +16043,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  export class Entities {
+    entities = {} as Record<string, SceneEntity>
+    playerEntity: SceneEntity | null = null // Special entity for the player in third person
+-@@ -402,10 +672,77 @@ export class Entities {
++@@ -402,10 +673,77 @@ export class Entities {
+    onSkinUpdate: () => void
+    clock = new THREE.Timer()
+    currentlyRendering = true
+@@ -16121,7 +16122,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+    get entitiesByName(): Record<string, SceneEntity[]> {
+      const byName: Record<string, SceneEntity[]> = {}
+-@@ -451,15 +788,33 @@ export class Entities {
++@@ -451,15 +789,33 @@ export class Entities {
+        const wrapper = new THREE.Group()
+        const playerObject = this.setupPlayerObject(playerData, wrapper, {})
+        group.playerObject = playerObject
+@@ -16156,7 +16157,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+      // Update position and rotation
+      if (playerData.position) {
+-@@ -473,19 +828,63 @@ export class Entities {
++@@ -473,19 +829,63 @@ export class Entities {
+      }
+  
+      this.updateEntityEquipment(this.playerEntity, playerData)
+@@ -16221,7 +16222,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+      // Clean up player entity
+      if (this.playerEntity) {
+-@@ -505,22 +904,62 @@ export class Entities {
++@@ -505,22 +905,62 @@ export class Entities {
+    }
+  
+    watchResourcesUpdates() {
+@@ -16292,7 +16293,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
+      this.currentlyRendering = rendering && this.isRenderingAllowed()
+      this.setSceneAttached(this.currentlyRendering, entity)
+-@@ -561,17 +1000,31 @@ export class Entities {
++@@ -561,17 +1001,31 @@ export class Entities {
+  
+    render() {
+      this.syncSceneAttachment()
+@@ -16327,7 +16328,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+        if (isPlayerEntity) {
+          const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
+-@@ -585,9 +1038,18 @@ export class Entities {
++@@ -585,9 +1039,18 @@ export class Entities {
+        }
+  
+        const { playerObject } = entity
+@@ -16346,7 +16347,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        }
+  
+        if (!isPlayerEntity) {
+-@@ -599,7 +1061,6 @@ export class Entities {
++@@ -599,7 +1062,6 @@ export class Entities {
+  
+        const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
+        const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
+@@ -16354,7 +16355,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        if (horseHeadRig && horseAnimation) {
+          limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
+          const pose = calculateHorseHeadPose({
+-@@ -620,7 +1081,14 @@ export class Entities {
++@@ -620,7 +1082,14 @@ export class Entities {
+          applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
+        }
+  
+@@ -16370,7 +16371,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+          applyNetworkHeadPitch(playerObject, entity.userData)
+        }
+  
+-@@ -646,7 +1114,11 @@ export class Entities {
++@@ -646,7 +1115,11 @@ export class Entities {
+  
+          const occlusionVisible = this.worldRenderer.isPositionOcclusionVisible(world.x, world.y, world.z)
+  
+@@ -16383,7 +16384,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+          this.maybeRenderPlayerSkin(entityIdRaw)
+        }
+-@@ -664,8 +1136,381 @@ export class Entities {
++@@ -664,8 +1137,381 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+      this.applyRemoteBoatPassengerRotations()
+      this.applyLocalThirdPersonPlayerRotation()
+@@ -16766,7 +16767,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    }
+  
+    private applyRemoteBoatPassengerRotations() {
+-@@ -701,41 +1546,41 @@ export class Entities {
++@@ -701,41 +1547,41 @@ export class Entities {
+      if (!entity?.visible || !entity.playerObject) return
+  
+      const rotation = this.worldRenderer.cameraShake.getBaseRotation()
+@@ -16836,7 +16837,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
+      if (this.playerEntity?.originalEntity.id === passengerId) {
+        return this.playerEntity
+-@@ -753,10 +1598,32 @@ export class Entities {
++@@ -753,10 +1599,32 @@ export class Entities {
+        eyeHeight: this.worldRenderer.playerStateReactive.eyeHeight,
+        vehicleName: sceneEntity['realName'] ?? originalEntity.name,
+        vehicleHeight: originalEntity.height ?? 1.6,
+@@ -16870,7 +16871,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    updateVehiclePassengerPositions() {
+      applyVehiclePassengerPositions({
+        entities: this.entities,
+-@@ -771,72 +1638,12 @@ export class Entities {
++@@ -771,72 +1639,12 @@ export class Entities {
+      this.updateVehiclePassengerPositions()
+    }
+  
+@@ -16948,7 +16949,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    }
+  
+    getPlayerObject(entityId: string | number) {
+-@@ -863,13 +1670,8 @@ export class Entities {
++@@ -863,13 +1671,8 @@ export class Entities {
+      }
+  
+      const e = this.entities[entityId]
+@@ -16964,7 +16965,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    }
+  
+    uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
+-@@ -889,7 +1691,8 @@ export class Entities {
++@@ -889,7 +1692,8 @@ export class Entities {
+      skinUrl: string | true,
+      capeUrl: string | true | undefined = undefined
+    ) {
+@@ -16974,7 +16975,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      if (isCustomSkin) {
+        this.loadedSkinEntityIds.add(String(entityId))
+      }
+-@@ -933,9 +1736,7 @@ export class Entities {
++@@ -933,9 +1737,7 @@ export class Entities {
+        return
+      }
+  
+@@ -16985,7 +16986,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
+      void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
+        if (capeUrl) {
+-@@ -953,8 +1754,12 @@ export class Entities {
++@@ -953,8 +1755,12 @@ export class Entities {
+  
+      playerObject.cape.visible = false
+      if (!capeUrl) {
+@@ -17000,7 +17001,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        if (playerObject.cape.map) {
+          playerObject.cape.map.dispose()
+        }
+-@@ -991,13 +1796,23 @@ export class Entities {
++@@ -991,13 +1797,23 @@ export class Entities {
+          skinTexture = new THREE.CanvasTexture(canvas)
+          skinCanvas = canvas
+        }
+@@ -17026,7 +17027,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        configurePlayerSkinMaterials(playerObject)
+  
+        let earsCanvas: OffscreenCanvas | undefined
+-@@ -1040,14 +1855,24 @@ export class Entities {
++@@ -1040,14 +1856,24 @@ export class Entities {
+        capeTexture.magFilter = THREE.NearestFilter
+        capeTexture.minFilter = THREE.NearestFilter
+        capeTexture.needsUpdate = true
+@@ -17053,7 +17054,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      } catch (error) {
+        console.error('Error loading cape:', error)
+      }
+-@@ -1065,14 +1890,15 @@ export class Entities {
++@@ -1065,14 +1891,15 @@ export class Entities {
+  
+    private applyMovementAnimation(
+      playerObject: PlayerObjectType,
+@@ -17072,7 +17073,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        return
+      }
+  
+-@@ -1091,12 +1917,39 @@ export class Entities {
++@@ -1091,12 +1918,39 @@ export class Entities {
+      anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
+    }
+  
+@@ -17118,7 +17119,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    }
+  
+    parseEntityLabel(jsonLike) {
+-@@ -1117,10 +1970,31 @@ export class Entities {
++@@ -1117,10 +1971,52 @@ export class Entities {
+      return typeof component === 'string' ? component : (component.text ?? '')
+    }
+  
+@@ -17128,8 +17129,29 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+ +    const { name, properties } = currentBlockState(stateId, version, mcData)
+ +    return [0, 1].map(index => blockTintAnywhere(name, properties, index))
+ +  }
+++
+++  /**
+++   * (Orthros) A block an entity shows (BlockRenderDispatcher.renderSingleBlock), by its state's own model, turned as its
+++   * properties say — a hopper's item is a flat icon, a lit furnace's item an unlit one —, centred, and turned by nothing
+++   * more, unlike an item's block. Undefined: the state has no model (the caller asks for its item).
+++   */
+++  private blockStateMesh(item: { blockState: number; blockTints?: number[] }, scale: number) {
+++    const { version, mcData, worldBlockProvider } = this.worldRenderer.resourcesManager.currentResources!
+++    const models = worldBlockProvider?.getAllResolvedModels0_1(currentBlockState(item.blockState, version, mcData), false)
+++    if (!models?.length) return undefined
+++    const mesh = getThreeBlockModelGroup(this.worldRenderer.material, models, { orthrosTints: item.blockTints ?? this.carriedBlockTints(item.blockState) } as any, 'plains', mcData!)
+++    mesh.rotation.set(0, 0, 0)
+++    mesh.scale.setScalar(scale)
+++    const outerGroup = new THREE.Group()
+++    outerGroup.add(mesh)
+++    return { mesh: outerGroup, isBlock: true, modelName: `state|${item.blockState}`, cleanup: blockItemCleanup(outerGroup) }
+++  }
+ +
+    getItemMesh(item, specificProps: ItemSpecificContextProperties, faceCamera = false, previousModel?: string) {
+++    if (item.blockState) {
+++      const made = this.blockStateMesh(item, specificProps['minecraft:display_context'] === 'ground' ? 0.5 : 1)
+++      if (made) return made
+++    }
+      if (!item.nbt && item.nbtData) item.nbt = item.nbtData
+      const textureUv = this.worldRenderer.getItemRenderData(item, specificProps)
+ -    if (previousModel && previousModel === textureUv?.modelName) return undefined
+@@ -17151,7 +17173,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+      if (textureUv && 'resolvedModel' in textureUv) {
+        const mesh = getBlockMeshFromModel(
+-@@ -1128,7 +2002,11 @@ export class Entities {
++@@ -1128,7 +2024,11 @@ export class Entities {
+          textureUv.resolvedModel,
+          textureUv.modelName,
+          this.worldRenderer.resourcesManager.currentResources.worldBlockProvider!,
+@@ -17164,7 +17186,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        )
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1136,14 +2014,23 @@ export class Entities {
++@@ -1136,14 +2036,23 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -17190,7 +17212,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      }
+  
+      // Render proper 3D model for items
+-@@ -1152,6 +2039,11 @@ export class Entities {
++@@ -1152,6 +2061,11 @@ export class Entities {
+        const { u, v, su, sv } = textureUv
+        const sizeX = su ?? 1 // su is actually width
+        const sizeY = sv ?? 1 // sv is actually height
+@@ -17202,7 +17224,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+        const result = createItemMesh(
+          textureThree,
+-@@ -1163,9 +2055,14 @@ export class Entities {
++@@ -1163,9 +2077,14 @@ export class Entities {
+          },
+          {
+            faceCamera,
+@@ -17218,7 +17240,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+        let SCALE = 1
+        if (specificProps['minecraft:display_context'] === 'ground') {
+-@@ -1173,17 +2070,49 @@ export class Entities {
++@@ -1173,17 +2092,49 @@ export class Entities {
+        } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
+          SCALE = 6
+        }
+@@ -17272,7 +17294,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    setVisible(mesh: THREE.Object3D, visible: boolean) {
+      //mesh.visible = visible
+      //TODO: Fix workaround for visibility setting
+-@@ -1195,7 +2124,8 @@ export class Entities {
++@@ -1195,7 +2146,8 @@ export class Entities {
+    }
+  
+    update(entity: SceneEntity['originalEntity'], overrides) {
+@@ -17282,7 +17304,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      if (entity.name === 'zombie_villager' || entity.name === 'husk') {
+        overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
+      }
+-@@ -1203,6 +2133,12 @@ export class Entities {
++@@ -1203,6 +2155,12 @@ export class Entities {
+        if (!overrides.textures) overrides.textures = []
+        overrides.textures['background'] = 'block:glow_item_frame'
+      }
+@@ -17295,7 +17317,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
+      let e = this.entities[entity.id]
+      const justAdded = !e
+-@@ -1238,8 +2174,17 @@ export class Entities {
++@@ -1238,8 +2196,17 @@ export class Entities {
+  
+        const group = new THREE.Group() as unknown as SceneEntity
+        group.originalEntity = entity
+@@ -17315,7 +17337,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+          entity.name === 'tnt' ||
+          entity.name === 'falling_block' ||
+          entity.name === 'snowball' ||
+-@@ -1253,13 +2198,15 @@ export class Entities {
++@@ -1253,13 +2220,15 @@ export class Entities {
+            entity.name === 'tnt' || entity.type === 'projectile'
+              ? { name: entity.name }
+              : entity.name === 'falling_block'
+@@ -17333,17 +17355,17 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+              },
+              entity.type === 'projectile'
+            )
+-@@ -1271,6 +2218,9 @@ export class Entities {
++@@ -1271,6 +2240,9 @@ export class Entities {
+              } else {
+                mesh.scale.set(2, 2, 2)
+                mesh.position.set(0, 0.5, 0)
+ +              // (as its block is placed — FallingBlockRenderer, TntRenderer turn it by nothing —: the entity's own turn, of
+-+              // a yaw of 0, and the block mesh's quarter undone, else an anvil turned as it landed)
+-+              mesh.rotation.y = -Math.PI / 2
+++              // a yaw of 0, undone, else an anvil turned as it landed; and the quarter of an item's block, the TNT's)
+++              mesh.rotation.y = entity.name === 'falling_block' ? -Math.PI : -Math.PI / 2
+              }
+              // set faces
+              // mesh.position.set(targetPos.x + 0.5 + 2, targetPos.y + 0.5, targetPos.z + 0.5)
+-@@ -1280,7 +2230,7 @@ export class Entities {
++@@ -1280,7 +2252,7 @@ export class Entities {
+                mesh.onBeforeRender = () => {
+                  itemTimer.update(performance.now())
+                  const delta = itemTimer.getDelta()
+@@ -17352,7 +17374,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+                }
+              }
+  
+-@@ -1292,53 +2242,54 @@ export class Entities {
++@@ -1292,53 +2264,54 @@ export class Entities {
+              }
+            }
+          }
+@@ -17429,7 +17451,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        }
+        this.setDebugMode(this.debugMode, group)
+        this.syncSceneAttachment(group)
+-@@ -1349,16 +2300,34 @@ export class Entities {
++@@ -1349,16 +2322,34 @@ export class Entities {
+          e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
+          e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
+        }
+@@ -17468,7 +17490,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      }
+  
+      this.applyEntityRenderHints(e, entity)
+-@@ -1369,28 +2338,30 @@ export class Entities {
++@@ -1369,28 +2360,30 @@ export class Entities {
+      const meta = getGeneralEntitiesMetadata(entity, this.mcData)
+  
+      const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
+@@ -17512,7 +17534,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        let nameTagTextOpacity: any
+        if (textDisplayMeta?.text_opacity) {
+          const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
+-@@ -1403,6 +2374,7 @@ export class Entities {
++@@ -1403,6 +2396,7 @@ export class Entities {
+            nameTagBackgroundColor,
+            nameTagTextOpacity,
+            nameTagFixed,
+@@ -17520,7 +17542,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+            nameTagScale: textDisplayMeta?.scale,
+            nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
+            nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
+-@@ -1416,69 +2388,10 @@ export class Entities {
++@@ -1416,69 +2410,10 @@ export class Entities {
+  
+      const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
+      if (armorStandMeta) {
+@@ -17591,7 +17613,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      }
+  
+      // todo handle map, map_chunks events
+-@@ -1491,7 +2404,9 @@ export class Entities {
++@@ -1491,7 +2426,9 @@ export class Entities {
+        // todo! fix errors in mc-data (no entities data prior 1.18.2)
+        const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
+        mesh!.scale.set(1, 1, 1)
+@@ -17602,7 +17624,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+        e.rotation.x = -entity.pitch
+        e.children
+-@@ -1500,9 +2415,7 @@ export class Entities {
++@@ -1500,9 +2437,7 @@ export class Entities {
+              disposeObject(c)
+              const existingMapNumber = parseInt(c.name.split('_')[1], 10)
+              this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
+@@ -17613,7 +17635,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+              return true
+            } else if (c.name === 'item') {
+              disposeObject(c)
+-@@ -1516,35 +2429,45 @@ export class Entities {
++@@ -1516,35 +2451,45 @@ export class Entities {
+          // Get rotation from metadata, default to 0 if not present
+          // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
+          const rotation = (itemFrameMeta.rotation as any as number) ?? 0
+@@ -17675,7 +17697,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      if (entity.username !== undefined) {
+        e.username = entity.username
+      }
+-@@ -1558,6 +2481,161 @@ export class Entities {
++@@ -1558,6 +2503,161 @@ export class Entities {
+        this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
+        this.invalidateEntityLight(e)
+      }
+@@ -17837,7 +17859,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    }
+  
+    applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
+-@@ -1576,6 +2654,9 @@ export class Entities {
++@@ -1576,6 +2676,9 @@ export class Entities {
+          }
+        }
+        e.userData.renderHints = entity.renderHints
+@@ -17847,7 +17869,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      }
+      if (!isBoatEntityName(entity.name)) return
+      const mesh = e.children.find(c => c.name === 'mesh')
+-@@ -1596,6 +2677,18 @@ export class Entities {
++@@ -1596,6 +2699,18 @@ export class Entities {
+      syncBoatPaddleAnimationTargets(animState, leftActive, rightActive)
+    }
+  
+@@ -17866,7 +17888,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    updateEntityPosition(
+      entity: SceneEntity['originalEntity'],
+      justAdded: boolean,
+-@@ -1604,13 +2697,47 @@ export class Entities {
++@@ -1604,13 +2719,47 @@ export class Entities {
+    ) {
+      const e = this.entities[entity.id]
+      if (!e) return
+@@ -17914,7 +17936,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      const cameraSynced = usesCameraSyncedVehiclePosition(entity)
+      if (entity.position) {
+        if (cameraSynced) {
+-@@ -1620,7 +2747,8 @@ export class Entities {
++@@ -1620,7 +2769,8 @@ export class Entities {
+          const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
+          e.position.set(worldPos.x, worldPos.y, worldPos.z)
+        } else {
+@@ -17924,7 +17946,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+          // Initialize tween target from current world position
+          const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
+          if (!e.userData._tweenTarget) {
+-@@ -1635,13 +2763,14 @@ export class Entities {
++@@ -1635,13 +2785,14 @@ export class Entities {
+              e.position.set(e.userData._tweenTarget.x, e.userData._tweenTarget.y, e.userData._tweenTarget.z)
+            })
+            .start()
+@@ -17941,7 +17963,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
+      let targetYaw: number | undefined
+      if (e.playerObject && overrides?.rotation?.head) {
+-@@ -1651,18 +2780,25 @@ export class Entities {
++@@ -1651,18 +2802,25 @@ export class Entities {
+          targetYaw = headYawWorld
+        }
+      } else if (typeof entity.yaw === 'number' && Number.isFinite(entity.yaw)) {
+@@ -17972,7 +17994,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+        }
+      }
+  
+-@@ -1721,29 +2857,67 @@ export class Entities {
++@@ -1721,29 +2879,67 @@ export class Entities {
+      delete this.currentSkinUrls[entity.id.toString()]
+    }
+  
+@@ -18051,7 +18073,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      entity.traverse(c => {
+        if (c.name === 'nametag') {
+          c.visible = showNameTag
+-@@ -1751,12 +2925,473 @@ export class Entities {
++@@ -1751,12 +2947,473 @@ export class Entities {
+      })
+    }
+  
+@@ -18253,7 +18275,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+ +      since: previous?.since ?? this.entityNow(e.userData),
+ +      key,
+ +      cleanup: object.cleanup
+-+    }
++     }
+ +    this.invalidateEntityLight(e)
+ +    return true
+ +  }
+@@ -18454,7 +18476,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+ +      if (!e || entities.has(id)) continue
+ +      const t = toTether(e)
+ +      if (t) entities.set(id, t)
+-     }
+++    }
+ +    let local: TetherFrame['local']
+ +    const localPlayer = this.playerEntity
+ +    if (localPlayer && wanted.has(localPlayer.originalEntity.id)) {
+@@ -18530,7 +18552,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      const parameters = {
+        transparent: true,
+        alphaTest: 0.1
+-@@ -1766,7 +3401,8 @@ export class Entities {
++@@ -1766,7 +3423,8 @@ export class Entities {
+      }
+      const material = new THREE.MeshLambertMaterial(parameters)
+  
+@@ -18540,7 +18562,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  
+      mapMesh.rotation.set(0, Math.PI, 0)
+      entityMesh.add(mapMesh)
+-@@ -1776,10 +3412,11 @@ export class Entities {
++@@ -1776,10 +3434,11 @@ export class Entities {
+          isInvisible = false
+        }
+      })
+@@ -18554,7 +18576,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      }
+      // Apply 90° increment rotation for maps (0-3)
+      mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
+-@@ -1793,21 +3430,24 @@ export class Entities {
++@@ -1793,21 +3452,24 @@ export class Entities {
+        this.itemFrameMaps[mapNumber] = []
+      }
+      this.itemFrameMaps[mapNumber].push(mapMesh)
+@@ -18587,7 +18609,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      const keyStore = entityMesh.userData as Record<string, unknown>
+      const keyName = `${itemName}_key`
+      if (keyStore[keyName] === itemKey) return
+-@@ -1822,11 +3462,58 @@ export class Entities {
++@@ -1822,11 +3484,58 @@ export class Entities {
+        c.removeFromParent()
+        if (c['additionalCleanup']) c['additionalCleanup']()
+      }
+@@ -18648,7 +18670,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+      if (itemObject?.mesh) {
+        let added = false
+        entityMesh.traverse(c => {
+-@@ -1914,33 +3601,16 @@ export class Entities {
++@@ -1914,33 +3623,16 @@ export class Entities {
+      apply(this.playerEntity)
+    }
+  
+@@ -18691,7 +18713,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+    }
+  
+    raycastSceneDebug() {
+-@@ -1988,30 +3658,319 @@ export class Entities {
++@@ -1988,30 +3680,319 @@ export class Entities {
+    }
+  
+    private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
+@@ -19022,7 +19044,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..570f9ed8dc19d35fc6a92ad88bf07ce6
+  const resourceIds = new WeakMap<object, number>()
+  let nextResourceId = 1
+  /** What decides the look of a held item: the item itself (with its components / NBT) and the loaded resources. */
+-@@ -2058,103 +4017,180 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
++@@ -2058,103 +4039,180 @@ function getSpecificEntityMetadata<T extends keyof EntityMetadataVersions>(name:
+    return getGeneralEntitiesMetadata(entity, mcData) as any
+  }
+  
+@@ -28825,10 +28847,10 @@ index 0000000000000000000000000000000000000000..e98f9200bc593573e89c91e884618f0c
+ +}
+ diff --git a/src/three/entity/modelItems.ts b/src/three/entity/modelItems.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..caf3a5e5439b4fca769639456c608f39d5dca016
++index 0000000000000000000000000000000000000000..9682dccf25d4b5f10011a7b9546b71e9c031d2a9
+ --- /dev/null
+ +++ b/src/three/entity/modelItems.ts
+-@@ -0,0 +1,207 @@
++@@ -0,0 +1,206 @@
+ +//@ts-nocheck
+ +// (Orthros) The items and blocks a mob on the game's own model carries in it: a fox's in its mouth, a panda's in its paws,
+ +// a dolphin's, an allay's (modelPoses.ts places them each frame), the block or the head in a sulfur cube's body slot
+@@ -28872,9 +28894,8 @@ index 0000000000000000000000000000000000000000..caf3a5e5439b4fca769639456c608f39
+ +function blockMesh(ents, stateId: number): THREE.Object3D | undefined {
+ +  const made = ents.getItemMesh({ blockState: stateId }, { 'minecraft:display_context': 'ground' })
+ +  if (!made?.mesh) return undefined
+-+  // (getItemMesh turns a block a quarter and halves it on the ground)
+++  // (getItemMesh halves a block on the ground)
+ +  const [inner] = made.mesh.children
+-+  inner.rotation.set(0, 0, 0)
+ +  inner.scale.setScalar(1)
+ +  const materials = ownMaterials(made.mesh, ents.worldRenderer.material)
+ +  const holder = new THREE.Group()
+@@ -45310,10 +45331,10 @@ index c637756e9713fddc69caaadaa65dba41791c7d87..957133c2f8649ef83eac35e0378c98da
+  
+ diff --git a/src/three/transientBlocks.ts b/src/three/transientBlocks.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..bde466bb55f0da51e4a2b12efc59b66f1364fb4a
++index 0000000000000000000000000000000000000000..457ef4a849b4fab0fd792b1298d693b746433940
+ --- /dev/null
+ +++ b/src/three/transientBlocks.ts
+-@@ -0,0 +1,76 @@
++@@ -0,0 +1,75 @@
+ +// (Orthros) The block a falling block becomes, drawn where it lands from the moment it lands (26.3's
+ +// ClientboundAddTransientBlockPacket, LevelRenderer.submitTransientBlocks): its entity goes at once while its section is
+ +// still being meshed again, and nothing was drawn in between. Kept until its section is, a second at most
+@@ -45343,8 +45364,7 @@ index 0000000000000000000000000000000000000000..bde466bb55f0da51e4a2b12efc59b66f
+ +    const inner = made?.mesh.children[0]
+ +    if (!made || !inner) return
+ +    if (this.blocks.size >= MAX) this.remove(this.blocks.keys().next().value!)
+-+    // (an item's quarter turn and half size undone: a block of the world)
+-+    inner.rotation.set(0, 0, 0)
+++    // (an item's half size undone: a block of the world)
+ +    inner.scale.setScalar(1)
+ +    const material = this.world.material.clone()
+ +    made.mesh.traverse(c => {
+diff --git a/src/react/inventory/CreativeInventory.tsx b/src/react/inventory/CreativeInventory.tsx
+index 9171de2..75ec3f1 100644
+--- a/src/react/inventory/CreativeInventory.tsx
++++ b/src/react/inventory/CreativeInventory.tsx
+@@ -175,7 +175,11 @@ const TabButton = ({ tab, selected, icon, onSelect }: { tab: Tab, selected: bool
+     aria-label={name}
+     aria-pressed={selected}
+     style={{ position: 'absolute', left: tabX(tab) * scale, top: tabTop(tab) * scale, width: 26 * scale, height: 32 * scale, cursor: selected ? undefined : 'pointer', zIndex: selected ? 1 : undefined }}
+-    onMouseDown={(e) => e.stopPropagation()}
++    onMouseDown={(e) => {
++      e.stopPropagation()
++      // (the game's tabs are no widgets: a click on one takes no focus — the search tab's own left its box typing on)
++      e.preventDefault()
++    }}
+     onMouseUp={(e) => {
+       // (mouseReleased: the left button selects the tab)
+       if (e.button === 0) onSelect()

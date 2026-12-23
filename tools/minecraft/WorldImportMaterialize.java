@@ -64,12 +64,25 @@ class WorldImportMaterialize {
   /** A player's file under `uuid` in the world's 1.21.4 folders (the file fixer moves them to the server's version's). */
   static void player(Path source, UUID uuid, Path world) throws Exception {
     CompoundTag saved = readNbt(source); List<CompoundTag> loose = new ArrayList<>();
+    leftVehicle(saved, world);
     CompoundTag player = WorldImportPlayerFix.convertPlayer(saved, loose);
     player.putIntArray("UUID", WorldImportItems.uuid(uuid));
     ListTag at = saved.getListOrEmpty("Pos");
-    drop(world, WorldImportPlayerFix.dimension(saved), loose.stream().map(stack -> new WorldImportItems.Loose(at.getDoubleOr(0, 0), at.getDoubleOr(1, 0), at.getDoubleOr(2, 0), stack)).toList());
+    drop(world, WorldImportPlayerFix.dimension(saved), loose.stream().map(stack -> new WorldImportItems.Loose(at.getDoubleOr(0, 0), at.getDoubleOr(1, 0), at.getDoubleOr(2, 0), stack).entity()).toList());
     Files.createDirectories(world.resolve("playerdata"));
     NbtIo.writeCompressed(player, world.resolve("playerdata").resolve(uuid + ".dat"));
+  }
+  /** How far from its rider a vehicle is saved, at most (Space Squid's modules/vehicles.js RIDER_REACH). */
+  static final double RIDER_REACH = 8;
+  /** What a player was saved on (RootVehicle), proved as the other entities are. One they left long ago — a client before r22
+   * kept it at every save — would take them back to it: it stands where it was left, in the Overworld when nothing says where. */
+  static void leftVehicle(CompoundTag player, Path world) throws Exception {
+    CompoundTag vehicle = player.getCompoundOrEmpty("RootVehicle").getCompoundOrEmpty("Entity"), alone = new CompoundTag();
+    if (vehicle.isEmpty()) { player.remove("RootVehicle"); return; }
+    ListTag one = new ListTag(), from = vehicle.getListOrEmpty("Pos"), to = player.getListOrEmpty("Pos"); one.add(vehicle); alone.put("Entities", one); WorldImportItems.entities(alone);
+    double far = 0; for (int i = 0; i < 3; i++) far += Math.pow(from.getDoubleOr(i, 0) - to.getDoubleOr(i, 0), 2);
+    if (far <= RIDER_REACH * RIDER_REACH) return;
+    player.remove("RootVehicle"); drop(world, "overworld", List.of(vehicle));
   }
   /** A 1.21.4 save's folder of each dimension. */
   static final Map<String, String> FOLDERS = Map.of("overworld", "", "the_nether", "DIM-1", "the_end", "DIM1");
@@ -95,21 +108,30 @@ class WorldImportMaterialize {
       }
     }
   }
-  /** Stacks put on the ground of a dimension, in its chunks' entities (still 1.21.4's). */
-  static void drop(Path world, String dimension, List<WorldImportItems.Loose> stacks) throws Exception {
-    if (stacks.isEmpty()) return;
+  /** Entities (stacks on the ground, a vehicle) put in a dimension, in its chunks' records (still 1.21.4's). */
+  static void drop(Path world, String dimension, List<CompoundTag> entities) throws Exception {
+    if (entities.isEmpty()) return;
     Path folder = world.resolve(FOLDERS.get(dimension)).resolve("entities"); Files.createDirectories(folder);
     var info = new RegionStorageInfo("import", ResourceKey.create(Registries.DIMENSION, Identifier.withDefaultNamespace(dimension)), "entities");
-    for (var stack : stacks) {
-      ChunkPos pos = new ChunkPos((int)Math.floor(stack.x() / 16), (int)Math.floor(stack.z() / 16));
+    for (CompoundTag entity : entities) {
+      ListTag at = entity.getListOrEmpty("Pos"); ChunkPos pos = new ChunkPos((int)Math.floor(at.getDoubleOr(0, 0) / 16), (int)Math.floor(at.getDoubleOr(2, 0) / 16));
       try (RegionFile region = new RegionFile(info, folder.resolve("r." + pos.getRegionX() + "." + pos.getRegionZ() + ".mca"), folder, false)) {
         CompoundTag chunk = new CompoundTag();
         if (region.hasChunk(pos)) try (var in = region.getChunkDataInputStream(pos)) { chunk = NbtIo.read(in, NbtAccounter.create(16 * 1024 * 1024)); }
         else { chunk.putInt("DataVersion", WorldImportItems.SOURCE); chunk.putIntArray("Position", new int[]{ pos.x(), pos.z() }); }
-        ListTag entities = chunk.getListOrEmpty("Entities"); entities.add(stack.entity()); chunk.put("Entities", entities);
+        ListTag there = chunk.getListOrEmpty("Entities"); there.add(entity); chunk.put("Entities", there);
         try (var out = region.getChunkDataOutputStream(pos)) { NbtIo.write(chunk, out); }
       }
     }
+  }
+  /** The rules of a level.dat without those the game's GameRuleRegistryFix takes away, so that each one left must be there
+   * after it: how many. The fire's two are one with fireSpreadRadiusAroundPlayer, which Space Squid saves beside doFireTick
+   * (what 1.21.4 reads) and which stands for both when it is there. */
+  static int rules(CompoundTag saved) {
+    if (!saved.contains("fireSpreadRadiusAroundPlayer") && (saved.contains("doFireTick") || saved.contains("allowFireTicksAwayFromPlayer")))
+      saved.putString("fireSpreadRadiusAroundPlayer", !saved.getStringOr("doFireTick", "true").equals("true") ? "0" : saved.getStringOr("allowFireTicksAwayFromPlayer", "false").equals("true") ? "-1" : "128");
+    for (String gone : List.of("doFireTick", "allowFireTicksAwayFromPlayer", "spawnChunkRadius", "entitiesWithPassengersCanUsePortals", "gameLoopFunction")) saved.remove(gone);
+    return saved.size();
   }
   /** work/ has config.json, source-level.dat, source-player.dat and the other players' <uuid>.dat; world/ its region files. */
   static void convert(String[] args) throws Exception {
@@ -133,7 +155,7 @@ class WorldImportMaterialize {
     }
     List<ChunkPos> chunks = new ArrayList<>(); for (JsonElement at : config.getAsJsonArray("chunks")) chunks.add(new ChunkPos(at.getAsJsonArray().get(0).getAsInt(), at.getAsJsonArray().get(1).getAsInt()));
     rewrite(world.resolve("region"), "overworld", chunks, chunk -> WorldImportItems.blockEntities(chunk) | WorldImportItems.missingBlockEntities(chunk));
-    drop(world, "overworld", WorldImportItems.loose); WorldImportItems.loose.clear();
+    drop(world, "overworld", WorldImportItems.loose.stream().map(WorldImportItems.Loose::entity).toList()); WorldImportItems.loose.clear();
     CompoundTag data = source.copy(); data.remove("Player");
     data.putInt("DataVersion", 4189); data.putInt("version", 19133);
     CompoundTag version = comp("Name", "1.21.4"); version.putInt("Id", 4189); version.putBoolean("Snapshot", false); data.put("Version", version);
@@ -153,6 +175,7 @@ class WorldImportMaterialize {
     dimensions.put("minecraft:the_end", dimension("minecraft:the_end", noise("minecraft:end", "minecraft:the_end", null)));
     CompoundTag gen = new CompoundTag(); gen.putLong("seed", source.getLong("RandomSeed").orElseThrow());
     gen.putBoolean("generate_features", config.get("structures").getAsBoolean()); gen.putBoolean("bonus_chest", source.getBooleanOr("BonusChest", false)); gen.put("dimensions", dimensions); data.put("WorldGenSettings", gen);
+    int rulesSaved = rules(data.getCompoundOrEmpty("GameRules"));
     CompoundTag root = new CompoundTag(); root.put("Data", data); NbtIo.writeCompressed(root, world.resolve("level.dat"));
     try (var access = LevelStorageSource.createDefault(world.getParent()).createAccess(world.getFileName().toString())) {
       var old = access.getUnfixedDataTagWithFallback();
@@ -171,7 +194,7 @@ class WorldImportMaterialize {
     }
     Set<String> known = new HashSet<>(); BuiltInRegistries.GAME_RULE.keySet().forEach(k -> known.add(k.toString()));
     for (String key : rules.keySet()) if (!known.contains(key)) throw new WorldImportItems.Refused("source-rules", key);
-    if (rules.size() != source.getCompoundOrEmpty("GameRules").size()) throw new WorldImportItems.Refused("source-rules", "");
+    if (rules.size() != rulesSaved) throw new WorldImportItems.Refused("source-rules", "");
     try { GameRules.codec(FeatureFlags.DEFAULT_FLAGS).parse(NbtOps.INSTANCE, rules).getOrThrow(); }
     catch (Exception failure) { throw new WorldImportItems.Refused("source-rules", ""); }
     NbtIo.writeCompressed(rulesFile, rulesPath);

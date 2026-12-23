@@ -1,0 +1,941 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 25b8623..928f087 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -4753,6 +4753,59 @@ index 0000000000000000000000000000000000000000..7167ed3fe2df3741d702a89db156e491
+ +        intentionalDesign: flags.includes('design')
+ +    };
+ +}
++diff --git a/dist/lib/entityData.js b/dist/lib/entityData.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..0b7aa7d2ae2d8c8488b68e5747f711bca6e4296f
++--- /dev/null
+++++ b/dist/lib/entityData.js
++@@ -0,0 +1,47 @@
+++"use strict";
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.networkEntries = exports.ownIndex = void 0;
+++// (Orthros) The data the clients have of the entities (SynchedEntityData, EntityDataSerializers) in each version's form.
+++// Everything here writes an entry's type by its name of today ('item_stack'); the packets, on their way to a player
+++// (modules/communication.js), get what their version has: that name from 1.19.4, minecraft-data's number for it before. A type of
+++// the other form cannot be read once written: a guest of a world open to LAN lost the packet — the host has the objects
+++// themselves, in memory.
+++const LATER = ['rotations', 'block_pos', 'optional_block_pos', 'direction', 'optional_uuid', 'optional_block_state', 'compound_tag', 'particle', 'villager_data', 'optional_unsigned_int', 'pose'];
+++const NUMBERS = [
+++    ['1.19.3', ['byte', 'int', 'long', 'float', 'string', 'component', 'optional_component', 'item_stack', 'boolean', ...LATER]],
+++    ['1.13', ['byte', 'int', 'float', 'string', 'component', 'optional_component', 'item_stack', 'boolean', ...LATER]],
+++    ['1.9', ['byte', 'int', 'float', 'string', 'component', 'item_stack', 'boolean', ...LATER]],
+++    ['1.8', ['byte', 'short', 'int', 'float', 'string', 'item_stack', 'block_pos', 'rotations']]
+++];
+++/** what stands for a type a version has not */
+++const INSTEAD = { optional_component: 'string', component: 'string', boolean: 'byte', block_state: 'optional_block_state' };
+++const typesOf = new WeakMap();
+++/** { named: whether this version's types have names, of(type): a type as this version has it, undefined for none } */
+++const types = (mcData) => {
+++    let known = typesOf.get(mcData);
+++    if (!known) {
+++        const { version, protocol } = mcData;
+++        const entry = [protocol?.types, protocol?.play?.toClient?.types].map(all => all?.entityMetadataEntry ?? all?.entityMetadata?.[1]?.type).find(Boolean);
+++        const names = entry?.[1]?.find?.(field => field.name === 'type')?.type?.[1]?.mappings;
+++        const numbers = NUMBERS.find(([from]) => version['>='](from))?.[1] ?? [];
+++        const numberOf = (name) => (name === undefined ? undefined : numbers.includes(name) ? numbers.indexOf(name) : numberOf(INSTEAD[name]));
+++        typesOf.set(mcData, known = { named: !!names, of: names ? type => (typeof type === 'number' ? names[type] : type) : type => (typeof type === 'number' ? type : numberOf(type)) });
+++    }
+++    return known;
+++};
+++/** the entries of an entity's data as this version's packets have them; one whose type it lacks is left out */
+++const networkEntries = (mcData, entries) => {
+++    const { of } = types(mcData);
+++    const old = mcData.version['<']('1.9');
+++    const out = [];
+++    for (const entry of entries ?? []) {
+++        const type = of(entry.type);
+++        if (type !== undefined)
+++            out.push({ ...entry, type, value: old && typeof entry.value === 'boolean' ? Number(entry.value) : entry.value });
+++    }
+++    return out;
+++};
+++exports.networkEntries = networkEntries;
+++/** the index of the first data of an entity's own, after those every one has (Entity's: more with 1.10, 1.14 and 1.17) */
+++const ownIndex = ({ version }) => (version['<']('1.10') ? 5 : version['<']('1.14') ? 6 : version['<']('1.17') ? 7 : 8);
+++exports.ownIndex = ownIndex;
+ diff --git a/dist/lib/entityPhysics.js b/dist/lib/entityPhysics.js
+ index a5e302247c750304e44927fceed7b6a1955d538f..7b730e2c1647472889bfce0b681faeefb8fb78cc 100644
+ --- a/dist/lib/entityPhysics.js
+@@ -8779,6 +8832,55 @@ index af5f5502940e4003aa7ab0d455b42a0c4c9694df..db6deea0b17665509519d76c2a6b8266
+ +    };
+ +};
+ +exports.wireArguments = wireArguments;
++diff --git a/dist/lib/modules/communication.js b/dist/lib/modules/communication.js
++index 2efeb4ed8dbec35bce8c11f4805e82111e02c390..ea544bbac28576b5a80774ed01d95e8ab365bb55 100644
++--- a/dist/lib/modules/communication.js
+++++ b/dist/lib/modules/communication.js
++@@ -2,12 +2,17 @@
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.player = exports.entity = exports.server = void 0;
++ const mc_bridge_1 = require("mc-bridge");
+++const entityData_1 = require("../entityData");
++ const server = function (serv, options) {
++     serv.bridge = new mc_bridge_1.ServerPacketBridger(options.version, (packetName, data) => {
++         serv._writeAll(packetName, data);
++     });
++     serv.toClientPacketProcessors ??= {};
++-    serv._server.on('connection', (client) => {
+++    const processed = new WeakSet();
+++    serv.processPacketsTo = (client) => {
+++        if (processed.has(client))
+++            return;
+++        processed.add(client);
++         const oldWrite = client.write.bind(client);
++         client.write = (packetName, packetFields) => {
++             for (const processor of [
++@@ -20,11 +25,15 @@ const server = function (serv, options) {
++             }
++             return oldWrite(packetName, packetFields);
++         };
++-    });
+++    };
+++    serv._server.on('connection', serv.processPacketsTo);
++     serv.addToClientPacketProcessor = (packet, processor) => {
++         serv.toClientPacketProcessors[packet ?? '*'] ??= [];
++         serv.toClientPacketProcessors[packet ?? '*'].push(processor);
++     };
+++    // (Orthros) an entity's data in this version's form, whatever tells it (before 1.15 a mob's, a player's with its spawn)
+++    for (const packet of ['entity_metadata', 'spawn_entity_living', 'named_entity_spawn'])
+++        serv.addToClientPacketProcessor(packet, (params) => ({ ...params, metadata: (0, entityData_1.networkEntries)(serv.mcData, params.metadata) }));
++     serv._writeAll = (packetName, packetFields) => serv.players.forEach((player) => player.writePacket(packetName, packetFields));
++     serv._writeArray = (packetName, packetFields, players) => players.forEach((player) => player.writePacket(packetName, packetFields));
++     serv._writeNearby = (packetName, packetFields, loc) => serv._writeArray(packetName, packetFields, serv.getNearby(loc));
++@@ -57,6 +66,8 @@ const entity = function (entity, serv) {
++ };
++ exports.entity = entity;
++ const player = function (player, serv) {
+++    // (Orthros) the world's own player too: connected in memory as the server is made, before the listener above
+++    serv.processPacketsTo(player._client);
++     player.writePacket = (packetName, data) => {
++         if (!serv.mcData.protocol.play.toClient.types[`packet_${packetName}`])
++             return;
+ diff --git a/dist/lib/modules/containers.d.ts b/dist/lib/modules/containers.d.ts
+ index b2f3e57a090559c34a0a5d559211089033413c70..846f66bfa77c40326533e3ce1a22a25666a3475f 100644
+ --- a/dist/lib/modules/containers.d.ts
+@@ -9434,14 +9536,18 @@ index aeeb7e01558ca36bbb26dd81f8238142f68ba9b1..d5ec04e875db8af7ff3b147b6a39fd25
+  };
+ diff --git a/dist/lib/modules/death.js b/dist/lib/modules/death.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..69b32f1861ded53dd21aec22ac8720a2cbfec9c3
++index 0000000000000000000000000000000000000000..bde26563f526c7eb88caafe00a97bdd391dd2c40
+ --- /dev/null
+ +++ b/dist/lib/modules/death.js
+-@@ -0,0 +1,215 @@
++@@ -0,0 +1,222 @@
+ +"use strict";
+++var __importDefault = (this && this.__importDefault) || function (mod) {
+++    return (mod && mod.__esModule) ? mod : { "default": mod };
+++};
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = exports.player = exports.orbSizes = void 0;
+ +const game_1 = require("../commands/game");
+++const uuid_1345_1 = __importDefault(require("uuid-1345"));
+ +const vec3_1 = require("vec3");
+ +const damageTypes_1 = require("../damageTypes");
+ +const vanillaText_1 = require("../vanillaText");
+@@ -9476,6 +9582,7 @@ index 0000000000000000000000000000000000000000..69b32f1861ded53dd21aec22ac8720a2
+ +        if (!orbType)
+ +            return undefined;
+ +        const orb = serv.initEntity('object', orbType.id, world, position.clone());
+++        orb.uuid = uuid_1345_1.default.v4();
+ +        orb.name = 'experience_orb';
+ +        orb.xpValue = value;
+ +        orb.data = value;
+@@ -9488,7 +9595,9 @@ index 0000000000000000000000000000000000000000..69b32f1861ded53dd21aec22ac8720a2
+ +        orb.friction = new vec3_1.Vec3(15, 0, 15);
+ +        orb.size = new vec3_1.Vec3(0.5, 0.5, 0.5);
+ +        orb.deathTime = 5 * 60 * 1000;
+-+        orb.metadata = [];
+++        // (its value: in its data since 1.21.5)
+++        const valueKey = orbType.metadataKeys?.indexOf('value') ?? -1;
+++        orb.metadata = valueKey < 0 ? [] : [{ key: valueKey, type: 'int', value }];
+ +        // (1.21.4 and older: its own spawn packet, the value with it)
+ +        if (mcData.protocol?.play?.toClient?.types?.packet_spawn_entity_experience_orb) {
+ +            orb.spawnPacketName = 'spawn_entity_experience_orb';
+@@ -10445,10 +10554,10 @@ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..9a14d364e3b85f10ee86065870c1b011
+                  await entity.sendPosition(position, onGround);
+ diff --git a/dist/lib/modules/entityStore.js b/dist/lib/modules/entityStore.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586cc71db6c6
++index 0000000000000000000000000000000000000000..59c36c94a5b313d289b61e21ec11b198c23bf342
+ --- /dev/null
+ +++ b/dist/lib/modules/entityStore.js
+-@@ -0,0 +1,409 @@
++@@ -0,0 +1,416 @@
+ +"use strict";
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = void 0;
+@@ -10475,6 +10584,9 @@ index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586c
+ +const list = (type, value) => ({ type: 'list', value: value.length ? { type, value } : { type: 'end', value: [] } });
+ +const keyOf = (x, z) => `${x},${z}`;
+ +const NEVER_PICKED_UP = 32767;
+++/** on the record of a chunk whose generator put entities in it (1.17 on): they have been in this world, so the copy the game
+++ * makes of the land (Orthros' tools/minecraft/WorldImportTerrain.java) does not get its own again beside them */
+++const GENERATED = 'flyingsquidGenerated';
+ +const server = function (serv, options) {
+ +    const { worldFolder, noWorldRegion, version, worldSaveVersion } = options;
+ +    const mcData = serv.mcData;
+@@ -10626,7 +10738,7 @@ index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586c
+ +    const storeOf = (world) => {
+ +        let store = stores.get(world);
+ +        if (!store)
+-+            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), tasks: Promise.resolve() });
+++            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), generated: new Set(), tasks: Promise.resolve() });
+ +        return store;
+ +    };
+ +    const inTurn = (store, task) => {
+@@ -10650,6 +10762,8 @@ index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586c
+ +        if (!store.files.get(file))
+ +            return undefined;
+ +        const chunk = await anvilOf(store).loadRaw(x, z);
+++        if (chunk?.value?.[GENERATED])
+++            store.generated.add(keyOf(x, z));
+ +        return chunk ? chunk.value?.Entities?.value?.value ?? [] : undefined;
+ +    };
+ +    const write = async (store, x, z, entities) => {
+@@ -10666,7 +10780,7 @@ index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586c
+ +            store.made = fs_1.promises.mkdir(store.dir, { recursive: true }).catch(() => { });
+ +        await store.made;
+ +        store.files.set(anvilOf(store).regionFileName(x, z), true);
+-+        const save = (all) => anvilOf(store).saveRaw(x, z, { type: 'compound', name: '', value: { DataVersion: { type: 'int', value: mcData.version.dataVersion }, Position: { type: 'intArray', value: [x, z] }, Entities: list('compound', all) } });
+++        const save = (all) => anvilOf(store).saveRaw(x, z, { type: 'compound', name: '', value: { DataVersion: { type: 'int', value: mcData.version.dataVersion }, Position: { type: 'intArray', value: [x, z] }, Entities: list('compound', all), ...(store.generated.has(keyOf(x, z)) ? { [GENERATED]: byte(1) } : {}) } });
+ +        try {
+ +            await save(entities);
+ +        }
+@@ -10749,8 +10863,10 @@ index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586c
+ +            chunk.kept = saved.filter((entity) => !fromNbt(world, entity));
+ +            chunk.who = whoIn(Object.values(serv.entities).filter((e) => !before.has(String(e.id)) && isSaved(e)));
+ +            chunk.content = JSON.stringify(saved.map(({ Age, PickupDelay, ...rest }) => rest), (_, v) => (typeof v === 'bigint' ? String(v) : v));
+-+            if (made.length)
+++            if (made.length) {
+++                store.generated.add(key);
+ +                chunk.who = chunk.content = undefined;
+++            }
+ +        }).catch(() => { });
+ +    });
+ +    serv.on('chunkLeft', (world, x, z) => {
+@@ -11653,10 +11769,10 @@ index 0000000000000000000000000000000000000000..13351144ee565a7193d97d459b2a046e
+ +};
+ +exports.server = server;
+ diff --git a/dist/lib/modules/gamerules.js b/dist/lib/modules/gamerules.js
+-index 40c0ee345d8a4a292cfa43003ff3d962d128de40..84307968adbd7659a7acc9ba1b07fe262af08042 100644
++index 40c0ee345d8a4a292cfa43003ff3d962d128de40..62c79e76300bd937c6a6d73a38855ffba11ea9b8 100644
+ --- a/dist/lib/modules/gamerules.js
+ +++ b/dist/lib/modules/gamerules.js
+-@@ -1,58 +1,196 @@
++@@ -1,58 +1,204 @@
+  "use strict";
+  Object.defineProperty(exports, "__esModule", { value: true });
+ -exports.server = void 0;
+@@ -11768,7 +11884,15 @@ index 40c0ee345d8a4a292cfa43003ff3d962d128de40..84307968adbd7659a7acc9ba1b07fe26
+ -    serv.on('pluginsReady', () => {
+ -        for (const [key, val] of Object.entries(serv.levelData?.GameRules ?? {})) {
+ -            serv.gamerules[key] = val === 'true';
+--        }
+++    const syncStored = (rule) => {
+++        serv.gamerules[rule.legacy] = rule.inverted ? !values[rule.id] : values[rule.id];
+++        // (what 1.21.4 itself reads of it, when it is not its default: GameRuleRegistryFix makes one rule of the two)
+++        if (rule.id === 'fire_spread_radius_around_player') {
+++            if (values[rule.id] === 0)
+++                serv.gamerules.doFireTick = false;
+++            else
+++                delete serv.gamerules.doFireTick;
++         }
+ -    });
+ -    const knownGameRules = [
+ -        "doTileDrops",
+@@ -11789,11 +11913,26 @@ index 40c0ee345d8a4a292cfa43003ff3d962d128de40..84307968adbd7659a7acc9ba1b07fe26
+ -    ];
+ -    const gameRules = {
+ -        'doDaylightCycle': 'Wether to enable daylight cycle'
+-+    const syncStored = (rule) => {
+-+        serv.gamerules[rule.legacy] = rule.inverted ? !values[rule.id] : values[rule.id];
+-+        if (rule.id === 'fire_spread_radius_around_player')
+-+            serv.gamerules.doFireTick = values[rule.id] !== 0;
+-+    };
++     };
++-    serv.commands.add({
++-        base: 'gamerule',
++-        info: '',
++-        usage: '/gamerule <gamerule> <true|false>',
++-        tab: ['gamerule', 'boolean'],
++-        op: true,
++-        parse(string, ctx) {
++-            return string.split(' ');
++-        },
++-        action(data, ctx) {
++-            const [rule, newVal] = data;
++-            if (!rule) {
++-                return `Available these gamerules: ${Object.entries(gameRules).map(([key, desc]) => `${key}: ${desc}`).join(', ')}`;
++-            }
++-            if (!knownGameRules.includes(rule))
++-                ctx.player?.chat(serv.color.yellow + `Warning: gamerule ${rule} is not known`);
++-            if (newVal) {
++-                serv.gamerules[rule] = newVal === 'false' ? false : true;
++-                return `Set ${rule} to ${serv.gamerules[rule]}`;
+ +    /** a rule's value (`name`: id, minecraft:id or old name) */
+ +    serv.gameRule = (name) => {
+ +        const rule = (0, exports.ruleOf)(name);
+@@ -11810,18 +11949,7 @@ index 40c0ee345d8a4a292cfa43003ff3d962d128de40..84307968adbd7659a7acc9ba1b07fe26
+ +        if (old !== value)
+ +            serv.emit('gameRuleChanged', rule.id, value, old);
+ +        return true;
+-     };
+--    serv.commands.add({
+--        base: 'gamerule',
+--        info: '',
+--        usage: '/gamerule <gamerule> <true|false>',
+--        tab: ['gamerule', 'boolean'],
+--        op: true,
+--        parse(string, ctx) {
+--            return string.split(' ');
+--        },
+--        action(data, ctx) {
+--            const [rule, newVal] = data;
+++    };
+ +    for (const rule of GAME_RULES)
+ +        syncStored(rule);
+ +    /** the stored rules of a level.dat: each by its type (`'true'`, `'3'`), unknown ones kept */
+@@ -11829,22 +11957,17 @@ index 40c0ee345d8a4a292cfa43003ff3d962d128de40..84307968adbd7659a7acc9ba1b07fe26
+ +        for (const [key, raw] of Object.entries(stored)) {
+ +            const rule = (0, exports.ruleOf)(key);
+ +            const text = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+-             if (!rule) {
+--                return `Available these gamerules: ${Object.entries(gameRules).map(([key, desc]) => `${key}: ${desc}`).join(', ')}`;
+--            }
+--            if (!knownGameRules.includes(rule))
+--                ctx.player?.chat(serv.color.yellow + `Warning: gamerule ${rule} is not known`);
+--            if (newVal) {
+--                serv.gamerules[rule] = newVal === 'false' ? false : true;
+--                return `Set ${rule} to ${serv.gamerules[rule]}`;
+--            }
+++            // (a world of the game's: its fire, when it says no later rule)
+++            if (key === 'doFireTick') {
+++                if (String(text) === 'false' && !('fireSpreadRadiusAroundPlayer' in stored))
+++                    serv.setGameRule('fire_spread_radius_around_player', 0);
+++                continue;
++             }
+ -            else {
+ -                const gamerule = serv.gamerules[rule];
+ -                return `${rule} is ${gamerule ? 'Enabled' : 'Disabled'} (${gamerule})`;
+++            if (!rule) {
+ +                serv.gamerules[key] = text;
+-+                // (a world of the game's: its fire, when it says no later rule)
+-+                if (key === 'doFireTick' && String(text) === 'false' && !('fireSpreadRadiusAroundPlayer' in stored))
+-+                    serv.setGameRule('fire_spread_radius_around_player', 0);
+ +                continue;
+              }
+ +            let value = (0, exports.parseRuleValue)(rule, typeof text === 'boolean' ? String(text) : text);
+@@ -12735,10 +12858,10 @@ index 0000000000000000000000000000000000000000..c2e260bc4c13cff6e4e62f24cd5cfb48
+ +exports.server = server;
+ diff --git a/dist/lib/modules/jukebox.js b/dist/lib/modules/jukebox.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e6bd7212324eac292dab17205c47d992557f7e56
++index 0000000000000000000000000000000000000000..a14fd77f16556a14a39005c03ef6171c97595e99
+ --- /dev/null
+ +++ b/dist/lib/modules/jukebox.js
+-@@ -0,0 +1,319 @@
++@@ -0,0 +1,317 @@
+ +"use strict";
+ +// (Orthros) Jukeboxes as the game's, from 1.19 (JukeboxBlock, JukeboxBlockEntity; JukeboxSongPlayer since 1.21): a disc
+ +// put in and taken out, the song counted, and while it plays, each second, the game event the allays hear
+@@ -12899,8 +13022,6 @@ index 0000000000000000000000000000000000000000..e6bd7212324eac292dab17205c47d992
+ +    };
+ +    // ------------------------------------------------------------ the allays (Allay.JukeboxListener, Allay.aiStep)
+ +    const dancers = new Set();
+-+    /** the boolean type of an entity's data: named from 1.19.4, a number before (1.19.3 put the long before it) */
+-+    const BOOLEAN = stopEvent ? 'boolean' : atLeast('1.19.3') ? 8 : 7;
+ +    const dance = (allay, pos) => {
+ +        allay.jukeboxPos = pos;
+ +        if (pos)
+@@ -12910,7 +13031,7 @@ index 0000000000000000000000000000000000000000..e6bd7212324eac292dab17205c47d992
+ +        // (16 in every version with allays: minecraft-data names none before 1.19.4)
+ +        const named = mcData.entitiesByName.allay.metadataKeys?.indexOf('dancing') ?? -1;
+ +        const key = named < 0 ? 16 : named;
+-+        const entry = { key, type: BOOLEAN, value: !!pos };
+++        const entry = { key, type: 'boolean', value: !!pos };
+ +        allay.metadata = [...(allay.metadata ?? []).filter(m => m.key !== key), entry];
+ +        allay.sendMetadata([entry]);
+ +    };
+@@ -15696,7 +15817,7 @@ index 75350ffb8ac75524acd46e418d41d7da670f5e41..a2be651bfcd3b9f4a1a90c1e70d9d047
+              const portal = generatePortal(bottomLeft, direction, width, height);
+              await addPortalToWorld(ctx.player.world, portal, [], [], async (pos, type) => {
+ diff --git a/dist/lib/modules/projectiles.js b/dist/lib/modules/projectiles.js
+-index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94071f647a 100644
++index 51e3abc85e54b42f2870c7374e11bec4d2905b07..463dad05e650c6e052cfd5884a300097618e008e 100644
+ --- a/dist/lib/modules/projectiles.js
+ +++ b/dist/lib/modules/projectiles.js
+ @@ -4,6 +4,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
+@@ -15708,7 +15829,20 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+  const vec3_1 = require("vec3");
+  const uuid_1345_1 = __importDefault(require("uuid-1345"));
+  const toDegrees = (v) => ({ yaw: Math.atan2(-v.x, v.z) * 180 / Math.PI, pitch: -Math.asin(Math.max(-1, Math.min(1, v.y / (v.norm() || 1)))) * 180 / Math.PI });
+-@@ -89,8 +91,8 @@ const server = function (serv, options) {
++@@ -18,10 +20,8 @@ const server = function (serv, options) {
++     const mcData = serv.mcData;
++     const projectiles = new Set();
++     const typeId = (names) => serv.entityTypeId(names, 'object');
++-    // NoGravity (entity metadata 5, boolean, 1.9+): clients (mineflayer integrates ender pearls, snowballs, eggs and falling blocks itself) must not move what the server steers
++-    const metaTypes = mcData.protocol?.types?.entityMetadataEntry?.[1]?.[1]?.type?.[1]?.mappings;
++-    const boolType = Object.entries(metaTypes ?? {}).find(([, name]) => /^bool/.test(String(name)))?.[0];
++-    const noGravityMetadata = () => (boolType !== undefined && mcData.version['>=']('1.9') ? [{ key: 5, type: Number(boolType), value: true }] : []);
+++    // NoGravity (entity metadata 5, 1.20.5+): clients (mineflayer integrates ender pearls, snowballs, eggs and falling blocks itself) must not move what the server steers
+++    const noGravityMetadata = () => (mcData.protocol?.types?.entityMetadataEntry ? [{ key: 5, type: 'boolean', value: true }] : []);
++     const spawn = (names, world, position, velocity, owner, size = 0.25) => {
++         const id = typeId(names);
++         if (id === undefined)
++@@ -89,8 +89,8 @@ const server = function (serv, options) {
+              const move = v.scaled(dt);
+              const len = move.norm();
+              const steps = Math.max(1, Math.ceil(len / 0.25));
+@@ -15719,7 +15853,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+              let last = from.clone();
+              let result = { kind: 'none', at: from.plus(move) };
+              for (let i = 1; i <= steps; i++) {
+-@@ -98,7 +100,7 @@ const server = function (serv, options) {
++@@ -98,7 +98,7 @@ const server = function (serv, options) {
+                  const block = e.world.sync.getBlock(new vec3_1.Vec3(Math.floor(pt.x), Math.floor(pt.y), Math.floor(pt.z)));
+                  const solid = !block || (block.shapes ? block.shapes.some((s) => pt.x - Math.floor(pt.x) >= s[0] && pt.x - Math.floor(pt.x) <= s[3] && pt.y - Math.floor(pt.y) >= s[1] && pt.y - Math.floor(pt.y) <= s[4] && pt.z - Math.floor(pt.z) >= s[2] && pt.z - Math.floor(pt.z) <= s[5]) : block.boundingBox === 'block');
+                  if (solid) {
+@@ -15728,7 +15862,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+                      break;
+                  }
+                  const hit = candidates.find(o => hitsBox(o, pt, p.radius));
+-@@ -111,8 +113,18 @@ const server = function (serv, options) {
++@@ -111,8 +111,18 @@ const server = function (serv, options) {
+              e.sendPosition(result.at.clone(), false).catch(() => { });
+              if (result.kind === 'none')
+                  continue;
+@@ -15748,7 +15882,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+              else
+                  p.onEntity?.(result.target, result.at, p);
+              finish(p);
+-@@ -120,7 +132,8 @@ const server = function (serv, options) {
++@@ -120,7 +130,8 @@ const server = function (serv, options) {
+      });
+      // ---------------------------------------------------------------- burning
+      serv.ignite = (target, seconds) => {
+@@ -15758,7 +15892,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+              return;
+          target.burnUntil = Math.max(target.burnUntil ?? 0, Date.now() + seconds * 1000);
+      };
+-@@ -135,12 +148,37 @@ const server = function (serv, options) {
++@@ -135,12 +146,37 @@ const server = function (serv, options) {
+                  e.burnUntil = undefined;
+                  continue;
+              }
+@@ -15797,7 +15931,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+          shootArrow: (shooter, at, { damage = 3, speed = 24 } = {}) => {
+              const from = shooter.position.offset(0, (shooter.size?.y ?? 1.8) * 0.8, 0);
+              const dir = at.minus(from);
+-@@ -154,7 +192,7 @@ const server = function (serv, options) {
++@@ -154,7 +190,7 @@ const server = function (serv, options) {
+                  return;
+              launch({
+                  entity: e, owner: shooter, gravity: 20, drag: 0.2, maxTicks: 200, radius: 0.15,
+@@ -15806,7 +15940,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+              });
+          },
+          shootFireball: (shooter, at) => {
+-@@ -165,7 +203,7 @@ const server = function (serv, options) {
++@@ -165,7 +201,7 @@ const server = function (serv, options) {
+                  return;
+              launch({
+                  entity: e, owner: shooter, gravity: 0, drag: 0, maxTicks: 160, radius: 0.1,
+@@ -15815,14 +15949,14 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+                      serv.ignite(target, 4); }
+              });
+          }
+-@@ -211,9 +249,19 @@ const server = function (serv, options) {
++@@ -211,9 +247,19 @@ const server = function (serv, options) {
+          if (arrowSlot >= 0)
+              takeOne(player, arrowSlot);
+          const damage = Math.ceil(2 * power * 3) + (power >= 1 ? 1 : 0);
+ +        // (Orthros) a bow with Flame: a burning arrow (AbstractArrow.onHitEntity: 5 s of fire; a TNT minecart set off)
+ +        const burning = (held.enchants ?? []).some(({ name }) => String(name).replace(/^minecraft:/, '') === 'flame');
+ +        if (burning) {
+-+            e.metadata = [{ key: 0, type: 0, value: 1 }, ...e.metadata];
+++            e.metadata = [{ key: 0, type: 'byte', value: 1 }, ...e.metadata];
+ +            e.sendMetadata(e.metadata);
+ +        }
+          launch({
+@@ -15836,7 +15970,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+          });
+      };
+      // ---------------------------------------------------------------- ender pearl
+-@@ -250,7 +298,7 @@ const server = function (serv, options) {
++@@ -250,7 +296,7 @@ const server = function (serv, options) {
+                      return;
+                  void player.teleport(standAt(e.world, at));
+                  if (player.gameMode === 0 || player.gameMode === 2)
+@@ -15845,7 +15979,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+              };
+              launch({ entity: e, owner: player, gravity: 12, drag: 0.2, maxTicks: 400, radius: 0.1, onBlock: land, onEntity: (_t, at) => land(at) });
+          });
+-@@ -278,13 +326,14 @@ const server = function (serv, options) {
++@@ -278,13 +324,14 @@ const server = function (serv, options) {
+          eyeBusy.add(player);
+          try {
+              const world = player.world;
+@@ -15863,7 +15997,7 @@ index 51e3abc85e54b42f2870c7374e11bec4d2905b07..2930126e0adbb5a066c5911525c7dd94
+                  return;
+              }
+              let target;
+-@@ -293,11 +342,11 @@ const server = function (serv, options) {
++@@ -293,11 +340,11 @@ const server = function (serv, options) {
+              }
+              catch (e) {
+                  serv.warn?.('stronghold search failed: ' + e.message);
+@@ -16390,10 +16524,10 @@ index bda5e489da9470b68281331686ac936614156c31..ae58f327a71c916842564ab7b63b9619
+      }
+  }
+ diff --git a/dist/lib/modules/redstone.js b/dist/lib/modules/redstone.js
+-index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..311537a1aa36ceb2af75b547cd5a3120e31752ff 100644
++index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..690e87c7eb43a8e68ff051b7d90135cd129c9ce5 100644
+ --- a/dist/lib/modules/redstone.js
+ +++ b/dist/lib/modules/redstone.js
+-@@ -1,421 +1,717 @@
++@@ -1,421 +1,720 @@
+  "use strict";
+ +// (Orthros) Redstone as the game runs it (1.21.4, Space Squid's version): the engine (redstone/engine.js: Level.setBlock,
+ +// neighbour and shape updates, scheduled ticks, block events, signals) and the blocks' behaviours (redstone/blocks.js;
+@@ -16415,6 +16549,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..311537a1aa36ceb2af75b547cd5a3120
+ +const rails_1 = require("../redstone/rails");
+ +const blocks_2 = require("../vehicles/blocks");
+ +const transfer_1 = require("../containers/transfer");
+++const entityData_1 = require("../entityData");
+ +const server = function (serv, options) {
+ +    if (!serv.supportFeature('theFlattening'))
+ +        return;
+@@ -16757,10 +16892,12 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..311537a1aa36ceb2af75b547cd5a3120
+ +        e.deathTime = undefined;
+ +        e.pickupTime = undefined;
+ +        e.item = undefined;
+-+        const metadata = [{ key: 8, type: 1, value: fuse }, { key: 9, type: 14, value: S.defaultState('tnt') }];
+++        // (PrimedTnt's data: its fuse, its block from 1.20.3)
+++        const own = (0, entityData_1.ownIndex)(mcData);
+++        e.metadata = [{ key: own, type: 'int', value: fuse }, ...(mcData.version['>=']('1.20.3') ? [{ key: own + 1, type: 'block_state', value: S.defaultState('tnt') }] : [])];
+ +        for (const p of serv.players)
+ +            if (p.world === world)
+-+                p._client.write('entity_metadata', { entityId: e.id, metadata });
+++                p._client.write('entity_metadata', { entityId: e.id, metadata: e.metadata });
+ +        tntPrimed.add(e);
+ +        return e;
+      };
+@@ -18343,10 +18480,10 @@ index d2aeca9be37ed63846694298c1570d22d19cb66c..0900f30aabd3a1918cafca293687e8c9
+      });
+  };
+ diff --git a/dist/lib/modules/spawn.js b/dist/lib/modules/spawn.js
+-index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e335aafef33 100644
++index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..f097d277768b8d96c3c6031bd818d3c78e6ea862 100644
+ --- a/dist/lib/modules/spawn.js
+ +++ b/dist/lib/modules/spawn.js
+-@@ -8,6 +8,16 @@ const uuid_1345_1 = __importDefault(require("uuid-1345"));
++@@ -8,6 +8,17 @@ const uuid_1345_1 = __importDefault(require("uuid-1345"));
+  const utils_1 = require("../utils");
+  const vec3_1 = require("vec3");
+  const user_error_1 = __importDefault(require("../user_error"));
+@@ -18357,13 +18494,14 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+ +const game_1 = require("../commands/game");
+ +const json_1 = require("../commands/json");
+ +const codecs_1 = require("../commands/codecs");
+++const entityData_1 = require("../entityData");
+ +const { doubleOf, uuidIn } = require("../nbtValues");
+ +const { error } = brigadier_1;
+ +const { tr, both } = vanillaText_1;
+  const timerManager_1 = require("../utils/timerManager");
+  const server = function (serv, options) {
+      const version = options.version;
+-@@ -18,9 +28,8 @@ const server = function (serv, options) {
++@@ -18,9 +29,8 @@ const server = function (serv, options) {
+      const entitiesById = mcData.entities;
+      const livingEntityTypes = new Set(['mob', 'hostile', 'animal', 'ambient', 'passive', 'water_creature', 'living']);
+      serv.initEntity = (type, entityType, world, position) => {
+@@ -18375,7 +18513,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+          serv.entityMaxId++;
+          const entity = new Entity(serv.entityMaxId);
+          // Add ready state management
+-@@ -54,7 +63,15 @@ const server = function (serv, options) {
++@@ -54,7 +64,15 @@ const server = function (serv, options) {
+          serv.emit('newEntity', entity);
+          return entity;
+      };
+@@ -18392,56 +18530,50 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+          const object = serv.initEntity('object', type, world, position);
+          object.uuid = uuid_1345_1.default.v4();
+          // TODO: don't use objectsById, it doesn't exist
+-@@ -72,6 +89,7 @@ const server = function (serv, options) {
++@@ -72,31 +90,17 @@ const server = function (serv, options) {
+          object.itemId = itemId;
+          object.itemDamage = itemDamage;
+          object.itemCount = itemCount;
+-+        object.item = item ?? (itemId !== undefined ? new Item(itemId, itemCount, itemDamage) : undefined);
+-         object.metadata = [
+-             { key: 0, type: 0, value: 0 },
+-             { key: 1, type: 1, value: 300 },
+-@@ -86,17 +104,35 @@ const server = function (serv, options) {
+-             if (mcData.version['>=']('1.14')) {
+-                 object.metadata.push({ key, type: 18, value: 0 });
+-                 ++key;
+-+                // (1.17+: the ticks frozen, which puts the item at the game's index, 8)
+-+                if (mcData.version['>=']('1.17')) {
+-+                    object.metadata.push({ key, type: 1, value: 0 });
+-+                    ++key;
+-+                }
+-             }
+-         }
+-+        /** the stack as the item's metadata value: from 1.13 the whole stack, its data with it */
+-+        const itemValue = () => serv.supportFeature('theFlattening') && object.item ? Item.toNotch(object.item) : {
+-+            present: true,
+-+            itemId: object.itemId,
+-+            itemCount: object.itemCount
+-+        };
+-+        object.itemMetadataKey = key;
+-         object.metadata.push({
+-             key,
+-             type: 6,
++-        object.metadata = [
++-            { key: 0, type: 0, value: 0 },
++-            { key: 1, type: 1, value: 300 },
++-            { key: 2, type: 5 },
++-            { key: 3, type: 7, value: false },
++-            { key: 4, type: 7, value: false }
++-        ];
++-        let key = 5;
++-        if (mcData.version['>=']('1.10')) {
++-            object.metadata.push({ key, type: 7, value: false });
++-            ++key;
++-            if (mcData.version['>=']('1.14')) {
++-                object.metadata.push({ key, type: 18, value: 0 });
++-                ++key;
++-            }
++-        }
++-        object.metadata.push({
++-            key,
++-            type: 6,
+ -            value: {
+ -                present: true,
+ -                itemId,
+ -                itemCount
+ -            }
+-+            value: itemValue()
+-         });
++-        });
+++        object.item = item ?? (itemId !== undefined ? new Item(itemId, itemCount, itemDamage) : undefined);
+++        // (Orthros) an item's data: its stack (SynchedEntityData.getNonDefaultValues: what is the default is not told)
+++        object.metadata = object.item ? [{ key: mcData.version['<']('1.9') ? 10 : (0, entityData_1.ownIndex)(mcData), type: 'item_stack', value: Item.toNotch(object.item) }] : [];
+ +        /** the stack's count changed (picked up in part): the players around see it */
+ +        object.updateItemMetadata = () => {
+-+            if (object.item)
+-+                object.itemCount = object.item.count;
+-+            const entry = object.metadata.find(m => m.key === object.itemMetadataKey);
+-+            if (!entry)
+++            if (!object.item)
+ +                return;
+-+            entry.value = itemValue();
+-+            object.sendMetadata([entry]);
+++            object.itemCount = object.item.count;
+++            object.metadata[0].value = Item.toNotch(object.item);
+++            object.sendMetadata(object.metadata);
+ +        };
+          object.updateAndSpawn();
+          return object;
+      };
+-@@ -123,131 +159,237 @@ const server = function (serv, options) {
++@@ -123,131 +127,237 @@ const server = function (serv, options) {
+          });
+          delete serv.entities[entity.id];
+      };
+@@ -18775,24 +18907,39 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+              carrier.attach(attached);
+          }
+      });
+-@@ -263,10 +405,11 @@ const player = function (player, serv, options) {
++@@ -258,65 +368,35 @@ const player = function (player, serv, options) {
++     const Item = require('prismarine-item')(version);
++     player.spawnEntity = entity => {
++         player._client.write(entity.spawnPacketName, entity.getSpawnPacket());
++-        if (serv.supportFeature('entityMetadataSentSeparately')) {
+++        // (before 1.15 a mob's and a player's are in their spawn packet)
+++        if (entity.metadata?.length && (serv.supportFeature('entityMetadataSentSeparately') || entity.type === 'object')) {
++             entity.sendMetadata(entity.metadata);
+          }
+-         if (typeof entity.itemId !== 'undefined') {
+-             if (serv.supportFeature('theFlattening')) {
+-+                // (the stack at the item's own metadata index — 6 here was the pose's —, its data with it)
+-                 entity.sendMetadata([{
++-        if (typeof entity.itemId !== 'undefined') {
++-            if (serv.supportFeature('theFlattening')) {
++-                entity.sendMetadata([{
+ -                        key: 6,
+-+                        key: entity.itemMetadataKey ?? 6,
+-                         type: 6,
++-                        type: 6,
+ -                        value: {
+-+                        value: entity.item ? Item.toNotch(entity.item) : {
+-                             present: true,
+-                             itemId: entity.itemId,
+-                             itemCount: entity.itemCount
+-@@ -285,38 +428,31 @@ const player = function (player, serv, options) {
+-                     }]);
+-             }
+-         }
++-                            present: true,
++-                            itemId: entity.itemId,
++-                            itemCount: entity.itemCount
++-                        }
++-                    }]);
++-            }
++-            else {
++-                entity.sendMetadata([{
++-                        key: 10,
++-                        type: 5,
++-                        value: {
++-                            blockId: entity.itemId,
++-                            itemDamage: entity.itemDamage,
++-                            itemCount: entity.itemCount
++-                        }
++-                    }]);
++-            }
++-        }
+ +        entity.sendEquipment((name, params) => player._client.write(name, params));
+ +        // (Orthros) a vehicle's motion and riders, what a rider is on (ServerEntity.sendPairingData)
+ +        if (entity.tracked || entity.passengers?.length || entity.vehicle)
+@@ -18848,7 +18995,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+      entity.initEntity = (type, entityType, world, position) => {
+          entity.type = type;
+          entity.spawnPacketName = '';
+-@@ -330,7 +466,8 @@ const entity = function (entity, serv) {
++@@ -330,7 +410,8 @@ const entity = function (entity, serv) {
+          entity.bornTime = Date.now();
+          serv.entities[entity.id] = entity;
+          if (entity.type === 'player')
+@@ -18858,7 +19005,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+          else if (entity.type === 'object')
+              entity.spawnPacketName = 'spawn_entity';
+          else if (entity.type === 'mob') {
+-@@ -371,7 +508,8 @@ const entity = function (entity, serv) {
++@@ -371,7 +452,8 @@ const entity = function (entity, serv) {
+              playerUUID: entity.uuid,
+              entityUUID: entity.uuid,
+              objectUUID: entity.uuid,
+@@ -18868,7 +19015,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e33
+              x: entityPosition.x,
+              y: entityPosition.y,
+              z: entityPosition.z,
+-@@ -380,6 +518,8 @@ const entity = function (entity, serv) {
++@@ -380,6 +462,8 @@ const entity = function (entity, serv) {
+              headPitch: convToProtocol(entity.headPitch),
+              currentItem: 0,
+              objectData: entity.data,
+@@ -19679,10 +19826,10 @@ index 75386c263323afad52b8d7f5b8fecf6da7438bf9..721bf6cf6d2866b310dba2b743598ce5
+  };
+  exports.server = server;
+ diff --git a/dist/lib/modules/tp.js b/dist/lib/modules/tp.js
+-index e8906acb06182467743b45ee5bc5ebf9010153b8..1e40fbe876774ee2854c8f6e90fe73909393e4ab 100644
++index e8906acb06182467743b45ee5bc5ebf9010153b8..f8c292433b67c67d3684b8c17ececc218eec900d 100644
+ --- a/dist/lib/modules/tp.js
+ +++ b/dist/lib/modules/tp.js
+-@@ -1,60 +1,106 @@
++@@ -1,60 +1,113 @@
+  "use strict";
+ -var __importDefault = (this && this.__importDefault) || function (mod) {
+ -    return (mod && mod.__esModule) ? mod : { "default": mod };
+@@ -19723,6 +19870,15 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..1e40fbe876774ee2854c8f6e90fe7390
+ -                    throw new user_error_1.default('Invalid target');
+ -                entitiesFrom.forEach(e => e.teleport(entityTo.position));
+ +    const game = (0, game_1.gameOf)(serv);
+++    /** an entity out of its world into another, where nobody has it yet: updateAndSpawn shows it, once it has its place —
+++     * those near it before are not near it any more, even who is in that world too */
+++    const goTo = (e, world) => {
+++        e._writeOthersNearby('entity_destroy', { entityIds: [e.id] });
+++        for (const p of serv.players)
+++            p.nearbyEntities = p.nearbyEntities.filter(other => other !== e);
+++        e.nearbyEntities = [];
+++        e.world = world;
+++    };
+ +    /** Entity.teleportTo: its place, its rotation (degrees), its world */
+ +    const teleportTo = (e, world, at, { yaw, pitch }) => {
+ +        if (e.type === 'player') {
+@@ -19744,8 +19900,7 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..1e40fbe876774ee2854c8f6e90fe7390
+ +            if (elsewhere) {
+ +                // (its riders do not change worlds with it here)
+ +                serv.vehicles.riding.ejectPassengers(e);
+-+                e._writeOthersNearby('entity_destroy', { entityIds: [e.id] });
+-+                e.world = world;
+++                goTo(e, world);
+              }
+ -            else if (args.length === 3 || args.length === 4) {
+ -                if (args.length === 3 && !ctx.player)
+@@ -19781,8 +19936,7 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..1e40fbe876774ee2854c8f6e90fe7390
+ +            return;
+ +        }
+ +        if (e.world !== world) {
+-+            e._writeOthersNearby('entity_destroy', { entityIds: [e.id] });
+-+            e.world = world;
+++            goTo(e, world);
+ +            e.position = at;
+ +            e.knownPosition = at.clone();
+ +            e.updateAndSpawn?.();
+@@ -20018,10 +20172,10 @@ index 6ae32d4737fec6fa805b257fd78122a9afb80c4c..cd641063fa80936a72bbff8e647e5df1
+      entity.teleport = (pos) => {
+ diff --git a/dist/lib/modules/vehicles.js b/dist/lib/modules/vehicles.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..52709028cc45439492cde388e6b1c9aa5772631e
++index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a147a3db6d
+ --- /dev/null
+ +++ b/dist/lib/modules/vehicles.js
+-@@ -0,0 +1,599 @@
++@@ -0,0 +1,606 @@
+ +"use strict";
+ +// (Orthros) Vehicles in Space Squid: the minecarts and riding, as the vanilla 1.21.4 server has them — what a cart does on
+ +// the rails (vehicles/minecart.js, over vehicles/physics.js: Entity.move), who rides it (vehicles/riding.js), what the
+@@ -20038,6 +20192,7 @@ index 0000000000000000000000000000000000000000..52709028cc45439492cde388e6b1c9aa
+ +const mobs_1 = require("./mobs");
+ +const itemStacks_1 = require("../itemStacks");
+ +const { uuidFields, uuidIn } = require("../nbtValues");
+++const { ownIndex } = require("../entityData");
+ +const { gameOf } = require("../commands/game");
+ +const fallDamage_1 = require("../fallDamage");
+ +/** the data every vehicle has (VehicleEntity, AbstractMinecart): name → [default, the type's name, its place after Entity's own] */
+@@ -20089,14 +20244,10 @@ index 0000000000000000000000000000000000000000..52709028cc45439492cde388e6b1c9aa
+ +    /** the vehicles of every world */
+ +    const carts = new Set();
+ +    // ------------------------------------------------------------------------------------------ the data the clients have
+-+    const fields = mcData.protocol?.types?.entityMetadataEntry ?? mcData.protocol?.play?.toClient?.types?.entityMetadataEntry;
+-+    const named = !!fields;
+ +    const old = version['<']('1.9');
+-+    const TYPES = old ? { int: 2, float: 3, boolean: 0, string: 4, component: 4, optional_component: 4 }
+-+        : { int: 1, float: 2, string: 3, component: 4, boolean: version['>=']('1.13') ? 7 : 6, optional_component: version['>=']('1.13') ? 5 : 3 };
+ +    const DATA = { ...HURT, ...(version['>=']('1.21.5') ? DISPLAY_1_21_5 : DISPLAY) };
+-+    /** the index of a vehicle's own data: after Entity's (its fields came with 1.10, 1.14 and 1.17) */
+-+    const base = old ? 17 : version['<']('1.10') ? 5 : version['<']('1.14') ? 6 : version['<']('1.17') ? 7 : 8;
+++    /** the index of a vehicle's own data: after Entity's */
+++    const base = old ? 17 : ownIndex(mcData);
+ +    /** its kind's own, after them (in 1.8 a furnace's fire has the 16) */
+ +    const kindBase = base + Object.keys(DATA).length;
+ +    /** the entries of its data: those named, else those that are not the default (SynchedEntityData.getNonDefaultValues) */
+@@ -20109,9 +20260,9 @@ index 0000000000000000000000000000000000000000..52709028cc45439492cde388e6b1c9aa
+ +                    continue;
+ +                if (old && all === SHARED && index > 3)
+ +                    continue;
+-+                // (1.8's order: the time, the way, the damage at 17; its flags bytes)
+-+                const v = type === 'component' ? saved.nameForClients({ type: 'string', value: value ?? '""' }) : type === 'optional_component' ? saved.nameForClients(value) : type === 'boolean' && old ? (value ? 1 : 0) : value;
+-+                out.push({ key: first + index, type: named ? type : TYPES[type], value: v });
+++                // (1.8's order: the time, the way, the damage at 17)
+++                const v = type === 'component' ? saved.nameForClients({ type: 'string', value: value ?? '""' }) : type === 'optional_component' ? saved.nameForClients(value) : value;
+++                out.push({ key: first + index, type, value: v });
+ +            }
+ +        }
+ +        return out;
+@@ -20495,17 +20646,25 @@ index 0000000000000000000000000000000000000000..52709028cc45439492cde388e6b1c9aa
+ +            return undefined;
+ +        return { type: 'compound', value: { ...uuidFields(player.vehicle.uuid, mcData, 'Attach'), Entity: { type: 'compound', value: toNbt(root) } } };
+ +    };
+++    /** whether a vehicle was saved with its rider where they are now: a rider sits within a few blocks of its root vehicle */
+++    const RIDER_REACH = 8;
+++    const savedWith = (player, nbt) => {
+++        const [x, y, z] = nbt.Pos?.value?.value ?? [];
+++        return player.position.distanceTo(new vec3_1.Vec3(x, y, z)) <= RIDER_REACH;
+++    };
+ +    /** ServerPlayer.loadAndSpawnParentVehicle: its vehicle back as it joins, the player on it. One it cannot ride here (a
+ +     * horse, a boat with a chest) is nowhere else in the world's data: it is put with the entities of its chunk, where the
+ +     * game has one nobody rides, and stays in the player's (player.savedRootVehicle) until it is written there — for good in
+-+     * a world whose entities are not saved (before 1.17) */
+++     * a world whose entities are not saved (before 1.17). So is one the player left since: a client before r22 kept what it
+++     * was saved on at every save, however far they went */
+ +    const loadRootVehicle = (player) => {
+ +        const tag = player.savedRootVehicle, root = tag?.value;
+ +        if (!root?.Entity?.value || !player.world) {
+ +            player.savedRootVehicle = undefined;
+ +            return;
+ +        }
+-+        const e = fromNbt(player.world, root.Entity.value);
+++        const near = savedWith(player, root.Entity.value);
+++        const e = near ? fromNbt(player.world, root.Entity.value) : undefined;
+ +        const uuid = uuidIn(root, 'Attach');
+ +        const seat = e && [e, ...riding.indirectPassengers(e)].find((p) => p.uuid === uuid);
+ +        if (seat && riding.startRiding(player, seat, true)) {
+@@ -20514,7 +20673,9 @@ index 0000000000000000000000000000000000000000..52709028cc45439492cde388e6b1c9aa
+ +        }
+ +        if (e)
+ +            putAway(e);
+-+        void serv.keepEntity?.(player.world, root.Entity.value).then((kept) => { if (kept) player.savedRootVehicle = undefined; });
+++        // (one left behind: in the Overworld when nothing says where — an entity names its dimension before 1.16 alone)
+++        const world = near ? player.world : { '-1': serv.worlds.nether, 1: serv.worlds.end }[root.Entity.value.Dimension?.value] ?? serv.overworld;
+++        void serv.keepEntity?.(world, root.Entity.value).then((kept) => { if (kept) player.savedRootVehicle = undefined; });
+ +    };
+ +    /** out of the world saved, with its chunk or its player: its riders, then it */
+ +    const putAway = (e) => {
+@@ -25317,10 +25478,10 @@ index 0000000000000000000000000000000000000000..a30707381c24ff538d084131bfec3799
+ +}
+ diff --git a/dist/lib/redstone/pistons.js b/dist/lib/redstone/pistons.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..7229142deecc8fabc819864095f0482d53cfbf1e
++index 0000000000000000000000000000000000000000..7380a2c7899b5541a886412a34a2803c58ca705b
+ --- /dev/null
+ +++ b/dist/lib/redstone/pistons.js
+-@@ -0,0 +1,818 @@
++@@ -0,0 +1,825 @@
+ +"use strict";
+ +// (Orthros) Pistons for Space Squid, as the vanilla server of 1.21.4 runs them (its classes read with javap, Mojang's
+ +// names from the version's mappings), on the redstone engine (redstone/engine.js):
+@@ -25725,6 +25886,13 @@ index 0000000000000000000000000000000000000000..7229142deecc8fabc819864095f0482d
+ +        const p = new vec3_1.Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
+ +        return S.block(L.getBlockState(p)) === MOVING_PISTON ? moving(L.getBlockEntity(p))?.movedState : undefined;
+ +    };
+++    /** the state of a moving block that has come to its place, not set down yet: the head for the base whose head comes back */
+++    engine.arrivedStateAt = (L, pos) => {
+++        const m = S.block(L.getBlockState(pos)) === MOVING_PISTON ? moving(L.getBlockEntity(pos)) : null;
+++        if (!m || m.progress < 1)
+++            return undefined;
+++        return m.source ? S.make('piston_head', { facing: NAMES[m.direction], short: m.extending }) : m.movedState;
+++    };
+ +    // ================================================================================== the entities in the way
+ +    /** a state's collision boxes (minecraft-data's, as prismarine-block reads them), in the block's space */
+ +    const collisionShapes = serv.mcData.blockCollisionShapes;
+@@ -26141,10 +26309,10 @@ index 0000000000000000000000000000000000000000..7229142deecc8fabc819864095f0482d
+ +}
+ diff --git a/dist/lib/redstone/rails.js b/dist/lib/redstone/rails.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..d5d803d8af06bc3a0e97ea26887517d70a606fe3
++index 0000000000000000000000000000000000000000..dcf2c5f150b14ab64ba009870aa666706e76f03c
+ --- /dev/null
+ +++ b/dist/lib/redstone/rails.js
+-@@ -0,0 +1,364 @@
++@@ -0,0 +1,367 @@
+ +"use strict";
+ +// (Orthros) The rails as the game's (1.21.4): RailState — the shape a rail takes where it is placed (straight, sloped, and
+ +// for the plain rail curved), its neighbours turned to join it, a junction of three switched by redstone —, BaseRailBlock
+@@ -26163,11 +26331,14 @@ index 0000000000000000000000000000000000000000..d5d803d8af06bc3a0e97ea26887517d7
+ +    const above = (p) => rel(p, UP), below = (p) => rel(p, DOWN);
+ +    const isRail = (state) => S.isA(state, 'BaseRailBlock');
+ +    const isSlope = (shape) => shape.startsWith('ascending');
+++    /** Block.canSupportRigidBlock: a block a piston moves bears a rail once it is in its place, still to be set down
+++     * (PistonMovingBlockEntity.getCollisionShape): the rail moved with it may be set down first */
+++    const bears = (L, pos) => S.rigidUp(engine.arrivedStateAt?.(L, pos) ?? L.getBlockState(pos));
+ +    const railShouldBeRemoved = (L, pos, shape) => {
+-+        if (!S.rigidUp(L.getBlockState(below(pos))))
+++        if (!bears(L, below(pos)))
+ +            return true;
+ +        const side = { ascending_east: EAST, ascending_west: WEST, ascending_north: NORTH, ascending_south: SOUTH }[shape];
+-+        return side !== undefined && !S.rigidUp(L.getBlockState(rel(pos, side)));
+++        return side !== undefined && !bears(L, rel(pos, side));
+ +    };
+ +    // ---------------------------------------------------------------- RailState
+ +    /** the two places each shape joins (RailState.updateConnections), in the game's order */
+@@ -26415,7 +26586,7 @@ index 0000000000000000000000000000000000000000..d5d803d8af06bc3a0e97ea26887517d7
+ +    // ---------------------------------------------------------------- BaseRailBlock
+ +    const bind = (o) => { for (const [k, v] of Object.entries(o)) if (typeof v === 'function') o[k] = v.bind(o); return o; };
+ +    const rail = {
+-+        canSurvive: (L, state, pos) => S.rigidUp(L.getBlockState(below(pos))),
+++        canSurvive: (L, state, pos) => bears(L, below(pos)),
+ +        getStateForPlacement(ctx) {
+ +            const dir = ctx.horizontalDirection;
+ +            const state = S.set(S.defaultState(ctx.blockName), 'shape', dir === EAST || dir === WEST ? 'east_west' : 'north_south');

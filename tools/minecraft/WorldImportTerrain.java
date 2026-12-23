@@ -32,6 +32,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.vehicle.minecart.MinecartChest;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.biome.*;
 import net.minecraft.world.level.block.*;
@@ -105,6 +106,10 @@ final class WorldImportTerrain extends MinecraftServer {
   private final Map<String, String> shown = new HashMap<>();
   /** The biomes newer than 1.21.4, which the browser named as another; those its generator did not make (of a later version than its data). */
   private final Set<String> newerBiomes = new HashSet<>(), laterBiomes = new HashSet<>();
+  /** The chunks whose generator's entities — a mineshaft's chest minecarts — Space Squid put in its world, by dimension: what
+   * its records have of them is all there is; the carts those records have, by their UUID. */
+  private final Map<String, List<ChunkPos>> generated = new HashMap<>();
+  private final Set<UUID> carts = new HashSet<>();
   private long blocks, stored;
 
   /** Whether the browser showed the game's own block `made` as `saved`: a block newer than 1.21.4, another in its place. */
@@ -148,6 +153,12 @@ final class WorldImportTerrain extends MinecraftServer {
           }
         }
         settle(level, batch);
+      }
+      // (those of the land the archive leaves out, which the game would make again with their carts: src/untouchedLand.ts)
+      List<ChunkPos> left = new ArrayList<>(generated.getOrDefault(level.dimension().identifier().getPath(), List.of())); left.removeAll(new HashSet<>(saved));
+      for (int from = 0; from < left.size(); from += BATCH) {
+        List<ChunkPos> batch = left.subList(from, Math.min(left.size(), from + BATCH));
+        load(level, batch); for (ChunkPos pos : batch) withoutCarts(level, pos); settle(level, batch);
       }
       stored += saved.size();
     } finally { for (RegionFile region : open.values()) region.close(); }
@@ -202,6 +213,12 @@ final class WorldImportTerrain extends MinecraftServer {
     for (int i = 0; i < batch.size(); i += Math.max(1, batch.size() / 32)) { seen++; if (another(level, batch.get(i))) others++; }
     return others * 2 > seen;
   }
+  /** The chest minecarts the game made in a chunk gone, where the browser world has had its generator's. */
+  private void withoutCarts(ServerLevel level, ChunkPos pos) {
+    if (!generated.getOrDefault(level.dimension().identifier().getPath(), List.of()).contains(pos)) return;
+    for (MinecartChest cart : level.getEntitiesOfClass(MinecartChest.class, box(level, pos))) if (cart.chunkPosition().equals(pos) && !carts.contains(cart.getUUID())) cart.setRemoved(Entity.RemovalReason.DISCARDED);
+  }
+  private static AABB box(ServerLevel level, ChunkPos pos) { return new AABB(pos.getMinBlockX(), level.getMinY(), pos.getMinBlockZ(), pos.getMaxBlockX() + 1, level.getMaxY() + 1, pos.getMaxBlockZ() + 1); }
   private interface Difference { void at(BlockPos pos, BlockState there, BlockState here); }
   /** Each block the browser world has (`there`) otherwise than the game made it (`here`), from the bottom up. */
   private static void compare(LevelChunk chunk, LevelChunkSection[] sections, Difference difference) {
@@ -271,8 +288,8 @@ final class WorldImportTerrain extends MinecraftServer {
     if (foreign) { chunk.setAllStarts(Map.of()); chunk.setAllReferences(Map.of()); }
     if (saved.biomes != null) keepBiomes(level, saved, foreign, around);
     // (a mob the game put where a block of the browser world is now)
-    var box = new AABB(chunk.getPos().getMinBlockX(), level.getMinY(), chunk.getPos().getMinBlockZ(), chunk.getPos().getMaxBlockX() + 1, level.getMaxY() + 1, chunk.getPos().getMaxBlockZ() + 1);
-    for (Entity entity : level.getEntitiesOfClass(Entity.class, box)) if (foreign || (entity instanceof Mob && !level.noCollision(entity))) entity.setRemoved(Entity.RemovalReason.DISCARDED); // (not discard(): a chest minecart would drop what it holds)
+    for (Entity entity : level.getEntitiesOfClass(Entity.class, box(level, chunk.getPos()))) if (foreign || (entity instanceof Mob && !level.noCollision(entity))) entity.setRemoved(Entity.RemovalReason.DISCARDED); // (not discard(): a chest minecart would drop what it holds)
+    withoutCarts(level, chunk.getPos());
     chunk.markUnsaved();
   }
 
@@ -311,6 +328,9 @@ final class WorldImportTerrain extends MinecraftServer {
       for (var entry : config.getAsJsonObject("shown").entrySet()) server.shown.put(entry.getKey(), entry.getValue().getAsString());
       for (JsonElement biome : config.getAsJsonArray("newerBiomes")) server.newerBiomes.add(biome.getAsString());
       for (JsonElement biome : config.getAsJsonArray("laterBiomes")) server.laterBiomes.add(biome.getAsString());
+      for (var entry : config.getAsJsonObject("generated").entrySet()) for (JsonElement at : entry.getValue().getAsJsonArray())
+        server.generated.computeIfAbsent(entry.getKey(), dimension -> new ArrayList<>()).add(new ChunkPos(at.getAsJsonArray().get(0).getAsInt(), at.getAsJsonArray().get(1).getAsInt()));
+      for (JsonElement uuid : config.getAsJsonArray("carts")) { int[] ints = new Gson().fromJson(uuid, int[].class); server.carts.add(UUIDUtil.uuidFromIntArray(ints)); }
       for (ServerLevel level : server.getAllLevels()) {
         Path saved = regions.resolve(level.dimension().identifier().getPath());
         if (Files.isDirectory(saved)) server.merge(level, saved);

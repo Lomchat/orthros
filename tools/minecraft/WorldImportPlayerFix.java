@@ -13,7 +13,7 @@ import net.minecraft.world.entity.EntityEquipment;
 class WorldImportPlayerFix {
   static final int ENVELOPE = 1343;
   /** Written in 1.21.4's format: kept out of the envelope's upgrade. */
-  static final List<String> MODERN = List.of("active_effects", "SpawnX", "SpawnY", "SpawnZ", "SpawnDimension", "SpawnAngle", "SpawnForced", "recipeBook");
+  static final List<String> MODERN = List.of("active_effects", "SpawnX", "SpawnY", "SpawnZ", "SpawnDimension", "SpawnAngle", "SpawnForced", "recipeBook", "RootVehicle");
   /** Whatever the upgrades do, the same before and after. */
   static final List<String> KEPT = List.of("Pos", "Rotation", "Motion", "Health", "OnGround", "Air", "AbsorptionAmount", "foodLevel", "foodSaturationLevel",
     "foodExhaustionLevel", "foodTickTimer", "XpTotal", "SelectedItemSlot", "playerGameType", "abilities");
